@@ -3,7 +3,7 @@ import type { CSSProperties } from "react";
 import type { Map as MlMap, GeoJSONSource } from "maplibre-gl";
 
 import {
-  OPERATIONAL_MAP_STYLE,
+  loadOperationalMapStyle,
   OPERATIONAL_MAP_DEFAULT_CENTER,
   OPERATIONAL_MAP_DEFAULT_ZOOM,
   OPERATIONAL_MAP_TOKENS,
@@ -59,9 +59,9 @@ const overlayStyle: CSSProperties = {
   display: "flex",
   alignItems: "center",
   justifyContent: "center",
-  color: "#cbd5e1",
+  color: "var(--tela-fio-forte)",
   fontSize: "var(--text-sm)",
-  background: "rgba(15, 23, 34, 0.55)",
+  background: "rgb(var(--surface-glass-navy-rgb) / 55%)",
   pointerEvents: "none",
 };
 
@@ -85,11 +85,12 @@ export function TrackMapCanvas({ points, onInitError }: Props) {
       try {
         const maplibregl = (await import("maplibre-gl")).default;
         await import("maplibre-gl/dist/maplibre-gl.css");
+        const style = await loadOperationalMapStyle();
         if (cancelled || !containerRef.current) return;
 
         map = new maplibregl.Map({
           container: containerRef.current,
-          style: OPERATIONAL_MAP_STYLE,
+          style,
           center: OPERATIONAL_MAP_DEFAULT_CENTER,
           zoom: OPERATIONAL_MAP_DEFAULT_ZOOM,
           attributionControl: { compact: true },

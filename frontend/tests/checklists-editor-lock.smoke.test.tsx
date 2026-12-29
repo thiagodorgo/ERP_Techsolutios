@@ -41,6 +41,8 @@ const REFERENCE = readFileSync(
   fileURLToPath(new URL("../../docs/claude-code-handoff/screen-refs/checklist-editor-estados-3opcoes.reference.html", import.meta.url)),
   "utf8",
 );
+/** D-DONO-2912-CHECKLISTS-UMA-TELA: a referência é anterior aos nomes aprovados; só os nomes são traduzidos. */
+const RENAMED_REFERENCE = REFERENCE.replaceAll("Ver execuções deste modelo", "Ver vistorias").replace(/\bmodelo\b/g, "checklist");
 
 const TENANT_ID = "ten-industrial-01";
 const CHECKLIST_ID = "chk-trava-01";
@@ -181,7 +183,7 @@ const CLASS_TOKEN = /^[a-z][a-z0-9]*(?:--?[a-z0-9]+)+$/;
  * `b22-faixa-x` não satisfaz `b22-faixa`); o resto é texto e é procurado no texto visível, como está.
  */
 function assertMarker(html: string, marker: string, where: string) {
-  assert.ok(REFERENCE.includes(marker), `marcador "${marker}" não existe na referência (${where}) — o teste lê dela`);
+  assert.ok(RENAMED_REFERENCE.includes(marker), `marcador "${marker}" não existe na referência (${where}) — o teste lê dela`);
   const tokens = marker.split(" ");
   const found = tokens.every((token) => CLASS_TOKEN.test(token))
     ? [...html.matchAll(/class="([^"]*)"/g)].some((attr) => {
@@ -279,13 +281,13 @@ test("CE-26b/E3b-14: o diálogo da A mantém o texto e ganha a linha de horário
   assert.equal(conflictWhenLine("2026-10-12T14:32:00.000Z", null), "", "sem a hora de abertura, a linha não é inventada");
 
   const html = renderToString(<ConcurrentEditDialog when={when} onReload={() => {}} onOverwrite={() => {}} />);
-  assert.match(html, /Este modelo foi alterado por outra pessoa depois que você o abriu\. Recarregar traz a versão mais recente/);
+  assert.match(html, /Este checklist foi alterado por outra pessoa depois que você o abriu\. Recarregar traz a versão mais recente/);
   assert.match(html, /class="ckb-ed-modal-when"/);
   assert.match(visible(html), /Salvo por outra pessoa às \d{2}:\d{2} · você abriu às \d{2}:\d{2}/);
   assert.match(html, /Sobrescrever mesmo assim/);
 
   const publishHtml = renderToString(<ConcurrentEditDialog when={when} onReload={() => {}} />);
-  assert.match(publishHtml, /Recarregar o modelo/);
+  assert.match(publishHtml, /Recarregar o checklist/);
   assert.doesNotMatch(publishHtml, /Sobrescrever mesmo assim/);
 });
 
@@ -307,7 +309,7 @@ test("CE-27: na tela, ausente trava com 'não foi possível confirmar'; 0 libera
   assert.match(unknown, /Não foi possível confirmar se há vistorias em andamento/);
   assert.match(unknown, /aria-label="Adicionar campo|aria-label="Remover campo"[^>]*aria-disabled="true"/);
   assert.match(unknown, /class="ckb-ed-field-btn"[^>]*aria-disabled="true"|aria-disabled="true"[^>]*class="ckb-ed-field-btn/);
-  assert.match(unknown, /Recarregar o modelo/);
+  assert.match(unknown, /Recarregar o checklist/);
 
   const free = await renderEditor({ checklist: modelo({ activeRuns: 0 }), appearance: "A" });
   assert.doesNotMatch(free, /Não foi possível confirmar/);
@@ -315,7 +317,7 @@ test("CE-27: na tela, ausente trava com 'não foi possível confirmar'; 0 libera
   assert.doesNotMatch(free, /ckb-pill--inuse/);
 
   const locked = await renderEditor({ checklist: modelo({ activeRuns: 2 }), appearance: "A" });
-  assert.match(visible(locked), /Há 2 vistorias em andamento com este modelo\. Agora só os textos podem mudar/);
+  assert.match(visible(locked), /Há 2 vistorias em andamento com este checklist\. Agora só os textos podem mudar/);
   assert.match(locked, /ckb-pill--inuse/);
   assert.match(visible(locked), /Em uso por 2 vistorias/);
 });
@@ -346,9 +348,9 @@ test("CE-28: 409 'vistoria em andamento' relê o detalhe e a cópia diz o N lido
   });
   assert.equal(reads, 1, "relê o detalhe uma vez");
   assert.equal(outcome.kind, "in_use");
-  assert.match((outcome as { message: string }).message, /^Há 3 vistorias em andamento com este modelo\. Agora só os textos podem mudar; para mudar campos, inative o modelo e espere elas terminarem\.$/);
+  assert.match((outcome as { message: string }).message, /^Há 3 vistorias em andamento com este checklist\. Agora só os textos podem mudar; para mudar campos, inative o checklist e espere elas terminarem\.$/);
   const one = await resolveWriteError(inUse, async () => modelo({ activeRuns: 1 }));
-  assert.match((one as { message: string }).message, /^Há 1 vistoria em andamento com este modelo\./);
+  assert.match((one as { message: string }).message, /^Há 1 vistoria em andamento com este checklist\./);
 });
 
 // ── CE-29 — Reativar travado no editor; na lista, o PATCH direto e o N no 409 ─────────────────────
@@ -356,13 +358,13 @@ test("CE-28: 409 'vistoria em andamento' relê o detalhe e a cópia diz o N lido
 test("CE-29 (editor): Reativar travado com vistoria em andamento (aria-disabled + title que explica); Inativar livre e confirma", async () => {
   const { editorStatusAction } = await import("../src/modules/checklists/checklist-editor.model");
   const inactive = await renderEditor({ checklist: modelo({ status: "inactive", activeRuns: 2 }), appearance: "A" });
-  const reactivate = /<button[^>]*aria-label="Reativar modelo"[^>]*>/.exec(inactive)?.[0] ?? "";
+  const reactivate = /<button[^>]*aria-label="Reativar checklist"[^>]*>/.exec(inactive)?.[0] ?? "";
   assert.match(reactivate, /aria-disabled="true"/);
-  assert.match(reactivate, /title="Reativar volta o modelo para rascunho, e isso cortaria as 2 vistorias em andamento\. Espere elas terminarem\."/);
+  assert.match(reactivate, /title="Reativar volta o checklist para rascunho, e isso cortaria as 2 vistorias em andamento\. Espere elas terminarem\."/);
   assert.doesNotMatch(reactivate, /\sdisabled=""/, "travado nunca usa disabled (não recebe foco nem explica)");
 
   const published = await renderEditor({ checklist: modelo({ activeRuns: 2 }), appearance: "A" });
-  const inactivate = /<button[^>]*aria-label="Inativar modelo"[^>]*>/.exec(published)?.[0] ?? "";
+  const inactivate = /<button[^>]*aria-label="Inativar checklist"[^>]*>/.exec(published)?.[0] ?? "";
   assert.ok(inactivate, "Inativar presente");
   assert.doesNotMatch(inactivate, /aria-disabled="true"/, "Inativar é sempre permitido");
 
@@ -401,7 +403,7 @@ test("CE-29 (lista): Reativar vai direto com o token; no 409 em uso relê o deta
     readDetail: async () => modelo({ updatedAt: "2026-10-12T15:00:00.000Z", activeRuns: 0 }),
   });
   assert.equal(stale.row?.updatedAt, "2026-10-12T15:00:00.000Z", "a linha é atualizada com a releitura");
-  assert.match(stale.message, /Outra pessoa alterou este modelo/);
+  assert.match(stale.message, /Outra pessoa alterou este checklist/);
 
   const ok = await toggleChecklistStatusFromList(modelo({ activeRuns: undefined }), {
     update: async (_id, input) => ({ ...modelo(), status: input.status }),
@@ -410,7 +412,7 @@ test("CE-29 (lista): Reativar vai direto com o token; no 409 em uso relê o deta
     },
   });
   assert.equal(ok.tone, "ok");
-  assert.match(ok.message, /Modelo inativado/);
+  assert.match(ok.message, /Checklist inativado/);
 });
 
 // ── E3b-10 — remover seção travado; acrescentar e renomear livres ─────────────────────────────────
@@ -441,7 +443,7 @@ test("E3b-10: com vistoria em andamento, remover seção fica travado; 'Nova se�
 
 test("E3-11: com a trava, paleta, ações de campo, tipo, obrigatório e config ficam aria-disabled; pergunta e ajuda livres", async () => {
   const html = await renderEditor({ appearance: "A", selectedKey: "campo_3" });
-  assert.match(/<select[^>]*class="ckb-ed-type"[^>]*>/.exec(html)?.[0] ?? "", /aria-disabled="true"[^>]*title="O tipo do modelo muda os campos: fica travado enquanto houver 4 vistorias em andamento\."/);
+  assert.match(/<select[^>]*class="ckb-ed-type"[^>]*>/.exec(html)?.[0] ?? "", /aria-disabled="true"[^>]*title="O tipo do checklist muda os campos: fica travado enquanto houver 4 vistorias em andamento\."/);
   assert.match(/<button[^>]*role="switch"[^>]*>/.exec(html)?.[0] ?? "", /aria-disabled="true"/);
   assert.match(/<input[^>]*id="ckb-insp-minphotos"[^>]*>/.exec(html)?.[0] ?? "", /aria-disabled="true"[^>]*title="O mínimo de fotos decide quando a vistoria pode ser concluída/);
   for (const action of ["Mover para cima", "Mover para baixo", "Duplicar campo", "Remover campo"]) {
@@ -460,10 +462,10 @@ test("CE-30: sem preferência → A; valor inválido → A; a escolha de outro u
   const invalid = await renderEditor({ appearance: "Z" });
   const foreign = await renderEditor({ appearance: "C", foreignAppearance: true });
   for (const [name, html] of [["sem preferência", none], ["inválida", invalid], ["de outro usuário", foreign]] as const) {
-    assert.match(html, /Ver execuções deste modelo/, name);
+    assert.match(html, /Ver vistorias/, name);
     assert.doesNotMatch(html, /Em uso agora/, `${name}: não é a C`);
     assert.doesNotMatch(html, /pat-kpi--clickable/, `${name}: não é a B`);
-    assert.match(visible(html), /Há 4 vistorias em andamento com este modelo\. Agora só os textos podem mudar: nome, descrição, nomes de seção, pergunta e ajuda\./, name);
+    assert.match(visible(html), /Há 4 vistorias em andamento com este checklist\. Agora só os textos podem mudar: nome, descrição, nomes de seção, pergunta e ajuda\./, name);
   }
 });
 
@@ -471,17 +473,17 @@ test("CE-30 A · Padrão fiel — campos travados e conflito", async () => {
   const travado = await renderEditor({ appearance: "A", selectedKey: "campo_3" });
   for (const marker of [
     "ckb-ed-blockbar",
-    "Agora só os textos podem mudar: nome, descrição, nomes de seção, pergunta e ajuda. Para mudar campos, inative o modelo e espere as vistorias terminarem.",
+    "Agora só os textos podem mudar: nome, descrição, nomes de seção, pergunta e ajuda. Para mudar campos, inative o checklist e espere as vistorias terminarem.",
     "ckb-pill ckb-pill--inuse",
     "Em uso por ",
     "ckb-ed-insp-warn",
     "A pergunta e a ajuda podem mudar agora. Obrigatório e as regras abaixo ficam travados enquanto houver ",
-    "Ver execuções deste modelo",
+    "Ver vistorias",
   ]) {
     assertMarker(travado, marker, "A · travado");
   }
   const conflito = await renderEditor({ appearance: "A", checklist: modelo({ activeRuns: 0 }), conflict: { latest: outraPessoa(), draftName: "Vistoria de coleta — Guincho" } });
-  for (const marker of ["ckb-ed-modal-overlay", "Outra pessoa alterou este modelo", "ckb-ed-modal-when", "Recarregar o modelo", "Sobrescrever mesmo assim"]) {
+  for (const marker of ["ckb-ed-modal-overlay", "Outra pessoa alterou este checklist", "ckb-ed-modal-when", "Recarregar o checklist", "Sobrescrever mesmo assim"]) {
     assertMarker(conflito, marker, "A · conflito");
   }
   assert.match(visible(conflito), /Salvo por outra pessoa às \d{2}:\d{2} · você abriu às \d{2}:\d{2}/);
@@ -489,22 +491,22 @@ test("CE-30 A · Padrão fiel — campos travados e conflito", async () => {
 
 test("CE-30 B · Analítica — três blocos com números reais, nada fabricado e sem link morto", async () => {
   const travado = await renderEditor({ appearance: "B" });
-  for (const marker of ["b22-faixa", "pat-kpi pat-kpi--clickable", "Vistorias em andamento", "usam este modelo agora", "Versão publicada", "Campos travados", "7 de 7", "ckb-ed-field-lock", "em uso"]) {
+  for (const marker of ["b22-faixa", "pat-kpi pat-kpi--clickable", "Vistorias em andamento", "usam este checklist agora", "Versão publicada", "Campos travados", "7 de 7", "ckb-ed-field-lock", "em uso"]) {
     assertMarker(travado, marker, "B · travado");
   }
   assert.equal((travado.match(/pat-kpi pat-kpi--clickable/g) ?? []).length, 3);
   assert.match(visible(travado), /v4/);
-  assert.doesNotMatch(travado, /Ver execuções deste modelo/, "a B não tem o link (E3b-18)");
+  assert.doesNotMatch(travado, /Ver vistorias/, "a B não tem o link (E3b-18)");
   assert.doesNotMatch(visible(travado), /versões no histórico|OS-\d+|há \d+ min/, "nada de lista ou série que o servidor não dá (D-007)");
 
   const campos = await renderEditor({ appearance: "B", block: "campos" });
   for (const marker of [
     "O que muda agora",
-    "Nome do modelo, descrição e nomes de seção",
+    "Nome do checklist, descrição e nomes de seção",
     "Pergunta e texto de ajuda de cada campo",
     "Obrigatório, mínimo de fotos, opções, tipos de veículo e de avaria",
     "Adicionar, remover, reordenar ou duplicar campo",
-    "Tipo do modelo e voltar a rascunho",
+    "Tipo do checklist e voltar a rascunho",
     "pat-ab-table",
   ]) {
     assertMarker(campos, marker, "B · campos");
@@ -518,9 +520,9 @@ test("CE-30 B · Analítica — três blocos com números reais, nada fabricado 
 
   const conflito = await renderEditor({ appearance: "B", checklist: modelo({ activeRuns: 0 }), conflict: { latest: outraPessoa() } });
   assert.match(conflito, /class="ckb-ed-blockbar" role="alert"/);
-  assert.match(visible(conflito), /Outra pessoa alterou este modelo às \d{2}:\d{2}, depois que você o abriu \(\d{2}:\d{2}\)\s*\.\s*1 diferença\s*:\s*“Fotos das 4 laterais e do painel” — pergunta\./);
+  assert.match(visible(conflito), /Outra pessoa alterou este checklist às \d{2}:\d{2}, depois que você o abriu \(\d{2}:\d{2}\)\s*\.\s*1 diferença\s*:\s*“Fotos das 4 laterais e do painel” — pergunta\./);
   assert.doesNotMatch(conflito, /ckb-ed-modal-overlay/, "na B não há diálogo");
-  assertMarker(conflito, "Recarregar o modelo", "B · conflito");
+  assertMarker(conflito, "Recarregar o checklist", "B · conflito");
   assertMarker(conflito, "Sobrescrever mesmo assim", "B · conflito");
 });
 
@@ -528,7 +530,7 @@ test("CE-30 C · Painel de impacto — 'Em uso agora', paleta compacta e 'Salvo 
   const travado = await renderEditor({ appearance: "C", selectedKey: "campo_3" });
   for (const marker of [
     "Em uso agora",
-    "vistorias em andamento usam este modelo",
+    "vistorias em andamento usam este checklist",
     "c22-lista",
     "podem mudar agora",
     "Adicionar, remover, reordenar ou duplicar campo",
@@ -537,7 +539,7 @@ test("CE-30 C · Painel de impacto — 'Em uso agora', paleta compacta e 'Salvo 
     "Somente textos",
     "ckb-ed-col--compact",
     "ckb-ed-pal-item--compact",
-    "Ver execuções deste modelo",
+    "Ver vistorias",
   ]) {
     assertMarker(travado, marker, "C · travado");
   }
@@ -546,7 +548,7 @@ test("CE-30 C · Painel de impacto — 'Em uso agora', paleta compacta e 'Salvo 
   assert.doesNotMatch(travado, /class="ckb-ed-blockbar"/, "a C explica no painel, sem faixa");
 
   const conflito = await renderEditor({ appearance: "C", checklist: modelo({ activeRuns: 0 }), conflict: { latest: outraPessoa() } });
-  for (const marker of ["c22-cmp", "Salvo", "Seu (não salvo)", "Recarregar o modelo", "Sobrescrever mesmo assim"]) {
+  for (const marker of ["c22-cmp", "Salvo", "Seu (não salvo)", "Recarregar o checklist", "Sobrescrever mesmo assim"]) {
     assertMarker(conflito, marker, "C · conflito");
   }
   assert.ok(REFERENCE.includes(".c22-cmp .v.dif"), "a referência marca a diferença com .v.dif");
@@ -577,7 +579,7 @@ test("CE-31/E3b-06: o mock devolve activeRuns contado, recusa token defasado e r
   const free = await mock.getMockTenantChecklist("chk_towing_delivery");
   assert.equal(free.activeRuns, 0);
   const inUse = await mock.getMockTenantChecklist(mock.MOCK_CHECKLIST_IN_USE_ID);
-  assert.equal(inUse.activeRuns, 2, "o modelo de demonstração nasce com 2 vistorias em andamento");
+  assert.equal(inUse.activeRuns, 2, "o checklist de demonstração nasce com 2 vistorias em andamento");
 
   await assert.rejects(mock.updateMockTenantChecklist(free.id, { expectedUpdatedAt: "2020-01-01T00:00:00.000Z", name: "X" }), (error: unknown) =>
     (error as { reason?: string }).reason === "template_changed_since_read");
@@ -626,7 +628,7 @@ test("CE-32: os 2 estados × 3 aparências sem termo técnico; a frase das visto
   ]) {
     assert.doesNotMatch(phrase, /vers[ãa]o/i, phrase);
   }
-  assert.equal(model.editorLockPanelSub(lock), "4 vistorias em andamento usam este modelo");
+  assert.equal(model.editorLockPanelSub(lock), "4 vistorias em andamento usam este checklist");
 });
 
 test("E3b-16: o selo da versão segue a situação real do modelo (publicada · inativo · rascunho)", async () => {
@@ -644,10 +646,10 @@ test("E3b-17: a confirmação de inativar segue o molde do 'Sair sem salvar?' e 
   const html = renderToString(<InactivateConfirmDialog activeRuns={4} onCancel={() => {}} onConfirm={() => {}} />);
   assert.match(html, /role="dialog"/);
   assert.match(html, /aria-modal="true"/);
-  assert.match(html, /Inativar este modelo\?/);
-  assert.match(visible(html), /As novas ordens deixam de usar o modelo\. Quem está no campo termina: as 4 vistorias em andamento continuam com este modelo\./);
+  assert.match(html, /Inativar este checklist\?/);
+  assert.match(visible(html), /As novas ordens deixam de usar o checklist\. Quem está no campo termina: as 4 vistorias em andamento continuam com este checklist\./);
   assert.match(html, /autofocus=""[^>]*>Continuar editando</);
-  assert.match(html, /ckb-ed-modal-btn--danger[^>]*>Inativar modelo</);
+  assert.match(html, /ckb-ed-modal-btn--danger[^>]*>Inativar checklist</);
 });
 
 // ── E3b-08 — o 409 do publicar passa pela mesma apresentação (critério de FORMA, declarado) ───────
@@ -659,7 +661,7 @@ test("E3b-08 (forma): salvar, publicar e inativar/reativar levam o erro ao mesmo
   for (const gesture of ["save", "publish", "status"]) {
     assert.ok(source.includes(`await handleWriteError(error, "${gesture}"`), gesture);
   }
-  assert.doesNotMatch(source, /showToast\(error instanceof Error \? error\.message : "Falha ao publicar o modelo\."/);
+  assert.doesNotMatch(source, /showToast\(error instanceof Error \? error\.message : "Falha ao publicar o checklist\."/);
 });
 
 // ── E4-08 (C3-01) — a fiação dos três gestos (critério de FORMA, declarado) ──────────────────────────────
@@ -696,9 +698,9 @@ test("C3-01 (forma): Inativar só depois do diálogo; Sobrescrever relê antes d
   const overwrite = fn("handleOverwriteConflict");
   const reread = overwrite.indexOf("await readLatestChecklist(checklist.id)");
   const persist = overwrite.indexOf("persistDraft({ base: fresh })");
-  assert.ok(reread >= 0, "(b) handleOverwriteConflict não relê o modelo");
+  assert.ok(reread >= 0, "(b) handleOverwriteConflict não relê o checklist");
   assert.ok(persist > reread, "(b) handleOverwriteConflict grava antes de reler (ou sem a base recém-lida)");
-  assert.ok(!/fresh\s*=\s*checklist\b/.test(overwrite), "(b) handleOverwriteConflict usa o modelo da tela como base");
+  assert.ok(!/fresh\s*=\s*checklist\b/.test(overwrite), "(b) handleOverwriteConflict usa o checklist da tela como base");
 
   // (c) Releitura que falha (`unknown`) trava como não confirmado.
   const writeError = fn("handleWriteError");

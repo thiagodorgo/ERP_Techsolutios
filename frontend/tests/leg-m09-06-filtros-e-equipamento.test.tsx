@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -49,6 +50,8 @@ type Options = { permissions: readonly string[]; path?: string; detail?: Record<
 async function mount(Page: () => React.ReactElement, { permissions, path = "/", detail = {}, scopesStatus = 200, patch }: Options) {
   const calls: { method: string; url: URL; body?: Record<string, unknown> }[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const menuResponse = fixtureMenuResponse(input, init?.method);
+    if (menuResponse) return menuResponse;
     const url = new URL(`http://x${String(input).replace(/^.*\/api\/v1/, "")}`);
     const method = init?.method ?? "GET";
     calls.push({ method, url, ...(init?.body ? { body: JSON.parse(String(init.body)) as Record<string, unknown> } : {}) });
@@ -70,7 +73,7 @@ async function mount(Page: () => React.ReactElement, { permissions, path = "/", 
 
   dom.storage.clear();
   const session = mockSessionForEmail("gestor.web@techsolutions.example");
-  setStoredAuthSession({ ...session, user: { ...session.user, permissions: [...permissions], backendRoles: ["operator"] } });
+  setStoredAuthSession({ ...session, tenant: { ...session.tenant!, id: "org-1" }, user: { ...session.user, permissions: [...permissions], backendRoles: ["operator"] } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Gestor Operacional", permissions, enabledModules: ["patios"], scope: "tenant" }));
   let search = "";
   const Probe = () => { search = useLocation().search; return null; };

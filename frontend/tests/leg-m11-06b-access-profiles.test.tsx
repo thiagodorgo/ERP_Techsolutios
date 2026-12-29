@@ -146,6 +146,9 @@ test("T-10 (A-1): toda classe pat-* da tela existe no CSS, todo token var(--) ex
   const html = render();
   assert.match(html, /class="pat-kpi-row pat-kpi-row--4"/);
   assert.match(html, /class="pat-os-tabs"/);
+  // Uma fileira só (a visão da tela); o tipo de perfil é filtro.
+  assert.equal(html.match(/role="tablist"/g)?.length, 1);
+  assert.match(html, /<select[^>]*>[\s\S]*Perfis principais \d+/);
 });
 
 test("T-11 (A-2): o bloco clicável filtra, publica aria-pressed e o chip acima da lista sai com um clique", () => {

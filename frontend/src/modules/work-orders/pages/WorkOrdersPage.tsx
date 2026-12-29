@@ -1,5 +1,5 @@
 import { Download, Filter, Plus } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { FilterChip } from "../../../components/patterns";
@@ -15,6 +15,9 @@ import { countActiveFilters, EMPTY_LIST_FILTERS, toApiFilters, type WorkOrdersLi
 import { runAdvance, runRevokeConfirm, runRevokeDiscovery, type RevokeTarget } from "../work-orders-row.handlers";
 import { listStatusKind } from "../work-orders.state";
 import { useWorkOrders } from "../useWorkOrders";
+import { usePaletteSource } from "../../../components/command-palette/sources";
+import { findWorkOrdersForPalette, workOrderPaletteLabel } from "../work-orders-palette";
+import { listWorkOrdersFromApi } from "../work-orders.service";
 import { useBillingPending, useYardPendingCount } from "../useWorkOrderYardOptions";
 import type { WorkOrderListItem } from "../work-orders.types";
 import { BillingPendingBlock, filterWorkOrderList, readTab, targetDef, YardPendingBlock } from "./views/work-orders.shared";
@@ -78,6 +81,7 @@ export function WorkOrdersPage() {
   const [revokeBusy, setRevokeBusy] = useState(false);
   const [revokeError, setRevokeError] = useState<string | null>(null);
   const [focusRowId, setFocusRowId] = useState<string | null>(null);
+  const openDetailRef = useRef<(id: string) => void>(() => undefined);
 
   const setBusy = useCallback((id: string, value: boolean) => setRowBusy((m) => ({ ...m, [id]: value })), []);
   const setError = useCallback((id: string, value: string | null) => setRowError((m) => ({ ...m, [id]: value })), []);
@@ -216,6 +220,19 @@ export function WorkOrdersPage() {
     if (openWindow) writeState({ ...state, openId: id });
     else navigate(`/work-orders/${id}`);
   };
+
+  // Busca da barra lateral com a tela aberta: acha a OS por código, cliente ou placa e abre o detalhe dela.
+  const paletteSource = useCallback(
+    async (query: string) =>
+      (await findWorkOrdersForPalette(query, allItems, (search) => listWorkOrdersFromApi(context, { search }))).map((order) => ({
+        id: order.id,
+        label: workOrderPaletteLabel(order),
+        open: () => openDetailRef.current(order.id),
+      })),
+    [allItems, context],
+  );
+  usePaletteSource(status === "forbidden" ? null : paletteSource);
+  openDetailRef.current = openDetail;
 
   const model: WorkOrdersViewModel = {
     items,

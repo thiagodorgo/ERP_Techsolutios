@@ -838,7 +838,7 @@ test("T-COMPOSICAO — WorkOrderService montado SEM o resolver recusa toda troca
   const ator = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: resolvePermissionsForRoles(["manager"]) } as never;
 
   const semResolver = new WorkOrderService(new InMemoryWorkOrderRepository(), {});
-  const os1 = await semResolver.create(ator, { title: "fail-closed" });
+  const os1 = await semResolver.create(ator, { title: "fail-closed", serviceDetails: { is_vehicle: false } });
   await semResolver.assign(ator, os1.id, { operatorId: randomUUID() }); // sem técnico: não há troca
   await assert.rejects(semResolver.assign(ator, os1.id, { operatorId: randomUUID() }), (e: any) => e.statusCode === 409 && e.reason === "technician_change_requires_authorization");
   await assert.rejects(
@@ -847,7 +847,7 @@ test("T-COMPOSICAO — WorkOrderService montado SEM o resolver recusa toda troca
   );
 
   const comResolver = new WorkOrderService(new InMemoryWorkOrderRepository(), { hasActiveDispatchAtSite: async () => false });
-  const os2 = await comResolver.create(ator, { title: "controle" });
+  const os2 = await comResolver.create(ator, { title: "controle", serviceDetails: { is_vehicle: false } });
   await comResolver.assign(ator, os2.id, { operatorId: randomUUID() });
   const novo = randomUUID();
   const trocada = await comResolver.assign(ator, os2.id, { operatorId: novo });
@@ -955,7 +955,7 @@ for (const papel of ["tenant_admin", "manager"] as const) {
         if (caso === "inexistente") {
           workOrderId = randomUUID();
         } else if (caso === "de outra organização") {
-          const criada = await ctx.req("/api/v1/work-orders", { method: "POST", headers: ctx.h(seed.tecnicoX, "manager", seed.tenantB), body: { title: "OS da outra organização" } });
+          const criada = await ctx.req("/api/v1/work-orders", { method: "POST", headers: ctx.h(seed.tecnicoX, "manager", seed.tenantB), body: { service_details: { is_vehicle: false }, title: "OS da outra organização" } });
           assert.equal(criada.status, 201, JSON.stringify(criada.body));
           workOrderId = criada.body.data.id as string;
         } else {
@@ -1207,7 +1207,7 @@ async function withApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
     const criada = await req("/api/v1/work-orders", {
       method: "POST",
       headers: hGestor,
-      body: { title: "OS 07c-b1", service_details: { plate: PLACA_ARNES }, ...extra },
+      body: { title: "OS 07c-b1", service_details: { is_vehicle: true, plate: PLACA_ARNES }, ...extra },
     });
     assert.equal(criada.status, 201, JSON.stringify(criada.body));
     return criada.body.data.id as string;

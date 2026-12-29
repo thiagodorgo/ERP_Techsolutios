@@ -58,6 +58,7 @@ export const PORTAL_ACTIONS = [
   "PAYER_RECORDED",
   // B-LEG-M10-02a (aditivo): a autoridade confirma a chegada do guincho. CHECK na migração 20270110135500.
   "REMOVAL_ARRIVAL_CONFIRMED",
+  "REMOVAL_CALLS_LISTED",
 ] as const;
 export type PortalAction = (typeof PORTAL_ACTIONS)[number];
 

@@ -18,15 +18,17 @@ import {
 } from "../src/modules/impound-payments/impound-payment.service.js";
 import {
   PAYMENT_METHODS,
+  type ImpoundLedgerInputsPort,
   type ImpoundPaymentActorContext,
   type PaymentConnectionPort,
 } from "../src/modules/impound-payments/impound-payment.types.js";
+import { calculatePayoutPlan } from "../src/modules/payouts/payout-allocation.engine.js";
 
 // B-LEG-M03-05a — fatia 05a (domínio + banco da cobrança on-line da taxa de pátio). Ambiente [SB]: tudo em memória.
 // Alvos do plano §Tabela de entrega: T-01 (M-01), T-02 (M-06), T-05 (M-03), T-08 parcial (sem leitor → 503),
 // T-16 (devido zero) e T-17 (M-04). Idempotência: (tenant, ator, client_action_id) espelha o fluxo 017.
 
-test("G-01 · a composição de produção recusa reemissão sem cancelar a cobrança anterior", async () => {
+test("G-01 · Prisma só cancela o Checkout anterior e reemite com o canal ligado", async () => {
   const repository = fakeRepository(IN_RELEASE);
   const user = actor(randomUUID());
   const processId = randomUUID();
@@ -39,7 +41,7 @@ test("G-01 · a composição de produção recusa reemissão sem cancelar a cobr
   };
   const makeService = (ports: ImpoundPaymentPorts = {}) => new ImpoundPaymentService(
     repository, connection, OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS,
-    undefined, undefined, undefined, ports.resolveCancellation,
+    LEDGER, undefined, undefined, ports.resolveCancellation,
   );
   const original = await makeService().create(user, processId, { ...BODY, methods: ["pix"] });
   const previous = { ...original, externalChargeId: "cs_test" };
@@ -53,26 +55,36 @@ test("G-01 · a composição de produção recusa reemissão sem cancelar a cobr
   const compiled = ts.transpileModule(factory.getText(source), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  const build = new Function("require", "buildPrismaImpoundPaymentService", compiled + String.fromCharCode(10) + "return createPrismaImpoundPaymentService();");
+  const flags = { BILLING_PROVIDERS_ENABLED: false };
+  const build = new Function("require", "buildPrismaImpoundPaymentService", "env", compiled + String.fromCharCode(10) + "return createPrismaImpoundPaymentService();");
   let providerCalls = 0;
   let cancelled = false;
+  const createPrismaImpoundLedgerInputs = () => LEDGER;
   const service: ImpoundPaymentService = await build((specifier: string) => {
     if (specifier === "../../database/prisma.js") return { prisma: {} };
+    if (specifier === "./impound-payment-ledger-inputs.prisma.js") return { createPrismaImpoundLedgerInputs };
     assert.equal(specifier, "../subscription-billing/outbox/channel.runtime.js");
     return {
-      resolvePatioReissueCancellation: async () => ({
-        getCharge: async () => {
-          providerCalls++;
-          return { status: cancelled ? "cancelled" : "pending", paidCents: 0, raw: {} };
-        },
-        cancelCharge: async (chargeId: string) => {
-          providerCalls++;
-          cancelled = true;
-          return { chargeId, status: "cancelled" };
-        },
-      }),
+      resolvePatioReissueCancellation: async (intent: typeof previous) => {
+        assert.equal(intent.id, previous.id);
+        assert.equal(intent.externalChargeId, previous.externalChargeId);
+        return {
+          getCharge: async () => {
+            providerCalls++;
+            return { status: cancelled ? "cancelled" : "pending", paidCents: 0, raw: {} };
+          },
+          cancelCharge: async (chargeId: string) => {
+            providerCalls++;
+            cancelled = true;
+            return { chargeId, status: "cancelled" };
+          },
+        };
+      },
     };
-  }, (_client: unknown, ports: ImpoundPaymentPorts) => makeService(ports));
+  }, (_client: unknown, ports: ImpoundPaymentPorts) => {
+    assert.equal(ports.ledgerInputsInTransaction, createPrismaImpoundLedgerInputs, "a composição lê o livro na transação");
+    return makeService(ports);
+  }, flags);
 
   const reissue = (body: typeof BODY & { intentId: string; clientActionId: string }) =>
     service.create(user, processId, { ...body, methods: ["pix"] }, true);
@@ -82,6 +94,12 @@ test("G-01 · a composição de produção recusa reemissão sem cancelar a cobr
   assert.deepEqual(repository.allIntentsForTests(), [previous]);
   assert.equal(repository.outboxForTests().length, 1);
   assert.equal(providerCalls, 0);
+  flags.BILLING_PROVIDERS_ENABLED = true;
+  const replacement = await reissue({ ...BODY, intentId: previous.id, clientActionId: "reemitir" });
+  assert.notEqual(replacement.id, previous.id);
+  assert.equal(cancelled, true);
+  assert.deepEqual(repository.allIntentsForTests().map(row => row.status), ["cancelled", "pending"]);
+  assert.equal(repository.outboxForTests().length, 2);
 });
 
 
@@ -95,7 +113,7 @@ test("T-04 · Stripe confirma antes da troca, serializa pedidos e preserva hist�
   const service = new ImpoundPaymentService(repository, {
     resolve: async tenantId => ({ ok: true, provider: "stripe", methods: PAYMENT_METHODS,
       account: { scope: "organization", connectionId, ownerTenantId: tenantId } }),
-  }, OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS, undefined, undefined, undefined, async () => ({
+  }, OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS, LEDGER, undefined, undefined, async () => ({
     async getCharge() {
       calls++;
       return { status: mode === "confirmed" ? "cancelled" : "pending", paidCents: 0, raw: {} };
@@ -140,6 +158,52 @@ test("T-04 · Stripe confirma antes da troca, serializa pedidos e preserva hist�
   assert.deepEqual(repository.allIntentsForTests().map(row => row.status), ["cancelled", "pending"]);
   assert.equal(repository.outboxForTests().length, 2);
   assert.deepEqual(repository.allRefsForTests().map(ref => ref.watch), ["none", "open"]);
+});
+
+test("T-04 · fila durável recusa a substituta sem livro antes do cancelamento", async () => {
+  const repository = fakeRepository(IN_RELEASE);
+  const actorContext = actor(randomUUID());
+  const processId = randomUUID();
+  const connectionId = randomUUID();
+  const { assertDurableLedger } = await import("../src/modules/impound-payments/impound-payment-prisma.repository.js");
+  const original = { ...BODY, methods: ["pix"] };
+  const connection: PaymentConnectionPort = {
+    resolve: async tenantId => ({
+      ok: true, provider: "stripe", methods: PAYMENT_METHODS,
+      account: { scope: "organization", ownerTenantId: tenantId, connectionId },
+    }),
+  };
+  let providerCalls = 0;
+  const service = new ImpoundPaymentService(
+    repository, connection, OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS,
+    undefined, undefined, undefined, async () => {
+      providerCalls++;
+      return {
+        getCharge: async () => ({ status: "pending", raw: {} }),
+        cancelCharge: async chargeId => ({ chargeId, status: "cancelled" }),
+      };
+    },
+  );
+  const prior = { ...await service.create(actorContext, processId, original), externalChargeId: "cs_previous" };
+  repository.seedIntentForTests(prior);
+  const lock = repository.withProcessLock.bind(repository);
+  repository.withProcessLock = (tenant, process, work) => lock(tenant, process, scope => work({
+    ...scope,
+    validateEnqueue: assertDurableLedger,
+    async enqueue(line) {
+      assertDurableLedger(line.ledgers);
+      await scope.enqueue(line);
+    },
+  }));
+  const refs = repository.allRefsForTests();
+  await assert.rejects(service.create(actorContext, processId, {
+    ...original, intentId: prior.id, clientActionId: "missing-ledger",
+  }, true), { statusCode: 422, reason: "ledger_inputs_unset" });
+  assert.throws(() => assertDurableLedger([]), { statusCode: 422, reason: "channel_disabled" }, "a fila durável segue recusando linha sem livro");
+  assert.equal(providerCalls, 0);
+  assert.deepEqual(repository.allIntentsForTests(), [prior]);
+  assert.deepEqual(repository.allRefsForTests(), refs);
+  assert.equal(repository.outboxForTests().length, 1);
 });
 
 test("T-04 · livro recusado preserva a cobrança no provedor e no ERP", async () => {
@@ -214,7 +278,8 @@ for (const failure of ["after_expire", "confirmation", "queue", "paid_in_race"] 
     repository.withProcessLock = (tenant, process, work) => lock(tenant, process, scope => work({
       ...scope,
       async enqueue(line) {
-        if (inject && failure === "queue") {
+        // A gravação é ensaiada antes de falar com o provedor; a falha aqui é a da gravação real, depois do cancelamento.
+        if (inject && failure === "queue" && remote === "cancelled") {
           inject = false;
           throw new Error("queue unavailable");
         }
@@ -224,7 +289,7 @@ for (const failure of ["after_expire", "confirmation", "queue", "paid_in_race"] 
     const service = new ImpoundPaymentService(repository, {
       resolve: async tenantId => ({ ok: true, provider: "stripe", methods: PAYMENT_METHODS,
         account: { scope: "organization", connectionId, ownerTenantId: tenantId } }),
-    }, OPEN, () => now, ORGANIZATION_SCOPE_READER, ORG_PROCESS, undefined, undefined, undefined, async () => port);
+    }, OPEN, () => now, ORGANIZATION_SCOPE_READER, ORG_PROCESS, LEDGER, undefined, undefined, async () => port);
     const original = await service.create(user, processId, { ...BODY, methods: ["pix"] });
     repository.seedIntentForTests({ ...original, externalChargeId: "cs_test" });
     const issue = () => service.create(user, processId, {
@@ -268,6 +333,37 @@ const CPF = "529.982.247-25";
 const BODY = { payerName: "Maria da Silva", payerDocument: CPF };
 const OPEN = { isEnabled: async () => true };
 const ORG_PROCESS: ImpoundProcessScopePort = { get: async () => ({}) };
+// O livro da cobrança: a reemissão só troca a cobrança quando o rateio está resolvido.
+const LEDGER: ImpoundLedgerInputsPort = {
+  async resolve(input) {
+    const plan = calculatePayoutPlan({
+      serviceDueCents: BigInt(input.serviceDueCents), gatewayFeeCents: 0n, invoiceRate: "20", municipalRate: "0",
+      platformMarginRate: "2.5", yardActive: true, profileShares: [], rule: null,
+    });
+    const managerAmountCents = Number(plan.allocations.reduce((sum, part) => part.kind === "RESIDUAL" ? sum + part.amountCents : sum, 0n));
+    return {
+      ok: true,
+      payout: { yardActive: true, rule: null, plan },
+      value: {
+        yardId: input.yardId,
+        serviceDueCents: input.serviceDueCents,
+        platformMarginPercentage: "2.5",
+        yardAmountCents: input.serviceDueCents - managerAmountCents,
+        managerAmountCents,
+        yardRecipientRef: "yard:server",
+        managerRecipientRef: "manager:server",
+        platformRecipientRef: "PLATFORM_MARGIN",
+        tariff: {
+          id: "3f0c1b52-6b1e-4c7a-9d53-0a4f5b8f2c11", provider: "stripe", currency: "BRL", paymentMethod: "pix",
+          cardRegion: "not_applicable", installmentCount: 0, fixedFeeCents: 100, percentageRateMicros: 0,
+          calculationRule: "gross_up_minimum_net_v1", effectiveFrom: new Date("2026-01-01T00:00:00.000Z"),
+          createdBy: null, createdAt: new Date("2026-01-01T00:00:00.000Z"),
+        },
+        chargeBusinessAt: input.at,
+      },
+    };
+  },
+};
 
 function actor(tenantId: string): ImpoundPaymentActorContext {
   return { tenantId, userId: randomUUID(), roles: ["manager"], permissions: [] };

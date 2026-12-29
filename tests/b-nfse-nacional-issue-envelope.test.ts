@@ -3,6 +3,7 @@ import test from "node:test";
 import { gunzipSync, gzipSync } from "node:zlib";
 
 import type { FiscalDocument } from "../src/modules/fiscal/fiscal-document.types.js";
+import { NfseDispatchClosedError } from "../src/modules/fiscal/nfse-issuer.port.js";
 import { NationalNfseIssuer } from "../src/modules/fiscal/providers/national/national-nfse.issuer.js";
 import { NationalNfseAdapter } from "../src/modules/fiscal/providers/national/national-nfse.adapter.js";
 import {
@@ -763,14 +764,21 @@ test("[CA-02] porta de emissão assina a DPS reservada e bloqueia alteração do
     assert.match(xmlSent, /<vServ>10\.00<\/vServ>/);
     return new Response(null, { status: 503 });
   });
+  let resolutions = 0;
+  let signatures = 0;
+  let channelOpen = true;
+  let closeDuringResolution = false;
   const issuer = new NationalNfseIssuer({
     async resolveDps(reserved) {
+      resolutions += 1;
+      if (closeDuringResolution) channelOpen = false;
       assert.equal(reserved, document);
       return {
         client, environment: "1", applicationVersion: "fixture", nationalTaxCode: "010101",
         issuer: { documentType: "CNPJ", documentKey: "00000000000001", taxRegime: { simplesNacional: "1", specialRegime: "0" } },
         signer: {
           async signDps({ xml: signable, dpsId }) {
+            signatures += 1;
             assert.equal(dpsId, id);
             const payload = alterValue ? signable.replace("<vServ>10.00", "<vServ>90.00") : signable;
             return payload.replace("</DPS>", signed + "</DPS>");
@@ -786,6 +794,24 @@ test("[CA-02] porta de emissão assina a DPS reservada e bloqueia alteração do
     recipient: document.recipientSnapshot,
     service: { ...document.serviceSnapshot, municipalServiceCode: "0101" },
   };
+  const assertOpen = async () => {
+    if (!channelOpen) throw new NfseDispatchClosedError();
+  };
+  channelOpen = false;
+  await assert.rejects(issuer.issue(request, document, assertOpen), { code: "nfse_dispatch_closed" });
+  await assert.rejects(issuer.lookupNationalDps(id, document, assertOpen), { code: "nfse_dispatch_closed" });
+  assert.equal(resolutions, 0);
+  assert.equal(signatures, 0);
+
+  channelOpen = true;
+  closeDuringResolution = true;
+  await assert.rejects(issuer.issue(request, document, assertOpen), { code: "nfse_dispatch_closed" });
+  assert.equal(resolutions, 1);
+  assert.equal(signatures, 0);
+  assert.deepEqual(calls, []);
+
+  channelOpen = true;
+  closeDuringResolution = false;
   assert.equal((await issuer.issue(request, document)).kind, "unknown");
   assert.deepEqual(calls, ["POST"]);
   alterValue = true;

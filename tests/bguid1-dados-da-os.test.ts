@@ -102,9 +102,15 @@ async function withApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
     h,
     req,
     async osDoTecnico(corpo = {}) {
-      const criada = await req("/api/v1/work-orders", { method: "POST", headers: hGestor, body: { title: "OS GUI-D1", ...corpo } });
+      const details = (corpo as { service_details?: object }).service_details;
+      const criada = await req("/api/v1/work-orders", { method: "POST", headers: hGestor, body: { title: "OS GUI-D1", ...corpo, service_details: { is_vehicle: true, plate: "ABC1D23" } } });
       assert.equal(criada.status, 201, JSON.stringify(criada.body));
       const id = criada.body.data.id as string;
+      // Dados antigos, inclusive placas que a criação atual recusa.
+      const saved = await workOrders.getMemoryWorkOrderRepositoryForTests().update({
+        tenantId: tenantA.id, workOrderId: id, serviceDetails: details ?? {},
+      } as never);
+      assert.ok(saved);
       const despacho = await req("/api/v1/operations/dispatches", {
         method: "POST",
         headers: hGestor,
@@ -189,7 +195,7 @@ const CHAVES_DE_HOJE = [
   "checkinPlateTail",
   "serviceKind",
 ];
-const CHAVES_NOVAS = ["destinationAddress", "destinationLatitude", "destinationLongitude", "attendedVehicle", "yardId", "yardName"];
+const CHAVES_NOVAS = ["billingStatus", "destinationAddress", "destinationLatitude", "destinationLongitude", "attendedVehicle", "yardId", "yardName"];
 
 const OS_COMPLETA = {
   customerName: "Cliente GUI-D1",
@@ -233,7 +239,7 @@ test("D1 — a lista do técnico traz destino, veículo atendido, prazo e coleta
     const { porId } = await ctx.listaDoTecnico();
     const item = porId.get(completa);
     assert.ok(item);
-    assert.deepEqual(Object.keys(item).sort(), [...CHAVES_DE_HOJE, ...CHAVES_NOVAS, "billingStatus"].sort(),
+    assert.deepEqual(Object.keys(item).sort(), [...CHAVES_DE_HOJE, ...CHAVES_NOVAS].sort(),
       "o item tem as chaves da lista do técnico e a situação de faturamento autorizada");
     assert.equal(item.billingStatus, "not_invoiced");
     assert.equal(item.destinationAddress, OS_COMPLETA.destinationAddress);
@@ -374,7 +380,7 @@ test("D3b — sem placa/veículo/cor → null; vehicle:2019 e color:true → nul
   await withApi(async (ctx) => {
     const semNada = await ctx.osDoTecnico({});
     const soNaoTexto = await ctx.osDoTecnico({ service_details: { vehicle: 2019, color: true } });
-    const comPlacaNaoTexto = await ctx.osDoTecnico({ service_details: { plate: PLACA, vehicle: 2019, color: true } });
+    const comPlacaNaoTexto = await ctx.osDoTecnico({ service_details: { is_vehicle: true, plate: PLACA, vehicle: 2019, color: true } });
     const aparado = await ctx.osDoTecnico({ service_details: { vehicle: "  Onix  " } });
     const { porId } = await ctx.listaDoTecnico();
     assert.equal(porId.get(semNada)?.attendedVehicle, null);
@@ -430,7 +436,7 @@ test("D3c — a placa no modelo ou na cor anula o campo (regra do check-in + dob
 // ------------------------------------------------------------------------------------------------
 test("D3d — OS com placa e sem destino: destinationAddress null e o fim da placa não chega por outro campo do item", async () => {
   await withApi(async (ctx) => {
-    const id = await ctx.osDoTecnico({ serviceAddress: "Rua Só Coleta, 2", service_details: { plate: PLACA, vehicle: "Onix", color: "Prata" } });
+    const id = await ctx.osDoTecnico({ serviceAddress: "Rua Só Coleta, 2", service_details: { is_vehicle: true, plate: PLACA, vehicle: "Onix", color: "Prata" } });
     const { porId } = await ctx.listaDoTecnico();
     const item = porId.get(id);
     assert.ok(item, "a OS não veio na lista do técnico");

@@ -184,19 +184,23 @@ export function toChecklistRunAnswerDto(answer: ChecklistRunAnswer) {
   };
 }
 
-export function toChecklistAttachmentDto(attachment: ChecklistAttachment) {
-  const hasManagedStorage =
-    typeof attachment.metadata.storageKey === "string" &&
-    (attachment.metadata.storageProvider === "local" ||
-      attachment.metadata.storageProvider === "s3" ||
-      attachment.metadata.storageDriver === "local" ||
-      attachment.metadata.storageDriver === "s3");
+/** O arquivo está guardado aqui e a rota de download o serve; senão só há o registro. */
+export function hasManagedAttachmentStorage({ metadata }: Pick<ChecklistAttachment, "metadata">): boolean {
+  return (
+    typeof metadata.storageKey === "string" &&
+    (metadata.storageProvider === "local" ||
+      metadata.storageProvider === "s3" ||
+      metadata.storageDriver === "local" ||
+      metadata.storageDriver === "s3")
+  );
+}
 
+export function toChecklistAttachmentDto(attachment: ChecklistAttachment) {
   return {
     id: attachment.id,
     runId: attachment.runId,
     componentId: attachment.componentId,
-    fileUrl: hasManagedStorage
+    fileUrl: hasManagedAttachmentStorage(attachment)
       ? `/api/v1/mobile/checklist-runs/${encodeURIComponent(attachment.runId)}/attachments/${encodeURIComponent(attachment.id)}/download`
       : attachment.fileUrl,
     fileName: attachment.fileName ?? null,

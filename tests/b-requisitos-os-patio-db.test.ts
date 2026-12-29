@@ -86,7 +86,7 @@ if (!databaseUrl) {
     const fora = await patio(outraOrg, await insertFilialSql(h.admin, outraOrg), "Pátio de fora");
     const [unidade1, unidade2] = [await unidade("Unidade 1", p1), await unidade("Unidade 2", p2)];
     const [unidadeSemPatio, unidadeInativa] = [await unidade("Unidade sem pátio", null), await unidade("Unidade de pátio desativado", inativo)];
-    const catalogo = (await h.admin.serviceCatalog.create({ data: { tenant_id: org, name: "Remoção sintética" } })).id;
+    const catalogo = (await h.admin.serviceCatalog.create({ data: { tenant_id: org, name: "Remoção sintética", is_vehicle_service: true } })).id;
     const credencial = (
       await h.admin.authorityCredential.create({
         data: { tenant_id: org, username: `orgao-${randomUUID().slice(0, 8)}`, authority_name: "Órgão sintético", password_hash: "sintetico" },
@@ -107,7 +107,7 @@ if (!databaseUrl) {
     const r = await requestJson(m.h.baseUrl, `/api/v1${caminho}`, { method, headers: quem.headers, ...(body === undefined ? {} : { body }) } as never);
     return { status: r.status, body: r.body };
   };
-  const criar = (m: Mundo, quem: Pessoa, body: Record<string, unknown> = {}) => chamar(m, quem, "POST", "/work-orders", { title: "Remoção sintética", ...body });
+  const criar = (m: Mundo, quem: Pessoa, body: Record<string, unknown> = {}) => chamar(m, quem, "POST", "/work-orders", { service_details: { is_vehicle: false }, title: "Remoção sintética", ...body });
   const recusa = (r: Resposta) => [r.status, r.body.error?.reason];
   const contar = (m: Mundo) => m.h.admin.workOrder.count({ where: { tenant_id: m.org } });
   const patioGravado = async (m: Mundo, id: string) => (await m.h.admin.workOrder.findUniqueOrThrow({ where: { id }, select: { yard_id: true } })).yard_id;
@@ -121,7 +121,7 @@ if (!databaseUrl) {
     (
       await m.h.admin.workOrder.create({
         data: {
-          tenant_id: m.org, code: `ANT-${randomUUID().slice(0, 8)}`, title: dados.titulo ?? "OS de antes",
+          tenant_id: m.org, code: `ANT-${randomUUID().slice(0, 8)}`, title: dados.titulo ?? "OS de antes", service_details: { is_vehicle: false },
           authority_unit_id: dados.unidade ?? null, yard_id: dados.patio ?? null,
         },
       })
@@ -133,7 +133,7 @@ if (!databaseUrl) {
   const RASCUNHO = { status: "draft", created_work_order_id: null };
 
   type Envio = { client_action_id: string; type: string; payload: Record<string, unknown> };
-  const envio = (id: string, payload: Record<string, unknown> = {}): Envio => ({ client_action_id: id, type: "work_order.create", payload: { title: "OS do app", ...payload } });
+  const envio = (id: string, payload: Record<string, unknown> = {}): Envio => ({ client_action_id: id, type: "work_order.create", payload: { title: "OS do app", service_details: { is_vehicle: false }, ...payload } });
   async function enviar(m: Mundo, quem: Pessoa, ...actions: Envio[]): Promise<any> {
     const r = await chamar(m, quem, "POST", "/mobile/sync/work-order-actions", { actions });
     assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 300));

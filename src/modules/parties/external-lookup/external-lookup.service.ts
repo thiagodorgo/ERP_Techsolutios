@@ -83,6 +83,9 @@ export class ExternalLookupService {
     if (!canAccessScopedResource(scope, { yardId: context.yardId, authorityId: context.authorityId })) {
       throw new ExternalLookupError(403, "EXTERNAL_LOOKUP_SCOPE_FORBIDDEN", "scope_forbidden", "The process is outside the actor access scope.");
     }
+    if (!this.provider.ready) {
+      throw new ExternalLookupError(503, "EXTERNAL_LOOKUP_UNAVAILABLE", "provider_unavailable", "External lookup is temporarily unavailable.");
+    }
     // Emenda 1 §E1.2.2 item 1 — registro ANTES da chamada: a reserva (com o processo) é confirmada antes do provedor.
     const reservation = await this.repository.reserve(actor.tenantId, actor.userId, this.now(), context.processId);
     const common = {

@@ -113,7 +113,7 @@ export function createFinancialEntryRouter(
   // colide com o router de financial-titles: /financial-titles/:id/pay tem 3 segmentos, POST).
   router.post(
     "/financial-titles/:financialTitleId/pay",
-    requirePermission(FINANCIAL_ENTRY_PERMISSIONS.create),
+    requirePermission(FINANCIAL_ENTRY_PERMISSIONS.create, { screenByTitleDirection: true }),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.payTitle(request));
     }),

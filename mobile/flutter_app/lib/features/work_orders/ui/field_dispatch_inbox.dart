@@ -13,6 +13,7 @@ import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../../core/sync/sync_queue_repository.dart';
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../data/field_dispatch_repository.dart';
 import '../domain/field_dispatch_models.dart';
 import '../domain/work_order_models.dart';
@@ -191,7 +192,7 @@ class _InboxCard extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 14.5,
+                        fontSize: PsLetra.tituloCartao,
                         fontWeight: FontWeight.w700,
                         color: cs.onSurface,
                       ),
@@ -200,7 +201,7 @@ class _InboxCard extends StatelessWidget {
                     Text(
                       subtitle,
                       style: TextStyle(
-                        fontSize: 12.5,
+                        fontSize: PsLetra.rotulo,
                         color: cs.onSurfaceVariant,
                       ),
                     ),

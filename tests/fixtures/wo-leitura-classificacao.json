@@ -102,6 +102,14 @@
   "GET /api/v1/branches/logo-by-yard/:yardId": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/checklist-runs/:runId/overview": {
+    "classe": "OS·LEITURA-ESCOPO",
+    "marcador": "id:run"
+  },
+  "GET /api/v1/checklist-runs/overview": {
+    "classe": "LISTA·FILTRO-SERVIDOR",
+    "marcador": "id:run"
+  },
   "GET /api/v1/cheques": {
     "classe": "NAO-ALCANCADA"
   },
@@ -1168,6 +1176,12 @@
   "GET /api/v1/reports/process-movements/exports/:exportJobId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/reports/release-queue/export": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/release-queue/exports/:exportJobId": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/reports/removals": {
     "classe": "SEM-DADO-DE-OS"
   },
@@ -1552,6 +1566,14 @@
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },
   "MIDDLEWARE /api/v1/sessions · tenantContextMiddleware": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
+  "MIDDLEWARE /api/v1/webhooks/providers · (anônima)": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
+  "MIDDLEWARE /api/v1/webhooks/providers · providerWebhookErrorBoundary": {
     "classe": "CAMADA-COM-CAMINHO",
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   }

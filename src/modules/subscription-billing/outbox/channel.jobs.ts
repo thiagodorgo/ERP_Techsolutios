@@ -61,6 +61,7 @@ export type ChannelDeps = {
   /** B-LEG-M03-06a — a perna do PÁTIO: o consumidor fail-closed e o resolvedor do índice GLOBAL do pátio. Ausentes = sem
    * perna de pátio (os eventos `patio:` ficam `received` retomáveis, `pending_reconciliation`). */
   readonly impoundPayments?: ImpoundSettlementPort;
+  readonly resolvePatioPort?: ReconcileDeps["resolvePatioPort"];
   readonly resolveImpoundPaymentReference?: (ref: string) => Promise<ResolvedImpoundPayment | null>;
   readonly expireImpoundPayments?: (tenantId: string, now: Date) => Promise<void>;
   readonly patioRecovery?: Omit<PatioRecoveryTickDeps, "now" | "reconcile">;
@@ -81,6 +82,7 @@ function reconcileDepsOf(deps: ChannelDeps): ReconcileDeps {
     refs: deps.refs,
     ports: deps.ports,
     ...(deps.patioDispatch ? { patioPorts: deps.patioDispatch.ports } : {}),
+    ...(deps.resolvePatioPort ? { resolvePatioPort: deps.resolvePatioPort } : {}),
     settlement: deps.settlement,
     ...(deps.invoicePorts ? { invoicePorts: deps.invoicePorts } : {}),
     ...(deps.invoices ? { invoices: deps.invoices } : {}),
@@ -221,7 +223,8 @@ export async function runBillingPollPending(
   let events = 0;
   const reconcile = reconcileDepsOf(deps);
   for (const event of await deps.events.listStale(POLL_PENDING_STALE_MS, now)) {
-    if (!paymentPortForEvent(reconcile, event) && !deps.invoicePorts?.[event.provider]) continue; // provedor desligado: o evento espera o canal religar
+    const resolveRecorded = reconcile.resolvePatioPort && event.externalReference?.startsWith("patio:");
+    if (!resolveRecorded && !paymentPortForEvent(reconcile, event) && !deps.invoicePorts?.[event.provider]) continue;
     try {
       count(await reconcileWebhookEvent(reconcile, { provider: event.provider, externalEventId: event.externalEventId }));
       events += 1;

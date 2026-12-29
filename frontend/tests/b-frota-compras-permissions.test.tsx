@@ -9,16 +9,16 @@ const order = { id: "po-1", title: "Filtros", supplierName: "Fornecedor", status
 test("[CA-08] pedidos e ações não aparecem sem a mesma permissão da rota", () => {
   assert.equal(PURCHASE_ORDER_PERMISSIONS.read, "purchase_orders:read");
   assert.equal(canPurchaseOrderAction([], PURCHASE_ORDER_PERMISSIONS.read), false);
-  const denied = renderToString(<PurchaseOrdersContent items={[order]} permissions={[]} />);
+  const denied = renderToString(<PurchaseOrdersContent expandedId="po-1" items={[order]} permissions={[]} />);
   assert.doesNotMatch(denied, /Editar|Enviar|Aprovar|Rejeitar|Receber/);
-  const approver = renderToString(<PurchaseOrdersContent items={[order]} permissions={[PURCHASE_ORDER_PERMISSIONS.approve]} />);
+  const approver = renderToString(<PurchaseOrdersContent expandedId="po-1" items={[order]} permissions={[PURCHASE_ORDER_PERMISSIONS.approve]} />);
   assert.match(approver, /Aprovar/); assert.match(approver, /Rejeitar/); assert.doesNotMatch(approver, /Receber/);
 });
 test("[CA-08] c1 não mostra ação Receber para nenhum papel", () => {
-  for (const permissions of [[], Object.values(PURCHASE_ORDER_PERMISSIONS)]) assert.doesNotMatch(renderToString(<PurchaseOrdersContent items={[order]} permissions={permissions} />), /Receber/);
+  for (const permissions of [[], Object.values(PURCHASE_ORDER_PERMISSIONS)]) assert.doesNotMatch(renderToString(<PurchaseOrdersContent expandedId="po-1" items={[order]} permissions={permissions} />), /Receber/);
 });
 test("P-VOTOS-2512-2: quem não vê o custo recebe valor nulo e a tela mostra o traço, como no estoque", () => {
-  const html = renderToString(<PurchaseOrdersContent items={[{ ...order, items: [{ ...order.items[0]!, unitValue: null }] }]} permissions={[]} />);
+  const html = renderToString(<PurchaseOrdersContent expandedId="po-1" items={[{ ...order, items: [{ ...order.items[0]!, unitValue: null }] }]} permissions={[]} />);
   assert.doesNotMatch(html, /R\$|null/);
   assert.match(html, /—/);
 });

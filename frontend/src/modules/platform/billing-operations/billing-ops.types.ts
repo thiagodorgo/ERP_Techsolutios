@@ -1,7 +1,7 @@
 import type { Money } from "./billing-ops.money";
 
 // B-ASS-10c-OPERACAO — os tipos da tela de operação da cobrança da plataforma (`/platform/billing`). As respostas das rotas
-// `/api/v1/platform/billing/*` (#608) chegam aqui JÁ LIDAS pelo adapter: dinheiro marcado (`Money`, a string do servidor),
+// `/api/v1/platform/billing/*` (PR 608) chegam aqui JÁ LIDAS pelo adapter: dinheiro marcado (`Money`, a string do servidor),
 // enumerações fechadas (o que o servidor mandar fora da lista vira "unknown"), e nada de `tenantId` de resposta na tela
 // (a organização da linha é a da LEITURA, não a do corpo devolvido).
 

@@ -14,6 +14,31 @@ const actor: ExpenseActorContext = {
 
 test.afterEach(() => resetExpenseManagementRuntimeForTests());
 
+test("Financeiro lista uma linha por abastecimento do RDV, antes de paginar", async () => {
+  const service = createMemoryExpenseManagementService();
+  const report = await service.createReport(actor, {
+    periodStart: "2026-12-01", periodEnd: "2026-12-31", origin: "field", cost_center: "Operação",
+  });
+  const fuel = await service.addItem(actor, report.id, {
+    spentAt: "2026-12-18T10:00:00.000Z", categoryKey: "fuel", amount: 150,
+  });
+  await service.addItem(actor, report.id, {
+    spentAt: "2026-12-19T10:00:00.000Z", categoryKey: "meal", amount: 20,
+  });
+  const recent = await service.addItem(actor, report.id, {
+    spentAt: "2026-12-20T10:00:00.000Z", categoryKey: "fuel", amount: 90,
+  });
+
+  const first = await service.listFuelExpenses(actor, { limit: "1" });
+  const second = await service.listFuelExpenses(actor, { limit: "1", offset: "1" });
+  assert.equal(first.total, 2);
+  assert.deepEqual(first.items.map(({ id, amount }) => [id, amount]), [[recent.id, 90]]);
+  assert.deepEqual(second.items.map(({ id, amount }) => [id, amount]), [[fuel.id, 150]]);
+  assert.equal((await service.getReport(actor, report.id)).totalAmount, 260);
+  const ownReader = { ...actor, permissions: ["expense_report:read_own"] } as const;
+  await assert.rejects(() => service.listFuelExpenses(ownReader, {}), { statusCode: 403 });
+});
+
 test("[CA-07] resposta e auditoria usam allowlist", async () => {
   const service = createMemoryExpenseManagementService();
   const categories = service.listCategories();

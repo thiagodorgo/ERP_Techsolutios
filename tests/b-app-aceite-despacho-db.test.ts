@@ -274,7 +274,7 @@ if (!connectionString) {
       tecnicoC: tecnicoC.id,
       sql,
       async despachar(tecnico: string): Promise<string> {
-        const os = await h.ordens.create(gestao, { title: "OS do aceite no banco" });
+        const os = await h.ordens.create(gestao, { title: "OS do aceite no banco", serviceDetails: { is_vehicle: false } });
         const d = await h.despachos.create(gestao, { workOrderId: os.id, operatorUserId: tecnico });
         assert.equal(d.status, "assigned");
         return d.id;

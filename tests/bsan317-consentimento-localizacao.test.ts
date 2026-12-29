@@ -155,7 +155,7 @@ async function storedOf(h: Harness, userId: string, tenantId: string = h.tenantA
 
 /** Cria uma OS e a atribui ao técnico; devolve o leitor do detalhe (`technician` de `map-start-points`). */
 async function workOrderFor(h: Harness, userId: string): Promise<() => Promise<any>> {
-  const created = await h.req("/api/v1/work-orders", h.adminA, "POST", { title: "OS B-SAN3-17", serviceAddress: "Rua A, 1", priority: "high" });
+  const created = await h.req("/api/v1/work-orders", h.adminA, "POST", { service_details: { is_vehicle: false }, title: "OS B-SAN3-17", serviceAddress: "Rua A, 1", priority: "high" });
   assert.equal(created.status, 201, `arranjo: OS criada (${JSON.stringify(created.body)})`);
   const workOrderId = created.body.data.id as string;
   const assigned = await h.req(`/api/v1/work-orders/${workOrderId}/assign`, h.adminA, "POST", { operatorId: userId, userId });

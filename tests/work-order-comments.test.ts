@@ -57,7 +57,7 @@ test("addComment cria o comentário (sem tags) e aparece em listComments — nã
   const { comments, workOrders, reset } = await harness();
   try {
     const ctx = actor();
-    const wo = await workOrders.create(ctx, { title: "OS com comentário" });
+    const wo = await workOrders.create(ctx, { title: "OS com comentário", serviceDetails: { is_vehicle: false } });
     const created = await comments.addComment(ctx, wo.id, { message: "Cliente pediu para adiantar." });
     assert.equal(created.message, "Cliente pediu para adiantar.");
     assert.equal(created.workOrderId, wo.id);
@@ -82,7 +82,7 @@ test("addComment aceita alias text/comment", async () => {
   const { comments, workOrders, reset } = await harness();
   try {
     const ctx = actor();
-    const wo = await workOrders.create(ctx, { title: "OS" });
+    const wo = await workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
     assert.equal((await comments.addComment(ctx, wo.id, { text: "via text" })).message, "via text");
     assert.equal((await comments.addComment(ctx, wo.id, { comment: "via comment" })).message, "via comment");
   } finally {
@@ -94,7 +94,7 @@ test("addComment com tags → DTO traz tags coloridas (id/name/color)", async ()
   const { comments, workOrders, tags, reset } = await harness();
   try {
     const ctx = actor();
-    const wo = await workOrders.create(ctx, { title: "OS" });
+    const wo = await workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
     const urgente = await tags.create(ctx, { name: "Urgente", color: "#ef4444" });
     const vip = await tags.create(ctx, { name: "VIP", color: "#22c55e" });
     const created = await comments.addComment(ctx, wo.id, { message: "priorizar", tag_ids: [urgente.id, vip.id] });
@@ -116,7 +116,7 @@ test("addComment com tag inexistente → 422 tag_not_found (comentário NÃO é 
   const { comments, workOrders, reset } = await harness();
   try {
     const ctx = actor();
-    const wo = await workOrders.create(ctx, { title: "OS" });
+    const wo = await workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
     const err = await reason(() => comments.addComment(ctx, wo.id, { message: "x", tag_ids: [randomUUID()] }));
     assert.equal(err.statusCode, 422);
     assert.equal(err.reason, "tag_not_found");
@@ -133,7 +133,7 @@ test("addComment com tag de OUTRO tenant → 422 tag_not_found (não vaza cross-
     const owner = actor();
     const other = actor();
     const foreignTag = await tags.create(other, { name: "Externa", color: "#000000" });
-    const wo = await workOrders.create(owner, { title: "OS" });
+    const wo = await workOrders.create(owner, { title: "OS", serviceDetails: { is_vehicle: false } });
     const err = await reason(() => comments.addComment(owner, wo.id, { message: "x", tag_ids: [foreignTag.id] }));
     assert.equal(err.statusCode, 422);
     assert.equal(err.reason, "tag_not_found");
@@ -148,7 +148,7 @@ test("addComment com tag INATIVA → 422 tag_not_found", async () => {
     const ctx = actor();
     const tag = await tags.create(ctx, { name: "Arquivada" });
     await tags.update(ctx, tag.id, { is_active: false });
-    const wo = await workOrders.create(ctx, { title: "OS" });
+    const wo = await workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
     const err = await reason(() => comments.addComment(ctx, wo.id, { message: "x", tag_ids: [tag.id] }));
     assert.equal(err.statusCode, 422);
     assert.equal(err.reason, "tag_not_found");
@@ -161,7 +161,7 @@ test("addComment vazio → 400 comment_required; > 4000 → 422 comment_too_long
   const { comments, workOrders, reset } = await harness();
   try {
     const ctx = actor();
-    const wo = await workOrders.create(ctx, { title: "OS" });
+    const wo = await workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
     const empty = await reason(() => comments.addComment(ctx, wo.id, { message: "   " }));
     assert.equal(empty.statusCode, 400);
     assert.equal(empty.reason, "comment_required");
@@ -179,7 +179,7 @@ test("comentário preserva quebras de linha internas (só apara as bordas)", asy
   const { comments, workOrders, reset } = await harness();
   try {
     const ctx = actor();
-    const wo = await workOrders.create(ctx, { title: "OS" });
+    const wo = await workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
     const created = await comments.addComment(ctx, wo.id, { message: "  linha 1\nlinha 2  " });
     assert.equal(created.message, "linha 1\nlinha 2");
   } finally {
@@ -191,7 +191,7 @@ test("editComment altera a mensagem e carimba editedAt", async () => {
   const { comments, workOrders, reset } = await harness();
   try {
     const ctx = actor();
-    const wo = await workOrders.create(ctx, { title: "OS" });
+    const wo = await workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
     const created = await comments.addComment(ctx, wo.id, { message: "antes" });
     assert.equal(created.editedAt, undefined);
     const edited = await comments.editComment(ctx, wo.id, created.id, { message: "depois" });
@@ -208,7 +208,7 @@ test("deleteComment (soft) some da lista; re-delete → 404", async () => {
   const { comments, workOrders, reset } = await harness();
   try {
     const ctx = actor();
-    const wo = await workOrders.create(ctx, { title: "OS" });
+    const wo = await workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
     const a = await comments.addComment(ctx, wo.id, { message: "primeiro" });
     await comments.addComment(ctx, wo.id, { message: "segundo" });
     await comments.deleteComment(ctx, wo.id, a.id);
@@ -225,7 +225,7 @@ test("editar comentário INEXISTENTE → 404", async () => {
   const { comments, workOrders, reset } = await harness();
   try {
     const ctx = actor();
-    const wo = await workOrders.create(ctx, { title: "OS" });
+    const wo = await workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
     const err = await reason(() => comments.editComment(ctx, wo.id, randomUUID(), { message: "x" }));
     assert.equal(err.statusCode, 404);
   } finally {
@@ -237,7 +237,7 @@ test("isolamento: comentar / listar em OS de outro tenant → 404", async () => 
   const { comments, workOrders, reset } = await harness();
   try {
     const owner = actor();
-    const wo = await workOrders.create(owner, { title: "OS do tenant A" });
+    const wo = await workOrders.create(owner, { title: "OS do tenant A", serviceDetails: { is_vehicle: false } });
     const invader = await reason(() => comments.addComment(actor(), wo.id, { message: "invasor" }));
     assert.equal(invader.statusCode, 404);
     const listing = await reason(() => comments.listComments(actor(), wo.id));
@@ -255,7 +255,7 @@ test("autor SEM work_orders:update edita/exclui o PRÓPRIO comentário; NÃO o d
     const manager = actor({ tenantId, permissions: ["work_orders:read", "work_orders:create", "work_orders:comment", "work_orders:update"] });
     // dispatcher só comenta (SEM work_orders:update).
     const dispatcher = actor({ tenantId, permissions: ["work_orders:read", "work_orders:comment"] });
-    const wo = await workOrders.create(manager, { title: "OS" });
+    const wo = await workOrders.create(manager, { title: "OS", serviceDetails: { is_vehicle: false } });
 
     const own = await comments.addComment(dispatcher, wo.id, { message: "do dispatcher" });
     const foreign = await comments.addComment(manager, wo.id, { message: "do manager" });
@@ -281,7 +281,7 @@ test("attachTag adiciona tag a comentário existente; duplicar → 409; detach �
   const { comments, workOrders, tags, reset } = await harness();
   try {
     const ctx = actor();
-    const wo = await workOrders.create(ctx, { title: "OS" });
+    const wo = await workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
     const tag = await tags.create(ctx, { name: "Followup", color: "#3b82f6" });
     const comment = await comments.addComment(ctx, wo.id, { message: "acompanhar" });
 
@@ -309,7 +309,7 @@ test("attachTag em comentário INEXISTENTE → 404 (alvo polimórfico validado a
   const { comments, workOrders, tags, reset } = await harness();
   try {
     const ctx = actor();
-    const wo = await workOrders.create(ctx, { title: "OS" });
+    const wo = await workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
     const tag = await tags.create(ctx, { name: "X" });
     const err = await reason(() => comments.attachTag(ctx, wo.id, randomUUID(), tag.id));
     assert.equal(err.statusCode, 404);
@@ -322,7 +322,7 @@ test("attachTag com tag inexistente → 422 tag_not_found", async () => {
   const { comments, workOrders, reset } = await harness();
   try {
     const ctx = actor();
-    const wo = await workOrders.create(ctx, { title: "OS" });
+    const wo = await workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
     const comment = await comments.addComment(ctx, wo.id, { message: "x" });
     const err = await reason(() => comments.attachTag(ctx, wo.id, comment.id, randomUUID()));
     assert.equal(err.statusCode, 422);
@@ -336,7 +336,7 @@ test("tag_ids duplicados no addComment são deduplicados (não 409)", async () =
   const { comments, workOrders, tags, reset } = await harness();
   try {
     const ctx = actor();
-    const wo = await workOrders.create(ctx, { title: "OS" });
+    const wo = await workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
     const tag = await tags.create(ctx, { name: "Dup" });
     const created = await comments.addComment(ctx, wo.id, { message: "x", tag_ids: [tag.id, tag.id] });
     assert.equal(created.tags.length, 1);
@@ -349,7 +349,7 @@ test("tag_ids inválido (não-array) → 400 invalid_tag_ids", async () => {
   const { comments, workOrders, reset } = await harness();
   try {
     const ctx = actor();
-    const wo = await workOrders.create(ctx, { title: "OS" });
+    const wo = await workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
     const err = await reason(() => comments.addComment(ctx, wo.id, { message: "x", tag_ids: "nope" }));
     assert.equal(err.statusCode, 400);
     assert.equal(err.reason, "invalid_tag_ids");
@@ -362,7 +362,7 @@ test("listComments preserva a ordem de criação (asc)", async () => {
   const { comments, workOrders, reset } = await harness();
   try {
     const ctx = actor();
-    const wo = await workOrders.create(ctx, { title: "OS" });
+    const wo = await workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
     await comments.addComment(ctx, wo.id, { message: "primeiro" });
     await comments.addComment(ctx, wo.id, { message: "segundo" });
     await comments.addComment(ctx, wo.id, { message: "terceiro" });
@@ -377,8 +377,8 @@ test("comentário de uma OS não vaza para a lista de OUTRA OS", async () => {
   const { comments, workOrders, reset } = await harness();
   try {
     const ctx = actor();
-    const woA = await workOrders.create(ctx, { title: "OS A" });
-    const woB = await workOrders.create(ctx, { title: "OS B" });
+    const woA = await workOrders.create(ctx, { title: "OS A", serviceDetails: { is_vehicle: false } });
+    const woB = await workOrders.create(ctx, { title: "OS B", serviceDetails: { is_vehicle: false } });
     await comments.addComment(ctx, woA.id, { message: "só na A" });
     assert.equal((await comments.listComments(ctx, woB.id)).length, 0);
     assert.equal((await comments.listComments(ctx, woA.id)).length, 1);
@@ -391,7 +391,7 @@ test("editar comentário com mensagem vazia → 400 comment_required", async () 
   const { comments, workOrders, reset } = await harness();
   try {
     const ctx = actor();
-    const wo = await workOrders.create(ctx, { title: "OS" });
+    const wo = await workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
     const created = await comments.addComment(ctx, wo.id, { message: "válido" });
     const err = await reason(() => comments.editComment(ctx, wo.id, created.id, { message: "   " }));
     assert.equal(err.statusCode, 400);

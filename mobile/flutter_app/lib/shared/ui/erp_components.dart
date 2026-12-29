@@ -7,6 +7,7 @@ import '../../core/sync/sync_models.dart';
 import '../../features/expenses/domain/expense_models.dart';
 import '../../features/expenses/services/expense_totals_calculator.dart';
 import '../theme/ps_cores.dart';
+import '../theme/ps_letra.dart';
 
 class TenantContextBar extends StatelessWidget {
   const TenantContextBar({required this.session, super.key});
@@ -110,7 +111,7 @@ class StaleDataBanner extends StatelessWidget {
             child: Text(
               message,
               style: TextStyle(
-                fontSize: 13,
+                fontSize: PsLetra.corpo,
                 height: 18 / 13,
                 color: context.psCores.textoSobreEstado(
                   context.psCores.atencao,
@@ -320,7 +321,7 @@ class NetworkStatusBanner extends StatelessWidget {
               message,
               style: situation
                   ? TextStyle(
-                      fontSize: 13,
+                      fontSize: PsLetra.rotulo,
                       height: 18 / 13,
                       color: context.psCores.textoSobreEstado(
                         context.psCores.erro,

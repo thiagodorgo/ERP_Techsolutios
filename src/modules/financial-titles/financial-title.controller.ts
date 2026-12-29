@@ -1,4 +1,3 @@
-import { maskName } from "../parties/party.dto.js";
 import type { Request } from "express";
 
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
@@ -12,7 +11,7 @@ import {
   toFinancialTitleListDto,
   toPartyBridgeDto,
 } from "./financial-title.dto.js";
-import { titleScreenDirections } from "./financial-title.access.js";
+import { titleOperationScreenDirections, titleScreenDirections } from "./financial-title.access.js";
 import type { FinancialTitle } from "./financial-title.types.js";
 import type { FinancialTitleService } from "./financial-title.service.js";
 import { parseOptionalClientActionId } from "./financial-title.validators.js";
@@ -25,13 +24,11 @@ export class FinancialTitleController {
   async list(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const result = await service.list(actor, request.query as Record<string, unknown>);
-    const body = toFinancialTitleListDto(result);
-    if (actor.permissions.includes("parties:read_personal")) return { body };
-    return { body: { ...body, items: body.items.map((item) => ({ ...item, partyName: maskName(item.partyName) })) } };
+    return { body: toFinancialTitleListDto(result, actor.permissions.includes("parties:read_personal")) };
   }
 
   async create(request: Request) {
-    const [service, actor] = await this.resolveServiceWithActor(request);
+    const [service, actor] = await this.resolveServiceWithActor(request, true);
     const body = (request.body ?? {}) as Record<string, unknown>;
     // B-LEG-M04-01 — cadastro rápido de pessoa no ato: devolve o título E a entidade vinculada (party),
     // para o formulário em curso manter o lançamento sem perder dado (financeiro-004).
@@ -53,7 +50,7 @@ export class FinancialTitleController {
         const resourceType = party.type === "customer" ? "customer" : "supplier";
         await this.auditResource(request, `${resourceType}.created`, resourceType, party.id, { party_type: party.type });
       }
-      return { status: 201, body: { data: toFinancialTitleDto(title), party: toPartyBridgeDto(party) } };
+      return { status: 201, body: { data: toFinancialTitleDto(title, actor.permissions.includes("parties:read_personal")), party: toPartyBridgeDto(party, actor.permissions.includes("parties:read_personal")) } };
     }
     const { title, party, replayed } = await service.createTitle(actor, body);
     if (!replayed) {
@@ -67,9 +64,9 @@ export class FinancialTitleController {
       }
     }
     if (party && !replayed) {
-      return { status: 201, body: { data: toFinancialTitleDto(title), party: toPartyBridgeDto(party) } };
+      return { status: 201, body: { data: toFinancialTitleDto(title, actor.permissions.includes("parties:read_personal")), party: toPartyBridgeDto(party, actor.permissions.includes("parties:read_personal")) } };
     }
-    return { status: replayed ? 200 : 201, data: toFinancialTitleDto(title) };
+    return { status: replayed ? 200 : 201, data: toFinancialTitleDto(title, actor.permissions.includes("parties:read_personal")) };
   }
 
   /**
@@ -81,7 +78,7 @@ export class FinancialTitleController {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const body = (request.body ?? {}) as Record<string, unknown>;
     const result = await service.createInstallments(actor, body);
-    const titles = result.titles.map(toFinancialTitleDto);
+    const titles = result.titles.map((title) => toFinancialTitleDto(title, actor.permissions.includes("parties:read_personal")));
     const launchDto = toFinancialTitleLaunchDto(result.launch, result.titles[0]?.document ?? null);
     if (!result.replayed) {
       // UM evento por ato de lançar (§2.8, allowlist): metadados só com a "forma" — direção e
@@ -99,7 +96,7 @@ export class FinancialTitleController {
     }
     const payload: Record<string, unknown> = { data: { launch: launchDto, titles }, replayed: result.replayed };
     if (result.party && !result.replayed) {
-      payload.party = toPartyBridgeDto(result.party);
+      payload.party = toPartyBridgeDto(result.party, actor.permissions.includes("parties:read_personal"));
     }
     return { status: result.replayed ? 200 : 201, body: payload };
   }
@@ -113,16 +110,14 @@ export class FinancialTitleController {
 
   /** B-LEG-M04-02b (§3.4) — sugestão do próximo documento numérico por organização e direção. */
   async nextDocument(request: Request) {
-    const [service, actor] = await this.resolveServiceWithActor(request);
+    const [service, actor] = await this.resolveServiceWithActor(request, true);
     return { data: await service.nextDocument(actor, request.query as Record<string, unknown>) };
   }
 
   async get(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const item = await service.get(actor, readRouteParam(request.params.financialTitleId));
-    const data = toFinancialTitleDto(item);
-    if (actor.permissions.includes("parties:read_personal")) return { data };
-    return { data: { ...data, partyName: maskName(data.partyName), description: "Título" } };
+    return { data: toFinancialTitleDto(item, actor.permissions.includes("parties:read_personal")) };
   }
 
   /** B-LEG-M04-02c (§3.8) — histórico do título (leitura; vale também para o título excluído). */
@@ -151,11 +146,11 @@ export class FinancialTitleController {
         const resourceType = party.type === "customer" ? "customer" : "supplier";
         await this.auditResource(request, `${resourceType}.created`, resourceType, party.id, { party_type: party.type });
       }
-      return { body: { data: toFinancialTitleDto(title), party: toPartyBridgeDto(party) } };
+      return { body: { data: toFinancialTitleDto(title, actor.permissions.includes("parties:read_personal")), party: toPartyBridgeDto(party, actor.permissions.includes("parties:read_personal")) } };
     }
     const item = await service.update(actor, readRouteParam(request.params.financialTitleId), body);
     await this.auditTitle(request, "financial_title.updated", item);
-    return { data: toFinancialTitleDto(item) };
+    return { data: toFinancialTitleDto(item, actor.permissions.includes("parties:read_personal")) };
   }
 
   async changeStatus(request: Request) {
@@ -163,7 +158,7 @@ export class FinancialTitleController {
     const body = (request.body ?? {}) as Record<string, unknown>;
     const item = await service.changeStatus(actor, readRouteParam(request.params.financialTitleId), body);
     await this.auditTitle(request, "financial_title.status_changed", item);
-    return { data: toFinancialTitleDto(item) };
+    return { data: toFinancialTitleDto(item, actor.permissions.includes("parties:read_personal")) };
   }
 
   async delete(request: Request) {
@@ -171,7 +166,7 @@ export class FinancialTitleController {
     // DELETE = exclusão LÓGICA: 200 com o registro já com deleted_at carimbado (active=false).
     const item = await service.delete(actor, readRouteParam(request.params.financialTitleId));
     await this.auditTitle(request, "financial_title.deleted", item);
-    return { data: toFinancialTitleDto(item) };
+    return { data: toFinancialTitleDto(item, actor.permissions.includes("parties:read_personal")) };
   }
 
   // §2.8 — metadados SEM tenant_id nem valores sensíveis (nada de party_name/document/amount/valores).
@@ -201,12 +196,14 @@ export class FinancialTitleController {
     });
   }
 
-  private async resolveServiceWithActor(request: Request) {
+  private async resolveServiceWithActor(request: Request, screenByDirection = false) {
     const context = requireTenantContext(request);
     // B-LEG-M04-02a (§3.1) — o ator leva as negações vigentes para a regra por lado do serviço.
     const actor = { ...context, deniedPermissions: readDeniedPermissions(context) };
-    const screenedDirections = titleScreenDirections(actor, request.get("X-Screen-Path"),
-      request.method === "GET" || (request.method === "POST" && request.route?.path !== "/financial-titles/:financialTitleId/classification"));
+    const screenedDirections = screenByDirection
+      ? titleOperationScreenDirections(actor)
+      : titleScreenDirections(actor, request.get("X-Screen-Path"),
+        request.method === "GET" || request.method === "HEAD" || (request.method === "POST" && request.route?.path !== "/financial-titles/:financialTitleId/classification"));
     return [await this.resolveService(), { ...actor, screenedDirections }] as const;
   }
 }

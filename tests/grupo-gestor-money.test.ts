@@ -137,6 +137,7 @@ type FakeOrg = {
   readonly id: string;
   readonly summary?: FinancialSummary;
   readonly failFinance?: boolean;
+  readonly personal?: boolean;
 };
 
 function fakeService(orgs: readonly FakeOrg[]) {
@@ -151,8 +152,9 @@ function fakeService(orgs: readonly FakeOrg[]) {
     async managerMarks() {
       return [{ groupId: "g", revokedAt: null }];
     },
-    async authorization() {
-      return { roles: ["finance"], permissions: ["financial_entries:read"] };
+    async authorization({ tenantId }) {
+      const personal = orgs.find((org) => org.id === tenantId)?.personal;
+      return { roles: ["finance"], permissions: ["financial_entries:read", ...(personal ? ["parties:read_personal"] : [])] };
     },
     async modules() {
       return ["finance"];
@@ -168,6 +170,18 @@ function fakeService(orgs: readonly FakeOrg[]) {
 }
 
 const ACTOR = { userId: "u-p01", tenantId: "p01", email: "gestor@example.com", roles: ["finance"], authType: "jwt" as const };
+
+test("títulos recentes no grupo respeitam a permissão de cada vínculo", async () => {
+  const summary: FinancialSummary = {
+    ...summaryOf({ receivable: 1 }),
+    recentTitles: [{
+      id: "título", direction: "receivable", partyName: "Cliente Alfa", amount: 1, openAmount: 1,
+      dueDate: new Date("2026-11-30T00:00:00Z"), status: "open", overdue: false,
+    }],
+  };
+  const result = await fakeService([{ id: "p01", summary, personal: true }, { id: "p02", summary }]).getSummary(ACTOR);
+  assert.deepEqual(result.organizations.map((org) => org.finance.summary?.recentTitles[0]?.partyName), ["Cliente Alfa", "C. A."]);
+});
 
 test("MON-3: um pátio falha na leitura — consolidado nulo, cobertura incompleta, os outros pátios aparecem", async () => {
   const result = await fakeService([{ id: "p01" }, { id: "p02", failFinance: true }, { id: "p03" }]).getSummary(ACTOR);

@@ -96,7 +96,14 @@ export function createFiscalRouter(
     handleAsyncRoute(async (request, response) => {
       response.setHeader("Cache-Control", "private, no-store");
       response.setHeader("X-Content-Type-Options", "nosniff");
-      send(response, await documentController.report(request));
+      response.vary("Accept");
+      const format = request.accepts(["application/json", "application/pdf"]) === "application/pdf" ? "pdf" : "data";
+      const report = await documentController.report(request, format);
+      if (report.file) {
+        await sendVerifiedFile(response, report.file);
+        return;
+      }
+      send(response, report);
     }),
   );
   router.get(

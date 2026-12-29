@@ -96,6 +96,7 @@ let notifications = [...initialNotifications];
 
 export async function listMockNotifications(filters: NotificationListFilters = {}): Promise<NotificationItem[]> {
   await wait();
+  if (filters.muted === "only") return [];
   return notifications
     .filter((notification) => !filters.status || notification.status === filters.status)
     .filter((notification) => !filters.severity || notification.severity === filters.severity)

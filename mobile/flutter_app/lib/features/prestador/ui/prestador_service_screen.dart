@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/sync/sync_models.dart';
 import '../../../shared/ui/erp_scaffold.dart';
+import '../../campo/ui/materiais_usados_tela.dart';
 import '../data/prestador_repository.dart';
 import '../data/service_notes_store.dart';
 import '../domain/prestador_models.dart';
@@ -10,18 +12,37 @@ import '../domain/prestador_models.dart';
 enum _Phase { diagnosis, execution }
 
 /// Atendimento do prestador: Diagnóstico → Execução (com materiais do estoque).
-class PrestadorServiceScreen extends ConsumerStatefulWidget {
+class PrestadorServiceScreen extends ConsumerWidget {
   const PrestadorServiceScreen({required this.workOrderId, super.key});
 
   final String workOrderId;
 
   @override
-  ConsumerState<PrestadorServiceScreen> createState() =>
-      _PrestadorServiceScreenState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final repository = ref.watch(prestadorRepositoryProvider);
+    return _PrestadorServiceForm(
+      key: ValueKey((repository.serviceNotesOwner, workOrderId)),
+      workOrderId: workOrderId,
+      repository: repository,
+    );
+  }
 }
 
-class _PrestadorServiceScreenState
-    extends ConsumerState<PrestadorServiceScreen> {
+class _PrestadorServiceForm extends StatefulWidget {
+  const _PrestadorServiceForm({
+    required this.workOrderId,
+    required this.repository,
+    super.key,
+  });
+
+  final String workOrderId;
+  final PrestadorRepository repository;
+
+  @override
+  State<_PrestadorServiceForm> createState() => _PrestadorServiceFormState();
+}
+
+class _PrestadorServiceFormState extends State<_PrestadorServiceForm> {
   _Phase _phase = _Phase.diagnosis;
   final _diagCtrl = TextEditingController();
   final _execCtrl = TextEditingController();
@@ -31,6 +52,7 @@ class _PrestadorServiceScreenState
   Future<void> _notesTail = Future<void>.value();
   bool _notesTouched = false;
   bool _notesSaveFailed = false;
+  bool _retryingNotes = false;
 
   static const _minDiagnosis = 8;
 
@@ -58,14 +80,19 @@ class _PrestadorServiceScreenState
   void _onNotesChanged() {
     _notesTouched = true;
     setState(() {});
+    _saveNotes();
+  }
+
+  Future<void> _saveNotes() {
     final repo = _repo;
-    if (repo == null) return;
+    if (repo == null) return Future<void>.value();
+    final workOrderId = widget.workOrderId;
     final notes = ServiceNotes(
       diagnosis: _diagCtrl.text,
       execution: _execCtrl.text,
     );
     _notesTail = _notesTail
-        .then((_) => repo.saveServiceNotes(widget.workOrderId, notes))
+        .then((_) => repo.saveServiceNotes(workOrderId, notes))
         .then(
           (_) {
             if (mounted && _notesSaveFailed) {
@@ -76,6 +103,13 @@ class _PrestadorServiceScreenState
             if (mounted) setState(() => _notesSaveFailed = true);
           },
         );
+    return _notesTail;
+  }
+
+  Future<void> _retryNotes() async {
+    setState(() => _retryingNotes = true);
+    await _saveNotes();
+    if (mounted) setState(() => _retryingNotes = false);
   }
 
   @override
@@ -107,20 +141,28 @@ class _PrestadorServiceScreenState
   @override
   Widget build(BuildContext context) {
     // Mantém o repo observado: quando a sessão chega, materiais e notas são relidos.
-    _bindRepo(ref.watch(prestadorRepositoryProvider));
+    _bindRepo(widget.repository);
     return ErpScaffold(
       title: 'Atendimento',
       body: _phase == _Phase.diagnosis ? _buildDiagnosis() : _buildExecution(),
     );
   }
 
-  /// B-SAN3-15b (P9) — a gravação no aparelho falhou: o texto continua na tela e a próxima alteração tenta de novo.
   Widget _notesSaveWarning() => Padding(
     key: const Key('service-notes-save-failed'),
     padding: const EdgeInsets.only(top: 6),
-    child: Text(
-      'Não foi possível salvar no aparelho. A próxima alteração tenta de novo.',
-      style: TextStyle(color: Theme.of(context).colorScheme.error),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Não foi possível salvar no aparelho.',
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+        TextButton(
+          onPressed: _retryingNotes ? null : _retryNotes,
+          child: const Text('Tentar salvar novamente'),
+        ),
+      ],
     ),
   );
 
@@ -177,9 +219,11 @@ class _PrestadorServiceScreenState
               icon: const Icon(Icons.arrow_back),
               onPressed: () => setState(() => _phase = _Phase.diagnosis),
             ),
-            Text(
-              'Execução do serviço',
-              style: Theme.of(context).textTheme.titleMedium,
+            Expanded(
+              child: Text(
+                'Execução do serviço',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
             ),
           ],
         ),
@@ -211,21 +255,26 @@ class _PrestadorServiceScreenState
           )
         else
           for (final m in _materials)
-            Card(
+            MaterialUsadoCartao(
               key: Key('material-${m.sku}'),
-              child: ListTile(
-                leading: const Icon(Icons.build_circle_outlined),
-                title: Text(m.name),
-                subtitle: Text('${m.sku} · ${m.quantity} ${m.unit}'),
-                trailing: IconButton(
-                  key: Key('material-remove-${m.sku}'),
-                  icon: const Icon(Icons.delete_outline),
-                  onPressed: () async {
-                    await _repo?.removeMaterial(m.localId);
-                    await _reloadMaterials();
-                  },
-                ),
+              material: MaterialUsado(
+                nome: m.name,
+                codigo: m.sku,
+                quantidade: m.quantity,
+                unidade: m.unit,
+                envio: switch (m.syncStatus) {
+                  SyncStatus.synced => MaterialEnvio.sincronizado,
+                  SyncStatus.local => MaterialEnvio.noAparelho,
+                  SyncStatus.pending ||
+                  SyncStatus.syncing => MaterialEnvio.pendente,
+                  SyncStatus.failed => MaterialEnvio.falha,
+                  SyncStatus.conflict => MaterialEnvio.conflito,
+                },
               ),
+              onRemover: (_) async {
+                await _repo?.removeMaterial(m.localId);
+                await _reloadMaterials();
+              },
             ),
         const SizedBox(height: 8),
         OutlinedButton.icon(

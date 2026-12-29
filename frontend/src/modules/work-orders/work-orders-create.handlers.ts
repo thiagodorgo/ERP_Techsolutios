@@ -1,4 +1,5 @@
 import { ApiError } from "../../services/api/client";
+import { vehicleRefusalMessage } from "./work-order-vehicle";
 import { workOrderYardRefusal } from "./work-orders.adapter";
 import { createWorkOrder } from "./work-orders.service";
 import type { WorkOrderCreatePayload, WorkOrdersApiContext } from "./work-orders.types";
@@ -45,6 +46,8 @@ export function createErrorMessage(err: unknown): string {
   if (err instanceof ApiError) {
     const yardRefusal = workOrderYardRefusal(err.reason);
     if (yardRefusal) return yardRefusal.message;
+    const vehicleRefusal = vehicleRefusalMessage(err.reason);
+    if (vehicleRefusal) return vehicleRefusal;
     if (err.reason === "destination_required") return "Este tipo de serviço exige endereço de destino.";
     if (err.reason && INVALID_REFERENCE.test(err.reason)) return "Um dos vínculos informados não é válido nesta organização.";
     if (err.status === 403) return "Sem permissão para criar ordens de serviço.";

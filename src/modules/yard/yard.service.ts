@@ -112,7 +112,7 @@ export class YardService {
       capacityHint: parseOptionalCapacityHint(body.capacity_hint ?? body.capacityHint) ?? undefined,
       timezone: parseTimezone(body.timezone),
       active: readOptionalBoolean(body.active) ?? true,
-      termTemplate: parseYardTermTemplate(body.term_template !== undefined ? body.term_template : body.termTemplate) ?? "DEFAULT",
+      termTemplate: parseYardTermTemplate(body.term_template !== undefined ? body.term_template : body.termTemplate),
       policeStationId: parseOptionalUuid(body.police_station_id ?? body.policeStationId, "policeStationId"),
       financialAccountId,
       accountLink: accountLinkOf(actor, body, financialAccountId),
@@ -327,16 +327,17 @@ export class YardService {
 
   async createSpot(actor: YardActorContext, areaId: string, body: RawRecord): Promise<YardSpot> {
     await this.getArea(actor, areaId);
-    assertCreationRequirements("yardSpot", {
-      area_id: areaId,
-      vehicle_class: body.vehicle_class ?? body.vehicleClass,
-    });
+    const vehicleClass = body.vehicle_class ?? body.vehicleClass;
+    assertCreationRequirements("yardSpot", { area_id: areaId, vehicle_class: vehicleClass });
+    if (typeof vehicleClass !== "string") {
+      throw new YardError(400, "YARD_INVALID", "invalid_vehicle_class", "vehicleClass must be a string.");
+    }
     return this.repository.createSpot({
       tenantId: actor.tenantId,
       areaId: parseRequiredUuid(areaId, "areaId"),
       code: parseCode(body.code),
       covered: readOptionalBoolean(body.covered),
-      vehicleClass: parseVehicleClass(body.vehicle_class ?? body.vehicleClass),
+      vehicleClass: parseVehicleClass(vehicleClass),
       createdBy: actor.userId,
       updatedBy: actor.userId,
     });

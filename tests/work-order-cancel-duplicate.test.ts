@@ -107,7 +107,7 @@ async function seedTariff(tenantId: string, serviceCatalogId: string, unitPrice:
 test("cancel keep: cancela, grava a decisão e NÃO toca os itens financeiros", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS keep" });
+  const wo = await s.workOrders.create(ctx, { title: "OS keep", serviceDetails: { is_vehicle: false } });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "Guincho", unit_amount: 200 });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "Pedágio", unit_amount: 15.5 });
 
@@ -127,7 +127,7 @@ test("cancel keep: cancela, grava a decisão e NÃO toca os itens financeiros", 
 test("cancel zero: itens somem da lista e o total agregado vira 0 (delete LÓGICO, decisão gravada)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS zero" });
+  const wo = await s.workOrders.create(ctx, { title: "OS zero", serviceDetails: { is_vehicle: false } });
   const item = await s.financials.create(ctx, wo.id, { source: "manual", description: "Guincho", unit_amount: 300 });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "Pedágio", unit_amount: 20 });
 
@@ -151,7 +151,7 @@ test("cancel zero: itens somem da lista e o total agregado vira 0 (delete LÓGIC
 test("cancel keep_unpaid: itens intactos e decisão gravada (a cobrança é decidida pelas comissões depois)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS keep_unpaid" });
+  const wo = await s.workOrders.create(ctx, { title: "OS keep_unpaid", serviceDetails: { is_vehicle: false } });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "Guincho", unit_amount: 180 });
 
   const cancelled = await s.workOrders.cancel(ctx, wo.id, {
@@ -170,7 +170,7 @@ test("cancel keep_unpaid: itens intactos e decisão gravada (a cobrança é deci
 test("cancel grava o evento work_order_cancelled na timeline com metadata curada", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS timeline" });
+  const wo = await s.workOrders.create(ctx, { title: "OS timeline", serviceDetails: { is_vehicle: false } });
   await s.workOrders.cancel(ctx, wo.id, { reason: "Duplicidade", financial_decision: "zero" });
 
   const timeline = await s.workOrders.timeline(ctx, wo.id);
@@ -190,7 +190,7 @@ test("cancel grava o evento work_order_cancelled na timeline com metadata curada
 test("cancel sem motivo → 400 cancellation_reason_required", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS sem motivo" });
+  const wo = await s.workOrders.create(ctx, { title: "OS sem motivo", serviceDetails: { is_vehicle: false } });
 
   await assert.rejects(
     () => s.workOrders.cancel(ctx, wo.id, { financial_decision: "keep" }),
@@ -206,7 +206,7 @@ test("cancel sem motivo → 400 cancellation_reason_required", async () => {
 test("cancel com decisão inválida OU ausente → 422 invalid_financial_decision (sem default silencioso)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS decisão" });
+  const wo = await s.workOrders.create(ctx, { title: "OS decisão", serviceDetails: { is_vehicle: false } });
 
   for (const body of [
     { reason: "x", financial_decision: "descontar" },
@@ -228,7 +228,7 @@ test("cancel com decisão inválida OU ausente → 422 invalid_financial_decisio
 test("cancel de OS JÁ cancelada → 422 invalid_status_transition (não re-decide o dinheiro)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS dupla" });
+  const wo = await s.workOrders.create(ctx, { title: "OS dupla", serviceDetails: { is_vehicle: false } });
   await s.financials.create(ctx, wo.id, { source: "manual", description: "Guincho", unit_amount: 100 });
   await s.workOrders.cancel(ctx, wo.id, { reason: "Primeiro cancelamento", financial_decision: "keep" });
 
@@ -251,7 +251,7 @@ test("[isolamento] cancel de OS de outra organização → 404 (nada vaza, nada 
   const s = setup();
   const ctxA = actor();
   const ctxB = actor();
-  const wo = await s.workOrders.create(ctxA, { title: "OS do tenant A" });
+  const wo = await s.workOrders.create(ctxA, { title: "OS do tenant A", serviceDetails: { is_vehicle: false } });
 
   await assert.rejects(
     () => s.workOrders.cancel(ctxB, wo.id, { reason: "cross", financial_decision: "zero" }),
@@ -282,7 +282,7 @@ test("duplicate: novo código, status open e mesmos vínculos/endereços da font
     destinationAddress: "Av. Central, 900",
     destinationCity: "São José dos Pinhais",
     destinationState: "PR",
-    service_details: { plate: "ABC1D23", color: "prata" },
+    service_details: { is_vehicle: true, plate: "ABC1D23", color: "prata" },
     scheduledFor: new Date("2026-07-20T10:00:00.000Z").toISOString(),
   });
 
@@ -299,7 +299,7 @@ test("duplicate: novo código, status open e mesmos vínculos/endereços da font
   assert.equal(copy.serviceLatitude, -25.43);
   assert.equal(copy.destinationAddress, "Av. Central, 900");
   assert.equal(copy.destinationCity, "São José dos Pinhais");
-  assert.deepEqual(copy.serviceDetails, { plate: "ABC1D23", color: "prata" });
+  assert.deepEqual(copy.serviceDetails, { is_vehicle: true, plate: "ABC1D23", color: "prata" });
   // Novo ciclo: agendamento e autoria são do momento da cópia, não da fonte.
   assert.equal(copy.scheduledFor, undefined);
   assert.equal(copy.createdBy, ctx.userId);
@@ -309,7 +309,7 @@ test("duplicate: novo código, status open e mesmos vínculos/endereços da font
 test("duplicate NÃO herda o preço congelado: itens financeiros da fonte não vão para a cópia (Ω3-e)", async () => {
   const s = setup();
   const ctx = actor();
-  const source = await s.workOrders.create(ctx, { title: "OS com dinheiro" });
+  const source = await s.workOrders.create(ctx, { title: "OS com dinheiro", serviceDetails: { is_vehicle: false } });
   await s.financials.create(ctx, source.id, { source: "manual", description: "Guincho", unit_amount: 250 });
   await s.financials.create(ctx, source.id, { source: "manual", description: "Pedágio", unit_amount: 18 });
   assert.equal((await s.financials.list(ctx, source.id)).totalAmount, 268);
@@ -326,7 +326,7 @@ test("duplicate NÃO herda o preço congelado: itens financeiros da fonte não v
 test("duplicate NÃO herda o desfecho da fonte (cancelamento/decisão financeira)", async () => {
   const s = setup();
   const ctx = actor();
-  const source = await s.workOrders.create(ctx, { title: "OS cancelada" });
+  const source = await s.workOrders.create(ctx, { title: "OS cancelada", serviceDetails: { is_vehicle: false } });
   await s.workOrders.cancel(ctx, source.id, { reason: "Cliente desistiu", financial_decision: "zero" });
 
   const copy = await s.workOrders.duplicate(ctx, source.id, {});
@@ -340,7 +340,7 @@ test("duplicate NÃO herda o desfecho da fonte (cancelamento/decisão financeira
 test("duplicate com client_action_id: replay → 409 duplicate_work_order (e não cria segunda OS)", async () => {
   const s = setup();
   const ctx = actor();
-  const source = await s.workOrders.create(ctx, { title: "OS idempotente" });
+  const source = await s.workOrders.create(ctx, { title: "OS idempotente", serviceDetails: { is_vehicle: false } });
 
   const first = await s.workOrders.duplicate(ctx, source.id, { client_action_id: "dup-act-1" });
   assert.equal(first.clientActionId, "dup-act-1");
@@ -362,8 +362,8 @@ test("[isolamento] client_action_id é TENANT-SCOPED: a mesma chave em outra org
   const s = setup();
   const ctxA = actor();
   const ctxB = actor();
-  const sourceA = await s.workOrders.create(ctxA, { title: "OS A" });
-  const sourceB = await s.workOrders.create(ctxB, { title: "OS B" });
+  const sourceA = await s.workOrders.create(ctxA, { title: "OS A", serviceDetails: { is_vehicle: false } });
+  const sourceB = await s.workOrders.create(ctxB, { title: "OS B", serviceDetails: { is_vehicle: false } });
 
   const copyA = await s.workOrders.duplicate(ctxA, sourceA.id, { client_action_id: "mesma-chave" });
   const copyB = await s.workOrders.duplicate(ctxB, sourceB.id, { client_action_id: "mesma-chave" });
@@ -377,7 +377,7 @@ test("duplicate copy_comments: true copia os comentários ativos preservando o A
   const s = setup();
   const ctx = actor();
   const autorOriginal = actor(ctx.tenantId);
-  const source = await s.workOrders.create(ctx, { title: "OS comentada" });
+  const source = await s.workOrders.create(ctx, { title: "OS comentada", serviceDetails: { is_vehicle: false } });
   await s.comments.addComment(autorOriginal, source.id, { message: "Cliente pediu para ligar antes" });
   await s.comments.addComment(ctx, source.id, { message: "Portão azul, fundos" });
   // Comentário excluído (delete lógico) NÃO deve ser copiado.
@@ -402,7 +402,7 @@ test("duplicate copy_comments: true copia os comentários ativos preservando o A
 test("duplicate copy_comments: default (ausente/false) NÃO copia comentários", async () => {
   const s = setup();
   const ctx = actor();
-  const source = await s.workOrders.create(ctx, { title: "OS comentada" });
+  const source = await s.workOrders.create(ctx, { title: "OS comentada", serviceDetails: { is_vehicle: false } });
   await s.comments.addComment(ctx, source.id, { message: "Observação da fonte" });
 
   const semOpcao = await s.workOrders.duplicate(ctx, source.id, {});
@@ -416,7 +416,7 @@ test("duplicate copy_checklist: true herda template + snapshot congelado; defaul
   const s = setup();
   const ctx = actor();
   const checklistId = randomUUID();
-  const source = await s.workOrders.create(ctx, { title: "OS com checklist", checklistId });
+  const source = await s.workOrders.create(ctx, { title: "OS com checklist", checklistId, serviceDetails: { is_vehicle: false } });
   await s.workOrders.freezeChecklistSnapshot(ctx, source.id, { items: [{ label: "Fotos do veículo" }] });
 
   const comChecklist = await s.workOrders.duplicate(ctx, source.id, { copy_checklist: true });
@@ -431,7 +431,7 @@ test("duplicate copy_checklist: true herda template + snapshot congelado; defaul
 test("duplicate grava work_order_created na cópia com duplicatedFrom (rastreia a origem)", async () => {
   const s = setup();
   const ctx = actor();
-  const source = await s.workOrders.create(ctx, { title: "OS origem" });
+  const source = await s.workOrders.create(ctx, { title: "OS origem", serviceDetails: { is_vehicle: false } });
 
   const copy = await s.workOrders.duplicate(ctx, source.id, {});
 
@@ -447,7 +447,7 @@ test("[isolamento] duplicate de OS de outra organização → 404 (não cria nad
   const s = setup();
   const ctxA = actor();
   const ctxB = actor();
-  const source = await s.workOrders.create(ctxA, { title: "OS do tenant A" });
+  const source = await s.workOrders.create(ctxA, { title: "OS do tenant A", serviceDetails: { is_vehicle: false } });
 
   await assert.rejects(
     () => s.workOrders.duplicate(ctxB, source.id, {}),
@@ -471,7 +471,7 @@ test("duplicate de OS com cliente+serviço SEM tarifa vigente → SUCESSO (a val
   const source = await s.workOrders.create(ctx, {
     title: "Remoção contratada",
     customer_id: cliente.id,
-    service_catalog_id: serviceCatalogId,
+    service_catalog_id: serviceCatalogId, serviceDetails: { is_vehicle: false },
   });
 
   // A tarifa some (venceu / tabela despublicada) — o mundo mudou DEPOIS da OS-fonte existir.
@@ -480,7 +480,7 @@ test("duplicate de OS com cliente+serviço SEM tarifa vigente → SUCESSO (a val
 
   // Prova de que a validação #4 continua VIVA no create: o mesmo par cliente+serviço agora é rejeitado.
   await assert.rejects(
-    () => s.workOrders.create(ctx, { title: "OS nova", customer_id: cliente.id, service_catalog_id: serviceCatalogId }),
+    () => s.workOrders.create(ctx, { title: "OS nova", customer_id: cliente.id, service_catalog_id: serviceCatalogId, serviceDetails: { is_vehicle: false } }),
     (error: WorkOrderError) => {
       assert.equal(error.statusCode, 422);
       assert.equal(error.reason, "tariff_not_found_for_service");
@@ -501,7 +501,7 @@ test("duplicate copia o snapshot do cliente CONGELADO na fonte (não re-resolve 
   const s = setup();
   const ctx = actor();
   const cliente = await s.customers.create(ctx, { name: "Nome Antigo", document: "52998224725", phone: "11999990000" });
-  const source = await s.workOrders.create(ctx, { title: "OS cliente", customer_id: cliente.id });
+  const source = await s.workOrders.create(ctx, { title: "OS cliente", customer_id: cliente.id, serviceDetails: { is_vehicle: false } });
   assert.equal(source.customerName, "Nome Antigo");
 
   await s.customers.update(ctx, cliente.id, { name: "Nome Novo" });
@@ -517,7 +517,7 @@ test("duplicate copia o snapshot do cliente CONGELADO na fonte (não re-resolve 
 test("duplicate: a fonte permanece intacta e a cópia é uma OS independente no repositório", async () => {
   const s = setup();
   const ctx = actor();
-  const source = await s.workOrders.create(ctx, { title: "OS fonte" });
+  const source = await s.workOrders.create(ctx, { title: "OS fonte", serviceDetails: { is_vehicle: false } });
 
   const copy = await s.workOrders.duplicate(ctx, source.id, {});
   await s.workOrders.cancel(ctx, copy.id, { reason: "Cópia indevida", financial_decision: "keep" });
@@ -535,7 +535,7 @@ test("duplicate: a fonte permanece intacta e a cópia é uma OS independente no 
 test("[P-Ω3F6-BYPASS] changeStatus→cancelled → 422 cancel_via_status_forbidden (operator, SEM :cancel)", async () => {
   const s = setup();
   const manager = actor();
-  const wo = await s.workOrders.create(manager, { title: "OS" });
+  const wo = await s.workOrders.create(manager, { title: "OS", serviceDetails: { is_vehicle: false } });
 
   const operator: WorkOrderActorContext = {
     ...manager,
@@ -557,7 +557,7 @@ test("[P-Ω3F6-BYPASS] changeStatus→cancelled → 422 cancel_via_status_forbid
 test("[P-Ω3F6-BYPASS] changeStatus→cancelled → 422 mesmo COM work_orders:cancel (fecha o resíduo do bypass)", async () => {
   const s = setup();
   const manager = actor(); // actor() tem :cancel (papel manager/admin)
-  const wo = await s.workOrders.create(manager, { title: "OS" });
+  const wo = await s.workOrders.create(manager, { title: "OS", serviceDetails: { is_vehicle: false } });
   assert.ok(manager.permissions.includes("work_orders:cancel"), "pré-condição: o ator tem :cancel");
 
   await assert.rejects(
@@ -571,7 +571,7 @@ test("[P-Ω3F6-BYPASS] changeStatus→cancelled → 422 mesmo COM work_orders:ca
 test("[J-Ω3F-6A] operator SEGUE podendo mudar status não-terminal pelo legado (o gate é só p/ cancelled)", async () => {
   const s = setup();
   const manager = actor();
-  const wo = await s.workOrders.create(manager, { title: "OS" });
+  const wo = await s.workOrders.create(manager, { title: "OS", serviceDetails: { is_vehicle: false } });
   const operator: WorkOrderActorContext = {
     ...manager,
     userId: randomUUID(),
@@ -590,7 +590,7 @@ test("[J-Ω3F-6A] operator SEGUE podendo mudar status não-terminal pelo legado 
 test("[pós-análise] duplicate com client_action_id > 120 chars → 400 invalid_client_action_id (espelho dos vizinhos)", async () => {
   const s = setup();
   const ctx = actor();
-  const wo = await s.workOrders.create(ctx, { title: "OS" });
+  const wo = await s.workOrders.create(ctx, { title: "OS", serviceDetails: { is_vehicle: false } });
 
   await assert.rejects(
     () => s.workOrders.duplicate(ctx, wo.id, { client_action_id: "x".repeat(121) }),

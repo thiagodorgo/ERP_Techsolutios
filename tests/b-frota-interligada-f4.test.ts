@@ -85,7 +85,7 @@ test("T-F4-OFICINA — conclusão soma estoque no custo, lança só serviço e c
   assert.equal(await title(), undefined);
 
   const { body: manual } = await request("/maintenance-orders", "POST", {
-    vehicle_id: vehicle.id, type: "corretiva", description: "Serviço avulso",
+    vehicle_id: vehicle.id, type: "corretiva", supplier: "Oficina de teste", description: "Serviço avulso",
   });
   const manualPath = `/maintenance-orders/${manual.data.id}`;
   assert.equal((await request(manualPath, "PATCH", { status: "em_execucao" })).status, 200);

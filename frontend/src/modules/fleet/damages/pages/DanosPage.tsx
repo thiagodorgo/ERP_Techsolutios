@@ -654,7 +654,7 @@ export function DanosPage() {
           vehicleLabel={resolveVehicleName(photos.vehicleId)}
           workOrderCode={photos.workOrderId ? resolveWorkOrderCode(photos.workOrderId) : undefined}
           responsibleName={photos.responsibleOperatorProfileId ? responsibleById.get(photos.responsibleOperatorProfileId) ?? null : null}
-          canUpload={canCreate || canUpdate}
+          canUpload={canUpdate}
           canDelete={canUpdate}
           context={context}
           onClose={() => setPhotos(null)}

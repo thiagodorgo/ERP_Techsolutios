@@ -19,7 +19,7 @@ import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.type
 // ausente na lista). Registro em `docs/revisoes/SAN3/B-SAN3-26-dev.md`.
 
 const PLACA = "ABC1D23";
-const VEICULO = { customerName: "Proprietário de teste", service_details: { plate: PLACA, vehicle: "Gol", color: "Prata" } };
+const VEICULO = { customerName: "Proprietário de teste", service_details: { is_vehicle: true, plate: PLACA, vehicle: "Gol", color: "Prata" } };
 const DIGITOS_CERTOS = "23";
 // Sentinela de dígitos errados: letras que um UUID (hex) e uma data ISO nunca têm, para o teste de sigilo procurar
 // a cadeia no JSON inteiro sem falso positivo.
@@ -121,9 +121,9 @@ async function withApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
       const existente = catalogos.get(serviceType);
       if (existente) return existente;
       // F15 — a rota só cria serviço completo; o sem tipo é cadastro antigo e nasce direto no repositório.
-      if (!serviceType) {
+      if (serviceType !== "residencial") {
         const antigo = await serviceCatalog.getMemoryServiceCatalogRepositoryForTests().create({
-          tenantId: tenantA.id, name: `Serviço sem tipo ${randomUUID().slice(0, 4)}`, requiresDestination: false, status: "active", isActive: true,
+          tenantId: tenantA.id, name: `Serviço sem tipo ${randomUUID().slice(0, 4)}`, serviceType: serviceType || undefined, requiresDestination: false, status: "active", isActive: true,
         });
         catalogos.set(serviceType, antigo.id);
         return antigo.id;
@@ -140,7 +140,7 @@ async function withApi(callback: (ctx: Ctx) => Promise<void>): Promise<void> {
     },
     async osACaminho(corpo = { service_details: { plate: PLACA } }) {
       const detalhes = corpo.service_details as Record<string, unknown> | undefined;
-      const criada = await req("/api/v1/work-orders", { method: "POST", headers: hGestor, body: { title: "OS SAN3-26", ...corpo, ...VEICULO, service_details: { ...VEICULO.service_details, ...detalhes } } });
+      const criada = await req("/api/v1/work-orders", { method: "POST", headers: hGestor, body: { title: "OS SAN3-26", ...corpo, ...VEICULO, service_details: { ...VEICULO.service_details } } });
       assert.equal(criada.status, 201, JSON.stringify(criada.body));
       const id = criada.body.data.id as string;
       // O chamado novo de reboque só nasce com placa; a OS sem placa é a antiga, e o cadastro dela fica como era no repositório.
@@ -338,12 +338,14 @@ test("A5b — sem o resolver de catálogo (composição incompleta) a OS sem pla
   const { WorkOrderService } = await import("../src/modules/work-orders/work-order.service.js");
   const { InMemoryWorkOrderRepository } = await import("../src/modules/work-orders/work-order.repository.js");
   const residencialId = randomUUID();
-  const service = new WorkOrderService(new InMemoryWorkOrderRepository(), {
+  const repository = new InMemoryWorkOrderRepository();
+  const service = new WorkOrderService(repository, {
     resolveServiceCatalog: async () => true,
     // sem resolveServiceCatalogTypeInfo
   });
   const gestor = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: [] } as never;
-  const os = await service.create(gestor, { title: "Residencial sem resolver", serviceCatalogId: residencialId });
+  const os = await service.create(gestor, { service_details: { is_vehicle: true, plate: PLACA }, title: "Residencial sem resolver", serviceCatalogId: residencialId });
+  await repository.update({ tenantId: os.tenantId, workOrderId: os.id, serviceDetails: {} } as never);
   for (const etapa of ["assigned", "accepted", "on_route"]) {
     await service.changeStatus(gestor, os.id, { status: etapa }).catch(() => undefined);
   }
@@ -439,7 +441,7 @@ test("A7b — o technician pela rota HTTP e um papel fora das duas listas no ser
   const service = new WorkOrderService(new InMemoryWorkOrderRepository());
   const tenantId = randomUUID();
   const gestor = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: [] } as never;
-  const os = await service.create(gestor, { title: "Placa e papel fora das listas", service_details: { plate: PLACA } });
+  const os = await service.create(gestor, { title: "Placa e papel fora das listas", service_details: { is_vehicle: true, plate: PLACA } });
   const fora = { tenantId, userId: randomUUID(), roles: ["viewer"], permissions: [] } as never;
   await assert.rejects(
     () => service.update(fora, os.id, { service_details: { plate: "XYZ9999" } }),
@@ -481,7 +483,7 @@ test("A8b (C26R2-08) — nenhum conflito da fila ecoa a confirmação: transiç�
   await withApi(async (ctx) => {
     const hG = ctx.h(ctx.seed.gestor, "manager");
     // (1) transição inválida (OS em `open`): o 409 vem antes da conferência e cai no ramo genérico de conflito.
-    const criada = await ctx.req("/api/v1/work-orders", { method: "POST", headers: hG, body: { title: "OS aberta", service_details: { plate: PLACA } } });
+    const criada = await ctx.req("/api/v1/work-orders", { method: "POST", headers: hG, body: { title: "OS aberta", service_details: { is_vehicle: true, plate: PLACA } } });
     assert.equal(criada.status, 201, JSON.stringify(criada.body));
     const aberta = criada.body.data.id as string;
     const invalida = await ctx.lote(hG, { work_order_id: aberta, ...noLocal(confirmacao(DIGITOS_ERRADOS)) });
@@ -550,7 +552,7 @@ test("A9b-plataforma — platform_admin e super_admin pela porta HTTP do serviç
   const tenantId = randomUUID();
   for (const papel of ["platform_admin", "super_admin"]) {
     const ator = { tenantId, userId: randomUUID(), roles: [papel], permissions: [] } as never;
-    const os = await service.create(ator, { title: `OS ${papel}`, service_details: { plate: PLACA } });
+    const os = await service.create(ator, { title: `OS ${papel}`, service_details: { is_vehicle: true, plate: PLACA } });
     for (const etapa of ["assigned", "accepted", "on_route"]) await service.changeStatus(ator, os.id, { status: etapa });
     const feito = await service.changeStatus(ator, os.id, { status: "on_site" }, { entry: "http_status_route" } as never);
     assert.equal(feito.status, "on_site", papel);
@@ -567,7 +569,7 @@ test("A9c — fail-closed: papel em nenhuma lista ([], viewer, finance) pela por
   const tenantId = randomUUID();
   const gestor = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: [] } as never;
   for (const roles of [[], ["viewer"], ["finance"]]) {
-    const os = await service.create(gestor, { title: `OS ${roles.join("+") || "sem papel"}`, service_details: { plate: PLACA } });
+    const os = await service.create(gestor, { title: `OS ${roles.join("+") || "sem papel"}`, service_details: { is_vehicle: true, plate: PLACA } });
     for (const etapa of ["assigned", "accepted", "on_route"]) await service.changeStatus(gestor, os.id, { status: etapa });
     const ator = { tenantId, userId: randomUUID(), roles, permissions: [] } as never;
     await assert.rejects(
@@ -630,7 +632,7 @@ test("A12b — pela rota HTTP e pela fila, on_route e in_progress com a frase da
     const hT = ctx.h(ctx.seed.tecnico, "field_technician");
     const hG = ctx.h(ctx.seed.gestor, "manager");
     const aceita = async () => {
-      const criada = await ctx.req("/api/v1/work-orders", { method: "POST", headers: hG, body: { title: "OS A12b", service_details: { plate: PLACA } } });
+      const criada = await ctx.req("/api/v1/work-orders", { method: "POST", headers: hG, body: { title: "OS A12b", service_details: { is_vehicle: true, plate: PLACA } } });
       assert.equal(criada.status, 201, JSON.stringify(criada.body));
       const id = criada.body.data.id as string;
       const despacho = await ctx.req("/api/v1/operations/dispatches", { method: "POST", headers: hG, body: { workOrderId: id, operatorUserId: ctx.seed.tecnico.id } });
@@ -683,7 +685,7 @@ test("A12c — a atribuição (rota e fila) e o motivo do despacho também não 
     const hG = ctx.h(ctx.seed.gestor, "manager");
     const hA = ctx.h(ctx.seed.gestor, "tenant_admin");
     const nova = async () => {
-      const criada = await ctx.req("/api/v1/work-orders", { method: "POST", headers: hG, body: { title: "OS A12c", service_details: { plate: PLACA } } });
+      const criada = await ctx.req("/api/v1/work-orders", { method: "POST", headers: hG, body: { title: "OS A12c", service_details: { is_vehicle: true, plate: PLACA } } });
       assert.equal(criada.status, 201, JSON.stringify(criada.body));
       return criada.body.data.id as string;
     };

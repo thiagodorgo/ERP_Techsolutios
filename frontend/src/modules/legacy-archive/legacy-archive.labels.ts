@@ -117,6 +117,18 @@ export function legacyPeriodStateLabel(value: string): string {
 }
 
 // Instante gravado pelo ERP (importação, criação e decisão de pendência): mostrado na hora de São Paulo.
+/** M05-05 — ocorrências de linha de teste: preservadas no acervo e fora dos totais. */
+export const isTestIssue = (issueCode: string): boolean => issueCode === "TEST_ROW" || issueCode === "M05_E02";
+
+/** Recusa do servidor na decisão da ocorrência, em português. A ocorrência continua aberta. */
+export function legacyHoldRefusal(reason: string | undefined): string {
+  if (reason === "test_recipient_archive_proof_required") return "O acervo não comprova que o recebedor é de teste. A ocorrência continua aberta.";
+  if (reason === "payouts_reconcile_required") return "Só quem concilia repasses decide esta ocorrência.";
+  if (reason === "payout_profile_missing") return "Falta o perfil de repasse deste pátio. Cadastre-o e decida de novo.";
+  if (reason === "money_unexplained_cannot_be_accepted") return "Valor sem explicação não pode ser aceito no arquivo.";
+  return "Não foi possível registrar a decisão. Recarregue e tente novamente.";
+}
+
 export function formatErpInstant(value: string | null | undefined): string {
   if (!value) return "—";
   const date = new Date(value);

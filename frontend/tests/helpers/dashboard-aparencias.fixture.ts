@@ -215,6 +215,7 @@ export function buildDashModel(overrides: Overrides = {}, permissions: readonly 
       readLocations: can("field_location:read"),
       readApprovals: readWorkOrders,
       can,
+      canAccessGovernedPath: () => false,
     },
     state: { cartao: null, linha: null, aba: "todas", etapa: null, dia: null, campo: null, bloco: "todas", rail: "campo", ...stateOverride },
     stale: false,

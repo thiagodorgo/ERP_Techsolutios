@@ -10,7 +10,7 @@ const BIBLIOTECA = `${SRC}/components/`;
 export const EXTENSOES_CODIGO = [".tsx", ".ts", ".jsx", ".js"];
 const EXTENSOES_IGNORADAS = [".css", ".svg", ".png", ".json"];
 const eCodigo = (arquivo) => EXTENSOES_CODIGO.includes(path.posix.extname(arquivo));
-const COR_FUNCIONAL = /\b(?:rgba?|hsla?)\([^()]*\)/gi;
+const INICIO_COR_FUNCIONAL = /\b(?:rgba?|hsla?)\(/gi;
 const ARQUIVOS_TOKEN = new Set(["frontend/src/styles/tokens/tokens.css", "frontend/src/styles/marca.css"]);
 export const HEX_RE = /#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b/g;
 
@@ -33,10 +33,44 @@ export function valoresHex(texto) {
   return contarValores((texto.match(HEX_RE) ?? []).map(normalizarHex));
 }
 
+// Cor formada SÓ por token (ex.: rgb(var(--surface-glass-navy-rgb)/94%)) é uso de token,
+// não cor crua: o censo não a congela (a opacidade "/alpha" não é canal de cor). Cor literal
+// com token no meio continua contada, porque sobra canal numérico depois de remover o var(...).
+function corSoDeToken(normalizado) {
+  let conteudo = normalizado.slice(normalizado.indexOf("(") + 1, normalizado.lastIndexOf(")"));
+  // Remove o alpha de nível 0 (sintaxe moderna "… / A"): a opacidade não é canal de cor.
+  let nivel = 0;
+  for (let i = conteudo.length - 1; i >= 0; i--) {
+    const caractere = conteudo[i];
+    if (caractere === ")") nivel++;
+    else if (caractere === "(") nivel--;
+    else if (caractere === "/" && nivel === 0) { conteudo = conteudo.slice(0, i); break; }
+  }
+  // Remove as referências var(...) inteiras; o que sobra só pode ser separador (vírgula).
+  const resto = conteudo.replace(/var\([^)]*\)/g, "");
+  return conteudo.length > 0 && /^[,\s]*$/.test(resto);
+}
+
+function coresFuncionais(texto) {
+  const cores = [];
+  for (const inicio of texto.matchAll(INICIO_COR_FUNCIONAL)) {
+    let nivel = 1;
+    for (let fim = inicio.index + inicio[0].length; fim < texto.length; fim++) {
+      if (texto[fim] === "(") nivel++;
+      if (texto[fim] === ")" && --nivel === 0) {
+        const normalizado = texto.slice(inicio.index, fim + 1).toLowerCase().replace(/\s/g, "");
+        if (!corSoDeToken(normalizado)) cores.push(normalizado);
+        break;
+      }
+    }
+  }
+  return cores;
+}
+
 export function valoresCor(texto) {
   return contarValores([
     ...(texto.match(HEX_RE) ?? []).map(normalizarHex),
-    ...(texto.match(COR_FUNCIONAL) ?? []).map((valor) => valor.toLowerCase().replace(/\s/g, "")),
+    ...coresFuncionais(texto),
   ]);
 }
 
@@ -188,9 +222,10 @@ function tituloDeAcoes(no) {
 
 function colunaComAcao(no) {
   return no.properties.some((prop) => {
-    if (ts.isMethodDeclaration(prop)) return ["render", "cell"].includes(prop.name.getText().replace(/^['"]|['"]$/g, "")) && !!prop.body && temAcao(prop.body);
-    if (!ts.isPropertyAssignment(prop)) return false;
-    const nome = prop.name.getText().replace(/^['"]|['"]$/g, "");
+    if (!ts.isMethodDeclaration(prop) && !ts.isPropertyAssignment(prop)) return false;
+    const chave = ts.isComputedPropertyName(prop.name) ? desempacotar(prop.name.expression) : prop.name;
+    const nome = ts.isStringLiteralLike(chave) || (chave === prop.name && ts.isIdentifier(chave)) ? chave.text : undefined;
+    if (ts.isMethodDeclaration(prop)) return ["render", "cell"].includes(nome) && !!prop.body && temAcao(prop.body);
     const valor = desempacotar(prop.initializer);
     if (["header", "title"].includes(nome)) return tituloDeAcoes(valor);
     return ["render", "cell"].includes(nome) && (ts.isArrowFunction(valor) || ts.isFunctionExpression(valor)) && temAcao(valor.body);
@@ -212,6 +247,8 @@ function atributoDeEstado(no, nomes) {
 function analisarArquivo(arquivo, arvore, existentes = new Set()) {
   const nomes = new Map();
   const objetosDeEstilo = new Set();
+  const objetosExportados = new Set();
+  const importsDeEstilo = new Map();
   const estilosUsados = new Set();
   let estadoAntigo = false;
   let componenteLocal = false;
@@ -228,17 +265,27 @@ function analisarArquivo(arquivo, arvore, existentes = new Set()) {
       if (bindings && ts.isNamedImports(bindings)) {
         for (const entrada of bindings.elements) {
           const local = entrada.name.text;
+          if (!destino && !importacaoBiblioteca && !clausula.isTypeOnly && !entrada.isTypeOnly) objetosDeEstilo.add(local);
           nomes.set(local, entrada.propertyName?.text ?? local);
           componenteLocal ||= !importacaoBiblioteca && NOMES_DE_PECA.has(local);
+          if (destino && !clausula.isTypeOnly && !entrada.isTypeOnly) {
+            importsDeEstilo.set(local, { destino, nome: entrada.propertyName?.text ?? local });
+          }
         }
       }
+      if (clausula?.name && !importacaoBiblioteca) objetosDeEstilo.add(clausula.name.text);
       if (clausula?.name) componenteLocal ||= !importacaoBiblioteca && NOMES_DE_PECA.has(clausula.name.text);
       if (bindings && ts.isNamespaceImport(bindings)) componenteLocal ||= !importacaoBiblioteca && NOMES_DE_PECA.has(bindings.name.text);
     }
     if (ts.isVariableStatement(no) && (no.declarationList.flags & ts.NodeFlags.Const)) {
       for (const decl of no.declarationList.declarations) {
         const valor = desempacotar(decl.initializer);
-        if (ts.isIdentifier(decl.name) && valor && ts.isObjectLiteralExpression(valor)) objetosDeEstilo.add(decl.name.text);
+        if (ts.isIdentifier(decl.name) && valor && ts.isObjectLiteralExpression(valor)) {
+          objetosDeEstilo.add(decl.name.text);
+          if (no.modifiers?.some((modificador) => modificador.kind === ts.SyntaxKind.ExportKeyword)) {
+            objetosExportados.add(decl.name.text);
+          }
+        }
       }
     }
   }
@@ -261,11 +308,11 @@ function analisarArquivo(arquivo, arvore, existentes = new Set()) {
         ? valor.properties.filter(ts.isSpreadAssignment).map((prop) => desempacotar(prop.expression))
         : [valor];
       for (const referencia of referencias) {
-        if (ts.isIdentifier(referencia) && objetosDeEstilo.has(referencia.text)) estilosUsados.add(referencia.text);
+        if (referencia && ts.isIdentifier(referencia)) estilosUsados.add(referencia.text);
       }
     }
   });
-  return { estadoAntigo, componenteLocal, acoes, estiloLocal: estilosUsados.size };
+  return { estadoAntigo, componenteLocal, acoes, objetosDeEstilo, objetosExportados, importsDeEstilo, estilosUsados };
 }
 
 export const CHECAGENS = [
@@ -297,13 +344,32 @@ const ISENTAS_FORA_DO_SHELL = {
   "/select-context": "seleção da organização antes do shell",
 };
 
-function codigosDaTela(textos, analises, acoes) {
+function totalEstilosDaTela(arquivos, analisar) {
+  const estilos = new Set();
+  const arquivosDaTela = new Set(arquivos);
+  for (const arquivo of arquivosDaTela) {
+    const { objetosDeEstilo, importsDeEstilo, estilosUsados } = analisar(arquivo);
+    for (const nome of estilosUsados) {
+      if (objetosDeEstilo.has(nome)) {
+        estilos.add(JSON.stringify([arquivo, nome]));
+      }
+      const importacao = importsDeEstilo.get(nome);
+      if (importacao && arquivosDaTela.has(importacao.destino) &&
+          analisar(importacao.destino).objetosExportados.has(importacao.nome)) {
+        estilos.add(JSON.stringify([importacao.destino, importacao.nome]));
+      }
+    }
+  }
+  return estilos.size;
+}
+
+function codigosDaTela(textos, analises, acoes, totalEstilos) {
   const junto = textos.join("\n");
   const codigos = CHECAGENS.filter(([, falha]) => falha(junto)).map(([codigo]) => codigo);
   if (analises.some((item) => item.estadoAntigo)) codigos.push("estado-antigo");
   if (analises.some((item) => item.componenteLocal)) codigos.push("componente-local");
   if (acoes) codigos.push("acoes-na-linha");
-  if (analises.some((item) => item.estiloLocal)) codigos.push("estilo-local");
+  if (totalEstilos > 0) codigos.push("estilo-local");
   return codigos;
 }
 
@@ -317,7 +383,8 @@ export function aplicarIsencoes(rota, codigos) {
 
 export function avaliarTela(textos, arquivo = `${SRC}/modules/exemplo/Tela.tsx`) {
   const analises = textos.map((texto) => analisarArquivo(arquivo, fonte(arquivo, texto)));
-  return codigosDaTela(textos, analises, analises.some((item) => item.acoes));
+  const totalEstilos = totalEstilosDaTela(analises.map((_, indice) => indice), (indice) => analises[indice]);
+  return codigosDaTela(textos, analises, analises.some((item) => item.acoes), totalEstilos);
 }
 
 export function mapearRotas(fonteApp, existentes) {
@@ -333,15 +400,25 @@ export function mapearRotas(fonteApp, existentes) {
     const alvo = resolverImportacao("frontend/src/App.tsx", m[2], existentes);
     if (alvo) importacoes.set(m[1], alvo);
   }
+  const paginasDeRotas = new Map(importacoes);
+  for (const declaracao of fonte("App.tsx", fonteApp).statements) {
+    if (!ts.isFunctionDeclaration(declaracao) || !declaracao.name?.text.endsWith("Route") || !declaracao.body) continue;
+    for (const [, nome] of declaracao.body.getText().matchAll(/<([A-Z]\w*Page)\b/g)) {
+      if (!importacoes.has(nome)) continue;
+      paginasDeRotas.set(declaracao.name.text, importacoes.get(nome));
+      break;
+    }
+  }
   const rotas = [];
   for (const pedaco of fonteApp.split(/<Route\b/).slice(1)) {
     const rota = pedaco.match(/path="([^"]+)"/);
     if (!rota || rota[1] === "*" || /<Navigate\b/.test(pedaco)) continue;
     let pagina = null;
-    for (const m of pedaco.matchAll(/\b([A-Z]\w*Page)\b/g)) {
-      if (importacoes.has(m[1])) { pagina = importacoes.get(m[1]); break; }
+    for (const m of pedaco.matchAll(/<([A-Z]\w*(?:Page|Route))\b/g)) {
+      if (paginasDeRotas.has(m[1])) { pagina = paginasDeRotas.get(m[1]); break; }
     }
-    rotas.push({ rota: rota[1], pagina });
+    const destino = pedaco.match(/\{\/\* destino: ([A-Z]\w*Page) \*\/\}/)?.[1];
+    rotas.push({ rota: rota[1], pagina: pagina ?? paginasDeRotas.get(destino) ?? null });
   }
   return rotas;
 }
@@ -372,8 +449,8 @@ export function varrerAcoesBiblioteca(raiz, arquivos = listarFontes(raiz), ler =
     analisarArquivo(arquivo, fonte(arquivo, ler(arquivo))).acoes);
 }
 
-export function varrerTelas(raiz) {
-  const arquivos = listarFontes(raiz).filter(eCodigo);
+export function varrerTelas(raiz, fontes = listarFontes(raiz), ler = (arquivo) => readFileSync(path.join(raiz, arquivo), "utf8")) {
+  const arquivos = fontes.filter(eCodigo);
   const existentes = new Set(arquivos);
   for (const destinos of CONTRATOS_COMPARTILHADOS.values()) {
     for (const destino of destinos.values()) {
@@ -381,7 +458,6 @@ export function varrerTelas(raiz) {
     }
   }
   const cache = new Map();
-  const ler = (a) => readFileSync(path.join(raiz, a), "utf8");
   const analisar = (arquivo) => {
     if (!cache.has(arquivo)) {
       const texto = ler(arquivo);
@@ -404,9 +480,9 @@ export function varrerTelas(raiz) {
     const arquivosDeAcoes = fecho(pagina, existentes, lerImports, (arquivo) => arquivo.startsWith(BIBLIOTECA), problemas);
     const analises = arquivosDaTela.map(analisar);
     const acoes = arquivosDeAcoes.some((arquivo) => analisar(arquivo).acoes);
-    const codigos = aplicarIsencoes(rota, codigosDaTela(analises.map(({ texto }) => texto), analises, acoes));
+    const totalEstilos = totalEstilosDaTela(arquivosDaTela, analisar);
+    const codigos = aplicarIsencoes(rota, codigosDaTela(analises.map(({ texto }) => texto), analises, acoes, totalEstilos));
     if (codigos.length) telas[rota] = codigos;
-    const totalEstilos = analises.reduce((total, analise) => total + analise.estiloLocal, 0);
     if (codigos.includes("estilo-local")) estiloLocal[rota] = totalEstilos;
   }
   if (problemas.size) throw new Error([...problemas].sort().join("\n"));

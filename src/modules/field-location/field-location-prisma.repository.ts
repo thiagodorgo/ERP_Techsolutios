@@ -78,6 +78,9 @@ export class PrismaFieldLocationRepository implements FieldLocationRepository {
         // B-SEG-USUARIO-ALVO B1b — o alcance entra no WHERE, antes do `take`: filtrar depois do limite
         // esconderia gente do próprio pátio atrás de pontos mais recentes de quem está fora.
         ...(input.operatorUserIds ? { operator_user_id: { in: [...input.operatorUserIds] } } : {}),
+        // B-J5 (D-DONO-2212-CARRO-NO-MAPA-SO-COM-RASTREAMENTO) — sem rastreamento a viatura (`traccar`)
+        // sai do WHERE, antes do `take`: não aparece e não empurra o ponto do app para fora do limite.
+        ...(input.sources ? { source: { in: [...input.sources] } } : {}),
       },
       orderBy: [
         { recorded_at: "desc" },

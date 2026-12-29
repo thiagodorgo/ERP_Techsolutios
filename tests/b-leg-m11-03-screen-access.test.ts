@@ -5,6 +5,7 @@ import test from "node:test";
 import {
   SCREEN_ACCESS_CATALOG,
   SCREEN_ACCESS_CATALOG_VERSION,
+  SCREEN_ROUTE_ALIASES,
   TENANT_SCREEN_PERMISSION_KEYS,
   screensForOperation,
 } from "../src/modules/navigation/screen-access.registry.js";
@@ -25,6 +26,7 @@ const PUBLIC_OR_REDIRECT_ROUTES = new Set([
   "/accept-invitation", // B-USUARIO-CONVITE-EMAIL F4: página pública do link do e-mail, sem sessão (como /login)
   "/reset-password", // B-USUARIO-CONVITE-EMAIL F4: idem, recuperação de senha
   "/confirm-email-change", // B-USUARIO-TROCA-EMAIL: página pública do link do e-mail, sem sessão (como /accept-invitation)
+  "/cotacao", // página pública do fornecedor, aberta pelo link da cotação, sem sessão (como /accept-invitation)
   "/select-context",
   "/minhas-configuracoes", // B-CONFIGURACOES-USUARIO: a conta da própria pessoa, todo usuário autenticado, sem chave de tela
   "/platform/minhas-configuracoes", // idem, no console da plataforma
@@ -42,7 +44,13 @@ test("A-03: todas as telas atuais têm chave estável no catálogo versionado", 
   const currentRoutes = [...appSource.matchAll(/<Route\b[^>]*?\bpath="([^"]+)"/gs)]
     .map((match) => match[1]!)
     .filter((path) => !PUBLIC_OR_REDIRECT_ROUTES.has(path));
-  const catalogPaths = new Set(SCREEN_ACCESS_CATALOG.map((screen) => screen.path));
+  // Rota que abre a mesma tela por outro endereço usa a chave da tela dona (SCREEN_ROUTE_ALIASES); a dona tem de existir.
+  const catalogIds = new Set(SCREEN_ACCESS_CATALOG.map((screen) => screen.id));
+  assert.deepEqual(Object.keys(SCREEN_ROUTE_ALIASES).filter((id) => !catalogIds.has(id)), [], "endereço alternativo sem tela dona");
+  const catalogPaths = new Set([
+    ...SCREEN_ACCESS_CATALOG.map((screen) => screen.path),
+    ...Object.values(SCREEN_ROUTE_ALIASES).flat(),
+  ]);
   const missing = currentRoutes.filter((path) => !catalogPaths.has(path));
 
   assert.match(SCREEN_ACCESS_CATALOG_VERSION, /^\d{4}-\d{2}-\d{2}\.m01-01$/);

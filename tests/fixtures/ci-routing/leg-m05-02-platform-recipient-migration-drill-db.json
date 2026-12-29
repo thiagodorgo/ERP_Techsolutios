@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m05-02-platform-recipient-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita aplicação e volta da migração aditiva do destinatário interno."
+}

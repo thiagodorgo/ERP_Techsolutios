@@ -46,7 +46,7 @@ test("[links] detalhe da OS resolve resumo dos quatro cadastros vinculados", asy
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
       body: {
-        title: "OS totalmente vinculada",
+        service_details: { is_vehicle: false }, title: "OS totalmente vinculada",
         customer_id: customer.body.data.id,
         vehicle_id: vehicle.body.data.id,
         team_id: team.body.data.id,
@@ -86,7 +86,7 @@ test("[links] resumos nao expoem tenant_id nem outros campos internos", async ()
     const created = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { title: "OS com cliente", customer_id: customer.body.data.id },
+      body: { service_details: { is_vehicle: false }, title: "OS com cliente", customer_id: customer.body.data.id },
     });
     const detail = await requestJson(baseUrl, `/api/v1/work-orders/${created.body.data.id}`, {
       headers: authHeaders(seed.tenantA, seed.managerA),
@@ -109,7 +109,7 @@ test("[links] OS sem vinculos retorna objeto links com todos os campos nulos", a
     const created = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { title: "OS avulsa", customerName: "Cliente Manual" },
+      body: { service_details: { is_vehicle: false }, title: "OS avulsa", customerName: "Cliente Manual" },
     });
     const detail = await requestJson(baseUrl, `/api/v1/work-orders/${created.body.data.id}`, {
       headers: authHeaders(seed.tenantA, seed.managerA),
@@ -133,7 +133,7 @@ test("[isolamento] detalhe de OS de outra organizacao retorna 404 e nao vaza dad
     const osA = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { title: "OS da Org A", customer_id: customerA.body.data.id },
+      body: { service_details: { is_vehicle: false }, title: "OS da Org A", customer_id: customerA.body.data.id },
     });
 
     // Same tenant sees the resolved link.
@@ -158,7 +158,7 @@ test("[regressao] detalhe de OS sem cadastros mantem 200 e os campos pre-existen
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
       body: {
-        title: "Atendimento de guincho",
+        service_details: { is_vehicle: false }, title: "Atendimento de guincho",
         customerName: "Cliente Exemplo",
         serviceAddress: "Rua Exemplo, 123",
         priority: "high",

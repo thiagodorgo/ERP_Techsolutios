@@ -781,7 +781,7 @@ export function listRemovalYards(session: string): Promise<ReadOutcome<PortalYar
 }
 
 // B-RAP-REPARO-REAPRESENTACAO — fotos do reparo de uma reapresentação: listar, ver e enviar. Não há como apagar.
-export type RepairPhoto = { readonly opaqueRef: string; readonly position: string; readonly capturedAt: string };
+export type RepairPhoto = { readonly opaqueRef: string; readonly position: string; readonly capturedAt: string; readonly status: string; readonly rejectionReason: string | null };
 
 export type RepairTarget = { readonly processId: string; readonly presentationId: string };
 
@@ -803,7 +803,9 @@ function parseRepairPhoto(raw: unknown): RepairPhoto | null {
   const opaqueRef = str(raw.opaqueRef);
   const position = str(raw.position);
   const capturedAt = str(raw.capturedAt);
-  return opaqueRef && position && capturedAt ? { opaqueRef, position, capturedAt } : null;
+  const status = str(raw.status) || "stored";
+  const rejectionReason = raw.rejectionReason == null ? null : (str(raw.rejectionReason) ?? null);
+  return opaqueRef && position && capturedAt ? { opaqueRef, position, capturedAt, status, rejectionReason } : null;
 }
 
 async function errorCode(response: { json(): Promise<unknown> }): Promise<string> {

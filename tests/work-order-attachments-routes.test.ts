@@ -226,7 +226,7 @@ async function withApi(cb: (c: { baseUrl: string; seed: SeedData; setScanner: (s
 }
 
 async function createWO(baseUrl: string, seed: SeedData): Promise<string> {
-  const res = await req(baseUrl, "/api/v1/work-orders", { method: "POST", headers: h(seed, "manager"), body: { title: "OS anexo" } });
+  const res = await req(baseUrl, "/api/v1/work-orders", { method: "POST", headers: h(seed, "manager"), body: { service_details: { is_vehicle: false }, title: "OS anexo" } });
   assert.equal(res.status, 201);
   return res.body.data.id as string;
 }

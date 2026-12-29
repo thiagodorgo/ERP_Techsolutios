@@ -102,7 +102,7 @@ test("B-PADRAO-00: catraca de cores por VALOR — as cores só diminuem vs conge
   for (const [arquivo, valores] of entradas) {
     assert.equal(typeof valores, "object", `forma esperada { arquivo: { "#valor": count } }; ${arquivo} = ${JSON.stringify(valores)}`);
     for (const [valor, quantidade] of Object.entries(valores as Record<string, number>)) {
-      assert.match(valor, /^(?:#[0-9a-f]{6}|(?:rgba?|hsla?)\([^()\s]*\))$/, `valor não normalizado no congelado: ${arquivo} ${valor}`);
+      assert.match(valor, /^(?:#[0-9a-f]{6}|(?:rgba?|hsla?)\((?:[^()\s]|\([^()\s]*\))*\))$/, `valor não normalizado no congelado: ${arquivo} ${valor}`);
       assert.ok(Number.isInteger(quantidade) && quantidade > 0, `contagem inválida no congelado: ${arquivo} ${valor} = ${quantidade}`);
     }
   }
@@ -331,6 +331,7 @@ test("T-04 telas anteriores à sessão isentas dos códigos de dado", () => {
 });
 
 test("T-05 cor em rgb, rgba e hsl entra no censo por valor", () => {
+  assert.deepEqual(valoresCor("rgb(var(--r), 2, 3)"), { "rgb(var(--r),2,3)": 1 });
   assert.deepEqual(valoresCor("RGB(1, 2, 3) rgba(0, 0, 0, .5) hsl(1, 2%, 3%) HSLA(1, 2%, 3%, .5)"), {
     "rgb(1,2,3)": 1, "rgba(0,0,0,.5)": 1, "hsl(1,2%,3%)": 1, "hsla(1,2%,3%,.5)": 1,
   });
@@ -397,6 +398,7 @@ test("T-10 componente-local: seta, memo, forwardRef e apelido de importação re
 });
 
 test("T-11 estilo-local: constante de estilo usada em style conta; cresce reprova; tela nova reprova", () => {
+  assert.ok(avaliarTela(["import { card as caixa } from './estilos'; <div style={caixa}/>;"]).includes("estilo-local"));
   for (const atributo of ["style={card}", "style={{ ...card }}"]) {
     assert.ok(avaliarTela([`const card = { padding: 1 } as const; <div ${atributo}/>;`]).includes("estilo-local"), atributo);
   }
@@ -411,6 +413,8 @@ test("T-11 estilo-local: constante de estilo usada em style conta; cresce reprov
 test("T-12 acoes-na-linha: botão em render reprova com qualquer chave, ordem e aspas", () => {
   for (const amostra of [
     "const c = { render: () => <button/>, key: 'x' };",
+    "const c = { ['render']: () => <button/>, key: 'x' };",
+    "const c = { ['cell']() { return <button/>; }, key: 'x' };",
     "const c = { render: () => <Link to='/x'/>, key: 'x' }; const lista = [{ ...c }];",
     "function colunas() { return [{ render: () => <Chip onClick={abrir}/>, key: 'x' }]; }",
     colunaComBotao,
@@ -420,6 +424,53 @@ test("T-12 acoes-na-linha: botão em render reprova com qualquer chave, ordem e 
     "const c = { key: 'actions', label: 'Ações', locked: true };",
     "const c = { key: 'x', render: () => <span>nome</span> };",
   ]) assert.ok(!avaliarTela([amostra]).includes("acoes-na-linha"), amostra);
+});
+
+test("T-ESTILO-IMPORTADO: conta o objeto exportado uma vez no fecho que o usa", () => {
+  const arquivos = {
+    "frontend/src/App.tsx": 'import { ExemploPage } from "./modules/exemplo/Tela"; <Route path="/exemplo" element={<ExemploPage />} />;',
+    "frontend/tsconfig.json": "{}",
+    "frontend/vite.config.ts": "",
+    "frontend/package.json": "{}",
+    [paginaDeTeste]: 'import { card as painel, semUso } from "./estilos"; import "./Detalhe"; <div style={painel} />;',
+    "frontend/src/modules/exemplo/Detalhe.tsx": 'import { card } from "./estilos"; <div style={{ ...card }} />;',
+    "frontend/src/modules/exemplo/estilos.ts": "export const card = { padding: 1 }; export const semUso = { margin: 1 };",
+  };
+  const censo = varrerTelas(ROOT, Object.keys(arquivos), (arquivo: keyof typeof arquivos) => arquivos[arquivo]);
+  assert.deepEqual(censo.estiloLocal, { "/exemplo": 1 });
+  assert.ok(censo.telas["/exemplo"].includes("estilo-local"));
+});
+
+test("T-COLUNA-COMPUTADA: chave literal em colchetes tem a mesma regra da chave simples", () => {
+  const coluna = 'const c = { key: "x", ["render"]: () => <button /> };';
+  const metodo = 'const c = { key: "x", ["cell"]() { return <button />; } };';
+  const seletor = 'const c = { key: "actions", ["label"]: "Ações" };';
+  const chaveDinamica = 'const c = { key: "x", [render]: () => <button /> };';
+  for (const fonte of [coluna, metodo]) assert.ok(avaliarTela([fonte]).includes("acoes-na-linha"), fonte);
+  for (const fonte of [seletor, chaveDinamica]) assert.ok(!avaliarTela([fonte]).includes("acoes-na-linha"), fonte);
+});
+
+test("T-COR-ANINHADA: a catraca compara o valor inteiro da cor com cálculo", () => {
+  const arquivo = "frontend/src/exemplo.css";
+  const cor = "rgb(1 2 3 / calc(1 / 2))";
+  const antes = { arquivosTotal: 1, cores: { [arquivo]: valoresCor("rgb(1 2 3 / .5)") } };
+  const atual = { arquivosTotal: 1, cores: { [arquivo]: valoresCor(cor + " hsl(1, 2%, 3%)") } };
+  assert.deepEqual(atual.cores[arquivo], { "rgb(123/calc(1/2))": 1, "hsl(1,2%,3%)": 1 });
+  assert.ok(compararCores(antes, atual).includes(`cor nova em ${arquivo}: rgb(123/calc(1/2)) (1)`));
+});
+
+test("T-COR-TOKEN: cor formada só por token não congela; literal com token no meio conta", () => {
+  // Só token => uso de token, não cor crua (o /alpha é opacidade, não canal).
+  assert.deepEqual(valoresCor("rgb(var(--surface-glass-navy-rgb) / 94%)"), {},
+    "rgb(var()/alpha) é uso de token, não cor crua");
+  assert.deepEqual(valoresCor("rgb(var(--token))"), {}, "rgb(var()) é uso de token");
+  assert.deepEqual(valoresCor("hsl(var(--matiz) var(--sat) var(--luz))"), {},
+    "todos os canais por token não congelam");
+  // Literal com token no meio => continua cor crua.
+  assert.deepEqual(valoresCor("rgb(255 var(--x) 0)"), { "rgb(255var(--x)0)": 1 },
+    "literal com token no meio continua contada");
+  assert.deepEqual(valoresCor("rgb(var(--x) 128 0)"), { "rgb(var(--x)1280)": 1 },
+    "literal com token ainda conta");
 });
 
 test("T-13 telas com referência própria: só o layout é isento", () => {

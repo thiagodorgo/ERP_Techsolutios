@@ -623,6 +623,10 @@ export class ImpoundService {
   }
 
   async list(actor: ImpoundActorContext, query: RawRecord): Promise<ListImpoundProcessResult> {
+    return this.listInScope(actor, query);
+  }
+
+  private async listInScope(actor: ImpoundActorContext, query: RawRecord, fixedScope?: EffectiveUserAccessScope): Promise<ListImpoundProcessResult> {
     const queue = parseOptionalQueue(query.queue);
     this.assertExitQueueReadPermission(actor, queue);
     const canReadNfse = actor.permissions.includes("fiscal_documents:read");
@@ -671,7 +675,7 @@ export class ImpoundService {
       periodStart = releasedWindowStart(now);
     }
 
-    const scope = await this.resolveScope(actor);
+    const scope = fixedScope ?? await this.resolveScope(actor);
     const vehicleTypeId = parseOptionalUuid(
       query.vehicle_type_id ?? query.vehicleTypeId ?? query.vehicle_type ?? query.vehicleType ?? query.type,
       "vehicleTypeId",
@@ -1625,6 +1629,18 @@ export class ImpoundService {
       throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
     return { process, scope };
+  }
+
+  async releaseQueueExportView(actor: ImpoundActorContext) {
+    const scope = await this.resolveScope(actor);
+    const key = JSON.stringify([
+      actor.permissions.includes("parties:read_personal"),
+      scope.organizationWide,
+      [...scope.branchIds].sort(),
+      [...scope.yardIds].sort(),
+      [...scope.authorityIds].sort(),
+    ]);
+    return { key, list: (query: RawRecord) => this.listInScope(actor, query, scope) };
   }
 
   private async resolveScope(actor: ImpoundActorContext): Promise<EffectiveUserAccessScope> {
@@ -2693,6 +2709,7 @@ export class ImpoundService {
     actor: ImpoundActorContext,
     processId: string,
     presentationId: string,
+    includeInvalidated = false,
   ): Promise<readonly InspectionPhoto[]> {
     const process = await this.get(actor, processId);
     const inspection = await this.repository.findInspectionByProcess(actor.tenantId, process.id);
@@ -2703,20 +2720,21 @@ export class ImpoundService {
     if (!this.repairPresentations || !await this.repairPresentations.findById(actor.tenantId, process.id, parsedPresentationId)) {
       throw new ImpoundError(404, "IMPOUND_REPAIR_PRESENTATION_NOT_FOUND", "repair_presentation_not_found", "Repair presentation was not found.");
     }
-    return this.repository.listRepairPhotos(actor.tenantId, inspection.id, parsedPresentationId);
+    return this.repository.listRepairPhotos(actor.tenantId, inspection.id, parsedPresentationId, includeInvalidated);
   }
 
   async getInspectionPhotoDownload(
     actor: ImpoundActorContext,
     processId: string,
     attachmentId: string,
+    includeInvalidated = true,
   ): Promise<AttachmentDownload> {
     const process = await this.get(actor, processId);
     const attachment = await this.repository.getInspectionPhotoAttachment(
       actor.tenantId,
       process.id,
       parseRequiredUuid(attachmentId, "attachmentId"),
-      true, // Console autenticado: inclui a prova invalidada do histórico. Portal mantém stored-only.
+      includeInvalidated, // O console inclui a prova histórica; o portal pede apenas fotos válidas.
     );
     if (!attachment) {
       throw new ImpoundError(404, "IMPOUND_PHOTO_NOT_FOUND", "photo_not_found", "Inspection photo was not found.");

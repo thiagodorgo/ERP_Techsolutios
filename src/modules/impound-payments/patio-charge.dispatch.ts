@@ -19,6 +19,7 @@ export type PatioChargeDispatchDeps = {
   readonly repo: PatioChargeRepository;
   /** Um adaptador por provedor LIGADO. Provedor fora deste mapa nunca é alcançado (fail-closed). */
   readonly ports: Readonly<Record<string, PaymentProviderPort>>;
+  readonly resolvePort?: (payment: { tenantId: string; intentId: string }, provider: string) => Promise<PaymentProviderPort | undefined>;
   readonly now?: () => Date;
   readonly leaseMs?: number;
 };
@@ -82,7 +83,7 @@ export async function runPatioChargeDispatch(deps: PatioChargeDispatchDeps): Pro
     provider_missing: 0,
   };
   // Canal desligado: nem a posse nem o contador de tentativas podem mudar.
-  if (!deps.ports.stripe) return { processed: 0, outcomes };
+  if (!deps.resolvePort && !deps.ports.stripe) return { processed: 0, outcomes };
   let processed = 0;
   for (let guard = 0; guard < 10_000; guard += 1) {
     const row = await deps.repo.claimNext(clock(), leaseMs);
@@ -97,13 +98,19 @@ async function dispatchOne(deps: PatioChargeDispatchDeps, row: PatioChargeOutbox
   const lease = leaseOf(row);
 
   let context: PatioChargeContext;
+  let port: PaymentProviderPort | undefined;
   try {
     context = await deps.repo.loadContext(row, clock());
+    if (context.hasExternalPlatformMargin) {
+      return await deps.repo.markFailed(row, lease, "platform_margin_external_destination") ? "failed" : "lease_lost";
+    }
+    port = deps.resolvePort
+      ? await deps.resolvePort({ tenantId: row.tenantId, intentId: context.intentId }, context.provider)
+      : deps.ports[context.provider];
   } catch (error) {
     return registerFailure(deps, row, lease, error, clock);
   }
 
-  const port = deps.ports[context.provider];
   if (!port) {
     // Provedor ausente/desligado (fail-closed, sem rede): a linha não pode nascer cobrança. FAILED definitiva, sem gastar
     // as 8 tentativas de verdade com uma falha de configuração.

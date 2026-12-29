@@ -116,6 +116,15 @@ if (!adminUrl) {
     assert.equal(response.status, 200); const payload = await response.json() as { data: { items: Array<Record<string, unknown>>; total: number; totalAmount: string } };
     assert.equal(payload.data.total, 1); assert.equal(payload.data.totalAmount, "10.01"); assert.deepEqual(payload.data.items.map((item) => item.id), [ids.titleA1]);
     assert.equal(payload.data.items[0]?.documentType, "Boleto"); assert.equal(payload.data.items[0]?.installment, "1/2");
+
+    const maskedSearch = await fetch(`${base}/api/v1/reports/financial-titles?view=receivable_open&search=Cliente`, { headers });
+    assert.equal(maskedSearch.status, 200);
+    assert.equal((await maskedSearch.json() as typeof payload).data.total, 0);
+    const documentSearch = await fetch(`${base}/api/v1/reports/financial-titles?view=receivable_open&search=A1`, { headers });
+    assert.equal(documentSearch.status, 200);
+    const byDocument = (await documentSearch.json() as typeof payload).data;
+    assert.equal(byDocument.total, 1);
+    assert.equal(byDocument.items[0]?.partyName, "C.");
     assert.ok(!payload.data.items.some((item) => item.id === ids.titleA0 || item.id === ids.titleB1));
     const outside = await fetch(`${base}/api/v1/reports/financial-titles?view=receivable_open&profile_id=${ids.authorityB}`, { headers }); assert.equal(outside.status, 403);
   });

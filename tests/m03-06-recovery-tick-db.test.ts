@@ -73,6 +73,11 @@ async function seed(db: typeof admin, nextCheckAt: Date, tenantId?: string) {
         INSERT INTO payment_connections (tenant_id, provider, scope, methods)
         VALUES (${tenant}::uuid, 'stripe', 'organization', ARRAY['pix']) RETURNING id
       `)[0];
+    await tx.$executeRaw`
+      INSERT INTO provider_connections (id, tenant_id, kind, provider, environment, label, status, created_by)
+      VALUES (${connection.id}::uuid, ${tenant}::uuid, 'payment', 'stripe', 'sandbox', 'Stripe teste', 'active', gen_random_uuid())
+      ON CONFLICT (id) DO NOTHING
+    `;
     const [intent] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO impound_payment_intents (tenant_id, process_id, amount, methods, payer_name, payer_document,
         provider, payment_connection_id, expires_at, settled_charge_ids, created_by, created_at)

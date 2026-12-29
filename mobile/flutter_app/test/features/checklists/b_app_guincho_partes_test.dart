@@ -437,6 +437,46 @@ void main() {
       );
     });
 
+    // D-DONO-2912-CHECKLISTS-UMA-TELA: a ordem montada na web vai em orderIndex.
+    final montagem = [
+      _campo('f-km', MobileChecklistFieldType.text, 'Quilometragem', 2),
+      _campo(
+        'f-foto',
+        MobileChecklistFieldType.photoUpload,
+        'Foto da frente',
+        1,
+      ),
+      _campo(
+        'f-assina',
+        MobileChecklistFieldType.signature,
+        'Assinatura do cliente',
+        0,
+      ),
+    ];
+
+    testWidgets('em lista, a tela segue o orderIndex (assinatura primeiro)', (
+      tester,
+    ) async {
+      await _abrir(
+        tester,
+        _app(campos: montagem, kind: MobileChecklistRunKind.yardEntry),
+      );
+
+      double topo(String rotulo) =>
+          tester.getTopLeft(find.textContaining(rotulo).first).dy;
+      expect(topo('Assinatura do cliente'), lessThan(topo('Foto da frente')));
+      expect(topo('Foto da frente'), lessThan(topo('Quilometragem')));
+    });
+
+    // Comportamento ATUAL do guincho (B-APP-GUINCHO-ENXUTO): as partes fixas vêm antes da ordem da Montagem.
+    test('no guincho as partes fixas prevalecem sobre o orderIndex', () {
+      final grupos = agruparPartes(_schema(montagem).sortedFields);
+      expect(
+        [for (final g in grupos) g.parte],
+        [ParteVistoria.veiculo, ParteVistoria.fotos, ParteVistoria.assinatura],
+      );
+    });
+
     testWidgets('T2-4 vistoria de pátio continua em lista', (tester) async {
       await _abrir(tester, _app(kind: MobileChecklistRunKind.yardEntry));
 

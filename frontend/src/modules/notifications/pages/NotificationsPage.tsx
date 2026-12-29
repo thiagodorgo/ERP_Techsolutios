@@ -1,12 +1,12 @@
 import { AlertTriangle, Bell, CheckCheck, Mail, Plus, Siren, Sparkles, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { ProportionBars } from "../../../components/charts/ProportionBars";
 import { DenseTable } from "../../../components/dense-list";
 import type { DenseColumn } from "../../../components/dense-list";
-import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
-import { Alert, Badge, Button, Card, Skeleton, Tabs } from "../../../components/ui";
+import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
+import { Alert, Skeleton } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
@@ -24,7 +24,7 @@ import {
 } from "../notification.adapter";
 import {
   archiveNotification,
-  listNotifications,
+  listInboxNotifications,
   markAllNotificationsAsRead,
   markNotificationAsRead,
   runFleetAlerts,
@@ -34,6 +34,7 @@ import {
   formatNotifyAt,
   getScheduledStatusLabel,
   getScheduledStatusTone,
+  SCHEDULED_PILL,
   getVisibilityLabel,
   interpretCancelError,
 } from "../scheduled-notification.adapter";
@@ -43,7 +44,7 @@ import type { ScheduledNotificationView } from "../scheduled-notification.types"
 type FilterTab = "all" | NotificationStatus;
 type CategoryFilter = "all" | NotificationCategory;
 
-const tabs = [
+const SITUATIONS: readonly { readonly id: FilterTab; readonly label: string }[] = [
   { id: "all", label: "Todas" },
   { id: "unread", label: "Não lidas" },
   { id: "read", label: "Lidas" },
@@ -82,7 +83,10 @@ const scheduledColumns: DenseColumn<ScheduledNotificationView>[] = [
     key: "status",
     header: "Situação",
     width: "16%",
-    render: (item) => <Badge tone={getScheduledStatusTone(item.status)}>{getScheduledStatusLabel(item.status)}</Badge>,
+    render: (item) => {
+      const tone = SCHEDULED_PILL[getScheduledStatusTone(item.status)];
+      return <StatusPill sm label={getScheduledStatusLabel(item.status)} bg={tone[0]} fg={tone[1]} />;
+    },
   },
 ];
 
@@ -92,6 +96,7 @@ export function NotificationsPage() {
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
   const [searchParams, setSearchParams] = useSearchParams();
+  const listRequest = useRef(0);
   const [loaded, setLoaded] = useState<Loaded<NotificationItem> | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [refused, setRefused] = useState(false);
@@ -121,10 +126,11 @@ export function NotificationsPage() {
   const activeTab: FilterTab = isFilterTab(statusParam) ? statusParam : "all";
   const categoryParam = searchParams.get("categoria");
   const activeCategory: CategoryFilter = isNotificationCategory(categoryParam) ? categoryParam : "all";
+  const mutedOnly = searchParams.get("muted") === "only";
 
   // O dado só vale para a organização (e a aba) em que foi lido.
-  const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
-  const listKey = `${scope}|${activeTab}`;
+  const scope = `${session?.user?.id ?? ""}|${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
+  const listKey = `${scope}|${activeTab}|${mutedOnly}`;
   const current = loaded?.key === listKey ? loaded : null;
   const notifications = current?.items ?? [];
   const scheduledGood = scheduledData?.key === scope ? scheduledData : null;
@@ -156,27 +162,31 @@ export function NotificationsPage() {
   // lista atual visível, sem flicker no auto-refresh); só a 1ª carga usa `loading`.
   const loadNotifications = useCallback(async (background = false) => {
     if (!context) return;
+    const request = ++listRequest.current;
 
     if (!background) setLoading(true);
     setError(null);
 
     try {
       const status = activeTab === "all" ? undefined : activeTab;
-      const items = await listNotifications(context, { status });
+      const items = await listInboxNotifications(context, { status, muted: mutedOnly ? "only" : undefined });
+      if (request !== listRequest.current) return;
       setLoaded({ key: listKey, items, at: new Date().toISOString() });
       setLoadFailed(false);
       setRefused(false);
     } catch (err) {
+      if (request !== listRequest.current) return;
       // D-007: nunca fabrica notificações. Recusa apaga o que havia; queda mantém o último dado, com aviso.
       if (isRefusal(err)) refuse();
       else setLoadFailed(true);
     } finally {
-      setLoading(false);
+      if (request === listRequest.current) setLoading(false);
     }
-  }, [activeTab, context, listKey, refuse]);
+  }, [activeTab, context, listKey, mutedOnly, refuse]);
 
   useEffect(() => {
     void loadNotifications();
+    return () => { listRequest.current++; };
   }, [loadNotifications]);
 
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
@@ -341,7 +351,7 @@ export function NotificationsPage() {
   }
 
   const cards = [
-    { filter: null, label: "Notificações", hint: "na aba atual", icon: Bell, count: notifications.length },
+    { filter: null, label: "Notificações", hint: activeTab === "all" ? "em todas as situações" : "na situação escolhida", icon: Bell, count: notifications.length },
     { filter: "unread", label: "Não lidas", hint: "aguardando leitura", icon: Mail },
     { filter: "critical", label: "Críticas", hint: "severidade crítica", icon: Siren },
     { filter: "warning", label: "Atenção", hint: "severidade atenção", icon: AlertTriangle },
@@ -361,22 +371,22 @@ export function NotificationsPage() {
       actions={
         refused ? undefined : (
           <>
-            {canCreate ? (
-              <Button type="button" onClick={() => setDialogOpen(true)}>
-                <Plus size={16} aria-hidden />
-                Nova notificação
-              </Button>
-            ) : null}
             {canManage ? (
-              <Button type="button" variant="secondary" onClick={handleRunAlerts} disabled={busy}>
-                <Sparkles size={16} aria-hidden />
+              <button type="button" className="pat-btn" onClick={handleRunAlerts} disabled={busy}>
+                <Sparkles size={15} aria-hidden />
                 Gerar alertas
-              </Button>
+              </button>
             ) : null}
-            <Button type="button" variant="secondary" onClick={handleMarkAllRead} disabled={loadedUnread === 0 || Boolean(actionLoading)}>
-              <CheckCheck size={16} aria-hidden />
+            <button type="button" className="pat-btn" onClick={handleMarkAllRead} disabled={loadedUnread === 0 || Boolean(actionLoading)}>
+              <CheckCheck size={15} aria-hidden />
               Marcar todas como lidas
-            </Button>
+            </button>
+            {canCreate ? (
+              <button type="button" className="pat-btn pat-btn--primary" onClick={() => setDialogOpen(true)}>
+                <Plus size={15} aria-hidden />
+                Nova notificação
+              </button>
+            ) : null}
           </>
         )
       }
@@ -437,7 +447,8 @@ export function NotificationsPage() {
       </div>
 
       {byKind.size > 0 ? (
-        <Card title="Por categoria">
+        <section className="notificacoes-bloco">
+          <h2 className="notificacoes-bloco__titulo">Por categoria</h2>
           <ProportionBars
             ariaLabel="Por categoria"
             pressedKey={activeCategory === "all" ? null : activeCategory}
@@ -450,38 +461,46 @@ export function NotificationsPage() {
               color: "var(--color-status-info)",
             }))}
           />
-        </Card>
+        </section>
       ) : null}
 
-      <div className="notification-category-filter" role="group" aria-label="Filtrar notificações por categoria">
-        <Button
-          type="button"
-          size="sm"
-          variant={activeCategory === "all" ? "primary" : "ghost"}
-          aria-pressed={activeCategory === "all"}
-          onClick={() => selectCategory("all")}
-        >
-          Todas
-        </Button>
-        {NOTIFICATION_CATEGORY_ORDER.map((category) => (
-          <Button
-            key={category}
-            type="button"
-            size="sm"
-            variant={activeCategory === category ? "primary" : "ghost"}
-            aria-pressed={activeCategory === category}
-            onClick={() => selectCategory(category)}
-          >
-            {NOTIFICATION_CATEGORY_LABELS[category]}
-          </Button>
-        ))}
-      </div>
-
-      <Tabs tabs={tabs} active={activeTab} onChange={(id) => { setExpanded(null); setParam("status", id); }} />
-
       <FilterChip label={chipLabel} onClear={() => selectCard(null)} />
+      <FilterChip
+        label={activeTab === "all" ? null : `Situação: ${SITUATIONS.find((item) => item.id === activeTab)!.label}`}
+        onClear={() => { setExpanded(null); setParam("status", "all"); }}
+        clearLabel="Limpar situação"
+      />
 
-      <Card title="Caixa de entrada" action={noData ? undefined : <span>{visibleNotifications.length} itens no filtro atual{truncated ? ` · nos primeiros ${notifications.length}` : ""}</span>}>
+      <section className="notificacoes-lista" aria-label="Caixa de entrada">
+        <div className="pat-os-toolbar">
+          <div className="pat-os-tabs" role="group" aria-label="Filtrar notificações por categoria">
+            {(["all", ...NOTIFICATION_CATEGORY_ORDER] as const).map((category) => (
+              <button
+                key={category}
+                type="button"
+                className={activeCategory === category ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
+                aria-pressed={activeCategory === category}
+                onClick={() => selectCategory(category)}
+              >
+                {category === "all" ? "Todas" : NOTIFICATION_CATEGORY_LABELS[category]}
+              </button>
+            ))}
+          </div>
+          <label className="notificacoes-situacao">
+            <span>Situação</span>
+            <select value={activeTab} onChange={(event) => { setExpanded(null); setParam("status", event.target.value); }}>
+              {SITUATIONS.map((item) => (
+                <option key={item.id} value={item.id}>{item.label}</option>
+              ))}
+            </select>
+          </label>
+          {noData ? null : (
+            <span className="pat-os-count">
+              {visibleNotifications.length === 1 ? "1 notificação" : `${visibleNotifications.length} notificações`}
+              {truncated ? ` · nos primeiros ${notifications.length}` : ""}
+            </span>
+          )}
+        </div>
         {loading && !current ? <Skeleton lines={5} /> : null}
         {!loading && loadFailed && !current ? (
           <StatePanel
@@ -502,13 +521,14 @@ export function NotificationsPage() {
             onOpen={handleOpen}
           />
         ) : null}
-      </Card>
+      </section>
 
       {canCreate ? (
-        <Card
-          title="Notificações agendadas"
-          action={scheduled.length >= SCHEDULED_LIMIT ? <span>nos primeiros {scheduled.length}</span> : undefined}
-        >
+        <section className="notificacoes-lista" aria-label="Notificações agendadas">
+          <div className="pat-os-toolbar">
+            <h2 className="notificacoes-bloco__titulo">Notificações agendadas</h2>
+            {scheduled.length >= SCHEDULED_LIMIT ? <span className="pat-os-count">nos primeiros {scheduled.length}</span> : null}
+          </div>
           {scheduledFeedback ? (
             <Alert title="Tudo certo" tone="info">
               {scheduledFeedback}
@@ -534,12 +554,9 @@ export function NotificationsPage() {
               actions={<StatePanelAction label="Tentar de novo" onClick={() => void loadScheduled()} />}
             />
           ) : scheduled.length === 0 ? (
-            <StatePanel
-              tone="empty"
-              embedded
-              title="Sem notificações agendadas"
-              detail="Use “Nova notificação” para avisar você mesmo ou a organização em uma data e hora."
-            />
+            <p className="notificacoes-vazio" data-state="empty">
+              <strong>Sem notificações agendadas</strong> Use “Nova notificação” para avisar você mesmo ou a organização em uma data e hora.
+            </p>
           ) : (
             <DenseTable
               rows={scheduled}
@@ -576,7 +593,7 @@ export function NotificationsPage() {
               )}
             />
           )}
-        </Card>
+        </section>
       ) : null}
 
       {canCreate && context ? (

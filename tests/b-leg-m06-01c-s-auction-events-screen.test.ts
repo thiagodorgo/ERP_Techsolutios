@@ -214,7 +214,7 @@ test("T-01c-S-01 manager sem tela: 13 rotas de /auction-events operam pelo catá
     assert.equal(cancel.status, 200, JSON.stringify(cancel));
     assert.equal(cancel.body.status, "CANCELLED");
 
-    const lot = await as("POST", `/${lotsEvent}/lots`, { process_id: await seedProcess(tenantId) });
+    const lot = await as("POST", `/${lotsEvent}/lots`, { classification: "CONSERVED", process_id: await seedProcess(tenantId) });
     assert.equal(lot.status, 201, JSON.stringify(lot));
 
     const published = await as("POST", `/${publishEvent}/publish`, { expectedVersion: 1, edict_on: futureDate(15) });
@@ -270,7 +270,7 @@ test("T-01c-S-02 legado sem tela: 403 nas 13 rotas e estado intacto; com tela (c
       ["POST", "", { name: "Invadir", auction_on: futureDate(30), client_action_id: randomUUID() }],
       ["PATCH", `/${eventId}`, { expectedVersion: 1, name: "Invadir" }],
       ["POST", `/${eventId}/cancel`, { expectedVersion: 1, reason: "Invadir" }],
-      ["POST", `/${eventId}/lots`, { process_id: randomUUID() }],
+      ["POST", `/${eventId}/lots`, { classification: "CONSERVED", process_id: randomUUID() }],
       ["POST", `/${eventId}/publish`, { expectedVersion: 1, edict_on: futureDate(15) }],
       ["POST", `/${eventId}/results`, { results: [] }],
       ["POST", `/${eventId}/result-import`, { content: "" }],
@@ -338,7 +338,7 @@ test("T-01c-S-04 matriz 32x13: leituras 17, escritas 9, nenhuma regressão (PERD
         await as("POST", "", { name: `Novo ${role}`.slice(0, 50), auction_on: saoPauloTodayPlusDays(30), client_action_id: randomUUID() }),
         await as("PATCH", `/${eventId}`, { expectedVersion: 1, name: "Editado" }),
         await as("POST", `/${eventId}/cancel`, { expectedVersion: 1, reason: "Cancelado" }),
-        await as("POST", `/${eventId}/lots`, { process_id: await seedProcess(tenantId) }),
+        await as("POST", `/${eventId}/lots`, { classification: "CONSERVED", process_id: await seedProcess(tenantId) }),
         await as("POST", `/${eventId}/publish`, { expectedVersion: 1, edict_on: futureDate(15) }),
         await as("POST", `/${eventId}/results`, { results: [] }),
         await as("POST", `/${eventId}/result-import`, { content: "" }),

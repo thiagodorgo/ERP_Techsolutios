@@ -2,6 +2,7 @@ import 'package:flutter/material.dart' hide NavigationDestination;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/navigation/navigation_launcher.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../domain/work_order_models.dart';
 
 /// O texto amigável do erro (CA-05): nada de URL, endereço ou exceção no texto
@@ -37,7 +38,15 @@ bool abrirGpsDaEntrega(WorkOrder wo, {required bool coletaConcluida}) =>
 /// Desligado e com o apoio "Sem endereço para abrir no GPS" quando a OS não
 /// tem destino.
 class AbrirNoGpsBotao extends ConsumerStatefulWidget {
-  const AbrirNoGpsBotao({required this.wo, this.entrega = false, super.key});
+  const AbrirNoGpsBotao({
+    required this.wo,
+    this.entrega = false,
+    this.compacto = false,
+    super.key,
+  });
+
+  /// `true`: o botão de texto ao lado da distância (tela de chegada).
+  final bool compacto;
 
   final WorkOrder wo;
 
@@ -74,6 +83,25 @@ class _AbrirNoGpsBotaoState extends ConsumerState<AbrirNoGpsBotao> {
   Widget build(BuildContext context) {
     final destino = widget.destino;
     final semDestino = !destino.temDestino;
+    if (widget.compacto) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          TextButton(
+            style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+            onPressed: semDestino || _abrindo ? null : _abrir,
+            child: const Text('Abrir no GPS'),
+          ),
+          if (semDestino)
+            const Text(
+              'Sem endereço para abrir no GPS',
+              key: Key('abrir-gps-sem-endereco'),
+              style: TextStyle(fontSize: PsLetra.legenda),
+            ),
+        ],
+      );
+    }
     return Semantics(
       button: true,
       label: 'Abrir no GPS',
@@ -98,7 +126,7 @@ class _AbrirNoGpsBotaoState extends ConsumerState<AbrirNoGpsBotao> {
               child: Text(
                 'Sem endereço para abrir no GPS',
                 key: Key('abrir-gps-sem-endereco'),
-                style: TextStyle(fontSize: 12),
+                style: TextStyle(fontSize: PsLetra.legenda),
               ),
             ),
         ],

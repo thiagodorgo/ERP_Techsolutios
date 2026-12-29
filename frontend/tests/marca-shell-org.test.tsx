@@ -47,6 +47,7 @@ const { eventBus } = await import("../src/services/realtime/eventBus");
 const { setStoredAuthSession, authSessionStorageKey } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
 const nav = await import("../src/layouts/appSidebarNav");
+const { openableNav } = await import("../src/components/command-palette/logic");
 const { adaptBackendNavigationMenu } = await import("../src/modules/navigation/navigation.adapter");
 const { getMockNavigationMenu } = await import("../src/modules/navigation/navigation.mock");
 
@@ -155,14 +156,18 @@ const MENU_PROFILES: ReadonlyArray<readonly [string, string[]]> = [
 test("T-S2 para cada um dos 6 perfis, o nav desenha os grupos e as rotas de buildSidebarNav, na mesma ordem", async (t) => {
   t.mock.method(globalThis, "fetch", async () => Response.json({ data: [] }));
   const menu = { items: adaptBackendNavigationMenu(getMockNavigationMenu(undefined)), governedPaths: [], enabledModules: [] };
+  // Com as rotas que negam fora do menu, cada perfil precisa de ao menos uma chave de um item dele.
+  const permissions = [...BASE_PERMISSIONS, "notifications:read"];
   const backendRoles = mockSession.user.backendRoles;
-  const hidden = nav.computeHiddenNavPaths(menu.items, menu.governedPaths, BASE_PERMISSIONS, backendRoles);
+  const hidden = nav.computeHiddenNavPaths(menu.items, menu.governedPaths, permissions, backendRoles);
   for (const [kind, roles] of MENU_PROFILES) {
     assert.equal(nav.roleKindFor(roles), kind);
-    seed({ roles });
+    seed({ roles, permissions });
     const view = await mount("/dashboard");
     try {
-      const expected = nav.buildSidebarNav(roles, hidden, null, [], { permissions: BASE_PERMISSIONS, backendRoles, menu }).map((group) => ({ label: group.label, paths: group.items.map((item) => item.path) }));
+      // Quem não abre a rota não vê o item: o menu é o de buildSidebarNav depois da mesma decisão da busca.
+      const session = { permissions: permissions, backendRoles, menu };
+      const expected = openableNav(nav.buildSidebarNav(roles, hidden, null, [], session), (key) => permissions.includes(key), session).map((group) => ({ label: group.label, paths: group.items.map((item) => item.path) }));
       assert.ok(expected.length > 0, `${kind}: o menu tem grupos`);
       assert.deepEqual(groupsOf(navOf(view.container)), expected, `${kind}: o nav é o buildSidebarNav`);
     } finally {
@@ -182,7 +187,7 @@ test("T-S3 um e só um item com aria-current='page', também no mapa (sem títul
     ["/work-orders/123", "Ordens de Serviço"],
   ];
   for (const [path, label] of cases) {
-    seed({ roles: ["Administrador"], permissions: ["dashboard:view", "cheques:read", "financial_receivables:read", "screen:finance.receivables"] });
+    seed({ roles: ["Administrador"], permissions: ["dashboard:view", "work_orders:read", "field_location:read", "cheques:read", "financial_receivables:read", "screen:finance.receivables"] });
     const view = await mount(path);
     try {
       const current = elements(navOf(view.container), (el) => el.getAttribute("aria-current") === "page");
@@ -307,13 +312,15 @@ test("T-S11 a busca, na sidebar, abre a paleta de comandos", async () => {
     assert.equal(search.length, 1, "um botão de busca");
     assert.match(text(search[0]), /Buscar ou ir para…/);
     assert.equal(search[0].closest("nav"), null, "a busca fica fora do nav");
-    assert.equal(elements(view.container, (el) => el.getAttribute("role") === "dialog").length, 0, "fechada no início");
+    assert.equal(elements(view.container, (el) => el.getAttribute("role") === "search").length, 0, "fechada no início");
     await act(async () => {
       search[0].click();
     });
-    const dialog = elements(view.container, (el) => el.getAttribute("role") === "dialog");
-    assert.equal(dialog.length, 1, "a paleta abre");
-    assert.equal(dialog[0].getAttribute("aria-label"), "Ir para");
+    const panel = elements(view.container, (el) => el.getAttribute("role") === "search");
+    assert.equal(panel.length, 1, "a paleta abre");
+    assert.equal(panel[0].getAttribute("aria-label"), "Ir para");
+    assert.ok(panel[0].parentNode === search[0].parentNode, "ancorada no próprio campo da barra");
+    assert.equal(elements(view.container, (el) => el.getAttribute("role") === "dialog" || (el.getAttribute("class") ?? "").includes("ui-overlay")).length, 0, "sem véu e sem janela no meio");
   } finally {
     await view.unmount();
   }
@@ -354,8 +361,11 @@ async function checkCountersAfterContextChange(change: () => void) {
     return new Promise<Response>((resolve) => pending.push({ endpoint, resolve }));
   };
   const answer = async (count: number) => {
+    // A carga do menu efetivo refaz os contadores: vale o último par; o anterior responde depois e tem de ser descartado.
+    const superseded = pending.splice(0, Math.max(0, pending.length - 2));
     const requests = pending.splice(0);
     assert.equal(requests.length, 2);
+    assert.equal(new Set(requests.map(({ endpoint }) => endpoint)).size, 2);
     await act(async () => {
       for (const { endpoint, resolve } of requests) {
         const data = endpoint.endsWith("/unread-count") ? { count } : Array.from({ length: count }, (_, index) => ({
@@ -364,6 +374,11 @@ async function checkCountersAfterContextChange(change: () => void) {
           safe_message: "Aprovação pendente",
         }));
         resolve(Response.json({ data }));
+      }
+    });
+    await act(async () => {
+      for (const { endpoint, resolve } of superseded) {
+        resolve(Response.json({ data: endpoint.endsWith("/unread-count") ? { count: 9 } : [] }));
       }
     });
   };
@@ -419,17 +434,18 @@ test("T-11 troca de organização: Cheques some no carregamento e permanece ocul
     data: hasCheques ? [dashboard, menuItem] : [dashboard],
     metadata: { governedPaths: [path] },
   });
-  seed({ roles: ["Financeiro"], permissions: ["dashboard:view", "cheques:read", "financial_receivables:read", "screen:finance.receivables"] });
+  seed({ roles: ["Financeiro"], permissions: ["dashboard:view", "work_orders:read", "field_location:read", "cheques:read", "financial_receivables:read", "screen:finance.receivables"] });
   const session = JSON.parse(dom.storage.get(authSessionStorageKey)! as string) as typeof mockSession;
 
   const requests: string[] = [];
-  let completeMenu!: (response: Response) => void;
+  // Shell e permissões perguntam o menu, cada um: a resposta atrasada vale para os dois.
+  const completeMenus: Array<(response: Response) => void> = [];
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit = {}) => {
     if (!url.endsWith("/navigation/menu")) return Response.json({ data: [] });
     const organization = new Headers(init.headers).get("X-Screen-Organization") ?? "";
     requests.push(organization);
     if (organization === "org-exemplo") return menuResponse(true);
-    return new Promise<Response>((resolve) => { completeMenu = resolve; });
+    return new Promise<Response>((resolve) => { completeMenus.push(resolve); });
   });
 
   const view = await mount("/dashboard");
@@ -448,10 +464,10 @@ test("T-11 troca de organização: Cheques some no carregamento e permanece ocul
     dom.storage.set(CONTEXT_KEY, next);
     dom.win.dispatchEvent(Object.assign(new Event("storage"), { key: CONTEXT_KEY, newValue: next }));
   });
-  assert.deepEqual(requests, ["org-exemplo", "org-destino"]);
+  assert.deepEqual(requests.filter((item, index) => item !== requests[index - 1]), ["org-exemplo", "org-destino"]);
   assert.ok(!links().includes(path), "B carregando: Cheques oculto");
 
-  await act(async () => completeMenu(menuResponse(false)));
+  await act(async () => completeMenus.forEach((resolve) => resolve(menuResponse(false))));
   assert.ok(links().includes("/dashboard"), "B pronta: menu carregado");
   assert.ok(!links().includes(path), "B pronta: Cheques oculto");
 });

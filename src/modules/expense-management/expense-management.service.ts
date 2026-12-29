@@ -110,6 +110,19 @@ export class ExpenseManagementService {
     });
   }
 
+  async listFuelExpenses(actor: ExpenseActorContext, query: RawRecord) {
+    if (!hasPermission(actor, "expense_report:read")) {
+      throw new ExpenseManagementError(403, "FORBIDDEN", "permission_required", "Você não tem permissão para consultar os abastecimentos.");
+    }
+    return this.repository.listFuelExpenses({
+      tenantId: actor.tenantId,
+      userId: actor.userId,
+      yardId: parseOptionalUuid(query.yard_id, "yard_id")?.toLowerCase(),
+      limit: parseLimit(query.limit),
+      offset: parseOffset(query.offset),
+    });
+  }
+
   getReport(actor: ExpenseActorContext, reportId: string): Promise<ExpenseReport> {
     return this.loadReadableReport(this.repository, actor, reportId);
   }

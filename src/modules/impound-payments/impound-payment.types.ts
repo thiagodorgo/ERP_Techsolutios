@@ -1,5 +1,6 @@
 import type { ChargeLookup } from "../subscription-billing/providers/payment/payment-provider.port.js";
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
+import type { ReservePayoutPlanInput } from "../payouts/payout-allocation.repository.js";
 import type { CreateLedgerInput, ImpoundPaymentLedgerSnapshot } from "./impound-payment-ledger.service.js";
 
 // B-PATIO-REC-01 (plano v3 §4, emenda 1 §3.1/§6.2.2/§8.2.5) — domínio da intenção de pagamento on-line da taxa de pátio.
@@ -90,6 +91,10 @@ export type IntentAccountScope = IntentAccount["scope"];
 
 // Os motivos de recusa da resolução da conta (emenda §2.2). O REC-01 só define a porta; o REC-04 injeta o resolvedor real.
 export const PAYMENT_RESOLVER_REASONS = [
+  "yard_required",
+  "yard_provider_not_active",
+  "provider_not_configured",
+  "adapter_unavailable",
   "payment_mode_unset",
   "payment_group_unset",
   "group_connection_not_active",
@@ -115,14 +120,21 @@ export type ResolvedAccount =
       readonly memberTenantIds: readonly string[];
     };
 
+export type PaymentProviderSource = "yard" | "organization_default";
+
 export type PaymentConnectionResolution =
-  | { readonly ok: true; readonly account: ResolvedAccount; readonly provider: string; readonly methods: readonly PaymentMethod[] }
+  | { readonly ok: true; readonly account: ResolvedAccount; readonly provider: string; readonly source?: PaymentProviderSource; readonly methods: readonly PaymentMethod[] }
   | { readonly ok: false; readonly reason: PaymentResolverReason };
 
 // Porta da conexão (REC-04 injeta a real). PADRÃO FAIL-CLOSED: recusa com `payment_mode_unset` (LO-5/Q8b: sem modo, só
 // baixa manual). Não é "noop": o padrão RECUSA.
 export interface PaymentConnectionPort {
-  resolve(tenantId: string): Promise<PaymentConnectionResolution>;
+  resolve(tenantId: string, yardId?: string): Promise<PaymentConnectionResolution>;
+  resolveInTransaction?(
+    tx: import("@prisma/client").Prisma.TransactionClient,
+    tenantId: string,
+    yardId?: string,
+  ): Promise<PaymentConnectionResolution>;
 }
 
 // Portão do canal (REC-02a injeta o real). PADRÃO FAIL-CLOSED: desligado → 422 `channel_disabled`, nada chama fora.
@@ -148,6 +160,7 @@ export type ImpoundPaymentIntent = {
   readonly payerName: string;
   readonly payerDocument: string;
   readonly provider: string;
+  readonly providerSource?: PaymentProviderSource;
   readonly account: IntentAccount;
   readonly externalChargeId?: string;
   readonly payUrl?: string;
@@ -174,6 +187,7 @@ export type ImpoundPaymentRef = {
   readonly intentId: string;
   readonly tenantId: string;
   readonly provider: string;
+  readonly providerSource?: PaymentProviderSource;
   readonly account: IntentAccount;
   readonly externalChargeId?: string;
   readonly watch: WatchLevel;
@@ -208,8 +222,10 @@ export type ImpoundLedgerInputsRequest = {
 
 export type ImpoundLedgerInputs = Omit<CreateLedgerInput, "tenantId" | "intentId" | "operation" | "createdBy">;
 
+export type ImpoundPayoutReservation = Pick<ReservePayoutPlanInput, "yardActive" | "rule" | "plan">;
+
 export type ImpoundLedgerInputsResolution =
-  | { readonly ok: true; readonly value: ImpoundLedgerInputs }
+  | { readonly ok: true; readonly value: ImpoundLedgerInputs; readonly payout?: ImpoundPayoutReservation }
   | { readonly ok: false; readonly reason: string };
 
 export interface ImpoundLedgerInputsPort {
@@ -231,6 +247,7 @@ export type NewIntentInput = {
   readonly payerName: string;
   readonly payerDocument: string;
   readonly provider: string;
+  readonly providerSource?: PaymentProviderSource;
   readonly account: IntentAccount;
   readonly expiresAt: Date;
   readonly occurredAt: Date;

@@ -6,7 +6,6 @@ import '../../../core/network/connectivity_repository.dart';
 import '../../../core/sync/sync_models.dart';
 import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/theme/ps_letra.dart';
-import '../../../shared/theme/ps_medidas.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
@@ -382,15 +381,21 @@ class DetalheOsHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final wo = props.wo;
-    return MobileScreenHeader(
-      key: const Key('detalhe-os-cabecalho'),
-      title: 'Detalhe da OS',
-      subtitle: 'Somente leitura',
-      onBack: props.onBack,
-      trailing: MobilePill(
-        key: const Key('detalhe-os-situacao'),
-        label: detalheOsSituacao(wo.status).toUpperCase(),
-        tone: detalheOsSituacaoTom(wo.status),
+    return LayoutBuilder(
+      builder: (context, constraints) => MobileScreenHeader(
+        key: const Key('detalhe-os-cabecalho'),
+        title: 'Detalhe da OS',
+        subtitle: 'Somente leitura',
+        onBack: props.onBack,
+        trailing: ConstrainedBox(
+          // O selo pode quebrar linha sem ocupar o espaço inteiro do título.
+          constraints: BoxConstraints(maxWidth: constraints.maxWidth / 3),
+          child: MobilePill(
+            key: const Key('detalhe-os-situacao'),
+            label: detalheOsSituacao(wo.status).toUpperCase(),
+            tone: detalheOsSituacaoTom(wo.status),
+          ),
+        ),
       ),
     );
   }
@@ -463,7 +468,10 @@ class DetalheOsEtapas extends StatelessWidget {
 }
 
 TextStyle _estiloDaEtapa(PsCores c, WorkOrderStepInfo step) => TextStyle(
-  fontSize: PsMedidas.letra13,
+  fontSize: PsLetra.rotulo,
+  // O espaço entre letras não encolhe com a escala: sem zerar, a palavra
+  // passava da coluna a 360 com letra de 130% e a etapa saía cortada.
+  letterSpacing: 0,
   fontWeight: step.isActive ? FontWeight.w700 : c.peso(FontWeight.w500),
   color: step.isActive ? c.texto : c.textoMudo,
 );
@@ -546,7 +554,7 @@ class DetalheOsHero extends StatelessWidget {
                 child: Text(
                   wo.code,
                   style: TextStyle(
-                    fontSize: 15,
+                    fontSize: PsLetra.legenda,
                     fontWeight: FontWeight.w800,
                     letterSpacing: 0.4,
                     color: context.psCores.link,
@@ -582,7 +590,7 @@ class DetalheOsHero extends StatelessWidget {
                     detalheOsServico(wo),
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 12.5,
+                      fontSize: PsLetra.legenda,
                       fontWeight: FontWeight.w700,
                       color: context.psCores.link,
                     ),
@@ -595,7 +603,7 @@ class DetalheOsHero extends StatelessWidget {
           Text(
             wo.customerName,
             style: TextStyle(
-              fontSize: 17,
+              fontSize: PsLetra.tituloCartao,
               fontWeight: FontWeight.w800,
               color: context.psCores.texto,
             ),
@@ -603,7 +611,10 @@ class DetalheOsHero extends StatelessWidget {
           const SizedBox(height: 2),
           Text(
             'Solicitante do atendimento',
-            style: TextStyle(fontSize: 13, color: context.psCores.textoMudo),
+            style: TextStyle(
+              fontSize: PsLetra.rotulo,
+              color: context.psCores.textoMudo,
+            ),
           ),
           // O documento do cliente, quando a OS o tem (B-125).
           if (documento != null) ...[
@@ -614,7 +625,7 @@ class DetalheOsHero extends StatelessWidget {
                 Text(
                   'Documento',
                   style: TextStyle(
-                    fontSize: 12.5,
+                    fontSize: PsLetra.legenda,
                     color: context.psCores.textoMudo,
                   ),
                 ),
@@ -623,7 +634,7 @@ class DetalheOsHero extends StatelessWidget {
                   child: Text(
                     documento,
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: PsLetra.rotulo,
                       fontWeight: FontWeight.w600,
                       color: context.psCores.texto,
                     ),
@@ -651,7 +662,7 @@ class DetalheOsSecao extends StatelessWidget {
     child: Text(
       text,
       style: TextStyle(
-        fontSize: 14.5,
+        fontSize: PsLetra.tituloCartao,
         fontWeight: FontWeight.w700,
         color: context.psCores.texto,
       ),
@@ -729,7 +740,7 @@ class _Kv extends StatelessWidget {
         v,
         key: valueKey,
         style: TextStyle(
-          fontSize: 14.5,
+          fontSize: PsLetra.corpo,
           fontWeight: FontWeight.w700,
           color: context.psCores.texto,
           letterSpacing: mono ? 1 : 0,
@@ -840,7 +851,7 @@ class _LinhaIcone extends StatelessWidget {
               Text(
                 label,
                 style: TextStyle(
-                  fontSize: 12.5,
+                  fontSize: PsLetra.legenda,
                   color: context.psCores.textoMudo,
                 ),
               ),
@@ -849,7 +860,7 @@ class _LinhaIcone extends StatelessWidget {
                 value,
                 key: valueKey,
                 style: TextStyle(
-                  fontSize: 15,
+                  fontSize: PsLetra.corpo,
                   fontWeight: FontWeight.w600,
                   color: context.psCores.texto,
                 ),
@@ -969,7 +980,7 @@ class DetalheOsPrazoCard extends StatelessWidget {
                 Text(
                   prazo.texto,
                   style: TextStyle(
-                    fontSize: 14.5,
+                    fontSize: PsLetra.rotulo,
                     fontWeight: FontWeight.w700,
                     color: ink,
                   ),
@@ -1034,7 +1045,7 @@ class DetalheOsContatoCard extends StatelessWidget {
                 Text(
                   wo.customerName,
                   style: TextStyle(
-                    fontSize: 15,
+                    fontSize: PsLetra.tituloCartao,
                     fontWeight: FontWeight.w700,
                     color: context.psCores.texto,
                   ),
@@ -1044,7 +1055,7 @@ class DetalheOsContatoCard extends StatelessWidget {
                   'Telefone · ${props.phone}',
                   key: const Key('detalhe-os-telefone'),
                   style: TextStyle(
-                    fontSize: 13,
+                    fontSize: PsLetra.rotulo,
                     color: context.psCores.textoMudo,
                   ),
                 ),
@@ -1095,7 +1106,7 @@ class DetalheOsHistoricoLista extends StatelessWidget {
                     child: Text(
                       detalheOsDiaHora(e.occurredAt),
                       style: TextStyle(
-                        fontSize: 12,
+                        fontSize: PsLetra.legenda,
                         color: context.psCores.textoMudo,
                       ),
                     ),
@@ -1105,7 +1116,7 @@ class DetalheOsHistoricoLista extends StatelessWidget {
                       e.note == null
                           ? detalheOsEvento(e.eventType)
                           : '${detalheOsEvento(e.eventType)} · ${e.note}',
-                      style: const TextStyle(fontSize: 13.5),
+                      style: const TextStyle(fontSize: PsLetra.corpo),
                     ),
                   ),
                 ],
@@ -1151,7 +1162,10 @@ class DetalheOsLinkRow extends StatelessWidget {
                   meta == null ? title : '$title · $meta',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 14, color: context.psCores.texto),
+                  style: TextStyle(
+                    fontSize: PsLetra.corpo,
+                    color: context.psCores.texto,
+                  ),
                 ),
               ),
               Icon(

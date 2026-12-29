@@ -187,7 +187,7 @@ test("CA-1 · falha do recibo desfaz ingresso, conta fixada, título, carimbos e
     branchId: null, name: "Leilão de teste", auctionOn: new Date(Date.now() + 86_400_000),
     edictOn: null, classification: null, legacyClassificationLabel: null,
   });
-  await auctions.addLot(f.tenantId, auction.id, f.scope.processId, f.ingress.actorUserId, null, null);
+  await auctions.addLot(f.tenantId, auction.id, f.scope.processId, f.ingress.actorUserId, "CONSERVED", null);
   assert.equal(await auctions.hasActiveLot(f.tenantId, f.scope.processId), true);
   const failure = new Error("Falha na gravação do recibo");
   const events = await f.impound.listEvents(f.tenantId, f.scope.processId);

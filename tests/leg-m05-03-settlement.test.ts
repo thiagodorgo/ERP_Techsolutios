@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import type { Prisma } from "@prisma/client";
+import { PrismaPayoutSettlementRepository } from "../src/modules/payouts/payout-settlement-prisma.repository.js";
 import type { LegacyObligationConfirmationPort } from "../src/modules/payouts/payout-legacy-confirmation.port.js";
 import type {
   LegacyChargePosition,
@@ -117,6 +119,30 @@ const binding: PayoutCreditBinding = {
   ...obligation, processId: "fixture-process", intentId: "fixture-intent", provider: "stripe",
   paymentRef: newPayment.paymentRef, account: { scope: "organization", connectionId: "fixture-connection" },
 };
+test("T-PLAT-04: a conciliação externa conserva o bruto e exclui a margem interna", async () => {
+  const money = (value: string) => ({ toFixed: () => value });
+  const tx = {
+    payoutCharge: { async findFirst() {
+      return {
+        gross_amount: money("102.50"),
+        intent: {
+          currency: "BRL", provider: "stripe", payment_connection_id: "fixture-connection",
+          payment_group_id: null, payment_group_connection_id: null,
+        },
+        allocations: [
+          { id: "residual", kind: "RESIDUAL", recipient_id: "manager", payment_account_ref: "external", amount: money("7.00"), status: "SENT" },
+          { id: "margin", kind: "PLATFORM_MARGIN", recipient_id: "platform", payment_account_ref: null, amount: money("2.50"), status: "CALCULATED" },
+        ],
+      };
+    } },
+  } as unknown as Prisma.TransactionClient;
+  const charge = await new PrismaPayoutSettlementRepository(tx).readCharge(binding);
+  assert.equal(charge?.grossCents, 10_250);
+  assert.deepEqual(charge?.allocations, [
+    { id: "residual", recipientRef: "manager", accountRef: "external", amountCents: 700, status: "SENT" },
+  ]);
+});
+
 const firstCredit = { ...legacyCredit, creditRef: "credit-one", accountRef: "account-one" };
 const secondCredit = {
   ...firstCredit, recipientRef: "other-partner", creditRef: "credit-two", accountRef: "account-two", creditedCents: 4000,

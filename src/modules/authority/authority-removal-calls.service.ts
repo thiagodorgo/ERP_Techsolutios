@@ -49,10 +49,10 @@ export class AuthorityRemovalCallsService {
     query: { readonly limit: number; readonly offset: number; readonly situation?: AuthorityCallSituation },
   ): Promise<AuthorityCallsListResult> {
     const startMs = this.clock();
-    const authorized = await this.readContext.resolve(ctx, "QUEUE_LISTED");
+    const authorized = await this.readContext.resolve(ctx, "REMOVAL_CALLS_LISTED");
     if ("kind" in authorized) return this.settle(startMs, authorized);
     const value = await this.deps.calls.listPortalCalls({ ...query, tenantId: this.deps.tenantId, unitIds: authorized.unitIds });
-    await this.readContext.log("QUEUE_LISTED", "AUTHORIZED", authorized);
+    await this.readContext.log("REMOVAL_CALLS_LISTED", "AUTHORIZED", authorized);
     return this.settle(startMs, { kind: "ok", value, now: new Date(this.clock()) });
   }
 

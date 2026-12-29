@@ -103,7 +103,7 @@ test("[CA-06] FuelLog e MaintenanceOrder preservam manual sem telemetria e recus
     listTraccarOdometerSamples: async () => [SAMPLE],
   });
   await assert.rejects(
-    () => maintenance.create(ACTOR, { vehicle_id: VEHICLE_ID, type: "preventiva", description: "Revisão", odometer: 5000 }),
+    () => maintenance.create(ACTOR, { vehicle_id: VEHICLE_ID, type: "preventiva", description: "Revisão", supplier: "Oficina de teste", odometer: 5000 }),
     (error: unknown) => (error as { statusCode?: number }).statusCode === 422,
   );
 
@@ -137,6 +137,7 @@ test("[CA-06] FuelLog e MaintenanceOrder preservam manual sem telemetria e recus
     vehicle_id: VEHICLE_ID,
     type: "preventiva",
     description: "Revisão manual",
+    supplier: "Oficina de teste",
     odometer: 5000,
   });
   const maintenanceWithTelemetry = new MaintenanceOrderService(maintenanceManualRepository, {

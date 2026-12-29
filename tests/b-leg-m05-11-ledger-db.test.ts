@@ -10,7 +10,7 @@ import { withTenantRls } from "../src/database/rls.js";
 import { PrismaImpoundPaymentLedgerRepository } from "../src/modules/impound-payments/impound-payment-ledger.prisma.js";
 import { buildLedgerSnapshot, ImpoundPaymentLedgerError } from "../src/modules/impound-payments/impound-payment-ledger.service.js";
 import { PrismaProviderTariffRepository } from "../src/modules/subscription-billing/providers/provider-tariff.prisma.js";
-import { ProviderTariffService } from "../src/modules/subscription-billing/providers/provider-tariff.service.js";
+import { calculateStripeGrossUp, ProviderTariffService } from "../src/modules/subscription-billing/providers/provider-tariff.service.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { sqlStateOf } from "./helpers/sweep-tenant.js";
 
@@ -56,6 +56,10 @@ if (!connectionString) {
     const connection = (await admin.$queryRawUnsafe<Array<{ id: string }>>(
       "INSERT INTO payment_connections (tenant_id,provider,scope,active,methods) VALUES ($1::uuid,'stripe','organization',true,ARRAY['pix','credit_card','debit_card']) RETURNING id", tenant,
     ))[0]!.id;
+    await admin.providerConnection.create({ data: {
+      id: connection, tenant_id: tenant, provider: "stripe", kind: "payment", environment: "sandbox",
+      label: "Stripe teste", status: "active", created_by: randomUUID(),
+    } });
     const intent = (await admin.$queryRawUnsafe<Array<{ id: string }>>(
       `INSERT INTO impound_payment_intents (tenant_id,process_id,status,amount,methods,payer_name,payer_document,provider,payment_connection_id,expires_at,settled_charge_ids)
        VALUES ($1::uuid,$2::uuid,'pending',$4::numeric,ARRAY['pix'],'Pagador Sintético','00000000000','stripe',$3::uuid,now()+interval '1 day','{}'::uuid[]) RETURNING id`,
@@ -89,7 +93,7 @@ if (!connectionString) {
     const input = {
       tenantId: ids.tenant, yardId: ids.yard, intentId: ids.intent, operation: "charge", serviceDueCents: 10000,
       platformMarginPercentage: "2.5", yardAmountCents: 10000, managerAmountCents: 0,
-      yardRecipientRef: "yard:server", managerRecipientRef: "", platformRecipientRef: "platform:server",
+      yardRecipientRef: "yard:server", managerRecipientRef: "", platformRecipientRef: "PLATFORM_MARGIN",
       tariff: await tariff(), chargeBusinessAt: new Date("2030-01-02T00:00:00.000Z"), createdBy: null,
     };
     const first = await repository.createOrReplay(buildLedgerSnapshot(input));
@@ -119,7 +123,7 @@ if (!connectionString) {
     const input = {
       tenantId: ids.tenant, yardId: ids.yard, intentId: ids.intent, operation: "charge", serviceDueCents: 10000,
       platformMarginPercentage: "2.5", yardAmountCents: 8000, managerAmountCents: 2000,
-      yardRecipientRef: "yard:server", managerRecipientRef: "manager:server", platformRecipientRef: "platform:server",
+      yardRecipientRef: "yard:server", managerRecipientRef: "manager:server", platformRecipientRef: "PLATFORM_MARGIN",
       tariff: selectedTariff, chargeBusinessAt: new Date("2030-01-02T00:00:00.000Z"), createdBy: null,
     } as const;
     const [first, replay] = await Promise.all([
@@ -188,20 +192,28 @@ if (!connectionString) {
 
   test("T-LIVRO-LIMITE replay preserva o retrato mesmo com total recalculado acima de Int", async () => {
     const { admin } = await harness();
-    const ids = await seed("int-limit", "16000000.00");
+    const ids = await seed("int-limit", "800000.00");
     const originalTariff = await tariff("2040-01-01T00:00:00.000Z");
-    const laterTariff = await tariff("2041-01-01T00:00:00.000Z", 100, 25_000_000);
+    const laterTariff = await tariff("2041-01-01T00:00:00.000Z", 100, 96_200_000);
     const repository = new PrismaImpoundPaymentLedgerRepository(admin);
     const input = {
       tenantId: ids.tenant, yardId: ids.yard, intentId: ids.intent, operation: "charge",
-      serviceDueCents: 1_600_000_000, platformMarginPercentage: "2.5",
-      yardAmountCents: 1_280_000_000, managerAmountCents: 320_000_000,
-      yardRecipientRef: "yard:server", managerRecipientRef: "manager:server", platformRecipientRef: "platform:server",
+      serviceDueCents: 80_000_000, platformMarginPercentage: "2.5",
+      yardAmountCents: 64_000_000, managerAmountCents: 16_000_000,
+      yardRecipientRef: "yard:server", managerRecipientRef: "manager:server", platformRecipientRef: "PLATFORM_MARGIN",
       tariff: originalTariff, chargeBusinessAt: new Date("2040-01-02T00:00:00.000Z"), createdBy: null,
     } as const;
     const initial = buildLedgerSnapshot(input);
     const laterInput = { ...input, tariff: laterTariff, chargeBusinessAt: new Date("2041-01-02T00:00:00.000Z") };
-    const recalculated = buildLedgerSnapshot(laterInput);
+    assert.throws(() => buildLedgerSnapshot(laterInput), { code: "amount_above_provider_limit" });
+    // Exercise the repository contract independently of the builder's provider limit.
+    const recalculated = {
+      ...initial, id: randomUUID(), tariff: laterTariff, chargeBusinessAt: laterInput.chargeBusinessAt,
+      ...calculateStripeGrossUp({
+        serviceDueCents: initial.serviceDueCents, platformMarginCents: initial.platformMarginCents,
+        fixedFeeCents: laterTariff.fixedFeeCents, percentageRateMicros: laterTariff.percentageRateMicros,
+      }),
+    };
     const intMax = 2_147_483_647;
     assert.ok(initial.amountCents <= intMax);
     assert.notEqual(recalculated.tariff.id, initial.tariff.id);
@@ -229,7 +241,9 @@ if (!connectionString) {
     });
     assert.deepEqual(await readPersisted(), before);
 
-    const firstAttempt = buildLedgerSnapshot({ ...laterInput, operation: "charge-without-snapshot" });
+    const firstAttempt = {
+      ...recalculated, operation: "charge-without-snapshot", externalReference: `pcl_${randomUUID()}`,
+    };
     assert.equal(firstAttempt.amountCents, recalculated.amountCents);
     await assert.rejects(repository.createOrReplay(firstAttempt), (error: unknown) => {
       assert.equal(sqlStateOf(error), "22003", String(error));
@@ -270,7 +284,7 @@ if (!connectionString) {
     );
     assert.deepEqual([january.fixedFeeCents, february.fixedFeeCents], [100, 110]);
     await assert.rejects(
-      service.resolve({ provider: "stripe", currency: "BRL", paymentMethod: "boleto", cardRegion: "not_applicable", installmentCount: 0 }, new Date("2030-02-01T00:00:00.000Z")),
+      service.resolve({ provider: "stripe", currency: "BRL", paymentMethod: "boleto", cardRegion: "not_applicable", installmentCount: 0 }, new Date("1900-01-01T00:00:00.000Z")),
       (error: unknown) => (error as { code?: string }).code === "provider_tariff_not_configured",
     );
   });

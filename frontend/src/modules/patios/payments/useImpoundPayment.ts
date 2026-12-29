@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { ApiError } from "../../../services/api/client";
-import { getCurrentImpoundPayment, getImpoundPaymentHistory } from "./impound-payments.service";
+import { getCurrentImpoundPayment, getImpoundPaymentHistory, requeryImpoundPayment, type RequeryOutcome } from "./impound-payments.service";
 import type { ImpoundPayment, ImpoundPaymentReadError } from "./impound-payments.types";
 
 type PaymentState = {
@@ -13,6 +13,9 @@ type PaymentState = {
   readonly loaded: boolean;
   readonly error: ImpoundPaymentReadError | null;
 };
+
+export type PaymentRequery = { readonly busy: boolean; readonly outcome: RequeryOutcome | "unavailable" | null; readonly paymentId?: string };
+const IDLE_REQUERY: PaymentRequery = { busy: false, outcome: null };
 
 const INITIAL_STATE: PaymentState = { payment: null, history: [], loading: false, loaded: false, error: null };
 
@@ -78,5 +81,29 @@ export function useImpoundPayment(processId: string, enabled: boolean) {
     if (enabled) void reload();
   }, [enabled, processId, reload]);
 
-  return { ...state, denied: state.error?.denied ?? false, reload };
+  // "Consultar pagamento": o resultado vale só para o processo em que foi pedido.
+  const [requery, setRequery] = useState<PaymentRequery>(IDLE_REQUERY);
+  const currentConsult = useRef(0);
+  const paymentId = state.payment?.id;
+  useEffect(() => {
+    currentConsult.current += 1;
+    setRequery(IDLE_REQUERY);
+  }, [context, processId]);
+  const consult = useCallback(async () => {
+    if (!enabled || !activeContext || !processId) return;
+    const consultId = ++currentConsult.current;
+    setRequery({ busy: true, outcome: null });
+    let outcome: RequeryOutcome | "unavailable";
+    try {
+      outcome = (await requeryImpoundPayment(context, processId)).status;
+    } catch {
+      outcome = "unavailable";
+    }
+    if (currentConsult.current !== consultId) return;
+    setRequery({ busy: false, outcome, paymentId });
+    if (outcome !== "unavailable") await reload();
+    return outcome;
+  }, [activeContext, context, enabled, paymentId, processId, reload]);
+
+  return { ...state, denied: state.error?.denied ?? false, reload, requery, consult, context, tenantId: activeContext?.tenantId ?? "" };
 }

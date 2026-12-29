@@ -55,6 +55,10 @@ void main() {
         expect(find.text('−3'), findsOneWidget);
         expect(find.text('Sincronizado'), findsOneWidget);
         expect(find.text('Pendente'), findsOneWidget);
+        await tester.ensureVisible(
+          find.widgetWithText(OutlinedButton, 'Remover').last,
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.bySemanticsLabel('Remover Lacre numerado'));
         expect(removido, lacre);
         await tester.tap(find.text('Confirmar consumo'));

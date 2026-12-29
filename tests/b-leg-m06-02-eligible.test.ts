@@ -276,12 +276,12 @@ test("B-LEG-M06-02 T-04: processo já lotado em outro evento é rejeitado no add
   const processId = randomUUID();
 
   // Add process to event1
-  await repo.addLot(TENANT, event1.id, processId, ACTOR.userId, null, null);
+  await repo.addLot(TENANT, event1.id, processId, ACTOR.userId, "CONSERVED", null);
 
   // Try to addLots to event2 — should fail because process already in event1
   const { svc } = await makeEventService([makeCandidate({ processId })], undefined, repo);
   await assert.rejects(
-    () => svc.addLots(ACTOR, event2.id, { process_ids: [processId] }),
+    () => svc.addLots(ACTOR, event2.id, { classification: "CONSERVED", process_ids: [processId] }),
     (err: unknown) => err instanceof AuctionError && err.statusCode === 409 && err.reason === "process_already_lotted" && err.message.includes("already has an active lot"),
     "should reject with error when process is already in another event",
   );
@@ -305,12 +305,12 @@ test("B-LEG-M06-02 T-05: inclusão em massa é idempotente", async () => {
   const pid2 = randomUUID();
   const pid3 = randomUUID();
 
-  const result1 = await repo.addLots(TENANT, event.id, [pid1, pid2, pid3], ACTOR.userId, new Map());
+  const result1 = await repo.addLots(TENANT, event.id, [pid1, pid2, pid3], ACTOR.userId, new Map(), { classification: "CONSERVED", legacyLabel: null, mode: "batch" });
   assert.equal(result1.created_count, 3, "should create 3 lots on first call");
   assert.equal(result1.skipped_count, 0);
   assert.equal(result1.items.filter((i) => i.created).length, 3);
 
-  const result2 = await repo.addLots(TENANT, event.id, [pid1, pid2, pid3], ACTOR.userId, new Map());
+  const result2 = await repo.addLots(TENANT, event.id, [pid1, pid2, pid3], ACTOR.userId, new Map(), { classification: "CONSERVED", legacyLabel: null, mode: "batch" });
   assert.equal(result2.created_count, 0, "should create 0 lots on second call (all existing)");
   assert.equal(result2.skipped_count, 3, "should skip 3 lots on second call");
   assert.equal(result2.items.every((i) => !i.created), true, "none should be created on idempotent call");
@@ -331,11 +331,11 @@ test("B-LEG-M06-02 T-06: processo inválido em batch → rejeita e zero lotes gr
   const pid2 = randomUUID(); // will be added to event1 to make it invalid for event2
 
   // pid2 already in event1
-  await repo.addLot(TENANT, event1.id, pid2, ACTOR.userId, null, null);
+  await repo.addLot(TENANT, event1.id, pid2, ACTOR.userId, "CONSERVED", null);
 
   // Batch with pid1 (valid) + pid2 (already in event1) → should reject ALL
   await assert.rejects(
-    () => repo.addLots(TENANT, event2.id, [pid1, pid2], ACTOR.userId, new Map()),
+    () => repo.addLots(TENANT, event2.id, [pid1, pid2], ACTOR.userId, new Map(), { classification: "CONSERVED", legacyLabel: null, mode: "batch" }),
     (err: Error) => err.message.length > 0,
     "should reject batch with any invalid process",
   );
@@ -362,7 +362,7 @@ test("B-LEG-M06-02 T-07: balance_snapshot usa projection.balance, não balance (
   });
 
   const { svc } = await makeEventService([makeCandidate({ processId })], balancePort, repo);
-  await svc.addLots(ACTOR, event.id, { process_ids: [processId] });
+  await svc.addLots(ACTOR, event.id, { classification: "CONSERVED", process_ids: [processId] });
 
   const lots = await repo.listLots(TENANT, event.id, 0, 50);
   assert.equal(lots.items.length, 1);
@@ -453,12 +453,12 @@ test("B-LEG-M06-02 T-10c: addLots em evento PUBLISHED → rejeita", async () => 
   const repo = makeLocalEventRepo();
   const event = await createEvent(repo, auctionOnStr);
   const pid = randomUUID();
-  await repo.addLot(TENANT, event.id, pid, ACTOR.userId, null, null);
+  await repo.addLot(TENANT, event.id, pid, ACTOR.userId, "CONSERVED", null);
   await repo.publishByEvent(TENANT, event.id, ACTOR.userId, event.version, new Date(`${auctionOnStr}T00:00:00.000Z`));
 
   const { svc } = await makeEventService([], undefined, repo);
   await assert.rejects(
-    () => svc.addLots(ACTOR, event.id, { process_ids: [randomUUID()] }),
+    () => svc.addLots(ACTOR, event.id, { classification: "CONSERVED", process_ids: [randomUUID()] }),
     (err: Error) => err.message.includes("draft") || err.message.length > 0,
     "should reject addLots for published event",
   );
@@ -477,7 +477,7 @@ test("B-LEG-M06-02 T-14: evento passado → 409 event_date_in_past", async () =>
     (err: unknown) => err instanceof AuctionError && err.statusCode === 409 && err.reason === "event_date_in_past",
   );
   await assert.rejects(
-    () => svc.addLots(ACTOR, event.id, { process_ids: [candidate.processId] }),
+    () => svc.addLots(ACTOR, event.id, { classification: "CONSERVED", process_ids: [candidate.processId] }),
     (err: unknown) => err instanceof AuctionError && err.statusCode === 409 && err.reason === "event_date_in_past",
   );
   assert.equal((await repo.listLots(TENANT, event.id, 0, 50)).total, 0);
@@ -556,7 +556,7 @@ test("alcance: sem leitor ou sem acesso ao evento, os candidatos e o saldo ficam
   );
   const portas = (svc: AuctionEventService) => [
     () => svc.listEligible(ACTOR, event.id, { offset: 0, limit: 50 }),
-    () => svc.addLots(ACTOR, event.id, { process_ids: [alvo.processId] }),
+    () => svc.addLots(ACTOR, event.id, { classification: "CONSERVED", process_ids: [alvo.processId] }),
     () => svc.addLot(ACTOR, event.id, { process_id: alvo.processId }),
   ];
   const recusas: ReadonlyArray<readonly [string, UserAccessScopeReader | undefined, number, string]> = [
@@ -580,6 +580,6 @@ test("alcance: sem leitor ou sem acesso ao evento, os candidatos e o saldo ficam
 
   const inteira = servico(LEITOR_DA_EMPRESA_INTEIRA);
   assert.equal((await inteira.listEligible(ACTOR, event.id, { offset: 0, limit: 50 })).total, 1);
-  assert.equal((await inteira.addLots(ACTOR, event.id, { process_ids: [alvo.processId] })).created_count, 1);
+  assert.equal((await inteira.addLots(ACTOR, event.id, { classification: "CONSERVED", process_ids: [alvo.processId] })).created_count, 1);
   assert.equal((await repo.listLots(TENANT, event.id, 0, 50)).total, 1);
 });

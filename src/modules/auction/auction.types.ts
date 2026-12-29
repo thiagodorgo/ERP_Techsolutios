@@ -72,6 +72,14 @@ export type EligibleListQuery = {
 
 export type AddLotsBody = {
   readonly process_ids: string[];
+  readonly classification?: unknown;
+  readonly legacy_classification_label?: unknown;
+};
+
+export type AuctionLotCreationFields = {
+  readonly classification: AuctionLotRecord["classification"];
+  readonly legacyLabel: string | null;
+  readonly mode?: "batch";
 };
 
 export type PreviewLotsResult = {

@@ -26,6 +26,7 @@ import { createChecklistRouter } from "./modules/checklists/index.js";
 import { createSubscriptionBillingTenantRouter } from "./modules/subscription-billing/subscription-billing.tenant.routes.js";
 import { createSubscriptionBillingWebhookRouterForApp } from "./modules/subscription-billing/webhooks/webhook-runtime.js";
 import { EXTERNAL_CREDENTIAL_HEADER } from "./modules/external-vehicle-status/external-status.auth.js";
+import { createProviderWebhookRouter, PROVIDER_WEBHOOK_MOUNT_PATH, PROVIDER_WEBHOOK_SECRET_HEADERS } from "./modules/provider-connections/provider-webhook.routes.js";
 import { BILLING_WEBHOOK_MOUNT_PATH, WEBHOOK_SECRET_HEADERS } from "./modules/subscription-billing/webhooks/subscription-billing.webhook.routes.js";
 import { createCommissionRouter } from "./modules/commissions/index.js";
 import { createCustomerRouter } from "./modules/customers/index.js";
@@ -234,6 +235,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // rota inexistente POR CONSTRUÇÃO (0.43), para qualquer corpo. Com o canal ligado o parser é LOCAL (`express.raw`, 256 KB)
   // porque a assinatura exige o corpo cru, e o pedido termina aqui (nunca chega ao log). Composição lazy em
   // webhooks/webhook-runtime.ts. git add src/app.ts, senão CI route_not_found.
+  app.use(PROVIDER_WEBHOOK_MOUNT_PATH, createProviderWebhookRouter());
   app.use(BILLING_WEBHOOK_MOUNT_PATH, createSubscriptionBillingWebhookRouterForApp());
   // Link público contém segredo no path: termina antes de qualquer logger ou middleware de identidade.
   app.use("/api/v1/purchase-quotes/shared", createPublicPurchaseQuoteShareRouter());
@@ -257,7 +259,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
     redact: [
       "req.headers.authorization",
       `req.headers["${EXTERNAL_CREDENTIAL_HEADER}"]`,
-      ...WEBHOOK_SECRET_HEADERS.map((name) => `req.headers["${name}"]`),
+      ...[...new Set([...WEBHOOK_SECRET_HEADERS, ...PROVIDER_WEBHOOK_SECRET_HEADERS])].map((name) => `req.headers["${name}"]`),
     ],
   });
 

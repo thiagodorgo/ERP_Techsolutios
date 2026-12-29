@@ -50,6 +50,19 @@ for (const m of sbText.matchAll(/const (\w+): NavItem = \{ label: "([^"]+)", pat
   ITEMS[m[1]] = { label: m[2], path };
 }
 
+// Contas antigas: o caminho e a regra própria (duas chaves e o papel técnico) vêm do texto do sidebar.
+const REACTIVATION_PATH = sbText.match(/export const REACTIVATION_PATH = "([^"]+)"/)?.[1];
+if (!REACTIVATION_PATH) throw new Error("REACTIVATION_PATH não resolvido");
+for (const m of sbText.matchAll(/const (\w+): NavItem = \{ label: "([^"]+)", path: REACTIVATION_PATH\b/g)) ITEMS[m[1]] = { label: m[2], path: REACTIVATION_PATH };
+const REACTIVATION_RULE = (() => {
+  const start = sbText.indexOf("export function canReactivateLegacyAccounts");
+  const body = sbText.slice(start, sbText.indexOf("\n}", start));
+  const permissions = [...body.matchAll(/permissions\.includes\("([^"]+)"\)/g)].map((m) => m[1]);
+  const role = body.match(/\(backendRoles \?\? \[\]\)\.includes\("([^"]+)"\)/)?.[1];
+  if (start < 0 || permissions.length !== 2 || !role || body.includes("||")) throw new Error("canReactivateLegacyAccounts: forma não interpretada");
+  return { permissions, role };
+})();
+
 const GROUPS: Record<string, Group> = {};
 for (const m of sbText.matchAll(/const (G_\w+): NavGroup = \{\s*label: "([^"]+)",\s*items: \[([^\]]*)\]/g)) {
   GROUPS[m[1]] = { label: m[2], items: m[3].split(",").map((s) => s.trim()).filter(Boolean) };
@@ -151,14 +164,24 @@ function sidebarFor(role: TenantRole, nav: NavByRole = NAV_BY_ROLE, kindFor: typ
   const labels = label ? [label] : [];
   const kind = kindFor(labels);
   if (!nav[kind]) throw new Error(`kind "${kind}" sem NAV_BY_ROLE`);
-  const rawPermSet = new Set(rawPerms);
+  const rawPermSet = new Set<string>(rawPerms);
+  // Checklists é uma entrada para duas abas (`computeHiddenNavPaths`): aparece com Vistorias OU Montagem.
+  const holds = (...keys: string[]) => keys.some((key) => rawPermSet.has(key));
+  const served = (path: string) => !GOVERNED.includes(path) || menuPaths.has(path);
+  const runs = served("/operations/checklists") && holds("checklist_runs:read", "checklist_runs:create");
+  const build = served("/administrator/checklists") && holds("tenant_checklists:read");
+  if (runs || build) hidden.delete("/operations/checklists");
+  else hidden.add("/operations/checklists");
   const visible: Visible[] = [];
   for (const g of nav[kind]) {
     for (const id of g.items) {
       const it = ITEMS[id];
       if (!it) throw new Error(`item não resolvido: ${id}`);
-      if (!MVP.has(it.path) || hidden.has(it.path)) continue;
-      const guard = ROUTE_GUARD[it.path] ?? null;
+      if (hidden.has(it.path)) continue;
+      if (it.path === REACTIVATION_PATH) {
+        if (role !== REACTIVATION_RULE.role || !REACTIVATION_RULE.permissions.every((p) => rawPermSet.has(p))) continue;
+      } else if (!MVP.has(it.path)) continue;
+      const guard = ROUTE_GUARD[it.path.split("?")[0]] ?? null;
       visible.push({ group: g.label, label: it.label, path: it.path, guard, ok: guard ? guard.some((p) => rawPermSet.has(p)) : true });
     }
   }
@@ -185,9 +208,10 @@ test("[P1/P2/item 13] finance vê OS, Clientes, Serviços, Checklists, Financeir
   const { visible, kind } = sidebarFor("finance");
   assert.equal(kind, "finance");
   const labels = new Set(visible.map((v) => v.label));
-  for (const l of ["Ordens de Serviço", "Clientes", "Serviços", "Checklists", "Modelos de Checklist", "Financeiro", "Cobranças", "Pagamentos", "Orçamentos", "Aprovações"]) {
+  for (const l of ["Ordens de Serviço", "Clientes", "Serviços", "Checklists", "Financeiro", "Cobranças", "Pagamentos", "Orçamentos", "Aprovações"]) {
     assert.ok(labels.has(l), `finance sem "${l}" no sidebar`);
   }
+  assert.equal(labels.has("Modelos de Checklist"), false, "os modelos são a aba Montagem de Checklists");
   assert.equal(labels.has("Auditoria"), false, "Auditoria: guard audit:read, matriz l.56 `scoped` não concedida");
 });
 
@@ -198,7 +222,7 @@ test("[item 38] inventory tem rótulo Estoque, kind próprio e o conjunto EXATO 
   assert.deepEqual(
     visible.map((v) => `${v.group}/${v.label}`),
     // B-SAN3-06a (D-TELAS-SAN3-06a): Pedidos e Relatórios saíram do menu e da rota (telas literais, sem servidor).
-    ["OPERAÇÃO/Checklists", "GESTÃO/Estoque", "ADMINISTRAÇÃO/Notificações", "ADMINISTRAÇÃO/Modelos de Checklist"],
+    ["OPERAÇÃO/Checklists", "GESTÃO/Estoque", "ADMINISTRAÇÃO/Notificações"],
   );
   assert.equal(visible.some((v) => v.path === "/dashboard"), false, "/dashboard é governado e o inventory ainda não tem dashboard:read (P-SAN3-04A-DASHBOARD-SCOPED → B-SAN3-04b)");
   assert.equal(ROLE_SUBTITLE.inventory, "Estoque");

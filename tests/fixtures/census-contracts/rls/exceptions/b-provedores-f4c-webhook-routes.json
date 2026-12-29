@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "exceptions": [
+    {
+      "table": "provider_webhook_routes",
+      "classification": "tenant-required-without-rls",
+      "reason": "A chave com hash localiza a conexão que autentica o aviso antes de existir um contexto de organização.",
+      "decisionRef": "prisma/migrations/20270110141503_provider_webhook/migration.sql"
+    }
+  ]
+}

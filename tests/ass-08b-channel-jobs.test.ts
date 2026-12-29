@@ -193,3 +193,43 @@ test("G12: o resolver do despacho guarda o cliente do provedor no perfil; perfil
   assert.equal(result.outcomes.rejected, 1, "cliente da cobrança ≠ cliente guardado → rejeitada");
   assert.equal((await statements.findStatement(TENANT, statement.id))?.status, "closed", "nenhuma baixa");
 });
+
+test("T-F4A-09 o job retoma o estorno de uma cobrança de pátio sem porta global Stripe", async () => {
+  const { deps } = harness({});
+  const intentId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+  const reference = `patio:${intentId}`;
+  const recorded = new ScriptedPort({
+    status: "refunded", refundedCents: 35000,
+    raw: { id: "pi_history", providerIntentId: "pi_history", externalReference: reference },
+  });
+  await deps.events.insertIfAbsent({
+    provider: "stripe", externalEventId: "evt_history", externalReference: reference,
+    externalResourceId: "pi_history", bodyDigest: "history", signatureOk: true,
+  }, OLD);
+
+  let adjustments = 0;
+  const result = await runBillingPollPending({
+    ...deps,
+    impoundPayments: {
+      async reconcileTrustedImpoundPayment() { throw new Error("O estorno usa a porta de ajuste"); },
+      async reconcileTrustedImpoundPaymentAdjustment(payment) {
+        assert.equal(payment.refundedCents, 35000);
+        adjustments += 1;
+        return "pending_reconciliation";
+      },
+    },
+    async resolveImpoundPaymentReference(ref) {
+      return ref === reference ? { tenantId: TENANT, intentId } : null;
+    },
+    async resolvePatioPort(payment, provider) {
+      assert.deepEqual(payment, { tenantId: TENANT, intentId });
+      assert.equal(provider, "stripe");
+      return recorded;
+    },
+  });
+
+  assert.equal(result.outcomes.pending_reconciliation, 1);
+  assert.equal(recorded.lookups, 1);
+  assert.equal(adjustments, 1);
+  assert.equal((await deps.events.find("stripe", "evt_history"))?.status, "received");
+});

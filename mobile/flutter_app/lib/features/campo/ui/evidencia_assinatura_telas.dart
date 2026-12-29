@@ -375,6 +375,7 @@ class RegistroEvidenciaTela extends StatelessWidget {
 /// assinatura (motivo no lugar da assinatura).
 class AssinaturaPaisagemTela extends StatefulWidget {
   const AssinaturaPaisagemTela({
+    this.titulo = 'Assinatura',
     this.situacao = CampoSituacao.normal,
     this.clienteAusente = false,
     this.onClienteAusente,
@@ -385,6 +386,8 @@ class AssinaturaPaisagemTela extends StatefulWidget {
   });
 
   final CampoSituacao situacao;
+
+  final String titulo;
 
   /// Começa no modo "Cliente ausente".
   final bool clienteAusente;
@@ -487,10 +490,13 @@ class _AssinaturaPaisagemTelaState extends State<AssinaturaPaisagemTela> {
                     children: [
                       Icon(Icons.draw_outlined, color: c.onSurfaceVariant),
                       const SizedBox(width: 6),
-                      Text(
-                        'Assine no quadro',
-                        style: t.titleMedium?.copyWith(
-                          color: c.onSurfaceVariant,
+                      Flexible(
+                        child: Text(
+                          'Assine no quadro',
+                          textAlign: TextAlign.center,
+                          style: t.titleMedium?.copyWith(
+                            color: c.onSurfaceVariant,
+                          ),
                         ),
                       ),
                     ],
@@ -517,7 +523,7 @@ class _AssinaturaPaisagemTelaState extends State<AssinaturaPaisagemTela> {
                 children: [
                   Expanded(
                     child: Text(
-                      'Assinatura',
+                      widget.titulo,
                       style: t.titleLarge?.copyWith(
                         fontWeight: FontWeight.w800,
                       ),
@@ -530,10 +536,11 @@ class _AssinaturaPaisagemTelaState extends State<AssinaturaPaisagemTela> {
                       icone: Icons.cloud_off_outlined,
                     ),
                   IconButton.outlined(
+                    key: const Key('signature-cancel'),
                     tooltip: 'Fechar a assinatura',
                     constraints: const BoxConstraints(
-                      minWidth: campoAlvoMinimo,
-                      minHeight: campoAlvoMinimo,
+                      minWidth: 48,
+                      minHeight: 48,
                     ),
                     onPressed:
                         widget.onFechar ??
@@ -558,14 +565,19 @@ class _AssinaturaPaisagemTelaState extends State<AssinaturaPaisagemTela> {
                 const SizedBox(height: 8),
                 Row(
                   children: [
+                    if (widget.onRegistrarAusencia != null) ...[
+                      CampoBotaoPrincipal(
+                        rotulo: _ausente
+                            ? 'Voltar a assinar'
+                            : 'Cliente ausente',
+                        perigo: true,
+                        expandir: false,
+                        onPressed: _alternar,
+                      ),
+                      const SizedBox(width: 8),
+                    ],
                     CampoBotaoPrincipal(
-                      rotulo: _ausente ? 'Voltar a assinar' : 'Cliente ausente',
-                      perigo: true,
-                      expandir: false,
-                      onPressed: _alternar,
-                    ),
-                    const SizedBox(width: 8),
-                    CampoBotaoPrincipal(
+                      key: const Key('signature-clear'),
                       rotulo: 'Limpar',
                       icone: Icons.delete_outline,
                       secundario: true,
@@ -577,6 +589,7 @@ class _AssinaturaPaisagemTelaState extends State<AssinaturaPaisagemTela> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: CampoBotaoPrincipal(
+                        key: const Key('signature-confirm'),
                         rotulo: _ausente
                             ? 'Registrar ausência'
                             : 'Confirmar assinatura',

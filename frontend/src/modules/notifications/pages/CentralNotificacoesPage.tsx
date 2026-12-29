@@ -5,8 +5,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ProportionBars } from "../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../components/dense-list";
 import { DenseTable } from "../../../components/dense-list";
-import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
-import { Alert, Badge, Button, Card, Chip, Input, Select, Skeleton } from "../../../components/ui";
+import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
+import { Alert, Button, Card, Chip, Input, Select, Skeleton } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
@@ -21,6 +21,7 @@ import {
   getSourceTypeLabel,
   getVisibilityLabel,
   interpretCancelError,
+  SCHEDULED_PILL,
 } from "../scheduled-notification.adapter";
 import { cancelCentralScheduledNotification, listCentralScheduledNotifications } from "../scheduled-notification.service";
 import type {
@@ -135,7 +136,10 @@ export function CentralNotificacoesView({
       key: "status",
       header: "Situação",
       width: "21%",
-      render: (item) => <Badge tone={getScheduledStatusTone(item.status)}>{getScheduledStatusLabel(item.status)}</Badge>,
+      render: (item) => {
+        const [bg, fg] = SCHEDULED_PILL[getScheduledStatusTone(item.status)];
+        return <StatusPill sm label={getScheduledStatusLabel(item.status)} bg={bg} fg={fg} />;
+      },
     },
   ];
 

@@ -49,7 +49,7 @@ const actions = [
     response: { data: { id: "os-b", title: "Ordem duplicada", status: "open", priority: "medium" } },
     destination: "/work-orders/os-b",
     screen: () => h(DuplicateWorkOrderModal, {
-      workOrderId: "os-a", workOrderCode: "OS-1", context, onClose: () => {},
+      workOrderId: "os-a", workOrderCode: "OS-1", storedIsVehicle: false, context, onClose: () => {},
     }),
     async submit() {
       const [form] = elements(dom.doc.body, (el) => el.localName === "form");

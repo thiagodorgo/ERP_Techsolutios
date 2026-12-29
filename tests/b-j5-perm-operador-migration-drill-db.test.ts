@@ -16,6 +16,7 @@ import { seedVehicleType, withSeededVehicleType } from "./helpers/tipo-de-veicul
 
 const url = process.env.DATABASE_URL?.trim();
 const roles = ["super_admin", "platform_admin", "tenant_admin", "manager", "legacy_yard_supervisor", "legacy_unit_manager", "legacy_unit_authority_manager", "legacy_yard_operator", "legacy_release_operator"].sort();
+const adminRoles = ["platform_admin", "super_admin", "tenant_admin"] as const;
 const migrationName = "20261227100000_grant_charging_entry_items";
 const migration = new URL(`../prisma/migrations/${migrationName}/migration.sql`, import.meta.url);
 
@@ -169,7 +170,7 @@ test("T-PO-05 / CA-3 E4: JWT da organização recebe 403 antes do grant e 201 ap
     const screen = await admin.permission.findUniqueOrThrow({ where: { key: "screen:impound_charges" } });
     await migrationClient.connect();
     migrationConnected = true;
-    for (const key of ["super_admin", "tenant_admin", "platform_admin"]) {
+    for (const key of adminRoles) {
       await ensureGlobalRole(migrationClient, key, key === "platform_admin" ? "platform" : "system");
       const row = await admin.role.findFirstOrThrow({ where: { key, tenant_id: null } });
       roleIds.set(key, row.id);
@@ -185,7 +186,7 @@ test("T-PO-05 / CA-3 E4: JWT da organização recebe 403 antes do grant e 201 ap
     const base = await getBaseUrl(server);
 
     const cases = [];
-    for (const key of ["super_admin", "tenant_admin"]) {
+    for (const key of adminRoles) {
       const tenant = await admin.tenant.create({ data: { name: key, slug: `e4-${key.replaceAll("_", "-")}`, modules: ["patios"] } });
       const user = await admin.user.create({ data: { tenant_id: tenant.id, name: key, email: `${key}@example.invalid` } });
       await admin.userRoleAssignment.create({ data: { tenant_id: tenant.id, user_id: user.id, role_id: roleIds.get(key)! } });
@@ -202,7 +203,7 @@ test("T-PO-05 / CA-3 E4: JWT da organização recebe 403 antes do grant e 201 ap
       const actor = { tenantId: tenant.id, userId: user.id, roles: ["tenant_admin"] as const, permissions: ["impound:read", "impound:create"] as const };
       const process = await new ImpoundService(new RlsPrismaImpoundRepository(admin)).create(actor, withSeededVehicleType(actor, {
         profile_id: profile.id, yard_id: yard.id, origin_authority: "Autoridade solicitante",
-        vehicle_plate: key === "super_admin" ? "EQA1A01" : "EQA1A02",
+        vehicle_plate: key === "platform_admin" ? "EQA1A03" : key === "super_admin" ? "EQA1A01" : "EQA1A02",
         vehicle_unidentified: true, unidentified_reason: "Aguardando vistoria de recepção",
         owner_name: "Proprietário de teste", vehicle_brand: "Fiat", vehicle_model: "Uno", vehicle_color: "Prata",
         removal_document_number: `REM-E4-${key}`,
@@ -252,7 +253,7 @@ test("T-PO-05 / CA-3 E4: JWT da organização recebe 403 antes do grant e 201 ap
     cpSync(join(migrations, migrationName), join(stagedMigrations, migrationName), { recursive: true });
     deploy();
 
-    // A cópia sintética de platform_admin só participa da conferência do grant.
+    // As três sessões anteriores à migração devem reconhecer o grant sem novo login.
     for (const fixture of cases) {
       await t.test(`${fixture.key}: o grant aplicado autoriza a sessão existente`, async () => {
         const accepted = await fixture.post();

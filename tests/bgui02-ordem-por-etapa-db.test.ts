@@ -230,7 +230,7 @@ async function montarCenario(admin: any) {
     checklists,
     atorChecklist,
     async criarOs(set: ReadonlyArray<{ checklistId: string; role: string }>): Promise<string> {
-      const os = await ordens.create(gestao as never, { title: "OS de guincho (ordem por etapa)", checklists: set });
+      const os = await ordens.create(gestao as never, { title: "OS de guincho (ordem por etapa)", checklists: set, serviceDetails: { is_vehicle: false } });
       return os.id;
     },
     /** OS como o banco a tinha ANTES do 04c e já enviada: campo legado + formulário congelado no espelho, junção vazia. */

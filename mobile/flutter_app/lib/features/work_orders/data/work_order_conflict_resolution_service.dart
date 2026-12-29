@@ -3,6 +3,7 @@ import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/sync_queue_repository.dart';
 import '../domain/work_order_models.dart';
 import 'work_order_local_store.dart';
+import 'work_order_vehicle.dart';
 import 'work_order_yard_options.dart';
 
 enum WorkOrderConflictResolution {
@@ -200,6 +201,42 @@ class WorkOrderConflictResolutionService {
             WorkOrderYardContract.yardIdField: yard.id.trim(),
             WorkOrderYardContract.yardNameField: yard.name,
           },
+          status: SyncStatus.pending,
+          retryCount: 0,
+          clearLastErrorCode: true,
+          clearLastSafeError: true,
+          clearProcessedAt: true,
+        ),
+      );
+      final localId = action.payload['local_id'];
+      if (localId is String) {
+        await _updateOrder(localId, syncStatus: SyncStatus.pending);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /// F25 — grava a resposta de veículo na criação devolvida e a põe de volta na fila, com o MESMO `client_action_id`
+  /// (nesse conflito o servidor não gravou nada). Devolve `false` quando não há o que mudar.
+  Future<bool> answerVehicleAndRetry({
+    required String tenantId,
+    required String clientActionId,
+    required bool isVehicle,
+    String? plate,
+  }) async {
+    final typed = plate?.trim().toUpperCase() ?? '';
+    if (isVehicle && typed.isEmpty) return false;
+    for (final action in await _queue.actionsForTenant(tenantId)) {
+      if (action.clientActionId != clientActionId) continue;
+      if (!isVehicleChoiceConflict(action)) return false;
+      final payload = {...action.payload}
+        ..[WorkOrderVehicleContract.flagField] = isVehicle
+        ..remove(WorkOrderVehicleContract.plateField);
+      if (isVehicle) payload[WorkOrderVehicleContract.plateField] = typed;
+      await _queue.update(
+        action.copyWith(
+          payload: payload,
           status: SyncStatus.pending,
           retryCount: 0,
           clearLastErrorCode: true,

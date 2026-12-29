@@ -227,7 +227,7 @@ test("T-11 -db: auditoria da rota grava só ids e versão, nunca corpo, organiza
     assert.equal(created.status, 201, JSON.stringify(created.body));
     const eventId = String(created.body.id);
     assert.equal((await call("PATCH", `/${eventId}`, tenantId, actorId, { expectedVersion: 1, name: "Auditado 2", ...sentinels })).status, 200);
-    const lot = await call("POST", `/${eventId}/lots`, tenantId, actorId, { process_id: processId, ...sentinels });
+    const lot = await call("POST", `/${eventId}/lots`, tenantId, actorId, { classification: "CONSERVED", process_id: processId, ...sentinels });
     assert.equal(lot.status, 201, JSON.stringify(lot.body));
     assert.equal((await call("POST", `/${eventId}/cancel`, tenantId, actorId, { expectedVersion: 2, reason: "Encerrado", ...sentinels })).status, 200);
     return { eventId, lotId: String(lot.body.id) };
@@ -260,7 +260,7 @@ test("T-04 -db: route 409 on effective sale leaves event, change, lot and outbox
   const actor = { tenantId, userId, roles: ["tenant_admin"], permissions: [] } as const;
   const processId = await seedProcess(tenantId);
   const created = await service.create(actor, { ...eventFields(tenantId), name: "Evento vendido", auction_on: "2099-12-20", client_action_id: randomUUID() });
-  await service.addLot(actor, created.event.id, { process_id: processId });
+  await service.addLot(actor, created.event.id, { classification: "CONSERVED", process_id: processId });
   await admin.$executeRawUnsafe(
     "INSERT INTO auction_attempts (tenant_id, process_id, round_number, outcome, sold_amount) VALUES ($1::uuid,$2::uuid,1,'SOLD',100::numeric)",
     tenantId, processId,
@@ -352,7 +352,7 @@ test("T-03/T-04 -db: falha entre evento e trilha desfaz tudo pela rota (PATCH e 
   const actor = { tenantId, userId: actorId, roles: ["tenant_admin"], permissions: [] } as const;
   const processId = await seedProcess(tenantId);
   const created = await service.create(actor, { ...eventFields(tenantId), name: "Atômico", auction_on: "2099-12-20", client_action_id: randomUUID() });
-  await service.addLot(actor, created.event.id, { process_id: processId });
+  await service.addLot(actor, created.event.id, { classification: "CONSERVED", process_id: processId });
   // Injeção causal: a versão 2 da trilha já existe, então gravar a trilha da edição viola a unicidade DEPOIS de o evento
   // ter sido escrito na mesma transação.
   await admin.$executeRawUnsafe(
@@ -407,7 +407,7 @@ test("T-05 -db: RLS and tenant predicate hide two foreign tenants", async () => 
   const actors = ids.map((tenantId, index) => ({ tenantId, userId: userIds[index], roles: ["tenant_admin"], permissions: [] } as const));
   const created = await service.create(actors[0], { ...eventFields(ids[0]), name: "Privado", auction_on: "2099-12-20", client_action_id: randomUUID(), tenant_id: ids[1] });
   const processA = await seedProcess(ids[0]);
-  await service.addLot(actors[0], created.event.id, { process_id: processA });
+  await service.addLot(actors[0], created.event.id, { classification: "CONSERVED", process_id: processA });
   const branchA = await admin.$queryRawUnsafe<Array<{ id: string }>>(
     "INSERT INTO branches (tenant_id, name, code) VALUES ($1::uuid, 'Filial A', $2) RETURNING id", ids[0], `F${randomUUID().slice(0, 8)}`,
   );
@@ -417,10 +417,10 @@ test("T-05 -db: RLS and tenant predicate hide two foreign tenants", async () => 
     await assert.rejects(service.get(other, created.event.id), is404);
     await assert.rejects(service.update(other, created.event.id, { expectedVersion: 1, name: "Invasão" }), is404);
     await assert.rejects(service.cancel(other, created.event.id, { expectedVersion: 1, reason: "Invasão" }), is404);
-    await assert.rejects(service.addLot(other, created.event.id, { process_id: processA }), is404);
+    await assert.rejects(service.addLot(other, created.event.id, { classification: "CONSERVED", process_id: processA }), is404);
     await assert.rejects(service.listLots(other, created.event.id, {}), is404);
     const own = await service.create(other, { ...eventFields(other.tenantId), name: "Próprio", auction_on: "2099-12-20", client_action_id: randomUUID() });
-    await assert.rejects(service.addLot(other, own.event.id, { process_id: processA }), is404);
+    await assert.rejects(service.addLot(other, own.event.id, { classification: "CONSERVED", process_id: processA }), is404);
     await assert.rejects(service.create(other, { ...eventFields(other.tenantId), name: "Filial alheia", auction_on: "2099-12-20", branch_id: branchA[0].id, client_action_id: randomUUID() }), is404);
     await assert.rejects(service.update(other, own.event.id, { expectedVersion: 1, branch_id: branchA[0].id }), is404);
   }
@@ -452,8 +452,8 @@ test("T-02 -db: busca, ordem, paginação e contagem de lotes no Postgres", asyn
         classification: null, legacyClassificationLabel: null }));
     }
   }
-  await service.addLot(actor, created[1].event.id, { process_id: await seedProcess(tenantId) });
-  await service.addLot(actor, created[1].event.id, { process_id: await seedProcess(tenantId) });
+  await service.addLot(actor, created[1].event.id, { classification: "CONSERVED", process_id: await seedProcess(tenantId) });
+  await service.addLot(actor, created[1].event.id, { classification: "CONSERVED", process_id: await seedProcess(tenantId) });
   const names = async (query: Record<string, string>) => (await service.list(actor, query)).items.map((row) => row.event.name);
   assert.deepEqual(await names({ search: "Certame 4" }), ["Certame 4"]);
   assert.deepEqual(await names({ search: created[3].event.id }), ["Certame 3"]);

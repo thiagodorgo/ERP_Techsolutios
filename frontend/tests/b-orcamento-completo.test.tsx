@@ -72,6 +72,7 @@ const refusal = (status: number, reason: string) => reply(status, { error: { cod
 type Answer = () => Response | Promise<Response>;
 type Call = { readonly method: string; readonly path: string; readonly body: Json };
 let quote: Json = COMPLETE;
+let catalogDeclares: boolean | null = true;
 let sent: Call[] = [];
 let detailReads = 0;
 let yardReads = 0;
@@ -83,6 +84,7 @@ let orderReads: string[] = [];
 
 function serve(options: { quote?: Json; writes?: Answer[]; yards?: { id: string; name: string }[]; orderYard?: Record<string, Answer> } = {}) {
   quote = options.quote ?? COMPLETE;
+  catalogDeclares = true;
   writes = [...(options.writes ?? [])];
   yardOptions = options.yards ?? [NORTE, SUL];
   orderYard = options.orderYard ?? {};
@@ -118,7 +120,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const { notes: _notes, ...listed } = quote;
     return reply(200, { data: { items: [listed], pagination: { limit: 20, offset: 0, total: 1 } } });
   }
-  if (path === `/service-catalog/${SERVICE}`) return reply(200, { data: { id: SERVICE, name: "Remoção leve", isActive: true } });
+  if (path === `/service-catalog/${SERVICE}`) return reply(200, { data: { id: SERVICE, name: "Remoção leve", isActive: true, ...(catalogDeclares === null ? {} : { isVehicleService: catalogDeclares }) } });
   if (path === "/service-catalog") return reply(200, { data: { items: [{ id: SERVICE, name: "Remoção leve", isActive: true }], pagination: { limit: 20, offset: 0, total: 1 } } });
   return reply(200, { data: [], items: [], pagination: { limit: 20, offset: 0, total: 0 } });
 }) as typeof fetch;
@@ -368,7 +370,7 @@ test("[CA-15] orçamento com falta de dados leva a completar", async (t) => {
     const m = await door.open();
     says(m, "Faltam dados");
     await click(button(m, "Analisar"));
-    says(m, "Faltam dados neste orçamento: placa, pátio, origem, outros dados.");
+    says(m, "Faltam dados neste orçamento: pátio, origem, outros dados.");
     assert.deepEqual(footer(m), ["Recusar", "Completar dados"]);
     plain(m);
     await click(elements(dialog(m)!, (el) => el.localName === "button" && text(el).trim() === "Completar dados")[0]!);
@@ -540,4 +542,57 @@ test("coluna OS: mostra o número da OS e nunca o começo do identificador inter
   } finally {
     orderDetail = {};
   }
+});
+
+test("F25 aprovar: orçamento antigo sem placa se completa no próprio diálogo; serviço que não declara é perguntado", async () => {
+  serve({ quote: { ...COMPLETE, vehiclePlate: null, missingFields: ["vehicle_plate"] } });
+  let m = await DOORS[0].open();
+  await click(button(m, "Analisar"));
+  await click(button(m, "Aprovar"));
+  assert.equal(sent.length, 0);
+  says(m, "Informe a placa do veículo.");
+  await change(byId(m, "quote-approve-plate"), "abc1d23");
+  await click(button(m, "Aprovar"));
+  assert.deepEqual(sent.map((call) => call.body), [{ expected_version: 3, plate: "ABC1D23" }]);
+  await m.unmount();
+
+  serve();
+  catalogDeclares = null;
+  m = await DOORS[0].open();
+  await click(button(m, "Analisar"));
+  await click(button(m, "Aprovar"));
+  assert.equal(sent.length, 0);
+  says(m, "Responda se é um serviço de veículo.");
+  const radios = elements(byId(m, "quote-approve-is-vehicle"), (el) => el.localName === "input");
+  assert.deepEqual(radios.map((el) => propsOf(el).checked), [false, false]);
+  await act(async () => (propsOf(radios.find((el) => propsOf(el).value === "no")!).onChange as () => void)());
+  await click(button(m, "Aprovar"));
+  assert.deepEqual(sent.map((call) => call.body), [{ expected_version: 3, is_vehicle: false }]);
+  await m.unmount();
+});
+
+test("F25 novo orçamento: serviço que não é de veículo não pede placa; o que não declara pergunta antes de enviar", async () => {
+  serve();
+  catalogDeclares = false;
+  let m = await mount(form());
+  await fill(m, ["quote-field-vehicle-plate"]);
+  writes = [() => reply(201, { data: COMPLETE })];
+  await submit(m);
+  assert.equal(sent.length, 1);
+  assert.equal("vehicle_plate" in sent[0]!.body, false);
+  await m.unmount();
+
+  serve();
+  catalogDeclares = null;
+  m = await mount(form());
+  await fill(m);
+  await submit(m);
+  says(m, "Responda se é um serviço de veículo.");
+  assert.equal(sent.length, 0);
+  const radios = elements(byId(m, "quote-field-is-vehicle"), (el) => el.localName === "input");
+  await act(async () => (propsOf(radios.find((el) => propsOf(el).value === "yes")!).onChange as () => void)());
+  writes = [() => reply(201, { data: COMPLETE })];
+  await submit(m);
+  assert.equal(sent[0]!.body.vehicle_plate, "ABC1D23");
+  await m.unmount();
 });

@@ -293,8 +293,8 @@ test("B-LEG-M06-02 T-16: massas concorrentes com interseção criam um lote ativ
     tenantId, processIds,
   );
   const [left, right] = await Promise.all([
-    svc.addLots(actor, event.id, { process_ids: [processIds[0], processIds[1]] }),
-    svc.addLots(actor, event.id, { process_ids: [processIds[1], processIds[2]] }),
+    svc.addLots(actor, event.id, { classification: "CONSERVED", process_ids: [processIds[0], processIds[1]] }),
+    svc.addLots(actor, event.id, { classification: "CONSERVED", process_ids: [processIds[1], processIds[2]] }),
   ]);
 
   const lots = await admin.$queryRawUnsafe<Array<{ id: string; process_id: string; status: string }>>(
@@ -348,8 +348,8 @@ test("B-LEG-M06-02 T-16b: eventos distintos serializam no lock do processo e o p
   }, { timeout: 30_000 });
   await holderReady;
 
-  const left = captureSettled(svc.addLots(actor, eventA.id, { process_ids: [processId] }));
-  const right = captureSettled(svc.addLots(actor, eventB.id, { process_ids: [processId] }));
+  const left = captureSettled(svc.addLots(actor, eventA.id, { classification: "CONSERVED", process_ids: [processId] }));
+  const right = captureSettled(svc.addLots(actor, eventB.id, { classification: "CONSERVED", process_ids: [processId] }));
   try {
     await waitForOwnBlockedStatement(admin, {
       applicationName,
@@ -406,7 +406,7 @@ test("B-LEG-M06-02 T-06-db: item inválido reverte toda a massa e preserva cust�
   const targetEvent = await createEvent(tenantId, userId);
   const { RlsPrismaAuctionEventRepository } = await import("../src/modules/auction/auction-prisma.repository.js");
   const repo = new RlsPrismaAuctionEventRepository(role!.client);
-  await repo.addLot(tenantId, sourceEvent.id, invalid, userId, null, null);
+  await repo.addLot(tenantId, sourceEvent.id, invalid, userId, "CONSERVED", null);
   const snapshots = new Map([
     [valid, { balanceSnapshot: "10.00", balanceAsOf: "2026-12-20", balanceAsOfSource: "requested" }],
     [invalid, { balanceSnapshot: "20.00", balanceAsOf: "2026-12-20", balanceAsOfSource: "requested" }],

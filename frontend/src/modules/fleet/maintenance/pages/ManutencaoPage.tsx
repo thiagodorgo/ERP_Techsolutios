@@ -16,6 +16,8 @@ import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { useVehicles } from "../../../registry/vehicles/useVehicles";
 import type { Vehicle, VehiclesFilters } from "../../../registry/vehicles/vehicles.types";
+import { ReviewOldExpenses } from "../../shared/ReviewOldExpenses";
+import { maintenanceReviewOperations } from "../../shared/old-expenses-review.service";
 import { MaintenanceCompletionModal } from "../components/MaintenanceCompletionModal";
 import { MaintenanceFormModal } from "../components/MaintenanceFormModal";
 import { WorkshopScheduleModal } from "../components/WorkshopScheduleModal";
@@ -485,6 +487,7 @@ export function ManutencaoPage() {
         canRead ? (
           <>
             <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por viatura, descrição ou fornecedor…" />
+            {can("financial_titles:create") ? <ReviewOldExpenses source="maintenance-orders" operations={maintenanceReviewOperations} context={context} onLaunched={() => void refresh()} /> : null}
             {canCreate ? (
               <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
                 <Plus size={15} aria-hidden /> Nova manutenção
@@ -606,32 +609,31 @@ export function ManutencaoPage() {
                 </button>
               ))}
             </div>
-            <div className="pat-os-tabs" role="tablist" aria-label="Filtrar manutenções por registro ativo ou inativo">
-              {STATUS_TABS.map((tab) => (
-                <button
-                  key={tab.value}
-                  type="button"
-                  role="tab"
-                  aria-selected={dense.status === tab.value}
-                  className={dense.status === tab.value ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
-                  onClick={() => {
-                    setExpandedId(null);
-                    dense.setStatus(tab.value);
-                  }}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
           </div>
-          <Select label="Viatura" value={vehicleFilter} onChange={(event) => setVehicleParam(event.target.value)}>
-            <option value="">Todas as viaturas</option>
-            {vehicles.map((vehicle) => (
-              <option key={vehicle.id} value={vehicle.id}>
-                {vehicle.plate} {vehicle.model}
-              </option>
-            ))}
-          </Select>
+          <div style={filterGroupStyle}>
+            <Select
+              label="Registro"
+              value={dense.status}
+              onChange={(event) => {
+                setExpandedId(null);
+                dense.setStatus(event.target.value as MaintenanceStatusFilter);
+              }}
+            >
+              {STATUS_TABS.map((tab) => (
+                <option key={tab.value} value={tab.value}>
+                  {tab.label}
+                </option>
+              ))}
+            </Select>
+            <Select label="Viatura" value={vehicleFilter} onChange={(event) => setVehicleParam(event.target.value)}>
+              <option value="">Todas as viaturas</option>
+              {vehicles.map((vehicle) => (
+                <option key={vehicle.id} value={vehicle.id}>
+                  {vehicle.plate} {vehicle.model}
+                </option>
+              ))}
+            </Select>
+          </div>
         </div>
 
         {loading && items.length === 0 ? <Skeleton lines={5} /> : null}

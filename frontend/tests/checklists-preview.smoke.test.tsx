@@ -213,9 +213,9 @@ test("preview (modal): kicker, título, subtítulo e as duas saídas do rodapé,
     html,
     /simulação da ordem e do conteúdo dos campos no aplicativo de campo — não uma cópia do visual do aplicativo/,
   );
-  assert.match(html, /Resumo do modelo/);
+  assert.match(html, /Resumo do checklist/);
   assert.match(html, /Continuar editando/);
-  assert.match(html, /Publicar modelo/);
+  assert.match(html, /Publicar checklist/);
   assert.match(html, /aria-label="Fechar pré-visualização"/);
   // O botão que abriu fica marcado como expandido (o mesmo controle fecha).
   assert.match(html, /aria-expanded="true"/);
@@ -390,7 +390,7 @@ test("preview: banner de bloqueio + Publicar TRAVADO no modal quando o modelo n�
 
   assert.match(html, /ckb-pv-banner ckb-pv-banner--block/);
   assert.match(html, /O campo “Cor do veículo” está sem opções — adicione ao menos 1 para publicar\./);
-  assert.doesNotMatch(html, /Modelo pronto para publicar/);
+  assert.doesNotMatch(html, /Checklist pronto para publicar/);
   // Travado é CINZA e clicável (o clique explica o bloqueio) — nunca `disabled`, que não dá retorno.
   assert.match(html, /ckb-pv-btn ckb-pv-btn--publish ckb-pv-btn--locked/);
   assert.match(html, /aria-disabled="true"/);
@@ -418,7 +418,7 @@ test("preview: modelo válido mostra o banner verde e o Publicar livre", async (
   const html = await renderEditor(WRITE_PERMISSIONS, { checklist: MODELO_COMPLETO });
 
   assert.match(html, /ckb-pv-banner ckb-pv-banner--ok/);
-  assert.match(html, /Modelo pronto para publicar/);
+  assert.match(html, /Checklist pronto para publicar/);
   assert.doesNotMatch(html, /ckb-pv-btn--locked/);
   assert.match(html, /title="Publicar e disponibilizar no aplicativo"/);
 });
@@ -432,7 +432,7 @@ test("preview: quem não pode publicar não vê o botão de publicar dentro do m
   assert.match(html, /Como o formulário fica montado/);
   assert.match(html, /Continuar editando/);
   // …mas a ação que ele não tem não é oferecida. O backend segue sendo a autoridade (§2.4).
-  assert.doesNotMatch(html, /Publicar modelo/);
+  assert.doesNotMatch(html, /Publicar checklist/);
 });
 
 // ── a11y ───────────────────────────────────────────────────────────────────────────────────────
@@ -453,7 +453,7 @@ test("preview: o modal é um dialog de verdade e o telefone é ilustração com 
   assert.match(html, /class="ckb-pv-phone" aria-hidden="true"/);
   assert.match(
     visibleText(html),
-    /Ilustração do aplicativo de campo com 10 campos em 2 seções\. O resumo do modelo, ao lado, traz os mesmos números em texto\./,
+    /Ilustração do aplicativo de campo com 10 campos em 2 seções\. O resumo do checklist, ao lado, traz os mesmos números em texto\./,
   );
 });
 

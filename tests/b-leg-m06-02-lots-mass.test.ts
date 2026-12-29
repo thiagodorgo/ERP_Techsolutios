@@ -57,13 +57,34 @@ test("B-LEG-M06-02 T-05: massa idempotente não refotografa lotes existentes", a
     return { projectionBalance: "10.00", asOf: "2026-12-20T12:00:00.000Z", asOfSource: "requested" };
   };
   const svc = serviceOf(repo, ids.map((id) => candidate(id)), port);
-  const first = await svc.addLots(WITH_PROJECT, event.id, { process_ids: ids });
-  const second = await svc.addLots(WITH_PROJECT, event.id, { process_ids: ids });
+  const first = await svc.addLots(WITH_PROJECT, event.id, { process_ids: ids, classification: "CONSERVED" });
+  const second = await svc.addLots(WITH_PROJECT, event.id, { process_ids: ids, classification: "CONSERVED" });
   assert.equal(first.created_count, 3);
   assert.equal(second.created_count, 0);
   assert.equal(second.skipped_count, 3);
   assert.equal(snapshotCalls, 3, "repetição não recalcula fotografia já gravada");
   assert.equal((await repo.listLots(TENANT, event.id, 0, 50)).total, 3);
+});
+
+test("T-34: massa sem classe recusa todos e lotes novos guardam classe e sequência", async () => {
+  const repo = repoOf();
+  const event = await eventOf(repo);
+  const [existing, first, second] = [randomUUID(), randomUUID(), randomUUID()];
+  const svc = serviceOf(repo, [existing, first, second].map((id) => candidate(id)), okPort);
+  const initial = await svc.addLot(WITH_PROJECT, event.id, { process_id: existing, classification: "SCRAP" });
+  assert.equal(initial.lot.lotNumber, "001");
+  await assert.rejects(svc.addLots(WITH_PROJECT, event.id, { process_ids: [existing, first, second] }), {
+    statusCode: 422, reason: "process_not_eligible",
+    items: [first, second].map((process_id) => ({ process_id, reasons: ["classification_required"] })),
+  });
+  assert.equal((await repo.listLots(TENANT, event.id, 0, 50)).total, 1);
+
+  const result = await svc.addLots(WITH_PROJECT, event.id, {
+    process_ids: [existing, first, second], classification: "CONSERVED",
+  });
+  assert.deepEqual(result.items.map(({ lot, created }) => [lot.lotNumber, lot.classification, created]), [
+    ["001", "SCRAP", false], ["002", "CONSERVED", true], ["003", "CONSERVED", true],
+  ]);
 });
 
 // T-10 — formas ambíguas ou UUID repetido são rejeitados antes de qualquer fotografia/escrita.
@@ -97,7 +118,7 @@ test("B-LEG-M06-02 T-06b: candidato inelegível reverte a massa antes da fotogra
   };
   const svc = serviceOf(repo, [candidate(valid, eventBranch), candidate(invalid, randomUUID())], port);
   await assert.rejects(
-    () => svc.addLots(WITH_PROJECT, event.id, { process_ids: [valid, invalid] }),
+    () => svc.addLots(WITH_PROJECT, event.id, { classification: "CONSERVED", process_ids: [valid, invalid] }),
     (err: unknown) => err instanceof AuctionError && err.statusCode === 422 && err.reason === "process_not_eligible",
   );
   assert.equal(snapshotCalls, 0, "a validação integral precede qualquer fotografia");
@@ -151,7 +172,7 @@ test("B-LEG-M06-02 T-18: no_current_tariff → 422 e zero lote gravado", async (
     : { projectionBalance: "10.00", asOf: "2026-12-20T12:00:00.000Z", asOfSource: "requested" };
   const svc = serviceOf(repo, [candidate(good), candidate(blocked)], port);
   await assert.rejects(
-    () => svc.addLots(WITH_PROJECT, event.id, { process_ids: [good, blocked] }),
+    () => svc.addLots(WITH_PROJECT, event.id, { classification: "CONSERVED", process_ids: [good, blocked] }),
     (err: unknown) => err instanceof AuctionError && err.statusCode === 422 && err.reason === "no_current_tariff",
   );
   assert.equal((await repo.listLots(TENANT, event.id, 0, 50)).total, 0, "nenhum lote (nem o válido) pode ser gravado");
@@ -163,7 +184,7 @@ test("B-LEG-M06-02 T-18b: fotografia indisponível (porta devolve null) → 422 
   const pid = randomUUID();
   const svc = serviceOf(repo, [candidate(pid)], async () => null);
   await assert.rejects(
-    () => svc.addLots(WITH_PROJECT, event.id, { process_ids: [pid] }),
+    () => svc.addLots(WITH_PROJECT, event.id, { classification: "CONSERVED", process_ids: [pid] }),
     (err: unknown) => err instanceof AuctionError && err.statusCode === 422 && err.reason === "balance_projection_unavailable",
   );
   assert.equal((await repo.listLots(TENANT, event.id, 0, 50)).total, 0);
@@ -180,7 +201,7 @@ test("B-LEG-M06-02 T-17: saldo congelado preserva projection.balance, asOf e sou
     asOfSource: "frozen",
   });
   const svc = serviceOf(repo, [candidate(pid)], frozenPort);
-  await svc.addLots(WITH_PROJECT, event.id, { process_ids: [pid] });
+  await svc.addLots(WITH_PROJECT, event.id, { classification: "CONSERVED", process_ids: [pid] });
   const lot = (await repo.listLots(TENANT, event.id, 0, 50)).items[0].lot;
   assert.equal(lot.balanceSnapshot, "321.45");
   assert.equal(lot.balanceAsOf, "2026-10-03T00:00:00.000Z");
@@ -193,8 +214,8 @@ test("B-LEG-M06-02 T-19: single preserva existente no mesmo evento e rejeita out
   const eventA = await eventOf(repo);
   const eventB = await eventOf(repo);
   const pid = randomUUID();
-  const first = await repo.addLot(TENANT, eventA.id, pid, WITH_PROJECT.userId, null, null);
-  const same = await repo.addLot(TENANT, eventA.id, pid, WITH_PROJECT.userId, null, null);
+  const first = await repo.addLot(TENANT, eventA.id, pid, WITH_PROJECT.userId, "CONSERVED", null);
+  const same = await repo.addLot(TENANT, eventA.id, pid, WITH_PROJECT.userId, "CONSERVED", null);
   assert.equal(same.created, false);
   assert.equal(same.lot.id, first.lot.id);
   await assert.rejects(
@@ -206,7 +227,7 @@ test("B-LEG-M06-02 T-19: single preserva existente no mesmo evento e rejeita out
 // T-21 — G-02: a resposta do lote respeita a alçada charging:project e nunca leva tenantId
 async function callController(actor: typeof WITH_PROJECT, svc: AuctionEventService, eventId: string, pid: string) {
   const controller = new AuctionEventController(async () => svc);
-  const request = { tenantContext: actor, params: { eventId }, body: { process_ids: [pid] }, query: {}, headers: {} } as never;
+  const request = { tenantContext: actor, params: { eventId }, body: { classification: "CONSERVED", process_ids: [pid] }, query: {}, headers: {} } as never;
   return controller.addLots(request);
 }
 
@@ -247,7 +268,7 @@ test("CA-03/04: avulso recusa inapto e erro de saldo, grava a projeção do apto
   const repo = repoOf();
   const event = await eventOf(repo);
   const process_id = randomUUID();
-  const include = (service: ReturnType<typeof serviceOf>) => service.addLot(WITH_PROJECT, event.id, { process_id });
+  const include = (service: ReturnType<typeof serviceOf>) => service.addLot(WITH_PROJECT, event.id, { process_id, classification: "CONSERVED" });
   await assert.rejects(include(serviceOf(repo, [], okPort)), /not eligible/);
   const eligible = [candidate(process_id)];
   await assert.rejects(include(serviceOf(repo, eligible, async () => { throw new Error("saldo indisponível"); })));

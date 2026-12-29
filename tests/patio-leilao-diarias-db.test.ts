@@ -9,6 +9,7 @@ import test, { after, afterEach } from "node:test";
 import { abrirCaixa } from "./helpers/financeiro-montagem.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 import { recipientForStart } from "./helpers/release-recipient-start.js";
+import { seedPaymentProviderConnection } from "./helpers/referenced-payment-intent-seed.js";
 
 // B-PATIO-LEILAO-DIARIAS, fatias F1 e F1b (suíte PostgreSQL, plano §5.1, §5.2 e Emendas 1 a 10). Cadeia REAL: os serviços de
 // leilão, liquidação e cobrança com CORE_SAAS_PERSISTENCE=prisma, organização nova por caso, cadeia de custódia válida
@@ -1512,12 +1513,13 @@ ${thaw.out}`;
     // A cobrança viva é semeada à mão (o produto só a cria em liberação; o caso guarda o lote contra a que sobrou viva).
     await client.$transaction(async (tx) => {
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+      const connectionId = await seedPaymentProviderConnection(tx, ctx.tenantId, "asaas");
       await tx.$executeRawUnsafe(
         `INSERT INTO impound_payment_intents (tenant_id, process_id, status, amount, methods, payer_name, payer_document, provider, payment_connection_id, expires_at, settled_charge_ids)
          VALUES ($1::uuid, $2::uuid, 'pending', 150.00, ARRAY['pix'], 'Maria', '52998224725', 'asaas', $3::uuid, now() + interval '1 day', ARRAY[]::uuid[])`,
         ctx.tenantId,
         ctx.processId,
-        randomUUID(),
+        connectionId,
       );
     });
     const result = await outcome(async () => (await createDefaultAuctionService()).lotForAuction(actor(ctx), ctx.processId, { round_number: 1 }));

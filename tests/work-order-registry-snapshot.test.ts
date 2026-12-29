@@ -33,7 +33,7 @@ test("[snapshot] customer_id congela nome/documento/telefone no momento da criac
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
       body: {
-        title: "Guincho para Transportes XYZ",
+        service_details: { is_vehicle: false }, title: "Guincho para Transportes XYZ",
         customer_id: customerId,
       },
     });
@@ -52,7 +52,7 @@ test("[snapshot] customer_id congela nome/documento/telefone no momento da criac
     });
 
     // B-LEG-M04-07 (07e) — a lista por cliente vai pelo cadastro: acha a OS mesmo com o nome trocado, e só as dele.
-    const other = await requestJson(baseUrl, "/api/v1/work-orders", { method: "POST", headers: authHeaders(seed.tenantA, seed.managerA), body: { title: "OS sem cliente do cadastro" } });
+    const other = await requestJson(baseUrl, "/api/v1/work-orders", { method: "POST", headers: authHeaders(seed.tenantA, seed.managerA), body: { title: "OS sem cliente do cadastro", service_details: { is_vehicle: false } } });
     assert.equal(other.status, 201);
     const byCustomer = (value: string, tenant = seed.tenantA, user = seed.managerA) => requestJson(baseUrl, `/api/v1/work-orders?customer_id=${value}`, { headers: authHeaders(tenant, user) });
     const mine = await byCustomer(customerId);
@@ -65,7 +65,7 @@ test("[snapshot] customer_id congela nome/documento/telefone no momento da criac
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
       body: {
-        title: "Segunda OS para o mesmo cliente",
+        service_details: { is_vehicle: false }, title: "Segunda OS para o mesmo cliente",
         customer_id: customerId,
       },
     });
@@ -96,7 +96,7 @@ test("[snapshot] sem customer_id o caminho existente e preservado (customerName 
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
       body: {
-        title: "OS avulsa",
+        service_details: { is_vehicle: false }, title: "OS avulsa",
         customerName: "Cliente Manual",
         customerDocument: "99988877714",
         customerPhone: "+55 11 90000-0000",
@@ -120,7 +120,7 @@ test("[referencia] customer_id inexistente retorna 400 invalid_customer_referenc
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
       body: {
-        title: "OS com cliente inexistente",
+        service_details: { is_vehicle: false }, title: "OS com cliente inexistente",
         customer_id: randomUUID(),
       },
     });
@@ -142,7 +142,7 @@ test("[isolamento] customer_id de outra organizacao retorna 400 (nao resolve ent
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
       body: {
-        title: "OS tentando usar cliente de outra org",
+        service_details: { is_vehicle: false }, title: "OS tentando usar cliente de outra org",
         customer_id: customerB.body.data.id,
       },
     });
@@ -165,12 +165,12 @@ test("[referencia] vehicle_id valido e armazenado e ecoado; invalido retorna 400
     const withVehicle = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { title: "OS com veiculo", vehicle_id: vehicleId },
+      body: { service_details: { is_vehicle: false }, title: "OS com veiculo", vehicle_id: vehicleId },
     });
     const invalid = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { title: "OS com veiculo invalido", vehicle_id: randomUUID() },
+      body: { service_details: { is_vehicle: false }, title: "OS com veiculo invalido", vehicle_id: randomUUID() },
     });
 
     assert.equal(vehicle.status, 201);
@@ -193,12 +193,12 @@ test("[referencia] team_id valido e armazenado e ecoado; invalido retorna 400 in
     const withTeam = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { title: "OS com equipe", team_id: teamId },
+      body: { service_details: { is_vehicle: false }, title: "OS com equipe", team_id: teamId },
     });
     const invalid = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { title: "OS com equipe invalida", team_id: randomUUID() },
+      body: { service_details: { is_vehicle: false }, title: "OS com equipe invalida", team_id: randomUUID() },
     });
 
     assert.equal(team.status, 201);
@@ -221,12 +221,12 @@ test("[referencia] service_catalog_id valido e armazenado e ecoado; invalido ret
     const withService = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { title: "OS com servico", service_catalog_id: serviceId },
+      body: { service_details: { is_vehicle: false }, title: "OS com servico", service_catalog_id: serviceId },
     });
     const invalid = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { title: "OS com servico invalido", service_catalog_id: randomUUID() },
+      body: { service_details: { is_vehicle: false }, title: "OS com servico invalido", service_catalog_id: randomUUID() },
     });
 
     assert.equal(service.status, 201);
@@ -243,7 +243,7 @@ test("[regressao] criar OS sem nenhum dos novos campos ainda retorna 201 com ids
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
       body: {
-        title: "Atendimento de guincho",
+        service_details: { is_vehicle: false }, title: "Atendimento de guincho",
         customerName: "Cliente Exemplo",
         serviceAddress: "Rua Exemplo, 123",
         priority: "high",
@@ -290,7 +290,7 @@ test("[integrada] as quatro referencias juntas sao validadas, armazenadas e a sn
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
       body: {
-        title: "OS totalmente integrada",
+        service_details: { is_vehicle: false }, title: "OS totalmente integrada",
         customer_id: customer.body.data.id,
         vehicle_id: vehicle.body.data.id,
         team_id: team.body.data.id,
@@ -329,7 +329,7 @@ test("[#4] OS com cliente + servico SEM tarifa vigente → 422 tariff_not_found_
     const created = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { title: "OS sem tarifa", customer_id: customer.body.data.id, service_catalog_id: service.body.data.id },
+      body: { service_details: { is_vehicle: false }, title: "OS sem tarifa", customer_id: customer.body.data.id, service_catalog_id: service.body.data.id },
     });
     assert.equal(created.status, 422);
     assert.equal(created.body.error.reason, "tariff_not_found_for_service");
@@ -352,7 +352,7 @@ test("[#4] OS com cliente + servico COM tarifa publicada → 201", async () => {
     const created = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { title: "OS com tarifa", customer_id: customer.body.data.id, service_catalog_id: service.body.data.id },
+      body: { service_details: { is_vehicle: false }, title: "OS com tarifa", customer_id: customer.body.data.id, service_catalog_id: service.body.data.id },
     });
     assert.equal(created.status, 201);
     assert.equal(created.body.data.serviceCatalogId, service.body.data.id);
@@ -369,7 +369,7 @@ test("[#4] OS so com servico (sem cliente) NAO exige tarifa → 201 (guarda so d
     const created = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { title: "OS so servico", service_catalog_id: service.body.data.id, customerName: "Cliente Manual" },
+      body: { service_details: { is_vehicle: false }, title: "OS so servico", service_catalog_id: service.body.data.id, customerName: "Cliente Manual" },
     });
     assert.equal(created.status, 201);
     assert.equal(created.body.data.serviceCatalogId, service.body.data.id);
@@ -394,7 +394,7 @@ test("[#4/isolamento] tarifa publicada SO em outra org e invisivel → 422 (nunc
     const created = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { title: "OS cross-tenant tarifa", customer_id: customer.body.data.id, service_catalog_id: service.body.data.id },
+      body: { service_details: { is_vehicle: false }, title: "OS cross-tenant tarifa", customer_id: customer.body.data.id, service_catalog_id: service.body.data.id },
     });
     assert.equal(created.status, 422);
     assert.equal(created.body.error.reason, "tariff_not_found_for_service");
@@ -412,12 +412,12 @@ test("[isolamento/validacao] vehicle_id de outra org retorna 400; customer_id ma
     const crossTenantVehicle = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { title: "OS com veiculo de outra org", vehicle_id: vehicleB.body.data.id },
+      body: { service_details: { is_vehicle: false }, title: "OS com veiculo de outra org", vehicle_id: vehicleB.body.data.id },
     });
     const malformed = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders(seed.tenantA, seed.managerA),
-      body: { title: "OS com uuid invalido", customer_id: "nao-e-um-uuid" },
+      body: { service_details: { is_vehicle: false }, title: "OS com uuid invalido", customer_id: "nao-e-um-uuid" },
     });
 
     assert.equal(vehicleB.status, 201);

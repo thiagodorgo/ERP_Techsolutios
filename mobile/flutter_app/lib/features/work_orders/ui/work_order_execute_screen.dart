@@ -1,4 +1,3 @@
-import 'checkin_chegada_view.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -24,6 +23,9 @@ import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
 import '../../checklists/data/checklist_repository.dart';
 import '../../checklists/domain/checklist_models.dart';
+import '../../campo/domain/campo_os.dart';
+import '../../campo/ui/campo_kit.dart';
+import '../../campo/ui/checkin_chegada_tela.dart';
 import '../../checklists/ui/checklist_navigation.dart';
 import '../../prestador/domain/prestador_flow.dart';
 import '../data/work_order_repository.dart';
@@ -32,10 +34,27 @@ import '../domain/work_order_models.dart';
 import '../domain/work_order_steps.dart';
 import 'abrir_no_gps_button.dart';
 import 'checkin_confirm_dialog.dart';
+import 'detalhe_os_view.dart'
+    show detalheOsHora, detalheOsJanela, detalheOsServico;
 import 'work_order_conclusion_screen.dart' show TowSend, readTowSend;
 import 'work_order_detail_screen.dart' show WorkOrderConflictResolutionPanel;
 import 'work_order_operational_map_screen.dart';
 import 'work_order_stepper.dart';
+
+/// A OS ainda está na chegada (antes do atendimento).
+bool _antesDoAtendimento(WorkOrderStatus s) => switch (s) {
+  WorkOrderStatus.scheduled ||
+  WorkOrderStatus.dispatched ||
+  WorkOrderStatus.enRoute ||
+  WorkOrderStatus.arrived => true,
+  _ => false,
+};
+
+const kCheckinChegadaNaFila =
+    'Chegada salva no aparelho. Ela vai para o servidor quando o sinal '
+    'voltar, e o servidor confere a placa de novo.';
+const kCheckinPendente =
+    'Alterações salvas no aparelho, aguardando envio ao servidor.';
 
 // ---------------------------------------------------------------------------
 // Data container for OS + checklist runs
@@ -525,42 +544,83 @@ class _WorkOrderExecuteScreenState
     },
   );
 
+  /// MB-4c — a tela aprovada de chegada. Só desenha: as escritas, o diálogo da
+  /// placa e a folha "Não foi possível iniciar" são os mesmos de antes.
   Widget _checkinView({
     required _ExecData data,
-    required CheckinFase fase,
+    required WorkOrderStatus status,
     required bool offline,
     required WorkOrderRepository woRepo,
   }) {
     final wo = data.wo;
-    final props = CheckinChegadaViewProps(
-      wo: wo,
-      fase: fase,
-      onBack: () => context.go('/work-orders/${widget.workOrderId}'),
-      stepper: WorkOrderStepper(serviceType: wo.serviceType, status: wo.status),
-      onPrimary: switch (fase) {
-        CheckinFase.inicio => () => _checkinStatus(wo, WorkOrderStatus.enRoute),
-        CheckinFase.rota => () => _checkinArrive(wo),
-        CheckinFase.local => () => _checkinStatus(
-          wo,
-          WorkOrderStatus.inService,
+    final etapa = switch (status) {
+      WorkOrderStatus.enRoute => CheckinEtapa.rota,
+      WorkOrderStatus.arrived => CheckinEtapa.noLocal,
+      _ => CheckinEtapa.iniciar,
+    };
+    final noLocal = etapa == CheckinEtapa.noLocal;
+    final pendente = wo.syncStatus == SyncStatus.pending;
+    final telefone = wo.customerPhone?.trim();
+    final chegada = wo.arrivedAt;
+    final semGps = ref.watch(gpsAvailableProvider).asData?.value == false;
+    return CheckinChegadaTela(
+      os: CampoOs(
+        codigo: wo.code,
+        servico: detalheOsServico(wo),
+        cliente: wo.customerName,
+        veiculo: CampoVeiculo(
+          placa: wo.attendedVehiclePlateMasked,
+          tipo: null,
+          modelo: wo.attendedVehicleModel,
+          cor: wo.attendedVehicleColor,
         ),
-      },
-      // O B-GUI-D1 traz o veículo atendido e o prazo; hoje o app não os recebe (F2).
-      vehicle: null,
-      slaDueAt: null,
-      gpsOk: ref.watch(gpsAvailableProvider).asData?.value,
-      offline: offline,
-      pendingSync: wo.syncStatus == SyncStatus.pending,
-      conflictPanel: wo.syncStatus == SyncStatus.conflict
-          ? WorkOrderConflictResolutionPanel(workOrder: wo, repository: woRepo)
-          : null,
-      safeError: _safeError,
-      busy: _isLoading,
-      onUnableToStart: fase == CheckinFase.rota
+        endereco: wo.serviceAddress,
+        janela: detalheOsJanela(wo.scheduledAt, wo.slaDueAt) ?? '',
+        contatoTelefone: telefone == null || telefone.isEmpty ? null : telefone,
+      ),
+      etapa: etapa,
+      guincho: wo.serviceType == WorkOrderServiceType.tow,
+      passo: workOrderActiveStepIndex(wo.serviceType, wo.status),
+      situacao: offline ? CampoSituacao.offline : CampoSituacao.normal,
+      naFila: 0,
+      minutosAtualizado: null,
+      seloTexto: noLocal && pendente ? 'No local · na fila' : null,
+      horaChegada: chegada == null ? null : detalheOsHora(chegada),
+      localizacaoDesligada: semGps,
+      envioPendente: !pendente
+          ? null
+          : noLocal
+          ? kCheckinChegadaNaFila
+          : kCheckinPendente,
+      botaoGps: noLocal
+          ? null
+          : AbrirNoGpsBotao(
+              key: const Key('abrir-gps-checkin'),
+              wo: wo,
+              compacto: true,
+            ),
+      avisos: [
+        if (wo.syncStatus == SyncStatus.conflict) ...[
+          WorkOrderConflictResolutionPanel(workOrder: wo, repository: woRepo),
+          const SizedBox(height: 12),
+        ],
+        if (_safeError != null)
+          CampoFaixa(
+            tom: CampoTom.erro,
+            icone: Icons.error_outline,
+            texto: _safeError!,
+          ),
+      ],
+      ocupado: _isLoading,
+      onVoltar: () => context.go('/work-orders/${widget.workOrderId}'),
+      onVerFila: () => context.push('/sync'),
+      onIniciar: () => _checkinStatus(wo, WorkOrderStatus.enRoute),
+      onCheguei: () => _checkinArrive(wo),
+      onComecar: () => _checkinStatus(wo, WorkOrderStatus.inService),
+      onNaoFoiPossivel: etapa == CheckinEtapa.rota
           ? () => _checkinUnableToStart(wo)
           : null,
     );
-    return CheckinChegadaView(props: props);
   }
 
   @override
@@ -661,11 +721,10 @@ class _WorkOrderExecuteScreenState
         final offline = networkOffline || data.refresh == _Refresh.offline;
 
         // B-GUI-FID1 — antes do atendimento, a execução abre no check-in ("Início", "Rota de coleta", "Coleta").
-        final checkinFase = checkinFaseDe(wo.status);
-        if (checkinFase != null) {
+        if (_antesDoAtendimento(wo.status)) {
           return _checkinView(
             data: data,
-            fase: checkinFase,
+            status: wo.status,
             offline: offline,
             woRepo: woRepo,
           );
@@ -674,13 +733,21 @@ class _WorkOrderExecuteScreenState
           showAppBar: false,
           body: Column(
             children: [
-              MobileScreenHeader(
-                title: 'Atendimento',
-                subtitle: '${wo.code} · ${wo.customerName}',
-                onBack: () => context.go('/work-orders/${widget.workOrderId}'),
-                trailing: MobilePill(
-                  label: wo.status.label,
-                  tone: pillToneFromStatus(wo.status.statusTone),
+              LayoutBuilder(
+                builder: (context, constraints) => MobileScreenHeader(
+                  title: 'Atendimento',
+                  subtitle: '${wo.code} · ${wo.customerName}',
+                  onBack: () =>
+                      context.go('/work-orders/${widget.workOrderId}'),
+                  trailing: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: constraints.maxWidth / 3,
+                    ),
+                    child: MobilePill(
+                      label: wo.status.label,
+                      tone: pillToneFromStatus(wo.status.statusTone),
+                    ),
+                  ),
                 ),
               ),
               if (offline)
@@ -1434,7 +1501,7 @@ class _PhaseCard extends StatelessWidget {
                   Text(
                     subtitle!,
                     style: TextStyle(
-                      fontSize: 13.5,
+                      fontSize: PsLetra.rotulo,
                       height: 19 / 13.5,
                       color: context.psCores.textoMudo,
                     ),
@@ -1470,7 +1537,7 @@ class _PhaseCard extends StatelessWidget {
                     child: Text(
                       note!,
                       style: TextStyle(
-                        fontSize: 12.5,
+                        fontSize: PsLetra.legenda,
                         height: 17 / 12.5,
                         color: context.psCores.atencao,
                       ),
@@ -1713,7 +1780,7 @@ class _EvidenceSection extends StatelessWidget {
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        fontSize: 13,
+                                        fontSize: PsLetra.rotulo,
                                         fontWeight: FontWeight.w700,
                                         color: context.psCores.texto,
                                       ),

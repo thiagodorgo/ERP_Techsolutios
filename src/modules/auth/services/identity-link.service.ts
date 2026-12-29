@@ -221,6 +221,12 @@ export class IdentityLinkService {
       throw identityLinkError(404, "NOT_FOUND", "user_not_found", "User not found.");
     }
     if (!canManageUserTarget(reach.writer, reach.target, reach.sameUser)) throw targetNotManageableError();
+    // Redefinir credenciais dá acesso aos relatórios da equipe da pessoa. A regra geral de edição ignora equipes.
+    if (!reach.writer.organizationWide) {
+      for (const teamId of reach.target.teamIds) {
+        if (!reach.writer.teamIds.has(teamId)) throw targetNotManageableError();
+      }
+    }
   }
 
   // GET /auth/identity-links — vínculos da própria identidade (transação nomeada do §3.7).

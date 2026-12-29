@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import { elements, hasClass, installMiniDom, propsOf, serialize, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 import { OS_FIXTURE, toListDto } from "./helpers/os-aparencias.fixture";
 
@@ -60,7 +61,7 @@ after(() => {
 
 const TENANT_ID = "org-aparencia-os";
 const PERMISSIONS = ["work_orders:read", "work_orders:create", "work_orders:status", "work_orders:cancel", "field_dispatch:read", "field_dispatch:create", "field_dispatch:cancel"];
-const DETAIL = { ...toListDto(OS_FIXTURE[1]), description: "Socorro na rodovia." };
+const DETAIL = { ...toListDto(OS_FIXTURE[1]), description: "Socorro na rodovia.", service_details: { is_vehicle: false } };
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const calls: string[] = [];
@@ -68,6 +69,8 @@ const calls: string[] = [];
 function installFetch() {
   calls.length = 0;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const menu = fixtureMenuResponse(input, init?.method);
+    if (menu) return menu;
     const url = String(input).replace(/^.*\/api\/v1/, "");
     // A contagem das OS antigas sem pátio (F3) é outro pedido: nesta suíte não há nenhuma.
     if (url.includes("yard=none&limit=1")) return json(200, { items: [], pagination: { limit: 1, offset: 0, total: 0 } });
@@ -85,7 +88,7 @@ function installFetch() {
 
 function seedSessionAndContext() {
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: [...PERMISSIONS] } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant!, id: TENANT_ID }, user: { ...mockSession.user, permissions: [...PERMISSIONS] } });
   dom.storage.set(
     "erp-techsolutions.active-context",
     JSON.stringify({ tenantId: TENANT_ID, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Gestor Operacional", permissions: PERMISSIONS, enabledModules: ["work-orders"], scope: "tenant" }),

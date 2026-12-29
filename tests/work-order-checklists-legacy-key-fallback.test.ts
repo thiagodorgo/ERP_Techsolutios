@@ -34,7 +34,7 @@ test("[chave legada] ordem EM VOO + re-despacho e reassign → 0 execuções nov
     resetCloudUsageRuntimeForTests();
 
     const tpl = await publishTemplate(baseUrl, headers(seed, "tenant_admin"), "Vistoria do Veículo");
-    const wo = await createWO(baseUrl, seed, { title: "OS em voo", checklistId: tpl.id });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS em voo", checklistId: tpl.id });
 
     // O MUNDO ANTES DESTA FATIA: a execução da ordem em voo, gravada com a chave LEGADA (sem fase) — que é
     // exatamente o que o provisionamento anterior escrevia. O serviço em memória compartilha o repositório
@@ -110,7 +110,7 @@ test("[adoção estreita] a chave legada só é adotada pela fase genérica; fas
     const { buildChecklistRunProvisioner } = await import("../src/modules/field-dispatch/field-dispatch.service.js");
 
     const tpl = await publishTemplate(baseUrl, headers(seed, "tenant_admin"), "Vistoria do Veículo");
-    const wo = await createWO(baseUrl, seed, { title: "OS em voo", checklistId: tpl.id });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS em voo", checklistId: tpl.id });
 
     const checklistService = createMemoryChecklistService();
     const actorContext = { tenantId: seed.tenantA.id, userId: seed.managerA.id };
@@ -164,7 +164,7 @@ test("[fase não se reescreve] carimbar fase numa execução que já tem fase n�
     const { createMemoryChecklistService } = await import("../src/modules/checklists/checklist.service.js");
 
     const tpl = await publishTemplate(baseUrl, headers(seed, "tenant_admin"), "Vistoria");
-    const wo = await createWO(baseUrl, seed, { title: "OS", checklistId: tpl.id });
+    const wo = await createWO(baseUrl, seed, { service_details: { is_vehicle: false }, title: "OS", checklistId: tpl.id });
 
     const checklistService = createMemoryChecklistService();
     const actorContext = { tenantId: seed.tenantA.id, userId: seed.managerA.id };

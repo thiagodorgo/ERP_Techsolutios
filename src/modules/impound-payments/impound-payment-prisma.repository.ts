@@ -5,6 +5,7 @@ import { PrismaChargeRepository } from "../charging/charge-prisma.repository.js"
 import { ChargeService } from "../charging/charge.service.js";
 import { centsToMoney, moneyToCents } from "../charging/charge.validators.js";
 import type { PartyRoleSnapshot } from "../parties/process-party.types.js";
+import { PrismaPayoutAllocationRepository } from "../payouts/payout-allocation-prisma.repository.js";
 import { PrismaReleaseRepository } from "../release/release-prisma.repository.js";
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
 import type { HeldPaymentQuery, ImpoundExpiryRepository, ImpoundExpiryWriteScope, ImpoundPaymentRepository, IntentWriteScope, YardPaymentAccount } from "./impound-payment.repository.js";
@@ -13,6 +14,7 @@ import { ImpoundPaymentLedgerError } from "./impound-payment-ledger.service.js";
 import { writeLedgerInTx } from "./impound-payment-ledger.prisma.js";
 import {
   ImpoundPaymentError,
+  type ImpoundLedgerInputsPort,
   LIVE_LINK_STATUSES,
   type CancelReason,
   type HeldReason,
@@ -22,6 +24,8 @@ import {
   type IntentStatus,
   type NewIntentInput,
   type PaymentMethod,
+  type PaymentProviderSource,
+  type PatioOutboxLine,
   type ResolvedImpoundPayment,
 } from "./impound-payment.types.js";
 
@@ -30,6 +34,12 @@ type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 const INTENTS_TABLE = "impound_payment_intents";
 const PROCESSES_TABLE = "impound_processes";
 const owner = (row: { readonly tenant_id: string }) => ({ tenantId: row.tenant_id });
+
+export function assertDurableLedger(ledgers: PatioOutboxLine["ledgers"]): void {
+  if (ledgers.length === 0) {
+    throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "channel_disabled", "Online payment is not enabled.");
+  }
+}
 
 // B-PATIO-REC-01 (v3 §5.2; emenda §10.1 R-ISO) — repositório de baixo nível sobre um executor de TRANSAÇÃO. Só é construído
 // dentro do callback de `withTenantRls` (o setter do GUC é a 1ª instrução da transação, `src/database/rls.ts`). Toda
@@ -105,6 +115,7 @@ export class PrismaImpoundPaymentRepository {
           payer_name: input.payerName,
           payer_document: input.payerDocument,
           provider: input.provider,
+          ...(input.providerSource && { provider_source: input.providerSource }),
           ...accountColumns(input.account),
           expires_at: input.expiresAt,
           settled_charge_ids: [],
@@ -127,24 +138,29 @@ export class PrismaImpoundPaymentRepository {
         }
         throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "payment_already_pending", "There is already an open payment link for this process.");
       }
-      throw error;
+      throw translateProviderConnectionWriteError(error, "impound_payment_intents_connection_fkey");
     }
   }
 
   async insertRef(ref: ImpoundPaymentRef): Promise<void> {
-    await this.client.impoundPaymentRef.create({
-      data: {
-        intent_id: ref.intentId,
-        tenant_id: ref.tenantId,
-        provider: ref.provider,
-        ...accountColumns(ref.account),
-        external_charge_id: ref.externalChargeId ?? null,
-        watch: ref.watch,
-        next_check_at: ref.nextCheckAt ?? null,
-        watch_until: ref.watchUntil ?? null,
-        refund_requested_at: ref.refundRequestedAt ?? null,
-      },
-    });
+    try {
+      await this.client.impoundPaymentRef.create({
+        data: {
+          intent_id: ref.intentId,
+          tenant_id: ref.tenantId,
+          provider: ref.provider,
+          ...(ref.providerSource && { provider_source: ref.providerSource }),
+          ...accountColumns(ref.account),
+          external_charge_id: ref.externalChargeId ?? null,
+          watch: ref.watch,
+          next_check_at: ref.nextCheckAt ?? null,
+          watch_until: ref.watchUntil ?? null,
+          refund_requested_at: ref.refundRequestedAt ?? null,
+        },
+      });
+    } catch (error) {
+      throw translateProviderConnectionWriteError(error, "impound_payment_refs_connection_fkey");
+    }
   }
 }
 
@@ -154,7 +170,10 @@ const NO_TARIFF: TariffResolver = async () => undefined;
 // Wrapper RLS: cada método abre UMA transação da organização (`withTenantRls`). A criação inteira — trava do processo, estado
 // do dossiê, devido capado, irmãs, intenção, referência e fila — roda num só `tx` (v3 §5.2, R-KEEP-3).
 export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentRepository, ImpoundExpiryRepository {
-  constructor(private readonly prismaClient: PrismaClient) {}
+  constructor(
+    private readonly prismaClient: PrismaClient,
+    private readonly ledgerInputs?: (tx: Prisma.TransactionClient) => ImpoundLedgerInputsPort,
+  ) {}
 
   processExists(tenantId: string, processId: string): Promise<boolean> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaImpoundPaymentRepository(tx).processExists(tenantId, processId));
@@ -240,6 +259,8 @@ export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentReposito
       const charges = new ChargeService(new PrismaChargeRepository(tx), NO_TARIFF);
       const releases = new PrismaReleaseRepository(tx);
       return work({
+        providerTransaction: tx,
+        ledgerInputs: this.ledgerInputs?.(tx),
         findYardAccount: () => findYardAccount(tx, tenantId, locked.yardId),
         findPublicPayer: async () => {
           // O encerramento de um papel existente pode atualizar só o vínculo, sem a trava do processo.
@@ -287,15 +308,57 @@ export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentReposito
         insertIntent: (input) => repository.insertIntent(input),
         insertRef: (ref) => repository.insertRef(ref),
         expiry: prismaExpiryScope(tx, tenantId, processId),
+        releasePayoutReservation: async (intentId, actorId, now) => {
+          try {
+            await tx.$executeRaw`
+              UPDATE payout_charges
+              SET status = 'CANCELLED', cancelled_by = ${actorId}::uuid, cancelled_at = ${now},
+                  cancel_reason = 'reissue', updated_at = ${now}
+              WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid
+                AND intent_id = ${intentId}::uuid AND status <> 'CANCELLED'
+            `;
+            await tx.$executeRaw`
+              UPDATE payout_allocations SET status = 'CANCELLED'
+              WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid
+                AND intent_id = ${intentId}::uuid AND status IN ('CALCULATED', 'SENT')
+            `;
+            await tx.$executeRaw`
+              UPDATE payout_holds SET status = 'CANCELLED'
+              WHERE tenant_id = ${tenantId}::uuid AND process_id = ${processId}::uuid
+                AND intent_id = ${intentId}::uuid AND status = 'DUE'
+            `;
+          } catch (error) {
+            throw ledgerWriteError(error);
+          }
+        },
+        validateReissue: async (validate) => {
+          // Valide os mesmos gatilhos do commit final antes de autorizar o POST externo.
+          await tx.$executeRaw`SAVEPOINT impound_reissue_validation`;
+          await validate();
+          await tx.$executeRaw`ROLLBACK TO SAVEPOINT impound_reissue_validation`;
+          await tx.$executeRaw`RELEASE SAVEPOINT impound_reissue_validation`;
+        },
+        checkReissueConstraints: async () => {
+          try {
+            await tx.$executeRaw`SET CONSTRAINTS ALL IMMEDIATE`;
+          } catch (error) {
+            throw ledgerWriteError(error);
+          }
+        },
         // Sem retrato do livro (2 ou 3 meios, PERGUNTA-DONO-05b-1 aberta; ou sem porta de entradas) não há onde gravar a
         // linha: falha FECHADA com a MESMA recusa de antes, e o `tx` desfaz a intenção e a referência. Com retrato (um meio
         // só, 05b-1-R2), o livro, as partes e a linha de `patio_charge_outbox` nascem neste MESMO `tx` (R2.4 item 4).
-        enqueue: async (line) => {
-          if (line.ledgers.length === 0) {
-            throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "channel_disabled", "Online payment is not enabled.");
-          }
+        validateEnqueue: assertDurableLedger,
+        enqueue: async (line, payout) => {
+          assertDurableLedger(line.ledgers);
           assertRowsBelongToTenant(line.ledgers, tenantId, "impound_payment_ledgers");
           try {
+            if (payout) {
+              if (!locked.yardId) throw new ImpoundPaymentLedgerError(422, "ledger_yard_unset", "The process has no yard.");
+              await new PrismaPayoutAllocationRepository().reservePlan(tx, {
+                ...payout, tenantId, processId, intentId: line.intentId, yardId: locked.yardId,
+              });
+            }
             for (const ledger of line.ledgers) await writeLedgerInTx(tx, ledger);
           } catch (error) {
             throw ledgerWriteError(error);
@@ -335,10 +398,10 @@ function prismaExpiryScope(tx: Prisma.TransactionClient, tenantId: string, proce
       if (rows.some((row) => row.status === "LEASED")) return "leased";
       return rows.some((row) => row.attempts > 0 || row.status === "DONE") ? "uncertain" : "clear";
     },
-    requestCancellation: async (intent, now) => {
+    requestCancellation: async (intent, now, actorId) => {
       const row = await tx.impoundPaymentIntent.update({
         where: intentWhere(intent.id),
-        data: { status: "cancel_requested", cancel_reason: intent.cancelReason ?? "expire", updated_at: now },
+        data: { status: "cancel_requested", cancel_reason: intent.cancelReason ?? "expire", updated_at: now, updated_by: actorId },
       });
       return mapIntent(row);
     },
@@ -347,11 +410,12 @@ function prismaExpiryScope(tx: Prisma.TransactionClient, tenantId: string, proce
         where: attemptWhere(intent),
         data: { status: "cancelled", updated_at: now },
       });
-      if (changed.count === 0) return;
+      if (changed.count === 0) return false;
       await tx.impoundPaymentRef.update({
         where: { intent_id: intent.id, tenant_id: tenantId },
         data: { external_charge_id: intent.externalChargeId ?? null, watch: "none", next_check_at: null, watch_until: null },
       });
+      return true;
     },
     recordRecoveredCharge: async (intent, chargeId) => {
       const changed = await tx.impoundPaymentIntent.updateMany({
@@ -432,6 +496,7 @@ type IntentRecord = {
   readonly payer_name: string;
   readonly payer_document: string;
   readonly provider: string;
+  readonly provider_source: string | null;
   readonly payment_connection_id: string | null;
   readonly payment_group_id: string | null;
   readonly payment_group_connection_id: string | null;
@@ -470,6 +535,7 @@ export function mapIntent(row: IntentRecord): ImpoundPaymentIntent {
     payerName: row.payer_name,
     payerDocument: row.payer_document,
     provider: row.provider,
+    ...(row.provider_source && { providerSource: row.provider_source as PaymentProviderSource }),
     account: mapAccount(row),
     externalChargeId: row.external_charge_id ?? undefined,
     payUrl: row.pay_url ?? undefined,
@@ -503,6 +569,26 @@ export function mapAccount(row: Pick<IntentRecord, "payment_connection_id" | "pa
 
 function isUniqueViolation(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002";
+}
+
+function translateProviderConnectionWriteError(error: unknown, constraint: string): unknown {
+  if (typeof error !== "object" || error === null) return error;
+  const failure = error as {
+    code?: unknown;
+    meta?: {
+      field_name?: unknown;
+      driverAdapterError?: { cause?: { constraint?: { index?: unknown }; originalMessage?: string } };
+    };
+  };
+  if (failure.code !== "P2003") return error;
+
+  const fieldName = failure.meta?.field_name;
+  const cause = failure.meta?.driverAdapterError?.cause;
+  if (fieldName === constraint || fieldName === `${constraint} (index)` ||
+      cause?.constraint?.index === constraint || cause?.originalMessage?.includes(`"${constraint}"`)) {
+    return new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "provider_changed", "The payment provider changed before creating the payment.");
+  }
+  return error;
 }
 
 // Distingue qual UNIQUE disparou o P2002 pelas colunas do alvo: a idempotente carrega `client_action_id`.

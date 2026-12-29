@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
@@ -75,7 +76,7 @@ async function mount(node: React.ReactElement) {
 
 function seed(permissions: readonly string[]) {
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["operator" as never], permissions: [...permissions] as never } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-pix" }, user: { ...mockSession.user, roles: ["operator" as never], permissions: [...permissions] as never } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({
     tenantId: "org-pix", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "patio-1",
     branchName: "Pátio de Teste", role: "operator", permissions, enabledModules: ["dashboard", "patios"], scope: "tenant",
@@ -139,6 +140,8 @@ test("[CA-R4] erro na releitura e resposta atrasada preservam o estado", async (
   seed(["impound_payments:read", "screen:impound_online_payment"]);
   let mode: "ok" | "fail" = "ok";
   globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const menuResponse = fixtureMenuResponse(input);
+    if (menuResponse) return menuResponse;
     const path = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x").pathname;
     if (mode === "fail") return apiError(503, "scope_reader_unavailable");
     if (path.endsWith("/online-payment")) return json(200, { data: { intent: payment({ amountLabel: "R$ 111,00" }) } });
@@ -197,6 +200,8 @@ const statement = {
 function installReleaseFetch() {
   const calls: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const menuResponse = fixtureMenuResponse(input, init?.method);
+    if (menuResponse) return menuResponse;
     const method = init?.method ?? "GET";
     const path = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x").pathname;
     calls.push(`${method} ${path}`);
@@ -224,7 +229,7 @@ test("[CA-R2] cartão só com os dois predicados e nenhum controle de criar", as
   ] as const;
   for (const [permissions, visible] of combinations) {
     const view = await mountRelease([...permissions, "charging:online_payment"]);
-    assert.equal(text(view.container).includes("Pagamento on-line (PIX)"), visible, permissions.join(" + ") || "nenhuma");
+    assert.equal(text(view.container).includes("Pagamento on-line"), visible, permissions.join(" + ") || "nenhuma");
     assert.doesNotMatch(text(view.container), /Cobrar on-line/i, "nenhuma combinação cria controle de cobrança");
     assert.equal(view.calls.some((call) => call.startsWith("POST ")), false, "tela somente leitura");
     await view.unmount();

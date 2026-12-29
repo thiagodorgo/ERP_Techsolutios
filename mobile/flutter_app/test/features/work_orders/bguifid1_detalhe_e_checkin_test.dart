@@ -507,11 +507,11 @@ void main() {
   });
 
   // -------------------------------------------------------------------------
-  // F4 — "Iniciar rota" e "Cheguei ao local" geram as ações de hoje
+  // F4 — "Iniciar atendimento" e "Cheguei no local" geram as ações de hoje
   // -------------------------------------------------------------------------
   group('F4 as ações de hoje, pelo caminho novo', () {
     testWidgets('detalhe "Iniciar atendimento" → check-in → '
-        '"Iniciar rota" (Despachada → Em rota)', (t) async {
+        '"Iniciar atendimento" (Despachada → Em rota)', (t) async {
       _telaAlta(t);
       final m = _Mundo(_order(WorkOrderStatus.dispatched));
       await t.pumpWidget(m.app());
@@ -528,7 +528,7 @@ void main() {
       expect(find.byKey(const Key('checkin-arrived')), findsOneWidget);
     });
 
-    testWidgets('"Cheguei ao local" com a placa', (t) async {
+    testWidgets('"Cheguei no local" com a placa', (t) async {
       _telaAlta(t);
       final m = _Mundo(_order(WorkOrderStatus.enRoute));
       await t.pumpWidget(m.app(initial: '/work-orders/$_wo/execute'));
@@ -548,17 +548,18 @@ void main() {
       expect(find.byKey(const Key('checkin-start-service')), findsOneWidget);
     });
 
-    testWidgets('C1b: "Iniciar rota" na OS Agendada é recusado, como hoje', (
-      t,
-    ) async {
-      _telaAlta(t);
-      final m = _Mundo(_order(WorkOrderStatus.scheduled));
-      await t.pumpWidget(m.app(initial: '/work-orders/$_wo/execute'));
-      await t.pumpAndSettle();
-      await _tocar(t, find.byKey(const Key('checkin-start-route')));
-      expect(await m.acoes(), isEmpty);
-      expect(find.text(workOrderTransitionRefusedMessage), findsOneWidget);
-    });
+    testWidgets(
+      'C1b: "Iniciar atendimento" na OS Agendada é recusado, como hoje',
+      (t) async {
+        _telaAlta(t);
+        final m = _Mundo(_order(WorkOrderStatus.scheduled));
+        await t.pumpWidget(m.app(initial: '/work-orders/$_wo/execute'));
+        await t.pumpAndSettle();
+        await _tocar(t, find.byKey(const Key('checkin-start-route')));
+        expect(await m.acoes(), isEmpty);
+        expect(find.text(workOrderTransitionRefusedMessage), findsOneWidget);
+      },
+    );
 
     testWidgets('C2b: dígitos que não conferem travam a confirmação', (
       t,
@@ -661,25 +662,28 @@ void main() {
       expect(await m.acoes(), isEmpty);
     });
 
-    testWidgets('C3: "Iniciar atendimento" (No local → Em atendimento) abre o '
-        'atendimento', (t) async {
-      _telaAlta(t);
-      final m = _Mundo(
-        _order(
-          WorkOrderStatus.arrived,
-          arrivedAt: DateTime(2026, 11, 17, 10, 31),
-        ),
-      );
-      await t.pumpWidget(m.app(initial: '/work-orders/$_wo/execute'));
-      await t.pumpAndSettle();
-      expect(find.text('Chegada registrada às 10:31'), findsOneWidget);
-      await _tocar(t, find.byKey(const Key('checkin-start-service')));
-      expect(await m.acoes(), [
-        _statusAcao('arrived', 'inService', 'Mobile started work order.'),
-      ]);
-      expect(find.text('Atendimento'), findsOneWidget);
-      expect(find.byKey(const Key('checkin-start-service')), findsNothing);
-    });
+    testWidgets(
+      'C3: "Começar o atendimento" (No local → Em atendimento) abre o '
+      'atendimento',
+      (t) async {
+        _telaAlta(t);
+        final m = _Mundo(
+          _order(
+            WorkOrderStatus.arrived,
+            arrivedAt: DateTime(2026, 11, 17, 10, 31),
+          ),
+        );
+        await t.pumpWidget(m.app(initial: '/work-orders/$_wo/execute'));
+        await t.pumpAndSettle();
+        expect(find.text('Chegada registrada às 10:31'), findsOneWidget);
+        await _tocar(t, find.byKey(const Key('checkin-start-service')));
+        expect(await m.acoes(), [
+          _statusAcao('arrived', 'inService', 'Mobile started work order.'),
+        ]);
+        expect(find.text('Atendimento'), findsOneWidget);
+        expect(find.byKey(const Key('checkin-start-service')), findsNothing);
+      },
+    );
   });
 
   // -------------------------------------------------------------------------
@@ -692,6 +696,9 @@ void main() {
       String motivo = 'Cliente ausente no local',
       String? rotulo,
     }) async {
+      // Na chegada a ação rara mora em "Mais ações"; no detalhe, na tela.
+      final mais = find.byKey(const Key('checkin-mais-acoes'));
+      if (mais.evaluate().isNotEmpty) await _tocar(t, mais);
       final entrada = find.byKey(const Key('checkin-block'));
       expect(entrada, findsOneWidget, reason: '"Não foi possível iniciar"');
       await _tocar(t, entrada);

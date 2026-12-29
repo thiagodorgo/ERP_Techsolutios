@@ -57,11 +57,15 @@ test("T-11-db boleto passa no CHECK, preserva os artefatos no markDone e fica fo
     RETURNING id
   `;
   const processId = process!.id;
+  const connection = await prisma.providerConnection.create({ data: {
+    tenant_id: tenant.id, provider: "stripe", kind: "payment", environment: "sandbox",
+    label: "Stripe teste", status: "active", created_by: randomUUID(),
+  } });
   const [intent] = await prisma.$queryRaw<Array<{ id: string }>>`
     INSERT INTO impound_payment_intents
       (tenant_id, process_id, amount, methods, payer_name, payer_document, provider, payment_connection_id, expires_at, settled_charge_ids)
     VALUES (${tenant.id}::uuid, ${processId}::uuid, 100, ARRAY['boleto']::text[], 'Pagador Sintético',
-            '52998224725', 'stripe', ${randomUUID()}::uuid, now() + interval '1 day', ARRAY[]::uuid[])
+            '52998224725', 'stripe', ${connection.id}::uuid, now() + interval '1 day', ARRAY[]::uuid[])
     RETURNING id
   `;
   const intentId = intent!.id;
@@ -91,7 +95,7 @@ test("T-11-db boleto passa no CHECK, preserva os artefatos no markDone e fica fo
   const snapshot = buildLedgerSnapshot({
     tenantId: tenant.id, yardId: yard!.id, intentId, operation: "charge:boleto",
     serviceDueCents: 10_000, platformMarginPercentage: "0", yardAmountCents: 8_000, managerAmountCents: 2_000,
-    yardRecipientRef: "yard-test", managerRecipientRef: "manager-test", platformRecipientRef: "platform-test",
+    yardRecipientRef: "yard-test", managerRecipientRef: "manager-test", platformRecipientRef: "PLATFORM_MARGIN",
     tariff: {
       id: tariff!.id, provider: "stripe", currency: "BRL", paymentMethod: "boleto", cardRegion: "not_applicable",
       installmentCount: 0, fixedFeeCents: 100, percentageRateMicros: 0, calculationRule: "gross_up_minimum_net_v1",

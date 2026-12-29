@@ -232,13 +232,15 @@ class PsPhotoGalleryState extends State<PsPhotoGallery> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final (index, photo) in photos.indexed)
-              widget.thumb(photo, index + 1),
-          ],
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            spacing: 8,
+            children: [
+              for (final (index, photo) in photos.indexed)
+                widget.thumb(photo, index + 1),
+            ],
+          ),
         ),
         if (_openFailed != null) ...[
           const SizedBox(height: 8),

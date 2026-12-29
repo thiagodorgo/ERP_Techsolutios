@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { seedPaymentProviderConnection } from "./helpers/referenced-payment-intent-seed.js";
 
 // B-SEG-RECORTE-PATIO F01 — as 3 rotas de pagamento on-line do processo de pátio (GET live, GET lista, POST criar) com o
 // recorte de pátio do ATOR, no Postgres. O app e o serviço rodam sob um papel efêmero NOSUPERUSER NOBYPASSRLS; a semeadura
@@ -115,16 +116,18 @@ if (!connectionString) {
         );
         return proc!.id;
       };
-      const newPendingIntent = async (tenantId: string, processId: string) =>
-        (await admin.$queryRawUnsafe<Array<{ id: string }>>(
+      const newPendingIntent = async (tenantId: string, processId: string) => {
+        const connectionId = await seedPaymentProviderConnection(admin, tenantId, "asaas");
+        return (await admin.$queryRawUnsafe<Array<{ id: string }>>(
           `INSERT INTO impound_payment_intents
              (tenant_id, process_id, status, amount, paid_amount, applied_amount, held_amount, refunded_amount, methods, payer_name, payer_document, provider, payment_connection_id, expires_at, settled_charge_ids)
            VALUES ($1::uuid, $2::uuid, 'pending', 150.00, 0, 0, 0, 0, ARRAY['pix','credit_card','debit_card']::text[], 'Maria', '52998224725', 'asaas', $3::uuid, now() + interval '1 day', '{}'::uuid[])
            RETURNING id`,
           tenantId,
           processId,
-          randomUUID(),
+          connectionId,
         ))[0]!.id;
+      };
 
       const t1 = await newTenant("t1");
       const t2 = await newTenant("t2");
@@ -205,11 +208,14 @@ if (!connectionString) {
           throw error;
         }
       };
+      const openConnections = new Map(await Promise.all([t1.id, t2.id].map(async (tenantId) =>
+        [tenantId, await seedPaymentProviderConnection(admin, tenantId, "asaas")] as const,
+      )));
       const openPorts = {
         connections: {
           resolve: async (tenantId: string) => ({
             ok: true as const,
-            account: { scope: "organization" as const, connectionId: randomUUID(), ownerTenantId: tenantId },
+            account: { scope: "organization" as const, connectionId: openConnections.get(tenantId)!, ownerTenantId: tenantId },
             provider: "asaas",
             methods: types.PAYMENT_METHODS,
           }),

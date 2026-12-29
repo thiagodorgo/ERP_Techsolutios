@@ -74,9 +74,9 @@ export class PrismaLegacyRetentionOrderRepository implements LegacyRetentionOrde
 
 export class LegacyRetentionService {
   constructor(
-    private readonly repository: LegacyRetentionOrderRepository,
-    private readonly remover: LegacyTemporaryObjectRemover,
-    private readonly now: () => Date = () => new Date(),
+    _repository: LegacyRetentionOrderRepository,
+    _remover: LegacyTemporaryObjectRemover,
+    _now: () => Date = () => new Date(),
   ) {}
 
   async execute(input: {
@@ -89,29 +89,7 @@ export class LegacyRetentionService {
     readonly candidates: readonly RetentionCandidate[];
   }): Promise<{ readonly orderId: string; readonly manifest: readonly RetentionManifestEntry[] }> {
     assertInput(input);
-    const planned = input.candidates.map((candidate) => ({
-      reference: candidate.reference,
-      checksumSha256: candidate.checksumSha256,
-      sizeBytes: candidate.sizeBytes.toString(),
-    }));
-    const order = await this.repository.createPlanned({ ...input, manifest: planned });
-    const manifest: RetentionManifestEntry[] = [];
-    for (const candidate of input.candidates) {
-      await this.remover.removeTemporary(candidate.reference);
-      manifest.push({
-        reference: candidate.reference,
-        checksumSha256: candidate.checksumSha256,
-        sizeBytes: candidate.sizeBytes.toString(),
-        result: "deleted",
-      });
-    }
-    await this.repository.markExecuted({
-      tenantId: input.tenantId,
-      orderId: order.id,
-      executedAt: this.now(),
-      manifest,
-    });
-    return { orderId: order.id, manifest };
+    throw new LegacyRetentionError("retention_indefinite");
   }
 }
 

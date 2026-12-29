@@ -94,7 +94,7 @@ export function PatiosViewA({ items, missingFiscalItems, missingFiscalTotal, mis
 
       {/* KPIs de decisão — ocupação/custódia/liberações vêm do resumo REAL; sem impound:read recaem em contagens
           do cadastro (declarado no hint). Com erro e sem dado, não renderizam número nenhum. */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(170px,1fr))", gap: 12, marginBottom: 14 }} aria-live="polite">
+      <div className="pat-kpi-row pat-kpi-row--auto" aria-live="polite">
         {loading && items.length === 0 ? (
           Array.from({ length: 4 }).map((_, index) => (
             <div key={index} className="pat-kpi" aria-hidden="true">

@@ -137,7 +137,7 @@ async function renderCreatePage(
   const { setStoredSessionPermissions } = await import("./helpers/session-permissions");
   const { AuthProvider } = await import("../src/providers/AuthProvider");
   const { TenantProvider } = await import("../src/providers/TenantProvider");
-  const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+  const { PermissionSnapshotProvider } = await import("../src/providers/PermissionProvider");
   const { WorkOrderCreatePage } = await import("../src/modules/work-orders/pages/WorkOrderCreatePage");
 
   setStoredSessionPermissions(mockSessionForEmail("gestor.web@techsolutions.example"), permissions);
@@ -147,9 +147,10 @@ async function renderCreatePage(
     <MemoryRouter initialEntries={["/work-orders/new"]}>
       <AuthProvider>
         <TenantProvider>
-          <PermissionProvider>
+          {/* Render de servidor não roda efeitos: o menu efetivo entra pronto, só com as telas que o caso declara. */}
+          <PermissionSnapshotProvider navigation={{ allowedScreenPermissions: permissions.filter((key) => key.startsWith("screen:")), loading: false, error: null, refetch: async () => undefined }}>
             <WorkOrderCreatePage />
-          </PermissionProvider>
+          </PermissionSnapshotProvider>
         </TenantProvider>
       </AuthProvider>
     </MemoryRouter>,

@@ -235,7 +235,7 @@ class ErpMobileTheme {
         ),
         labelTextStyle: WidgetStateProperty.resolveWith(
           (s) => TextStyle(
-            fontSize: 12,
+            fontSize: PsLetra.legenda,
             color: c.sobreCabecalho,
             fontWeight: s.contains(WidgetState.selected)
                 ? FontWeight.w700

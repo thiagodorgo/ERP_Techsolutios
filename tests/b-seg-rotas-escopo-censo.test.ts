@@ -198,6 +198,8 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "POST /api/v1/maintenance-orders/:maintenanceOrderId/workshop",
     "POST /api/v1/impound-processes/:processId/documents/:documentType/issue-and-print", // TS-1, F06
     "GET /api/v1/impound-processes/:processId/charges/:chargeId/nfse/eligibility", // FISCUNIAO
+    "GET /api/v1/reports/release-queue/export",
+    "GET /api/v1/reports/release-queue/exports/:exportJobId",
     "GET /api/v1/auction-pickups/export", // B-LEG-M06-06: geração pelo alcance do solicitante
     "GET /api/v1/auction-pickups/exports/:exportJobId", // B-LEG-M06-06: download pelo mesmo alcance
     "GET /api/v1/fiscal/documents/daily-summary", // B-LEG-M07-07: resumo fiscal por pátio
@@ -214,6 +216,8 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "GET /api/v1/reports/monthly-authority-information/exports/:exportJobId",
     "GET /api/v1/impound-processes/spot-options", // B-FECHA-RECEPCAO: alcance do pátio para alocação
     "POST /api/v1/expense-reports/:reportId/manager-approval", // alcance do gestor sobre o solicitante
+    "GET /api/v1/checklist-runs/overview", // painel de vistorias: tests/checklist-overview-db.test.ts
+    "GET /api/v1/checklist-runs/:runId/overview",
   ];
   for (const rota of rotasPatioDosTrens) assert.equal(instantaneo[rota]?.escopo, "PATIO", `${rota}: escopo de pátio`);
   const patio = Object.values(instantaneo).filter((valor) => valor.escopo === "PATIO");

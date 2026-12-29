@@ -1,6 +1,7 @@
 import type { FuelLog, FuelLogEfficiency } from "./fuel-log.types.js";
 
-const NO_EFFICIENCY: FuelLogEfficiency = { kmPerLiter: null, distanceKm: null };
+const NO_EFFICIENCY: FuelLogEfficiency = { kmPerLiter: null, distanceKm: null, elapsedHours: null };
+const MILLISECONDS_PER_HOUR = 60 * 60 * 1000;
 
 /**
  * Chronological order of a vehicle's fuel logs: by fueled_at, then created_at,
@@ -28,11 +29,11 @@ function roundTo(value: number, decimals: number): number {
 }
 
 /**
- * Derives km/L and distance for a single target log against the vehicle's ordered
+ * Derives km/L, distance and elapsed time for a single target log against the vehicle's ordered
  * history (R1.1). `history` must be every log of the SAME vehicle (active or not),
  * so a soft-deleted predecessor still anchors the distance. The target's previous
  * log is the closest one strictly before it chronologically; the vehicle's first
- * log has no predecessor and returns baseline (null/null). km/L is NEVER stored.
+ * log has no predecessor and returns null for each field. The metrics are never stored.
  */
 export function computeEfficiency(target: FuelLog, history: readonly FuelLog[]): FuelLogEfficiency {
   const ordered = sortChronologically(history);
@@ -47,12 +48,13 @@ export function computeEfficiency(target: FuelLog, history: readonly FuelLog[]):
 
   if (!predecessor) return NO_EFFICIENCY;
 
+  const elapsedHours = (target.fueledAt.getTime() - predecessor.fueledAt.getTime()) / MILLISECONDS_PER_HOUR;
   const distanceKm = target.odometer - predecessor.odometer;
   // RN-ABA-04 / D-Ω4C-FUEL-KML-HONESTY — Δ ≤ 0 (odômetro igual ou regredido, ex.: via "desconsiderar
   // último KM") NÃO deriva consumo: devolve "—"/null. Nunca KM/L negativo ou fabricado.
-  if (distanceKm <= 0) return NO_EFFICIENCY;
+  if (distanceKm <= 0) return { ...NO_EFFICIENCY, elapsedHours };
 
   const kmPerLiter = target.liters > 0 ? roundTo(distanceKm / target.liters, 2) : null;
 
-  return { distanceKm, kmPerLiter };
+  return { distanceKm, kmPerLiter, elapsedHours };
 }

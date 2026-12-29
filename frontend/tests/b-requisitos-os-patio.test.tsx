@@ -150,10 +150,16 @@ const titleInput = (m: Mounted) => {
   const label = one(m, (el) => el.localName === "label" && text(el).trim() === "Título", "campo Título");
   return elements(label, (el) => el.localName === "input")[0]!;
 };
+/** Responde "É um serviço de veículo?" (sem serviço do cadastro que declare, a pergunta aparece sem resposta). */
+const answerVehicle = async (m: Mounted, id = "work-order-is-vehicle", value = "yes") => {
+  const radio = elements(byId(m, id), (el) => el.localName === "input" && propsOf(el).value === value)[0]!;
+  await act(async () => (propsOf(radio).onChange as () => void)());
+};
 /** O chamado só nasce completo: origem, proprietário, placa, modelo e cor (o pátio fica para cada teste escolher). */
 const fillCall = async (m: Mounted) => {
   const field = (label: string, tag: "input" | "select") =>
     elements(one(m, (el) => el.localName === "label" && text(el).trim().startsWith(label), `campo ${label}`), (el) => el.localName === tag)[0]!;
+  await answerVehicle(m);
   await change(field("Origem do chamado", "select"), "presencial");
   await change(field("Nome do cliente", "input"), "Pessoa Sintética");
   await change(field("Placa do veículo", "input"), "ABC1D23");
@@ -310,6 +316,7 @@ test("T-11 Nova OS pede o pátio responsável: a cópia vem com o pátio da OS c
   serve({ yards: [yards(NORTE, SUL)], posts: [() => refusal(422, "yard_not_available")] });
   let m = await mount(duplicate(SUL.id));
   assert.equal(propsOf(byId(m, DUP)).value, SUL.id);
+  await answerVehicle(m, "duplicate-work-order-is-vehicle", "no");
   await submit(m);
   says(m, "Este pátio não está disponível para você.");
   assert.ok(!text(m.container).includes("Não foi possível duplicar a ordem de serviço."), "não é a mensagem genérica");
@@ -324,6 +331,7 @@ test("T-11 Nova OS pede o pátio responsável: a cópia vem com o pátio da OS c
     serve({ yards: [yards(NORTE, SUL)] });
     m = await mount(duplicate(source));
     assert.equal(propsOf(byId(m, DUP)).value, "");
+    await answerVehicle(m, "duplicate-work-order-is-vehicle", "no");
     await submit(m);
     assert.equal(sent.length, 0);
     says(m, CHOOSE);
@@ -340,6 +348,7 @@ test("T-11 Nova OS pede o pátio responsável: o Financeiro escolhe o pátio ao 
     ["quote-field-service", "svc-1"], ["quote-field-vehicle-plate", "ABC1D23"], ["quote-field-vehicle-model", "Modelo Sintético"], ["quote-field-vehicle-color", "Branca"],
     ["quote-field-owner-name", "Pessoa Sintética"], ["quote-field-service-address", "Rua Digitada, 10"], ["quote-field-destination-address", "Rua do Destino, 20"],
   ] as const) await change(byId(m, id), value);
+  await answerVehicle(m, "quote-field-is-vehicle");
   await submit(m);
   assert.equal(sent.length, 0);
   says(m, "Escolha o pátio responsável.");
@@ -401,4 +410,53 @@ test("[CA-01] chamado mostra título e origens num layout só, qualquer que seja
       says(m, "Telefone de quem pediu");
     } finally { await m.unmount(); }
   }
+});
+const VEHICLE_REQUIRED = "Responda se é um serviço de veículo.";
+
+test("F25 Nova OS: sem serviço que declare, a pergunta vem sem resposta e nada sai sem ela; quem responde não vai sem placa", async () => {
+  serve({ yards: [yards(NORTE)] });
+  const m = await mount(page);
+  await change(titleInput(m), "Remoção de teste");
+  await fillCall(m);
+  const radios = () => elements(byId(m, "work-order-is-vehicle"), (el) => el.localName === "input");
+  await answerVehicle(m, "work-order-is-vehicle", "no");
+  await submit(m);
+  assert.deepEqual(sent.map((call) => (call.body.service_details as Json).is_vehicle), [false]);
+  assert.equal((sent[0]!.body.service_details as Json).plate, undefined, "sem veículo não vai placa");
+  assert.equal(radios().length, 2);
+  await m.unmount();
+
+  serve({ yards: [yards(NORTE)] });
+  const fresh = await mount(page);
+  assert.deepEqual(elements(byId(fresh, "work-order-is-vehicle"), (el) => el.localName === "input").map((el) => propsOf(el).checked), [false, false]);
+  await change(titleInput(fresh), "Remoção de teste");
+  await submit(fresh);
+  assert.equal(sent.length, 0);
+  says(fresh, VEHICLE_REQUIRED);
+  await fresh.unmount();
+});
+
+test("F25 duplicar: sem resposta nada sai; veículo sem placa é cobrado; com placa vai no pedido; o que a OS já diz não é perguntado", async () => {
+  serve({ yards: [yards(NORTE)] });
+  let m = await mount(duplicate(NORTE.id));
+  await submit(m);
+  assert.equal(sent.length, 0);
+  says(m, VEHICLE_REQUIRED);
+  await answerVehicle(m, "duplicate-work-order-is-vehicle", "yes");
+  await submit(m);
+  assert.equal(sent.length, 0);
+  says(m, "Informe a placa do veículo.");
+  await change(byId(m, "duplicate-work-order-plate"), "abc1d23");
+  await submit(m);
+  assert.deepEqual(sent.map((call) => call.body.service_details), [{ is_vehicle: true, plate: "ABC1D23" }]);
+  await m.unmount();
+
+  serve({ yards: [yards(NORTE)] });
+  m = await mount(
+    <DuplicateWorkOrderModal workOrderId="os-1" workOrderCode="OS-000001" yardId={NORTE.id} storedIsVehicle storedPlate="XYZ9Z99" context={{ tenantId: ORG_A, permissions: OPERATOR }} onClose={() => undefined} />,
+  );
+  assert.equal(elements(m.container, (el) => el.getAttribute("id") === "duplicate-work-order-is-vehicle").length, 0);
+  await submit(m);
+  assert.deepEqual(sent.map((call) => call.body.service_details), [{ plate: "XYZ9Z99" }]);
+  await m.unmount();
 });

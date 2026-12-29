@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { LEGACY_M09_TABLES } from "./importers/m09.js";
+import { legacyReconciliationIntegrity } from "./reconciliation.engine.js";
 import { LEGACY_RECONCILIATION_MONEY_FIELDS, type LegacyReconciliationReport } from "./reconciliation.types.js";
 
 const VERSION = "m09_cutover_readiness@1";
@@ -230,6 +231,9 @@ function checkReconciliation(report: LegacyReconciliationReport | undefined, run
   if (!report || !run || report.status !== "ready" || !isDigest(report.integritySha256) ||
       report.blockers.length !== 0 || report.money.unexplainedDifferenceCents !== "0" ||
       report.fiscal.differenceCount !== 0 || report.media.requiredMissing !== 0) return;
+
+  const { integritySha256, ...unsignedReport } = report;
+  if (legacyReconciliationIntegrity(unsignedReport) !== integritySha256) return;
 
   const { tables, closedTables, missingKeys, unexpectedKeys } = report.counts;
   const byTable = new Map(tables.map((row) => [row.sourceTable, row]));

@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import { CustomerError } from "../customers/customer.types.js";
+import { createDefaultServiceCatalogService } from "../service-catalog/service-catalog.service.js";
+import { ServiceCatalogError } from "../service-catalog/service-catalog.types.js";
 import { missingQuoteFields, type QuoteMissingField } from "./service-quote-completeness.js";
 
 import type { Prisma, PrismaClient } from "@prisma/client";
@@ -81,7 +83,18 @@ export class ServiceQuoteService {
       // B-SEG-ORCAMENTO-ESTOQUE-PATIO (PR 2) — o recorte da lista; undefined = organização inteira (ou memória).
       visibleTo: await resolveQuoteYardSlice(actor),
     };
-    return this.repository.list(input);
+    const result = await this.repository.list(input);
+    const declarations = new Map<string, Promise<boolean | undefined>>();
+    const items = await Promise.all(result.items.map(async (quote) => {
+      if (!hasMissingVehicleFields(quote)) return quote;
+      let declaration = declarations.get(quote.serviceCatalogId);
+      if (!declaration) {
+        declaration = loadQuoteVehicleDeclaration(actor, quote.serviceCatalogId);
+        declarations.set(quote.serviceCatalogId, declaration);
+      }
+      return withQuoteVehicleDeclaration(quote, await declaration);
+    }));
+    return { ...result, items };
   }
 
   async create(actor: ServiceQuoteActorContext, body: RawRecord): Promise<ServiceQuote> {
@@ -89,17 +102,19 @@ export class ServiceQuoteService {
   }
 
   async createOnce(actor: ServiceQuoteActorContext, body: RawRecord): Promise<{ quote: ServiceQuote; replayed: boolean }> {
-    const serviceCatalogId = parseRequiredUuid(body.service_catalog_id ?? body.serviceCatalogId, "serviceCatalogId").toLowerCase();
     const workOrderId = parseOptionalUuid(body.work_order_id ?? body.workOrderId, "workOrderId")?.toLowerCase();
-    const customerId = parseOptionalUuid(body.customer_id ?? body.customerId, "customerId")?.toLowerCase();
     const yardId = await resolveQuoteYard(actor, workOrderId, parseQuoteYardId(body.yard_id));
+    const serviceCatalogId = parseRequiredUuid(body.service_catalog_id ?? body.serviceCatalogId, "serviceCatalogId").toLowerCase();
+    const isVehicleService = await loadQuoteVehicleDeclaration(actor, serviceCatalogId);
+    const isVehicle = resolveQuoteVehicle(isVehicleService, body.is_vehicle);
+    const customerId = parseOptionalUuid(body.customer_id ?? body.customerId, "customerId")?.toLowerCase();
     const parsedFields = parseQuoteFields(body, {}, customerId !== undefined);
     const fields = {
       ...parsedFields,
       ownerName: customerId === undefined ? parsedFields.ownerName : await resolveOwnerName(actor, customerId),
       yardId,
     };
-    const missing = missingQuoteFields(fields);
+    const missing = missingQuoteFields(fields, isVehicle);
     if (missing.length > 0) throw quoteIncompleteError(missing); // ORC-COMPLETO:criar
     // A3+ (achado validador-mestre): quantity é Decimal(12,2). Sem teto, uma quantidade absurda estoura
     // o numeric no Postgres (500) mesmo com o total dentro da faixa — e diverge do InMemory. Guard aqui
@@ -121,6 +136,7 @@ export class ServiceQuoteService {
       serviceCatalogId, workOrderId, customerId, quantity, notes, priceSource, number, issuedAt, validUntil,
       fields: { ...parsedFields, yardId },
       manualPrice,
+      ...(isVehicleService === undefined ? { is_vehicle: isVehicle } : {}),
     })).digest("hex");
     const findReplay = async () => {
       if (!clientActionId) return undefined;
@@ -130,7 +146,7 @@ export class ServiceQuoteService {
       if (quote.clientActionHash !== clientActionHash) {
         throw new ServiceQuoteError(409, "SERVICE_QUOTE_CONFLICT", "client_action_reused", "This client action was submitted with different quote data.");
       }
-      return { quote, replayed: true };
+      return { quote: { ...quote, isVehicle }, replayed: true };
     };
     const replay = await findReplay();
     if (replay) return replay;
@@ -193,7 +209,7 @@ export class ServiceQuoteService {
     };
     try {
       const quote = await this.repository.create(input, confirmYard);
-      return { quote, replayed: false };
+      return { quote: { ...quote, isVehicle }, replayed: false };
     } catch (error) {
       if (error instanceof ServiceQuoteError && error.reason === "duplicate_quote_for_service") {
         const replayAfterCollision = await findReplay();
@@ -222,6 +238,11 @@ export class ServiceQuoteService {
     return quote;
   }
 
+  async forDisplay(actor: ServiceQuoteActorContext, quote: ServiceQuote): Promise<ServiceQuote> {
+    if (quote.isVehicle !== undefined || !hasMissingVehicleFields(quote)) return quote;
+    return withQuoteVehicleDeclaration(quote, await loadQuoteVehicleDeclaration(actor, quote.serviceCatalogId));
+  }
+
   // Completa ou corrige o rascunho. A quantidade usa sempre o preço unitário congelado.
   async update(actor: ServiceQuoteActorContext, serviceQuoteId: string, body: RawRecord): Promise<ServiceQuote> {
     const current = await this.get(actor, serviceQuoteId);
@@ -229,13 +250,14 @@ export class ServiceQuoteService {
 
     const expectedVersion = body.expected_version === undefined ? current.version : parseExpectedVersion(body.expected_version);
     if (expectedVersion !== current.version) throw quoteChangedError();
-
     const workOrderId = current.workOrderId ?? current.createdWorkOrderId;
     const derivesYard = workOrderId !== undefined && env.CORE_SAAS_PERSISTENCE === "prisma";
     const requestedYardId = "yard_id" in body
       ? parseQuoteYardId(body.yard_id)
       : derivesYard ? undefined : current.yardId;
     const yardId = await resolveQuoteYard(actor, workOrderId, requestedYardId);
+    const isVehicleService = await loadQuoteVehicleDeclaration(actor, current.serviceCatalogId);
+    const isVehicle = resolveQuoteVehicle(isVehicleService, body.is_vehicle);
     const parsedFields = parseQuoteFields(body, current, current.customerId !== undefined);
     const fields = {
       ...parsedFields,
@@ -244,7 +266,7 @@ export class ServiceQuoteService {
         : parsedFields.ownerName,
       yardId,
     };
-    const missing = missingQuoteFields(fields);
+    const missing = missingQuoteFields(fields, isVehicle);
     if (missing.length > 0) throw quoteIncompleteError(missing);
     const confirmYard = await quoteYardConfirmation(actor, fields.yardId);
 
@@ -283,7 +305,7 @@ export class ServiceQuoteService {
       if (reread.status !== "draft") throw quoteNotEditableError(reread.status);
       throw quoteChangedError();
     }
-    return updated;
+    return { ...updated, isVehicle };
   }
 
   async updateStatus(actor: ServiceQuoteActorContext, serviceQuoteId: string, body: RawRecord): Promise<ServiceQuote> {
@@ -370,12 +392,14 @@ export class ServiceQuoteService {
       throw new ServiceQuoteError(422, "SERVICE_QUOTE_UNPROCESSABLE", "quote_empty", "This quote has no billable total to approve.");
     }
 
-    const missing = missingQuoteFields(quote);
-    if (missing.length > 0) throw quoteIncompleteError(missing);
     if (quote.workOrderId && env.CORE_SAAS_PERSISTENCE === "prisma") {
       const { yardId: osYardId } = await resolveServiceQuoteOsYard(actor.tenantId, quote.workOrderId);
       if (osYardId !== quote.yardId) throw quoteYardOutdatedError();
     }
+    const isVehicleService = await loadQuoteVehicleDeclaration(actor, quote.serviceCatalogId);
+    const isVehicle = resolveQuoteVehicle(isVehicleService, body.is_vehicle);
+    const missing = missingQuoteFields(quote, isVehicle).filter((field) => field !== "vehicle_plate");
+    if (missing.length > 0) throw quoteIncompleteError(missing);
 
     const workOrderBody = {
       title: "OS do orçamento " + (quote.number ?? quote.id),
@@ -396,7 +420,8 @@ export class ServiceQuoteService {
       destinationLongitude: quote.destinationLongitude,
       ...(quote.customerId ? {} : { customerName: quote.ownerName }),
       service_details: {
-        plate: quote.vehiclePlate,
+        plate: body.plate === undefined ? quote.vehiclePlate : body.plate,
+        is_vehicle: isVehicle,
         vehicle: quote.vehicleModel,
         color: quote.vehicleColor,
         ...(quote.activationMode ? { activation_mode: quote.activationMode } : {}),
@@ -422,7 +447,7 @@ export class ServiceQuoteService {
       openMemoryWorkOrderScope,
     );
     if (result.kind === "approved") {
-      return { quote: result.quote, workOrderId: result.workOrderId };
+      return { quote: { ...result.quote, isVehicle }, workOrderId: result.workOrderId };
     }
 
     assertQuoteCanBeDecided(await this.get(actor, quote.id));
@@ -611,6 +636,36 @@ function quoteNotEditableError(status: string): ServiceQuoteError {
 
 function quoteIncompleteError(missing: readonly QuoteMissingField[]): ServiceQuoteError {
   return new ServiceQuoteError(422, "SERVICE_QUOTE_UNPROCESSABLE", "quote_incomplete", "Required quote information is missing.", { missing });
+}
+
+function hasMissingVehicleFields(quote: ServiceQuote): boolean {
+  return !quote.vehiclePlate?.trim() || !quote.vehicleModel?.trim() || !quote.vehicleColor?.trim();
+}
+
+function withQuoteVehicleDeclaration(quote: ServiceQuote, declaration: boolean | undefined): ServiceQuote {
+  return { ...quote, isVehicle: declaration ?? (quote.status === "draft" ? null : undefined) };
+}
+
+async function loadQuoteVehicleDeclaration(actor: ServiceQuoteActorContext, serviceCatalogId: string): Promise<boolean | undefined> {
+  const catalog = await createDefaultServiceCatalogService();
+  try {
+    return (await catalog.get(actor, serviceCatalogId)).isVehicleService;
+  } catch (error) {
+    if (!(error instanceof ServiceCatalogError) || error.statusCode !== 404) throw error;
+    throw new ServiceQuoteError(404, "SERVICE_QUOTE_NOT_FOUND", "service_not_found", "Service was not found.");
+  }
+}
+
+function resolveQuoteVehicle(declared: boolean | undefined, answer: unknown): boolean {
+  if (answer !== undefined && typeof answer !== "boolean") {
+    throw new ServiceQuoteError(422, "SERVICE_QUOTE_UNPROCESSABLE", "invalid_is_vehicle", "is_vehicle must be a boolean.");
+  }
+  if (declared !== undefined && answer !== undefined && declared !== answer) {
+    throw new ServiceQuoteError(422, "SERVICE_QUOTE_UNPROCESSABLE", "is_vehicle_conflict", "is_vehicle conflicts with the service catalog declaration.");
+  }
+  const isVehicle = declared ?? answer;
+  if (isVehicle === undefined) throw quoteIncompleteError(["is_vehicle"]);
+  return isVehicle;
 }
 
 async function resolveOwnerName(actor: ServiceQuoteActorContext, customerId: string): Promise<string> {

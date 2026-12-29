@@ -8,6 +8,7 @@ import type { AddressInfo } from "node:net";
 import test, { after, afterEach, type TestContext } from "node:test";
 
 import { sweepTenant, type SweepAdminClient } from "./helpers/sweep-tenant.js";
+import { seedPaymentProviderConnection } from "./helpers/referenced-payment-intent-seed.js";
 
 // B-LEILAO-REVENDA (suíte PostgreSQL; plano §7, Emendas 1, 2 e 2.1). Cadeia REAL: o app (`src/app.ts`) e os serviços de
 // leilão, liquidação e cobrança com CORE_SAAS_PERSISTENCE=prisma, organização nova por caso, cadeia de custódia válida
@@ -1576,12 +1577,13 @@ if (!connectionString) {
     await newRound(ctx, 3);
     await client.$transaction(async (tx) => {
       await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+      const connectionId = await seedPaymentProviderConnection(tx, ctx.tenantId, "asaas");
       await tx.$executeRawUnsafe(
         `INSERT INTO impound_payment_intents (tenant_id, process_id, status, amount, methods, payer_name, payer_document, provider, payment_connection_id, expires_at, settled_charge_ids)
          VALUES ($1::uuid, $2::uuid, 'pending', 150.00, ARRAY['pix'], 'Maria', '52998224725', 'asaas', $3::uuid, now() + interval '1 day', ARRAY[]::uuid[])`,
         ctx.tenantId,
         ctx.processId,
-        randomUUID(),
+        connectionId,
       );
     });
     const seq = await readSeq(ctx);

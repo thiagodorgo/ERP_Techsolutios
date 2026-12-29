@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useAuth } from "../../providers/AuthProvider";
 import { useTenantContext } from "../../providers/TenantProvider";
 import { adaptBackendNavigationMenu } from "./navigation.adapter";
-import { getMockNavigationMenu } from "./navigation.mock";
+import { getLocalNavigationMenu } from "./navigation.local";
 import { getNavigationMenu } from "./navigation.service";
 import type { NavigationMenuState, NavigationScope } from "./navigation.types";
 
@@ -21,6 +21,7 @@ const emptyMenu: MenuSnapshot = {
   isFallback: true,
   governedPaths: [],
   enabledModules: [],
+  allowedScreenPermissions: [],
 };
 
 const loadingMenu: MenuSnapshot = { ...emptyMenu, loading: true };
@@ -42,7 +43,7 @@ export function useNavigationMenu(options: UseNavigationMenuOptions = {}): Navig
   const fallback = useMemo<MenuSnapshot>(() => ({
     ...emptyMenu,
     // Sem menu do backend, nada é escondido por provisionamento.
-    items: adaptBackendNavigationMenu(getMockNavigationMenu(scope)),
+    items: adaptBackendNavigationMenu(getLocalNavigationMenu(scope)),
   }), [scope]);
   const [result, setResult] = useState<{ request: typeof request; menu: MenuSnapshot }>();
   const active = useRef<{ request: typeof request; controller?: AbortController } | null>(null);
@@ -81,6 +82,7 @@ export function useNavigationMenu(options: UseNavigationMenuOptions = {}): Navig
         isFallback: false,
         governedPaths: response.metadata?.governedPaths ?? [],
         enabledModules: response.metadata?.enabledModules ?? [],
+        allowedScreenPermissions: response.metadata?.allowedScreenPermissions ?? [],
       };
       setResult({ request, menu });
     } catch (caughtError) {

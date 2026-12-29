@@ -98,7 +98,7 @@ test("conclusao de OS cria pendencia operacional idempotente", async () => {
     const created = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers,
-      body: { title: "OS pronta para aprovacao" },
+      body: { service_details: { is_vehicle: false }, title: "OS pronta para aprovacao" },
     });
     const workOrderId = created.body.data.id;
     await requestJson(baseUrl, `/api/v1/work-orders/${workOrderId}/assign`, {

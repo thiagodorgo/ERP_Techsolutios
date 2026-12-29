@@ -1,3 +1,4 @@
+import { fixtureMenuMetadata } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
@@ -59,8 +60,9 @@ async function mount(scenario: Scenario = {}) {
   const posts: unknown[] = [];
   const requests: string[] = [];
   const vehicleRequests: string[] = [];
+  let shellMenuRead = false;
   dom.storage.clear();
-  setStoredAuthSession({ ...session, user: { ...session.user, permissions, backendRoles: scenario.legacy ? ["legacy_operador"] : ["operator"] } });
+  setStoredAuthSession({ ...session, tenant: { ...session.tenant, id: ORG }, user: { ...session.user, permissions, backendRoles: scenario.legacy ? ["legacy_operador"] : ["operator"] } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: ORG, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Gestor Operacional", permissions, enabledModules: ["users"], scope: "tenant" }));
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input).replace(/^.*\/api\/v1/, "");
@@ -70,7 +72,10 @@ async function mount(scenario: Scenario = {}) {
       vehicleRequests.push(url);
       await scenario.waitForEquipment;
     }
-    const response = scenario.response;
+    // O menu do shell (PermissionProvider) carrega antes; a falha do caso vale para a leitura feita depois dele.
+    const fromShell = operation === "GET /navigation/menu" && !shellMenuRead;
+    if (fromShell) shellMenuRead = true;
+    const response = fromShell ? undefined : scenario.response;
     if (response?.operation === operation && response.status !== 200) {
       if (init?.method === "POST") posts.push(JSON.parse(String(init.body)));
       if (response.status === "rede") throw new TypeError("Falha de rede");
@@ -86,7 +91,7 @@ async function mount(scenario: Scenario = {}) {
     if (url === "/me") return json(200, { data: { accessScope: { organizationWide: scenario.wholeCompany ?? true } } });
     if (url === "/navigation/menu") {
       const yards = { id: "patios.yards", path: "/patios/patios", label: "Pátios", group: "tenant", status: "implemented", requiredModules: ["patios"], requiredPermissions: ["yard:read"] };
-      return json(200, { data: scenario.patios !== false && permissions.includes("yard:read") ? [yards] : [] });
+      return json(200, { metadata: fixtureMenuMetadata(), data: scenario.patios !== false && permissions.includes("yard:read") ? [yards] : [] });
     }
     if (/^\/users(\?|$)/.test(url)) return list(USERS);
     if (url.startsWith("/suppliers")) return list([{ id: "sup-1", name: "Prestador Um", isActive: true }, { id: "sup-2", name: "Prestador Dois", isActive: true }]);
@@ -109,6 +114,8 @@ async function mount(scenario: Scenario = {}) {
     );
   });
   await settle();
+  // A leitura do shell não conta: o que os casos observam é a leitura feita pela própria tela.
+  if (scenario.response?.operation === "GET /navigation/menu") requests.splice(requests.indexOf("GET /navigation/menu"), 1);
 
   const all = (name: string) => elements(container, (el) => el.localName === name);
   const button = (label: string) => all("button").find((el) => text(el).trim() === label);
@@ -193,8 +200,8 @@ for (const legacy of [false, true]) {
       await page.change("tow-user-vehicle", "veh-1");
       await page.submit();
       assert.equal(page.posts.length, 1);
-      // GET /users abastece a tela hospedeira antes da abertura do detalhe.
-      const flowRequests = page.requests.filter((request) => request !== "GET /users");
+      // GET /users e o status de dados pessoais abastecem a tela hospedeira antes da abertura do detalhe.
+      const flowRequests = page.requests.filter((request) => request !== "GET /users" && request !== "GET /users/personal-data-status");
       assert.deepEqual([...new Set(flowRequests)].sort(), Object.keys(USER_AS_TOW_DRIVER_REQUESTS).sort());
     } finally { await page.unmount(); }
   });

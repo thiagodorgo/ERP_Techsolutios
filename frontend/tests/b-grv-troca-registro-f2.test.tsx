@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
@@ -54,6 +55,8 @@ let calls: Call[] = [];
 function stubApi(reply: Reply) {
   calls = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const menuResponse = fixtureMenuResponse(input, init?.method);
+    if (menuResponse) return menuResponse;
     const url = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://localhost");
     const call: Call = { method: init?.method ?? "GET", path: url.pathname, query: url.searchParams, body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null };
     calls.push(call);
@@ -84,7 +87,7 @@ const label = (el: MiniDomElement) => `${text(el)} ${el.getAttribute("aria-label
 async function onScreen(page: React.ReactElement, permissions: readonly string[], reply: Reply, run: (screen: ReturnType<typeof screenOf>) => Promise<void>) {
   dom.storage.clear();
   dom.intervals.length = 0;
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions: [...permissions] } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-1" }, user: { ...mockSession.user, permissions: [...permissions] } });
   dom.storage.set(
     "erp-techsolutions.active-context",
     JSON.stringify({ tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Administrador", permissions, enabledModules: [], scope: "tenant" }),

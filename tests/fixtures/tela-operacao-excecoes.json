@@ -504,6 +504,69 @@
       "routeTemplate": "/api/v1/legacy-archive/summary",
       "sourceFile": "frontend/src/modules/legacy-archive/legacy-archive.service.ts",
       "reason": "Leitura protegida pela permissão da rota; cadastrar a tela mudaria a negação medida por T-TOP-01/02/04; decisão do orquestrador 29/12 07:30. frontend/src/modules/legacy-archive/legacy-archive.service.ts:86."
+    },
+    {
+      "screenId": "operations.checklists",
+      "method": "GET",
+      "routeTemplate": "/api/v1/tenant/checklist-components",
+      "sourceFile": "frontend/src/modules/checklists/checklist.adapter.ts",
+      "reason": "ChecklistsPage.tsx:21,45 e TenantChecklistsPage.tsx:229 usa os componentes de montagem. A operação conserva a autorização do catálogo de componentes."
+    },
+    {
+      "screenId": "operations.checklists",
+      "method": "GET",
+      "routeTemplate": "/api/v1/tenant/checklists",
+      "sourceFile": "frontend/src/modules/checklists/checklist.adapter.ts",
+      "reason": "ChecklistsPage.tsx:21,45 e TenantChecklistsPage.tsx:229 usa os modelos de montagem. A rota conserva tenant_checklists:read."
+    },
+    {
+      "screenId": "operations.checklists",
+      "method": "POST",
+      "routeTemplate": "/api/v1/tenant/checklists",
+      "sourceFile": "frontend/src/modules/checklists/checklist.adapter.ts",
+      "reason": "ChecklistsPage.tsx:21,45 e TenantChecklistsPage.tsx:229 mostra a criação a quem tem tenant_checklists:create. A rota aplica a permissão de criação."
+    },
+    {
+      "screenId": "operations.checklists",
+      "method": "GET",
+      "routeTemplate": "/api/v1/yards",
+      "sourceFile": "frontend/src/modules/patios/yards/yards.service.ts",
+      "reason": "ChecklistsPage.tsx:21,45 e TenantChecklistsPage.tsx:229 consulta pátios da aplicabilidade do modelo. A rota conserva a própria autorização de leitura."
+    },
+    {
+      "screenId": "tenant.checklistEditor",
+      "method": "GET",
+      "routeTemplate": "/api/v1/tenant/checklist-components",
+      "sourceFile": "frontend/src/modules/checklists/checklist.adapter.ts",
+      "reason": "ChecklistEditorPage.tsx:247–250 e ApplicabilitySection.tsx:141–149 usa os componentes de montagem. A operação conserva a autorização do catálogo de componentes."
+    },
+    {
+      "screenId": "tenant.checklistEditor",
+      "method": "GET",
+      "routeTemplate": "/api/v1/tenant/checklists",
+      "sourceFile": "frontend/src/modules/checklists/checklist.adapter.ts",
+      "reason": "ChecklistEditorPage.tsx:247–250 e ApplicabilitySection.tsx:141–149 usa os modelos de montagem. A rota conserva tenant_checklists:read."
+    },
+    {
+      "screenId": "tenant.checklistEditor",
+      "method": "POST",
+      "routeTemplate": "/api/v1/tenant/checklists",
+      "sourceFile": "frontend/src/modules/checklists/checklist.adapter.ts",
+      "reason": "ChecklistEditorPage.tsx:247–250 e ApplicabilitySection.tsx:141–149 mostra a criação a quem tem tenant_checklists:create. A rota aplica a permissão de criação."
+    },
+    {
+      "screenId": "tenant.checklistEditor",
+      "method": "GET",
+      "routeTemplate": "/api/v1/yards",
+      "sourceFile": "frontend/src/modules/patios/yards/yards.service.ts",
+      "reason": "ChecklistEditorPage.tsx:247–250 e ApplicabilitySection.tsx:141–149 consulta pátios da aplicabilidade do modelo. A rota conserva a própria autorização de leitura."
+    },
+    {
+      "screenId": "tenant.checklistEditor",
+      "method": "GET",
+      "routeTemplate": "/api/v1/mobile/checklists/available",
+      "sourceFile": "frontend/src/modules/checklists/checklist-runtime.adapter.ts",
+      "reason": "ChecklistsPage.tsx contém o ramo de Vistorias e o de Montagem, com permissão por aba. O coletor percorre ambos ao entrar pelo editor."
     }
   ]
 }

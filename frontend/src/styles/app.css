@@ -2526,88 +2526,18 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   line-height: 1;
 }
 
-.notifications-page .ui-tabs {
-  justify-content: flex-start;
-}
-
-.notification-page-actions,
-.notification-card__badges,
-.notification-card footer {
-  display: flex;
-  align-items: center;
-  gap: var(--space-8);
-  flex-wrap: wrap;
-}
-
-.notification-category-filter {
-  display: flex;
-  align-items: center;
-  gap: var(--space-6);
-  flex-wrap: wrap;
-}
-
-.notification-summary {
-  display: flex;
-  align-items: center;
-  gap: var(--space-12);
-}
-
-.notification-summary svg {
-  color: var(--color-core-primary);
-}
-
-.notification-summary strong,
-.notification-summary span {
-  display: block;
-}
-
-.notification-summary span {
-  margin-top: var(--space-4);
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-}
-
-.notification-list {
-  display: grid;
-  gap: var(--space-12);
-}
-
-.notification-card {
-  display: grid;
-  gap: var(--space-12);
-  border-left: 4px solid transparent;
-}
-
-.notification-card.is-unread {
-  border-left-color: var(--color-core-primary);
-  padding-left: var(--space-12);
-}
-
-.notification-card header {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-16);
-  align-items: flex-start;
-}
-
-.notification-card h2 {
-  margin: var(--space-8) 0 0;
-  font-size: var(--text-lg);
-  letter-spacing: 0;
-}
-
-.notification-card p {
-  margin: 0;
-  color: var(--text-secondary);
-  line-height: 1.5;
-}
-
-.notification-card time {
-  white-space: nowrap;
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-  font-weight: 700;
-}
+/* Notificações no padrão das listas (lista-modelo: Ordens de Serviço). */
+.notificacoes-lista { background: var(--surface-panel); border: 1px solid var(--tela-fio); border-radius: 14px; overflow: hidden; margin-bottom: 14px; }
+.notificacoes-lista .pat-os-toolbar { flex-wrap: wrap; }
+.notificacoes-lista .pat-ab-row > td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.notificacoes-bloco { background: var(--surface-panel); border: 1px solid var(--tela-fio); border-radius: 14px; padding: 12px 18px; margin-bottom: 14px; }
+.notificacoes-bloco__titulo { margin: 0; font-size: 14.5px; font-weight: 800; }
+.notificacoes-bloco .ui-proportion-bars { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 2px 16px; }
+.notificacoes-bloco .ui-proportion-bars__value { min-width: 24px; }
+.notificacoes-situacao { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: var(--tela-texto-3); }
+.notificacoes-situacao select { padding: 6px 10px; border: 1px solid var(--tela-fio); border-radius: 9px; background: var(--surface-panel); color: var(--tela-texto-2); font: inherit; }
+.notificacoes-vazio { margin: 0; padding: 18px; text-align: center; font-size: 12.5px; color: var(--tela-texto-3); }
+.notificacoes-vazio strong { display: block; color: var(--tela-texto); }
 
 @media (max-width: 1024px) {
   .dashboard-grid,
@@ -2682,14 +2612,9 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
 
   .page-heading--row,
   .erp-work-order-header,
-  .erp-sticky-action-bar,
-  .notification-card header {
+  .erp-sticky-action-bar {
     align-items: stretch;
     flex-direction: column;
-  }
-
-  .notification-page-actions {
-    display: grid;
   }
 
   .context-grid,
@@ -2860,22 +2785,94 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   font-variant-numeric: tabular-nums;
 }
 
-/* ── F12 — Paleta de comandos (Ctrl+K). Reaproveita .ui-overlay/tokens do DS,
-   sem hex novo; microinterações 150–300ms. ── */
-.ui-overlay--top {
-  align-items: flex-start;
-  justify-content: center;
-}
+/* ── F12 — busca "ir para" (Ctrl+K), D-DONO-2912-BUSCA-NA-BARRA-LATERAL: o próprio campo da barra vira o campo de
+   digitação e a lista desce ancorada nele, sem véu. Só tokens. ── */
+.ps-sb__busca-ancora { position: relative; flex: 1; min-width: 0; display: flex; }
+/* o botão continua lá (recebe o foco de volta), só não é visto embaixo do campo */
+.ps-sb__busca-ancora:has(.command-palette) > .ps-sb__busca { opacity: 0; }
+.ps-sb[data-estado="recolhida"] .ps-sb__busca-ancora { flex: none; }
 
 .command-palette {
-  width: min(560px, 92vw);
-  margin-top: 12vh;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  color: var(--text-primary);
+}
+
+.command-palette__search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  height: 36px;
+  padding: 0 var(--space-10);
+  border: 2px solid var(--ps-sb-foco);
+  border-radius: var(--radius-8);
+  background: var(--ps-sb-solido);
+  color: var(--ps-sb-campo-texto);
+}
+
+.command-palette__search svg {
+  flex-shrink: 0;
+}
+
+.command-palette__search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none !important;
+  background: transparent;
+  font: 500 12.5px/1.2 var(--font-sans);
+  color: var(--ps-sb-texto-forte);
+}
+
+.command-palette__popup {
+  position: absolute;
+  top: calc(100% + var(--space-6));
+  left: 0;
+  /* do campo até a borda da barra */
+  width: min(224px, calc(100vw - 32px));
   background: var(--surface-panel);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-8);
   box-shadow: var(--shadow-overlay);
   overflow: hidden;
   animation: command-palette-in 180ms ease;
+}
+
+/* barra recolhida ou tela estreita: desce do ícone e o campo vem no topo da lista */
+.ps-sb[data-estado="recolhida"] .command-palette {
+  right: auto;
+  width: min(224px, calc(100vw - 32px));
+  background: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-8);
+  box-shadow: var(--shadow-overlay);
+}
+
+.ps-sb[data-estado="recolhida"] .command-palette__search {
+  margin: var(--space-8);
+  background: var(--surface-panel);
+  border-color: var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.ps-sb[data-estado="recolhida"] .command-palette__search input {
+  color: var(--text-primary);
+}
+
+.ps-sb[data-estado="recolhida"] .command-palette__list {
+  max-height: min(56vh, calc(100vh - 272px));
+}
+
+.ps-sb[data-estado="recolhida"] .command-palette__popup {
+  position: static;
+  width: auto;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  box-shadow: none;
 }
 
 @keyframes command-palette-in {
@@ -2891,7 +2888,7 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .command-palette {
+  .command-palette__popup {
     animation: none;
   }
 
@@ -2900,42 +2897,25 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   }
 }
 
-.command-palette__search {
-  display: flex;
-  align-items: center;
-  gap: var(--space-10);
-  padding: var(--space-12) var(--space-16);
-  border-bottom: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
-}
-
-.command-palette__search input {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  font-size: var(--text-md);
-  color: var(--text-primary);
-}
-
 .command-palette__list {
   list-style: none;
   margin: 0;
-  padding: var(--space-8);
-  max-height: 48vh;
+  padding: var(--space-6);
+  max-height: min(56vh, calc(100vh - 216px));
   overflow-y: auto;
 }
 
 .command-palette__option {
   display: flex;
-  align-items: center;
-  gap: var(--space-10);
-  padding: var(--space-10) var(--space-12);
+  flex-direction: column;
+  justify-content: center;
+  min-height: 32px;
+  padding: var(--space-6) var(--space-10);
   border-radius: var(--radius-6);
   color: var(--text-primary);
   font-size: var(--text-sm);
   font-weight: 600;
+  line-height: 1.25;
   cursor: pointer;
   transition:
     background 150ms ease,
@@ -2948,7 +2928,6 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
 }
 
 .command-palette__option-path {
-  margin-left: auto;
   font-size: var(--text-xs);
   font-weight: 500;
   color: var(--text-muted);
@@ -2964,30 +2943,6 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   text-align: center;
   font-size: var(--text-sm);
   color: var(--text-secondary);
-}
-
-.command-palette__hint {
-  display: flex;
-  align-items: center;
-  gap: var(--space-8);
-  padding: var(--space-8) var(--space-16);
-  border-top: 1px solid var(--border-subtle);
-  font-size: var(--text-xs);
-  color: var(--text-muted);
-}
-
-.command-kbd {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 2px 6px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-4);
-  background: var(--surface-panel-muted);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-  white-space: nowrap;
 }
 
 /* ── F12 — cabeçalho de página fixo nas listas densas: acompanha a rolagem e fixa no
@@ -6217,13 +6172,15 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
 .opmap-page {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  /* A margem negativa anula o respiro do cartão nos quatro lados: a altura soma os dois que ela anula, senão sobra
+     uma faixa vazia sob a legenda. */
+  height: calc(100% + var(--space-24) * 2);
   min-height: 0;
   margin: calc(var(--space-24) * -1);
 }
 
 @media (max-width: 860px) {
-  .opmap-page { margin: calc(var(--space-16) * -1); }
+  .opmap-page { margin: calc(var(--space-16) * -1); height: calc(100% + var(--space-16) * 2); }
 }
 
 .opmap-stage__map {
@@ -7250,35 +7207,30 @@ button.opmap-os--atd {
 
 /* ── Overlay de estado vazio (empties honestos sobre o mapa no default Brasil) ── */
 .opmap-empty-overlay {
+  /* Área livre do mapa: desconta o painel da direita (348 + 2 × 12) e a legenda. Sem moldura: o cartão já é o estado. */
   position: absolute;
-  left: 50%;
-  top: 38%;
-  transform: translate(-50%, -50%);
+  top: 12px;
+  left: 12px;
+  right: 372px;
+  bottom: 38px;
   z-index: 600;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
   align-items: center;
-  max-width: 440px;
-  padding: 16px;
-  border: 1px solid rgb(148 163 184 / 18%);
-  border-radius: 12px;
-  background: rgb(13 21 38 / 82%);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  color: #e2e8f0;
-  text-align: center;
+  justify-content: center;
+  pointer-events: none;
 }
 
-.opmap-empty-overlay p {
-  margin: 0;
-  color: #94a3b8;
-  font-size: 12px;
+.opmap-empty-overlay > * {
+  pointer-events: auto;
+  max-width: 440px;
+  max-height: 100%;
+  overflow: auto;
 }
 
 /* ── Responsividade: o stack encolhe; no mobile os painéis empilham abaixo do mapa ── */
 @media (max-width: 1100px) {
   .opmap-stack { width: 300px; }
+  .opmap-empty-overlay { right: 324px; }
   .opmap-chips { right: 330px; }
   .opmap-savenote { right: 328px; }
   .opmap-detail { right: 324px; }
@@ -7307,6 +7259,8 @@ button.opmap-os--atd {
   .opmap-savenote { right: 12px; }
   .opmap-detail { right: 12px; }
   .opmap-legend { position: static; }
+  /* Painéis abaixo do mapa: o estado vazio fica só sobre o mapa (a altura dele é 52vh). */
+  .opmap-empty-overlay { right: 12px; bottom: auto; height: calc(52vh - 24px); }
 }
 
 
@@ -8126,6 +8080,35 @@ button.opmap-os--atd {
 
 /* Linha de KPIs (4 ou 5 colunas) */
 .pat-kpi-row { display: grid; gap: 12px; margin-bottom: 14px; }
+@media (width < 924px) {
+  .pat-kpi-row--auto { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+  [data-aparencia="B"] > .pat-kpi-row--auto { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+  .pat-kpi-row[data-kpi-duplicadas] { display: block; margin-bottom: 0; }
+}
+
+/* B-PADRAO-TRAVA-a: linhas de indicadores de 924 px para cima. */
+@media (min-width: 924px) {
+  .pat-kpi-row {
+    --pat-kpi-max: 280px;
+    --pat-kpi-gap: 12px;
+    gap: var(--pat-kpi-gap);
+    max-width: calc(var(--pat-kpi-cols) * var(--pat-kpi-max) + (var(--pat-kpi-cols) - 1) * var(--pat-kpi-gap));
+  }
+  .pat-kpi-row--2 { --pat-kpi-cols: 2; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pat-kpi-row--3 { --pat-kpi-cols: 3; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .pat-kpi-row--4 { --pat-kpi-cols: 4; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .pat-kpi-row--5 { --pat-kpi-cols: 5; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .pat-kpi-row--6 { --pat-kpi-cols: 6; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .pat-kpi-row--auto { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); max-width: none; }
+  .pat-kpi-row--auto > * { width: 100%; max-width: var(--pat-kpi-max); }
+
+  @media (max-width: 1340px) {
+    .users-appearance .pat-kpi-row--6 { --pat-kpi-cols: 3; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+  @media (max-width: 1180px) {
+    .pat-kpi-row--5, .pat-kpi-row--6 { --pat-kpi-cols: 3; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
+}
 .pat-kpi-row--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .pat-kpi-row--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .pat-kpi-row--5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
@@ -8300,13 +8283,17 @@ a.pat-mini--ocupada:focus-visible { outline: 2px solid var(--tela-info); outline
 
 @media (max-width: 1180px) {
   .pat-analitico, .pat-mesa, .pat-b-detalhe { grid-template-columns: minmax(0, 1fr); }
-  .pat-kpi-row--5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .pat-board { position: static; }
+}
+@media (width < 924px) {
+  .pat-kpi-row--5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 /* B-LEG-M01-10 (V6/V7) — KPIs da aparência B de Pátios: os 6 (ou 5) indicadores ficam na mesma linha no desktop e
    empilham pela LARGURA DO CONTÊINER em tela estreita (o mesmo recurso da aparência A: auto-fit com mínimo legível),
    em vez de espremer colunas de ~70 px no celular. Sem a fonte reduzida do --6 do Financeiro. */
 .pat-kpi-row.pat-kpi-row--patios { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.pat-kpi-row--patios .pat-kpi { display: flex; flex-direction: column; justify-content: flex-start; }
+.pat-kpi-row--patios .pat-kpi__head { align-self: stretch; }
 /* ═══ Biblioteca (COMPONENT_LIBRARY.md) — hover das abas e gráficos acionáveis: BalanceBridge, ReconcileDonut, DayBars, ColumnBars ═══ */
 .financeiro-b .pat-os-tab, .financeiro-c .pat-os-tab { transition: color .15s ease, background-color .15s ease; }
 .financeiro-b .pat-os-tab:hover:not(.pat-os-tab--active), .financeiro-c .pat-os-tab:hover:not(.pat-os-tab--active) { color: var(--text-strong); background: var(--tela-realce); }
@@ -8600,7 +8587,7 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .financeiro-b__top { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 12px; margin-bottom: 12px; }
 .financeiro-b__months { margin-bottom: 12px; }
 
-.financeiro-c__loading, .financeiro-c > .pat-kpi-row--4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.financeiro-c__loading, .financeiro-c > .pat-kpi-row--4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; max-width: none; }
 .financeiro-c .pat-kpi { min-width: 0; padding: 12px; }
 .financeiro-c .pat-kpi--clickable { transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease; }
 .financeiro-c .pat-kpi--clickable:hover { border-color: var(--tela-info); transform: translateY(-1px); box-shadow: 0 4px 12px var(--tela-sombra-acao-1); }
@@ -9302,9 +9289,12 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .users-sessions{display:flex;flex-direction:column;gap:5px}
 .users-sessions__item{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--tela-texto)}
 .users-sessions__item small{color:var(--tela-texto-4)}
+.users-sessions-note{font-size:12px;color:var(--tela-texto)}
+/* os cinco cartões alinham ícone, número e rótulo pelo topo (o botão centraliza por padrão) */
+.users-kpis > .pat-kpi{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch}
 .users-detail-actions{justify-content:flex-end}.users-detail-actions .pat-btn{display:inline-flex;align-items:center;gap:6px;text-decoration:none}
 /* B-USUARIO-CONVITE-EMAIL F5 — com "Convites a resolver" são 6 cartões: em tela estreita, 3 por linha. */
-@media(max-width:1340px){.users-appearance .pat-kpi-row--6{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (width < 924px) { .users-appearance .pat-kpi-row--6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media(max-width:1100px){.users-comp,.users-analytics,.users-health__checks{grid-template-columns:minmax(0,1fr)}.users-health__body{grid-template-columns:minmax(0,1fr)}}
 /* B-PLAT-ORG-REAL PR-b — composição aprovada da lista de organizações. Cores somente por tokens. */
 .platform-organizations{color:var(--text-primary)}
@@ -10347,6 +10337,15 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 [data-screen="payouts"] .ui-column-bars__bar { width: 18%; max-width: 20px; }
 [data-screen="payouts"] .process-report-table > .pat-ab-table { min-width: 1060px; }
 
+/* B-MAPA-AWS F7 — sugestões de endereço (components/patterns/AddressSuggestInput). */
+.address-suggest { display: grid; gap: var(--space-4); }
+.address-suggest__list { margin: 0; padding: var(--space-4); list-style: none; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); max-height: 230px; overflow-y: auto; }
+.address-suggest__list[hidden] { display: none; }
+.address-suggest__option { min-height: 44px; display: flex; align-items: center; padding: 0 var(--space-8); border-radius: var(--radius-sm); cursor: pointer; }
+.address-suggest__option:hover, .address-suggest__option[aria-selected="true"] { background: var(--color-primary); color: var(--tela-sobre-cor); }
+.address-suggest__note { font-size: var(--text-xs); color: var(--text-secondary); }
+.address-suggest__note:empty { display: none; }
+
 /* M12-01d — janela de cidade em paisagem: campos lado a lado e o botão à vista em 924x540. */
 .ui-modal--lg:has(> .ui-modal__body > .cidade-janela) { width: min(760px, 96vw); }
 .cidade-janela__campos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-12); align-items: start; }
@@ -10354,3 +10353,376 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .cidade-janela__rodape { display: flex; justify-content: flex-end; gap: var(--space-8); margin-top: var(--space-16); }
 .cidade-janela__rodape button { min-height: 44px; }
 @media (max-width: 700px) { .cidade-janela__campos { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* ── M11-09 · ficha de reativação de conta antiga: uma permissão por linha ── */
+.reactivation-form { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 10px; max-width: 760px; }
+.reactivation-form h4 { margin: 4px 0 0; }
+.reactivation-perms { list-style: none; margin: 0; padding: 0; background: var(--surface-panel); border: 1px solid var(--tela-fio); border-radius: 10px; }
+.reactivation-perms li { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 44px; padding: 0 14px; }
+.reactivation-perms li + li { border-top: 1px solid var(--tela-fio); }
+.reactivation-perms li:hover { background: var(--surface-panel-muted); }
+.reactivation-perms li > span:first-child { min-width: 0; }
+.reactivation-perms__choice { display: flex; flex-shrink: 0; gap: 4px; white-space: nowrap; }
+.reactivation-perms__choice label, .reactivation-yards label { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; cursor: pointer; }
+.reactivation-perms__choice label { min-width: 84px; }
+.reactivation-yards { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.reactivation-reason, .online-payment-field { display: grid; gap: 4px; }
+.reactivation-submit { justify-content: space-between; flex-wrap: wrap; padding: 8px 0 4px; scroll-margin-bottom: 16px; }
+
+/* M11 — "Acessos por tela": janela em paisagem; indicadores que filtram, lista com rolagem própria e ação na linha aberta. */
+.acessos-tela { display: grid; gap: var(--space-8); }
+.acessos-tela__indicadores { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-8); }
+.acessos-tela__indicadores .pat-kpi { padding: var(--space-8); }
+.acessos-tela__indicadores .pat-kpi__value { font-size: var(--text-xl); }
+.acessos-tela__filtros { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-12); }
+.acessos-tela__lista { max-height: 44vh; overflow: auto; border: 1px solid var(--border-subtle); border-radius: var(--radius-8); }
+.acessos-tela__lista .pat-ab-table > thead th { position: sticky; top: 0; z-index: 1; background: var(--surface-panel); }
+.acessos-tela__lista .pat-ab-row > td { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acessos-tela__detalhe { display: grid; gap: var(--space-8); padding: var(--space-8); }
+.acessos-tela__form, .acessos-tela__confirmar { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-8); }
+.acessos-tela__confirmar > p { flex: 1 1 100%; }
+.acessos-tela__form > :first-child { flex: 1 1 320px; }
+.acessos-tela__form input[type="text"], .acessos-tela__form > :first-child input { width: 100%; }
+.acessos-tela__erro { color: var(--tela-perigo); }
+.acessos-tela__salvo { color: var(--ps-ok); }
+.acessos-tela__vazio { padding: var(--space-12); text-align: center; color: var(--text-secondary); }
+
+/* M11-09b — contas antigas para reativar: fila em cima, ficha na linha aberta; as permissões rolam na própria caixa. */
+.contas-antigas { display: grid; gap: var(--space-8); }
+.contas-antigas__lista { max-height: 72vh; overflow: auto; }
+.contas-antigas__lista .pat-ab-row > td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.contas-antigas__aviso { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-12); color: var(--ps-ok); }
+.contas-antigas__decisao { display: grid; gap: var(--space-8); }
+.contas-antigas__cabecalho, .contas-antigas__confirmar { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-8); }
+.contas-antigas__cabecalho { align-items: center; }
+.contas-antigas__confirmar > p { flex: 1 1 100%; }
+.contas-antigas__permissoes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4) var(--space-24); list-style: none; margin: 0; padding: var(--space-8); max-height: 22vh; overflow: auto; border: 1px solid var(--border-subtle); border-radius: var(--radius-8); }
+.contas-antigas__permissoes li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-4); border-bottom: 1px solid var(--border-subtle); }
+.contas-antigas__permissoes li > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.contas-antigas__patios { display: flex; flex-wrap: wrap; gap: var(--space-12); border: 0; margin: 0; padding: 0; }
+.contas-antigas__erro { color: var(--tela-perigo); }
+.contas-antigas__vazio { text-align: center; color: var(--text-secondary); }
+@media (max-width: 900px) { .contas-antigas__permissoes { grid-template-columns: 1fr; } }
+
+/* GRV F3 — atalho da conferência de tarifas na tela de cobrança da plataforma. */
+.cobranca-atalhos { display: flex; justify-content: flex-end; }
+
+/* P-COTACAO-PAGINA-DO-FORNECEDOR — folha pública da cotação: uma coluna centrada, que também serve de impresso. */
+.cotacao-publica { min-height: 100vh; padding: var(--space-24) var(--space-12); background: var(--surface-panel-muted); }
+.cotacao-publica__folha { max-width: 760px; margin: 0 auto; display: grid; gap: var(--space-12); padding: var(--space-24); background: var(--surface-panel); border: 1px solid var(--border-subtle); border-radius: var(--radius-8); }
+.cotacao-publica__topo { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-12); flex-wrap: wrap; }
+.cotacao-publica__topo h1 { margin: 0; font-size: var(--text-xl); color: var(--text-strong); }
+.cotacao-publica__topo p { margin: 0; }
+.cotacao-publica__kicker, .cotacao-publica__aviso { color: var(--text-secondary); font-size: var(--text-sm); margin: 0; }
+.cotacao-publica__rolagem { overflow-x: auto; }
+.cotacao-publica__total { margin: 0; text-align: right; font-size: var(--text-md); }
+@media print { .cotacao-publica { padding: 0; background: none; } .cotacao-publica__folha { border: 0; } .cotacao-publica__imprimir, .cotacao-publica__aviso { display: none; } }
+
+/* ── Checklists em uma tela (D-DONO-2912-CHECKLISTS-UMA-TELA): abas Vistorias | Montagem ── */
+.ckl-tabs {
+  display: flex;
+  gap: var(--space-4);
+  border-bottom: 1px solid var(--tela-fio, var(--border-subtle));
+}
+.ckl-tab {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-16);
+  border-bottom: 3px solid transparent;
+  margin-bottom: -1px;
+  color: var(--text-secondary);
+  font-weight: 700;
+  text-decoration: none;
+}
+.ckl-tab.is-active {
+  border-bottom-color: var(--color-status-info);
+  color: var(--color-status-info);
+}
+.ckl-tab:focus-visible {
+  outline: 2px solid var(--color-status-info);
+  outline-offset: -2px;
+}
+.ckl-pills {
+  display: inline-flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ckl-detail-grid {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+.ckl-detail-title {
+  margin: 0 0 var(--space-4);
+  font-size: 13px;
+}
+.ckl-detail-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ckl-detail-more,
+.ckl-detail-note {
+  margin: 0;
+  color: var(--text-secondary);
+}
+.ckl-danger {
+  color: var(--color-status-danger);
+}
+/* Editor dentro da aba Montagem: perde o sangramento de tela inteira e fica sob o cabeçalho e as abas. */
+.ckl-editor-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  height: 100%;
+  min-height: 0;
+}
+.ckl-editor-page .ckb-ed {
+  margin: 0;
+  flex: 1 0 auto;
+  height: auto;
+  min-height: 560px;
+}
+.ckl-editor-page .ckb-ed-head {
+  background: transparent;
+  border-bottom: 0;
+  padding: 0;
+}
+/* Voltar, nome, tipo e situação numa linha só, com as ações; a divisória pega a largura inteira. */
+.ckb-ed-head .ckb-ed-head-row {
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--tela-fio);
+  align-items: flex-start;
+}
+.ckb-ed-head .pat-page-header {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border-bottom: 0;
+  align-items: center;
+  gap: 12px;
+}
+.ckb-ed-head .pat-page-header__lead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+.ckb-ed-head .pat-page-header__title {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.ckb-ed-head .ckb-ed-name {
+  width: 100%;
+  margin-left: 0;
+}
+.ckb-ed-head .pat-page-header__subtitle {
+  margin: 0;
+}
+.ckb-ed-head .pat-page-header__kicker {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.ckb-ed-head .ckb-ed-back {
+  width: auto;
+  padding: 0 12px;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+/* Na aba, o editor usa a margem da página (a do cabeçalho): sem recuo próprio nas laterais. */
+.ckl-editor-page .ckb-ed-grid {
+  padding-inline: 0;
+}
+.ckl-editor-page .ckb-ed-readonly-banner {
+  margin-inline: 0;
+}
+@media (min-width: 1181px) {
+  .ckl-editor-page .ckb-ed-grid:not(.ckb-ed-grid--preview):not(.ckb-ed-grid--readonly) {
+    grid-template-columns: minmax(220px, 264px) minmax(0, 1fr) minmax(260px, 336px);
+  }
+}
+/* Execução: o conteúdo rola no próprio quadro e termina acima da barra de ações; nada fica sob ela. */
+.ckl-run {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  height: 100%;
+  min-height: 0;
+}
+.ckl-run__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  align-content: start;
+}
+.ckl-run > .erp-sticky-action-bar {
+  position: static;
+  flex-shrink: 0;
+}
+.ckb-ed-field[draggable="true"] {
+  cursor: grab;
+}
+.ckb-ed-field--dragging {
+  opacity: 0.45;
+}
+.ckl-drop-line {
+  height: 3px;
+  margin: 0 0 7px;
+  border-radius: 2px;
+  background: var(--color-status-info);
+}
+
+/* ── PhotoStrip (D-FOTOS-DESLIZANTES): uma fileira de fotos em caixa de altura fixa ── */
+.ui-photo-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.ui-photo-strip__summary {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+}
+.ui-photo-strip__box {
+  position: relative;
+  min-width: 0;
+}
+.ui-photo-strip__track {
+  display: flex;
+  gap: 8px;
+  height: 106px;
+  margin: 0;
+  padding: 2px;
+  scroll-padding-inline: 2px;
+  list-style: none;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x proximity;
+  scrollbar-width: thin;
+  cursor: grab;
+}
+.ui-photo-strip__track:focus-visible {
+  outline: 2px solid var(--color-status-info);
+  outline-offset: 2px;
+}
+.ui-photo-strip__item {
+  flex: 0 0 108px;
+  scroll-snap-align: start;
+}
+.ui-photo-strip__item figure {
+  margin: 0;
+}
+.ui-photo-strip__photo,
+.ui-photo-strip__loading,
+.ui-photo-strip__item .vehicle-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 108px;
+  height: 76px;
+  border-radius: 8px;
+  overflow: hidden;
+  font-size: 11px;
+  text-align: center;
+}
+.ui-photo-strip__photo {
+  padding: 0;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-panel-muted);
+  cursor: pointer;
+}
+.ui-photo-strip__photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  user-select: none;
+}
+.ui-photo-strip__loading {
+  background: var(--surface-panel-muted);
+  color: var(--text-secondary);
+}
+.ui-photo-strip__item figcaption {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--text-secondary);
+}
+.ui-photo-strip__arrow {
+  position: absolute;
+  top: 22px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 50%;
+  background: var(--surface-panel);
+  color: var(--text-strong);
+  cursor: pointer;
+}
+.ui-photo-strip__arrow--left {
+  left: 4px;
+}
+.ui-photo-strip__arrow--right {
+  right: 4px;
+}
+.ui-photo-strip__large {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ui-photo-strip__large img {
+  max-width: 100%;
+  max-height: 68vh;
+  margin: 0 auto;
+  object-fit: contain;
+}
+.ui-photo-strip__nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+/* B-FROTA-INTERLIGADA f2 — com o cartão da Frota são 7 indicadores: o valor inteiro tem de caber a 1366 px. */
+.financeiro-kpis-frota .pat-kpi__value { font-size: 15.5px; letter-spacing: -0.4px; white-space: nowrap; }
+
+/* Checklists, aba Vistorias: blocos, dois gráficos, lista com o detalhe e a faixa de fotos, e a janela "Iniciar". */
+.ui-column-bars__bar--done { width: 60%; max-width: 32px; background: var(--color-status-info); }
+.ckl-charts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.ckl-charts > * { min-width: 0; }
+.ckl-muted { margin: 0; font-size: 12.5px; color: var(--tela-texto-3); }
+.ckl-progress { display: flex; align-items: center; gap: 8px; }
+.ckl-progress .ui-proportion-bar { flex: 1; min-width: 0; }
+.ckl-progress b { font-size: 12px; font-variant-numeric: tabular-nums; }
+.ckl-run-detail { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.5fr); }
+.ckl-run-detail__title, .ui-photo-strip__title { margin: 0; font-size: 13px; line-height: 1.4; font-weight: 800; color: var(--text-strong); }
+.ckl-run-detail__narrow { display: none; }
+.ckl-list-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 12px; font-size: 12.5px; font-weight: 700; color: var(--tela-texto-3); }
+.ckl-start { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.ckl-start button { display: flex; flex-direction: column; gap: 2px; width: 100%; height: 100%; min-height: 56px; padding: 10px 14px; border: 1px solid var(--tela-fio); border-radius: 10px; background: var(--surface-panel); font: inherit; text-align: left; cursor: pointer; }
+.ckl-start button:hover { border-color: var(--tela-info-borda-2); background: var(--tela-info-fundo); }
+.ckl-start button:focus-visible { outline: 2px solid var(--tela-info); outline-offset: 2px; }
+.ckl-start strong { font-size: 13px; color: var(--text-strong); }
+.ckl-start span { font-size: 12px; color: var(--tela-texto-3); }
+.ui-photo-strip__head { display: flex; align-items: baseline; gap: 8px; }
+.ui-photo-strip__head .ui-photo-strip__title + .ui-photo-strip__summary { margin-left: auto; }
+.ui-photo-strip__group { scroll-snap-align: start; flex: 0 0 auto; align-self: stretch; display: flex; align-items: center; justify-content: center; width: 24px; border-radius: 6px; background: var(--tela-neutro-fundo); writing-mode: vertical-rl; transform: rotate(180deg); font-size: 10.5px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--tela-texto-3); }
+.ui-photo-strip__item .vehicle-empty { box-sizing: border-box; min-height: 0; border: 2px dashed var(--border-strong); background: var(--surface-panel); }
+@media (max-width: 1100px) {
+  .ckl-run-detail { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .ckl-run-detail__photos { grid-column: 1 / -1; }
+  .ckl-run-detail__narrow { display: block; }
+}

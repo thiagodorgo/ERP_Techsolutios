@@ -95,6 +95,8 @@ test("T-A07-TABELA exporta todas as linhas, preserva empates e soma centavos exa
 test("T-A07-TABELA mantém restritos em branco e soma somente valores presentes", () => {
   for (const [items, moneyRestricted, expectedTotal] of [
     [[row(1, null)], true, ""],
+    [[row(1, null)], false, ""],
+    [[row(1, "0.00")], false, "0.00"],
     [[row(2, "0.03"), row(1, null)], false, "0.03"],
     [[], false, "0.00"],
     [[], true, ""],
@@ -198,7 +200,7 @@ test("T-A07 PDF usa a projeção mascarada da lista e preserva o molde sem setor
           id: "pickup", processId: "process", eventId: null, lotNumber: null, seal: "X",
           plate: "TST0A00", brand: "Marca", model: "Modelo", color: "Cor",
           vehicleType: "Automóvel", removalDocument: "DRV-77", chassis: "CHASSI-77",
-          processStatus: "TRANSFERRED_OUT", ownerName: "Pessoa Sintética", uopName: null,
+          processStatus: "TRANSFERRED_OUT", ownerName: "Pessoa Sintética", ownerPartyId: "owner", uopName: null,
           yardId: null, yardName: null, branchId: null, branchName: null, enteredAt: null,
           releasedAt: new Date("2026-01-02T13:00:00Z"), dfe: null, transportModality: null,
           soldAmount: "987654.32",
@@ -207,7 +209,9 @@ test("T-A07 PDF usa a projeção mascarada da lista e preserva o molde sem setor
         summary: { exactTotal: "987654.32" },
       };
     },
-  }, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] });
+  }, { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] }, async (_actor, ids) => {
+    assert.deepEqual(ids, ["owner"]);
+  });
   const actor = {
     tenantId: "tenant", userId: "user", roles: [],
     permissions: ["impound:read", "screen:patios.auctions"] as const, explicitPermissions: true,

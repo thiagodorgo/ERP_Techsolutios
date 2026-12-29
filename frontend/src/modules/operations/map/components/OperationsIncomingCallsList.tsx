@@ -44,7 +44,7 @@ export function OperationsIncomingCallsList({
 
   if (calls.length === 0) {
     // Empty verbatim do protótipo (inclusive o emoji) — lista vazia jamais fabrica OS.
-    return <div className="opmap-empty">Nenhum chamado aguardando alocação 🎉</div>;
+    return <div className="opmap-empty">Nenhum chamado aguardando alocação</div>;
   }
 
   const reference = now ?? new Date();

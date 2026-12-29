@@ -38,7 +38,7 @@ const REQUIRED_FIXTURES = (readJson(contractPaths.t13RequiredFixtures) as { fixt
 const T13_APROVADO = buildT13Contract(contractPaths.t13Base, contractPaths.t13History, contractPaths.t13Changes);
 // Eventos posteriores ao congelado escrito neste arquivo: a comparação inicial os deixa de fora e cada um entra uma vez
 // só, adiante. A soma dos dois passos é conferida contra o contrato inteiro (T13_APROVADO).
-const T13_EVENTOS_APOS_CONVERSAO = ["trem-h-2712-t13.json", "trem-j-2712-t13.json", "trem-k-2712-t13.json", "trem-l-2712-t13.json", "trem-m-2712-t13.json", "trem-o-2712-t13.json", "trem-p-2712-t13.json", "trem-q-2712-t13.json", "trem-s-2712-t13.json", "trem-t-2712-t13.json", "trem-v-2812-t13.json", "diaria-2812-t13.json", "trem-w-2812-t13.json", "trem-x-2812-t13.json", "trem-y-2812-t13.json", "travaescritoresvirada-t13.json", "trem-y2-2812-t13.json", "trem-y3-2812-t13.json", "trem-y4-2812-t13.json", "trem-y5-2812-t13.json", "trem-y6-2812-t13.json", "trem-z-2812-t13.json", "trem-z3-2812-t13.json", "trem-z4-2812-t13.json"] as const;
+const T13_EVENTOS_APOS_CONVERSAO = ["trem-h-2712-t13.json", "trem-j-2712-t13.json", "trem-k-2712-t13.json", "trem-l-2712-t13.json", "trem-m-2712-t13.json", "trem-o-2712-t13.json", "trem-p-2712-t13.json", "trem-q-2712-t13.json", "trem-s-2712-t13.json", "trem-t-2712-t13.json", "trem-v-2812-t13.json", "diaria-2812-t13.json", "trem-w-2812-t13.json", "trem-x-2812-t13.json", "trem-y-2812-t13.json", "travaescritoresvirada-t13.json", "trem-y2-2812-t13.json", "trem-y3-2812-t13.json", "trem-y4-2812-t13.json", "trem-y5-2812-t13.json", "trem-y6-2812-t13.json", "trem-z-2812-t13.json", "trem-z3-2812-t13.json", "trem-z4-2812-t13.json", "trem-aa-2912-t13.json"] as const;
 const T13_CONVERSAO = buildT13Contract(contractPaths.t13Base, contractPaths.t13History, contractPaths.t13Changes, {
   exceto: [...T13_EVENTOS_APOS_CONVERSAO],
 });
@@ -1730,7 +1730,7 @@ const NOVAS_B_FROTA_TRACCAR_KM: ReadonlyMap<string, string> = new Map([
 ]);
 
 const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
-  [k("L2", "src/modules/subscription-billing/outbox/channel.runtime.ts", "new PrismaPatioChargeRepository(prisma)", "CRU", "×1"), "STRIBASE: composição autorizada do job, cujo repositório abre withTenantRls para a organização."],
+  [k("L2", "src/modules/subscription-billing/outbox/channel.runtime.ts", "new PrismaPatioChargeRepository(prisma)", "PARAMETRO(prisma)", "×1"), "STRIBASE: composição autorizada do job, cujo repositório abre withTenantRls para a organização."],
   [k("L1", "src/modules/impound-payments/patio-charge.prisma.ts", "PrismaPatioChargeRepository.#claim", "tx", "RAW-SQL($executeRaw)", "patio_charge_outbox", "PARAMETRO(tx)", "×1"), "STRIBASE: expiração e despacho do pátio com filtro por organização no contexto da transação."],
   [k("L1", "src/modules/impound-payments/patio-charge.prisma.ts", "PrismaPatioChargeRepository.#claim", "tx", "RAW-SQL($queryRaw)", "patio_charge_outbox", "PARAMETRO(tx)", "×1"), "STRIBASE: expiração e despacho do pátio com filtro por organização no contexto da transação."],
   [k("L1", "src/modules/impound-payments/impound-payment-prisma.repository.ts", "-.prismaExpiryScope", "tx.impoundPaymentIntent", "impoundPaymentIntent.findFirst", "impound_payment_intents", "PARAMETRO(tx)", "×1"), "STRIBASE: expiração e despacho do pátio com filtro por organização no contexto da transação."],
@@ -1841,8 +1841,8 @@ const NOVAS_APOS_CONVERSAO: ReadonlyMap<string, string> = new Map([
     "B-LEG-M03-CONFERENCIA-PERIODO F2: lê o processo por tenant_id e id (FOR UPDATE no registro); entrada register (l.437, withTenantRlsBudget) e entrada review (l.441, withTenantRls). Outra organização dá 404: teste \"isolamento por organizacao e patio\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
   ],
   [
-    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.readQueueTx", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx)", "×3"),
-    "B-LEG-M03-CONFERENCIA-PERIODO F2: três consultas da fila sobre queueBaseSql, que filtra ip.tenant_id do ator e casa todo JOIN por tenant_id (fragmentos Prisma.sql, por isso OPACO); entrada queue (l.445, withTenantRls). Testes \"isolamento por organizacao e patio\" e \"fila e revisao\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
+    k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.readQueueTx", "tx", "RAW-SQL($queryRaw) OPACO", "?", "PARAMETRO(tx)", "×1"),
+    "B-LEG-M03-CONFERENCIA-PERIODO F2: a consulta da fila sobre queueBaseSql filtra ip.tenant_id do ator e casa todo JOIN por tenant_id (fragmentos Prisma.sql, por isso OPACO); entrada queue (withTenantRls). Testes \"isolamento por organizacao e patio\" e \"fila e revisao\" em tests/b-leg-m03-conferencia-registro-db.test.ts (papel NOSUPERUSER NOBYPASSRLS).",
   ],
   [
     k("L1", "src/modules/release/legacy-billed-period-check-prisma.repository.ts", "-.readReviewTx", "tx.legacyBilledPeriodCheck", "legacyBilledPeriodCheck.findMany", "legacy_billed_period_checks", "PARAMETRO(tx)", "×1"),

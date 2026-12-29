@@ -68,6 +68,11 @@ export type ListLatestFieldLocationsInput = {
   // ANTES do limite: filtrar depois esconderia gente do próprio pátio atrás de pontos mais recentes de
   // quem está fora. Ausente (`undefined`) = sem filtro (chamadas internas do repositório/ingestão).
   readonly operatorUserIds?: readonly string[];
+  // B-J5 (D-DONO-2212-CARRO-NO-MAPA-SO-COM-RASTREAMENTO): filtro de fontes na leitura do latest. Sem
+  // rastreamento contratado o serviço passa as fontes de app (`mobile`/`web`/`system`) e a consulta exclui a
+  // viatura (`traccar`) ANTES do `take` — assim o ponto do rastreador não aparece e nem ocupa a vaga do ponto
+  // do aplicativo (que, sem o filtro, ficaria escondido atrás de um ponto de rastreador mais novo).
+  readonly sources?: readonly FieldLocationStoredSource[];
 };
 
 export type ListFieldLocationHistoryInput = {

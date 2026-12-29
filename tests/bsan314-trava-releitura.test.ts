@@ -80,7 +80,7 @@ async function montar() {
   };
 
   const criarOsEmAtendimento = async (): Promise<string> => {
-    const os = await memoryService.create(gestao as never, { title: "Reboque leve" });
+    const os = await memoryService.create(gestao as never, { title: "Reboque leve", serviceDetails: { is_vehicle: false } });
     for (const status of ["assigned", "accepted", "on_route", "on_site", "in_progress"]) await situacaoDoArnes(os.id, status);
     return os.id;
   };

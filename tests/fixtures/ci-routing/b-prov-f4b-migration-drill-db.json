@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-prov-f4b-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Consulta a definição e o estado da FK de provedor fiscal depois das migrações."
+}

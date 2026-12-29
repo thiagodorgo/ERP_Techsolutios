@@ -5,10 +5,10 @@ import { Link } from "react-router-dom";
 import { DenseTable } from "../../../../components/dense-list";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { KpiStatCard, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Chip, Modal } from "../../../../components/ui";
-import { auctionIncludeErrorMessage, auctionReasonLabel, formatMoney } from "../auction.adapter";
+import { Chip, Modal, Select } from "../../../../components/ui";
+import { auctionIncludeErrorMessage, auctionReasonLabel, formatMoney, getClassificationLabel } from "../auction.adapter";
 import { addAuctionLots, AuctionActionError, AUCTION_LOTS_PER_REQUEST, previewAuctionLots } from "../auction.service";
-import type { AddLotsSummary, AuctionApiContext, EligibleVehicle } from "../auction.types";
+import type { AddLotsSummary, AuctionApiContext, AuctionClassification, EligibleVehicle } from "../auction.types";
 import { useEligibleVehicles } from "../useEligibleVehicles";
 
 // B-LEG-M06-02 (P3, tela) — "Incluir veículos": quem pode entrar, quem não pode e por quê. A tela não decide a
@@ -16,6 +16,7 @@ import { useEligibleVehicles } from "../useEligibleVehicles";
 
 type Group = "aptos" | "faltando" | "prazo";
 
+const CLASSIFICATIONS: readonly AuctionClassification[] = ["CONSERVED", "SCRAP", "UNRECOVERABLE"];
 const DEADLINE = "deadline_not_reached";
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const day = (iso: string | null) => (iso ? iso.slice(0, 10).split("-").reverse().join("/") : "—");
@@ -33,6 +34,7 @@ export function IncluirVeiculosModal({ context, eventId, eventName, onClose, onI
   const [plate, setPlate] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [classification, setClassification] = useState<AuctionClassification | "">("");
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<{ readonly message: string; readonly vehicles: readonly string[] } | null>(null);
   const [result, setResult] = useState<AddLotsSummary | null>(null);
@@ -70,11 +72,11 @@ export function IncluirVeiculosModal({ context, eventId, eventName, onClose, onI
   };
 
   const include = async () => {
-    if (busy || chosen.length === 0) return;
+    if (busy || chosen.length === 0 || status !== "ready" || !classification) return;
     setBusy(true);
     setRefusal(null);
     try {
-      setResult(await addAuctionLots(context, eventId, chosen.map((vehicle) => vehicle.processId)));
+      setResult(await addAuctionLots(context, eventId, chosen.map((vehicle) => vehicle.processId), classification));
       onIncluded();
     } catch (error) {
       const failure = error instanceof AuctionActionError ? error : null;
@@ -218,12 +220,25 @@ export function IncluirVeiculosModal({ context, eventId, eventName, onClose, onI
                 </div>
               </>
             )}
+            {chosen.length > 0 && status === "ready" ? (
+              <Select
+                label="Classificação dos lotes"
+                aria-label="Classificação dos lotes"
+                required
+                disabled={busy}
+                value={classification}
+                onChange={(event) => setClassification(CLASSIFICATIONS.find((value) => value === event.target.value) ?? "")}
+              >
+                <option value="">Selecione</option>
+                {CLASSIFICATIONS.map((value) => <option key={value} value={value}>{getClassificationLabel(value)}</option>)}
+              </Select>
+            ) : null}
             <div className="leiloes-form__footer">
               {selection !== null ? (
                 <SelectedLotsBalance key={selection} context={context} eventId={eventId} selection={selection} />
               ) : null}
               <button type="button" className="pat-btn" disabled={busy} onClick={onClose}>Fechar</button>
-              <button type="button" className="pat-btn pat-btn--primary" disabled={busy || chosen.length === 0 || status !== "ready"} onClick={() => void include()}>
+              <button type="button" className="pat-btn pat-btn--primary" disabled={busy || chosen.length === 0 || status !== "ready" || !classification} onClick={() => void include()}>
                 {busy ? "Incluindo…" : chosen.length > 0 ? `Incluir ${plural(chosen.length, "veículo", "veículos")}` : "Incluir"}
               </button>
             </div>

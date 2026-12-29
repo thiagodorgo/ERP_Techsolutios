@@ -1,7 +1,8 @@
+import type { ReactNode } from "react";
 import { DenseTable, type DenseColumn } from "../../../components/dense-list";
 import { DetailProp } from "../../../components/patterns";
 import { Badge, Button } from "../../../components/ui";
-import { formatErpInstant, LEGACY_HOLD_SEVERITY_LABELS, LEGACY_HOLD_STATE_LABELS, legacyHoldIssueLabel, legacyHoldReasonLabel } from "../legacy-archive.labels";
+import { formatErpInstant, isTestIssue, LEGACY_HOLD_SEVERITY_LABELS, LEGACY_HOLD_STATE_LABELS, legacyHoldIssueLabel, legacyHoldReasonLabel } from "../legacy-archive.labels";
 import type { LegacyImportIssue } from "../legacy-archive.types";
 
 export type LegacyHoldDecision = "resolved" | "accepted";
@@ -18,12 +19,15 @@ export function LegacyHoldDetail({
   onDecide,
   onOpenArchive,
   canOpenArchive,
+  renderAudit,
 }: {
   readonly issue: LegacyImportIssue;
   readonly canResolve: boolean;
   readonly onDecide: (issue: LegacyImportIssue, decision: LegacyHoldDecision) => void;
   readonly onOpenArchive?: (issue: LegacyImportIssue) => void;
   readonly canOpenArchive?: (issue: LegacyImportIssue) => boolean;
+  /** Ligação para a auditoria de quem decidiu; a página só a passa a quem pode ver auditoria. */
+  readonly renderAudit?: (issue: LegacyImportIssue) => ReactNode;
 }) {
   const archiveLinkAvailable =
     onOpenArchive !== undefined && canOpenArchive !== undefined && issue.archiveRecordId !== null && canOpenArchive(issue);
@@ -36,8 +40,10 @@ export function LegacyHoldDetail({
         </div>
         <div className="pat-ab-detail-col">
           <DetailProp label="Criada em">{formatErpInstant(issue.createdAt)}</DetailProp>
+          {isTestIssue(issue.issueCode) ? <DetailProp label="Marca">Teste — preservado e fora dos totais</DetailProp> : null}
           <DetailProp label="Decisão">{issue.resolutionNote ?? "—"}</DetailProp>
           {issue.resolvedAt ? <DetailProp label="Decidida em">{formatErpInstant(issue.resolvedAt)}</DetailProp> : null}
+          {issue.state !== "open" && renderAudit ? <DetailProp label="Auditoria">{renderAudit(issue)}</DetailProp> : null}
         </div>
       </div>
       {archiveLinkAvailable || (issue.state === "open" && canResolve) ? (
@@ -73,19 +79,29 @@ export function LegacyHoldsTable({
   onDecide,
   onOpenArchive,
   canOpenArchive,
+  renderAudit,
 }: {
   readonly issues: readonly LegacyImportIssue[];
   readonly expandedId: string | null;
   readonly onToggle: (issue: LegacyImportIssue) => void;
-  readonly canResolve: boolean;
+  readonly canResolve: (issue: LegacyImportIssue) => boolean;
   readonly onDecide: (issue: LegacyImportIssue, decision: LegacyHoldDecision) => void;
   /** F5 — o vínculo ao arquivo pelo ID opaco; `canOpenArchive` é o predicado de leitura da página (rota do servidor). */
   readonly onOpenArchive?: (issue: LegacyImportIssue) => void;
   readonly canOpenArchive?: (issue: LegacyImportIssue) => boolean;
+  readonly renderAudit?: (issue: LegacyImportIssue) => ReactNode;
 }) {
   const columns: DenseColumn<LegacyImportIssue>[] = [
     { key: "sourceTable", header: "Origem", render: (issue) => <strong>{issue.sourceTable}</strong> },
-    { key: "issueCode", header: "Ocorrência", render: (issue) => legacyHoldIssueLabel(issue.issueCode) },
+    {
+      key: "issueCode",
+      header: "Ocorrência",
+      render: (issue) => (
+        <>
+          {legacyHoldIssueLabel(issue.issueCode)} {isTestIssue(issue.issueCode) ? <Badge tone="info">Teste</Badge> : null}
+        </>
+      ),
+    },
     {
       key: "severity",
       header: "Gravidade",
@@ -114,7 +130,7 @@ export function LegacyHoldsTable({
       onRowClick={onToggle}
       expandedKey={expandedId}
       renderDetail={(issue) => (
-        <LegacyHoldDetail issue={issue} canResolve={canResolve} onDecide={onDecide} onOpenArchive={onOpenArchive} canOpenArchive={canOpenArchive} />
+        <LegacyHoldDetail issue={issue} canResolve={canResolve(issue)} onDecide={onDecide} onOpenArchive={onOpenArchive} canOpenArchive={canOpenArchive} renderAudit={renderAudit} />
       )}
       cellTitle={(issue, columnKey) => (columnKey === "issueCode" ? (issue.sourceTable === "veiculos" ? legacyHoldReasonLabel(issue.reason) : issue.reason) : undefined)}
     />

@@ -1,7 +1,9 @@
 import { Plus } from "lucide-react";
 import { type CSSProperties, type FormEvent, type ReactNode, useState } from "react";
 
+import { AddressSuggestInput } from "../../../components/patterns/AddressSuggestInput";
 import { CepField, useCepFill } from "../../../components/patterns/CepField";
+import { ChoiceField } from "../../../components/patterns/ChoiceField";
 import { Alert, Button, Card, Input, Select } from "../../../components/ui";
 import { CustomerFormModal } from "../../registry/customers/components/CustomerFormModal";
 import { ServiceFormModal } from "../../registry/service-catalog/components/ServiceFormModal";
@@ -12,6 +14,7 @@ import { buildRegistryLinksPayload, buildServiceDetails, getWorkOrderPriorityLab
 import { useRegistryLinkOptions } from "../useRegistryLinkOptions";
 import { useWorkOrderYardOptions, type WorkOrderYardChoice } from "../useWorkOrderYardOptions";
 import type { VehicleOption } from "../vehicle-options.service";
+import { resolveIsVehicle, VEHICLE_ANSWER_REQUIRED, VEHICLE_OPTIONS, VEHICLE_QUESTION, vehicleFormError, type VehicleAnswer } from "../work-order-vehicle";
 import type { CreateWorkOrderOutcome } from "../work-orders-create.handlers";
 import { WORK_ORDER_PRIORITIES, type WorkOrderCreatePayload } from "../work-orders.types";
 
@@ -46,6 +49,8 @@ type FormState = {
   readonly vehicleId: string;
   readonly teamId: string;
   readonly serviceCatalogId: string;
+  /** Resposta à pergunta de serviço de veículo; vazia quando o cadastro já diz ou ninguém respondeu. */
+  readonly vehicleAnswer: VehicleAnswer;
   // Ω3F-2b — destino (#24, revelado quando o tipo exige) + campos dinâmicos por tipo (#23).
   readonly destinationAddress: string;
   readonly destinationCity: string;
@@ -84,6 +89,7 @@ const initialState: FormState = {
   vehicleId: "",
   teamId: "",
   serviceCatalogId: "",
+  vehicleAnswer: "",
   destinationAddress: "",
   destinationCity: "",
   destinationState: "",
@@ -234,7 +240,11 @@ export function WorkOrderForm({
   const requiresDestination = selectedService?.requiresDestination ?? false;
   const serviceType = selectedService?.serviceType ?? null;
   const opensCustody = Boolean(selectedService?.custodyProfileId);
-  const requiresVehicle = serviceType === "reboque" || opensCustody || !serviceType;
+  // O cadastro do serviço manda; sem resposta dele (ou sem serviço), a tela pergunta.
+  const declaredVehicle = selectedService?.isVehicleService ?? null;
+  const isVehicle = resolveIsVehicle(declaredVehicle, state.vehicleAnswer);
+  const requiresVehicle = isVehicle !== false && (serviceType === "reboque" || opensCustody || !serviceType);
+  const showsPlateCard = isVehicle === true || (isVehicle !== false && (showsVehiclePlateField(serviceType) || (opensCustody && serviceType === "residencial")));
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -243,6 +253,8 @@ export function WorkOrderForm({
     if ((state.requestSource === "whatsapp" || state.requestSource === "telefone") && !state.requesterPhone.trim()) nextErrors.push("Informe o telefone de quem pediu.");
     if (state.requestSource === "outro" && !state.requestSourceDescription.trim()) nextErrors.push("Descreva a origem do chamado.");
     if (requiresVehicle && ((!customerLinked && !state.customerName.trim()) || !state.detailPlate.trim() || !state.detailVehicle.trim() || !state.detailColor.trim())) nextErrors.push("Informe proprietário, placa, modelo e cor.");
+    const vehicleError = vehicleFormError(isVehicle, state.detailPlate);
+    if (vehicleError && (isVehicle === undefined || !requiresVehicle)) nextErrors.push(vehicleError);
     const missingYard = yard.yardId ? null : WORK_ORDER_YARD_REQUIRED_MESSAGE;
     setYardError(missingYard);
     if (missingYard) nextErrors.unshift(missingYard); // OS-PATIO-CRIA:tela
@@ -250,7 +262,11 @@ export function WorkOrderForm({
     if (nextErrors.length > 0) return;
 
     // Campos dinâmicos por tipo (#23): só as chaves do tipo selecionado, só valores preenchidos.
-    const serviceDetails = buildServiceDetails(serviceDetailsInputFor(serviceType, state, requiresVehicle));
+    const fields = serviceDetailsInputFor(serviceType, state, requiresVehicle);
+    if (isVehicle === false) delete fields.plate;
+    if (isVehicle) fields.plate = state.detailPlate;
+    const filled = buildServiceDetails(fields);
+    const serviceDetails = declaredVehicle === null && isVehicle !== undefined ? { ...filled, is_vehicle: isVehicle } : filled;
 
     const outcome = await onSubmit({
       yard_id: yard.yardId || undefined,
@@ -394,7 +410,7 @@ export function WorkOrderForm({
                 <Select
                   label="Serviço"
                   value={state.serviceCatalogId}
-                  onChange={(event) => setState({ ...state, serviceCatalogId: event.target.value })}
+                  onChange={(event) => setState({ ...state, serviceCatalogId: event.target.value, vehicleAnswer: "" })}
                 >
                   <option value="">Sem serviço</option>
                   {services.map((service) => (
@@ -402,6 +418,17 @@ export function WorkOrderForm({
                   ))}
                 </Select>
               </QuickCreateField>
+              {declaredVehicle === null ? (
+                <ChoiceField
+                  id="work-order-is-vehicle"
+                  legend={VEHICLE_QUESTION}
+                  name="work-order-is-vehicle"
+                  value={state.vehicleAnswer}
+                  options={VEHICLE_OPTIONS}
+                  onChange={(value) => setState({ ...state, vehicleAnswer: value as VehicleAnswer })}
+                  error={errors.includes(VEHICLE_ANSWER_REQUIRED) && state.vehicleAnswer === "" ? VEHICLE_ANSWER_REQUIRED : undefined}
+                />
+              ) : null}
             </div>
           </Card>
           <Card title="Cliente">
@@ -436,7 +463,7 @@ export function WorkOrderForm({
           </Card>
           <Card title="Origem do atendimento">
             <div className="form-section">
-              <Input label="Endereço de origem" value={state.serviceAddress} onChange={(event) => setState({ ...state, serviceAddress: event.target.value })} />
+              <AddressSuggestInput suggest={can("geographic:read")} context={context} label="Endereço de origem" value={state.serviceAddress} onChange={(next) => setState((current) => ({ ...current, serviceAddress: next }))} />
               <Input label="Cidade" value={state.serviceCity} onChange={(event) => setState({ ...state, serviceCity: event.target.value })} />
               <Input label="Estado" value={state.serviceState} onChange={(event) => setState({ ...state, serviceState: event.target.value })} maxLength={2} />
               <CepField
@@ -455,7 +482,7 @@ export function WorkOrderForm({
           {requiresDestination ? (
             <Card title="Destino do reboque">
               <div className="form-section">
-                <Input label="Endereço de destino" value={state.destinationAddress} onChange={(event) => setState({ ...state, destinationAddress: event.target.value })} />
+                <AddressSuggestInput suggest={can("geographic:read")} context={context} label="Endereço de destino" value={state.destinationAddress} onChange={(next) => setState((current) => ({ ...current, destinationAddress: next }))} />
                 <Input label="Cidade" value={state.destinationCity} onChange={(event) => setState({ ...state, destinationCity: event.target.value })} />
                 <Input label="Estado" value={state.destinationState} onChange={(event) => setState({ ...state, destinationState: event.target.value })} maxLength={2} />
                 <CepField
@@ -474,18 +501,19 @@ export function WorkOrderForm({
           {serviceType === "socorro" ? (
             <Card title="Detalhes do socorro">
               <div className="form-section">
-                <Input label="Placa do veículo" value={state.detailPlate} onChange={(event) => setState({ ...state, detailPlate: event.target.value })} maxLength={10} />
+                {isVehicle === false ? null : <Input label={isVehicle ? "Placa do veículo *" : "Placa do veículo"} aria-required={isVehicle || undefined} value={state.detailPlate} onChange={(event) => setState({ ...state, detailPlate: event.target.value })} maxLength={10} />}
                 <Input label="Veículo" value={state.detailVehicle} onChange={(event) => setState({ ...state, detailVehicle: event.target.value })} />
                 <Input label="Cor" value={state.detailColor} onChange={(event) => setState({ ...state, detailColor: event.target.value })} maxLength={30} />
               </div>
             </Card>
           ) : null}
           {/* B-SAN3-26 — a placa do veículo atendido nos tipos sem cartão próprio (reboque, outro, sem tipo, sem serviço). */}
-          {(showsVehiclePlateField(serviceType) || (opensCustody && serviceType === "residencial")) && serviceType !== "socorro" ? (
+          {showsPlateCard && serviceType !== "socorro" ? (
             <Card title="Veículo atendido">
               <div className="form-section">
                 <Input
-                  label="Placa do veículo"
+                  label={isVehicle ? "Placa do veículo *" : "Placa do veículo"}
+                  aria-required={isVehicle || undefined}
                   value={state.detailPlate}
                   onChange={(event) => setState({ ...state, detailPlate: event.target.value })}
                   maxLength={10}

@@ -22,6 +22,8 @@ export type FinanceState = {
   // B-LEG-M12-08bc — o link do cadastro (`?classification=…&classification_id=…`) e o bloco "Sem centro de custo".
   readonly classification?: { readonly type: string; readonly id: string } | null;
   readonly withoutCostCenter?: boolean;
+  /** Cartão "Frota": contas a pagar que nasceram na Frota. */
+  readonly fleet?: boolean;
 };
 
 export type ClassificationFilterKind = "costCenter" | "origin" | "history" | "invalid";
@@ -63,6 +65,7 @@ export function readFinanceState(search: string): FinanceState {
     target,
     ...(type !== null || classificationId !== null ? { classification: { type: type ?? "", id: classificationId ?? "" } } : {}),
     ...(params.get("sem_centro") === "1" ? { withoutCostCenter: true } : {}),
+    ...(params.get("origem") === "frota" ? { fleet: true } : {}),
   };
 }
 
@@ -106,6 +109,7 @@ export function financeStateSearch(state: FinanceState): string {
   if (state.classification) params.set("classification", state.classification.type);
   if (state.classification) params.set("classification_id", state.classification.id);
   if (state.withoutCostCenter) params.set("sem_centro", "1");
+  if (state.fleet) params.set("origem", "frota");
   return `?${params}`;
 }
 

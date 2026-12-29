@@ -416,7 +416,7 @@ test("veículo liberado: a data e o comprovante aparecem ao reabrir a ficha, nas
   resetNet({ release: EXITED });
   for (const appearance of ["A", "B", "C"] as const) {
     const view = await mount({ appearance });
-    if (appearance === "B") await press(elements(view.container, (el) => el.getAttribute("role") === "tab" && text(el).includes("Débitos e liberação"))[0]);
+    if (appearance === "B") await press(elements(view.container, (el) => el.getAttribute("role") === "tab" && text(el) === "Liberação")[0]);
     if (appearance === "C") await press(elements(view.container, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === "liberacao")[0]);
     assert.match(text(view.container), /Restituição definitiva concluída em 05\/10\/2026/, appearance);
     assert.ok(byAria(view.container, RECEIPT), appearance);

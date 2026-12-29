@@ -336,7 +336,7 @@ test("[RN-BAIXA-06] manutenção: item ESTOQUE baixa; service/product NÃO baixa
   const actor = actorFor(randomUUID());
   const itemId = await seedItem(inventory, actor, { sku: "PECA-8", isFuel: false, saldo: 20 });
 
-  const order = await maintenance.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "Troca de peça." });
+  const order = await maintenance.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Troca de peça." });
 
   // SERVIÇO com stock_item_id → NÃO baixa (item_type != stock).
   await maintenance.addItem(actor, order.id, {
@@ -373,7 +373,7 @@ test("[RN-BAIXA-07] manutenção: editar quantity de item ESTOQUE com EXIT ativo
   const { inventory, maintenance } = buildHarness();
   const actor = actorFor(randomUUID());
   const itemId = await seedItem(inventory, actor, { sku: "PECA-9", isFuel: false, saldo: 20 });
-  const order = await maintenance.create(actor, { vehicle_id: VEHICLE_V, type: "corretiva", description: "Peça." });
+  const order = await maintenance.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Peça." });
 
   const stockItem = await maintenance.addItem(actor, order.id, {
     item_type: "stock",

@@ -40,7 +40,7 @@ type Corpo = Record<string, unknown>;
 type Pedido = { readonly rota: string; readonly corpo: Corpo; readonly token?: string };
 /** `monta` devolve um pedido COMPLETO novo (dependências frescas); `campos` diz o que sai do corpo em cada campo. */
 /** Sai do corpo (chaves; lista vazia = a rota não recebe o campo) ou, para o campo que vem no endereço, troca-se o id. */
-type Retirada = readonly string[] | "no-endereco" | "repetir-controle";
+type Retirada = readonly string[] | "no-endereco" | "repetir-controle" | "lot-number-gerado";
 type Caso = { readonly monta: () => Promise<Pedido>; readonly campos: Record<string, Retirada> };
 
 let server: Server;
@@ -156,7 +156,7 @@ const filialDoPrestador = async () => {
 };
 const prestador = async () => cria("/suppliers", { name: `Prestador ${n()}`, document: cnpj(), phone: "11999990000", accessScopes: [{ type: "BRANCH", resourceId: await filialDoPrestador() }] });
 const tabela = () => cria("/price-tables", { name: `Tabela ${n()}`, currency: "BRL", valid_from: "2027-01-01", valid_to: "2027-12-31", scope: "PRIVATE_CONTRACT" });
-const servico = () => cria("/service-catalog", { name: `Serviço ${n()}`, category: "towing", service_type: "tow", pricing_mode: "on_estimate", is_vehicle_service: false });
+const servico = (isVehicleService = false) => cria("/service-catalog", { name: `Serviço ${n()}`, category: "towing", service_type: "tow", pricing_mode: "on_estimate", is_vehicle_service: isVehicleService });
 const empresaParte = () => cria("/parties", { kind: "COMPANY", document_type: "CNPJ", display_name: `Empresa ${n()}`, document: cnpj(), contacts: [{ kind: "PHONE", source: "OPERATOR", phone: "11999990000" }] });
 const conta = () => cria("/financial-accounts", { name: `Conta ${n()}`, kind: "cash" });
 
@@ -359,7 +359,7 @@ const CASOS: Record<string, Caso> = {
   serviceQuote: {
     monta: async () => ({
       rota: "/service-quotes",
-      corpo: { ...completeQuoteFields(await patio()), service_catalog_id: await servico(), price_source: "manual", unit_price: 50 },
+      corpo: { ...completeQuoteFields(await patio()), service_catalog_id: await servico(true), price_source: "manual", unit_price: 50 },
     }),
     campos: {
       vehicle_plate: ["vehicle_plate"], vehicle_model: ["vehicle_model"], vehicle_color: ["vehicle_color"],
@@ -399,7 +399,7 @@ const CASOS: Record<string, Caso> = {
     campos: { driver_or_responsible: ["driverId"] },
   },
   damage: {
-    monta: async () => ({ rota: "/damages", corpo: { vehicleId: await veiculo(), data: "2026-01-10", gravidade: "leve", descricao: "Avaria", occurredAt: "2026-01-10T10:00:00.000Z", description: "Avaria", responsibleOperatorProfileId: await cria("/operator-profiles", { user_id: uuid(), full_name: "Pessoa Operadora", phone: "11999990000" }), workOrderId: await cria("/work-orders", { title: `OS ${n()}`, yard_id: await patio() }) } }),
+    monta: async () => ({ rota: "/damages", corpo: { vehicleId: await veiculo(), data: "2026-01-10", gravidade: "leve", descricao: "Avaria", occurredAt: "2026-01-10T10:00:00.000Z", description: "Avaria", responsibleOperatorProfileId: await cria("/operator-profiles", { user_id: uuid(), full_name: "Pessoa Operadora", phone: "11999990000" }), workOrderId: await cria("/work-orders", { service_details: { is_vehicle: false }, title: `OS ${n()}`, yard_id: await patio() }) } }),
     campos: { responsible: ["responsibleOperatorProfileId"], work_order_id: ["workOrderId"] },
   },
   fuelLog: {
@@ -437,7 +437,7 @@ const CASOS: Record<string, Caso> = {
       return { rota: `/auction-events/${evento}/lots`, corpo: { process_id: processId, classification: "CONSERVED" } };
     },
     // O número do lote não é recebido pela rota.
-    campos: { event_id: "no-endereco", number: [], classification: ["classification"] },
+    campos: { event_id: "no-endereco", number: "lot-number-gerado", classification: ["classification"] },
   },
   impoundProcess: {
     monta: async () => ({
@@ -494,6 +494,10 @@ for (const [cadastro, caso] of Object.entries(CASOS)) {
     for (const campo of entrada.exige as string[]) {
       const chaves = caso.campos[campo];
       if (!chaves) continue;
+      if (chaves === "lot-number-gerado") {
+        assert.match(controle.data?.lot_number, /^\d{3,}$/, controle.texto);
+        continue;
+      }
       const pedido = await caso.monta();
       let rota = pedido.rota;
       if (chaves === "repetir-controle") {

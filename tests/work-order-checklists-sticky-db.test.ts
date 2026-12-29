@@ -36,7 +36,7 @@ if (!connectionString) {
 
   test("[sticky no banco] o create grava ordem + conjunto + espelho na MESMA transação", async () => {
     await comCenario(connection, async ({ client, service, actor, cenario }) => {
-      const workOrder = await service.create(actor, { title: "Guincho com regra" });
+      const workOrder = await service.create(actor, { service_details: { is_vehicle: false }, title: "Guincho com regra" });
 
       const linhas = await linhasCruas(client, cenario.tenantId);
       assert.equal(linhas.length, 1, "a linha da junção existe no banco, não só no objeto devolvido");
@@ -54,7 +54,7 @@ if (!connectionString) {
     await comCenario(connection, async ({ client, service, actor, cenario }) => {
       // O par que alimenta a tela de comparação: um schema, duas execuções, um resumo de divergências.
       const workOrder = await service.create(actor, {
-        title: "Coleta e entrega do mesmo formulário",
+        service_details: { is_vehicle: false }, title: "Coleta e entrega do mesmo formulário",
         checklists: [
           { checklistId: cenario.templateColeta, role: "collection" },
           { checklistId: cenario.templateColeta, role: "delivery" },
@@ -82,7 +82,7 @@ if (!connectionString) {
 
   test("[proveniência] o CHECK do banco recusa `resolved` sem regra e `manual` com regra", async () => {
     await comCenario(connection, async ({ client, service, actor, cenario }) => {
-      const workOrder = await service.create(actor, { title: "Proveniência", checklists: [] });
+      const workOrder = await service.create(actor, { service_details: { is_vehicle: false }, title: "Proveniência", checklists: [] });
 
       await assert.rejects(
         inserirLinhaCrua(client, {
@@ -144,7 +144,7 @@ if (!connectionString) {
   test("[remoção soft] a linha retirada guarda quem/quando/por quê e LIBERA o par para voltar depois", async () => {
     await comCenario(connection, async ({ client, service, actor, cenario }) => {
       const workOrder = await service.create(actor, {
-        title: "Retirada e volta",
+        service_details: { is_vehicle: false }, title: "Retirada e volta",
         checklists: [{ checklistId: cenario.templateColeta, role: "collection" }],
       });
 
@@ -171,7 +171,7 @@ if (!connectionString) {
   test("[ALTA 7a no banco] o campo antigo com 2 vistorias vivas é recusado e não deixa rastro", async () => {
     await comCenario(connection, async ({ client, service, actor, cenario }) => {
       const workOrder = await service.create(actor, {
-        title: "Duas vistorias",
+        service_details: { is_vehicle: false }, title: "Duas vistorias",
         checklists: [
           { checklistId: cenario.templateColeta, role: "collection" },
           { checklistId: cenario.templateEntrega, role: "delivery" },
@@ -198,7 +198,7 @@ if (!connectionString) {
   test("[ALTA 7b no banco] o duplicate copia o conjunto vivo com etapa e posição preservadas", async () => {
     await comCenario(connection, async ({ client, service, actor, cenario }) => {
       const source = await service.create(actor, {
-        title: "Origem",
+        service_details: { is_vehicle: false }, title: "Origem",
         checklists: [
           { checklistId: cenario.templateColeta, role: "collection" },
           { checklistId: cenario.templateEntrega, role: "delivery" },
@@ -232,7 +232,7 @@ if (!connectionString) {
   test("[isolamento] a junção é tenant-scoped: outra organização não enxerga nem altera o conjunto", async () => {
     await comCenario(connection, async ({ service, actor, cenario }) => {
       const workOrder = await service.create(actor, {
-        title: "Isolada",
+        service_details: { is_vehicle: false }, title: "Isolada",
         checklists: [{ checklistId: cenario.templateColeta, role: "collection" }],
       });
 

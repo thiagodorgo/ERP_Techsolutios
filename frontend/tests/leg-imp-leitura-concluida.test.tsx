@@ -5,6 +5,7 @@
 process.env.TZ = "America/Sao_Paulo";
 process.env.VITE_USE_MOCKS = "false";
 
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -47,7 +48,9 @@ const RECUSA: Reply = { status: 403, body: { error: { code: "FORBIDDEN", reason:
 const VAZIO = ok({ data: null, items: [] });
 
 let answer: (path: string) => Reply = () => VAZIO;
-globalThis.fetch = ((input: unknown) => {
+globalThis.fetch = ((input: unknown, init?: RequestInit) => {
+  const menuResponse = fixtureMenuResponse(input, init?.method);
+  if (menuResponse) return Promise.resolve(menuResponse);
   const reply = answer(String(input).replace(/^.*\/api\/v1/, "").replace(/\?.*$/, ""));
   if (reply === "pendente") return new Promise(() => {});
   return Promise.resolve(new Response(JSON.stringify(reply.body), { status: reply.status, headers: { "content-type": "application/json" } }));
@@ -58,7 +61,7 @@ const settle = () => act(async () => { for (let i = 0; i < 15; i += 1) await new
 async function naTela(permissions: readonly string[], node: ReactNode, confere: (corpo: MiniDomElement) => Promise<void>) {
   dom.storage.clear();
   printCalls = 0;
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["tenant_admin"], permissions: [...permissions] } } as typeof mockSession);
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-exemplo" }, user: { ...mockSession.user, roles: ["tenant_admin"], permissions: [...permissions] } } as typeof mockSession);
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({
     tenantId: "org-exemplo", tenantName: "Organização Exemplo", tenantStatus: "active", branchId: "filial-1", branchName: "Matriz",
     role: "Gestor Operacional", permissions, enabledModules: ["patios"], scope: "tenant",
@@ -141,13 +144,14 @@ test("dossiê: linha do tempo, integridade e histórico que falharam também tra
   }
 });
 
-test("dossiê: quem não pode ver os encargos imprime 'Sem acesso', nunca 'Nenhum encargo registrado'", async () => {
+test("dossiê: quem não pode ver os encargos imprime sem a seção de débitos, nunca 'Nenhum encargo registrado'", async () => {
   for (const [permissoes, resposta] of [[["impound:read"], VAZIO], [LEITURAS, RECUSA]] as const) {
     answer = servidorDoDossie({ "/charges/statement": resposta });
     await naTela(permissoes, dossie, async (corpo) => {
       assert.equal(travado(botao(corpo, IMPRIMIR_DOSSIE)), false, `a falta de acesso não é falha de leitura: ${aviso(corpo)}`);
       const papel = folha(corpo, "dossie-print__doc");
-      assert.match(papel, /Sem acesso à guia de débitos/);
+      assert.match(papel, /Identificação e origem/);
+      assert.doesNotMatch(papel, /guia de débitos/i, "B-LEG-M03-10 CA-05: sem acesso, a seção fica fora do papel");
       assert.doesNotMatch(papel, /Nenhum encargo registrado/);
     });
   }

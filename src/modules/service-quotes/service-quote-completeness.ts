@@ -1,7 +1,7 @@
 import type { QuoteCompletenessInput } from "./service-quote.types.js";
 
 export const QUOTE_REQUIRED_FIELDS = ["vehicle_plate", "vehicle_model", "vehicle_color", "owner_name", "yard_id", "origin", "destination"] as const;
-export type QuoteMissingField = (typeof QUOTE_REQUIRED_FIELDS)[number];
+export type QuoteMissingField = (typeof QUOTE_REQUIRED_FIELDS)[number] | "is_vehicle";
 
 function hasRealPlace(address?: string, latitude?: number, longitude?: number): boolean {
   return Boolean(address?.trim()) || (
@@ -11,11 +11,11 @@ function hasRealPlace(address?: string, latitude?: number, longitude?: number): 
   );
 }
 
-export function missingQuoteFields(quote: QuoteCompletenessInput): QuoteMissingField[] {
+export function missingQuoteFields(quote: QuoteCompletenessInput, isVehicle = true): QuoteMissingField[] {
   const present = [
-    Boolean(quote.vehiclePlate?.trim()),
-    Boolean(quote.vehicleModel?.trim()),
-    Boolean(quote.vehicleColor?.trim()),
+    !isVehicle || Boolean(quote.vehiclePlate?.trim()),
+    !isVehicle || Boolean(quote.vehicleModel?.trim()),
+    !isVehicle || Boolean(quote.vehicleColor?.trim()),
     Boolean(quote.ownerName?.trim()),
     Boolean(quote.yardId),
     hasRealPlace(quote.serviceAddress, quote.serviceLatitude, quote.serviceLongitude),

@@ -1,3 +1,4 @@
+import { fixtureMenuMetadata } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
@@ -70,7 +71,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const method = init?.method ?? "GET";
   const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Json) : null;
   calls.push({ method, path, query: url.searchParams, body });
-  if (path === "/navigation/menu") return answer([200, { data: [...(workOrdersModule ? [{ id: "operations.workOrders", label: "Ordens de Serviço", path: "/work-orders", icon: "Wrench", group: "operations", order: 220, status: "implemented", requiredPermissions: ["work_orders:read"], requiredModules: ["work_orders"] }] : []), ...(patiosModule ? [{ id: "patios.processes", label: "Processos", path: "/patios/processos", icon: "FileStack", group: "patios", order: 1, status: "implemented", requiredPermissions: ["impound:read"], requiredModules: ["patios"] }] : [])], metadata: { governedPaths: ["/work-orders"] } }]);
+  if (path === "/navigation/menu") return answer([200, { data: [...(workOrdersModule ? [{ id: "operations.workOrders", label: "Ordens de Serviço", path: "/work-orders", icon: "Wrench", group: "operations", order: 220, status: "implemented", requiredPermissions: ["work_orders:read"], requiredModules: ["work_orders"] }] : []), ...(patiosModule ? [{ id: "patios.processes", label: "Processos", path: "/patios/processos", icon: "FileStack", group: "patios", order: 1, status: "implemented", requiredPermissions: ["impound:read"], requiredModules: ["patios"] }] : [])], metadata: { ...fixtureMenuMetadata(), governedPaths: ["/work-orders"] } }]);
   if (path === "/impound-processes" && method === "POST") return answer(posts.shift() ?? [201, { data: { id: PID, status: "IN_REMOVAL", serviceOrderId: null, preentrySource: "RECEPTION_WEB" }, replayed: false, warnings: [] }]);
   if (path === "/impound-processes/entry-options") return answer([200, { data: { yards: [{ id: YARD, name: "Pátio Sintético" }], profiles: [{ id: PROFILE, name: "Convênio Sintético" }], vehicleTypes: [{ id: TYPE, name: "Automóvel" }] } }]);
   if (path === `/impound-processes/${PID}/service-order-link/options`) {
@@ -362,7 +363,7 @@ for (const scenario of [
     try {
       await click(m, scenario.label);
       assert.equal(elements(m.container, (el) => el.getAttribute("role") === "dialog").length, 1);
-      await act(async () => setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["manager"], permissions: ["impound:read", "platform:tenants:read"] } } as never));
+      await act(async () => setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: ORG }, user: { ...mockSession.user, roles: ["manager"], permissions: ["impound:read", "platform:tenants:read"] } } as never));
       await settle();
       assert.equal(elements(m.container, (el) => el.getAttribute("role") === "dialog").length, 0);
       assert.equal(buttons(m, scenario.label).length, 0);

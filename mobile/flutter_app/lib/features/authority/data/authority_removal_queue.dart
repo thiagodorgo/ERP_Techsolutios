@@ -93,7 +93,20 @@ class AuthorityRemovalQueue {
           ),
         );
       }
-      await store.saveQueue([...all, action, ...dependents]);
+      try {
+        await store.saveQueue([...all, action, ...dependents]);
+      } catch (_) {
+        // The queue write is atomic. Only blobs staged by this attempt lack
+        // an owner in the persisted queue.
+        for (final dependent in dependents) {
+          try {
+            await _blobStore.delete(dependent.payload['blob_ref'] as String);
+          } catch (_) {
+            // Keep the original write failure and attempt the other blobs.
+          }
+        }
+        rethrow;
+      }
       onPhotosNotSaved?.call(captured.length - dependents.length);
       return action;
     });

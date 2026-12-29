@@ -29,7 +29,7 @@ class AtendimentoConcluidoTela extends StatelessWidget {
   const AtendimentoConcluidoTela({
     required this.tipo,
     required this.codigoOs,
-    required this.finalizadoEm,
+    this.finalizadoEm,
     required this.servico,
     required this.cliente,
     this.veiculo,
@@ -45,12 +45,28 @@ class AtendimentoConcluidoTela extends StatelessWidget {
     this.onVerTempo,
     this.onVerFila,
     this.onTentarDeNovo,
+    this.avisos = const [],
+    this.pecas,
+    this.filaNoRodape = true,
+    this.minutosAtualizado = 2,
     super.key,
   });
 
+  /// Faixas e cartões do aparelho (erro, comissão sem valor), no topo.
+  final List<Widget> avisos;
+
+  /// Quantidade de peças usadas; nulo esconde a linha.
+  final String? pecas;
+
+  /// Falso: o "OK" continua no rodapé mesmo com o envio na fila.
+  final bool filaNoRodape;
+
+  /// Nulo: o aparelho não sabe quando atualizou, e a linha some.
+  final int? minutosAtualizado;
+
   final TipoAtendimento tipo;
   final String codigoOs;
-  final String finalizadoEm;
+  final String? finalizadoEm;
   final String servico;
   final String cliente;
   final CampoVeiculo? veiculo;
@@ -73,13 +89,6 @@ class AtendimentoConcluidoTela extends StatelessWidget {
     final enviando =
         situacao == CampoSituacao.fila || situacao == CampoSituacao.offline;
     final falha = situacao == CampoSituacao.falha;
-    final tomIcone = enviando
-        ? CampoTom.pendente
-        : (falha ? CampoTom.erro : CampoTom.sucesso);
-    final cores = campoTom(context, tomIcone);
-    final titulo = enviando
-        ? 'Concluído no aparelho'
-        : (falha ? 'Conclusão não aceita' : 'Atendimento concluído');
     final estimada = comissao == ComissaoSituacao.estimada || enviando || falha;
 
     Widget metrica(
@@ -91,14 +100,17 @@ class AtendimentoConcluidoTela extends StatelessWidget {
       VoidCallback? onTap,
     ) => Expanded(
       child: Semantics(
-        button: true,
+        button: onTap != null,
         label: semantica,
         excludeSemantics: true,
         child: InkWell(
-          onTap: onTap ?? () {},
+          onTap: onTap,
           borderRadius: BorderRadius.circular(12),
           child: CampoCartao(
-            margin: const EdgeInsets.symmetric(horizontal: 4),
+            // Sozinho, o cartão alinha com os demais.
+            margin: EdgeInsets.symmetric(
+              horizontal: distanciaKm != null && tempo != null ? 4 : 0,
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -107,7 +119,8 @@ class AtendimentoConcluidoTela extends StatelessWidget {
                     Icon(icone, size: 16),
                     const SizedBox(width: 6),
                     Expanded(child: Text(rotulo, style: t.labelMedium)),
-                    const Icon(Icons.chevron_right, size: 16),
+                    if (onTap != null)
+                      const Icon(Icons.chevron_right, size: 16),
                   ],
                 ),
                 Text(
@@ -124,35 +137,30 @@ class AtendimentoConcluidoTela extends StatelessWidget {
 
     return CampoTela(
       situacao: situacao,
-      cabecalho: CampoCabecalho(
-        titulo: titulo,
-        subtitulo: '$codigoOs · finalizado $finalizadoEm',
-        selo: CampoSelo(
-          tipo == TipoAtendimento.guincho ? 'Guincho' : 'Prestador',
-          CampoTom.informacao,
-        ),
-        iconeInicio: Container(
-          width: 40,
-          height: 40,
-          decoration: BoxDecoration(color: cores.fundo, shape: BoxShape.circle),
-          child: Icon(
-            enviando
-                ? Icons.pending_actions_outlined
-                : (falha ? Icons.error_outline : Icons.check),
-            color: cores.frente,
-          ),
-        ),
+      cabecalho: AtendimentoConcluidoCabecalho(
+        tipo: tipo,
+        codigoOs: codigoOs,
+        situacao: situacao,
+        finalizadoEm: finalizadoEm,
       ),
       rotuloCarregando: 'Carregando o resumo',
       onTentarDeNovo: onTentarDeNovo,
       onVerFila: onVerFila,
+      filaNoRodape: filaNoRodape,
       corpo: [
-        CampoTopoSituacao(
-          situacao: situacao,
-          textoSemRede:
-              'Sem conexão. A conclusão, as fotos e a assinatura ficam guardadas no aparelho e vão quando a internet voltar.',
-          textoDesatualizado: 'O valor da comissão pode ter mudado na central.',
-        ),
+        ...avisos,
+        if (minutosAtualizado != null ||
+            (situacao != CampoSituacao.normal &&
+                situacao != CampoSituacao.fila &&
+                situacao != CampoSituacao.falha))
+          CampoTopoSituacao(
+            minutos: minutosAtualizado ?? 0,
+            situacao: situacao,
+            textoSemRede:
+                'Sem conexão. A conclusão, as fotos e a assinatura ficam guardadas no aparelho e vão quando a internet voltar.',
+            textoDesatualizado:
+                'O valor da comissão pode ter mudado na central.',
+          ),
         if (falha)
           const CampoCartaoSituacao(
             tom: CampoTom.erro,
@@ -214,8 +222,12 @@ class AtendimentoConcluidoTela extends StatelessWidget {
                     Icons.schedule,
                     'Tempo',
                     tempo!,
-                    'porta a porta · detalhes',
-                    'Tempo $tempo porta a porta, ver detalhes',
+                    onVerTempo == null
+                        ? 'do atendimento'
+                        : 'porta a porta · detalhes',
+                    onVerTempo == null
+                        ? 'Tempo $tempo do atendimento'
+                        : 'Tempo $tempo porta a porta, ver detalhes',
                     onVerTempo,
                   ),
               ],
@@ -254,11 +266,18 @@ class AtendimentoConcluidoTela extends StatelessWidget {
                   rotulo: 'Equipamento',
                   valor: equipamento!,
                 ),
-              CampoInfoLinha(
-                icone: Icons.schedule,
-                rotulo: 'Finalizado em',
-                valor: finalizadoEm,
-              ),
+              if (pecas != null)
+                CampoInfoLinha(
+                  icone: Icons.inventory_2_outlined,
+                  rotulo: 'Peças usadas',
+                  valor: pecas!,
+                ),
+              if (finalizadoEm case final horario?)
+                CampoInfoLinha(
+                  icone: Icons.schedule,
+                  rotulo: 'Finalizado em',
+                  valor: horario,
+                ),
             ],
           ),
         ),
@@ -268,6 +287,57 @@ class AtendimentoConcluidoTela extends StatelessWidget {
             ? 'Pode seguir para a próxima OS: o envio acontece sozinho quando a internet voltar.'
             : null,
         botao: CampoBotaoPrincipal(rotulo: 'OK', onPressed: onOk ?? () {}),
+      ),
+    );
+  }
+}
+
+/// Cabeçalho aprovado, compartilhado pelo recibo e pelo envio da pré-entrada.
+class AtendimentoConcluidoCabecalho extends StatelessWidget {
+  const AtendimentoConcluidoCabecalho({
+    required this.tipo,
+    required this.codigoOs,
+    required this.situacao,
+    this.finalizadoEm,
+    super.key,
+  });
+
+  final TipoAtendimento tipo;
+  final String codigoOs;
+  final CampoSituacao situacao;
+  final String? finalizadoEm;
+
+  @override
+  Widget build(BuildContext context) {
+    final enviando =
+        situacao == CampoSituacao.fila || situacao == CampoSituacao.offline;
+    final falha = situacao == CampoSituacao.falha;
+    final tomIcone = enviando
+        ? CampoTom.pendente
+        : (falha ? CampoTom.erro : CampoTom.sucesso);
+    final cores = campoTom(context, tomIcone);
+    final titulo = enviando
+        ? 'Concluído no aparelho'
+        : (falha ? 'Conclusão não aceita' : 'Atendimento concluído');
+    return CampoCabecalho(
+      titulo: titulo,
+      subtitulo: finalizadoEm == null
+          ? codigoOs
+          : '$codigoOs · finalizado $finalizadoEm',
+      selo: CampoSelo(
+        tipo == TipoAtendimento.guincho ? 'Guincho' : 'Prestador',
+        CampoTom.informacao,
+      ),
+      iconeInicio: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(color: cores.fundo, shape: BoxShape.circle),
+        child: Icon(
+          enviando
+              ? Icons.pending_actions_outlined
+              : (falha ? Icons.error_outline : Icons.check),
+          color: cores.frente,
+        ),
       ),
     );
   }

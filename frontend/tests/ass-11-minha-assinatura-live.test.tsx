@@ -83,6 +83,10 @@ function installFetch(reply: Reply) {
   calls.length = 0;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const call: Call = { method: init?.method ?? "GET", url: String(input) };
+    if (call.method === "GET" && call.url.split("?")[0]?.endsWith("/api/v1/navigation/menu")) {
+      assert.doesNotMatch(call.url, /tenantId=/);
+      return json(200, { data: [], metadata: { allowedScreenPermissions: [] } });
+    }
     calls.push(call);
     if (call.method === "GET" && /\/api\/v1\/billing\/subscription$/.test(call.url)) return reply(call, calls.filter((c) => c.url === call.url).length);
     if (call.method === "GET" && /\/api\/v1\/billing\/subscription\/additional-services$/.test(call.url)) return json(200, { data: [] });

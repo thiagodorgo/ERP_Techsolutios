@@ -79,7 +79,9 @@ if (!connectionString) {
 
       // 2) Os papéis de sistema nascem do provisionamento do deploy, que tem de concordar com a migração.
       execFileSync(process.execPath, ["--import", "tsx", "scripts/provision-rbac.ts"], { cwd: root, env, stdio: "pipe", timeout: 900_000 });
-      assert.deepEqual(withKey(await pairs()), expected, "banco provisionado e catálogo concordam");
+      const provisioned = await pairs();
+      assert.deepEqual(withKey(provisioned), expected, "banco provisionado e catálogo concordam");
+      const before = provisioned.filter((pair) => !pair.endsWith(`|${KEY}`));
 
       // Volta ao estado de produção antes da migração (a retirada escrita nela) e um papel PRÓPRIO de organização homônimo.
       const tenantId = randomUUID();
@@ -88,8 +90,7 @@ if (!connectionString) {
       const rollback = SQL.split("\n").filter((line) => line.startsWith("--   ")).map((line) => line.slice(5)).join("\n");
       assert.match(rollback, /DELETE FROM role_permissions[\s\S]*DELETE FROM permissions/, "a volta atrás está escrita na migração");
       await client.query(rollback);
-      const before = await pairs();
-      assert.deepEqual([await keyRows(), withKey(before)], [0, []], "a volta atrás tira a chave e as concessões");
+      assert.deepEqual([await keyRows(), await pairs()], [0, before], "a volta atrás tira apenas a chave e suas concessões");
 
       // 3) Corte no meio: a falha antes do COMMIT não deixa nada.
       const cut = SQL.replace(/\nCOMMIT;/, "\nSELECT 1/0;\nCOMMIT;");
@@ -108,7 +109,8 @@ if (!connectionString) {
       }
 
       await client.query(rollback);
-      assert.deepEqual([await keyRows(), withKey(await pairs())], [0, []], "a volta atrás devolve o banco ao estado anterior");
+      assert.equal(await keyRows(), 0, "a volta atrás retira a chave criada pela migração");
+      assert.deepEqual(await pairs(), before, "a volta atrás preserva todas as concessões anteriores");
     } finally {
       if (connected) await client.end().catch(() => undefined);
       await rootAdmin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);

@@ -35,7 +35,7 @@ function actor(tenantId = randomUUID()): WorkOrderActorContext {
 }
 
 async function seedWorkOrder(service: WorkOrderService, ctx: WorkOrderActorContext, body: Record<string, unknown> = {}) {
-  return service.create(ctx, { title: "Chamado", priority: "high", serviceAddress: "Rua A, 100", ...body });
+  return service.create(ctx, { service_details: { is_vehicle: false }, title: "Chamado", priority: "high", serviceAddress: "Rua A, 100", ...body });
 }
 
 test("E1: geocode com sucesso persiste coordenada + fonte + geocoded_at", async () => {

@@ -1,27 +1,34 @@
-import { buildSidebarNav, computeHiddenNavPaths, YARD_CASH_PATH, YARD_CASH_PERMISSIONS } from "../../layouts/appSidebarNav";
-import { reportNavigationItem, type ReportNavigationSession } from "../../modules/navigation/report-navigation.access";
-import { tenantNavigation } from "../../navigation/tenantNavigation";
+import { buildSidebarNav, computeHiddenNavPaths } from "../../layouts/appSidebarNav";
+import type { ReportNavigationSession } from "../../modules/navigation/report-navigation.access";
+import { canOpenDestination } from "./route-access";
 
 // Destino navegável da paleta (Ctrl+K): rótulo PT-BR + rota real + grupo (seção) PT-BR.
-export type CommandDestination = { label: string; path: string; group: string };
+export type CommandDestination = {
+  label: string;
+  path: string;
+  group: string;
+  /** Item da tela aberta (ver `sources.ts`): abre por aqui em vez de navegar. */
+  open?: () => void;
+};
 
-// Mapa rota → permissões exigidas, extraído de tenantNavigation (a fonte RBAC do
-// front espelha a autoridade do backend). A paleta NUNCA fabrica destino: só usa
-// rotas que já existem na navegação.
-const PATH_PERMISSIONS: ReadonlyMap<string, readonly string[]> = new Map(
-  tenantNavigation.map((item) => [item.path, item.requiredPermissions ?? []]),
-);
-// Telas que exigem TODAS as chaves, como a rota delas.
-const PATH_ALL_PERMISSIONS: ReadonlyMap<string, readonly string[]> = new Map(
-  tenantNavigation.flatMap((item) => (item.requiredAllPermissions ? [[item.path, item.requiredAllPermissions] as const] : [])),
-);
+/** O que a pessoa abre entre os itens de um menu: a MESMA decisão para o menu lateral e para a busca. */
+export function openableNav<Group extends { readonly items: readonly { readonly path: string }[] }>(
+  groups: readonly Group[],
+  can: (permission: string) => boolean,
+  session?: ReportNavigationSession,
+): Group[] {
+  return groups
+    .map((group) => ({ ...group, items: group.items.filter((item) => canOpenDestination(item.path, { can, session })) }))
+    .filter((group) => group.items.length > 0);
+}
 
-// Os relatórios governados chegam filtrados pela sessão e pelo menu do servidor.
-// Os demais destinos conservam os filtros de permissão da paleta.
+// A busca só oferece o que está no menu da pessoa E cuja rota abre para ela (`route-access.ts`). Destino sem regra
+// conhecida não é oferecido (fail-closed, D-DONO-2912-BUSCA-SO-O-QUE-ENXERGA).
 export function buildCommandDestinations(
   roles: readonly string[],
   can: (permission: string) => boolean,
   reportSession?: ReportNavigationSession,
+  groupPanelOrganizations: number | null = null,
 ): CommandDestination[] {
   const seen = new Set<string>();
   const destinations: CommandDestination[] = [];
@@ -31,15 +38,9 @@ export function buildCommandDestinations(
     ? computeHiddenNavPaths(reportSession.menu.items, reportSession.menu.governedPaths, reportSession.permissions, reportSession.backendRoles)
     : new Set<string>();
 
-  for (const group of buildSidebarNav(roles, hidden, null, [], reportSession)) {
+  for (const group of openableNav(buildSidebarNav(roles, hidden, groupPanelOrganizations, [], reportSession), can, reportSession)) {
     for (const item of group.items) {
       if (seen.has(item.path)) continue;
-      if (!reportNavigationItem(item.path)) {
-        const required = PATH_PERMISSIONS.get(item.path);
-        if (required?.length && !required.some((permission) => can(permission))) continue;
-        if (!(PATH_ALL_PERMISSIONS.get(item.path) ?? []).every((permission) => can(permission))) continue;
-        if (item.path === YARD_CASH_PATH && !YARD_CASH_PERMISSIONS.every((permission) => can(permission))) continue;
-      }
       seen.add(item.path);
       destinations.push({ label: item.label, path: item.path, group: group.label });
     }
@@ -67,6 +68,12 @@ export function filterDestinations(
   const normalized = normalizeText(query);
   if (!normalized) return [...destinations];
   return destinations.filter((destination) => normalizeText(destination.label).includes(normalized));
+}
+
+/** Nomes usados por mais de um destino (ex.: "Acessos" em Administração e em Telemetria). */
+export function repeatedLabels(destinations: readonly CommandDestination[]): ReadonlySet<string> {
+  const seen = new Set<string>();
+  return new Set(destinations.filter(({ label }) => seen.size === seen.add(label).size).map(({ label }) => label));
 }
 
 // Detecta o atalho de abertura: Ctrl+K (Win/Linux) ou ⌘K (macOS).

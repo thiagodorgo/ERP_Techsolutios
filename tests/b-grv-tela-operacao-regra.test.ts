@@ -277,6 +277,51 @@ const CAIXA_DO_BALCAO = [
   "POST /api/v1/yard-cash-sessions/open",
 ];
 
+const TITULOS_POR_LADO = [
+  "GET /api/v1/financial-titles",
+  "GET /api/v1/financial-titles/:financialTitleId",
+  "GET /api/v1/financial-titles/next-document",
+  "POST /api/v1/financial-titles",
+  "POST /api/v1/financial-titles/:financialTitleId/pay",
+];
+
+test("T-TOP-02 títulos: um deny nominal preserva o portão da outra tela", async () => {
+  const telas = ["screen:finance.payables", "screen:finance.receivables"] as const;
+  for (const operacao of TITULOS_POR_LADO) {
+    const rota = rotas.find((item) => item.operacao === operacao);
+    assert.ok(rota, operacao);
+    for (const tela of telas) {
+      const quem = ator(["legacy_finance"], [tela]);
+      assert.equal(await respostaDaRota(rota, quem), null, `${operacao} sem ${tela}`);
+    }
+    const semTelas = ator(["legacy_finance"], [...telas]);
+    assert.equal(await respostaDaRota(rota, semTelas), "screen_permission_required", operacao);
+  }
+});
+
+test("P-TELA-NEGADA-FECHA-O-OUTRO-LADO: o portão encaminha o lado ligado e o serviço preserva a recusa", async () => {
+  const { canActOnTitle, titleOperationScreenDirections } = await import("../src/modules/financial-titles/financial-title.access.js");
+  for (const [negada, ladoNegado, ladoLigado] of [
+    ["screen:finance.receivables", "receivable", "payable"],
+    ["screen:finance.payables", "payable", "receivable"],
+  ] as const) {
+    const quem = ator(["legacy_finance"], [negada]);
+    for (const operacao of TITULOS_POR_LADO) {
+      const rota = rotas.find((item) => item.operacao === operacao);
+      assert.ok(rota, operacao);
+      assert.equal(await respostaDaRota(rota, quem), null, `${operacao}: ${ladoLigado}`);
+    }
+    for (const papel of ["legacy_finance", "finance"] as const) {
+      const contexto = { roles: [papel], permissions: ["financial_titles:create", "financial_titles:read", "screen:finance.receivables", "screen:finance.payables"] as const, deniedPermissions: [negada] };
+      const actor = { ...contexto, screenedDirections: titleOperationScreenDirections(contexto) };
+      for (const acao of ["create", "read"] as const) {
+        assert.equal(canActOnTitle(actor, acao, ladoLigado), true);
+        assert.equal(canActOnTitle(actor, acao, ladoNegado), false);
+      }
+    }
+  }
+});
+
 test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil somado não perde acesso", async (t) => {
   // Cabeçalho: nenhum, falso, e o de cada tela do catálogo que mais confundia a regra antiga.
   for (const papel of ANTIGOS) {
@@ -297,6 +342,7 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
     ["GET /api/v1/financial-titles", 0],
     ["GET /api/v1/financial-titles/:financialTitleId", 0],
   ]);
+  const decidiuNoServicoDeTitulos = new Set<string>();
   const fechou: string[] = [];
   let combinacoes = 0;
   const seguemRecusadas = new Set<string>();
@@ -347,6 +393,9 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
             if (aberturas !== undefined && negadas.length === 1 && negadas[0] === "screen:finance.receivables"
               && quem.permissoes.has("screen:finance.payables")) {
               abriuNoPortaoDeTitulos.set(rota.operacao, aberturas + 1);
+            } else if (aberturas === undefined && TITULOS_POR_LADO.includes(rota.operacao)) {
+              assert.ok(negadas.length < chaves.length, rotulo);
+              decidiuNoServicoDeTitulos.add(rota.operacao);
             } else {
               abriu.push(rotulo);
             }
@@ -361,6 +410,7 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
   }
   assert.deepEqual(abriu, []);
   assert.deepEqual([...abriuNoCaixa].sort(), [...CAIXA_DO_BALCAO].sort());
+  assert.deepEqual([...decidiuNoServicoDeTitulos].sort(), TITULOS_POR_LADO.filter((operacao) => !abriuNoPortaoDeTitulos.has(operacao)).sort());
   assert.deepEqual(fechou, []);
   assert.equal(abriuNoPortaoDeTitulos.get("GET /api/v1/financial-titles"), 94);
   assert.equal(abriuNoPortaoDeTitulos.get("GET /api/v1/financial-titles/:financialTitleId"), 94);
@@ -390,7 +440,7 @@ test("T-TOP-02 cabeçalho não decide; sem nenhuma tela ligada é 403; perfil so
   assert.deepEqual(consultas.mock.calls[0]?.arguments[0].directions, ["payable"]);
 
   const ambasNegadas = ator(["legacy_finance"], ["screen:finance.receivables", "screen:finance.payables"]);
-  await assert.rejects(() => listarSemView(ambasNegadas), { statusCode: 403, reason: "direction_forbidden" });
+  await assert.rejects(() => listarSemView(ambasNegadas), { statusCode: 403, reason: "screen_permission_required" });
   assert.equal(consultas.mock.callCount(), 1, "nenhuma consulta com as duas telas negadas");
   // Os casos em que outra tela ligada existe e, mesmo assim, desligar UMA continua recusando (o alcance é pergunta do dono).
   assert.deepEqual([...seguemRecusadas].sort(), congelado.telaDesligadaSegueRecusando);

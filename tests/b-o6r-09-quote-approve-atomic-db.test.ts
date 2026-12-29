@@ -307,7 +307,7 @@ async function montarCenario(connection: string) {
   const { yardId } = await garantirPatioDaOs(admin, tenantId, { userId: gestor.id });
   const sql = async (texto: string, params: readonly unknown[] = []): Promise<any[]> => admin.$queryRawUnsafe(texto, ...params);
   const catalogo = async (nome: string, requiresDestination: boolean): Promise<string> =>
-    (await sql("INSERT INTO service_catalog (tenant_id, name, requires_destination) VALUES ($1::uuid, $2, $3) RETURNING id::text", [tenantId, nome, requiresDestination]))[0].id;
+    (await sql("INSERT INTO service_catalog (tenant_id, name, requires_destination, is_vehicle_service) VALUES ($1::uuid, $2, $3, true) RETURNING id::text", [tenantId, nome, requiresDestination]))[0].id;
   const catalogoComDestino = await catalogo(`Reboque ${sufixo}`, true);
   const catalogoSemDestino = await catalogo(`Chaveiro ${sufixo}`, false);
 

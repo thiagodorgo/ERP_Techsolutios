@@ -83,6 +83,11 @@ export function createNavigationRouter(
           governedPaths: getGovernedNavigationPaths(),
           enabledModules: normalizeModuleKeys(enabledModules),
           allowedScreenIds: getAllowedScreenIds(permissions),
+          // B-TELAS-PERMISSAO-POR-USUARIO-b — as CHAVES de tela efetivas (`screen:*`), já com deny aplicado e a
+          // derivação por módulo+ação. É o que a web usa para decidir `can("screen:X")`: os ids de
+          // `allowedScreenIds` não são bijeção com as chaves que as guardas antigas usam (ex.: `screen:billing_catalog`
+          // → id `registry.serviceCatalog`; `screen:impound_settlement` sem id próprio). Sem bypass de administrador.
+          allowedScreenPermissions: permissions.filter((permission) => permission.startsWith("screen:")),
         },
       });
     }),

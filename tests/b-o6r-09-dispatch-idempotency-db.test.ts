@@ -253,7 +253,7 @@ async function montarCenario(connection: string) {
     tecnicoC: tecnicoC.id,
     campo: (userId: string) => atorDe(userId, "field_technician"),
     comTrava,
-    criarOs: async (): Promise<string> => (await ordens.create(gestao, { title: "OS B-O6R-09 idempotência" })).id,
+    criarOs: async (): Promise<string> => (await ordens.create(gestao, { title: "OS B-O6R-09 idempotência", serviceDetails: { is_vehicle: false } })).id,
     async contarDespachos(workOrderId: string): Promise<number> {
       const [{ n }] = await sql("SELECT count(*)::int AS n FROM field_dispatches WHERE tenant_id = $1::uuid AND work_order_id = $2::uuid", [tenantId, workOrderId]);
       return n;

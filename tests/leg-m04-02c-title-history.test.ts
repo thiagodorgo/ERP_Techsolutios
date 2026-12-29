@@ -132,6 +132,7 @@ test("T-C3 (memória): cancelar grava status_changed {open → cancelled}; pedir
 test("T-C8 (memória): lançar N parcelas grava N linhas launched; o simples com chave grava 1/1; replay não grava", async () => {
   await withMemory(async ({ service, actor, historyOf }) => {
     const result = await service.createInstallments(actor, {
+      account_id: await seedMemoryTitleAccount(actor.tenantId),
       direction: "receivable",
       party_type: "customer",
       party_name: "Cliente parcelado",

@@ -115,6 +115,7 @@ import {
   parseOptionalUuid,
   parseRequiredUuid,
   parseServiceDetails,
+  validateWorkOrderVehicleDetails,
   parseWorkOrderPriority,
   parseWorkOrderStatus,
   WORK_ORDER_STATUS_TRANSITIONS,
@@ -203,7 +204,7 @@ export type WorkOrderReferenceResolvers = {
   readonly resolveServiceCatalogTypeInfo?: (
     actor: WorkOrderActorContext,
     id: string,
-  ) => Promise<{ readonly serviceType: string | null; readonly requiresDestination: boolean; readonly opensCustody?: boolean } | null>;
+  ) => Promise<ServiceCatalogTypeInfo>;
   // Ω3F-3b (#4, spec §1.2) — existe tarifa vigente na tabela do cliente para o serviço? Reusa o
   // resolveApplicableTariff (anti-refaturamento), projetado para booleano (existência) para manter o
   // módulo work-orders desacoplado do tipo Tarifa. Tenant-scoped; false quando não há tarifa aplicável.
@@ -322,7 +323,12 @@ const DELIVERY_BLOCKING_RUN_STATUSES: readonly string[] = ["in_progress"];
 const COLLECTION_RUN_ROLES: readonly (string | null)[] = ["collection", "generic", null];
 const CONCLUDED_RUN_STATUSES: readonly string[] = ["completed", "completed_with_divergence", "pending_acknowledgement"];
 
-type ServiceCatalogTypeInfo = { readonly serviceType: string | null; readonly requiresDestination: boolean; readonly opensCustody?: boolean } | null;
+type ServiceCatalogTypeInfo = {
+  readonly serviceType: string | null;
+  readonly requiresDestination: boolean;
+  readonly opensCustody?: boolean;
+  readonly isVehicleService?: boolean;
+} | null;
 
 export class WorkOrderService {
   constructor(
@@ -781,7 +787,7 @@ export class WorkOrderService {
 
     // Ω3F-2a — destino (espelho da origem) + campos dinâmicos por tipo.
     const destination = this.parseDestination(body);
-    const serviceDetails = parseServiceDetails(body.service_details ?? body.serviceDetails);
+    const suppliedDetails = parseServiceDetails(body.service_details ?? body.serviceDetails);
     const requestContact = parseRequestContact(body);
 
     // Ω3F-2a — reboque exige destino: bloqueia o create quando o tipo do catálogo pede destino e nenhum
@@ -790,9 +796,10 @@ export class WorkOrderService {
     // o eixo `serviceType` da aplicabilidade (a ordem não tem essa coluna; quem chama a resolução deriva).
     const serviceTypeInfo = await this.resolveServiceCatalogTypeInfo(actor, serviceCatalogId);
     await this.assertDestinationForType(actor, serviceCatalogId, hasDestination(destination), serviceTypeInfo);
+    const serviceDetails = validateWorkOrderVehicleDetails(suppliedDetails, serviceTypeInfo?.isVehicleService);
     const isRemoval = serviceTypeInfo?.serviceType === "reboque" || serviceTypeInfo?.opensCustody === true;
     const isUnclassifiedCall = !serviceTypeInfo?.serviceType && Boolean(requestContact.requestSource);
-    if ((isRemoval || isUnclassifiedCall) &&
+    if (serviceDetails.is_vehicle && (isRemoval || isUnclassifiedCall) &&
       (!(customerSnapshot?.name ?? optionalString(body.customerName)) || !optionalString(serviceDetails?.plate) ||
         !optionalString(serviceDetails?.vehicle) || !optionalString(serviceDetails?.color))) {
       throw new WorkOrderError(400, "WORK_ORDER_INVALID", "incomplete_request", "Proprietário, placa, modelo e cor são obrigatórios.");
@@ -1534,10 +1541,13 @@ export class WorkOrderService {
     const checklistSelection = parseChecklistSetSelection(body);
 
     const destination = this.parseDestination(body);
-    const serviceDetails = parseServiceDetails(body.service_details ?? body.serviceDetails);
-    // B-SAN3-26 (C26-06) — quem confere a placa no "No local" não a escreve: o campo não troca, omite, anula nem
-    // esvazia a placa (a base edita). Antes de qualquer escrita.
-    this.assertCheckinReferenceUnchangedByField(actor, current, serviceDetails);
+    const suppliedDetails = parseServiceDetails(body.service_details ?? body.serviceDetails);
+    // B-SAN3-26 (C26-06) — a checagem de campo considera o corpo enviado, inclusive placa omitida.
+    this.assertCheckinReferenceUnchangedByField(actor, current, suppliedDetails);
+    const storedDeclaration = current.serviceDetails?.is_vehicle;
+    const serviceDetails = suppliedDetails && typeof storedDeclaration === "boolean"
+      ? validateWorkOrderVehicleDetails({ ...current.serviceDetails, ...suppliedDetails }, storedDeclaration)
+      : suppliedDetails;
 
     // Ω3F-2a (J-Ω3F-2 critico, furos #2/#2b) — a regra de destino no update SÓ se aplica quando o corpo
     // TOCA destino: edição parcial de OS legada/sem-destino (ex.: só o título) NÃO trava. Quando toca,
@@ -2566,6 +2576,9 @@ export class WorkOrderService {
 
     const copyComments = body.copy_comments === true || body.copyComments === true;
     const copyChecklist = body.copy_checklist === true || body.copyChecklist === true;
+    const suppliedDetails = parseServiceDetails(body.service_details ?? body.serviceDetails);
+    const sourceType = await this.resolveServiceCatalogTypeInfo(actor, source.serviceCatalogId ?? undefined);
+    const serviceDetails = validateWorkOrderVehicleDetails({ ...source.serviceDetails, ...suppliedDetails }, sourceType?.isVehicleService);
 
     // Grava DIRETO pelo repositório (não por this.create): (a) create não carimba client_action_id e
     // ligá-lo lá levaria idempotência ao create normal, que D-Ω3F-6-DUPLICATE deixa para depois;
@@ -2610,7 +2623,7 @@ export class WorkOrderService {
         destinationZipCode: source.destinationZipCode,
         destinationLatitude: source.destinationLatitude,
         destinationLongitude: source.destinationLongitude,
-        serviceDetails: source.serviceDetails,
+        serviceDetails,
         priority: source.priority,
         // Vínculos de cadastro (cliente/viatura/equipe/tipo de serviço).
         // RESSALVA HONESTA (pós-análise Ω3F-6): `vehicleId`/`teamId` são DUAL-ORIGIN — nascem no create, mas o
@@ -3192,6 +3205,7 @@ function createDefaultReferenceResolvers(): WorkOrderReferenceResolvers {
           serviceType: serviceCatalog.serviceType ?? null,
           requiresDestination: serviceCatalog.requiresDestination,
           opensCustody: Boolean(serviceCatalog.custodyProfileId),
+          isVehicleService: serviceCatalog.isVehicleService,
         };
       } catch {
         return null;

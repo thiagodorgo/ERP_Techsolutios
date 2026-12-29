@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import { elements, installMiniDom, propsOf, serialize, type MiniDomElement } from "./helpers/mini-dom";
 
 // B-PADRAO-ONDAS-WEB 3H — Acessos, Sessões, Notificações, Central e Seleção de organização no padrão: cabeçalho da
@@ -78,6 +79,8 @@ async function montar(qual: Qual, cenario: Cenario = {}) {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? "GET";
+    const menu = fixtureMenuResponse(input, method);
+    if (menu) return menu;
     pedidos.push(`${method} ${url}`);
     if (method !== "GET") return json({ data: { revoked: true } });
     const resposta = estado.responder(url);
@@ -361,4 +364,21 @@ test("seleção de organização: estados do padrão, sem cartão nem gráfico, 
   const antiga = await montar("selecao", { responder: () => ({ status: 500 }) });
   assert.equal(antiga.state("stale").length, 1, "5xx mantém a organização da sessão com o aviso");
   await antiga.fechar();
+});
+
+test("notificações: uma fileira de abas (assunto); a situação filtra, aparece acima da lista e sai com um clique", async () => {
+  const tela = await montar("inbox");
+  assert.equal(tela.byClass("ui-tabs").length, 0);
+  assert.equal(tela.byClass("pat-os-tabs").length, 1);
+  assert.equal(tela.byClass("pat-btn--primary").length, 1);
+  const select = tela.all((el) => el.localName === "select")[0]!;
+  const mudar = propsOf(select).onChange as (e: unknown) => void;
+  const { act } = await import("react");
+  await act(async () => { mudar({ target: { value: "read" } }); });
+  await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+  assert.equal(tela.pedidos.some((p) => p.includes("status=read")), true);
+  assert.match(tela.texto(), /Filtro: Situação: Lidas/);
+  await tela.clicar(tela.all((el) => el.getAttribute("aria-label") === "Limpar situação")[0]!);
+  assert.doesNotMatch(tela.texto(), /Filtro: Situação/);
+  await tela.fechar();
 });

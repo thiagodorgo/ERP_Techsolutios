@@ -281,3 +281,44 @@ test("T-cons-05 provedor da linha ausente com Stripe ligado: FAILED sem nenhuma 
   assert.equal(repo.get(row.id)?.status, "FAILED");
   assert.equal(repo.get(row.id)?.lastErrorCode, "provider_not_configured");
 });
+
+test("T-F4A-09 o despacho usa a mesma conexão gravada para cliente e cobrança", async () => {
+  const repo = new InMemoryPatioChargeRepository();
+  const original = new RecordingProvider();
+  const currentDefault = new RecordingProvider();
+  const ctx = context();
+  const now = new Date("2026-12-26T12:00:00Z");
+  const row = repo.add(ctx, now);
+  const dispatched: { tenantId: string; intentId: string; provider: string }[] = [];
+  const deps = {
+    repo, ports: { stripe: currentDefault }, now: () => now,
+    async resolvePort(payment: { tenantId: string; intentId: string }, provider: string) {
+      dispatched.push({ ...payment, provider });
+      return original;
+    },
+  };
+  assert.equal((await runPatioChargeDispatch(deps)).outcomes.sent, 1);
+  assert.equal(repo.get(row.id)?.status, "DONE");
+  assert.deepEqual(dispatched, [{ tenantId: ctx.tenantId, intentId: ctx.intentId, provider: "stripe" }]);
+  assert.equal(original.ensureCalls.length, 1);
+  assert.equal(original.createCalls.length, 1);
+  const missing = repo.add(context(), now);
+  const result = await runPatioChargeDispatch({ ...deps, resolvePort: async () => undefined });
+  assert.equal(result.outcomes.provider_missing, 1);
+  assert.equal(repo.get(missing.id)?.status, "FAILED");
+  assert.equal(currentDefault.ensureCalls.length + currentDefault.createCalls.length, 0);
+});
+
+test("T-M05-11-FILA-MARGEM recusa snapshot existente com destino externo antes do provedor", async () => {
+  const now = new Date("2030-01-01T00:00:00Z");
+  const repo = new InMemoryPatioChargeRepository();
+  const provider = new RecordingProvider();
+  const row = repo.add({ ...context(), hasExternalPlatformMargin: true }, now);
+
+  const result = await runPatioChargeDispatch({ repo, ports: { stripe: provider }, now: () => now });
+
+  assert.equal(result.outcomes.failed, 1);
+  assert.equal(repo.get(row.id)?.lastErrorCode, "platform_margin_external_destination");
+  assert.deepEqual(provider.ensureCalls, []);
+  assert.deepEqual(provider.createCalls, []);
+});

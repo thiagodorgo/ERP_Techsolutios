@@ -41,6 +41,10 @@ test("duas passadas Prisma simultâneas pedem um único cancelamento", { skip: !
       RETURNING id
     `;
     const account = randomUUID();
+    await client.providerConnection.create({ data: {
+      id: account, tenant_id: tenant.id, provider: "stripe", kind: "payment", environment: "sandbox",
+      label: "Stripe teste", status: "active", created_by: randomUUID(),
+    } });
     const externalChargeId = `cs_${randomUUID()}`;
     const [intent] = await client.$queryRaw<Array<{ id: string }>>`
       INSERT INTO impound_payment_intents

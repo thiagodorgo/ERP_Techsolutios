@@ -16,6 +16,7 @@ import type {
   AddLotsSummary,
   AppraisalInput,
   AuctionApiContext,
+  AuctionClassification,
   AuctionEventDetail,
   AuctionEventFilters,
   AuctionEventListItem,
@@ -24,6 +25,7 @@ import type {
   AuctionReleasedRow,
   AuctionFunnelSummary,
   AuctionLotRow,
+  EventLotResultInput,
   AuctionPickupAuthorizationInput,
   AuctionPickupReplacementInput,
   AuctionView,
@@ -269,6 +271,25 @@ export async function withdrawAuctionLot(context: AuctionApiContext, eventId: st
   }
 }
 
+// POST /auction-events/:eventId/results (tela de eventos + auction:record_result + impound:transition). O servidor
+// responde 207 com uma linha por resultado: linha com `code` NÃO foi gravada, mesmo com a chamada respondendo bem.
+export async function recordEventLotResult(context: AuctionApiContext, eventId: string, input: EventLotResultInput): Promise<void> {
+  try {
+    const result: Record<string, unknown> = { lot_id: input.lotId, round_number: input.roundNumber, outcome: input.outcome };
+    if (input.outcome === "SOLD") {
+      result.winner_ref = input.winnerRef;
+      result.sold_amount = input.soldAmount;
+      result.sale_note_reference = input.saleNoteReference;
+    }
+    const response = await apiRequest<{ data?: { rows?: readonly { code?: string }[] } }>(`/auction-events/${encodeURIComponent(eventId)}/results`, { ...context, method: "POST", body: { results: [result], client_action_id: input.clientActionId } });
+    const row = response?.data?.rows?.[0];
+    if (!row) throw new AuctionActionError(502, null);
+    if (row.code) throw new AuctionActionError(409, row.code);
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
 // ── B-LEG-M06-05 (F2) — retirada pelo arrematante ─────────────────────────────────────────────────────────────
 // Só os campos do contrato: organização, autor e hora são do servidor e nunca saem daqui.
 function buildPickupAuthorizationBody(input: AuctionPickupAuthorizationInput): Record<string, unknown> {
@@ -509,9 +530,11 @@ export async function listEligibleVehicles(context: AuctionApiContext, eventId: 
 }
 
 // POST /auction-events/:id/lots (auction:manage) — tudo ou nada.
-export async function addAuctionLots(context: AuctionApiContext, eventId: string, processIds: readonly string[]): Promise<AddLotsSummary> {
+export async function addAuctionLots(
+  context: AuctionApiContext, eventId: string, processIds: readonly string[], classification: AuctionClassification,
+): Promise<AddLotsSummary> {
   try {
-    const response = (await apiRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}/lots`, { ...context, method: "POST", body: { process_ids: processIds } })) as { created_count?: unknown; skipped_count?: unknown } | null;
+    const response = (await apiRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}/lots`, { ...context, method: "POST", body: { process_ids: processIds, classification } })) as { created_count?: unknown; skipped_count?: unknown } | null;
     return { created: Number(response?.created_count ?? 0), skipped: Number(response?.skipped_count ?? 0) };
   } catch (error) {
     rethrow(error);

@@ -3,6 +3,15 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import {
+  BACKLOG_TONE,
+  CANCEL_IN_REVIEW,
+  CHARGE_TONE,
+  INVOICE_TONE,
+  statementTone,
+} from "../src/modules/platform/billing-operations/billing-ops.labels";
+import { ALERT_TONE } from "../src/modules/platform/cloud-billing/cloud-billing.labels";
+import { withTokenColors } from "./helpers/cores-dos-tokens";
 
 // B-CONFIGURACOES-USUARIO (F8) — módulo dado como pronto entra em READY_MODULES e nunca mais tem cor escrita à mão: nem
 // hexadecimal, nem `rgb(`, nem `hsl(`. É o que deixa os esquemas escuros (F9) trocarem o conteúdo pelos tokens. O censo da
@@ -11,6 +20,8 @@ import { fileURLToPath } from "node:url";
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "../src");
 const read = (file: string) => readFileSync(join(SRC, file), "utf8");
 const withoutComments = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+
+const PLATFORM = "modules/platform";
 
 export const READY_MODULES = [
   "components",
@@ -27,18 +38,23 @@ export const READY_MODULES = [
   "modules/dispatch",
   "modules/events",
   "modules/finance",
+  "modules/financial-reports",
   "modules/fleet",
   "modules/group-panel",
   "modules/inventory",
   "modules/legacy-archive",
   "modules/logistics",
+  "modules/monthly-authority",
   "modules/navigation",
+  "modules/notification-edict",
   "modules/notifications",
+  "modules/operations/dispatches",
   "modules/patios",
   "modules/personal-data",
-  "modules/platform",
+  PLATFORM,
   "modules/process-reports",
   "modules/registry",
+  "modules/report-common",
   "modules/sessions",
   "modules/settings",
   "modules/stock-custody",
@@ -83,10 +99,8 @@ function filesOf(dir: string): string[] {
 
 const FILES = READY_MODULES.flatMap(filesOf).filter((file) => !(NOT_SCREEN as readonly string[]).includes(file));
 
-test("F8: módulo pronto não tem cor escrita à mão", () => {
-  for (const file of NOT_SCREEN) assert.match(read(file), new RegExp(COLOR_LITERAL.source, "i"), `exceção que não é mais necessária: ${file}`);
-  assert.ok(FILES.length > 900, `arquivos medidos: ${FILES.length}`);
-  const loose = FILES.flatMap((file) => {
+function looseColors(files: readonly string[]): string[] {
+  return files.flatMap((file) => {
     const allowed = [...(DATA_COLORS[file] ?? [])];
     return (withoutComments(read(file)).match(COLOR_LITERAL) ?? [])
       .map((color) => color.toLowerCase())
@@ -98,7 +112,46 @@ test("F8: módulo pronto não tem cor escrita à mão", () => {
       })
       .map((color) => `${file}: ${color}`);
   });
-  assert.deepEqual(loose, []);
+}
+
+test("F8: módulo pronto não tem cor escrita à mão", () => {
+  for (const file of NOT_SCREEN) assert.match(read(file), new RegExp(COLOR_LITERAL.source, "i"), `exceção que não é mais necessária: ${file}`);
+  assert.ok(FILES.length > 900, `arquivos medidos: ${FILES.length}`);
+  assert.deepEqual(looseColors(FILES), []);
+});
+
+test("F8 Console: módulo pronto não tem cor escrita à mão", () => {
+  const files = FILES.filter((file) => file.startsWith(PLATFORM + "/"));
+  assert.ok(files.includes(PLATFORM + "/billing-operations/billing-ops.labels.ts"));
+  assert.ok(files.includes(PLATFORM + "/cloud-billing/cloud-billing.labels.ts"));
+  assert.deepEqual(looseColors(files), []);
+});
+
+test("F8 Console: os selos usam tokens de texto e fundo da mesma família", () => {
+  const tones = [
+    statementTone("open", false),
+    statementTone("reopened", false),
+    statementTone("paid", false),
+    statementTone("cancelled", false),
+    statementTone("closed", false),
+    statementTone("closed", true),
+    ...Object.values(CHARGE_TONE),
+    ...Object.values(INVOICE_TONE),
+    ...Object.values(BACKLOG_TONE),
+    CANCEL_IN_REVIEW,
+    ...Object.values(ALERT_TONE),
+  ];
+
+  for (const { bg, fg } of tones) {
+    const family = /^var\(--tela-(neutro|sucesso|aviso|info|perigo)-fundo\)$/.exec(bg)?.[1];
+    assert.ok(family, "Fundo do selo sem token de conteúdo: " + bg);
+    const textToken = family === "neutro"
+      ? /^var\(--tela-texto(?:-[23])?\)$/
+      : new RegExp("^var\\(--tela-" + family + "(?:-forte)?\\)$");
+    assert.match(fg, textToken, "Texto do selo incompatível com " + bg + ": " + fg);
+    assert.match(withTokenColors(bg), /^#[0-9a-f]{6}$/i);
+    assert.match(withTokenColors(fg), /^#[0-9a-f]{6}$/i);
+  }
 });
 
 test("F8: toda cor de conteúdo e de papel usada nas telas existe no tokens.css", () => {
@@ -110,6 +163,34 @@ test("F8: toda cor de conteúdo e de papel usada nas telas existe no tokens.css"
     .concat("styles/app.css")
     .flatMap((file) => [...read(file).matchAll(/var\((--(?:tela|impresso)-[a-z0-9-]+)/g)].filter((match) => !known.has(match[1])).map((match) => `${file}: ${match[1]}`));
   assert.deepEqual(unknown, []);
+});
+
+test("F8.11: Filiais usa o mesmo tom no ícone e no fundo do cartão de tipo", () => {
+  const page = read("modules/registry/branches/pages/FiliaisPage.tsx");
+  const card = read("components/patterns/KpiStatCard.tsx");
+  const css = read("styles/tokens/tokens.css");
+  // O painel é branco no claro. No F9, o fundo deve acompanhar tanto o painel quanto a cor do ícone.
+  assert.match(css, /--surface-panel:\s*#ffffff\s*;/i);
+  assert.match(page, /iconColor=\{\x60var\(\$\{block\.token\}\)\x60\}\s+iconBg=\{tint\(block\.token\)\}/);
+  assert.match(page, /color-mix\(in srgb, var\(\$\{token\}\) 14%, var\(--surface-panel\)\)/);
+  assert.match(card, /background:\s*iconBg,\s*color:\s*iconColor/);
+});
+
+test("F8.11: os estados sobre o mapa de Rastreamento usam cores do tema", () => {
+  const css = read("styles/tokens/tokens.css");
+  assert.match(css, /--surface-glass-navy-rgb:\s*15 23 34\s*;/);
+  assert.match(css, /--tela-fio-forte:\s*#cbd5e1\s*;/i);
+
+  const canvas = read("modules/telemetry/components/TrackMapCanvas.tsx");
+  const page = read("modules/telemetry/pages/RastreamentoPage.tsx");
+  const overlay = canvas.match(/const overlayStyle: CSSProperties = \{([^}]+)\}/)?.[1] ?? "";
+  const emptyOverlay = page.match(/const emptyOverlayStyle: CSSProperties = \{([^}]+)\}/)?.[1] ?? "";
+
+  assert.match(overlay, /color: "var\(--tela-fio-forte\)"/);
+  assert.match(emptyOverlay, /color: "var\(--text-inverse\)"/);
+  for (const style of [overlay, emptyOverlay]) {
+    assert.match(style, /background: "rgb\(var\(--surface-glass-navy-rgb\) \/ 55%\)"/);
+  }
 });
 
 /** O que na folha geral fica com cor própria: o desenho do mapa e as peças de vidro escuro sobre ele, a prévia do aparelho no

@@ -458,6 +458,7 @@ export interface LegacyImportRepository {
   projectM03Archive?(tenantId: string, input: M03ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyImportBatch>;
   projectM03Work?(tenantId: string, input: M03WorkInput, lease?: LegacyImportLeaseIdentity): Promise<LegacyImportBatch>;
   projectM05Archive?(tenantId: string, input: M05ArchiveInput, lease?: LegacyImportLeaseIdentity): Promise<M05ArchiveCounters>;
+  repairM05YardLinks?(input: import("./importers/m05-yard-link.js").M05YardLinkRepair): Promise<{ scanned: number; unresolved: number }>;
   /** B-LEG-M04-08 F1 — acervo financeiro privado `m04fin__*` + espera de linha sem referência mínima. Não grava dinheiro. */
   readonly m04ProveSource?: M04ProveSource;
   projectM04Archive?(tenantId: string, input: M04ArchiveProjectionInput, lease: LegacyImportLeaseIdentity): Promise<LegacyImportBatch>;

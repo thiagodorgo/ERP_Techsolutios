@@ -308,7 +308,7 @@ if (!connectionString) {
       assert.ok(!visible.includes(secret), `não pode aparecer: ${secret}`);
     }
 
-    // Conferida na lista, mas o que está guardado não confere: não sai.
+    // A lista mantém a posição da foto cujo arquivo não pode ser servido.
     const tampered = await seedPiece(orgA, process, { position: "ADDITIONAL_01" });
     writeFileSync(tampered.file, Buffer.concat([JPEG_BYTES, Buffer.from("trocada")]));
     const outside = await seedPiece(orgA, process, { position: "ADDITIONAL_02", storageKey: `${orgB.id}/${orgA.id}/${randomUUID()}` });
@@ -322,6 +322,12 @@ if (!connectionString) {
     const unreachable = await get(actor, fileRoute(process, lost.id));
     assert.equal(unreachable.status, 503, unreachable.text);
     assert.ok(!unreachable.text.includes(lost.key) && !unreachable.text.includes(path.basename(storageDir)), "a falha não conta onde o arquivo mora");
+
+    const availability = new Map(listed(await get(actor, listRoute(process))).map((photo) => [photo.id, photo.available]));
+    assert.equal(availability.get(front.id), true);
+    for (const item of [tampered, outside, disguised, lost]) {
+      assert.equal(availability.get(item.id), false, item.source);
+    }
   });
 
   test("fotos do antigo: original e derivada sao uma foto", { timeout: CASE_TIMEOUT_MS }, async () => {
@@ -335,7 +341,7 @@ if (!connectionString) {
         seedPiece(orgA, process, { ...origin, ...original, variant: "original" }),
       ]);
     };
-    const [, bothOriginal] = await pair("FRONT", {}, {});
+    const [bothDerivative, bothOriginal] = await pair("FRONT", {}, {});
     const [onlyDerivative] = await pair("REAR", { status: "missing" }, {});
     const [, noneOriginal] = await pair("LEFT", { status: "missing" }, { status: "quarantine" });
     // A original está guardada como documento: a derivada, em etapa de entrada, não a põe para fora.
@@ -348,6 +354,14 @@ if (!connectionString) {
     ]);
     assert.equal((await get(actor, fileRoute(process, onlyDerivative.id))).status, 200);
     assert.equal((await get(actor, fileRoute(process, strayDerivative.id))).status, 404);
+    assert.equal((await get(actor, fileRoute(process, bothDerivative.id))).status, 404);
+
+    writeFileSync(bothOriginal.file, PDF_BYTES);
+    const afterChange = listed(await get(actor, listRoute(process)));
+    assert.deepEqual(afterChange.find((photo) => photo.position === "FRONT"), {
+      id: bothDerivative.id, stage: "ENTRY", position: "FRONT", available: true,
+    });
+    assert.equal((await get(actor, fileRoute(process, bothDerivative.id))).status, 200);
   });
 
   test("fotos do antigo: o pacote do leiloeiro so leva entrada", { timeout: CASE_TIMEOUT_MS }, async () => {

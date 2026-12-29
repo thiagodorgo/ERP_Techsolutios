@@ -1,56 +1,157 @@
-import { ClipboardList, Play, Truck, Wrench } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { ProportionBars } from "../../../components/charts/ProportionBars";
-import type { DenseColumn } from "../../../components/dense-list";
-import { DenseListPagination, DenseTable, useDenseList } from "../../../components/dense-list";
-import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
-import { Button, Card, SearchBar, Skeleton } from "../../../components/ui";
+import { ColumnBars } from "../../../components/charts/DayBars";
+import { ProportionBar, ProportionBars } from "../../../components/charts/ProportionBars";
+import { usePaletteSource } from "../../../components/command-palette/sources";
+import { DenseTable, type DenseColumn } from "../../../components/dense-list";
+import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
+import { Button, Card, Skeleton } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { ApiError } from "../../../services/api/client";
-import { listAvailableChecklists } from "../checklist-runtime.service";
-import { checklistStatusLabel, checklistTypeLabel as typeLabel, resolveChecklistComponentTypeLabel } from "../checklist.constants";
-import type { ChecklistApiContext, ChecklistAvailableItem, TenantChecklistType } from "../types";
 import { useNarrowScreen } from "../../registry/price-tables/useNarrowScreen";
+import {
+  getChecklistOverview,
+  getRunOverview,
+  itemLabel,
+  saoPauloDay,
+  shortDay,
+  startLabel,
+  weekdayLabel,
+  type Overview,
+  type OverviewItem,
+  type OverviewQuery,
+  type OverviewStatus,
+} from "../checklist-overview";
+import { ChecklistRunDetail, type RunDetailState } from "../components/ChecklistRunDetail";
+import { StartChecklistModal } from "../components/StartChecklistModal";
+import type { ChecklistApiContext } from "../types";
 
-// Junta PR-02a: o mapa local dizia "Customizado" e "Coleta/Reboque" enquanto o resto do módulo já
-// usava "Personalizado" e "Guincho — Coleta". Uma copy só, vinda de checklist.constants.
-
-const TYPE_CARDS: readonly { readonly type: TenantChecklistType; readonly icon: typeof Truck }[] = [
-  { type: "towing_collection", icon: Truck },
-  { type: "towing_delivery", icon: Truck },
-  { type: "technical_evidence", icon: Wrench },
-  { type: "custom", icon: ClipboardList },
-];
+export const RUNS_REFRESH_MS = 15 * 60_000;
 
 /** A recusa do servidor (401/403) é a única leitura que tira os dados da tela. */
 export function isChecklistRefusal(error: unknown): boolean {
   return error instanceof ApiError && (error.status === 401 || error.status === 403);
 }
 
-type Loaded = { readonly scope: string; readonly items: readonly ChecklistAvailableItem[]; readonly at: string };
+export const RUN_STATUS_VIEW: Record<OverviewStatus, { readonly label: string; readonly bg: string; readonly fg: string }> = {
+  pending: { label: "Pendente", bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-2)" },
+  in_progress: { label: "Em andamento", bg: "var(--tela-info-fundo)", fg: "var(--tela-info-forte)" },
+  completed: { label: "Concluída", bg: "var(--ps-ok-fundo)", fg: "var(--ps-ok)" },
+  divergent: { label: "Com divergência", bg: "var(--tela-perigo-fundo)", fg: "var(--tela-perigo)" },
+};
 
-export function ChecklistRunsPage() {
-  const navigate = useNavigate();
+const BLOCKS: readonly { readonly status: OverviewStatus; readonly counter: keyof Overview["counters"]; readonly label: string; readonly hint: string }[] = [
+  { status: "in_progress", counter: "inProgress", label: "Em andamento", hint: "no campo agora" },
+  { status: "pending", counter: "pending", label: "Pendentes", hint: "aguardam ciência" },
+  { status: "completed", counter: "completedToday", label: "Concluídas", hint: "hoje" },
+  { status: "divergent", counter: "withDivergence", label: "Com divergência", hint: "pedem conferência" },
+];
+
+type Filter =
+  | { readonly kind: "status"; readonly status: OverviewStatus }
+  | { readonly kind: "type"; readonly type: string; readonly label: string }
+  | { readonly kind: "day"; readonly date: string }
+  | { readonly kind: "item"; readonly item: OverviewItem }
+  | null;
+
+function listQuery(filter: Filter): OverviewQuery {
+  if (filter?.kind === "status") return { range: "today", status: filter.status };
+  if (filter?.kind === "type") return { range: "today", type: filter.type };
+  if (filter?.kind === "day") return { range: "7d", date: filter.date };
+  return { range: "today" };
+}
+
+function filterLabel(filter: Filter): string | null {
+  if (!filter) return null;
+  if (filter.kind === "status") return BLOCKS.find((block) => block.status === filter.status)!.label;
+  if (filter.kind === "type") return filter.label;
+  if (filter.kind === "day") return `Concluídas em ${shortDay(filter.date)}`;
+  return itemLabel(filter.item);
+}
+
+type Loaded = {
+  readonly key: string;
+  readonly scope: string;
+  /** Blocos, gráfico e tipos: sempre sem o filtro da lista. */
+  readonly summary: Overview;
+  readonly items: readonly OverviewItem[];
+  readonly nextCursor: string | null;
+  readonly pages: number;
+};
+
+/** Relê tantas páginas quantas já estavam na tela, para a atualização automática não encolher a lista. */
+async function readList(context: ChecklistApiContext, query: OverviewQuery, pages: number): Promise<{ first: Overview; items: OverviewItem[]; nextCursor: string | null; pages: number }> {
+  const first = await getChecklistOverview(context, query);
+  const items = [...first.items];
+  let cursor = first.nextCursor;
+  let read = 1;
+  while (cursor && read < pages) {
+    const next = await getChecklistOverview(context, { ...query, cursor });
+    items.push(...next.items);
+    cursor = next.nextCursor;
+    read += 1;
+  }
+  return { first, items, nextCursor: cursor, pages: read };
+}
+
+export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode } = {}) {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
   // RBAC (§2.4) — só quem pode INICIAR uma execução vê o botão (o backend valida checklist_runs:create).
   const canStartRun = can("checklist_runs:create");
-  const [loadedData, setLoadedData] = useState<Loaded | null>(null);
-  const [typeFilter, setTypeFilter] = useState<TenantChecklistType | null>(null);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
-  const [refused, setRefused] = useState(false);
+  const canSeeWorkOrder = can("work_orders:read");
   const context = useMemo(() => buildChecklistContext(session?.accessToken, activeContext), [activeContext, session?.accessToken]);
   const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
-  // Só a resposta do último pedido vale (troca de organização descarta a atrasada).
+
+  const [filter, setFilter] = useState<Filter>(null);
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [details, setDetails] = useState<Readonly<Record<string, RunDetailState>>>({});
+  const [failed, setFailed] = useState(false);
+  const [refused, setRefused] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  // Só a resposta do último pedido vale (troca de filtro ou de organização descarta a atrasada).
   const request = useRef(0);
+  const pages = useRef(1);
+  const expanded = useRef<string | null>(null);
+  expanded.current = expandedId;
+  const loadedAt = useRef(0);
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
+  const query = useMemo(() => listQuery(filter), [filter]);
+  const queryKey = `${scope}|${JSON.stringify(query)}`;
+
+  const refuse = useCallback(() => {
+    setLoaded(null);
+    setDetails({});
+    setExpandedId(null);
+    setFilter(null);
+    setRefused(true);
+    setFailed(false);
+  }, []);
+
+  const loadDetail = useCallback(
+    async (runId: string) => {
+      if (!context) return;
+      // O detalhe só caduca se a organização mudar: a releitura da lista não descarta o que foi pedido.
+      const mine = scopeRef.current;
+      setDetails((current) => ({ ...current, [runId]: { data: current[runId]?.data } }));
+      try {
+        const data = await getRunOverview(context, runId);
+        if (scopeRef.current === mine) setDetails((current) => ({ ...current, [runId]: { data } }));
+      } catch (error) {
+        if (scopeRef.current !== mine) return;
+        if (isChecklistRefusal(error)) refuse();
+        else setDetails((current) => ({ ...current, [runId]: { data: current[runId]?.data, failed: true } }));
+      }
+    },
+    [context, refuse],
+  );
 
   const load = useCallback(
     async (background = false) => {
@@ -58,82 +159,168 @@ export function ChecklistRunsPage() {
       const mine = ++request.current;
       if (!background) {
         setRefused(false);
-        setLoading(true);
+        setFailed(false);
       }
       try {
-        const available = await listAvailableChecklists(context);
+        const plain = !query.status && !query.type && !query.date;
+        const [list, summary] = await Promise.all([
+          readList(context, query, pages.current),
+          plain ? null : getChecklistOverview(context, { range: "today" }),
+        ]);
         if (request.current !== mine) return;
-        setLoadedData({ scope, items: available, at: new Date().toISOString() });
+        const items = query.date ? list.items.filter((item) => item.completedAt && saoPauloDay(item.completedAt) === query.date) : list.items;
+        loadedAt.current = Date.now();
+        setLoaded({ key: queryKey, scope, summary: summary ?? list.first, items, nextCursor: list.nextCursor, pages: list.pages });
         setFailed(false);
         setRefused(false);
+        if (background && expanded.current) void loadDetail(expanded.current);
       } catch (error) {
         if (request.current !== mine) return;
-        if (isChecklistRefusal(error)) {
-          setLoadedData(null);
-          setExpandedId(null);
-          setTypeFilter(null);
-          setRefused(true);
-          setFailed(false);
-        } else {
-          setFailed(true);
-        }
-      } finally {
-        if (request.current === mine) setLoading(false);
+        if (isChecklistRefusal(error)) refuse();
+        else setFailed(true);
       }
     },
-    [context, scope],
+    [context, query, queryKey, scope, refuse, loadDetail],
   );
 
+  // Organização ou filial nova: nada do anterior fica.
   useEffect(() => {
+    setFilter(null);
+    setExpandedId(null);
+    setDetails({});
+  }, [scope]);
+
+  useEffect(() => {
+    pages.current = 1;
     void load();
     return () => {
       request.current += 1;
     };
   }, [load]);
-  useAutoRefresh(load, { enabled: Boolean(context) && !refused });
 
-  const data = loadedData?.scope === scope ? loadedData : null;
-  const items = useMemo(() => data?.items ?? [], [data]);
+  useAutoRefresh(load, { enabled: Boolean(context) && !refused, intervalMs: RUNS_REFRESH_MS });
+  // Aba escondida não atualiza; ao voltar, atualiza se já passou dos 15 minutos.
+  useEffect(() => {
+    if (typeof document === "undefined" || !document.addEventListener) return;
+    const onVisible = () => {
+      if (!document.hidden && loadedAt.current && Date.now() - loadedAt.current >= RUNS_REFRESH_MS) void load(true);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [load]);
 
-  const searchFilter = useCallback((list: readonly ChecklistAvailableItem[], base: { search: string }) => {
-    const normalized = base.search.trim().toLowerCase();
-    return list.filter((item) => !normalized || [item.name, item.description ?? "", item.type].some((value) => value.toLowerCase().includes(normalized)));
-  }, []);
-  const denseFilter = useCallback(
-    (list: readonly ChecklistAvailableItem[], base: { search: string }) => searchFilter(list, base).filter((item) => !typeFilter || item.type === typeFilter),
-    [searchFilter, typeFilter],
+  const data = loaded?.scope === scope ? loaded : null;
+  // Trocando de filtro, os blocos ficam e só a lista espera.
+  const items = data && data.key === queryKey ? data.items : null;
+  // Escolhido na busca: só ele, com o dado mais novo que a lista tiver.
+  const shown = filter?.kind === "item" ? [items?.find((item) => item.runId === filter.item.runId) ?? filter.item] : items;
+
+  const paletteSource = useCallback(
+    async (text: string) => {
+      if (!context) return [];
+      const found = await getChecklistOverview(context, { range: "today", search: text, limit: 8 });
+      return found.items.map((item) => ({
+        id: item.runId,
+        label: itemLabel(item),
+        open: () => {
+          setFilter({ kind: "item", item });
+          setExpandedId(item.runId);
+          void loadDetail(item.runId);
+        },
+      }));
+    },
+    [context, loadDetail],
   );
+  usePaletteSource(refused || !context ? null : paletteSource);
 
-  const columns: DenseColumn<ChecklistAvailableItem>[] = [
-    { key: "name", header: "Checklist", sortable: true, sortValue: (item) => item.name, render: (item) => <strong>{item.name}</strong> },
-    { key: "type", header: "Tipo", sortable: true, width: 170, sortValue: (item) => typeLabel[item.type], render: (item) => typeLabel[item.type] },
-    { key: "version", header: "Versão", sortable: true, align: "right", tabular: true, width: 80, sortValue: (item) => item.version, render: (item) => `v${item.version}` },
-    { key: "components", header: "Campos", sortable: true, align: "right", tabular: true, width: 90, sortValue: (item) => item.components.length, render: (item) => item.components.length },
-  ];
-
-  // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
-  const tight = useNarrowScreen("(max-width: 800px)");
-  const dense = useDenseList<ChecklistAvailableItem>({ items, columns, filter: denseFilter, defaultSort: { key: "name", dir: "asc" } });
-  const scoped = useMemo(() => searchFilter(items, { search: dense.search }), [searchFilter, items, dense.search]);
+  // CA-I: na janela estreita, técnico e pátio saem da linha e aparecem no detalhe.
+  const tight = useNarrowScreen("(max-width: 1100px)");
 
   if (!context) {
     return <StatePanel tone="error" title="Contexto operacional indisponível" detail="Selecione uma organização e uma filial antes de executar checklists." />;
   }
 
-  const noData = !data;
-  const countOf = (type: TenantChecklistType) => scoped.filter((item) => item.type === type).length;
-  const toggleType = (type: TenantChecklistType | null) => {
-    setTypeFilter((current) => (current === type ? null : type));
+  const summary = data?.summary ?? null;
+  const today = saoPauloDay(new Date());
+
+  const select = (next: Exclude<Filter, null>) => {
+    const same =
+      (next.kind === "status" && filter?.kind === "status" && filter.status === next.status) ||
+      (next.kind === "type" && filter?.kind === "type" && filter.type === next.type) ||
+      (next.kind === "day" && filter?.kind === "day" && filter.date === next.date);
+    setFilter(same ? null : next);
     setExpandedId(null);
   };
 
+  const toggleRow = (item: OverviewItem) => {
+    if (expandedId === item.runId) return setExpandedId(null);
+    setExpandedId(item.runId);
+    void loadDetail(item.runId);
+  };
+
+  async function loadMore() {
+    if (!context || !data?.nextCursor || loadingMore) return;
+    const mine = request.current;
+    setLoadingMore(true);
+    try {
+      const next = await getChecklistOverview(context, { ...query, cursor: data.nextCursor });
+      if (request.current !== mine) return;
+      pages.current = data.pages + 1;
+      setLoaded({ ...data, items: [...data.items, ...next.items], nextCursor: next.nextCursor, pages: pages.current });
+    } catch (error) {
+      if (request.current !== mine) return;
+      if (isChecklistRefusal(error)) refuse();
+      else setFailed(true);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
+  const columns: DenseColumn<OverviewItem>[] = [
+    { key: "os", header: "OS", width: tight ? 88 : 108, render: (item) => <strong>{item.workOrderCode ?? "—"}</strong> },
+    { key: "checklist", header: "Checklist", render: (item) => item.checklistName },
+    { key: "technician", header: "Técnico", render: (item) => item.technicianName ?? "—" },
+    { key: "yard", header: "Pátio", render: (item) => item.yardName ?? "—" },
+    {
+      key: "progress",
+      header: "Progresso",
+      width: tight ? 100 : 170,
+      render: (item) => (
+        <span className="ckl-progress">
+          <ProportionBar value={item.answered > 0 ? item.answered : null} max={item.total} color="var(--color-status-info)" label={`${item.answered} de ${item.total}`} />
+          <b>{`${item.answered}/${item.total}`}</b>
+        </span>
+      ),
+    },
+    {
+      key: "status",
+      header: "Situação",
+      width: tight ? 128 : 140,
+      render: (item) => {
+        const view = RUN_STATUS_VIEW[item.status] ?? RUN_STATUS_VIEW.pending;
+        return <StatusPill sm label={view.label} bg={view.bg} fg={view.fg} />;
+      },
+    },
+    { key: "start", header: "Início", width: filter?.kind === "day" ? 100 : tight ? 62 : 72, tabular: true, render: (item) => startLabel(item.startedAt, today) },
+  ];
+  const visibleColumns = tight ? columns.filter((column) => column.key !== "technician" && column.key !== "yard") : columns;
+
   const header = (
-    <PageHeader
-      kicker="Operação"
-      title="Checklists Operacionais"
-      subtitle="Execução web de checklists publicados para a operação de campo."
-      actions={refused ? undefined : <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar checklist operacional" />}
-    />
+    <>
+      <PageHeader
+        kicker="Operação"
+        title="Checklists"
+        subtitle="As vistorias da equipe de campo, do início à assinatura."
+        actions={
+          canStartRun && !refused ? (
+            <button type="button" className="pat-btn pat-btn--primary" onClick={() => setStarting(true)}>
+              Iniciar
+            </button>
+          ) : null
+        }
+      />
+      {tabs}
+    </>
   );
 
   if (refused) {
@@ -145,129 +332,129 @@ export function ChecklistRunsPage() {
     );
   }
 
+  const listTitle = filter?.kind === "day" ? `Vistorias concluídas em ${shortDay(filter.date)}` : "Vistorias de hoje";
+
   return (
-    <div className="page-stack">
+    <div className="page-stack ckl-runs">
       {header}
-      {failed && data ? <StaleDataBanner lastUpdatedAt={data.at} onRetry={() => void load()} /> : null}
+      {failed && data ? <StaleDataBanner lastUpdatedAt={data.summary.generatedAt} onRetry={() => void load()} /> : null}
 
-      <div className="pat-kpi-row pat-kpi-row--5" aria-busy={loading || undefined}>
-        <KpiStatCard
-          icon={ClipboardList}
-          iconBg="var(--surface-panel-muted)"
-          iconColor="var(--color-status-info)"
-          value={noData ? "—" : scoped.length.toLocaleString("pt-BR")}
-          label="Publicados"
-          hint={noData ? "sem dado agora" : "todos os tipos"}
-          pressed={!typeFilter}
-          onClick={() => toggleType(null)}
-        />
-        {TYPE_CARDS.map((card) => (
-          <KpiStatCard
-            key={card.type}
-            icon={card.icon}
-            iconBg="var(--surface-panel-muted)"
-            iconColor="var(--color-status-info)"
-            value={noData ? "—" : countOf(card.type).toLocaleString("pt-BR")}
-            label={typeLabel[card.type]}
-            hint={noData ? "sem dado agora" : "deste tipo"}
-            pressed={typeFilter === card.type}
-            border={typeFilter === card.type ? "var(--color-status-info)" : undefined}
-            onClick={() => toggleType(card.type)}
-          />
-        ))}
-      </div>
+      {failed && !data ? (
+        <StatePanel tone="error" title="Falha ao carregar as vistorias" detail="Não foi possível carregar o painel de vistorias." actions={<StatePanelAction label="Tentar de novo" onClick={() => void load()} />} />
+      ) : (
+        <>
+          <div className="pat-kpi-row pat-kpi-row--4" aria-busy={!summary || undefined}>
+            {BLOCKS.map((block) => {
+              const pressed = filter?.kind === "status" && filter.status === block.status;
+              return (
+                <KpiStatCard
+                  key={block.status}
+                  value={summary ? summary.counters[block.counter].toLocaleString("pt-BR") : "—"}
+                  label={block.label}
+                  hint={block.hint}
+                  pressed={pressed}
+                  border={pressed ? "var(--color-status-info)" : undefined}
+                  onClick={() => select({ kind: "status", status: block.status })}
+                />
+              );
+            })}
+          </div>
 
-      {scoped.length > 0 ? (
-        <Card title="Checklists por tipo">
-          <ProportionBars
-            ariaLabel="Checklists por tipo"
-            pressedKey={typeFilter ? typeLabel[typeFilter] : null}
-            onSelect={(key) => toggleType(TYPE_CARDS.find((card) => typeLabel[card.type] === key)!.type)}
-            items={TYPE_CARDS.filter((card) => countOf(card.type) > 0).map((card) => ({
-              key: typeLabel[card.type],
-              label: typeLabel[card.type],
-              value: countOf(card.type),
-              displayValue: countOf(card.type).toLocaleString("pt-BR"),
-              color: "var(--color-status-info)",
-            }))}
-          />
-        </Card>
-      ) : null}
-
-      <FilterChip label={typeFilter ? typeLabel[typeFilter] : null} onClear={() => toggleType(null)} />
-
-      <Card title="Checklists publicados">
-        {loading && !data ? <Skeleton lines={4} /> : null}
-        {!loading && failed && !data ? (
-          <StatePanel
-            tone="error"
-            embedded
-            title="Falha ao carregar checklists"
-            detail="Não foi possível carregar checklists disponíveis."
-            actions={<StatePanelAction label="Tentar de novo" onClick={() => void load()} />}
-          />
-        ) : null}
-        {data && dense.total === 0 ? (
-          <StatePanel
-            tone="empty"
-            embedded
-            title={items.length === 0 ? "Nenhum checklist publicado" : "Nenhum checklist neste filtro"}
-            detail={items.length === 0 ? "Publique um checklist no builder para disponibilizar a execução operacional." : "Ajuste a busca ou o filtro de tipo."}
-          />
-        ) : null}
-        {dense.total > 0 ? (
-          <>
-            <DenseTable
-              rows={dense.visibleItems}
-              keyForRow={(item) => item.id}
-              columns={tight ? columns.filter((column) => column.key !== "type") : columns}
-              sort={dense.sort}
-              onSort={dense.toggleSort}
-              cellTitle={(item, key) => (key === "name" ? item.name : undefined)}
-              onRowClick={(item) => setExpandedId((current) => (current === item.id ? null : item.id))}
-              expandedKey={expandedId}
-              renderDetail={(item) => (
-                <div className="pat-ab-detail-content">
-                  <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
-                    <div className="pat-ab-detail-col">
-                      <DetailProp label="Tipo">{typeLabel[item.type]}</DetailProp>
-                      <DetailProp label="Situação">
-                        <StatusPill sm label={checklistStatusLabel[item.status] ?? "Publicado"} bg="var(--ps-ok-fundo)" fg="var(--ps-ok)" />
-                      </DetailProp>
-                    </div>
-                    <div className="pat-ab-detail-col">
-                      <DetailProp label="Versão">{`v${item.version}`}</DetailProp>
-                      <DetailProp label="Campos">{item.components.length}</DetailProp>
-                    </div>
-                  </div>
-                  <DetailProp label="Descrição">{item.description ?? "Checklist operacional publicado para execução."}</DetailProp>
-                  <DetailProp label="O que se preenche">
-                    {item.components.map((component) => resolveChecklistComponentTypeLabel(component.type, component.label)).join(" · ") || "—"}
-                  </DetailProp>
-                  {canStartRun ? (
-                    <div className="pat-ab-detail-actions">
-                      <Button type="button" size="sm" onClick={() => navigate(`/operations/checklists/${item.id}/run`)}>
-                        <Play size={14} aria-hidden /> Iniciar execução
-                      </Button>
-                    </div>
-                  ) : null}
-                </div>
+          <div className="ckl-charts">
+            <Card title="Concluídas nos últimos 7 dias">
+              {!summary ? (
+                <Skeleton lines={3} />
+              ) : summary.completedLast7Days.length === 0 ? (
+                <p className="ckl-muted">Sem vistorias concluídas nos últimos 7 dias.</p>
+              ) : (
+                <ColumnBars
+                  ariaLabel="Concluídas nos últimos 7 dias"
+                  height={118}
+                  barHeight={68}
+                  pressedKey={filter?.kind === "day" ? filter.date : null}
+                  onSelect={(date) => select({ kind: "day", date })}
+                  items={summary.completedLast7Days.map((day) => ({
+                    key: day.date,
+                    label: weekdayLabel(day.date, today),
+                    ariaLabel: `${shortDay(day.date)}: ${day.total} concluídas, filtrar a lista`,
+                    value: day.total,
+                    bars: [{ tone: "done" as const, value: day.total > 0 ? day.total : null }],
+                  }))}
+                />
               )}
-            />
-            <DenseListPagination
-              page={dense.page}
-              pageSize={dense.pageSize}
-              pageSizeOptions={dense.pageSizeOptions}
-              total={dense.total}
-              totalPages={dense.totalPages}
-              pageStart={dense.pageStart}
-              pageEnd={dense.pageEnd}
-              onPageChange={dense.setPage}
-              onPageSizeChange={dense.setPageSize}
-            />
-          </>
-        ) : null}
-      </Card>
+            </Card>
+            <Card title="Por tipo">
+              {!summary ? (
+                <Skeleton lines={3} />
+              ) : summary.byType.length === 0 ? (
+                <p className="ckl-muted">Nenhuma vistoria hoje.</p>
+              ) : (
+                <ProportionBars
+                  ariaLabel="Vistorias por tipo"
+                  pressedKey={filter?.kind === "type" ? filter.type : null}
+                  onSelect={(type) => select({ kind: "type", type, label: summary.byType.find((row) => row.type === type)!.label })}
+                  items={summary.byType.map((row) => ({ key: row.type, label: row.label, value: row.total, displayValue: row.total.toLocaleString("pt-BR"), color: "var(--color-status-info)" }))}
+                />
+              )}
+            </Card>
+          </div>
+
+          <FilterChip label={filterLabel(filter)} onClear={() => setFilter(null)} />
+
+          <Card title={listTitle}>
+            {!shown ? (
+              failed ? (
+                <StatePanel tone="error" embedded title="Falha ao carregar a lista" detail="Não foi possível aplicar o filtro." actions={<StatePanelAction label="Tentar de novo" onClick={() => void load()} />} />
+              ) : (
+                <Skeleton lines={4} />
+              )
+            ) : shown.length === 0 ? (
+              <StatePanel
+                tone="empty"
+                embedded
+                title={filter ? "Nenhuma vistoria neste filtro" : "Nenhuma vistoria hoje"}
+                detail={filter ? "Limpe o filtro para ver as vistorias de hoje." : "As vistorias iniciadas pela equipe aparecem aqui."}
+              />
+            ) : (
+              <>
+                <DenseTable
+                  rows={shown}
+                  keyForRow={(item) => item.runId}
+                  columns={visibleColumns}
+                  sort={null}
+                  onSort={() => {}}
+                  cellTitle={(item, key) =>
+                    key === "checklist" ? item.checklistName : key === "technician" ? (item.technicianName ?? undefined) : key === "yard" ? (item.yardName ?? undefined) : undefined
+                  }
+                  onRowClick={toggleRow}
+                  expandedKey={expandedId}
+                  renderDetail={(item) => (
+                    <ChecklistRunDetail
+                      context={context}
+                      item={item}
+                      state={details[item.runId]}
+                      canRun={canStartRun}
+                      canSeeWorkOrder={canSeeWorkOrder}
+                      onRetry={() => void loadDetail(item.runId)}
+                    />
+                  )}
+                />
+                <div className="ckl-list-foot">
+                  <span>{`${shown.length.toLocaleString("pt-BR")} ${shown.length === 1 ? "vistoria" : "vistorias"}`}</span>
+                  {filter?.kind !== "item" && data?.nextCursor ? (
+                    <Button type="button" size="sm" variant="secondary" disabled={loadingMore} onClick={() => void loadMore()}>
+                      Carregar mais
+                    </Button>
+                  ) : null}
+                  <span>Atualiza sozinha a cada 15 min</span>
+                </div>
+              </>
+            )}
+          </Card>
+        </>
+      )}
+
+      {canStartRun ? <StartChecklistModal context={context} open={starting} onClose={() => setStarting(false)} /> : null}
     </div>
   );
 }

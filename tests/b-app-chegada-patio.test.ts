@@ -59,7 +59,7 @@ async function montar() {
     });
   const concluirVistoria = (id: string) => vistorias.completeRun(atorVistoria, id, { hasDivergence: false });
   const novaOs = async () => {
-    const os = await ordens.create(gestor as never, { title: "Reboque leve" });
+    const os = await ordens.create(gestor as never, { title: "Reboque leve", serviceDetails: { is_vehicle: false } });
     await ordens.assign(gestor as never, os.id, { userId: tecnico.userId });
     return os.id;
   };

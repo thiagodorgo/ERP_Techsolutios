@@ -42,7 +42,9 @@ function rehearsalContent({ evidence, reconciliation }) {
 async function buildRehearsal(services, measurements) {
   assertServices(services);
 
-  const { buildM10CutoverEvidence } = await import("../../src/modules/legacy-import/contracts/m10-cutover-contract.js");
+  const { buildM10CutoverEvidence, measureM10PrintParity } = await import("../../src/modules/legacy-import/contracts/m10-cutover-contract.js");
+  const { printPairs = [], prints: _declaredPrints, ...receiptMeasurements } = measurements;
+  const prints = measureM10PrintParity(printPairs);
   const batch = await services.load();
   if (typeof batch?.id !== "string" || !batch.id || batch.state !== "done") {
     throw new Error("m10_cutover_load_incomplete");
@@ -55,7 +57,8 @@ async function buildRehearsal(services, measurements) {
   const { version, integritySha256, status } = reconciliation;
   const batchRef = `sha256:${createHash("sha256").update(batch.id).digest("hex")}`;
   const evidence = buildM10CutoverEvidence({
-    ...measurements,
+    ...receiptMeasurements,
+    prints,
     batchRef,
     legacyReconciliation: { version, integritySha256, status },
   });

@@ -27,7 +27,7 @@ test("Ω1b: toWorkOrderListDto expõe serviceLatitude/serviceLongitude quando a 
     priority: "high",
     serviceAddress: "Av. Paulista, 1000",
     serviceLatitude: -23.5613,
-    serviceLongitude: -46.6558,
+    serviceLongitude: -46.6558, serviceDetails: { is_vehicle: false },
   });
 
   const result = await service.list(ctx, {});
@@ -45,7 +45,7 @@ test("Ω1b: toWorkOrderListDto devolve coordenada null quando a OS não foi geoc
   await service.create(ctx, {
     title: "Atendimento sem coordenada",
     priority: "medium",
-    serviceAddress: "Rua sem GPS, 50",
+    serviceAddress: "Rua sem GPS, 50", serviceDetails: { is_vehicle: false },
   });
 
   const result = await service.list(ctx, {});

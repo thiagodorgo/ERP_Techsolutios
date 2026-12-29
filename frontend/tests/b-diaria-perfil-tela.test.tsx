@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
@@ -68,6 +69,8 @@ let options: Json[] | "erro" = [DAILY];
 let writes: { method: string; path: string; body: Json }[] = [];
 let onWrite: (path: string, sent: Json) => Response = () => refusal(500, "x");
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const menuResponse = fixtureMenuResponse(input, init?.method);
+  if (menuResponse) return menuResponse;
   const url = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x");
   const path = url.pathname;
   if (init?.method && init.method !== "GET") {
@@ -101,7 +104,7 @@ async function mount(node: React.ReactNode, permissions: string[], url = "/") {
   // Um caso que falhou no meio não deixa a tela dele para o seguinte.
   for (const left of [...dom.doc.body.childNodes]) dom.doc.body.removeChild(left);
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: [], permissions } } as never);
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-a" }, user: { ...mockSession.user, roles: [], permissions } } as never);
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-a", tenantName: "Organização Sintética", tenantStatus: "active", branchId: "", branchName: "", role: "Administração", permissions, enabledModules: [], scope: "tenant" }));
   const container = dom.doc.body.appendChild(dom.doc.createElement("div")) as MiniDomElement;
   const root = createRoot(container as unknown as Element);

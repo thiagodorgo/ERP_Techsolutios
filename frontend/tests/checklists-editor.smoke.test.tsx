@@ -212,11 +212,11 @@ async function renderEditor(
 test("editor: header verbatim do protótipo (voltar, nome, tipo, situação, alterações não publicadas) e abas", async () => {
   const html = await renderEditor(WRITE_PERMISSIONS);
 
-  assert.match(html, /Voltar para a lista de modelos/);
-  assert.match(html, /aria-label="Nome do modelo"/);
+  assert.match(html, /Voltar para a lista de checklists/);
+  assert.match(html, /aria-label="Nome do checklist"/);
   assert.match(html, /Vistoria de coleta — padrão/);
   // Tipo do modelo com os 4 rótulos PT-BR do protótipo (travessão e acentos).
-  assert.match(html, /aria-label="Tipo do modelo"/);
+  assert.match(html, /aria-label="Tipo do checklist"/);
   assert.match(html, /Guincho — Coleta/);
   assert.match(html, /Guincho — Entrega/);
   assert.match(html, /Evidência técnica/);
@@ -226,7 +226,7 @@ test("editor: header verbatim do protótipo (voltar, nome, tipo, situação, alt
   assert.match(html, /Alterações não publicadas/);
   // Ações do header — Salvar/Publicar/Pré-visualizar TODAS ligadas (o PR-02d fechou a última).
   assert.match(html, /Salvar/);
-  assert.match(html, /Pré-visualizar/);
+  assert.match(html, />(?:<!-- -->)?Ver(?:<!-- -->)?<\/button>/);
   assert.match(html, /Publicar/);
   assert.match(html, /title="Publicar e disponibilizar no aplicativo"/);
   // PR-02d: o selo "Em breve" e o `disabled` SAÍRAM do Pré-visualizar (a capacidade existe agora).
@@ -238,13 +238,13 @@ test("editor: header verbatim do protótipo (voltar, nome, tipo, situação, alt
   // PR-02c: o seletor de TIPO ficou LIGADO (o PATCH passou a aceitar `type`) — nada de "Em breve"
   // nele, e o <select> não pode voltar desabilitado.
   assert.doesNotMatch(html, /title="A alteração do tipo chega em breve"/);
-  assert.match(html, /<select class="ckb-ed-type" aria-label="Tipo do modelo">/);
+  assert.match(html, /<select class="ckb-ed-type" aria-label="Tipo do checklist">/);
   // PR-02c: Inativar reposto no editor (promessa da ata do PR-02a).
-  assert.match(html, /aria-label="Inativar modelo"/);
+  assert.match(html, /aria-label="Inativar checklist"/);
   // Abas + link de execuções (gate próprio checklist_runs:read).
-  assert.match(html, /Estrutura do formulário/);
-  assert.match(html, /Aplicabilidade/);
-  assert.match(html, /Ver execuções deste modelo/);
+  assert.match(html, />Campos</);
+  assert.match(html, /Onde vale/);
+  assert.match(html, /Ver vistorias/);
   // Sem alteração local, nada de indicador de sujo.
   assert.doesNotMatch(html, /Alterações não salvas/);
 });
@@ -310,7 +310,7 @@ test("editor (somente-leitura): banner verbatim, ZERO escrita — sem paleta, se
   const html = await renderEditor(["tenant_checklists:read", "checklist_runs:read"]);
 
   assert.match(html, /Você está no modo somente leitura/);
-  assert.match(html, /Seu perfil permite consultar os modelos, mas não criar, editar ou publicar\./);
+  assert.match(html, /Seu perfil permite consultar os checklists, mas não criar, editar ou publicar\./);
   // O modelo continua legível…
   assert.match(html, /Vistoria de coleta — padrão/);
   assert.match(html, /Fotos do veículo/);
@@ -322,16 +322,16 @@ test("editor (somente-leitura): banner verbatim, ZERO escrita — sem paleta, se
   assert.doesNotMatch(html, /Mover para cima|Mover para baixo|Duplicar campo|Remover campo/);
   assert.doesNotMatch(html, /Publicar/);
   // PR-02c: a ação de situação (Inativar/Reativar) é escrita — não aparece para quem só lê.
-  assert.doesNotMatch(html, /Inativar modelo|Reativar modelo/);
+  assert.doesNotMatch(html, /Inativar checklist|Reativar checklist/);
   // O inspector inteiro não monta (consulta pura — mesma decisão da junta do PR-02a para a ponte).
   assert.doesNotMatch(html, /Configurações do campo|Nenhum campo selecionado|ckb-ed-toggle/);
   assert.doesNotMatch(html, /Pergunta exibida ao técnico|Texto de ajuda/);
   // Nome e seções ficam somente-leitura de fato (não é só o botão que some).
-  assert.match(html, /class="ckb-ed-name" aria-label="Nome do modelo" readOnly=""/);
+  assert.match(html, /class="ckb-ed-name" aria-label="Nome do checklist" readOnly=""/);
   assert.match(html, /aria-label="Nome da seção" readOnly=""/);
   // "Ver execuções" NÃO é escrita: o gate dela é `checklist_runs:read` (que a sessão do papel
   // operacional tem), então continua disponível — leitura não é punida pelo esconde-fino.
-  assert.match(html, /Ver execuções deste modelo/);
+  assert.match(html, /Ver vistorias/);
 });
 
 test("esconde-fino do editor: cada gate decide a sua superfície (execuções não herdam escrita)", async () => {
@@ -383,7 +383,7 @@ test("editor: aba Aplicabilidade é a das regras reais (F21) e mantém o cartão
   assert.match(html, /aria-selected="true"/);
   assert.match(html, /role="tabpanel"/);
 
-  assert.match(html, /Onde este modelo vale/);
+  assert.match(html, /Onde este checklist vale/);
   assert.match(html, /Regras de aplicação/);
   // Sem efeitos no SSR a leitura ainda não voltou: a tela diz que está carregando, sem regra de exemplo.
   assert.match(html, /Carregando as regras/);
@@ -392,7 +392,7 @@ test("editor: aba Aplicabilidade é a das regras reais (F21) e mantém o cartão
   assert.match(html, /O que acontece ao publicar/);
   assert.match(
     html,
-    /Publicar congela esta versão do modelo\. Ordens já despachadas continuam com a versão que receberam — nada muda para o técnico que já está em campo\./,
+    /Publicar congela esta versão do checklist\. Ordens já despachadas continuam com a versão que receberam — nada muda para o técnico que já está em campo\./,
   );
   assert.match(html, /Novas ordens/);
   assert.match(html, /Em andamento/);
@@ -411,7 +411,7 @@ test("editor: modal 'Sair sem salvar?' com a cópia verbatim e as 3 saídas do p
   assert.match(html, /Sair sem salvar\?/);
   assert.match(
     html,
-    /Você tem alterações que ainda não foram salvas neste modelo\. Se sair agora, elas serão perdidas\./,
+    /Você tem alterações que ainda não foram salvas neste checklist\. Se sair agora, elas serão perdidas\./,
   );
   assert.match(html, /Continuar editando/);
   assert.match(html, /Salvar e sair/);
@@ -607,7 +607,7 @@ const CASOS_INSPECTOR: readonly {
     tipo: "single_choice",
     config: { options: [] },
     presentes: [
-      /Adicione ao menos 1 opção — sem opções este campo impede a publicação do modelo\./,
+      /Adicione ao menos 1 opção — sem opções este campo impede a publicação do checklist\./,
       /ckb-ed-insp-warn/,
     ],
   },
@@ -629,9 +629,8 @@ const CASOS_INSPECTOR: readonly {
       /Utilitário/,
       /Imagem de referência da vistoria/,
       /Silhueta padrão por tipo de veículo/,
-      /Enviar imagem própria — em breve/,
     ],
-    ausentes: [/Tipos de avaria que o técnico pode marcar/],
+    ausentes: [/Tipos de avaria que o técnico pode marcar/, /em breve/i],
   },
   {
     tipo: "damage_map",
@@ -937,15 +936,15 @@ test("guarda de edição concorrente: cópia e as 2 saídas (P-CHK-PATCH-SEM-LOC
 
   assert.match(html, /role="dialog"/);
   assert.match(html, /aria-modal="true"/);
-  assert.match(html, /Outra pessoa alterou este modelo/);
+  assert.match(html, /Outra pessoa alterou este checklist/);
   assert.match(
     html,
-    /Este modelo foi alterado por outra pessoa depois que você o abriu\. Recarregar traz a versão mais recente e descarta as suas alterações não salvas; sobrescrever mantém as suas e substitui as dela\./,
+    /Este checklist foi alterado por outra pessoa depois que você o abriu\. Recarregar traz a versão mais recente e descarta as suas alterações não salvas; sobrescrever mantém as suas e substitui as dela\./,
   );
-  assert.match(html, /Recarregar o modelo/);
+  assert.match(html, /Recarregar o checklist/);
   assert.match(html, /Sobrescrever mesmo assim/);
   // O foco entra pela saída CONSERVADORA (recarregar não destrói o trabalho de quem já salvou).
-  assert.match(html, /autofocus=""[^>]*>Recarregar o modelo</);
+  assert.match(html, /autofocus=""[^>]*>Recarregar o checklist</);
   // Sobrescrever é a ação destrutiva — vestida como tal.
   assert.match(html, /ckb-ed-modal-btn--danger[^>]*>Sobrescrever mesmo assim</);
 
@@ -965,7 +964,7 @@ test("editor: Reativar aparece no lugar de Inativar quando o modelo está inativ
   const inativo = { ...MODELO, status: "inactive" } as unknown as AnyChecklist;
   const html = await renderEditor(WRITE_PERMISSIONS, { checklist: inativo });
 
-  assert.match(html, /aria-label="Reativar modelo"/);
-  assert.doesNotMatch(html, /aria-label="Inativar modelo"/);
+  assert.match(html, /aria-label="Reativar checklist"/);
+  assert.doesNotMatch(html, /aria-label="Inativar checklist"/);
   assert.match(html, /Inativo/);
 });

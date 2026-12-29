@@ -6,6 +6,7 @@ import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 
 import { ClickableKpiCard, KpiDetailModal } from "../src/components/kpi";
+import { canAccessGovernedMenuPath } from "../src/modules/navigation/report-navigation.access";
 import { buildDashboardKpiDetail, mapDashboardSource } from "../src/modules/dashboard/dashboard-kpi-detail";
 import type { OperationalKpi } from "../src/modules/dashboard/types";
 import { emptyTimeseries, type WorkOrderTimeseriesData } from "../src/modules/dashboard/work-order-timeseries.types";
@@ -118,32 +119,41 @@ test("CORREÇÃO 2 — CTA de OS OMITIDA quando o papel não tem work_orders:rea
   }
 });
 
-test("CORREÇÃO 2 — CTA de cadastro OMITIDA sem a permissão da rota; serviços usa service_catalog:read", () => {
-  const cases: { id: OperationalKpi["id"]; permission: string; to: string }[] = [
-    { id: "customers", permission: "customers:read", to: "/cadastros/clientes" },
-    { id: "vehicles", permission: "vehicles:read", to: "/cadastros/viaturas" },
-    { id: "teams", permission: "teams:read", to: "/cadastros/equipes" },
-    { id: "services", permission: "service_catalog:read", to: "/cadastros/servicos" },
+test("G3 · CTA de Clientes, Viaturas e Equipes exige todos os gates da rota", () => {
+  const cases: { id: OperationalKpi["id"]; permissions: string[]; to: string }[] = [
+    { id: "customers", permissions: ["customers:read"], to: "/cadastros/clientes" },
+    { id: "vehicles", permissions: ["vehicles:read", "screen:registry.vehicles"], to: "/cadastros/viaturas" },
+    { id: "teams", permissions: ["teams:read"], to: "/cadastros/equipes" },
   ];
 
-  for (const { id, permission, to } of cases) {
+  for (const { id, permissions, to } of cases) {
     const kpi: OperationalKpi = { id, label: id, value: "10", delta: "", tone: "default" };
-    // Só a permissão EXATA daquela rota habilita o CTA (services depende de service_catalog:read, não services:read).
-    const allowed = buildDashboardKpiDetail(kpi, "api", emptyTimeseries("api"), (p) => p === permission);
-    assert.equal(allowed.cta?.to, to, `${id} deve ter CTA com ${permission}`);
+    const allowed = buildDashboardKpiDetail(kpi, "api", emptyTimeseries("api"), (p) => permissions.includes(p));
+    assert.equal(allowed.cta?.to, to, id);
 
-    const denied = buildDashboardKpiDetail(kpi, "api", emptyTimeseries("api"), canNone);
-    assert.equal(denied.cta, undefined, `${id} não deve ter CTA sem ${permission}`);
+    for (const missing of permissions) {
+      const denied = buildDashboardKpiDetail(kpi, "api", emptyTimeseries("api"), (p) => p !== missing && permissions.includes(p));
+      assert.equal(denied.cta, undefined, `${id} sem ${missing}`);
+    }
   }
+});
 
-  // `services` NÃO é habilitado por uma permissão "services:read" inexistente.
-  const servicesWrongPerm = buildDashboardKpiDetail(
-    { id: "services", label: "Serviços", value: "10", delta: "", tone: "default" },
-    "api",
-    emptyTimeseries("api"),
-    (p) => p === "services:read",
-  );
-  assert.equal(servicesWrongPerm.cta, undefined);
+test("G3 · CTA de Serviços segue a guarda do menu efetivo", () => {
+  const path = "/cadastros/servicos";
+  const kpi: OperationalKpi = { id: "services", label: "Serviços", value: "10", delta: "", tone: "default" };
+  const menuCases = [
+    { governedPaths: [path], items: [], expected: undefined },
+    { governedPaths: [], items: [{ path, status: "active" }], expected: undefined },
+    { governedPaths: [path], items: [{ path, status: "planned" }], expected: undefined },
+    { governedPaths: [path], items: [{ path, status: "active" }], expected: path },
+  ];
+  for (const { expected, ...menu } of menuCases) {
+    const detail = buildDashboardKpiDetail(
+      kpi, "api", emptyTimeseries("api"), (p) => p === "service_catalog:read",
+      (target) => canAccessGovernedMenuPath(menu, target),
+    );
+    assert.equal(detail.cta?.to, expected, JSON.stringify(menu));
+  }
 });
 
 test("pct: razão inteira de contagens já carregadas; total 0 → 0%", () => {

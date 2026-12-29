@@ -1,8 +1,8 @@
+import { maskName } from "../parties/party.dto.js";
 import type { FinancialSummary } from "./financial-summary.types.js";
 
-// §2.8 — OMITE tenant_id. Só agregados de dinheiro (somas/contagens) e projeções mínimas de título recente
-// (party_name já é dado modelado do título; sem document/tenant_id). Valores como number; datas ISO.
-export function toFinancialSummaryDto(summary: FinancialSummary) {
+// §2.8 — agregados e projeções mínimas de títulos recentes. Valores numéricos, datas ISO.
+export function toFinancialSummaryDto(summary: FinancialSummary, personal = false) {
   return {
     receivable: { ...summary.receivable },
     payable: { ...summary.payable },
@@ -26,7 +26,7 @@ export function toFinancialSummaryDto(summary: FinancialSummary) {
     recentTitles: summary.recentTitles.map((title) => ({
       id: title.id,
       direction: title.direction,
-      partyName: title.partyName,
+      partyName: personal ? title.partyName : maskName(title.partyName) ?? "",
       amount: title.amount,
       openAmount: title.openAmount,
       dueDate: title.dueDate.toISOString().slice(0, 10),

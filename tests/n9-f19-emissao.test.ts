@@ -17,7 +17,7 @@ const municipio = "3550308";
 const codigoMunicipal = "14.01";
 const codigoInterno = "SERVICO-INTERNO";
 
-async function fixture(provider: Partial<Pick<NfseIssuerPort, "lookup" | "lookupNationalDps" | "queryStatus">> = {}) {
+async function fixture(provider: Partial<Pick<NfseIssuerPort, "lookup" | "lookupNationalDps" | "queryStatus" | "fetchPdf" | "cancel" | "lookupCancel">> = {}) {
   const tenantId = randomUUID();
   const processId = randomUUID();
   const actor: FiscalActor = {
@@ -410,4 +410,42 @@ test("G2 consulta a outra nota incerta quando a mais antiga continua sem respost
   assert.equal(resolved?.number, confirmation.number);
   assert.equal(f.confirmedXml.get(newer.id), confirmation.xml);
   assert.equal(f.requests.length, 0);
+});
+
+test("F4b atualização, impressão e cancelamento privados usam a mesma conexão gravada", async () => {
+  const stamp = { connectionId: randomUUID(), provider: "focusnfe", environment: "sandbox" } as const;
+  const received: Array<unknown> = [];
+  const f = await fixture({
+    queryStatus: async (issuer) => {
+      received.push(issuer.providerStamp);
+      return { kind: "confirmed", number: "NF-PRIVADA" };
+    },
+    fetchPdf: async (request) => {
+      received.push(request.providerStamp);
+      return { bytes: Buffer.from("%PDF-1.7\n") };
+    },
+    cancel: async ({ issuer }) => {
+      received.push(issuer.providerStamp);
+      return { kind: "unknown" };
+    },
+    lookupCancel: async (issuer) => {
+      received.push(issuer.providerStamp);
+      return { found: true, outcome: "accepted", providerEventId: "cancel-aceito" };
+    },
+  });
+  await f.setLink(f.classification.id);
+  const { document } = await f.service.issue(f.actor, f.target, f.attempt);
+  const legacy = { ...document, id: randomUUID(), providerCode: null, dpsId: null, externalId: "nf-externa",
+    providerConnectionId: stamp.connectionId, provider: stamp.provider,
+    status: "PROCESSING" as const, dispatchState: "DONE" as const };
+  f.repo.seedDocumentForTests(legacy);
+  Object.assign(f.repo, { readProviderStamp: async () => stamp });
+
+  const refreshed = await f.service.refresh(f.actor, legacy.id);
+  assert.equal(refreshed.status, "CONFIRMED");
+  await f.service.fetchPdfById(f.actor, legacy.id);
+  await f.service.cancel(f.actor, legacy.id, { reason: "Cancelamento fiscal de teste", clientActionId: randomUUID() });
+  const outcome = await f.service.resolveStalledCancel(f.actor.tenantId, { now: new Date(Date.now() + 60_000) });
+  assert.equal(outcome.documentId, legacy.id);
+  assert.deepEqual(received, [stamp, stamp, stamp, stamp]);
 });

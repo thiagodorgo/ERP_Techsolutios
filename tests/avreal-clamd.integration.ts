@@ -217,7 +217,7 @@ async function withMobileUploadApi(
     const workOrder = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: authHeaders,
-      body: { title: "OS AV real", customerName: "Cliente", serviceAddress: "Rua Teste, 1" },
+      body: { title: "OS AV real", customerName: "Cliente", serviceAddress: "Rua Teste, 1", serviceDetails: { is_vehicle: false } },
     });
     assert.equal(workOrder.status, 201, JSON.stringify(workOrder.body));
     const sha256 = createHash("sha256").update(bytes).digest("hex");

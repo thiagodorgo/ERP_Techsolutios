@@ -2,9 +2,12 @@ import type { CSSProperties, FormEvent, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { CepField, useCepFill } from "../../../../components/patterns/CepField";
+import { ChoiceField } from "../../../../components/patterns/ChoiceField";
 import { Accordion, Alert, Button, Input, Modal, Select } from "../../../../components/ui";
 import { WorkOrderYardField } from "../../../work-orders/components/WorkOrderForm";
+import { useServiceVehicleDeclaration } from "../../../work-orders/useServiceVehicleDeclaration";
 import { useWorkOrderYardOptions } from "../../../work-orders/useWorkOrderYardOptions";
+import { resolveIsVehicle, VEHICLE_ANSWER_REQUIRED, VEHICLE_OPTIONS, VEHICLE_QUESTION, type VehicleAnswer } from "../../../work-orders/work-order-vehicle";
 import { createSubmitter, quoteErrorOutcome, type QuoteErrorOutcome } from "../service-quote-approve.model";
 import {
   buildServiceQuoteBody,
@@ -142,6 +145,13 @@ export function ServiceQuoteFormModal({
   const [saving, setSaving] = useState(false);
   const [focusTarget, setFocusTarget] = useState<QuoteFormField | null>(null);
 
+  // F25 — mesma pergunta da aprovação: só quando o cadastro do serviço não diz. A resposta decide se a placa é exigida.
+  const catalog = useServiceVehicleDeclaration(context, form.serviceCatalogId || null);
+  const [answer, setAnswer] = useState<VehicleAnswer>("");
+  const [answerError, setAnswerError] = useState(false);
+  const asksVehicle = Boolean(form.serviceCatalogId) && !catalog.loading && catalog.declared === null;
+  const isVehicle = form.serviceCatalogId ? resolveIsVehicle(catalog.declared, answer) : undefined;
+
   const cepFill = useCepFill();
   const yardLocked = Boolean(form.workOrderId);
   const yard = useWorkOrderYardOptions(context, base.form.yardId);
@@ -172,6 +182,7 @@ export function ServiceQuoteFormModal({
   }, [focusTarget]);
 
   function update(field: QuoteFormField, value: string) {
+    if (field === "serviceCatalogId") setAnswer("");
     setForm((current) => ({ ...current, [field]: value }));
     setErrors((current) => ({ ...current, [field]: undefined }));
   }
@@ -194,7 +205,7 @@ export function ServiceQuoteFormModal({
         const merged = mergeQuoteForm(form, base.form, latestForm);
         setBase({ form: latestForm, version: latest.version, ownerName: latest.ownerName });
         setForm(merged);
-        setErrors(validateQuoteForm({ ...merged, yardId: yard.yardId || latestForm.yardId }, true));
+        setErrors(validateQuoteForm({ ...merged, yardId: yard.yardId || latestForm.yardId }, true, isVehicle));
       } catch {
         setRefusal({ message: "Este orçamento mudou e não foi possível reler. Feche e abra de novo.", action: "blocked" });
         return;
@@ -207,19 +218,23 @@ export function ServiceQuoteFormModal({
     event.preventDefault();
     if (!canSubmit) return;
     const input: QuoteForm = { ...form, yardId: yardLocked ? "" : yard.yardId };
-    const found = validateQuoteForm(input, completing);
+    const found = validateQuoteForm(input, completing, isVehicle);
     setErrors(found);
+    const unanswered = asksVehicle && answer === "";
+    setAnswerError(unanswered);
     const first = FIELD_ORDER.find((field) => found[field]);
     if (first) {
       if (found.serviceLatitude || found.serviceLongitude || found.destinationLatitude || found.destinationLongitude) setPointsOpened(true);
       setFocusTarget(first);
       return;
     }
+    if (unanswered) return;
     setRefusal(null);
     setSaving(true);
     const body = completing
       ? buildServiceQuoteBody(input, { expectedVersion: base.version })
       : buildServiceQuoteBody(input, { clientActionId: actionKeyFor(input) });
+    if (isVehicle === false) delete body.vehicle_plate;
     const result = await send(body);
     if (result.kind === "ignored") return;
     if (result.kind === "done") {
@@ -230,7 +245,7 @@ export function ServiceQuoteFormModal({
     setSaving(false);
   }
 
-  const canSubmit = !saving && refusal?.action !== "blocked" && (yardLocked ? orderYard.status === "ready" : yard.canSubmit);
+  const canSubmit = !saving && !catalog.loading && refusal?.action !== "blocked" && (yardLocked ? orderYard.status === "ready" : yard.canSubmit);
 
   const field = (name: QuoteFormField, label: string, options: Partial<FieldOptions> = {}) => (
     <Field id={FIELD_ID[name]} label={label} value={form[name]} error={errors[name]} onChange={(value) => update(name, value)} {...options} />
@@ -331,8 +346,19 @@ export function ServiceQuoteFormModal({
 
           <section style={columnStyle}>
             <h3 style={titleStyle}>Veículo e pátio</h3>
+            {asksVehicle ? (
+              <ChoiceField
+                id="quote-field-is-vehicle"
+                legend={VEHICLE_QUESTION}
+                name="quote-field-is-vehicle"
+                value={answer}
+                options={VEHICLE_OPTIONS}
+                onChange={(value) => setAnswer(value as VehicleAnswer)}
+                error={answerError && answer === "" ? VEHICLE_ANSWER_REQUIRED : undefined}
+              />
+            ) : null}
             <div style={pairStyle}>
-              {field("vehiclePlate", "Placa", { required: true, maxLength: 10, onChange: (value) => update("vehiclePlate", value.toUpperCase()) })}
+              {isVehicle === false ? null : field("vehiclePlate", "Placa", { required: true, maxLength: 10, onChange: (value) => update("vehiclePlate", value.toUpperCase()) })}
               {field("vehicleColor", "Cor", { required: true, maxLength: 40 })}
             </div>
             {field("vehicleModel", "Modelo", { required: true, maxLength: 120 })}

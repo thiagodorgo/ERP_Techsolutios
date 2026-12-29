@@ -253,6 +253,12 @@ if (!connectionString) {
       const misto = contas.get("operadorAB")!;
       const maior = await chamar(autor, "POST", `/auth/users/${misto.userId}/${suffix}`);
       assert.deepEqual([maior.status, motivo(maior)], [403, "target_not_manageable"], maior.texto);
+
+      const comEquipe = contas.get("comEquipeA")!;
+      const antes = await retrato();
+      const equipeNaoAlcancada = await chamar(autor, "POST", `/auth/users/${comEquipe.userId}/${suffix}`);
+      assert.deepEqual([equipeNaoAlcancada.status, motivo(equipeNaoAlcancada)], [403, "target_not_manageable"], equipeNaoAlcancada.texto);
+      assert.deepEqual(await retrato(), antes);
     }
     for (const path of ["/sessions", "/sessions/access-history"]) {
       const invisivel = await chamar(autor, "GET", `${path}?userId=${alvo.userId}`);

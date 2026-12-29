@@ -281,10 +281,13 @@ export class AttachmentService {
   private async deleteRetiredProfilePhotoFiles(removed: readonly Attachment[]): Promise<void> {
     for (const photo of removed) {
       if (!photo.storageKey) continue;
-      try {
-        await deleteStoredAttachmentFile(photo.storageKey, photo.storageProvider === "s3" ? "s3" : "local");
-      } catch (error) {
-        logPhotoCleanupFailure("profile_photo.file_not_removed", photo.id, error);
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          await deleteStoredAttachmentFile(photo.storageKey, photo.storageProvider === "s3" ? "s3" : "local");
+          break;
+        } catch (error) {
+          if (attempt === 2) logPhotoCleanupFailure("profile_photo.file_not_removed", photo.id, error);
+        }
       }
     }
   }

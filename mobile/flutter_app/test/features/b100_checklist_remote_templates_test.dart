@@ -217,6 +217,50 @@ ChecklistRepository _makeRepo({
 // ---------------------------------------------------------------------------
 
 void main() {
+  test(
+    'render: os campos saem na ordem de orderIndex, não na ordem do envio',
+    () async {
+      final api = DioChecklistRemoteApi(
+        _fakeDio(
+          (_) => {
+            'data': {
+              'id': 'cl-ordem',
+              'name': 'Vistoria',
+              'version': 3,
+              'components': [
+                {
+                  'id': 'km',
+                  'type': 'text',
+                  'label': 'Quilometragem',
+                  'orderIndex': 2,
+                },
+                {
+                  'id': 'assina',
+                  'type': 'signature',
+                  'label': 'Assinatura',
+                  'orderIndex': 0,
+                },
+                {
+                  'id': 'foto',
+                  'type': 'photo_upload',
+                  'label': 'Foto',
+                  'orderIndex': 1,
+                },
+              ],
+            },
+          },
+        ),
+      );
+
+      final schema = await api.fetchChecklistRender('cl-ordem');
+
+      expect(
+        [for (final f in schema.sortedFields) f.id],
+        ['assina', 'foto', 'km'],
+      );
+    },
+  );
+
   group('1. DioChecklistRemoteApi — envelope variants (B-100)', () {
     test('1.1 envelope { checklists: [...] } retorna lista', () async {
       final api = DioChecklistRemoteApi(

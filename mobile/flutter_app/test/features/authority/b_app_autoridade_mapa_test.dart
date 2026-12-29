@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart' as geo;
@@ -21,6 +22,7 @@ import 'package:erp_techsolutions_mobile/features/authority/domain/authority_ses
 import 'package:erp_techsolutions_mobile/features/authority/state/authority_auth_notifier.dart';
 import 'package:erp_techsolutions_mobile/features/authority/state/authority_position_controller.dart';
 import 'package:erp_techsolutions_mobile/features/authority/ui/authority_home_screen.dart';
+import 'package:erp_techsolutions_mobile/features/authority/ui/authority_location_card.dart';
 import 'package:erp_techsolutions_mobile/features/authority/ui/authority_map_native.dart';
 import 'package:erp_techsolutions_mobile/features/authority/ui/authority_map_style.dart';
 import 'package:erp_techsolutions_mobile/features/authority/ui/authority_request_removal_screen.dart';
@@ -182,6 +184,60 @@ void main() {
       );
       expect(find.byIcon(Icons.map), findsNothing);
       expect(find.byIcon(Icons.map_outlined), findsNothing);
+    });
+
+    testWidgets('T-06 atribuição do mapa cabe com letra ampliada', (t) async {
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      final mundo = Mundo();
+      final atribuicao = find.text(kAuthorityMapAttribution);
+      final botao = find.byTooltip('Centralizar na minha posição');
+
+      for (final tamanho in [const Size(360, 640), const Size(390, 812)]) {
+        t.view.physicalSize = tamanho;
+        for (final escala in [1.0, 1.3, 2.0]) {
+          await t.pumpWidget(
+            mundo.app(
+              Scaffold(
+                body: Builder(
+                  builder: (context) => MediaQuery(
+                    data: MediaQuery.of(
+                      context,
+                    ).copyWith(textScaler: TextScaler.linear(escala)),
+                    child: const AuthorityLocationCard(),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await t.pumpAndSettle();
+
+          final paragrafo = t.renderObject<RenderParagraph>(atribuicao);
+          // A seleção de uma linha inteira inclui o espaço que a precede na quebra.
+          // Conferir apenas os glifos visíveis distingue esse espaço de texto cortado.
+          final textoVisivel = RegExp(
+            r'\S+',
+          ).allMatches(kAuthorityMapAttribution);
+          final caixas = [
+            for (final palavra in textoVisivel)
+              ...paragrafo.getBoxesForSelection(
+                TextSelection(
+                  baseOffset: palavra.start,
+                  extentOffset: palavra.end,
+                ),
+              ),
+          ];
+          expect(caixas, isNotEmpty);
+          expect(paragrafo.textScaler.scale(12), closeTo(12 * escala, 0.01));
+          expect(
+            caixas.map((caixa) => caixa.right),
+            everyElement(lessThanOrEqualTo(paragrafo.size.width + 0.1)),
+            reason: 'A atribuição deve quebrar linha em $tamanho a $escala.',
+          );
+          expect(t.getRect(atribuicao).overlaps(t.getRect(botao)), isFalse);
+          expect(t.takeException(), isNull);
+        }
+      }
     });
 
     testWidgets('tema escuro e alto contraste usam o mapa escuro', (t) async {

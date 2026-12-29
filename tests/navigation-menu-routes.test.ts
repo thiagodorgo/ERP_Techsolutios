@@ -162,6 +162,22 @@ test("GET /api/v1/navigation/menu devolve IDs de tela efetivos, inclusive os de 
       allowedIds.filter((id) => id !== "tenant.checklistEditor"),
       "deny vigente remove o gate derivado da tela só de rota",
     );
+
+    // B-TELAS-PERMISSAO-POR-USUARIO-b — as chaves `screen:*` efetivas são o que a web consulta (deny aplicado,
+    // derivação incluída). Elas espelham os ids acima (a chave é `screen:<id>` no caso padrão).
+    const allowedPerms: string[] = allowed.metadata.allowedScreenPermissions;
+    assert.ok(Array.isArray(allowedPerms), "metadata.allowedScreenPermissions deve ser um array");
+    assert.ok(allowedPerms.includes("screen:tenant.checklists"), "chave derivada de tela do menu");
+    assert.ok(allowedPerms.includes("screen:tenant.checklistEditor"), "chave derivada da tela só de rota");
+    assert.equal(
+      denied.metadata.allowedScreenPermissions.includes("screen:tenant.checklistEditor"),
+      false,
+      "deny vigente remove a chave de tela efetiva",
+    );
+    assert.deepEqual(
+      denied.metadata.allowedScreenPermissions,
+      allowedPerms.filter((permission) => permission !== "screen:tenant.checklistEditor"),
+    );
   }, async ({ userId }) => ({
     source: "persistent_rbac",
     roles: ["viewer"],

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-import { AmazonLocationClient, AmazonLocationError } from "../src/integrations/amazon-location/amazon-location.client.js";
+import { AmazonLocationClient, AmazonLocationError, type CalculateRouteInput } from "../src/integrations/amazon-location/amazon-location.client.js";
 import { GeoRoutingController } from "../src/modules/geo-routing/geo-routing.controller.js";
 import { createGeoRoutingRouter } from "../src/modules/geo-routing/geo-routing.routes.js";
 import {
@@ -59,7 +59,7 @@ function makeService(options: {
   redis?: FakeRedis;
   enabled?: boolean;
   loader?: () => Promise<RouteEndpoints | null>;
-  client?: { calculateRoute(input: { includeTolls: boolean }): Promise<any> };
+  client?: { calculateRoute(input: CalculateRouteInput): Promise<unknown> };
   tenantCap?: number;
   globalCap?: number;
 } = {}) {
@@ -178,6 +178,112 @@ test("T-R05 teto batido → 0 fetch, daily_cap; Redis fora → 0 fetch", async (
   }
 });
 
+test("T-R04 resposta de rota inválida usa linha reta sem ETA", async (t) => {
+  const cases = {
+    "duração booleana": { duration: false, line: [[-46.63, -23.55], [-46.7, -23.6]] },
+    "vértice malformado": { duration: 120, line: [[-46.63, -23.55], ["inválido", -23.57], [-46.7, -23.6]] },
+    "coordenada fora dos limites": { duration: 120, line: [[-46.63, -23.55], [-46.7, -91]] },
+  };
+  for (const [name, fixture] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      const client = new AmazonLocationClient({
+        region: "sa-east-1",
+        serverKey: "synthetic-test-key",
+        fetchImpl: async () => Response.json({
+          Routes: [{
+            Summary: { Distance: 8_000, Duration: fixture.duration },
+            Legs: [{ Geometry: { LineString: fixture.line } }],
+          }],
+        }),
+      });
+      const { redis, service } = makeService({ client });
+
+      const result = await service.getForWorkOrder(actor(), WO);
+      assert.equal(result.mode, "straight-line");
+      assert.equal(result.reason, "upstream_error");
+      assert.equal("durationSeconds" in result, false);
+      assert.equal(redis.calls.some(([command]) => command === "SET"), false);
+    });
+  }
+});
+
+test("T-R04 rejeita rota da OS incompleta ou com métricas inválidas no resumo", async (t) => {
+  const start = [-46.63, -23.55] as const;
+  const pickup = [-46.7, -23.6] as const;
+  const dropoff = [-46.8, -23.7] as const;
+  const legs = [
+    { Summary: { Distance: 5_000, Duration: 400 }, Geometry: { LineString: [start, pickup] } },
+    { Summary: { Distance: 9_000, Duration: 800 }, Geometry: { LineString: [pickup, dropoff] } },
+  ];
+  const cases = {
+    "termina na origem da OS": { Summary: { Distance: 5_000, Duration: 400 }, Legs: legs.slice(0, 1) },
+    "Duration booleano": { Summary: { Distance: 14_100, Duration: false }, Legs: legs },
+    "Duration ausente": { Summary: { Distance: 14_100 }, Legs: legs },
+    "Duration negativo": { Summary: { Distance: 14_100, Duration: -1 }, Legs: legs },
+    "Distance em texto": { Summary: { Distance: "14100", Duration: 1_200 }, Legs: legs },
+    "Distance ausente": { Summary: { Duration: 1_200 }, Legs: legs },
+  };
+  for (const [name, route] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      const client = new AmazonLocationClient({
+        region: "sa-east-1",
+        serverKey: "synthetic-test-key",
+        fetchImpl: async () => Response.json({ Routes: [route] }),
+      });
+      const { redis, service } = makeService({
+        client,
+        loader: async () => ({ start, destination: pickup, finalDestination: dropoff }),
+      });
+
+      const result = await service.getForWorkOrder(actor(), WO);
+      assert.equal(result.mode, "straight-line");
+      assert.equal(result.reason, "upstream_error");
+      assert.deepEqual(result.geometry, [start, pickup, dropoff]);
+      assert.equal("durationSeconds" in result, false);
+      assert.equal(redis.calls.some(([command]) => command === "SET"), false);
+    });
+  }
+});
+
+test("T-R06 rota da OS preserva todos os trechos e o resumo da rota", async () => {
+  const start = [-46.63, -23.55] as const;
+  const pickup = [-46.7, -23.6] as const;
+  const dropoff = [-46.8, -23.7] as const;
+  let payload: unknown;
+  const client = new AmazonLocationClient({
+    region: "sa-east-1",
+    serverKey: "synthetic-test-key",
+    fetchImpl: async (_url, init) => {
+      payload = JSON.parse(String(init?.body));
+      return Response.json({
+        Routes: [{
+          Summary: { Distance: 14_100, Duration: 1_200, Tolls: { Total: { Value: 8, Currency: "BRL" } } },
+          Legs: [
+            { Summary: { Distance: 5_000, Duration: 400 }, Geometry: { LineString: [start, pickup] } },
+            { Summary: { Distance: 9_000, Duration: 800 }, Geometry: { LineString: [pickup, dropoff] } },
+          ],
+        }],
+      });
+    },
+  });
+  const { service } = makeService({
+    client,
+    loader: async () => ({ start, destination: pickup, finalDestination: dropoff }),
+  });
+
+  const result = await service.getForWorkOrder(actor(), WO);
+  // RouteWaypoint.Position: https://docs.aws.amazon.com/location/latest/APIReference/API_RouteWaypoint.html
+  assert.deepEqual(payload, {
+    Origin: start, Destination: dropoff, Waypoints: [{ Position: pickup }], TravelMode: "Car", DepartNow: true,
+    LegGeometryFormat: "Simple", LegAdditionalFeatures: ["Summary", "Tolls"],
+  });
+  assert.equal(result.mode, "road");
+  assert.deepEqual(result.geometry, [start, pickup, dropoff]);
+  assert.equal(result.distanceMeters, 14_100);
+  assert.equal(result.durationSeconds, 1_200);
+  assert.deepEqual(result.toll, { amount: 8, currency: "BRL" });
+});
+
 test("T-R06 pedido = Car + DepartNow + Simple + Summary", async () => {
   let sent: Record<string, unknown> = {};
   const client = new AmazonLocationClient({
@@ -185,7 +291,12 @@ test("T-R06 pedido = Car + DepartNow + Simple + Summary", async () => {
     serverKey: "test-only-key",
     fetchImpl: async (_url, init) => {
       sent = JSON.parse(String(init?.body));
-      return new Response(JSON.stringify({ Routes: [{ Legs: [{ Summary: { Distance: 10, Duration: 5 }, Geometry: { LineString: [[0, 0], [1, 1]] } }] }] }), { status: 200 });
+      return Response.json({
+        Routes: [{
+          Summary: { Distance: 10, Duration: 5 },
+          Legs: [{ Geometry: { LineString: [[0, 0], [1, 1]] } }],
+        }],
+      });
     },
   });
   await client.calculateRoute({ origin: [0, 0], destination: [1, 1], includeTolls: false });
@@ -236,6 +347,23 @@ test("T-R15 pedágio só na rota escolhida", async () => {
   assert.deepEqual(harness.calls, [false, true]);
   assert.equal("toll" in candidate!, false);
   assert.deepEqual("toll" in assigned! && assigned.toll, { amount: 12.5, currency: "BRL" });
+});
+
+test("F5 P-MAPA-1 atualização do par alocado não pede nem devolve pedágio", async () => {
+  const { service, calls } = makeService();
+  const controller = new GeoRoutingController(async () => service);
+  const body = { items: [{ workOrderId: WO, fieldLocationUserId: USER }] };
+
+  const selected = await controller.batch(request(body));
+  const refreshed = await controller.batch({ ...request(body), query: { includeTolls: "false" } });
+
+  const [selectedRoute] = selected.data.items;
+  const [refreshedRoute] = refreshed.data.items;
+  assert.ok(selectedRoute && "mode" in selectedRoute && selectedRoute.mode === "road");
+  assert.deepEqual(selectedRoute.toll, { amount: 12.5, currency: "BRL" });
+  assert.ok(refreshedRoute && "mode" in refreshedRoute && refreshedRoute.mode === "road");
+  assert.equal("toll" in refreshedRoute, false);
+  assert.deepEqual(calls, [true, false]);
 });
 
 test("T-R16 contador no teto de A não corta B", async () => {

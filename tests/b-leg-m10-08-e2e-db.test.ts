@@ -216,6 +216,25 @@ test("M10-08 08c DB: chamado a custódia fecha uma única cadeia após queda e r
     }]);
     assert.deepEqual(await readIntake(), after);
   });
+  await t.test("T-C03: mesma ação com conteúdo divergente conflita no recibo durável", async () => {
+    resetMobileWorkOrderSyncRuntimeForTests();
+    const conflict = await sync({
+      ...intake,
+      payload: { ...intake.payload, drv_number: "DRV-M10-ALTERADO" },
+    });
+    assert.deepEqual(conflict.accepted, []);
+    assert.deepEqual(conflict.already_applied, []);
+    assert.deepEqual(conflict.rejected, []);
+    assert.deepEqual(conflict.conflicts.map(({ client_action_id, status, work_order_id, error }) => ({
+      client_action_id, status, work_order_id, reason: error?.reason,
+    })), [{
+      client_action_id: intake.client_action_id,
+      status: "conflict",
+      work_order_id: orderId,
+      reason: "tow_intake_payload_mismatch",
+    }]);
+    assert.deepEqual(await readIntake(), after);
+  });
 
   const { createDefaultImpoundService } = await import("../src/modules/impound/impound.service.js");
   const { reconcileTenantRemovals } = await import("../src/modules/impound/impound.reconcile.service.js");
@@ -281,10 +300,16 @@ test("M10-08 08c DB: chamado a custódia fecha uma única cadeia após queda e r
   assert.deepEqual(portal.items.map(({ processId, status, yardId, vehiclePlate }) => ({
     processId, status, yardId, vehiclePlate,
   })), [identity]);
-  assert.equal((await linhasDa(m, credential)).length, 1);
+  const finalRequests = await linhasDa(m, credential);
+  assert.deepEqual(finalRequests.map(({ id, work_order_id }) => ({ id, work_order_id })), [
+    { id: requests[0].id, work_order_id: orderId },
+  ]);
   assert.equal(await admin.workOrder.count({ where: tenant }), 1);
-  assert.equal(await admin.fieldDispatch.count({ where: { ...order, operator_user_id: driver.userId } }), 1);
-  assert.equal(await admin.impoundProcess.count({ where: linkedProcess }), 1);
+  const finalDispatches = await admin.fieldDispatch.findMany({ where: order });
+  assert.deepEqual(finalDispatches.map(({ id, operator_user_id }) => ({ id, operator_user_id })), [
+    { id: dispatchId, operator_user_id: driver.userId },
+  ]);
+  assert.equal(await admin.impoundProcess.count({ where: tenant }), 1);
   assert.equal(await admin.checklistAttachment.count({
     where: { ...tenant, run_id: collection.id, component_id: component.id },
   }), 1);

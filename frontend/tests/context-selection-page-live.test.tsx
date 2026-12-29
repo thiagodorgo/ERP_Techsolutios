@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import test, { after } from "node:test";
 
 // B-DASH-PERFIL (ciclo 3) — ContextSelectionPage REAL montada com o arnês de DOM mínimo do repositório
@@ -352,6 +353,8 @@ async function runActivationScenario(config: ScenarioConfig): Promise<ScenarioRe
 
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    const menu = fixtureMenuResponse(input, init?.method);
+    if (menu) return menu;
     calls.push(`${init?.method ?? "GET"} ${url.replace(/^.*\/api\/v1/, "")}`);
     if (/\/me\/tenants(\?|$)/.test(url)) {
       return json(200, {

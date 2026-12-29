@@ -71,6 +71,27 @@ test("F11c moeda ISO rejeita ZZQ e aceita o código ISO de fundos CLF", () => {
   assert.equal(event?.kind === "payment" && event.currency, "CLF");
 });
 
+test("T-11C-04 · crédito da mesma conta sob outro pagamento conta uma vez e rejeita divergências", () => {
+  const alternative = [...payment];
+  alternative[1] = "payment-2";
+  const otherCredit = [...alternative];
+  otherCredit.splice(5, 3, "recipient-2", "credit-2", "5000");
+  const [first, second] = parse([payment, alternative, otherCredit]);
+  assert.ok(first?.kind === "payment" && second?.kind === "payment");
+  assert.equal(first.grossCents, 10_000n);
+  assert.equal(second.grossCents, 10_000n);
+  assert.deepEqual(first.credits, [{ recipientRef: "recipient-1", creditRef: "credit-1", cents: 6000n }]);
+  assert.deepEqual(second.credits, [{ recipientRef: "recipient-2", creditRef: "credit-2", cents: 5000n }]);
+  assert.deepEqual(second.recipientTotals, [{ recipientRef: "recipient-2", currency: "BRL", cents: 5000n }]);
+  assert.equal(second.holdReason, undefined);
+  for (const [index, value] of [[3, "USD"], [5, "recipient-2"], [7, "6001"]] as const) {
+    const different = [...alternative];
+    different[index] = value;
+    assert.throws(() => parse([payment, different]), { reason: "credit_fact_divergent", statusCode: 409 });
+  }
+  assert.deepEqual(parse([alternative])[0], { ...first, paymentRef: "payment-2" });
+});
+
 test("F11c D-4 preserva fatos de correção e posição com centavos e versão exatos", () => {
   const reversal = ["", "", "", "", "", "", "", "-2000", "", "credit_reversal", "fix-1", "credit-1", "", ""];
   const position = ["old-1", "", "", "", "", "", "", "", "", "position", "", "", "reopened", "9007199254740993"];

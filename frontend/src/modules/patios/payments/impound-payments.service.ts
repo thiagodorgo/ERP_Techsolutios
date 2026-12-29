@@ -1,11 +1,16 @@
 import { isMockMode } from "../../../config/env";
 import { apiData, apiRequest } from "../../../services/api/client";
 import { adaptImpoundPayment } from "./impound-payments.adapter";
-import type { CreateImpoundPaymentInput, ImpoundPayment, ImpoundPaymentApiContext } from "./impound-payments.types";
+import type {
+  CreateImpoundPaymentInput,
+  ImpoundPayment,
+  ImpoundPaymentApiContext,
+  ImpoundPaymentRequeryResult,
+  ReissueImpoundPaymentInput,
+} from "./impound-payments.types";
 
-function paymentPath(processId: string, history = false): string {
-  const suffix = history ? "online-payments" : "online-payment";
-  return `/impound-processes/${encodeURIComponent(processId)}/${suffix}`;
+function paymentPath(processId: string): string {
+  return `/impound-processes/${encodeURIComponent(processId)}/online-payment`;
 }
 
 export async function createImpoundPayment(
@@ -13,13 +18,31 @@ export async function createImpoundPayment(
   processId: string,
   input: CreateImpoundPaymentInput,
 ): Promise<ImpoundPayment> {
+  return submitImpoundPayment(context, paymentPath(processId), input);
+}
+
+export async function reissueImpoundPayment(
+  context: ImpoundPaymentApiContext,
+  processId: string,
+  input: ReissueImpoundPaymentInput,
+): Promise<ImpoundPayment> {
+  return submitImpoundPayment(context, `${paymentPath(processId)}/reissue`, input, input.intentId);
+}
+
+async function submitImpoundPayment(
+  context: ImpoundPaymentApiContext,
+  path: string,
+  input: CreateImpoundPaymentInput,
+  intentId?: ReissueImpoundPaymentInput["intentId"],
+): Promise<ImpoundPayment> {
   if (isMockMode()) throw new Error("A emissão de cobrança on-line exige a API.");
 
-  const { intent } = await apiRequest<{ readonly intent: unknown }>(paymentPath(processId), {
+  const { intent } = await apiRequest<{ readonly intent: unknown }>(path, {
     ...context,
     method: "POST",
     retryOnUnauthorized: false,
     body: {
+      ...(intentId === undefined ? {} : { intentId }),
       payerName: input.payerName,
       payerDocument: input.payerDocument,
       methods: [input.method],
@@ -27,6 +50,19 @@ export async function createImpoundPayment(
     },
   });
   return adaptImpoundPayment(intent);
+}
+
+export async function requeryImpoundPayment(
+  context: ImpoundPaymentApiContext,
+  processId: string,
+): Promise<ImpoundPaymentRequeryResult> {
+  if (isMockMode()) throw new Error("A reconsulta de cobrança on-line exige a API.");
+
+  return apiData<ImpoundPaymentRequeryResult>(`${paymentPath(processId)}/requery`, {
+    ...context,
+    method: "POST",
+    retryOnUnauthorized: false,
+  });
 }
 
 export async function getCurrentImpoundPayment(
@@ -43,6 +79,8 @@ export async function getImpoundPaymentHistory(
   processId: string,
 ): Promise<readonly ImpoundPayment[]> {
   if (isMockMode() || !processId) return [];
-  const data = await apiData<readonly unknown[]>(paymentPath(processId, true), context);
+  const data = await apiData<readonly unknown[]>(`/impound-processes/${encodeURIComponent(processId)}/online-payments`, context);
   return Array.isArray(data) ? data.map(adaptImpoundPayment) : [];
 }
+
+export type RequeryOutcome = ImpoundPaymentRequeryResult["status"];

@@ -79,7 +79,7 @@ function servicoComBarreira(ctx: Ctx, antes: () => Promise<void>) {
 
 /** A OS com placa, despachada ao técnico e levada a `on_route` pelo arnês, direto no repositório. */
 async function osACaminho(ctx: Ctx): Promise<string> {
-  const os = await ctx.workOrders.create(ctx.gestor, { title: "OS da junção", service_details: { plate: PLACA } });
+  const os = await ctx.workOrders.create(ctx.gestor, { title: "OS da junção", service_details: { is_vehicle: true, plate: PLACA } });
   const atual = await ctx.repo.findById(ctx.tenantId, os.id);
   assert.ok(atual);
   const despacho = await ctx.repo.assignFromDispatch({
@@ -181,7 +181,7 @@ test("T-JUNCAO-c — a frase reservada da base também cai na mensagem da regrav
   const ctx = setup();
   // A OS fica em `accepted`, e a corrida a leva a `on_route`: o CAS do técnico casa 0, a releitura (`on_route`)
   // aceita `on_route → on_route`, e a regravação acontece.
-  const os = await ctx.workOrders.create(ctx.gestor, { title: "OS da frase", service_details: { plate: PLACA } });
+  const os = await ctx.workOrders.create(ctx.gestor, { title: "OS da frase", service_details: { is_vehicle: true, plate: PLACA } });
   const atual = await ctx.repo.findById(ctx.tenantId, os.id);
   assert.ok(atual);
   await ctx.repo.assignFromDispatch({

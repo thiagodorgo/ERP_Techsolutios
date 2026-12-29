@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 // B-LEG-M01-05 (fatia 05c) — CA-09C, CA-15C e CA-16C: o painel "Atos do processo" do dossiê (bloquear, levantar o
 // bloqueio e anular). As chaves de nascimento bloqueado (`impound:hold`, `impound:void`) são lidas LITERAIS na sessão: o
 // administrador de plataforma sem elas não vê nada. O cartão some (não fica desabilitado) sem a chave ou fora do estado.
@@ -122,6 +123,8 @@ const apiError = (status: number, reason: string, code = "X") => json(status, { 
 function installFetch() {
   calls.length = 0;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const menuResponse = fixtureMenuResponse(input, init?.method);
+    if (menuResponse) return menuResponse;
     const method = init?.method ?? "GET";
     const url = String(input).replace(/^.*\/api\/v1/, "");
     const path = new URL(`http://x${url}`).pathname;
@@ -154,7 +157,7 @@ function installFetch() {
 
 function seed(permissions: readonly string[], roles: readonly string[] = ["Operador Logistico"]) {
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: [...roles] as never, permissions: [...permissions] } });
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: TENANT_ID }, user: { ...mockSession.user, roles: [...roles] as never, permissions: [...permissions] } });
   dom.storage.set(
     "erp-techsolutions.active-context",
     JSON.stringify({ tenantId: TENANT_ID, tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: roles[0], permissions, enabledModules: ["dashboard", "patios"], scope: "tenant" }),

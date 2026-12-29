@@ -110,7 +110,7 @@ function QueueDetail({ model, item }: { readonly model: DashboardViewModel; read
           ) : (
             <span className="pat-ab-detail-note">Seu perfil vê esta OS no painel, mas não abre ordens de serviço.</span>
           )}
-          {item.kind === "os_sem_operador" && model.access.can("field_dispatch:create") ? (
+          {item.kind === "os_sem_operador" && model.access.readDispatches && model.access.can("field_dispatch:create") ? (
             <button type="button" className="pat-btn" onClick={() => model.onNavigate(`/operations/dispatches?workOrderId=${workOrderId}`)}>
               <Send size={14} aria-hidden="true" />
               Despachar
@@ -228,9 +228,8 @@ function QueueRows({ model, items }: { readonly model: DashboardViewModel; reado
   );
 }
 
-function RailItems({ model }: { readonly model: DashboardViewModel }) {
-  const { state } = model;
-  if (state.rail === "campo") {
+function RailItems({ model, rail }: { readonly model: DashboardViewModel; readonly rail: DashboardState["rail"] }) {
+  if (rail === "campo") {
     const { locations } = model;
     if (!model.access.readLocations || locations.status === "forbidden") return <BlockForbidden>Seu perfil não vê a localização.</BlockForbidden>;
     if (locations.status === "loading") return <SkeletonRows cols={2} />;
@@ -261,7 +260,7 @@ function RailItems({ model }: { readonly model: DashboardViewModel }) {
       </>
     );
   }
-  if (state.rail === "desp") {
+  if (rail === "desp") {
     const { dispatches } = model;
     if (!model.access.readDispatches || dispatches.status === "forbidden") return <BlockForbidden>Seu perfil não acompanha despachos.</BlockForbidden>;
     if (dispatches.status === "loading") return <SkeletonRows cols={2} />;
@@ -381,11 +380,13 @@ function Rail({ model }: { readonly model: DashboardViewModel }) {
     );
   };
   const days = model.series.items.slice(-14);
-  const tabs: readonly { readonly key: DashboardState["rail"]; readonly label: string }[] = [
-    { key: "campo", label: "Campo" },
-    { key: "desp", label: "Despachos" },
-    { key: "evt", label: "Eventos" },
-  ];
+  const tabs = [
+    { key: "campo", label: "Campo", allowed: model.access.readLocations },
+    { key: "desp", label: "Despachos", allowed: model.access.readDispatches },
+    { key: "evt", label: "Eventos", allowed: true },
+  ] as const;
+  const visibleTabs = tabs.filter((tab) => tab.allowed);
+  const rail = visibleTabs.find((tab) => tab.key === state.rail)?.key ?? visibleTabs[0]!.key;
   return (
     <aside className="apardash-c-rail" aria-label="Resumo e campo">
       <section className="pat-card apardash-c-card">
@@ -430,12 +431,12 @@ function Rail({ model }: { readonly model: DashboardViewModel }) {
           <h2 className="pat-card__title">Agora</h2>
         </div>
         <div className="pat-os-tabs" role="group" aria-label="O que mostrar" style={{ marginTop: 6 }}>
-          {tabs.map((tab) => (
+          {visibleTabs.map((tab) => (
             <button
               key={tab.key}
               type="button"
-              className={state.rail === tab.key ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
-              aria-pressed={state.rail === tab.key}
+              className={rail === tab.key ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
+              aria-pressed={rail === tab.key}
               onClick={() => model.onState({ ...state, rail: tab.key })}
             >
               {tab.label}
@@ -443,7 +444,7 @@ function Rail({ model }: { readonly model: DashboardViewModel }) {
           ))}
         </div>
         <div className="apardash-rail-lista">
-          <RailItems model={model} />
+          <RailItems model={model} rail={rail} />
         </div>
       </section>
     </aside>

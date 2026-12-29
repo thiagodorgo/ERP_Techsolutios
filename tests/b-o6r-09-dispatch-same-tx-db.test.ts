@@ -132,7 +132,7 @@ if (!baseConnection) {
     const tecC = await usuario("tec-c");
     await garantirPatioDaOs(prisma, tenant.id, { userId: gestorId });
     const gestao = { tenantId: tenant.id, userId: gestorId, roles: ["manager"], permissions: resolvePermissionsForRoles(["manager"]), explicitPermissions: true } as never;
-    const os = (await ordens.create(gestao, { title: `OS stx ${tag}` })).id;
+    const os = (await ordens.create(gestao, { title: `OS stx ${tag}`, serviceDetails: { is_vehicle: false } })).id;
     assert.match(os, UUID);
     const nome = `${PREFIXO}${tag}_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
     const chave = 537_000 + Math.floor(Math.random() * 100_000);

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
 import '../domain/yard_process_models.dart';
@@ -11,12 +12,9 @@ import 'yard_processes_screen.dart';
 /// (que escolhe o formulário), entrada e situação. Cartão inteiro tocável
 /// (44 px ou mais), sem botão dentro. Só desenha; tudo chega em [props].
 class YardProcessesView extends StatelessWidget {
-  const YardProcessesView({required this.props, this.onEntryPhotos, super.key});
+  const YardProcessesView({required this.props, super.key});
 
   final YardProcessesViewProps props;
-
-  /// "Fotos" da entrada do processo. Nulo: a pessoa não envia fotos.
-  final ValueChanged<String>? onEntryPhotos;
 
   @override
   Widget build(BuildContext context) {
@@ -46,11 +44,7 @@ class YardProcessesView extends StatelessWidget {
                 for (final item in p.items)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 10),
-                    child: _YardCard(
-                      item: item,
-                      props: p,
-                      onEntryPhotos: onEntryPhotos,
-                    ),
+                    child: _YardCard(item: item, props: p),
                   ),
               ],
             ),
@@ -62,21 +56,15 @@ class YardProcessesView extends StatelessWidget {
 }
 
 class _YardCard extends StatelessWidget {
-  const _YardCard({
-    required this.item,
-    required this.props,
-    required this.onEntryPhotos,
-  });
+  const _YardCard({required this.item, required this.props});
 
   final YardProcessItem item;
-  final ValueChanged<String>? onEntryPhotos;
   final YardProcessesViewProps props;
 
   @override
   Widget build(BuildContext context) {
     final canCreate = props.canCreate;
     final expanded = props.aberta == item.processId;
-    final openPhotos = onEntryPhotos;
     return Material(
       color: context.psCores.superficie,
       borderRadius: BorderRadius.circular(14),
@@ -121,7 +109,7 @@ class _YardCard extends StatelessWidget {
                               child: Text(
                                 item.plateLabel,
                                 style: TextStyle(
-                                  fontSize: 16,
+                                  fontSize: PsLetra.tituloCartao,
                                   fontWeight: FontWeight.w800,
                                   color: context.psCores.texto,
                                 ),
@@ -137,7 +125,7 @@ class _YardCard extends StatelessWidget {
                         Text(
                           '${item.typeLabel} · ${item.formLabel}',
                           style: TextStyle(
-                            fontSize: 13,
+                            fontSize: PsLetra.rotulo,
                             color: context.psCores.textoMudo,
                           ),
                         ),
@@ -145,7 +133,7 @@ class _YardCard extends StatelessWidget {
                         Text(
                           '${item.enteredLabel(props.now)} · ${item.yardLabel}',
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: PsLetra.legenda,
                             color: context.psCores.textoMudo,
                           ),
                         ),
@@ -195,18 +183,6 @@ class _YardCard extends StatelessWidget {
                         ),
                       ),
                   ],
-                ),
-              ],
-              if (expanded && openPhotos != null) ...[
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  key: Key('entry-photos-${item.processId}'),
-                  onPressed: () => openPhotos(item.processId),
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size.fromHeight(48),
-                  ),
-                  icon: const Icon(Icons.photo_camera_outlined, size: 18),
-                  label: const Text('Fotos'),
                 ),
               ],
             ],

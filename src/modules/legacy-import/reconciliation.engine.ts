@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
+import { FINANCIAL_TITLE_STATUSES } from "../financial-titles/financial-title.types.js";
+import { legacyM04OriginActionId, legacyM04PairOrigin, legacyM04RowOrigin } from "./importers/m04.js";
 import {
   LEGACY_RECONCILIATION_M06_VERSION,
   LEGACY_RECONCILIATION_MONEY_FIELDS,
@@ -10,6 +12,10 @@ import {
   type LegacyReconciliationMoneyField,
   type LegacyReconciliationReport,
   type LegacyReconciliationSnapshot,
+  type M03ReconciliationMoneyFact,
+  type M03ReconciliationMoneyReport,
+  type M03ReconciliationMoneySnapshot,
+  type M04ReconciliationMoneyEffect,
 } from "./reconciliation.types.js";
 
 export class LegacyReconciliationError extends Error {
@@ -25,10 +31,12 @@ export function reconcileLegacySnapshot(snapshot: LegacyReconciliationSnapshot):
   if (reportVersion !== undefined) {
     if (reportVersion !== LEGACY_RECONCILIATION_M06_VERSION) invalid("report_version");
     if (snapshot.geography !== undefined || snapshot.geographicProjection !== undefined) invalid("m06_geography");
+    if (snapshot.m03Money !== undefined) invalid("m06_m03_money");
   }
   const blockers: LegacyReconciliationBlocker[] = [];
   const counts = reconcileCounts(snapshot.tables, blockers);
   const money = reconcileMoney(snapshot.money, snapshot.moneyExplanations ?? [], blockers);
+  const m03 = snapshot.m03Money && reconcileM03Money(snapshot.m03Money, blockers);
   const fiscal = reconcileFiscal(snapshot.fiscal, blockers);
   const media = reconcileMedia(snapshot.media, blockers);
   const parity = reconcileParity(snapshot.parity, blockers);
@@ -55,7 +63,7 @@ export function reconcileLegacySnapshot(snapshot: LegacyReconciliationSnapshot):
     batchId: snapshot.batchId,
     status: blockers.length === 0 ? "ready" : "blocked",
     counts,
-    money,
+    money: m03 ? { ...money, m03 } : money,
     fiscal,
     media,
     parity,
@@ -66,6 +74,81 @@ export function reconcileLegacySnapshot(snapshot: LegacyReconciliationSnapshot):
 
 export function legacyReconciliationIntegrity(unsigned: unknown): string {
   return sha256(stableStringify(unsigned));
+}
+
+/** Compares independently read effects before aggregating, so offsetting errors cannot certify parity. */
+export function reconcileM04Money(
+  source: readonly M04ReconciliationMoneyEffect[],
+  target: readonly M04ReconciliationMoneyEffect[],
+) {
+  const version = "m04_money_parity@1";
+  const wanted = indexM04Effects(source);
+  const actual = indexM04Effects(target);
+  const groups = new Map<string, { source: bigint; target: bigint }>();
+  for (const [side, effects] of [["source", wanted], ["target", actual]] as const) {
+    for (const effect of effects.values()) {
+      const amounts = groups.get(effect.group) ?? { source: 0n, target: 0n };
+      amounts[side] += effect.cents;
+      groups.set(effect.group, amounts);
+    }
+  }
+  const totals = [...groups.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([group, cents]) => ({
+    group,
+    sourceCents: cents.source.toString(),
+    targetCents: cents.target.toString(),
+    differenceCents: (cents.target - cents.source).toString(),
+  }));
+  let differences = 0;
+  for (const key of new Set([...wanted.keys(), ...actual.keys()])) {
+    const left = wanted.get(key);
+    const right = actual.get(key);
+    if (!left || !right || left.group !== right.group || left.cents !== right.cents
+      || left.process !== right.process || left.yard !== right.yard || left.branch !== right.branch) differences++;
+  }
+  const status = differences === 0 && wanted.size > 0 ? "ready" : "blocked";
+  const blockers = status === "ready" ? [] : [wanted.size + actual.size === 0
+    ? "M04_MONEY_NOT_COMPARED" : "M04_MONEY_UNEXPLAINED"];
+  const report = { version, status, sourceEffects: wanted.size, targetEffects: actual.size, totals, differences, blockers };
+  // Commit to the compared facts, including nominal identity and links, without exposing them in the report.
+  const compared = [wanted, actual].map((effects) => [...effects.entries()].sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0).map(([key, effect]) => [key, { ...effect, cents: effect.cents.toString() }]));
+  return { ...report, integritySha256: legacyReconciliationIntegrity([report, compared]) };
+}
+
+function indexM04Effects(rows: readonly M04ReconciliationMoneyEffect[]) {
+  const effects = new Map<string, {
+    group: string; cents: bigint; process: string | null; yard: string | null; branch: string | null;
+  }>();
+  const members = new Set<string>();
+  for (const row of rows) {
+    const cents = parseCents(row.cents, "unsigned");
+    if ((row.effect !== "obligation" && row.effect !== "settlement")
+      || !row.account.trim() || !/^\d{4}-(0[1-9]|1[0-2])$/.test(row.month)
+      || !/^[A-Z]{3}$/.test(row.currency) || !FINANCIAL_TITLE_STATUSES.includes(row.status)
+      || cents === undefined
+      || (row.origin.members.length !== 1 && row.origin.members.length !== 2)) invalid("m04_money_effect");
+    const [first, second] = row.origin.members;
+    const firstOrigin = legacyM04RowOrigin(...first, row.origin.sourceSystem);
+    let origin = firstOrigin;
+    if (second) {
+      if (first[0] !== "conta_corrente" || second[0] !== first[0]) invalid("m04_money_pair");
+      origin = legacyM04PairOrigin(firstOrigin, legacyM04RowOrigin(...second, row.origin.sourceSystem));
+    }
+    for (const member of origin.members) {
+      const key = legacyM04OriginActionId(legacyM04RowOrigin(...member, origin.sourceSystem), row.effect);
+      if (members.has(key)) invalid("m04_money_duplicate_origin");
+      members.add(key);
+    }
+    const group = JSON.stringify([opaqueM04Ref(row.account), row.month, row.status, row.currency, row.effect]);
+    effects.set(legacyM04OriginActionId(origin, row.effect), {
+      group, cents, process: row.process ?? null, yard: row.yard ?? null, branch: row.branch ?? null,
+    });
+  }
+  return effects;
+}
+
+function opaqueM04Ref(account: string): string {
+  return sha256(JSON.stringify(["m04.account", account]));
 }
 
 function reconcileCounts(
@@ -116,6 +199,110 @@ function reconcileCounts(
   };
 }
 
+function reconcileM03Money(
+  snapshot: M03ReconciliationMoneySnapshot,
+  blockers: LegacyReconciliationBlocker[],
+): M03ReconciliationMoneyReport {
+  const source = indexM03Money(snapshot.source);
+  const target = indexM03Money(snapshot.target);
+  const groups = new Map<string, M03MoneyGroup>();
+  const currencies = new Map<string, M03MoneyGroup>();
+  for (const [side, facts] of [["source", source.facts], ["target", target.facts]] as const) {
+    for (const fact of facts.values()) {
+      accumulateM03Money(groups, fact.group, side, fact);
+      accumulateM03Money(currencies, fact.currency, side, fact);
+    }
+  }
+  let mismatchedSettlements = 0;
+  for (const key of new Set([...source.facts.keys(), ...target.facts.keys()])) {
+    if (!isDeepStrictEqual(source.facts.get(key), target.facts.get(key))) mismatchedSettlements++;
+  }
+  const incompleteFacts = source.incomplete + target.incomplete;
+  if (incompleteFacts > 0 || source.facts.size + target.facts.size === 0) {
+    blockers.push({ code: "MONEY_UNEXPLAINED", dimension: "money.m03.incomplete", differenceCount: incompleteFacts });
+  }
+  if (mismatchedSettlements > 0) {
+    blockers.push({ code: "MONEY_UNEXPLAINED", dimension: "money.m03.settlements", differenceCount: mismatchedSettlements });
+  }
+  return {
+    currencies: [...currencies.keys()].sort().map((currency) => ({
+      currency, totals: m03MoneyTotals(currencies.get(currency)!, `money.m03.currency.${currency}`, blockers),
+    })),
+    groups: [...groups.keys()].sort().map((groupRef) => {
+      const amounts = groups.get(groupRef)!;
+      return { groupRef, currency: amounts.currency, totals: m03MoneyTotals(amounts, "money.m03.group", blockers) };
+    }),
+    incompleteFacts,
+    mismatchedSettlements,
+    duplicateSettlementsIgnored: source.duplicates + target.duplicates,
+  };
+}
+
+type M03MoneyFact = { currency: string; group: string; amounts: LegacyMoneyAmounts };
+type M03MoneyGroup = {
+  currency: string;
+  source: Record<LegacyReconciliationMoneyField, bigint>;
+  target: Record<LegacyReconciliationMoneyField, bigint>;
+};
+
+function indexM03Money(rows: readonly M03ReconciliationMoneyFact[]) {
+  const facts = new Map<string, M03MoneyFact>();
+  let duplicates = 0;
+  let incomplete = 0;
+  for (const row of rows) {
+    if (!/^[A-Z]{3}$/.test(row.currency) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(row.month)
+      || ![row.obligationKey, row.settlementKey, row.process, row.account, row.beneficiary, row.state]
+        .every((part) => typeof part === "string" && part.trim())) {
+      incomplete++;
+      continue;
+    }
+    const amounts = normalizeMoneyAmounts(row.amounts);
+    if (!amounts) {
+      incomplete++;
+      continue;
+    }
+    const key = stableStringify([row.obligationKey, row.settlementKey, row.currency]);
+    const group = sha256(stableStringify([row.currency, row.process, row.obligationKey, row.account, row.month, row.beneficiary, row.state]));
+    const fact = { currency: row.currency, group, amounts };
+    const previous = facts.get(key);
+    if (previous) {
+      if (!isDeepStrictEqual(previous, fact)) {
+        throw new LegacyReconciliationError("conflicting_duplicate_settlement", opaqueRef(key));
+      }
+      duplicates++;
+    } else {
+      facts.set(key, fact);
+    }
+  }
+  return { facts, duplicates, incomplete };
+}
+
+function accumulateM03Money(
+  buckets: Map<string, M03MoneyGroup>, key: string, side: "source" | "target", fact: M03MoneyFact,
+) {
+  let group = buckets.get(key);
+  if (!group) {
+    const zeroes = { calculated: 0n, charged: 0n, paid: 0n, refunded: 0n, net: 0n, balance: 0n };
+    group = { currency: fact.currency, source: { ...zeroes }, target: { ...zeroes } };
+    buckets.set(key, group);
+  }
+  for (const field of LEGACY_RECONCILIATION_MONEY_FIELDS) {
+    group[side][field] += BigInt(readMoney(fact.amounts, field));
+  }
+}
+
+function m03MoneyTotals(amounts: M03MoneyGroup, dimension: string, blockers: LegacyReconciliationBlocker[]) {
+  return Object.fromEntries(LEGACY_RECONCILIATION_MONEY_FIELDS.map((field) => {
+    const source = amounts.source[field];
+    const target = amounts.target[field];
+    const differenceCents = (source - target).toString();
+    if (differenceCents !== "0") {
+      blockers.push({ code: "MONEY_UNEXPLAINED", dimension: `${dimension}.${field}`, differenceCents });
+    }
+    return [field, { sourceCents: source.toString(), targetCents: target.toString(), differenceCents }];
+  })) as M03ReconciliationMoneyReport["currencies"][number]["totals"];
+}
+
 function reconcileMoney(
   rows: LegacyReconciliationSnapshot["money"],
   explanationRows: readonly LegacyMoneyExplanation[],
@@ -125,17 +312,19 @@ function reconcileMoney(
   let duplicateSettlementsIgnored = 0;
   for (const row of rows) {
     if (!row.settlementKey) invalid("settlement_key_required");
-    validateMoneyAmounts(row.source);
-    validateMoneyAmounts(row.target);
+    const source = normalizeMoneyAmounts(row.source);
+    const target = normalizeMoneyAmounts(row.target);
+    if (!source || !target) invalid("money_must_be_integer_cents");
+    const normalized = { ...row, source, target };
     const previous = uniqueRows.get(row.settlementKey);
     if (previous) {
-      if (!isDeepStrictEqual(previous, row)) {
+      if (!isDeepStrictEqual(previous, normalized)) {
         throw new LegacyReconciliationError("conflicting_duplicate_settlement", opaqueRef(row.settlementKey));
       }
       duplicateSettlementsIgnored += 1;
       continue;
     }
-    uniqueRows.set(row.settlementKey, row);
+    uniqueRows.set(row.settlementKey, normalized);
   }
 
   const included = [...uniqueRows.values()].filter((row) => row.recordClass !== "test");
@@ -191,13 +380,13 @@ function reconcileMoneyExplanations(
     if (!LEGACY_RECONCILIATION_MONEY_FIELDS.includes(row.field)) invalid("explanation_field_invalid");
     if (seen.has(row.field)) invalid("duplicate_explanation_field");
     seen.add(row.field);
-    assertCents(row.originalDifferenceCents);
+    const originalDifference = requireCents(row.originalDifferenceCents);
     const justification = typeof row.justification === "string" ? row.justification.trim() : "";
     if (!justification || justification.length > 500) invalid("explanation_justification_required");
     if (typeof row.acceptedBy !== "string" || !row.acceptedBy.trim() || row.acceptedBy.length > 200) invalid("explanation_acceptance_required");
     const difference = totals[row.field].differenceCents;
     if (difference === "0") invalid("explanation_without_difference");
-    if (BigInt(row.originalDifferenceCents) !== BigInt(difference)) invalid("explanation_value_mismatch");
+    if (originalDifference !== BigInt(difference)) invalid("explanation_value_mismatch");
     return {
       field: row.field,
       differenceCents: difference,
@@ -252,11 +441,13 @@ function reconcileParity(
     assertCode(row.reportCode, "report_code");
     if (seen.has(row.reportCode)) invalid("duplicate_report_code");
     seen.add(row.reportCode);
-    assertCents(row.sourceCents);
-    assertCents(row.targetCents);
-    const difference = BigInt(row.sourceCents) - BigInt(row.targetCents);
+    const source = requireCents(row.sourceCents);
+    const target = requireCents(row.targetCents);
+    const difference = source - target;
     if (difference !== 0n) blockers.push({ code: "PARITY_UNEXPLAINED", dimension: `parity.${row.reportCode}`, differenceCents: difference.toString() });
-    return { ...row, differenceCents: difference.toString() };
+    return {
+      ...row, sourceCents: source.toString(), targetCents: target.toString(), differenceCents: difference.toString(),
+    };
   });
 }
 
@@ -264,12 +455,27 @@ function readMoney(amounts: LegacyMoneyAmounts, field: LegacyReconciliationMoney
   return amounts[`${field}Cents` as keyof LegacyMoneyAmounts];
 }
 
-function validateMoneyAmounts(amounts: LegacyMoneyAmounts): void {
-  for (const field of LEGACY_RECONCILIATION_MONEY_FIELDS) assertCents(readMoney(amounts, field));
+function normalizeMoneyAmounts(amounts: LegacyMoneyAmounts): LegacyMoneyAmounts | undefined {
+  const normalized = { ...amounts };
+  for (const field of LEGACY_RECONCILIATION_MONEY_FIELDS) {
+    const key = `${field}Cents` as const;
+    const cents = parseCents(normalized[key]);
+    if (cents === undefined) return undefined;
+    normalized[key] = cents.toString();
+  }
+  return normalized;
 }
 
-function assertCents(value: string): void {
-  if (!/^-?\d+$/.test(value)) invalid("money_must_be_integer_cents");
+function parseCents(value: unknown, sign: "signed" | "unsigned" = "signed"): bigint | undefined {
+  const pattern = sign === "signed" ? /^-?[0-9]+$/ : /^[0-9]+$/;
+  if (typeof value !== "string" || !pattern.test(value)) return undefined;
+  return BigInt(value);
+}
+
+function requireCents(value: unknown): bigint {
+  const cents = parseCents(value);
+  if (cents === undefined) invalid("money_must_be_integer_cents");
+  return cents;
 }
 
 function assertUuid(value: string, field: string): void {

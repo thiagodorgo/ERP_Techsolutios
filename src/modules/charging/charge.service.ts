@@ -187,6 +187,25 @@ class LapLog {
   }
 }
 
+// R-9: a data pedida usa a hora local do pátio da entrada.
+function statementProjectionInstant(asOfDate: string | undefined, now: Date, timezone: string): Date | undefined {
+  if (asOfDate === undefined) return undefined;
+  if (!isValidDateOnly(asOfDate)) {
+    throw new ChargeError(400, "CHARGE_INVALID", "invalid_date", "asOf must be a valid date (YYYY-MM-DD).");
+  }
+  const wall = localWallClock(now, timezone);
+  const today = `${String(wall.year).padStart(4, "0")}-${String(wall.month).padStart(2, "0")}-${String(wall.day).padStart(2, "0")}`;
+  if (asOfDate < today) {
+    throw new ChargeError(422, "CHARGE_INVALID", "as_of_in_past", "The simulation date cannot be before today.");
+  }
+  return asOfDate === today ? now : zonedDateAtWallTime(asOfDate, wall, timezone, now.getUTCMilliseconds());
+}
+
+function zeroDailyProjection(balanceCents: number, legacyHold: AccrualContext["legacyHold"]): NonNullable<ChargeStatement["projection"]> {
+  const empty = { lines: [], total: "0.00", balance: centsToMoneyString(balanceCents) };
+  return legacyHold ? { ...empty, blocked: "no_current_tariff", blockedBy: "legacy_billed_period_unconfirmed" } : empty;
+}
+
 // entryBranchId ausente conserva os dublês anteriores; null significa entrada sem filial.
 function entryBranchForAccrual(ctx: AccrualContext): string | undefined {
   return ctx.entryBranchId === undefined ? ctx.branchId : ctx.entryBranchId ?? undefined;
@@ -693,19 +712,7 @@ export class ChargeService {
         throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
       }
       const lines = await scope.charges.listCharges({ tenantId: actor.tenantId, processId: normalizedId });
-      // R-9 — instante simulado: a data pedida na hora local atual do pátio. Data anterior a hoje (local) → 422.
-      let requested: Date | undefined;
-      if (asOfDate !== undefined) {
-        if (!isValidDateOnly(asOfDate)) {
-          throw new ChargeError(400, "CHARGE_INVALID", "invalid_date", "asOf must be a valid date (YYYY-MM-DD).");
-        }
-        const wall = localWallClock(now, ctx.timezone);
-        const today = `${String(wall.year).padStart(4, "0")}-${String(wall.month).padStart(2, "0")}-${String(wall.day).padStart(2, "0")}`;
-        if (asOfDate < today) {
-          throw new ChargeError(422, "CHARGE_INVALID", "as_of_in_past", "The simulation date cannot be before today.");
-        }
-        requested = asOfDate === today ? now : zonedDateAtWallTime(asOfDate, wall, ctx.timezone, now.getUTCMilliseconds());
-      }
+      const requested = statementProjectionInstant(asOfDate, now, ctx.timezone);
       const asOf = effectiveAsOf(ctx.frozenAt, requested ?? now);
       const params = ctx.enteredAt ? buildAccrualParams(ctx, asOf) : undefined;
       const balanceCents = publicDueCents(lines);
@@ -751,9 +758,7 @@ export class ChargeService {
       overAccruedDailies = Math.max(0, persistedDailies - summary.nAccrue);
     } else if (requested) {
       // Processo que ainda não entrou no pátio não acumula diária: a simulação é vazia (nada bloqueado).
-      projection = ctx.legacyHold
-        ? { lines: [], total: "0.00", balance: centsToMoneyString(balanceCents), blocked: "no_current_tariff", blockedBy: "legacy_billed_period_unconfirmed" }
-        : { lines: [], total: "0.00", balance: centsToMoneyString(balanceCents) };
+      projection = zeroDailyProjection(balanceCents, ctx.legacyHold);
     }
     return {
       legacyRemovalState,
@@ -772,6 +777,18 @@ export class ChargeService {
       reconciliationPending: overAccruedDailies > 0,
       overAccruedDailies,
     };
+  }
+
+  async projectAuctionStatement(
+    ctx: AccrualContext, lines: readonly ProcessCharge[], now: Date, asOfDate: string, resolveTariff: TariffResolver,
+  ): Promise<Pick<ChargeStatement, "projection" | "asOf" | "asOfSource">> {
+    const requested = statementProjectionInstant(asOfDate, now, ctx.timezone)!;
+    const asOf = effectiveAsOf(ctx.frozenAt, requested);
+    const balanceCents = publicDueCents(lines);
+    const projection = ctx.enteredAt
+      ? await this.projectDailies(ctx.tenantId, ctx, lines, buildAccrualParams(ctx, asOf), balanceCents, resolveTariff)
+      : zeroDailyProjection(balanceCents, ctx.legacyHold);
+    return { projection, asOf: asOf.toISOString(), asOfSource: ctx.frozenAt ? "frozen" : "requested" };
   }
 
   // R-9 — diárias ainda NÃO lançadas até o instante simulado: o mesmo horizonte e a mesma cobertura que o motor usa

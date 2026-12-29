@@ -58,7 +58,6 @@ import 'package:erp_techsolutions_mobile/features/prestador/domain/prestador_mod
 import 'package:erp_techsolutions_mobile/features/prestador/ui/technician_stock_screen.dart';
 // Folhas de Check-in e Detalhe.
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
-import 'package:erp_techsolutions_mobile/features/work_orders/ui/checkin_chegada_view.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/detalhe_os_view.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:flutter/material.dart';
@@ -106,14 +105,6 @@ DetalheOsViewProps _detalheProps(WorkOrder wo, {DateTime? slaDueAt}) =>
       localizacao: const SizedBox.shrink(),
       slaDueAt: slaDueAt,
     );
-
-CheckinChegadaViewProps _checkinProps(WorkOrder wo) => CheckinChegadaViewProps(
-  wo: wo,
-  fase: CheckinFase.inicio,
-  onBack: () {},
-  stepper: const SizedBox.shrink(),
-  onPrimary: () {},
-);
 
 /// Monta uma folha sozinha no tema `mode`, sem provedor.
 Future<void> _montaFolha(
@@ -691,29 +682,6 @@ void main() {
         for (final el in icons.evaluate()) {
           expect((el.widget as Icon).color, mode.cores.textoMudo);
         }
-      }
-    },
-  );
-
-  testWidgets(
-    'Check-in/contato: usa a cor do tema ativo no escuro e no alto contraste',
-    (tester) async {
-      for (final mode in const [AppThemeMode.dark, AppThemeMode.highContrast]) {
-        await _montaFolha(
-          tester,
-          mode,
-          CheckinContatoCard(props: _checkinProps(_wo())),
-        );
-
-        final avatar = find.descendant(
-          of: find.byKey(const Key('checkin-contato')),
-          matching: find.byType(CircleAvatar),
-        );
-        expect(avatar, findsOneWidget);
-        expect(
-          tester.widget<CircleAvatar>(avatar).backgroundColor,
-          mode.cores.informacaoFundo,
-        );
       }
     },
   );

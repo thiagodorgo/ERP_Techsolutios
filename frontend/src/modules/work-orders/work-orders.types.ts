@@ -25,6 +25,8 @@ export type WorkOrderListItem = {
   readonly priority: WorkOrderPriority;
   readonly customerName?: string | null;
   readonly customerPhone?: string | null;
+  /** Placa do veículo atendido, quando a OS a informa. */
+  readonly vehiclePlate?: string;
   readonly serviceAddress?: string | null;
   readonly serviceCity?: string | null;
   readonly serviceState?: string | null;
@@ -132,6 +134,10 @@ export type WorkOrderRegistryLinksDetail = {
 
 export type WorkOrderDetail = WorkOrderListItem & {
   readonly customerDocument?: string | null;
+  // F25 — o serviço da OS e o que ela já declarou sobre o veículo (a cópia só pergunta o que falta).
+  readonly serviceCatalogId?: string | null;
+  readonly storedIsVehicle?: boolean;
+  readonly storedPlate?: string | null;
   readonly createdBy?: string | null;
   readonly updatedBy?: string | null;
   // Ω3F-8b — destino da OS (endereço; coordenadas vêm do read minimizado do mapa). `null`/ausente
@@ -250,7 +256,7 @@ export type WorkOrderCreatePayload = {
   readonly destinationZipCode?: string;
   readonly destinationLatitude?: number | null;
   readonly destinationLongitude?: number | null;
-  readonly service_details?: Record<string, string>;
+  readonly service_details?: Record<string, string | boolean>;
   readonly priority: WorkOrderPriority;
   readonly scheduledFor?: string | null;
   // B1 (OS integrada): vínculos opcionais com os Cadastros (A1-A4).
@@ -306,6 +312,7 @@ export type WorkOrderDuplicatePayload = {
   readonly copyChecklist?: boolean;
   readonly clientActionId?: string;
   readonly yardId?: string;
+  readonly serviceDetails?: { readonly is_vehicle?: boolean; readonly plate?: string };
 };
 
 export type WorkOrderAssignPayload = {

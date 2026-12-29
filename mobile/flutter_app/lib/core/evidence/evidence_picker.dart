@@ -27,6 +27,11 @@ class EvidencePickerResult {
   final Uint8List? bytes;
 }
 
+/// A foto escolhida passa de [evidenceMaxFileSizeBytes]: a tela precisa avisar.
+class EvidenceTooLargeException implements Exception {
+  const EvidenceTooLargeException();
+}
+
 abstract class EvidencePickerService {
   Future<EvidencePickerResult?> pickImage(EvidenceCaptureSource source);
 }

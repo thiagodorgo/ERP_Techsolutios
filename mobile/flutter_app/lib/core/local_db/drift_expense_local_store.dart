@@ -4,12 +4,85 @@ import 'package:drift/drift.dart';
 
 import '../../features/expenses/data/expense_local_store.dart';
 import '../../features/expenses/domain/expense_models.dart';
+import '../evidence/evidence_picker.dart';
 import 'app_database.dart';
 
-class DriftExpenseLocalStore implements ExpenseLocalStore {
+class DriftExpenseLocalStore
+    implements ExpenseLocalStore, ExpenseDamageDraftStore {
   DriftExpenseLocalStore(this._db);
 
   final AppDatabase _db;
+  AppDatabase get database => _db;
+
+  List<Variable<String>> _scope(ExpenseDraftScope scope) => [
+    Variable(scope.$1),
+    Variable(scope.$2),
+    Variable(scope.$3),
+  ];
+
+  static const _draftScope = 'tenant_id = ? AND user_id = ? AND report_id = ?';
+
+  @override
+  Future<Map<DamageEvidenceSlot, EvidencePickerResult>> loadDamageEvidence(
+    ExpenseDraftScope scope,
+  ) async {
+    final rows = await _db
+        .customSelect(
+          'SELECT slot, file_name, mime_type, capture_source, sha256, bytes '
+          'FROM expense_damage_draft WHERE $_draftScope',
+          variables: _scope(scope),
+        )
+        .get();
+    return {
+      for (final row in rows)
+        DamageEvidenceSlot.values.byName(row.read<String>('slot')):
+            _draftEvidence(row),
+    };
+  }
+
+  EvidencePickerResult _draftEvidence(QueryRow row) {
+    final bytes = row.read<Uint8List>('bytes');
+    return EvidencePickerResult(
+      fileName: row.read<String>('file_name'),
+      mimeType: row.read<String>('mime_type'),
+      sizeBytes: bytes.length,
+      captureSource: EvidenceCaptureSource.values.byName(
+        row.read<String>('capture_source'),
+      ),
+      sha256: row.readNullable<String>('sha256'),
+      bytes: bytes,
+    );
+  }
+
+  @override
+  Future<void> saveDamageEvidence(
+    ExpenseDraftScope scope,
+    DamageEvidenceSlot slot,
+    EvidencePickerResult evidence,
+  ) async {
+    await _db.customInsert(
+      'INSERT OR REPLACE INTO expense_damage_draft '
+      '(tenant_id,user_id,report_id,slot,file_name,mime_type,capture_source,sha256,bytes) '
+      'VALUES (?,?,?,?,?,?,?,?,?)',
+      variables: [
+        ..._scope(scope),
+        Variable(slot.name),
+        Variable(evidence.fileName),
+        Variable(evidence.mimeType),
+        Variable(evidence.captureSource.name),
+        Variable(evidence.sha256),
+        Variable(evidence.bytes),
+      ],
+    );
+  }
+
+  @override
+  Future<void> clearDamageEvidence(ExpenseDraftScope scope) async {
+    await _db.customUpdate(
+      'DELETE FROM expense_damage_draft WHERE $_draftScope',
+      variables: _scope(scope),
+    );
+  }
 
   @override
   Future<List<ExpenseReport>> loadReports() async {

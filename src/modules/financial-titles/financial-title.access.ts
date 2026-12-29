@@ -26,6 +26,15 @@ const titleScreens = SCREEN_ACCESS_CATALOG.filter(
   (screen) => screen.id === TITLE_SCREEN_IDS.receivable || screen.id === TITLE_SCREEN_IDS.payable,
 );
 
+export function titleOperationScreenDirections(actor: TitleAccessActor & { readonly roles: readonly Role[] }): readonly FinancialTitleDirection[] | undefined {
+  const legacyDirections = titleScreenDirections(actor, undefined, true);
+  if (legacyDirections !== undefined) return legacyDirections;
+
+  const denied = actor.deniedPermissions;
+  if (!denied?.some((key) => key === "screen:finance.receivables" || key === "screen:finance.payables")) return undefined;
+  return FINANCIAL_TITLE_DIRECTIONS.filter((direction) => !denied.includes(`screen:${TITLE_SCREEN_IDS[direction]}`));
+}
+
 export function titleScreenDirections(
   actor: TitleAccessActor & { readonly roles: readonly Role[] },
   path: string | undefined,
@@ -94,6 +103,15 @@ export function canActOnTitle(actor: TitleAccessActor, action: FinancialTitleAct
 /** Os lados que o ator pode nesta ação — o recorte da lista (itens E total) sai daqui. */
 export function allowedTitleDirections(actor: TitleAccessActor, action: FinancialTitleAction): readonly FinancialTitleDirection[] {
   return FINANCIAL_TITLE_DIRECTIONS.filter((direction) => canActOnTitle(actor, action, direction));
+}
+
+export function assertTitleScreen(actor: TitleAccessActor, direction?: string): void {
+  const screened = actor.screenedDirections;
+  const titleSide = FINANCIAL_TITLE_DIRECTIONS.find((side) => side === direction);
+  if (screened && (screened.length === 0 || (titleSide !== undefined && !screened.includes(titleSide)))) {
+    throw new FinancialTitleError(403, "FORBIDDEN", "screen_permission_required",
+      "A classified screen permission is required for this operation.");
+  }
 }
 
 export function directionForbiddenError(): FinancialTitleError {

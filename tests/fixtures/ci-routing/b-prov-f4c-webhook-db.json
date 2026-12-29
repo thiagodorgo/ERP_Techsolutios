@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-prov-f4c-webhook-db.test.ts",
+  "destination": "postgres",
+  "reason": "Prova verificação local, gravação de aviso Stripe e deduplicação no PostgreSQL migrado."
+}

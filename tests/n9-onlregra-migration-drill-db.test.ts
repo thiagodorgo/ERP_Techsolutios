@@ -69,6 +69,11 @@ async function fixtures(db: Client) {
   const connection = await one(
     "INSERT INTO payment_connections (tenant_id, provider, scope, methods) VALUES ($1, 'stripe', 'organization', ARRAY['pix']) RETURNING id", tenant,
   );
+  await db.query(
+    `INSERT INTO provider_connections (id, tenant_id, kind, provider, environment, label, status, created_by)
+       VALUES ($1, $2, 'payment', 'stripe', 'sandbox', 'Stripe sintético', 'active', $3)`,
+    [connection, tenant, actor],
+  );
   const intent = await one(
     `INSERT INTO impound_payment_intents (tenant_id, process_id, status, amount, methods, payer_name, payer_document,
        provider, payment_connection_id, expires_at, settled_charge_ids, applied_amount, paid_amount)

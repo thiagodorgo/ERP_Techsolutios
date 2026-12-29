@@ -160,7 +160,7 @@ test("[B-O6R-11d N1] rest_assign_request aplicado ao WorkOrderService em memóri
   } as never;
 
   try {
-    const os = await service.create(gestor, { title: "OS do N1" });
+    const os = await service.create(gestor, { service_details: { is_vehicle: false }, title: "OS do N1" });
     const atribuida = await service.assign(gestor, os.id, { ...FIXTURE.rest_assign_request });
 
     assert.equal(atribuida.status, "assigned");
@@ -187,7 +187,7 @@ test("[B-O6R-11d N2] sync_assign_payload pelo lote, com a OS atribuída a U, é 
     const os = await requestJson(baseUrl, "/api/v1/work-orders", {
       method: "POST",
       headers: h,
-      body: { title: "OS do N2" },
+      body: { service_details: { is_vehicle: false }, title: "OS do N2" },
     });
     const osId = os.body.data.id as string;
     const semente = await requestJson(baseUrl, `/api/v1/work-orders/${osId}/assign`, {

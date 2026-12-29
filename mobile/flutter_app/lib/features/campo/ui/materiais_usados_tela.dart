@@ -3,7 +3,14 @@ import 'package:flutter/material.dart';
 import 'campo_kit.dart';
 
 /// Situação de envio de um material lançado na OS.
-enum MaterialEnvio { sincronizado, pendente, noAparelho, recusado }
+enum MaterialEnvio {
+  sincronizado,
+  pendente,
+  noAparelho,
+  recusado,
+  falha,
+  conflito,
+}
 
 /// Um material lançado na OS.
 class MaterialUsado {
@@ -77,19 +84,6 @@ class MateriaisUsadosTela extends StatelessWidget {
 
   int get _impacto => materiais.fold(0, (s, m) => s + m.quantidade);
 
-  CampoSelo _selo(MaterialUsado m) {
-    if (m.envio == MaterialEnvio.recusado) {
-      return const CampoSelo('Recusado', CampoTom.erro);
-    }
-    if (m.envio == MaterialEnvio.noAparelho) {
-      return const CampoSelo('No aparelho', CampoTom.pendente);
-    }
-    if (m.envio == MaterialEnvio.sincronizado) {
-      return const CampoSelo('Sincronizado', CampoTom.sucesso);
-    }
-    return const CampoSelo('Pendente', CampoTom.atencao);
-  }
-
   Widget _indicador(
     BuildContext context,
     String valor,
@@ -120,97 +114,6 @@ class MateriaisUsadosTela extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _cartao(BuildContext context, MaterialUsado m) {
-    final t = Theme.of(context).textTheme;
-    final c = Theme.of(context).colorScheme;
-    final s = _selo(m);
-    final aviso = m.envio == MaterialEnvio.recusado
-        ? 'A central recusou: a $viatura tem ${m.estoqueDisponivel ?? 0} ${m.unidade}. Nada foi perdido.'
-        : (m.passaDoEstoque
-              ? 'Só há ${m.estoqueDisponivel} ${m.unidade} na $viatura. Ajuste a quantidade.'
-              : null);
-    return CampoCartao(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      m.nome,
-                      style: t.bodyLarge?.copyWith(fontWeight: FontWeight.w700),
-                    ),
-                    Text('${m.codigo} · $viatura', style: t.bodySmall),
-                  ],
-                ),
-              ),
-              CampoChip(s.texto, tom: s.tom),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(
-                        text: '${m.quantidade}',
-                        style: const TextStyle(fontWeight: FontWeight.w800),
-                      ),
-                      TextSpan(text: ' ${m.unidade}'),
-                    ],
-                  ),
-                  style: t.titleMedium,
-                ),
-              ),
-              Semantics(
-                label: 'Editar ${m.nome}',
-                button: true,
-                excludeSemantics: true,
-                child: CampoBotaoPrincipal(
-                  rotulo: 'Editar',
-                  secundario: true,
-                  expandir: false,
-                  onPressed: () => onEditar?.call(m),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Semantics(
-                label: 'Remover ${m.nome}',
-                button: true,
-                excludeSemantics: true,
-                child: CampoBotaoPrincipal(
-                  rotulo: 'Remover',
-                  perigo: true,
-                  expandir: false,
-                  onPressed: () => onRemover?.call(m),
-                ),
-              ),
-            ],
-          ),
-          if (aviso != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Row(
-                children: [
-                  Icon(Icons.error_outline, size: 16, color: c.error),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(aviso, style: TextStyle(color: c.error)),
-                  ),
-                ],
-              ),
-            ),
-        ],
       ),
     );
   }
@@ -326,10 +229,156 @@ class MateriaisUsadosTela extends StatelessWidget {
               ],
             ),
           ),
-          for (final m in materiais) _cartao(context, m),
+          for (final m in materiais)
+            MaterialUsadoCartao(
+              material: m,
+              viatura: viatura,
+              onEditar: onEditar,
+              onRemover: onRemover,
+            ),
         ],
       ],
       rodape: rodape,
+    );
+  }
+}
+
+/// Cartão de material compartilhado pela tela aprovada e pela execução do prestador.
+class MaterialUsadoCartao extends StatelessWidget {
+  const MaterialUsadoCartao({
+    required this.material,
+    this.viatura,
+    this.onEditar,
+    this.onRemover,
+    super.key,
+  });
+
+  final MaterialUsado material;
+  final String? viatura;
+  final ValueChanged<MaterialUsado>? onEditar;
+  final ValueChanged<MaterialUsado>? onRemover;
+
+  CampoSelo _selo(MaterialUsado m) {
+    if (m.envio == MaterialEnvio.conflito) {
+      return const CampoSelo('Em conflito', CampoTom.erro);
+    }
+    if (m.envio == MaterialEnvio.falha) {
+      return const CampoSelo('Falha no envio', CampoTom.erro);
+    }
+    if (m.envio == MaterialEnvio.recusado) {
+      return const CampoSelo('Recusado', CampoTom.erro);
+    }
+    if (m.envio == MaterialEnvio.noAparelho) {
+      return const CampoSelo('No aparelho', CampoTom.pendente);
+    }
+    if (m.envio == MaterialEnvio.sincronizado) {
+      return const CampoSelo('Sincronizado', CampoTom.sucesso);
+    }
+    return const CampoSelo('Pendente', CampoTom.atencao);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final m = material;
+    final editar = onEditar;
+    final remover = onRemover;
+    final t = Theme.of(context).textTheme;
+    final c = Theme.of(context).colorScheme;
+    final s = _selo(m);
+    final aviso = m.envio == MaterialEnvio.recusado
+        ? 'A central recusou: a $viatura tem ${m.estoqueDisponivel ?? 0} ${m.unidade}. Nada foi perdido.'
+        : (m.passaDoEstoque
+              ? 'Só há ${m.estoqueDisponivel} ${m.unidade} na $viatura. Ajuste a quantidade.'
+              : null);
+    return CampoCartao(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      m.nome,
+                      style: t.bodyLarge?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    Text(
+                      viatura == null ? m.codigo : '${m.codigo} · $viatura',
+                      style: t.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              Flexible(child: CampoChip(s.texto, tom: s.tom)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: '${m.quantidade}',
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      TextSpan(text: ' ${m.unidade}'),
+                    ],
+                  ),
+                  style: t.titleMedium,
+                ),
+              ),
+              if (editar != null) ...[
+                Semantics(
+                  label: 'Editar ${m.nome}',
+                  container: true,
+                  button: true,
+                  onTap: () => editar(m),
+                  excludeSemantics: true,
+                  child: CampoBotaoPrincipal(
+                    rotulo: 'Editar',
+                    secundario: true,
+                    expandir: false,
+                    onPressed: () => editar(m),
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
+              if (remover != null)
+                Semantics(
+                  label: 'Remover ${m.nome}',
+                  container: true,
+                  button: true,
+                  onTap: () => remover(m),
+                  excludeSemantics: true,
+                  child: CampoBotaoPrincipal(
+                    rotulo: 'Remover',
+                    perigo: true,
+                    expandir: false,
+                    onPressed: () => remover(m),
+                  ),
+                ),
+            ],
+          ),
+          if (aviso != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Row(
+                children: [
+                  Icon(Icons.error_outline, size: 16, color: c.error),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(aviso, style: TextStyle(color: c.error)),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

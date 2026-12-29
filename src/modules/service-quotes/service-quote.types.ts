@@ -34,6 +34,8 @@ export type QuoteCompletenessInput = {
 // depois NÃO altera o quote (anti-refaturamento; resolve o deferral A4 de D-OMEGA2A).
 // Os campos `frozen_*` são server-derived no create e NUNCA recalculados relendo a Tarifa.
 export type ServiceQuote = QuoteCompletenessInput & {
+  // null indica que a releitura de um rascunho precisa pedir a declaração.
+  readonly isVehicle?: boolean | null;
   readonly version: number;
   readonly rejectionReason?: string;
   readonly rejectedBy?: string;
@@ -93,7 +95,7 @@ export type ListServiceQuoteResult = {
 
 export type CreateServiceQuoteInput = Omit<
   ServiceQuote,
-  "id" | "isActive" | "createdAt" | "updatedAt" | "version"
+  "id" | "isActive" | "createdAt" | "updatedAt" | "version" | "isVehicle"
 > & {
   readonly isActive?: boolean;
 };

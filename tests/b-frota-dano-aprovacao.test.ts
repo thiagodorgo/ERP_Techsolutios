@@ -615,7 +615,7 @@ test("[CA-08] rota da decisão: manager (só damages:update) recebe 403; tenant_
       phone: "11999990000",
     });
     assert.equal(profile.status, 201, JSON.stringify(profile.body));
-    const workOrder = await call("/api/v1/work-orders", "POST", headers(registrar, "tenant_admin"), { title: "OS T-08", customerName: "Cliente", serviceAddress: "Rua Exemplo, 1" });
+    const workOrder = await call("/api/v1/work-orders", "POST", headers(registrar, "tenant_admin"), { service_details: { is_vehicle: false }, title: "OS T-08", customerName: "Cliente", serviceAddress: "Rua Exemplo, 1" });
     assert.equal(workOrder.status, 201, JSON.stringify(workOrder.body));
     const damage = await call("/api/v1/damages", "POST", headers(registrar, "tenant_admin"), {
       vehicle_id: vehicle.body.data.id,

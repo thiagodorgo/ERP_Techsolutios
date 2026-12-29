@@ -49,7 +49,7 @@ test("T-02b-P1 menu, rota e esconde-fino pelo mesmo predicado", async () => {
   }
   const app = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
   assert.match(app, /path="\/relatorios\/entradas-saidas"[\s\S]*?PermissionGuard permissions=\{\["reports:read", "reports:yard_in_out"\]\}>[\s\S]*?<PermissionGuard permissions=\{\["screen:reports\.processMovements"\]\}>/);
-  assert.match(app, /path="\/relatorios\/remocoes"\s+element=\{<FinancialSharedReadRoute screen="removals"><RemovalsPage \/><\/FinancialSharedReadRoute>\}/);
+  assert.match(app, /path="\/relatorios\/remocoes"\s+element=\{\s*<GovernedMenuRouteGuard path="\/relatorios\/remocoes">\s*<FinancialSharedReadRoute screen="removals"><RemovalsPage \/><\/FinancialSharedReadRoute>\s*<\/GovernedMenuRouteGuard>\s*\}/);
   assert.match(app, /screen === "removals" && canAccessProcessReport\(permissions, "removals"\)\) return children/);
   const removalsScreen = "screen:reports.removals";
   for (const permission of ["reports:read", "reports:yard_removals"]) {
