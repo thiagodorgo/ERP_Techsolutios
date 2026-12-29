@@ -44,6 +44,8 @@ class WorkOrderApiEndpoints {
   static String workOrderTimeline(String id) =>
       '/api/v1/work-orders/$id/timeline';
   static String workOrderAssign(String id) => '/api/v1/work-orders/$id/assign';
+  static String authorityRemovalPhotos(String id) =>
+      '/api/v1/work-orders/$id/authority-removal-photos';
   static String workOrderEvidence(String id) =>
       '/api/v1/work-orders/$id/evidence';
   static String workOrderApprovalRequests(String id) =>

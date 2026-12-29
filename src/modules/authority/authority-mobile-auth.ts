@@ -266,6 +266,15 @@ export class AuthorityMobileAuthService {
     return { tenantId: claims.tenantId, credentialId: claims.credentialId, jti: claims.jti };
   }
 
+  // Quem pode usar a posição do celular: sessão viva, credencial ACTIVE e aviso de localização vigente.
+  async authorizePosition(sessionToken: string | undefined): Promise<{ tenantId: string } | "session_invalid" | "notice_required"> {
+    const principal = await this.authenticate(sessionToken);
+    if (!principal) return "session_invalid";
+    const credential = await this.deps.credentials.findById(this.deps.tenantId, principal.credentialId);
+    if (!credential || credential.status !== "ACTIVE") return "session_invalid";
+    return this.isLocationNoticeRequired(credential) ? "notice_required" : { tenantId: principal.tenantId };
+  }
+
   // POST /api/v1/mobile/authority/bootstrap — reidratar o principal do app a partir da sessão PERSISTENTE. A sessão
   // só vale se: JWE verifica (issuer/audience/secreto) ∧ tenant casa ∧ linha do jti existe ∧ NÃO revogada ∧ credencial
   // ACTIVE. Qualquer falha ⇒ session_invalid uniforme (401, sem oráculo).

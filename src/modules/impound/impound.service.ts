@@ -2322,7 +2322,15 @@ export class ImpoundService {
       this.repository.listYardTransfersInTransit({ tenantId: actor.tenantId, processId: process.id }),
       this.repository.findActiveAuctionLot(actor.tenantId, process.id),
     ]);
-    return { process: named, legalRestrictions, operationalProfile, activeAuctionEvent, ...(yardTransfer ? { yardTransfer } : {}), ...(await this.exitView(actor, process)) };
+    return { process: named, legalRestrictions, operationalProfile, activeAuctionEvent, ...(yardTransfer ? { yardTransfer } : {}), ...(await this.exitView(actor, process)), ...(await this.receptionPendingView(actor, process)) };
+  }
+
+  // O mesmo recorte do ato de registrar a pendência; a tela só esconde o botão, quem decide é o ato.
+  private async receptionPendingView(actor: ImpoundActorContext, process: ImpoundProcess): Promise<Pick<ImpoundProcessDetail, "canRegisterReceptionPending">> {
+    if (process.status !== "RECEPTION") return {};
+    const allowed = (actor.permissions as readonly string[]).includes("impound:transition")
+      && (await this.resolveReceptionDeliveredBy(process)) !== actor.userId;
+    return { canRegisterReceptionPending: allowed };
   }
 
   // O que a ficha mostra da saída a quem a registra (documentos para escolher) e a quem já a vê (o ato gravado). O pátio

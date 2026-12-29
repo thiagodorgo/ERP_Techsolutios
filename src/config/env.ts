@@ -358,6 +358,7 @@ export const envSchema = z.object({
   AWS_LOCATION_SERVER_KEY: z.string().trim().default(""),
   AWS_LOCATION_ROUTES_ENABLED: booleanFlag(false),
   AWS_LOCATION_AUTOCOMPLETE_ENABLED: booleanFlag(false),
+  AWS_LOCATION_REVERSE_GEOCODE_ENABLED: booleanFlag(false),
   AWS_LOCATION_CAP_ROUTES_PER_TENANT_DAY: z.coerce.number().int().nonnegative().default(0),
   AWS_LOCATION_CAP_ROUTES_GLOBAL_DAY: z.coerce.number().int().nonnegative().default(0),
   AWS_LOCATION_CAP_TOLL_ROUTES_PER_TENANT_DAY: z.coerce.number().int().nonnegative().default(0),
@@ -366,6 +367,8 @@ export const envSchema = z.object({
   AWS_LOCATION_CAP_GEOCODE_GLOBAL_DAY: z.coerce.number().int().nonnegative().default(0),
   AWS_LOCATION_CAP_AUTOCOMPLETE_PER_TENANT_DAY: z.coerce.number().int().nonnegative().default(0),
   AWS_LOCATION_CAP_AUTOCOMPLETE_GLOBAL_DAY: z.coerce.number().int().nonnegative().default(0),
+  AWS_LOCATION_CAP_REVERSE_GEOCODE_PER_TENANT_DAY: z.coerce.number().int().nonnegative().default(0),
+  AWS_LOCATION_CAP_REVERSE_GEOCODE_GLOBAL_DAY: z.coerce.number().int().nonnegative().default(0),
   GEOCODING_PROVIDER: z.enum(["amazon-location"]).default("amazon-location"),
   // B-COMISSAO-MOTOR (P1 = (b), D-DONO-2011-COMISSAO-P1-P4) — quando a comissão calculada vira "a receber" (approved):
   // on_validation (padrão) = após validação operacional aprovada da OS; on_completion = já na conclusão da OS.
@@ -756,6 +759,22 @@ export const envSchema = z.object({
   // A geocodificação também exige limites positivos antes de poder ligar em produção.
   if (value.NODE_ENV === "production" && value.GEOCODING_ENABLED && (value.AWS_LOCATION_CAP_GEOCODE_PER_TENANT_DAY <= 0 || value.AWS_LOCATION_CAP_GEOCODE_GLOBAL_DAY <= 0)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["GEOCODING_ENABLED"], message: "geocoding_caps_required_in_production" });
+  }
+
+  // O endereço pela posição (portal da autoridade) só liga em produção com chave e os dois tetos positivos.
+  if (
+    value.NODE_ENV === "production" &&
+    value.AWS_LOCATION_REVERSE_GEOCODE_ENABLED &&
+    (!value.AWS_LOCATION_REGION ||
+      !value.AWS_LOCATION_SERVER_KEY ||
+      value.AWS_LOCATION_CAP_REVERSE_GEOCODE_PER_TENANT_DAY <= 0 ||
+      value.AWS_LOCATION_CAP_REVERSE_GEOCODE_GLOBAL_DAY <= 0)
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["AWS_LOCATION_REVERSE_GEOCODE_ENABLED"],
+      message: "aws_location_caps_required_in_production",
+    });
   }
 
   const routeCaps = [

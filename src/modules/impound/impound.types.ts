@@ -819,6 +819,8 @@ export type ImpoundProcessDetail = {
   readonly exitAct?: ImpoundProcessExitSummary & { readonly document?: ExitDocumentEntry };
   /** Troca de pátio em andamento: o veículo está em trajeto. */
   readonly yardTransfer?: YardTransferView;
+  /** Só em recepção: quem lê pode registrar a pendência do recebimento (permissão e não ter feito a entrega). */
+  readonly canRegisterReceptionPending?: boolean;
 };
 
 // Cabeçalho textual usado em impressos do processo. branchId permanece interno para vincular o

@@ -1,14 +1,20 @@
+import 'dart:async';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/evidence/evidence_picker.dart';
 import '../../../core/network/connectivity_repository.dart';
 import '../../../core/permissions/mobile_gates.dart';
 import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/theme/ps_medidas.dart';
 import '../../../shared/ui/ps_componentes.dart';
+import '../../../shared/ui/ps_fotos.dart';
 import '../domain/authority_removal.dart';
 import '../state/authority_auth_notifier.dart';
+import '../state/authority_position_controller.dart';
 import '../state/authority_removals_controller.dart';
 import 'authority_layout.dart';
 import 'authority_requests_list.dart';
@@ -23,11 +29,23 @@ class AuthorityRequestRemovalScreen extends ConsumerStatefulWidget {
       _AuthorityRequestRemovalScreenState();
 }
 
+/// Teto de fotos por pedido (o mesmo do servidor).
+const int _maxPhotos = 4;
+
 class _AuthorityRequestRemovalScreenState
     extends ConsumerState<AuthorityRequestRemovalScreen> {
+  String? _owner;
   final _plate = TextEditingController();
   final _location = TextEditingController();
   final _reason = TextEditingController();
+
+  /// A pessoa mexeu no local: daí em diante a posição não escreve mais nele.
+  bool _locationTyped = false;
+
+  /// As fotos escolhidas, ainda só na tela (opcionais).
+  List<AuthorityRemovalPhotoInput> _photos = const [];
+  bool _picking = false;
+  String? _photoProblem;
 
   /// A gravação em curso (um toque, um pedido).
   bool _saving = false;
@@ -36,13 +54,31 @@ class _AuthorityRequestRemovalScreenState
   AuthoritySendFailure? _unconfirmed;
 
   /// O pedido gravado agora, com o que foi escrito.
-  ({String id, AuthorityRemovalDraft draft})? _done;
+  ({String id, AuthorityRemovalDraft draft, int photos})? _done;
 
   AuthorityRemovalDraft get _draft => AuthorityRemovalDraft(
     plate: _plate.text,
     location: _location.text,
     reason: _reason.text,
   );
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _fillLocation();
+      unawaited(ref.read(authorityPositionProvider.notifier).refresh());
+    });
+  }
+
+  /// O local vem da posição enquanto a pessoa não escrever nele.
+  void _fillLocation() {
+    if (_locationTyped || _done != null) return;
+    final suggestion = ref.read(authorityPositionProvider).suggestion;
+    if (suggestion == null || suggestion == _location.text) return;
+    setState(() => _location.text = suggestion);
+  }
 
   @override
   void dispose() {
@@ -55,11 +91,14 @@ class _AuthorityRequestRemovalScreenState
   Future<void> _submit() async {
     if (_saving) return;
     final draft = _draft;
+    final count = _photos.length;
     setState(() {
       _saving = true;
       _unconfirmed = null;
     });
-    final id = await ref.read(authorityRemovalsProvider.notifier).submit(draft);
+    final id = await ref
+        .read(authorityRemovalsProvider.notifier)
+        .submit(draft, photos: _photos);
     if (!mounted) return;
     setState(() {
       _saving = false;
@@ -71,18 +110,122 @@ class _AuthorityRequestRemovalScreenState
         }
         return;
       }
-      _done = (id: id, draft: draft);
+      _done = (id: id, draft: draft, photos: count);
+      _photos = const [];
+      _photoProblem = null;
       _plate.clear();
       _location.clear();
+      _locationTyped = false;
       _reason.clear();
     });
   }
 
+  Future<void> _addPhoto() async {
+    if (_picking || _saving) return;
+    final owner = _owner;
+    final source = await showEvidenceSourcePicker(context);
+    if (source == null || !mounted) return;
+    setState(() {
+      _picking = true;
+      _photoProblem = null;
+    });
+    final picked = await ref.read(evidencePickerProvider).pickImage(source);
+    if (!mounted) return;
+    setState(() {
+      _picking = false;
+      final bytes = picked?.bytes;
+      // A foto de uma credencial nunca entra no pedido de outra.
+      if (bytes == null || owner != _owner || _photos.length >= _maxPhotos) {
+        return;
+      }
+      final photo = _photoInput(bytes);
+      if (photo == null) {
+        _photoProblem = 'Use uma foto em JPG ou PNG.';
+        return;
+      }
+      _photos = [..._photos, photo];
+    });
+  }
+
+  /// O tipo vem do conteúdo: o servidor confere os bytes.
+  static AuthorityRemovalPhotoInput? _photoInput(Uint8List bytes) {
+    bool starts(List<int> magic) =>
+        bytes.length > magic.length &&
+        Iterable<int>.generate(magic.length).every((i) => bytes[i] == magic[i]);
+    if (starts(const [0xFF, 0xD8, 0xFF])) {
+      return AuthorityRemovalPhotoInput(bytes, 'foto.jpg', 'image/jpeg');
+    }
+    if (starts(const [0x89, 0x50, 0x4E, 0x47])) {
+      return AuthorityRemovalPhotoInput(bytes, 'foto.png', 'image/png');
+    }
+    return null;
+  }
+
+  Widget _photoSection(BuildContext context) {
+    final c = context.psCores;
+    final muted = TextStyle(fontSize: PsMedidas.letra13, color: c.textoMudo);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const PsSectionTitle('Fotos (se quiser)'),
+        if (_photos.isEmpty)
+          Text('Nenhuma foto. Até $_maxPhotos fotos.', style: muted)
+        else
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final (index, photo) in _photos.indexed)
+                PsPhotoThumb(
+                  bytes: photo.bytes,
+                  label: 'Foto ${index + 1}',
+                  onRemove: _saving
+                      ? null
+                      : () => setState(
+                          () => _photos = [..._photos]..removeAt(index),
+                        ),
+                ),
+            ],
+          ),
+        if (_photoProblem != null) ...[
+          const SizedBox(height: 4),
+          Text(_photoProblem!, style: muted),
+        ],
+        const SizedBox(height: 8),
+        if (_photos.length < _maxPhotos)
+          AuthorityKeyboardAction(
+            onPressed: _picking || _saving ? null : _addPhoto,
+            child: PsSecondaryButton(
+              label: _picking ? 'Abrindo…' : 'Adicionar foto',
+              icon: Icons.photo_camera_outlined,
+              onPressed: _picking || _saving ? null : _addPhoto,
+            ),
+          )
+        else
+          Text('O pedido já tem $_maxPhotos fotos.', style: muted),
+        const SizedBox(height: 12),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    ref.listen(
+      authorityAuthStateProvider.select(
+        (v) => v.asData?.value.session?.credentialKey,
+      ),
+      (previous, next) {
+        _owner = next;
+        if (previous != next && _photos.isNotEmpty) {
+          setState(() => _photos = const []);
+        }
+      },
+    );
+    ref.listen(authorityPositionProvider, (_, _) => _fillLocation());
     final session = ref.watch(
       authorityAuthStateProvider.select((v) => v.asData?.value.session),
     );
+    _owner = session?.credentialKey;
     final allowed =
         session != null &&
         AuthorityMobileGates.pedirRemocao.permite(session.capabilities);
@@ -159,7 +302,16 @@ class _AuthorityRequestRemovalScreenState
           label: 'Local do veículo',
           hint: 'Endereço ou ponto de referência',
           maxLength: 500,
+          onTyped: () => _locationTyped = true,
         ),
+        if (_locationHint(offline) case final hint?)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(
+              hint,
+              style: TextStyle(fontSize: PsMedidas.letra13, color: c.textoMudo),
+            ),
+          ),
         _field(
           key: const Key('authority-reason'),
           controller: _reason,
@@ -174,6 +326,8 @@ class _AuthorityRequestRemovalScreenState
                 'Falta: ${missing.join(', ')}. Pode enviar assim mesmo; o '
                 'pátio completa depois.',
           ),
+        // Na web as fotos ficam para o navegador (FP-9).
+        if (queue) _photoSection(context),
         const SizedBox(height: 4),
         AuthorityKeyboardAction(
           onPressed: submit,
@@ -194,6 +348,23 @@ class _AuthorityRequestRemovalScreenState
         ),
       ],
     );
+  }
+
+  /// De onde veio o que está no local (só enquanto for o da posição).
+  String? _locationHint(bool offline) {
+    final position = ref.watch(authorityPositionProvider);
+    if (_locationTyped ||
+        position.suggestion == null ||
+        _location.text != position.suggestion) {
+      return null;
+    }
+    if (position.address != null) {
+      return 'Preenchido pela posição do celular. Toque para corrigir.';
+    }
+    return offline
+        ? 'Posição do celular guardada. O endereço aparece quando a internet '
+              'voltar.'
+        : 'Posição do celular encontrada. Toque para corrigir.';
   }
 
   static String _unconfirmedMessage(AuthoritySendFailure failure) =>
@@ -219,6 +390,7 @@ class _AuthorityRequestRemovalScreenState
     String? hint,
     int lines = 1,
     TextCapitalization capitalization = TextCapitalization.sentences,
+    VoidCallback? onTyped,
   }) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
     child: TextField(
@@ -227,7 +399,7 @@ class _AuthorityRequestRemovalScreenState
       maxLength: maxLength,
       maxLines: lines,
       textCapitalization: capitalization,
-      onChanged: (_) => setState(() {}),
+      onChanged: (_) => setState(() => onTyped?.call()),
       decoration: InputDecoration(
         labelText: label,
         hintText: hint,
@@ -276,7 +448,12 @@ class _AuthorityRequestRemovalScreenState
       ),
     };
     final missing = done.draft.missingLabels;
-    void another() => setState(() => _done = null);
+    final pendingPhotos = state.pendingPhotos[done.id] ?? 0;
+    void another() {
+      setState(() => _done = null);
+      _fillLocation();
+    }
+
     return AuthorityPage(
       children: [
         ...authorityNotices(ref, state),
@@ -293,6 +470,21 @@ class _AuthorityRequestRemovalScreenState
             style: TextStyle(fontSize: PsMedidas.letra16, color: c.texto),
           ),
         ),
+        if (done.photos > 0) ...[
+          const SizedBox(height: 8),
+          if (pendingPhotos > 0)
+            AuthorityNotice(
+              icon: Icons.schedule,
+              message: authorityPendingPhotosMessage(pendingPhotos),
+            )
+          else
+            Text(
+              done.photos == 1
+                  ? '1 foto enviada.'
+                  : '${done.photos} fotos enviadas.',
+              style: TextStyle(fontSize: PsMedidas.letra14, color: c.textoMudo),
+            ),
+        ],
         const SizedBox(height: 16),
         AuthorityKeyboardAction(
           onPressed: another,

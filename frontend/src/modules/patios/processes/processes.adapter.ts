@@ -1016,6 +1016,7 @@ function adaptDetail(input: unknown): ProcessDetail | null {
       .filter((restriction): restriction is LegalRestriction => restriction !== null),
     operationalProfile: adaptOperationalProfile(readRecord(item.operationalProfile) ?? readRecord(item.operational_profile)),
     regimeEntryCompositionRequired: readBoolean(item, ["regimeEntryCompositionRequired"]) === true, // M03-03e-b F-4
+    canRegisterReceptionPending: readBoolean(item, ["canRegisterReceptionPending"]) === true,
   };
 }
 

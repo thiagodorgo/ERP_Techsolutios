@@ -356,6 +356,7 @@ function ProcessoDossiePageContent() {
             reading={inspectionReading}
             canInspect={canInspect}
             canTransition={canTransition}
+            canRegisterPending={process.canRegisterReceptionPending === true}
             onOpen={(target) => setReception({ target, processId: process.id, status: process.status, label: getVehicleLabel(process), detail: [process.vehicleBrand, process.vehicleModel, process.vehicleColor, yardName].filter(Boolean).join(" · ") })}
           />
           {/* Leitura recusada ou sem rede não é "não há vistoria": o motivo aparece no lugar das duas seções de leitura. */}

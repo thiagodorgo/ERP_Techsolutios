@@ -316,6 +316,11 @@ export async function confirmReceptionDocuments(
   return result;
 }
 
+/** FP-7: recusa ou pendência do recebimento, só com o motivo. O estado do processo não muda. */
+export async function recordReceptionPending(context: ProcessesApiContext, processId: string, reason: string): Promise<void> {
+  await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/reception-pending`, { ...context, method: "POST", body: { reason } });
+}
+
 // F2 — o que o guincheiro respondeu no app. Só leitura: `suggestion: null` = não há vistoria concluída no app. Erros
 // sobem como ApiError, para a tela separar "sem acesso" de falha.
 export async function getEntrySuggestion(context: ProcessesApiContext, processId: string): Promise<EntrySuggestion | null> {

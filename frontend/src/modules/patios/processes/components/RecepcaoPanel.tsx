@@ -41,6 +41,7 @@ import {
   type ReceptionValues,
 } from "../recepcao.logic";
 import { buildInspectionPhotoRows, buildRequiredEntryProgress, canUploadInspectionPhotoStage } from "./InspectionPhotosPanel";
+import { RegistrarPendencia } from "./RegistrarPendencia";
 
 // B-FECHA-RECEPCAO-TELA (F1b) — "Recepção do veículo": o resumo no dossiê (`RecepcaoPanel`) e a janela que preenche,
 // fotografa, conclui e ativa a custódia (`RecepcaoDialog`). Tela-modelo da janela: `InspectionCorrectionDialog`; das
@@ -286,6 +287,7 @@ export function RecepcaoPanel({
   reading,
   canInspect,
   canTransition,
+  canRegisterPending = false,
   onOpen,
 }: {
   readonly processId: string;
@@ -294,6 +296,8 @@ export function RecepcaoPanel({
   readonly reading: InspectionReading;
   readonly canInspect: boolean;
   readonly canTransition: boolean;
+  /** FP-7: resposta do servidor para quem está lendo. */
+  readonly canRegisterPending?: boolean;
   readonly onOpen: (target: ReceptionTarget) => void;
 }) {
   if (status === "IN_REMOVAL") {
@@ -306,7 +310,12 @@ export function RecepcaoPanel({
   if (status !== "RECEPTION") return null;
 
   const current = reading.view;
-  const documents = <EntryDocuments key={processId} processId={processId} context={context} canConfirm={canTransition} />;
+  const documents = (
+    <>
+      <EntryDocuments key={processId} processId={processId} context={context} canConfirm={canTransition} />
+      {canTransition && canRegisterPending ? <RegistrarPendencia key={`pendencia-${processId}`} processId={processId} context={context} /> : null}
+    </>
+  );
   if (reading.state !== "read") {
     return (
       <Card title="Recepção do veículo">

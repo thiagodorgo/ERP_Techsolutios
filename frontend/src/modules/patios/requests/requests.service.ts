@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { apiRequest } from "../../../services/api/client";
+import { apiBlobRequest, apiRequest } from "../../../services/api/client";
 import { adaptDetail, adaptOptions, adaptPage } from "./requests.adapter";
 import type { RemovalDetail, RemovalListQuery, RemovalOptions, RemovalPage, RequestsApiContext, TriagePatch } from "./requests.types";
 
@@ -47,6 +47,18 @@ export async function mergeRemoval(
     ...(seen.target ? { targetExpectedUpdatedAt: seen.target } : {}),
   };
   return adaptDetail(await apiRequest<unknown>(path(id, "/merge"), { ...context, method: "POST", body }));
+}
+
+/** As fotos que o órgão mandou com o pedido. A resposta só traz a referência de cada uma. */
+export async function listRemovalPhotos(context: RequestsApiContext, id: string): Promise<readonly string[]> {
+  if (isMockMode()) return [];
+  const response = await apiRequest<{ data?: unknown }>(path(id, "/photos"), context);
+  if (!Array.isArray(response.data)) throw new Error("photos_unavailable");
+  return response.data.flatMap((entry: { photo_ref?: unknown } | null) => (typeof entry?.photo_ref === "string" ? [entry.photo_ref] : []));
+}
+
+export async function getRemovalPhoto(context: RequestsApiContext, id: string, photoRef: string, signal?: AbortSignal): Promise<Blob> {
+  return (await apiBlobRequest(path(id, `/photos/${encodeURIComponent(photoRef)}`), { ...context, signal })).blob;
 }
 
 /** Preferência pessoal do som de chamado novo, guardada no servidor. */

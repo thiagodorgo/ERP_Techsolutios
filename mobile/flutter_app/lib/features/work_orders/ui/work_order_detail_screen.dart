@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/bootstrap/bootstrap_repository.dart';
+import '../../../core/bootstrap/bootstrap_session.dart';
 import '../../../core/network/connectivity_repository.dart';
 import '../../../core/permissions/mobile_gates.dart';
 import '../../../core/permissions/permission_resolver.dart';
@@ -21,6 +22,7 @@ import '../../checklists/domain/checklist_models.dart';
 import '../../checklists/ui/checklist_navigation.dart';
 import '../../prestador/domain/prestador_flow.dart';
 import '../data/work_order_conflict_resolution_service.dart';
+import '../data/work_order_removal_photos_api.dart';
 import '../data/work_order_repository.dart';
 import '../data/work_order_yard_options.dart';
 import '../domain/work_order_conclusion.dart';
@@ -31,6 +33,7 @@ import 'detalhe_os_view.dart';
 import 'new_work_order_screen.dart';
 import 'registry_assignment_section.dart';
 import 'work_order_conclusion_screen.dart' show hasRetainedTowIntakeRevision;
+import 'work_order_removal_photos.dart';
 import 'work_order_operational_map_screen.dart';
 
 // B-GUI-FID1 — os diálogos do check-in moram em `checkin_confirm_dialog.dart`; quem importava daqui continua importando.
@@ -238,6 +241,25 @@ class _WorkOrderDetailScreenState extends ConsumerState<WorkOrderDetailScreen> {
     );
   }
 
+  /// A linha some para quem não pode ver, para OS que ainda não chegou ao
+  /// servidor e sem sessão no servidor.
+  Widget? _fotosAutoridade(BootstrapSession? session, WorkOrder wo) {
+    final serverId = wo.serverId;
+    final api = ref.watch(workOrderRemovalPhotosApiProvider);
+    if (session == null ||
+        serverId == null ||
+        api == null ||
+        !canSeeAuthorityRemovalPhotos(session)) {
+      return null;
+    }
+    return WorkOrderRemovalPhotos(
+      // Outra OS ou outra sessão recomeçam, sem os bytes de antes.
+      key: ObjectKey((api, serverId)),
+      api: api,
+      workOrderId: serverId,
+    );
+  }
+
   DetalheOsViewProps _props({
     required WorkOrder wo,
     required WorkOrderRepository repo,
@@ -388,6 +410,7 @@ class _WorkOrderDetailScreenState extends ConsumerState<WorkOrderDetailScreen> {
       atribuicao: canAssign
           ? RegistryAssignmentSection(workOrder: wo, canAssign: canAssign)
           : null,
+      fotosAutoridade: _fotosAutoridade(session, wo),
     );
   }
 }
