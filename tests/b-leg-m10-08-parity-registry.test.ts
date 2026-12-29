@@ -56,7 +56,7 @@ function loadRows(): Row[] {
 // Linhas SEM prova aberta na base dd8bf6a93 (mandato d1nm1008a-2712: "linha sem prova fica
 // pendente"). Lista congelada: pendência nova só entra por emenda, nunca em silêncio.
 const PENDENTES = new Set<string>([
-  'FLOW:app-campo-003', 'FLOW:app-campo-005', 'FLOW:app-campo-007', 'FLOW:app-campo-008',
+  'FLOW:app-campo-003', 'FLOW:app-campo-005', 'FLOW:app-campo-008',
   'FLOW:app-campo-009', 'FLOW:app-campo-015', 'FLOW:app-campo-016', 'FLOW:app-campo-017',
   'FLOW:app-campo-018', 'FLOW:app-campo-019', 'FLOW:app-campo-042',
   'SCREEN:app-campo-005', 'SCREEN:app-campo-006', 'SCREEN:app-campo-007', 'SCREEN:app-campo-010',
