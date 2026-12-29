@@ -242,7 +242,9 @@ class EvidenceBinaryUploadService {
             clearUploadErrorCode: true,
           );
           await _store.saveEvidence(next);
-          await _blobStore.delete(blobRef);
+          if (response.status == 'stored') {
+            await _blobStore.delete(blobRef);
+          }
           uploaded.add(next);
         } else {
           final next = item.copyWith(
@@ -306,7 +308,7 @@ String _uploadErrorCode(ApiError error) {
   };
 }
 
-bool _isStoredStatus(String status) => status == 'stored';
+bool _isStoredStatus(String status) => status == 'stored' || status == 'uploaded';
 
 String _remoteUploadStatusCode(String status) {
   return switch (status) {

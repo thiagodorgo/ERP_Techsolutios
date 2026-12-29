@@ -196,6 +196,40 @@ void main() {
       );
     });
 
+    test('R-LEG retoma só interrupções antigas com recibo idempotente', () {
+      final types = [
+        EntryChargeSyncActionTypes.compositionCreate,
+        EvidenceSyncActionTypes.workOrderPhoto,
+        ChecklistSyncActionTypes.runComplete,
+      ];
+      final interrupted = reclaimInterruptedSyncing([
+        for (var i = 0; i < types.length; i++)
+          _action('$i', types[i], SyncStatus.syncing, retryCount: 2),
+      ], autoResendTypes: const {});
+      final serverConflict = interrupted.first.copyWith(
+        clientActionId: 'remote',
+        lastSafeError: 'Conflito remoto exige decisão manual.',
+      );
+      final unsupported = interrupted.first.copyWith(
+        clientActionId: 'unsupported',
+        type: ChecklistSyncActionTypes.runCreate,
+      );
+      for (final channelOff in [false, true]) {
+        final restored = reclaimQueueAtPassStart([
+          ...interrupted,
+          serverConflict,
+          unsupported,
+        ], expenseChannelOff: channelOff);
+        expect(restored, [
+          for (final action in interrupted)
+            action.copyWith(
+              status: SyncStatus.pending,
+              lastSafeError: syncInterruptedAutoSafeError,
+            ),
+        ]);
+      }
+    });
+
     test('demais domínios e tipo desconhecido falham fechados em conflict', () {
       // B-RDV-COMPROVANTE: receiptAttach saiu desta classe — entrou em
       // kAutoResendAfterInterruption (comprovante interrompido volta a pending
@@ -203,7 +237,7 @@ void main() {
       final types = [
         WorkOrderSyncActionTypes.statusUpdate,
         ChecklistSyncActionTypes.answerUpsert,
-        EvidenceSyncActionTypes.workOrderPhoto,
+        ChecklistSyncActionTypes.runCreate,
         'unknown.action',
       ];
       final result = reclaimInterruptedSyncing([

@@ -52,9 +52,11 @@ class PendingEntryChargeRemoteApi implements EntryChargeRemoteApi {
 }
 
 class DioEntryChargeRemoteApi implements EntryChargeRemoteApi {
-  DioEntryChargeRemoteApi(this._dio);
+  DioEntryChargeRemoteApi(this._dio, {bool Function() Function()? beginSession})
+    : _beginSession = beginSession;
 
   final Dio _dio;
+  final bool Function() Function()? _beginSession;
 
   @override
   Future<List<EntryChargeOption>> fetchOptions(String processId) async {
@@ -92,6 +94,8 @@ class DioEntryChargeRemoteApi implements EntryChargeRemoteApi {
     required String clientActionId,
     required List<EntryChargeDraftItem> items,
   }) async {
+    final alive = _beginSession?.call() ?? () => true;
+    if (!alive()) throw const ApiSessionChangedError();
     try {
       final response = await _dio.post<Object?>(
         EntryChargeApiEndpoints.composition(processId),
@@ -100,8 +104,10 @@ class DioEntryChargeRemoteApi implements EntryChargeRemoteApi {
           'items': [for (final item in items) entryChargeWireItem(item)],
         },
       );
+      if (!alive()) throw const ApiSessionChangedError();
       final data = _data(response.data);
       final receipt = await fetchReceipt(processId);
+      if (!alive()) throw const ApiSessionChangedError();
       return EntryChargeSubmitResult(
         receipt: receipt,
         idempotentReplay: data['idempotentReplay'] == true,

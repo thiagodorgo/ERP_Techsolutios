@@ -1,9 +1,11 @@
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_action_store.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_engine.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_queue_reclaim_service.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_replay_service.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_local_store.dart';
@@ -37,6 +39,13 @@ SyncAction _checklistAction({
     retryCount: retryCount,
   );
 }
+
+SyncAction _completion(String id, {int retryCount = 0}) => _checklistAction(
+  id: id,
+  type: ChecklistSyncActionTypes.runComplete,
+  payload: {'server_run_id': 'run-$id'},
+  retryCount: retryCount,
+);
 
 SyncAction _rdvAction({String id = 'ea-1'}) {
   return SyncAction(
@@ -112,6 +121,144 @@ Widget _wrapSync({
 // ---------------------------------------------------------------------------
 
 void main() {
+  test(
+    'R-AI reinício conclui a vistoria uma vez e mantém conflito remoto',
+    () async {
+      final store = InMemorySyncActionStore();
+      final before = PersistentSyncQueueRepository(store);
+      final original = _completion(
+        'first',
+        retryCount: 2,
+      ).copyWith(status: SyncStatus.syncing);
+      await before.enqueue(original);
+      final conflict = original.copyWith(
+        clientActionId: 'other',
+        status: SyncStatus.conflict,
+        lastErrorCode: 'run_closed',
+        lastSafeError: 'Conflito remoto exige decisão manual.',
+      );
+      await before.enqueue(conflict);
+      final queue = PersistentSyncQueueRepository(store);
+      final completed = {original.clientActionId};
+      final sent = <String>[];
+      final api = CaptureChecklistBatchApi((batch) {
+        sent.addAll(batch.map((action) => action.clientActionId));
+        return [
+          for (final action in batch)
+            _result(
+              action.clientActionId,
+              status: completed.add(action.clientActionId)
+                  ? 'processed'
+                  : 'ignored',
+              resultRef: 'done',
+            ),
+        ];
+      });
+      final service = ChecklistSyncReplayService(
+        queue: queue,
+        api: api,
+        supportedActionTypes: backendChecklistActionTypes,
+        extraEligibility: checklistActionReadyForBackend,
+      );
+      await SyncQueueReclaimService(
+        queue: queue,
+        expenseChannelOff: () => false,
+      ).reclaimTenant(original.tenantId);
+      final result = await service.replayTenant(original.tenantId);
+      expect(completed, hasLength(1));
+      expect(result.synced, hasLength(1));
+      expect(result.synced.single.lastErrorCode, isNull);
+      expect(result.synced.single.lastSafeError, isNull);
+      expect(result.synced.single.payload['result_ref'], 'done');
+      expect(result.synced.single.status, SyncStatus.synced);
+      expect(result.synced.single.retryCount, original.retryCount);
+      expect((await queue.actionsForTenant(original.tenantId)).last, conflict);
+      expect((await service.replayTenant(original.tenantId)).synced, isEmpty);
+      expect(sent, [original.clientActionId]);
+    },
+  );
+
+  test('T-AI-1 saída ao marcar a vistoria interrompe o envio', () async {
+    var epoch = 0;
+    final queue = _ChecklistMarkQueue(() => epoch++);
+    final first = _completion('first', retryCount: 1);
+    final second = _completion('second');
+    await queue.enqueue(first);
+    await queue.enqueue(second);
+    final api = CaptureChecklistBatchApi((batch) => []);
+    final service = ChecklistSyncReplayService(
+      queue: queue,
+      api: api,
+      beginSession: () {
+        final captured = epoch;
+        return () => captured == epoch;
+      },
+      recoveryQueue: queue,
+      supportedActionTypes: backendChecklistActionTypes,
+      extraEligibility: checklistActionReadyForBackend,
+    );
+
+    final result = await service.replayTenant(first.tenantId);
+
+    expect(api.captured, isNull);
+    expect(queue.marked, ['first']);
+    expect(result.synced, isEmpty);
+    expect(await queue.actionsForTenant(first.tenantId), [first, second]);
+  });
+
+  for (final sessionEnds in [false, true]) {
+    test(
+      'T-AI-1 retorno da vistoria com sessão encerrada=$sessionEnds',
+      () async {
+        final queue = PersistentSyncQueueRepository(InMemorySyncActionStore());
+        final first = _completion('first', retryCount: 1);
+        final second = _completion('second');
+        await queue.enqueue(first);
+        await queue.enqueue(second);
+        var epoch = 0;
+        final newer = second.copyWith(
+          status: SyncStatus.pending,
+          retryCount: 2,
+        );
+        final api = _ChecklistSessionBatch((batch) async {
+          expect(batch, [
+            first.copyWith(status: SyncStatus.syncing),
+            second.copyWith(status: SyncStatus.syncing),
+          ]);
+          if (sessionEnds) {
+            epoch++;
+            await queue.update(newer);
+          }
+          return batch.map((action) => _result(action.clientActionId)).toList();
+        });
+        final service = ChecklistSyncReplayService(
+          queue: queue,
+          api: api,
+          beginSession: () {
+            final captured = epoch;
+            return () => captured == epoch;
+          },
+          recoveryQueue: queue,
+          supportedActionTypes: backendChecklistActionTypes,
+          extraEligibility: checklistActionReadyForBackend,
+        );
+
+        final result = await service.replayTenant(first.tenantId);
+        final actions = await queue.actionsForTenant(first.tenantId);
+        if (sessionEnds) {
+          expect(result.synced, isEmpty);
+          expect(actions, [first, newer]);
+        } else {
+          expect(result.synced, hasLength(2));
+          expect(actions.map((action) => action.status), [
+            SyncStatus.synced,
+            SyncStatus.synced,
+          ]);
+        }
+      },
+    );
+  }
+
   // -------------------------------------------------------------------------
   // Group 1: Domain filtering
   // -------------------------------------------------------------------------
@@ -489,4 +636,30 @@ void main() {
       },
     );
   });
+}
+
+class _ChecklistSessionBatch implements ChecklistSyncBatchApi {
+  const _ChecklistSessionBatch(this._send);
+
+  final Future<List<SyncActionResult>> Function(List<SyncAction>) _send;
+
+  @override
+  Future<List<SyncActionResult>> sendBatch(List<SyncAction> actions) =>
+      _send(actions);
+}
+
+class _ChecklistMarkQueue extends InMemorySyncQueueRepository {
+  _ChecklistMarkQueue(this.onMark);
+
+  final void Function() onMark;
+  final marked = <String>[];
+
+  @override
+  Future<void> update(SyncAction action) async {
+    await super.update(action);
+    if (action.status == SyncStatus.syncing) {
+      marked.add(action.clientActionId);
+      onMark();
+    }
+  }
 }
