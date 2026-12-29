@@ -401,10 +401,22 @@ if (!databaseUrl) {
     const before = await state(id);
     assert.equal((await receptionQueueRow(id))?.receptionPending, null);
 
-    // O CHECK do ensaio afeta somente a ação do processo sintético desta execução.
+    // Simula uma falha interna do Postgres apenas na escrita de auditoria deste processo.
     assert.match(id, /^[0-9a-f-]{36}$/i);
-    await admin.$executeRawUnsafe(`ALTER TABLE audit_logs ADD CONSTRAINT fp7_pending_audit_test
-      CHECK (entity_id <> '${id}' OR action <> 'impound.reception_pending') NOT VALID`);
+    await admin.$transaction(async (tx) => {
+      await tx.$executeRaw`
+        CREATE FUNCTION fp7_fail_pending_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          RAISE EXCEPTION 'Falha interna simulada na auditoria de recepção' USING ERRCODE = 'XX000';
+        END;
+        $$
+      `;
+      await tx.$executeRawUnsafe(`
+        CREATE TRIGGER fp7_pending_audit_test BEFORE INSERT ON audit_logs
+        FOR EACH ROW WHEN (NEW.entity_id = '${id}' AND NEW.action = 'impound.reception_pending')
+        EXECUTE FUNCTION fp7_fail_pending_audit()
+      `);
+    });
     try {
       const rejected = await recordPending(id, { reason: "Aguardando conferência" });
       assert.equal(rejected.status, 500, await rejected.text());
@@ -412,7 +424,10 @@ if (!databaseUrl) {
       assert.deepEqual(await pendingAudit(id), []);
       assert.equal((await receptionQueueRow(id))?.receptionPending, null);
     } finally {
-      await admin.$executeRaw`ALTER TABLE audit_logs DROP CONSTRAINT fp7_pending_audit_test`;
+      await admin.$transaction(async (tx) => {
+        await tx.$executeRaw`DROP TRIGGER fp7_pending_audit_test ON audit_logs`;
+        await tx.$executeRaw`DROP FUNCTION fp7_fail_pending_audit()`;
+      });
     }
   });
 
