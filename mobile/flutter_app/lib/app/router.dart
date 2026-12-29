@@ -95,17 +95,25 @@ const _mobileScreensByRoute = {
   '/checklists/:checklistId/run/acknowledgement': MobileScreen.towInspection,
 };
 
+bool _allowsMobileScreen(GoRouterState state, MobileScreenAccess access) {
+  final path = state.fullPath;
+  if (path == '/') return access.allowedHome == MobileScreen.workOrders;
+  // A mesma rota atende as vistorias do guincho. A fase de pátio é da web.
+  if (path == '/checklists/:checklistId/run' &&
+      MobileChecklistRunKind.fromApiValue(state.uri.queryParameters['kind']) ==
+          MobileChecklistRunKind.yardEntry) {
+    return false;
+  }
+  final screen = _mobileScreensByRoute[path];
+  return screen != null && access.allows(screen);
+}
+
 GoRouterWidgetBuilder _mobileScreenBuilder(GoRouterWidgetBuilder builder) =>
     (_, state) => Consumer(
       builder: (context, ref, _) {
         // A página anterior continua montada durante a transição do Navigator.
         final access = ref.watch(mobileScreenAccessProvider);
-        final path = state.fullPath;
-        final screen = _mobileScreensByRoute[path];
-        final allowed = path == '/'
-            ? access.allowedHome == MobileScreen.workOrders
-            : screen != null && access.allows(screen);
-        if (!allowed) return const SizedBox.shrink();
+        if (!_allowsMobileScreen(state, access)) return const SizedBox.shrink();
         return builder(context, state);
       },
     );
@@ -193,10 +201,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             ? '/'
             : '/web-only';
         if (isWebOnly) return home == loc ? null : home;
-        if (loc == '/' && home != '/') return home;
-        final requiredScreen = _mobileScreensByRoute[state.fullPath];
-        if (requiredScreen != null && !access.allows(requiredScreen))
+        if (_mobileScreensByRoute.containsKey(state.fullPath) &&
+            !_allowsMobileScreen(state, access)) {
           return home;
+        }
         if (!access.towAllowed ||
             loc == '/authority' ||
             loc.startsWith('/authority/')) {

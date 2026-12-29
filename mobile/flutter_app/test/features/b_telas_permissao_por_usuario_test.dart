@@ -250,6 +250,11 @@ void main() {
     expect(gateRoute(container), '/checklists/vistoria/run');
     expect(find.byType(ChecklistRunScreen), findsOneWidget);
 
+    await gateGo(tester, container, '$inspection&kind=custody_yard');
+    expect(gateRoute(container), '/');
+    await gateGo(tester, container, inspection);
+    expect(gateRoute(container), '/checklists/vistoria/run');
+
     await checklist.saveAnswer(
       runId: draft.localId,
       answer: MobileChecklistAnswer(
