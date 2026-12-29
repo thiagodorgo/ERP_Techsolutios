@@ -289,7 +289,7 @@ export async function startJobWorkerIfEnabled(
   const cancel = options.nationalNfseCancel === undefined ? (runtime && channel && {
     ...channel,
     reconcileNextNationalCancel: (tenantId: string) => runtime.fiscalDocuments.resolveStalledCancel(tenantId, nationalSelection),
-  }) ?? (nationalNfseEnabled ? await createDefaultFiscalCancelPorts() : undefined) : options.nationalNfseCancel ?? undefined;
+  }) : options.nationalNfseCancel ?? undefined;
   const readyRefresh = nationalNfseEnabled && refresh && (await readNationalNfseChannel(() => refresh.channelEnabled())) ? refresh : undefined;
   const readyDispatch = nationalNfseEnabled && dispatch && (await readNationalNfseChannel(() => dispatch.channelEnabled())) ? dispatch : undefined;
   const readyCancel = nationalNfseEnabled && cancel && (await readNationalNfseChannel(() => cancel.channelEnabled())) ? cancel : undefined;
@@ -366,18 +366,4 @@ export async function startJobWorkerIfEnabled(
   logger.info({ pollIntervalMs: 1000 }, "In-process job worker started (JOBS_WORKER_ENABLED).");
 
   return { started: true, worker, ...(heartbeat ? { heartbeat } : {}) };
-}
-
-async function createDefaultFiscalCancelPorts() {
-  return {
-    channelEnabled: () => true,
-    async listActiveOrganizations() {
-      const { prisma } = await import("../../database/prisma.js");
-      const tenants = await prisma.tenant.findMany({ where: { status: "active" }, select: { id: true }, orderBy: { id: "asc" } });
-      return tenants.map(({ id }) => id);
-    },
-    async reconcileNextNationalCancel() {
-      return { outcome: "idle" as const };
-    },
-  } satisfies Omit<NationalNfseCancelPorts, "scheduleNextCycle" | "reconcileStalledCteCancel">;
 }
