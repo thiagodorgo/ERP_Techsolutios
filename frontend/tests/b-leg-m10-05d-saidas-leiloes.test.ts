@@ -49,7 +49,7 @@ const auctionServer = (call: Call) => {
   if (call.path === "/letter-cadastros/auctioneers") return { body: { data: [] } };
   return null;
 };
-const LEILOES = { page: LeiloesPage, route: "/patios/leiloes", permissions: ["impound:read", "auction:manage"] };
+const LEILOES = { page: LeiloesPage, route: "/patios/leiloes", permissions: ["impound:read", "auction:manage", "screen:patios.auctions"] };
 
 test("T-05D-01 as aparências de Leilões mostram as mesmas linhas, sem pedir a lista de novo", async () => {
   servidor(auctionServer);

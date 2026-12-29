@@ -18,7 +18,7 @@ const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage"
 const { mockSession } = await import("../src/mocks/auth/context");
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-const perms = ["legacy_import:read", "legacy_import:read_holds", "legacy_import:hold_resolve", "audit.read"];
+const perms = ["legacy_import:read", "legacy_import:read_holds", "legacy_import:hold_resolve", "payouts:reconcile", "audit.read"];
 const ID = "0a000000-0000-4000-8000-000000000001";
 const YARD = "0b000000-0000-4000-8000-000000000001";
 const sheet = {
