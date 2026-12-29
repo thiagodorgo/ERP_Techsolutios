@@ -18,6 +18,7 @@ const connectionString = process.env.DATABASE_URL;
 assert.ok(connectionString, "DATABASE_URL é obrigatória em backend-postgres");
 const admin = createPrismaClient(connectionString);
 const SYSTEM = "patio_legacy";
+const ORG_WIDE = { organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>() };
 let role: EphemeralRole;
 
 before(async () => {
@@ -30,6 +31,7 @@ after(async () => {
 
 type LineOptions = {
   readonly transaction?: string | null; readonly yardId?: string; readonly vehicle?: string; readonly paidAt?: string; readonly recordClass?: string; readonly status?: string;
+  readonly emission?: string;
   readonly money?: boolean;
 };
 
@@ -63,7 +65,7 @@ async function seedOrganization() {
     }, recordClass, branchId);
     if (options.money === false) return id;
     const moneyId = await record("m04fin__conta_corrente", ccId, {
-      cc_valor: "100.00", cc_impostos: "14.52", cc_municipio: "5.00", cc_emissao: "2025-03-01", cc_vencto: "2025-03-05",
+      cc_valor: "100.00", cc_impostos: "14.52", cc_municipio: "5.00", cc_emissao: options.emission ?? "2025-03-01", cc_vencto: "2025-03-05",
       cc_pagto: options.paidAt ?? "2025-03-04",
     }, recordClass);
     if (options.yardId) await admin.historicalLink.create({ data: {
@@ -76,7 +78,7 @@ async function seedOrganization() {
     const ids = [await line(String(first), "Pátio", balances[0], options), await line(String(first + 1), "Gestor", balances[1], options)];
     return ids.sort()[0]!;
   };
-  const grant = (scope: { scope_type: "ORGANIZATION" } | { scope_type: "YARD"; yard_id: string }) => admin.userAccessScope.create({ data: {
+  const grant = (scope: { scope_type: "ORGANIZATION" } | { scope_type: "YARD"; yard_id: string } | { scope_type: "BRANCH"; branch_id: string }) => admin.userAccessScope.create({ data: {
     tenant_id: tenantId, user_id: userId, created_by: userId, updated_by: userId, ...scope,
   } });
   return { tenantId, userId, actor: { tenantId, userId } as never, yard, map, line, pair, grant, branchId };
@@ -114,8 +116,8 @@ test("T-14: cada consulta do repositório só devolve a organização pedida, me
   // Conexão administradora de propósito: sem a política do banco, só o predicado da consulta separa as organizações.
   for (const client of [role.client, admin]) {
     const reader = new RlsPrismaLegacyPayoutHistoryRepository(client);
-    const [own] = await reader.listCandidates(a.tenantId, {});
-    assert.equal((await reader.listCandidates(a.tenantId, {})).length, 1);
+    const [own] = (await reader.listCandidates(a.tenantId, ORG_WIDE, {}, { limit: 1000 })).candidates;
+    assert.equal((await reader.listCandidates(a.tenantId, ORG_WIDE, {}, { limit: 1000 })).candidates.length, 1);
     assert.equal(await reader.findCandidate(a.tenantId, inB), null);
     const parts = await reader.listPartsForGroups(a.tenantId, [own!.groupKey]);
     assert.equal(parts.length, 2);
@@ -143,6 +145,48 @@ test("T-16: quem é de um pátio não vê o outro na lista, no total, no detalhe
   for (const id of [hidden, unproved]) await assert.rejects(service().get(org.actor, id), { statusCode: 404 });
 });
 
+test("T-16b: alcance de filial e de pátio compara texto com texto, e três linhas sem data paginam em duas páginas", async () => {
+  // Pagina 3 linhas SEM data em 2 páginas (limit 2). A página 2 nasce de um cursor cuja data é null:
+  // só com o conserto do afterCursor a 3ª linha aparece (a cauda NULLS LAST continua por id).
+  const pageIds = async (actor: never, expectedTotal: number) => {
+    const seen: string[] = [];
+    let cursor: { date: string | null; id: string } | undefined;
+    for (let page = 0; page < 10; page += 1) {
+      const { groups, total, nextCursor } = await service().list(actor, { limit: 2, cursor });
+      assert.equal(total, expectedTotal, `página ${page + 1}: total`);
+      assert.ok(groups.every(({ date }) => date === null), `página ${page + 1}: todas sem data`);
+      seen.push(...groups.map(({ id }) => id));
+      if (!nextCursor) break;
+      const last = groups.at(-1)!;
+      assert.equal(last.date, null, "o cursor que fecha a página é de uma linha sem data");
+      cursor = { date: last.date, id: last.id };
+    }
+    return seen.sort();
+  };
+
+  // Filial (BRANCH): as três linhas vêm da carga com a filial; o recorte compara coluna TEXT com lista TEXT.
+  const branchOrg = await seedOrganization();
+  await branchOrg.grant({ scope_type: "BRANCH", branch_id: branchOrg.branchId });
+  const branchNull = [
+    await branchOrg.line("961", "Pátio", "0", { transaction: "tx-b-null-1", money: false }),
+    await branchOrg.line("962", "Pátio", "0", { transaction: "tx-b-null-2", money: false }),
+    await branchOrg.line("963", "Pátio", "0", { transaction: "tx-b-null-3", money: false }),
+  ];
+  assert.deepEqual(await pageIds(branchOrg.actor, branchNull.length), [...branchNull].sort());
+
+  // Pátio (YARD): três linhas sem data no pátio do ator; a do pátio alheio não entra no total.
+  const yardOrg = await seedOrganization();
+  const [mine, other] = [await yardOrg.yard("Pátio Norte"), await yardOrg.yard("Pátio Sul")];
+  await yardOrg.grant({ scope_type: "YARD", yard_id: mine });
+  const yardNull = [
+    await yardOrg.pair(901, { transaction: "tx-y-null-1", yardId: mine, paidAt: "0000-00-00", emission: "0000-00-00" }),
+    await yardOrg.pair(911, { transaction: "tx-y-null-2", yardId: mine, paidAt: "0000-00-00", emission: "0000-00-00" }),
+    await yardOrg.pair(921, { transaction: "tx-y-null-3", yardId: mine, paidAt: "0000-00-00", emission: "0000-00-00" }),
+  ];
+  await yardOrg.pair(931, { transaction: "tx-y-null-4", yardId: other, paidAt: "0000-00-00", emission: "0000-00-00" });
+  assert.deepEqual(await pageIds(yardOrg.actor, yardNull.length), [...yardNull].sort());
+});
+
 test("T-NOTA1/NOTA3: uma linha do par sem pátio não herda o pátio da outra, e a filial vem da carga", async () => {
   const org = await seedOrganization();
   const yardId = await org.yard("Pátio Único");
@@ -150,7 +194,7 @@ test("T-NOTA1/NOTA3: uma linha do par sem pátio não herda o pátio da outra, e
   await org.line("941", "Pátio", "62.38", { transaction: "tx-nota1", yardId });
   await org.line("942", "Gestor", "21.11", { transaction: "tx-nota1" });
   const reader = new RlsPrismaLegacyPayoutHistoryRepository(role.client);
-  const candidates = await reader.listCandidates(org.tenantId, {});
+  const candidates = (await reader.listCandidates(org.tenantId, ORG_WIDE, {}, { limit: 1000 })).candidates;
   assert.equal(candidates.length, 1);
   assert.equal(candidates[0]!.yardId, null, "sem pátio em uma linha, o grupo não herda o pátio da outra");
   assert.equal(candidates[0]!.branchId, org.branchId, "a filial vem de cc_empresa, na linha de conta_corrente");

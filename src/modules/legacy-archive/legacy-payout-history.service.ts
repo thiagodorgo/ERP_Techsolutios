@@ -6,7 +6,6 @@ import { legacyM04MoneyToCents } from "../legacy-import/importers/m04.js";
 import { legacyArchiveNotFound, legacyArchiveScopeUnavailable } from "./legacy-archive.service.js";
 import type {
   LegacyPayoutCandidate,
-  LegacyPayoutCursor,
   LegacyPayoutGroupDto,
   LegacyPayoutHistoryReader,
   LegacyPayoutListInput,
@@ -28,15 +27,15 @@ export class LegacyPayoutHistoryService {
   async list(actor: AuthenticatedActor, input: LegacyPayoutListInput) {
     const scope = await this.scopeOf(actor);
     const { limit, cursor, ...filter } = input;
-    // O alcance vem antes da página e do total: quem é de um pátio não descobre nem quantos repasses os outros têm.
-    const allowed = (await this.reader.listCandidates(actor.tenantId, filter)).filter((candidate) => canReadLegacyPayoutCandidate(scope, candidate));
-    const start = cursor ? allowed.findIndex((candidate) => comesAfter(candidate, cursor)) : 0;
-    const page = start < 0 ? [] : allowed.slice(start, start + limit);
-    const last = page.at(-1);
-    const hasMore = start >= 0 && allowed.length > start + limit;
+    // O alcance é predicado SQL (antes da página e do total): quem é de um pátio não baixa nem conta os repasses dos outros.
+    const [{ candidates, hasMore }, total] = await Promise.all([
+      this.reader.listCandidates(actor.tenantId, scope, filter, { limit, cursor }),
+      this.reader.countCandidates(actor.tenantId, scope, filter),
+    ]);
+    const last = candidates.at(-1);
     return {
-      groups: await this.load(actor.tenantId, page),
-      total: allowed.length,
+      groups: await this.load(actor.tenantId, candidates),
+      total,
       nextCursor: hasMore && last ? encodeLegacyPayoutCursor(last) : null,
     };
   }
@@ -65,13 +64,6 @@ export class LegacyPayoutHistoryService {
       return own ? [toGroup(candidate, own)] : [];
     });
   }
-}
-
-/** Mesma ordem do banco: data mais nova primeiro, sem data no fim, e o identificador desempata. */
-function comesAfter(candidate: LegacyPayoutCandidate, cursor: LegacyPayoutCursor): boolean {
-  if (candidate.date === cursor.date) return candidate.id > cursor.id;
-  if (cursor.date === null) return false;
-  return candidate.date === null || candidate.date < cursor.date;
 }
 
 const ROLE_ORDER = { yard: 0, manager: 1, unknown: 2 } as const;

@@ -25,8 +25,22 @@ export type LegacyPayoutFilter = { readonly processId?: string; readonly from?: 
 export type LegacyPayoutCursor = { readonly date: string | null; readonly id: string };
 export type LegacyPayoutListInput = LegacyPayoutFilter & { readonly limit: number; readonly cursor?: LegacyPayoutCursor };
 
+/** Recorte de alcance que vai para o SQL: quem é de um pátio/filial não baixa (nem conta) os demais. */
+export type LegacyPayoutScopeRestriction = {
+  readonly organizationWide: boolean;
+  readonly branchIds: ReadonlySet<string>;
+  readonly yardIds: ReadonlySet<string>;
+};
+
+export type LegacyPayoutPage = { readonly limit: number; readonly cursor?: LegacyPayoutCursor };
+
+export type LegacyPayoutCandidates = { readonly candidates: readonly LegacyPayoutCandidate[]; readonly hasMore: boolean };
+
 export interface LegacyPayoutHistoryReader {
-  listCandidates(tenantId: string, filter: LegacyPayoutFilter): Promise<readonly LegacyPayoutCandidate[]>;
+  /** Página de candidatos da organização, já recortada pelo alcance e ordenada; busca no máximo `page.limit + 1` para saber se há mais. */
+  listCandidates(tenantId: string, scope: LegacyPayoutScopeRestriction, filter: LegacyPayoutFilter, page: LegacyPayoutPage): Promise<LegacyPayoutCandidates>;
+  /** Total de grupos autorizados, com o mesmo recorte e filtro da lista — sem transferir a página. */
+  countCandidates(tenantId: string, scope: LegacyPayoutScopeRestriction, filter: LegacyPayoutFilter): Promise<number>;
   findCandidate(tenantId: string, recordId: string): Promise<LegacyPayoutCandidate | null>;
   listPartsForGroups(tenantId: string, groupKeys: readonly string[]): Promise<readonly LegacyPayoutPartRow[]>;
 }
