@@ -120,7 +120,8 @@ async function m05Written(tenant: string) {
 }
 
 const NOTHING = { records: 0, maps: 0, issues: 0, drafts: 0, otherRules: 0 };
-const ONCE = { records: 2, maps: 2, issues: 0, drafts: 2, otherRules: 0 };
+// Um mapa do histórico e um da regra por pátio.
+const ONCE = { records: 2, maps: 4, issues: 0, drafts: 2, otherRules: 0 };
 
 type Work = (tx: object) => Promise<unknown>;
 type Hooks = {

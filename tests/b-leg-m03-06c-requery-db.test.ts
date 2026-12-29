@@ -86,7 +86,7 @@ async function fixture(chargeAmount = 10, seedPayoutCharge = false) {
     const [intent] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO impound_payment_intents (tenant_id, process_id, amount, methods, payer_name, payer_document,
         provider, payment_connection_id, expires_at, settled_charge_ids, created_by, created_at)
-      VALUES (${tenantId}::uuid, ${process.id}::uuid, 11, ARRAY['pix'], 'Pagador', '00000000000',
+      VALUES (${tenantId}::uuid, ${process.id}::uuid, 10, ARRAY['pix'], 'Pagador', '00000000000',
         'stripe', ${connection.id}::uuid, ${registeredAt}, ARRAY[]::uuid[], ${actor.id}::uuid, ${paidAt}) RETURNING id
     `;
     await tx.$executeRaw`
@@ -125,8 +125,8 @@ async function fixture(chargeAmount = 10, seedPayoutCharge = false) {
         intent_id: intent.id,
         rule_business_at: paidAt,
         service_due_amount: "10.00",
-        platform_margin_amount: "1.00",
-        gross_amount: "11.00",
+        platform_margin_amount: "0.00",
+        gross_amount: "10.00",
         gateway_fee_amount: "0.00",
         tax_invoice_amount: "0.00",
         tax_municipal_amount: "0.00",
