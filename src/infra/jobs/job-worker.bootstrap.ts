@@ -216,9 +216,9 @@ async function prepareNationalNfseJobs(
   return {
     workerOptions: { queue, registry },
     enqueueInitialTicks: async () => {
-      if (refresh) await enqueueRefreshTick();
-      if (dispatch) await enqueueDispatchTick();
-      if (cancel) await enqueueCancelTick();
+      if (refresh && await readNationalNfseChannel(() => refresh.channelEnabled())) await enqueueRefreshTick();
+      if (dispatch && await readNationalNfseChannel(() => dispatch.channelEnabled())) await enqueueDispatchTick();
+      if (cancel && await readNationalNfseChannel(() => cancel.channelEnabled())) await enqueueCancelTick();
     },
   };
 }
