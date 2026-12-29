@@ -1,4 +1,4 @@
-import type { AuthorityUnitDraft, AuthorityUnitItem, AuthorityUnitKind, AuthorityUnitNode } from "./authority-units.types";
+import type { AuthorityUnitDraft, AuthorityUnitItem, AuthorityUnitKind, AuthorityUnitNode, UnitYards } from "./authority-units.types";
 
 export const UNIT_KINDS: readonly AuthorityUnitKind[] = ["ORGAO", "DELEGACIA", "UOP", "SETOR"];
 export const UNIT_KIND_LABEL: Readonly<Record<AuthorityUnitKind, string>> = {
@@ -35,6 +35,21 @@ export function toAuthorityUnits(value: unknown): AuthorityUnitItem[] {
   const data = record(value)?.data;
   if (!Array.isArray(data)) throw new Error("Resposta inesperada do cadastro de unidades.");
   return data.map(toAuthorityUnit);
+}
+
+export function toUnitYards(value: unknown): UnitYards {
+  const source = record(value);
+  if (!source || !Array.isArray(source.items)) throw new Error("Resposta inesperada dos pátios da unidade.");
+  return {
+    defaultYardId: text(source.defaultYardId),
+    items: source.items.map((raw) => {
+      const item = record(raw);
+      const id = text(item?.id);
+      const name = text(item?.name);
+      if (!item || !id || !name || typeof item.active !== "boolean" || typeof item.selected !== "boolean") throw new Error("Resposta inesperada dos pátios da unidade.");
+      return { id, name, active: item.active, selected: item.selected };
+    }),
+  };
 }
 
 /** Coloca cada unidade logo abaixo da superior, em ordem alfabética dentro de cada nível. */

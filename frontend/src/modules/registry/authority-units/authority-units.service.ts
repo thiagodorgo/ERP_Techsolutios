@@ -4,9 +4,9 @@ import { adaptProfilesResponse } from "../../patios/profiles/profiles.adapter";
 import { createProfile, getProfile, updateProfile } from "../../patios/profiles/profiles.service";
 import type { ProfileDetail, ProfileItem } from "../../patios/profiles/profiles.types";
 import { listYardsFromApi } from "../../patios/yards/yards.service";
-import { sameName, sameUnit, toAuthorityUnit, toAuthorityUnits, toUnitBody, toUnitChanges } from "./authority-units.adapter";
+import { sameName, sameUnit, toAuthorityUnit, toAuthorityUnits, toUnitBody, toUnitChanges, toUnitYards } from "./authority-units.adapter";
 import { RegistryConflict } from "./authority-units.errors";
-import type { AuthorityUnitDraft, AuthorityUnitItem, RegistryApiContext } from "./authority-units.types";
+import type { AuthorityUnitDraft, AuthorityUnitItem, RegistryApiContext, UnitYards } from "./authority-units.types";
 import { toJurisdictionChanges, toJurisdictionPayload, type JurisdictionDraft } from "./jurisdiction-form";
 
 const PAGE = 100;
@@ -52,6 +52,17 @@ async function patchUnit(context: RegistryApiContext, id: string, body: object):
 
 export async function updateAuthorityUnit(context: RegistryApiContext, current: AuthorityUnitItem, draft: AuthorityUnitDraft): Promise<AuthorityUnitItem> {
   return sameUnit(current, draft) ? current : patchUnit(context, current.id, toUnitChanges(current, draft));
+}
+
+const yardsPath = (unitId: string) => `/authority-units/${encodeURIComponent(unitId)}/yards`;
+
+export async function getUnitYards(context: RegistryApiContext, unitId: string): Promise<UnitYards> {
+  if (isMockMode()) return { defaultYardId: null, items: [] };
+  return toUnitYards(dataOf(await apiRequest<unknown>(yardsPath(unitId), context)));
+}
+
+export async function replaceUnitYards(context: RegistryApiContext, unitId: string, body: { readonly yardIds: readonly string[]; readonly defaultYardId?: string }): Promise<UnitYards> {
+  return toUnitYards(dataOf(await apiRequest<unknown>(yardsPath(unitId), { ...context, method: "PUT", body })));
 }
 
 export const setAuthorityUnitActive = (context: RegistryApiContext, id: string, isActive: boolean) => patchUnit(context, id, { is_active: isActive });

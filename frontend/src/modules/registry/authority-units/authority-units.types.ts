@@ -19,6 +19,19 @@ export type AuthorityUnitNode = AuthorityUnitItem & {
   readonly childIds: readonly string[];
 };
 
+/** Pátio da organização visto da unidade: `selected` diz se está vinculado a ela. */
+export type UnitYardItem = {
+  readonly id: string;
+  readonly name: string;
+  readonly active: boolean;
+  readonly selected: boolean;
+};
+
+export type UnitYards = {
+  readonly defaultYardId: string | null;
+  readonly items: readonly UnitYardItem[];
+};
+
 export type AuthorityUnitDraft = {
   readonly kind: AuthorityUnitKind;
   readonly name: string;

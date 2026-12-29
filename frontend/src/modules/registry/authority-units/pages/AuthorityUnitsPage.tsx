@@ -70,7 +70,7 @@ function AuthorityUnitsContent({ context }: { readonly context: RegistryApiConte
         </div>
       ) : null}
       {view.key === "unidades" ? (
-        <AuthorityUnitsView {...shared} canCreate={wholeCompany && can("authority_units:create")} canUpdate={wholeCompany && can("authority_units:update")} />
+        <AuthorityUnitsView {...shared} canSeeUnitYards={wholeCompany} canCreate={wholeCompany && can("authority_units:create")} canUpdate={wholeCompany && can("authority_units:update")} />
       ) : (
         <JurisdictionsView {...shared} canCreate={wholeCompany && can("jurisdiction:create")} canUpdate={wholeCompany && can("jurisdiction:update")} />
       )}
