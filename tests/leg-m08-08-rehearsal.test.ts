@@ -460,7 +460,7 @@ test("T-46 J1-G3 M08 grava todos os motivos do procurador da mesma ficha", async
               expected.push(`${second.code} · ${second.reason} (${prefix}_${second.suffix})`);
             }
             if (second?.suffix === "cpfcnpj" && secondValue === "" && named) {
-              expected.push(`DOCUMENTO_INVALIDO · documento_invalido_no_legado (${prefix}_cpfcnpj)`);
+              expected.push(`DOCUMENTO_INVALIDO · documento_vazio_no_legado (${prefix}_cpfcnpj)`);
             }
             if (marked && !named) {
               expected.push(`PROCURADOR_SEM_DADOS · procurador_sem_dados_no_legado (${nameColumn})`);

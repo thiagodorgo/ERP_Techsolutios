@@ -1,12 +1,13 @@
 import 'dotenv/config';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test, { after } from 'node:test';
 import { COMPLETO, desmontarMundoTriagem, linha, linhasDa, montarMundoTriagem, noConsole, novaCredencial, novaPlaca, novaUnidade, pedir, pessoa, type MundoTriagem } from './helpers/triagem-mundo.js';
 import { gravarAlcance, type Pessoa } from './helpers/work-order-yard.js';
 import { requestJson } from './helpers/auth-identity-fixture.js';
 process.env.CORE_SAAS_PERSISTENCE = 'prisma'; process.env.LOG_LEVEL = 'silent'; process.env.JWT_SECRET ||= 'dev-only-change-me';
 let pr: Promise<MundoTriagem> | undefined; const mundo = () => (pr ??= montarMundoTriagem(process.env.DATABASE_URL!));
-after(async () => { const m = await pr?.catch(() => undefined); if (m) { await m.h.admin.$executeRawUnsafe('DROP TRIGGER IF EXISTS j26_falha ON notifications').catch(() => 0); await desmontarMundoTriagem(m); } });
+after(async () => { const m = await pr?.catch(() => undefined); if (m) await desmontarMundoTriagem(m); });
 const avisos = async (m: MundoTriagem, q: Pessoa) => ((await requestJson(m.h.baseUrl, '/api/v1/notifications?limit=100', { method: 'GET', headers: q.headers } as never)).body as any).data as any[];
 const ops = {} as Record<'p1' | 'p2' | 'dois', Pessoa>;
 const gente = async (m: MundoTriagem) => { if (!ops.p1) { ops.p1 = await pessoa(m, 'operator', { patios: [m.p1] }); ops.p2 = await pessoa(m, 'operator', { patios: [m.p2] }); ops.dois = await pessoa(m, 'operator', { patios: [m.p1, m.p2] }); } return ops; };
@@ -72,12 +73,22 @@ test('T4 sinal de novidade', async () => {
 });
 test('T5 pedido do policial entra sempre', async () => {
   const m = await mundo(); await gente(m);
-  await m.h.admin.$executeRawUnsafe(`CREATE OR REPLACE FUNCTION j26_falha() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'j26'; END $$`);
-  await m.h.admin.$executeRawUnsafe('CREATE TRIGGER j26_falha BEFORE INSERT ON notifications FOR EACH ROW EXECUTE FUNCTION j26_falha()');
-  const c = await novaCredencial(m, m.unidade); const plate = novaPlaca();
-  assert.equal((await pedir(m, c, { ...COMPLETO, plate })).status, 200); assert.equal((await pedir(m, c, { ...COMPLETO, plate, freeText: 'mais' })).status, 200);
-  const l = (await linhasDa(m, c))[0]!; assert.equal(l.joined_entries.length, 1);
-  await m.h.admin.$executeRawUnsafe('DROP TRIGGER j26_falha ON notifications');
+  const nome = `j26_falha_${randomUUID().replaceAll('-', '')}`;
+  await m.h.admin.$executeRawUnsafe(`CREATE FUNCTION ${nome}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'j26'; END $$`);
+  try {
+    await m.h.admin.$executeRawUnsafe(`CREATE TRIGGER ${nome} BEFORE INSERT ON notifications FOR EACH ROW WHEN (NEW.tenant_id = '${m.org}'::uuid) EXECUTE FUNCTION ${nome}()`);
+    const c = await novaCredencial(m, m.unidade); const plate = novaPlaca();
+    assert.equal((await pedir(m, c, { ...COMPLETO, plate })).status, 200);
+    assert.equal((await pedir(m, c, { ...COMPLETO, plate, freeText: 'mais' })).status, 200);
+    const l = (await linhasDa(m, c))[0]!;
+    assert.equal(l.joined_entries.length, 1);
+  } finally {
+    try {
+      await m.h.admin.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${nome} ON notifications`);
+    } finally {
+      await m.h.admin.$executeRawUnsafe(`DROP FUNCTION ${nome}()`);
+    }
+  }
   for (const [u, corpo] of [[null, { plate: novaPlaca() }], [null, { freeText: 'sem nada' }], [m.unidade, {}]] as const) { const k = await novaCredencial(m, u); const r = await pedir(m, k, corpo); console.log('T5', JSON.stringify(corpo), r.status, (await linhasDa(m, k)).length); }
 });
 test('T6 órgão sem pátio padrão, triado para o p1, manda complemento', async () => {
