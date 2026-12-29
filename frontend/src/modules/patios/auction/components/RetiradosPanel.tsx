@@ -10,7 +10,7 @@ import { KpiStatCard, StaleDataBanner, StatePanel } from "../../../../components
 import { Chip } from "../../../../components/ui";
 import { daysInYard, NO_PICKUP_FILTERS, normalizePlate, samePickupFilters, validatePickupFilters } from "../auction-pickups.adapter";
 import type { PickupFilterErrors } from "../auction-pickups.adapter";
-import { pickupBlockFilters } from "../auction-pickups.service";
+import { exportAuctionPickups, pickupBlockFilters } from "../auction-pickups.service";
 import type { AuctionPickupAmount, AuctionPickupCounts, AuctionPickupFilters, AuctionPickupInvoice, AuctionPickupRow, AuctionPickupSortKey } from "../auction-pickups.types";
 import { Field, formatCountDash, formatDateBr, formatDateTimeBr, LeiloesSkeleton, statusTint } from "../pages/views/leiloes.shared";
 import type { ToneKey } from "../pages/views/leiloes.shared";
@@ -265,8 +265,14 @@ function Detail({ row }: { readonly row: AuctionPickupRow }) {
         </div>
       </div>
       <div className="pat-ab-detail-actions">
-        <Link to={`/patios/processos/${encodeURIComponent(row.processId)}`} className="pat-btn pat-btn--primary">Abrir dossiê</Link>
-        <span className="acao-dica">Os documentos e o histórico do processo ficam no dossiê.</span>
+        {row.processId ? (
+          <>
+            <Link to={`/patios/processos/${encodeURIComponent(row.processId)}`} className="pat-btn pat-btn--primary">Abrir dossiê</Link>
+            <span className="acao-dica">Os documentos e o histórico do processo ficam no dossiê.</span>
+          </>
+        ) : (
+          <span className="acao-dica">Esta retirada não tem processo neste sistema.</span>
+        )}
       </div>
     </div>
   );
@@ -306,6 +312,39 @@ function PickupsTable({ model, narrow }: { readonly model: LeiloesViewModel; rea
         />
       </div>
     </>
+  );
+}
+
+// Origem da lista e exportação do recorte à vista. Exportar só aparece para quem tem a chave.
+function PickupsToolbar({ pickups }: { readonly pickups: PickupsTabModel }) {
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const run = (format: "csv" | "xlsx") => {
+    setBusy(true);
+    setFailure(null);
+    void exportAuctionPickups(pickups.query, format)
+      .catch(() => setFailure("Não foi possível exportar. Verifique a conexão e tente novamente."))
+      .finally(() => setBusy(false));
+  };
+  const disabled = busy || pickups.status !== "ready" || pickups.total === 0;
+  return (
+    <div className="pat-filtro-chip-bar leiloes-retirados-chips" data-barra-retiradas="">
+      <div className="pat-filter-field">
+        <label htmlFor="ret-origem">Origem</label>
+        <select id="ret-origem" value={pickups.query.source ?? ""} onChange={(event) => pickups.onSource(event.target.value === "legacy" ? "legacy" : undefined)}>
+          <option value="">Deste sistema</option>
+          <option value="legacy">Do sistema antigo</option>
+        </select>
+      </div>
+      {pickups.canExport ? (
+        <>
+          <button type="button" className="pat-btn" disabled={disabled} onClick={() => run("csv")}>Exportar CSV</button>
+          <button type="button" className="pat-btn" disabled={disabled} onClick={() => run("xlsx")}>Exportar planilha</button>
+        </>
+      ) : null}
+      {busy ? <span role="status">Preparando o arquivo…</span> : null}
+      {failure ? <span role="alert">{failure}</span> : null}
+    </div>
   );
 }
 
@@ -361,9 +400,12 @@ export function RetiradosPanel({ model }: { readonly model: LeiloesViewModel }) 
   return (
     <div data-aba="retirados" ref={ref}>
       {pickups.stale ? <StaleDataBanner lastUpdatedAt={pickups.lastUpdatedAt} onRetry={() => pickups.onRetry()} /> : null}
+      <PickupsToolbar pickups={pickups} />
       <ActiveFilters pickups={pickups} />
       {body}
-      <p className="leiloes-retirados-nota">Esta lista mostra as retiradas registradas neste sistema. As do sistema antigo ainda não aparecem aqui.</p>
+      <p className="leiloes-retirados-nota">
+        {pickups.query.source === "legacy" ? "Esta lista mostra as retiradas trazidas do sistema antigo." : "Esta lista mostra as retiradas registradas neste sistema. As do sistema antigo ainda não aparecem aqui: para vê-las, troque a origem."}
+      </p>
     </div>
   );
 }

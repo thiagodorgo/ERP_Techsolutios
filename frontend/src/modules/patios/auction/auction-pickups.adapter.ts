@@ -50,7 +50,7 @@ function adaptRow(input: unknown, restricted: boolean): AuctionPickupRow | null 
   const item = asRecord(input);
   const id = asText(item?.id);
   const processId = asText(item?.process_id);
-  if (!item || !id || !processId) return null;
+  if (!item || !id) return null;
   const invoice = asRecord(item.dfe);
   const vehicle = [asText(item.vehicle_brand), asText(item.vehicle_model), asText(item.vehicle_color)].filter(Boolean).join(" ");
   return {
@@ -129,6 +129,7 @@ const PARAM = { from: "ret_de", to: "ret_ate", plate: "ret_placa", invoice: "ret
 const PARAM_WITHOUT_INVOICE = "ret_sem_nota";
 const PARAM_PAGE = "ret_pagina";
 const PARAM_SORT = "ret_ordem";
+const PARAM_SOURCE = "ret_origem";
 
 export function readPickupQuery(params: URLSearchParams): AuctionPickupQuery {
   const read = (key: keyof typeof PARAM) => params.get(PARAM[key])?.trim() ?? "";
@@ -152,14 +153,16 @@ export function readPickupQuery(params: URLSearchParams): AuctionPickupQuery {
     page: Number.isInteger(page) && page > 0 ? page : 1,
     sort: SORT_KEYS.find((key) => key === sort) ?? "released_at",
     dir: dir === "asc" ? "asc" : "desc",
+    ...(params.get(PARAM_SOURCE) === "antigo" ? { source: "legacy" as const } : {}),
   };
 }
 
 export function writePickupQuery(params: URLSearchParams, query: AuctionPickupQuery | null): void {
-  for (const name of [...Object.values(PARAM), PARAM_WITHOUT_INVOICE, PARAM_PAGE, PARAM_SORT]) params.delete(name);
+  for (const name of [...Object.values(PARAM), PARAM_WITHOUT_INVOICE, PARAM_PAGE, PARAM_SORT, PARAM_SOURCE]) params.delete(name);
   if (!query) return;
   for (const key of Object.keys(PARAM) as (keyof typeof PARAM)[]) if (query.filters[key]) params.set(PARAM[key], query.filters[key]);
   if (query.filters.withoutInvoice) params.set(PARAM_WITHOUT_INVOICE, "1");
+  if (query.source === "legacy") params.set(PARAM_SOURCE, "antigo");
   if (query.page > 1) params.set(PARAM_PAGE, String(query.page));
   if (query.sort !== "released_at" || query.dir !== "desc") params.set(PARAM_SORT, `${query.sort}.${query.dir}`);
 }
@@ -171,6 +174,7 @@ export function samePickupFilters(left: AuctionPickupFilters, right: AuctionPick
 export function buildPickupSearch(query: AuctionPickupQuery, pageSize: number): string {
   const { filters } = query;
   const search = new URLSearchParams();
+  if (query.source === "legacy") search.set("source", "legacy");
   if (filters.from && filters.to) {
     search.set("released_from", filters.from);
     search.set("released_to_exclusive", nextDay(filters.to));
