@@ -50,10 +50,10 @@ const MESSAGES: Readonly<Record<string, string>> = {
   client_action_conflict: "Este envio já foi registrado com outros dados. Confira a lista A pagar antes de lançar de novo.",
 };
 const NOT_KEPT = "Este navegador não guardou o registro do envio, por isso a conta não foi enviada. Libere espaço no navegador e tente de novo.";
-// Na conferência, só estas recusas provam que nada foi gravado: ou dependem apenas do conteúdo, que não mudou, ou o servidor
-// só as dá depois de procurar o envio. As outras (acesso, cadastro desativado) vêm antes da busca e não respondem a dúvida.
+// Na conferência, só erros do próprio conteúdo ou conflito da chave encerram a tentativa. Uma recusa do período ou do
+// vínculo da conta pode ocorrer enquanto o primeiro pedido ainda está terminando e não confirma se ele foi gravado.
 const NOTHING_SAVED: ReadonlySet<string> = new Set([
-  "yard_id_required", "account_not_linked_to_yard", "period_closed", "client_action_conflict", "invalid_amount_precision", "invalid_installments",
+  "client_action_conflict", "invalid_amount_precision", "invalid_installments",
   "installment_amount_too_small", "installment_sum_mismatch", "invalid_due_date", "due_date_required", "party_name_required",
 ]);
 

@@ -210,15 +210,15 @@ test("07c quem confere e descobre que nada foi gravado volta a digitar; o que n�
   await fill(form);
   await submit(elementsForm(form()));
   const action = writes()[0].body.client_action_id;
-  // Estas recusas vêm antes de o servidor procurar o envio: não dizem se ele foi gravado.
-  for (const [status, reason] of [[403, "permission_required"], [429, "too_many_requests"], [400, "invalid_party_reference"], [400, "invalid_account_reference"]] as const) {
+  // Uma falha de permissão, cadastro ou período não garante o resultado do primeiro pedido.
+  for (const [status, reason] of [[403, "permission_required"], [429, "too_many_requests"], [400, "invalid_party_reference"], [400, "invalid_account_reference"], [409, "period_closed"]] as const) {
     answer = () => refuse(status, reason);
     await submit(elementsForm(form()));
     assert.match(plain(form()), UNSURE, reason);
   }
-  answer = () => refuse(409, "period_closed");
+  answer = () => refuse(400, "invalid_due_date");
   await submit(elementsForm(form()));
-  assert.match(plain(form()), /A conta de Oficina Delta não foi gravada\. O mês da emissão está fechado/);
+  assert.match(plain(form()), /A conta de Oficina Delta não foi gravada\./);
   assert.equal(value(form(), "valor"), "100,00", "o que foi digitado volta");
   answer = null;
   await type(field(form(), "valor"), "130,00");
