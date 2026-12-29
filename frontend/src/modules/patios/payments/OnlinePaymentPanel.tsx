@@ -150,8 +150,8 @@ export function OnlinePaymentView({
         </Alert>
       ) : null}
       {showNoChargeNotice ? (
-        <Alert title="Sem cobrança on-line" tone="info">
-          {NO_CHARGE_NOTICE}
+        <Alert title={history.length > 0 ? "Cobranças no histórico" : "Sem cobrança on-line"} tone="info">
+          {history.length > 0 ? "As cobranças anteriores estão no histórico deste processo." : NO_CHARGE_NOTICE}
         </Alert>
       ) : null}
       {payment ? <PaymentDetails payment={payment} /> : null}
@@ -183,6 +183,7 @@ export function OnlinePaymentPanel({ processId }: { readonly processId: string }
       context={view.context}
       processId={processId}
       payment={view.payment}
+      history={view.history}
       canCreate={screen && can("charging:online_payment")}
       canRequery={screen && can("impound_payments:requery")}
       onChanged={view.reload}

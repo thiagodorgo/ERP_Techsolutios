@@ -88,6 +88,9 @@ const FULL = [...READ, "charging:online_payment", "impound_payments:requery"];
 type Call = { readonly method: string; readonly path: string; readonly body?: Record<string, unknown> };
 const calls: Call[] = [];
 let live: Record<string, unknown> | null = null;
+let history: Record<string, unknown>[] = [];
+const pendingRequery = () => json(200, { data: { status: "pending_reconciliation" } });
+let requeryReply = pendingRequery;
 let createReply: () => Response = () => json(202, { intent: payment() });
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -95,8 +98,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const method = init?.method ?? "GET";
   calls.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
   if (method === "GET" && path.endsWith("/online-payment")) return json(200, { data: { intent: live } });
-  if (method === "GET" && path.endsWith("/online-payments")) return json(200, { data: [] });
-  if (path.endsWith("/requery")) return json(200, { data: { status: "pending_reconciliation" } });
+  if (method === "GET" && path.endsWith("/online-payments")) return json(200, { data: history });
+  if (path.endsWith("/requery")) return requeryReply();
   if (method === "POST") return createReply();
   return apiError(404, "not_found");
 }) as typeof fetch;
@@ -176,16 +179,88 @@ test("trocar a cobrança pendente manda a anterior; consultar não manda corpo",
   live = payment({ id: "pix-antiga" });
   createReply = () => json(202, { intent: payment({ id: "pix-nova" }) });
   const view = await open(FULL);
-  assert.equal(all(view.container, (el) => el.localName === "form").length, 0, "com cobrança em andamento não se gera outra direto");
-  await press(button(view.container, /Consultar o pagamento/), "consultar");
-  assert.equal(posts()[0]!.path, "/impound-processes/proc-a/online-payment/requery");
-  assert.equal(posts()[0]!.body, undefined);
-  assert.match(text(view.container), /ainda não confirmou/);
-  await press(button(view.container, /Trocar por uma nova/), "trocar");
-  await fillForm(view.container, 0);
-  await submit(view.container);
-  const reissue = posts()[1]!;
-  assert.equal(reissue.path, "/impound-processes/proc-a/online-payment/reissue");
-  assert.equal(reissue.body!.intentId, "pix-antiga");
-  await view.unmount();
+  try {
+    assert.equal(all(view.container, (el) => el.localName === "form").length, 0, "com cobrança em andamento não se gera outra direto");
+    await press(button(view.container, /Consultar o pagamento/), "consultar");
+    assert.equal(posts()[0]!.path, "/impound-processes/proc-a/online-payment/requery");
+    assert.equal(posts()[0]!.body, undefined);
+    assert.match(text(view.container), /Pagamento em conferência/);
+    await press(button(view.container, /Trocar por uma nova/), "trocar");
+    await fillForm(view.container, 0);
+    await submit(view.container);
+    const reissue = posts()[1]!;
+    assert.equal(reissue.path, "/impound-processes/proc-a/online-payment/reissue");
+    assert.equal(reissue.body!.intentId, "pix-antiga");
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("consulta confirmada informa que o pagamento foi aplicado", async () => {
+  live = payment();
+  requeryReply = () => {
+    live = null;
+    history = [payment({ status: "settled", paidCents: 123456, appliedCents: 123456 })];
+    return json(200, { data: { status: "confirmed" } });
+  };
+  const view = await open(FULL);
+  try {
+    await press(button(view.container, /Consultar o pagamento/), "consultar");
+    assert.match(text(view.container), /Pagamento confirmado e aplicado/);
+  } finally {
+    history = [];
+    requeryReply = pendingRequery;
+    await view.unmount();
+  }
+});
+
+test("consulta confirmada de valor retido não anuncia aplicação", async () => {
+  live = payment();
+  requeryReply = () => {
+    live = payment({ status: "funds_held", paidCents: 123456, heldCents: 123456 });
+    return json(200, { data: { status: "confirmed" } });
+  };
+  const view = await open(FULL);
+  try {
+    await press(button(view.container, /Consultar o pagamento/), "consultar");
+    assert.match(text(view.container), /Pagamento confirmado pelo provedor/);
+    assert.doesNotMatch(text(view.container), /Pagamento confirmado e aplicado/);
+  } finally {
+    requeryReply = pendingRequery;
+    await view.unmount();
+  }
+});
+
+test("consulta permanece disponível para cobrança em aberto ou liquidada somente no histórico", async () => {
+  live = null;
+  for (const status of ["pending", "settled"]) {
+    history = [payment({ status })];
+    const view = await open([...READ, "impound_payments:requery"]);
+    try {
+      await press(button(view.container, /Consultar o pagamento/), `consultar histórico ${status}`);
+      assert.doesNotMatch(text(view.container), /Nenhuma cobrança on-line foi encontrada/);
+      assert.deepEqual(posts(), [{
+        method: "POST", path: "/impound-processes/proc-a/online-payment/requery", body: undefined,
+      }]);
+      assert.match(text(view.container), /Pagamento em conferência/);
+    } finally {
+      history = [];
+      await view.unmount();
+    }
+  }
+});
+
+test("histórico não libera consulta sem a permissão ou quando a última cobrança foi cancelada", async () => {
+  live = null;
+  for (const [status, permissions] of [["pending", READ], ["cancelled", FULL]] as const) {
+    history = [payment(), payment({ id: "mais-recente", status })];
+    const view = await open(permissions);
+    try {
+      assert.equal(button(view.container, /Consultar o pagamento/), undefined);
+      assert.deepEqual(posts(), []);
+    } finally {
+      history = [];
+      await view.unmount();
+    }
+  }
 });

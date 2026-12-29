@@ -46,6 +46,7 @@ export function OnlinePaymentActions({
   context,
   processId,
   payment,
+  history,
   canCreate,
   canRequery,
   onChanged,
@@ -53,6 +54,7 @@ export function OnlinePaymentActions({
   readonly context: ImpoundPaymentApiContext;
   readonly processId: string;
   readonly payment: ImpoundPayment | null;
+  readonly history: readonly ImpoundPayment[];
   readonly canCreate: boolean;
   readonly canRequery: boolean;
   readonly onChanged: () => void | Promise<void>;
@@ -62,12 +64,27 @@ export function OnlinePaymentActions({
   const [method, setMethod] = useState<CreateImpoundPaymentInput["method"] | null>(null);
   const [reissuing, setReissuing] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ readonly tone: "danger" | "info"; readonly text: string } | null>(null);
+  const [message, setMessage] = useState<{
+    readonly tone: "danger" | "info";
+    readonly text: string;
+    readonly confirmedPaymentId?: string;
+  } | null>(null);
   const actionId = useRef<string | null>(null);
 
   const reissue = reissuing && payment?.status === "pending";
   const showForm = canCreate && (canIssueNewCharge(payment) || reissue);
   const ready = payerName.trim().length > 0 && payerDocument.trim().length > 0 && method !== null;
+  // O POST consulta a cobrança viva ou, na falta dela, a última do histórico.
+  const latest = history.at(-1);
+  const requeryPayment = payment ?? (latest && !canIssueNewCharge(latest) && latest.status !== "unknown" ? latest : null);
+  const showRequery = canRequery && requeryPayment !== null;
+  const confirmedId = message?.confirmedPaymentId;
+  const confirmedPayment = confirmedId
+    ? (payment?.id === confirmedId ? payment : history.find((entry) => entry.id === confirmedId))
+    : undefined;
+  const messageText = confirmedPayment?.status === "settled" && confirmedPayment.appliedCents > 0
+    ? "Pagamento confirmado e aplicado."
+    : message?.text;
 
   // Outro pedido, outra chave.
   const edit = <T,>(set: (value: T) => void) => (value: T) => {
@@ -107,8 +124,8 @@ export function OnlinePaymentActions({
       const { status } = await requeryImpoundPayment(context, processId);
       setMessage(
         status === "confirmed"
-          ? { tone: "info", text: "Pagamento confirmado pelo provedor." }
-          : { tone: "info", text: "O provedor ainda não confirmou o pagamento." },
+          ? { tone: "info", text: "Pagamento confirmado pelo provedor.", confirmedPaymentId: requeryPayment?.id }
+          : { tone: "info", text: "Pagamento em conferência." },
       );
       await onChanged();
     } catch (error) {
@@ -119,13 +136,13 @@ export function OnlinePaymentActions({
   };
 
   const canReissue = canCreate && payment?.status === "pending";
-  if (!showForm && !canReissue && !(canRequery && payment) && !message) return null;
+  if (!showForm && !canReissue && !showRequery && !message) return null;
 
   return (
     <div style={{ marginTop: 12, display: "grid", gap: 8 }}>
-      {message ? <Alert title={message.tone === "danger" ? "Não concluído" : "Situação da cobrança"} tone={message.tone}>{message.text}</Alert> : null}
+      {message ? <Alert title={message.tone === "danger" ? "Não concluído" : "Situação da cobrança"} tone={message.tone}>{messageText}</Alert> : null}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        {canRequery && payment ? (
+        {showRequery ? (
           <Button type="button" variant="secondary" size="sm" style={{ minHeight: 44 }} disabled={busy} onClick={() => void requery()}>
             Consultar o pagamento no provedor
           </Button>
