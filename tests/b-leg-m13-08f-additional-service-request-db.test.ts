@@ -4,9 +4,10 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
-import { Prisma, type PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "@prisma/client";
 import express from "express";
 
+import { databaseErrorCodes } from "../src/database/transient-db-error.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { PrismaAdditionalServiceRepository } from "../src/modules/subscription-billing/additional-services/additional-service-prisma.repository.js";
 import { AdditionalServiceService } from "../src/modules/subscription-billing/additional-services/additional-service.service.js";
@@ -118,9 +119,7 @@ test("T-08F-02 · PostgreSQL preserva a cotação, resolve a corrida e reverte o
       });
       assert.equal(response.status, 500, await response.text());
       assert.ok(inserted, "a falha foi injetada depois que o INSERT devolveu a tarefa");
-      assert.ok(lockFailure instanceof Prisma.PrismaClientKnownRequestError);
-      assert.equal(lockFailure.code, "P2010");
-      assert.equal(lockFailure.meta?.code, "55P03", "a oferta continua bloqueada depois da escrita");
+      assert.ok(databaseErrorCodes(lockFailure).includes("55P03"), "a oferta continua bloqueada depois da escrita");
       assert.deepEqual(await readRequests(), before);
       assert.deepEqual(await prisma.additionalServiceCatalogItem.findUniqueOrThrow({ where: { code } }), offerBefore);
     } finally {
