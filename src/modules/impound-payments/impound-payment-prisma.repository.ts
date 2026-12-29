@@ -126,25 +126,29 @@ export class PrismaImpoundPaymentRepository {
         }
         throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "payment_already_pending", "There is already an open payment link for this process.");
       }
-      throw error;
+      throw translateProviderConnectionWriteError(error, "impound_payment_intents_connection_fkey");
     }
   }
 
   async insertRef(ref: ImpoundPaymentRef): Promise<void> {
-    await this.client.impoundPaymentRef.create({
-      data: {
-        intent_id: ref.intentId,
-        tenant_id: ref.tenantId,
-        provider: ref.provider,
-        ...(ref.providerSource && { provider_source: ref.providerSource }),
-        ...accountColumns(ref.account),
-        external_charge_id: ref.externalChargeId ?? null,
-        watch: ref.watch,
-        next_check_at: ref.nextCheckAt ?? null,
-        watch_until: ref.watchUntil ?? null,
-        refund_requested_at: ref.refundRequestedAt ?? null,
-      },
-    });
+    try {
+      await this.client.impoundPaymentRef.create({
+        data: {
+          intent_id: ref.intentId,
+          tenant_id: ref.tenantId,
+          provider: ref.provider,
+          ...(ref.providerSource && { provider_source: ref.providerSource }),
+          ...accountColumns(ref.account),
+          external_charge_id: ref.externalChargeId ?? null,
+          watch: ref.watch,
+          next_check_at: ref.nextCheckAt ?? null,
+          watch_until: ref.watchUntil ?? null,
+          refund_requested_at: ref.refundRequestedAt ?? null,
+        },
+      });
+    } catch (error) {
+      throw translateProviderConnectionWriteError(error, "impound_payment_refs_connection_fkey");
+    }
   }
 }
 
@@ -466,6 +470,26 @@ export function mapAccount(row: Pick<IntentRecord, "payment_connection_id" | "pa
 
 function isUniqueViolation(error: unknown): boolean {
   return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002";
+}
+
+function translateProviderConnectionWriteError(error: unknown, constraint: string): unknown {
+  if (typeof error !== "object" || error === null) return error;
+  const failure = error as {
+    code?: unknown;
+    meta?: {
+      field_name?: unknown;
+      driverAdapterError?: { cause?: { constraint?: { index?: unknown }; originalMessage?: string } };
+    };
+  };
+  if (failure.code !== "P2003") return error;
+
+  const fieldName = failure.meta?.field_name;
+  const cause = failure.meta?.driverAdapterError?.cause;
+  if (fieldName === constraint || fieldName === `${constraint} (index)` ||
+      cause?.constraint?.index === constraint || cause?.originalMessage?.includes(`"${constraint}"`)) {
+    return new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "provider_changed", "The payment provider changed before creating the payment.");
+  }
+  return error;
 }
 
 // Distingue qual UNIQUE disparou o P2002 pelas colunas do alvo: a idempotente carrega `client_action_id`.
