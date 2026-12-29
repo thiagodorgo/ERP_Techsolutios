@@ -136,8 +136,7 @@
       "classe": "CADASTRO",
       "exige": [
         "rate_percent",
-        "reason",
-        "client_action_id"
+        "reason"
       ],
       "conferidoEm": {
         "arquivo": "src/modules/platform/platform-payout-share.controller.ts",
