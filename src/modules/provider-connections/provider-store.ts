@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+import { hashProviderWebhookKey } from "./provider-webhook-prisma.repository.js";
 import { isTenantAssignableRole } from "../core-saas/permissions/catalog.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls, setIdentityRlsContext } from "../../database/rls.js";
@@ -85,6 +87,31 @@ export class ProviderStore {
         if (!scope) rejectWrite("forbidden", 403);
       }
       return work(tx);
+    });
+  }
+
+  rotateWebhookKey(connectionId: string) {
+    return this.run("provider_connections:manage", async (tx) => {
+      const { tenantId, userId } = this.actor;
+      const connection = await lockProviderConnection(tx, tenantId, connectionId);
+      if (connection.kind !== "payment") rejectWrite("webhook_not_supported_for_kind", 422);
+      if (connection.status === "retired") rejectWrite("connection_retired", 422);
+      if (connection.provider !== "stripe") rejectWrite("adapter_unavailable", 422);
+      const webhookKey = randomBytes(32).toString("hex");
+      await tx.providerWebhookRoute.updateMany({
+        where: { tenant_id: tenantId, connection_id: connectionId, revoked_at: null },
+        data: { revoked_at: new Date() },
+      });
+      await tx.providerWebhookRoute.create({
+        data: {
+          tenant_id: tenantId,
+          connection_id: connectionId,
+          webhook_key_hash: hashProviderWebhookKey(webhookKey),
+          created_by: userId,
+        },
+      });
+      await auditProviderConnection(tx, this.actor, connectionId, "provider_connection.webhook_key_created");
+      return { webhookKey };
     });
   }
 

@@ -19,6 +19,7 @@ import { getMemoryReleaseRepositoryForTests } from "../release/release.service.j
 import type { TariffResolver } from "../tariffs/tariff-resolution.js";
 import { SplitAmountMismatchError, SplitDestinationInvalidError } from "../subscription-billing/providers/payment/payment-errors.js";
 import { ProviderTariffError } from "../subscription-billing/providers/provider-tariff.service.js";
+import { YardPaymentConnectionPort } from "../provider-connections/yard-payment-connection.port.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import { ImpoundPaymentLedgerError, buildLedgerSnapshot, type ImpoundPaymentLedgerSnapshot } from "./impound-payment-ledger.service.js";
 import {
@@ -169,10 +170,12 @@ export class ImpoundPaymentService {
 
     // F01 — o portão de pátio do processo vem antes da conta, do corpo, da trava, do devido, das irmãs (idempotência) e de
     // toda escrita: processo fora do recorte nunca chega ao `tx`.
-    await this.assertProcessInScope(processes, actor, normalizedId); // segrecorte:F01:create predicate
+    const process = await this.assertProcessInScope(processes, actor, normalizedId); // segrecorte:F01:create predicate
+    const initialYard = process && typeof process === "object" && "yardId" in process ? process.yardId : undefined;
+    const resolvedYardId = typeof initialYard === "string" ? initialYard : undefined;
 
-    const { resolution, intentAccount } = await this.resolveAccount(tenantId);
-    return this.createIntent(tenantId, normalizedId, { actorId: actor.userId, body, reissue, resolution, intentAccount });
+    const { resolution, intentAccount } = await this.resolveAccount(tenantId, resolvedYardId);
+    return this.createIntent(tenantId, normalizedId, { actorId: actor.userId, body, reissue, resolution, intentAccount, resolvedYardId });
   }
 
   async createOrReplayPublic(session: PublicPaymentSession, action: PublicPaymentAction): Promise<ImpoundPaymentIntent> {
@@ -195,10 +198,10 @@ export class ImpoundPaymentService {
     }
     const result = await this.repository.withProcessLock(tenantId, processId, async scope => {
       if (!await scope.findPublicPayer?.()) throw notFound();
-      const { resolution } = await this.resolveAccount(tenantId);
+      const { state, due } = await this.loadChargeableDue(scope);
+      const { resolution } = await this.resolveAccount(tenantId, state.yardId);
       if (resolution.provider !== "stripe" || !STRIPE_INTENT_METHODS.some(value => value === method)
         || !resolution.methods.includes(method)) throw ledgerUnavailable("provider_not_found");
-      const { state, due } = await this.loadChargeableDue(scope);
       const account = await scope.findYardAccount();
       if (!account || !account.isActive || account.status !== "active" || account.currency !== "BRL") {
         throw ledgerUnavailable("ledger_yard_unset");
@@ -235,9 +238,9 @@ export class ImpoundPaymentService {
     return { state, due };
   }
 
-  private async resolveAccount(tenantId: string) {
+  private async resolveAccount(tenantId: string, resolvedYardId?: string) {
     // (b) resolução da conta (fail-closed). A conta tem de ser a da organização ou a do grupo dela; nunca a da plataforma.
-    const resolution = await this.connections.resolve(tenantId);
+    const resolution = await this.connections.resolve(tenantId, resolvedYardId);
     if (!resolution.ok) {
       throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", resolution.reason, "Online payment is not available for this organization.");
     }
@@ -260,7 +263,7 @@ export class ImpoundPaymentService {
 
   private async createIntent(
     tenantId: string, normalizedId: string,
-    request: { actorId: string; body: unknown; reissue: boolean } & Awaited<ReturnType<ImpoundPaymentService["resolveAccount"]>>
+    request: { actorId: string; body: unknown; reissue: boolean; resolvedYardId?: string } & Awaited<ReturnType<ImpoundPaymentService["resolveAccount"]>>
       | { action: PublicPaymentAction },
   ): Promise<ImpoundPaymentIntent> {
     const publicAction = "action" in request ? request.action : undefined;
@@ -310,7 +313,8 @@ export class ImpoundPaymentService {
         }
       }
 
-      const { resolution, intentAccount } = internal ?? await this.resolveAccount(tenantId);
+      const { state, due } = await this.loadChargeableDue(scope);
+      const { resolution, intentAccount } = internal ?? await this.resolveAccount(tenantId, state.yardId);
       const stripe = resolution.provider === "stripe";
       if (publicAction && !stripe) throw ledgerUnavailable("provider_not_found");
       const input = publicAction && payer
@@ -318,8 +322,23 @@ export class ImpoundPaymentService {
         : internalInput!;
       const requiredMethods = publicAction ? input.methods : stripe ? STRIPE_INTENT_METHODS : PAYMENT_METHODS;
 
-      // (c–d) dossiê STANDARD ativo e devido capado ao teto.
-      const { state, due } = await this.loadChargeableDue(scope);
+
+      if (internal?.resolvedYardId !== undefined && state.yardId !== internal.resolvedYardId) {
+        throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "yard_changed", "The process yard changed before creating the payment.");
+      }
+
+      if (resolution.source) {
+        const resolveInTransaction = this.connections.resolveInTransaction?.bind(this.connections);
+        const current = resolveInTransaction
+          ? scope.providerTransaction && await resolveInTransaction(scope.providerTransaction, tenantId, state.yardId)
+          : await this.connections.resolve(tenantId, state.yardId);
+        if (!current?.ok || current.source !== resolution.source || current.provider !== resolution.provider ||
+            current.account.scope !== "organization" || current.account.ownerTenantId !== tenantId ||
+            current.account.connectionId !== intentAccount.connectionId) {
+          throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "provider_changed", "The payment provider changed before creating the payment.");
+        }
+      }
+
 
       // (e) nenhuma intenção viva no processo (§4.2, §4.8). Regra da APLICAÇÃO, sob a trava; a UNIQUE do banco cobre só o
       // link aberto.
@@ -393,6 +412,7 @@ export class ImpoundPaymentService {
         payerName: input.payerName,
         payerDocument: input.payerDocument,
         provider: resolution.provider,
+        providerSource: resolution.source,
         account: intentAccount,
         expiresAt: new Date(now.getTime() + ONLINE_PAYMENT_TTL_MS),
         ...actor,
@@ -402,6 +422,7 @@ export class ImpoundPaymentService {
         intentId: intent.id,
         tenantId,
         provider: resolution.provider,
+        providerSource: resolution.source,
         account: intentAccount,
         watch: "open",
         nextCheckAt: new Date(now.getTime() + OPEN_WATCH_INTERVAL_MS),
@@ -752,6 +773,10 @@ async function createPrismaImpoundPaymentService(): Promise<ImpoundPaymentServic
       const { createRuntimePatioRequery } = await import("../subscription-billing/outbox/channel.runtime.js");
       return createRuntimePatioRequery(prisma, intent, revalidateScope);
     },
+    async resolveCancellation(intent) {
+      const { createRecordedPatioPaymentPortResolver } = await import("../subscription-billing/outbox/channel.runtime.js");
+      return createRecordedPatioPaymentPortResolver(prisma)(intent);
+    },
   });
 }
 
@@ -770,7 +795,7 @@ export async function buildPrismaImpoundPaymentService(client: PrismaClient, por
   // em produção até a fatia que liga a regra de repasse, a tarifa e a margem do M05-01 F2.
   return new ImpoundPaymentService(
     new RlsPrismaImpoundPaymentRepository(client),
-    ports.connections,
+    ports.connections ?? new YardPaymentConnectionPort(client),
     ports.gate,
     ports.clock,
     scopeReader,

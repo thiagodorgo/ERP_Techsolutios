@@ -4,12 +4,15 @@
 
 import type { PrismaClient } from "@prisma/client";
 import { env } from "../../../config/env.js";
+import { YardPaymentConnectionPort } from "../../provider-connections/yard-payment-connection.port.js";
+import type { VaultKeyProvider } from "../vault/vault-keys.js";
 import { withTenantRls } from "../../../database/rls.js";
 import { InMemoryChargeIntentRepository, type ChargeIntentRepository } from "../charges/charge-intent.repository.js";
 import { profileCustomerResolver } from "../charges/charge-request.service.js";
 import { InMemoryStatementChargeRepository, type StatementChargeRepository } from "../charges/charges.repository.js";
 import { InMemoryProviderCustomerStore, persistingCustomerResolver, type ProviderCustomerStore } from "../charges/provider-customer.store.js";
 import { InMemoryStatementInvoiceRepository, type StatementInvoiceRepository } from "../invoices/invoices.repository.js";
+import { ProviderNotConfiguredError } from "../providers/http/billing-errors.js";
 import { billingHttpClientFromEnv } from "../providers/http/billing-http.client.js";
 import { createFocusNfeAdapter } from "../providers/invoice/focusnfe/index.js";
 import type { InvoiceProviderPort } from "../providers/invoice/invoice-provider.port.js";
@@ -35,7 +38,7 @@ import { PATIO_CHARGE_PROVIDER } from "../../impound-payments/patio-charge.dispa
 import { createImpoundSettlementAdapter, type ImpoundPayoutConfirmation } from "../../impound-payments/impound-payment.provider-event.js";
 import { createImpoundPaymentRequery, type ImpoundPaymentRequery } from "../../impound-payments/impound-payment.requery.js";
 import { runImpoundPaymentExpiry } from "../../impound-payments/impound-payment.expiry.js";
-import { createPrismaImpoundPaymentRepository } from "../../impound-payments/impound-payment-prisma.repository.js";
+import { RlsPrismaImpoundPaymentRepository } from "../../impound-payments/impound-payment-prisma.repository.js";
 import { PrismaOnlinePaymentStore } from "../../impound-payments/impound-payment.online-store.prisma.js";
 import { PrismaImpoundPaymentRecoveryRepository } from "../../impound-payments/impound-payment.recovery.prisma.js";
 import { createPatioFeeRecovery, readPatioRecoveryFee } from "../../impound-payments/impound-payment.recovery-fee.js";
@@ -60,6 +63,19 @@ export async function enabledPatioPaymentPorts(vault: VaultRuntime): Promise<Rec
   const config = await vault.configs.get(PATIO_CHARGE_PROVIDER);
   if (!config?.enabled) return {};
   return { stripe: createStripeAdapter(billingHttpClientFromEnv(PATIO_CHARGE_PROVIDER, config.environment), vault.vault) };
+}
+
+/** Operações de uma cobrança usam a conexão gravada, inclusive depois de aposentada. */
+export function createRecordedPatioPaymentPortResolver(client: PrismaClient, keys?: VaultKeyProvider) {
+  const connections = new YardPaymentConnectionPort(client, keys);
+  return async (intent: Pick<ImpoundPaymentIntent, "tenantId" | "provider" | "account">): Promise<PaymentProviderPort | undefined> => {
+    if (!env.BILLING_PROVIDERS_ENABLED) return undefined;
+    const recorded = await connections.readRecordedStripeConnection(intent);
+    if (!recorded) return undefined;
+    return createStripeAdapter(billingHttpClientFromEnv(PATIO_CHARGE_PROVIDER, recorded.environment), {
+      readSecretForProvider: async (_provider, _environment, kind) => kind === "api_token" ? recorded.apiToken : null,
+    });
+  };
 }
 
 /** B-ASS-08c1b (P4): o repositório do PEDIDO de cobrança, nos dois modos — a rota `/charge` chama só `requestChargeCreate`
@@ -217,14 +233,12 @@ async function listPlatformTenantIds(statements: StatementRepository): Promise<r
   return tenants.filter((tenant) => (tenant.slug ?? "").toLowerCase() !== "platform").map((tenant) => tenant.id);
 }
 
-async function createPatioDispatch(vault: VaultRuntime): Promise<ChannelDeps["patioDispatch"]> {
-  if (env.CORE_SAAS_PERSISTENCE !== "prisma") return undefined;
-  const [{ prisma }, { PrismaPatioChargeRepository }, ports] = await Promise.all([
-    import("../../../database/prisma.js"),
-    import("../../impound-payments/patio-charge.prisma.js"),
-    enabledPatioPaymentPorts(vault),
-  ]);
-  return { repo: new PrismaPatioChargeRepository(prisma), ports };
+async function createPatioDispatch(
+  prisma: PrismaClient,
+  resolvePort: ChannelDeps["resolvePatioPort"],
+): Promise<ChannelDeps["patioDispatch"]> {
+  const { PrismaPatioChargeRepository } = await import("../../impound-payments/patio-charge.prisma.js");
+  return { repo: new PrismaPatioChargeRepository(prisma), ports: {}, resolvePort };
 }
 
 /** Monta as dependências de UMA rodada de job (as portas refletem os provedores ligados AGORA). */
@@ -351,17 +365,35 @@ export function composePatioSettlement(deps: PatioSettlementDeps) {
   });
 }
 
+type PatioRecoveryPort = Pick<PaymentProviderPort, "getCharge" | "listPatioEvents" | "readPatioEvent">;
+
 export function composePatioRecovery(deps: {
   readonly db: PrismaClient;
   readonly events: Pick<WebhookEventRepository, "insertIfAbsent">;
-  readonly port: Pick<PaymentProviderPort, "getCharge" | "listPatioEvents" | "readPatioEvent">;
   readonly resolveReference: (reference: string) => Promise<ResolvedImpoundPayment | null>;
   readonly now?: () => Date;
-}): ChannelDeps["patioRecovery"] {
-  const listEvents = deps.port.listPatioEvents?.bind(deps.port);
-  const readPatioEvent = deps.port.readPatioEvent?.bind(deps.port);
-  if (!listEvents || !readPatioEvent) return undefined;
+} & (
+  | { readonly port: PatioRecoveryPort }
+  | { readonly resolvePort: (payment: ResolvedImpoundPayment) => Promise<PatioRecoveryPort | undefined> }
+)): ChannelDeps["patioRecovery"] {
   const repo = new PrismaImpoundPaymentRecoveryRepository(deps.db, deps.now);
+  if ("port" in deps && (!deps.port.listPatioEvents || !deps.port.readPatioEvent)) return undefined;
+
+  const recoveryMethods = (port: PatioRecoveryPort | undefined) => {
+    if (!port?.listPatioEvents || !port.readPatioEvent) return undefined;
+    return {
+      listPatioEvents: port.listPatioEvents.bind(port),
+      readPatioEvent: port.readPatioEvent.bind(port),
+      getCharge: port.getCharge.bind(port),
+    };
+  };
+  const portFor = async (payment: ResolvedImpoundPayment) =>
+    recoveryMethods("port" in deps ? deps.port : await deps.resolvePort(payment));
+  const portForReference = async (reference: string) => {
+    if ("port" in deps) return recoveryMethods(deps.port);
+    const payment = await deps.resolveReference(reference);
+    return payment ? portFor(payment) : undefined;
+  };
 
   const readBinding = (resolved: ResolvedImpoundPayment) => withTenantRls(deps.db, resolved.tenantId, async tx => {
     const intent = await tx.impoundPaymentIntent.findFirst({
@@ -382,13 +414,30 @@ export function composePatioRecovery(deps: {
 
   return {
     repo,
-    listEvents,
-    ingest: createPatioRecoveryIngress({ ...deps, readBinding }),
-    repairFee: createPatioFeeRecovery({
-      repo, runner: new PrismaSettlementUnitRunner(deps.db), now: deps.now ?? (() => new Date()),
-      port: { listPatioEvents: listEvents, readPatioEvent, getCharge: deps.port.getCharge.bind(deps.port) },
-      readFee: (claim, ledgerId) => readPatioRecoveryFee(deps.db, claim, ledgerId),
+    async listEvents(input) {
+      const port = await portForReference(input.externalReference);
+      if (!port) throw new ProviderNotConfiguredError("The recorded patio payment connection is unavailable.");
+      return port.listPatioEvents(input);
+    },
+    ingest: createPatioRecoveryIngress({
+      ...deps,
+      readBinding,
+      port: {
+        async readPatioEvent(target, eventId) {
+          const port = await portForReference(target.externalReference);
+          return port ? port.readPatioEvent(target, eventId) : null;
+        },
+      },
     }),
+    async repairFee(claim, deadline) {
+      const port = await portFor(claim);
+      if (!port) return repo.finish(claim, { kind: "retry" });
+      return createPatioFeeRecovery({
+        repo, runner: new PrismaSettlementUnitRunner(deps.db), now: deps.now ?? (() => new Date()),
+        port,
+        readFee: (item, ledgerId) => readPatioRecoveryFee(deps.db, item, ledgerId),
+      })(claim, deadline);
+    },
     readIntent: claim => withTenantRls(deps.db, claim.tenantId, async tx => {
       const intent = await tx.impoundPaymentIntent.findFirst({
         where: { tenant_id: claim.tenantId, id: claim.intentId, provider: PATIO_CHARGE_PROVIDER, process: { yard_id: claim.yardId } },
@@ -465,13 +514,12 @@ export function composePatioRequery(
   });
 }
 
-export async function createRuntimePatioRequery(client: PrismaClient, ...args: Parameters<ImpoundPaymentRequery>) {
-  const [vault, statements, { PrismaSettlementUnitRunner }, { RlsPrismaImpoundPaymentRepository },
-    { PrismaWebhookEventRepository }, { PrismaStatementRefRepository }] = await Promise.all([
-    createDefaultVaultRuntime(),
+export async function createRuntimePatioRequery(
+  client: PrismaClient,
+  ...[intent, revalidateScope]: Parameters<ImpoundPaymentRequery>
+) {
+  const [statements, { PrismaWebhookEventRepository }, { PrismaStatementRefRepository }] = await Promise.all([
     createDefaultStatementRuntime(),
-    import("../../charging/charge-prisma.repository.js"),
-    import("../../impound-payments/impound-payment-prisma.repository.js"),
     import("../webhooks/webhook-events.prisma.js"),
     import("../webhooks/statement-refs.prisma.js"),
   ]);
@@ -480,12 +528,12 @@ export async function createRuntimePatioRequery(client: PrismaClient, ...args: P
     events: new PrismaWebhookEventRepository(client),
     refs: new PrismaStatementRefRepository(client),
     settlement: new StatementSettlementService(statements.repository, statements.service),
-    resolvePort: async () => (await enabledPatioPaymentPorts(vault))[PATIO_CHARGE_PROVIDER],
+    resolvePort: () => createRecordedPatioPaymentPortResolver(client)(intent),
     resolveReference: reference => repository.resolveImpoundPaymentReference(reference),
     findIntent: (tenantId, intentId) => repository.findById(tenantId, intentId),
     runner: new PrismaSettlementUnitRunner(client),
     persistStripeFee: true,
-  })(...args);
+  })(intent, revalidateScope);
 }
 
 export async function createChannelRuntime(options: {
@@ -493,9 +541,10 @@ export async function createChannelRuntime(options: {
 } = {}): Promise<ChannelDeps> {
   const [vault, statements] = await Promise.all([createDefaultVaultRuntime(), createDefaultStatementRuntime()]);
   const repos = await repositories(statements.repository);
-  const patioDispatch = await createPatioDispatch(vault);
   const [ports, invoicePorts, invoiceIntents] = await Promise.all([enabledPaymentPorts(vault), enabledInvoicePorts(vault), invoiceIntentsNow(vault)]);
-  const impoundRepository = env.CORE_SAAS_PERSISTENCE === "prisma" ? await createPrismaImpoundPaymentRepository() : undefined;
+  const impoundClient = env.CORE_SAAS_PERSISTENCE === "prisma" ? (await import("../../../database/prisma.js")).prisma : undefined;
+  const impoundRepository = impoundClient ? new RlsPrismaImpoundPaymentRepository(impoundClient) : undefined;
+  const resolvePatioPort = impoundClient ? createRecordedPatioPaymentPortResolver(impoundClient) : undefined;
   const resolveImpoundPaymentReference = impoundRepository ? (ref: string) => impoundRepository.resolveImpoundPaymentReference(ref) : undefined;
   const impoundPayments = impoundRepository && resolveImpoundPaymentReference
     ? composePatioSettlement({
@@ -506,12 +555,19 @@ export async function createChannelRuntime(options: {
         persistStripeFee: true,
       })
     : undefined;
-  const stripePatioPort = patioDispatch?.ports[PATIO_CHARGE_PROVIDER];
-  const patioRecovery = stripePatioPort && resolveImpoundPaymentReference
+  const resolveStoredPatioPort = impoundRepository && resolvePatioPort
+    ? async ({ tenantId, intentId }: ResolvedImpoundPayment, provider: string = PATIO_CHARGE_PROVIDER) => {
+        const intent = await impoundRepository.findById(tenantId, intentId);
+        return intent?.provider === provider ? resolvePatioPort(intent) : undefined;
+      }
+    : undefined;
+  const recordedPort = env.BILLING_PROVIDERS_ENABLED ? resolveStoredPatioPort : undefined;
+  const patioDispatch = impoundClient ? await createPatioDispatch(impoundClient, recordedPort) : undefined;
+  const patioRecovery = impoundClient && recordedPort && resolveImpoundPaymentReference
     ? composePatioRecovery({
-        db: (await import("../../../database/prisma.js")).prisma,
+        db: impoundClient,
         events: repos.events,
-        port: stripePatioPort,
+        resolvePort: recordedPort,
         resolveReference: resolveImpoundPaymentReference,
       })
     : undefined;
@@ -521,6 +577,7 @@ export async function createChannelRuntime(options: {
   return {
     ...repos,
     ...(patioDispatch ? { patioDispatch } : {}),
+    ...(recordedPort ? { resolvePatioPort: recordedPort } : {}),
     ...(patioRecovery ? { patioRecovery } : {}),
     ports,
     invoicePorts,
@@ -540,21 +597,14 @@ export async function createChannelRuntime(options: {
       ? createPersistedDispatchAuditSink((await import("../../../database/prisma.js")).prisma)
       : async () => {},
     // B-LEG-M03-06a — perna do pátio (fail-closed, só no modo prisma).
-    ...(impoundRepository ? {
+    ...(impoundRepository && resolvePatioPort ? {
       impoundPayments,
       resolveImpoundPaymentReference,
       expireImpoundPayments: (tenantId, now) => runImpoundPaymentExpiry({
         repo: impoundRepository,
-        resolvePort: async (intent) => {
-          if (intent.cancelReason === "cancel") {
-            return resolvePatioReissueCancellation(intent, vault);
-          }
-          if (intent.provider !== PATIO_CHARGE_PROVIDER || !env.BILLING_PROVIDERS_ENABLED || vault.vault.status() !== "available") return undefined;
-          const config = await vault.configs.get(PATIO_CHARGE_PROVIDER);
-          if (!config?.enabled) return undefined;
-          const { createStripeAdapter } = await import("../providers/payment/stripe/index.js");
-          return createStripeAdapter(billingHttpClientFromEnv(PATIO_CHARGE_PROVIDER, config.environment), vault.vault);
-        },
+        resolvePort: (intent) => intent.cancelReason === "cancel"
+          ? resolvePatioReissueCancellation(intent, vault)
+          : resolvePatioPort(intent),
       }, tenantId, now),
     } : {}),
   };

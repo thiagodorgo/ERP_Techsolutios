@@ -40,6 +40,7 @@ export interface IntentWriteScope {
   readPublicAmounts?(intentId: string, method: string): Promise<FrozenPublicPaymentAmounts | undefined>;
   findPublicPayer?(): Promise<PublicPaymentPayer | undefined>;
   findPublicByAction?(principalId: string, clientActionId: string): Promise<ImpoundPaymentIntent | undefined>;
+  readonly providerTransaction?: import("@prisma/client").Prisma.TransactionClient;
   findYardAccount(): Promise<YardPaymentAccount | undefined>;
   loadReleaseState(): Promise<ProcessReleaseState | undefined>;
   settleableDue(): Promise<SettleableDue | undefined>;
@@ -365,6 +366,7 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
           payerName: input.payerName,
           payerDocument: input.payerDocument,
           provider: input.provider,
+          ...(input.providerSource && { providerSource: input.providerSource }),
           account: input.account,
           expiresAt: input.expiresAt,
           settledChargeIds: [],

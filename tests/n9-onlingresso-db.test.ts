@@ -42,6 +42,10 @@ async function fixtures(prisma: PrismaClient) {
       INSERT INTO payment_connections (tenant_id, provider, scope, methods)
       VALUES (${tenantId}::uuid, 'stripe', 'organization', ARRAY['pix']) RETURNING id
     `);
+    await tx.$executeRaw`
+      INSERT INTO provider_connections (id, tenant_id, kind, provider, environment, label, status, created_by)
+      VALUES (${connectionId}::uuid, ${tenantId}::uuid, 'payment', 'stripe', 'sandbox', 'Stripe teste', 'active', gen_random_uuid())
+    `;
     const actorUserId = await id(Prisma.sql`
       INSERT INTO users (tenant_id, name, email, status)
       VALUES (${tenantId}::uuid, 'Operador', ${key + "@example.invalid"}, 'active') RETURNING id

@@ -28,6 +28,7 @@ import { InMemoryStatementRepository } from "../src/modules/subscription-billing
 import { PrismaWebhookEventRepository } from "../src/modules/subscription-billing/webhooks/webhook-events.prisma.js";
 import { InMemoryStatementRefRepository } from "../src/modules/subscription-billing/webhooks/statement-refs.repository.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { seedReferencedPaymentIntent } from "./helpers/referenced-payment-intent-seed.js";
 
 const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -174,24 +175,15 @@ if (!connectionString) {
   }
 
   /** A referência GLOBAL do pátio em escopo de organização (só `payment_connection_id`, conforme os CHECKs da migração). */
-  async function seedImpoundRef(intentId: string, tenantId: string, provider = "asaas"): Promise<void> {
+  async function seedImpoundRef(intentId: string, tenantId: string, provider: "asaas" | "stripe" = "asaas"): Promise<void> {
+    const connectionId = randomUUID();
+    await seedReferencedPaymentIntent(db, tenantId, connectionId, intentId, provider);
     await db.$executeRawUnsafe(
       `INSERT INTO impound_payment_refs (intent_id, tenant_id, provider, payment_connection_id) VALUES ($1::uuid, $2::uuid, $3, $4::uuid)`,
       intentId,
       tenantId,
       provider,
-      randomUUID(),
-    );
-  }
-
-  /** 1 processo real de custódia (para provar que o FORCE RLS o esconde do papel sem GUC). */
-  async function seedImpoundProcess(tenantId: string): Promise<void> {
-    const profiles = (await db.$queryRawUnsafe(`INSERT INTO jurisdiction_profiles (tenant_id, name, scope) VALUES ($1::uuid, 'perfil-teste', 'ORG') RETURNING id`, tenantId)) as Array<{ id: string }>;
-    await db.$executeRawUnsafe(
-      `INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason)
-       VALUES ($1::uuid, $2::uuid, 'autoridade-teste', true, 'veiculo nao identificado (teste)')`,
-      tenantId,
-      profiles[0]!.id,
+      connectionId,
     );
   }
 
@@ -325,7 +317,6 @@ if (!connectionString) {
     const intentOwner = freshIntent();
     const intentGhost = freshIntent();
     await seedImpoundRef(intentOwner, tenantA);
-    await seedImpoundProcess(tenantA);
 
     // RLS posture: o índice do pátio é a exceção DECLARADA (legível sem GUC); o agregado tem FORCE RLS (0 linhas sem GUC).
     const refRows = (await role.client.$queryRawUnsafe(`SELECT intent_id FROM impound_payment_refs`)) as Array<{ intent_id: string }>;

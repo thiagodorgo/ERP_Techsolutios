@@ -3,7 +3,9 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { withTenantRls } from "../src/database/rls.js";
 import { chargeId, fakeStripe } from "./helpers/n8-stripe-refund-server.js";
+import { seedReferencedPaymentIntent } from "./helpers/referenced-payment-intent-seed.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -18,10 +20,13 @@ test("T-N8-DB-01 referência Stripe persistida permite repetir o parcial após p
     tenant_id: tenant.id, provider: "stripe", scope: "organization", active: true, methods: ["pix"],
   } });
   const intentId = randomUUID();
-  await prisma.impoundPaymentRef.create({ data: {
-    intent_id: intentId, tenant_id: tenant.id, payment_connection_id: connection.id,
-    provider: "stripe", external_charge_id: chargeId,
-  } });
+  await withTenantRls(prisma, tenant.id, async (tx) => {
+    await seedReferencedPaymentIntent(tx, tenant.id, connection.id, intentId);
+    await tx.impoundPaymentRef.create({ data: {
+      intent_id: intentId, tenant_id: tenant.id, payment_connection_id: connection.id,
+      provider: "stripe", external_charge_id: chargeId,
+    } });
+  });
 
   const stripe = await fakeStripe(t, "lost");
   const retryClient = createPrismaClient(connectionString!);

@@ -22,6 +22,7 @@ async function withPassageFixture(work: (fixture: Fixture) => Promise<void>) {
       await work(fixture);
     } finally {
       await fixture.client.impoundPaymentIntent.deleteMany({ where });
+      await fixture.client.providerConnection.deleteMany({ where });
       await fixture.client.paymentConnection.deleteMany({ where });
       await fixture.client.processLegalRestriction.deleteMany({ where });
       await fixture.client.auctionAttempt.deleteMany({ where });
@@ -160,6 +161,10 @@ test("T-L5-X1-DB · falha no segundo veículo reverte o ato dele e retoma sem no
       const connection = await client.paymentConnection.create({
         data: { tenant_id: tenantId, provider: "stripe", scope: "organization", methods: ["pix"] },
       });
+      await client.providerConnection.create({ data: {
+        id: connection.id, tenant_id: tenantId, provider: "stripe", kind: "payment", environment: "sandbox",
+        label: "Stripe teste", status: "active", created_by: randomUUID(),
+      } });
       await client.impoundPaymentIntent.create({ data: {
         tenant_id: tenantId, process_id: live.processId, status: "pending", amount: 100, methods: ["pix"],
         payer_name: "Pagador", payer_document: "00000000000", provider: "stripe", payment_connection_id: connection.id,

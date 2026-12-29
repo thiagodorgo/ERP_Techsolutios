@@ -90,6 +90,10 @@ export type IntentAccountScope = IntentAccount["scope"];
 
 // Os motivos de recusa da resolução da conta (emenda §2.2). O REC-01 só define a porta; o REC-04 injeta o resolvedor real.
 export const PAYMENT_RESOLVER_REASONS = [
+  "yard_required",
+  "yard_provider_not_active",
+  "provider_not_configured",
+  "adapter_unavailable",
   "payment_mode_unset",
   "payment_group_unset",
   "group_connection_not_active",
@@ -115,14 +119,21 @@ export type ResolvedAccount =
       readonly memberTenantIds: readonly string[];
     };
 
+export type PaymentProviderSource = "yard" | "organization_default";
+
 export type PaymentConnectionResolution =
-  | { readonly ok: true; readonly account: ResolvedAccount; readonly provider: string; readonly methods: readonly PaymentMethod[] }
+  | { readonly ok: true; readonly account: ResolvedAccount; readonly provider: string; readonly source?: PaymentProviderSource; readonly methods: readonly PaymentMethod[] }
   | { readonly ok: false; readonly reason: PaymentResolverReason };
 
 // Porta da conexão (REC-04 injeta a real). PADRÃO FAIL-CLOSED: recusa com `payment_mode_unset` (LO-5/Q8b: sem modo, só
 // baixa manual). Não é "noop": o padrão RECUSA.
 export interface PaymentConnectionPort {
-  resolve(tenantId: string): Promise<PaymentConnectionResolution>;
+  resolve(tenantId: string, yardId?: string): Promise<PaymentConnectionResolution>;
+  resolveInTransaction?(
+    tx: import("@prisma/client").Prisma.TransactionClient,
+    tenantId: string,
+    yardId?: string,
+  ): Promise<PaymentConnectionResolution>;
 }
 
 // Portão do canal (REC-02a injeta o real). PADRÃO FAIL-CLOSED: desligado → 422 `channel_disabled`, nada chama fora.
@@ -148,6 +159,7 @@ export type ImpoundPaymentIntent = {
   readonly payerName: string;
   readonly payerDocument: string;
   readonly provider: string;
+  readonly providerSource?: PaymentProviderSource;
   readonly account: IntentAccount;
   readonly externalChargeId?: string;
   readonly payUrl?: string;
@@ -174,6 +186,7 @@ export type ImpoundPaymentRef = {
   readonly intentId: string;
   readonly tenantId: string;
   readonly provider: string;
+  readonly providerSource?: PaymentProviderSource;
   readonly account: IntentAccount;
   readonly externalChargeId?: string;
   readonly watch: WatchLevel;
@@ -231,6 +244,7 @@ export type NewIntentInput = {
   readonly payerName: string;
   readonly payerDocument: string;
   readonly provider: string;
+  readonly providerSource?: PaymentProviderSource;
   readonly account: IntentAccount;
   readonly expiresAt: Date;
   readonly occurredAt: Date;

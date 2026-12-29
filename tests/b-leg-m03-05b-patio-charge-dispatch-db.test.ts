@@ -85,10 +85,11 @@ if (!connectionString) {
         tenant.id,
         `Perfil ${marca}`,
       );
+      const branchId = await insertFilialSql(admin, tenant.id);
       const [yard] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
         "INSERT INTO yards (tenant_id, branch_id, name, address) VALUES ($1::uuid, $2::uuid, $3, 'Rua Sintética, 1') RETURNING id",
         tenant.id,
-        await insertFilialSql(admin, tenant.id),
+        branchId,
         `Pátio ${marca}`,
       );
       const [proc] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
@@ -107,6 +108,10 @@ if (!connectionString) {
         effectiveFrom,
       );
       const connectionId = randomUUID();
+      await admin.providerConnection.create({ data: {
+        id: connectionId, tenant_id: tenant.id, provider: "stripe", kind: "payment", environment: "sandbox",
+        label: "Stripe teste", status: "active", created_by: randomUUID(),
+      } });
       const [intent] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
         `INSERT INTO impound_payment_intents (tenant_id, process_id, amount, methods, payer_name, payer_document, provider, payment_connection_id, expires_at, settled_charge_ids)
          VALUES ($1::uuid, $2::uuid, 103.50, ARRAY['pix']::text[], 'Maria da Silva', '11144477735', 'stripe', $3::uuid, now() + interval '1 day', ARRAY[]::uuid[]) RETURNING id`,

@@ -5,7 +5,14 @@
 // opaca resolvida pelo emissor, nunca exposta em resposta pública.
 import type { FiscalDocument, FiscalDocumentRecipient, FiscalDocumentServiceSnapshot } from "./fiscal-document.types.js";
 
+export type NfseProviderStamp = Readonly<{
+  connectionId: string;
+  provider: string;
+  environment: "sandbox" | "production";
+}>;
+
 export type NfseIssueRequest = {
+  readonly providerStamp?: NfseProviderStamp;
   readonly stableKey: string;
   readonly issuer: {
     readonly document: string;
@@ -16,7 +23,7 @@ export type NfseIssueRequest = {
   readonly service: FiscalDocumentServiceSnapshot & { readonly municipalServiceCode: string };
 };
 
-export type NfseIssuerContext = NfseIssueRequest["issuer"] & { readonly issuerSettingId: string; readonly tenantId?: string };
+export type NfseIssuerContext = NfseIssueRequest["issuer"] & { readonly issuerSettingId: string; readonly tenantId?: string; readonly providerStamp?: NfseProviderStamp };
 
 export type NfseStatusTarget = { readonly externalId: string } | { readonly stableKey: string };
 
@@ -69,6 +76,7 @@ export type NfseNationalLookupResult =
   | { readonly kind: "not_found"; readonly dpsId: string };
 
 export type NfsePdfRequest = {
+  readonly providerStamp?: NfseProviderStamp;
   readonly tenantId: string;
   readonly externalId: string;
   readonly issuerSettingId: string;
@@ -82,7 +90,7 @@ export type AssertNfseChannelOpen = () => Promise<void>;
 export interface NfseIssuerPort {
   readonly cancelIdempotent?: boolean;
   issue(request: NfseIssueRequest, nationalDocument?: FiscalDocument, assertChannelOpen?: AssertNfseChannelOpen): Promise<NfseIssueOutcome>;
-  lookup(stableKey: string): Promise<NfseLookupResult>;
+  lookup(stableKey: string, stamp?: NfseProviderStamp): Promise<NfseLookupResult>;
   // Só not_found confirma a ausência da DPS consultada e permite reenvio nacional.
   lookupNationalDps?(dpsId: string, document?: FiscalDocument, assertChannelOpen?: AssertNfseChannelOpen): Promise<NfseNationalLookupResult>;
   queryStatus?(context: NfseIssuerContext, target: NfseStatusTarget, assertChannelOpen?: AssertNfseChannelOpen): Promise<NfseStatusResult>;

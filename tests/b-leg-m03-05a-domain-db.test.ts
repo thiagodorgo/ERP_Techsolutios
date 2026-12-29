@@ -9,6 +9,7 @@ import test, { after } from "node:test";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { seedPaymentProviderConnection } from "./helpers/referenced-payment-intent-seed.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-LEG-M03-05a F4 — o BANCO da fatia 05a: a coluna de idempotência `client_action_id` em `impound_payment_intents` e as
@@ -89,6 +90,7 @@ if (!connectionString) {
           "payment_connections",
           "impound_payment_refs",
           "impound_payment_intents",
+          "provider_connections",
           "impound_processes",
           "jurisdiction_profiles",
           "user_access_scopes",
@@ -127,22 +129,25 @@ if (!connectionString) {
   }
 
   // Intenção carregando `created_by` e `client_action_id` (a cobertura nova da fatia 05a, M-06).
-  function insertIntentWithKey(
+  async function insertIntentWithKey(
     client: PrismaClient | Prisma.TransactionClient,
     tenantId: string,
     processId: string,
-    row: { createdBy?: string | null; clientActionId?: string | null } = {},
+    row: { createdBy?: string | null; clientActionId?: string | null; provider?: "stripe" | "asaas" } = {},
   ): Promise<Array<{ id: string }>> {
+    const provider = row.provider ?? "asaas";
+    const connectionId = await seedPaymentProviderConnection(client, tenantId, provider);
     return client.$queryRawUnsafe<Array<{ id: string }>>(
       `INSERT INTO impound_payment_intents
          (tenant_id, process_id, status, amount, methods, payer_name, payer_document, provider, payment_connection_id, expires_at, settled_charge_ids, created_by, client_action_id)
-       VALUES ($1::uuid, $2::uuid, 'pending', '350.00', ${METHODS}, 'Maria', '52998224725', 'asaas', $3::uuid, now() + interval '1 day', '{}'::uuid[], $4::uuid, $5)
+       VALUES ($1::uuid, $2::uuid, 'pending', '350.00', ${METHODS}, 'Maria', '52998224725', $6, $3::uuid, now() + interval '1 day', '{}'::uuid[], $4::uuid, $5)
        RETURNING id`,
       tenantId,
       processId,
-      randomUUID(),
+      connectionId,
       row.createdBy ?? null,
       row.clientActionId ?? null,
+      provider,
     );
   }
 
@@ -208,7 +213,7 @@ if (!connectionString) {
     const h = await harness();
     const tenantId = await newTenant(h, "t04");
     const processId = await newProcess(h, tenantId);
-    const [first] = await insertIntentWithKey(h.admin, tenantId, processId);
+    const [first] = await insertIntentWithKey(h.admin, tenantId, processId, { provider: "stripe" });
     const external = "cs_" + randomUUID();
     const connectionId = await h.rls.withTenantRls(h.admin, tenantId, async tx => {
       const row = await tx.impoundPaymentIntent.update({

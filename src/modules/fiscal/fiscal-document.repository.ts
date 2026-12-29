@@ -71,6 +71,7 @@ export type NationalDanfseSource = {
 };
 
 export interface FiscalDocumentRepository {
+  readProviderStamp?(document: FiscalDocument): Promise<import("./nfse-issuer.port.js").NfseProviderStamp | undefined>;
   loadProcessContext(tenantId: string, processId: string): Promise<FiscalDocumentProcessContext | undefined>;
   findById(tenantId: string, documentId: string): Promise<FiscalDocument | undefined>;
   /** Uso interno após o serviço resolver e autorizar o documento para impressão. */

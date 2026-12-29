@@ -4,6 +4,7 @@ import test from "node:test";
 
 import { TenantRowsLeakError } from "../src/database/rls.js";
 import { PrismaImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment-prisma.repository.js";
+import type { NewIntentInput } from "../src/modules/impound-payments/impound-payment.types.js";
 
 // B-PATIO-REC-01 — K2 (emenda 1 §12; achado C2-1 da junta do #488). Ambiente [SB]. O CANÁRIO de organização em TODO método de
 // leitura do repositório Prisma, além do filtro `tenant_id`. Contra o Postgres real o filtro já impede que a linha alheia volte
@@ -12,6 +13,34 @@ import { PrismaImpoundPaymentRepository } from "../src/modules/impound-payments/
 
 const TENANT_A = randomUUID();
 const TENANT_B = randomUUID();
+
+test("F4a traduz somente a FK da conexão para provider_changed nas duas gravações", async () => {
+  const intentId = randomUUID();
+  const input: NewIntentInput = {
+    id: intentId, tenantId: TENANT_A, processId: randomUUID(), amountCents: 35000,
+    currency: "BRL", methods: ["pix"], payerName: "Pagador", payerDocument: "00000000000",
+    provider: "stripe", account: { scope: "organization", connectionId: randomUUID() },
+    occurredAt: new Date(), expiresAt: new Date(Date.now() + 60000),
+  };
+  const ref = { intentId, tenantId: input.tenantId, provider: input.provider, account: input.account, watch: "open" as const };
+  const repositoryWith = (error: unknown) => {
+    const create = async () => { throw error; };
+    return new PrismaImpoundPaymentRepository({ impoundPaymentIntent: { create }, impoundPaymentRef: { create } } as never);
+  };
+  const intentFk = Object.assign(new Error("foreign key"), {
+    code: "P2003", meta: { field_name: "impound_payment_intents_connection_fkey (index)" },
+  });
+  const refFk = Object.assign(new Error("foreign key"), {
+    code: "P2003", meta: { driverAdapterError: { cause: { constraint: { index: "impound_payment_refs_connection_fkey" } } } },
+  });
+  const otherFk = Object.assign(new Error("foreign key"), {
+    code: "P2003", meta: { field_name: "impound_payment_refs_intent_fkey (index)" },
+  });
+  const expected = { statusCode: 409, code: "ONLINE_PAYMENT_CONFLICT", reason: "provider_changed" };
+  await assert.rejects(repositoryWith(intentFk).insertIntent(input), expected);
+  await assert.rejects(repositoryWith(refFk).insertRef(ref), expected);
+  await assert.rejects(repositoryWith(otherFk).insertRef(ref), (error) => error === otherFk);
+});
 
 const money = (value: string) => ({ toFixed: () => value });
 

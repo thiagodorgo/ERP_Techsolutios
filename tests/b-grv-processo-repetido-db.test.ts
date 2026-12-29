@@ -11,6 +11,7 @@ import { closeServer, createEphemeralRole, getBaseUrl, type EphemeralRole } from
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { buildApplicationName, waitForOwnBlockedOrSettled, withApplicationName } from "./helpers/pg-barrier.js";
 import { sweepTenant } from "./helpers/sweep-tenant.js";
+import { seedPaymentProviderConnection } from "./helpers/referenced-payment-intent-seed.js";
 
 // B-GRV-PROCESSO-ENTRADA-REENVIO (F2) — desfazer o processo aberto em dobro. PostgreSQL 16, app inteiro no modo prisma, papel
 // efêmero NOSUPERUSER NOBYPASSRLS, duas organizações e dois pátios. Perfis, complementos e recortes são os gravados no banco.
@@ -269,7 +270,8 @@ if (!connectionString) {
     const id = () => randomUUID();
     const now = new Date();
     const at = (process_id: string) => ({ tenant_id: orgA.id, process_id });
-    const intent = (process_id: string, status: string) => ({ ...at(process_id), status, amount: "10.00", methods: ["pix"], payer_name: "Pessoa Sintética", payer_document: "00000000000", provider: "asaas", payment_connection_id: id(), expires_at: new Date(Date.now() + DAY), settled_charge_ids: [] });
+    const connectionId = await seedPaymentProviderConnection(admin, orgA.id, "asaas");
+    const intent = (process_id: string, status: string) => ({ ...at(process_id), status, amount: "10.00", methods: ["pix"], payer_name: "Pessoa Sintética", payer_document: "00000000000", provider: "asaas", payment_connection_id: connectionId, expires_at: new Date(Date.now() + DAY), settled_charge_ids: [] });
     const restriction = (process_id: string, type: string, valid_to: Date | null = null) => ({ ...at(process_id), type, reason: "Teste", origin: "MANUAL", valid_from: new Date(Date.now() - DAY), valid_to, closure_reason: valid_to ? "Baixa registrada" : null });
     const inspected = (tx: any, process_id: string, data: Json = {}) => tx.intakeInspection.create({ data: { ...at(process_id), inspected_at: now, ...data } });
     const cases: Array<readonly [string, string, (tx: any, processId: string) => Promise<unknown>]> = [
