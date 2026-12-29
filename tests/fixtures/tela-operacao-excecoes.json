@@ -434,6 +434,55 @@
       "routeTemplate": "/api/v1/notifications/unread-count",
       "sourceFile": "frontend/src/modules/notifications/notification.adapter.ts",
       "reason": "Chamada da moldura, não da tela Repasse: contagem de não lidas do sino: AppShell.tsx:67-76 e :91-102 (getUnreadNotificationCount). Só lê com notifications:read; recusa vira zero no sino e não muda a tela."
+    },
+    {
+      "screenId": "reports.financialTitles",
+      "method": "GET",
+      "routeTemplate": "/api/v1/approvals/pending",
+      "sourceFile": "frontend/src/modules/work-orders/approval.service.ts",
+      "reason": "Chamada da moldura AppShell em tela nova (AppShell.tsx:92)."
+    },
+    {
+      "screenId": "reports.monthlyAuthority",
+      "method": "GET",
+      "routeTemplate": "/api/v1/approvals/pending",
+      "sourceFile": "frontend/src/modules/work-orders/approval.service.ts",
+      "reason": "Chamada da moldura AppShell em tela nova (AppShell.tsx:92)."
+    },
+    {
+      "screenId": "reports.financialTitles",
+      "method": "GET",
+      "routeTemplate": "/api/v1/group-panel/scope",
+      "sourceFile": "frontend/src/modules/group-panel/group-panel.service.ts",
+      "reason": "Chamada da moldura AppShell em tela nova (AppShell.tsx:51)."
+    },
+    {
+      "screenId": "reports.monthlyAuthority",
+      "method": "GET",
+      "routeTemplate": "/api/v1/group-panel/scope",
+      "sourceFile": "frontend/src/modules/group-panel/group-panel.service.ts",
+      "reason": "Chamada da moldura AppShell em tela nova (AppShell.tsx:51)."
+    },
+    {
+      "screenId": "reports.financialTitles",
+      "method": "GET",
+      "routeTemplate": "/api/v1/notifications/unread-count",
+      "sourceFile": "frontend/src/modules/notifications/notification.adapter.ts",
+      "reason": "Chamada da moldura AppShell em tela nova (AppShell.tsx:91)."
+    },
+    {
+      "screenId": "reports.monthlyAuthority",
+      "method": "GET",
+      "routeTemplate": "/api/v1/notifications/unread-count",
+      "sourceFile": "frontend/src/modules/notifications/notification.adapter.ts",
+      "reason": "Chamada da moldura AppShell em tela nova (AppShell.tsx:91)."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "PATCH",
+      "routeTemplate": "/api/v1/financial-entries/:financialEntryId/reconcile",
+      "sourceFile": "frontend/src/modules/finance/entries/financial-entries.service.ts",
+      "reason": "Escrita de dinheiro. O painel não deve habilitar a conciliação para quem tem a tela de conciliação negada (decisão 29/12 07:24; P-FINANCEIRO-CONCILIA-TELA)."
     }
   ]
 }

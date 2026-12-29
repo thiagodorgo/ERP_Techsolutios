@@ -80,6 +80,14 @@
       "motivo": "dynamic-path",
       "linha": 85,
       "callee": "apiBlobRequest"
+    },
+    {
+      "tela": "patios.auctions",
+      "arquivo": "frontend/src/modules/process-reports/process-reports.service.ts",
+      "expressao": "jobPath(jobId)",
+      "motivo": "dynamic-path",
+      "linha": 96,
+      "callee": "apiBlobRequest"
     }
   ]
 }
