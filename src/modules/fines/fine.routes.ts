@@ -21,7 +21,7 @@ export const FINE_PERMISSIONS = {
   create: "fines:create",
   update: "fines:update",
 } as const satisfies Record<string, Permission>;
-const FINE_SCREEN_PERMISSION = "screen:fleet.fines" as const;
+export const FINE_SCREEN_PERMISSION = "screen:fleet.fines" as const;
 
 export function createFineRouter(
   coreService: ICoreSaasService,
