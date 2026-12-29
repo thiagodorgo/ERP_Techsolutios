@@ -2,10 +2,11 @@ import { createContext, useContext, useMemo, type ReactNode } from "react";
 
 import type { UserRole } from "../modules/auth/types";
 import type { TenantContext } from "../modules/context/types";
-import { isPlatformAdmin } from "../navigation/types";
+import { useNavigationMenu } from "../modules/navigation/useNavigationMenu";
 import { platformAccessAllows } from "../navigation/platformNavigation";
 import { useAuth } from "./AuthProvider";
 import { useTenantContext } from "./TenantProvider";
+import { canPermission, hasAnyPermission } from "./permission-logic";
 
 type PermissionContextValue = {
   can: (permission: string) => boolean;
@@ -13,6 +14,10 @@ type PermissionContextValue = {
   permissions: string[];
   roles: UserRole[];
   activeContext: TenantContext | null;
+  /** B-TELAS-PERMISSAO-POR-USUARIO-b — enquanto o menu carrega, a decisão de `screen:*` é fail-closed. */
+  screenAccessLoading: boolean;
+  screenAccessError: Error | null;
+  retryScreenAccess: () => Promise<void>;
 };
 
 const PermissionContext = createContext<PermissionContextValue | null>(null);
@@ -20,25 +25,45 @@ const PermissionContext = createContext<PermissionContextValue | null>(null);
 export function PermissionProvider({ children }: { children: ReactNode }) {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
+  // A fonte do conjunto efetivo de telas é o MESMO cálculo do servidor (GET /api/v1/navigation/menu → metadata),
+  // não as permissões do login: elas não trazem a derivação por módulo+ação nem o `deny` individual.
+  // O menu é a autoridade; enquanto não carrega (ou se falhar), o conjunto fica vazio → nada de tela é liberado.
+  const {
+    allowedScreenPermissions,
+    loading: screenAccessLoading,
+    error: screenAccessError,
+    refetch: retryScreenAccess,
+  } = useNavigationMenu();
+  const allowedScreenSet = useMemo(() => new Set(allowedScreenPermissions), [allowedScreenPermissions]);
 
   const value = useMemo<PermissionContextValue>(
     () => {
-      const permissions = [...new Set(session?.user.permissions ?? [])];
       const roles = [...new Set([...(session?.user.roles ?? []), ...(activeContext ? [activeContext.role] : [])])];
+      // As chaves de tela do login são trocadas pelo conjunto efetivo: `deny` some, derivação entra, `allow` não
+      // concede ação. As chaves de ação continuam vindo da sessão. Assim TODOS os consumidores de
+      // `permissions.includes("screen:X")` (menu, atalhos, abas, botões, guardas de rota) usam o mesmo predicado.
+      const permissions = [
+        ...new Set((session?.user.permissions ?? []).filter((permission) => !permission.startsWith("screen:"))),
+        ...allowedScreenPermissions,
+      ];
+      const decision = { roles, permissions, allowedScreenPermissions: allowedScreenSet };
 
       return {
         permissions,
         roles,
         activeContext,
         can(permission) {
-          return permissions.includes(permission) || isPlatformAdmin({ roles, permissions });
+          return canPermission(permission, decision);
         },
         hasAny(requiredPermissions) {
-          return requiredPermissions.some((permission) => permissions.includes(permission)) || isPlatformAdmin({ roles, permissions });
+          return hasAnyPermission(requiredPermissions, decision);
         },
+        screenAccessLoading,
+        screenAccessError,
+        retryScreenAccess,
       };
     },
-    [activeContext, session],
+    [activeContext, allowedScreenPermissions, allowedScreenSet, retryScreenAccess, screenAccessError, screenAccessLoading, session],
   );
 
   return <PermissionContext.Provider value={value}>{children}</PermissionContext.Provider>;

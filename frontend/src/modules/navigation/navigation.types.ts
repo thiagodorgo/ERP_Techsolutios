@@ -32,6 +32,10 @@ export type BackendNavigationMenuResponse = {
     // Ω-ACESSO — paths governados pelo registry backend (para gating dinâmico do sidebar).
     governedPaths?: string[];
     enabledModules?: string[];
+    // B-TELAS-PERMISSAO-POR-USUARIO — ids de catálogo com gate efetivo (para o diálogo/outros consumidores).
+    allowedScreenIds?: string[];
+    // B-TELAS-PERMISSAO-POR-USUARIO-b — chaves `screen:*` efetivas do próprio ator (deny aplicado, sem bypass).
+    allowedScreenPermissions?: string[];
   };
 };
 
@@ -43,5 +47,7 @@ export type NavigationMenuState = {
   // Ω-ACESSO — conjunto governado pelo backend; vazio no fallback (nada é escondido por provisionamento).
   governedPaths: string[];
   enabledModules: string[];
+  // B-TELAS-PERMISSAO-POR-USUARIO-b — chaves de tela efetivas do próprio ator; vazio até o menu carregar (fail-closed).
+  allowedScreenPermissions: string[];
   refetch: () => Promise<void>;
 };
