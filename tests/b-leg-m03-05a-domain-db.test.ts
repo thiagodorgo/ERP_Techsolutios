@@ -334,7 +334,7 @@ if (!connectionString) {
         const response = await issue();
         assert.equal(response.status, 422);
         const body = await response.json() as { error: { reason: string } };
-        assert.equal(body.error.reason, "channel_disabled");
+        assert.equal(body.error.reason, "ledger_inputs_unset");
         assert.equal(providerStatus, "pending");
         assert.equal(providerReads, 0);
         assert.equal(cancellations, 0);
@@ -361,7 +361,7 @@ if (!connectionString) {
           value: {
             yardId, serviceDueCents, platformMarginPercentage: "2.5",
             yardAmountCents: 8_000, managerAmountCents: serviceDueCents - 8_000,
-            yardRecipientRef: "yard:t04", managerRecipientRef: "manager:t04", platformRecipientRef: "platform:t04",
+            yardRecipientRef: "yard:t04", managerRecipientRef: "manager:t04", platformRecipientRef: "PLATFORM_MARGIN",
             tariff: {
               id: tariff.id, provider: "stripe", currency: "BRL", paymentMethod: "pix", cardRegion: "not_applicable",
               installmentCount: 0, fixedFeeCents: 100, percentageRateMicros: 0,
