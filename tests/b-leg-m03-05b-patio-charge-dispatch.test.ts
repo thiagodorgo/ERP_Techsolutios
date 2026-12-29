@@ -281,3 +281,16 @@ test("T-cons-05 provedor da linha ausente com Stripe ligado: FAILED sem nenhuma 
   assert.equal(repo.get(row.id)?.status, "FAILED");
   assert.equal(repo.get(row.id)?.lastErrorCode, "provider_not_configured");
 });
+test("T-M05-11-FILA-MARGEM recusa snapshot existente com destino externo antes do provedor", async () => {
+  const now = new Date("2030-01-01T00:00:00Z");
+  const repo = new InMemoryPatioChargeRepository();
+  const provider = new RecordingProvider();
+  const row = repo.add({ ...context(), hasExternalPlatformMargin: true }, now);
+
+  const result = await runPatioChargeDispatch({ repo, ports: { stripe: provider }, now: () => now });
+
+  assert.equal(result.outcomes.failed, 1);
+  assert.equal(repo.get(row.id)?.lastErrorCode, "platform_margin_external_destination");
+  assert.deepEqual(provider.ensureCalls, []);
+  assert.deepEqual(provider.createCalls, []);
+});

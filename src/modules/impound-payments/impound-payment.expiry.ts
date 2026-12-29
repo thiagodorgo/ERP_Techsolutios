@@ -59,7 +59,22 @@ export async function runImpoundPaymentExpiry(deps: ExpiryDeps, tenantId: string
     if (!claimed) continue;
 
     const result = await inspectProvider(deps, claimed);
-    if (result === "cancelled") await underLock((scope) => scope.confirmCancellation(claimed, now));
+    if (result === "cancelled") {
+      await deps.repo.withProcessLock(tenantId, candidate.processId, async scope => {
+        const expiry = scope.expiry;
+        if (!expiry) throw new Error("Impound expiry persistence unavailable.");
+        if (!await expiry.confirmCancellation(claimed, now)) return;
+        // Uma reemissão interrompida pode deixar a baixa para a varredura. SENT
+        // exige cancelar intenção e reserva na mesma transação. O POST com a
+        // chave original ainda pode criar a substituta depois dessa baixa.
+        if (claimed.cancelReason === "cancel" && claimed.provider === "stripe" &&
+            claimed.externalChargeId?.startsWith("cs_") && claimed.updatedBy) {
+          if (!scope.releasePayoutReservation) throw new Error("Reissue reservation persistence unavailable.");
+          await scope.releasePayoutReservation(claimed.id, claimed.updatedBy, now);
+          await scope.checkReissueConstraints?.();
+        }
+      });
+    }
     if (typeof result === "object") await underLock((scope) => scope.recordRecoveredCharge(claimed, result.chargeId));
   }
 }

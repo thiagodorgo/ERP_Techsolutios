@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/payout-reservation-reissue-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita aplicação, rollback, reaplicação e guardas transacionais da migração de baixa."
+}

@@ -16,13 +16,15 @@ import express from "express";
 import { ROLE_PERMISSIONS, type Permission } from "../src/modules/core-saas/permissions/catalog.js";
 import { getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
+import { runImpoundPaymentExpiry } from "../src/modules/impound-payments/impound-payment.expiry.js";
 import { createImpoundPaymentRouter } from "../src/modules/impound-payments/impound-payment.routes.js";
 import {
   createMemoryImpoundPaymentService,
   getMemoryImpoundPaymentRepositoryForTests,
   resetImpoundPaymentRuntimeForTests,
 } from "../src/modules/impound-payments/impound-payment.service.js";
-import { PAYMENT_METHODS, type PaymentConnectionPort } from "../src/modules/impound-payments/impound-payment.types.js";
+import { calculatePayoutPlan } from "../src/modules/payouts/payout-allocation.engine.js";
+import { ImpoundPaymentError, PAYMENT_METHODS, type PaymentConnectionPort } from "../src/modules/impound-payments/impound-payment.types.js";
 import { createMemoryReleaseService, getMemoryReleaseRepositoryForTests, resetReleaseRuntimeForTests } from "../src/modules/release/release.service.js";
 
 // B-PATIO-REC-01 F3 — rotas da cobrança on-line, a permissão `charging:online_payment` e a allowlist do DTO. Ambiente [SB].
@@ -174,31 +176,95 @@ test("T-DOM-13 · operator não gera cobrança on-line: 403 permission_required"
   });
 });
 
-test("T-04 · POST reissue recusa PaymentIntent, retoma Checkout e devolve a nova no replay", async () => {
+test("T-04 · G-01 · POST reissue retoma a confirmação tardia e devolve a nova no replay", async (t) => {
   resetAll();
   const tenantId = randomUUID();
   const processId = await processInRelease(tenantId);
   const connectionId = randomUUID();
   let confirmed = false;
+  let providerCalls = 0;
+  let cancelCalls = 0;
+  let rejectReservation = false;
+  let failAfterClaim = false;
+  let failFinalWrite = false;
+  let loseFinalResponse = false;
+  let confirmLate!: () => void;
+  const lateReply = new Promise<void>(resolve => { confirmLate = resolve; });
+  let replyDelivered!: () => void;
+  const providerFinished = new Promise<void>(resolve => { replyDelivered = resolve; });
+  const repo = getMemoryImpoundPaymentRepositoryForTests();
+  const lock = repo.withProcessLock;
+  const withProcessLock = lock.bind(repo);
+  repo.withProcessLock = async (tenant, process, work) => {
+    const result = await withProcessLock(tenant, process, scope => {
+      let validating = false;
+      return work({
+        ...scope,
+        validateReissue: async validate => {
+          validating = true;
+          try {
+            await scope.validateReissue!(validate);
+          } finally {
+            validating = false;
+          }
+        },
+        checkReissueConstraints: async () => {
+          if (rejectReservation || (failFinalWrite && !validating)) throw new ImpoundPaymentError(500, "INTERNAL_SERVER_ERROR", "unknown_error", "Unexpected error.");
+        },
+      });
+    });
+    if (failAfterClaim && result && typeof result === "object" && "port" in result) {
+      throw new ImpoundPaymentError(500, "INTERNAL_SERVER_ERROR", "unknown_error", "Unexpected error.");
+    }
+    if (loseFinalResponse && result && typeof result === "object" && "id" in result) {
+      throw new ImpoundPaymentError(500, "INTERNAL_SERVER_ERROR", "unknown_error", "Unexpected error.");
+    }
+    return result;
+  };
+  t.after(() => { repo.withProcessLock = lock; });
   const service = createMemoryImpoundPaymentService({
     gate: OPEN,
     connections: { resolve: async () => ({ ok: true, provider: "stripe", methods: PAYMENT_METHODS,
       account: { scope: "organization", connectionId, ownerTenantId: tenantId } }) },
+    ledgerInputs: {
+      resolve: async ({ yardId, serviceDueCents, at }) => ({
+        ok: true,
+        payout: { yardActive: true, rule: null, plan: calculatePayoutPlan({
+          serviceDueCents: BigInt(serviceDueCents), gatewayFeeCents: 0n, invoiceRate: "20", municipalRate: "0",
+          platformMarginRate: "0", yardActive: true, profileShares: [], rule: null,
+        }) },
+        value: {
+          yardId, serviceDueCents, chargeBusinessAt: at, platformMarginPercentage: "0",
+          yardAmountCents: serviceDueCents * 0.8, managerAmountCents: serviceDueCents * 0.2,
+          yardRecipientRef: "yard:server", managerRecipientRef: "manager:server",
+          tariff: { id: randomUUID(), provider: "stripe", currency: "BRL", paymentMethod: "pix",
+            cardRegion: "not_applicable", installmentCount: 0, fixedFeeCents: 100,
+            percentageRateMicros: 0, calculationRule: "gross_up_minimum_net_v1",
+            effectiveFrom: new Date("2026-01-01"), createdAt: new Date("2026-01-01"), createdBy: null },
+        },
+      }),
+    },
     resolveCancellation: async () => ({
       getCharge: async () => {
-        if (!confirmed) throw new Error("timeout");
-        return { status: "cancelled", paidCents: 0, raw: {} };
+        providerCalls += 1;
+        return { status: confirmed ? "cancelled" : "pending", paidCents: 0, raw: {} };
       },
-      cancelCharge: async chargeId => ({ chargeId, status: "cancelled" }),
+      cancelCharge: async chargeId => {
+        providerCalls += 1;
+        cancelCalls += 1;
+        await lateReply;
+        confirmed = true;
+        replyDelivered();
+        return { chargeId, status: "cancelled" };
+      },
     }),
   });
   await withCustomApp(service, async baseUrl => {
     const path = `/api/v1/impound-processes/${processId}/online-payment`;
     const auth = headers(tenantId, "manager");
-    const body = { payerName: "Maria da Silva", payerDocument: CPF };
+    const body = { payerName: "Maria da Silva", payerDocument: CPF, methods: ["pix"] };
     const created = await call(baseUrl, path, { method: "POST", headers: auth, body });
     assert.equal(created.status, 202);
-    const repo = getMemoryImpoundPaymentRepositoryForTests();
     const prior = { ...repo.allIntentsForTests()[0]!, externalChargeId: "pi_test" };
     repo.seedIntentForTests(prior);
     const send = () => call(baseUrl, path + "/reissue", { method: "POST", headers: auth,
@@ -206,16 +272,126 @@ test("T-04 · POST reissue recusa PaymentIntent, retoma Checkout e devolve a nov
     assert.equal((await send()).status, 409);
     assert.deepEqual(repo.allIntentsForTests(), [prior]);
 
-    const checkout = { ...prior, externalChargeId: "cs_test" };
+    const checkout = {
+      ...prior, externalChargeId: "cs_test", payUrl: "https://checkout.example.invalid/fixture", pixCopyPaste: "old-pix",
+    };
     repo.seedIntentForTests(checkout);
+    const before = () => ({
+      intents: structuredClone(repo.allIntentsForTests()), refs: repo.allRefsForTests(),
+      outbox: [...repo.outboxForTests()], reservations: repo.payoutReservationsForTests(),
+    });
+    const readInstructions = async () => {
+      const response = await call(baseUrl, path, { headers: auth });
+      assert.equal(response.status, 200);
+      const { intent } = response.body.data as { intent: { status: string; payUrl: string | null; pixCopyPaste: string | null } };
+      return [intent.status, intent.payUrl, intent.pixCopyPaste];
+    };
+    assert.deepEqual(await readInstructions(), ["pending", checkout.payUrl, checkout.pixCopyPaste]);
+    const original = before();
+    rejectReservation = true;
+    assert.equal((await send()).status, 500);
+    assert.deepEqual(before(), original);
+    assert.equal(providerCalls, 0, "a reserva inválida impede toda chamada ao provedor");
+
+    rejectReservation = false;
+    repo.seedIntentForTests({ ...checkout, paidCents: 100 });
     assert.equal((await send()).status, 409);
-    assert.deepEqual(repo.allIntentsForTests(), [checkout], "a falha da primeira leitura precede o pedido de cancelamento");
-    confirmed = true;
-    const result = await send();
+    assert.equal(providerCalls, 0, "pagamento confirmado localmente impede toda chamada");
+    repo.seedIntentForTests(checkout);
+
+    failAfterClaim = true;
+    assert.equal((await send()).status, 500);
+    failAfterClaim = false;
+    assert.equal(cancelCalls, 0);
+    const waiting = before();
+    const [originalIntent] = original.intents;
+    const [waitingIntent] = waiting.intents;
+    assert.ok(originalIntent && waitingIntent);
+    assert.ok(waitingIntent.updatedAt >= originalIntent.updatedAt);
+    assert.deepEqual(waiting, {
+      ...original,
+      intents: [{
+        ...originalIntent, status: "cancel_requested", cancelReason: "cancel",
+        updatedBy: auth["x-user-id"], updatedAt: waitingIntent.updatedAt,
+      }],
+    });
+    assert.deepEqual(await readInstructions(), ["cancel_requested", null, null]);
+    const competingCharge = await call(baseUrl, path, { method: "POST", headers: auth, body });
+    assert.equal(competingCharge.status, 409);
+    assert.equal((competingCharge.body.error as { reason?: string }).reason, "payment_already_pending");
+    assert.deepEqual(before(), waiting);
+
+    try {
+      assert.equal((await send()).status, 409);
+      assert.equal(cancelCalls, 1);
+      assert.equal(confirmed, false);
+      assert.deepEqual(before(), waiting, "o timeout conserva apenas o pedido durável");
+    } finally {
+      confirmLate();
+      await providerFinished;
+    }
+    assert.equal(confirmed, true);
+    assert.equal(repo.allIntentsForTests()[0]?.status, "cancel_requested");
+
+    failFinalWrite = true;
+    assert.equal((await send()).status, 500);
+    failFinalWrite = false;
+    assert.deepEqual(before(), waiting, "a queda no tx final não troca reserva, ref ou fila");
+
+    // A varredura também consegue concluir a baixa existente se a rota não voltar.
+    await runImpoundPaymentExpiry({
+      repo,
+      resolvePort: async () => ({
+        getCharge: async () => ({ status: "cancelled", paidCents: 0, raw: {} }),
+        cancelCharge: async () => { throw new Error("Checkout já expirado"); },
+      }),
+    }, tenantId, new Date(waiting.intents[0]!.updatedAt.getTime() + 5 * 60_000));
+    assert.equal(repo.allIntentsForTests()[0]?.status, "cancelled");
+    assert.equal(repo.payoutReservationsForTests()[0]?.[1].cancellation?.reason, "reissue");
+    assert.equal(repo.outboxForTests().length, 1);
+
+    loseFinalResponse = true;
+    assert.equal((await send()).status, 500);
+    loseFinalResponse = false;
+    const callsAtCommit = providerCalls;
+    const [result, replay] = await Promise.all([send(), send()]);
     assert.equal(result.status, 202);
-    assert.deepEqual((await send()).body, result.body);
-    assert.deepEqual(repo.allIntentsForTests().map(row => row.status), ["cancelled", "pending"]);
+    assert.equal(replay.status, 202);
+    assert.deepEqual(replay.body, result.body);
+    const [oldIntent, newIntent] = repo.allIntentsForTests();
+    assert.deepEqual([oldIntent?.status, newIntent?.status], ["cancelled", "pending"]);
+    assert.deepEqual(repo.payoutReservationsForTests().map(([id, row]) => [id, row.cancellation?.reason]), [
+      [oldIntent!.id, "reissue"], [newIntent!.id, undefined],
+    ]);
+    assert.deepEqual(repo.outboxForTests().map(line => line.intentId), [oldIntent!.id, newIntent!.id]);
+    assert.equal(cancelCalls, 1, "a confirmação tardia não dispara outro POST de cancelamento");
+    assert.equal(providerCalls, callsAtCommit, "o replay usa a intenção nova sem acessar o provedor");
+
   });
+});
+
+test("T-12 · o POST recusa dados que só o servidor pode decidir", async () => {
+  resetAll();
+  const tenantId = randomUUID();
+  const processId = await processInRelease(tenantId);
+  const service = createMemoryImpoundPaymentService({ connections: ownPort, gate: OPEN });
+  const repo = getMemoryImpoundPaymentRepositoryForTests();
+  await withCustomApp(service, async baseUrl => {
+    for (const field of ["tenantId", "split", "percentage", "account", "destination", "ruleId", "providerFeeCents", "platformMarginCents"]) {
+      const response = await call(baseUrl, `/api/v1/impound-processes/${processId}/online-payment`, {
+        method: "POST", headers: headers(tenantId, "manager"),
+        body: { payerName: "Maria", payerDocument: CPF, methods: ["pix"], [field]: 1 },
+      });
+      const blockedByPaymentBoundary = field === "split";
+      assert.equal(response.status, blockedByPaymentBoundary ? 422 : 400, field);
+      assert.equal((response.body.error as { reason?: string }).reason,
+        blockedByPaymentBoundary ? "grouped_multimeans_historical_only" : "unknown_field", field);
+    }
+  });
+  assert.deepEqual(repo.allIntentsForTests(), []);
+  assert.deepEqual(repo.allRefsForTests(), []);
+  assert.deepEqual(repo.outboxForTests(), []);
+  assert.deepEqual(repo.payoutReservationsForTests(), []);
 });
 
 test("T-04 · reemissão exige a permissão da emissão antes de avaliar o corpo", async () => {

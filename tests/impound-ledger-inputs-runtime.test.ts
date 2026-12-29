@@ -1,0 +1,166 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { Prisma } from "@prisma/client";
+import { createPrismaImpoundLedgerInputs } from "../src/modules/impound-payments/impound-payment-ledger-inputs.prisma.js";
+import { buildLedgerSnapshot } from "../src/modules/impound-payments/impound-payment-ledger.service.js";
+
+test("T-REISSUE-RUNTIME · Pix usa tarifa vigente e compõe os dois livros", async () => {
+  const at = new Date("2026-12-29T08:00:00Z");
+  const request = { tenantId: "org", processId: "process", yardId: "yard", serviceDueCents: 10_000, method: "pix", at } as const;
+  const tx = {
+    yard: { findFirst: async () => ({ active: true }) },
+    payoutRule: { findMany: async () => [] },
+    tenantPayoutSetting: { findMany: async () => [{ id: "tax", invoice_tax_rate: 20, municipal_tax_rate: 0, valid_from: at, valid_to: null }] },
+    yardPayoutTaxSetting: { findMany: async () => [] },
+    payoutPlatformMarginRule: { findMany: async () => [{ id: "margin", status: "ACTIVE", version: 1, percentage: 1,
+      effective_from: at, effective_to: null, contract_approved_at: at }] },
+    payoutRecipient: { findMany: async () => [
+      { id: "manager", kind: "ORGANIZATION", status: "ACTIVE", payment_account_ref: "manager-account", account_confirmed_at: at },
+      { id: "platform", kind: "PLATFORM", status: "ACTIVE", payment_account_ref: null, account_confirmed_at: null },
+    ] },
+  };
+  let tariffReads = 0;
+  const client = {
+    ...tx,
+    billingProviderTariff: {
+      findFirst: async (query: { where: Record<string, unknown> }) => {
+        tariffReads += 1;
+        assert.deepEqual(query.where, { provider: "stripe", currency: "BRL", payment_method: "pix",
+          card_region: "not_applicable", installment_count: 0, effective_from: { lte: at } });
+        return { id: "tariff", payment_method: "pix", card_region: "not_applicable", installment_count: 0,
+          fixed_fee_cents: 250, percentage_rate_micros: 0, effective_from: at, created_at: at, created_by: null };
+      },
+    },
+  } as unknown as Prisma.TransactionClient;
+  const port = createPrismaImpoundLedgerInputs(client);
+  const result = await port.resolve(request);
+  assert.ok(result.ok && result.payout, JSON.stringify(result.ok ? { ok: result.ok } : result));
+  assert.equal(tariffReads, 1);
+  assert.deepEqual(await port.resolve({ ...request, method: "credit_card" }),
+    { ok: false, reason: "provider_tariff_dimensions_unresolved" });
+  assert.equal(tariffReads, 1);
+  assert.equal(result.payout.plan.gatewayFeeCents, 0n);
+  assert.equal(result.payout.plan.platformMarginCents, 100n);
+  assert.equal(result.payout.plan.grossCents, 10_100n);
+  assert.equal(result.payout.plan.holds[0]?.amountCents, 8_000n);
+  const charge = buildLedgerSnapshot({
+    ...result.value, tenantId: "org", intentId: "intent", operation: "charge:pix", createdBy: null,
+  });
+  assert.deepEqual([charge.amountCents, charge.providerFeeCents, charge.platformMarginCents], [10_350, 250, 100]);
+  assert.deepEqual(charge.parts.map(part => [part.kind, part.amountCents]), [
+    ["YARD", 8_000], ["MANAGER", 2_000], ["PLATFORM_MARGIN", 100],
+  ]);
+});
+
+type Account = { confirmed?: boolean; tenantId?: string; yardId?: string; kind?: string };
+const AT = new Date("2026-12-29T08:00:00Z");
+const accountRow = (id: string, options: Account = {}) => ({
+  id, tenant_id: options.tenantId ?? "org", yard_id: options.yardId ?? "yard", kind: options.kind ?? "YARD", status: "ACTIVE",
+  payment_account_ref: options.confirmed === false ? null : `${id}-account`, account_confirmed_at: options.confirmed === false ? null : AT,
+});
+
+/** Composição real (porta Prisma + motor + livro da cobrança); só as leituras do banco são de mentira. */
+async function compose(input: {
+  taxRate?: number;
+  direct?: { percentage: string; recipient?: Account | null };
+  shares?: { id: string; percentage: string; account?: Account }[];
+  destinations?: ReturnType<typeof accountRow>[];
+}) {
+  const decimal = (value: string) => ({ toFixed: (digits: number) => Number(value).toFixed(digits), toString: () => value });
+  const rule = input.direct || input.shares ? [{
+    id: "rule", tenant_id: "org", yard_id: "yard", scope: "YARD", status: "ACTIVE", version: 3, reason: "r",
+    profile_id: input.shares ? "profile" : null, recipient_id: input.direct ? "direct" : null,
+    percentage: input.direct ? decimal(input.direct.percentage) : null, effective_from: AT, effective_to: null,
+    created_by: "u", updated_by: "u", created_at: AT, updated_at: AT,
+  }] : [];
+  const client = {
+    yard: { findFirst: async () => ({ active: true }) },
+    payoutRule: { findMany: async () => rule },
+    tenantPayoutSetting: { findMany: async () => [{ id: "tax", invoice_tax_rate: input.taxRate ?? 20, municipal_tax_rate: 0, valid_from: AT, valid_to: null }] },
+    yardPayoutTaxSetting: { findMany: async () => [] },
+    payoutPlatformMarginRule: { findMany: async () => [{ id: "margin", status: "ACTIVE", version: 1, percentage: 1,
+      effective_from: AT, effective_to: null, contract_approved_at: AT }] },
+    payoutRecipient: {
+      findMany: async () => input.destinations ?? [
+        { ...accountRow("manager"), kind: "ORGANIZATION" }, { ...accountRow("platform", { confirmed: false }), kind: "PLATFORM" },
+      ],
+      findFirst: async (query: { where: unknown }) => {
+        assert.deepEqual(query.where, { tenant_id: "org", yard_id: "yard", id: "direct", kind: "YARD" });
+        return input.direct?.recipient === null ? null : accountRow("direct", input.direct?.recipient);
+      },
+    },
+    yardPayoutProfile: { findFirst: async (query: { where: unknown }) => {
+      assert.deepEqual(query.where, { tenant_id: "org", yard_id: "yard", id: "profile", receipt_mode: "PLATFORM_ACCOUNT", version: { gt: 0 } });
+      return { id: "profile", version: 2, shares: (input.shares ?? []).map((share, index) => ({
+        recipient_id: share.id, percentage: decimal(share.percentage), entered_profile_at: AT, entry_seq: index + 1,
+        recipient: accountRow(share.id, share.account),
+      })) };
+    } },
+    billingProviderTariff: { findFirst: async () => ({ id: "tariff", payment_method: "pix", card_region: "not_applicable", installment_count: 0,
+      fixed_fee_cents: 250, percentage_rate_micros: 0, effective_from: AT, created_at: AT, created_by: null }) },
+  } as unknown as Prisma.TransactionClient;
+  const result = await createPrismaImpoundLedgerInputs(client).resolve({
+    tenantId: "org", processId: "process", yardId: "yard", serviceDueCents: 10_000, method: "pix", at: AT,
+  } as never);
+  if (!result.ok) return { reason: result.reason };
+  const ledger = buildLedgerSnapshot({ ...result.value, tenantId: "org", intentId: "intent", operation: "charge:pix", createdBy: null });
+  const { allocations, holds } = result.payout!.plan;
+  return {
+    rule: result.payout!.rule,
+    allocations: allocations.map((part) => [part.kind, part.recipientId ?? null, part.amountCents]),
+    holds: holds.map((hold) => [hold.dueRecipientId, hold.amountCents, hold.reason]),
+    ledger: ledger.parts.map((part) => [part.kind, part.amountCents]),
+    charged: ledger.amountCents,
+  };
+}
+
+test("T-02B-DIRETA · regra direta leva 60% da base ao pátio, e os dois livros têm as mesmas partes", async () => {
+  assert.deepEqual(await compose({ direct: { percentage: "60" } }), {
+    rule: { id: "rule", profileId: undefined },
+    allocations: [["RULE", "direct", 4_800n], ["RESIDUAL", null, 5_200n], ["PLATFORM_MARGIN", null, 100n]],
+    holds: [],
+    ledger: [["YARD", 4_800], ["MANAGER", 5_200], ["PLATFORM_MARGIN", 100]],
+    charged: 10_350,
+  });
+  const waiting = await compose({ direct: { percentage: "60", recipient: { confirmed: false } } });
+  assert.deepEqual([waiting.allocations, waiting.holds, waiting.ledger], [
+    [["RESIDUAL", null, 2_000n], ["PLATFORM_MARGIN", null, 100n]],
+    [["direct", 8_000n, "PENDING_ACCOUNT"]],
+    [["YARD", 8_000], ["MANAGER", 2_000], ["PLATFORM_MARGIN", 100]],
+  ], "sem conta confirmada, a base inteira fica retida em nome do pátio");
+});
+
+test("T-02B-EXTREMOS · pátio 100% e gestora 100% fecham o total sem criar centavo", async () => {
+  const all = await compose({ taxRate: 0, direct: { percentage: "100" } });
+  assert.deepEqual([all.allocations, all.charged], [
+    [["RULE", "direct", 10_000n], ["RESIDUAL", null, 0n], ["PLATFORM_MARGIN", null, 100n]], 10_350,
+  ]);
+  const none = await compose({ taxRate: 0, direct: { percentage: "0" } });
+  assert.deepEqual([none.allocations, none.holds, none.charged], [
+    [["RULE", "direct", 0n], ["RESIDUAL", null, 10_000n], ["PLATFORM_MARGIN", null, 100n]], [], 10_350,
+  ], "0% confirmado é regra, não ausência de regra");
+});
+
+test("T-02B-PERFIL · o perfil divide por recebedor; a parte sem conta fica retida só para o dono dela", async () => {
+  assert.deepEqual(await compose({ shares: [{ id: "a", percentage: "60" }, { id: "b", percentage: "40", account: { confirmed: false } }] }), {
+    rule: { id: "rule", profileId: "profile" },
+    allocations: [["RULE", "a", 4_800n], ["RESIDUAL", null, 2_000n], ["PLATFORM_MARGIN", null, 100n]],
+    holds: [["b", 3_200n, "PENDING_ACCOUNT"]],
+    ledger: [["YARD", 8_000], ["MANAGER", 2_000], ["PLATFORM_MARGIN", 100]],
+    charged: 10_350,
+  });
+  assert.deepEqual(await compose({ shares: [{ id: "a", percentage: "60" }, { id: "b", percentage: "39.999999" }] }),
+    { reason: "payout_profile_shares_not_100" }, "perfil que não soma 100% recusa");
+});
+
+test("T-02B-DESTINO · recebedor de outra organização, de outro pátio ou que não é pátio recusa antes da cobrança", async () => {
+  for (const account of [{ tenantId: "outra" }, { yardId: "outro" }, { kind: "ORGANIZATION" }] satisfies Account[]) {
+    assert.deepEqual(await compose({ shares: [{ id: "a", percentage: "100", account }] }), { reason: "recipient_resolution_failed" }, JSON.stringify(account));
+  }
+  assert.deepEqual(await compose({ direct: { percentage: "60", recipient: null } }), { reason: "recipient_resolution_failed" });
+  const manager = { ...accountRow("manager"), kind: "ORGANIZATION" };
+  const platform = { ...accountRow("platform", { confirmed: false }), kind: "PLATFORM" };
+  assert.deepEqual(await compose({ destinations: [platform] }), { reason: "recipient_resolution_failed" }, "sem conta da gestora");
+  assert.deepEqual(await compose({ destinations: [{ ...manager, account_confirmed_at: null }, platform] }), { reason: "recipient_resolution_failed" });
+  assert.deepEqual(await compose({ destinations: [manager] }), { reason: "recipient_resolution_failed" }, "margem sem destino da plataforma");
+});

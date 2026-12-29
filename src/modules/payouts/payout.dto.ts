@@ -33,6 +33,7 @@ export function toPayoutRuleViewDto(rule: PayoutRuleView) {
     ...toPayoutRuleDto(rule),
     shares: rule.shares.map(({ recipientId, recipientName, percentage }) => ({ recipientId, recipientName, percentage })),
     ...(rule.scope === "YARD_ITEM" ? { priceSheetItemName: rule.priceSheetItemName ?? null, vehicleCategory: rule.vehicleCategory ?? null } : {}),
+    ...(rule.pendingReason ? { pendingReason: rule.pendingReason, confirmable: rule.pendingReason !== "active_rule_exists" } : {}),
   };
 }
 

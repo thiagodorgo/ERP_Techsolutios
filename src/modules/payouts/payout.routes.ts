@@ -5,7 +5,7 @@ import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { YardError } from "../yard/yard.types.js";
 import { rejectPlatformIdentities } from "./payout-platform-identity.js";
-import { PayoutLedgerController, type PayoutLedgerResolver } from "./payout-ledger.controller.js";
+import { PayoutLedgerController, type PayoutLedgerResolver, type PayoutReconciliationResolver } from "./payout-ledger.controller.js";
 import { PayoutController, type PayoutServiceResolver } from "./payout.controller.js";
 import { PayoutError } from "./payout.types.js";
 
@@ -15,10 +15,11 @@ export function createPayoutRouter(
   resolvePayout?: PayoutServiceResolver,
   resolveLedger?: PayoutLedgerResolver,
   resolveAuthorization?: PersistentAuthorizationResolver,
+  resolveReconciliation?: PayoutReconciliationResolver,
 ): Router {
   const router = Router();
   const controller = new PayoutController(resolvePayout);
-  const ledger = new PayoutLedgerController(resolveLedger);
+  const ledger = new PayoutLedgerController(resolveLedger, resolveReconciliation);
   // A pilha é limitada ao prefixo desta superfície: não intercepta outras rotas da API.
   router.use("/payouts/yards/:yardId", tenantContextMiddleware, createPersistentRbacContextMiddleware(), rejectPlatformIdentities);
   function handler(action: (request: Request) => Promise<unknown>, status = 200) {
@@ -50,6 +51,7 @@ export function createPayoutRouter(
   ];
   router.get("/payouts", ...ledgerAccess, handler((request) => ledger.list(request)));
   router.get("/payouts/summary", ...ledgerAccess, handler((request) => ledger.summary(request)));
+  router.get("/payouts/reconciliation/:intentId", ...ledgerAccess, handler((request) => ledger.reconciliation(request)));
   router.get("/payouts/:payoutId", ...ledgerAccess, handler((request) => ledger.get(request)));
   return router;
 }

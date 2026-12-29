@@ -675,6 +675,12 @@
   "GET /api/v1/legacy-archive/media-counters": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/legacy-archive/payouts": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/legacy-archive/payouts/:groupId": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/legacy-archive/processes/:processId/inspections": {
     "classe": "NAO-ALCANCADA"
   },
@@ -902,6 +908,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/payouts/:payoutId": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/payouts/reconciliation/:intentId": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/payouts/summary": {

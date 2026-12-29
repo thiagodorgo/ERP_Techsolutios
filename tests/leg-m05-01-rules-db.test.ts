@@ -390,7 +390,8 @@ if (!connectionString) {
           assert.equal(
             normalizeDefinition(checks[0]?.definition),
             normalizeDefinition(
-              "CHECK (status <> 'ACTIVE'::text OR payment_account_ref IS NOT NULL AND account_confirmed_at IS NOT NULL)",
+              "CHECK (kind = 'PLATFORM'::text AND payment_account_ref IS NULL AND account_confirmed_at IS NULL " +
+              "OR kind <> 'PLATFORM'::text AND (status <> 'ACTIVE'::text OR payment_account_ref IS NOT NULL AND account_confirmed_at IS NOT NULL))",
             ),
           );
           const triggerRows = await admin.$queryRaw<

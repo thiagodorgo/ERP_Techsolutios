@@ -65,6 +65,7 @@
     "GET /api/v1/maintenance-orders/:id/payable": {"classe": "PATIO"},
     "GET /api/v1/payouts": {"classe": "PATIO"},
     "GET /api/v1/payouts/:payoutId": {"classe": "PATIO"},
+    "GET /api/v1/payouts/reconciliation/:intentId": {"classe": "PATIO"},
     "GET /api/v1/payouts/summary": {"classe": "PATIO"},
     "GET /api/v1/professional-statements": {"classe": "OUTRO_DONO", "bloco": "B-SEG-USUARIO-ALVO"},
     "GET /api/v1/professional-statements/:groupId": {"classe": "OUTRO_DONO", "bloco": "B-SEG-USUARIO-ALVO"},

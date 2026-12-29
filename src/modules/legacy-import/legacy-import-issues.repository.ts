@@ -67,7 +67,7 @@ export class LegacyImportIssueRepositoryError extends Error {
     | "permission_review_not_applicable"
     | "money_unexplained_cannot_be_accepted"
     | "payouts_reconcile_required"
-    | "test_recipient_decision_pending"
+    | "test_recipient_archive_proof_required"
     | "payout_profile_missing"
     | "payout_profile_yard_unresolved") {
     super(reason);
@@ -98,6 +98,5 @@ export async function assertLegacyImportIssuePayoutGate(
   const requiresProfile = PAYOUT_PROFILE_GATED_ISSUE_CODES.includes(issueCode);
   if (!requiresProfile && !PAYOUT_PERMISSION_GATED_ISSUE_CODES.includes(issueCode)) return;
   if (!canReconcilePayouts) throw new LegacyImportIssueRepositoryError("payouts_reconcile_required");
-  if (issueCode === "M05_E02") throw new LegacyImportIssueRepositoryError("test_recipient_decision_pending");
   if (requiresProfile && !(await hasValidActiveProfile())) throw new LegacyImportIssueRepositoryError("payout_profile_missing");
 }

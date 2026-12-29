@@ -1,0 +1,187 @@
+import "dotenv/config";
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test, { after, before } from "node:test";
+import { createPrismaClient } from "../src/database/pg-connection.js";
+import { RlsUserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
+import { PrismaLegacyArchiveReadRepository } from "../src/modules/legacy-archive/legacy-archive-prisma.repository.js";
+import { parseLegacyArchiveListInput } from "../src/modules/legacy-archive/legacy-archive.validators.js";
+import { RlsPrismaLegacyPayoutHistoryRepository } from "../src/modules/legacy-archive/legacy-payout-history.repository.js";
+import { LegacyPayoutHistoryService } from "../src/modules/legacy-archive/legacy-payout-history.service.js";
+import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
+
+// B-LEG-M05-04a — a união das linhas antigas do repasse no PostgreSQL, sob papel sem bypass de RLS. Só dado sintético.
+
+const connectionString = process.env.DATABASE_URL;
+assert.ok(connectionString, "DATABASE_URL é obrigatória em backend-postgres");
+const admin = createPrismaClient(connectionString);
+const SYSTEM = "patio_legacy";
+let role: EphemeralRole;
+
+before(async () => {
+  role = await createEphemeralRole(admin, connectionString, createPrismaClient);
+});
+
+after(async () => {
+  try { await role?.drop(); } finally { await admin.$disconnect(); }
+});
+
+type LineOptions = {
+  readonly transaction?: string | null; readonly yardId?: string; readonly vehicle?: string; readonly paidAt?: string; readonly recordClass?: string; readonly status?: string;
+  readonly money?: boolean;
+};
+
+async function seedOrganization() {
+  const slug = `payout-history-${randomUUID()}`;
+  const { id: tenantId } = await admin.tenant.create({ data: { name: slug, slug } });
+  const { id: userId } = await admin.user.create({ data: { tenant_id: tenantId, name: "Financeiro", email: `${tenantId}@example.invalid` } });
+  const branchId = await insertFilialSql(admin, tenantId);
+  const { id: batchId } = await admin.legacyImportBatch.create({ data: {
+    tenant_id: tenantId, source_snapshot: slug, extractor_version: "1", transformer_version: "1", dictionary_version: "1", scope: "finance",
+  } });
+  const yard = async (name: string) => (await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name, address: "Rua 1", timezone: "America/Sao_Paulo" } })).id;
+  const map = (source_table: string, source_key: string, target_model: string, target_id: string) => admin.legacyRecordMap.create({ data: {
+    tenant_id: tenantId, source_system: SYSTEM, source_table, source_key, source_key_normalized: source_key, target_model, target_id, relation_type: "1:1", import_batch_id: batchId,
+  } });
+  const record = async (source_table: string, source_key: string, payload: Record<string, string | null>, record_class: string) => {
+    const { id } = await admin.historicalRecord.create({ data: {
+      tenant_id: tenantId, source_system: SYSTEM, source_table, source_key, record_class, period_state: "closed", payload, payload_schema_version: "legacy@1", import_batch_id: batchId,
+    } });
+    await map(source_table, source_key, "HistoricalRecord", id);
+    return id;
+  };
+  /** Uma linha antiga como a carga a grava: colunas gerais num registro, as de dinheiro no outro, e o pátio ligado ao de dinheiro. */
+  const line = async (ccId: string, person: string, balance: string, options: LineOptions = {}) => {
+    const recordClass = options.recordClass ?? "historical";
+    const id = await record("conta_corrente", ccId, {
+      cc_id: ccId, cc_tipo_pessoa: person, cc_status_nome: options.status ?? "Quitado", cc_docto: options.vehicle ?? null,
+      cc_idtransaction: options.transaction === undefined ? "tx-1" : options.transaction,
+    }, recordClass);
+    if (options.money === false) return id;
+    const moneyId = await record("m04fin__conta_corrente", ccId, {
+      cc_valor: "100.00", cc_saldo: balance, cc_plataforma: "1.99", cc_impostos: "14.52", cc_municipio: "5.00", cc_emissao: "2025-03-01", cc_vencto: "2025-03-05",
+      cc_pagto: options.paidAt ?? "2025-03-04",
+    }, recordClass);
+    if (options.yardId) await admin.historicalLink.create({ data: {
+      tenant_id: tenantId, historical_record_id: moneyId, target_entity_type: "Yard", target_entity_id: options.yardId, relation: "record_yard", match_confidence: "exact",
+      import_batch_id: batchId,
+    } });
+    return id;
+  };
+  const pair = async (first: number, options: LineOptions = {}, balances: readonly [string, string] = ["62.38", "21.11"]) => {
+    const ids = [await line(String(first), "Pátio", balances[0], options), await line(String(first + 1), "Gestor", balances[1], options)];
+    return ids.sort()[0]!;
+  };
+  const grant = (scope: { scope_type: "ORGANIZATION" } | { scope_type: "YARD"; yard_id: string }) => admin.userAccessScope.create({ data: {
+    tenant_id: tenantId, user_id: userId, created_by: userId, updated_by: userId, ...scope,
+  } });
+  return { tenantId, userId, actor: { tenantId, userId } as never, yard, map, line, pair, grant };
+}
+
+const service = () => new LegacyPayoutHistoryService(new RlsPrismaLegacyPayoutHistoryRepository(role.client), new RlsUserAccessScopeRepository(role.client));
+
+test("T-13/T-15: a mesma transação antiga em duas organizações não se mistura, nem aparece na terceira, e a leitura não muda o banco", async () => {
+  const [a, b, c] = [await seedOrganization(), await seedOrganization(), await seedOrganization()];
+  for (const org of [a, b, c]) await org.grant({ scope_type: "ORGANIZATION" });
+  const processId = randomUUID();
+  await a.map("veiculos", "77", "ImpoundProcess", processId);
+  const inA = await a.pair(901, { vehicle: "77" });
+  const inB = await b.pair(901, {}, ["40.00", "30.00"]);
+  const count = () => Promise.all([admin.historicalRecord.count({ where: { tenant_id: { in: [a.tenantId, b.tenantId] } } }), admin.legacyRecordMap.count({ where: { tenant_id: { in: [a.tenantId, b.tenantId] } } })]);
+  const before = await count();
+
+  const listA = await service().list(a.actor, { limit: 50 });
+  assert.deepEqual([listA.total, listA.nextCursor, listA.groups.map(({ id }) => id)], [1, null, [inA]]);
+  const [group] = listA.groups;
+  assert.deepEqual([group!.processId, group!.date, group!.amountCents, group!.taxCents, group!.municipalTaxCents, group!.incomplete], [processId, "2025-03-04", 10_000, 1_452, 500, false]);
+  assert.deepEqual(group!.parts.map(({ role: part, balanceCents }) => [part, balanceCents]), [["yard", 6_238], ["manager", 2_111]]);
+  assert.deepEqual((await service().list(b.actor, { limit: 50 })).groups.map((item) => [item.id, item.processId, item.parts.map(({ balanceCents }) => balanceCents)]), [[inB, null, [4_000, 3_000]]]);
+  assert.deepEqual(await service().list(c.actor, { limit: 50 }), { groups: [], total: 0, nextCursor: null });
+  assert.deepEqual(await service().get(a.actor, inA), group);
+  await assert.rejects(service().get(a.actor, inB), { statusCode: 404 });
+  await assert.rejects(service().get(a.actor, randomUUID()), { statusCode: 404 });
+  assert.deepEqual(await count(), before);
+});
+
+test("T-14: cada consulta do repositório só devolve a organização pedida, mesmo com o identificador da outra", async () => {
+  const [a, b] = [await seedOrganization(), await seedOrganization()];
+  await a.pair(901);
+  const inB = await b.pair(901);
+  // Conexão administradora de propósito: sem a política do banco, só o predicado da consulta separa as organizações.
+  for (const client of [role.client, admin]) {
+    const reader = new RlsPrismaLegacyPayoutHistoryRepository(client);
+    const [own] = await reader.listCandidates(a.tenantId, {});
+    assert.equal((await reader.listCandidates(a.tenantId, {})).length, 1);
+    assert.equal(await reader.findCandidate(a.tenantId, inB), null);
+    const parts = await reader.listPartsForGroups(a.tenantId, [own!.groupKey]);
+    assert.equal(parts.length, 2);
+    assert.ok(parts.every(({ recordId }) => recordId !== inB));
+  }
+});
+
+test("T-16: quem é de um pátio não vê o outro na lista, no total, no detalhe nem pelo filtro", async () => {
+  const org = await seedOrganization();
+  const [mine, other] = [await org.yard("Pátio Norte"), await org.yard("Pátio Sul")];
+  await org.grant({ scope_type: "YARD", yard_id: mine });
+  const processId = randomUUID();
+  await org.map("veiculos", "88", "ImpoundProcess", processId);
+  const visible = await org.pair(901, { yardId: mine });
+  const hidden = await org.pair(911, { yardId: other, transaction: "tx-2", vehicle: "88" });
+  const unproved = await org.pair(921, { transaction: "tx-3" });
+  // As duas linhas da mesma cobrança em pátios diferentes: nenhum dos dois é provado.
+  await org.line("931", "Pátio", "62.38", { transaction: "tx-4", yardId: mine });
+  await org.line("932", "Gestor", "21.11", { transaction: "tx-4", yardId: other });
+
+  const list = await service().list(org.actor, { limit: 50 });
+  assert.deepEqual([list.groups.map(({ id }) => id), list.total], [[visible], 1]);
+  assert.equal((await service().list(org.actor, { limit: 50, processId })).total, 0);
+  assert.equal((await service().get(org.actor, visible)).id, visible);
+  for (const id of [hidden, unproved]) await assert.rejects(service().get(org.actor, id), { statusCode: 404 });
+});
+
+test("T-17: linha de teste não entra em total nenhum e continua visível no arquivo geral, quando pedida", async () => {
+  const org = await seedOrganization();
+  await org.grant({ scope_type: "ORGANIZATION" });
+  const real = await org.pair(901);
+  const fake = await org.pair(911, { transaction: "tx-2", recordClass: "test" });
+  // Uma linha de teste na mesma transação de uma real não completa nem altera o par.
+  await org.line("921", "Pátio", "1.00", { recordClass: "test" });
+  const list = await service().list(org.actor, { limit: 50 });
+  assert.deepEqual([list.total, list.groups.map(({ id, parts, incomplete }) => [id, parts.length, incomplete])], [1, [[real, 2, false]]]);
+  await assert.rejects(service().get(org.actor, fake), { statusCode: 404 });
+  const archive = new PrismaLegacyArchiveReadRepository(role.client);
+  const page = await archive.list(org.tenantId, parseLegacyArchiveListInput({ screen: "yard", source_table: "conta_corrente", record_class: "test" }), { organizationWide: true, branchIds: [] });
+  assert.equal(page.total, 3);
+});
+
+test("T-05/T-12 no banco: ordem, página, período, situação e linha sem transação ou sem o registro de dinheiro", async () => {
+  const org = await seedOrganization();
+  await org.grant({ scope_type: "ORGANIZATION" });
+  const newest = await org.pair(901, { paidAt: "2025-05-01" });
+  const sameDay = [await org.pair(911, { transaction: "tx-2" }), await org.pair(921, { transaction: "tx-3", status: "Pendente" })].sort();
+  const emptyDate = await org.pair(931, { transaction: "tx-4", paidAt: "0000-00-00" });
+  // Sem transação, cada linha fica sozinha: juntar por valor ou data seria dedução.
+  const loose = [await org.line("941", "Pátio", "62.38", { transaction: "", paidAt: "2025-01-02" }), await org.line("942", "Gestor", "21.11", { transaction: null, paidAt: "2025-01-02" })].sort();
+  const bare = await org.line("951", "Pátio", "0", { transaction: "tx-5", money: false });
+  const expected = [newest, ...sameDay, emptyDate, ...loose, bare];
+
+  const seen: string[] = [];
+  let cursor: { date: string | null; id: string } | undefined;
+  for (let page = 0; page < 10; page += 1) {
+    const { groups, total, nextCursor } = await service().list(org.actor, { limit: 2, cursor });
+    assert.equal(total, expected.length);
+    seen.push(...groups.map(({ id }) => id));
+    if (!nextCursor) break;
+    const last = groups.at(-1)!;
+    cursor = { date: last.date, id: last.id };
+  }
+  assert.deepEqual(seen, expected);
+  const ids = async (filter: { from?: string; to?: string; status?: string }) => (await service().list(org.actor, { limit: 50, ...filter })).groups.map(({ id }) => id);
+  assert.deepEqual(await ids({ from: "2025-03-04", to: "2025-03-04" }), sameDay);
+  assert.equal((await ids({ status: "PENDENTE" })).length, 1);
+  assert.equal((await service().get(org.actor, emptyDate)).date, "2025-03-01", "sem data de quitação vale a de emissão gravada");
+  const withoutMoney = await service().get(org.actor, bare);
+  assert.deepEqual([withoutMoney.date, withoutMoney.incomplete, withoutMoney.amountCents, withoutMoney.parts[0]!.balanceCents], [null, true, null, null]);
+});

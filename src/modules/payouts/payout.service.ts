@@ -368,7 +368,12 @@ export class PayoutService {
   async listDraftRulesMissingVigency(actor: PayoutActor, rawYardId: string): Promise<PayoutRuleView[]> {
     const yardId = requiredUuid(rawYardId, "yardId");
     if (!canAccessScopedResource(await this.actorReach(actor), { yardId })) throw notFound("not_found");
-    return this.repository.describeRules(actor.tenantId, await this.repository.listDraftRulesMissingVigency(actor.tenantId, yardId));
+    const drafts = await this.repository.describeRules(actor.tenantId, await this.repository.listDraftRulesMissingVigency(actor.tenantId, yardId));
+    if (drafts.length === 0) return drafts;
+    const history = await this.repository.listRuleHistory(actor.tenantId, yardId);
+    const scopeOf = (rule: PayoutRule) => JSON.stringify([rule.scope, rule.yardPriceSheetId ?? null, rule.priceSheetItemId ?? null]);
+    const inForce = new Set(history.filter((rule) => rule.status === "ACTIVE").map(scopeOf));
+    return drafts.map((draft) => ({ ...draft, pendingReason: inForce.has(scopeOf(draft)) ? "active_rule_exists" : "awaiting_confirmation" }));
   }
 
   /** Todas as versões da regra do pátio (e dos itens dele), com quem confirmou e por quê. Só leitura. */
