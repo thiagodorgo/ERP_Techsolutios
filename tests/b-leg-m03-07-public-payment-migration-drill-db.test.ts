@@ -96,7 +96,7 @@ test("T-R2-D03 / T-R1-D02: public domain replay and projection on the migrated d
       const account = await tx.financialAccount.create({ data: { tenant_id: tenantId, name: "Pátio" } });
       const [yard] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO yards (tenant_id, branch_id, name, address, financial_account_id)
-        VALUES (${tenantId}::uuid, 'Pátio', 'Rua de teste', ${account.id}::uuid) RETURNING id
+        VALUES (${tenantId}::uuid, ${branchId}::uuid, 'Pátio', 'Rua de teste', ${account.id}::uuid) RETURNING id
       `;
       const [profile] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO jurisdiction_profiles (tenant_id, name, scope, daily_model, daily_cap)
