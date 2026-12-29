@@ -40,7 +40,7 @@ function solvePow(challenge: Challenge): Promise<string> {
 // Ω5P PR-18b — solicitar remoção. Consome a SESSÃO JWE do login (Bearer). A resposta é SEMPRE genérica
 // (200 {received:true}) para {originada, duplicada} — o portal não confirma/nega origem
 // (anti-oráculo). 422 = recusado, nada gravado. 401 = sessão expirada/revogada → volta ao login. NUNCA envia credentialId/órgão (vem da sessão).
-export type RemovalInput = { readonly plate: string; readonly location?: string; readonly legalBasis?: string };
+export type RemovalInput = { readonly plate: string; readonly location?: string; readonly legalBasis?: string; readonly yardId?: string };
 
 // O título "Pedido NÃO registrado" é da tela; aqui vai o porquê e o que fazer.
 const NO_SERVICE = "Não foi possível abrir o atendimento. Ligue para a empresa responsável pelo guincho.";
@@ -60,7 +60,7 @@ export async function requestRemoval(session: string, input: RemovalInput): Prom
     const response = await fetch("/portal/v1/authority/removals", {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${session}` },
-      body: JSON.stringify({ plate: input.plate, location: input.location, legalBasis: input.legalBasis }),
+      body: JSON.stringify({ plate: input.plate, location: input.location, legalBasis: input.legalBasis, yardId: input.yardId }),
     });
     if (response.status === 200) return { kind: "received" };
     if (response.status === 422) {
@@ -299,6 +299,8 @@ export type PortalQueueItem = {
 
 export type PortalPresentationItem = {
   readonly presentationId: string;
+  /** Sem o processo não há como abrir as fotos do reparo: a linha fica só de consulta. */
+  readonly processId?: string;
   readonly vehiclePlate: string | null;
   readonly dueAt: string;
   readonly state: "OPEN" | "OVERDUE";
@@ -412,11 +414,12 @@ function parseQueueItem(raw: unknown): PortalQueueItem | null {
 function parsePresentationItem(raw: unknown): PortalPresentationItem | null {
   if (!isObject(raw)) return null;
   const presentationId = str(raw.presentationId);
+  const processId = str(raw.processId);
   const vehiclePlate = strOrNull(raw.vehiclePlate);
   const dueAt = str(raw.dueAt);
   const state = raw.state === "OPEN" || raw.state === "OVERDUE" ? raw.state : undefined;
   if (!presentationId || vehiclePlate === undefined || !dueAt || !state) return null;
-  return { presentationId, vehiclePlate, dueAt, state };
+  return { presentationId, ...(processId ? { processId } : {}), vehiclePlate, dueAt, state };
 }
 
 async function readPortal<T>(
@@ -461,8 +464,14 @@ export function listQueue(session: string, endpoint: string, page: PageRequest):
   return readPortal(session, endpoint, page, (data) => parsePage(data, parseQueueItem));
 }
 
-export function listPresentations(session: string, endpoint: string, page: PageRequest): Promise<ReadOutcome<PortalPage<PortalPresentationItem>>> {
-  return readPortal(session, endpoint, page, (data) => parsePage(data, parsePresentationItem));
+/** `canUploadPhotos` só é verdadeiro quando o servidor afirma: sem a resposta, a tela não oferece fotos. */
+export type PortalPresentationPage = PortalPage<PortalPresentationItem> & { readonly canUploadPhotos: boolean };
+
+export function listPresentations(session: string, endpoint: string, page: PageRequest): Promise<ReadOutcome<PortalPresentationPage>> {
+  return readPortal(session, endpoint, page, (data) => {
+    const parsed = parsePage(data, parsePresentationItem);
+    return parsed && { ...parsed, canUploadPhotos: isObject(data) && data.canUploadRepairPhotos === true };
+  });
 }
 
 export function getDashboard(session: string, endpoint: string): Promise<ReadOutcome<readonly PortalDashboardEntry[]>> {
@@ -682,5 +691,125 @@ export async function downloadMonthly(
     return { kind: "error" };
   } catch {
     return { kind: "error" };
+
+// B-LEG-M09-04b (3B) — os pátios que a unidade desta credencial pode escolher. O servidor responde 401 tanto para a
+// sessão que terminou quanto para a unidade sem pátio liberado; por isso esta leitura nunca derruba a sessão: a tela
+// diz que não há lista e o envio do pedido (que também exige a sessão) decide.
+export type PortalYard = { readonly id: string; readonly name: string };
+export type PortalYards = { readonly items: readonly PortalYard[]; readonly defaultYardId: string | null };
+
+function parseYard(raw: unknown): PortalYard | null {
+  if (!isObject(raw)) return null;
+  const id = str(raw.id);
+  const name = str(raw.name);
+  return id && name ? { id, name } : null;
+}
+
+function parseYards(raw: unknown): PortalYards | null {
+  if (!isObject(raw)) return null;
+  const items = parseList(raw.items, parseYard);
+  const defaultYardId = strOrNull(raw.defaultYardId);
+  if (items === null || defaultYardId === undefined) return null;
+  return { items, defaultYardId: items.some((yard) => yard.id === defaultYardId) ? defaultYardId : null };
+}
+
+export function listRemovalYards(session: string): Promise<ReadOutcome<PortalYards>> {
+  return readPortal(session, "/portal/v1/authority/yards", null, parseYards);
+}
+
+// B-RAP-REPARO-REAPRESENTACAO — fotos do reparo de uma reapresentação: listar, ver e enviar. Não há como apagar.
+export type RepairPhoto = { readonly opaqueRef: string; readonly position: string; readonly capturedAt: string };
+
+export type RepairTarget = { readonly processId: string; readonly presentationId: string };
+
+export type RepairListOutcome =
+  | { readonly kind: "ok"; readonly value: readonly RepairPhoto[] }
+  | { readonly kind: "session_expired" | "notice_required" | "rate_limited" | "not_found" | "error" };
+
+export type RepairUploadOutcome =
+  | { readonly kind: "created"; readonly photo: RepairPhoto }
+  | { readonly kind: "session_expired" | "notice_required" | "forbidden" | "closed" | "not_found" }
+  | { readonly kind: "refused"; readonly message: string };
+
+function repairBase(target: RepairTarget): string {
+  return `/portal/v1/authority/presentations/${encodeURIComponent(target.processId)}/${encodeURIComponent(target.presentationId)}/repair-photos`;
+}
+
+function parseRepairPhoto(raw: unknown): RepairPhoto | null {
+  if (!isObject(raw)) return null;
+  const opaqueRef = str(raw.opaqueRef);
+  const position = str(raw.position);
+  const capturedAt = str(raw.capturedAt);
+  return opaqueRef && position && capturedAt ? { opaqueRef, position, capturedAt } : null;
+}
+
+async function errorCode(response: { json(): Promise<unknown> }): Promise<string> {
+  const body: unknown = await response.json().catch(() => null);
+  return isObject(body) && isObject(body.error) ? (str(body.error.code) ?? "") : "";
+}
+
+export async function listRepairPhotos(session: string, target: RepairTarget): Promise<RepairListOutcome> {
+  try {
+    const response = await fetch(repairBase(target), { headers: { authorization: `Bearer ${session}` } });
+    if (response.status === 200) {
+      const body: unknown = await response.json();
+      const value = parseList(isObject(body) ? body.data : undefined, parseRepairPhoto);
+      return value === null ? { kind: "error" } : { kind: "ok", value };
+    }
+    if (response.status === 401) return { kind: "session_expired" };
+    if (response.status === 404) return { kind: "not_found" };
+    if (response.status === 429) return { kind: "rate_limited" };
+    if (response.status === 403 && (await errorCode(response)) === "LOCATION_NOTICE_REQUIRED") return { kind: "notice_required" };
+    return { kind: "error" };
+  } catch {
+    return { kind: "error" };
+  }
+}
+
+export async function downloadRepairPhoto(session: string, target: RepairTarget, opaqueRef: string): Promise<Blob | null> {
+  try {
+    const response = await fetch(`${repairBase(target)}/${encodeURIComponent(opaqueRef)}`, { headers: { authorization: `Bearer ${session}` } });
+    return response.status === 200 ? await response.blob() : null;
+  } catch {
+    return null;
+  }
+}
+
+// Formato e tamanho quem decide é o servidor; aqui só se traduz a recusa para o que a pessoa pode fazer.
+function refusal(status: number, code: string): string {
+  if (status === 413) return "A foto é grande demais. Tire uma foto menor e envie de novo.";
+  if (status === 415) return "Formato não aceito. Envie uma foto JPG, PNG ou WEBP.";
+  if (status === 422) return "A foto foi recusada na checagem de segurança. Tire outra foto.";
+  if (status === 429) return "Muitas tentativas em pouco tempo. Aguarde alguns minutos e envie de novo.";
+  if (status === 503) return "A checagem de segurança está indisponível agora. Tente de novo em alguns minutos.";
+  if (code === "IMPOUND_INSPECTION_REQUIRED") return "Este veículo ainda não tem a vistoria de entrada. Fale com a empresa do pátio.";
+  if (status === 400) return "A foto não foi aceita. Escolha o arquivo de novo e envie.";
+  return "Não foi possível enviar a foto. Confira a conexão e tente de novo.";
+}
+
+export async function uploadRepairPhoto(
+  session: string,
+  target: RepairTarget,
+  input: { readonly position: string; readonly clientActionId: string; readonly file: File },
+): Promise<RepairUploadOutcome> {
+  try {
+    const form = new FormData();
+    form.append("position", input.position);
+    form.append("clientActionId", input.clientActionId);
+    form.append("file", input.file);
+    const response = await fetch(repairBase(target), { method: "POST", headers: { authorization: `Bearer ${session}` }, body: form });
+    if (response.status === 201) {
+      const body: unknown = await response.json();
+      const photo = parseRepairPhoto(isObject(body) ? body.data : undefined);
+      return photo ? { kind: "created", photo } : { kind: "refused", message: refusal(0, "") };
+    }
+    if (response.status === 401) return { kind: "session_expired" };
+    if (response.status === 404) return { kind: "not_found" };
+    const code = await errorCode(response);
+    if (response.status === 403) return { kind: code === "LOCATION_NOTICE_REQUIRED" ? "notice_required" : "forbidden" };
+    if (code === "PRESENTATION_CLOSED" || code === "IMPOUND_REPAIR_PRESENTATION_CLOSED") return { kind: "closed" };
+    return { kind: "refused", message: refusal(response.status, code) };
+  } catch {
+    return { kind: "refused", message: refusal(0, "") };
   }
 }

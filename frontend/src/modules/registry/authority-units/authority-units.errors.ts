@@ -12,6 +12,7 @@ const MESSAGES: Readonly<Record<string, string>> = {
   default_yard_id: "Escolha o pátio que atende na lista.",
   authority_unit_yard_required: "Escolha o pátio que atende a unidade.",
   yard_not_available: "Este pátio não está mais disponível. Escolha outro.",
+  authority_unit_yards_invalid: "Um dos pátios escolhidos não está mais disponível. Feche, abra de novo e escolha outra vez.",
   not_found: "Este registro não foi encontrado. A lista foi atualizada.",
   empty_update: "Nada foi mudado.",
   org_scope_forbidden: "Só quem tem acesso à organização inteira pode criar ou alterar este cadastro.",

@@ -154,7 +154,7 @@ export class AuthorityPortalQueueService {
   async presentations(
     ctx: PortalQueueRequestContext,
     state?: PortalQueuePresentationInput["state"],
-  ): Promise<PortalQueueResult<PortalQueuePageDto<PortalQueuePresentationRow>>> {
+  ): Promise<PortalQueueResult<PortalQueuePageDto<PortalQueuePresentationRow> & { readonly canUploadRepairPhotos: boolean }>> {
     const startMs = this.clock();
     const authorized = await this.readContext.resolve(ctx, "QUEUE_LISTED");
     if ("kind" in authorized) return this.settle(startMs, authorized);
@@ -167,7 +167,9 @@ export class AuthorityPortalQueueService {
       state,
     });
     await this.readContext.log("QUEUE_LISTED", "AUTHORIZED", authorized);
-    return this.settle(startMs, { kind: "ok", value: { ...page, limit: ctx.pagination.limit, offset: ctx.pagination.offset } });
+    // A tela precisa saber da permissão de envio ANTES de mostrar a entrada das fotos; o envio segue conferido no servidor.
+    const canUploadRepairPhotos = authorized.canUploadPhotos === true;
+    return this.settle(startMs, { kind: "ok", value: { ...page, limit: ctx.pagination.limit, offset: ctx.pagination.offset, canUploadRepairPhotos } });
   }
 
   async presentation(

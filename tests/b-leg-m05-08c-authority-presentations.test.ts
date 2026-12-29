@@ -108,7 +108,7 @@ test("M05-08c T-C01: portal filtra situação e pagina só apresentações da ju
   const second = (await ctx.get("?state=OVERDUE&limit=1&offset=1")).json().data;
   assert.deepEqual([second.total, second.items[0]?.presentationId], [2, overdue.id]);
   const empty = (await ctx.get("?state=OVERDUE&limit=1&offset=2")).json().data;
-  assert.deepEqual(empty, { items: [], total: 2, limit: 1, offset: 2 });
+  assert.deepEqual(empty, { items: [], total: 2, limit: 1, offset: 2, canUploadRepairPhotos: false });
   const open = (await ctx.get("?state=OPEN")).json().data;
   assert.deepEqual(open.items.map((row: { presentationId: string }) => row.presentationId), [equal.id]);
   assert.equal(open.items[0].overdue, false);
@@ -181,7 +181,12 @@ test("M05-08c T-C02: detalhe e histórico do portal usam allowlist sem PII", asy
 test("M05-08c T-C03: credencial sem unidade devolve vazio e inativa é recusada", async t => {
   const ctx = await setup(t, true);
   const path = `/${randomUUID()}/${randomUUID()}`;
-  assert.deepEqual((await ctx.get("?state=OVERDUE")).json().data, { items: [], total: 0, limit: 20, offset: 0 });
+  assert.deepEqual((await ctx.get("?state=OVERDUE")).json().data, { items: [], total: 0, limit: 20, offset: 0, canUploadRepairPhotos: false });
+  // A permissão de envio de foto chega junto com a lista, lida da credencial a cada consulta.
+  Object.assign(ctx.credential, { canUploadPhotos: true });
+  assert.equal((await ctx.get("")).json().data.canUploadRepairPhotos, true);
+  Object.assign(ctx.credential, { canUploadPhotos: false });
+  assert.equal((await ctx.get("")).json().data.canUploadRepairPhotos, false);
   ctx.credential.status = "SUSPENDED";
   for (const suffix of ["", path, path + "/history", path + "/print"]) {
     assert.equal((await ctx.get(suffix)).status, 401);
