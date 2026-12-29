@@ -13,17 +13,33 @@ import { ProcessReportController, type ProcessReportServiceResolver } from "./re
 import { ReportController, type ReportServiceResolver } from "./report.controller.js";
 import { ReportError, type ReportExportFile } from "./report.types.js";
 import { BillingReportController, type BillingReportServiceResolver } from "./billing/billing.controller.js";
+import { MonthlyAuthorityController } from "./monthly-authority.controller.js";
+import { monthlyResponseHeaders, sendMonthlyExport } from "./monthly-authority.routes.js";
+import type { MonthlyAuthorityServiceResolver } from "./monthly-authority.service.js";
 
 export const REPORT_PERMISSIONS = { read: "reports:read", money: "reports:money:read", export: "reports:export" } as const satisfies Record<string, Permission>;
 
-export function createReportRouter(resolveService?: ReportServiceResolver, resolveProcessService?: ProcessReportServiceResolver, resolveEdictService?: NotificationEdictServiceResolver, resolveBillingService?: BillingReportServiceResolver): Router {
+export function createReportRouter(resolveService?: ReportServiceResolver, resolveProcessService?: ProcessReportServiceResolver, resolveEdictService?: NotificationEdictServiceResolver, resolveBillingService?: BillingReportServiceResolver, resolveMonthlyService?: MonthlyAuthorityServiceResolver): Router {
   const router = Router();
   const controller = new ProcessReportController(resolveProcessService);
   const reportController = new ReportController(resolveService);
   const edictController = new NotificationEdictController(resolveEdictService);
   const billingController = new BillingReportController(resolveBillingService);
+  const monthlyController = new MonthlyAuthorityController(resolveMonthlyService);
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
+  router.get("/reports/monthly-authority-information", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => {
+    monthlyResponseHeaders(response);
+    sendJson(response, { data: await monthlyController.list(request) });
+  }));
+  router.get("/reports/monthly-authority-information/export", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => {
+    monthlyResponseHeaders(response);
+    sendMonthlyExport(response, await monthlyController.export(request));
+  }));
+  router.get("/reports/monthly-authority-information/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => {
+    monthlyResponseHeaders(response);
+    sendMonthlyExport(response, await monthlyController.getExport(request));
+  }));
   // D-DONO-2712-FATURAMENTO-QUEM-VE: o serviço aplica a regra de papéis a todo o Faturamento.
   router.get("/reports/billing", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => {
     response.setHeader("Cache-Control", "private, no-store");
