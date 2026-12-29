@@ -15,6 +15,7 @@ import { getFinancialAccountBalance } from "../accounts/financial-accounts.servi
 import type { FinancialAccountBalance } from "../accounts/financial-accounts.types";
 import { useFinancialAccounts } from "../accounts/useFinancialAccounts";
 import { useFinancialSummary } from "../dashboard/useFinancialSummary";
+import { StatePanel } from "../../../components/patterns";
 import { canOpenFinanceSubscreen, FINANCE_SUBSCREENS, FINANCE_TITLE_SCREENS, hasFinanceTitleScreen } from "../screen-access";
 import { useFinancialCategories } from "../classifications/useFinancialCategories";
 import { BaixaForm } from "../entries/components/BaixaForm";
@@ -81,7 +82,11 @@ export function FinanceiroPage() {
   const tab = new URLSearchParams(search).get("aba");
   const screen = Object.entries(FINANCE_SUBSCREENS).find(([, entry]) => entry.tab === tab || (entry.tab === "extrato" && tab === "ext"));
   if (screen && !canOpenFinanceSubscreen(permissions, screen[0] as keyof typeof FINANCE_SUBSCREENS)) {
-    return <Alert tone="warning" title="Acesso não permitido">Seu perfil não inclui esta tela do Financeiro.</Alert>;
+    const requiresEntries = screen[0] === "statement" || screen[0] === "reconciliation";
+    const detail = requiresEntries && !permissions.includes("financial_entries:read")
+      ? "Seu perfil não inclui os lançamentos desta organização. Para mais acesso, fale com o administrador da organização."
+      : "Seu perfil não inclui esta tela do Financeiro.";
+    return <StatePanel tone="forbidden" title="Acesso não permitido" detail={detail} />;
   }
   if (tab === "contas") return <AccountsPage />;
   if (tab === "extrato") return <AccountStatementPage />;

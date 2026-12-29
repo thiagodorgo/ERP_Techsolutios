@@ -58,7 +58,8 @@ test("T-07A-02: a rota e os atalhos exigem tela e ação de cada subtela finance
         permissions: permissions.filter((key) => key !== omitted),
       });
       try {
-        assert.equal(/Seu perfil não inclui esta tela/.test(page.container.textContent ?? ""), Boolean(omitted), `${tab}: ${omitted ?? "completo"}`);
+        const forbidden = elements(page.container, (element) => element.getAttribute("data-state") === "forbidden");
+        assert.equal(forbidden.length > 0, Boolean(omitted), `${tab}: ${omitted ?? "completo"}`);
         if (omitted) {
           assert.equal(calls.some((call) => /^\/(financial-accounts|financial-entries|legacy-archive)/.test(call.path)), false, tab);
         }
