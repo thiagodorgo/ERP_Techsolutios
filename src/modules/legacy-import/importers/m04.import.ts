@@ -842,7 +842,10 @@ export function prepareM04Archive(
       const payload = privateM04Payload(plan, table, source.row);
       const integritySha256 = digestM04(payload);
       const money: M04PreparedMoney | undefined = unprovenKey ? { kind: "hold", motive: "par_incompleto" }
-        : projectMoney ? prepareM04Money(plan, origin, source.row, sourceProof) : undefined;
+        : projectMoney ? prepareM04Money(plan, origin, source.row, sourceProof)
+        : input.financialMoney && (table === "atendimento_seguradora" || table === "veiculos_custo")
+          ? { kind: "hold", motive: "status_desconhecido" }
+          : undefined;
       const record: LegacyHistoricalRecordInput = {
         sourceSystem,
         sourceTable: m04PrivateSourceTable(table),

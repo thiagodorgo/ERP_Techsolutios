@@ -792,3 +792,27 @@ test("T-08D-PAR planner monetário arquiva o par fechado comprovado sem espera b
   assert.deepEqual(mixed.units[0]!.map(({ issues }) => issues.map(({ reason }) => reason)),
     [["m04_par_incompleto"], ["m04_par_incompleto"]]);
 });
+
+test("T-53/T-54: atendimento e custo sem prova de situação ficam no acervo e em espera financeira", async () => {
+  const { prepare } = await portaPar();
+  const base = pacotePar([]);
+  const cases = [
+    ["atendimento_seguradora", { at_valor_cliente: "12.34" }],
+    ["veiculos_custo", { vc_id: "007", vc_id_veic: "81", vc_valor: "52.10", vc_apagado: "N" }],
+  ] as const;
+  for (const [table, row] of cases) {
+    const input = {
+      ...base,
+      rows: { ...base.rows, [table]: [{ sourceKey: "007", row }] },
+      manifest: { ...base.manifest, [table]: 1 },
+    };
+    const archive = prepare(tenantPar, "synthetic-m04-origins", lotePar, input, provePar);
+    const finance = prepare(tenantPar, "synthetic-m04-origins", lotePar, {
+      ...input, financialMoney: true,
+    }, provePar);
+    const entry = finance.units[0]?.[0];
+    assert.deepEqual(entry?.record, archive.units[0]?.[0]?.record, table);
+    assert.deepEqual(entry?.money, { kind: "hold", motive: "status_desconhecido" }, table);
+    assert.equal(archive.units[0]?.[0]?.money, undefined, table);
+  }
+});
