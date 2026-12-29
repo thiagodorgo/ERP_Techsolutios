@@ -11,6 +11,11 @@
     },
     {
       "kind": "grant",
+      "role": "platform_admin",
+      "permission": "screen:finance.accounts"
+    },
+    {
+      "kind": "grant",
       "role": "tenant_admin",
       "permission": "screen:finance.accounts"
     },
@@ -56,6 +61,11 @@
     },
     {
       "kind": "grant",
+      "role": "platform_admin",
+      "permission": "screen:finance.statement"
+    },
+    {
+      "kind": "grant",
       "role": "tenant_admin",
       "permission": "screen:finance.statement"
     },
@@ -91,6 +101,11 @@
     },
     {
       "kind": "grant",
+      "role": "platform_admin",
+      "permission": "screen:finance.reconciliation"
+    },
+    {
+      "kind": "grant",
       "role": "tenant_admin",
       "permission": "screen:finance.reconciliation"
     },
@@ -122,6 +137,11 @@
     {
       "kind": "grant",
       "role": "super_admin",
+      "permission": "screen:finance.archive"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
       "permission": "screen:finance.archive"
     },
     {
