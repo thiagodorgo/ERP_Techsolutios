@@ -68,7 +68,7 @@ export class NationalNfseAdapter {
       assertSupportedContractDocument(dps.xml);
       const body = this.envelope.encode(dps);
       if (this.assertChannelOpen) await this.assertChannelOpen();
-      const response = await this.client.issue(body);
+      const response = await this.client.issue(body, this.assertChannelOpen);
       if (response.kind === "unknown" || !response.body.trim()) return UNKNOWN;
 
       const result = this.envelope.decode(response, dps);
@@ -97,7 +97,7 @@ export class NationalNfseAdapter {
       const { id, environment } = readNationalDpsXmlIdentity(dps.xml);
       if (id !== dps.dpsId) return unknown;
       if (this.assertChannelOpen) await this.assertChannelOpen();
-      const lookup = await this.client.lookup?.(id);
+      const lookup = await this.client.lookup?.(id, "GET", this.assertChannelOpen);
       if (lookup?.kind !== "response") return unknown;
 
       const body = asRecord(parseUniqueJson(lookup.body));
@@ -113,7 +113,7 @@ export class NationalNfseAdapter {
             "idDps" in body || "chaveAcesso" in body) return unknown;
         // O HEAD confirma ausência sem depender do acesso do ator à chave da nota.
         if (this.assertChannelOpen) await this.assertChannelOpen();
-        const existence = await this.client.headDps?.(id);
+        const existence = await this.client.headDps?.(id, this.assertChannelOpen);
         return existence?.kind === "response" && existence.status === 404
           ? { kind: "not_found", dpsId: id }
           : unknown;
@@ -121,7 +121,7 @@ export class NationalNfseAdapter {
       if (lookup.status !== 200 || body.idDps !== id || !isValidAccessKey(body.chaveAcesso)) return unknown;
 
       if (this.assertChannelOpen) await this.assertChannelOpen();
-      const note = await this.client.lookupByAccessKey?.(body.chaveAcesso);
+      const note = await this.client.lookupByAccessKey?.(body.chaveAcesso, this.assertChannelOpen);
       if (note?.kind !== "response" || note.status !== 200) return unknown;
       const result = decodeNationalNfseQuery(note.body, {
         dpsId: id, environment, dpsXml: dps.xml,
@@ -152,7 +152,7 @@ export class NationalNfseAdapter {
   async queryCancellation(accessKey: string, issuer: NationalCancellationIssuer): Promise<NfseCancelOutcome> {
     try {
       if (this.assertChannelOpen) await this.assertChannelOpen();
-      const result = await this.client.lookupCancellationEvent?.(accessKey);
+      const result = await this.client.lookupCancellationEvent?.(accessKey, this.assertChannelOpen);
       return decodeNationalCancellation(result, 200, accessKey, issuer);
     } catch (error) {
       if (error instanceof NfseDispatchClosedError) throw error;
@@ -165,7 +165,7 @@ export class NationalNfseAdapter {
     try {
       assertValidAccessKey(accessKey);
       if (this.assertChannelOpen) await this.assertChannelOpen();
-      const response = await this.client.lookupByAccessKey?.(accessKey);
+      const response = await this.client.lookupByAccessKey?.(accessKey, this.assertChannelOpen);
       if (response?.kind !== "response" || response.status !== 200) return UNKNOWN;
 
       const confirmation = decodeNationalNfseQuery(response.body, originalIssuer);
