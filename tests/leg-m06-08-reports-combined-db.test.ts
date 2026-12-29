@@ -3,9 +3,11 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import { withTenantRls } from "../src/database/rls.js";
 import { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } from "../src/modules/legacy-archive/legacy-archive.types.js";
 import { createCutoverReadinessVerifier } from "../src/modules/legacy-import/cutover-gates.js";
 import type { CutoverOrigins } from "../src/modules/legacy-import/cutover-origins.js";
+import { prismaCutoverStateRepository } from "../src/modules/legacy-import/cutover-state-prisma.repository.js";
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
 import { LEGACY_M06_TABLES } from "../src/modules/legacy-import/importers/m06.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
@@ -98,12 +100,19 @@ test("PostgreSQL · T-M0608-JUNTO retoma os dois relatórios, conserva integrida
     const savedM05 = await reconciliation.list(tenant.id, partial.id);
     assert.equal(savedM05.length, 5);
     assert.ok(savedM05.every(row => row.report_version === primary));
+    assert.equal((await service.get(actor, partial.id)).status, "blocked");
+    assert.equal((await service.get(actor, partial.id, primary)).status, "ready");
     assert.deepEqual(await monetaryEffects(), before);
     const identity = {
       batch_ref: partial.id, snapshot_sha256: "a".repeat(64), manifest_sha256: "b".repeat(64),
       approved_head: "c".repeat(40), contract_version: "1", transformer_version: "v1",
     };
     assert.ok(m05Snapshot);
+    const readPersisted = () => withTenantRls(db, tenant.id, tx => {
+      assert.ok(prismaCutoverStateRepository.readCombinedReconciliation);
+      return prismaCutoverStateRepository.readCombinedReconciliation(tx, tenant.id, identity, partial.id);
+    });
+    assert.deepEqual(await readPersisted(), { identity, content: null });
     const verify = (snapshots: LegacyReconciliationSnapshot[]) => createCutoverReadinessVerifier(async () => ({
       identity, expectedReconciliationVersions, reconciliation: JSON.parse(JSON.stringify(snapshots)),
     }))({ stage: "T-7" });
@@ -125,6 +134,9 @@ test("PostgreSQL · T-M0608-JUNTO retoma os dois relatórios, conserva integrida
       assert.equal(counts.data.tables.reduce((sum, row) => sum + row.sourceCount, 0), origin.version === primary ? 2 : 3);
     }
     assert.notEqual(report.reports?.[0]?.integritySha256, report.reports?.[1]?.integritySha256);
+    const persisted = await readPersisted();
+    assert.equal(persisted?.content?.primary.integritySha256, report.reports?.[0]?.integritySha256);
+    assert.equal(persisted?.content?.m06.integritySha256, report.reports?.[1]?.integritySha256);
     const ready = await verify([m05Snapshot, m06ReconciliationSnapshot]);
     assert.equal(ready.gates.gate_05.passed, true);
     assert.equal(ready.summary?.source_count, "2");

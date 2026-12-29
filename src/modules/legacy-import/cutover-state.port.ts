@@ -7,7 +7,7 @@ export type CutoverRehearsalMeasurement = NonNullable<CutoverOrigins["rehearsalT
 };
 
 export type CutoverStateObservation = {
-  readonly phase?: BoundCutoverOrigin<CutoverPhase>;
+  readonly phase?: BoundCutoverOrigin<CutoverPhase> & { readonly importBatchId?: string };
   readonly t0?: BoundCutoverOrigin<string>;
   readonly writeLock?: BoundCutoverOrigin<{ readonly held: boolean }>;
   readonly rehearsal?: BoundCutoverOrigin<CutoverRehearsalMeasurement>;
@@ -21,6 +21,9 @@ export type CutoverStateObservation = {
  */
 export type CutoverStatePort<UnitOfWork> = {
   readUnderLock(unitOfWork: UnitOfWork, tenantId: string): Promise<CutoverStateObservation | undefined>;
+  readCombinedReconciliation?(
+    unitOfWork: UnitOfWork, tenantId: string, identity: CutoverIdentity, batchId: string,
+  ): Promise<CutoverOrigins["combinedReconciliation"]>;
 };
 
 /** Escopo autorizado pelo chamador interno, resolvido no servidor. */

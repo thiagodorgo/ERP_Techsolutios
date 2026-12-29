@@ -4,6 +4,7 @@ import { withTenantRls } from "../../database/rls.js";
 import {
   reconciliationDimensionResult,
   requireLegacyReconciliationDimensions,
+  type LegacyBatchReconciliationRows,
   type LegacyReconciliationRepository,
 } from "./reconciliation.repository.js";
 import type { LegacyReconciliationReport } from "./reconciliation.types.js";
@@ -67,8 +68,31 @@ export async function saveLegacyReconciliationTx(
   }
 }
 
+/** O executor recebido já está no contexto da organização. */
+export async function readReconciliationBatchTx(
+  tx: Pick<Prisma.TransactionClient, "legacyImportBatch">, tenantId: string, batchId: string,
+): Promise<LegacyBatchReconciliationRows> {
+  const batch = await tx.legacyImportBatch.findFirst({
+    where: { tenant_id: tenantId, id: batchId },
+    select: { state: true, checkpoint: true, reconciliation_results: { where: { tenant_id: tenantId } } },
+  });
+  const checkpoint = batch?.checkpoint;
+  return {
+    rows: batch?.reconciliation_results ?? [],
+    complete: batch?.state === "done",
+    expectedVersions: checkpoint && typeof checkpoint === "object" && !Array.isArray(checkpoint)
+      ? checkpoint.expectedReconciliationVersions : undefined,
+  };
+}
+
 export class PrismaLegacyReconciliationRepository implements LegacyReconciliationRepository {
   constructor(private readonly client: PrismaClient) {}
+
+  readBatchReports(tenantId: string, batchId: string) {
+    return withTenantRls(this.client, tenantId, tx => readReconciliationBatchTx(tx, tenantId, batchId), {
+      isolationLevel: "RepeatableRead",
+    });
+  }
 
   batchIssueReport(tenantId: string, batchId: string) {
     return withTenantRls(this.client, tenantId, async (tx) => {

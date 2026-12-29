@@ -72,101 +72,130 @@ type ReturnRequirements = {
   readonly state: Omit<Required<CutoverStateObservation>, "rehearsal">;
 };
 
-/** Resolve as evidências na unidade recebida. O chamador mantém a unidade aberta para os efeitos do rollback. */
-async function readEvidence<UnitOfWork>(
-  source: CutoverStatePort<UnitOfWork>,
-  input: CutoverStateInput<UnitOfWork>,
-): Promise<StateBlock | (ReturnRequirements & Pick<CutoverStateObservation, "rehearsal">)> {
+/** A leitura é única. Cada evidência é validada para compor o diagnóstico do ensaio. */
+async function readEvidence<UnitOfWork>(source: CutoverStatePort<UnitOfWork>, input: CutoverStateInput<UnitOfWork>) {
   const { unitOfWork, tenantId, identity, expectedPhase } = input;
   let observed: CutoverStateObservation | undefined;
   try {
     observed = await source.readUnderLock(unitOfWork, tenantId);
   } catch {
-    return { status: "blocked", reason: "cutover_state_read_failed" };
+    return { status: "blocked", reason: "cutover_state_read_failed" } as const;
   }
 
   const phase = checkOrigin(observed?.phase, identity, "phase");
-  if ("reason" in phase) return phase;
-  const observedPhase = phase.origin.content;
-  if ((observedPhase !== "BEFORE_OPEN" && observedPhase !== "AFTER_OPEN") || observedPhase !== expectedPhase) {
-    return { status: "blocked", reason: "phase_mismatch" };
-  }
-
   const t0 = checkOrigin(observed?.t0, identity, "t0");
-  if ("reason" in t0) return t0;
-  const instant = t0.origin.content;
-  const timestamp = typeof instant === "string" ? Date.parse(instant) : NaN;
-  if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString() !== instant) {
-    return { status: "blocked", reason: "t0_invalid" };
-  }
-
-  const writeLock = checkOrigin(observed?.writeLock, identity, "write_lock");
-  if ("reason" in writeLock) return writeLock;
-  if (writeLock.origin.content.held !== true) return { status: "blocked", reason: "write_lock_not_held" };
+  const lock = checkOrigin(observed?.writeLock, identity, "write_lock");
+  const rehearsal = checkOrigin(observed?.rehearsal, identity, "rehearsal_measurement");
+  const timestamp = "origin" in t0 && typeof t0.origin.content === "string" ? Date.parse(t0.origin.content) : NaN;
+  const rtoMs = "origin" in rehearsal ? measuredRto(rehearsal.origin.content) : undefined;
 
   return {
+    status: "observed",
+    phase: "origin" in phase && (phase.origin.content !== expectedPhase ||
+      (phase.origin.content !== "BEFORE_OPEN" && phase.origin.content !== "AFTER_OPEN"))
+      ? { reason: "phase_mismatch" } as const : phase,
+    importBatchId: "origin" in phase ? observed?.phase?.importBatchId : undefined,
+    t0: "origin" in t0 && (!Number.isFinite(timestamp) || new Date(timestamp).toISOString() !== t0.origin.content)
+      ? { reason: "t0_invalid" } as const : t0,
+    lock: "origin" in lock && lock.origin.content.held !== true
+      ? { reason: "write_lock_not_held" } as const : lock,
+    rehearsal: "origin" in rehearsal && rtoMs === undefined
+      ? { reason: "rehearsal_measurement_invalid" } as const : rehearsal,
+    rtoMs,
+  } as const;
+}
+
+type CutoverEvidence = Awaited<ReturnType<typeof readEvidence>>;
+
+function returnRequirements(evidence: CutoverEvidence): StateBlock | ReturnRequirements {
+  if (evidence.status === "blocked") return evidence;
+  const { phase, t0, lock, importBatchId } = evidence;
+  if ("reason" in phase) return { status: "blocked", reason: phase.reason };
+  if ("reason" in t0) return { status: "blocked", reason: t0.reason };
+  if ("reason" in lock) return { status: "blocked", reason: lock.reason };
+  return {
     status: "ready",
-    state: { phase: phase.origin, t0: t0.origin, writeLock: writeLock.origin },
-    rehearsal: observed?.rehearsal,
+    state: {
+      phase: { ...phase.origin, ...(importBatchId && { importBatchId }) },
+      t0: t0.origin,
+      writeLock: lock.origin,
+    },
   };
 }
 
-/** Somente evidências de retorno. A abertura continua exigindo o ensaio medido. */
+function measuredState(evidence: CutoverEvidence): StateBlock | MeasuredState {
+  if (evidence.status === "blocked") return evidence;
+  const requirements = returnRequirements(evidence);
+  if (requirements.status === "blocked") return requirements;
+  if ("reason" in evidence.rehearsal) return { status: "blocked", reason: evidence.rehearsal.reason };
+  if (evidence.rtoMs === undefined) return { status: "blocked", reason: "rehearsal_measurement_invalid" };
+  return {
+    status: "measured",
+    state: { ...requirements.state, rehearsal: evidence.rehearsal.origin },
+    rtoMs: evidence.rtoMs,
+  };
+}
+
+/** O chamador mantém a unidade e a trava dos escritores até o fim dos efeitos do retorno. */
 export async function readReturnRequirements<UnitOfWork>(
   source: CutoverStatePort<UnitOfWork>,
   input: CutoverStateInput<UnitOfWork>,
 ): Promise<StateBlock | ReturnRequirements> {
-  const result = await readEvidence(source, input);
-  if (result.status === "blocked") return result;
-  return { status: "ready", state: result.state };
+  return returnRequirements(await readEvidence(source, input));
 }
 
 export async function readCutoverState<UnitOfWork>(
   source: CutoverStatePort<UnitOfWork>,
   input: CutoverStateInput<UnitOfWork>,
 ): Promise<StateBlock | MeasuredState> {
-  const result = await readEvidence(source, input);
-  if (result.status === "blocked") return result;
-  const rehearsal = checkOrigin(result.rehearsal, input.identity, "rehearsal_measurement");
-  if ("reason" in rehearsal) return rehearsal;
-  const rtoMs = measuredRto(rehearsal.origin.content);
-  if (rtoMs === undefined) return { status: "blocked", reason: "rehearsal_measurement_invalid" };
-
-  return {
-    status: "measured",
-    state: { ...result.state, rehearsal: rehearsal.origin },
-    rtoMs,
-  };
+  return measuredState(await readEvidence(source, input));
 }
 
-/** Valida a etapa com evidência da mesma unidade e a medição observada no estado do corte. */
+/** O ensaio avalia todos os portões e conserva a ausência de trava como impedimento. */
 export async function runCutoverDryRun<UnitOfWork>(
   source: CutoverStatePort<UnitOfWork>,
   input: CutoverDryRunInput<UnitOfWork>,
   originSource?: CutoverDryRunOriginsPort<UnitOfWork>,
 ): Promise<(StateBlock | MeasuredState) & { readonly report: CutoverGateReport }> {
-  const { unitOfWork, tenantId, identity, stage } = input;
-  const request = { stage };
-  const result = await readCutoverState(source, input);
-  const blocked = (reason: string) => {
+  const request = { stage: input.stage };
+  const evidence = await readEvidence(source, input);
+  if (evidence.status === "blocked") {
     const report = validateCutoverReadiness(request);
-    return { ...result, report: { ...report, blockers: [reason, ...report.blockers] } };
-  };
-  if (result.status === "blocked") {
-    return blocked(result.reason);
+    return { ...evidence, report: { ...report, blockers: [evidence.reason, ...report.blockers] } };
   }
   if (!isCutoverStage(stage)) return { ...result, report: validateCutoverReadiness(request) };
 
-  try {
-    const origins = await originSource?.readOrigins(unitOfWork, tenantId, identity, stage);
-    if (origins && !matchesIdentity(origins.identity, identity)) return blocked("cutover_origins_identity_mismatch");
-    const verify = createCutoverReadinessVerifier(async () => ({
-      ...origins,
-      identity,
-      rehearsalTimings: result.state.rehearsal,
-    }));
-    return { ...result, report: await verify(request) };
-  } catch {
-    return blocked("origin_read_failed");
+  const { importBatchId: batchId } = evidence;
+  const originBlockers: string[] = [];
+  let origins: Awaited<ReturnType<CutoverDryRunOriginsPort<UnitOfWork>["readOrigins"]>> | undefined;
+  if (originSource && isCutoverStage(input.stage)) {
+    try {
+      const observed = await originSource.readOrigins(input.unitOfWork, input.tenantId, input.identity, input.stage);
+      if (observed && !matchesIdentity(observed.identity, input.identity)) {
+        originBlockers.push("cutover_origins_identity_mismatch");
+      } else {
+        origins = observed;
+      }
+    } catch {
+      originBlockers.push("origin_read_failed");
+    }
   }
+  const readOrigins = async () => ({
+    ...origins,
+    identity: input.identity,
+    rehearsalTimings: "origin" in evidence.rehearsal ? evidence.rehearsal.origin : undefined,
+    combinedReconciliation: batchId && source.readCombinedReconciliation
+      ? await source.readCombinedReconciliation(input.unitOfWork, input.tenantId, input.identity, batchId)
+      : undefined,
+  });
+  const report = await createCutoverReadinessVerifier(readOrigins)(request);
+  const result = measuredState(evidence);
+  if (result.status === "measured" && !originBlockers.length) return { ...result, report };
+  const blockers = [evidence.phase, evidence.t0, evidence.lock, evidence.rehearsal]
+    .flatMap(item => "reason" in item ? [item.reason] : []);
+  return {
+    ...(originBlockers.length ? { status: "blocked" as const, reason: originBlockers[0]! } : result),
+    report: { ...report, status: "blocked", blockers: [...originBlockers, ...blockers, ...report.blockers],
+      ...(report.summary && { summary: { ...report.summary, status: "blocked" } }) },
+  };
 }

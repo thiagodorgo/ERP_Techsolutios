@@ -44,6 +44,7 @@ import {
 import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
 import { inspectM05PayoutSummary } from "./reconciliation.service.js";
 import {
+  LEGACY_COMBINED_RECONCILIATION_VERSIONS,
   LEGACY_RECONCILIATION_M06_VERSION,
   type LegacyReconciliationSnapshot,
 } from "./reconciliation.types.js";
@@ -302,7 +303,7 @@ export class LegacyImportBatchRunner {
       m06Projection && safeInput.m05PresentationsProjection && safeInput.m05PresentationsProjection.saveReconciliation !== false,
     );
     const expectedReconciliationVersions = combinedReports
-      ? ["legacy_reconciliation@1", LEGACY_RECONCILIATION_M06_VERSION] as const
+      ? LEGACY_COMBINED_RECONCILIATION_VERSIONS
       : undefined;
     const m06SourceDigest = m06Projection && digestM06Source(safeInput, m06Projection);
     assertM06ReportCheckpoint(existing?.checkpoint, m06SourceDigest, expectedReconciliationVersions);

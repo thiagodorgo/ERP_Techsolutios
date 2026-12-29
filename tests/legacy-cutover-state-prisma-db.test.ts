@@ -4,8 +4,11 @@ import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { setTenantRlsContext, withTenantRls } from "../src/database/rls.js";
-import { prismaCutoverStateRepository } from "../src/modules/legacy-import/cutover-state-prisma.repository.js";
+import { prismaCutoverStateRepository, runPrismaCutoverDryRun } from "../src/modules/legacy-import/cutover-state-prisma.repository.js";
 import { readCutoverState } from "../src/modules/legacy-import/cutover.service.js";
+import { reconcileLegacySnapshot } from "../src/modules/legacy-import/reconciliation.engine.js";
+import { saveLegacyReconciliationTx } from "../src/modules/legacy-import/reconciliation-prisma.repository.js";
+import { LEGACY_COMBINED_RECONCILIATION_VERSIONS } from "../src/modules/legacy-import/reconciliation.types.js";
 
 const identity = {
   batch_ref: "fixture-batch-ref",
@@ -69,13 +72,37 @@ test("T-10B-EST-DB: caller transaction reads its evidence, scopes it to its tena
         WHERE tenant_id = ${tenantId}::uuid AND import_batch_id = ${batchId}::uuid
       `;
       assert.deepEqual(await prismaCutoverStateRepository.readUnderLock(tx, tenantId), {
-        phase: { identity, content: "BEFORE_OPEN" },
+        phase: { identity, content: "BEFORE_OPEN", importBatchId: batchId },
         t0: { identity, content: t0 },
         rehearsal: { identity, content: measurement },
       });
       assert.deepEqual(await readCutoverState(prismaCutoverStateRepository, input), {
         status: "blocked", reason: "write_lock_missing",
       });
+
+      const request = { ...input, stage: "T0" } as const;
+      await tx.legacyImportBatch.update({
+        where: { id: batchId },
+        data: { state: "done", checkpoint: { expectedReconciliationVersions: [...LEGACY_COMBINED_RECONCILIATION_VERSIONS] } },
+      });
+      for (const [index, reportVersion] of LEGACY_COMBINED_RECONCILIATION_VERSIONS.entries()) {
+        const keys = Array.from({ length: index + 1 }, (_, ordinal) => String(ordinal));
+        const report = reconcileLegacySnapshot({
+          batchId, reportVersion, money: [], fiscal: [], media: [], parity: [],
+          tables: [{ sourceTable: index ? "m06:leilao_nome:trabalho" : "veiculos_apresentar",
+            sourceKeys: keys, preservedKeys: keys, heldKeys: [], structureOnlyKeys: [] }],
+        });
+        await saveLegacyReconciliationTx(tx, tenantId, null, report);
+        const dry = await runPrismaCutoverDryRun(request);
+        assert.equal(dry.status, "blocked");
+        assert.equal(dry.reason, "write_lock_missing");
+        assert.equal(dry.report.status, "blocked");
+        assert.equal(dry.report.gates.gate_05.passed, index === 1);
+        assert.equal(dry.report.gates.gate_03.passed, false);
+        assert.equal(dry.report.gates.gate_04.passed, false);
+        assert.equal(dry.report.summary?.source_count, index === 1 ? "1" : undefined);
+      }
+      assert.equal((await prismaCutoverStateRepository.readUnderLock(tx, tenantId))?.phase?.content, "BEFORE_OPEN");
 
       await setTenantRlsContext(tx, emptyTenantId);
       assert.equal(await prismaCutoverStateRepository.readUnderLock(tx, emptyTenantId), undefined);
