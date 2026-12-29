@@ -16,6 +16,7 @@ import {
 import { createDefaultAuthorityAccessLinkRedeemService } from "./authority-access-link-redeem.service.js";
 import { createDefaultAuthorityPortalQueueService } from "./authority-portal-queue.service.js";
 import { createDefaultAuthorityReportService } from "./authority-report.runtime.js";
+import { monthlyResponseHeaders, sendMonthlyExport } from "../reports/monthly-authority.routes.js";
 import { createDefaultAuthorityPortalService } from "./authority-portal.runtime.js";
 import { authorPhotoReadHandler } from "./authority-removal-photo-read.js";
 import { createDefaultAuthorityRemovalService } from "./authority-removal.runtime.js";
@@ -231,6 +232,9 @@ export function createAuthorityPortalRouter(
     "/reports/notification-edicts/print",
     handleEdictPrint((request) => reportController.printEdicts(request)),
   );
+  router.get("/reports/monthly-information", handleMonthlyInformation((request) => reportController.monthlyInformation(request, "list")));
+  router.get("/reports/monthly-information/export", handleMonthlyInformation((request) => reportController.monthlyInformation(request, "export")));
+  router.get("/reports/monthly-information/exports/:exportJobId", handleMonthlyInformation((request) => reportController.monthlyInformation(request, "job")));
 
   return router;
 }
@@ -276,6 +280,19 @@ function handle(
       .catch(() => {
         response.status(500).json({ error: { code: "PORTAL_ERROR", message: "Não foi possível processar a solicitação." } });
       });
+  };
+}
+
+function handleMonthlyInformation(fn: (request: Request) => Promise<AuthorityEdictPrintResult>) {
+  return async (request: Request, response: Response): Promise<void> => {
+    monthlyResponseHeaders(response);
+    try {
+      const result = await fn(request);
+      if (result.file) sendMonthlyExport(response, result);
+      else response.status(result.status).json(result.body);
+    } catch {
+      response.status(500).json({ error: { code: "PORTAL_ERROR", message: "Não foi possível processar a solicitação." } });
+    }
   };
 }
 

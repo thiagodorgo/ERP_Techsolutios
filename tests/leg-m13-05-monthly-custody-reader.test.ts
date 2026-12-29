@@ -70,7 +70,7 @@ test("T-MO-09: contexto do portal sem unidade retorna vazio sem abrir leitura de
     credentialId: "credential", ip: "ip-hash", credKey: "credential-hash", unitIds: [],
   }, filters);
   assert.deepEqual(result, {
-    custodies: [], rows: [], total: 0, totals: { recolhidos: 0, liberados: 0, emPatio: 0 },
+    custodies: [], history: [], rows: [], total: 0, totals: { recolhidos: 0, liberados: 0, emPatio: 0 },
   });
 });
 

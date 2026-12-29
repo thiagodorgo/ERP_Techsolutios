@@ -353,12 +353,15 @@ export class AuthorityPortalQueueController {
 import {
   AuthorityReportService,
   type PortalReportRequestContext,
+  type PortalMonthlyInformationOperation,
 } from "./authority-report.service.js";
 import {
   NOTIFICATION_EDICT_STATUSES,
   type NotificationEdictStatus,
 } from "../reports/notification-edict.types.js";
-import type { ReportExportFile } from "../reports/report.types.js";
+import { ReportError, type ReportExportFile } from "../reports/report.types.js";
+import { parseJobId } from "../reports/report.validators.js";
+import { parseMonthlyAuthorityFilters } from "../reports/monthly-authority.validators.js";
 
 export type AuthorityReportServiceResolver = () => Promise<AuthorityReportService>;
 
@@ -395,6 +398,28 @@ export class AuthorityReportController {
     if (result.kind !== "ok") return this.deny(result.kind);
     if (mark) return buildNoticeEdictPdf(result.value, mark);
     return { status: 200, body: { data: result.value } };
+  }
+
+  async monthlyInformation(request: Request, kind: PortalMonthlyInformationOperation["kind"]): Promise<AuthorityEdictPrintResult> {
+    try {
+      const operation = monthlyInformationOperation(request, kind);
+      const service = await this.resolveReportService();
+      const result = await service.monthlyInformation({
+        authorization: authorization(request), ip: clientIp(request), userAgent: userAgent(request),
+      }, operation);
+      if (result.kind !== "ok") return this.deny(result.kind);
+      if (!("status" in result.value)) return { status: 200, body: { data: result.value } };
+      const { status, file, jobId } = result.value;
+      return file ? { status, file } : { status, body: { data: { status: "queued", export_job_id: jobId } } };
+    } catch (error) {
+      if (error instanceof ReportError && error.statusCode === 404) {
+        return { status: 404, body: { error: { code: "NOT_FOUND", message: "A exportação não foi encontrada." } } };
+      }
+      if (error instanceof AuthorityPortalBadRequestError || (error instanceof ReportError && error.statusCode === 400)) {
+        return { status: 400, body: { error: { code: "BAD_REQUEST", message: "Requisição inválida." } } };
+      }
+      throw error;
+    }
   }
 
   async listEdicts(request: Request): Promise<ControllerResult> {
@@ -454,4 +479,15 @@ export class AuthorityReportController {
       ? { status: 429, body: RATE_LIMITED_BODY }
       : { status: 401, body: SESSION_INVALID_BODY };
   }
+}
+
+function monthlyInformationOperation(request: Request, kind: PortalMonthlyInformationOperation["kind"]): PortalMonthlyInformationOperation {
+  const query = request.query;
+  if (kind === "job") {
+    if (Object.keys(query).length > 0) throw new AuthorityPortalBadRequestError();
+    return { kind, jobId: parseJobId(request.params.exportJobId) };
+  }
+  if (query.branchId !== undefined || query.origin !== undefined) throw new AuthorityPortalBadRequestError();
+  const filters = parseMonthlyAuthorityFilters(query);
+  return kind === "list" ? { kind, filters, page: parseQueuePagination(query) } : { kind, filters };
 }

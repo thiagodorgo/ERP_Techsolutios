@@ -89,6 +89,8 @@ export interface MonthlyAuthorityTotals {
 export interface MonthlyAuthorityCoverage {
   readonly receiptsPartial?: boolean;
   readonly custodyPartial?: boolean;
+  readonly personalFieldsPending?: boolean;
+  readonly groupClassificationPending?: boolean;
 }
 
 export function projectMonthlyAuthorityRow(source: MonthlyAuthorityRowSource, timeZone: string): MonthlyAuthorityRow {

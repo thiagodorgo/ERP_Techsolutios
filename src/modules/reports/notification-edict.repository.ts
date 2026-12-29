@@ -48,9 +48,7 @@ export class PrismaNotificationEdictRepository implements NotificationEdictRepos
         unitIds: input.unitIds,
       });
       const vivoRows: NotificationEdictRow[] = vivo.map((row) => toVivoRow(row));
-      const vivoProcessIds = [...new Set(vivoRows.map((row) => row.processId).filter((id): id is string => id !== null))];
-
-      const historicoRows = await this.listHistorico(tx, input, vivoProcessIds);
+      const historicoRows = await this.listHistorico(tx, input);
       const rows = [...vivoRows, ...historicoRows];
       return { rows, total: rows.length };
     });
@@ -59,22 +57,24 @@ export class PrismaNotificationEdictRepository implements NotificationEdictRepos
   private async listHistorico(
     tx: Prisma.TransactionClient,
     input: NotificationEdictQuery,
-    vivoProcessIds: string[],
+
   ): Promise<NotificationEdictRow[]> {
     // Status: o histórico é SEMPRE o substituto "DUE"; então ISSUED/WAIVED/FAILED ⇒ nada (documentado).
     if (input.status !== undefined && input.status !== "DUE") return [];
     const scope = historicoScope(input);
     if (scope === null) return [];
 
-    const antiDup = vivoProcessIds.length > 0
-      ? Prisma.sql`AND NOT EXISTS (
-          SELECT 1 FROM historical_links hl
-          WHERE hl.tenant_id = hr.tenant_id AND hl.historical_record_id = hr.id
-            AND hl.relation = ${PROMOTION_LINK_RELATION}
-            AND hl.target_entity_type = ${PROMOTION_TARGET_ENTITY_TYPE}
-            AND hl.target_entity_id = ANY(${vivoProcessIds}::uuid[])
-        )`
-      : Prisma.sql``;
+    // O escopo do histórico promovido já é verificado pelo processo vivo em scopeCondition.
+    // A notificação substitui a ficha em qualquer mês e estado. Consultar pelo elo evita
+    // carregar todos os IDs vivos da organização para deduplicar só os históricos do mês.
+    const antiDup = Prisma.sql`AND NOT EXISTS (
+      SELECT 1 FROM historical_links hl
+      JOIN process_notifications pn ON pn.tenant_id = hl.tenant_id AND pn.process_id = hl.target_entity_id
+      WHERE hl.tenant_id = hr.tenant_id AND hl.historical_record_id = hr.id
+        AND hl.relation = ${PROMOTION_LINK_RELATION}
+        AND hl.target_entity_type = ${PROMOTION_TARGET_ENTITY_TYPE}
+        AND pn.kind = ${input.kind}
+    )`;
 
     // B-GRV-TESTES-914 — vínculo do registro antigo, calculado na MESMA consulta (uma chave T13 só):
     //   1. promovido a processo vivo por EXATAMENTE um elo → escopo do processo (filial COALESCE(ip, pátio),
@@ -256,7 +256,7 @@ export type NotificationEdictHistoricoSeed = {
   // do `ve_uop`, cada um só quando o de-para tem destino único na organização.
   readonly yardId?: string;
   readonly unitId?: string;
-  // Espelho de HistoricalLink.promoted_to_work: se o id estiver entre os processos VIVOS da query, a linha sai.
+  // Espelho de HistoricalLink.promoted_to_work: edital vivo no escopo substitui a ficha em qualquer mês.
   readonly promotedToProcessId?: string;
   // Escopo do processo vivo do promovido (filial, pátio e unidade da OS); ausente com promoção = sem escopo.
   readonly promotedScope?: { readonly branchId?: string; readonly yardId?: string; readonly unitId?: string };
@@ -283,7 +283,8 @@ export class InMemoryNotificationEdictRepository implements NotificationEdictRep
 
   async list(input: NotificationEdictQuery): Promise<NotificationEdictDataset> {
     this.lastQuery = input;
-    const vivoRows = (this.vivo.get(input.tenantId) ?? [])
+    const scopedVivo = (this.vivo.get(input.tenantId) ?? []).filter((seed) => seedInScope(seed, input));
+    const vivoRows = scopedVivo
       .filter((seed) => {
         const { from, toExclusive } = input.useProcessTimezone && seed.timeZone
           ? civilMonthRangeUtc(input.month, seed.timeZone)
@@ -291,11 +292,10 @@ export class InMemoryNotificationEdictRepository implements NotificationEdictRep
         return seed.dueAt >= from && seed.dueAt < toExclusive;
       })
       .filter((seed) => input.status === undefined || seed.status === input.status)
-      .filter((seed) => seedInScope(seed, input))
       .sort((left, right) => right.dueAt.getTime() - left.dueAt.getTime() || left.processId.localeCompare(right.processId))
       .map((seed): NotificationEdictRow => ({ arm: "vivo", processId: seed.processId, drv: seed.drv, ownerName: seed.ownerName, creditorName: seed.creditorName, plate: seed.plate, chassis: seed.chassis, brand: seed.brand, model: seed.model, color: seed.color, dueAt: seed.dueAt, status: seed.status, channel: seed.channel }));
 
-    const promoted = new Set(vivoRows.map((row) => row.processId).filter((id): id is string => id !== null));
+    const promoted = new Set(scopedVivo.map((seed) => seed.processId));
     const scope = historicoScope(input);
     const historicoActive = (input.status === undefined || input.status === "DUE") && scope !== null;
     const historicoRows = !historicoActive

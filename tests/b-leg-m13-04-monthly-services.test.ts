@@ -257,3 +257,28 @@ test("T-04b-07: o alcance efetivo do administrador antigo chega igual à lista, 
     assert.deepEqual(entrada.yards, [], `a fonte recebeu alcance cru em ${entrada.kind}`);
   }
 });
+
+test("T-H2 Serviços mantém o valor vivo e mostra a revisão no mesmo XLSX", async () => {
+  const { BillingReportService } = await import("../src/modules/reports/billing/billing.service.js");
+  const { readXlsx } = await import("../src/modules/auction/auction-result-xlsx.js");
+  const service = new BillingReportService({
+    async list() { return [{ processId: "vivo", yardId: "y", amount: "15.00", currency: "BRL", date: "2026-01-05" }]; },
+    async countHistoricalServicesForReview() { return 2; },
+    async listPaymentSeries() { return [{ competence: "2026-01", total: "15.00" }]; },
+    async recordExport() {},
+  }, { async listByUserForTenant() { return [{ scope_type: "YARD", yard_id: "y" }]; } });
+  const actor = { tenantId: "org", userId: "u", roles: ["finance"] };
+  const query = parseBillingReportQuery({
+    view: "services", from: "2026-01-01", to: "2026-01-31", service_catalog_id: "145f9842-a039-4b25-8715-f94501f2bb89",
+  });
+  const report = await service.list(actor, query, { offset: 0, limit: 1 });
+  assert.equal(report.totals.total, "15.00");
+  assert.equal(report.pendingReviewCount, 2);
+  assert.deepEqual(report.series12Months, [{ competence: "2026-01", total: "15.00" }]);
+  assert.deepEqual(report.items.map(({ processId }) => processId), ["vivo"]);
+  const result = await service.requestExport(actor, query, "xlsx");
+  assert.ok(result.file);
+  const cells = readXlsx(result.file.body).rows.flatMap((row) => row.cells.map(({ text }) => text));
+  assert.equal(cells.some((value) => value.includes("Registros: 2")), true, "o XLSX informa os dois itens em revisão");
+  assert.ok(cells.includes("15.00"));
+});

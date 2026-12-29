@@ -352,6 +352,30 @@ if (!connectionString) {
     assert.deepEqual(result.rows.map((row) => row.plate), ["MAN0003", "MAN0002", "SPO0001"]);
   });
 
+  test("T-ED-G1-db ficha promovida não volta em novembro após o edital de outubro", async () => {
+    assert.ok(db && role);
+    const tenantId = await seedTenant(db, "ed-promocao-virada");
+    const profileId = await seedProfile(db, tenantId, "Perfil edital");
+    const branchId = await seedBranch(db, tenantId, "Filial edital");
+    const yardId = await seedYard(db, tenantId, "Pátio Manaus", branchId);
+    await db.$executeRaw`UPDATE yards SET timezone = 'America/Manaus'
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${yardId}::uuid`;
+    const dueAt = new Date("2026-11-01T03:30:00Z");
+    const { processId } = await seedVivo(db, { tenantId, profileId, yardId, plate: "MAN0005", dueAt });
+    const historicalRecordId = await seedHistorico(db, {
+      tenantId, sourceKey: "ed-virada", recordClass: "work", businessDate: dueAt, plate: "MAN0005",
+    });
+    await seedPromotionLink(db, { tenantId, historicalRecordId, targetProcessId: processId });
+
+    const repository = new PrismaNotificationEdictRepository(role.client);
+    const common = { allowedYardIds: [yardId], useProcessTimezone: true } as const;
+    const october = await repository.list(query(tenantId, {
+      ...common, month: "2026-10", from: new Date("2026-10-01T03:00:00Z"), toExclusive: FROM,
+    }));
+    assert.deepEqual(october.rows.map((row) => row.arm), ["vivo"]);
+    assert.deepEqual((await repository.list(query(tenantId, common))).rows, []);
+  });
+
   test("T-03 T-12c prévia usa o DRV e preserva linhas incompletas", async () => {
     assert.ok(db && role);
     const tenant = await seedTenant(db, "m0507-drv");

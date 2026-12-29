@@ -59,6 +59,8 @@ export function buildMonthlyAuthorityXlsx(sheet: MonthlyAuthoritySheet): Buffer 
   const notes = [];
   if (sheet.coverage?.receiptsPartial) notes.push("Cobertura parcial de valores recebidos.");
   if (sheet.coverage?.custodyPartial) notes.push("Cobertura parcial de custódia por pátio.");
+  if (sheet.coverage?.groupClassificationPending) notes.push("Pares L3–L7 aguardam definição do cadastro.");
+  if (sheet.coverage?.personalFieldsPending) notes.push("Nomes e CPF/CNPJ aguardam autorização para a prestação ao órgão.");
   const coverage = notes.length ? [sheetLine(notes.join(" "))] : [];
   if (coverage.length) {
     const line = 5 + rows.length + footers.length;
