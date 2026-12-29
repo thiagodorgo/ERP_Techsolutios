@@ -15,8 +15,10 @@ import { useFinancialCategories } from "../classifications/useFinancialCategorie
 import { reconciliationPill } from "../entries/components/EntryDetail";
 import { LancamentoAvulsoForm } from "../entries/components/LancamentoAvulsoForm";
 import { paymentMethodLabel, useFinanceActions } from "../entries/useFinanceActions";
+import { useFinanceStatementAccess } from "../pages/financeiro.access";
 import { accountDayHref } from "../pages/financeiro.state";
 import { FilterChips, type FilterChipItem } from "../pages/views/FinanceiroViewA";
+import { canOpenFinanceSubscreen, FINANCE_TITLE_SCREENS, hasFinanceTitleScreen } from "../screen-access";
 import { SETTLEMENT_METHODS } from "../settlements/SettlementsPage";
 import { settlementPeriods } from "../settlements/settlement-periods";
 import { formatBRL } from "../titles/financial-titles.adapter";
@@ -49,6 +51,8 @@ export function AccountStatementPage() {
 }
 
 function AccountsLink() {
+  const { permissions } = usePermissions();
+  if (!canOpenFinanceSubscreen(permissions, "accounts")) return null;
   return (
     <Link className="pat-btn" to="/finance?aba=contas">
       <Scale size={15} aria-hidden="true" />
@@ -348,7 +352,20 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
 }
 
 function StatementDetail({ row: { entry, balanceAfter }, accountId }: { readonly row: StatementRow; readonly accountId: string }) {
-  const financeiro = accountDayHref(accountId, saoPauloDay(entry.occurredAt), entry.id);
+  const { session } = useAuth();
+  const { permissions } = usePermissions();
+  const canOpenStatement = useFinanceStatementAccess();
+  const canReconcile = canOpenFinanceSubscreen(permissions, "reconciliation") && permissions.includes("financial_entries:update");
+  const canReverse = permissions.includes("financial_entries:reverse");
+  const financeiro = canOpenStatement && (canReconcile || canReverse)
+    ? accountDayHref(accountId, saoPauloDay(entry.occurredAt), entry.id)
+    : null;
+  const side = entry.direction === "in" ? "receivable" : "payable";
+  const canReadTitle = hasFinanceTitleScreen(permissions, session?.user.backendRoles, side)
+    && (permissions.includes("financial_titles:read") || permissions.includes(FINANCE_TITLE_SCREENS[side].read));
+  const title = entry.titleId && canReadTitle
+    ? `${FINANCE_TITLE_SCREENS[side].path}&filtro=titulo:${encodeURIComponent(entry.titleId)}`
+    : null;
   return (
     <div className="pat-ab-detail-content">
       <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
@@ -372,8 +389,8 @@ function StatementDetail({ row: { entry, balanceAfter }, accountId }: { readonly
             Conciliar ou estornar no Financeiro
           </Link>
         ) : null}
-        {entry.titleId ? (
-          <Link className="pat-btn" to={`/finance?aba=${entry.direction === "in" ? "rec" : "pag"}&filtro=titulo:${encodeURIComponent(entry.titleId)}`}>
+        {title ? (
+          <Link className="pat-btn" to={title}>
             <Receipt size={14} aria-hidden="true" />
             Abrir o título
           </Link>

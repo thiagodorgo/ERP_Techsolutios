@@ -296,3 +296,30 @@ test("07b/07d trocar de organização apaga as contas da anterior, mesmo com a r
     }
   }
 });
+
+test("T-07A-ATALHOS-EXTRATO: cada destino exige as permissões efetivas", async () => {
+  const cases = [
+    { omit: ["screen:finance.accounts"], contas: false, operacao: true, titulo: true },
+    { omit: ["financial_accounts:read"], contas: false, operacao: false, titulo: true },
+    { omit: ["screen:finance.reconciliation", "financial_entries:reverse"], contas: true, operacao: false, titulo: true },
+    { omit: ["financial_titles:read"], contas: true, operacao: true, titulo: false },
+    { omit: ["screen:finance.receivables"], contas: true, operacao: true, titulo: false },
+    { omit: [], contas: true, operacao: true, titulo: true },
+  ];
+  for (const caso of cases) {
+    const { container, unmount } = await mount(FinanceiroPage, {
+      url: extrato,
+      respond: server,
+      backendRoles: ["legacy_finance"],
+      permissions: [...FINANCE, "screen:finance.receivables"].filter((permission) => !caso.omit.includes(permission)),
+    });
+    try {
+      await key(row(container, uuid(21)), "Enter");
+      assert.equal(Boolean(link(container, "Ver contas")), caso.contas, caso.omit.join(", "));
+      assert.equal(Boolean(link(container, "Conciliar ou estornar no Financeiro")), caso.operacao, caso.omit.join(", "));
+      assert.equal(Boolean(link(container, "Abrir o título")), caso.titulo, caso.omit.join(", "));
+    } finally {
+      await unmount();
+    }
+  }
+});
