@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { env } from "../src/config/env.js";
 import {
   startJobWorkerIfEnabled,
   type JobWorkerModules,
@@ -10,6 +12,9 @@ import { JobQueue } from "../src/infra/jobs/job.queue.js";
 import type { JobWorkerOptions } from "../src/infra/jobs/job.worker.js";
 import { JOB_NAMES, type JobEnvelope } from "../src/infra/jobs/job.types.js";
 import { RedisClient } from "../src/infra/redis/redis.client.js";
+import { InMemoryCteCancelRepository } from "../src/modules/fiscal/cte-cancel.repository.js";
+import { CteCancellationService } from "../src/modules/fiscal/cte-cancel.service.js";
+import { ClosedCTeIssuer } from "../src/modules/fiscal/cte-issuer.port.js";
 import {
   NATIONAL_NFSE_CANCEL_INTERVAL_MS,
   NATIONAL_NFSE_CANCEL_JOB_NAME,
@@ -83,6 +88,7 @@ function setup() {
       coreSaasPersistence: "prisma",
       nationalNfseEnabled: true,
       nationalNfseRefresh,
+      nationalNfseCancel: null,
       queue,
       modules,
       startHeartbeat: false,
@@ -189,7 +195,7 @@ for (const { label, overrides, availabilityCalls } of [
   { label: "OFF", overrides: { nationalNfseEnabled: false }, availabilityCalls: [] },
   { label: "memória", overrides: { coreSaasPersistence: "memory" }, availabilityCalls: [] },
   { label: "worker desligado", overrides: { jobsWorkerEnabled: false }, availabilityCalls: [] },
-  { label: "sem porta", overrides: { nationalNfseCancel: undefined }, availabilityCalls: [] },
+  { label: "sem porta", overrides: { nationalNfseCancel: null }, availabilityCalls: [] },
   { label: "inapto", overrides: {}, availabilityCalls: ["availability"] },
 ]) {
   test(`T-NAC-05 · cancelamento ${label} não registra, enumera nem enfileira`, async (t) => {
@@ -275,6 +281,93 @@ for (const scenario of ["sucesso", "falha de enumeração", "controle sem regist
       assert.equal(redis.jobs[2]?.status, "failed");
     } else {
       assert.deepEqual(redis.commands, ["SET", "RPUSH", "SET", "ZADD", "DEL"]);
+    }
+  });
+}
+
+
+test("T04B-05 job de cancelamento resolve CT-e incerto sem replay HTTP", async (t) => {
+  const { options, redis } = setupCancel();
+  const tenantId = "org-fake";
+  const documentId = randomUUID();
+  const repository = new InMemoryCteCancelRepository();
+  repository.seed({
+    id: documentId,
+    tenant_id: tenantId,
+    process_id: randomUUID(),
+    yard_id: randomUUID(),
+    status: "CONFIRMED",
+    number: 7,
+    issuer_document: "00000000000000",
+    environment: "TEST",
+    access_key: "synthetic-test-access-key",
+    cancelled_at: null,
+  });
+  const calls: string[] = [];
+  const cancellation = new CteCancellationService(repository, Object.assign(new ClosedCTeIssuer(), {
+    async cancel() {
+      calls.push("send");
+      return { kind: "unknown" } as const;
+    },
+    async lookupCancel() {
+      calls.push("lookup");
+      return { kind: "accepted" } as const;
+    },
+  }));
+  const result = await cancellation.cancel({
+    tenant_id: tenantId, document_id: documentId, actor_id: randomUUID(),
+    reason: "Documento emitido em duplicidade", client_action_id: randomUUID(),
+  });
+  assert.equal(result.cancelPending, true);
+  const afterLease = new Date(Date.now() + 31_000);
+
+  const workerOptions = {
+    ...options,
+    resolveFiscalDocumentService: async () => ({
+      resolveStalledCteCancel: (id: string, _now?: Date, limit?: number) => {
+        assert.equal(limit, 1);
+        return cancellation.reconcile(id, afterLease, limit);
+      },
+    }),
+  };
+  const { worker } = await startJobWorkerIfEnabled(workerOptions);
+  assert.ok(worker);
+  const [tick] = redis.jobs;
+  assert.ok(tick);
+  assert.equal(tick.name, NATIONAL_NFSE_CANCEL_JOB_NAME);
+  t.mock.method(options.queue, "dequeue", async () => tick);
+
+  assert.equal(await worker.processNextJob(), true);
+  assert.equal((await repository.findById(tenantId, documentId))?.status, "CANCELLED");
+  assert.deepEqual(calls, ["send", "lookup"]);
+  const nextTick = redis.jobs.find((job) => job.id !== tick.id);
+  assert.ok(nextTick);
+  assert.equal(nextTick.name, tick.name);
+  assert.equal(nextTick.status, "retrying");
+  assert.equal(Date.parse(nextTick.runAfter) - Date.parse(nextTick.createdAt), NATIONAL_NFSE_CANCEL_INTERVAL_MS);
+});
+
+for (const enabled of [true, false]) {
+  test(`CA-04B-08 · boot padrão do cancelamento fiscal com flag ${enabled}`, async () => {
+    const { options, starts, redis } = setup();
+    const previous = {
+      JOBS_WORKER_ENABLED: env.JOBS_WORKER_ENABLED,
+      CORE_SAAS_PERSISTENCE: env.CORE_SAAS_PERSISTENCE,
+      NFSE_NATIONAL_ENABLED: env.NFSE_NATIONAL_ENABLED,
+    };
+    Object.assign(env, { JOBS_WORKER_ENABLED: true, CORE_SAAS_PERSISTENCE: "prisma", NFSE_NATIONAL_ENABLED: enabled });
+    try {
+      const result = await startJobWorkerIfEnabled({
+        modules: options.modules,
+        queue: options.queue,
+        startHeartbeat: false,
+      });
+
+      assert.equal(result.started, true);
+      assert.equal(typeof starts[0]?.registry?.get(NATIONAL_NFSE_CANCEL_JOB_NAME), enabled ? "function" : "undefined");
+      assert.equal(redis.jobs.filter(({ name }) => name === NATIONAL_NFSE_CANCEL_JOB_NAME).length, enabled ? 1 : 0);
+    } finally {
+      Object.assign(env, previous);
     }
   });
 }

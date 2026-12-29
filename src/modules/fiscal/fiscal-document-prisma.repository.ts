@@ -287,8 +287,9 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
     return rows[0] ? mapDocumentRow(rows[0]) : undefined;
   }
 
-  async claimNextDueRefresh(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
+  async claimNextDueRefresh(tenantId: string, now: Date, leaseMs: number, providerCode?: "NATIONAL"): Promise<FiscalDocument | undefined> {
     const leaseUntil = new Date(now.getTime() + leaseMs);
+    const providerFilter = providerCode === undefined ? Prisma.empty : Prisma.sql`AND provider_code = ${providerCode}`;
     const rows = await withTenantRls(this.prisma, tenantId, (tx) => tx.$queryRaw<DocumentRow[]>`
       UPDATE fiscal_documents
          SET refresh_generation = refresh_generation + 1,
@@ -299,6 +300,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
        WHERE id = (
          SELECT id FROM fiscal_documents
           WHERE tenant_id = ${tenantId}::uuid
+            ${providerFilter}
             AND status IN ('PROCESSING','UNKNOWN','CANCELLING') AND archived_at IS NULL
             AND (next_refresh_at IS NULL OR next_refresh_at <= ${now})
             AND (refresh_lease_until IS NULL OR refresh_lease_until <= ${now})
@@ -793,18 +795,19 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
     });
   }
 
-  async leaseNextPending(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
-    return this.lease(tenantId, now, leaseMs, Prisma.sql`created_at ASC`, "PENDING");
+  async leaseNextPending(tenantId: string, now: Date, leaseMs: number, providerCode?: "NATIONAL"): Promise<FiscalDocument | undefined> {
+    return this.lease(tenantId, now, leaseMs, Prisma.sql`created_at ASC`, providerCode, "PENDING");
   }
 
-  async leaseForResolution(tenantId: string, now: Date, leaseMs: number): Promise<FiscalDocument | undefined> {
-    return this.lease(tenantId, now, leaseMs, Prisma.sql`updated_at ASC, created_at ASC, id ASC`, "SENT", "UNKNOWN");
+  async leaseForResolution(tenantId: string, now: Date, leaseMs: number, providerCode?: "NATIONAL"): Promise<FiscalDocument | undefined> {
+    return this.lease(tenantId, now, leaseMs, Prisma.sql`updated_at ASC, created_at ASC, id ASC`, providerCode, "SENT", "UNKNOWN");
   }
 
   private async lease(
-    tenantId: string, now: Date, leaseMs: number, orderBy: Prisma.Sql, ...states: string[]
+    tenantId: string, now: Date, leaseMs: number, orderBy: Prisma.Sql, providerCode: "NATIONAL" | undefined, ...states: string[]
   ): Promise<FiscalDocument | undefined> {
     const until = new Date(now.getTime() + leaseMs);
+    const providerFilter = providerCode === undefined ? Prisma.empty : Prisma.sql`AND provider_code = ${providerCode}`;
     const rows = await withTenantRls(this.prisma, tenantId, (tx) =>
       tx.$queryRaw<DocumentRow[]>`
         UPDATE fiscal_documents
@@ -812,6 +815,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
          WHERE id = (
            SELECT id FROM fiscal_documents
             WHERE tenant_id = ${tenantId}::uuid
+              ${providerFilter}
               AND dispatch_state IN (${Prisma.join(states)})
               AND (dispatch_state <> 'PENDING' OR (
                 jsonb_typeof(service_snapshot->'municipalServiceCode') = 'string'

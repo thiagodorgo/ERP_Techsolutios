@@ -8,6 +8,7 @@ import {
 import type { NationalNfseDispatchPorts } from "../../modules/fiscal/national-nfse-dispatch.job.js";
 import type { NationalNfseRefreshPorts } from "../../modules/fiscal/national-nfse-refresh.job.js";
 import type { NationalNfseCancelPorts } from "../../modules/fiscal/national-nfse-cancel.job.js";
+import type { FiscalDocumentService } from "../../modules/fiscal/fiscal-document.service.js";
 import type { JobQueue } from "./job.queue.js";
 import type { JobWorker, JobWorkerOptions } from "./job.worker.js";
 
@@ -59,7 +60,8 @@ export type JobWorkerBootstrapOptions = {
   /** Seleção e lease restritos a documentos nacionais. Ausente na composição padrão. */
   readonly nationalNfseDispatch?: Omit<NationalNfseDispatchPorts, "scheduleNextCycle">;
   /** Canal nacional apto e reconciliação com seleção nacional antes do lease. */
-  readonly nationalNfseCancel?: Omit<NationalNfseCancelPorts, "scheduleNextCycle">;
+  readonly nationalNfseCancel?: Omit<NationalNfseCancelPorts, "scheduleNextCycle" | "reconcileStalledCteCancel"> | null;
+  readonly resolveFiscalDocumentService?: () => Promise<Pick<FiscalDocumentService, "resolveStalledCteCancel">>;
   readonly queue?: JobQueue;
   readonly logger?: JobWorkerBootstrapLogger;
   readonly modules?: JobWorkerModules;
@@ -126,8 +128,9 @@ async function loadJobWorkerModules(): Promise<JobWorkerModules> {
 async function prepareNationalNfseJobs(
   refresh: Omit<NationalNfseRefreshPorts, "scheduleNextCycle"> | undefined,
   dispatch: Omit<NationalNfseDispatchPorts, "scheduleNextCycle"> | undefined,
-  cancel: Omit<NationalNfseCancelPorts, "scheduleNextCycle"> | undefined,
+  cancel: Omit<NationalNfseCancelPorts, "scheduleNextCycle" | "reconcileStalledCteCancel"> | undefined,
   injectedQueue: JobQueue | undefined,
+  resolveFiscalDocumentService: NonNullable<JobWorkerBootstrapOptions["resolveFiscalDocumentService"]>,
 ) {
   const [
     { createDefaultJobRegistry },
@@ -172,6 +175,8 @@ async function prepareNationalNfseJobs(
       channelEnabled: () => cancel.channelEnabled(),
       listActiveOrganizations: () => cancel.listActiveOrganizations(),
       reconcileNextNationalCancel: (tenantId) => cancel.reconcileNextNationalCancel(tenantId),
+      reconcileStalledCteCancel: async (tenantId, limit) =>
+        (await resolveFiscalDocumentService()).resolveStalledCteCancel(tenantId, undefined, limit),
       scheduleNextCycle: enqueueCancelTick,
     },
   );
@@ -232,12 +237,20 @@ export async function startJobWorkerIfEnabled(
   const nationalNfseEnabled = options.nationalNfseEnabled ?? env.NFSE_NATIONAL_ENABLED;
   const refresh = options.nationalNfseRefresh;
   const dispatch = options.nationalNfseDispatch;
-  const cancel = options.nationalNfseCancel;
+  const cancel = nationalNfseEnabled && options.nationalNfseCancel === undefined
+    ? await createDefaultFiscalCancelPorts()
+    : options.nationalNfseCancel ?? undefined;
   const readyRefresh = nationalNfseEnabled && refresh && (await refresh.channelEnabled()) ? refresh : undefined;
   const readyDispatch = nationalNfseEnabled && dispatch && (await dispatch.channelEnabled()) ? dispatch : undefined;
   const readyCancel = nationalNfseEnabled && cancel && (await cancel.channelEnabled()) ? cancel : undefined;
   const nationalNfse = readyRefresh || readyDispatch || readyCancel
-    ? await prepareNationalNfseJobs(readyRefresh, readyDispatch, readyCancel, options.queue)
+    ? await prepareNationalNfseJobs(
+      readyRefresh, readyDispatch, readyCancel, options.queue,
+      options.resolveFiscalDocumentService ?? (async () => {
+        const { createDefaultFiscalDocumentService } = await import("../../modules/fiscal/fiscal-document.service.js");
+        return createDefaultFiscalDocumentService();
+      }),
+    )
     : undefined;
   const workerOptions = nationalNfse?.workerOptions;
   const auctionOutbox = modules.createAuctionLotOutboxWorkerJobs
@@ -303,4 +316,19 @@ export async function startJobWorkerIfEnabled(
   logger.info({ pollIntervalMs: 1000 }, "In-process job worker started (JOBS_WORKER_ENABLED).");
 
   return { started: true, worker, ...(heartbeat ? { heartbeat } : {}) };
+}
+
+async function createDefaultFiscalCancelPorts() {
+  const { createDefaultFiscalDocumentService } = await import("../../modules/fiscal/fiscal-document.service.js");
+  return {
+    channelEnabled: () => true,
+    async listActiveOrganizations() {
+      const { prisma } = await import("../../database/prisma.js");
+      const tenants = await prisma.tenant.findMany({ where: { status: "active" }, select: { id: true }, orderBy: { id: "asc" } });
+      return tenants.map(({ id }) => id);
+    },
+    async reconcileNextNationalCancel(tenantId: string) {
+      return (await createDefaultFiscalDocumentService()).reconcileNextNationalCancel(tenantId);
+    },
+  } satisfies Omit<NationalNfseCancelPorts, "scheduleNextCycle" | "reconcileStalledCteCancel">;
 }

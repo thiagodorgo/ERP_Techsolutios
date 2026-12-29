@@ -49,6 +49,27 @@ const service = {
   competence: "2026-12",
 };
 
+test("T-NAC-05 seleciona NATIONAL antes de assumir o lease", async () => {
+  for (const mode of ["pendente", "recuperação", "consulta"] as const) {
+    const { repository } = setup(null);
+    const municipal = await repository.findById(tenantId, documentId);
+    assert.ok(municipal);
+    repository.reset();
+    const dispatchState = mode === "pendente" ? "PENDING" : mode === "recuperação" ? "UNKNOWN" : "DONE";
+    const status = mode === "consulta" ? "PROCESSING" : "DRAFT";
+    repository.seedDocumentForTests({ ...municipal, dispatchState, status });
+    const nationalId = "00000000-0000-4000-8000-000000000002";
+    repository.seedDocumentForTests({ ...municipal, id: nationalId, providerCode: "NATIONAL", dispatchState, status });
+    const select = mode === "pendente" ? repository.leaseNextPending
+      : mode === "recuperação" ? repository.leaseForResolution : repository.claimNextDueRefresh;
+    const selected = await select.call(repository, tenantId, now, 30_000, "NATIONAL");
+    assert.equal(selected?.id, nationalId, mode);
+    const untouched = await repository.findById(tenantId, documentId);
+    assert.equal(untouched?.dispatchLeaseUntil, municipal.dispatchLeaseUntil, mode);
+    assert.equal(untouched?.refreshLeaseUntil, municipal.refreshLeaseUntil, mode);
+  }
+});
+
 function setup(
   persistedDpsId: string | null,
   recoverNational?: () => Promise<NfseNationalLookupResult>,
@@ -161,6 +182,7 @@ function setup(
     return persisted;
   };
   return {
+    repository,
     calls,
     attempt,
     dispatch,

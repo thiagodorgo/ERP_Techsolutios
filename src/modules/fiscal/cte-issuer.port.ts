@@ -13,7 +13,23 @@ export type CTeLookupResult =
   | { readonly kind: "not_found" }
   | { readonly kind: "unknown" };
 
+export type CteCancelRequest = {
+  readonly issuer: { readonly document: string; readonly environment: string };
+  readonly target: { readonly accessKey: string };
+  readonly stableKey: string;
+  readonly reason: string;
+};
+
+export type CteCancelOutcome =
+  | { readonly kind: "accepted" }
+  | { readonly kind: "rejected"; readonly code: string }
+  | { readonly kind: "unknown" };
+
+export type CteCancelLookupResult = CteCancelOutcome | { readonly kind: "not_found" };
+
 export interface CTeIssuerPort {
+  cancel?(request: CteCancelRequest): Promise<CteCancelOutcome>;
+  lookupCancel?(issuer: CteCancelRequest["issuer"], stableKey: string): Promise<CteCancelLookupResult>;
   issue(request: CTeIssueRequest): Promise<CTeIssueOutcome>;
   lookup(stableKey: string): Promise<CTeLookupResult>;
 }

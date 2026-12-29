@@ -25,6 +25,7 @@ export type NfseDispatchDependencies = {
 export type NfseDispatchOptions = {
   readonly now?: Date;
   readonly leaseMs?: number;
+  readonly providerCode?: "NATIONAL";
 };
 
 export type NfseDispatchOutcome =
@@ -50,7 +51,7 @@ export async function dispatchNextPendingNfse(
 ): Promise<NfseDispatchRunResult> {
   const now = options.now ?? new Date();
   const leaseMs = options.leaseMs ?? NFSE_DISPATCH_LEASE_MS;
-  const leased = await dependencies.repository.leaseNextPending(tenantId, now, leaseMs);
+  const leased = await dependencies.repository.leaseNextPending(tenantId, now, leaseMs, options.providerCode);
   if (!leased) return { outcome: "idle" };
   const outcome = await runDispatch(leased, tenantId, dependencies, now, leaseMs);
   return { documentId: leased.id, outcome };
@@ -65,7 +66,7 @@ export async function resolveStalledNfseDispatch(
 ): Promise<NfseDispatchRunResult> {
   const now = options.now ?? new Date();
   const leaseMs = options.leaseMs ?? NFSE_DISPATCH_LEASE_MS;
-  const leased = await dependencies.repository.leaseForResolution(tenantId, now, leaseMs);
+  const leased = await dependencies.repository.leaseForResolution(tenantId, now, leaseMs, options.providerCode);
   if (!leased) return { outcome: "idle" };
   const generation = leased.dispatchGeneration!;
   const { issuer } = dependencies;

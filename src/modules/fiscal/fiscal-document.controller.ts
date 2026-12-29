@@ -4,6 +4,7 @@ import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-c
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { toFiscalDocumentDto, toIssuedNfseDto, toFiscalDocumentReadDto, toFiscalDocumentOriginDto, toFiscalDocumentListDto, toFiscalDocumentPageItemDto } from "./fiscal.dto.js";
 import { safeAmountCents } from "./fiscal-document.repository.js";
+import { CteCancelRefusedError } from "./cte-cancel.service.js";
 import type { FiscalDocumentService } from "./fiscal-document.service.js";
 
 const readsPersonalData = (actor: { readonly permissions: readonly string[] }): boolean => actor.permissions.includes("parties:read_personal");
@@ -68,7 +69,25 @@ export class FiscalDocumentController {
 
   async cancel(request: Request) {
     const [service, actor] = await this.context(request);
-    const result = await service.cancel(actor, String(request.params.documentId), request.body ?? {});
+    const result = await service.cancel(actor, String(request.params.documentId), request.body ?? {}).catch(async (error: unknown) => {
+      if (error instanceof CteCancelRefusedError) {
+        await recordRequestAuditBestEffort(request, {
+          action: "fiscal.cte.cancel_refused", resourceType: "fiscal_document", resourceId: error.documentId,
+          outcome: "failure", severity: "info", metadata: { status: "CONFIRMED", replayed: error.replayed },
+        });
+      }
+      throw error;
+    });
+    if ("kind" in result) {
+      const { document, cancelPending, replayed } = result;
+      await this.audit(request, cancelPending ? "fiscal.cte.cancel_pending" : "fiscal.cte.cancelled", document.id, {
+        status: result.document.status, replayed: result.replayed, // CTE_CANCEL_AUDIT_ALLOWLIST
+      });
+      const data = actor.permissions.includes("fiscal_documents:read")
+        ? { ...document, cancelPending, replayed }
+        : { id: document.id, status: document.status };
+      return { status: cancelPending ? 202 : 200, data };
+    }
     await this.audit(request, "fiscal.document.cancel_requested", result.document.id, {
       status: result.document.status, replayed: result.replayed,
     });
@@ -124,7 +143,7 @@ export class FiscalDocumentController {
   async listForProcess(request: Request) {
     const [service, actor] = await this.context(request);
     const rows = await service.listForProcess(actor, String(request.params.processId));
-    return { status: 200, data: rows.map(toFiscalDocumentListDto) };
+    return { status: 200, data: rows.map((row) => row.documentType === "CTE" ? row : toFiscalDocumentListDto(row)) };
   }
 
   async list(request: Request) {

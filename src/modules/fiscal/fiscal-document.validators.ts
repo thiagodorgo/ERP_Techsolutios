@@ -32,7 +32,17 @@ export function parseCteIssueBody(body: unknown): CTeIssueInput {
   if (typeof action !== "string" || action.trim().length < 8 || action.trim().length > 128) {
     throw new FiscalDocumentError(400, "INVALID_CTE_REQUEST", "client_action_id_required", "client_action_id is required (8..128 chars).");
   }
-  return { recipientRole: role as FiscalRecipientRole, clientActionId: action.trim(), origin: parseCteMunicipality(raw.origin, "origin"), destination: parseCteMunicipality(raw.destination, "destination") };
+  if (raw.stateRegistration !== undefined && typeof raw.stateRegistration !== "string") {
+    throw new FiscalDocumentError(422, "INVALID_CTE_REQUEST", "cte_field_invalid", "stateRegistration is invalid.");
+  }
+  const stateRegistration = raw.stateRegistration?.trim();
+  return {
+    recipientRole: role as FiscalRecipientRole,
+    clientActionId: action.trim(),
+    origin: parseCteMunicipality(raw.origin, "origin"),
+    destination: parseCteMunicipality(raw.destination, "destination"),
+    ...(stateRegistration ? { stateRegistration } : {}),
+  };
 }
 
 // B-NFSE-TELA F5 (G-1) — `reissue` é a intenção explícita de emitir OUTRA nota para um serviço cuja última nota foi
@@ -63,17 +73,27 @@ export function parseNfseIssuePreview(query: Raw): ReturnType<typeof parseNfseIs
   return parseNfseIssueBody({ ...query, reissue: query.reissue === "true" });
 }
 
-export function parseFiscalCancelBody(body: unknown): { clientActionId: string; reason: string } {
+export function parseFiscalCancelBody(body: unknown, maxReasonLength = 500): { clientActionId: string; reason: string } {
   const raw = body && typeof body === "object" && !Array.isArray(body) ? body as Raw : {};
   const clientActionId = raw.client_action_id ?? raw.clientActionId;
   if (typeof clientActionId !== "string" || clientActionId.trim().length < 8 || clientActionId.trim().length > 128) {
     throw new FiscalDocumentError(400, "INVALID_FISCAL_ACTION", "client_action_id_required", "client_action_id is required (8..128 chars).");
   }
   const reason = raw.reason;
-  if (typeof reason !== "string" || !reason.trim() || reason.trim().length > 500) {
+  if (typeof reason !== "string" || !reason.trim() || reason.trim().length > maxReasonLength) {
     throw new FiscalDocumentError(422, "INVALID_FISCAL_ACTION", "cancel_reason_required", "A cancellation reason is required.");
   }
   return { clientActionId: clientActionId.trim(), reason: reason.trim() };
+}
+
+export function parseCteCancelBody(body: unknown): ReturnType<typeof parseFiscalCancelBody> {
+  const parsed = parseFiscalCancelBody(body, Infinity);
+  const length = Array.from(parsed.reason).length;
+  if (length < 15 || length > 255) {
+    throw new FiscalDocumentError(422, "INVALID_FISCAL_ACTION", "cte_cancel_reason_length",
+      "Informe um motivo de cancelamento entre 15 e 255 caracteres.");
+  }
+  return parsed;
 }
 
 export function parseFiscalArchiveBody(body: unknown): { clientActionId: string } {
@@ -133,11 +153,21 @@ export function collectRecipientGaps(role: ProcessPartyRole): { foreign: boolean
   return { foreign: false, missing };
 }
 
-export function buildRecipientFromRole(role: ProcessPartyRole): FiscalDocumentRecipient {
+type CteRecipientSnapshot = FiscalDocumentRecipient & {
+  readonly phone: string;
+  readonly stateRegistration?: string;
+};
+type CteRecipientInput = Pick<CTeIssueInput, "stateRegistration">;
+
+export function buildRecipientFromRole(role: ProcessPartyRole): FiscalDocumentRecipient;
+export function buildRecipientFromRole(role: ProcessPartyRole, cte: CteRecipientInput): CteRecipientSnapshot;
+export function buildRecipientFromRole(
+  role: ProcessPartyRole, cte?: CteRecipientInput,
+): FiscalDocumentRecipient | CteRecipientSnapshot {
   const { foreign, missing } = collectRecipientGaps(role);
   if (foreign) {
-    // P1 sem resposta: estrangeiro NÃO emite; vai para revisão fiscal.
-    throw new FiscalDocumentError(422, "FISCAL_RECIPIENT_PENDING_REVIEW", "foreign_recipient_fiscal_review", "Foreign recipients require fiscal review before issuing an NFS-e.");
+    throw new FiscalDocumentError(422, "FISCAL_RECIPIENT_PENDING_REVIEW", "foreign_recipient_fiscal_review",
+      cte ? "Foreign recipients require fiscal review before issuing a CT-e." : "Foreign recipients require fiscal review before issuing an NFS-e.");
   }
 
   const { snapshot } = role;
@@ -147,7 +177,7 @@ export function buildRecipientFromRole(role: ProcessPartyRole): FiscalDocumentRe
     throw new FiscalDocumentError(422, "FISCAL_RECIPIENT_INCOMPLETE", "recipient_fields_missing", `Recipient fiscal data is missing or invalid: ${missing.join(", ")}.`);
   }
 
-  return {
+  const recipient: FiscalDocumentRecipient = {
     role: role.role as FiscalRecipientRole,
     partyId: role.partyId,
     displayName: snapshot.displayName.trim(),
@@ -155,4 +185,20 @@ export function buildRecipientFromRole(role: ProcessPartyRole): FiscalDocumentRe
     documentKey: snapshot.documentKey ?? "",
     ...address,
   };
+  if (!cte) return recipient;
+
+  if (!(FISCAL_RECIPIENT_ROLES as readonly string[]).includes(role.role)) {
+    throw new FiscalDocumentError(422, "INVALID_CTE_REQUEST", "invalid_enum", "recipientRole is invalid.");
+  }
+  const phone = snapshot.contacts.find((contact) => contact.kind === "PHONE" && contact.phone?.trim())?.phone?.trim() ?? "";
+  const needsStateRegistration = recipient.role === "OWNER" && recipient.documentType === "CNPJ";
+  const stateRegistration = needsStateRegistration ? cte.stateRegistration?.trim() : undefined;
+  if (!CTE_UFS.has(recipient.state)) missing.push("state");
+  if (!phone) missing.push("phone");
+  if (needsStateRegistration && !stateRegistration) missing.push("stateRegistration");
+  if (missing.length) {
+    throw new FiscalDocumentError(422, "FISCAL_RECIPIENT_INCOMPLETE", "recipient_fields_missing",
+      `Recipient fiscal data is missing or invalid: ${missing.join(", ")}.`);
+  }
+  return { ...recipient, phone, ...(stateRegistration ? { stateRegistration } : {}) };
 }
