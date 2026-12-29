@@ -7,6 +7,7 @@ import ts from "typescript";
 
 import { getMenuForCurrentUser, NAVIGATION_REGISTRY } from "../src/modules/navigation/index.js";
 import { YARD_CASH_SHARED_OPERATIONS } from "../src/modules/navigation/navigation.registry.js";
+import * as legacyCatalog from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
 import { SCREEN_ACCESS_CATALOG } from "../src/modules/navigation/screen-access.registry.js";
 
 const root = resolve(import.meta.dirname, "..");
@@ -143,6 +144,7 @@ test("B-PLAT-MENU-UNICO T-11 o catálogo preserva o da main exceto Planos, sem d
     (specifier) => {
       if (specifier.endsWith("navigation.registry.js")) return { NAVIGATION_REGISTRY: mainRegistry, YARD_CASH_SHARED_OPERATIONS };
       if (specifier.endsWith("platform-modules.service.js")) return { normalizeModuleKeys: (keys: string[]) => keys };
+      if (specifier.endsWith("legacy-access.catalog.js")) return legacyCatalog;
       return {};
     },
   ).SCREEN_ACCESS_CATALOG as Array<{ id: string; actionPermissions: string[] }>;
