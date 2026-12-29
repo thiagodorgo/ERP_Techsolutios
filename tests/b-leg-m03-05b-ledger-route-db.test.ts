@@ -224,7 +224,6 @@ if (!connectionString) {
           };
         },
       };
-      const checkoutConnectionId = randomUUID();
       const providerCalls: string[] = [];
       let providerConfirms = false;
       let checkoutCancelled = false;
@@ -232,7 +231,7 @@ if (!connectionString) {
         connections: {
           resolve: async (tenantId: string) => ({
             ok: true as const,
-            account: { scope: "organization" as const, connectionId: checkoutConnectionId, ownerTenantId: tenantId },
+            account: { scope: "organization" as const, connectionId: connections.get(tenantId)!, ownerTenantId: tenantId },
             provider: "stripe",
             methods: types.PAYMENT_METHODS,
           }),
@@ -764,7 +763,7 @@ if (!connectionString) {
           assert.ok(createdId);
           const online = await admin.impoundPaymentIntent.findUniqueOrThrow({ where: { id: createdId } });
           assert.equal(online.provider, "stripe");
-          assert.equal(online.payment_connection_id, checkoutConnectionId);
+          assert.equal(online.payment_connection_id, connections.get(online.tenant_id));
           assert.equal(online.payment_group_connection_id, null);
           const book = await admin.payoutCharge.findFirstOrThrow({
             where: { tenant_id: tenant.id, process_id: manualYardProcess, intent_id: createdId },
