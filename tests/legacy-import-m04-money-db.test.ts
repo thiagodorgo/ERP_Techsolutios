@@ -331,5 +331,15 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
       await admin.legacyRecordMap.update({ where: nominalKey, data: { relation_type: "1:1" } });
     }
     assert.equal((await list("receivable_open")).totalAmount, "450.17");
+
+    const failedReadClient = role.client.$extends({ query: { $queryRaw() {
+      throw new Error("synthetic_m04_report_read_failure");
+    } } });
+    const failedReports = new ReportService(new PrismaReportRepository(failedReadClient as unknown as PrismaClient));
+    const filters = filtersFor("receivable_open");
+    await assert.rejects(failedReports.listFinancialTitles(viewer, filters, { limit: 10, offset: 0 }),
+      /synthetic_m04_report_read_failure/);
+    await assert.rejects(failedReports.requestExport(viewer, filters, "csv"), /synthetic_m04_report_read_failure/);
+
   });
 });
