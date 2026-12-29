@@ -369,7 +369,7 @@ function ReactivationDetail({
         >
           <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0 }}>
             <h4>Permissões — decida uma a uma</h4>
-            <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 4, gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))" }}>
+            <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", rowGap: 4, columnGap: 48, gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))" }}>
               {sheet.permissions.map((key) => {
                 const label = reactivationPermissionLabel(key);
                 return (
