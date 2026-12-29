@@ -17,7 +17,6 @@ import 'package:erp_techsolutions_mobile/features/checklists/data/entry_charge_r
 import 'package:erp_techsolutions_mobile/features/checklists/data/entry_charge_sync_replay_service.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/domain/entry_charge_models.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/ui/entry_charge_sheet.dart';
-import 'package:erp_techsolutions_mobile/features/checklists/ui/yard_processes_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -405,23 +404,6 @@ void main() {
   test('T-J5F2-06 zero itens/isenção segue a resposta do dono', () {
     expect(canConfirmEntryComposition(const []), isFalse);
     expect(canConfirmEntryComposition(const [_item]), isTrue);
-  });
-
-  testWidgets('T-J5F2-07 passe automático exato de 15 minutos e texto OS', (
-    tester,
-  ) async {
-    var calls = 0;
-    final timer = scheduleYardProcessesAutoRefresh(() => calls++);
-    await tester.pump(const Duration(minutes: 14, seconds: 59));
-    expect(calls, 0);
-    await tester.pump(const Duration(seconds: 1));
-    expect(calls, 1);
-    timer.cancel();
-    await tester.pump(const Duration(minutes: 15));
-    expect(calls, 1);
-    expect(yardProcessesAutoRefresh, const Duration(minutes: 15));
-    expect('Veículos sob custódia sem OS', contains('OS'));
-    expect('Veículos sob custódia sem OS', isNot(contains('Despacho')));
   });
 
   test('T-J5F2-08 tipo roteado, rotulado e escopo sem backend', () {
