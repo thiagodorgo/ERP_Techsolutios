@@ -80,12 +80,14 @@ function mapCandidate(row: CandidateRow): LegacyPayoutCandidate {
 /** O recorte de pátio/filial vira predicado: sem organização inteira, só entram os IDs do próprio alcance. */
 function scopeWhere(scope: LegacyPayoutScopeRestriction): Prisma.Sql {
   if (scope.organizationWide) return Prisma.empty;
-  const yardIds = [...scope.yardIds];
-  const branchIds = [...scope.branchIds];
+  // `yard_id`/`branch_id` saem de `::text`/`min(::text)` no agrupamento: coluna TEXT. Comparar com `::uuid[]`
+  // estoura `operator does not exist: text = uuid` no Postgres. A lista também é TEXT, normalizada em minúsculas.
+  const yardIds = [...scope.yardIds].map((id) => id.toLowerCase());
+  const branchIds = [...scope.branchIds].map((id) => id.toLowerCase());
   if (yardIds.length === 0 && branchIds.length === 0) return Prisma.sql`AND FALSE`;
-  if (yardIds.length === 0) return Prisma.sql`AND "branch_id" = ANY(${branchIds}::uuid[])`;
-  if (branchIds.length === 0) return Prisma.sql`AND "yard_id" = ANY(${yardIds}::uuid[])`;
-  return Prisma.sql`AND ("yard_id" = ANY(${yardIds}::uuid[]) OR "branch_id" = ANY(${branchIds}::uuid[]))`;
+  if (yardIds.length === 0) return Prisma.sql`AND "branch_id" = ANY(${branchIds}::text[])`;
+  if (branchIds.length === 0) return Prisma.sql`AND "yard_id" = ANY(${yardIds}::text[])`;
+  return Prisma.sql`AND ("yard_id" = ANY(${yardIds}::text[]) OR "branch_id" = ANY(${branchIds}::text[]))`;
 }
 
 /** Predicado do filtro comum (processo/intervalo/situação), aplicado sobre as colunas já agrupadas. */
@@ -103,12 +105,14 @@ function filterWhere(filter: LegacyPayoutFilter): Prisma.Sql {
  */
 function afterCursor(cursor: LegacyPayoutCursor | undefined): Prisma.Sql {
   if (!cursor) return Prisma.empty;
+  // Cursor com data nula cai na cauda NULLS LAST, onde a ordem é só o id: continuar por id, nunca devolver vazio.
+  if (cursor.date === null) {
+    return Prisma.sql`AND ("date" IS NULL AND "id" COLLATE "C" > ${cursor.id}::text COLLATE "C")`;
+  }
   return Prisma.sql`AND (
-    ${cursor.date}::text IS NOT NULL AND (
-      "date" IS NULL OR
-      "date" COLLATE "C" < ${cursor.date}::text COLLATE "C" OR
-      ("date" = ${cursor.date}::text AND "id" COLLATE "C" > ${cursor.id}::text COLLATE "C")
-    )
+    "date" IS NULL OR
+    "date" COLLATE "C" < ${cursor.date}::text COLLATE "C" OR
+    ("date" = ${cursor.date}::text AND "id" COLLATE "C" > ${cursor.id}::text COLLATE "C")
   )`;
 }
 

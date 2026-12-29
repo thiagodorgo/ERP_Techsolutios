@@ -298,11 +298,58 @@ test("T-NOTA2: a listagem não baixa a organização inteira — LIMIT no SQL, c
   await repository.countCandidates(tenantId, scoped, {});
   const [listSql, countSql] = first.statements.map(({ sql }) => sql);
   assert.ok(/LIMIT \?/.test(listSql!), "a página traz LIMIT para não transferir o acervo inteiro");
-  assert.match(listSql!, /"yard_id" = ANY\(\?::uuid\[\]\)/, "o recorte de pátio vai no predicado da lista");
+  assert.match(listSql!, /"yard_id" = ANY\(\?::text\[\]\)/, "o recorte de pátio vai no predicado da lista");
   assert.ok(/count\(\*\)/.test(countSql!), "o total é uma contagem no banco, não uma materialização");
   assert.doesNotMatch(countSql!, /LIMIT/, "a contagem não pagina");
   // Organização inteira não restringe por pátio/filial.
   const second = spy();
   await new RlsPrismaLegacyPayoutHistoryRepository(second.client as never).listCandidates(tenantId, { organizationWide: true, branchIds: new Set(), yardIds: new Set() }, {}, { limit: 10 });
   assert.doesNotMatch(second.statements[0]!.sql, /"yard_id" = ANY|AND FALSE|"branch_id" = ANY/, "alcance de organização inteira não filtra por pátio/filial");
+});
+
+test("T-G1: o recorte de pátio e de filial compara a coluna TEXT com lista TEXT normalizada, nunca uuid", async () => {
+  const { RlsPrismaLegacyPayoutHistoryRepository } = await import("../src/modules/legacy-archive/legacy-payout-history.repository.js");
+  const spy = () => {
+    const statements: { sql: string }[] = [];
+    const tx = { $executeRaw: async () => 1, $executeRawUnsafe: async () => 1, $queryRaw: async (query: { sql: string }) => { statements.push(query); return []; } };
+    const client = { ...tx, $transaction: async (run: (value: typeof tx) => Promise<unknown>) => run(tx) };
+    return { statements, client };
+  };
+  const tenantId = randomUUID();
+  const cases = [
+    ["pátio", { organizationWide: false, branchIds: new Set<string>(), yardIds: new Set<string>([randomUUID()]) }],
+    ["filial", { organizationWide: false, branchIds: new Set<string>([randomUUID()]), yardIds: new Set<string>() }],
+  ] as const;
+  for (const [label, scope] of cases) {
+    const s = spy();
+    await new RlsPrismaLegacyPayoutHistoryRepository(s.client as never).listCandidates(tenantId, scope, {}, { limit: 50 });
+    const sql = s.statements[0]!.sql;
+    assert.match(sql, /"(yard_id|branch_id)" = ANY\(\?::text\[\]\)/, `${label}: lista em texto`);
+    assert.doesNotMatch(sql, /::uuid\[\]/, `${label}: nunca lista de uuid`);
+  }
+});
+
+test("T-G2: cursor sem data continua a cauda por id; cursor com data mantém o keyset", async () => {
+  const { RlsPrismaLegacyPayoutHistoryRepository } = await import("../src/modules/legacy-archive/legacy-payout-history.repository.js");
+  const spy = () => {
+    const statements: { sql: string }[] = [];
+    const tx = { $executeRaw: async () => 1, $executeRawUnsafe: async () => 1, $queryRaw: async (query: { sql: string }) => { statements.push(query); return []; } };
+    const client = { ...tx, $transaction: async (run: (value: typeof tx) => Promise<unknown>) => run(tx) };
+    return { statements, client };
+  };
+  const tenantId = randomUUID();
+  const id = randomUUID();
+  const org = { organizationWide: true, branchIds: new Set<string>(), yardIds: new Set<string>() };
+
+  const noDate = spy();
+  await new RlsPrismaLegacyPayoutHistoryRepository(noDate.client as never).listCandidates(tenantId, org, {}, { limit: 2, cursor: { date: null, id } });
+  const noDateSql = noDate.statements[0]!.sql;
+  assert.match(noDateSql, /"date" IS NULL AND "id" COLLATE "C" > \?::text COLLATE "C"/, "cursor sem data: cauda por id");
+  assert.doesNotMatch(noDateSql, /::text IS NOT NULL/, "cursor sem data: sem a guarda que virava AND FALSE");
+
+  const dated = spy();
+  await new RlsPrismaLegacyPayoutHistoryRepository(dated.client as never).listCandidates(tenantId, org, {}, { limit: 2, cursor: { date: "2025-03-04", id } });
+  const datedSql = dated.statements[0]!.sql;
+  assert.match(datedSql, /"date" IS NULL OR/, "cursor com data: cauda sem data segue acessível");
+  assert.match(datedSql, /"date" = \?::text AND "id" COLLATE "C" > \?::text COLLATE "C"/, "cursor com data: empate de data desempata por id");
 });
