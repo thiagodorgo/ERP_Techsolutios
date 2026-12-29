@@ -4,7 +4,6 @@ import { after, before, test } from "node:test";
 import { Client } from "pg";
 
 import { TENANT_ASSIGNABLE_ROLES, resolvePermissionsForRoles, type Role } from "../src/modules/core-saas/permissions/catalog.js";
-import { PrismaFinancialCashSessionUow } from "../src/modules/financial-cash-sessions/financial-cash-session-prisma.repository.js";
 import { requestJson } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { waitForRoleSessionBlockedBy } from "./helpers/pg-barrier.js";
@@ -25,10 +24,11 @@ let h: SessaoRealHarness;
 before(async () => {
   assert.ok(url, "DATABASE_URL é necessário");
   h = await montarSessaoReal(url);
-  const [role] = await h.admin.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`
-    SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = ${h.role.roleName}
+  const { prisma: runtime } = await import("../src/database/prisma.js");
+  const [role] = await runtime.$queryRaw<Array<{ rolname: string; rolsuper: boolean; rolbypassrls: boolean }>>`
+    SELECT rolname::text AS rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user
   `;
-  assert.deepEqual(role, { rolsuper: false, rolbypassrls: false });
+  assert.deepEqual(role, { rolname: h.role.roleName, rolsuper: false, rolbypassrls: false });
 });
 after(async () => { if (h) await desmontarSessaoReal(h); }, { timeout: 240_000 });
 
@@ -151,6 +151,7 @@ test("T-10: conferir a diferenca nao mexe em dinheiro", { timeout: 180_000 }, as
   refused(await review(manager, closed.id), 409, "cash_session_already_reviewed");
 
   // M-13: exercita o predicado da escrita isoladamente, mesmo com a recusa anterior do serviço.
+  const { PrismaFinancialCashSessionUow } = await import("../src/modules/financial-cash-sessions/financial-cash-session-prisma.repository.js");
   const uow = new PrismaFinancialCashSessionUow(h.client);
   const second = await uow.run(f.tenant, (ctx) => ctx.saveReview(f.tenant, closed.id, f.a.id, manager.id, "Outra nota"));
   assert.equal(second, undefined);

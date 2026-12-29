@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
 
 import type { Prisma } from "@prisma/client";
@@ -175,7 +175,7 @@ for (const incomplete of [false, true]) {
     assert.equal(stateBefore.titles.length, 1);
     assert.equal(stateBefore.acts.length, 1);
     assert.equal(stateBefore.acts[0]?.id, act.settlementId);
-    assert.equal(stateBefore.acts[0]?.client_action_id, clientActionId);
+    assert.equal(stateBefore.acts[0]?.client_action_id, "held:" + createHash("sha256").update(clientActionId).digest("hex"));
     assert.equal(stateBefore.acts[0]?.actor_user_id, operator.id);
     assert.notEqual(operator.id, f.actor.id);
     assert.equal(stateBefore.intent.status, "settled");
@@ -254,7 +254,7 @@ for (const incomplete of [false, true]) {
     }
 
     // Simula a parada após o commit da tarifa, mantendo a posse e o cursor gravados.
-    const close = t.mock.method(repo, "finish", async (claim, outcome) => {
+    const close = t.mock.method(repo, "finish", async (...[claim, outcome]: Parameters<typeof repo.finish>) => {
       assert.equal(claim.kind, "B");
       assert.equal(outcome.kind, "close");
       assert.equal((await readFee())[0]?.actual_provider_fee_cents, 0);

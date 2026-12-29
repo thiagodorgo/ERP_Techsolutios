@@ -6,8 +6,9 @@ import test from "node:test";
 import type { Prisma } from "@prisma/client";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
-import { ALL_ADMIN_ROLES } from "../src/modules/core-saas/permissions/catalog.js";
+import { ALL_ADMIN_ROLES, type Role } from "../src/modules/core-saas/permissions/catalog.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { dropDisposableGlobalRoles, ensureSharedGlobalRole, withPlatformAdminFixtureLock } from "./helpers/shared-global-roles.js";
 
 test("T-37 · os administradores só recebem tomada por concessão individual vigente", async (t) => {
   const adminUrl = process.env.DATABASE_URL;
@@ -17,6 +18,9 @@ test("T-37 · os administradores só recebem tomada por concessão individual vi
     process.env.DATABASE_URL = runtimeUrl;
     return createPrismaClient(runtimeUrl);
   });
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  const { env } = await import("../src/config/env.js");
+  assert.equal(env.CORE_SAAS_PERSISTENCE, "prisma");
   const { prisma: runtime } = await import("../src/database/prisma.js");
   const { createApp } = await import("../src/app.js");
   const { PrismaCoreSaasService } = await import("../src/modules/core-saas/services/prisma-core-saas.service.js");
@@ -62,55 +66,74 @@ test("T-37 · os administradores só recebem tomada por concessão individual vi
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/authority-removals`;
   const call = randomUUID();
 
+  async function checkAdmin(key: Role, roleId: string) {
+    const email = `${key}-${suffix}@example.test`;
+    const user = await inTenant(async (tx) => {
+      const created = await tx.user.create({ data: { tenant_id: tenantId, email, name: key } });
+      await tx.userRoleAssignment.create({
+        data: { tenant_id: tenantId, user_id: created.id, role_id: roleId },
+      });
+      return created;
+    });
+    const token = await signAccessToken({ tenant_id: tenantId, user_id: user.id, email, roles: [key] });
+    const request = async (path: string, method: "GET" | "POST") => {
+      const response = await fetch(base + path, { method, headers: { authorization: `Bearer ${token}` } });
+      return { status: response.status, body: await response.json() };
+    };
+    const checkDenied = async () => {
+      for (const result of [await request("/claims", "GET"), await request(`/${call}/claim`, "POST")]) {
+        assert.equal(result.status, 403, JSON.stringify(result.body));
+        assert.equal(result.body.error.reason, "permission_required");
+      }
+    };
+    await checkDenied();
+    const receiveBefore = await request(`/${call}/receive`, "POST");
+
+    const individual = await inTenant((tx) => tx.userPermissionGrant.create({
+      data: {
+        tenant_id: tenantId, user_id: user.id, permission_id: claim.id, effect: "allow",
+        reason: "Concessão individual do ensaio", starts_at: new Date(Date.now() - 60_000),
+        expires_at: new Date(Date.now() + 60_000), created_by: user.id, updated_by: user.id,
+      },
+    }));
+    const page = await request("/claims", "GET");
+    assert.equal(page.status, 200, JSON.stringify(page.body));
+    assert.equal(page.body.pagination.total, 0);
+    const take = await request(`/${call}/claim`, "POST");
+    assert.equal(take.status, 403, JSON.stringify(take.body));
+    assert.equal(take.body.error.reason, "driver_not_found");
+    assert.deepEqual(await request(`/${call}/receive`, "POST"), receiveBefore);
+
+    await inTenant((tx) => tx.userPermissionGrant.update({
+      where: { id: individual.id }, data: { revoked_at: new Date() },
+    }));
+    await checkDenied();
+    await inTenant(async (tx) => {
+      const where = { tenant_id: tenantId };
+      assert.equal(await tx.authorityRemovalRequest.count({ where }), 0);
+      assert.equal(await tx.workOrder.count({ where }), 0);
+      assert.equal(await tx.fieldDispatch.count({ where }), 0);
+    });
+  }
+
   for (const key of ALL_ADMIN_ROLES) {
     await t.test(key, async () => {
-      const email = `${key}-${suffix}@example.test`;
-      const user = await inTenant(async (tx) => {
-        const role = await tx.role.findFirstOrThrow({ where: { tenant_id: null, key } });
-        const created = await tx.user.create({ data: { tenant_id: tenantId, email, name: key } });
-        await tx.userRoleAssignment.create({
-          data: { tenant_id: tenantId, user_id: created.id, role_id: role.id },
-        });
-        return created;
-      });
-      const token = await signAccessToken({ tenant_id: tenantId, user_id: user.id, email, roles: [key] });
-      const request = async (path: string, method: "GET" | "POST") => {
-        const response = await fetch(base + path, { method, headers: { authorization: `Bearer ${token}` } });
-        return { status: response.status, body: await response.json() };
-      };
-      const checkDenied = async () => {
-        for (const result of [await request("/claims", "GET"), await request(`/${call}/claim`, "POST")]) {
-          assert.equal(result.status, 403, JSON.stringify(result.body));
-          assert.equal(result.body.error.reason, "permission_required");
+      if (key !== "platform_admin") {
+        const { id } = await prisma.role.findFirstOrThrow({ where: { tenant_id: null, key } });
+        await checkAdmin(key, id);
+        return;
+      }
+
+      await withPlatformAdminFixtureLock(prisma, async () => {
+        const platform = await ensureSharedGlobalRole(prisma, { key, scope: "platform" });
+        try {
+          await checkAdmin(key, platform.id);
+        } finally {
+          await inTenant((tx) => tx.userRoleAssignment.deleteMany({
+            where: { tenant_id: tenantId, role_id: platform.id },
+          }));
+          if (platform.created) await dropDisposableGlobalRoles(prisma, [platform.id]);
         }
-      };
-      await checkDenied();
-      const receiveBefore = await request(`/${call}/receive`, "POST");
-
-      const individual = await inTenant((tx) => tx.userPermissionGrant.create({
-        data: {
-          tenant_id: tenantId, user_id: user.id, permission_id: claim.id, effect: "allow",
-          reason: "Concessão individual do ensaio", starts_at: new Date(Date.now() - 60_000),
-          expires_at: new Date(Date.now() + 60_000), created_by: user.id, updated_by: user.id,
-        },
-      }));
-      const page = await request("/claims", "GET");
-      assert.equal(page.status, 200, JSON.stringify(page.body));
-      assert.equal(page.body.pagination.total, 0);
-      const take = await request(`/${call}/claim`, "POST");
-      assert.equal(take.status, 403, JSON.stringify(take.body));
-      assert.equal(take.body.error.reason, "driver_not_found");
-      assert.deepEqual(await request(`/${call}/receive`, "POST"), receiveBefore);
-
-      await inTenant((tx) => tx.userPermissionGrant.update({
-        where: { id: individual.id }, data: { revoked_at: new Date() },
-      }));
-      await checkDenied();
-      await inTenant(async (tx) => {
-        const where = { tenant_id: tenantId };
-        assert.equal(await tx.authorityRemovalRequest.count({ where }), 0);
-        assert.equal(await tx.workOrder.count({ where }), 0);
-        assert.equal(await tx.fieldDispatch.count({ where }), 0);
       });
     });
   }
