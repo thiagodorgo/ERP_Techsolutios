@@ -319,7 +319,7 @@ export function toFiscalDocumentListRow(row: FiscalDocument, now: Date, plate: s
 function matchesFiscalListFilters(row: FiscalDocument, query: FiscalDocumentListQuery): boolean {
   return (!query.status || row.status === query.status || (query.status === "PROCESSING" && (row.status === "DRAFT" || row.status === "UNKNOWN")))
     && (!query.yardId || row.yardId === query.yardId)
-    && (!query.q || (row.number ?? "").toLowerCase().includes(query.q.toLowerCase()) || (query.searchPersonalName && (row.recipientSnapshot.displayName ?? "").toLowerCase().includes(query.q.toLowerCase())))
+    && (!query.q || (row.number ?? "").toLowerCase().includes(query.q.toLowerCase()) || (query.searchPersonalName === true && (row.recipientSnapshot.displayName ?? "").toLowerCase().includes(query.q.toLowerCase())))
     && (!query.issuedFrom || (row.issuedAt != null && row.issuedAt >= query.issuedFrom))
     && (!query.issuedTo || (row.issuedAt != null && row.issuedAt <= query.issuedTo));
 }
