@@ -19,7 +19,7 @@ import { projectConfirmedStripe05bFee } from "../src/modules/subscription-billin
 const databaseUrl = process.env.DATABASE_URL;
 assert.ok(databaseUrl, "DATABASE_URL é obrigatória.");
 const db = createPrismaClient(databaseUrl);
-test.after(() => db.$disconnect());n
+test.after(() => db.$disconnect());
 const paidAt = new Date("2027-02-01T01:40:00Z");
 const registeredAt = new Date("2027-02-02T12:00:00Z");
 const expiresAt = new Date("2027-02-02T13:00:00Z");
