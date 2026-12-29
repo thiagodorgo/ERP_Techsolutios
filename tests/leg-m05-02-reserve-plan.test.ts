@@ -102,18 +102,36 @@ test("T-30 · margem zero dispensa PLATFORM e a repetição retorna a cabeça se
   ]);
 });
 
-test("T-30 · margem positiva exige PLATFORM apta e congela a conta na parte", async () => {
-  const withMargin = { ...input, plan: calculatePayoutPlan({ ...calculation, platformMarginRate: "1" }) };
-  const absent = fakeExecutor([organization, { ...platform, accountConfirmed: false }]);
-  await assert.rejects(repository.reservePlan(absent.tx, withMargin), { message: "platform_recipient_required" });
-  assert.deepEqual([absent.charges, absent.parts, absent.holds], [[], [], []]);
-
-  const eligible = fakeExecutor([organization, platform]);
-  await repository.reservePlan(eligible.tx, withMargin);
+test("T-PLAT-02/03 · margem interna sem conta fecha o livro e conserva o replay", async () => {
+  const plan = calculatePayoutPlan({ ...calculation, platformMarginRate: "2.345" });
+  const withMargin = { ...input, plan };
+  const internal = { ...platform, accountConfirmed: false, paymentAccountRef: null };
+  const eligible = fakeExecutor([organization, internal]);
+  assert.equal(await repository.reservePlan(eligible.tx, withMargin), "charge");
+  assert.equal(await repository.reservePlan(eligible.tx, withMargin), "charge");
+  assert.equal(eligible.charges.length, 1);
+  assert.equal(eligible.charges[0]?.gross_amount, "102.35");
   assert.deepEqual(eligible.parts.map((part) => [part.kind, part.recipient_id, part.payment_account_ref, part.amount]), [
     ["RESIDUAL", "organization", "acct-organization", "7.00"],
-    ["PLATFORM_MARGIN", "platform", "acct-platform", "1.00"],
+    ["PLATFORM_MARGIN", "platform", null, "2.35"],
   ]);
+  assert.deepEqual(eligible.holds.map((hold) => [hold.amount, hold.remaining_amount]), [["93.00", "93.00"]]);
+  assert.equal(plan.allocations.reduce((total, part) => total + part.amountCents, 0n) +
+    plan.holds.reduce((total, hold) => total + hold.amountCents, 0n), plan.grossCents);
+});
+
+test("T-PLAT-02 · margem positiva recusa plataforma externa, pendente ou com confirmação", async () => {
+  const plan = calculatePayoutPlan({ ...calculation, platformMarginRate: "1" });
+  for (const invalid of [
+    platform,
+    { ...platform, paymentAccountRef: null },
+    { ...platform, status: "PENDING_ACCOUNT" as const, paymentAccountRef: null, accountConfirmed: false },
+    { ...platform, paymentAccountRef: "", accountConfirmed: false },
+  ]) {
+    const { tx, charges, parts, holds } = fakeExecutor([organization, invalid]);
+    await assert.rejects(repository.reservePlan(tx, { ...input, plan }), { message: "platform_recipient_required" });
+    assert.deepEqual([charges, parts, holds], [[], [], []]);
+  }
 });
 
 test("base zero conserva RESIDUAL e omite hold sem saldo", async () => {

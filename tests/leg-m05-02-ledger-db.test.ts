@@ -798,8 +798,16 @@ test("T-E7 · livro conserva os fatos após alteração de pátio, tributos, mar
 
 test("T-E8 · margem positiva aprovada é arredondada e ignora margem zero sem aprovação", async () => {
   const base = await seedBase();
-  const org = await admin.payoutRecipient.create({ data: recipientData(base, "ORGANIZATION", null) });
-  const platform = await admin.payoutRecipient.create({ data: recipientData(base, "PLATFORM", null) });
+  const accountRef = "organization-test-account";
+  const org = await admin.payoutRecipient.create({
+    data: {
+      ...recipientData(base, "ORGANIZATION", null), status: "ACTIVE",
+      payment_account_ref: accountRef, account_confirmed_at: effectiveFrom,
+    },
+  });
+  const platform = await admin.payoutRecipient.create({
+    data: { ...recipientData(base, "PLATFORM", null), status: "ACTIVE" },
+  });
   await seedMargin(base, "2.345");
   await seedMargin(base, "0", false);
   const plan = calculatePayoutPlan({
@@ -807,8 +815,14 @@ test("T-E8 · margem positiva aprovada é arredondada e ignora margem zero sem a
     yardActive: true, profileShares: [], rule: null,
   });
   assert.equal(plan.platformMarginCents, 235n);
-  await asTenant(base.tenantId, (tx) => writeMotorPlan(tx, base, org.id, {}, plan, platform.id));
-  await assertStoredMotorPlan(base, org.id, plan, undefined, platform.id);
+  const snapshot = {
+    ...plan,
+    allocations: plan.allocations.map((part) => part.kind === "RESIDUAL"
+      ? { ...part, paymentAccountRef: accountRef }
+      : part),
+  };
+  await asTenant(base.tenantId, (tx) => writeMotorPlan(tx, base, org.id, {}, snapshot, platform.id));
+  await assertStoredMotorPlan(base, org.id, snapshot, undefined, platform.id);
 });
 
 for (const [name, options] of [

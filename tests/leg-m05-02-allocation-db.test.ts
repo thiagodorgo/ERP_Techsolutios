@@ -72,8 +72,9 @@ function createRecipient(base: Fixture, kind: "YARD" | "ORGANIZATION" | "PLATFOR
   return admin.payoutRecipient.create({
     data: {
       tenant_id: base.tenantId, yard_id: kind === "YARD" ? base.yardId : null, kind, display_name: kind,
-      status: active ? "ACTIVE" : "PENDING_ACCOUNT", payment_account_ref: active ? `acct-${kind}` : null,
-      account_confirmed_at: active ? effectiveFrom : null, effective_from: effectiveFrom,
+      status: active ? "ACTIVE" : "PENDING_ACCOUNT",
+      payment_account_ref: active && kind !== "PLATFORM" ? `acct-${kind}` : null,
+      account_confirmed_at: active && kind !== "PLATFORM" ? effectiveFrom : null, effective_from: effectiveFrom,
       created_by: base.actorId, updated_by: base.actorId,
     },
   });
@@ -244,18 +245,22 @@ test("T-30 · ORGANIZATION é obrigatória e margem positiva exige PLATFORM", as
   assert.deepEqual(book.allocations.map(({ kind }) => kind), ["RESIDUAL"]);
 });
 
+function createMarginRule(base: Fixture, percentage: number) {
+  return admin.payoutPlatformMarginRule.create({
+    data: {
+      tenant_id: base.tenantId, version: 1, percentage, status: "ACTIVE",
+      effective_from: effectiveFrom, reason: "Margem de teste", contract_approved_at: effectiveFrom,
+      contract_approved_by: base.actorId, created_by: base.actorId, updated_by: base.actorId,
+    },
+  });
+}
+
 test("T-03-db/T-08/T-17 · tributos separados na cabeça e contas congeladas no replay", async () => {
   const base = await seed();
   const organization = await createRecipient(base, "ORGANIZATION");
   const platform = await createRecipient(base, "PLATFORM");
   const rule = await createDirectRule(base);
-  await admin.payoutPlatformMarginRule.create({
-    data: {
-      tenant_id: base.tenantId, version: 1, percentage: 1, status: "ACTIVE",
-      effective_from: effectiveFrom, reason: "Margem de teste", contract_approved_at: effectiveFrom,
-      contract_approved_by: base.actorId, created_by: base.actorId, updated_by: base.actorId,
-    },
-  });
+  await createMarginRule(base, 1);
   const attempt = reserve(base, { rule, platformMarginRate: "1" });
   const chargeId = await inTenant(base.tenantId, attempt);
 
@@ -266,7 +271,7 @@ test("T-03-db/T-08/T-17 · tributos separados na cabeça e contas congeladas no 
   assert.deepEqual(book.allocations.map((part) => [
     part.kind, part.payment_account_ref, part.amount.toFixed(2), part.status,
   ]), [
-    ["PLATFORM_MARGIN", "acct-PLATFORM", "1.00", "CALCULATED"],
+    ["PLATFORM_MARGIN", null, "1.00", "CALCULATED"],
     ["RESIDUAL", "acct-ORGANIZATION", "25.60", "CALCULATED"],
     ["RULE", "acct-YARD", "74.40", "CALCULATED"],
   ]);
@@ -280,17 +285,25 @@ test("T-03-db/T-08/T-17 · tributos separados na cabeça e contas congeladas no 
   assert.deepEqual(await readBook(base), book);
 });
 
-test("duas reservas concorrentes da mesma intenção devolvem a mesma cabeça", async () => {
+test("T-PLAT-03-db · duas reservas concorrentes gravam uma cabeça e uma margem interna", async () => {
   const base = await seed();
-  await createRecipient(base, "ORGANIZATION");
-  const attempt = reserve(base);
+  const organization = await createRecipient(base, "ORGANIZATION");
+  const platform = await createRecipient(base, "PLATFORM");
+  await createMarginRule(base, 2.345);
+  const attempt = reserve(base, { platformMarginRate: "2.345" });
 
   const [first, second] = await Promise.all([inTenant(base.tenantId, attempt), inTenant(base.tenantId, attempt)]);
   assert.equal(first, second);
   const { charges, allocations, holds, outbox } = await readBook(base);
   assert.deepEqual(charges.map(({ id }) => id), [first]);
-  assert.deepEqual(allocations.map(({ charge_id, kind }) => [charge_id, kind]), [[first, "RESIDUAL"]]);
-  assert.deepEqual(holds.map(({ charge_id, reason }) => [charge_id, reason]), [[first, "NO_RULE"]]);
+  assert.equal(charges[0]?.gross_amount.toFixed(2), "102.35");
+  assert.deepEqual(allocations.map(({ charge_id, kind, recipient_id, payment_account_ref, amount }) =>
+    [charge_id, kind, recipient_id, payment_account_ref, amount.toFixed(2)]), [
+    [first, "PLATFORM_MARGIN", platform.id, null, "2.35"],
+    [first, "RESIDUAL", organization.id, "acct-ORGANIZATION", "7.00"],
+  ]);
+  assert.deepEqual(holds.map(({ charge_id, reason, amount }) =>
+    [charge_id, reason, amount.toFixed(2)]), [[first, "NO_RULE", "93.00"]]);
   assert.equal(outbox, 0);
 });
 

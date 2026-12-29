@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 
 import { centsToMoney as canonicalCentsToMoney } from "../charging/charge.validators.js";
 import type { PayoutAllocationRepository, ReservePayoutPlanInput } from "./payout-allocation.repository.js";
-import { hasEligiblePayoutDestinations, type PayoutDestinationCandidate } from "./payout-allocation.types.js";
+import { isEligiblePayoutDestination, type PayoutDestinationCandidate } from "./payout-allocation.types.js";
 
 type Destination = PayoutDestinationCandidate & { readonly id: string };
 
@@ -43,10 +43,11 @@ export class PrismaPayoutAllocationRepository implements PayoutAllocationReposit
       ORDER BY id
       FOR SHARE
     `;
-    if (!hasEligiblePayoutDestinations(destinations, 0n)) throw new Error("organization_recipient_required");
-    if (!hasEligiblePayoutDestinations(destinations, plan.platformMarginCents)) {
-      throw new Error("platform_recipient_required");
-    }
+    const eligible = destinations.filter(isEligiblePayoutDestination);
+    const organization = eligible.find(({ kind }) => kind === "ORGANIZATION");
+    if (!organization) throw new Error("organization_recipient_required");
+    const platform = eligible.find(({ kind }) => kind === "PLATFORM");
+    if (needsPlatform && !platform) throw new Error("platform_recipient_required");
 
     const charge = await tx.payoutCharge.create({
       data: {
@@ -74,12 +75,12 @@ export class PrismaPayoutAllocationRepository implements PayoutAllocationReposit
     if (plan.allocations.length > 0) {
       await tx.payoutAllocation.createMany({
         data: plan.allocations.map((allocation) => {
-          const destination = allocation.kind === "RULE" ? undefined : destinations.find(
-            (candidate) => candidate.kind === (allocation.kind === "RESIDUAL" ? "ORGANIZATION" : "PLATFORM"),
-          );
+          const destination = allocation.kind === "RESIDUAL" ? organization : platform;
           const recipientId = allocation.kind === "RULE" ? allocation.recipientId : destination?.id;
           const paymentAccountRef = allocation.kind === "RULE" ? allocation.paymentAccountRef : destination?.paymentAccountRef;
-          if (!recipientId || !paymentAccountRef?.trim()) throw new Error("payout_allocation_destination_missing");
+          if (!recipientId || (allocation.kind !== "PLATFORM_MARGIN" && !paymentAccountRef?.trim())) {
+            throw new Error("payout_allocation_destination_missing");
+          }
 
           return {
             ...chargeKey,
