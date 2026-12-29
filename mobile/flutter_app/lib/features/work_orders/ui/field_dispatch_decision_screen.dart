@@ -62,6 +62,9 @@ class FieldDispatchDecisionScreen extends ConsumerStatefulWidget {
 
 class _FieldDispatchDecisionScreenState
     extends ConsumerState<FieldDispatchDecisionScreen> {
+  FieldDispatchRepository? _currentRepo;
+  String? _currentDispatchId;
+  int _readGeneration = 0;
   Future<FieldDispatchView>? _future;
   FieldDispatchView? _last;
   DateTime? _loadedAt;
@@ -75,7 +78,6 @@ class _FieldDispatchDecisionScreenState
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(fieldDispatchAutoRefresh, (_) => _reload());
     final queue = ref.read(syncQueueRepositoryProvider);
     if (queue is ObservableSyncQueue) {
       _queueChanges = (queue as ObservableSyncQueue).changes.listen(
@@ -93,13 +95,40 @@ class _FieldDispatchDecisionScreenState
 
   void _reload() {
     if (!mounted) return;
-    setState(() => _future = null);
+    setState(() {
+      _readGeneration++;
+      _future = null;
+    });
+  }
+
+  void _bindDispatch(FieldDispatchRepository? repo) {
+    if (identical(_currentRepo, repo) &&
+        _currentDispatchId == widget.dispatchId) {
+      return;
+    }
+    _currentRepo = repo;
+    _currentDispatchId = widget.dispatchId;
+    _readGeneration++;
+    _future = null;
+    _last = null;
+    _loadedAt = null;
+    _timer?.cancel();
+    _timer = repo == null
+        ? null
+        : Timer.periodic(fieldDispatchAutoRefresh, (_) => _reload());
   }
 
   Future<FieldDispatchView> _load(FieldDispatchRepository repo) async {
+    final generation = ++_readGeneration;
     final view = await repo.loadView(widget.dispatchId);
-    _last = view;
-    _loadedAt = _now();
+    if (mounted && generation == _readGeneration) {
+      _last = view;
+      _loadedAt = _now();
+      if (view.dispatch?.trackingStatus ==
+          FieldDispatchTrackingStatus.finished) {
+        _timer?.cancel();
+      }
+    }
     return view;
   }
 
@@ -156,6 +185,7 @@ class _FieldDispatchDecisionScreenState
           .maybeWhen(data: (v) => v, orElse: () => null),
     );
     final repo = ref.watch(fieldDispatchRepositoryProvider);
+    _bindDispatch(allowed ? repo : null);
     final offline = ref.watch(networkStatusProvider) == NetworkStatus.offline;
 
     Widget page(FieldDispatchView? view, Widget body) {
@@ -438,6 +468,29 @@ class _DecisionBody extends StatelessWidget {
     final (title, subtitle) = stateTexts(view, now: now);
     final order = view.workOrder;
     final dispatch = view.dispatch;
+    final tracking = switch (dispatch?.trackingStatus) {
+      FieldDispatchTrackingStatus.active when offline || view.stale => (
+        'Rastreamento desatualizado',
+        DispatchTone.warning,
+      ),
+      FieldDispatchTrackingStatus.active => (
+        'Rastreamento ativo',
+        DispatchTone.success,
+      ),
+      FieldDispatchTrackingStatus.stale => (
+        'Rastreamento desatualizado',
+        DispatchTone.warning,
+      ),
+      FieldDispatchTrackingStatus.unavailable => (
+        'Rastreamento indisponível',
+        DispatchTone.neutral,
+      ),
+      FieldDispatchTrackingStatus.finished => (
+        'Rastreamento encerrado',
+        DispatchTone.neutral,
+      ),
+      null => null,
+    };
     final minutes = loadedAt == null
         ? 0
         : now.difference(loadedAt!).inMinutes.clamp(0, 9999);
@@ -505,6 +558,11 @@ class _DecisionBody extends StatelessWidget {
             ),
           ),
         ),
+        if (tracking != null)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: DispatchPill(label: tracking.$1, tone: tracking.$2),
+          ),
         if (view.state == FieldDispatchViewState.assignmentChangedPendingReview)
           _Notice(
             key: const Key('dispatch-conflict-note'),

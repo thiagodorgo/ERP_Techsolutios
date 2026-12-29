@@ -36,7 +36,7 @@ export type RemovalTrackingView = {
   readonly status: string;
   readonly terminal: boolean;
   readonly driverLabel: string;
-  readonly towVehicleLabel: string;
+  readonly towVehicleLabel: string | null;
   readonly position: { readonly latitude: number; readonly longitude: number } | null;
   readonly capturedAt: string | null;
   readonly isStale: boolean;
@@ -46,6 +46,7 @@ export type RemovalTrackingView = {
 
 export type RemovalTrackingResult =
   | { readonly kind: "ok"; readonly value: RemovalTrackingView }
+  | { readonly kind: "status_only"; readonly status: string; readonly terminal: boolean }
   | { readonly kind: "under_review" }
   | { readonly kind: "session_invalid" }
   | { readonly kind: "not_found" };
@@ -56,6 +57,7 @@ export class AuthorityRemovalTrackingService {
       readonly tenantId: string;
       readonly sessionSecret: string;
       readonly repository: AuthorityRemovalTrackingRepository;
+      readonly canShowTracking: (tenantId: string, at: Date) => Promise<boolean>;
       readonly now?: () => number;
     },
   ) {}
@@ -70,14 +72,21 @@ export class AuthorityRemovalTrackingService {
       requestId: input.requestId,
     });
     if (record === REMOVAL_UNDER_REVIEW) return { kind: "under_review" };
-    return record ? { kind: "ok", value: toTrackingView(record, this.deps.now?.() ?? Date.now()) } : { kind: "not_found" };
+    if (!record) return { kind: "not_found" };
+    const nowMs = this.deps.now?.() ?? Date.now();
+    const dispatchEnded = TERMINAL_DISPATCH_STATUSES.has(record.status);
+    const terminal = dispatchEnded || record.yardArrived;
+    const status = !dispatchEnded && record.yardArrived ? "arrived" : record.status;
+    const allowed = await this.deps.canShowTracking(this.deps.tenantId, new Date(nowMs)).catch(() => false);
+    if (!allowed) return { kind: "status_only", status, terminal };
+    return { kind: "ok", value: toTrackingView(record, nowMs, status, terminal) };
   }
 }
 
-function toTrackingView(record: RemovalTrackingRecord, nowMs: number): RemovalTrackingView {
-  // G-ISO985-01 / contrato 6: despacho terminal encerra o acompanhamento — o status fica, a posição e o tempo não.
-  const terminal = TERMINAL_DISPATCH_STATUSES.has(record.status);
-  const hasPosition = !terminal && record.latitude !== null && record.longitude !== null;
+function toTrackingView(record: RemovalTrackingRecord, nowMs: number, status: string, terminal: boolean): RemovalTrackingView {
+  const isTracking = status === "on_route" && !terminal;
+  const capturedAt = isTracking ? record.capturedAt : null;
+  const hasPosition = isTracking && record.latitude !== null && record.longitude !== null;
   const hasYard = record.yardLatitude !== null && record.yardLongitude !== null;
   const distanceKm = hasPosition && hasYard
     ? haversineMeters(
@@ -86,13 +95,13 @@ function toTrackingView(record: RemovalTrackingRecord, nowMs: number): RemovalTr
       ) / 1_000
     : null;
   return {
-    status: record.status,
+    status,
     terminal,
     driverLabel: record.driverLabel,
     towVehicleLabel: record.towVehicleLabel,
     position: hasPosition ? { latitude: record.latitude!, longitude: record.longitude! } : null,
-    capturedAt: record.capturedAt?.toISOString() ?? null,
-    isStale: record.capturedAt === null || nowMs - record.capturedAt.getTime() > STALE_THRESHOLD_MS,
+    capturedAt: capturedAt?.toISOString() ?? null,
+    isStale: isTracking && (capturedAt === null || nowMs - capturedAt.getTime() > STALE_THRESHOLD_MS),
     yardLabel: record.yardLabel,
     travel: estimateTowTravel(distanceKm),
   };
@@ -104,11 +113,12 @@ export async function createDefaultAuthorityRemovalTrackingService(): Promise<Au
   singleton ??= (async () => {
     const repository = env.CORE_SAAS_PERSISTENCE === "prisma"
       ? await createPrismaAuthorityRemovalTrackingRepository()
-      : ({ findOwnTracking: async () => undefined } satisfies AuthorityRemovalTrackingRepository);
+      : undefined;
     return new AuthorityRemovalTrackingService({
       tenantId: env.PORTAL_TENANT_ID,
       sessionSecret: env.PORTAL_AUTHORITY_SESSION_SECRET,
-      repository,
+      repository: repository ?? { findOwnTracking: async () => undefined },
+      canShowTracking: (tenantId, at) => repository?.canShowTracking(tenantId, at) ?? Promise.resolve(false),
     });
   })();
   return singleton;

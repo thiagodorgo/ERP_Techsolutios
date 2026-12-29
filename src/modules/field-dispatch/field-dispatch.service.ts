@@ -708,6 +708,17 @@ export class FieldDispatchService {
    * B-SEG-OS-PATIO — para quem não vê a empresa inteira, só o de OS que a pessoa lê. Os dois recortes resolvem ANTES do
    * `get`: na falha, o despacho que existe e o que não existe respondem o mesmo 503.
    */
+  async getOwnTrackingStatus(actor: FieldDispatchActorContext, dispatch: FieldDispatch) {
+    if (dispatch.operatorUserId !== actor.userId || dispatch.tenantId !== actor.tenantId) return undefined;
+    if (dispatch.status === "completed" || dispatch.status === "cancelled" || dispatch.status === "failed") return "finished";
+
+    const snapshot = await this.repository.readOwnTowTracking?.(actor.tenantId, dispatch.id, actor.userId)
+      .catch(() => undefined);
+    if (snapshot?.terminal) return "finished";
+    if (!snapshot?.capturedAt) return "unavailable";
+    return Date.now() - snapshot.capturedAt.getTime() > 15 * 60 * 1000 ? "stale" : "active";
+  }
+
   async getForRead(actor: FieldDispatchActorContext, dispatchId: string): Promise<FieldDispatch> {
     const readScope = await this.workOrderService.readScopeFor(actor);
     const yardRead = await this.workOrderService.yardReadScopeFor(actor);
