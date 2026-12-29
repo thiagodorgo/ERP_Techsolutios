@@ -63,17 +63,27 @@ export function parseNfseIssuePreview(query: Raw): ReturnType<typeof parseNfseIs
   return parseNfseIssueBody({ ...query, reissue: query.reissue === "true" });
 }
 
-export function parseFiscalCancelBody(body: unknown): { clientActionId: string; reason: string } {
+export function parseFiscalCancelBody(body: unknown, maxReasonLength = 500): { clientActionId: string; reason: string } {
   const raw = body && typeof body === "object" && !Array.isArray(body) ? body as Raw : {};
   const clientActionId = raw.client_action_id ?? raw.clientActionId;
   if (typeof clientActionId !== "string" || clientActionId.trim().length < 8 || clientActionId.trim().length > 128) {
     throw new FiscalDocumentError(400, "INVALID_FISCAL_ACTION", "client_action_id_required", "client_action_id is required (8..128 chars).");
   }
   const reason = raw.reason;
-  if (typeof reason !== "string" || !reason.trim() || reason.trim().length > 500) {
+  if (typeof reason !== "string" || !reason.trim() || reason.trim().length > maxReasonLength) {
     throw new FiscalDocumentError(422, "INVALID_FISCAL_ACTION", "cancel_reason_required", "A cancellation reason is required.");
   }
   return { clientActionId: clientActionId.trim(), reason: reason.trim() };
+}
+
+export function parseCteCancelBody(body: unknown): ReturnType<typeof parseFiscalCancelBody> {
+  const parsed = parseFiscalCancelBody(body, Infinity);
+  const length = Array.from(parsed.reason).length;
+  if (length < 15 || length > 255) {
+    throw new FiscalDocumentError(422, "INVALID_FISCAL_ACTION", "cte_cancel_reason_length",
+      "Informe um motivo de cancelamento entre 15 e 255 caracteres.");
+  }
+  return parsed;
 }
 
 export function parseFiscalArchiveBody(body: unknown): { clientActionId: string } {

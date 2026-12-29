@@ -4,6 +4,10 @@
 // resposta do dono (plano §11): estrangeiro ⇒ 422 revisão fiscal; nenhum grant novo (rota fail-closed pela
 // permissão). O vínculo explícito do encargo determina a classificação. O emissor de produção permanece FECHADO.
 import { env } from "../../config/env.js";
+import { ClosedCTeIssuer } from "./cte-issuer.port.js";
+import { InMemoryCteCancelRepository, type CteDocument, type CteProcessDocument } from "./cte-cancel.repository.js";
+import { PrismaCteCancelRepository } from "./cte-cancel-prisma.repository.js";
+import { CteCancellationService, type CteCancelResult } from "./cte-cancel.service.js";
 import { buildNfseProcessRead, buildNfseSummary } from "./nfse-read.service.js";
 import { sniffMimeType } from "../evidence/content-sniff.js";
 import type { VerifiedFileToSend } from "../evidence/serve-verified-file.js";
@@ -26,7 +30,7 @@ import {
   type FiscalDocumentRepository,
 } from "./fiscal-document.repository.js";
 import { PrismaFiscalDocumentRepository } from "./fiscal-document-prisma.repository.js";
-import { parseFiscalArchiveBody, parseFiscalCancelBody, parseNfseIssueBody, parseNfseIssuePreview } from "./fiscal-document.validators.js";
+import { parseCteCancelBody, parseFiscalArchiveBody, parseFiscalCancelBody, parseNfseIssueBody, parseNfseIssuePreview } from "./fiscal-document.validators.js";
 import { mostRecentRecipient, type NfseIssueAttempt, type ScopedNfseIssue } from "./fiscal-nfse-issue.js";
 import { InMemoryFiscalDocumentActionRepository, type FiscalDocumentActionRepository } from "./fiscal-document-action.repository.js";
 import { PrismaFiscalDocumentActionRepository } from "./fiscal-document-action-prisma.repository.js";
@@ -219,6 +223,7 @@ export class FiscalDocumentService {
       },
     },
     private readonly orgAuthorizer: FiscalOrgAuthorizer = new AllowMemoryFiscalOrgAuthorizer(),
+    private readonly cteCancellation?: CteCancellationService,
   ) {}
 
   async read(actor: FiscalActor, documentId: string): Promise<FiscalDocument> {
@@ -261,8 +266,16 @@ export class FiscalDocumentService {
     return result;
   }
 
-  async cancel(actor: FiscalActor, documentId: string, body: unknown): Promise<{ document: FiscalDocument; replayed: boolean }> {
-    const document = await this.loadDocumentInScope(actor, documentId, "action");
+  async cancel(actor: FiscalActor, documentId: string, body: unknown): Promise<{ document: FiscalDocument; replayed: boolean } | CteCancelResult> {
+    const document = await this.documents.findById(actor.tenantId, documentId);
+    if (!document) {
+      const cancellation = this.cteCancellation;
+      if (!cancellation || !UUID.test(documentId)) throw fiscalDocumentNotFound();
+      const cte = await cancellation.repository.findById(actor.tenantId, documentId);
+      if (!cte) throw fiscalDocumentNotFound();
+      return this.cancelCte(actor, cte, body, cancellation);
+    }
+    await this.assertDocumentActionScope(actor, document);
     const parsed = parseFiscalCancelBody(body);
     const national = document.providerCode === "NATIONAL";
     if (national && !isNationalCancellationReason(parsed.reason)) {
@@ -303,6 +316,18 @@ export class FiscalDocumentService {
         generation: intent.action.generation, outcome: "unknown", now: new Date() });
       return { document: (await this.documents.findById(actor.tenantId, documentId)) ?? intent.document, replayed: false };
     }
+  }
+
+  private async cancelCte(actor: FiscalActor, cte: CteDocument, body: unknown, cancellation: CteCancellationService): Promise<CteCancelResult> {
+    if (!(await this.personalYardScope.canActInYard(actor, cte.yard_id))) throw fiscalDocumentNotFound(); // CTE_CANCEL_YARD
+    const { clientActionId, reason } = parseCteCancelBody(body);
+    return cancellation.cancel({
+      tenant_id: actor.tenantId, document_id: cte.id, actor_id: actor.userId, client_action_id: clientActionId, reason,
+    });
+  }
+
+  async resolveStalledCteCancel(tenantId: string, now = new Date(), limit = 20): Promise<{ processed: number; pending: number }> {
+    return this.cteCancellation?.reconcile(tenantId, now, limit) ?? { processed: 0, pending: 0 };
   }
 
   async archiveRejected(actor: FiscalActor, documentId: string, body: unknown): Promise<{ document: FiscalDocument; replayed: boolean }> {
@@ -403,11 +428,14 @@ export class FiscalDocumentService {
     const document = await this.documents.findById(actor.tenantId, documentId);
     if (!document) throw fiscalDocumentNotFound();
     if (scope === "read") await this.assertYardScope(actor, document.yardId, fiscalDocumentNotFound);
-    if (scope === "action") {
-      if (!document.yardId) throw fiscalDocumentNotFound();
-      if (!(await this.personalYardScope.canActInYard(actor, document.yardId))) throw fiscalDocumentNotFound();
-    }
+    if (scope === "action") await this.assertDocumentActionScope(actor, document);
     return document;
+  }
+
+  private async assertDocumentActionScope(actor: FiscalActor, document: FiscalDocument): Promise<void> {
+    if (!document.yardId || !(await this.personalYardScope.canActInYard(actor, document.yardId))) {
+      throw fiscalDocumentNotFound();
+    }
   }
 
   async issue(actor: FiscalActor, target: NfseIssueTarget, body: unknown): Promise<IssueNfseResult> {
@@ -547,7 +575,7 @@ export class FiscalDocumentService {
     return { document: printedDocument, file: { body: Buffer.from(bytes), fileName: `nfse-${document.id}.pdf`, sizeBytes: bytes.byteLength } };
   }
 
-  async listForProcess(actor: FiscalActor, processId: string): Promise<readonly FiscalDocumentListItem[]> {
+  async listForProcess(actor: FiscalActor, processId: string): Promise<readonly (FiscalDocumentListItem | CteProcessDocument)[]> {
     if (!UUID.test(processId)) throw processNotFound();
     const listContext = await this.documents.loadProcessContext(actor.tenantId, processId);
     if (!listContext) throw processNotFound();
@@ -557,7 +585,11 @@ export class FiscalDocumentService {
     if (rows.length > 0 && currentYardId !== listContext.yardId) {
       await this.assertYardScope(actor, currentYardId, processNotFound).catch(uniformReadNotFound);
     }
-    return rows.map((row) => ({ ...row, canOpen: printable(row) }));
+    const nfse = rows.map((row) => ({ ...row, canOpen: printable(row) }));
+    const yardId = rows.length > 0 ? currentYardId : listContext.yardId;
+    if (!this.cteCancellation || !yardId) return nfse;
+    const ctes = await this.cteCancellation.repository.listForProcess(actor.tenantId, processId, yardId);
+    return [...nfse, ...ctes];
   }
 
   async summarizeForProcesses(actor: FiscalActor, rawProcessIds: readonly string[]) {
@@ -738,6 +770,7 @@ function resolveTaxRule(rules: readonly FiscalTaxRule[], yardId: string, busines
 }
 
 const memoryDocumentRepository = new InMemoryFiscalDocumentRepository();
+export const memoryCteCancelRepository = new InMemoryCteCancelRepository();
 let memoryIssuer: NfseIssuerPort = new ClosedNfseIssuer();
 let prismaService: Promise<FiscalDocumentService> | undefined;
 
@@ -751,6 +784,7 @@ export function setMemoryNfseIssuerForTests(issuer: NfseIssuerPort): void {
 
 export function resetFiscalDocumentRuntimeForTests(): void {
   memoryDocumentRepository.reset();
+  memoryCteCancelRepository.reset();
   memoryIssuer = new ClosedNfseIssuer();
   prismaService = undefined;
 }
@@ -764,6 +798,8 @@ export function createMemoryFiscalDocumentService(): FiscalDocumentService {
     memoryIssuer,
     undefined,
     new FiscalPersonalYardScope(getMemoryUserAccessScopeStoreForTests()),
+    undefined,
+    new CteCancellationService(memoryCteCancelRepository, new ClosedCTeIssuer()),
   );
 }
 
@@ -779,6 +815,7 @@ export async function createDefaultFiscalDocumentService(): Promise<FiscalDocume
       new PrismaFiscalDocumentActionRepository(prisma),
       new FiscalPersonalYardScope(new RlsUserAccessScopeRepository(prisma)),
       new PrismaFiscalOrgAuthorizer(prisma),
+      new CteCancellationService(new PrismaCteCancelRepository(prisma), new ClosedCTeIssuer()),
     ),
   );
   return prismaService;

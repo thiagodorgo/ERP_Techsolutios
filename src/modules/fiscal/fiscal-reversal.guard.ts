@@ -4,6 +4,7 @@
 // só texto de consulta D7 em `src`: a memória delega aqui por import dinâmico (P04C-16 — ciclo fiscal → charging).
 import type { Prisma, PrismaClient } from "@prisma/client";
 
+import { FISCAL_CTE_LIVE_STATUSES } from "./cte-cancel.repository.js";
 import { FISCAL_DOCUMENT_LIVE_STATUSES, FiscalDocumentError } from "./fiscal-document.types.js";
 
 /** Executor Prisma aceito pelo adaptador tx-bound (raiz ou transação aberta; nunca abre `withTenantRls` própria). */
@@ -31,14 +32,23 @@ export async function assertFiscalRitoInTx(executor: FiscalRitoExecutor, tenantI
     select: { id: true },
   });
   assertFiscalRitoBeforeReversal(live !== null);
+  const liveCte = await executor.fiscalCteDocument.findFirst({
+    where: { tenant_id: tenantId, process_id: processId, status: { in: [...FISCAL_CTE_LIVE_STATUSES] } },
+    select: { id: true },
+  }); // D7_CTE_LIVE
+  assertFiscalRitoBeforeReversal(liveCte !== null);
 }
 
 /** Adaptador de memória: mesmo predicado, leitura por import dinâmico (evita o ciclo fiscal → charging de P04C-16). */
 export async function assertMemoryFiscalRito(tenantId: string, processId: string): Promise<void> {
-  const { getMemoryFiscalDocumentRepositoryForTests } = await import("./fiscal-document.service.js");
+  const { getMemoryFiscalDocumentRepositoryForTests, memoryCteCancelRepository } = await import("./fiscal-document.service.js");
   const live = await getMemoryFiscalDocumentRepositoryForTests().listByProcessIds(tenantId, [processId]);
   assertFiscalRitoBeforeReversal(
     live.some((document) => (FISCAL_DOCUMENT_LIVE_STATUSES as readonly string[]).includes(document.status)),
+  );
+  const ctes = await memoryCteCancelRepository.listByProcessIds(tenantId, [processId]);
+  assertFiscalRitoBeforeReversal(
+    ctes.some((document) => (FISCAL_CTE_LIVE_STATUSES as readonly string[]).includes(document.status)),
   );
 }
 

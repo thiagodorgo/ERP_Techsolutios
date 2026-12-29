@@ -1,0 +1,190 @@
+
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import type { Request } from "express";
+
+import { InMemoryCteCancelRepository, type CteDocument } from "../src/modules/fiscal/cte-cancel.repository.js";
+import { CteCancellationService } from "../src/modules/fiscal/cte-cancel.service.js";
+import { ClosedCTeIssuer, type CTeIssuerPort } from "../src/modules/fiscal/cte-issuer.port.js";
+import { FiscalDocumentController } from "../src/modules/fiscal/fiscal-document.controller.js";
+import { FiscalDocumentService, memoryCteCancelRepository } from "../src/modules/fiscal/fiscal-document.service.js";
+import { FiscalDocumentError } from "../src/modules/fiscal/fiscal-document.types.js";
+import { assertMemoryFiscalRito } from "../src/modules/fiscal/fiscal-reversal.guard.js";
+
+const reason = "Documento emitido em duplicidade";
+const code = (status: number, reason: string) => (error: unknown) =>
+  error instanceof FiscalDocumentError && error.statusCode === status && error.reason === reason;
+
+function fixture(port: Partial<CTeIssuerPort> = {}, status = "CONFIRMED") {
+  const repo = new InMemoryCteCancelRepository();
+  const issuer = Object.assign(new ClosedCTeIssuer(), port);
+  const document: CteDocument = {
+    id: randomUUID(), tenant_id: randomUUID(), process_id: randomUUID(), yard_id: randomUUID(),
+    status, number: 7, issuer_document: "00000000000000", environment: "TEST",
+    access_key: "synthetic-test-access-key", cancelled_at: status === "CANCELLED" ? new Date() : null,
+  };
+  repo.seed(document);
+  const actor = { tenantId: document.tenant_id, userId: randomUUID(), permissions: ["fiscal_documents:cancel"], roles: [] };
+  const service = new FiscalDocumentService(
+    {
+      findById: async () => null,
+      loadProcessContext: async (tenantId: string, processId: string) => tenantId === document.tenant_id
+        && processId === document.process_id ? { yardId: document.yard_id } : undefined,
+      listByProcessIds: async () => [],
+    } as never, {} as never, {} as never,
+    { assertAccess: async () => undefined }, undefined, undefined,
+    { canActInYard: async (_actor, yard) => yard === document.yard_id },
+    undefined, new CteCancellationService(repo, issuer),
+  );
+  const controller = new FiscalDocumentController(async () => service);
+  const request = (body: object, documentId = document.id) => ({
+    body, params: { documentId }, tenantContext: actor,
+  } as Request);
+  const cancel = (value = reason, actionId = "action-01") => controller.cancel(request({ reason: value, client_action_id: actionId }));
+  return { actor, cancel, controller, document, repo, request, service };
+}
+
+test("T-01 GET do processo lista o CT-e com a projeção pública", async () => {
+  const f = fixture();
+  assert.deepEqual(await f.service.listForProcess(f.actor, f.document.process_id), [{
+    id: f.document.id, documentType: "CTE", status: "CONFIRMED", number: 7, canOpen: false,
+    chargeId: null, issuedAt: null,
+  }]);
+});
+
+test("T04B-01 cancela o CT-e confirmado direto para CANCELLED", async () => {
+  let calls = 0;
+  const f = fixture({ cancel: async () => { calls += 1; return { kind: "accepted" }; } });
+  const result = await f.cancel();
+  assert.equal(result.status, 200);
+  assert.equal(result.data.status, "CANCELLED");
+  assert.equal(result.data.number, 7);
+  const after = await f.repo.findById(f.actor.tenantId, f.document.id);
+  assert.equal(after?.access_key, f.document.access_key);
+  assert.equal(after?.number, f.document.number);
+  assert.ok(after?.cancelled_at instanceof Date);
+  assert.equal(calls, 1);
+});
+
+test("T04B-02 motivo vazio recusa sem escrever", async () => {
+  let calls = 0;
+  const f = fixture({ cancel: async () => { calls += 1; return { kind: "accepted" }; } });
+  await assert.rejects(f.cancel(" "), code(422, "cancel_reason_required"));
+  assert.equal(calls, 0);
+  assert.deepEqual(await f.repo.findById(f.actor.tenantId, f.document.id), f.document);
+  assert.equal((await f.cancel()).status, 200);
+});
+
+test("T04B-03 só o CT-e confirmado cancela", async () => {
+  for (const status of ["DRAFT", "PROCESSING", "UNKNOWN", "REJECTED", "CANCELLED"]) {
+    let calls = 0;
+    const f = fixture({ cancel: async () => { calls += 1; return { kind: "accepted" }; } }, status);
+    await assert.rejects(f.cancel(), code(422, "cte_cancel_invalid_state"));
+    assert.deepEqual(await f.repo.findById(f.actor.tenantId, f.document.id), f.document);
+    assert.equal(calls, 0);
+  }
+});
+
+test("T04B-04 erro do emissor não muda o CT-e", async () => {
+  let calls = 0;
+  const f = fixture({ cancel: async () => { calls += 1; return { kind: "rejected", code: "501" }; } });
+  await assert.rejects(f.cancel(), { reason: "cte_cancel_refused", code: "501" });
+  await assert.rejects(f.cancel(), { reason: "cte_cancel_refused", code: "501" });
+  assert.equal(calls, 1);
+  assert.deepEqual(await f.repo.findById(f.actor.tenantId, f.document.id), f.document);
+});
+
+test("T04B-05 queda depois do contato fica pendente e o replay consulta antes", async () => {
+  const activity: string[] = [];
+  let stableKey: string | undefined;
+  const f = fixture({
+    async cancel(request) {
+      stableKey = request.stableKey;
+      activity.push("cancel");
+      throw new Error("conexão interrompida");
+    },
+    async lookupCancel(_issuer, key) {
+      activity.push("lookup");
+      assert.equal(key, stableKey);
+      return { kind: "accepted" };
+    },
+  });
+  const pending = await f.cancel();
+  assert.equal(pending.status, 202);
+  assert.equal(pending.data.status, "CONFIRMED");
+  assert.equal(pending.data.cancelPending, true);
+  await assert.rejects(f.cancel(reason, "action-02"), code(409, "cte_cancel_in_flight"));
+  const completed = await f.cancel();
+  assert.equal(completed.status, 200);
+  assert.equal(completed.data.replayed, true);
+  assert.deepEqual(activity, ["cancel", "lookup"]);
+});
+
+test("T04B-06 replay, conflito de chave e intenção aberta", async () => {
+  const f = fixture({ cancel: async () => ({ kind: "accepted" }) });
+  assert.equal((await f.cancel()).status, 200);
+  assert.equal((await f.cancel()).data.replayed, true);
+  await assert.rejects(f.cancel("Outro motivo de cancelamento"), code(409, "idempotency_conflict"));
+  await assert.rejects(f.cancel(reason, "action-02"), code(422, "cte_cancel_invalid_state"));
+});
+
+test("T04B-08 recorte pessoal do pátio dá o mesmo 404 do identificador inexistente", async () => {
+  let calls = 0;
+  const f = fixture({ cancel: async () => { calls += 1; return { kind: "accepted" }; } });
+  const otherYard = { ...f.document, id: randomUUID(), yard_id: randomUUID() };
+  f.repo.seed(otherYard);
+  const body = { reason, client_action_id: "action-01" };
+  for (const id of [otherYard.id, randomUUID()]) {
+    await assert.rejects(f.controller.cancel(f.request(body, id)), code(404, "not_found"));
+  }
+  assert.equal(calls, 0);
+  assert.equal((await f.cancel()).status, 200);
+});
+
+test("T04B-11 D7 recusa estorno com CT-e vivo", async () => {
+  const { document } = fixture();
+  memoryCteCancelRepository.seed(document);
+  try {
+    await assert.rejects(assertMemoryFiscalRito(document.tenant_id, document.process_id), code(422, "fiscal_rito_required"));
+    memoryCteCancelRepository.seed({ ...document, status: "CANCELLED", cancelled_at: new Date() });
+    await assertMemoryFiscalRito(document.tenant_id, document.process_id);
+  } finally {
+    memoryCteCancelRepository.reset();
+  }
+});
+
+test("T04B-13 resposta sem chave nem motivo", async () => {
+  const f = fixture({ cancel: async () => ({ kind: "accepted" }) });
+  const { data } = await f.cancel();
+  assert.deepEqual(Object.keys(data).sort(), ["cancelPending", "cancelledAt", "documentType", "id", "number", "replayed", "status"]);
+});
+
+test("T04B-14 tamanho do motivo", async () => {
+  let calls = 0;
+  const f = fixture({ cancel: async () => { calls += 1; return { kind: "accepted" }; } });
+  for (const size of [14, 256, 501]) await assert.rejects(f.cancel("á".repeat(size)), code(422, "cte_cancel_reason_length"));
+  assert.equal(calls, 0);
+  assert.equal((await f.cancel("á".repeat(255))).status, 200);
+});
+
+test("Porta de produção fechada conserva CT-e confirmado e responde 503 no replay", async () => {
+  const f = fixture();
+  await assert.rejects(f.cancel(), code(503, "cte_dispatch_closed"));
+  await assert.rejects(f.cancel(), code(503, "cte_dispatch_closed"));
+  assert.deepEqual(await f.repo.findById(f.actor.tenantId, f.document.id), f.document);
+});
+
+test("O job consulta uma intenção incerta sem reenviar quando o emissor já recebeu", async () => {
+  let lookups = 0;
+  let calls = 0;
+  const f = fixture({
+    cancel: async () => { calls += 1; return { kind: "unknown" }; },
+    lookupCancel: async () => { lookups += 1; return { kind: "accepted" }; },
+  });
+  assert.equal((await f.cancel()).status, 202);
+  assert.deepEqual(await f.service.resolveStalledCteCancel(f.actor.tenantId, new Date(Date.now() + 31_000)), { processed: 1, pending: 0 });
+  assert.equal((await f.repo.findById(f.actor.tenantId, f.document.id))?.status, "CANCELLED");
+  assert.equal(calls, 1);
+  assert.equal(lookups, 1);
+});
