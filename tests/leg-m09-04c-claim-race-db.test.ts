@@ -7,7 +7,6 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import type { Role } from "../src/modules/core-saas/permissions/catalog.js";
-import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const modeKey = "dispatch.removal.assignment_mode";
@@ -22,6 +21,10 @@ test("04c · tomada e atribuição HTTP preservam chamado, despacho, OS e evento
     process.env.DATABASE_URL = runtimeUrl;
     return createPrismaClient(runtimeUrl);
   });
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  const { insertFilialSql } = await import("./helpers/yard-branch-seed.js");
+  const { env } = await import("../src/config/env.js");
+  assert.equal(env.CORE_SAAS_PERSISTENCE, "prisma");
   const { prisma: runtime } = await import("../src/database/prisma.js");
   const { createApp } = await import("../src/app.js");
   const { PrismaCoreSaasService } = await import("../src/modules/core-saas/services/prisma-core-saas.service.js");

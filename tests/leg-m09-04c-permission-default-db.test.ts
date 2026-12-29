@@ -18,6 +18,9 @@ test("T-37 · os administradores só recebem tomada por concessão individual vi
     process.env.DATABASE_URL = runtimeUrl;
     return createPrismaClient(runtimeUrl);
   });
+  process.env.CORE_SAAS_PERSISTENCE = "prisma";
+  const { env } = await import("../src/config/env.js");
+  assert.equal(env.CORE_SAAS_PERSISTENCE, "prisma");
   const { prisma: runtime } = await import("../src/database/prisma.js");
   const { createApp } = await import("../src/app.js");
   const { PrismaCoreSaasService } = await import("../src/modules/core-saas/services/prisma-core-saas.service.js");
