@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
+import ts from "typescript";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -11,6 +13,7 @@ import {
   ImpoundPaymentService,
   ORGANIZATION_SCOPE_READER,
   type ImpoundProcessScopePort,
+  type ImpoundPaymentPorts,
   resetImpoundPaymentRuntimeForTests,
 } from "../src/modules/impound-payments/impound-payment.service.js";
 import {
@@ -22,6 +25,65 @@ import {
 // B-LEG-M03-05a — fatia 05a (domínio + banco da cobrança on-line da taxa de pátio). Ambiente [SB]: tudo em memória.
 // Alvos do plano §Tabela de entrega: T-01 (M-01), T-02 (M-06), T-05 (M-03), T-08 parcial (sem leitor → 503),
 // T-16 (devido zero) e T-17 (M-04). Idempotência: (tenant, ator, client_action_id) espelha o fluxo 017.
+
+test("G-01 · a composição de produção recusa reemissão sem cancelar a cobrança anterior", async () => {
+  const repository = fakeRepository(IN_RELEASE);
+  const user = actor(randomUUID());
+  const processId = randomUUID();
+  const connectionId = randomUUID();
+  const connection: PaymentConnectionPort = {
+    resolve: async tenantId => ({
+      ok: true, provider: "stripe", methods: PAYMENT_METHODS,
+      account: { scope: "organization", connectionId, ownerTenantId: tenantId },
+    }),
+  };
+  const makeService = (ports: ImpoundPaymentPorts = {}) => new ImpoundPaymentService(
+    repository, connection, OPEN, undefined, ORGANIZATION_SCOPE_READER, ORG_PROCESS,
+    undefined, undefined, undefined, ports.resolveCancellation,
+  );
+  const original = await makeService().create(user, processId, { ...BODY, methods: ["pix"] });
+  const previous = { ...original, externalChargeId: "cs_test" };
+  repository.seedIntentForTests(previous);
+
+  // Executa a função de composição de produção com as fronteiras de banco e provedor substituídas em memória.
+  const servicePath = new URL("../src/modules/impound-payments/impound-payment.service.ts", import.meta.url);
+  const source = ts.createSourceFile(servicePath.pathname, readFileSync(servicePath, "utf8"), ts.ScriptTarget.Latest, true);
+  const factory = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "createPrismaImpoundPaymentService");
+  assert.ok(factory, "a composição Prisma precisa existir");
+  const compiled = ts.transpileModule(factory.getText(source), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const build = new Function("require", "buildPrismaImpoundPaymentService", compiled + String.fromCharCode(10) + "return createPrismaImpoundPaymentService();");
+  let providerCalls = 0;
+  let cancelled = false;
+  const service: ImpoundPaymentService = await build((specifier: string) => {
+    if (specifier === "../../database/prisma.js") return { prisma: {} };
+    assert.equal(specifier, "../subscription-billing/outbox/channel.runtime.js");
+    return {
+      resolvePatioReissueCancellation: async () => ({
+        getCharge: async () => {
+          providerCalls++;
+          return { status: cancelled ? "cancelled" : "pending", paidCents: 0, raw: {} };
+        },
+        cancelCharge: async (chargeId: string) => {
+          providerCalls++;
+          cancelled = true;
+          return { chargeId, status: "cancelled" };
+        },
+      }),
+    };
+  }, (_client: unknown, ports: ImpoundPaymentPorts) => makeService(ports));
+
+  const reissue = (body: typeof BODY & { intentId: string; clientActionId: string }) =>
+    service.create(user, processId, { ...body, methods: ["pix"] }, true);
+  await assert.rejects(reissue({ ...BODY, intentId: previous.id, clientActionId: "reemitir" }), {
+    statusCode: 409, reason: "cancellation_unconfirmed",
+  });
+  assert.deepEqual(repository.allIntentsForTests(), [previous]);
+  assert.equal(repository.outboxForTests().length, 1);
+  assert.equal(providerCalls, 0);
+});
+
 
 test("T-04 · Stripe confirma antes da troca, serializa pedidos e preserva histórico", async () => {
   const repository = fakeRepository(IN_RELEASE);
