@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { appearanceStorageKey, type Appearance } from "../../frontend/src/modules/appearance/appearance.storage.js";
 import { authSessionStorageKey } from "../../frontend/src/modules/auth/auth.storage.js";
 import { mockSession } from "../../frontend/src/mocks/auth/context.js";
+import { getMockNavigationMenu } from "../../frontend/src/modules/navigation/navigation.mock.js";
 
 const grants = [
   "financial_entries:read", "financial_entries:create", "financial_titles:read", "financial_accounts:read",
@@ -51,7 +52,11 @@ async function prepareFinance(page: Page) {
     if (request.method() !== "GET") return route.fulfill({ status: 405, headers });
     switch (pathname) {
       case "/api/v1/navigation/menu":
-        return route.fulfill({ headers, json: { data: [], metadata: { governedPaths: [] } } });
+        return route.fulfill({ headers, json: {
+          // A tela só abre o que o servidor concede: o menu simulado declara as mesmas telas da pessoa.
+          data: getMockNavigationMenu().data,
+          metadata: { governedPaths: [], allowedScreenPermissions: grants.filter((key) => key.startsWith("screen:")) },
+        } });
       case "/api/v1/yards":
         return route.fulfill({ headers, json: { data: listing(yards) } });
       case "/api/v1/yard-cash-sessions":

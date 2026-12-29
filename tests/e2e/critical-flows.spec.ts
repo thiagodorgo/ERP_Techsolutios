@@ -458,13 +458,15 @@ test.describe("administrador da plataforma pela tela", () => {
 
 // CHECKLIST P1 PR-02a — a tela virou "Modelos de Checklist" no desenho do protótipo do dono
 // (as âncoras antigas "Checklists do tenant"/"Preview de schema" já estavam defasadas da tela).
-test("PR-02a Modelos de Checklist renderiza a lista nova e o builder sem quebrar", async ({ page }) => {
+test("PR-02a Checklists abre a aba Montagem com a lista e o novo checklist sem quebrar", async ({ page }) => {
   await loginAndActivateContext(page);
 
-  await page.getByRole("link", { name: /Modelos de Checklist/ }).click();
-  await expect(page).toHaveURL(/\/administrator\/checklists$/);
-  await expect(page.getByRole("heading", { name: "Modelos de Checklist", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Novo modelo/i })).toBeVisible();
+  // D-DONO-2912-CHECKLISTS-UMA-TELA — uma entrada no menu; a montagem é a segunda aba da mesma tela.
+  await page.getByRole("link", { name: "Checklists", exact: true }).click();
+  await page.getByRole("navigation", { name: "Checklists", exact: true }).getByRole("link", { name: "Montagem", exact: true }).click();
+  await expect(page).toHaveURL(/\/operations\/checklists\?aba=montagem$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Checklists", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Novo", exact: true })).toBeVisible();
 });
 
 // B-SAN3-10-E2E-CI (F3, §4.2 linha 11) — o link do menu chama-se "Checklists". As três propriedades seguem: a lista dos
@@ -474,16 +476,13 @@ test("Checklists lista os publicados, inicia uma execucao e recusa concluir com 
 
   await page.getByRole("link", { name: "Checklists", exact: true }).click();
   await expect(page).toHaveURL(/\/operations\/checklists$/);
-  await expect(page.getByRole("heading", { level: 1, name: "Checklists Operacionais", exact: true })).toBeVisible();
-  await expect(page.getByText("Execução web de checklists publicados para a operação de campo.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Checklists", exact: true })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Checklists", exact: true }).getByRole("link", { name: "Vistorias", exact: true })).toHaveAttribute("aria-current", "page");
 
-  await page.getByPlaceholder("Buscar checklist operacional").fill("E2E Coleta obrigatoria");
-  // A lista segue o padrão do sistema: a linha abre o detalhe, e é nele que mora o Iniciar execução.
-  const linha = page.getByRole("row").filter({ hasText: "E2E Coleta obrigatoria" }).first();
-  await expect(linha).toBeVisible();
-  await linha.click();
-  await expect(linha).toHaveAttribute("aria-expanded", "true");
-  await page.getByRole("button", { name: "Iniciar execução", exact: true }).click();
+  // A janela "Iniciar vistoria" lista só os publicados; escolher um deles começa a execução.
+  await page.getByRole("button", { name: "Iniciar", exact: true }).click();
+  const publicados = page.getByRole("dialog", { name: "Iniciar vistoria" }).getByRole("list", { name: "Checklists publicados" });
+  await publicados.getByRole("button", { name: /^E2E Coleta obrigatoria/ }).first().click();
   await expect(page).toHaveURL(new RegExp(`/operations/checklists/${e2eChecklistId}/run$`));
   await expect(page.getByRole("heading", { level: 1, name: "E2E Coleta obrigatoria", exact: true })).toBeVisible();
   await expect(page.getByLabel("Progresso de preenchimento")).toBeVisible();
