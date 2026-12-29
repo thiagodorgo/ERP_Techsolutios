@@ -458,8 +458,14 @@ export function listQueue(session: string, endpoint: string, page: PageRequest):
   return readPortal(session, endpoint, page, (data) => parsePage(data, parseQueueItem));
 }
 
-export function listPresentations(session: string, endpoint: string, page: PageRequest): Promise<ReadOutcome<PortalPage<PortalPresentationItem>>> {
-  return readPortal(session, endpoint, page, (data) => parsePage(data, parsePresentationItem));
+/** `canUploadPhotos` só é verdadeiro quando o servidor afirma: sem a resposta, a tela não oferece fotos. */
+export type PortalPresentationPage = PortalPage<PortalPresentationItem> & { readonly canUploadPhotos: boolean };
+
+export function listPresentations(session: string, endpoint: string, page: PageRequest): Promise<ReadOutcome<PortalPresentationPage>> {
+  return readPortal(session, endpoint, page, (data) => {
+    const parsed = parsePage(data, parsePresentationItem);
+    return parsed && { ...parsed, canUploadPhotos: isObject(data) && data.canUploadRepairPhotos === true };
+  });
 }
 
 export function getDashboard(session: string, endpoint: string): Promise<ReadOutcome<readonly PortalDashboardEntry[]>> {

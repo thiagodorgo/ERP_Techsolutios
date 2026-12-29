@@ -146,12 +146,14 @@ export function toPortalPresentationPageDto(page: {
   readonly total: number;
   readonly limit: number;
   readonly offset: number;
-}): PortalPresentationPageDto {
+  readonly canUploadRepairPhotos?: boolean;
+}): PortalPresentationPageDto & { readonly canUploadRepairPhotos: boolean } {
   return {
     items: page.items.map(toPortalPresentationItemDto),
     total: page.total,
     limit: page.limit,
     offset: page.offset,
+    canUploadRepairPhotos: page.canUploadRepairPhotos === true,
   };
 }
 

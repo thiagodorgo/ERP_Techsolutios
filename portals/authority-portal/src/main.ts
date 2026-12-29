@@ -1520,7 +1520,7 @@ function renderPresentations(meta: PortalQueueMeta, offset: number, fromDashboar
       emptyText: "Nenhum veículo a apresentar no momento.",
       gridClass: "grid-presentation",
       columns: ["Placa", "Prazo", "Situação"],
-      rows: page.items.map((item) => presentationRow(item, () => renderRepairPhotos(meta, item, () => go(offset)))),
+      rows: page.items.map((item) => presentationRow(item, page.canUploadPhotos ? () => renderRepairPhotos(meta, item, () => go(offset)) : null)),
       page,
       fromDashboard,
       go,
@@ -1528,7 +1528,7 @@ function renderPresentations(meta: PortalQueueMeta, offset: number, fromDashboar
   );
 }
 
-function presentationRow(item: PortalPresentationItem, openPhotos: () => void): RowSpec {
+function presentationRow(item: PortalPresentationItem, openPhotos: (() => void) | null): RowSpec {
   const plate = plateLabel(item.vehiclePlate);
   const overdue = item.state === "OVERDUE";
   const situation = overdue ? "Vencida" : "No prazo";
@@ -1541,7 +1541,7 @@ function presentationRow(item: PortalPresentationItem, openPhotos: () => void): 
       ["Prazo para apresentar", formatDate(item.dueAt, true)],
       ["Situação", overdue ? "Vencida: o prazo de apresentação já passou." : "No prazo: apresentação pendente dentro do prazo."],
     ],
-    ...(item.processId ? { extra: () => [el("button", { class: "btn-primary", type: "button", onclick: openPhotos }, ["Fotos do reparo"])] } : {}),
+    ...(item.processId && openPhotos ? { extra: () => [el("button", { class: "btn-primary", type: "button", onclick: openPhotos }, ["Fotos do reparo"])] } : {}),
   };
 }
 

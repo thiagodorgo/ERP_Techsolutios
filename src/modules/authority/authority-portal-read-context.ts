@@ -21,6 +21,7 @@ export type AuthorityReadContext = {
   readonly ua?: string;
   readonly credKey: string;
   readonly unitIds: readonly string[]; // VAZIO = credencial sem unidade (fail-closed; lê mas não vê nada)
+  readonly canUploadPhotos?: boolean; // ausente = não pode
 };
 
 export type AuthorityReadDenial =
@@ -90,7 +91,7 @@ export class AuthorityPortalReadContextResolver {
     const unitIds = credential.authorityUnitId
       ? await this.deps.units.descendantUnitIds(this.deps.tenantId, credential.authorityUnitId)
       : [];
-    return { credentialId: session.credentialId, ip, ua, credKey, unitIds };
+    return { credentialId: session.credentialId, ip, ua, credKey, unitIds, canUploadPhotos: credential.canUploadPhotos === true };
   }
 
   // Allowlist do log (mesma §2.8/T-015): credKey (HMAC) + ipHash + outcome. NUNCA placa, unitId, processId,

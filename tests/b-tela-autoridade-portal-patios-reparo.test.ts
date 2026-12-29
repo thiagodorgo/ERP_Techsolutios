@@ -60,6 +60,8 @@ type Scene = {
   photos?: Reply;
   upload?: Reply[];
   online?: boolean;
+  /** `undefined` = a credencial pode enviar; `null` = o servidor não informa. */
+  canUpload?: boolean | null;
 };
 
 async function abrir(scene: Scene = {}) {
@@ -79,7 +81,7 @@ async function abrir(scene: Scene = {}) {
     if (path === BASE && method === "POST") return scene.upload?.shift() ?? { status: 201, data: { opaqueRef: "ref-novo", position: "PHOTO_02", capturedAt: "2026-12-29T12:00:00.000Z" } };
     if (path === BASE) return scene.photos ?? { data: [...[{ opaqueRef: "ref-1", position: "PHOTO_01", capturedAt: "2026-12-28T12:00:00.000Z" }], ...sent] };
     if (path.startsWith(`${BASE}/`)) return { data: "foto" };
-    return { data: { items: [{ presentationId: "ap-1", processId: "proc-1", vehiclePlate: "ABC1D00", dueAt: "2027-01-10T12:00:00.000Z", state: "OPEN" }], total: 1, limit: 20, offset: 0 } };
+    return { data: { items: [{ presentationId: "ap-1", processId: "proc-1", vehiclePlate: "ABC1D00", dueAt: "2027-01-10T12:00:00.000Z", state: "OPEN" }], total: 1, limit: 20, offset: 0, ...(scene.canUpload === null ? {} : { canUploadRepairPhotos: scene.canUpload ?? true }) } };
   };
   const ambient = {
     document: { createElement: (tag: string) => new El(tag, page), createTextNode: (value: string) => value, querySelector: () => root, documentElement: new El("html", page) },
@@ -221,6 +223,18 @@ test("fotos: sem permissão de envio ou com a reapresentação encerrada, some o
     await tela.press("Enviar foto");
     assert.match(tela.root.visible, text);
     assert.equal(tela.button("Enviar foto"), undefined);
+  }
+});
+
+test("fotos: sem a permissão na credencial, ou sem o servidor dizer, não há entrada, botão nem envio", async () => {
+  for (const canUpload of [false, null] as const) {
+    const tela = await abrir({ canUpload });
+    await tela.press("Veículos a Apresentar");
+    await tela.openRow("ABC1D00");
+    assert.match(tela.openDetail().visible, /Prazo para apresentar/);
+    assert.equal(tela.button("Fotos do reparo"), undefined);
+    assert.equal(tela.button("Enviar foto"), undefined);
+    assert.equal(tela.calls.filter((call) => call.path.startsWith(BASE)).length, 0);
   }
 });
 
