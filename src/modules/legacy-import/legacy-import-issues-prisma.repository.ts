@@ -1,5 +1,6 @@
 import { Prisma, type LegacyImportIssue, type PrismaClient } from "@prisma/client";
 
+import { acquireScopedTransactionLock } from "../../database/financial-period-lock.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { creationRequirementMissing } from "../creation-requirements/creation-requirements.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
@@ -98,7 +99,7 @@ export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepos
     return withTenantRls(this.client, tenantId, async (tx) => {
       const review = input.permissionReview === undefined ? null : legacyUserPermissionReview.parse(input.permissionReview);
       if (review) {
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`legacy_user_review:${tenantId}`}, 0))`;
+        await acquireScopedTransactionLock(tx, `legacy_user_review:${tenantId}`, "exclusive");
       }
       // segrecorte:F13:resolve predicate
       const current = await findIssueForDecisionInTransaction(tx, tenantId, issueId, scope);

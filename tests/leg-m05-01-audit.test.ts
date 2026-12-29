@@ -204,7 +204,7 @@ test("T-12: motivo da auditoria omite credenciais e controles", async () => {
 function confirmHarness(failAudit = false) {
   const tenantId = randomUUID(), yardId = randomUUID(), recipientId = randomUUID(), actorId = randomUUID();
   const date = new Date("2026-01-01T00:00:00Z");
-  let committed = { id: recipientId, tenant_id: tenantId, yard_id: yardId, display_name: "Recebedor", status: "PENDING_ACCOUNT",
+  let committed = { id: recipientId, tenant_id: tenantId, yard_id: yardId, kind: "YARD", display_name: "Recebedor", status: "PENDING_ACCOUNT",
     payment_account_ref: "conta-sintetica", account_confirmed_at: null as Date | null, created_by: actorId, updated_by: actorId, created_at: date, updated_at: date };
   const audits: Record<string, unknown>[] = [];
   const client = { async $transaction(work: (tx: unknown) => Promise<unknown>) {

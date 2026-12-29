@@ -7,7 +7,7 @@ import { TENANT_ASSIGNABLE_ROLES, resolvePermissionsForRoles, type Role } from "
 import { PrismaFinancialCashSessionUow } from "../src/modules/financial-cash-sessions/financial-cash-session-prisma.repository.js";
 import { requestJson } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
-import { buildApplicationName, waitForOwnBlockedStatement, withApplicationName } from "./helpers/pg-barrier.js";
+import { waitForRoleSessionBlockedBy } from "./helpers/pg-barrier.js";
 import {
   desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, portador, type SessaoRealHarness,
 } from "./helpers/users-seg-desativado-sessao.js";
@@ -16,7 +16,6 @@ process.env.CORE_SAAS_PERSISTENCE = "prisma";
 process.env.LOG_LEVEL = "silent";
 process.env.JWT_SECRET ||= "dev-only-change-me";
 const url = process.env.DATABASE_URL;
-const app = buildApplicationName("conferencia-caixa");
 const root = "/api/v1/yard-cash-sessions";
 const action = "financial_cash_session.difference_reviewed";
 const gates = ["charging:settle", "screen:impound_settlement", "screen:patios.cash", "charging:reverse_settlement"] as const;
@@ -25,7 +24,7 @@ let h: SessaoRealHarness;
 
 before(async () => {
   assert.ok(url, "DATABASE_URL é necessário");
-  h = await montarSessaoReal(withApplicationName(url, app));
+  h = await montarSessaoReal(url);
   const [role] = await h.admin.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`
     SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = ${h.role.roleName}
   `;
@@ -241,9 +240,12 @@ test("T-11: a conferência relê o alcance e a permissão depois da trava", { ti
       await holder.query("BEGIN");
       await holder.query("SELECT id FROM financial_cash_sessions WHERE tenant_id = $1 AND id = $2 FOR UPDATE", [f.tenant, session.id]);
       request = review(actor, session.id);
-      await waitForOwnBlockedStatement(h.admin, {
-        applicationName: app, fragment: "FROM financial_cash_sessions", label: "conferência", timeoutMs: 10000,
+      const { rows: [holderSession] } = await holder.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+      const waiting = await waitForRoleSessionBlockedBy(h.admin, {
+        roleName: h.role.roleName, blockedByPid: holderSession.pid,
+        locktypes: ["transactionid", "tuple"], label: "conferência", timeoutMs: 10000,
       });
+      assert.match(waiting.query, /FROM financial_cash_sessions/);
       await revoke();
     } finally {
       await holder.end();

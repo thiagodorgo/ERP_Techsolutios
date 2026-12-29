@@ -68,8 +68,8 @@ test("controle BRL consolida o saldo e devolve o lançamento e o título no deta
     total: 2,
     totalAmount: "9.50",
     items: [
-      { source: "entry", sourceId: "entry", date, direction: "in", kind: "confirmed", amount: "2.35", currency: "BRL", description: null, partyName: null },
-      { source: "title", sourceId: "title", date, direction: "in", kind: "forecast", amount: "7.15", currency: "BRL", description: null, partyName: null },
+      { source: "entry", sourceId: "entry", date, direction: "in", kind: "confirmed", amount: "2.35", currency: "BRL", description: "Recebimento", partyName: null },
+      { source: "title", sourceId: "title", date, direction: "in", kind: "forecast", amount: "7.15", currency: "BRL", description: "Título", partyName: null },
     ],
   });
 });

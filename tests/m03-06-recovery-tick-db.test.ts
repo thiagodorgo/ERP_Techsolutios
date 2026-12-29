@@ -450,10 +450,11 @@ test("G6 · leitura nova leva o evento não aplicado e o estorno não abandona a
     "depois da primeira página, a janela não muda");
   assert.equal(await repo.finish(second!, { kind: "retry", scan: page }), true);
 
-  await db.impoundPaymentIntent.updateMany({
+  const reversed = await withTenantRls(db, f.tenant, tx => tx.impoundPaymentIntent.updateMany({
     where: { tenant_id: f.tenant, id: f.intent.id },
     data: { status: "reversed", paid_amount: 11, applied_amount: 0, refunded_amount: 11, reversed_at: now },
-  });
+  }));
+  assert.equal(reversed.count, 1);
   now = (await row()).next_check_at!;
   assert.deepEqual(await repo.oldestDue(f.tenant), now);
   const third = await repo.claimNext(f.tenant);

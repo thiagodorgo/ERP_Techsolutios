@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
+import { acquireScopedTransactionLock } from "../../database/financial-period-lock.js";
 import { withTenantRlsBudget, type TenantRlsBudget } from "../../database/rls.js";
 import { chequeNumberInUseTx } from "../cheques/cheque-prisma.repository.js";
 import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
@@ -120,7 +121,7 @@ export class PrismaFinancialSettlementBatchUow implements FinancialSettlementBat
         // Títulos distintos não compartilham trava e o índice inclui o ator.
         const action = { tenant_id: input.tenantId, client_action_id: input.clientActionId };
         const key = `settlement:${input.tenantId}:${input.clientActionId}`;
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+        await acquireScopedTransactionLock(tx, key, "exclusive");
         const existing = await tx.financialSettlementBatch.findFirst({ where: action, select: { id: true } });
         if (existing) throw clientActionCollisionError();
 

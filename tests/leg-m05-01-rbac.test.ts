@@ -207,7 +207,7 @@ test("T-19: confirmação Prisma inclui pátio no predicado de escrita", async (
   const client = { payoutRecipient: { async updateMany(input: { where: unknown }) { where = input.where; return { count: 0 }; } } };
   const repo = new PrismaPayoutRepository(client as never);
   assert.equal(await repo.confirmRecipientAccount(tenantId, recipientId, "conta-sintetica", randomUUID(), new Date(), yardId), undefined);
-  assert.deepEqual(where, { tenant_id: tenantId, id: recipientId, yard_id: yardId });
+  assert.deepEqual(where, { tenant_id: tenantId, kind: "YARD", id: recipientId, yard_id: yardId });
 });
 
 test("T-19: fábrica de memória usa concessão gravada e compartilha o repositório", async () => {

@@ -19,7 +19,7 @@ import { projectConfirmedStripe05bFee } from "../src/modules/subscription-billin
 const databaseUrl = process.env.DATABASE_URL;
 assert.ok(databaseUrl, "DATABASE_URL é obrigatória.");
 const db = createPrismaClient(databaseUrl);
-test.after(() => db.$disconnect());n
+test.after(() => db.$disconnect());
 const paidAt = new Date("2027-02-01T01:40:00Z");
 const registeredAt = new Date("2027-02-02T12:00:00Z");
 const expiresAt = new Date("2027-02-02T13:00:00Z");
@@ -125,7 +125,7 @@ async function fixture() {
     status: "LEASED", attempts: 1, nextAttemptAt: before, leaseUntil: expiresAt, lastErrorCode: null,
   };
   return { tenantId, ...fixtures, input, resourceId, outbox };
-}n
+}
 for (const incomplete of [false, true]) {
   const scenario = incomplete ? "linha incompleta" : "linha ausente";
   test("T-4-db · B repara tarifa do ato E8 com " + scenario, { timeout: 900_000 }, async t => {
@@ -297,4 +297,4 @@ for (const incomplete of [false, true]) {
     assert.equal(await repo.claimNext(tenantId), null);
     assert.equal((await tick()).claims, 0);
   });
-}n
+}
