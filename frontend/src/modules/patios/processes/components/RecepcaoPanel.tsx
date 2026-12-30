@@ -1,3 +1,4 @@
+import { EntryInspectionPrintAction } from "./documents/EntryInspectionPrintAction";
 import { Camera, CheckCircle2, ClipboardCheck, ShieldCheck } from "lucide-react";
 import type { ReactNode } from "react";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
@@ -383,6 +384,7 @@ export function RecepcaoPanel({
                 ? "Complete os dados e as fotos para liberar a custódia do veículo."
                 : "Seu perfil só consulta a vistoria. Quem faz a vistoria no pátio completa os dados e as fotos."}
         </p>
+        <EntryInspectionPrintAction processId={processId} context={context} completed={completed} />
         {canInspect ? (
           <Button type="button" onClick={() => onOpen(completed ? "conclusao" : "dados")}>
             {ready && canTransition ? "Ativar custódia" : completed ? "Ver vistoria" : current ? "Continuar vistoria" : "Preencher vistoria"}

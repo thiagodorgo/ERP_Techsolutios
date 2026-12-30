@@ -1,3 +1,4 @@
+import { EntryInspectionPrintAction } from "./documents/EntryInspectionPrintAction";
 import { Printer } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
@@ -495,6 +496,10 @@ function DossieContent({
               now={correction.now}
             />
           </div>
+        ) : null}
+
+        {(effectiveTab === "inspection" || effectiveTab === "vistorias") && !unreadable && process.status !== "RECEPTION" ? (
+          <EntryInspectionPrintAction processId={process.id} context={context} completed={Boolean(inspection?.inspection.completedAt)} />
         ) : null}
 
         {(effectiveTab === "inspection" || effectiveTab === "vistorias") && !unreadable ? (

@@ -1,3 +1,4 @@
+import { EntryInspectionPrintAction } from "../components/documents/EntryInspectionPrintAction";
 import { AlertTriangle, ArrowLeft, Landmark, Link2, LogOut, PackageOpen, Pencil, Plus, RefreshCw } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -364,6 +365,9 @@ function ProcessoDossiePageContent() {
             process.status === "RECEPTION" ? null : <InspectionUnreadable reading={inspectionReading} />
           ) : (
             <>
+              {process.status !== "RECEPTION" ? (
+                <EntryInspectionPrintAction processId={process.id} context={context} completed={Boolean(inspection?.inspection.completedAt)} />
+              ) : null}
               <Card title="Vistoria de recepção">
                 <InspectionSection view={inspection} context={context} />
               </Card>
