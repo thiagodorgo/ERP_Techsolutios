@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import express from "express";
 
 import { installFinalErrorHandler } from "../src/infra/http/final-error-handler.js";
@@ -141,6 +141,7 @@ async function withCharges(
     const row = {
       id: randomUUID(), informed_quantity: null, franchise_applied: null, cap_applied: null, cap_base_quantity: null,
       created_at: enteredAt, updated_at: enteredAt, ...data,
+      total_amount: new Prisma.Decimal(data.total_amount.toString()),
     };
     rows.push(row);
     return row;

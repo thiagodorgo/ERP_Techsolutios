@@ -50,6 +50,9 @@ const FROZEN_WRITERS: ReadonlyArray<Writer & { readonly why: string }> = [
   // B-LEG-M07-02a: escritor de fiscal_documents (outra tabela — nunca billing_outbox): o markProcessing da NFS-e grava o
   // identificador externo opaco devolvido pelo emissor; externalId é argumento obrigatório dessa chamada, nunca nulo.
   { file: "src/modules/fiscal/fiscal-document-prisma.repository.ts", form: "sql", value: "${externalId}", why: "markProcessing NFS-e: identificador externo do emissor em fiscal_documents (B-LEG-M07-02a; tabela distinta de billing_outbox)" },
+  // B-LEG-M07-03: markAccepted grava o identificador apenas em fiscal_cte_documents.
+  // O despacho só chama markAccepted com externalId obrigatório e não vazio.
+  { file: "src/modules/fiscal/cte-reservation.repository.ts", form: "prisma", value: "externalId", why: "markAccepted CT-e: identificador externo do emissor em fiscal_cte_documents (B-LEG-M07-03; tabela distinta de billing_outbox)" },
 ];
 
 function sources(dir: string): string[] {

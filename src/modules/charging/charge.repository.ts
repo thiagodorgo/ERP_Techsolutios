@@ -54,7 +54,7 @@ import {
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import { buildAccrualParams, computeDuePeriods, effectiveAsOf, endOfLocalDay, localDateStr, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
 import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
-import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
+import { centsToMoney, moneyToCents, moneyToExactCents, toMoneyString } from "./charge.validators.js";
 import { assertMemoryFiscalRito } from "../fiscal/fiscal-reversal.guard.js";
 import { checkLegacyPaidOn, decideLegacyChargeBasis, type LegacyChargeBasis, type LegacyPaidStopCandidate } from "../release/release-legacy-billed-period.js";
 
@@ -220,6 +220,27 @@ export function buildSettlementReversalEventPayload(settlementId: string, charge
 export function sumMoneyStrings(values: readonly string[]): string {
   const cents = values.reduce((acc, value) => acc + moneyToCents(value), 0);
   return centsToMoney(cents);
+}
+
+export function assertTransportDiscountWithinNet(
+  input: CreateManualChargeInput,
+  lines: readonly Pick<ProcessCharge, "id" | "kind" | "totalAmount" | "currency" | "adjustmentOfChargeId">[],
+): void {
+  const transport = lines.find((line) => line.id === input.adjustmentOfChargeId && line.kind === "REMOVAL");
+  if (!transport) return;
+  if (transport.currency !== input.currency) {
+    throw new ChargeError(422, "CHARGE_INVALID", "transport_discount_currency_mismatch",
+      "O desconto precisa usar a mesma moeda da cobrança do transporte.");
+  }
+  const net = lines.reduce((cents, line) => (
+    line.kind === "ADJUSTMENT" && line.adjustmentOfChargeId === transport.id && line.currency === transport.currency
+      ? cents + moneyToExactCents(line.totalAmount)
+      : cents
+  ), moneyToExactCents(transport.totalAmount));
+  if (net + moneyToExactCents(input.totalAmount) < 0n) {
+    throw new ChargeError(422, "CHARGE_INVALID", "transport_discount_exceeds_net",
+      "O desconto excede o valor líquido do transporte.");
+  }
 }
 
 // M1 (invariante financeiro) — LÍQUIDO em centavos de UMA DAILY = total_da_DAILY + Σ(total dos ADJUSTMENTs que a
@@ -594,7 +615,14 @@ export class InMemoryChargeRepository implements ChargeRepository {
     if (!process) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
-    if (input.kind === "ADJUSTMENT" && moneyToCents(input.totalAmount) !== 0) await assertMemoryFiscalRito(input.tenantId, input.processId); // D7_MEMORY_NEGATIVE_ADJUSTMENT
+    if (input.kind === "ADJUSTMENT") {
+      const amountCents = moneyToExactCents(input.totalAmount);
+      if (amountCents !== 0n) await assertMemoryFiscalRito(input.tenantId, input.processId); // D7_MEMORY_NEGATIVE_ADJUSTMENT
+      if (amountCents < 0n) {
+        const lines = this.charges.filter((line) => line.tenantId === input.tenantId && line.processId === input.processId);
+        assertTransportDiscountWithinNet(input, lines);
+      }
+    }
     const now = new Date();
     const charge: ProcessCharge = {
       id: randomUUID(),
@@ -618,7 +646,13 @@ export class InMemoryChargeRepository implements ChargeRepository {
       const lines = this.charges.filter((c) => c.tenantId === charge.tenantId && c.processId === charge.processId);
       const clash = lines.find((c) => c.kind === "REMOVAL");
       if (clash) {
-        throw removalAlreadyChargedError(moneyToCents(clash.totalAmount) !== 0 && dailyNetCents(clash.id, lines) === 0);
+        const originalCents = moneyToExactCents(clash.totalAmount);
+        const netCents = lines.reduce((cents, line) => (
+          line.kind === "ADJUSTMENT" && line.clientActionId === undefined && line.adjustmentOfChargeId === clash.id
+            ? cents + moneyToExactCents(line.totalAmount)
+            : cents
+        ), originalCents);
+        throw removalAlreadyChargedError(originalCents !== 0n && netCents === 0n);
       }
     }
     this.claimManualAction(input, charge.id);

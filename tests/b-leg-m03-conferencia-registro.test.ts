@@ -6,7 +6,7 @@ import test from "node:test";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import express from "express";
 
 import { attachAuthenticatedActor } from "../src/modules/auth/middleware/authenticated-actor.middleware.js";
@@ -413,7 +413,7 @@ test("catálogo: reenviar serviço em pé recusa e identifica cobrança existent
   const db = fakeTx();
   const chargeId = randomUUID();
   db.charges.push({ id: chargeId, tenant_id: TENANT, process_id: PROCESS, kind: "ADDITIONAL",
-    description: "Distância", quantity: "2.00", unit_amount: "45.00", total_amount: "90.00", currency: "BRL",
+    description: "Distância", quantity: "2.00", unit_amount: "45.00", total_amount: new Prisma.Decimal("90.00"), currency: "BRL",
     service_catalog_id: CATALOG, informed_quantity: "2.00", franchise_applied: null, cap_applied: null, cap_base_quantity: null,
     created_at: NOW, updated_at: NOW });
   const body = confirmed({ other_charges: { answer: "posted", new_items: [{ service_catalog_id: CATALOG, quantity: "3", seen_unit_price_cents: 4500 }] } });
@@ -444,7 +444,7 @@ test("catálogo: o mesmo serviço não é aceito duas vezes no envio", () => {
 test("catálogo: item lançado a zero pela franquia também não é reenviado", async () => {
   const db = fakeTx();
   const id = randomUUID();
-  db.charges.push({ id, tenant_id: TENANT, process_id: PROCESS, kind: "ADDITIONAL", description: "Franquia", quantity: "0.00", unit_amount: "45.00", total_amount: "0.00", currency: "BRL", service_catalog_id: CATALOG, informed_quantity: "1.00", franchise_applied: "1.00", cap_applied: "0.00", cap_base_quantity: "0.00", created_at: NOW, updated_at: NOW });
+  db.charges.push({ id, tenant_id: TENANT, process_id: PROCESS, kind: "ADDITIONAL", description: "Franquia", quantity: "0.00", unit_amount: "45.00", total_amount: new Prisma.Decimal("0.00"), currency: "BRL", service_catalog_id: CATALOG, informed_quantity: "1.00", franchise_applied: "1.00", cap_applied: "0.00", cap_base_quantity: "0.00", created_at: NOW, updated_at: NOW });
   const body = confirmed({ other_charges: { answer: "posted", new_items: [{ service_catalog_id: CATALOG, quantity: "2", seen_unit_price_cents: 4500 }] } });
   await assert.rejects(db.register(body), (error: unknown) => (error as { reason?: string; existingChargeId?: string }).reason === "legacy_catalog_charge_already_posted" && (error as { existingChargeId?: string }).existingChargeId === id);
   assert.equal(db.charges.length, 1);
@@ -498,7 +498,7 @@ test("duplicidade: manuais normalizados no mesmo pedido são recusados", () => {
 
 test("duplicidade: catálogo não relança manual anterior com nome equivalente", async () => {
   const db = fakeTx();
-  db.charges.push({ id: randomUUID(), tenant_id: TENANT, process_id: PROCESS, kind: "ADDITIONAL", description: " DISTANCIA  especial ", quantity: "1.00", unit_amount: "90.00", total_amount: "90.00", currency: "BRL", created_at: NOW, updated_at: NOW });
+  db.charges.push({ id: randomUUID(), tenant_id: TENANT, process_id: PROCESS, kind: "ADDITIONAL", description: " DISTANCIA  especial ", quantity: "1.00", unit_amount: "90.00", total_amount: new Prisma.Decimal("90.00"), currency: "BRL", created_at: NOW, updated_at: NOW });
   const item = { service_catalog_id: CATALOG, quantity: "2", seen_unit_price_cents: 4500 };
   await assert.rejects(db.register(confirmed({ other_charges: { answer: "posted", new_items: [item] } })), (error: any) => error.statusCode === 422 && /quantidade/i.test(error.message));
   assert.deepEqual([db.charges.length, db.checks.length, db.audits.length], [1, 0, 0]);
@@ -506,7 +506,7 @@ test("duplicidade: catálogo não relança manual anterior com nome equivalente"
 
 test("duplicidade: manual não relança catálogo anterior com nome equivalente", async () => {
   const db = fakeTx();
-  db.charges.push({ id: randomUUID(), tenant_id: TENANT, process_id: PROCESS, kind: "ADDITIONAL", description: "outra descrição gravada", service_catalog_id: CATALOG, quantity: "2.00", unit_amount: "45.00", total_amount: "90.00", currency: "BRL", created_at: NOW, updated_at: NOW });
+  db.charges.push({ id: randomUUID(), tenant_id: TENANT, process_id: PROCESS, kind: "ADDITIONAL", description: "outra descrição gravada", service_catalog_id: CATALOG, quantity: "2.00", unit_amount: "45.00", total_amount: new Prisma.Decimal("90.00"), currency: "BRL", created_at: NOW, updated_at: NOW });
   const item = { kind: "ADDITIONAL", description: "distancia especial", amount: "90.00" };
   await assert.rejects(db.register(confirmed({ other_charges: { answer: "posted", new_items: [item] } })), (error: any) => error.statusCode === 422 && /quantidade/i.test(error.message));
   assert.deepEqual([db.charges.length, db.checks.length, db.audits.length], [1, 0, 0]);

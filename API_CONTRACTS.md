@@ -2508,6 +2508,8 @@ As três leituras abaixo exigem `fiscal_documents:read`, organização do ator a
 | Método | Caminho | Resposta |
 |---|---|---|
 | GET | `/impound-processes/:processId/charges/:chargeId/nfse/pdf` | PDF oficial do emissor municipal com bytes idênticos, ou DANFSe nacional renderizado localmente a partir do XML privado com digest verificado. `Content-Type: application/pdf`, `Content-Disposition: attachment` com nome opaco, `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff` e CSP. Para o emissor municipal, a porta de produção segue o controle de liberação da integração. |
+| POST | `/fiscal/cte-sequences` | Exige `fiscal_config:manage` e alcance de organização inteira. Recebe `{profile_id,confirmed_last_number}` e responde 201 com o número inicial e o registro da confirmação. Repetição idêntica retorna 200 e a posição atual. Confirmação divergente retorna 409. Perfil fiscal inelegível retorna 422. |
+| GET | `/impound-processes/:processId/cte` | Exige `fiscal_documents:read` e alcance do pátio atual do processo. `200 {data:[{id,documentType:"CTE",number,status,issuedAt,canCancel,details:{totalAmount,currency,recipientName,origin,destination,accessKey,yardName}}]}`. Os campos de `details` são textos ou `null`. O valor é decimal com duas casas, o tomador vem do retrato do CT-e e o trajeto da confirmação vinculada ao documento. Um processo autorizado sem CT-e retorna lista vazia. `canCancel` exige CT-e confirmado, permissão efetiva `fiscal_documents:cancel` e alcance pessoal do pátio gravado no CT-e. Processo ausente ou fora do alcance retorna 404. |
 | GET | `/impound-processes/:processId/fiscal-documents` | `200 {data:[{id,chargeId,documentType,status,canOpen,issuedAt}]}`; `[]` para processo autorizado sem nota. `canOpen` só para NFS-e `CONFIRMED`/`CANCELLED` com referência externa não vazia. CT-e aparece com `chargeId: null`, `number` e `canOpen: false`. |
 | GET | `/fiscal/process-summaries?processIds=<UUID,...>` | `200 {data:[{processId,documentTypes,canOpen}]}`; omite processos de outro pátio, sem pátio, de outra organização, desconhecidos e sem nota. Aceita 1 a 100 entradas UUID, deduplica antes da consulta e recusa 101 mesmo repetidas. |
 
@@ -2530,6 +2532,8 @@ Fonte: `src/modules/fiscal/fiscal-reversal.guard.ts`. Um documento fiscal **vivo
 | `PATCH /impound-processes/:processId` (correção da data de entrada) | somente com a passagem aberta e quando o recálculo gera estorno de líquido ≠ 0; encerrada, a correção não mexe em cobrança (B-CORRECAO-DEPOIS-DA-SAIDA) |
 
 **Ordem e preservação.** Sem a(s) permissão(ões) da rota, `403` antes de qualquer consulta fiscal; processo fora do pátio, de outra organização ou ausente, `404` uniforme (sem oráculo); a validação do alvo do ADJUSTMENT (`422`) precede a D7; `409` de idempotência/estado da rota permanece. O corpo do `422` não revela id, status, tipo, pátio ou organização da nota — mensagem estável, sem eco de dado interno.
+
+**Desconto no transporte (P-03-9).** No lançamento manual de um ajuste negativo ligado ao encargo de remoção, depois da validação do rito fiscal, o servidor recusa `422 transport_discount_exceeds_net` se o valor do encargo mais seus ajustes deixaria o líquido abaixo de zero. Para desconto em moeda diferente da cobrança, retorna `422 transport_discount_currency_mismatch`. A validação ocorre sob a trava do processo, antes de gravar cobrança ou evento. Zero é aceito.
 
 ### 3.17.3 Fiscal — nota lançada à mão
 

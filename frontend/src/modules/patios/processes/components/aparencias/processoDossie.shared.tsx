@@ -15,6 +15,7 @@ import type { ImpoundStatus, InspectionView, LegalRestriction, OperationalProfil
 /** As seções que o contêiner monta (painéis com estado e ações próprios). */
 export type DossieSections = {
   readonly vehicleLookup: ReactNode;
+  readonly cte?: ReactNode;
   readonly identity: ReactNode;
   readonly integrity: ReactNode;
   readonly timeline: ReactNode;

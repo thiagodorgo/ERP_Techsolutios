@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  dispatchNextPendingCte,
+  resolveStalledCteDispatch,
+  type CteDispatchRepository,
+} from "../src/modules/fiscal/cte-dispatch.jobs.js";
+import {
   ClosedCTeIssuer,
   CTeDispatchClosedError,
   type CTeIssuerPort,
@@ -40,4 +45,35 @@ test("T-09 dublê preserva chave estável e incerteza sem identificador", async 
   assert.deepEqual(keys, ["action-1", "action-1"]);
   assert.deepEqual(issue, { kind: "unknown" });
   assert.deepEqual(lookup, { kind: "unknown" });
+});
+
+test("T-09 timeout preserva tentativa e lookup de aceite evita novo envio", async () => {
+  const trace: string[] = [];
+  const document = { tenantId: "org", documentId: "cte-1", processId: "process-1", generation: 1 };
+  const repository: CteDispatchRepository = {
+    async claimPending() { return document; },
+    async claimStalled() { return { ...document, generation: 2 }; },
+    async markSent() { trace.push("sent"); return true; },
+    async markUnknown() { trace.push("unknown"); return true; },
+    async markAccepted(_claim, externalId) { trace.push(`accepted:${externalId}`); return true; },
+    async markRejected() { trace.push("rejected"); return true; },
+  };
+  let stableKey: string | undefined;
+  const issuer: CTeIssuerPort = {
+    async issue(request) {
+      trace.push("issue");
+      stableKey = request.stableKey;
+      throw new Error("timeout after sending");
+    },
+    async lookup(key) {
+      trace.push("lookup");
+      assert.equal(key, stableKey);
+      return { kind: "accepted", externalId: "reference-1" };
+    },
+  };
+  const dependencies = { repository, issuer, channelOpen: () => true };
+
+  assert.equal(await dispatchNextPendingCte("org", dependencies), "unknown");
+  assert.equal(await resolveStalledCteDispatch("org", dependencies), "accepted");
+  assert.deepEqual(trace, ["sent", "issue", "unknown", "lookup", "accepted:reference-1"]);
 });

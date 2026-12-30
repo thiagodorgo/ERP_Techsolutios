@@ -172,8 +172,6 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
         <KpiStatCard icon={FileText} iconColor="var(--color-status-info)" iconBg="var(--surface-panel-muted)" value={formatCount(documentsCount)} label="Documentos recebidos" hint="ofícios não anulados" onClick={() => only("docs")} pressed={isOnly("docs")} />
       </div>
 
-      {sections.vehicleLookup}
-      <div className="page-stack dossie-sections">
         <Card
           title="Seções da ficha"
           action={

@@ -146,6 +146,9 @@ export const LEGACY_ACCESS_PERMISSION_KEYS = [
   // B-LEG-M07-04a-2 — identidades para concessão individual; nenhum perfil as recebe aqui.
   "fiscal_documents:refresh",
   "fiscal_documents:archive_rejected",
+  // B-LEG-M07-05 (05a-2) — ação de lançar DF-e à mão: nasce BLOQUEADA para todos os papéis
+  // (D-DONO 12/12: toda permissão nova bloqueada; P-2 do M07-05 segue aberta). Só concessão individual.
+  "fiscal_documents:manual_entry",
   "faq:read",
   "faq:manage",
   "help_articles:read",
@@ -187,6 +190,9 @@ export const LEGACY_ACCESS_PERMISSION_KEYS = [
   // B-LEG-M02-13 (13b) — seção Ficha de Avaliação do dossiê (D-DONO-1412-RESPOSTAS: chave LIBERADA aos admins,
   // fora do born-block; operacionais por concessão explícita em YARD_WORK/ROLE_PERMISSIONS + migração).
   "screen:patios:processo:ficha-avaliacao",
+  // B-LEG-M07-03 (03a-2) — chave de tela do CT-e; papel por P-03-2 (decisoes-dono.md:1386):
+  // tenant_admin, manager, finance + liberação individual; deny prevalece; escopo de pátio.
+  "screen:patios:processo:cte",
   ...TENANT_SCREEN_PERMISSION_KEYS,
 ] as const;
 

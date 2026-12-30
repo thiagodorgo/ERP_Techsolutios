@@ -611,6 +611,39 @@ export class FiscalDocumentService {
     return { document: printedDocument, file: { body: Buffer.from(bytes), fileName: `nfse-${document.id}.pdf`, sizeBytes: bytes.byteLength } };
   }
 
+  private async listReadableCtes(actor: FiscalActor, processId: string, currentYardId: string) {
+    if (!this.cteCancellation) return [];
+    const rows = await this.cteCancellation.repository.listForProcess(actor.tenantId, processId, currentYardId);
+    if (rows.length === 0) return [];
+
+    // A transferência altera o pátio do processo, mas preserva o pátio fiscal de cada CT-e.
+    const documentYardIds = [...new Set(rows.map((row) => row.yardId))];
+    if (this.yardAuthorizer.accessibleYardIds) {
+      const allowed = await this.yardAuthorizer.accessibleYardIds(actor, documentYardIds).catch(uniformReadNotFound);
+      return rows.filter((row) => allowed.has(row.yardId));
+    }
+
+    const allowed = new Set(await Promise.all(documentYardIds.map((yardId) =>
+      this.assertYardScope(actor, yardId, processNotFound).then(() => yardId, () => null),
+    )));
+    return rows.filter((row) => allowed.has(row.yardId));
+  }
+
+  async listCteForProcess(actor: FiscalActor, processId: string) {
+    if (!UUID.test(processId)) throw processNotFound();
+    const process = await this.documents.loadProcessContext(actor.tenantId, processId);
+    if (!process?.yardId) throw processNotFound();
+    const yardId = process.yardId;
+    await this.assertYardScope(actor, yardId, processNotFound);
+    const rows = await this.listReadableCtes(actor, processId, yardId);
+    const canCancel = actor.permissions.includes("fiscal_documents:cancel");
+    return Promise.all(rows.map(async ({ id, documentType, number, status, issuedAt, details, yardId: documentYardId }) => ({
+      id, documentType, number, status, issuedAt, details,
+      canCancel: canCancel && status === "CONFIRMED"
+        && await this.personalYardScope.canActInYard(actor, documentYardId),
+    })));
+  }
+
   async listForProcess(actor: FiscalActor, processId: string): Promise<readonly (FiscalDocumentListItem | CteProcessDocument)[]> {
     if (!UUID.test(processId)) throw processNotFound();
     const listContext = await this.documents.loadProcessContext(actor.tenantId, processId);
@@ -623,9 +656,11 @@ export class FiscalDocumentService {
     }
     const nfse = rows.map((row) => ({ ...row, canOpen: printable(row) }));
     const yardId = rows.length > 0 ? currentYardId : listContext.yardId;
-    if (!this.cteCancellation || !yardId) return nfse;
-    const ctes = await this.cteCancellation.repository.listForProcess(actor.tenantId, processId, yardId);
-    return [...nfse, ...ctes];
+    if (!yardId) return nfse;
+    const ctes = await this.listReadableCtes(actor, processId, yardId);
+    return [...nfse, ...ctes.map(({ id, documentType, number, status, issuedAt, chargeId, canOpen }) => ({
+      id, documentType, number, status, issuedAt, chargeId, canOpen,
+    }))];
   }
 
   async summarizeForProcesses(actor: FiscalActor, rawProcessIds: readonly string[]) {
