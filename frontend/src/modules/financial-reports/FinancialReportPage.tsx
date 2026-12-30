@@ -6,6 +6,7 @@ import { DenseTable, type DenseColumn } from "../../components/dense-list";
 import { DetailProp, formatClockTime, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../components/patterns";
 import { Button, Skeleton } from "../../components/ui";
 import { usePermissions } from "../../providers/PermissionProvider";
+import { FleetConsumptionPanel } from "../fleet/fuel/components/FleetConsumptionPanel";
 import { formatMoney } from "../billing-report/BillingReportPage";
 import { formatDay } from "../process-reports/components/ProcessReportPrint";
 import { ActionAlerts, ActiveFilterChips, ExportButton, FiltersButton, PrintButton, ProcessReportStyles, unavailableReason } from "../process-reports/pages/ProcessMovementsPage";
@@ -64,6 +65,7 @@ function FinancialReportScreen() {
       onRetry={() => void model.refresh()} onExport={(format) => void model.runExport(format)} onPrint={() => void model.runPrint("print", partyName)} onView={() => void model.runPrint("view", partyName)}
       partyName={partyName} onPartyName={(id, name) => setChosen({ id, name })}
     />
+    <FleetConsumptionPanel from={filters.from} to={filters.to} />
     {model.print ? (model.printMode === "view"
       ? <FinancialSheetDialog {...model.print} onPrint={model.printShown} onClose={onPrinted} />
       : <FinancialReportPrintPortal {...model.print} onDone={onPrinted} />) : null}

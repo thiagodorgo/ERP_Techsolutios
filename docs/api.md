@@ -1109,6 +1109,8 @@ confirmação do Financeiro.
 `AAAA-MM-DD`. Sem datas, consulta do primeiro dia do mês até hoje. A chave
 `fuel_logs:read` e a tela `screen:fleet.fuel` são necessárias. A consulta limita
 as ocorrências ao alcance de pátios da sessão.
+Abastecimento e o relatório financeiro usam essa leitura no resumo **Custos da frota**.
+Os filtros de documento, parte e situação das listas não recortam o resumo da Frota.
 
 O resumo retorna `costCents`, `recoveredCents`, `netCents` e `unpricedFuelCount`.
 `groups` repete os totais monetários por competência (`month`), viatura

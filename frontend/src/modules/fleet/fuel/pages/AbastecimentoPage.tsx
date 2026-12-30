@@ -18,6 +18,7 @@ import { useVehicles } from "../../../registry/vehicles/useVehicles";
 import type { Vehicle, VehiclesFilters } from "../../../registry/vehicles/vehicles.types";
 import { ReviewOldExpenses } from "../../shared/ReviewOldExpenses";
 import { fuelReviewOperations } from "../../shared/old-expenses-review.service";
+import { FleetConsumptionPanel } from "../components/FleetConsumptionPanel";
 import { FuelLogFormModal } from "../components/FuelLogFormModal";
 import {
   computeFuelTotals,
@@ -525,6 +526,8 @@ export function AbastecimentoPage() {
           </div>
         </div>
       ) : null}
+
+      <FleetConsumptionPanel from={fromFilter || undefined} to={toFilter || undefined} />
 
       <FilterChip label={listFilter ? filterText(listFilter) : null} onClear={() => applyFilter(null)} />
 

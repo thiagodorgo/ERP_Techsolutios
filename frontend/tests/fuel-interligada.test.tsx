@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { calls, dialog, json, mount, plain, press, button, rows, uuid, type Call } from "./helpers/finance-live";
+import { calls, dialog, dom, json, mount, plain, press, button, rows, uuid, type Call } from "./helpers/finance-live";
 import { byId, byLabel, change, submit } from "./helpers/fill";
 
 // B-FROTA-INTERLIGADA f2 — CA-13 (salvar atualiza cartão, gráfico e tabela sem recarregar) e CA-14 (a caixa antiga sai;
@@ -197,6 +197,56 @@ test("[CA-13] a busca da barra lateral encontra os abastecimentos da tela", asyn
     assert.deepEqual(matches.map((match) => match.id), [logs[0]!.id]);
     assert.match(matches[0]!.label, /ABC1D23/);
     assert.deepEqual(await findPaletteItems("XYZ9K88"), []);
+  } finally {
+    await screen.unmount();
+  }
+});
+
+test("[CA-F6-CUSTO] abre a leitura consolidada com as chaves da rota e usa os centavos do servidor", async () => {
+  const record = (call: Call) => call.path === "/fuel-logs/fleet-consumption"
+    ? json(200, { data: { costCents: 82500, recoveredCents: 12500, netCents: 70000, unpricedFuelCount: 2, groups: [] } })
+    : respond(call);
+  const denied = await mount(AbastecimentoPage, { url: "/fleet/fuel", permissions: PERMISSIONS, respond: record });
+  try {
+    assert.equal(Boolean(button(denied.container, /Custos da frota/)), false);
+  } finally {
+    await denied.unmount();
+  }
+
+  const allowed = await mount(AbastecimentoPage, {
+    url: "/fleet/fuel?from=2026-12-01&to=2026-12-31",
+    permissions: [...PERMISSIONS, "screen:fleet.fuel"], respond: record,
+  });
+  try {
+    const open = button(allowed.container, /Custos da frota/);
+    assert.ok(open, "a sessão autorizada deve poder consultar o custo consolidado");
+    await press(open);
+    assert.deepEqual(calls.filter(({ path }) => path === "/fuel-logs/fleet-consumption").map(({ query }) => query.toString()),
+      ["from=2026-12-01&through=2026-12-31"]);
+    assert.match(plain(allowed.container), /825,00/);
+    assert.match(plain(allowed.container), /125,00/);
+    assert.match(plain(allowed.container), /700,00/);
+    assert.match(plain(allowed.container), /2 abastecimentos sem preço/);
+  } finally {
+    await allowed.unmount();
+  }
+});
+
+test("[CA-F6-CUSTO] relatório financeiro consulta o mesmo resumo quando também tem acesso à Frota", async () => {
+  (dom.win as unknown as { matchMedia: unknown }).matchMedia = () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined });
+  const { FinancialReportPage } = await import("../src/modules/financial-reports/FinancialReportPage");
+  const screen = await mount(FinancialReportPage, {
+    url: "/relatorios/financeiro?de=2026-12-01&ate=2026-12-31",
+    permissions: ["reports:read", "reports:money:read", "fuel_logs:read", "screen:fleet.fuel"],
+    respond: (call) => call.path === "/fuel-logs/fleet-consumption"
+      ? json(200, { data: { costCents: 82500, recoveredCents: 12500, netCents: 70000, unpricedFuelCount: 2, groups: [] } })
+      : undefined,
+  });
+  try {
+    await press(button(screen.container, /Custos da frota/));
+    assert.deepEqual(calls.filter(({ path }) => path === "/fuel-logs/fleet-consumption").map(({ query }) => query.toString()),
+      ["from=2026-12-01&through=2026-12-31"]);
+    assert.match(plain(screen.container), /700,00/);
   } finally {
     await screen.unmount();
   }
