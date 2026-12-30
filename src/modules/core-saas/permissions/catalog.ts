@@ -1139,8 +1139,8 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "screen:patios.judicialRemovals", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
   { permission: "screen:patios.otherDestinations", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
   { permission: "screen:patios:processo:nfse", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },
-  // B-LEG-M07-03 (03a-2) — tela CT-e: admins por herança; manager/finance por ROLE_PERMISSIONS + migração (P-03-2).
-  { permission: "screen:patios:processo:cte", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1386" },
+  // B-LEG-M07-03 (03a-2) — entre os administradores, só o da organização recebe a tela de CT-e (P-03-2).
+  { permission: "screen:patios:processo:cte", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:1386" },
   // B-LEG-M02-13 (13b) — D-DONO-1412-RESPOSTAS: a seção Ficha de Avaliação NÃO nasce bloqueada; os três admins veem.
   { permission: "screen:patios:processo:ficha-avaliacao", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1437" },
   { permission: "screen:reports.processMovements", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1648-1658" },

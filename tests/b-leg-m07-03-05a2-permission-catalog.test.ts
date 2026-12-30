@@ -12,8 +12,8 @@ import {
 
 test("chave de tela do CT-e está no catálogo e chega a tenant_admin, manager e finance", () => {
   assert.ok(PERMISSION_CATALOG.includes("screen:patios:processo:cte"), "screen:patios:processo:cte no catálogo");
-  assert.ok(ROLE_PERMISSIONS.super_admin.includes("screen:patios:processo:cte"));
-  assert.ok(ROLE_PERMISSIONS.platform_admin.includes("screen:patios:processo:cte"));
+  assert.ok(!ROLE_PERMISSIONS.super_admin.includes("screen:patios:processo:cte"));
+  assert.ok(!ROLE_PERMISSIONS.platform_admin.includes("screen:patios:processo:cte"));
   assert.ok(ROLE_PERMISSIONS.tenant_admin.includes("screen:patios:processo:cte"));
   assert.ok(ROLE_PERMISSIONS.manager.includes("screen:patios:processo:cte"));
   assert.ok(ROLE_PERMISSIONS.finance.includes("screen:patios:processo:cte"));

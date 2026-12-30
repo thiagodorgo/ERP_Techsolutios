@@ -4,8 +4,6 @@
   "reason": "B-LEG-M07-03 03a-2: tela do CT-e concedida a tenant_admin, manager e finance (P-03-2, decisoes-dono.md:1386; os três admins herdam o catálogo). B-LEG-M07-05 05a-2: fiscal_documents:manual_entry nasce só como identidade delegável (P-2 aberta), sem grant de fábrica.",
   "decisionRef": "decisoes-dono.md:1386",
   "operations": [
-    { "kind": "grant", "role": "super_admin", "permission": "screen:patios:processo:cte", "after": "screen:patios:processo:ficha-avaliacao" },
-    { "kind": "grant", "role": "platform_admin", "permission": "screen:patios:processo:cte", "after": "screen:patios:processo:ficha-avaliacao" },
     { "kind": "grant", "role": "tenant_admin", "permission": "screen:patios:processo:cte", "after": "screen:patios:processo:ficha-avaliacao" },
     { "kind": "grant", "role": "manager", "permission": "screen:patios:processo:cte", "after": "screen:patios:processo:nfse" },
     { "kind": "grant", "role": "finance", "permission": "screen:patios:processo:cte", "after": "screen:patios:processo:nfse" },
