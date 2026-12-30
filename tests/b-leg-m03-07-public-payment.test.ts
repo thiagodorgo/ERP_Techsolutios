@@ -72,7 +72,16 @@ test("GATE-01: em producao flag sozinha ou com aceite invalido nao monta rotas",
     app.use("/missing", createOwnerPortalRouter(forbidden));
     process.env.OWNER_PORTAL_PAYMENT_PUBLICATION_ACCEPTANCE = "malformado";
     app.use("/malformed", createOwnerPortalRouter(forbidden));
+    const acceptance = { block: "B-O6R-10", status: "approved", githubRunId: "100", githubConclusion: "success", ownerDecision: "D-PUBLICACAO-EXEMPLO" };
     process.env.OWNER_PORTAL_PAYMENT_PUBLICATION_ACCEPTANCE = "B-O6R-10:APPROVED:ci-100-decisao-200";
+    app.use("/reference-only", createOwnerPortalRouter(forbidden));
+    process.env.OWNER_PORTAL_PAYMENT_PUBLICATION_ACCEPTANCE = JSON.stringify({ ...acceptance, githubRunId: undefined });
+    app.use("/no-run", createOwnerPortalRouter(forbidden));
+    process.env.OWNER_PORTAL_PAYMENT_PUBLICATION_ACCEPTANCE = JSON.stringify({ ...acceptance, githubConclusion: "failure" });
+    app.use("/failed-run", createOwnerPortalRouter(forbidden));
+    process.env.OWNER_PORTAL_PAYMENT_PUBLICATION_ACCEPTANCE = JSON.stringify({ ...acceptance, ownerDecision: undefined });
+    app.use("/no-decision", createOwnerPortalRouter(forbidden));
+    process.env.OWNER_PORTAL_PAYMENT_PUBLICATION_ACCEPTANCE = JSON.stringify(acceptance);
     app.use("/approved", createOwnerPortalRouter(forbidden));
     delete process.env.OWNER_PORTAL_PAYMENT_PUBLICATION_ACCEPTANCE;
     env.NODE_ENV = "test";
@@ -82,7 +91,7 @@ test("GATE-01: em producao flag sozinha ou com aceite invalido nao monta rotas",
     const address = server.address();
     assert.ok(address && typeof address !== "string");
     const url = `http://127.0.0.1:${address.port}`;
-    for (const scenario of ["missing", "malformed"]) {
+    for (const scenario of ["missing", "malformed", "reference-only", "no-run", "failed-run", "no-decision"]) {
       for (const [method, path] of routes) {
         const response = await fetch(`${url}/${scenario}${path}`, { method });
         assert.equal(response.status, 404, `${scenario} ${method} ${path}`);

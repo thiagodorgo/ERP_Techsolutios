@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 import { env } from "../../config/env.js";
 import { createLogger } from "../../infra/logging/logger.js";
 import { createDefaultChargeService } from "../charging/charge.service.js";
@@ -40,7 +42,22 @@ import type { PortalReleaseRequestRepository } from "./portal-release-request.ty
 // Piso de latência constante das respostas de lookup (normaliza timing anti-enumeração).
 const OWNER_MIN_LATENCY_MS = 250;
 const logger = createLogger();
-const PUBLICATION_ACCEPTANCE = /^B-O6R-10:APPROVED:[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/;
+const publicationAcceptanceSchema = z.object({
+  block: z.literal("B-O6R-10"),
+  status: z.literal("approved"),
+  githubRunId: z.string().regex(/^[1-9][0-9]{0,19}(?![\s\S])/),
+  githubConclusion: z.literal("success"),
+  ownerDecision: z.string().regex(/^D-[A-Z0-9]+(?:-[A-Z0-9]+)*(?![\s\S])/).max(100),
+}).strict();
+
+function hasValidPublicationAcceptance(record: string): boolean {
+  if (record.length > 1024) return false;
+  try {
+    return publicationAcceptanceSchema.safeParse(JSON.parse(record)).success;
+  } catch {
+    return false;
+  }
+}
 
 let singleton: Promise<OwnerPortalService> | undefined;
 
@@ -61,7 +78,7 @@ export function createDefaultOwnerPortalPaymentOptions(): OwnerPortalPaymentOpti
   }
   if (env.NODE_ENV === "production") {
     const acceptance = process.env.OWNER_PORTAL_PAYMENT_PUBLICATION_ACCEPTANCE;
-    if (!acceptance || !PUBLICATION_ACCEPTANCE.test(acceptance) || acceptance !== acceptance.trim()) {
+    if (!acceptance || !hasValidPublicationAcceptance(acceptance)) {
       logger.warn({ reason: acceptance ? "publication_acceptance_invalid" : "publication_acceptance_missing" },
         "Rotas de pagamento do portal não montadas.");
       return undefined;

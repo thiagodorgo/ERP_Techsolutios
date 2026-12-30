@@ -113,11 +113,11 @@ montado em **`/portal/v1/owner/*`** (`app.use("/portal/v1/owner", createOwnerPor
 A publicação aguarda o aceite de B-O6R-10 no GitHub e a ordem do dono. As rotas compostas
 sob `/portal/v1/owner` só são montadas com `OWNER_PORTAL_PAYMENT_ENABLED=true` no servidor.
 Em produção, a partida também confere `OWNER_PORTAL_PAYMENT_PUBLICATION_ACCEPTANCE`.
-Essa configuração registra o aceite no formato `B-O6R-10:APPROVED:<referência>`. A referência identifica
-o registro que reúne a prova no GitHub e a ordem do dono. Usa de 1 a 80 caracteres ASCII,
-começa por letra ou número e admite hífen e sublinhado. Com aceite ausente ou inválido,
-o servidor registra somente o motivo e responde como rota inexistente, antes de resolver
-banco ou provedor.
+O valor é um registro JSON com bloco `B-O6R-10`, situação `approved`, identificador decimal positivo
+da execução em `githubRunId`, conclusão `success` em `githubConclusion` e o código da ordem do dono em
+`ownerDecision` (prefixo `D-`). A configuração é a fonte desse registro. A partida confere os campos
+localmente. Com aceite ausente ou inválido, o servidor registra somente o motivo e responde como rota
+inexistente, antes de resolver banco ou provedor.
 
 | Método e caminho | Entrada | Resposta |
 |---|---|---|
