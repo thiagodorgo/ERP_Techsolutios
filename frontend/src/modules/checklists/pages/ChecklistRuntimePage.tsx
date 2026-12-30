@@ -10,7 +10,7 @@ import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import {
   APP_ONLY_NOTICE,
-  COLLECTION_EXCEPTION_PERMISSION,
+  allowsCollectionWeb,
   collectionErrorMessage,
   collectionReason,
   isCollectionTemplateType,
@@ -63,8 +63,8 @@ function ChecklistRuntimeContent() {
   const { checklistId, runId } = useParams();
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const { can } = usePermissions();
-  const canException = can(COLLECTION_EXCEPTION_PERMISSION);
+  const { can, permissions } = usePermissions();
+  const canException = allowsCollectionWeb(session?.user.backendRoles, permissions);
   const canCreate = can("checklist_runs:create");
   const context = useMemo(() => buildChecklistContext(session?.accessToken, activeContext), [activeContext, session?.accessToken]);
   const [schema, setSchema] = useState<ChecklistRenderSchema | null>(null);

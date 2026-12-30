@@ -188,6 +188,19 @@ export type ChecklistAcknowledgement = {
   readonly metadata: JsonRecord;
 };
 
+export const COLLECTION_EXCEPTION_PERMISSION = "checklist_runs:execute_collection_exception";
+const COLLECTION_WEB_ROLES: ReadonlySet<string> = new Set([
+  "legacy_unit_manager", "manager", "tenant_admin", "platform_admin", "super_admin",
+]);
+
+export function allowsCollectionWeb(
+  roles: readonly string[] | undefined,
+  permissions: readonly string[] | undefined,
+): boolean {
+  return permissions?.includes(COLLECTION_EXCEPTION_PERMISSION) === true &&
+    (roles === undefined || roles.some((role) => COLLECTION_WEB_ROLES.has(role)));
+}
+
 export class ChecklistError extends Error {
   constructor(
     readonly statusCode: number,

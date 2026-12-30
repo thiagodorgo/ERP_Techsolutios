@@ -3,7 +3,7 @@ import { ApiError } from "../../services/api/client";
 // d15colsrv (F4) — vistoria de coleta/entrega feita pela web como EXCEÇÃO (D-DONO-2912-VISTORIA-COLETA-WEB-TRES-REGRAS).
 // O servidor decide em toda porta de escrita; a tela só mostra o que ele permite e explica a recusa em português.
 
-export const COLLECTION_EXCEPTION_PERMISSION = "checklist_runs:execute_collection_exception";
+export { allowsCollectionWeb } from "../../../../src/modules/checklists/checklist.types";
 export const JUSTIFICATION_MIN = 5;
 export const JUSTIFICATION_MAX = 500;
 

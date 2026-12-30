@@ -17,6 +17,7 @@ const JUSTIFICATION = { reason: "Aparelho sem bateria no local", justifiedBy: "0
 
 type Opts = {
   permissions: readonly string[];
+  backendRoles?: string[];
   path: string;
   type?: string;
   exception?: boolean;
@@ -66,7 +67,8 @@ async function montar(opts: Opts) {
 
   const permissions = [...opts.permissions];
   window.localStorage.clear();
-  setStoredSessionPermissions(mockSessionForEmail("gestor.web@techsolutions.example"), permissions);
+  const session = mockSessionForEmail("gestor.web@techsolutions.example");
+  setStoredSessionPermissions({ ...session, user: { ...session.user, backendRoles: opts.backendRoles } }, permissions);
   window.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify({
     tenantId: "ten-industrial-01", tenantName: "Organização", tenantStatus: "active", branchId: "fil-sp-01", branchName: "Filial",
     role: "Gestor Operacional", permissions, enabledModules: ["dashboard", "tenant_checklist"], scope: "branch",
@@ -162,6 +164,19 @@ test("supervisor só consulta: sem botão de ação, com aviso, selo sem código
   assert.doesNotMatch(tela.html(), /0000000000aa/);
   assert.equal(tela.writes.length, 0);
   await tela.fechar();
+});
+
+test("Supervisor com chave individual continua somente em consulta", async () => {
+  const tela = await montar({
+    permissions: [...SUPERVISOR, KEY], backendRoles: ["legacy_yard_supervisor"], path: EXISTENTE,
+  });
+  try {
+    assert.equal(tela.dialog(), undefined);
+    assert.equal(tela.botao("Salvar rascunho"), undefined);
+    assert.match(tela.html(), /Somente consulta/);
+  } finally {
+    await tela.fechar();
+  }
 });
 
 test("supervisor não inicia coleta; perfil só de leitura não abre as outras vistorias", async () => {

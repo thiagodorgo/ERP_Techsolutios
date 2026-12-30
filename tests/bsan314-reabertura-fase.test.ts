@@ -111,6 +111,9 @@ test("P-COLETA-FASE-GENERIC / P-COLETA-TESTE-SUPERVISOR: coleta legada exige ges
       statusCode: 403, reason: "collection_execution_permission_required",
     }, role);
   }
+  await assert.rejects(service.updateRun({ ...actor, roles: ["legacy_yard_supervisor"] }, run.id, patch), {
+    statusCode: 403, reason: "collection_execution_permission_required",
+  });
   await assert.rejects(service.updateRun(actor, run.id, patch), {
     statusCode: 409, reason: "collection_justification_required",
   });

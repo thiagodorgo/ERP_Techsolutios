@@ -42,7 +42,7 @@ import type {
   ChecklistTemplate,
   ChecklistTemplateComponent,
 } from "./checklist.types.js";
-import { ChecklistError, isCollectionExceptionRun } from "./checklist.types.js";
+import { allowsCollectionWeb, ChecklistError, isCollectionExceptionRun } from "./checklist.types.js";
 import {
   assertChecklistRunFieldWritable,
   assertChecklistRunMutable,
@@ -916,10 +916,9 @@ export class ChecklistService {
     return details;
   }
 
-  // d15colsrv (F2) — a chave da branch de exceção, sozinha. Não abre as demais fases (custódia/genérica):
-  // o predicado único (rotas/sync/multipart) combina esta chave com a fase da execução.
+  // Rotas e sync sempre fornecem os papéis efetivos. A chave só habilita a exceção quando o perfil é elegível.
   canExecuteCollectionException(actor: ActorContext): boolean {
-    return (actor.permissions ?? []).includes("checklist_runs:execute_collection_exception");
+    return allowsCollectionWeb(actor.roles, actor.permissions);
   }
 
   // d15colsrv (F2, Q3/nota b) — o técnico DE FATO atribuído à OS termina pelo ramo de campo, comprovado pelo
