@@ -521,7 +521,7 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
               key: ValueKey(runId),
               fields: schema.fields,
               answers: _answers,
-              onAnswer: (answer) => _onAnswer(repo, runId, answer),
+              onAnswer: (answer) => _onAnswer(repo, runId, answer, version),
             ),
           for (final field in visiveis) cartaoDoCampo(field),
           if (!emPartes && !coleta) ...[
