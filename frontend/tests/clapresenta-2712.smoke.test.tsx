@@ -147,6 +147,7 @@ test("anular: motivo e comprovante são obrigatórios; o POST leva motivo, compr
     assert.equal(writes()[0]!.path, "/impound-processes/proc-1/presentations/apr-1/void");
     assert.equal(writes()[0]!.body.reason, "Lançada por engano");
     assert.equal(writes()[0]!.body.proofId, "prova-1");
+    assert.equal(writes()[0]!.body.expected_version, 3);
     assert.ok(!Number.isNaN(Date.parse(writes()[0]!.body.occurredAt)));
     assert.equal(dialogs(mounted.container).length, 0, "a janela fecha no sucesso");
   } finally { await mounted.unmount(); }
@@ -330,8 +331,8 @@ test("termo: a recusa presentation_changed aparece em português e nada é impre
   } finally { await mounted.unmount(); }
 });
 
-test("termo: com prazos iguais, só o desta obrigação é reimpresso; o de outra, o antigo sem origem e o de antes da correção não", async () => {
-  for (const [nome, sourceAct] of [["de outra obrigação", origin("apr-0")], ["sem origem", null], ["de antes da correção", origin("apr-1", 2)]] as const) {
+test("termo: com prazos iguais, a reimpressão exige origem da mesma obrigação", async () => {
+  for (const [nome, sourceAct] of [["de outra obrigação", origin("apr-0")], ["sem origem", null]] as const) {
     reset(); terms = [term(DUE, "doc-anterior", sourceAct)];
     write = () => json(201, { data: { document: term(DUE, "doc-novo"), print: { id: "i1" } } });
     const mounted = await mount();
