@@ -5,9 +5,12 @@ import {
   FINANCIAL_CUTOVER_MONEY_FIELDS, financialCutoverEvidenceSchema,
   type FinancialCutoverContext, type FinancialCutoverEvidence, type FinancialCutoverPublicReport,
 } from "./financial-cutover.types.js";
+import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
+import type { LegacyReconciliationReport } from "./reconciliation.types.js";
+import { blocksOpening, unreadableAfterOpening, unreadableReason } from "./rollback-readability.js";
 
 export type ConferenceArea =
-  | "evidence" | "records" | "money" | "statement" | "fiscal" | "media" | "reports" | "geography" | "charges" | "gate";
+  | "evidence" | "records" | "money" | "statement" | "fiscal" | "media" | "reports" | "geography" | "charges" | "return" | "gate";
 
 /** Uma diferença por linha. Valores em centavos ou contagem, sempre como texto exato. */
 export type ConferenceLine = {
@@ -164,6 +167,19 @@ function otherLines({ snapshot, mediaRequests, openChargesAtCutover }: Financial
   ];
 }
 
+/** O que a volta depois de abrir não relê, com o motivo e o formato aceito. */
+function returnLines({ snapshot }: FinancialCutoverEvidence): ConferenceLine[] {
+  let report: LegacyReconciliationReport;
+  try {
+    report = reconcileLegacySnapshot(snapshot);
+  } catch {
+    return []; // Retrato que o motor recusa já bloqueia pelas condições do portão.
+  }
+  return unreadableAfterOpening(report).map((reference): ConferenceLine => ({
+    area: "return", reference, reason: unreadableReason(reference), explained: !blocksOpening(reference),
+  }));
+}
+
 /** Roda o portão financeiro e abre cada diferença numa linha. O parecer é o do portão; as linhas só o explicam. */
 export function conferFinancialEvidence(input: unknown, context: FinancialCutoverContext): {
   readonly report: FinancialCutoverPublicReport; readonly lines: readonly ConferenceLine[];
@@ -171,7 +187,7 @@ export function conferFinancialEvidence(input: unknown, context: FinancialCutove
   const report = evaluateFinancialCutover(input, context);
   const parsed = financialCutoverEvidenceSchema.safeParse(input);
   const facts = parsed.success
-    ? [...recordLines(parsed.data), ...moneyLines(parsed.data), ...statementLines(parsed.data), ...otherLines(parsed.data)]
+    ? [...recordLines(parsed.data), ...moneyLines(parsed.data), ...statementLines(parsed.data), ...otherLines(parsed.data), ...returnLines(parsed.data)]
     : [...new Set(parsed.error.issues.map((issue) => String(issue.path[0] ?? "raiz")))].map((reference): ConferenceLine => ({
         area: "evidence", reference, reason: "Seção ausente ou fora do formato; nada dela foi conferido.", explained: false,
       }));

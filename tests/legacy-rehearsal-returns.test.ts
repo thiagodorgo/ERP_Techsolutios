@@ -118,9 +118,9 @@ test("a cópia só abre com a evidência financeira aprovada, a cobertura medida
   assert.equal(await gated((batchId, request) => ({ ...evidence(batchId, request), mode: "rehearsal1" })), "cutover_financial_blocked");
   assert.equal(await gated(evidence, false), "cutover_approval_missing");
   assert.equal(await gated(evidence, true, { platform: randomUUID() }), "cutover_approval_missing");
-  // Aberta pelo portão, a volta para na conciliação: este retrato traz dinheiro sem as linhas de acervo dele, e nada há para reler.
+  // Aberta pelo portão, a volta para na conciliação: o retrato afirma dinheiro que o acervo desta cópia não tem, e a releitura acusa.
   // O retrato cujo dinheiro está no acervo conclui: `legacy-rollback-real-gate-return.test.ts`.
-  assert.equal(await gated(evidence), "legacy_rollback_reconciliation_pending");
+  assert.equal(await gated(evidence), "return_reconciliation_blocked");
 });
 
 test("mudança em outra organização reprova a volta que chegou ao fim", async () => {

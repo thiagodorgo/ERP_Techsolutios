@@ -22,6 +22,7 @@ import {
   type FinancialCutoverState,
 } from "./financial-cutover.types.js";
 import type { LegacyReconciliationReport } from "./reconciliation.types.js";
+import { blocksOpening, unreadableAfterOpening } from "./rollback-readability.js";
 
 /** Meia-noite de 22/12/2026 em São Paulo. */
 const FINAL_MEDIA_FLOOR_MS = Date.parse("2026-12-22T03:00:00.000Z");
@@ -253,6 +254,9 @@ export const FINANCIAL_CUTOVER_CONDITIONS = [
       evidence.snapshot.parity.length > 0 &&
       sameKeys(evidence.snapshot.parity.map((row) => row.reportCode), evidence.approvedInventory.parityReports) },
   { id: "parity-reproduced", code: "CUTOVER_PARITY", state: "reconciliation", proves: parityIsReproduced },
+  // Aberta com algo que a volta não relê, a organização nasceria sem saída. A lista é a mesma que a volta usa.
+  { id: "return-can-reread", code: "ROLLBACK_UNREADABLE", state: "reconciliation",
+    proves: ({ report }) => !unreadableAfterOpening(report).some(blocksOpening) },
   { id: "media-inventory", code: "MEDIA_INVENTORY", state: "reconciliation",
     proves: ({ evidence }) =>
       sameKeys(evidence.snapshot.media.map((row) => row.referenceKey), evidence.approvedInventory.mediaReferences) },

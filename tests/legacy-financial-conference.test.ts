@@ -84,6 +84,20 @@ test("chave que sumiu, chave que sobrou, nota, foto, relatório e registro de te
   assert.ok(found("money", "teste-x"));
 });
 
+test("o que a volta não relê sai com o motivo e o formato aceito; o que é exigido no retrato só avisa", () => {
+  const { report, lines } = confer(cutoverEvidence((evidence) => {
+    for (const list of [evidence.snapshot.parity, evidence.parityCompositions]) list[0]!.reportCode = "rel-1";
+    evidence.approvedInventory.parityReports = ["rel-1"];
+    evidence.snapshot.media.push({ referenceKey: "foto-x", objectPresent: true, requiredForCutover: true });
+    evidence.approvedInventory.mediaReferences = ["foto-x"];
+  }));
+  assert.deepEqual(report.blockers, ["ROLLBACK_UNREADABLE"]);
+  const found = lines.filter((item) => item.area === "return");
+  assert.deepEqual(found.map((item) => [item.reference, item.explained]), [["media", true], ["parity:rel-1", false]]);
+  assert.match(found[0]!.reason, /decisão do dono.*volta depois de abrir.*pendente/);
+  assert.match(found[1]!.reason, /portão não abre.*<tabela>\.<coluna>.*m10_pagamentos\.pag_pago.*conta_corrente\.cc_saldo/);
+});
+
 test("dinheiro do M03 confere nos dois sentidos e a moeda não se mistura", () => {
   const amounts = { calculatedCents: "0", chargedCents: "0", paidCents: "10", refundedCents: "0", netCents: "0", balanceCents: "0" };
   const fact = { obligationKey: "o1", settlementKey: "s1", currency: "BRL", process: "p", account: "c", month: "2026-11", beneficiary: "b", state: "paid", amounts };

@@ -9,6 +9,7 @@ import {
   cutoverEvidence,
   cutoverEvidenceFor,
   finalPackage,
+  rereadable,
   withMoney,
 } from "./helpers/m04-financial-cutover-evidence.js";
 import { syntheticReconciliationSnapshot } from "./legacy-reconcile-test-support.js";
@@ -106,8 +107,8 @@ test("G-J1-02: paridade exige a composição do próprio relatório, com o sinal
   // Delta coincidente de um relatório sem composição.
   assertBlockedOnly(
     cutoverEvidence(paid, acceptEveryDifference, (e) => {
-      e.snapshot.parity.push({ reportCode: "sem-composicao", sourceCents: "7", targetCents: "0" });
-      e.approvedInventory.parityReports.push("sem-composicao");
+      e.snapshot.parity.push({ reportCode: "m10_pagamentos.pag_saldo", sourceCents: "7", targetCents: "0" });
+      e.approvedInventory.parityReports.push("m10_pagamentos.pag_saldo");
     }),
     ["CUTOVER_PARITY"],
   );
@@ -197,7 +198,7 @@ test("G-J1-04: o mesmo assentamento não gera dois efeitos, nem com outro par", 
 });
 
 test("G-J1-04: espera marcada para bloquear bloqueia, e cada chave retida tem a sua espera", () => {
-  const held = cutoverEvidenceFor(syntheticReconciliationSnapshot());
+  const held = cutoverEvidenceFor(rereadable(syntheticReconciliationSnapshot()));
   assertReady(held);
   assertBlockedOnly({ ...held, holds: held.holds.map((hold) => ({ ...hold, blocksCutover: true })) }, ["HOLD_BLOCKS_CUTOVER"]);
   assertBlockedOnly({ ...held, holds: [] }, ["HOLD_ACCOUNTABILITY"]);
@@ -238,7 +239,7 @@ test("G-J1-05: data inválida ou inexistente do segundo ensaio bloqueia", () => 
 });
 
 test("G-J1-06: a evidência usada pelo T-D1 passa pela parte pura", () => {
-  const evidence = cutoverEvidenceFor(syntheticReconciliationSnapshot());
+  const evidence = cutoverEvidenceFor(rereadable(syntheticReconciliationSnapshot()));
   assertReady(evidence);
   // O defeito da evidência anterior: a linha retida ficava sem destino declarado.
   const { tables, archive } = evidence.destinations;
