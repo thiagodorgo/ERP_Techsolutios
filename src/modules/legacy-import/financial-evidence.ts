@@ -17,7 +17,7 @@ const PAYMENT_COLUMNS: Readonly<Record<FinancialCutoverMoneyField, string>> = {
   refunded: "pag_estornado", net: "pag_liquido", balance: "pag_saldo",
 };
 /** O acervo de pagamentos do legado só guarda reais. */
-const LEGACY_CURRENCY = "BRL";
+export const LEGACY_CURRENCY = "BRL";
 /** O importador marca a origem da linha; o portão só conhece o destino dela, que é o histórico. Não entra no selo. */
 const classForGate = (recordClass: string) => recordClass === "legacy_payment" ? "historical" : recordClass;
 

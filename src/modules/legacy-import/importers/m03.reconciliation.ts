@@ -1,9 +1,13 @@
+import { LEGACY_CURRENCY } from "../financial-evidence.js";
+import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
 import { isM03StatementCurrency } from "../m03-payment-statement.service.js";
+import { LEGACY_RECONCILIATION_MONEY_FIELDS } from "../reconciliation.types.js";
 import type {
   LegacyMoneyAmounts, LegacyMoneyCell, LegacyReconciliationMoneyField, LegacyReconciliationSnapshot, M03ReconciliationMoneyFact,
 } from "../reconciliation.types.js";
+import { m04MoneyStatus, m04PrivateSourceTable, prepareM04Money, type M04SourceProof } from "./m04.import.js";
 import { LEGACY_M10_MONEY_COLUMNS, legacyM10CellCents, remeasureLegacyM10 } from "./m10.import.js";
-import { legacyM04MoneyToCents } from "./m04.js";
+import { compileLegacyM04ColumnPlan, legacyM04MoneyToCents, type LegacyM04InventoryRow } from "./m04.js";
 
 /**
  * Uma linha de pagamento ou de estorno do legado. O legado não grava moeda, obrigação nem estado nestas tabelas: quem
@@ -25,6 +29,14 @@ export type M03MirrorRow = {
   readonly value: string;
   readonly settles?: { readonly obligationKey: string; readonly settlementKey: string; readonly currency: string };
 };
+/** As contas a pagar e a receber: é nelas que o legado guarda a obrigação e o pagamento. A chave é `ct_id`. */
+export type M03BillsInput = {
+  readonly inventory: readonly LegacyM04InventoryRow[];
+  /** A linha da cópia capturada e a prova que a carga recebeu para ela. */
+  readonly source: readonly { readonly row: Readonly<Record<string, unknown>>; readonly proof?: M04SourceProof }[];
+  /** A mesma linha como o lote a guardou, com a chave do acervo. */
+  readonly target: readonly { readonly archiveKey: string; readonly row: Readonly<Record<string, unknown>> }[];
+};
 export type M03ReconciliationInput = {
   /** O retrato que a carga montou para este lote. Suas tabelas dizem quais linhas têm de aparecer. */
   readonly base: LegacyReconciliationSnapshot;
@@ -33,13 +45,15 @@ export type M03ReconciliationInput = {
   /** As mesmas linhas como o lote as guardou no acervo. */
   readonly target: readonly M03MoneyRow[];
   readonly mirrors: readonly M03MirrorRow[];
+  readonly bills?: M03BillsInput;
 };
 
 type HoldReason =
   | "amount_invalid" | "currency_unknown" | "obligation_unknown" | "settlement_unknown" | "state_unknown" | "group_incomplete"
-  | "row_missing" | "row_not_loaded" | "row_repeated" | "mirror_unlinked" | "mirror_amount_mismatch";
+  | "row_missing" | "history_changed" | "row_not_loaded" | "row_repeated" | "mirror_unlinked" | "mirror_amount_mismatch";
+type M04Motive = Extract<ReturnType<typeof prepareM04Money>, { kind: "hold" }>["motive"];
 /** Linha em espera. A chave é privada: não sai na tela. */
-export type M03ReconciliationHold = { readonly side: "source" | "target"; readonly table: string; readonly key: string; readonly reason: HoldReason };
+export type M03ReconciliationHold = { readonly side: "source" | "target"; readonly table: string; readonly key: string; readonly reason: HoldReason | M04Motive };
 
 const KEY_COLUMN = { m10_pagamentos: "pag_id", m10_estornos: "est_id" } as const;
 type MoneyTable = keyof typeof KEY_COLUMN;
@@ -74,7 +88,7 @@ export function listM03ReconciliationHolds(input: M03ReconciliationInput): reado
   return assemble(input).holds;
 }
 
-function assemble({ base, source, target, mirrors }: M03ReconciliationInput) {
+function assemble({ base, source, target, mirrors, bills }: M03ReconciliationInput) {
   if (base.reportVersion !== undefined || base.m03Money !== undefined) throw new Error("legacy_m03_reconciliation_base_invalid");
   const holds: M03ReconciliationHold[] = [];
   const sides = {
@@ -85,6 +99,11 @@ function assemble({ base, source, target, mirrors }: M03ReconciliationInput) {
   for (const mirror of mirrors) {
     const reason = mirrorProblem(mirror, settlements);
     if (reason) holds.push({ side: "source", table: mirror.table, key: mirror.key, reason });
+  }
+  if (bills) {
+    const read = readBills(base, bills, holds);
+    sides.source.push(...read.source);
+    sides.target.push(...read.target);
   }
   const held = (side: "source" | "target") => holds.filter((hold) => hold.side === side).map(() => HELD);
   return {
@@ -158,4 +177,75 @@ function mirrorProblem(mirror: M03MirrorRow, settlements: ReadonlyMap<string, M0
   }
   if (cents === null) return "amount_invalid";
   return [fact.amounts.chargedCents, fact.amounts.paidCents].some((value) => BigInt(value) === cents) ? undefined : "mirror_amount_mismatch";
+}
+
+/** Colunas de `contas` que a régua da carga lê para decidir a obrigação e o pagamento. */
+export const M03_BILL_COLUMNS = [
+  "ct_id", "ct_receber_pagar", "ct_docto", "ct_cliente_forn", "ct_banco", "ct_emissao", "ct_vencto", "ct_valor",
+  "ct_pagto", "ct_valorpago", "ct_taxa", "ct_quitado", "ct_baixado_por",
+] as const;
+type Bill = { readonly archiveKey: string; readonly row: Readonly<Record<string, unknown>>; readonly proof?: M04SourceProof };
+
+/** A decisão é a da própria carga, com a mesma prova nos dois lados. A conta que ela manda ao histórico não vira valor vivo. */
+function readBills(base: LegacyReconciliationSnapshot, { inventory, source, target }: M03BillsInput, holds: M03ReconciliationHold[]) {
+  const plan = compileLegacyM04ColumnPlan(inventory);
+  const facts = { source: [] as M03ReconciliationMoneyFact[], target: [] as M03ReconciliationMoneyFact[] };
+  const hold = (side: "source" | "target", key: string, reason: M03ReconciliationHold["reason"]) => holds.push({ side, table: "contas", key, reason });
+  const index = (side: "source" | "target", rows: readonly Bill[]) => {
+    const byKey = new Map<string, Bill>();
+    for (const bill of rows) {
+      const key = String(bill.row.ct_id ?? "").trim();
+      if (byKey.has(key)) hold(side, key, "row_repeated");
+      else byKey.set(key, bill);
+    }
+    return byKey;
+  };
+  // O retrato cita a conta pela tabela do legado ou pela do acervo, e a linha pela chave, pelo resumo dela ou pela chave do acervo.
+  const loaded = new Set(base.tables.filter(({ sourceTable }) => sourceTable === "contas" || sourceTable === m04PrivateSourceTable("contas")).flatMap(({ sourceKeys }) => sourceKeys));
+  const wanted = index("source", source.map((bill) => ({ ...bill, archiveKey: "" })));
+  const stored = index("target", target);
+  for (const key of stored.keys()) if (!wanted.has(key)) hold("target", key, "row_not_loaded");
+  for (const [key, bill] of wanted) {
+    const listed = [key, legacyIssueKeyRef("patio_legacy", "contas", key), stored.get(key)?.archiveKey ?? key].filter((name) => loaded.delete(name));
+    if (!listed.length) hold("source", key, "row_not_loaded");
+    const kept = stored.get(key);
+    const pair = [["source", bill], ["target", kept && { ...kept, proof: bill.proof }]] as const;
+    const kinds = pair.map(([side, item]) => {
+      if (!item) return hold(side, key, "row_missing"), undefined;
+      const money = prepareM04Money(plan, { table: "contas", sourceKey: key }, item.row, item.proof ?? {});
+      if (money.kind === "hold") hold(side, key, money.motive);
+      else if (money.kind === "ready") facts[side].push(...billFacts(key, money, side === "target" ? item.archiveKey : undefined));
+      return money.kind;
+    });
+    if (kinds.every((kind) => kind === "history") && M03_BILL_COLUMNS.some((column) => text(bill.row[column]) !== text(kept!.row[column]))) {
+      hold("target", key, "history_changed");
+    }
+  }
+  for (const key of loaded) hold("source", key, "row_missing");
+  return facts;
+}
+
+const text = (value: unknown) => value == null ? null : String(value);
+
+/** Os mesmos dois efeitos da carga, cada um no seu mês: a obrigação deve o valor da conta e a baixa desconta o que entrou. */
+function billFacts(
+  key: string, money: Extract<ReturnType<typeof prepareM04Money>, { kind: "ready" }>, archiveKey: string | undefined,
+): M03ReconciliationMoneyFact[] {
+  const { projection, settlement } = money;
+  const fact = (settlementKey: "obligation" | "settlement", day: string, sourceColumn: string, amounts: Partial<Record<LegacyReconciliationMoneyField, bigint>>): M03ReconciliationMoneyFact => ({
+    obligationKey: key, settlementKey, currency: LEGACY_CURRENCY, process: projection.document ?? "sem documento",
+    account: projection.accountSourceKey, month: day.slice(0, 7), beneficiary: projection.partySourceKey,
+    state: `${projection.direction}:${m04MoneyStatus(money)}`,
+    amounts: { ...NO_MONEY, ...Object.fromEntries(Object.entries(amounts).map(([field, cents]) => [`${field}Cents`, cents.toString()])) },
+    ...(archiveKey === undefined ? {} : {
+      cells: Object.fromEntries(LEGACY_RECONCILIATION_MONEY_FIELDS.map((field) => [field, amounts[field] === undefined ? [] : [{
+        sourceTable: m04PrivateSourceTable("contas"), sourceColumn, sourceKey: archiveKey, ...(amounts[field]! < 0n ? { negative: true } : {}),
+      }]])) as unknown as Record<LegacyReconciliationMoneyField, LegacyMoneyCell[]>,
+    }),
+  });
+  const { cents } = projection;
+  return [
+    fact("obligation", projection.issueDate, "ct_valor", { calculated: cents, charged: cents, balance: cents }),
+    ...(settlement ? [fact("settlement", settlement.paidOn, "ct_valorpago", { paid: settlement.cents, net: settlement.cents, balance: -settlement.cents })] : []),
+  ];
 }

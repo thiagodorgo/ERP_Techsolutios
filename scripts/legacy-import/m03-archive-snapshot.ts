@@ -1,9 +1,10 @@
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
   buildM03ReconciliationSnapshot, listM03ReconciliationHolds,
-  type M03MirrorRow, type M03MoneyRow, type M03ReconciliationInput,
+  type M03BillsInput, type M03MoneyRow, type M03ReconciliationInput,
 } from "../../src/modules/legacy-import/importers/m03.reconciliation.js";
 import { readM03Archive, type M03Archive } from "../../src/modules/legacy-import/m03-archive-reader.js";
 import { OperationalEvidenceError } from "../../src/modules/legacy-import/operational-evidence.js";
@@ -20,28 +21,31 @@ export type M03ArchiveRequest = {
   readonly base: M03ReconciliationInput["base"];
   /** Linhas da cópia capturada do legado, com moeda, obrigação, liquidação e estado que a origem provou. */
   readonly source: readonly M03MoneyRow[];
-  /** Qual liquidação cada linha do extrato ou das contas repete. */
-  readonly links: readonly (Pick<M03MirrorRow, "table" | "key"> & NonNullable<M03MirrorRow["settles"]>)[];
+  /** As contas a pagar e a receber da cópia capturada, com a prova que a carga recebeu para cada uma. */
+  readonly bills: M03BillsInput["source"];
 };
 
 const refuse = (reason: string): never => { throw new OperationalEvidenceError(reason); };
-const rowId = (table: string, key: unknown) => JSON.stringify([table, String(key ?? "").trim()]);
-const sourceId = ({ table, payload }: M03MoneyRow) => rowId(table, payload[table === "m10_pagamentos" ? "pag_id" : "est_id"]);
+const sourceId = ({ table, payload }: M03MoneyRow) => JSON.stringify([table, String(payload[table === "m10_pagamentos" ? "pag_id" : "est_id"] ?? "").trim()]);
+/** O mesmo inventário de colunas que a carga das contas usa. */
+const billInventory = (): M03BillsInput["inventory"] =>
+  readFileSync(new URL("../../docs/migracao-legado/inventario-esquema-m04.csv", import.meta.url), "utf8").trimEnd().split(/\r?\n/).slice(1).map((line) => {
+    const [itemId, , origin, description, , usage, module] = line.split(";");
+    return { itemId: itemId!, description: description!, origin: origin!, usage: usage!, module: module! };
+  });
 
 /** O acervo não guarda moeda, obrigação, liquidação nem estado: vêm da mesma linha da origem. O que ela não provou fica em espera. */
-export function composeM03ArchiveSnapshot({ base, source, links }: M03ArchiveRequest, archive: M03Archive) {
-  if (!archive.money.length && !archive.mirrors.length) refuse("evidence_archive_empty");
+export function composeM03ArchiveSnapshot({ base, source, bills }: M03ArchiveRequest, archive: M03Archive) {
+  if (!archive.money.length && !archive.bills.length) refuse("evidence_archive_empty");
   const proofs = new Map(source.map((row) => {
     const { payload: _payload, table: _table, ...proof } = row;
     return [sourceId(row), proof];
   }));
-  const settles = new Map(links.map(({ table, key, ...link }) => [rowId(table, key), link]));
-  const archived = new Set(archive.mirrors.map(({ table, key }) => rowId(table, key)));
-  if (settles.size !== links.length || [...settles.keys()].some((id) => !archived.has(id))) refuse("evidence_request_invalid");
   const input: M03ReconciliationInput = {
     base, source,
     target: archive.money.map((row) => ({ ...row, ...proofs.get(sourceId(row)) })),
-    mirrors: archive.mirrors.map((row) => ({ ...row, settles: settles.get(rowId(row.table, row.key)) })),
+    mirrors: [],
+    bills: { inventory: billInventory(), source: bills, target: archive.bills },
   };
   return { snapshot: buildM03ReconciliationSnapshot(input), holds: listM03ReconciliationHolds(input) };
 }
@@ -49,8 +53,9 @@ export function composeM03ArchiveSnapshot({ base, source, links }: M03ArchiveReq
 function readRequest(value: unknown): M03ArchiveRequest {
   const fields = value as Partial<M03ArchiveRequest> | null;
   if (!fields || typeof fields !== "object" || Object.keys(fields).length !== 5 || !isTenantId(fields.tenantId) || !isTenantId(fields.actorUserId) ||
-      !isTenantId(fields.base?.batchId) || !Array.isArray(fields.base?.tables) || !Array.isArray(fields.source) || !Array.isArray(fields.links) ||
-      fields.source.some((row) => !row?.payload || typeof row.payload !== "object")) return refuse("evidence_request_invalid");
+      !isTenantId(fields.base?.batchId) || !Array.isArray(fields.base?.tables) || !Array.isArray(fields.source) || !Array.isArray(fields.bills) ||
+      fields.source.some((row) => !row?.payload || typeof row.payload !== "object") ||
+      fields.bills.some((bill) => !bill?.row || typeof bill.row !== "object" || (bill.proof !== undefined && (!bill.proof || typeof bill.proof !== "object")))) return refuse("evidence_request_invalid");
   return fields as M03ArchiveRequest;
 }
 
@@ -79,7 +84,7 @@ export async function main(args: readonly string[], env: NodeJS.ProcessEnv = pro
   // A tela mostra só quantidades; chave e valor ficam no arquivo privado.
   return {
     recorded: record, status: holds.length ? "held" : "complete",
-    archived: countBy([...archive.money, ...archive.mirrors].map(({ table }) => table)),
+    archived: countBy([...archive.money.map(({ table }) => table), ...archive.bills.map(() => "contas")]),
     facts: { source: snapshot.m03Money!.source.length, target: snapshot.m03Money!.target.length },
     holds: countBy(holds.map(({ reason }) => reason)),
   };
