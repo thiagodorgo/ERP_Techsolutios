@@ -163,6 +163,7 @@ const BLOCK_ICONS: Readonly<Record<FinancialView, LucideIcon>> = {
 };
 
 function ViewBlocks({ filters, summaries, onFilters }: FinancialReportContentProps) {
+  const lines = Math.max(1, ...VIEWS.map(({ id }) => summaries?.[id]?.amounts.length ?? 0));
   return (
     <div className="pat-kpi-row pat-kpi-row--4 relacao-financeira-indicadores">
       {VIEWS.map((view) => {
@@ -171,9 +172,11 @@ function ViewBlocks({ filters, summaries, onFilters }: FinancialReportContentPro
         return (
           <KpiStatCard
             key={view.id} icon={BLOCK_ICONS[view.id]} iconColor="var(--color-core-primary)" iconBg="var(--surface-subtle)"
-            value={(summary?.amounts ?? ["—"]).map((amount) => (
-              <span className="relacao-financeira-indicadores__valor" key={amount}>{amount}</span>
-            ))} label={view.short}
+            value={
+              <span className="relacao-financeira-indicadores__valores" style={{ minHeight: `${lines}lh` }}>
+                {(summary?.amounts ?? ["—"]).map((amount) => <span key={amount}>{amount}</span>)}
+              </span>
+            } label={view.short}
             hint={summary ? `${integer(summary.total)} ${summary.total === 1 ? "título" : "títulos"}` : undefined}
             ariaLabel={`${view.label}: ver a lista`} pressed={on} border={on ? "var(--color-status-info)" : undefined}
             onClick={() => onFilters({ view: view.id })}

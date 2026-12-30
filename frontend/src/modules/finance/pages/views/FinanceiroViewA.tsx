@@ -249,6 +249,7 @@ export function FinanceiroViewA({
   };
   const toggleRow = (key: string) => setOpenKey((current) => (current === key ? null : key));
 
+  const hasFleet = Boolean(model.summary.fleet && !model.summaryLoading && model.summaryAllowed !== false && access.readPayables);
   const header = (
     <>
     <PageHeader
@@ -310,7 +311,7 @@ export function FinanceiroViewA({
   const isPressed = (tab: FinanceTab, target: string | null) => state.tab === tab && state.target === target && state.accountId === null;
 
   const kpis = (
-    <div className={model.summary.fleet && model.access.readPayables ? "pat-kpi-row pat-kpi-row--7 financeiro-kpis-frota" : "pat-kpi-row pat-kpi-row--6"} aria-busy={model.summaryLoading ? true : undefined}>
+    <div className="pat-kpi-row pat-kpi-row--6" aria-busy={model.summaryLoading ? true : undefined}>
       {model.summaryLoading ? (
         Array.from({ length: 6 }).map((_, index) => (
           <div key={index} className="pat-kpi" aria-hidden="true">
@@ -394,7 +395,6 @@ export function FinanceiroViewA({
             onClick={readReconciliation ? () => go({ tab: "conc", target: "conc:pendente", accountId: null }) : undefined}
             ariaLabel={`A conciliar: ${pendingCount === null ? "contagem indisponível" : plural(pendingCount, "lançamento", "lançamentos")} — ver a conciliação`}
           />
-          <FleetCard model={model} />
         </>
       )}
     </div>
@@ -446,7 +446,7 @@ export function FinanceiroViewA({
         ) : activeAccounts.length === 0 ? (
           <p style={{ fontSize: 12.5, color: "var(--tela-texto-3)" }}>{model.accounts.loading ? "Carregando…" : "Nenhuma conta cadastrada."}</p>
         ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 144, overflowY: "auto" }}>
             {activeAccounts.map((account) => {
               const count = countOf(model.aggregates[AGGREGATE_KEYS.account(account.id)]);
               const pressed = state.tab === "conc" && state.accountId === account.id && state.target === "conc:pendente";
@@ -916,7 +916,7 @@ export function TitlesTable({
         const origin = getTitleSourceLabel(t.sourceType);
         return (
           <>
-            <b>{t.partyName}</b>
+            <span>{t.partyName}</span>
             {origin ? <span className="pat-cell-muted">{` · ${origin}`}</span> : null}
           </>
         );
@@ -943,7 +943,7 @@ export function TitlesTable({
       width: "13%",
       align: "right",
       tabular: true,
-      render: (t) => <b style={{ color: (receivable ?? t.direction === "receivable") ? "var(--tela-ok-marca)" : "var(--tela-perigo)" }}>{formatBRL(titleOpenBalance(t))}</b>,
+      render: (t) => <span style={{ color: (receivable ?? t.direction === "receivable") ? "var(--tela-ok-marca)" : "var(--tela-perigo)" }}>{formatBRL(titleOpenBalance(t))}</span>,
     },
     {
       key: "status",
