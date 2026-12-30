@@ -231,6 +231,20 @@ test("T-3-VEICULOS-ERRO · a falha da lista aparece e pode ser corrigida", async
   }, () => { lotsResponse = () => refusal(403, "permission_denied"); });
 });
 
+test("T-3-VEICULOS-CONTRATO · resposta incompleta não vira lista vazia nem parcial", async () => {
+  for (const payload of [{}, { items: [null], total: 1 }, { items: [], total: -1 }]) {
+    await withPage(READ, async (container) => {
+      await open(container);
+      const section = elements(container, (el) => el.getAttribute("aria-label") === "Veículos do leilão")[0];
+      assert.match(text(section), /Não foi possível carregar os veículos/);
+      assert.doesNotMatch(text(section), /Nenhum veículo|Carregar mais/);
+      lotsResponse = (id) => json(200, eventLots(id));
+      await press(elements(section, (el) => el.localName === "button" && text(el) === "Tentar de novo")[0]);
+      assert.match(text(section), /Fiat Uno/);
+    }, () => { lotsResponse = () => json(200, payload); });
+  }
+});
+
 test("T-3-FOTOS-TELA · a janela avisa quais lotes ficaram sem foto antes do envio", async () => {
   await withPage(SEND, async (container) => {
     await open(container);

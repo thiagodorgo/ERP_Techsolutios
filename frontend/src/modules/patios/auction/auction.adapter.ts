@@ -758,8 +758,18 @@ export function adaptAuctionLotRow(input: unknown): AuctionLotRow | null {
 
 export function adaptAuctionLotList(response: unknown): { items: AuctionLotRow[]; total: number } {
   const payload = readRecord(response);
-  const items = (readArray(payload?.items) ?? []).map(adaptAuctionLotRow).filter((lot): lot is AuctionLotRow => Boolean(lot));
-  return { items, total: readCount(payload, "total") ?? items.length };
+  const rows = readArray(payload?.items);
+  const total = payload?.total;
+  if (!rows || typeof total !== "number" || !Number.isSafeInteger(total) || total < rows.length) {
+    throw new Error("invalid_auction_lot_list");
+  }
+
+  const items = rows.map((row) => {
+    const lot = adaptAuctionLotRow(row);
+    if (!lot) throw new Error("invalid_auction_lot_row");
+    return lot;
+  });
+  return { items, total };
 }
 
 export function adaptAuctionEventSummary(response: unknown): AuctionEventSummary | null {
