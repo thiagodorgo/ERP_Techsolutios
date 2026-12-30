@@ -25,9 +25,14 @@ test("T-REISSUE-RUNTIME · Pix usa tarifa vigente e compõe os dois livros", asy
     billingProviderTariff: {
       findFirst: async (query: { where: Record<string, unknown> }) => {
         tariffReads += 1;
-        assert.deepEqual(query.where, { provider: "stripe", currency: "BRL", payment_method: "pix",
-          card_region: "not_applicable", installment_count: 0, effective_from: { lte: at } });
-        return { id: "tariff", payment_method: "pix", card_region: "not_applicable", installment_count: 0,
+        // D-DONO-3012-CARTAO-A-VISTA: cartão só à vista (doméstico, 1 parcela); pix mantém dimensão direta.
+        const card = query.where.payment_method === "credit_card";
+        assert.deepEqual(query.where, { provider: "stripe", currency: "BRL",
+          payment_method: card ? "credit_card" : "pix",
+          card_region: card ? "domestic" : "not_applicable",
+          installment_count: card ? 1 : 0, effective_from: { lte: at } });
+        return { id: "tariff", payment_method: card ? "credit_card" : "pix",
+          card_region: card ? "domestic" : "not_applicable", installment_count: card ? 1 : 0,
           fixed_fee_cents: 250, percentage_rate_micros: 0, effective_from: at, created_at: at, created_by: null };
       },
     },
@@ -36,9 +41,11 @@ test("T-REISSUE-RUNTIME · Pix usa tarifa vigente e compõe os dois livros", asy
   const result = await port.resolve(request);
   assert.ok(result.ok && result.payout, JSON.stringify(result.ok ? { ok: result.ok } : result));
   assert.equal(tariffReads, 1);
-  assert.deepEqual(await port.resolve({ ...request, method: "credit_card" }),
-    { ok: false, reason: "provider_tariff_dimensions_unresolved" });
-  assert.equal(tariffReads, 1);
+  // D-DONO-3012-CARTAO-A-VISTA: o cartão à vista (doméstico, 1 parcela) resolve pela tarifa vigente;
+  // a recusa inteira do cartão caiu com a decisão do dono de 30/12 11:42.
+  const card = await port.resolve({ ...request, method: "credit_card" });
+  assert.ok(card.ok, JSON.stringify(card.ok ? { ok: true } : card));
+  assert.equal(tariffReads, 2);
   assert.equal(result.payout.plan.gatewayFeeCents, 0n);
   assert.equal(result.payout.plan.platformMarginCents, 100n);
   assert.equal(result.payout.plan.grossCents, 10_100n);
