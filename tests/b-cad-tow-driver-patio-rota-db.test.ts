@@ -39,6 +39,7 @@ if (!connectionString) {
   let amplo: Record<string, string> = {};
   let adminSemAlcance: Record<string, string> = {};
   let deAUserId = "";
+  let updateQueries: string[] | undefined;
 
   async function chamar(headers: Record<string, string>, metodo: string, caminho: string, corpo?: Json) {
     const resposta = await fetch(`${h!.baseUrl}/api/v1${caminho}`, {
@@ -75,7 +76,16 @@ if (!connectionString) {
   }
 
   before(async () => {
-    h = await montarSessaoReal(connectionString!);
+    const [{ PrismaClient }, { createPgAdapter }] = await Promise.all([
+      import("@prisma/client"), import("../src/database/pg-connection.js"),
+    ]);
+    h = await montarSessaoReal(connectionString!, {
+      criarCliente: (url) => {
+        const client = new PrismaClient({ adapter: createPgAdapter(url), log: [{ emit: "event", level: "query" }] });
+        client.$on("query", ({ query }) => updateQueries?.push(query.replace(/\s+/g, " ").trim()));
+        return client;
+      },
+    });
     const admin = h.admin;
     ({ tenantId: org } = await novaOrganizacao(h, "guinch-patio"));
     await admin.$executeRawUnsafe(`UPDATE tenants SET modules = $1::text[] WHERE id = $2::uuid`, [...TODOS_OS_MODULOS], org);
@@ -182,8 +192,18 @@ if (!connectionString) {
     });
     const repository = new RlsPrismaTowDriverRepository(client);
     const input = { tenantId: org, driverId, updatedBy: actor.userId };
-    const nominal = await repository.update({ ...input, yardId: patioA, fullName: "Nome confirmado" });
-    assert.equal(nominal?.fullName, "Nome confirmado");
+    const queries: string[] = [];
+    updateQueries = queries;
+    try {
+      const nominal = await repository.update({ ...input, yardId: patioA, fullName: "Nome confirmado" });
+      assert.equal(nominal?.fullName, "Nome confirmado");
+    } finally {
+      updateQueries = undefined;
+    }
+    assert.deepEqual(queries.filter((query) => query.startsWith("SELECT id FROM tow_drivers")), [
+      "SELECT id FROM tow_drivers WHERE tenant_id = $1::uuid AND id = $2::uuid AND yard_id IS NOT DISTINCT FROM $3::uuid FOR UPDATE",
+    ], "a escrita deve travar a linha ainda no pátio lido");
+
 
     const persisted = () => admin.towDriver.findUniqueOrThrow({ where: { tenant_id_id: { tenant_id: org, id: driverId } } });
     const before = await persisted();
