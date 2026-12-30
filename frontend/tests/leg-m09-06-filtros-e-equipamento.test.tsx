@@ -1024,3 +1024,34 @@ test("M09-06 busca lateral fica sem fonte para telas que a navegação não conc
     }
   }
 });
+
+test("M09-06 Entradas e saídas: a Planilha de Processos sai com os mesmos filtros, só para quem lê Processos", async () => {
+  const extra = (path: string) => path === "/reports/process-movements/export"
+    ? new Response("Placa;Lacre", { status: 200, headers: { "content-type": "text/csv; charset=utf-8" } }) : undefined;
+  const openMenu = async (page: Awaited<ReturnType<typeof mount>>) => page.fire(page.all("button").find((el) => text(el).includes("Exportar ·")), "onClick");
+  const without = await mount(ProcessMovementsPage, { permissions: ["reports:read", "reports:export"], extra });
+  try {
+    await openMenu(without);
+    assert.match(without.content(), /Planilha em CSV/);
+    assert.doesNotMatch(without.content(), /Planilha de Processos/);
+  } finally { await without.unmount(); }
+
+  const page = await mount(ProcessMovementsPage, { permissions: ["reports:read", "reports:export", "impound:read"], extra });
+  const pick = async (label: string) => {
+    await openMenu(page);
+    await page.fire(page.all("button").find((el) => text(el).startsWith(label)), "onClick");
+    return page.last("/reports/process-movements/export");
+  };
+  try {
+    await page.click("Filtrar");
+    await page.choose("Pátio", YARD);
+    const list = page.last("/reports/process-movements");
+    const sheet = await pick("Planilha de Processos do Excel (XLSX)");
+    assert.equal(sheet.get("layout"), "processes");
+    assert.equal(sheet.get("format"), "xlsx");
+    for (const key of ["yard_id", "from", "to", "date_type"]) assert.equal(sheet.get(key), list.get(key), key);
+    assert.equal((await pick("Planilha de Processos em CSV")).get("format"), "csv");
+    // A exportação de sempre continua sem o parâmetro novo.
+    assert.equal((await pick("Planilha em CSV")).get("layout"), null);
+  } finally { await page.unmount(); }
+});

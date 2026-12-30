@@ -17,7 +17,7 @@ import { towDriversOf, useRemovalPartyOptions, withSupplier } from "../../patios
 import type { RemovalPartyOptions } from "../../patios/processes/removal-parties";
 import type { ProcessesApiContext } from "../../patios/processes/processes.types";
 import { formatDate, formatDay, ProcessReportPrintPortal } from "../components/ProcessReportPrint";
-import { canOutputMovements, fetchProcessMovements, movementFiltersFromSearch, periodRange, PRINT_MAX_ROWS, todayIso } from "../process-reports.service";
+import { canExportProcessSheet, canOutputMovements, fetchProcessMovements, movementFiltersFromSearch, periodRange, PRINT_MAX_ROWS, todayIso } from "../process-reports.service";
 import type { PeriodPreset, ProcessGroup, ProcessMovementsReport, ProcessReportRow, ProcessReportStatus, ReportActionState, ReportPeriod, ReportPlace, ReportScopeOption, ReportScopes } from "../process-reports.types";
 import { reportActionStatus, useProcessMovements, useReportFileActions, useReportScopes } from "../useProcessReport";
 
@@ -118,7 +118,7 @@ function ProcessMovements() {
         onClearAll={() => reset(() => { setPlace(NO_PLACE); setGroup(null); setVehicleTypeId(null); setPlate(""); setPeriod(initialPeriod("auto")); })}
         onGroup={(next) => reset(() => setGroup(next as ProcessGroup | null))} onVehicleType={(id) => reset(() => setVehicleTypeId(id))}
         onExpand={(id) => setExpandedId((current) => current === id ? null : id)} onRetry={() => void model.refresh()} onPage={setOffset}
-        exportState={actions.exportState} onExport={(format) => void actions.runExport(format)} printState={actions.printState} onPrint={() => void actions.runPrint(printLabel)}
+        exportState={actions.exportState} onExport={(format) => void actions.runExport(format)} onExportSheet={(format) => void actions.runExport(format, "processes")} printState={actions.printState} onPrint={() => void actions.runPrint(printLabel)}
       />
       {actions.printReport ? <ProcessReportPrintPortal kind="movements" title="Entradas e saídas" rows={actions.printReport.rows} byVehicleType={actions.printReport.byVehicleType} totalVehicles={actions.printReport.totalVehicles} periodLabel={actions.printReport.label} onDone={onPrintDone} /> : null}
     </>
@@ -133,7 +133,7 @@ export function ProcessMovementsContent(props: {
   readonly plate?: string; readonly onClearPlate?: () => void;
   readonly onGroup: (group: string | null) => void; readonly onVehicleType: (id: string | null) => void;
   readonly onExpand: (id: string) => void; readonly onRetry: () => void; readonly onPage: (offset: number) => void;
-  readonly exportState?: ReportActionState; readonly onExport: (format: "csv" | "xlsx") => void; readonly printState?: ReportActionState; readonly onPrint: () => void;
+  readonly exportState?: ReportActionState; readonly onExport: (format: "csv" | "xlsx") => void; readonly onExportSheet?: (format: "csv" | "xlsx") => void; readonly printState?: ReportActionState; readonly onPrint: () => void;
   /** A lista na tela ainda é a do recorte anterior: Exportar e Imprimir esperam a leitura nova. */
   readonly reading?: boolean;
 }) {
@@ -158,7 +158,7 @@ export function ProcessMovementsContent(props: {
       <FiltersButton open={Boolean(props.filtersOpen)} onToggle={props.onToggleFilters} />
       <ColumnSelector options={movementColumns().map((column) => ({ key: column.key, label: column.header, locked: column.key === "plate" }))} visible={visible} onToggle={(key) => setVisible((current) => current.includes(key) ? current.filter((item) => item !== key) : [...current, key])} />
       {canOutputMovements(props.permissions) ? <>
-        <ExportButton total={props.data.totalVehicles} status={actionStatus} state={props.exportState ?? IDLE} onExport={props.onExport} />
+        <ExportButton total={props.data.totalVehicles} status={actionStatus} state={props.exportState ?? IDLE} onExport={props.onExport} onExportSheet={canExportProcessSheet(props.permissions) ? props.onExportSheet : undefined} />
         <PrintButton total={props.data.totalVehicles} status={actionStatus} state={props.printState ?? IDLE} onPrint={props.onPrint} />
       </> : null}
     </div>
@@ -295,11 +295,12 @@ export function unavailableReason(status: ProcessReportStatus, total: number, ve
   return null;
 }
 
-export function ExportButton({ total, status, state, onExport }: { readonly total: number; readonly status: ProcessReportStatus; readonly state: ReportActionState; readonly onExport: (format: "csv" | "xlsx") => void }) {
+export function ExportButton({ total, status, state, onExport, onExportSheet }: { readonly total: number; readonly status: ProcessReportStatus; readonly state: ReportActionState; readonly onExport: (format: "csv" | "xlsx") => void; readonly onExportSheet?: (format: "csv" | "xlsx") => void }) {
   const [open, setOpen] = useState(false);
   const reason = unavailableReason(status, total, "exportar");
   const lines = `${total.toLocaleString("pt-BR")} ${total === 1 ? "linha" : "linhas"}`;
   const pick = (format: "csv" | "xlsx") => { setOpen(false); onExport(format); };
+  const pickSheet = (format: "csv" | "xlsx") => { setOpen(false); onExportSheet?.(format); };
   return (
     <div style={{ position: "relative" }} onKeyDown={(event) => { if (event.key === "Escape") setOpen(false); }}>
       <Button type="button" size="sm" variant="secondary" aria-haspopup="menu" aria-expanded={open} disabled={reason !== null || state.busy} title={reason ?? "Planilha com as linhas e colunas da lista, com os filtros de agora"} onClick={() => setOpen((current) => !current)}>
@@ -309,6 +310,10 @@ export function ExportButton({ total, status, state, onExport }: { readonly tota
         <div role="menu" aria-label="Formato do arquivo" style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", zIndex: 30, minWidth: 260, padding: 6, background: "var(--surface-panel)", border: "1px solid var(--border-subtle)", borderRadius: 10, boxShadow: "var(--tela-sombra-menu)", display: "grid", gap: 2 }}>
           <button type="button" role="menuitem" className="pat-link" style={{ textAlign: "left" }} onClick={() => pick("csv")}>Planilha em CSV · {lines}</button>
           <button type="button" role="menuitem" className="pat-link" style={{ textAlign: "left" }} onClick={() => pick("xlsx")}>Planilha do Excel (XLSX) · {lines}</button>
+          {onExportSheet ? <>
+            <button type="button" role="menuitem" className="pat-link" style={{ textAlign: "left" }} title="Com lacre, chassi, fotos de entrada e de saída, nota e totais por tipo" onClick={() => pickSheet("csv")}>Planilha de Processos em CSV · {lines}</button>
+            <button type="button" role="menuitem" className="pat-link" style={{ textAlign: "left" }} title="Com lacre, chassi, fotos de entrada e de saída, nota e totais por tipo" onClick={() => pickSheet("xlsx")}>Planilha de Processos do Excel (XLSX) · {lines}</button>
+          </> : null}
         </div>
       ) : null}
     </div>
