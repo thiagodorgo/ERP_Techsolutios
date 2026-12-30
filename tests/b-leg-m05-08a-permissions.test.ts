@@ -402,11 +402,14 @@ for (const action of ["complete", "void"] as const) {
     const { presentationAct } = await import("./helpers/presentation-proof.js");
     const evidence = await presentationAct(tenantId, id);
     const before = await call("GET", path + "/history", headers);
+    const detailBefore = await call("GET", path, headers);
+    assert.equal(before.status, 200);
+    assert.equal(detailBefore.status, 200);
     const stale = await call("POST", path + "/" + action, headers, evidence);
     assert.equal(stale.status, 409);
     assert.equal(stale.json.error.reason, "presentation_version_conflict");
     assert.deepEqual((await call("GET", path + "/history", headers)).json, before.json);
-    assert.deepEqual((await call("GET", path, headers)).json.data, corrected.json.data);
+    assert.deepEqual(await call("GET", path, headers), detailBefore);
 
     const current = await call("POST", path + "/" + action, headers, { ...evidence, expected_version: 2 });
     assert.equal(current.status, 200);
