@@ -20,6 +20,7 @@ import { BillingReportController, type BillingReportServiceResolver } from "./bi
 import { MonthlyAuthorityController } from "./monthly-authority.controller.js";
 import { monthlyResponseHeaders, sendMonthlyExport } from "./monthly-authority.routes.js";
 import type { MonthlyAuthorityServiceResolver } from "./monthly-authority.service.js";
+import { rejectPlatformIdentities } from "../payouts/payout-platform-identity.js";
 import { PaymentReceiptReportController } from "./payment-receipts.controller.js";
 import type { PaymentReceiptServiceResolver } from "./payment-receipts.service.js";
 
@@ -83,13 +84,14 @@ export function createReportRouter(
     sendExport(response, await billingController.export(request));
   }));
   router.get("/reports/billing/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), billingScreen, handleAsyncRoute(async (request, response) => sendExport(response, await billingController.getExport(request))));
-  // B-LEG-M13-05c — recebimentos e repasses por destinatário: leitura pura do livro de repasses, no alcance do ator.
-  router.get("/reports/payment-receipts", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => {
+  // B-LEG-M13-05c — recebimentos e repasses por destinatário: leitura pura do livro de repasses, no alcance do ator. Como
+  // nos repasses (payouts), a conta da plataforma não entra: a chave da tela nasce bloqueada para ela.
+  router.get("/reports/payment-receipts", rejectPlatformIdentities, requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => {
     response.setHeader("Cache-Control", "private, no-store");
     sendJson(response, await paymentReceipts.list(request));
   }));
-  router.get("/reports/payment-receipts/export", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await paymentReceipts.export(request))));
-  router.get("/reports/payment-receipts/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await paymentReceipts.getExport(request))));
+  router.get("/reports/payment-receipts/export", rejectPlatformIdentities, requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await paymentReceipts.export(request))));
+  router.get("/reports/payment-receipts/exports/:exportJobId", rejectPlatformIdentities, requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await paymentReceipts.getExport(request))));
   // B-LEG-M10-05 (05f) — quem lê as remoções pela chave do sistema antigo recebe só os filtros delas (o serviço recorta).
   router.get(
     "/reports/scopes",

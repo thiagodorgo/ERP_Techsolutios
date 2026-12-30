@@ -346,8 +346,16 @@ if (!connectionString) {
       ["POST /provider-change-confirmers", "provedores-de-pagamento-e-nota"],
       ["POST /provider-change-confirmers/:confirmerId/revoke", "provedores-de-pagamento-e-nota"],
     ] as const;
-    assert.equal(fechadas.length, 148);
-    for (const [rota, area] of rotasAd) {
+    // O trem AF somou cinco: o cartão de frota é da organização inteira, e a parcela da apólice acompanha a revisão de contas a pagar.
+    const rotasAf = [
+      ["POST /fleet-cards", "financeiro"],
+      ["PATCH /fleet-cards/:fleetCardId", "financeiro"],
+      ["GET /insurance-policies/:id/payable/installments", "valores-da-os-e-da-frota"],
+      ["GET /insurance-policies/:id/payable/installments/preview", "valores-da-os-e-da-frota"],
+      ["POST /insurance-policies/:id/payable/installments", "valores-da-os-e-da-frota"],
+    ] as const;
+    assert.equal(fechadas.length, 153);
+    for (const [rota, area] of [...rotasAd, ...rotasAf]) {
       assert.deepEqual(fechadas.filter((linha) => `${linha.method} ${linha.pattern}` === rota).map((linha) => linha.area), [area], rota);
     }
 

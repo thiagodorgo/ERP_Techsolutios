@@ -239,6 +239,11 @@ test("T-09-db mantém número e intenção quando a resposta se perde depois de 
   const url = process.env.DATABASE_URL;
   assert.ok(url, "DATABASE_URL é obrigatória");
   const kit = await openPrismaKit(url, "cte_dispatch");
+  // O despacho passa pela trava da virada (runCutoverWork), que importa src/database/prisma.js e fixa o cliente do
+  // processo. Ele tem de nascer no banco deste kit; senão a rota provada no fim lê o banco principal.
+  const registry = globalThis as typeof globalThis & { prisma?: PrismaClient };
+  const previousClient = registry.prisma;
+  registry.prisma = kit.role.client;
   try {
     const { owner } = kit;
     const { key, sequenceIdentity, makeRequest, userId } = await seedCteSeries(owner);
@@ -286,6 +291,7 @@ test("T-09-db mantém número e intenção quando a resposta se perde depois de 
     assert.equal((await owner.fiscalSequence.findFirstOrThrow({ where: sequenceIdentity })).next_number, 8);
     await proveCteReadRoute(owner, kit.role.client, recovered);
   } finally {
+    registry.prisma = previousClient;
     await kit.close();
   }
 });
