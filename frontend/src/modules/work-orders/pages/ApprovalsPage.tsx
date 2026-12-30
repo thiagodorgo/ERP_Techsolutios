@@ -372,8 +372,7 @@ export function ApprovalsPage() {
 function ApprovalsPageForContext() {
   const { items, loading, forbidden, source, refresh, context } = useApprovalsQueue();
   const { permissions } = usePermissions();
-  // Paridade EXATA com WorkOrderDetailPage/ApprovalPanel: decidir = work_orders:cancel OU :approve.
-  const canDecide = permissions.includes("work_orders:cancel") || permissions.includes("work_orders:approve");
+  const canDecide = permissions.includes("work_orders:approve");
 
   // A falha devolve lista vazia: a tela segue com a última leitura boa. A recusa apaga também essa leitura.
   const initial = useRef(items);

@@ -262,16 +262,16 @@ for (const rota of ["fila", "aprovacao"] as const) {
     return tela;
   };
 
-  test(`${rota}: Aprovar e Recusar aparecem com cada permissão que decide e somem sem ela`, async () => {
-    for (const permissao of ["work_orders:approve", "work_orders:cancel"]) {
-      const tela = await abrir({ permissoes: ["work_orders:read", permissao] });
-      assert.equal(tela.acoes("Aprovar").length, 1, permissao);
-      assert.equal(tela.acoes("Recusar").length, 1, permissao);
-      assert.equal(tela.acoes("Abrir ordem de serviço")[0]?.getAttribute("href"), "/work-orders/os-1");
-      await tela.fechar();
-    }
-    const sem = await abrir({ permissoes: ["work_orders:read"] });
-    assert.equal(sem.acoes("Aprovar").length + sem.acoes("Recusar").length, 0);
+  test(`${rota}: exige work_orders:approve para Aprovar e Recusar`, async () => {
+    const tela = await abrir({ permissoes: ["work_orders:read", "work_orders:approve"] });
+    assert.equal(tela.acoes("Aprovar").length, 1);
+    assert.equal(tela.acoes("Recusar").length, 1);
+    assert.equal(tela.acoes("Abrir ordem de serviço")[0]?.getAttribute("href"), "/work-orders/os-1");
+    await tela.fechar();
+
+    const sem = await abrir({ permissoes: ["work_orders:read", "work_orders:cancel"] });
+    assert.equal(sem.acoes("Aprovar").length, 0, "cancel não autoriza Aprovar");
+    assert.equal(sem.acoes("Recusar").length, 0, "cancel não autoriza Recusar");
     assert.match(sem.texto(), /Você não tem permissão para decidir esta aprovação\./);
     assert.equal(sem.acoes("Abrir ordem de serviço").length, 1);
     await sem.fechar();

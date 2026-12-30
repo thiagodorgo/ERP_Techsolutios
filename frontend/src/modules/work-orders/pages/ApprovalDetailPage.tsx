@@ -133,8 +133,7 @@ function ApprovalDetailForContext({ approvalId }: { readonly approvalId: string 
   const navigate = useNavigate();
   const context = useApprovalContext();
   const { permissions } = usePermissions();
-  // Paridade EXATA com a fila: decidir = work_orders:cancel OU :approve.
-  const canDecide = permissions.includes("work_orders:cancel") || permissions.includes("work_orders:approve");
+  const canDecide = permissions.includes("work_orders:approve");
 
   const [approval, setApproval] = useState<OperationalApproval | null>(null);
   const [status, setStatus] = useState<DetailStatus>("loading");
