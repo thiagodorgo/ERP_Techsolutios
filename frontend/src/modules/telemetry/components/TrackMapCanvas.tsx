@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import type { CSSProperties } from "react";
 import type { Map as MlMap, GeoJSONSource } from "maplibre-gl";
 
 import {
@@ -7,7 +6,6 @@ import {
   loadOperationalMapStyle,
   OPERATIONAL_MAP_DEFAULT_CENTER,
   OPERATIONAL_MAP_DEFAULT_ZOOM,
-  OPERATIONAL_MAP_TOKENS,
 } from "../../operations/map/map/mapStyle";
 import type { TrackView } from "../telemetry.types";
 import {
@@ -42,29 +40,6 @@ const EMPTY_FC = { type: "FeatureCollection", features: [] } as unknown as GeoJS
 type Props = {
   readonly points: readonly TrackView[];
   readonly onInitError?: () => void;
-};
-
-const sectionStyle: CSSProperties = {
-  position: "relative",
-  width: "100%",
-  height: 480,
-  borderRadius: "var(--radius-md, 10px)",
-  overflow: "hidden",
-  background: OPERATIONAL_MAP_TOKENS.background,
-};
-
-const canvasStyle: CSSProperties = { position: "absolute", inset: 0 };
-
-const overlayStyle: CSSProperties = {
-  position: "absolute",
-  inset: 0,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  color: "var(--tela-fio-forte)",
-  fontSize: "var(--text-sm)",
-  background: "rgb(var(--surface-glass-navy-rgb) / 55%)",
-  pointerEvents: "none",
 };
 
 export function TrackMapCanvas({ points, onInitError }: Props) {
@@ -196,15 +171,15 @@ export function TrackMapCanvas({ points, onInitError }: Props) {
   }
 
   return (
-    <section className="telemetry-track-map" aria-label="Mapa de rastreamento" style={sectionStyle}>
-      <div ref={containerRef} className="telemetry-track-map__canvas" role="application" aria-label="Trajeto do profissional" style={canvasStyle} />
+    <section className="telemetry-track-map" aria-label="Mapa de rastreamento">
+      <div ref={containerRef} className="telemetry-track-map__canvas" role="application" aria-label="Trajeto do profissional" />
       {status === "loading" ? (
-        <div className="telemetry-track-map__overlay" role="status" style={overlayStyle}>
+        <div className="telemetry-track-map__overlay" role="status">
           Carregando mapa de rastreamento…
         </div>
       ) : null}
       {status === "error" ? (
-        <div className="telemetry-track-map__overlay" role="status" style={overlayStyle}>
+        <div className="telemetry-track-map__overlay" role="status">
           Não foi possível carregar o mapa. O trajeto não é exibido para não apresentar posição incorreta.
         </div>
       ) : null}

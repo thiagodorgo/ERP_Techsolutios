@@ -205,9 +205,6 @@
       "estado-antigo",
       "estilo-local"
     ],
-    "/telemetria/rastreamento": [
-      "estilo-local"
-    ],
     "/dispatch/console": [
       "estilo-local"
     ],
@@ -339,7 +336,6 @@
     "/users": 36,
     "/audit": 4,
     "/controle/usuarios/logs": 4,
-    "/telemetria/rastreamento": 3,
     "/dispatch/console": 6,
     "/finance": 11,
     "/finance/cheques": 3,
