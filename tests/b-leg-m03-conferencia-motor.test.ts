@@ -122,7 +122,7 @@ async function setup(t0: Date): Promise<Ctx> {
   const profileId = randomUUID();
   const dailyServiceCatalogId = randomUUID();
   const impound = getMemoryImpoundRepositoryForTests();
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade solicitante",
     unidentifiedReason: "Aguardando vistoria de recepção", completedAt: t0, actorId: undefined,
   });

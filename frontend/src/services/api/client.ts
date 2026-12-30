@@ -98,7 +98,7 @@ function safeMessageFor(status: number, reason?: string, custodyLink?: ApiErrorC
  * code/reason (comportamento idêntico ao anterior). Consome o body só no caminho de erro (já vamos lançar).
  */
 async function buildApiError(response: Response, call: { readonly method: string; readonly path: string; readonly page: string; readonly suppressScreenRefusal?: boolean }, signal?: AbortSignal): Promise<ApiError> {
-  const { code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard, dailyProfiles, otherDailyProfiles, auctionRejections, checklistAnswer, yardTransferArrival } = await readErrorEnvelope(response);
+  const { code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard, dailyProfiles, otherDailyProfiles, auctionRejections, checklistAnswer, yardTransferArrival, discountLimitMessage } = await readErrorEnvelope(response);
   signal?.throwIfAborted();
   if (response.status === 403 && reason === SCREEN_REFUSED && !call.suppressScreenRefusal) {
     reportScreenRefusal(call);
@@ -106,7 +106,7 @@ async function buildApiError(response: Response, call: { readonly method: string
   if (response.status === 403 && code === "personal_data_restricted") {
     window.dispatchEvent(new Event(personalDataRestrictedEvent));
   }
-  return new ApiError(response.status, safeMessageFor(response.status, reason, custodyLink, dailyProfiles, otherDailyProfiles), code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard, auctionRejections, checklistAnswer, yardTransferArrival);
+  return new ApiError(response.status, discountLimitMessage ?? safeMessageFor(response.status, reason, custodyLink, dailyProfiles, otherDailyProfiles), code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard, auctionRejections, checklistAnswer, yardTransferArrival);
 }
 
 const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
@@ -260,6 +260,12 @@ function readYardTransferArrival(status: number, reason: unknown, details: unkno
   return { vehiclePlate, toSpotId, toSpotCode, available };
 }
 
+function readDiscountLimitMessage(status: number, reason: unknown, message: unknown): string | undefined {
+  if (status !== 422 || reason !== "charge_discount_exceeds_net" || typeof message !== "string") return;
+  const pattern = /^(?:Há um desconto anterior acima do limite\. )?O desconto máximo para este encargo é (?:R\$|[A-Z]{3}) \d{1,3}(?:\.\d{3}){0,3},\d{2}\.$/u;
+  return pattern.test(message) ? message : undefined;
+}
+
 async function readErrorEnvelope(response: Response): Promise<{
   code?: string;
   reason?: string;
@@ -276,6 +282,7 @@ async function readErrorEnvelope(response: Response): Promise<{
   auctionRejections?: readonly ApiErrorAuctionRejection[];
   checklistAnswer?: ApiErrorChecklistAnswer;
   yardTransferArrival?: ApiErrorYardTransferArrival;
+  discountLimitMessage?: string;
 }> {
   try {
     const body: unknown = await response.json();
@@ -292,6 +299,7 @@ async function readErrorEnvelope(response: Response): Promise<{
         const envelope = { details: response.status === 422 && safeCode === "CHARGE_INVALID" ? details : undefined };
         return {
           code: safeCode,
+          discountLimitMessage: readDiscountLimitMessage(response.status, reason, (error as { message?: unknown }).message),
           reason: typeof reason === "string" ? reason : undefined,
           field: typeof field === "string" && FIELD_NAME.test(field) ? field : readYardIncompleteField(reason, (error as { message?: unknown }).message),
           details: readEntryItemDetails(envelope.details),

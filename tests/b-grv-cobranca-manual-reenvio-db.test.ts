@@ -163,8 +163,8 @@ if (!databaseUrl) {
   // Processo no pátio, com as linhas já lançadas pedidas pelo caso (reboque de 100,00; diária de 50,00).
   async function newProcess(w: World, options: { yard?: string; removal?: boolean; daily?: boolean } = {}) {
     const id = await one(
-      `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_unidentified, unidentified_reason, status, entered_at, origin_authority)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, true, 'Aguardando vistoria', 'ACTIVE_CUSTODY', now(), 'Órgão') RETURNING id`,
+      `INSERT INTO impound_processes (owner_name, vehicle_plate, vehicle_model, vehicle_color, tenant_id, profile_id, yard_id, vehicle_unidentified, unidentified_reason, status, entered_at, origin_authority)
+       VALUES ('Pessoa proprietária', 'ABC1D23', 'Modelo sintético', 'Prata', $1::uuid, $2::uuid, $3::uuid, true, 'Aguardando vistoria', 'ACTIVE_CUSTODY', now(), 'Órgão') RETURNING id`,
       w.tenantId, w.profile, options.yard ?? w.yardX,
     );
     const removalId = options.removal

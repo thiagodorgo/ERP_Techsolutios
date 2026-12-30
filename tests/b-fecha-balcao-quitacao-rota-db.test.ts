@@ -89,6 +89,9 @@ if (!connectionString) {
     const enteredAt = new Date(frozenAt.getTime() - 49 * HOUR);
     const process = await h.admin.impoundProcess.create({
       data: {
+        owner_name: "Pessoa proprietária",
+        vehicle_model: "Modelo sintético",
+        vehicle_color: "Prata",
         tenant_id: org.tenantId, profile_id: org.profileId, yard_id: yardId, origin_authority: "Autoridade sintética",
         vehicle_plate: `T${randomUUID().slice(0, 6).toUpperCase()}`, status, entered_at: enteredAt, frozen_at: frozenAt,
         regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10, regime_auction_eligible_day: 60,

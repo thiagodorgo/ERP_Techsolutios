@@ -510,6 +510,7 @@ test("resposta perdida: so afirma que gravou com prova de que o registro e o pro
     await change(fields()[1][0], "Km excedente", "descrição");
     await change(fields()[1][1], "240,00", "valor");
     await change(input(page.container, "motivo"), NOTE, "motivo");
+    await confirmTypedItems(page.container);
     await submit(page.container);
     assert.equal(posts().length, 1);
     return page;
@@ -827,6 +828,14 @@ const ask = (services: readonly { id: string; name: string }[]) => () =>
 type SentItem = { distinct_from_catalog?: boolean; confirmed_catalog_services?: unknown };
 const sentItems = (index: number) => (posts()[index]!.body as { other_charges: { new_items: SentItem[] } }).other_charges.new_items;
 
+async function confirmTypedItems(container: Parameters<typeof dialog>[0]) {
+  await submit(container);
+  const group = all(dialog(container), (el) => el.getAttribute("data-confirmar-digitados") !== null)[0];
+  assert.ok(group);
+  const checkbox = all(group, (el) => el.localName === "input" && propsOf(el).type === "checkbox")[0];
+  await change(checkbox, "on", "Confirmei que são serviços diferentes");
+}
+
 /** Janela aberta com duas cobranças digitadas, já recusada com a pergunta. */
 async function asked() {
   resetNetwork();
@@ -841,11 +850,45 @@ async function asked() {
   await change(fields(0)[1], "100,00", "valor 1");
   await change(fields(1)[0], "Taxa de vistoria", "descrição 2");
   await change(fields(1)[1], "50,00", "valor 2");
+  await confirmTypedItems(page.container);
   await submit(page.container);
   const boxes = () => all(dialog(page.container), (el) => el.localName === "input" && propsOf(el).type === "checkbox");
   const mark = (index: number) => change(boxes()[index], "on", `outro serviço ${index}`);
   return { page, lines, fields, boxes, mark };
 }
+
+test("P-CONFERENCIA-DOIS-ITENS: pede comparação de duas cobranças mesmo sem catálogo", async () => {
+  resetNetwork();
+  const page = await mountPage();
+  try {
+    await openModal(page.container);
+    await fillConfirmed(page.container);
+    await change(input(page.container, "outras", "posted"), "posted", "Sim, há cobranças em aberto");
+    await press(button(page.container, "Lançar outra cobrança"), "Lançar outra cobrança");
+    const lines = all(dialog(page.container), (el) => el.getAttribute("data-cobranca-nova") !== null);
+    const inputs = (index: number) => all(lines[index]!, (el) => el.localName === "input");
+    await change(inputs(0)[0], "Guincho", "descrição 1");
+    await change(inputs(0)[1], "100,00", "valor 1");
+    await change(inputs(1)[0], "Reboque", "descrição 2");
+    await change(inputs(1)[1], "50,00", "valor 2");
+
+    await submit(page.container);
+    const comparison = all(dialog(page.container), (el) => el.getAttribute("data-confirmar-digitados") !== null)[0];
+    assert.ok(comparison, "a comparação aparece antes do primeiro envio");
+    assert.match(text(comparison), /Guincho/);
+    assert.match(text(comparison), /Reboque/);
+    assert.equal(isDisabled(primary(page.container)), true);
+    assert.equal(posts().length, 0);
+
+    await press(button(page.container, "É o mesmo serviço: tirar Reboque"), "É o mesmo: tirar");
+    onPost = () => json(201, CREATED);
+    await submit(page.container);
+    assert.equal(sentItems(0).length, 1);
+    assert.equal("distinct_from_catalog" in sentItems(0)[0]!, false);
+  } finally {
+    await page.unmount();
+  }
+});
 
 test("serviço parecido: uma pergunta com todas as cobranças, e o reenvio leva a lista mostrada", async () => {
   const { page, boxes, mark } = await asked();
@@ -853,6 +896,7 @@ test("serviço parecido: uma pergunta com todas as cobranças, e o reenvio leva 
   assert.equal(questions.length, 1);
   assert.equal(all(questions[0]!, (el) => el.getAttribute("data-item-a-confirmar") !== null).length, 2);
   assert.match(text(questions[0]!), /Vistoria {2}de entrada, Guincho/);
+  assert.match(text(questions[0]!), /Compare as cobranças digitadas com o catálogo e entre si/);
   await mark(0);
   assert.equal(isDisabled(primary(page.container)), true, "falta responder a segunda");
   await mark(1);
@@ -889,6 +933,10 @@ test("serviço parecido: mudar a descrição desfaz a resposta daquele item, e '
   const { page, lines, fields, boxes, mark } = await asked();
   await mark(0);
   await mark(1);
+  const review = button(page.container, "Revisar dados da conferência");
+  assert.equal(propsOf(review!)["aria-expanded"], false);
+  await press(review, "Revisar dados da conferência");
+  assert.ok(button(page.container, "Ocultar dados da conferência"));
   await change(fields(1)[0], "Vistoria de saída", "descrição");
   assert.deepEqual(boxes().map((box) => propsOf(box).checked), [true, false]);
   await press(button(page.container, "É o mesmo serviço: tirar Vistoria de saída"), "É o mesmo: tirar");

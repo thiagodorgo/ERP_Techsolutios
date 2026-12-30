@@ -665,6 +665,7 @@ export const AMOUNT_NOT_AVAILABLE_MESSAGE = "Valor não disponível para o seu p
  * nada foi gravado, e quem chama trata como resposta que não chegou.
  */
 export function settlementRefusalMessage(reason: string | null | undefined, status?: number): string | null {
+  if (reason === "charge_discount_exceeds_net") return "Há um desconto anterior acima do valor do encargo. Confira os lançamentos na guia de débitos.";
   switch (reason) {
     case "amount_mismatch":
       return "O valor em aberto mudou. Confira o valor novo com quem está pagando.";
@@ -676,6 +677,8 @@ export function settlementRefusalMessage(reason: string | null | undefined, stat
       return "Ela foi estornada depois de registrada, e o débito voltou a ficar em aberto. Para receber, registre outra.";
     case "ledger_conflict_retry":
       return "Outra pessoa alterou os débitos deste veículo ao mesmo tempo, e nada foi gravado. Envie de novo.";
+    case "receipt_identity_incomplete":
+      return "Complete o nome do proprietário, a placa, o modelo e a cor na ficha do veículo antes de receber."
     case "settle_after_auction_list":
       return "Este veículo já entrou em um lote de leilão. A quitação não é mais feita por aqui.";
     case "legacy_billed_period_unconfirmed":
@@ -1035,6 +1038,7 @@ export function adaptSettlementReceipt(response: unknown): SettlementReceipt {
     paymentMethod: receiptText(data, "paymentMethod"),
     issuedAt: data.issuedAt === undefined ? null : receiptInstant(data, "issuedAt"),
     payerName: receiptText(data, "partyName"),
+    ...(typeof data.ownerName === "string" ? { ownerName: data.ownerName } : {}),
     payerDocumentType: optional(payer, "documentType"),
     payerDocument: optional(payer, "document"),
     note: optional(data, "note"),

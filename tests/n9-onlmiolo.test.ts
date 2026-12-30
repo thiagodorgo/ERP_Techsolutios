@@ -27,7 +27,7 @@ async function world() {
   const now = new Date();
   const actor = { tenantId, userId: randomUUID(), roles: ["manager" as const], permissions: [] };
   const impound = getMemoryImpoundRepositoryForTests();
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId,
     serviceOrderId: randomUUID(),
     profileId: randomUUID(),

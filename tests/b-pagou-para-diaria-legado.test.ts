@@ -50,7 +50,7 @@ async function open(options: { readonly model?: Model; readonly timezone?: strin
   const impound = getMemoryImpoundRepositoryForTests();
   const repo = getMemoryChargeRepositoryForTests();
   const profileId = randomUUID();
-  const { id: processId } = await impound.openFromRemovalAtomic({
+  const { id: processId } = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade", unidentifiedReason: "Aguardando vistoria", completedAt: at(ENTRY), actorId: undefined,
   });
   for (const [from, to] of [["IN_REMOVAL", "RECEPTION"], ["RECEPTION", "ACTIVE_CUSTODY"]] as const) {

@@ -21,7 +21,7 @@ test("CA-8/9: quitação fotografa marcador novo sem agrupar vínculos; DTO anti
   const impound = getMemoryImpoundRepositoryForTests();
   const profileId = randomUUID();
   const occurredAt = new Date(Date.now() - 3600000);
-  const process = await impound.openFromRemovalAtomic({ tenantId, serviceOrderId: randomUUID(), profileId,
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata", tenantId, serviceOrderId: randomUUID(), profileId,
     originAuthority: "Autoridade fictícia", unidentifiedReason: "Em vistoria", completedAt: occurredAt, actorId: undefined });
   await impound.applyTransition({ tenantId, processId: process.id, expectedFrom: "IN_REMOVAL", to: "RECEPTION", setEnteredAt: true,
     setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from: "IN_REMOVAL", to: "RECEPTION", reason: null }, occurredAt, actorId: undefined } });
@@ -60,7 +60,7 @@ test("diária com desconto chega ao recibo com o líquido diferente do unitário
   const at = (day: number, time: string) => new Date(`2026-12-${day}T${time}:00-03:00`);
   const impound = getMemoryImpoundRepositoryForTests();
   const profileId = randomUUID();
-  const process = await impound.openFromRemovalAtomic({ tenantId, serviceOrderId: randomUUID(), profileId,
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata", tenantId, serviceOrderId: randomUUID(), profileId,
     originAuthority: "Autoridade fictícia", unidentifiedReason: "Em vistoria", completedAt: at(12, "09:00"), actorId: undefined });
   for (const [from, to] of [["IN_REMOVAL", "RECEPTION"], ["RECEPTION", "ACTIVE_CUSTODY"]] as const) {
     await impound.applyTransition({ tenantId, processId: process.id, expectedFrom: from, to, setEnteredAt: to === "RECEPTION",

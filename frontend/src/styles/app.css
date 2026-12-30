@@ -9348,6 +9348,16 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.m03-guia-debitos__encargo {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  max-width: 100%;
+  vertical-align: middle;
+}
+.m03-guia-debitos__encargo > svg {
+  flex-shrink: 0;
+}
 .m03-guia-debitos .m03-guia-debitos__nome {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -9392,13 +9402,33 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
   margin: 2px 0 0;
   color: var(--ps-texto);
 }
-.m03-guia-debitos .pat-ab-detail-content textarea {
-  width: 100%;
-  min-height: 64px;
-  border: 1px solid var(--ps-fio);
-  border-radius: 6px;
-  background: var(--ps-superficie);
-  color: var(--ps-texto);
+.m03-guia-debitos__valores-simulados {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-12);
+  margin: var(--space-12) 0;
+}
+.m03-guia-debitos__valores-simulados > div {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  row-gap: var(--space-4);
+}
+.m03-guia-debitos__simulacao .ui-table :is(th, td) {
+  padding-inline: var(--space-8);
+}
+.m03-guia-debitos__simulacao .ui-table th {
+  white-space: normal;
+}
+.m03-guia-debitos__valores-simulados dt {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+.m03-guia-debitos__valores-simulados dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
 .m03-guia-debitos .m03-guia-debitos__rolagem {
   /* P-GUIA-VALOR-CORTADO — dinheiro nunca some: a lista rola na horizontal e um valor fora do comum quebra a linha */
@@ -9417,7 +9447,111 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
   overflow-wrap: anywhere;
   text-overflow: clip;
 }
+.m03-guia-debitos .m03-guia-debitos__rolagem--compacta > .pat-ab-table {
+  min-width: 617px;
+}
+.m03-guia-debitos .m03-guia-debitos__rolagem--compacta .pat-ab-row > td:nth-child(5),
+.m03-guia-debitos .m03-guia-debitos__rolagem--compacta .pat-ab-row > td:nth-child(4) {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-overflow: clip;
+}
+.m03-guia-debitos .m03-guia-debitos__rolagem .pat-ab-row > td:last-child {
+  padding-inline: 0;
+}
+.m03-guia-debitos .m03-guia-debitos__rolagem .pat-chevron-icon {
+  display: flex;
+  margin-inline: auto;
+}
+.m03-guia-debitos .pat-kpi-row--6 .pat-kpi {
+  padding-inline: var(--space-8);
+}
+.m03-guia-debitos .pat-kpi-row--6 .pat-kpi__value {
+  font-size: var(--text-md);
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+.m03-guia-debitos .pat-ab-table .pat-ab-detail-cell {
+  white-space: normal;
+  text-overflow: clip;
+}
+.m03-guia-debitos__detalhe {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.m03-guia-debitos__comentarios {
+  grid-column: 1 / -1;
+}
+.m03-guia-debitos .pat-ab-detail-col {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.m03-guia-debitos .pat-ab-detail-field {
+  flex-wrap: wrap;
+}
+.m03-guia-debitos .pat-ab-detail-label {
+  max-width: 100%;
+  white-space: normal;
+}
 /* fim B-LEG-M03-03e */
+
+.m03-lancamento-encargo__campos {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--space-12);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+[role="alert"] + .m03-lancamento-encargo__campos {
+  margin-block-start: var(--space-12);
+}
+.m03-lancamento-encargo__campos .ui-field small {
+  font-weight: 400;
+}
+.m03-lancamento-encargo__descricao {
+  grid-column: 1 / -1;
+}
+@media (max-width: 620px) {
+  .m03-lancamento-encargo__campos {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.m03-charge-comment-form {
+  display: grid;
+  gap: var(--space-8);
+}
+.m03-charge-comment-form textarea.ui-input {
+  padding: var(--space-8) var(--space-10);
+  resize: vertical;
+}
+.m03-charge-comment-form__actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+.m03-charge-comment-form__actions button {
+  margin-inline-start: auto;
+}
+@media (max-width: 1040px) {
+  .m03-guia-debitos .m03-guia-debitos__rolagem--compacta > .pat-ab-table {
+    min-width: 465px;
+  }
+  /* Data e forma de cobrança ficam nas propriedades da linha aberta. */
+  .m03-guia-debitos__rolagem--compacta {
+    --m03-largura-cobranca: 0px;
+    --m03-largura-data: 0px;
+  }
+  .m03-guia-debitos__rolagem--compacta > .pat-ab-table > thead th:is(:nth-child(2), :nth-child(3)),
+  .m03-guia-debitos__rolagem--compacta .pat-ab-row > td:is(:nth-child(2), :nth-child(3)) {
+    padding-inline: 0;
+    visibility: hidden;
+  }
+}
 
 /* P-FICHA-PROCESSO-ESTOURA-LARGURA-390 — ficha do processo em tela estreita: uma coluna, nada passa da borda */
 .dossie-ficha,

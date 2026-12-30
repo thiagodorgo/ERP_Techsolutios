@@ -12,7 +12,6 @@ import type { ChargeCreateInput, ChargeLine, ChargesApiContext, ManualChargeKind
 // seletor nem a oferece; o backend recusaria com 422 daily_is_engine_only). ADJUSTMENT = correção append-only
 // (RN-DIA-05): delta ASSINADO + encargo-alvo obrigatório. §2.8: o alvo é escolhido por rótulo+valor, nunca UUID cru.
 const footerStyle = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" } as const;
-const fieldsetStyle = { border: 0, margin: 0, padding: 0, minWidth: 0 } as const;
 
 // Opções do seletor de tipo — a ORDEM/valores espelham ManualChargeKind. DAILY/REMOVAL ausentes por decisão.
 export const MANUAL_CHARGE_OPTIONS: readonly { value: ManualChargeKind; label: string }[] = [
@@ -108,7 +107,7 @@ export function LancamentoChargeModal({
   }
 
   return (
-    <Modal title="Lançar encargo manual" open onClose={onClose}>
+    <Modal title="Lançar encargo manual" open onClose={onClose} size="lg">
       <form onSubmit={handleSubmit} noValidate>
         {notice ? (
           <div role="alert" id={noticeId}>
@@ -118,7 +117,7 @@ export function LancamentoChargeModal({
           </div>
         ) : null}
 
-        <fieldset style={fieldsetStyle} disabled={saving || replayed}>
+        <fieldset className="m03-lancamento-encargo__campos" disabled={saving || replayed}>
           <Select label="Tipo de encargo *" value={kind} onChange={(event) => {
             setKind(event.target.value as ManualChargeKind);
             clearDiscountAmountError();
@@ -129,8 +128,6 @@ export function LancamentoChargeModal({
               </option>
             ))}
           </Select>
-
-          <Input label="Descrição *" value={description} onChange={(event) => setDescription(event.target.value)} maxLength={280} required />
 
           {kind === "ADDITIONAL" ? (
             <>
@@ -173,6 +170,9 @@ export function LancamentoChargeModal({
               />
             </>
           )}
+          <div className="m03-lancamento-encargo__descricao">
+            <Input label="Descrição *" value={description} onChange={(event) => setDescription(event.target.value)} maxLength={280} required />
+          </div>
         </fieldset>
 
         <footer style={footerStyle}>
@@ -271,6 +271,8 @@ function noticeFor(err: unknown, uncertain: boolean): Notice {
   if (err.status === 422 && err.reason === "transport_discount_currency_mismatch") {
     return refused("O desconto precisa usar a mesma moeda da cobrança do transporte.");
   }
+  if (err.reason === "charge_discount_exceeds_net") return { ...refused(err.safeMessage), invalidAdjustmentAmount: true };
+  if (err.reason === "charge_discount_currency_mismatch") return refused("O desconto precisa usar a mesma moeda do encargo.");
   if (err.status === 422) return refused("Lançamento não permitido: verifique o tipo, o valor e (no ajuste) o encargo de destino.");
   if (err.reason === "client_action_conflict") return CONFLICT_NOTICE;
   if (err.status === 409) return refused("Conflito ao registrar o encargo. Recarregue a guia e tente novamente.");

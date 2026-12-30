@@ -196,3 +196,18 @@ test("M-EM-C9-STUB-3: processo de outra organização falha no portão", async (
   await assert.rejects(() => service.createRemoval(ACTOR, OTHER_PROCESS, { client_action_id: ACTION_A }),
     (error: unknown) => error instanceof ChargeError && error.statusCode === 404 && error.code === "CHARGE_PROCESS_NOT_FOUND");
 });
+
+test("P-834: o repositório de remoção vincula a chave ao processo original", async () => {
+  await fixture();
+  const repository = getMemoryChargeRepositoryForTests();
+  const input: CreateRemovalChargeInput = {
+    tenantId: TENANT, processId: PROCESS_A, clientActionId: randomUUID(),
+    tariffId: randomUUID(), serviceCatalogId: CATALOG, unitAmount: "125.50",
+    currency: "BRL", occurredAt: PROCESS_SEED_NOW, actorId: ACTOR.userId,
+  };
+  const receipt = await repository.createRemovalCharge(input);
+  assert.equal((await repository.createRemovalCharge(input)).id, receipt.id);
+  await assert.rejects(repository.createRemovalCharge({ ...input, processId: PROCESS_B }),
+    { statusCode: 409, reason: "client_action_id_reused" });
+  assert.deepEqual(await repository.listCharges({ tenantId: TENANT, processId: PROCESS_B }), []);
+});

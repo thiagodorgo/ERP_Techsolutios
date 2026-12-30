@@ -62,7 +62,7 @@ async function world(enteredAt = new Date(Date.now() - HOUR)): Promise<World> {
   const tenantId = randomUUID();
   const impound = getMemoryImpoundRepositoryForTests();
   const profileId = randomUUID();
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId,
     serviceOrderId: randomUUID(),
     profileId,
@@ -262,7 +262,7 @@ test("estorno: diária dispensada por pessoa continua dispensada", async () => {
   await addDailies(w, enteredAt, 1, 2);
   const daily = (await w.service.list(w.who, w.processId)).find((line) => line.periodSeq === 1)!;
   await w.service.createManual(w.who, w.processId, {
-    kind: "ADJUSTMENT", quantity: "1", unit_amount: "50.00", total_amount: "-50.00", adjustment_of_charge_id: daily.id,
+    kind: "ADJUSTMENT", quantity: "1", unit_amount: "50.00", total_amount: "-50.00", adjustment_of_charge_id: daily.id, description: "Dispensa autorizada",
   });
   const { receipt } = await pay(w, "50.00");
   assert.equal(receipt.estornoCount, 0);

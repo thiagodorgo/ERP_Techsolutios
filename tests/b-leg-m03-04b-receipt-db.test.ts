@@ -89,7 +89,7 @@ if (!connectionString) {
 }
 
 if (connectionString) {
-  test("T-N9-db: o crédito persistido no recibo recompõe o recebimento exportado", async () => {
+  test("T-N9-db: o desconto excedente é recusado e o recibo exporta somente o devido", async () => {
     const h = await bootstrap(connectionString);
     try {
       const seeded = await seedCustody(h);
@@ -101,12 +101,15 @@ if (connectionString) {
       await h.charge.submitManual(actor, processId, {
         kind: "ADDITIONAL", description: "Outro serviço", unit_amount: "100.00",
       }, false);
-      await h.charge.submitManual(actor, processId, {
+      const before = await h.charge.list(actor, processId);
+      await assert.rejects(h.charge.submitManual(actor, processId, {
         kind: "ADJUSTMENT", adjustment_of_charge_id: entered.charge.id,
         unit_amount: "30.01", total_amount: "-30.01",
-      }, false);
+      }, false), { statusCode: 422, reason: "charge_discount_exceeds_net", message: /R\$ 20,00/ });
+      assert.deepEqual(await h.charge.list(actor, processId), before);
+      assert.equal((await h.charge.getSettlementPreview(actor, processId)).amount, "120.00");
       const payment = {
-        account_id: accountId, payment_method: "pix", amount: "89.99", client_action_id: randomUUID(),
+        account_id: accountId, payment_method: "pix", amount: "120.00", client_action_id: randomUUID(),
       };
       const settlement = await h.charge.settle(actor, processId, payment);
       assert.equal(settlement.kind, "settlement");
@@ -116,8 +119,7 @@ if (connectionString) {
       const replay = await h.charge.settle(actor, processId, payment);
       assert.deepEqual(replay, { kind: "settlement", replayed: true, receipt: reprinted });
       assert.deepEqual(reprinted.lines.map(({ description, amount }) => [description, amount]), [
-        ["Serviço", "0.00"],
-        ["Ajuste a favor do cliente", "-10.01"],
+        ["Serviço", "20.00"],
         ["Outro serviço", "100.00"],
       ]);
 
@@ -126,8 +128,8 @@ if (connectionString) {
         const response = await request(baseUrl, path, headers(seeded));
         assert.equal(response.status, 200);
         const dto = response.body.data as { paidAmount: string; lines: { amount: string }[] };
-        assert.equal(dto.paidAmount, "89.99");
-        assert.deepEqual(dto.lines.map((line) => line.amount), ["0.00", "-10.01", "100.00"]);
+        assert.equal(dto.paidAmount, "120.00");
+        assert.deepEqual(dto.lines.map((line) => line.amount), ["20.00", "100.00"]);
       });
 
       const [{ PrismaBillingSource }, { deriveBusinessDate }] = await Promise.all([
@@ -139,11 +141,11 @@ if (connectionString) {
         organizationWide: true, yardIds: new Set(), branchIds: new Set(), teamIds: new Set(), authorityIds: new Set(),
       }, { view: "vehicles", orderBy: "payment", from: day, to: day });
       const credit = exported.find((row) => row.description === "Ajuste a favor do cliente");
-      assert.equal(credit?.amount, "-10.01");
-      assert.equal(exported.reduce((sum, row) => sum + Number(row.amount.replace(".", "")), 0), 8999);
+      assert.equal(credit, undefined);
+      assert.equal(exported.reduce((sum, row) => sum + Number(row.amount.replace(".", "")), 0), 12000);
       const { buildBillingReport, exportBillingCsv } = await import("../src/modules/reports/billing/billing.report.js");
       const csv = exportBillingCsv(buildBillingReport(exported, undefined, { groupBy: "vehicle" }));
-      assert.match(csv, /Recebimento Ajuste a favor do cliente -10\.01/);
+      assert.doesNotMatch(csv, /Ajuste a favor do cliente/);
     } finally {
       await teardown(h);
     }
@@ -173,6 +175,47 @@ async function bootstrap(connection: string) {
   };
 }
 
+if (connectionString) {
+  test("T-RECIBO-IDENTIDADE-db: falta de proprietário não grava baixa nem recibo", async () => {
+    const h = await bootstrap(connectionString);
+    try {
+      const { tenantId, processId, actor } = await seedCustody(h);
+      await h.withTenantRls(h.client, tenantId, (tx) => tx.impoundProcess.updateMany({
+        where: { tenant_id: tenantId, id: processId },
+        data: { owner_name: null, driver_name: "Pessoa condutora" },
+      }));
+      const accountId = await seedAccount(h, tenantId);
+      await h.charge.submitManual(actor, processId, {
+        kind: "ADDITIONAL", description: "Serviço", unit_amount: "25.00",
+      }, false);
+      const payment = {
+        account_id: accountId, payment_method: "pix", amount: "25.00", client_action_id: randomUUID(),
+      };
+      await assert.rejects(h.charge.settle(actor, processId, payment), {
+        statusCode: 409, reason: "receipt_identity_incomplete",
+      });
+      await h.withTenantRls(h.client, tenantId, async (tx) => {
+        const scope = { tenant_id: tenantId };
+        assert.equal(await tx.financialTitle.count({ where: scope }), 0);
+        assert.equal(await tx.financialEntry.count({ where: scope }), 0);
+        assert.equal(await tx.impoundManualSettlement.count({ where: scope }), 0);
+        assert.equal(await tx.processCharge.count({ where: { ...scope, process_id: processId, settled_at: { not: null } } }), 0);
+        await tx.impoundProcess.updateMany({
+          where: { ...scope, id: processId }, data: { owner_name: "Pessoa proprietária" },
+        });
+      });
+
+      const paid = await h.charge.settle(actor, processId, payment);
+      assert.equal(paid.kind, "settlement");
+      assert.equal(paid.receipt.version, 2);
+      assert.equal(paid.receipt.ownerName, "Pessoa proprietária");
+      assert.equal(paid.receipt.payer.name, "Pessoa proprietária");
+    } finally {
+      await teardown(h);
+    }
+  });
+}
+
 async function seedCustody(h: Harness): Promise<Seed> {
   const mark = `${Date.now()}-${randomUUID().slice(0, 8)}`;
   const tenant = await h.client.tenant.create({
@@ -194,10 +237,10 @@ async function seedCustody(h: Harness): Promise<Seed> {
     const [process] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO impound_processes
         (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason,
-         status, entered_at, frozen_at, custody_seq_head, custody_hash_head)
+         status, entered_at, frozen_at, custody_seq_head, custody_hash_head, owner_name, vehicle_plate, vehicle_model, vehicle_color)
       VALUES
         (${tenant.id}::uuid, ${profile.id}::uuid, ${yard!.id}::uuid, 'Autoridade', true, 'Aguardando vistoria',
-         'ACTIVE_CUSTODY', ${new Date(Date.now() - 3_600_000)}, NULL, 1, ${"a".repeat(64)})
+         'ACTIVE_CUSTODY', ${new Date(Date.now() - 3_600_000)}, NULL, 1, ${"a".repeat(64)}, 'Pessoa proprietária', 'ABC1D23', 'Modelo sintético', 'Prata')
       RETURNING id`;
     assert.ok(process);
     const [user] = await tx.$queryRaw<Array<{ id: string }>>`

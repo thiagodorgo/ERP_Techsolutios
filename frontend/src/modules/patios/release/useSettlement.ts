@@ -97,8 +97,11 @@ export function withDeadline<T>(work: Promise<T>): Promise<T> {
   });
 }
 
-const refusalOf = (error: unknown): string | null =>
-  error instanceof ReleaseActionError && error.status < 500 ? settlementRefusalMessage(error.reason, error.status) : null;
+function refusalOf(error: unknown): string | null {
+  if (!(error instanceof ReleaseActionError) || error.status >= 500) return null;
+  if (error.reason === "charge_discount_exceeds_net") return error.message;
+  return settlementRefusalMessage(error.reason, error.status);
+}
 
 export function useSettlement({
   context,

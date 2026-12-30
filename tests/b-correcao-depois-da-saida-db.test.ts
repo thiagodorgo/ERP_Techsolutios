@@ -162,6 +162,9 @@ if (!connectionString) {
   /** Veículo no pátio desde 14/06 15:00, com remoção e as diárias até 22/06 10:00: 640,00 em aberto. */
   async function inYard(): Promise<string> {
     const process = await admin.impoundProcess.create({ data: {
+      owner_name: "Pessoa proprietária",
+      vehicle_model: "Modelo sintético",
+      vehicle_color: "Prata",
       tenant_id: own.id, profile_id: own.profileId, yard_id: own.yards[0]!, origin_authority: "Autoridade", vehicle_plate: `C${randomUUID().replaceAll("-", "").slice(0, 6).toUpperCase()}`,
       status: "ACTIVE_CUSTODY", entered_at: ENTRY, regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 10, regime_notice_edict_day: 30,
       regime_auction_eligible_day: 60, regime_auction_edict_business_days: 15, regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
@@ -209,6 +212,9 @@ if (!connectionString) {
     await admin.impoundProcess.update({ where: { id }, data: { status: "TRANSFERRED_OUT", frozen_at: EXIT } });
     await event(id, "STATUS_CHANGE", { from: "ACTIVE_CUSTODY", to: "TRANSFERRED_OUT", reason: "Falta de vaga" });
     const next = await admin.impoundProcess.create({ data: {
+      owner_name: "Pessoa proprietária",
+      vehicle_model: "Modelo sintético",
+      vehicle_color: "Prata",
       tenant_id: own.id, vehicle_plate: source.vehicle_plate, yard_id: own.yards[1]!, profile_id: source.profile_id, status: "IN_REMOVAL",
       origin_authority: source.origin_authority, origin_process_id: id, created_by: boss.userId, updated_by: boss.userId,
       regime_scope: source.regime_scope, regime_owner_notif_days: source.regime_owner_notif_days, regime_notice_edict_day: source.regime_notice_edict_day,

@@ -131,7 +131,7 @@ type ReleasedProcess = { processId: string; yardId: string; chargeIds: string[] 
 async function makeReleasedProcess(tenantId: string, amounts: readonly string[] = ["150.00"]): Promise<ReleasedProcess> {
   const impound = getMemoryImpoundRepositoryForTests();
   const profileId = randomUUID();
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId,
     serviceOrderId: randomUUID(),
     profileId,

@@ -138,7 +138,10 @@ export function QuitacaoModal({
   }, []);
 
   const paying = preview?.kind === "payment";
-  const dailyPending = phase.name === "done" ? remaining?.dailyPending ?? preview?.dailyPending : preview?.dailyPending;
+  const initialDailyPending = preview?.dailyPending;
+  const dailyPending = phase.name === "done" && remaining
+    ? remaining.dailyPending ?? (initialDailyPending?.code === "DAILY_POSTING_PENDING" ? null : initialDailyPending)
+    : initialDailyPending;
   const cashEnabled = preview !== null && preview.cashSessionOpen === true; // CASH_NEEDS_OPEN_SESSION
   // Dinheiro entra no caixa aberto agora: a data é a de hoje.
   const cash = form.paymentMethod === "cash";
@@ -317,7 +320,9 @@ export function QuitacaoModal({
         <>
           {notice ? <Notice notice={notice} /> : null}
           {dailyPending ? (
-            <EmptyState title="Sem cobrança lançada para quitar" detail="As diárias pendentes entram depois do cadastro." />
+            <EmptyState title="Sem cobrança lançada para quitar" detail={dailyPending.code === "DAILY_POSTING_PENDING"
+              ? "As diárias atrasadas ainda serão lançadas."
+              : "As diárias pendentes entram depois do cadastro."} />
           ) : (
             <EmptyState title="Nada em aberto" detail={`Este veículo não tem valor a receber em ${formatRefDate(preview.today)}. Não há o que registrar.`} />
           )}
@@ -448,7 +453,11 @@ export function QuitacaoModal({
                 </>
               ) : null}
               {dailyPending ? (
-                <Fact label="Depois do registro">As diárias pendentes serão cobradas após o cadastro.</Fact>
+                <Fact label="Depois do registro">
+                  {dailyPending.code === "DAILY_POSTING_PENDING"
+                    ? "As diárias atrasadas ainda serão lançadas."
+                    : "As diárias pendentes serão cobradas após o cadastro."}
+                </Fact>
               ) : (
                 <Fact label="Fica em aberto">{`Nada do que é devido até ${formatRefDate(preview.today)}`}</Fact>
               )}
@@ -479,7 +488,9 @@ export function QuitacaoModal({
           <Notice notice={{
             tone: "warning",
             title: "Há diárias que ainda não foram lançadas.",
-            text: `${dailyPending.message} O pagamento de agora vale para as cobranças lançadas; as diárias entram depois do cadastro e serão cobradas.`,
+            text: dailyPending.code === "DAILY_POSTING_PENDING"
+              ? dailyPending.message
+              : `${dailyPending.message} O pagamento de agora vale para as cobranças lançadas; as diárias entram depois do cadastro e serão cobradas.`,
           }} />
         ) : null}
         {body()}

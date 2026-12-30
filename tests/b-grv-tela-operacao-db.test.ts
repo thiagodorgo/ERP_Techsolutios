@@ -94,6 +94,9 @@ if (!connectionString) {
   async function novoProcesso(h: SessaoRealHarness, org: string, local: Pick<Local, "patio" | "perfil">): Promise<string> {
     const processo = await h.admin.impoundProcess.create({
       data: {
+        owner_name: "Pessoa proprietária",
+        vehicle_model: "Modelo sintético",
+        vehicle_color: "Prata",
         tenant_id: org, profile_id: local.perfil, yard_id: local.patio, origin_authority: "Autoridade sintética",
         vehicle_plate: `T${randomUUID().slice(0, 6).toUpperCase()}`, status: "ACTIVE_CUSTODY",
         regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10, regime_auction_eligible_day: 60,

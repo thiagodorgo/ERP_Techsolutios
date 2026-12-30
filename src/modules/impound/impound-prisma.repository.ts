@@ -3128,26 +3128,24 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   }
 
   private async readOpenDebtTx(input: { readonly tenantId: string; readonly processId: string }): Promise<ExitDebt> {
-    const [{ publicDueCents }, { isLegacyPaidInFull, readLegacyBilledPeriodTx }] = await Promise.all([
-      import("../charging/charge.service.js"),
-      import("../release/release-legacy-billed-period.js"),
-    ]);
+    const { isLegacyPaidInFull, readLegacyBilledPeriodTx } = await import("../release/release-legacy-billed-period.js");
     const rows = await this.client.processCharge.findMany({
       where: { tenant_id: input.tenantId, process_id: input.processId },
-      select: { id: true, kind: true, total_amount: true, settled_at: true, client_action_id: true, adjustment_of_charge_id: true },
+      select: { id: true, kind: true, total_amount: true, currency: true, settled_at: true, client_action_id: true, adjustment_of_charge_id: true },
     });
     // Só os campos que a conta do extrato lê.
     const lines = rows.map((row) => ({
       id: row.id,
       kind: row.kind,
       totalAmount: row.total_amount.toFixed(2),
+      currency: row.currency,
       settledAt: row.settled_at ?? undefined,
       clientActionId: row.client_action_id ?? undefined,
       adjustmentOfChargeId: row.adjustment_of_charge_id ?? undefined,
     })) as unknown as readonly ProcessCharge[];
     const legacy = await readLegacyBilledPeriodTx(this.client as Prisma.TransactionClient, input.tenantId, input.processId);
     const dailyCount = lines.filter((line) => line.kind === "DAILY").length;
-    return summarizeExitDebt(lines, publicDueCents(lines), isLegacyPaidInFull(legacy, dailyCount));
+    return summarizeExitDebt(lines, isLegacyPaidInFull(legacy, dailyCount));
   }
 
   // Saldo e retrato da saída judicial, lidos DEPOIS da trava do processo (quem lança cobrança trava o mesmo processo).

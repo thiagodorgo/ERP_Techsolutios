@@ -1,6 +1,6 @@
 import { Plus, Trash2 } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { DetailProp } from "../../../components/patterns";
@@ -338,6 +338,8 @@ function JanelaDoVeiculo({
   const [day, setDay] = useState("");
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [items, setItems] = useState<readonly NewItem[]>([]);
+  const [reviewedItems, setReviewedItems] = useState<readonly NewItem[] | null>(null);
+  const [typedReviewOpen, setTypedReviewOpen] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
   const [note, setNote] = useState("");
   const [phase, setPhase] = useState<Phase>("editing");
@@ -348,6 +350,9 @@ function JanelaDoVeiculo({
   const [prefill, setPrefill] = useState<Prefill>(EMPTY_PREFILL);
   // Os serviços do catálogo sobre os quais o servidor perguntou. Vale para todas as cobranças digitadas, numa pergunta só.
   const [asked, setAsked] = useState<CatalogServices | null>(null);
+  const [reviewInputs, setReviewInputs] = useState(false);
+  const reviewInputsId = useId();
+  const mixedQuestion = Boolean(asked && items.length > 0);
   const [readVersion, setReadVersion] = useState(0);
   const busy = useRef(false);
   const lastSent = useRef<LegacyCheckBody | null>(null);
@@ -399,6 +404,8 @@ function JanelaDoVeiculo({
   const noteRequired = choice === "divergent" || correcting || prepaid || removed.length > 0; // LEGACY_PREFILL_REMOVED
   const dirty = choice !== prefill.choice || answer !== prefill.answer || note.trim() !== "" || (items !== prefill.written && items.length + prefill.written.length > 0);
   const suggested = prefill.choice !== null;
+  const compareTypedItems = !asked && choice !== "divergent" && answer === "posted" && items.length > 1;
+  const typedQuestion = typedReviewOpen && compareTypedItems;
 
   function missing(): string | null {
     if (!choice) return "escolher o que o recibo antigo mostra.";
@@ -415,6 +422,7 @@ function JanelaDoVeiculo({
         if (items.some((item) => !item.description.trim() || !(parseMoneyInput(item.amountText) > 0))) return "preencher a descrição e o valor da cobrança nova.";
         if (items.filter((item) => item.kind === "REMOVAL").length > 1) return "deixar um reboque só. Para o segundo, use Outra cobrança.";
         if (asked && items.some((item) => !item.confirmed)) return "responder, para cada cobrança digitada, se é de outro serviço.";
+        if (typedQuestion && reviewedItems !== items) return "confirmar que as cobranças digitadas são de serviços diferentes.";
         if (new Set(items.map((item) => item.description.trim().toLowerCase())).size !== items.length) return "descrever cada cobrança nova de um jeito diferente.";
       }
     }
@@ -525,6 +533,12 @@ function JanelaDoVeiculo({
   async function submit(): Promise<void> {
     if (busy.current || phase !== "editing" || !review || pendingStep !== null) return;
     busy.current = true;
+    if (compareTypedItems && !typedReviewOpen) {
+      busy.current = false;
+      setReviewInputs(false);
+      setTypedReviewOpen(true);
+      return;
+    }
     const body = buildBody(review);
     lastSent.current = body;
     chargesBefore.current = new Set(review.charges.map((charge) => charge.id));
@@ -562,7 +576,8 @@ function JanelaDoVeiculo({
         // Lista diferente da que a pessoa leu: nenhuma resposta antiga continua marcada.
         if (!asked || !sameServices(asked, mixed.catalogServices)) setItems((current) => current.map((item) => ({ ...item, confirmed: undefined })));
         setAsked(mixed.catalogServices);
-        setNotice({ tone: "warning", title: "Falta confirmar as cobranças digitadas", text: "Nada foi gravado. Responda abaixo das cobranças se cada uma é de outro serviço." });
+        setReviewInputs(false);
+        setNotice({ tone: "warning", title: "Falta confirmar as cobranças digitadas", text: "Compare as cobranças abaixo antes de confirmar." });
         busy.current = false;
         setPhase("editing");
         return;
@@ -681,7 +696,13 @@ function JanelaDoVeiculo({
             </p>
           ) : null}
 
-          <div style={twoColumns}>
+          {mixedQuestion || typedQuestion ? (
+            <button type="button" className="pat-btn" aria-expanded={reviewInputs} aria-controls={reviewInputsId}
+              onClick={() => setReviewInputs((current) => !current)}>
+              {reviewInputs ? "Ocultar dados da conferência" : "Revisar dados da conferência"}
+            </button>
+          ) : null}
+          <div id={reviewInputsId} style={(mixedQuestion || typedQuestion) && !reviewInputs ? { display: "none" } : twoColumns}>
             <div style={column}>
               <fieldset style={question} disabled={locked}>
                 <legend style={questionTitle}>1. O que o recibo antigo mostra?</legend>
@@ -838,25 +859,6 @@ function JanelaDoVeiculo({
                           ) : null}
                         </div>
                       ) : null}
-                      {asked && items.length > 0 ? (
-                        <div style={{ ...factBox, borderColor: "var(--color-status-warning)", display: "grid", gap: "var(--space-8)" }} role="group" aria-label="Confirmar os serviços" data-confirmar-servico="">
-                          <p style={plain}>
-                            Já há serviço do catálogo nesta conferência: <strong>{asked.map((service) => service.name).join(", ")}</strong>. Marque cada cobrança digitada que é de outro serviço. Se for o mesmo, tire a cobrança.
-                          </p>
-                          {items.map((item) => (
-                            <div key={item.key} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "var(--space-8)" }} data-item-a-confirmar="">
-                              <Checkbox
-                                label={`${item.description.trim() || "Cobrança sem descrição"}${item.amountText ? ` (R$ ${item.amountText})` : ""}: é outro serviço`}
-                                checked={item.confirmed !== undefined}
-                                onChange={(event) => patchItem(item.key, { confirmed: event.target.checked ? asked : undefined })}
-                              />
-                              <button type="button" className="pat-btn" aria-label={`É o mesmo serviço: tirar ${item.description.trim()}`} onClick={() => removeItem(item.key)}>
-                                É o mesmo: tirar
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      ) : null}
                       {canCreateCharge ? (
                         <>
                           <button type="button" className="pat-btn" style={{ justifySelf: "start" }} onClick={addItem}>
@@ -893,6 +895,46 @@ function JanelaDoVeiculo({
             </div>
           </div>
 
+          {typedQuestion ? (
+            <div style={{ ...factBox, borderColor: "var(--color-status-warning)", display: "grid", gap: "var(--space-8)" }} role="group" aria-label="Comparar cobranças digitadas" data-confirmar-digitados="">
+              <p style={plain}>Confira as cobranças juntas e retire qualquer serviço repetido.</p>
+              {items.map((item) => (
+                <div key={item.key} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "var(--space-8)" }}>
+                  <span>{item.description.trim() || "Cobrança sem descrição"}{item.amountText ? ` (R$ ${item.amountText})` : ""}</span>
+                  <button type="button" className="pat-btn" aria-label={`É o mesmo serviço: tirar ${item.description.trim()}`} onClick={() => removeItem(item.key)} disabled={locked}>
+                    É o mesmo: tirar
+                  </button>
+                </div>
+              ))}
+              <Checkbox
+                label="Confirmei que são serviços diferentes"
+                checked={reviewedItems === items}
+                disabled={locked}
+                onChange={(event) => setReviewedItems(event.target.checked ? items : null)}
+              />
+            </div>
+          ) : null}
+
+          {asked && items.length > 0 ? (
+            <div style={{ ...factBox, borderColor: "var(--color-status-warning)", display: "grid", gap: "var(--space-8)" }} role="group" aria-label="Confirmar os serviços" data-confirmar-servico="">
+              <p style={plain}>
+                Já há serviço do catálogo nesta conferência: <strong>{asked.map((service) => service.name).join(", ")}</strong>. Compare as cobranças digitadas com o catálogo e entre si. Marque as de serviços diferentes e retire as repetidas.
+              </p>
+              {items.map((item) => (
+                <div key={item.key} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "var(--space-8)" }} data-item-a-confirmar="">
+                  <Checkbox
+                    label={`${item.description.trim() || "Cobrança sem descrição"}${item.amountText ? ` (R$ ${item.amountText})` : ""}: é outro serviço`}
+                    checked={item.confirmed !== undefined}
+                    onChange={(event) => patchItem(item.key, { confirmed: event.target.checked ? asked : undefined })}
+                  />
+                  <button type="button" className="pat-btn" aria-label={`É o mesmo serviço: tirar ${item.description.trim()}`} onClick={() => removeItem(item.key)}>
+                    É o mesmo: tirar
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
           <div style={footer}>
             <div style={footerText} aria-live="polite">
               <strong style={{ color: "var(--text-strong)" }}>{exitText()}</strong>
@@ -924,7 +966,7 @@ function JanelaDoVeiculo({
                     Cancelar
                   </button>
                   <button type="submit" className="pat-btn pat-btn--primary" disabled={blockedSubmit} style={blockedSubmit ? { opacity: 0.5, cursor: "not-allowed" } : undefined}>
-                    {primaryLabel}
+                    {compareTypedItems && !typedQuestion && phase === "editing" ? "Comparar cobranças" : primaryLabel}
                   </button>
                 </>
               )}

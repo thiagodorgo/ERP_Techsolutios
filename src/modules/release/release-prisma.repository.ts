@@ -4,7 +4,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import { moneyToCents } from "../charging/charge.validators.js";
 import { closeDailiesInReleaseTransaction, reconcileRemovalToExitInReleaseTransaction } from "../charging/charge.accrual.service.js";
-import { createLockedChargeReader } from "../charging/charge-locked-reader.js";
+import { createLockedChargeReader, readChargeBalanceInUnit } from "../charging/charge-locked-reader.js";
 import { evaluateYardExitProof, proofInputFromRunDetails } from "../checklists/yard-exit-proof.js";
 import { yardExitReleaseError } from "./yard-exit-release-error.js";
 import { assertPhysicalExitAllowedTx, hasActiveRenajudTx } from "../impound/impound-renajud.js";
@@ -1004,17 +1004,8 @@ export class PrismaReleaseRepository implements ReleaseRepository {
         throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_reconciliation_pending", "Over-accrued daily charges must be reconciled before release.");
       }
     }
-    const counters = await this.client.$queryRaw<Array<{ daily_n: number; exigible_n: number; unsettled_n: number }>>`
-      SELECT
-        count(*) FILTER (WHERE kind = 'DAILY')::int AS daily_n,
-        count(*) FILTER (WHERE kind <> 'ADJUSTMENT' OR client_action_id IS NOT NULL)::int AS exigible_n,
-        count(*) FILTER (WHERE (kind <> 'ADJUSTMENT' OR client_action_id IS NOT NULL) AND settled_at IS NULL)::int AS unsettled_n
-      FROM process_charges
-      WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
-    `;
-    const consumeDailyCount = counters[0]?.daily_n ?? 0;
-    const consumeExigibleCount = counters[0]?.exigible_n ?? 0;
-    const unsettledCount = counters[0]?.unsettled_n ?? 0;
+    const { dailyCount: consumeDailyCount, exigibleCount: consumeExigibleCount, openCount: unsettledCount } =
+      await readChargeBalanceInUnit(this.client, input.tenantId, input.processId);
     if (consumeDailyCount < input.chargeBasis.expectedDailyCount) {
       throw new ReleaseError(409, "RELEASE_GUARD_FAILED", "release_daily_charges_missing", "Required daily charges are still missing from the ledger.");
     }

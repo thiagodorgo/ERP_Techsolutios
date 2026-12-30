@@ -5,12 +5,14 @@ import type { FinancialAccountRef } from "../financial-entries/financial-entry.r
 import { applyTitlePaymentInUnit } from "../financial-entries/financial-entry.service.js";
 import { FinancialEntryError } from "../financial-entries/financial-entry.types.js";
 import { periodClosedError } from "../financial-titles/financial-title.repository.js";
+import { assertOpeningRequirements } from "../impound/impound.preentry.js";
+import { ImpoundError } from "../impound/impound.types.js";
 import {
   allocateOnlineIngress, onlineDate,
 } from "../impound-payments/impound-payment.online-money.js";
 import { ChargeError } from "./charge.types.js";
 import { buildAccrualParams, effectiveAsOf, computeDuePeriods, summarizeAccrual } from "./charge.accrual.js";
-import { dailyNetCents, dailyQueue, isRemovalExitAdjustment } from "./charge.repository.js";
+import { dailyNetCents, dailyQueue, isExigibleCharge, summarizeOpenCharges } from "./charge.repository.js";
 import type {
   AccrualContext,
   EstornoInstruction,
@@ -96,8 +98,16 @@ export async function postSettlementMoneyInUnit(
     processId,
     [...new Set(selection.lines.map((line) => line.charge.serviceCatalogId).filter((id): id is string => Boolean(id)))],
   );
-  // Pagador: snapshot ativo PAYER ?? snapshot ativo OWNER ?? nome congelado no processo (proprietário ?? condutor
-  // ?? placa ?? "Responsável não identificado"). O documento acompanha EXATAMENTE a pessoa escolhida.
+  const ownerName = sources.ownerName?.trim() || process.ownerName?.trim();
+  if (input.origin === "counter") {
+    try {
+      assertOpeningRequirements({ ...sources.process, ownerName });
+    } catch (error) {
+      if (!(error instanceof ImpoundError) || error.reason !== "creation_requirement_missing") throw error;
+      throw new ChargeError(409, "CHARGE_RECEIPT_IDENTITY_INCOMPLETE", "receipt_identity_incomplete",
+        "Complete o nome do proprietário, a placa, o modelo e a cor antes de receber.");
+    }
+  }
   const payer = resolveReceiptPayer(sources, process);
   const partyName = payer.name;
   const settlementId = randomUUID();
@@ -216,6 +226,7 @@ export async function postSettlementMoneyInUnit(
     issuedAt: issuedAt.toISOString(),
     letterhead,
     payer,
+    ...(input.origin === "counter" && ownerName ? { ownerName } : {}),
     entry: formatEntryInTimezone(sources.process.enteredAt, sources.yardTimezone ?? accrual.timezone ?? BUSINESS_TIMEZONE),
     call: {
       origin: sources.process.originAuthority,
@@ -450,9 +461,8 @@ export function sumMoney(values: readonly string[]): string {
 // O ato de quitação recalcula o M03-03 SOB o lock do processo usando o ledger ligado ao tx: o MESMO contrato
 // do gate de liberação, agora como função pura (o getReleaseChargeState apenas carrega ctx/linhas e delega).
 export function computeReleaseChargeState(ctx: AccrualContext, lines: readonly ProcessCharge[], now: Date): ReleaseChargeState {
-  const exigible = lines.filter((line) => line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line));
-  const debtsSettled = exigible.every((line) => line.settledAt !== undefined);
-  const exigibleCount = exigible.length;
+  const { dueCents, exigibleCount, openCount } = summarizeOpenCharges(lines);
+  const debtsSettled = openCount === 0;
   // Reconcilia as diárias além do teto no instante do congelamento.
   const freezeAsOf = effectiveAsOf(ctx.frozenAt, now);
   const dueDates = dueRefDates(ctx, freezeAsOf);
@@ -483,7 +493,9 @@ export function computeReleaseChargeState(ctx: AccrualContext, lines: readonly P
   // um insider com charging:create) deixa líquido≠0 → NÃO consistente → 409 na consumação. Fecha o furo do gate
   // por-existência (que liberaria o cidadão cobrado acima do teto CTB §10, imutável na cadeia).
   const reconciliationConsistent = overAccruedDailyIds.every((id) => dailyNetCents(id, lines) === 0);
-  const settledTotal = sumMoney(lines.map((line) => line.totalAmount));
+  const paidCents = lines.filter((line) => isExigibleCharge(line) && line.settledAt !== undefined)
+    .reduce((sum, line) => sum + dailyNetCents(line.id, lines), 0);
+  const settledTotal = toMoneyString((paidCents + dueCents) / 100);
   return {
     debtsSettled,
     reconciliationConsistent,

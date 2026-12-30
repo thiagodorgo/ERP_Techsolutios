@@ -33,6 +33,7 @@ import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prism
 import { readLegacyAuctionFacts, readLegacyChargeBasisTx, readLegacyRemovalStateTx } from "../release/release-legacy-billed-period.js";
 import { validateEntryComposition } from "./charge.entry.js";
 import {
+  assertManualAdjustment,
   assertSystemDailyReversalText,
   assertTransportDiscountWithinNet,
   buildChargeEventPayload,
@@ -384,11 +385,12 @@ export class PrismaChargeRepository implements ChargeRepository {
     if (input.scopeActor) await assertChargeProcessInScopeInTx(this.client as Prisma.TransactionClient, input.scopeActor, locked); // recorte-patio-03r tx-manual
     if (input.kind === "ADJUSTMENT") {
       const amountCents = moneyToExactCents(input.totalAmount);
-      if (amountCents !== 0n) await assertFiscalRitoInTx(this.client, input.tenantId, input.processId); // D7_MANUAL_NEGATIVE_ADJUSTMENT
-      if (amountCents < 0n) {
+      if (amountCents !== 0n) {
+        await assertFiscalRitoInTx(this.client, input.tenantId, input.processId); // D7_MANUAL_NEGATIVE_ADJUSTMENT
         // A leitura e o append compartilham a trava do processo.
         const lines = await this.listCharges(input);
-        assertTransportDiscountWithinNet(input, lines);
+        if (amountCents < 0n) assertTransportDiscountWithinNet(input, lines);
+        assertManualAdjustment(input, lines);
       }
     }
     // REMOVAL: pré-checa sob o lock (evita o 23505 do partial-unique poluir a tx do append).
@@ -723,7 +725,7 @@ export class PrismaChargeRepository implements ChargeRepository {
     const onlyIdsLiteral = input.onlyChargeIds ? `{${input.onlyChargeIds.join(",")}}` : null;
     const settled = await this.client.$queryRaw<Array<{ id: string }>>`
       UPDATE process_charges
-      SET settled_at = ${input.occurredAt}, settlement_note = ${input.note ?? null}, updated_by = ${input.actorId ?? null}::uuid, updated_at = now()
+      SET settled_at = ${input.occurredAt}, settlement_note = ${input.note ?? null}, updated_by = ${input.actorId ?? null}::uuid, updated_at = clock_timestamp()
       WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
         AND (kind <> 'ADJUSTMENT' OR client_action_id IS NOT NULL) AND settled_at IS NULL
         AND (${onlyIdsLiteral}::uuid[] IS NULL OR id = ANY(${onlyIdsLiteral}::uuid[]))
@@ -2065,7 +2067,7 @@ export async function loadSettlementReceiptSourcesInTx(
   const branch = yard?.branch_id ? await new PrismaBranchRepository(tx).findById(tenantId, yard.branch_id) : undefined;
   const parties = new PrismaProcessPartyRoleRepository(tx);
   const payerRole = (await parties.findActiveByRole(tenantId, processId, "PAYER"))[0];
-  const ownerRole = payerRole ? undefined : (await parties.findActiveByRole(tenantId, processId, "OWNER"))[0];
+  const ownerRole = (await parties.findActiveByRole(tenantId, processId, "OWNER"))[0];
   const chosen = payerRole ?? ownerRole;
   const catalogs = catalogIds.length
     ? await tx.serviceCatalog.findMany({
@@ -2108,6 +2110,7 @@ export async function loadSettlementReceiptSourcesInTx(
           cnpj: branch.cnpj,
         }
       : null,
+    ...(ownerRole ? { ownerName: ownerRole.snapshot.displayName } : {}),
     payer: chosen ? { role: chosen.role === "PAYER" ? "PAYER" : "OWNER", snapshot: chosen.snapshot } : null,
     catalogQuantityCaps: Object.fromEntries(
       catalogs.map((catalog) => [catalog.id, catalog.quantity_cap === null ? null : catalog.quantity_cap.toString()]),
