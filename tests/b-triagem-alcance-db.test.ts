@@ -30,7 +30,7 @@ if (!databaseUrl) {
     if (m) await desmontarMundoTriagem(m);
   });
 
-  const entrar = async (m: MundoTriagem, unidade: string | null, corpo: Record<string, unknown> = {}) => {
+  const entrar = async (m: MundoTriagem, unidade: string, corpo: Record<string, unknown> = {}) => {
     const c = await novaCredencial(m, unidade);
     assert.equal((await pedir(m, c, { ...COMPLETO, plate: novaPlaca(), ...corpo })).status, 200);
     return (await linhasDa(m, c))[0]!;
@@ -95,7 +95,8 @@ if (!databaseUrl) {
   test("TRI alcance: quem é do pátio vê, e só escolhe pátio que alcança; pedido sem pátio é só da empresa inteira", async () => {
     const m = await mundo();
     const alvo = await entrar(m, m.unidade);
-    const semPatio = await entrar(m, null);
+    // Toda credencial tem unidade (F13); o pedido fica sem pátio porque a unidade não tem pátio padrão.
+    const semPatio = await entrar(m, await novaUnidade(m.h.admin, m.org, null));
     const doP1 = await pessoa(m, "operator", { patios: [m.p1] });
     const lista = await ids(m, doP1);
     assert.ok(lista.includes(alvo.id) && !lista.includes(semPatio.id));

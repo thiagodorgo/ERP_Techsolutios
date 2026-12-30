@@ -86,7 +86,8 @@ test("T-06F-03/04-db consumidor financeiro: um recibo por evento, erro não deix
     const yard = await tx.yard.create({ data: { tenant_id: tenantId, branch_id: branch.id, name: "Pátio", address: "Rua" } });
     await tx.yardArea.create({ data: { tenant_id: tenantId, yard_id: yard.id, name: "Quadra", kind: "BLOCK" } });
     const profile = await tx.jurisdictionProfile.create({ data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT" } });
-    const process = await tx.impoundProcess.create({ data: {
+    // Um processo por intenção: só cabe um link aberto por processo (`impound_payment_intents_live_link_key`).
+    const newProcess = async () => (await tx.impoundProcess.create({ data: {
       tenant_id: tenantId, yard_id: yard.id, profile_id: profile.id, origin_authority: "Autoridade",
       vehicle_unidentified: true, unidentified_reason: "Aguardando vistoria",
       status: "ACTIVE_CUSTODY", entered_at: new Date(),
@@ -94,26 +95,26 @@ test("T-06F-03/04-db consumidor financeiro: um recibo por evento, erro não deix
       regime_notice_edict_day: profile.notice_edict_day, regime_auction_eligible_day: profile.auction_eligible_day,
       regime_auction_edict_business_days: profile.auction_edict_business_days,
       regime_daily_model: profile.daily_model, regime_daily_cap: profile.daily_cap, regime_release_requirements: [],
-    } });
+    } })).id;
     const account = { tenant_id: tenantId, provider: "stripe", payment_connection_id: connectionId };
     const baseIntent = {
-      ...account, process_id: process.id, amount: 101, methods: ["credit_card"],
+      ...account, amount: 101, methods: ["credit_card"],
       payer_name: "Pagador sintético", payer_document: "00000000000",
       expires_at: new Date(Date.now() + 3_600_000), settled_charge_ids: [],
     };
     await tx.impoundPaymentIntent.create({ data: {
-      ...baseIntent, id: intentIds.matched, external_charge_id: `cs_atomic${randomUUID().replaceAll("-", "")}`,
+      ...baseIntent, process_id: await newProcess(), id: intentIds.matched, external_charge_id: `cs_atomic${randomUUID().replaceAll("-", "")}`,
     } });
     await tx.impoundPaymentRef.create({ data: { ...account, intent_id: intentIds.matched } });
     // Vínculo divergente: o provedor do ref não é o da conexão — o consumidor tem de recusar.
     await tx.impoundPaymentIntent.create({ data: {
-      ...baseIntent, id: intentIds.conflict, external_charge_id: `cs_conflict${randomUUID().replaceAll("-", "")}`,
+      ...baseIntent, process_id: await newProcess(), id: intentIds.conflict, external_charge_id: `cs_conflict${randomUUID().replaceAll("-", "")}`,
     } });
     await tx.impoundPaymentRef.create({ data: {
       tenant_id: tenantId, provider: "legacy", payment_connection_id: connectionId, intent_id: intentIds.conflict,
     } });
     // Sem recurso persistido: envelope aceito, nenhum recibo (retomável pela reconsulta).
-    await tx.impoundPaymentIntent.create({ data: { ...baseIntent, id: intentIds.noResource } });
+    await tx.impoundPaymentIntent.create({ data: { ...baseIntent, process_id: await newProcess(), id: intentIds.noResource } });
     await tx.impoundPaymentRef.create({ data: { ...account, intent_id: intentIds.noResource } });
   });
 

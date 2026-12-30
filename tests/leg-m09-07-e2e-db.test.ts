@@ -26,8 +26,6 @@ import { LEGACY_ARCHIVE_PAYLOAD_SCHEMAS } from "../src/modules/legacy-archive/le
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
 import { compileLegacyM09ColumnPlan } from "../src/modules/legacy-import/importers/m09.js";
 import { compileLegacyColumnPlan } from "../src/modules/legacy-import/legacy-column-plan.js";
-import { PrismaLegacyImportIssueRepository } from "../src/modules/legacy-import/legacy-import-issues-prisma.repository.js";
-import { LegacyImportIssuesService } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { transformLegacyRow, type LegacySourceRow } from "../src/modules/legacy-import/legacy-row.transformer.js";
 import { evaluateM09CutoverReadiness, type M09CutoverReadinessInput } from "../src/modules/legacy-import/m09-cutover-readiness.js";
@@ -680,6 +678,11 @@ test("B-LEG-M09-07c · chamado importado chega à custódia e à liberação; re
 
     // T-07B-06: por último, porque acrescenta uma pendência em cada organização e decide a de B.
     await t.test("isolamento A/B vale em leitura e reprocessamento", async () => {
+      // Import tardio: estes módulos leem a configuração, que congela em memória se vier antes do modo prisma acima.
+      const [{ PrismaLegacyImportIssueRepository }, { LegacyImportIssuesService }] = await Promise.all([
+        import("../src/modules/legacy-import/legacy-import-issues-prisma.repository.js"),
+        import("../src/modules/legacy-import/legacy-import-issues.service.js"),
+      ]);
       const role = await h.client.$queryRaw<Array<{ rolsuper: boolean; rolbypassrls: boolean }>>`
         SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`;
       assert.deepEqual(role, [{ rolsuper: false, rolbypassrls: false }], "o papel não contorna o isolamento do banco");

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { garantirAlcanceDaDemonstracao } from "./e2e/apoio/banco.js";
+import { garantirAlcanceDaDemonstracao, liberarViaturasDaDemonstracao } from "./e2e/apoio/banco.js";
 import type { PersistedUserAccessScope } from "../src/modules/core-saas/access-scope/user-access-scope.js";
+import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
+import { PersistentAuthorizationService } from "../src/modules/core-saas/services/persistent-authorization.service.js";
 import { InMemoryPriceTableRepository } from "../src/modules/price-tables/price-table.repository.js";
 import { PriceTableService } from "../src/modules/price-tables/price-table.service.js";
 
@@ -33,4 +35,31 @@ test("o preparo do e2e grava a organização inteira ao administrador demo, e s�
 
   assert.deepEqual(gravados.map((linha) => [linha.tenant_id, linha.user_id, linha.scope_type]), [[tenantId, userId, "ORGANIZATION"]]);
   assert.equal((await servico(gravados).create(actor, tabela)).name, tabela.name);
+});
+
+test("o preparo do e2e libera a tela de viaturas pela plataforma, e só com ela o administrador demo cadastra a viatura", async () => {
+  const tela = "screen:registry.vehicles";
+  const plataformaId = "33333333-3333-4333-8333-333333333333";
+  type Liberacao = { tenant_id: string; user_id: string; permission_id: string; effect: string; created_by_platform: string; updated_by_platform: string };
+  const liberacoes: Liberacao[] = [];
+  const permissoes = async () => (await new PersistentAuthorizationService(
+    { listByUserForTenant: async () => [{ role: { id: "papel", key: "tenant_admin" } }] },
+    { listPermissionsByRoleId: async () => ROLE_PERMISSIONS.tenant_admin.map((key) => ({ permission: { key } })) },
+    { findStatusForTenant: async () => ({ status: "active" }) },
+    {
+      listByUserForTenant: async () => liberacoes.map(({ effect, permission_id }) => ({
+        effect, starts_at: new Date(0), expires_at: null, revoked_at: null, permission: { key: permission_id },
+      })),
+    },
+  ).resolveForActor({ tenantId, userId })).permissions;
+
+  assert.equal((await permissoes()).includes(tela), false, "o papel sozinho não abre a Frota");
+  await liberarViaturasDaDemonstracao("admin.demo@example.com", {
+    user: { findMany: async ({ where }) => [{ id: where.email === "admin.demo@example.com" ? userId : plataformaId, tenant_id: tenantId }] },
+    permission: { findUniqueOrThrow: async ({ where }) => ({ id: where.key }) },
+    userPermissionGrant: { createMany: async ({ data }) => { liberacoes.push(...data); } },
+  });
+
+  assert.deepEqual(liberacoes.map((l) => [l.tenant_id, l.user_id, l.created_by_platform, l.updated_by_platform]), [[tenantId, userId, plataformaId, plataformaId]]);
+  assert.equal((await permissoes()).includes(tela), true);
 });

@@ -83,9 +83,13 @@ if (!databaseUrl) {
     assert.equal(pedido!.raw_input.fields.freeText, "ok  fim 🚓");
   });
 
-  test("TRI entrada: unidade sem pátio ativo, credencial sem unidade e empresa sem serviço único entram pendentes", async () => {
+  test("TRI entrada: unidade sem pátio ativo e empresa sem serviço único entram pendentes; credencial sem unidade não nasce", async () => {
     const m = await mundo();
-    for (const unidade of [await novaUnidade(m.h.admin, m.org, null), await novaUnidade(m.h.admin, m.org, m.inativo), null]) {
+    // Órgão e unidade são obrigatórios na credencial (D-DONO-1812-CREDENCIAL-AUTORIDADE; 20270118090000): o banco recusa na origem.
+    await assert.rejects(m.h.admin.$executeRaw`
+      INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash)
+      VALUES (${m.org}::uuid, 'Órgão sintético', ${`sem-unidade-${randomUUID().slice(0, 8)}`}, 'sintetico')`, /23502|null value/i);
+    for (const unidade of [await novaUnidade(m.h.admin, m.org, null), await novaUnidade(m.h.admin, m.org, m.inativo)]) {
       const c = await novaCredencial(m, unidade);
       assert.deepEqual((await pedir(m, c, { plate: novaPlaca() })).body, RECEBIDO);
       assert.equal((await linhasDa(m, c))[0]!.yard_id, null);

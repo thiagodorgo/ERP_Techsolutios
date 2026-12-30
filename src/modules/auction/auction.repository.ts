@@ -16,6 +16,7 @@ import { requireNewAuctionLotClassification } from "./auction-readiness-error.js
 import type { AuctionClassification, AuctionLotCreationFields, AuctionEventChangeRecord, AuctionEventFields, AuctionEventListQuery, AuctionEventRecord, AuctionEventSummary, AuctionLotListResult, AuctionLotProcessSnapshot, AuctionLotRecord, AuctionResultDifferenceDecision, AuctionResultDifferenceProposal, AuctionResultDifferenceRecord, AuctionResultDifferenceRepository, AuctionResultImportRecord, AuctionResultImportRowRecord } from "./auction.types.js";
 import { AUCTION_CLASSIFICATIONS } from "./auction.types.js";
 
+import type { EntryCorrectionScope } from "../impound/impound-entry-correction.js";
 import { isActiveRenajud, physicalExitBlockedError } from "../impound/impound-renajud.js";
 import { isIntakeComplete } from "../impound/impound.intake.js";
 import type { LegacyInspectionRepository } from "../impound/impound.legacy-inspection.service.js";
@@ -985,7 +986,7 @@ export function saleDebtSnapshot(context: AccrualContext, book: readonly Process
 // probatório mergeado — NÃO duplica a lógica de hash).
 export type AuctionImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition" | "appendEvent"> & MemoryImpoundAuctionDep
   & Partial<Pick<ImpoundRepository, "listLegalRestrictions" | "listActiveLegalRestrictions">>
-  & Partial<Pick<InMemoryImpoundRepository, "assertNoOpenYardTransfer" | "runEntryCorrection">>;
+  & Partial<Pick<InMemoryImpoundRepository, "assertNoOpenYardTransfer" | "runEntryCorrection" | "releaseBillingEntry">>;
 
 // Port da checagem de liberação em curso (dono = release), re-verificada sob o lock em markEligibleAtomic (anti-TOCTOU
 // do for-repair-montar, que cria dossiê SEM transicionar o processo). Injetado por DI (testável).
@@ -2292,15 +2293,13 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
     const run = this.impound.runEntryCorrection?.bind(this.impound);
     if (!run) throw new Error("auction_result_difference_transaction_unavailable");
     const processIds = [...new Set(rows.map((row) => row.processId))];
-    const locked = processIds.reduceRight<() => Promise<void>>(
-      (next, id) => () => run(tenantId, id, next),
-      () => this.decideResultDifferencesInMemory(rows, decision),
-    );
-    await locked();
+    const lockFrom = (index: number): Promise<void> => run(tenantId, processIds[index]!, (scope) =>
+      index + 1 < processIds.length ? lockFrom(index + 1) : this.decideResultDifferencesInMemory(rows, decision, scope));
+    await lockFrom(0);
   }
 
   private async decideResultDifferencesInMemory(
-    rows: readonly AuctionResultDifferenceRecord[], decision: AuctionResultDifferenceDecision,
+    rows: readonly AuctionResultDifferenceRecord[], decision: AuctionResultDifferenceDecision, scope: EntryCorrectionScope,
   ): Promise<void> {
     const pending = rows.map((difference) => {
       const stored = this.resultDifferences.find((row) => row.id === difference.id);
@@ -2321,7 +2320,7 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
           || attempt.saleNoteReference !== (difference.savedSaleNoteReference ?? undefined)) {
           throw new AuctionError(409, "AUCTION_CONFLICT", "result_difference_stale", "The recorded result changed since the proposal; resend the sheet.");
         }
-        updates.set(index, await this.correctResultInMemory(attempt, difference, decision));
+        updates.set(index, await this.correctResultInMemory(attempt, difference, decision, scope));
       }
     }
 
@@ -2336,7 +2335,7 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
   }
 
   private async correctResultInMemory(
-    attempt: AuctionAttempt, difference: AuctionResultDifferenceRecord, decision: AuctionResultDifferenceDecision,
+    attempt: AuctionAttempt, difference: AuctionResultDifferenceRecord, decision: AuctionResultDifferenceDecision, scope: EntryCorrectionScope,
   ): Promise<AuctionAttempt> {
     const { tenantId, processId, roundNumber } = difference;
     const from = attempt.outcome;
@@ -2394,6 +2393,11 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
         // corte da venda, por isso encerra esse período no instante em que ele foi criado.
         const thawed = await this.impound.clearLegacyFreeze(tenantId, processId);
         if (thawed && !hadOpenSuspension) await this.impound.closeDailySuspension(tenantId, processId, process.frozenAt);
+      }
+      // Venda encerrada que reabre solta a data presa da cobrança; as diárias se acertam da data presa para a corrigida.
+      if (process.billingEntryLockedAt) {
+        await this.impound.releaseBillingEntry!(tenantId, processId);
+        await scope.reconcileDailyAccrual({ tenantId, processId, actorId: decision.actorId, previousEnteredAt: process.billingEnteredAt });
       }
       const billing = this.saleCharges;
       if (!billing) throw saleDailiesUnpostable();

@@ -52,7 +52,8 @@ export async function seedRollbackAfterOpenFacts(
     } });
     const receipt = await tx.impoundPaymentReceipt.create({ data: {
       tenant_id: tenantId, intent_id: intent.id, provider: "stripe", external_charge_id: `ch_${tag}`,
-      provider_payment_intent_id: `pi_${tag}`, gross_cents: 10_000n, service_cents: 0n, provider_paid_at: at,
+      provider_payment_intent_id: `pi_${tag}`, gross_cents: 10_000n,
+      service_cents: 10_000n, applied_service_cents: 10_000n, provider_paid_at: at,
     } });
     if (createdAt === "t0") refs.push(receipt.id);
     const classification = await tx.fiscalServiceClassification.create({ data: {

@@ -13,7 +13,7 @@ DECLARE
   missing_total bigint;
   missing_by_status text;
 BEGIN
-  SELECT count(*), string_agg(status || ': ' || n, ', ' ORDER BY status)
+  SELECT COALESCE(sum(n::bigint), 0), string_agg(status || ': ' || n, ', ' ORDER BY status)
     INTO missing_total, missing_by_status
     FROM (
       SELECT status, count(*)::text AS n

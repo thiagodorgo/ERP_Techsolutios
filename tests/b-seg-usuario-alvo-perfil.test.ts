@@ -104,6 +104,8 @@ test("T-USR-53 custódia, multa e dano recusam como referência inexistente", as
   t.mock.method(OperatorProfileService.prototype, "get", get);
   const vehicleId = randomUUID();
   t.mock.method(VehicleService.prototype, "get", async () => ({ id: vehicleId }));
+  // B-VIATURA-PATIO-BASE: multa e dano conferem a viatura pelo alcance de quem registra; aqui ela está no alcance.
+  t.mock.method(VehicleService.prototype, "getVisible", async () => ({ id: vehicleId }));
   const core = {} as ICoreSaasService;
   const workOrder = await getMemoryWorkOrderRepositoryForTests().create({
     tenantId: actor.tenantId,

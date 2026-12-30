@@ -40,7 +40,7 @@ CREATE TABLE "auction_result_differences" (
   CONSTRAINT "auction_result_differences_round_ck" CHECK ("round_number" >= 1),
   CONSTRAINT "auction_result_differences_outcome_ck" CHECK ("saved_outcome" IN ('SOLD','DESERTED','NO_PAYMENT') AND "proposed_outcome" IN ('SOLD','DESERTED','NO_PAYMENT')),
   CONSTRAINT "auction_result_differences_status_ck" CHECK ("status" IN ('PENDING','CONFIRMED','REJECTED')),
-  CONSTRAINT "auction_result_differences_changed_ck" CHECK (array_length("changed_fields", 1) >= 1),
+  CONSTRAINT "auction_result_differences_changed_ck" CHECK (cardinality("changed_fields") >= 1),
   CONSTRAINT "auction_result_differences_reason_ck" CHECK ("status" = 'PENDING' OR length(btrim(coalesce("decision_reason", ''))) > 0),
   CONSTRAINT "auction_result_differences_decided_ck" CHECK ("status" = 'PENDING' OR ("decided_by" IS NOT NULL AND "decided_at" IS NOT NULL)),
   CONSTRAINT "auction_result_differences_amount_ck" CHECK ("saved_sold_amount" IS NULL OR "saved_sold_amount" >= 0),

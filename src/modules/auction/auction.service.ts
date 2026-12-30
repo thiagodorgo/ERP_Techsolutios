@@ -40,7 +40,7 @@ import { auctionReadinessLotError, markAuctionReadinessError, requireNewAuctionL
 import { custodyDocumentationGap as resolveCustodyDocumentationGap } from "./auction.custody-documentation.js";
 import { assertSameRecordedAuctionDay, auctionDailyStop, requireAuctionOn } from "./auction-daily-stop.js";
 import { readAuctionDate, assertSameSale, changedResultFields, resultDiffersError, resultLineCode, standingResult, RESULT_DIFFERS_LINE_CODE } from "./auction-result-compare.js";
-import { assertSeesSaleMoney, AuctionResultDifferenceService } from "./auction-result-difference.service.js";
+import { assertSeesSaleMoney, AuctionResultDifferenceService, resultReasonInvalid } from "./auction-result-difference.service.js";
 import { allowsAuctioneerSale, requireAuctioneerSaleAmount, assertSecondPerson, findActiveSale, isSaleAuthor, resolveSecondPerson, LOT_NOT_IN_EVENT_MESSAGE, saleDailiesUnpostable, assertNoStandingSale, type AuctionEventLotRef, type AuctionSaleAccrual, type AuctionSaleWriteInput } from "./auction.repository.js";
 import { parseSamePersonReason } from "../release/release-approval.js";
 import { createMemoryNotificationService as createMemoryRecipientNotificationService } from "../notifications/notification.service.js";
@@ -1436,10 +1436,9 @@ export class AuctionService {
     if (decisionRaw !== "confirm" && decisionRaw !== "reject") {
       throw new AuctionError(422, "AUCTION_INVALID", "decision_invalid", "decision must be confirm or reject.");
     }
+    // Motivo em branco é recusado em `decide`, depois de "quem pediu não decide": sem motivo, essa recusa continua (E2.5).
     const reason = typeof body.reason === "string" ? body.reason.trim() : "";
-    if (reason.length === 0 || reason.length > 500) {
-      throw new AuctionError(422, "AUCTION_INVALID", "reason_invalid", "A reason of 1 to 500 characters is required.");
-    }
+    if (reason.length > 500) throw resultReasonInvalid();
     assertSeesSaleMoney(actor);
     const scope = await resolveScope(this.accessScopes, actor);
     return this.differences.decide(actor, normalizedEventId, scope, { differenceIds, decision: decisionRaw as "confirm" | "reject", reason });

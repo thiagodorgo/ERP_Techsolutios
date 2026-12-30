@@ -550,10 +550,11 @@ async function assertPayoutRoutesIsolation(
     }
 
     // `tenant_id` mandado pelo cliente: recusado no corpo e na busca; o cabeçalho não troca a organização da sessão.
+    // 422 é o contrato publicado: "Parâmetro desconhecido ou inválido retorna 422" (API_CONTRACTS.md, repasses).
     const tokenA = await sign(0, orgA.tenantId);
-    assert.equal((await call(tokenA, `/reconciliation/${orgA.intentId}`, { ...assertion, tenant_id: orgB.tenantId })).status, 400);
-    assert.equal((await call(tokenA, `?tenant_id=${orgB.tenantId}`)).status, 400);
-    assert.equal((await call(tokenA, `/summary?tenantId=${orgB.tenantId}`)).status, 400);
+    assert.equal((await call(tokenA, `/reconciliation/${orgA.intentId}`, { ...assertion, tenant_id: orgB.tenantId })).status, 422);
+    assert.equal((await call(tokenA, `?tenant_id=${orgB.tenantId}`)).status, 422);
+    assert.equal((await call(tokenA, `/summary?tenantId=${orgB.tenantId}`)).status, 422);
     const header = await call(tokenA, "", undefined, { "x-tenant-id": orgB.tenantId });
     assert.ok(!header.text.includes(orgB.chargeId), header.text);
 

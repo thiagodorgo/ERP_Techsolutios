@@ -8,6 +8,7 @@ import test, { after } from "node:test";
 import { requestJson } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
+import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import { desmontarSessaoReal, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, type SessaoRealHarness } from "./helpers/users-seg-desativado-sessao.js";
 
 // B-LEILAO-ENVIO-E-RETORNO (V2, T-E07/T-E08/T-E20) — PostgreSQL real, papel NOSUPERUSER/NOBYPASSRLS, login real.
@@ -63,9 +64,15 @@ if (!connectionString) {
     const profile = await h.admin.jurisdictionProfile.create({
       data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", required_photo_sets: ["FRONT"], daily_service_catalog_id: service.id },
     });
-    const yard = await h.admin.yard.create({ data: { tenant_id: tenantId, name: "Pátio", address: "Rua Sintética, 1", timezone: "America/Sao_Paulo" } });
+    const branchId = await insertFilialSql(h.admin, tenantId);
+    const yard = await h.admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: "Pátio", address: "Rua Sintética, 1", timezone: "America/Sao_Paulo" } });
     return { tenantId, profileId: profile.id, yardId: yard.id, a: people[0]!, b: people[1]!, c: people[2]! };
   }
+
+  // As mesmas três pessoas servem a todos os casos: cada caso cria o próprio veículo e o próprio leilão, e o arquivo
+  // não passa do limite de entradas por endereço, que é regra do produto.
+  let team: Promise<Org> | undefined;
+  const sharedOrg = () => (team ??= newOrg("v2-equipe"));
 
   // Veículo há 90 dias no pátio, completo e já em lote na rodada 1 (mesmo molde da V1).
   async function lottedProcess(org: Org): Promise<string> {
@@ -171,7 +178,7 @@ if (!connectionString) {
     const { admin, client } = await mounted();
     const [posture] = await client.$queryRaw<unknown[]>`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`;
     assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false });
-    const org = await newOrg("v2-confirma");
+    const org = await sharedOrg();
     const processId = await lottedProcess(org);
     const eventId = await eventWith(org, [processId]);
 
@@ -223,7 +230,9 @@ if (!connectionString) {
 
     // Isolamento: outra organização não vê nem decide (404 igual ao inexistente).
     const other = await newOrg("v2-outra");
-    assert.deepEqual(await listDifferences(other.a, eventId), []);
+    const hidden = await call(other.a, "GET", `/auction-events/${eventId}/result-differences`);
+    assert.equal(hidden.status, 404, JSON.stringify(hidden.body));
+    assert.equal((hidden.body as { error: { reason: string } }).error.reason, "event_not_found");
     const cross = await decide(other.a, eventId, [id], "confirm", "tentativa entre organizações");
     assert.equal(cross.status, 404, JSON.stringify(cross.body));
   });
@@ -232,7 +241,7 @@ if (!connectionString) {
   // caminho recusa; os dias são relançados uma vez.
   test("correcao: resultado trocado entre dois veiculos", async (t) => {
     const { admin } = await mounted();
-    const org = await newOrg("v2-troca");
+    const org = await sharedOrg();
     const [deserted, sold] = [await lottedProcess(org), await lottedProcess(org)].sort() as [string, string];
     const auctionOn = localDateStr(new Date(Date.now() - 3 * MS_PER_DAY), "America/Sao_Paulo");
     const eventId = await eventWith(org, [sold, deserted], auctionOn);
@@ -324,6 +333,8 @@ if (!connectionString) {
       fault.mock.restore();
     }
 
+    // A entrada do vendido foi corrigida depois do encerramento: a data da cobrança ficou presa.
+    await admin.$executeRaw`UPDATE impound_processes SET billing_entry_locked_at = now(), billing_entered_at = entered_at WHERE tenant_id = ${org.tenantId}::uuid AND id = ${sold}::uuid`;
     // Após a falha, só uma das duas repetições confirma o mesmo conjunto.
     const [confirmed, concurrent] = await Promise.all([
       decide(org.b, eventId, ids, "confirm", "troca dos dois resultados"),
@@ -342,6 +353,9 @@ if (!connectionString) {
     const undone = await attemptOf(org, sold);
     assert.deepEqual({ outcome: undone.outcome, amount: undone.sold_amount, status: undone.status, frozen: undone.frozen_at },
       { outcome: "DESERTED", amount: null, status: "LOTTED", frozen: null }, "vendido → sem lance: desfaz, solta e descongela");
+    assert.deepEqual(await admin.impoundProcess.findFirst({
+      where: { tenant_id: org.tenantId, id: sold }, select: { billing_entry_locked_at: true, billing_entered_at: true },
+    }), { billing_entry_locked_at: null, billing_entered_at: null }, "a venda desfeita solta a data presa da cobrança");
     const resold = await attemptOf(org, deserted);
     assert.equal(resold.outcome, "SOLD");
     assert.equal(resold.sold_amount, "5000.00");
@@ -367,7 +381,7 @@ if (!connectionString) {
   // O pedido pela tela usa a mesma tabela, o mesmo piso e a mesma segunda pessoa da planilha.
   test("correcao: pedido pela tela grava uma pendente so e muda a venda depois da decisao", async () => {
     const { admin } = await mounted();
-    const org = await newOrg("v2-tela");
+    const org = await sharedOrg();
     const processId = await lottedProcess(org);
     const eventId = await eventWith(org, [processId]);
     await admin.$executeRaw`UPDATE auction_edicts SET event_id = ${eventId}::uuid WHERE tenant_id = ${org.tenantId}::uuid AND process_id = ${processId}::uuid`;
@@ -396,7 +410,7 @@ if (!connectionString) {
     test(`correcao: dois decisores ao mesmo tempo, um decide e o outro recebe conflito (confirm x ${other})`, async (t) => {
       const { admin } = await mounted();
       const { PrismaAuctionResultDifferenceRepository } = await import("../src/modules/auction/auction-result-difference-prisma.repository.js");
-      const org = await newOrg(`v2-corrida-${other}`);
+      const org = await sharedOrg();
       const processId = await lottedProcess(org);
       const eventId = await eventWith(org, [processId]);
       const line = { process_id: processId, outcome: "SOLD", winner_ref: "Arrematante Um", sale_note_reference: "NF-1" };
@@ -448,7 +462,7 @@ if (!connectionString) {
 
   // T-E20 · CA-E19 — depois de uma correção confirmada, reenviar o arquivo antigo mostra a diferença; nunca "completo".
   test("correcao: arquivo antigo reenviado mostra a diferenca", async () => {
-    const org = await newOrg("v2-antigo");
+    const org = await sharedOrg();
     const processId = await lottedProcess(org);
     const eventId = await eventWith(org, [processId]);
 

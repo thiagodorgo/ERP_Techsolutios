@@ -372,7 +372,14 @@ if (!connectionString) {
 
       // Simula uma linha antiga, gravada antes da validação na emissão: um livro COM margem (divisão) cuja parcela
       // PLATFORM_MARGIN aponta para um destino externo — precisa ser bloqueado antes do provedor.
-      const legacySplit = snapshotFor(replacement.id, now, true);
+      // A guia ainda não tem cobrança: com cobrança gravada (a `replacement`), a fila só fecha e nunca chega à divisão.
+      const [legacyProcess] = await insertProcess();
+      const legacyIntent = await admin.impoundPaymentIntent.create({ data: {
+        tenant_id: tenant.id, process_id: legacyProcess!.id, amount: 103.50, methods: ["pix"],
+        payer_name: "Pagador sintetico", payer_document: "11144477735", provider: "stripe",
+        payment_connection_id: connectionId, expires_at: new Date(now.getTime() + 3_600_000), settled_charge_ids: [],
+      } });
+      const legacySplit = snapshotFor(legacyIntent.id, now, true);
       const legacySnapshot = {
         ...legacySplit,
         id: randomUUID(),
@@ -394,6 +401,9 @@ if (!connectionString) {
       });
       assert.equal(blocked.status, "FAILED");
       assert.equal(blocked.last_error_code, "platform_margin_external_destination");
+      assert.deepEqual(await admin.impoundPaymentIntent.findUniqueOrThrow({
+        where: { id: legacyIntent.id, tenant_id: tenant.id },
+      }), legacyIntent);
       assert.deepEqual(await admin.impoundPaymentIntent.findUniqueOrThrow({ where: replacementWhere }), previous);
 
     } finally {

@@ -34,6 +34,6 @@ ALTER TABLE "auction_return_entries"
         AND "review_reason" IS NOT NULL AND "sale_id" IS NULL AND "sole_reason" IS NULL)
     OR ("status" = 'CONFIRMED' AND "reviewed_by" IS NOT NULL AND "reviewed_at" IS NOT NULL AND "sale_id" IS NOT NULL
         AND (("reviewed_by" <> "created_by" AND "sole_reason" IS NULL)
-          OR ("reviewed_by" = "created_by" AND length(btrim("sole_reason")) > 0)))
+          OR ("reviewed_by" = "created_by" AND "sole_reason" IS NOT NULL AND length(btrim("sole_reason")) > 0)))
   );
 COMMIT;

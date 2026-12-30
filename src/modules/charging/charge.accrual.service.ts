@@ -9,7 +9,9 @@ import type { AccrueProcessResult } from "./charge.types.js";
 import type { ReconcileRemovalExitInput, ReconcileRemovalExitResult } from "./charge.repository.js";
 
 export async function closeDailiesInReleaseTransaction(
-  input: Pick<ConsumeReleaseInput, "tenantId" | "processId" | "occurredAt" | "actorId">,
+  input: Pick<ConsumeReleaseInput, "tenantId" | "processId" | "occurredAt" | "actorId">
+    // Passagem encerrada que reabre: a data presa valia para a cobrança e já foi solta pelo chamador nesta transação.
+    & { readonly reopenedEntry?: { readonly previousEnteredAt?: Date } },
   client: Prisma.TransactionClient | PrismaClient,
   excludedDailyIds?: ReadonlySet<string>,
   batchInSettlement = false,
@@ -39,6 +41,9 @@ export async function closeDailiesInReleaseTransaction(
       tariffInput,
     ),
   );
+  if (input.reopenedEntry) {
+    await charges.reconcileDailyAccrual(input.tenantId, input.processId, input.actorId, input.occurredAt, input.reopenedEntry.previousEnteredAt);
+  }
   return charges.accrueProcess(
     input.tenantId,
     input.processId,

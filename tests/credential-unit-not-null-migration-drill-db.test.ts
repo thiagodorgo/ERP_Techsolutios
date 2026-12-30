@@ -144,8 +144,10 @@ test("T-36 · CA-F13-4 · sobe com vínculo inequívoco, falha sem ele sem perde
       await seedCredential(broken.client, tenant, "cred-com-unidade-1", unit, "ACTIVE");
       await seedCredential(broken.client, tenant, "cred-com-unidade-2", unit, "SUSPENDED");
       await seedCredential(broken.client, tenant, "cred-sem-unidade-ativa", null, "ACTIVE");
+      // Duas no mesmo status: o total conta credenciais, não status.
+      await seedCredential(broken.client, tenant, "cred-sem-unidade-ativa-2", null, "ACTIVE");
       await seedCredential(broken.client, tenant, "cred-sem-unidade-revogadas", null, "REVOKED");
-      assert.deepEqual(await inventory(broken.client), { total: 4, resolved: 2, unresolved: 2 });
+      assert.deepEqual(await inventory(broken.client), { total: 5, resolved: 2, unresolved: 3 });
       const before = await readCredentials(broken.client);
       // O schema-engine pode ocultar a causa original ao reportar a transação abortada.
       // Prova independente do SQLSTATE exato no mesmo estado pré-migração, sem alterar o banco.
@@ -155,16 +157,21 @@ test("T-36 · CA-F13-4 · sobe com vínculo inequívoco, falha sem ele sem perde
         (error: unknown) => typeof error === "object" && error !== null && "code" in error && error.code === "23502",
       );
       await broken.client.query("ROLLBACK");
+      // Erro CLARO: diagnóstico agregado com o total e a contagem por status (M-36-CRED mata esta prova). O texto é lido da
+      // própria migração, pela conexão: a linha de comando do Prisma só repassa "current transaction is aborted".
+      const refusal: unknown = await broken.client.query(sql).then(() => undefined, (error: unknown) => error);
+      await broken.client.query("ROLLBACK");
+      assert.ok(refusal instanceof pg.DatabaseError, "a migração recusa credencial sem unidade");
+      assert.equal(refusal.code, "23502");
+      assert.match(refusal.message, /credential_unit_not_null: 3 credencial\(is\) sem unidade da autoridade/);
+      assert.match(refusal.message, /por status: ACTIVE: 2, REVOKED: 1/);
       const failed = migrate(broken.connectionString, ["deploy"]);
       assert.notEqual(failed.status, 0, output(failed));
       assert.ok(output(failed).includes("Applying migration `" + MIGRATION + "`"));
-      // Erro CLARO: diagnóstico agregado com o total e a contagem por status (M-36-CRED mata esta prova).
-      assert.match(output(failed), /credential_unit_not_null: 2 credencial\(is\) sem unidade da autoridade/);
-      assert.match(output(failed), /por status: ACTIVE: 1, REVOKED: 1/);
       assert.match(output(failed), /23502|contains null values|current transaction is aborted/i);
       // Nada se perde: todas as linhas e status preservados, nenhuma reescrita.
       assert.deepEqual(await readCredentials(broken.client), before);
-      assert.deepEqual(await inventory(broken.client), { total: 4, resolved: 2, unresolved: 2 });
+      assert.deepEqual(await inventory(broken.client), { total: 5, resolved: 2, unresolved: 3 });
       assert.deepEqual(await states(broken.client), { total: 1, failed: 1, finished: 0, rolled_back: 0 });
       const blocked = migrate(broken.connectionString, ["deploy"]);
       assert.notEqual(blocked.status, 0, output(blocked));
