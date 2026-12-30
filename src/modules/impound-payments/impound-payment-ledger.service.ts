@@ -4,7 +4,7 @@ import { assertValidSplitChargeInput, calculatePlatformMarginCents, type SplitDe
 import type { ProviderTariff } from "../subscription-billing/providers/provider-tariff.repository.js";
 import { calculateStripeGrossUp } from "../subscription-billing/providers/provider-tariff.service.js";
 
-const STRIPE_MAX_CHARGE_CENTS = 99_999_999;
+export const STRIPE_MAX_CHARGE_CENTS = 99_999_999;
 
 export type LedgerPart = Readonly<{ kind: "YARD" | "MANAGER" | "PLATFORM_MARGIN"; amountCents: number; recipientRef: string }>;
 

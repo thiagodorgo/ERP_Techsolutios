@@ -385,6 +385,24 @@ function prismaExpiryScope(tx: Prisma.TransactionClient, tenantId: string, proce
       return row ? mapIntent(row) : undefined;
     },
     closeUnsentCharges: async (id, now) => {
+      const direct = await tx.$queryRaw<{ state: string }[]>`
+        SELECT o.state FROM vehicle_direct_charge_outbox o
+        JOIN vehicle_direct_charge_attempts a ON a.tenant_id = o.tenant_id AND a.id = o.attempt_id
+        WHERE o.tenant_id = ${tenantId}::uuid AND a.intent_id = ${id}::uuid
+        ORDER BY a.version DESC LIMIT 1 FOR UPDATE OF o
+      `;
+      if (direct[0]?.state === "ready") {
+        await tx.$executeRaw`
+          UPDATE vehicle_direct_charge_outbox o
+          SET state = 'refused', refusal_code = 'intent_closed_before_dispatch', updated_at = ${now}
+          FROM vehicle_direct_charge_attempts a
+          WHERE o.tenant_id = ${tenantId}::uuid AND a.tenant_id = o.tenant_id AND a.id = o.attempt_id
+            AND a.intent_id = ${id}::uuid AND o.state = 'ready'
+        `;
+      } else if (direct[0] && direct[0].state !== "refused") {
+        // A consulta da cobrança direta pertence à conta conectada histórica.
+        return "leased";
+      }
       const rows = await tx.$queryRaw<Array<{ status: string; attempts: number }>>`
         SELECT o.status, o.attempts FROM patio_charge_outbox o
         JOIN impound_payment_ledgers l ON l.tenant_id = o.tenant_id AND l.id = o.ledger_id
