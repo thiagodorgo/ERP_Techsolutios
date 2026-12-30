@@ -130,6 +130,7 @@ type Window = ReturnType<typeof billingWindow>;
 type SourceWhere = ReturnType<typeof billingChargeWhere>;
 
 const processDetailsSelect = {
+  removal_document_number: true, owner_name: true,
   yard_id: true, branch_id: true, vehicle_plate: true, vehicle_brand: true, vehicle_model: true, entered_at: true,
   yard: { select: { name: true } },
   branch: { select: { name: true } },
@@ -158,6 +159,7 @@ function processDetails(process: Prisma.ImpoundProcessGetPayload<{ select: typeo
     yardId: process.yard_id, yardName: process.yard?.name ?? null,
     branchId: process.branch_id, branchName: process.branch?.name ?? null,
     plate: process.vehicle_plate, brand: process.vehicle_brand, model: process.vehicle_model,
+    removalDocumentNumber: process.removal_document_number, ownerName: process.owner_name,
     enteredAt: process.entered_at?.toISOString(),
     exitedAt: process.releases[0]?.released_at?.toISOString(),
     adjusted: process._count.charges > 0 || process._count.settlement_reversals > 0,

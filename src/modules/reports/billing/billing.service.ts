@@ -14,7 +14,7 @@ import type { BillingRow, HistoricalBillingRows } from "./billing.types.js";
 import type { BillingReportQuery, BillingVehiclesQuery } from "./billing.validators.js";
 
 type MonthlyQuery = Extract<BillingReportQuery, { view: "monthly_dailies" }>;
-type BillingActor = { tenantId: string; userId: string; roles?: readonly string[] };
+type BillingActor = { tenantId: string; userId: string; roles?: readonly string[]; permissions?: readonly string[] };
 type BillingSeries = readonly { competence: string; total: string }[];
 
 function assertBillingReportAccess(actor: BillingActor): void {
@@ -45,7 +45,10 @@ export class BillingReportService {
 
   async list(actor: BillingActor, query: BillingReportQuery, pagination?: { limit: number; offset: number }) {
     assertBillingReportAccess(actor);
-    return this.readReport(actor, query, await resolveEffectiveActorAccessScope(this.scopes, actor), pagination);
+    const printIdentity = query.view === "vehicles"
+      ? actor.permissions?.includes("parties:read_personal") ? "full" : "masked"
+      : undefined;
+    return this.readReport(actor, query, await resolveEffectiveActorAccessScope(this.scopes, actor), pagination, printIdentity);
   }
 
   private async readReport(
@@ -53,6 +56,7 @@ export class BillingReportService {
     query: BillingReportQuery,
     scope: EffectiveUserAccessScope,
     pagination?: { limit: number; offset: number },
+    printIdentity?: "full" | "masked",
   ) {
     try {
       if (!scope.organizationWide && ((query.yardId && !scope.yardIds.has(query.yardId)) || (query.branchId && !scope.branchIds.has(query.branchId)))) {
@@ -70,6 +74,7 @@ export class BillingReportService {
         .sort((left, right) => (left.date ?? "").localeCompare(right.date ?? "") || left.processId.localeCompare(right.processId));
       const report = buildBillingReport(rows, pagination, {
         view: query.view,
+        printIdentity,
         groupBy: query.view === "vehicles" ? query.groupBy ?? "vehicle" : "vehicle",
         pendingReviewCount: history?.pendingReviewCount ?? historicalServicesForReview,
       });

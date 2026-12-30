@@ -72,7 +72,8 @@ export async function listHistoricalVehicleBilling(
              've_apagado', vehicle.payload->'ve_apagado', 've_data_pagto', vehicle.payload->'ve_data_pagto',
              've_data_entrada', vehicle.payload->'ve_data_entrada', 've_data_saida', vehicle.payload->'ve_data_saida',
              've_veic_placa', vehicle.payload->'ve_veic_placa', 've_veic_marca', vehicle.payload->'ve_veic_marca',
-             've_veic_modelo', vehicle.payload->'ve_veic_modelo'
+             've_veic_modelo', vehicle.payload->'ve_veic_modelo',
+             've_drv', vehicle.payload->'ve_drv', 've_prop_nome', vehicle.payload->'ve_prop_nome'
            ) AS vehicle_payload,
            vehicle.payload_schema_version AS vehicle_version,
            vehicle.record_class AS vehicle_class, vehicle.period_state AS vehicle_period,
@@ -143,6 +144,8 @@ export async function listHistoricalVehicleBilling(
       processId: `legacy:${pair.vehicle_id}`, source: "historical", amount: projection.amount, currency: "BRL",
       yardId: pair.yard_id, yardName: pair.yard_name, branchId: pair.branch_id, branchName: pair.branch_name,
       plate: archiveLabel(car.ve_veic_placa), brand: archiveLabel(car.ve_veic_marca), model: archiveLabel(car.ve_veic_modelo),
+      removalDocumentNumber: archiveLabel(car.ve_drv), ownerName: archiveLabel(car.ve_prop_nome),
+      enteredAt: legacyCivilDate(car.ve_data_entrada) ?? undefined, exitedAt: legacyCivilDate(car.ve_data_saida) ?? undefined,
       date, paymentDate: projection.paymentDate, description: projection.description, chargeType: projection.chargeType,
       quantity: projection.quantity, unitAmount: projection.unitAmount, selected: projection.selected,
     });
