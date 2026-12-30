@@ -167,7 +167,13 @@ export function UserFormModal({
   function retryScope() {
     setServerError(null);
     yardOptions.retry();
-    setScopeAttempt((attempt) => attempt + 1);
+    if (accessScopeLoadState === "loaded") {
+      void listUserAccessScopeOptions(context).then((lists) => {
+        if (mounted.current) setScopeOptionLists(lists);
+      });
+    } else {
+      setScopeAttempt((attempt) => attempt + 1);
+    }
   }
 
   async function saveScope(userId: string) {
@@ -292,6 +298,7 @@ export function UserFormModal({
       wholeCompany={wholeCompany}
       initialAccess={!isEdit}
       yardsLoading={yardOptions.loading}
+      disabled={saving}
     />
   );
 

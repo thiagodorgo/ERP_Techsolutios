@@ -185,6 +185,7 @@ export function AccessGrantDialog({
           wholeCompany={wholeCompany}
           initialAccess
           yardsLoading={yardOptions.loading}
+          disabled={saving}
           error={scopeError}
           onRetry={() => { yardOptions.retry(); setScopeAttempt((attempt) => attempt + 1); }}
         />

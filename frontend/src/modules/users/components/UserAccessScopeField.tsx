@@ -59,6 +59,7 @@ export function UserAccessScopeField({
   initialAccess = false,
   yardsLoading = false,
   onRetry,
+  disabled = false,
 }: {
   readonly id?: string;
   readonly loadState: UserAccessScopeLoadState;
@@ -70,6 +71,7 @@ export function UserAccessScopeField({
   readonly initialAccess?: boolean;
   readonly yardsLoading?: boolean;
   readonly onRetry?: () => void;
+  readonly disabled?: boolean;
 }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const hasOrganization = value.some((entry) => entry.scopeType === "ORGANIZATION");
@@ -120,6 +122,7 @@ export function UserAccessScopeField({
     <fieldset
       id={id}
       tabIndex={-1}
+      disabled={disabled}
       style={fieldsetStyle}
       data-state={loadState}
       aria-invalid={error ? true : undefined}
