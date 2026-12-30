@@ -1,3 +1,4 @@
+import { useCompactOperationalTable } from "../../../../hooks/useCompactOperationalTable";
 import { CategoryDonut, ColumnBars, type ColumnBarTone } from "../../../../components/charts";
 import { AnalyticCard, PageHeader } from "../../../../components/patterns";
 import { WORK_ORDER_PRIORITY_LABEL, WORK_ORDER_STATUS_LABEL } from "../../work-orders-row.logic";
@@ -126,6 +127,7 @@ function AnalyticStrip({ model, counts }: { readonly model: WorkOrdersViewModel;
 }
 
 export function WorkOrdersViewB(model: WorkOrdersViewModel) {
+  const compact = useCompactOperationalTable();
   const counts = countWorkOrders(model.items, model.now);
   const rows = filterWorkOrderList(model.items, model.state, model.now);
   if (model.state.target?.startsWith("ag-")) {
@@ -137,16 +139,18 @@ export function WorkOrdersViewB(model: WorkOrdersViewModel) {
   const showStrip = !model.loading && !failure && model.items.length > 0;
 
   const columns: readonly WorkOrderColumn[] = [
-    { key: "codigo", header: "Código", width: "13%", render: (o) => <CodeCell order={o} withPriority={false} /> },
+    { key: "codigo", header: "Código", width: compact ? "22%" : "13%", render: (o) => <CodeCell order={o} withPriority={compact} /> },
     { key: "cliente", header: "Cliente / serviço", render: (o) => <ClientCell order={o} />, title: clientCellTitle },
     { key: "prioridade", header: "Prioridade", width: "13%", render: (o) => <PriorityMark priority={o.priority} /> },
-    { key: "sla", header: "Prazo", width: "12%", render: (o) => <SlaCell order={o} now={model.now} /> },
+    { key: "sla", header: "Prazo", width: compact ? "18%" : "12%", render: (o) => <SlaCell order={o} now={model.now} /> },
     { key: "agenda", header: "Agenda", width: "18%", render: (o) => <AgendaCell order={o} now={model.now} /> },
-    { key: "situacao", header: "Situação", width: "19%", render: (o) => <StatusCell order={o} /> },
+    { key: "situacao", header: "Situação", width: compact ? "25%" : "19%", render: (o) => <StatusCell order={o} /> },
   ];
 
+  const visibleColumns = compact ? columns.filter((column) => !["prioridade", "agenda"].includes(column.key)) : columns;
+
   return (
-    <div data-aparencia="B" className="aparos aparos--b" style={{ color: "var(--text-strong)" }}>
+    <div data-aparencia="B" className="aparos aparos--b ondas-os" style={{ color: "var(--text-strong)" }}>
       <PageHeader
         kicker="OPERAÇÃO · VISÃO ANALÍTICA"
         title="Ordens de Serviço"
@@ -173,7 +177,7 @@ export function WorkOrdersViewB(model: WorkOrdersViewModel) {
         <div className="aparos-card">
           <WorkOrdersToolbar model={model} total={rows.length} showTabs showSearch={false} withServerTotal />
           <TargetChip model={model} />
-          <WorkOrdersTable model={model} columns={columns} rows={pageRows} renderSummary={(order) => <WorkOrderSummary order={order} model={model} variant="b" />} />
+          <WorkOrdersTable model={model} columns={visibleColumns} rows={pageRows} renderSummary={(order) => <WorkOrderSummary order={order} model={model} variant="b" />} />
           {model.loading ? null : pager}
         </div>
       )}

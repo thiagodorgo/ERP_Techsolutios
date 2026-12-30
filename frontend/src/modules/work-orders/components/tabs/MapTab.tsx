@@ -1,3 +1,4 @@
+import { StatePanel } from "../../../../components/patterns";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MapPin, Navigation, Route, TriangleAlert } from "lucide-react";
@@ -15,18 +16,6 @@ import {
 } from "../../map/mapStartPoints.service";
 import { BackendRouteProvider, computeStraightLineRoute, createRouteProvider, type RouteResult, type RoutePoint } from "../../map/routeProvider";
 import type { WorkOrderDetail, WorkOrdersApiContext } from "../../work-orders.types";
-
-// Ω3F-8b (J-MAPAS-5) — aba "Mapa" do Hub da OS. Marcadores + polyline RETA + distância HAVERSINE sobre a
-// base MapLibre GL + Amazon Location (chave SÓ de mapa restrita ao domínio). Partida SELECIONÁVEL: posição do
-// técnico atribuído (real) / base (POI categoria base) / POI do registry. O número é rotulado com
-// HONESTIDADE ("distância aproximada em linha reta") — a rota rodoviária real é maior. Estados §7:
-// loading · vazio honesto (OS sem coordenada → CTA geocodificar, sem quebrar) · erro (tile server fora →
-// fallback) · dados desatualizados (carimbo de idade da posição do técnico). LGPD: nenhuma coordenada crua
-// exposta como texto feio, nenhuma chave.
-
-const card: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14 };
-const sectionTitle: CSSProperties = { fontSize: 15, fontWeight: 800, color: "var(--text-strong)" };
-const sectionSub: CSSProperties = { fontSize: 12.5, color: "var(--tela-texto-3)", marginTop: 3 };
 
 type LoadState =
   | { readonly status: "loading" }
@@ -206,12 +195,12 @@ function WorkOrderMap({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <div style={{ ...card, padding: 20 }}>
+      <div className="ondas-maptab-1" >
         <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
           <Route size={18} aria-hidden style={{ color: "var(--tela-info)" }} />
-          <div style={sectionTitle}>Mapa da ordem de serviço</div>
+          <div className="ondas-maptab-2" >Mapa da ordem de serviço</div>
         </div>
-        <div style={sectionSub}>Partida, origem e destino com a distância estimada do trajeto.</div>
+        <div className="ondas-maptab-3" >Partida, origem e destino com a distância estimada do trajeto.</div>
 
         {state.status === "loading" ? (
           <div style={{ marginTop: 16, fontSize: 13, color: "var(--tela-texto-4)" }}>Carregando mapa da OS…</div>
@@ -220,7 +209,7 @@ function WorkOrderMap({
             Não foi possível carregar os pontos do mapa desta OS.
           </div>
         ) : !originPoint && !destinationPoint ? (
-          <EmptyState workOrder={workOrder} canGeocode={canGeocode} geocodeNote={geocodeNote} onGeocode={attemptGeocode} />
+          <MapCoordinatesEmpty workOrder={workOrder} canGeocode={canGeocode} geocodeNote={geocodeNote} onGeocode={attemptGeocode} />
         ) : (
           <div style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 14 }}>
             {/* Seletor de partida (real / base / POI) */}
@@ -392,7 +381,7 @@ function PointRow({ color, title, value }: { color: string; title: string; value
 }
 
 // --- estado vazio honesto (§7): OS sem coordenada de origem/destino ---
-function EmptyState({
+function MapCoordinatesEmpty({
   workOrder,
   canGeocode,
   geocodeNote,
@@ -405,24 +394,10 @@ function EmptyState({
 }) {
   const hasOriginAddress = Boolean(workOrder.serviceAddress);
   return (
-    <div style={{ marginTop: 16, padding: "24px 20px", textAlign: "center", border: "1px dashed var(--tela-fio)", borderRadius: 12 }}>
-      <MapPin size={26} aria-hidden style={{ color: "var(--tela-fio-forte)" }} />
-      <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--tela-texto)", marginTop: 8 }}>Esta OS ainda não tem coordenadas no mapa</div>
-      <div style={{ fontSize: 12.5, color: "var(--tela-texto-4)", marginTop: 4 }}>
-        {hasOriginAddress
-          ? "Há endereço cadastrado — localize-o no mapa para ver a rota."
-          : "Cadastre um endereço de origem para posicionar a OS no mapa."}
-      </div>
-      {canGeocode && hasOriginAddress ? (
-        <button
-          onClick={() => onGeocode("origin")}
-          style={{ marginTop: 14, padding: "9px 16px", background: "var(--tela-acao)", border: "none", borderRadius: 10, fontSize: 13, fontWeight: 700, color: "var(--tela-sobre-cor)", cursor: "pointer", fontFamily: "inherit" }}
-        >
-          Geocodificar origem
-        </button>
-      ) : null}
-      {geocodeNote ? <div style={{ fontSize: 12, color: "var(--tela-aviso)", marginTop: 10 }}>{geocodeNote}</div> : null}
-    </div>
+    <StatePanel embedded tone="empty" title="Esta OS ainda não tem coordenadas no mapa"
+      detail={<>{hasOriginAddress ? "Há endereço cadastrado — localize-o no mapa para ver a rota." : "Cadastre um endereço de origem para posicionar a OS no mapa."}{geocodeNote ? <p role="status">{geocodeNote}</p> : null}</>}
+      actions={canGeocode && hasOriginAddress ? <button type="button" className="pat-btn pat-btn--primary" onClick={() => onGeocode("origin")}>Geocodificar origem</button> : undefined}
+    />
   );
 }
 

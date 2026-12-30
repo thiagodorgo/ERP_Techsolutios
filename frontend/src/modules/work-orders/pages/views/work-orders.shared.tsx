@@ -373,7 +373,7 @@ const skeletonCard = (index: number) => (
 );
 
 /**
- * Os indicadores da lista (4 na A, 5 na B com "SLA vencido"). Com `onFilter` cada um FILTRA a lista (`aria-pressed`,
+ * Até quatro indicadores da lista. Na B, o recorte de conclusão fica abaixo da faixa. Com `onFilter` cada um FILTRA a lista (`aria-pressed`,
  * D-PADRAO-BLOCOS-CLICAVEIS) no lugar do pop-up de participação. `degraded` (erro / sem permissão): "—", tons neutros,
  * sem selo e sem clique — erro nunca vira número (§4.3-2, D-007). `kpiDetails` ficou só como `null`: o pop-up saiu.
  */
@@ -391,7 +391,7 @@ export function WorkOrdersKpiGrid({
   readonly kpiDetails?: null;
   readonly skeleton: boolean;
   readonly degraded: boolean;
-  /** Aparência B: o 5º indicador, "SLA vencido". */
+  /** Aparência B: inclui "SLA vencido" na faixa e conclusão nos recortes abaixo. */
   readonly extra?: boolean;
   readonly pressed?: string | null;
   readonly onFilter?: (key: string) => void;
@@ -405,11 +405,12 @@ export function WorkOrdersKpiGrid({
     clickable
       ? { onClick: () => onFilter?.(key), pressed: pressed === key, ariaLabel: `${label}: ${n}${universe ? ` (${universe})` : ""} — filtrar a lista` }
       : {};
-  const count = extra ? 5 : 4;
+  const count = 4;
   const slaVencido = kpis.slaVencido ?? 0;
   const sla1h = kpis.sla1h ?? 0;
 
   return (
+    <>
     <div className={`pat-kpi-row pat-kpi-row--${count}`} aria-live="polite">
       {skeleton ? (
         Array.from({ length: count }).map((_, index) => skeletonCard(index))
@@ -454,7 +455,7 @@ export function WorkOrdersKpiGrid({
               {...action("sla-vencido", "SLA vencido", slaVencido)}
             />
           ) : null}
-          <KpiStatCard
+          {!extra ? <KpiStatCard
             icon={CheckCircle2}
             {...tone("var(--tela-ok)", "var(--tela-ok-fundo)")}
             value={value(kpis.concluidas)}
@@ -462,10 +463,20 @@ export function WorkOrdersKpiGrid({
             hint="no total da lista"
             tag={degraded ? undefined : TAG_DONE}
             {...action("concluidas", "Concluídas", kpis.concluidas)}
-          />
+          /> : null}
         </>
       )}
     </div>
+    {extra && !skeleton ? (
+      <div className="pat-filtro-chip-bar">
+        {clickable ? (
+          <button type="button" className="pat-link" aria-pressed={pressed === "concluidas"} aria-label={`Concluídas: ${kpis.concluidas}${universe ? ` (${universe})` : ""} — filtrar a lista`} onClick={() => onFilter?.("concluidas")}>
+            Concluídas: {kpis.concluidas}
+          </button>
+        ) : <span>Concluídas: {value(kpis.concluidas)}</span>}
+      </div>
+    ) : null}
+    </>
   );
 }
 

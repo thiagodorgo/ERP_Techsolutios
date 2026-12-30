@@ -1,4 +1,3 @@
-import { ClipboardList } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
@@ -7,6 +6,7 @@ import { usePermissions } from "../../../providers/PermissionProvider";
 import { useAuth } from "../../../providers/AuthProvider";
 import { StaleDataBanner } from "../../../components/patterns/StaleDataBanner";
 import { StatePanel, StatePanelAction } from "../../../components/patterns/StatePanel";
+import { PageHeader } from "../../../components/patterns";
 import { WorkOrderActionBar } from "../components/WorkOrderActionBar";
 import { WorkOrderTabsShell } from "../components/WorkOrderTabsShell";
 import { AttachmentsTab } from "../components/tabs/AttachmentsTab";
@@ -94,8 +94,6 @@ export type WorkOrderDetailViewProps = {
   readonly embedded?: boolean;
 };
 
-const loadingPanel: CSSProperties = { padding: 40, textAlign: "center", color: "var(--tela-texto-3)" };
-
 export function WorkOrderDetailView({
   workOrder,
   timeline,
@@ -123,7 +121,7 @@ export function WorkOrderDetailView({
   const accessAllowed = canAccessTab(activeTabDef, permissions);
 
   if (loading && !workOrder) {
-    return <div data-state="loading" style={loadingPanel}>Carregando ordem de serviço…</div>;
+    return <div data-state="loading" className="ondas-workorderdetailpage-1" >Carregando ordem de serviço…</div>;
   }
   // Ciclo 2 (P5 — C3-A1/A2): os três estados sem OS usam a MESMA ficha da lista (`StatePanel`): sem permissão
   // (escudo) × não encontrada (prancheta de OS) × erro (alerta vermelho, borda #FECACA, role="alert") se distinguem
@@ -180,18 +178,12 @@ export function WorkOrderDetailView({
       ) : null}
 
       {/* page-header (§11 regra 4): título + subtítulo + ações à direita — persistente em qualquer aba */}
-      <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 18, flexWrap: "wrap", gap: 12 }}>
-        <div style={{ display: "flex", alignItems: "flex-start", gap: 14 }}>
-          <div style={{ width: 46, height: 46, borderRadius: 12, background: "var(--tela-info-fundo)", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--tela-info)", flexShrink: 0 }}><ClipboardList size={22} /></div>
-          <div>
-            <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: "-.3px" }}>{workOrder.code} · {workOrder.title}</div>
-            <div style={{ fontSize: 13, color: "var(--tela-texto-3)", marginTop: 3 }}>{[workOrder.customerName, workOrder.serviceAddress].filter(Boolean).join(" · ") || "Sem cliente/endereço informado"}</div>
-          </div>
-        </div>
-        {/* Ω3F-6b — a barra passa a gatilhar Cancelar/Duplicar/Imprimir: precisa do contexto de API
-            (chamadas reais) e das permissões do ator (gating das ações). */}
-        <WorkOrderActionBar workOrder={workOrder} activeTab={activeTab} context={context} permissions={permissions} onRefresh={onRefresh} />
-      </div>
+      <PageHeader
+        kicker="OPERAÇÃO"
+        title={`${workOrder.code} · ${workOrder.title}`}
+        subtitle={[workOrder.customerName, workOrder.serviceAddress].filter(Boolean).join(" · ") || "Sem cliente/endereço informado"}
+        actions={<WorkOrderActionBar workOrder={workOrder} activeTab={activeTab} context={context} permissions={permissions} onRefresh={onRefresh} />}
+      />
 
       <WorkOrderTabsShell tabs={visibleTabs()} activeTab={activeTab} accessAllowed={accessAllowed} onSelect={onSelectTab}>
         {/* Conteúdo por aba (C2: só abas acesas chegam aqui). Ω3F-3 acende "Financeiro"; as demais

@@ -5,12 +5,6 @@ import { History } from "lucide-react";
 import { listWorkOrderAuditLogs } from "../../work-orders.service";
 import type { WorkOrderAuditLog, WorkOrderAuditLogApiContext } from "../../audit-logs.types";
 
-// Ω3F-8a — aba "Logs" do Hub da OS: leitura da AUDITORIA filtrada pela OS. Cada linha responde
-// quem [actorName, ou "Sistema" quando nulo] · o quê [action humanizada em PT-BR] · quando [data-hora].
-// §11.2: mostra o NOME do autor, nunca o UUID. §7: loading / erro / vazio.
-
-const card: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14 };
-
 // Mapa action → rótulo PT-BR de negócio (acentuado, §11). Cobre as ações de OS conhecidas; ações
 // desconhecidas caem no humanizador (nunca o enum cru).
 const ACTION_LABELS: Readonly<Record<string, string>> = {
@@ -84,7 +78,7 @@ export function LogsTab({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <div style={{ ...card, padding: 20 }}>
+      <div className="ondas-logstab-1" >
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <div style={{ width: 38, height: 38, borderRadius: 10, background: "var(--tela-info-fundo)", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--tela-info)", flexShrink: 0 }}>
             <History size={19} aria-hidden />
@@ -97,18 +91,18 @@ export function LogsTab({
       </div>
 
       {error ? (
-        <div style={{ ...card, padding: "12px 16px", background: "var(--tela-perigo-fundo)", borderColor: "var(--tela-perigo-borda)", fontSize: 12.5, color: "var(--tela-perigo)" }}>{error}</div>
+        <div className="ondas-logstab-2" >{error}</div>
       ) : null}
 
       {loading ? (
-        <div style={{ ...card, padding: 20, fontSize: 13, color: "var(--tela-texto-4)" }}>Carregando registros de auditoria…</div>
+        <div className="ondas-logstab-3" >Carregando registros de auditoria…</div>
       ) : items.length === 0 ? (
-        <div style={{ ...card, padding: "28px 20px", textAlign: "center", borderStyle: "dashed" }}>
+        <div className="ondas-logstab-4" >
           <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--tela-texto)" }}>Nenhum registro de auditoria</div>
           <div style={{ fontSize: 12.5, color: "var(--tela-texto-4)", marginTop: 4 }}>As ações realizadas nesta ordem de serviço aparecerão aqui.</div>
         </div>
       ) : (
-        <div style={{ ...card, padding: 6 }}>
+        <div className="ondas-logstab-5" >
           <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
             {items.map((log, index) => (
               <li

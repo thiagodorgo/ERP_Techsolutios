@@ -12,17 +12,9 @@ import { WorkOrderYardAction } from "../ChangeWorkOrderYardModal";
 import { WorkOrderChecklistsPanel } from "../WorkOrderChecklistsPanel";
 import { WorkOrderRegistryLinksCard } from "../WorkOrderRegistryLinksCard";
 import type { WorkOrderDetail, WorkOrderEvent, WorkOrderPriority, WorkOrderStatus, WorkOrdersApiContext } from "../../work-orders.types";
-
-// Ω3F-1 — aba "Informações gerais" do Hub da OS. Migra INTEGRAL o corpo da página de detalhe viva
-// (status/cliente-endereço/cadastros vinculados/histórico/aprovação operacional) — não os componentes
-// órfãos que o plano citou (fid-analista D-A). Comportamento 1:1 com o detalhe anterior (anti-regressão).
-
-const card: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14 };
-const cellLabel: CSSProperties = { fontSize: 11.5, color: "var(--tela-texto-4)", fontWeight: 600, marginBottom: 4 };
 // Densidade da célula (§11): mesmo corpo do InfoCell — o conjunto de vistorias não abre um bloco novo,
 // ocupa a célula que já existia com o mesmo peso/tamanho de texto.
 const cellValue: CSSProperties = { fontSize: 14, fontWeight: 700, color: "var(--text-strong)" };
-const cellHint: CSSProperties = { fontSize: 11.5, color: "var(--tela-texto-4)", marginTop: 3, fontWeight: 600 };
 
 const STATUS_META: Record<WorkOrderStatus, { label: string; bg: string; color: string }> = {
   open: { label: "Aberta", bg: "var(--tela-neutro-fundo)", color: "var(--tela-texto-2)" },
@@ -50,8 +42,8 @@ export function fmtDate(iso?: string | null): string {
 function InfoCell({ label, value, valueColor }: { label: string; value: string; valueColor?: string }) {
   return (
     <div style={{ padding: 16 }}>
-      <div style={cellLabel}>{label}</div>
-      <div style={{ ...cellValue, color: valueColor ?? cellValue.color }}>{value}</div>
+      <div className="ondas-generalinfotab-1" >{label}</div>
+      <div className="ondas-generalinfotab-2" style={{ color: valueColor ?? cellValue.color }}>{value}</div>
     </div>
   );
 }
@@ -86,27 +78,27 @@ function ChecklistSetCell({ workOrder }: { workOrder: WorkOrderDetail }) {
 
   return (
     <div style={{ padding: 16 }}>
-      <div style={cellLabel}>Checklists</div>
+      <div className="ondas-generalinfotab-1" >Checklists</div>
       {links.length > 0 ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
           {links.map((link, index) => {
             const origem = getWorkOrderChecklistSourceLabel(link.source);
             return (
               <div key={getWorkOrderChecklistLinkKey(link, index)} style={{ display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" }}>
-                <span style={cellValue}>{getWorkOrderChecklistRoleLabel(link.role)}</span>
+                <span className="ondas-generalinfotab-3" >{getWorkOrderChecklistRoleLabel(link.role)}</span>
                 {origem ? <Chip tone={link.source === "resolved" ? "info" : "default"}>{origem}</Chip> : null}
-                {link.role ? null : <span style={{ ...cellHint, marginTop: 0 }}>Etapa não informada</span>}
+                {link.role ? null : <span className="ondas-generalinfotab-4" >Etapa não informada</span>}
               </div>
             );
           })}
         </div>
       ) : workOrder.checklistId ? (
         <>
-          <div style={cellValue}>Vinculado</div>
-          <div style={cellHint}>Etapa não informada</div>
+          <div className="ondas-generalinfotab-3" >Vinculado</div>
+          <div className="ondas-generalinfotab-5" >Etapa não informada</div>
         </>
       ) : (
-        <div style={cellValue}>—</div>
+        <div className="ondas-generalinfotab-3" >—</div>
       )}
     </div>
   );
@@ -143,11 +135,11 @@ export function GeneralInfoTab({
   const initials = (workOrder.customerName ?? "OS").slice(0, 2).toUpperCase();
 
   const infoCard = (
-        <div style={{ ...card, overflow: "hidden" }}>
+        <div className="ondas-generalinfotab-6" >
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr" }}>
             <div style={{ borderRight: "1px solid var(--tela-neutro-fundo)", borderBottom: "1px solid var(--tela-neutro-fundo)" }}>
               <div style={{ padding: 16 }}>
-                <div style={cellLabel}>Status</div>
+                <div className="ondas-generalinfotab-1" >Status</div>
                 <span style={{ fontSize: 12, fontWeight: 700, padding: "3px 10px", borderRadius: 99, background: sm.bg, color: sm.color }}>{sm.label}</span>
               </div>
             </div>
@@ -169,7 +161,7 @@ export function GeneralInfoTab({
   const restOfLeft = (
       <>
 
-        <div style={{ ...card, padding: 20 }}>
+        <div className="ondas-generalinfotab-7" >
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
             <div style={{ fontSize: 15, fontWeight: 800 }}>Cliente e endereço</div>
             {workOrder.serviceLatitude != null && workOrder.serviceLongitude != null ? (
@@ -190,7 +182,7 @@ export function GeneralInfoTab({
         <WorkOrderRegistryLinksCard workOrder={workOrder} />
 
         {/* timeline */}
-        <div style={{ ...card, padding: 20 }}>
+        <div className="ondas-generalinfotab-7" >
           <div style={{ fontSize: 15, fontWeight: 800, marginBottom: 14 }}>Histórico</div>
           {timelineUnavailable ? (
             <div data-state="error" style={{ fontSize: 12.5, color: "var(--tela-aviso)" }}>Histórico indisponível no momento.</div>
@@ -326,7 +318,7 @@ function ApprovalPanel({
   })();
 
   return (
-    <div style={{ ...card, padding: 20, alignSelf: "flex-start" }}>
+    <div className="ondas-generalinfotab-8" >
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 4 }}>
         <div style={{ fontSize: 15, fontWeight: 800 }}>Aprovação operacional</div>
         <span style={{ fontSize: 11, fontWeight: 700, padding: "3px 10px", borderRadius: 99, background: statusChip.bg, color: statusChip.color }}>{statusChip.text}</span>

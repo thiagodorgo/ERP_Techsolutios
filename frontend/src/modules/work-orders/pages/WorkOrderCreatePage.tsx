@@ -1,8 +1,8 @@
-import { ClipboardList } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { Alert } from "../../../components/ui";
+import { PageHeader } from "../../../components/patterns";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { runCreateWorkOrder, type CreateWorkOrderOutcome } from "../work-orders-create.handlers";
@@ -50,11 +50,7 @@ export function WorkOrderCreatePage() {
 
   return (
     <section className="page-stack work-orders-page work-order-create">
-      <header className="page-heading">
-        <span>Ordens de Serviço</span>
-        <h1><ClipboardList size={24} /> Inserir chamado</h1>
-        <p>Crie a ordem de serviço para despachar e acompanhar no mapa.</p>
-      </header>
+      <PageHeader kicker="OPERAÇÃO" title="Inserir chamado" subtitle="Crie a ordem de serviço para despachar e acompanhar no mapa." />
       {error ? (
         <div role="alert" data-state="error">
           <Alert title="Não foi possível salvar a OS" tone="danger">{error}</Alert>

@@ -13,18 +13,6 @@ import { duplicateWorkOrder } from "../work-orders.service";
 import type { WorkOrdersApiContext } from "../work-orders.types";
 import { WorkOrderYardField } from "./WorkOrderForm";
 
-// Ω3F-6b — duplicar a OS (contrato Ω3F-6a: POST /work-orders/:id/duplicate → 201 com a OS nova).
-// C2 (J-Ω3F-6A): NÃO existe "copiar orçamento" aqui — a cópia nasce SEM os valores/preço congelado da
-// original (invariante do domínio: preço congelado não se herda). Só comentários e checklist são copiáveis,
-// ambos desmarcados por padrão. A nota abaixo diz isso ao gestor em PT-BR de negócio, antes de ele clicar.
-
-const introStyle: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", marginBottom: 14 };
-// Janela em paisagem: pátio, o que copiar e o aviso lado a lado; a tela estreita quebra as colunas.
-const columnsStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 250px), 1fr))", gap: "var(--space-16)", alignItems: "start" };
-const legendStyle: CSSProperties = { fontSize: 12.5, fontWeight: 700, color: "var(--tela-texto)", marginBottom: 8 };
-const noteStyle: CSSProperties = { margin: 0, padding: "10px 13px", background: "var(--surface-panel-muted)", border: "1px solid var(--tela-fio)", borderRadius: 9, fontSize: 12.5, color: "var(--tela-texto-2)" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 10, paddingTop: 8, position: "sticky", bottom: 0, background: "var(--surface-panel)" };
-
 // Idempotência do duplo-clique: um id por ABERTURA do modal. O backend devolve 409 no replay, então dois
 // cliques no mesmo modal nunca viram duas OS.
 function newClientActionId(): string {
@@ -127,11 +115,11 @@ export function DuplicateWorkOrderModal({
           </Alert>
         ) : null}
 
-        <p style={introStyle}>
+        <p className="ondas-duplicateworkordermodal-1" >
           Uma nova ordem de serviço será criada a partir da {workOrderCode}, com protocolo próprio.
         </p>
 
-        <div style={columnsStyle}>
+        <div className="ondas-duplicateworkordermodal-2" >
           <div style={{ display: "grid", gap: "var(--space-12)" }}>
             <WorkOrderYardField yard={yard} id="duplicate-work-order-yard" error={yard.yardId ? null : yardError} />
             {!catalog.loading && declared === null ? (
@@ -154,7 +142,7 @@ export function DuplicateWorkOrderModal({
           </div>
 
           <fieldset style={{ border: "none", padding: 0, margin: 0 }}>
-            <legend style={legendStyle}>O que copiar junto</legend>
+            <legend className="ondas-duplicateworkordermodal-3" >O que copiar junto</legend>
             <Checkbox
               label="Copiar comentários"
               checked={copyComments}
@@ -167,13 +155,13 @@ export function DuplicateWorkOrderModal({
             />
           </fieldset>
 
-          <p style={noteStyle}>
+          <p className="ondas-duplicateworkordermodal-4" >
             A nova ordem nasce sem os valores financeiros e sem o orçamento da original: preços são
             congelados no lançamento e não passam para a cópia. Lance os valores da nova ordem quando ela abrir.
           </p>
         </div>
 
-        <footer style={footerStyle}>
+        <footer className="ondas-duplicateworkordermodal-5" >
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Voltar
           </Button>

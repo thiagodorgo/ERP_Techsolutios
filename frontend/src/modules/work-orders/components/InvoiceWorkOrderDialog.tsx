@@ -13,16 +13,7 @@ import { createInvoiceSubmitter, formatMoney, type InvoiceOutcome } from "../wor
 // A tela não soma: no 1º faturamento mostra o `totalAmount` do servidor; no complementar, diz que o servidor calcula.
 
 export type InvoiceShown = { readonly amount: number | null; readonly count: number };
-
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-const bodyStyle: CSSProperties = { display: "grid", gap: "var(--space-12)", maxHeight: "min(64vh, 560px)", overflowY: "auto", paddingRight: "var(--space-4)" };
-const sectionTitleStyle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)", fontWeight: 800, color: "var(--text-secondary)", textTransform: "uppercase", letterSpacing: ".04em" };
-const summaryStyle: CSSProperties = { margin: "0 0 var(--space-12)", fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const statusStyle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
 const listStyle: CSSProperties = { listStyle: "none", margin: 0, padding: 0, display: "grid", gap: "var(--space-4)" };
-const rowStyle: CSSProperties = { display: "flex", justifyContent: "space-between", gap: "var(--space-12)", fontSize: "var(--text-sm)" };
-const moneyStyle: CSSProperties = { fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
-const totalStyle: CSSProperties = { ...rowStyle, paddingTop: "var(--space-8)", borderTop: "1px solid var(--border-subtle)", fontWeight: 800 };
 const touchTarget: CSSProperties = { minHeight: 44 };
 
 export function InvoiceWorkOrderDialog({
@@ -90,9 +81,9 @@ export function InvoiceWorkOrderDialog({
   return (
     <Modal title="Faturar ordem de serviço" open onClose={saving ? () => undefined : onClose}>
       <form onSubmit={handleSubmit} noValidate>
-        {subtitle ? <p style={summaryStyle}>{subtitle}</p> : null}
+        {subtitle ? <p className="ondas-invoiceworkorderdialog-1" >{subtitle}</p> : null}
 
-        <div style={bodyStyle}>
+        <div className="ondas-invoiceworkorderdialog-2" >
           <Alert title="Será criado um título a receber." tone="info">
             Faturar cria um título a receber para o cliente desta OS. Os itens faturados não podem mais ser editados nem excluídos.
           </Alert>
@@ -105,23 +96,23 @@ export function InvoiceWorkOrderDialog({
             </div>
           ) : null}
 
-          <h3 style={sectionTitleStyle}>Itens a faturar</h3>
-          <ul style={listStyle}>
+          <h3 className="ondas-invoiceworkorderdialog-3" >Itens a faturar</h3>
+          <ul className="ondas-invoiceworkorderdialog-4" >
             {pendingItems.map((item) => (
-              <li key={item.id} style={rowStyle}>
+              <li key={item.id} className="ondas-invoiceworkorderdialog-5" >
                 <span>{item.description}</span>
-                <span style={moneyStyle}>{formatMoney(item.totalAmount, item.currency)}</span>
+                <span className="ondas-invoiceworkorderdialog-6" >{formatMoney(item.totalAmount, item.currency)}</span>
               </li>
             ))}
           </ul>
 
           {originalAmount !== null ? (
-            <div style={totalStyle}>
+            <div className="ondas-invoiceworkorderdialog-7" >
               <span>Valor do título</span>
-              <span style={moneyStyle}>{formatMoney(originalAmount, currency)}</span>
+              <span className="ondas-invoiceworkorderdialog-6" >{formatMoney(originalAmount, currency)}</span>
             </div>
           ) : (
-            <p style={statusStyle}>O valor do título é a soma destes itens, calculada pelo servidor no faturamento.</p>
+            <p className="ondas-invoiceworkorderdialog-8" >O valor do título é a soma destes itens, calculada pelo servidor no faturamento.</p>
           )}
 
           <Input
@@ -135,7 +126,7 @@ export function InvoiceWorkOrderDialog({
           />
         </div>
 
-        <footer style={footerStyle}>
+        <footer className="ondas-invoiceworkorderdialog-9" >
           <Button type="button" variant="ghost" style={touchTarget} onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

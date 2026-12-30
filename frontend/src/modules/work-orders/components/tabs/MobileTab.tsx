@@ -7,16 +7,6 @@ import { formatDispatchDate, getDispatchStatusLabel } from "../../../operations/
 import type { DispatchListItem } from "../../../operations/dispatches/dispatches.types";
 import type { WorkOrderDetail, WorkOrdersApiContext } from "../../work-orders.types";
 
-// Ω3F-7b — aba "Mobile" do Hub da OS. Reúne o que veio do app de campo:
-//  1) Timeline das etapas do despacho vinculado à OS (enviado→aceito→iniciado→origem→destino) com data-hora;
-//  2) Mapa de posição por etapa — DIFERIDO para a Junta de Mapas (marcador abaixo);
-//  3) Preview do checklist congelado (checklistSnapshot) preenchido no app.
-// Estados §7: loading/erro/vazio honesto. PT-BR acentuado; sem UUID/termo técnico cru na UI (§11).
-
-const card: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14 };
-const sectionTitle: CSSProperties = { fontSize: 15, fontWeight: 800, color: "var(--text-strong)" };
-const sectionSub: CSSProperties = { fontSize: 12.5, color: "var(--tela-texto-3)", marginTop: 3 };
-
 type LoadState =
   | { readonly status: "loading" }
   | { readonly status: "error" }
@@ -123,12 +113,12 @@ export function MobileTab({
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       {/* --- Timeline das etapas do despacho --- */}
-      <div style={{ ...card, padding: 20 }}>
+      <div className="ondas-mobiletab-1" >
         <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
           <Smartphone size={18} aria-hidden style={{ color: "var(--tela-info)" }} />
-          <div style={sectionTitle}>Acompanhamento no app</div>
+          <div className="ondas-mobiletab-2" >Acompanhamento no app</div>
         </div>
-        <div style={sectionSub}>Etapas registradas pelo técnico no app de campo, na ordem em que aconteceram.</div>
+        <div className="ondas-mobiletab-3" >Etapas registradas pelo técnico no app de campo, na ordem em que aconteceram.</div>
 
         {state.status === "loading" ? (
           <div style={{ marginTop: 16, fontSize: 13, color: "var(--tela-texto-4)" }}>Carregando etapas do despacho…</div>
@@ -153,12 +143,12 @@ export function MobileTab({
           P-Ω3F7B-MAPA-ETAPA. */}
 
       {/* --- Preview do checklist congelado --- */}
-      <div style={{ ...card, padding: 20 }}>
+      <div className="ondas-mobiletab-1" >
         <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
           <ListChecks size={18} aria-hidden style={{ color: "var(--tela-info)" }} />
-          <div style={sectionTitle}>Checklist do atendimento</div>
+          <div className="ondas-mobiletab-2" >Checklist do atendimento</div>
         </div>
-        <div style={sectionSub}>Molde preenchido pelo técnico no app, congelado no momento do atendimento.</div>
+        <div className="ondas-mobiletab-3" >Molde preenchido pelo técnico no app, congelado no momento do atendimento.</div>
 
         {!checklist || checklist.rows.length === 0 ? (
           <div style={{ marginTop: 16, padding: "24px 20px", textAlign: "center", border: "1px dashed var(--tela-fio)", borderRadius: 12 }}>

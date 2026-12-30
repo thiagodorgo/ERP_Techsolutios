@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
+import { StatePanel } from "../../../components/patterns";
 
 import type { WorkOrderTabDef, WorkOrderTabSlug } from "../tabs.config";
 
@@ -55,10 +56,7 @@ export function WorkOrderTabsShell({
         {accessAllowed ? (
           children
         ) : (
-          <div style={{ background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14, padding: 40, textAlign: "center" }}>
-            <div style={{ fontSize: 15, fontWeight: 800, color: "var(--text-strong)" }}>Acesso não permitido</div>
-            <div style={{ fontSize: 13, color: "var(--tela-texto-3)", marginTop: 6 }}>Você não tem permissão para ver esta seção da ordem de serviço.</div>
-          </div>
+          <StatePanel tone="forbidden" title="Acesso não permitido" detail="Você não tem permissão para ver esta seção da ordem de serviço." />
         )}
       </div>
     </div>

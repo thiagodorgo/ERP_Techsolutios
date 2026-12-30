@@ -12,18 +12,7 @@ import type { WorkOrderComment, WorkOrderCommentApiContext, WorkOrderCommentTag 
 import { listTagsFromApi } from "../../../registry/tags/tags.service";
 import type { TagItem } from "../../../registry/tags/tags.types";
 import { ApiError } from "../../../../services/api/client";
-
-// Ω3F-5b — aba "Comentários" do Hub da OS (espelho do FinancialTab). Lista os comentários da OS em
-// ordem cronológica (autor, mensagem, chips de etiquetas coloridas, selo "editado", data). Novo
-// comentário (textarea + picker de etiquetas multi-seleção → tag_ids) gated por work_orders:comment.
-// Editar/excluir gated por autoria (currentUserId === autor) OU work_orders:update. Estados §7:
-// loading/erro/vazio. "Acesso não permitido" fica no shell.
-
-const card: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14 };
 const textarea: CSSProperties = { width: "100%", padding: "10px 12px", border: "1px solid var(--tela-fio-forte)", borderRadius: 10, fontSize: 13, fontFamily: "inherit", boxSizing: "border-box", resize: "vertical", minHeight: 74 };
-const primaryBtn: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 7, padding: "9px 15px", background: "var(--tela-acao)", border: "none", borderRadius: 10, fontSize: 13, fontWeight: 700, color: "var(--tela-sobre-cor)", cursor: "pointer", fontFamily: "inherit" };
-const ghostBtn: CSSProperties = { ...primaryBtn, background: "var(--surface-panel)", color: "var(--tela-texto-2)", border: "1px solid var(--tela-fio)" };
-const iconBtn: CSSProperties = { display: "inline-flex", alignItems: "center", justifyContent: "center", width: 32, height: 32, borderRadius: 8, border: "1px solid var(--tela-fio)", background: "var(--surface-panel)", color: "var(--tela-texto-2)", cursor: "pointer" };
 
 // Cor de texto legível sobre o fundo da etiqueta (luminância relativa; fallback #0F172A).
 function readableTextColor(hex: string | null): string {
@@ -199,21 +188,21 @@ export function CommentsTab({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <div style={{ ...card, padding: 20 }}>
+      <div className="ondas-commentstab-1" >
         <div style={{ fontSize: 15, fontWeight: 800 }}>Comentários</div>
         <div style={{ fontSize: 12.5, color: "var(--tela-texto-3)", marginTop: 3 }}>Anotações internas da equipe sobre esta ordem de serviço, com etiquetas para organização.</div>
 
         {canComment ? (
           <div style={{ marginTop: 16, padding: 14, border: "1px solid var(--tela-fio)", borderRadius: 12, background: "var(--surface-panel-muted)" }}>
             <textarea
-              style={textarea}
+              className="ondas-commentstab-2"
               value={message}
               placeholder="Escreva um comentário…"
               onChange={(e) => setMessage(e.target.value)}
             />
 
             <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
-              <button type="button" style={ghostBtn} disabled={busy} onClick={() => void openTagPicker()}>
+              <button type="button" className="ondas-commentstab-3"  disabled={busy} onClick={() => void openTagPicker()}>
                 {tagPickerOpen ? "Ocultar etiquetas" : "Adicionar etiquetas"}
               </button>
               {selectedTagIds.length > 0 ? (
@@ -252,7 +241,7 @@ export function CommentsTab({
             ) : null}
 
             <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-              <button type="button" style={primaryBtn} disabled={busy} onClick={() => void submit()}>
+              <button type="button" className="ondas-commentstab-4"  disabled={busy} onClick={() => void submit()}>
                 <MessageSquarePlus size={16} aria-hidden /> Comentar
               </button>
             </div>
@@ -265,13 +254,13 @@ export function CommentsTab({
       </div>
 
       {error ? (
-        <div style={{ ...card, padding: "12px 16px", background: "var(--tela-perigo-fundo)", borderColor: "var(--tela-perigo-borda)", fontSize: 12.5, color: "var(--tela-perigo)" }}>{error}</div>
+        <div className="ondas-commentstab-5" >{error}</div>
       ) : null}
 
       {loading ? (
-        <div style={{ ...card, padding: 20, fontSize: 13, color: "var(--tela-texto-4)" }}>Carregando comentários…</div>
+        <div className="ondas-commentstab-6" >Carregando comentários…</div>
       ) : items.length === 0 ? (
-        <div style={{ ...card, padding: "28px 20px", textAlign: "center", borderStyle: "dashed" }}>
+        <div className="ondas-commentstab-7" >
           <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--tela-texto)" }}>Nenhum comentário ainda</div>
           <div style={{ fontSize: 12.5, color: "var(--tela-texto-4)", marginTop: 4 }}>Registre a primeira anotação da equipe sobre esta ordem de serviço.</div>
         </div>
@@ -280,7 +269,7 @@ export function CommentsTab({
           const editing = editingId === comment.id;
           const moderate = canModerate(comment);
           return (
-            <div key={comment.id} style={{ ...card, padding: 16 }}>
+            <div key={comment.id} className="ondas-commentstab-8" >
               <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
                 <div style={{ fontSize: 12.5, color: "var(--tela-texto-3)" }}>
                   {/* §11.2 — NOME do autor (resolvido no backend). O UUID (authorUserId) só governa o
@@ -291,18 +280,18 @@ export function CommentsTab({
                 </div>
                 {moderate && !editing ? (
                   <div style={{ display: "inline-flex", gap: 6 }}>
-                    <button type="button" style={iconBtn} disabled={busy} onClick={() => startEdit(comment)} aria-label="Editar comentário"><Pencil size={15} /></button>
-                    <button type="button" style={{ ...iconBtn, color: "var(--tela-perigo-marca)" }} disabled={busy} onClick={() => void remove(comment)} aria-label="Excluir comentário"><Trash2 size={15} /></button>
+                    <button type="button" className="ondas-commentstab-9"  disabled={busy} onClick={() => startEdit(comment)} aria-label="Editar comentário"><Pencil size={15} /></button>
+                    <button type="button" className="ondas-commentstab-10"  disabled={busy} onClick={() => void remove(comment)} aria-label="Excluir comentário"><Trash2 size={15} /></button>
                   </div>
                 ) : null}
               </div>
 
               {editing ? (
                 <div style={{ marginTop: 10 }}>
-                  <textarea style={textarea} value={editMessage} onChange={(e) => setEditMessage(e.target.value)} />
+                  <textarea className="ondas-commentstab-2"  value={editMessage} onChange={(e) => setEditMessage(e.target.value)} />
                   <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-                    <button type="button" style={primaryBtn} disabled={busy} onClick={() => void saveEdit(comment)}>Salvar</button>
-                    <button type="button" style={ghostBtn} disabled={busy} onClick={() => setEditingId(null)}>Cancelar</button>
+                    <button type="button" className="ondas-commentstab-4"  disabled={busy} onClick={() => void saveEdit(comment)}>Salvar</button>
+                    <button type="button" className="ondas-commentstab-3"  disabled={busy} onClick={() => setEditingId(null)}>Cancelar</button>
                   </div>
                 </div>
               ) : (

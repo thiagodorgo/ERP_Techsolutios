@@ -23,19 +23,8 @@ import type {
   ServiceQuotesApiContext,
 } from "../../../registry/service-quotes/service-quotes.types";
 import { ApiError } from "../../../../services/api/client";
-
-// Ω3F-4c — aba "Orçamento" do Hub da OS (espelho do FinancialTab). Lista os orçamentos DA OS (filtro por
-// work_order_id), cada um com número/situação/validade/total (do BACKEND, o front nunca soma) e suas
-// linhas. Ações gated: Analisar (draft + service_quotes:approve), Completar dados e Compartilhar
-// (service_quotes:update → link). Estados §7: loading/erro/vazio. "Acesso não permitido" fica no shell.
-// B-ORCAMENTO-COMPLETO — a decisão (aprovar ou recusar) mora na janela única `ServiceQuoteApproveDialog`; completar os dados,
-// na `ServiceQuoteFormModal`. A aba só abre as janelas.
-
-const card: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14 };
 const th: CSSProperties = { fontSize: 11.5, color: "var(--tela-texto-4)", fontWeight: 700, textAlign: "left", padding: "8px 12px", textTransform: "uppercase", letterSpacing: ".3px" };
 const td: CSSProperties = { fontSize: 12.5, color: "var(--text-strong)", padding: "9px 12px", borderTop: "1px solid var(--tela-neutro-fundo)", verticalAlign: "middle" };
-const primaryBtn: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 7, padding: "8px 14px", background: "var(--tela-acao)", border: "none", borderRadius: 10, fontSize: 12.5, fontWeight: 700, color: "var(--tela-sobre-cor)", cursor: "pointer", fontFamily: "inherit" };
-const ghostBtn: CSSProperties = { ...primaryBtn, background: "var(--surface-panel)", color: "var(--tela-info)", border: "1px solid var(--tela-info-borda)" };
 
 const TONE_STYLE: Record<string, { color: string; background: string }> = {
   info: { color: "var(--tela-info)", background: "var(--tela-info-fundo)" },
@@ -137,27 +126,27 @@ export function QuoteTab({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <div style={{ ...card, padding: 20 }}>
+      <div className="ondas-quotetab-1" >
         <div style={{ fontSize: 15, fontWeight: 800 }}>Orçamentos da OS</div>
         <div style={{ fontSize: 12.5, color: "var(--tela-texto-3)", marginTop: 3 }}>Documentos de preço congelado vinculados a esta ordem de serviço.</div>
       </div>
 
       {error ? (
-        <div style={{ ...card, padding: "12px 16px", background: "var(--tela-perigo-fundo)", borderColor: "var(--tela-perigo-borda)", fontSize: 12.5, color: "var(--tela-perigo)" }}>{error}</div>
+        <div className="ondas-quotetab-2" >{error}</div>
       ) : null}
 
       {actionError ? (
-        <div style={{ ...card, padding: "12px 16px", background: "var(--tela-perigo-fundo)", borderColor: "var(--tela-perigo-borda)", fontSize: 12.5, color: "var(--tela-perigo)" }}>{actionError}</div>
+        <div className="ondas-quotetab-2" >{actionError}</div>
       ) : null}
 
       {actionNotice ? (
-        <div role="status" style={{ ...card, padding: "12px 16px", background: "var(--tela-info-fundo)", borderColor: "var(--tela-info-borda)", fontSize: 12.5, color: "var(--tela-info-forte)" }}>{actionNotice}</div>
+        <div role="status" className="ondas-quotetab-3" >{actionNotice}</div>
       ) : null}
 
       {loading ? (
-        <div style={{ ...card, padding: 20, fontSize: 13, color: "var(--tela-texto-4)" }}>Carregando orçamentos…</div>
+        <div className="ondas-quotetab-4" >Carregando orçamentos…</div>
       ) : !quotes || quotes.length === 0 ? (
-        <div style={{ ...card, padding: "28px 20px", textAlign: "center", borderStyle: "dashed" }}>
+        <div className="ondas-quotetab-5" >
           <div style={{ fontSize: 13.5, fontWeight: 700, color: "var(--tela-texto)" }}>Nenhum orçamento para esta OS</div>
           <div style={{ fontSize: 12.5, color: "var(--tela-texto-4)", marginTop: 4 }}>Crie um orçamento e vincule-o a esta ordem de serviço para vê-lo aqui.</div>
         </div>
@@ -246,7 +235,7 @@ export function QuoteCard({
   const [copied, setCopied] = useState(false);
 
   return (
-    <div style={{ ...card, padding: 18 }}>
+    <div className="ondas-quotetab-6" >
       <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
         <div>
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -271,29 +260,29 @@ export function QuoteCard({
           <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 520 }}>
             <thead>
               <tr>
-                <th style={th}>Descrição</th>
-                <th style={{ ...th, textAlign: "right" }}>Qtd</th>
-                <th style={{ ...th, textAlign: "right" }}>Valor unit.</th>
-                <th style={{ ...th, textAlign: "right" }}>Total</th>
+                <th className="ondas-quotetab-7" >Descrição</th>
+                <th className="ondas-quotetab-8" >Qtd</th>
+                <th className="ondas-quotetab-8" >Valor unit.</th>
+                <th className="ondas-quotetab-8" >Total</th>
               </tr>
             </thead>
             <tbody>
               {lineItems.map((item) => (
                 <tr key={item.id}>
-                  <td style={td}>
+                  <td className="ondas-quotetab-9" >
                     <div style={{ fontWeight: 600 }}>{item.description}</div>
                     {item.notes ? <div style={{ fontSize: 11, color: "var(--tela-texto-4)", marginTop: 2 }}>{item.notes}</div> : null}
                   </td>
-                  <td style={{ ...td, textAlign: "right" }}>{item.quantity}</td>
-                  <td style={{ ...td, textAlign: "right" }}>{formatMoney(item.unitAmount, item.currency)}</td>
-                  <td style={{ ...td, textAlign: "right", fontWeight: 700 }}>{formatMoney(item.totalAmount, item.currency)}</td>
+                  <td className="ondas-quotetab-10" >{item.quantity}</td>
+                  <td className="ondas-quotetab-10" >{formatMoney(item.unitAmount, item.currency)}</td>
+                  <td className="ondas-quotetab-11" >{formatMoney(item.totalAmount, item.currency)}</td>
                 </tr>
               ))}
             </tbody>
             <tfoot>
               <tr>
-                <td style={{ ...td, fontWeight: 800 }} colSpan={3}>Total do orçamento</td>
-                <td style={{ ...td, textAlign: "right", fontWeight: 800 }}>{formatMoney(items?.totalAmount ?? 0, items?.currency ?? quote.frozenCurrency)}</td>
+                <td className="ondas-quotetab-12"  colSpan={3}>Total do orçamento</td>
+                <td className="ondas-quotetab-13" >{formatMoney(items?.totalAmount ?? 0, items?.currency ?? quote.frozenCurrency)}</td>
               </tr>
             </tfoot>
           </table>
@@ -315,7 +304,7 @@ export function QuoteCard({
             <input readOnly value={sharePath} style={{ flex: 1, minWidth: 220, padding: "8px 10px", border: "1px solid var(--tela-fio-forte)", borderRadius: 8, fontSize: 12.5, fontFamily: "inherit" }} />
             <button
               type="button"
-              style={ghostBtn}
+              className="ondas-quotetab-14"
               onClick={() => {
                 if (typeof navigator !== "undefined" && navigator.clipboard) {
                   void navigator.clipboard.writeText(sharePath);
@@ -333,22 +322,22 @@ export function QuoteCard({
       {!draft || canApprove || canUpdate ? (
         <div style={{ display: "flex", gap: 8, marginTop: 14, flexWrap: "wrap" }}>
           {draft && canApprove ? (
-            <button type="button" style={primaryBtn} disabled={busy} onClick={() => onOpen("decide")}>
+            <button type="button" className="ondas-quotetab-15"  disabled={busy} onClick={() => onOpen("decide")}>
               <ClipboardCheck size={15} aria-hidden /> Analisar
             </button>
           ) : null}
           {incomplete && canUpdate ? (
-            <button type="button" style={ghostBtn} disabled={busy} onClick={() => onOpen("complete")}>
+            <button type="button" className="ondas-quotetab-14"  disabled={busy} onClick={() => onOpen("complete")}>
               <Pencil size={15} aria-hidden /> Completar dados
             </button>
           ) : null}
           {!draft ? (
-            <button type="button" style={ghostBtn} disabled={busy} onClick={() => onOpen("decide")}>
+            <button type="button" className="ondas-quotetab-14"  disabled={busy} onClick={() => onOpen("decide")}>
               <Eye size={15} aria-hidden /> Ver
             </button>
           ) : null}
           {canUpdate ? (
-            <button type="button" style={ghostBtn} disabled={busy} onClick={onShare}>
+            <button type="button" className="ondas-quotetab-14"  disabled={busy} onClick={onShare}>
               <Share2 size={15} aria-hidden /> Compartilhar
             </button>
           ) : null}

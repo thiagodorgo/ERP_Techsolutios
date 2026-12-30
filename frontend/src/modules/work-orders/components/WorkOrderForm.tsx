@@ -104,13 +104,11 @@ const initialState: FormState = {
   detailDescription: "",
 };
 
-const linkRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)" };
-
 // Seletor de vínculo + botão "+ Novo" (cadastro rápido). O rótulo visível é "+ Novo";
 // o aria-label descreve a ação completa para leitores de tela (B2 / a11y).
 function QuickCreateField({ children, ariaLabel, onNew, canCreate }: { readonly children: ReactNode; readonly ariaLabel: string; readonly onNew: () => void; readonly canCreate: boolean }) {
   return (
-    <div style={linkRowStyle}>
+    <div className="ondas-workorderform-1" >
       <div style={{ flex: 1, minWidth: 0 }}>{children}</div>
       {canCreate ? (
         <Button type="button" variant="secondary" size="sm" aria-label={ariaLabel} onClick={onNew}>
