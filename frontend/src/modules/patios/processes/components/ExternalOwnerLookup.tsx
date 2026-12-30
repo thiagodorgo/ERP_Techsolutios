@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { DenseTable, type DenseColumn, type DenseListSort } from "../../../../components/dense-list";
 import { StaleDataBanner } from "../../../../components/patterns";
@@ -58,7 +58,8 @@ function quotaText(quotaLoad: OwnerQuotaLoad): string | null {
 
 export function ExternalOwnerLookup({ context, processId, plate, hasOwner, peopleStale, onApplied }: Props) {
   const lookup = useExternalOwnerLookup(context, processId, !hasOwner, onApplied);
-  const [confirming, setConfirming] = useState(false);
+  const [plateToConfirm, setPlateToConfirm] = useState<string | null>(null);
+  useEffect(() => { setPlateToConfirm(null); }, [hasOwner, plate]);
   const block = blockReason(plate, lookup.quotaLoad, peopleStale);
   const quota = quotaText(lookup.quotaLoad);
   const denied = lookup.state === "sem_acesso";
@@ -68,7 +69,7 @@ export function ExternalOwnerLookup({ context, processId, plate, hasOwner, peopl
   return <section className="page-stack" aria-label="Consulta externa do proprietário">
     {!hasOwner ? <div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--space-8)", alignItems: "center" }}>
-        <Button type="button" variant="secondary" disabled={block !== null || lookup.consulting} onClick={() => setConfirming(true)}>{lookup.consulting ? "Consultando…" : "Buscar na base externa"}</Button>
+        <Button type="button" variant="secondary" disabled={block !== null || lookup.consulting} onClick={() => setPlateToConfirm(plate ?? null)}>{lookup.consulting ? "Consultando…" : "Buscar na base externa"}</Button>
         {quota && block === null ? <span>{quota}</span> : null}
         {lookup.quotaLoad.status === "error" ? <Button type="button" variant="ghost" onClick={lookup.reload}>Tentar novamente</Button> : null}
       </div>
@@ -86,11 +87,11 @@ export function ExternalOwnerLookup({ context, processId, plate, hasOwner, peopl
       {lookup.state === "pronto" && lookup.items.length > 0 ? <History items={lookup.items} hasMore={lookup.hasMore} /> : null}
     </div>
 
-    {confirming && !hasOwner ? <Modal title="Confirmar consulta paga" open size="lg" onClose={() => setConfirming(false)}>
+    {plateToConfirm !== null && plateToConfirm === plate && !hasOwner ? <Modal title="Confirmar consulta paga" open size="lg" onClose={() => setPlateToConfirm(null)}>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "var(--space-16)" }}>
         <div>
           <strong>O que acontece</strong>
-          <p>O sistema pergunta à base externa quem é o proprietário da placa <strong>{plate}</strong>. Se achar, cria ou completa a pessoa e a registra como proprietário, sem apagar nada que já está escrito. A consulta fica registrada com data e quem fez.</p>
+          <p>O sistema pergunta à base externa quem é o proprietário da placa <strong>{plateToConfirm}</strong>. Se achar, cria ou completa a pessoa e a registra como proprietário, sem apagar nada que já está escrito. A consulta fica registrada com data e quem fez.</p>
         </div>
         <div>
           <strong>Seu saldo</strong>
@@ -99,8 +100,8 @@ export function ExternalOwnerLookup({ context, processId, plate, hasOwner, peopl
         </div>
       </div>
       <div style={{ display: "flex", gap: "var(--space-8)", justifyContent: "flex-end" }}>
-        <Button type="button" variant="secondary" onClick={() => setConfirming(false)}>Cancelar</Button>
-        <Button type="button" disabled={block !== null || lookup.consulting} onClick={() => { setConfirming(false); void lookup.consult(); }}>Confirmar consulta</Button>
+        <Button type="button" variant="secondary" onClick={() => setPlateToConfirm(null)}>Cancelar</Button>
+        <Button type="button" disabled={block !== null || lookup.consulting} onClick={() => { setPlateToConfirm(null); void lookup.consult(); }}>Confirmar consulta</Button>
       </div>
     </Modal> : null}
   </section>;

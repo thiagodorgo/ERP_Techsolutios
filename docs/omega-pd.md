@@ -2618,3 +2618,15 @@ secreta e não casa nenhum dos dois padrões, então é recusada como `api_token
 **Decisão:** mantém-se o padrão do plano (E1.4, item 3). O prefixo é usado para conferir o AMBIENTE da credencial antes de gravá-la,
 não para provar que ela é válida: a validade só se prova na chamada ao Stripe, que este bloco não faz. Reabrir se o Stripe publicar
 formato oficial ou se uma chave legítima for recusada.
+
+## PD-M01-13-CONSULTA-PLACA — consulta de veículo e proprietário por placa
+
+A integração usa a CheckTudo, a mesma base consultada pelo sistema legado. Um adaptador atende às duas consultas manuais. O ERP só habilita a saída quando `VEHICLE_REGISTRY_ENABLED` está ligada e a configuração está completa. Com a flag desligada, a consulta fica indisponível antes da reserva de cota.
+
+**Fontes do estudo de 20/12/2026**
+
+1. `pagInicial_Patio.php` (fluxo de consulta de placa) e `gravarConsultaBIN.php` (registro da consulta) documentam o uso da CheckTudo no legado. A ficha de integração da M01-13a2 registra os formatos de proprietário e veículo e a renovação de sessão.
+2. O ensaio de comunicação de 20/12 recebeu HTTP 401 com uma sessão vencida e HTTP 400 no login sem credenciais. A API respondeu, sem executar uma consulta cobrada. Os testes do ERP usam dados sintéticos e servidor local para validar sucesso, renovação, erro e tempo limite. [Testes do adaptador](../tests/parties/external-lookup-checktudo-http.test.ts)
+3. A documentação pública da Infosimples descreve o serviço Senatran e seu formato. A ficha do legado identificou a Infosimples em um script de teste. A integração operacional medida usava a CheckTudo. [Serviço Senatran da Infosimples](https://infosimples.com/consultas/senatran-meus-veiculos-info/)
+
+O retorno de ausência da CheckTudo segue provisório e é recusado quando o formato não corresponde à ficha. O portão de ativação exige confirmação do contrato e da credencial de integração pelo fornecedor, provisionamento no cofre, revisão unânime de duas cadeiras, conferência do custo e do retorno de ausência com a consulta de prova e autorização final do dono.
