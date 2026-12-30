@@ -267,9 +267,8 @@ export function BlockForbidden({ children }: { readonly children: ReactNode }) {
 }
 
 export function BlockEmpty({ children, state = "empty" }: { readonly children: ReactNode; readonly state?: "empty" | "error" }) {
-  return (
-    <StatePanel embedded tone={state} title={state === "error" ? "Não foi possível carregar" : "Nenhum registro"} detail={children} />
-  );
+  if (state === "error") return <StatePanel embedded tone="error" title="Não foi possível carregar" detail={children} />;
+  return <StatePanel embedded tone="empty" title="Nenhum registro" detail={children} />;
 }
 
 /** Linhas-esqueleto de uma tabela de bloco (carregando, sem número). */
@@ -1114,7 +1113,7 @@ export const queueWorkOrderId = (item: CriticalQueueItem) => (item.kind === "os_
 export const criticalRowKey = (order: Pick<DashboardCriticalOrder, "code">) => `crit:${order.code}`;
 
 /** As linhas da fila crítica. `compacta` (A, meia largura): AGENDA · OS e cliente · SITUAÇÃO. `larga` (B): 6 colunas e o detalhe com endereço e técnico. */
-export function CriticalRows({ model, orders, mode }: { readonly model: DashboardViewModel; readonly orders: readonly DashboardCriticalOrder[]; readonly mode: "compacta" | "larga" }) {
+export function CriticalRows({ model, orders, mode, wideDetail = false }: { readonly model: DashboardViewModel; readonly orders: readonly DashboardCriticalOrder[]; readonly mode: "compacta" | "larga"; readonly wideDetail?: boolean }) {
   return (
     <>
       {orders.map((order) => {
@@ -1150,7 +1149,7 @@ export function CriticalRows({ model, orders, mode }: { readonly model: Dashboar
             rowKey={key}
             colSpan={cells.length + 1}
             cells={cells}
-            detail={() => (mode === "larga" ? <CriticalDetailWide model={model} order={order} /> : <CriticalDetailCompact model={model} order={order} />)}
+            detail={() => (mode === "larga" || wideDetail ? <CriticalDetailWide model={model} order={order} /> : <CriticalDetailCompact model={model} order={order} />)}
           />
         );
       })}

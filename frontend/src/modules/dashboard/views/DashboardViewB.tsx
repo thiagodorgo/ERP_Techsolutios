@@ -1,3 +1,4 @@
+import { useCompactOperationalTable } from "../../../hooks/useCompactOperationalTable";
 import { FilterChip } from "../../../components/patterns";
 import type { ReactNode } from "react";
 
@@ -124,6 +125,7 @@ const PRIORITY_TABS = [
 ] as const;
 
 export function DashboardViewB({ notice, ...model }: DashboardViewModel & { readonly notice?: ReactNode }) {
+  const compact = useCompactOperationalTable();
   const header = <DashHeader model={model} kicker="VISÃO GERAL · ANALÍTICA" subtitle="Onde a operação trava, o que vence primeiro e quem está em campo" />;
   if (model.summary.status === "forbidden") {
     return (
@@ -212,10 +214,10 @@ export function DashboardViewB({ notice, ...model }: DashboardViewModel & { read
           <div className="apardash-universo">A fila inclui as OS críticas do painel e as urgentes ou atrasadas na primeira página da lista.</div>
         ) : null}
         <FilterChip label={chip} onClear={() => model.onState({ ...state, cartao: null, etapa: null })} />
-        <BlockTable widths={[76, 96, null, null, 88, 104, 40]} head={["Agenda", "OS", "Cliente", "Serviço", "Prioridade", "Situação", ""]}>
+        <BlockTable widths={compact ? [76, null, 104, 28] : [76, 96, null, null, 88, 104, 40]} head={compact ? ["Agenda", "OS e cliente", "Situação", ""] : ["Agenda", "OS", "Cliente", "Serviço", "Prioridade", "Situação", ""]}>
           {rows.length === 0 ? (
             <tr>
-              <td colSpan={7} style={{ padding: 0 }}>
+              <td colSpan={compact ? 4 : 7} style={{ padding: 0 }}>
                 <div className="apardash-lista-vazia" data-state="empty">
                   <b>{all.length > 0 ? "Nenhuma OS crítica neste filtro" : "Nenhuma OS crítica no momento"}</b>
                   <span>{all.length > 0 ? "Limpe o filtro ou troque a aba." : "Quando uma OS vencer a agenda ou tiver prioridade alta, ela aparece aqui."}</span>
@@ -223,7 +225,7 @@ export function DashboardViewB({ notice, ...model }: DashboardViewModel & { read
               </td>
             </tr>
           ) : (
-            <CriticalRows model={model} orders={rows} mode="larga" />
+            <CriticalRows model={model} orders={rows} mode={compact ? "compacta" : "larga"} wideDetail />
           )}
         </BlockTable>
       </>
