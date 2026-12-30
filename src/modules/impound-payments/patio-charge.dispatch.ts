@@ -104,6 +104,11 @@ async function dispatchOne(deps: PatioChargeDispatchDeps, row: PatioChargeOutbox
     if (context.hasExternalPlatformMargin) {
       return await deps.repo.markFailed(row, lease, "platform_margin_external_destination") ? "failed" : "lease_lost";
     }
+    // O valor congelado do livro tambem rege a conciliacao e a chave de idempotencia.
+    // Uma guia antiga com margem precisa da porta de divisao para cobrar esse valor.
+    if (context.platformMarginCents > 0) {
+      return await deps.repo.markFailed(row, lease, "platform_margin_requires_split") ? "failed" : "lease_lost";
+    }
     port = deps.resolvePort
       ? await deps.resolvePort({ tenantId: row.tenantId, intentId: context.intentId }, context.provider)
       : deps.ports[context.provider];

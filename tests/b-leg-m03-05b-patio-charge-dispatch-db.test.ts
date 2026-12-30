@@ -96,13 +96,14 @@ if (!connectionString) {
         branchId,
         `Pátio ${marca}`,
       );
-      const [proc] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
+      const insertProcess = () => admin.$queryRawUnsafe<Array<{ id: string }>>(
         `INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at, custody_seq_head, custody_hash_head, yard_id)
          VALUES ($1::uuid, $2::uuid, 'Autoridade', true, 'Placa ilegível', 'RELEASE_IN_PROGRESS', now() - interval '3 days', now(), 0, NULL, $3::uuid) RETURNING id`,
         tenant.id,
         profile!.id,
         yard!.id,
       );
+      const [proc] = await insertProcess();
       await admin.billingProviderConfig.upsert({ where: { provider: "stripe" }, create: { provider: "stripe", kind: "payment", environment: "sandbox" }, update: {} });
       // Sempre no passado (2001 a 2024): tarifa que ainda não começou é recusada pelo livro.
       const effectiveFrom = new Date(Date.UTC(2001, 0, 1) + Math.floor(Math.random() * 750_000_000) * 1000);
@@ -325,6 +326,37 @@ if (!connectionString) {
       assert.equal((await channel.events.find(event.provider, event.externalEventId))?.status, "received");
       assert.deepEqual(await admin.impoundPaymentIntent.findUniqueOrThrow({ where: replacementWhere }), previous);
       assert.deepEqual(await admin.impoundPaymentLedger.findUniqueOrThrow({ where: ledgerWhere }), previousLedger);
+
+      // T-MARGEM-PENDENTE-db: a guia antiga tem uma parcela interna valida. O livro fica
+      // intacto e a fila comum nem resolve o cliente nem cria cobranca pelo total antigo.
+      const [internalProcess] = await insertProcess();
+      const internalIntent = await admin.impoundPaymentIntent.create({ data: {
+        tenant_id: tenant.id, process_id: internalProcess!.id, amount: 103.50, methods: ["pix"],
+        payer_name: "Pagador sintetico", payer_document: "11144477735", provider: "stripe",
+        payment_connection_id: connectionId, expires_at: new Date(now.getTime() + 3_600_000), settled_charge_ids: [],
+      } });
+      const internalSnapshot = snapshotFor(internalIntent.id, now, true);
+      await admin.$transaction(tx => writeLedgerInTx(tx, internalSnapshot));
+      const internalCustomersBefore = ensureCustomer.mock.callCount();
+      const internalChargesBefore = createCharge.mock.callCount();
+      const internalResult = await runPatioChargeDispatch({ ...channel.patioDispatch!, now: () => now });
+      assert.equal(internalResult.outcomes.failed, 1);
+      assert.equal(ensureCustomer.mock.callCount(), internalCustomersBefore);
+      assert.equal(createCharge.mock.callCount(), internalChargesBefore);
+      const blockedInternal = await admin.patioChargeOutbox.findFirstOrThrow({
+        where: { tenant_id: tenant.id, ledger_id: internalSnapshot.id },
+      });
+      assert.equal(blockedInternal.status, "FAILED");
+      assert.equal(blockedInternal.last_error_code, "platform_margin_requires_split");
+      const storedInternal = await admin.impoundPaymentLedger.findUniqueOrThrow({
+        where: { tenant_id: tenant.id, id: internalSnapshot.id },
+      });
+      assert.equal(storedInternal.amount_cents, internalSnapshot.amountCents);
+      assert.equal(storedInternal.platform_margin_cents, internalSnapshot.platformMarginCents);
+      assert.equal(storedInternal.provider_charge_id, null);
+      assert.deepEqual(await admin.impoundPaymentIntent.findUniqueOrThrow({
+        where: { id: internalIntent.id, tenant_id: tenant.id },
+      }), internalIntent);
 
       // Simula uma linha antiga, gravada antes da validação na emissão: um livro COM margem (divisão) cuja parcela
       // PLATFORM_MARGIN aponta para um destino externo — precisa ser bloqueado antes do provedor.

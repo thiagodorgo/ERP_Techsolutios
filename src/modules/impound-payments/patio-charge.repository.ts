@@ -46,6 +46,7 @@ export type PatioChargeContext = {
   readonly ledgerId: string;
   readonly provider: string;
   readonly amountCents: number;
+  readonly platformMarginCents: number;
   readonly hasExternalPlatformMargin?: boolean;
   readonly method: PaymentMethod;
   /** Data de vencimento `YYYY-MM-DD`. */
