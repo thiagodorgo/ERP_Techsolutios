@@ -117,6 +117,17 @@ if (!connectionString) {
       }));
       assert.equal(secondLot.status, "PLANNED");
       await assert.rejects(
+        () => withTenantRls(client, tenant.id, (tx) => tx.$executeRaw`
+          UPDATE auction_lots
+          SET close_reason = 'DESERTED', closed_at = ${actAt}
+          WHERE tenant_id = ${tenant.id}::uuid AND id = ${secondLot.id}::uuid
+        `),
+        (error: unknown) => {
+          const cause = error as { meta?: { code?: string; message?: string } };
+          return cause.meta?.code === "23514" && Boolean(cause.meta.message?.includes("auction_lots_close_reason_chk"));
+        },
+      );
+      await assert.rejects(
         () => repo.desertAfterLotAtomic({ tenantId: tenant.id, processId: seeded.processId, expectedFrom: "LOTTED", roundNumber: 1, expectedCustodySeq: 1, occurredAt: new Date() }),
         (error: unknown) => (error as { reason?: string }).reason === "concurrent_custody_append",
       );
