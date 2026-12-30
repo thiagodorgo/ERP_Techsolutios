@@ -7,6 +7,8 @@ import type { AuctionAttempt, AuctionOutcome } from "../auction/auction.types.js
 import { withTenantRls } from "../../database/rls.js";
 import { PrismaAttachmentRepository } from "../attachments/attachment-prisma.repository.js";
 import { EXIT_DOCUMENT_LOGO_RETENTION } from "../attachments/attachment.repository.js";
+import { PrismaBranchRepository } from "../branches/branch-prisma.repository.js";
+import { LEGACY_PRESENTATION_ORIGIN_LABEL } from "./impound.presentation.types.js";
 import { PrismaPresentationRepository } from "./impound.presentation-prisma.repository.js";
 import { toPresentationActs } from "./impound.presentation.dto.js";
 import { entryCorrectedNotice } from "./impound-billing-entry.js";
@@ -126,7 +128,8 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
       },
       orderBy: { created_at: "desc" },
       select: {
-        id: true, version: true, due_at: true, presented_at: true,
+        id: true, version: true, due_at: true, presented_at: true, origin: true,
+        process: { select: { yard_id: true, vehicle_plate: true, vehicle_brand: true, vehicle_model: true, vehicle_color: true } },
         legacy_notice_version_id: true, legacy_closure_version_id: true,
       },
     });
@@ -140,11 +143,50 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
     const presentedAt = evidence?.legacyClosure?.kind === "PRESENTED"
       ? evidence.legacyClosure.occurredAt
       : row.presented_at;
+    const process = row.process;
+    let printSnapshot: RepairPresentationDocumentSubject["printSnapshot"];
+    if (presentationId === undefined && process) {
+      const [version, issuer] = await Promise.all([
+        this.client.impoundPresentationVersion.findFirst({
+          where: { tenant_id: tenantId, process_id: processId, presentation_id: row.id, version: row.version },
+          select: { snapshot: true },
+        }),
+        this.findRepairTermIssuer(tenantId, process.yard_id),
+      ]);
+      const snapshot = version?.snapshot;
+      const fields: Record<string, unknown> = snapshot && typeof snapshot === "object" && !Array.isArray(snapshot) ? snapshot : {};
+      // A versão da obrigação prevalece sobre o processo, inclusive quando a correção apagou um campo.
+      const read = (key: string, fallback: string | null) => Object.hasOwn(fields, key) ? jsonStr(fields[key]) : fallback;
+      printSnapshot = {
+        vehicle: {
+          plate: read("vehiclePlate", process.vehicle_plate), brand: read("vehicleBrand", process.vehicle_brand),
+          model: read("vehicleModel", process.vehicle_model), color: read("vehicleColor", process.vehicle_color),
+        },
+        issuer,
+        originLabel: row.origin === "LEGACY_IMPORT" ? LEGACY_PRESENTATION_ORIGIN_LABEL : historicalActs?.[0]?.originLabel ?? null,
+      };
+    }
     return {
       id: row.id, version: row.version, dueAt: row.due_at,
       presentedAt: presentedAt === null ? undefined : new Date(presentedAt),
       historicalActs,
+      printSnapshot,
     };
+  }
+
+  private async findRepairTermIssuer(tenantId: string, yardId: string | null) {
+    const branches = new PrismaBranchRepository(this.client);
+    const branchId = yardId ? await branches.findYardBranchId(tenantId, yardId) : undefined;
+    const branch = branchId ? await branches.findById(tenantId, branchId) : undefined;
+    return branch ? {
+      displayName: branch.tradeName?.trim() || branch.name,
+      cnpj: branch.cnpj,
+      phone: branch.phone,
+      address: {
+        postalCode: branch.postalCode, street: branch.street, number: branch.number,
+        district: branch.district, city: branch.city, state: branch.state,
+      },
+    } : null;
   }
 
   // B-LEG-M01-01b — subject judicial derivado do ato persistido (ProcessExit kind=JUDICIAL, 1 por processo) +

@@ -60,7 +60,7 @@ test("B-LEG-M05-10 (F1): a organização vem da sessão e quem é de um pátio s
     const h = await setup(scopes);
     try {
       const list = await h.get("finance", `?view=retained&yardId=${other}&plate=abc-1d23&month=2026-07&page=2&pageSize=10`);
-      assert.deepEqual([list.status, list.body], [200, { items: [], page: 2, pageSize: 10, total: 0 }]);
+      assert.deepEqual([list.status, list.body], [200, { items: [], page: 2, pageSize: 10, total: 0, totalAmount: "0.00" }]);
       assert.equal((await h.get("finance", "/summary")).status, 200);
       assert.equal((await h.get("finance", `/${randomUUID()}`)).status, 404);
       assert.equal(h.reads.length, 3);
@@ -119,7 +119,7 @@ test("T-D15SOC-INTENT: lista e detalhe devolvem a referencia da conferencia", as
   const tx = {
     $executeRaw: async () => 0,
     $queryRaw: async ({ text }: Prisma.Sql) => {
-      if (text.includes('AS "total"')) return [{ total: 1 }];
+      if (text.includes('AS "total"')) return [{ total: 1, total_amount: "100.00" }];
       if (text.includes('AS "payout_id"')) return [{ ...payment, id: randomUUID(), payout_id: payoutId, kind: "share", status: "CALCULATED" }];
       if (text.includes('AS "organization_net"')) return [{ ...payment, id: payoutId, yard_percentage: frozenYardPercentage }];
       return [];

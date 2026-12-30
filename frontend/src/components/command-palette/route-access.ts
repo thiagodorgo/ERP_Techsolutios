@@ -81,6 +81,7 @@ const ERP_RULES: Readonly<Record<string, Rule>> = {
   "/patios/processos": one("impound:read"),
   "/patios/conferencia-vistorias": one("impound:read"),
   "/patios/liberacoes": one("impound:read"),
+  "/patios/apresentacoes": one("presentation:read"),
   "/patios/caixa": guard(["charging:settle"], ["screen:impound_settlement"], ["screen:patios.cash"]),
   "/patios/outros-destinos": exitQueue("otherDestinations"),
   "/patios/ordens-judiciais": exitQueue("judicialRemovals"),

@@ -78,9 +78,13 @@ type ActivateRuleInput = {
   readonly expectedActiveRuleId?: string | null;
 };
 
+type RuleExampleReader = {
+  readRuleExample(rule: PayoutRule, at: Date): Promise<ReturnType<typeof import("./payout-allocation.engine.js").calculateYardPayoutExample> | null>;
+};
+
 export class PayoutService {
   constructor(
-    private readonly repository: PayoutRepository & Partial<TaxProfileRepository>,
+    private readonly repository: PayoutRepository & Partial<TaxProfileRepository & RuleExampleReader>,
     private readonly clock: () => Date = () => new Date(),
     private readonly scopes?: UserAccessScopeReader,
   ) {}
@@ -423,6 +427,13 @@ export class PayoutService {
     assertScopeReferences(scope, yardPriceSheetId, priceSheetItemId);
     const active = await this.repository.getActiveRule({ tenantId: actor.tenantId, yardId, scope, yardPriceSheetId, priceSheetItemId });
     return active ? (await this.repository.describeRules(actor.tenantId, [active]))[0] : null;
+  }
+
+  async getActiveRuleWithExample(actor: PayoutActor, query: ActiveRuleQuery) {
+    const rule = await this.getActiveRule(actor, query);
+    if (!rule) return null;
+    const example = await this.repository.readRuleExample?.(rule, this.clock()) ?? null;
+    return { rule, example };
   }
 
   // B-LEG-M05-05 F2 — publicação de perfil. O serviço valida o modo e as partes; o repositório herda

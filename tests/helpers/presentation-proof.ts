@@ -16,6 +16,7 @@ export async function storedPresentationProof(
 export async function presentationAct(tenantId: string, presentationId: string, occurredAt = new Date()) {
   return {
     occurredAt: occurredAt.toISOString(),
+    expected_version: 1,
     reason: "Comprovante conferido",
     proofId: await storedPresentationProof(tenantId, presentationId),
   };

@@ -74,6 +74,31 @@ export class ImpoundPaymentLedgerService {
   }
 }
 
+/** Computes the amount charged without creating a ledger or external reference. */
+export function calculateLedgerChargeAmounts(
+  input: Pick<CreateLedgerInput, "serviceDueCents" | "platformMarginPercentage" | "hasPlatformSplit" | "platformRecipientRef">
+    & { readonly tariff: Pick<ProviderTariff, "fixedFeeCents" | "percentageRateMicros"> },
+) {
+  const platformMarginCents = input.hasPlatformSplit === true
+    ? calculatePlatformMarginCents(input.serviceDueCents, input.platformMarginPercentage)
+    : 0;
+  if (platformMarginCents > 0 && input.platformRecipientRef !== undefined &&
+      input.platformRecipientRef !== "PLATFORM_MARGIN") {
+    throw new ImpoundPaymentLedgerError(422, "platform_margin_external_destination",
+      "Platform margin can only be recorded in the ERP.");
+  }
+  const gross = calculateStripeGrossUp({
+    serviceDueCents: input.serviceDueCents,
+    platformMarginCents,
+    fixedFeeCents: input.tariff.fixedFeeCents,
+    percentageRateMicros: input.tariff.percentageRateMicros,
+  });
+  if (gross.amountCents > STRIPE_MAX_CHARGE_CENTS) {
+    throw new ImpoundPaymentLedgerError(422, "amount_above_provider_limit", "The gross amount exceeds the Stripe charge limit.");
+  }
+  return { gross, platformMarginCents };
+}
+
 export function buildLedgerSnapshot(input: CreateLedgerInput): ImpoundPaymentLedgerSnapshot {
   const tariffMethod = input.tariff?.paymentMethod;
   if (
@@ -96,23 +121,7 @@ export function buildLedgerSnapshot(input: CreateLedgerInput): ImpoundPaymentLed
   }
 
   const shouldChargePlatformMargin = input.hasPlatformSplit === true;
-  const platformMarginCents = shouldChargePlatformMargin
-    ? calculatePlatformMarginCents(input.serviceDueCents, input.platformMarginPercentage)
-    : 0;
-  if (platformMarginCents > 0 && input.platformRecipientRef !== undefined &&
-      input.platformRecipientRef !== "PLATFORM_MARGIN") {
-    throw new ImpoundPaymentLedgerError(422, "platform_margin_external_destination",
-      "Platform margin can only be recorded in the ERP.");
-  }
-  const gross = calculateStripeGrossUp({
-    serviceDueCents: input.serviceDueCents,
-    platformMarginCents,
-    fixedFeeCents: input.tariff.fixedFeeCents,
-    percentageRateMicros: input.tariff.percentageRateMicros,
-  });
-  if (gross.amountCents > STRIPE_MAX_CHARGE_CENTS) {
-    throw new ImpoundPaymentLedgerError(422, "amount_above_provider_limit", "The gross amount exceeds the Stripe charge limit.");
-  }
+  const { gross, platformMarginCents } = calculateLedgerChargeAmounts(input);
   const parts: LedgerPart[] = [];
   if (yardAmountCents > 0) {
     parts.push({ kind: "YARD", amountCents: yardAmountCents, recipientRef: requiredServerRef(input.yardRecipientRef) });

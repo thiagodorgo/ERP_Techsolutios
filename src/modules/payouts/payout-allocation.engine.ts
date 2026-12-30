@@ -1,3 +1,6 @@
+import { formatCents } from "../reports/billing/billing.money.js";
+import { calculateLedgerChargeAmounts } from "../impound-payments/impound-payment-ledger.service.js";
+import type { ProviderTariff } from "../subscription-billing/providers/provider-tariff.repository.js";
 import { allocatePayoutCents, percentageToScaled } from "./payout.service.js";
 import { PayoutError } from "./payout.types.js";
 import type { PayoutAllocation, PayoutCalculationInput, PayoutHold, PayoutPlan } from "./payout-allocation.types.js";
@@ -10,7 +13,9 @@ function payoutInvalid(reason: string): PayoutError {
 function roundHalfUp(cents: bigint, rate: bigint): bigint {
   return (cents * rate + HUNDRED_PERCENT / 2n) / HUNDRED_PERCENT;
 }
-function amounts(input: PayoutCalculationInput) {
+type AmountInputs = Pick<PayoutCalculationInput, "serviceDueCents" | "gatewayFeeCents" | "invoiceRate" | "municipalRate" | "platformMarginRate">;
+
+function amounts(input: AmountInputs) {
   const { serviceDueCents, gatewayFeeCents } = input;
   if (typeof serviceDueCents !== "bigint" || typeof gatewayFeeCents !== "bigint" || serviceDueCents < 0n || gatewayFeeCents < 0n) {
     throw payoutInvalid("invalid_amount");
@@ -26,6 +31,41 @@ function amounts(input: PayoutCalculationInput) {
   if (distributableBaseCents < 0) throw payoutInvalid("negative_base");
   return { serviceDueCents, gatewayFeeCents, invoiceTaxCents, municipalTaxCents, platformMarginCents, grossCents, distributableBaseCents };
 }
+function yardShare(distributableBaseCents: bigint, percentage: string): bigint {
+  return roundHalfUp(distributableBaseCents, percentageToScaled(percentage));
+}
+
+/** Read-only example of the effective rule, using the charge and allocation calculations. */
+export function calculateYardPayoutExample(
+  rates: Pick<AmountInputs, "invoiceRate" | "municipalRate" | "platformMarginRate">,
+  tariff: Pick<ProviderTariff, "fixedFeeCents" | "percentageRateMicros">,
+  yardPercentage: string,
+  paymentMethod: ProviderTariff["paymentMethod"] = "pix",
+  hasPlatformSplit = false,
+) {
+  const serviceDueCents = 10_000n;
+  // The provider fee belongs to the payer. The live plan receives gatewayFeeCents: 0.
+  const plan = amounts({ ...rates, serviceDueCents, gatewayFeeCents: 0n });
+  const { gross, platformMarginCents } = calculateLedgerChargeAmounts({
+    tariff,
+    serviceDueCents: Number(serviceDueCents),
+    platformMarginPercentage: rates.platformMarginRate,
+    hasPlatformSplit,
+  });
+  return {
+    paymentMethod,
+    serviceDue: formatCents(serviceDueCents),
+    gatewayFee: formatCents(BigInt(gross.providerFeeCents)),
+    invoiceTax: formatCents(plan.invoiceTaxCents),
+    municipalTax: formatCents(plan.municipalTaxCents),
+    distributableBase: formatCents(plan.distributableBaseCents),
+    platformMargin: formatCents(BigInt(platformMarginCents)),
+    gross: formatCents(BigInt(gross.amountCents)),
+    yardPercentage,
+    yardAmount: formatCents(yardShare(plan.distributableBaseCents, yardPercentage)),
+  };
+}
+
 function hold(dueRecipientId: string | null, cents: bigint, reason: PayoutHold["reason"]): PayoutHold {
   return { dueRecipientId, amountCents: cents, remainingCents: cents, reason, status: "DUE" };
 }
@@ -48,18 +88,16 @@ export function calculatePayoutPlan(input: PayoutCalculationInput): PayoutPlan {
   const rule = input.rule;
   if (rule.kind === "DIRECT") {
     if (!rule.recipientId) throw payoutInvalid("missing_due_recipient");
-    const yardRateScaled = percentageToScaled(rule.percentage);
+    const yardCents = yardShare(distributableBaseCents, rule.percentage);
     const recipientEligible = input.yardActive && rule.recipient.status === "ACTIVE" && rule.recipient.accountConfirmed;
     if (!recipientEligible || !rule.recipient.paymentAccountRef) {
       const reason = input.yardActive ? "PENDING_ACCOUNT" : "YARD_INACTIVE";
       return finish(a, a.invoiceTaxCents + a.municipalTaxCents, [], [hold(rule.recipientId, distributableBaseCents, reason)]);
     }
-    const yardCents = roundHalfUp(distributableBaseCents, yardRateScaled);
     const managerResidualCents = serviceDueCents - gatewayFeeCents - yardCents;
     return finish(a, managerResidualCents, [{ kind: "RULE", amountCents: yardCents, recipientId: rule.recipientId, paymentAccountRef: rule.recipient.paymentAccountRef, rate: rule.percentage, ruleId: rule.id, ruleVersion: rule.version }], []);
   }
-  const yardRateScaled = percentageToScaled(rule.yardPercentage ?? "100");
-  const yardCents = roundHalfUp(distributableBaseCents, yardRateScaled);
+  const yardCents = yardShare(distributableBaseCents, rule.yardPercentage ?? "100");
   const shareCents = allocatePayoutCents(yardCents, input.profileShares);
   const rules: Omit<PayoutAllocation, "status">[] = [];
   const holds: PayoutHold[] = [];

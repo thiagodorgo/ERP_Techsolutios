@@ -63,8 +63,8 @@ export class PayoutController {
     if (query.missingVigency) {
       return { items: (await service.listDraftRulesMissingVigency(actor, yardId)).map(toPayoutRuleViewDto) };
     }
-    const rule = await service.getActiveRule(actor, { yardId, ...query });
-    return rule ? toPayoutRuleViewDto(rule) : null;
+    const result = await service.getActiveRuleWithExample(actor, { yardId, ...query });
+    return result ? { ...toPayoutRuleViewDto(result.rule), example: result.example } : null;
   }
 
   async listRuleHistory(request: Request) {

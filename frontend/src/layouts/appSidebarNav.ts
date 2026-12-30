@@ -13,6 +13,7 @@ import { PlugZap,
   Building2,
   Calculator,
   CalendarCheck,
+  CalendarClock,
   Car,
   CarFront,
   CheckCircle,
@@ -195,6 +196,7 @@ const CONFERENCIA_VISTORIAS: NavItem = { label: "Conferência de vistorias", pat
 const PEDIDOS_AUTORIDADES: NavItem = { label: "Pedidos das autoridades", path: "/patios/pedidos", icon: Siren };
 // Ω5P PR-11 — Liberações (fila de restituições/saídas para reparo em andamento; governado por impound:read).
 const LIBERACOES: NavItem = { label: "Liberações", path: "/patios/liberacoes", icon: Unlock };
+const APRESENTACOES: NavItem = { label: "Veículos a apresentar", path: "/patios/apresentacoes", icon: CalendarClock };
 // B-PAGINA-DO-CAIXA F2 — o dia do caixa; a visibilidade usa `canAccessYardCash`, o mesmo da rota e do servidor.
 const CAIXA_PATIO: NavItem = { label: "Caixa", path: "/patios/caixa", icon: Wallet };
 // B-LEG-M01-08 — Notificações ao proprietário (prazos a notificar + trilha de emissões/dispensas; governado por
@@ -249,7 +251,7 @@ const G_TELEMETRIA: NavGroup = {
 };
 // Ω5P PR-04 — grupo PÁTIOS (admin/gestor completo; dispatcher/campo tem os 3 reads → vê a leitura; ações
 // Novo/Editar são gated por :create/:update na tela). finance/support não têm as permissões → o esconde-fino oculta.
-const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, CAIXA_PATIO, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, ORGAOS_UNIDADES, TABELA_VALORES_PATIO] };
+const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, APRESENTACOES, CAIXA_PATIO, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, ORGAOS_UNIDADES, TABELA_VALORES_PATIO] };
 const G_RELATORIOS: NavGroup = { label: "RELATÓRIOS", items: [ENTRADAS_SAIDAS, REMOCOES_GUARDA, ESTOQUE_CUSTODIA, FATURAMENTO, CONTAS_RELATORIO, MARGEM_VEICULOS, PRESTACAO_MENSAL, EDITAL_NOTIFICACAO] };
 
 // B-USERS-ACESSO-POR-MODULO (V4) — mapa módulo → itens do menu. Os módulos são os grupos do §2.1 do plano;
@@ -266,7 +268,7 @@ export const MODULE_NAV: Readonly<Record<string, readonly NavItem[]>> = {
   estoque: [ESTOQUE],
   financeiro: [FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, REPASSE, ESTOQUE_CUSTODIA],
   remuneracoes: [REMUNERACOES, EXTRATO_PROFISSIONAL],
-  patios: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, CAIXA_PATIO, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, ORGAOS_UNIDADES, TABELA_VALORES_PATIO, ENTRADAS_SAIDAS, REMOCOES_GUARDA, EDITAL_NOTIFICACAO],
+  patios: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, APRESENTACOES, CAIXA_PATIO, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, ORGAOS_UNIDADES, TABELA_VALORES_PATIO, ENTRADAS_SAIDAS, REMOCOES_GUARDA, EDITAL_NOTIFICACAO],
   telemetria: [TELE_QUILOMETRAGEM, TELE_ACESSOS, TELE_RECUSAS, TELE_DISPOSITIVOS, TELE_RASTREAMENTO],
 };
 
@@ -377,6 +379,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/patios/processos",
   "/patios/conferencia-vistorias",
   "/patios/liberacoes",
+  "/patios/apresentacoes",
   "/patios/caixa",
   "/patios/outros-destinos",
   "/patios/ordens-judiciais",
@@ -666,6 +669,11 @@ export function computeHiddenNavPaths(
   }
   const menu = { items: menuItems, governedPaths };
   if (!canAccessTariffs(menu)) hidden.add(TARIFAS.path);
+  if (!canAccessGovernedMenuPath(menu, APRESENTACOES.path)
+    || !permissions?.includes("presentation:read")
+    || (backendRoles?.some((role) => role.startsWith("legacy_")) && !permissions.includes("screen:patios.presentations"))) {
+    hidden.add(APRESENTACOES.path);
+  }
   if (!canAccessGovernedMenuPath(menu, SERVICOS.path)) hidden.add(SERVICOS.path);
   if (permissions && !permissions.includes("cheques:read")) {
     hidden.add(CHEQUES.path);

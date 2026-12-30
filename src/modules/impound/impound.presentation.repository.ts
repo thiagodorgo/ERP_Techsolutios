@@ -270,6 +270,7 @@ export class InMemoryPresentationRepository implements PresentationRepository {
   async complete(input: CompletePresentationInput): Promise<ImpoundPresentation> {
     const index = await this.requireProofForOpenPresentation(input);
     const current = this.rows[index];
+    if (current.version !== input.expectedVersion) throw versionConflict();
     const updated: ImpoundPresentation = {
       ...current,
       presentedAt: input.presentedAt,
@@ -327,6 +328,7 @@ export class InMemoryPresentationRepository implements PresentationRepository {
   async void(input: VoidPresentationInput): Promise<ImpoundPresentation> {
     const index = await this.requireProofForOpenPresentation(input);
     const current = this.rows[index];
+    if (current.version !== input.expectedVersion) throw versionConflict();
     const updated: ImpoundPresentation = {
       ...current,
       closureProofId: input.proofId,

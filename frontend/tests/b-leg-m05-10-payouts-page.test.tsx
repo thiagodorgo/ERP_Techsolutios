@@ -10,7 +10,7 @@ const dom = installMiniDom();
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router-dom");
-const { PayoutsContent } = await import("../src/modules/finance/payouts/pages/PayoutsPage");
+const { PayoutsContent, PayoutsPage } = await import("../src/modules/finance/payouts/pages/PayoutsPage");
 const { adaptPayoutDetail, adaptPayoutList, adaptPayoutSummary } = await import("../src/modules/finance/payouts/payouts.adapter");
 const { buildPayoutsPath, filtersFromSearch, searchFromFilters } = await import("../src/modules/finance/payouts/payouts.service");
 const { MVP_NAV_PATHS, buildSidebarNav, canAccessPayouts, computeHiddenNavPaths } = await import("../src/layouts/appSidebarNav");
@@ -54,8 +54,9 @@ async function mount(change: Partial<Props> = {}) {
   return { container, calls, shown, button, click, close: async () => { await act(async () => root.unmount()); dom.doc.body.removeChild(container); } };
 }
 
-test("T-F1-02: os cinco indicadores mostram a soma do servidor e filtram a lista", async () => {
+test("T-F1-02: quatro indicadores e a barra da lista mostram as somas do servidor e filtram", async () => {
   const h = await mount();
+  assert.equal(elements(h.container, (el) => (el.getAttribute("class") ?? "").split(" ").includes("pat-kpi")).length, 4);
   for (const value of ["R$ 8.765,43", "R$ 0,00", "R$ 4.321,09", "R$ 55,55", "R$ 77,77"]) assert.ok(h.shown().includes(value), value);
   assert.ok(!h.shown().includes("139,58"), "a tela não soma as linhas");
   for (const [label, view] of [[/^A repassar:/, "to_pay"], [/^Repassado:/, "settled"], [/^Retido:/, "retained"], [/^Tarifas do mês:/, "month_fees"], [/^Impostos do mês:/, "month_taxes"]] as const) {
@@ -70,6 +71,22 @@ test("T-F1-02: os cinco indicadores mostram a soma do servidor e filtram a lista
   await on.click(on.button(/^Retido:/));
   assert.deepEqual(on.calls.at(-1), ["filters", { view: undefined }], "o segundo clique tira o filtro");
   await on.close();
+});
+
+test("T-F1-02: indicador, lista e memória preservam os centavos recebidos do servidor", async () => {
+  const amount = "90071992547409.93";
+  const h = await mount({
+    list: adaptPayoutList({ ...RAW_LIST, items: [{ ...share, amount }] }),
+    summary: adaptPayoutSummary({ ...RAW_SUMMARY, toPay: { amount, count: 1 } }),
+    detail: { status: "ready", detail: adaptPayoutDetail({ ...RAW_DETAIL, calculation: { ...RAW_DETAIL.calculation, gross: amount } }) },
+    expandedId: "s1",
+  });
+  try {
+    assert.match(text(h.button(/^A repassar:/)), /90\.071\.992\.547\.409,93/);
+    assert.equal(h.shown().split("90.071.992.547.409,93").length - 1, 3);
+  } finally {
+    await h.close();
+  }
 });
 
 test("T-F1-03: o retido aparece na lista e em destaque, com o motivo e o próximo passo", async () => {
@@ -108,6 +125,47 @@ test("T-F1-05: gráfico por mês filtra, e a página seguinte vem do servidor", 
   assert.deepEqual(h.calls.at(-1), ["filters", { month: "2026-06" }]);
   assert.match(h.shown(), /1–2 de 60/);
   await h.close();
+});
+
+async function assertPlatformMarginInMonthlyChart() {
+  const months = [{ ...RAW_SUMMARY.months[0], platformMargin: "3.15", gross: "70.15" }];
+  const h = await mount({ summary: adaptPayoutSummary({ ...RAW_SUMMARY, months }) });
+  try {
+    const june = h.button(/junho de 2026: R\$\s70,15 cobrados/);
+    assert.match(String(propsOf(june)["aria-label"]), /Margem da plataforma R\$\s3,15/);
+  } finally {
+    await h.close();
+  }
+}
+
+test("A-05: a tela distingue o percentual do pátio e conserva os valores do servidor", async (t) => {
+  await t.test("gráfico mensal conserva a margem da plataforma", assertPlatformMarginInMonthlyChart);
+  await t.test("memória distingue o percentual do pátio da parte de cada recebedor", async () => {
+    const h = await mount({
+      expandedId: "h1",
+      detail: { status: "ready", detail: adaptPayoutDetail({
+        ...RAW_DETAIL,
+        calculation: { ...RAW_DETAIL.calculation, yardPercentage: "25.000000" },
+        parts: [{ ...RAW_DETAIL.parts[0], percentage: "80.000000" }],
+      }) },
+    });
+    try {
+      assert.match(h.shown(), /Percentual do pátio25%/);
+      assert.match(h.shown(), /80%/);
+    } finally {
+      await h.close();
+    }
+  });
+});
+
+test("D-BUSCA-PADRAO: Repasse mantém o filtro recebido por placa sem duplicar a busca da barra lateral", async () => {
+  const h = await mount({ filtersOpen: true, filters: { page: 1, plate: "TST1A11" } });
+  try {
+    assert.match(h.shown(), /Placa: TST1A11/);
+    assert.equal(elements(h.container, (el) => el.localName === "input").length, 0);
+  } finally {
+    await h.close();
+  }
 });
 
 test("T-F1-06: estados — carregando, vazio, erro, sem acesso e desatualizado", async () => {
@@ -149,4 +207,54 @@ test("T-F1-08: filtros no endereço e no pedido; menu e rota com as duas chaves;
   const h = await mount({ filtersOpen: true, expandedId: "h1", detail: { status: "ready", detail: adaptPayoutDetail(RAW_DETAIL) } });
   assert.doesNotMatch(h.shown(), /tenant|payout|ledger|hold|[A-Z]+_[A-Z]+|undefined|null|NaN/);
   await h.close();
+});
+
+test("J1-BUSCA: a paleta consulta placa no servidor e aplica os mesmos filtros com quantidade e total", async () => {
+  const { AuthProvider } = await import("../src/providers/AuthProvider");
+  const { TenantProvider } = await import("../src/providers/TenantProvider");
+  const { PermissionSnapshotProvider } = await import("../src/providers/PermissionProvider");
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const { authSessionStorageKey } = await import("../src/modules/auth/auth.storage");
+  window.localStorage.setItem(authSessionStorageKey, JSON.stringify({
+    user: { permissions: FULL, roles: ["finance"] }, accessToken: "test-token",
+  }));
+  const originalFetch = globalThis.fetch;
+  const asked: URL[] = [];
+  globalThis.fetch = async (input) => {
+    const path = new URL(String(input), "http://localhost");
+    asked.push(path);
+    const payload = path.pathname.endsWith("/summary") ? RAW_SUMMARY
+      : path.searchParams.has("plate") ? { ...RAW_LIST, items: [share], total: 28, totalAmount: "567.89" } : RAW_LIST;
+    return new Response(JSON.stringify(payload), { headers: { "Content-Type": "application/json" } });
+  };
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  try {
+    const mountPage = async (permissions: string[]) => {
+      await act(async () => root.render(React.createElement(MemoryRouter, { initialEntries: [`/finance/repasses?patio=${YARD}&mes=2026-06&ver=a-repassar&pagina=2`] },
+        React.createElement(AuthProvider, null, React.createElement(TenantProvider, null,
+          React.createElement(PermissionSnapshotProvider, { navigation: { allowedScreenPermissions: permissions.filter((key) => key.startsWith("screen:")), loading: false, error: null, refetch: async () => {} } }, React.createElement(PayoutsPage)))))));
+    };
+    await mountPage(FULL);
+    const [match] = await findPaletteItems("tst-1a");
+    assert.ok(match, "a paleta deve oferecer a consulta da placa em Repasses");
+    const observed = asked.find((url) => url.searchParams.has("plate"));
+    assert.equal(observed?.pathname.split("/").at(-1), "payouts");
+    assert.equal(observed?.searchParams.toString(), `view=to_pay&yardId=${YARD}&plate=TST1A&month=2026-06&page=1&pageSize=25`);
+    assert.match(match.label, /28.*567,89/);
+    await act(async () => match.open());
+    const shown = text(container).replace(/\u00a0/g, " ");
+    assert.match(shown, /Placa: TST1A/);
+    assert.match(shown, /1–1 de 28/);
+    assert.match(shown, /R\$ 567,89/);
+    assert.equal(asked.filter((url) => url.searchParams.has("plate")).length, 2);
+    await mountPage(["payouts:read"]);
+    assert.deepEqual(await findPaletteItems("tst-2b"), []);
+    assert.equal(asked.filter((url) => url.searchParams.has("plate")).length, 2);
+  } finally {
+    await act(async () => root.unmount());
+    dom.doc.body.removeChild(container);
+    globalThis.fetch = originalFetch;
+    window.localStorage.removeItem(authSessionStorageKey);
+  }
 });

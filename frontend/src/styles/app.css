@@ -8227,6 +8227,9 @@ button.opmap-os--atd {
 .pat-ab-detail-field { font-size: 12px; color: var(--tela-texto); display: flex; align-items: baseline; gap: 6px; line-height: 1.4; }
 .pat-ab-detail-label { font-weight: 700; color: var(--tela-texto-3); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; flex-shrink: 0; }
 .pat-ab-detail-val { color: var(--text-strong); min-width: 0; overflow-wrap: anywhere; }
+.pat-ab-detail-grid.yard-payout-example { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px 16px; }
+.yard-payout-example .pat-ab-detail-field { flex-direction: column; gap: 2px; }
+.yard-payout-example .pat-ab-detail-val { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .pat-ab-detail-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .pat-ab-detail-actions a.pat-btn { text-decoration: none; }
 .pat-spot-picker-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: var(--space-12); }
@@ -8684,6 +8687,8 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .aparos-delay:empty { display: none; }
 .aparos-hora { font-family: var(--font-mono); font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .aparos .pat-btn:disabled { opacity: .55; cursor: not-allowed; }
+.aparos [data-historico] .pat-ab-detail-note { margin: 0; font-size: var(--text-xs); font-weight: 400; }
+.aparos [data-historico] > div + div { margin-top: var(--space-8); }
 .aparos-btn--ambar { background: var(--tela-aviso-fundo); border-color: var(--tela-aviso-borda); color: var(--tela-aviso); }
 .aparos-btn--ambar:hover { background: var(--tela-aviso-fundo-2); border-color: var(--tela-aviso-vivo); color: var(--tela-aviso-forte); }
 .aparos-btn--perigo { color: var(--tela-perigo); border-color: var(--tela-perigo-borda); }
@@ -10856,7 +10861,15 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 /* Repasse: situação na altura do texto (a linha densa usa line-height 40px), as quatro barras do mês com a mesma largura e as 12 colunas legíveis. */
 [data-screen="payouts"] .ui-chip { line-height: 1.2; }
 [data-screen="payouts"] .ui-column-bars__bar { width: 18%; max-width: 20px; }
-[data-screen="payouts"] .process-report-table > .pat-ab-table { min-width: 1060px; }
+[data-screen="payouts"] .ui-column-bars__label { overflow-wrap: anywhere; }
+[data-screen="payouts"] .pat-kpi__value { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 1200px) {
+  [data-screen="payouts"] .pat-kpi__value { font-size: var(--text-lg); }
+  [data-screen="payouts"] .payouts-table > .pat-ab-table { min-width: 440px; }
+  [data-screen="payouts"] .payouts-table .pat-ab-detail-cell { overflow-wrap: anywhere; }
+  [data-screen="payouts"] [data-payout-detail] .ui-table :is(th, td) { padding-inline: var(--space-8); }
+  [data-screen="payouts"] [data-payout-detail] .ui-table :is(td:last-child > b, .ui-chip) { white-space: nowrap; }
+}
 
 /* B-MAPA-AWS F7 — sugestões de endereço (components/patterns/AddressSuggestInput). */
 .address-suggest { display: grid; gap: var(--space-4); }

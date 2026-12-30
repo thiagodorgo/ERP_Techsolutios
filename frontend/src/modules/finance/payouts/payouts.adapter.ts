@@ -24,7 +24,10 @@ function total(value: unknown): PayoutTotal { const raw = record(value); return 
 
 export function adaptPayoutList(input: unknown): PayoutList {
   const raw = record(input);
-  return { items: list(raw.items).map(adaptRow), page: count(raw.page), pageSize: count(raw.pageSize), total: count(raw.total) };
+  return {
+    items: list(raw.items).map(adaptRow), page: count(raw.page), pageSize: count(raw.pageSize), total: count(raw.total),
+    ...(raw.totalAmount === undefined ? {} : { totalAmount: money(raw.totalAmount) }),
+  };
 }
 
 function adaptRow(input: unknown): PayoutRow {
@@ -62,7 +65,8 @@ export function adaptPayoutDetail(input: unknown): PayoutDetail {
     id: text(raw.id),
     calculation: {
       gross: money(values.gross), platformMargin: money(values.platformMargin), serviceDue: money(values.serviceDue), gatewayFee: money(values.gatewayFee),
-      invoiceTax: money(values.invoiceTax), municipalTax: money(values.municipalTax), distributableBase: money(values.distributableBase), organizationNet: money(values.organizationNet),
+      invoiceTax: money(values.invoiceTax), municipalTax: money(values.municipalTax), distributableBase: money(values.distributableBase),
+      yardPercentage: optional(values.yardPercentage), organizationNet: money(values.organizationNet),
     },
     parts: list(raw.parts).map((item): PayoutPart => {
       const part = record(item);

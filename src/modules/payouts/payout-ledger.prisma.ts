@@ -105,7 +105,9 @@ export class RlsPrismaPayoutLedgerReader implements PayoutLedgerReader {
         ${filter.plate ? Prisma.sql`AND strpos(upper(regexp_replace(COALESCE(paid."vehicle_plate", ''), '[^A-Za-z0-9]', '', 'g')), ${filter.plate}) > 0` : Prisma.empty}
         ${filter.month ? Prisma.sql`AND to_char(paid."month", 'YYYY-MM') = ${filter.month}` : Prisma.empty}`;
     return withTenantRls(this.client, reach.tenantId, async (tx) => {
-      const [count] = await tx.$queryRaw<{ total: number }[]>(Prisma.sql`SELECT count(*)::int AS "total" ${from}`);
+      const [totals] = await tx.$queryRaw<{ total: number; total_amount: string }[]>(Prisma.sql`
+        SELECT count(*)::int AS "total", COALESCE(SUM(part."amount"), 0)::numeric(30,2)::text AS "total_amount"
+        ${from}`);
       const rows = await tx.$queryRaw<RowRecord[]>(Prisma.sql`
         SELECT part."id", part."kind", part."status", part."reason", r."display_name" AS "recipient_name",
                COALESCE(part."rate", (paid."rule_accounts" -> part."recipient_id"::text ->> 'percentage')::numeric)::numeric(9,6)::text AS "percentage",
@@ -117,8 +119,8 @@ export class RlsPrismaPayoutLedgerReader implements PayoutLedgerReader {
         ${from}
         ORDER BY paid."settled_at" DESC, paid."id", part."kind" DESC, part."amount" DESC, part."id"
         LIMIT ${filter.pageSize} OFFSET ${(filter.page - 1) * filter.pageSize}`);
-      return { rows: rows.map(mapRow), total: count?.total ?? 0 };
-    });
+      return { rows: rows.map(mapRow), total: totals?.total ?? 0, totalAmount: totals?.total_amount ?? "0.00" };
+    }, { isolationLevel: "RepeatableRead" });
   }
 
   async summary(reach: PayoutLedgerReach, now: Date): Promise<PayoutLedgerSummary> {
