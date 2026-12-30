@@ -60,6 +60,15 @@ test("ferramentas da virada no PostgreSQL: leitura por organização, carga repe
     assert.ok(Object.values(other).every((count) => count === 0));
     const effects = await readOnlyTenant(url, tenantId, (tx) => readExternalEffects(tx, tenantId));
     assert.ok(Object.values(effects).every((count) => count === 0));
+    const event = await withTenantRls(db, tenantId, (tx) => tx.payoutOutboxEvent.create({ data: {
+      tenant_id: tenantId, aggregate_type: "refund", aggregate_id: randomUUID(), event_type: "fixture", target: "stripe",
+      idempotency_key: `fixture-${tenantId}`, payload: {}, occurred_at: new Date(), attempts: 1,
+      next_attempt_at: new Date("2030-01-01T00:00:00Z"),
+    } }));
+    const tried = await readOnlyTenant(url, tenantId, (tx) => readExternalEffects(tx, tenantId));
+    await withTenantRls(db, tenantId, (tx) => tx.payoutOutboxEvent.updateMany({ where: { tenant_id: tenantId, id: event.id }, data: { attempts: 2 } }));
+    const retried = await readOnlyTenant(url, tenantId, (tx) => readExternalEffects(tx, tenantId));
+    assert.deepEqual([tried.payout, retried.payout], [1, 2]);
     const volume = await readOnlyTenant(url, tenantId, (tx) => readVolume(tx, tenantId, [batchId]));
     assert.equal(volume.media_bytes, "0");
     assert.ok(BigInt(volume.database_bytes) > 0n);

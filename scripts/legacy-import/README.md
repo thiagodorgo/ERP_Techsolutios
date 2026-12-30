@@ -58,7 +58,7 @@ No pedido de `cutover.sh --record-evidence`, use `["node", "--import", "tsx", "s
 - `load` carrega os pátios na ordem, repete a carga inteira e compara os dois retratos. As diferenças ficam em `<execucao>-load-differences.json`.
 - `reconciliation` exige cada lote concluído, com a conciliação gravada e pronta.
 - `restore` usa o `measured_restore`, com as mesmas variáveis.
-- `external_effects` exige que nenhuma fila tenha tentado envio desde o início.
+- `external_effects` exige que nenhuma fila tenha tentado envio desde o início, nem reenviado algo já tentado.
 - `peak_disk_bytes` é o maior tamanho do banco medido depois da carga e no fim, somado aos arquivos guardados.
 
 `return_pre_open` e `return_post_open` não têm executor aqui: `rehearsal-step.ts` recusa as duas, e o pedido precisa apontar para a ferramenta da volta atrás. Sem isso o ensaio para e nenhum recibo nasce.

@@ -138,8 +138,11 @@ test("toda leitura leva a organização pedida e nenhuma grava", async () => {
     assert.doesNotMatch(sql, /insert|delete|update /i);
   }
   const wheres: Record<string, unknown>[] = [];
-  const tx = new Proxy({}, { get: () => ({ count: async ({ where }: { where: Record<string, unknown> }) => { wheres.push(where); return 0; } }) });
-  await readExternalEffects(tx as never, tenantId);
+  const seen = <T>(value: T) => async ({ where }: { where: Record<string, unknown> }) => { wheres.push(where); return value; };
+  // Uma linha com duas tentativas: a soma vê o reenvio que a contagem de linhas esconderia.
+  const tx = new Proxy({}, { get: () => ({ count: seen(0), aggregate: seen({ _sum: { attempts: 2, dispatch_generation: 2 } }) }) });
+  const effects = await readExternalEffects(tx as never, tenantId);
+  assert.deepEqual([effects.payout, effects.billing, effects.service_invoice, effects.auction_mail], [2, 2, 2, 0]);
   assert.equal(wheres.length, 9);
   assert.ok(wheres.every((where) => where.tenant_id === tenantId));
 });

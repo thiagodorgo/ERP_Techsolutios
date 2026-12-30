@@ -142,18 +142,19 @@ export async function runRehearsalStep(rawConfig: unknown, rawContext: unknown, 
 /** Tudo o que já saiu, ou pode ter saído, para fora do ERP nesta organização. */
 export async function readExternalEffects(tx: Prisma.TransactionClient, tenantId: string): Promise<EffectCounts> {
   const tenant = { tenant_id: tenantId };
-  const tried = { where: { ...tenant, attempts: { gt: 0 } } };
-  const dispatched = { where: { ...tenant, dispatch_generation: { gt: 0 } } };
+  // Soma as tentativas, não as linhas: reenviar algo já tentado também é envio.
+  const attempts = { where: tenant, _sum: { attempts: true } } as const;
+  const dispatches = { where: tenant, _sum: { dispatch_generation: true } } as const;
   return {
-    patio_charge: await tx.patioChargeOutbox.count(tried),
-    payout: await tx.payoutOutboxEvent.count(tried),
-    auction_lot: await tx.auctionLotDispatchOutbox.count(tried),
+    patio_charge: (await tx.patioChargeOutbox.aggregate(attempts))._sum.attempts ?? 0,
+    payout: (await tx.payoutOutboxEvent.aggregate(attempts))._sum.attempts ?? 0,
+    auction_lot: (await tx.auctionLotDispatchOutbox.aggregate(attempts))._sum.attempts ?? 0,
     auction_mail: await tx.auctionLotDispatchAttempt.count({ where: tenant }),
-    impound: await tx.impoundOutboxEvent.count(tried),
-    billing: await tx.billingOutbox.count(tried),
+    impound: (await tx.impoundOutboxEvent.aggregate(attempts))._sum.attempts ?? 0,
+    billing: (await tx.billingOutbox.aggregate(attempts))._sum.attempts ?? 0,
     vehicle_direct: await tx.vehicleDirectChargeOutbox.count({ where: { ...tenant, state: { not: "ready" } } }),
-    service_invoice: await tx.fiscalDocument.count(dispatched),
-    transport_invoice: await tx.fiscalCteDocument.count(dispatched),
+    service_invoice: (await tx.fiscalDocument.aggregate(dispatches))._sum.dispatch_generation ?? 0,
+    transport_invoice: (await tx.fiscalCteDocument.aggregate(dispatches))._sum.dispatch_generation ?? 0,
   };
 }
 
