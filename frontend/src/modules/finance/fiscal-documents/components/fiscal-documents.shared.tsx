@@ -9,8 +9,7 @@ import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen"
 import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import { PeriodFields } from "../../yard-stamps/YardStampsFilters";
-import { FISCAL_SITUATION, LISTED_STATUSES,
-  LISTED_STATUS_HELP, RECIPIENT_LABEL, formatBrl, formatCents, formatDateTime, formatDay, situationOf, type FiscalSituation } from "../fiscal-documents.labels";
+import { FISCAL_SITUATION, LISTED_STATUSES, LISTED_STATUS_HELP, RECIPIENT_LABEL, formatBrl, formatCents, formatDateTime, formatDay, situationOf, type FiscalSituation } from "../fiscal-documents.labels";
 import type { FiscalDocument, FiscalDocumentDetail, FiscalDocumentDetailWithCapabilities, FiscalDocumentStatus, FiscalSort } from "../fiscal-documents.types";
 import { appliedPeriod, EMPTY_FISCAL_FILTER, fiscalPeriodProblem, UUID, type FiscalFilter } from "../fiscal-filter";
 import { periodText } from "../fiscal-report";
