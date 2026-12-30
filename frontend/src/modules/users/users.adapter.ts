@@ -259,6 +259,7 @@ export function adaptUsersResponse(response: unknown, source: UsersData["source"
     : readArray(dataRecord?.items) ?? readArray(payload?.items) ?? readArray(payload?.data) ?? [];
   const items = itemsSource.map((item) => adaptUser(item)).filter((item): item is User => Boolean(item));
   const viewerRaw = readRecord(payload?.viewer) ?? readRecord(dataRecord?.viewer);
+  const scopeIds = readRecord(viewerRaw?.assignableScopeIds);
 
   return {
     items,
@@ -266,7 +267,16 @@ export function adaptUsersResponse(response: unknown, source: UsersData["source"
     source,
     fallbackReason,
     ...(viewerRaw
-      ? { viewer: { wholeCompany: viewerRaw.wholeCompany === true, assignableRoles: adaptStringList(viewerRaw.assignableRoles) } }
+      ? { viewer: {
+        wholeCompany: viewerRaw.wholeCompany === true,
+        assignableRoles: adaptStringList(viewerRaw.assignableRoles),
+        ...(scopeIds ? { assignableScopeIds: {
+          BRANCH: adaptStringList(scopeIds.BRANCH),
+          YARD: adaptStringList(scopeIds.YARD),
+          TEAM: adaptStringList(scopeIds.TEAM),
+          AUTHORITY: adaptStringList(scopeIds.AUTHORITY),
+        } } : {}),
+      } }
       : {}),
   };
 }

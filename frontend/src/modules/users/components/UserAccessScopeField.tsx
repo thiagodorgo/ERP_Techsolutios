@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import { Button } from "../../../components/ui";
 import type {
+  AssignableScopeIds,
   UserAccessScopeEntry,
   UserAccessScopeLoadState,
   UserAccessScopeOptionList,
@@ -56,6 +57,7 @@ export function UserAccessScopeField({
   onChange,
   error,
   wholeCompany = true,
+  assignableScopeIds,
   initialAccess = false,
   yardsLoading = false,
   onRetry,
@@ -69,6 +71,7 @@ export function UserAccessScopeField({
   readonly onChange: (entries: readonly UserAccessScopeEntry[]) => void;
   readonly error?: string;
   readonly wholeCompany?: boolean;
+  readonly assignableScopeIds?: AssignableScopeIds;
   readonly initialAccess?: boolean;
   readonly yardsLoading?: boolean;
   readonly onRetry?: () => void;
@@ -88,8 +91,13 @@ export function UserAccessScopeField({
     const selected = value.filter((entry) => entry.scopeType === type);
     const options = list?.items ?? [];
     const hiddenCount = selected.filter((entry) => !options.some((option) => option.id === entry.resourceId)).length;
-    const readOnly = !wholeCompany && type !== "YARD";
-    if (readOnly && selected.length === 0) return null;
+    const sectionIsEditable = wholeCompany || type === "YARD" || (!initialAccess && type !== "YARD_GROUP");
+    const permittedIds = type === "YARD_GROUP" ? undefined : assignableScopeIds?.[type];
+    const mayChange = (id: string) => sectionIsEditable && (
+      wholeCompany || (permittedIds ? permittedIds.includes(id) : type === "YARD")
+    );
+    const choosable = options.filter((option) => mayChange(option.id) || selected.some((entry) => entry.resourceId === option.id));
+    if (!wholeCompany && type !== "YARD" && choosable.length === 0 && selected.length === 0) return null;
     return (
       <div key={type} role="group" aria-label={label}>
         <div style={infoStyle}>{label}</div>
@@ -99,9 +107,7 @@ export function UserAccessScopeField({
           <small role="alert" className="form-error">{type === "YARD" ? "Não foi possível carregar todos os pátios." : `Não foi possível carregar as opções de ${label.toLowerCase()}.`}</small>
         ) : (
           <div style={optionsStyle}>
-            {readOnly ? options.filter((option) => selected.some((entry) => entry.resourceId === option.id)).map((option) => (
-              <span key={option.id} style={optionStyle}>{option.name}</span>
-            )) : options.map((option) => (
+            {choosable.map((option) => mayChange(option.id) ? (
               <label key={option.id} style={optionStyle}>
                 <input
                   id={id ? `${id}-${type.toLowerCase()}-${option.id}` : undefined}
@@ -111,8 +117,8 @@ export function UserAccessScopeField({
                 />
                 <span>{option.name}</span>
               </label>
-            ))}
-            {!readOnly && options.length === 0 ? <small style={infoStyle}>{type === "YARD" ? "Nenhum pátio disponível." : "Nenhuma opção disponível."}</small> : null}
+            ) : <span key={option.id} style={optionStyle}>{option.name}</span>)}
+            {sectionIsEditable && choosable.length === 0 ? <small style={infoStyle}>{type === "YARD" ? "Nenhum pátio disponível." : "Nenhuma opção disponível."}</small> : null}
           </div>
         )}
         {hiddenCount > 0 ? <small style={infoStyle}>{hiddenCount === 1 ? "1 vínculo mantido" : `${hiddenCount} vínculos mantidos`} sem nome disponível.</small> : null}

@@ -47,9 +47,12 @@ export type UsersData = {
   readonly viewer?: UsersViewer;
 };
 
+export type AssignableScopeIds = Readonly<Record<"BRANCH" | "YARD" | "TEAM" | "AUTHORITY", readonly string[]>>;
+
 export type UsersViewer = {
   readonly wholeCompany: boolean;
   readonly assignableRoles: string[];
+  readonly assignableScopeIds?: AssignableScopeIds;
 };
 
 export type UsersStatusFilter = "all" | "active" | "inactive";

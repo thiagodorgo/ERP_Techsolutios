@@ -976,6 +976,7 @@ function UsersContent() {
           context={context}
           assignableRoles={viewer?.assignableRoles}
           wholeCompany={viewer?.wholeCompany}
+          assignableScopeIds={viewer?.assignableScopeIds}
           onClose={closeModal}
           onSaved={(saved, temporaryPassword, invitationStatus) => {
             if (scopeModal) setNotice("Locais de trabalho atualizados.");

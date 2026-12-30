@@ -219,7 +219,16 @@ export function createUsersRouter(
           invitationPending: user.status === "active" && pendingInvitationIds.has(user.id),
           invitationExpired: user.status === "active" && expiredInvitationIds.has(user.id),
         })),
-        viewer: { wholeCompany, assignableRoles: assignableRolesFor(actor.roles) },
+        viewer: {
+          wholeCompany,
+          assignableRoles: assignableRolesFor(actor.roles),
+          ...(!wholeCompany && actor.permissions.includes("users.manage") ? { assignableScopeIds: {
+            YARD: [...reach.actorScope.yardIds],
+            BRANCH: [...reach.actorScope.branchIds],
+            TEAM: [...reach.actorScope.teamIds],
+            AUTHORITY: [...reach.actorScope.authorityIds],
+          } } : {}),
+        },
         ...(publicLegacyAccounts ? { legacyAccounts: publicLegacyAccounts } : {}),
       });
     }),

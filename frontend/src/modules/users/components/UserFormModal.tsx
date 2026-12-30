@@ -7,6 +7,7 @@ import { useUserYardOptions } from "../useUserYardOptions";
 import { GRANT_ACCESS_ACTION_LABEL, USER_ROLE_OPTIONS, interpretUserSubmitError, isEmailInGroupError, preserveOrganizationViewRole, userRoleLabel, validateUser } from "../users.adapter";
 import { canPersistUserAccessScope, createUser, getUserAccessScope, interpretAccessScopeSaveError, initialUserAccessScopes, listUserAccessScopeOptions, sameUserAccessScope, updateUser, updateUserAccessScope } from "../users.service";
 import type {
+  AssignableScopeIds,
   User,
   UserAccessScopeEntry,
   UserAccessScopeLoadState,
@@ -69,6 +70,7 @@ export function UserFormModal({
   onRequestAccessGrant,
   assignableRoles,
   wholeCompany,
+  assignableScopeIds,
   canAdjustScope = true,
   initialScopeOpen = false,
 }: {
@@ -84,6 +86,7 @@ export function UserFormModal({
   readonly assignableRoles?: readonly string[] | null;
   // B-USUARIOS-POR-PATIO F2 — quem não vê a empresa inteira não redefine senha nem 2º fator (fica para a S2).
   readonly wholeCompany?: boolean;
+  readonly assignableScopeIds?: AssignableScopeIds;
   readonly canAdjustScope?: boolean;
   readonly initialScopeOpen?: boolean;
 }) {
@@ -296,6 +299,7 @@ export function UserFormModal({
       onRetry={retryScope}
       error={fieldErrors.scope}
       wholeCompany={wholeCompany}
+      assignableScopeIds={assignableScopeIds}
       initialAccess={!isEdit}
       yardsLoading={yardOptions.loading}
       disabled={saving}
