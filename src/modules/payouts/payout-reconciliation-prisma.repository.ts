@@ -1,11 +1,14 @@
-import { Prisma, type PrismaClient } from "@prisma/client";
+import { Prisma, type ImpoundPaymentReceipt, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import type { PaymentProviderPort } from "../subscription-billing/providers/payment/payment-provider.port.js";
 import { BillingHttpError } from "../subscription-billing/providers/http/billing-errors.js";
 import { PrismaImpoundPaymentRepository } from "../impound-payments/impound-payment-prisma.repository.js";
+import type { TrustedImpoundPayment } from "../impound-payments/impound-payment.types.js";
+import type { ImpoundPayoutConfirmation } from "../impound-payments/impound-payment.provider-event.js";
 import type { LegacyObligationConfirmationPort } from "./payout-legacy-confirmation.port.js";
 import { PrismaPayoutObligationRepository } from "./payout-obligation-prisma.repository.js";
-import type { NewObligationPaymentConfirmation, PayoutObligationReceiptDecision } from "./payout-obligation.types.js";
+import type { NewObligationPaymentConfirmation, PayoutObligationReceipt, PayoutObligationReceiptDecision } from "./payout-obligation.types.js";
 import { persistPayoutObligationReceipt } from "./payout-settlement.service.js";
 import { PayoutError } from "./payout.types.js";
 import { PAYOUT_DISPATCH_NEEDS_REVIEW } from "./payout-outbox.types.js";
@@ -115,6 +118,44 @@ export const noopLegacyObligationConfirmation: LegacyObligationConfirmationPort 
   },
 };
 
+/** A consulta do provedor acontece fora da transação, usando apenas os vínculos já gravados. */
+export async function observeRecordedPayout(
+  port: Pick<PaymentProviderPort, "observePatioPayment"> | undefined,
+  intentId: string,
+  target: PayoutReconciliationTarget,
+  payment: Pick<ImpoundPaymentReceipt, "provider_payment_intent_id" | "external_charge_id" | "gross_cents" | "provider_paid_at">,
+  receipt: PayoutObligationReceipt,
+): Promise<PayoutReconciliationWriteBody | null> {
+  if (!port?.observePatioPayment || target.expectedCents === null) return null;
+  if (payment.external_charge_id !== receipt.paymentRef || receipt.currency !== target.currency ||
+      Number(payment.gross_cents) !== receipt.accumulatedCents ||
+      payment.provider_paid_at.getTime() !== Date.parse(receipt.confirmedAt)) return null;
+  let observed;
+  try {
+    observed = await port.observePatioPayment({
+      resourceId: payment.provider_payment_intent_id,
+      externalReference: `patio:${intentId}`,
+      providerIntentId: payment.provider_payment_intent_id,
+      providerChargeId: payment.external_charge_id,
+    }, receipt.evidenceRef);
+  } catch (error) {
+    if (error instanceof BillingHttpError) return null;
+    throw error;
+  }
+  if (observed.status !== "confirmed" || observed.charge.disputed || (observed.charge.refundedCents ?? 0) > 0) return null;
+  if (observed.charge.paidCents !== receipt.accumulatedCents ||
+      Date.parse(observed.charge.paidAt ?? "") !== Date.parse(receipt.confirmedAt) || receipt.expectedCents !== target.expectedCents) {
+    throw new PayoutError(422, "unverified_return", "Official return could not be verified.");
+  }
+
+  return {
+    provider: target.provider, currency: receipt.currency, state: "PAID",
+    expectedCents: target.expectedCents, accumulatedCents: observed.charge.paidCents,
+    paymentRef: receipt.paymentRef, obligationKey: receipt.obligationKey, evidenceRef: observed.event.eventId,
+    confirmedAt: receipt.confirmedAt, recipientCredits: receipt.recipientCredits,
+  };
+}
+
 /**
  * Escrita da F3: o retorno oficial à mão converte o pagamento aprovado e chama o MESMO
  * produtor idempotente que o webhook usa (persistPayoutObligationReceipt), dentro da
@@ -159,6 +200,7 @@ export class RlsPrismaPayoutReconciliationWriter {
 
   async readOfficial(
     reach: PayoutLedgerReach, intentId: string, target: PayoutReconciliationTarget,
+    notice?: TrustedImpoundPayment,
   ): Promise<PayoutReconciliationWriteBody | null> {
     if (target.provider !== "stripe" || target.currency !== "BRL" || target.expectedCents === null) return null;
     const binding = await withTenantRls(this.client, reach.tenantId, async (tx) => {
@@ -170,11 +212,14 @@ export class RlsPrismaPayoutReconciliationWriter {
         take: 2,
       });
       if (!payment || another || payment.refunded_observed_cents > 0n || payment.dispute_id) return null;
+      if (notice && (payment.provider_payment_intent_id !== notice.stripeCharge?.intentId ||
+          payment.external_charge_id !== notice.stripeCharge.chargeId)) return null;
 
       const receipt = await new PrismaPayoutObligationRepository(tx, target.processId).findBySource({
         tenantId: reach.tenantId, channel: "NEW", paymentRef: payment.external_charge_id,
       });
       if (!receipt || receipt.yardId !== target.yardId || !receipt.evidenceRef.startsWith("evt_")) return null;
+      if (notice && receipt.evidenceRef !== notice.externalEventId) return null;
       return { intent, payment, receipt };
     });
     if (!binding) return null;
@@ -182,30 +227,24 @@ export class RlsPrismaPayoutReconciliationWriter {
     const { intent, payment, receipt } = binding;
     const { createRecordedPatioPaymentPortResolver } = await import("../subscription-billing/outbox/channel.runtime.js");
     const port = await createRecordedPatioPaymentPortResolver(this.client)(intent);
-    if (!port?.observePatioPayment) return null;
-    let observed;
-    try {
-      observed = await port.observePatioPayment({
-        resourceId: payment.provider_payment_intent_id,
-        externalReference: `patio:${intentId}`,
-        providerIntentId: payment.provider_payment_intent_id,
-        providerChargeId: payment.external_charge_id,
-      }, receipt.evidenceRef);
-    } catch (error) {
-      if (error instanceof BillingHttpError) return null;
-      throw error;
-    }
-    if (observed.status !== "confirmed" || observed.charge.disputed || (observed.charge.refundedCents ?? 0) > 0) return null;
-    if (observed.charge.paidCents !== receipt.accumulatedCents ||
-        Date.parse(observed.charge.paidAt ?? "") !== Date.parse(receipt.confirmedAt) || receipt.expectedCents !== target.expectedCents) {
-      throw new PayoutError(422, "unverified_return", "Official return could not be verified.");
-    }
+    return observeRecordedPayout(port, intentId, target, payment, receipt);
+  }
 
+  /** A reconsulta confirma a cobrança. O recibo público não contém a conta de cada crédito,
+   * portanto não pode ser usado para reconstituir um comprovante individual de repasse. */
+  async readPayoutConfirmation(notice: TrustedImpoundPayment): Promise<ImpoundPayoutConfirmation | undefined> {
+    const { tenantId, intentId, stripeCharge } = notice;
+    const reach = { tenantId };
+    const target = await this.findCharge(reach, intentId);
+    if (!target || target.provider !== notice.provider || !stripeCharge?.chargeId) return;
+    const official = await this.readOfficial(reach, intentId, target, notice);
+    if (!official || official.state !== "PAID" || official.evidenceRef !== notice.externalEventId ||
+        official.accumulatedCents !== notice.paidCents ||
+        Date.parse(official.confirmedAt) !== notice.providerPaidAt?.getTime() || official.recipientCredits.length) return;
     return {
-      provider: target.provider, currency: receipt.currency, state: "PAID",
-      expectedCents: target.expectedCents, accumulatedCents: observed.charge.paidCents,
-      paymentRef: receipt.paymentRef, obligationKey: receipt.obligationKey, evidenceRef: observed.event.eventId,
-      confirmedAt: receipt.confirmedAt, recipientCredits: receipt.recipientCredits,
+      payment: { ...official, tenantId, yardId: target.yardId, channel: "NEW", recipientCredits: [] },
+      legacyChargePosition: undefined,
+      legacyConfirmation: this.legacyConfirmation,
     };
   }
 

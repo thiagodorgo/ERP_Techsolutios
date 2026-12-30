@@ -35,6 +35,7 @@ import { taxProfileFromSettings, type InvoiceIssueContextResolver } from "./invo
 import { InMemoryOutboxRepository, type OutboxRepository } from "./outbox.repository.js";
 import { createPersistedDispatchAuditSink } from "./dispatch-audit.js";
 import { PATIO_CHARGE_PROVIDER } from "../../impound-payments/patio-charge.dispatch.js";
+import { RlsPrismaPayoutReconciliationWriter } from "../../payouts/payout-reconciliation-prisma.repository.js";
 import { createImpoundSettlementAdapter, type ImpoundPayoutConfirmation } from "../../impound-payments/impound-payment.provider-event.js";
 import { createImpoundPaymentRequery, type ImpoundPaymentRequery } from "../../impound-payments/impound-payment.requery.js";
 import { runImpoundPaymentExpiry } from "../../impound-payments/impound-payment.expiry.js";
@@ -269,9 +270,13 @@ type ReadPayoutConfirmation = (notice: TrustedImpoundPayment) => Promise<Impound
 
 /**
  * Quem compõe a baixa declara para onde vai a tarifa e como a parte do pátio é paga. Sem isso nada é baixado, e o recibo segue
- * retomável. "outside_provider" é o repasse por fora, com baixa própria (decisão do dono, 29/12). Quando houver fonte de
- * crédito individual homologada, `readPayoutConfirmation` entra no lugar e exige a prova antes da baixa.
+ * retomável. No repasse por fora a confirmação pelo provedor não se aplica. No repasse pelo provedor
+ * a leitura oficial é obrigatória antes da baixa.
  */
+type PatioPayout =
+  | { readonly payoutAllocation: "outside_provider"; readonly readPayoutConfirmation?: never }
+  | { readonly payoutAllocation: "provider_split"; readonly readPayoutConfirmation: ReadPayoutConfirmation };
+
 type PatioSettlementDeps = {
   readonly runner: Pick<SettlementUnitRunner, "run">;
   readonly resolveReference: (reference: string) => Promise<ResolvedImpoundPayment | null>;
@@ -281,10 +286,7 @@ type PatioSettlementDeps = {
 } & (
   | { readonly persistStripeFee: true; readonly projectConfirmedStripe05bFee?: ProjectConfirmedStripe05bFee }
   | { readonly persistStripeFee?: boolean; readonly projectConfirmedStripe05bFee: ProjectConfirmedStripe05bFee }
-) & (
-  | { readonly payoutAllocation: "outside_provider"; readonly readPayoutConfirmation?: ReadPayoutConfirmation }
-  | { readonly payoutAllocation?: "outside_provider"; readonly readPayoutConfirmation: ReadPayoutConfirmation }
-);
+) & PatioPayout;
 
 export function composePatioSettlement(deps: PatioSettlementDeps) {
   async function boundInput(notice: TrustedImpoundPayment): Promise<OnlinePaymentInput | undefined> {
@@ -350,11 +352,16 @@ export function composePatioSettlement(deps: PatioSettlementDeps) {
       // Só cobrança paga baixa, e só com o destino da tarifa e o do rateio declarados pela composição.
       if (notice.chargeStatus !== undefined && notice.chargeStatus !== "paid") return "pending_reconciliation";
       if (!deps.projectConfirmedStripe05bFee && !deps.persistStripeFee) return "pending_reconciliation";
-      if (!deps.readPayoutConfirmation && deps.payoutAllocation !== "outside_provider") return "pending_reconciliation";
+      if (deps.payoutAllocation === "outside_provider") {
+        if (deps.readPayoutConfirmation !== undefined) return "pending_reconciliation";
+      } else if (deps.payoutAllocation !== "provider_split" || typeof deps.readPayoutConfirmation !== "function" ||
+                 notice.chargeStatus !== "paid") {
+        return "pending_reconciliation";
+      }
       const input = await boundInput(notice);
       if (!input) return "pending_reconciliation";
       let payout: Parameters<typeof applyOnlinePayment>[2];
-      if (notice.chargeStatus === "paid" && deps.readPayoutConfirmation) {
+      if (deps.payoutAllocation === "provider_split") {
         const facts = await deps.readPayoutConfirmation(notice);
         if (!facts) return "pending_reconciliation";
         payout = { notice, facts };
@@ -520,6 +527,29 @@ export async function resolvePatioReissueCancellation(
   };
 }
 
+export function recordedPatioPayout(client: PrismaClient, payoutAllocation: PatioPayout["payoutAllocation"]): PatioPayout {
+  if (payoutAllocation === "outside_provider") return { payoutAllocation };
+  const writer = new RlsPrismaPayoutReconciliationWriter(client);
+  return { payoutAllocation, readPayoutConfirmation: notice => writer.readPayoutConfirmation(notice) };
+}
+
+/** Mesmos vínculos Prisma para o job, a reconsulta e a repetição de uma baixa já gravada. */
+export function recordedPatioSettlementDeps(
+  client: PrismaClient,
+  payout: PatioPayout,
+  projectConfirmedStripe05bFee?: ProjectConfirmedStripe05bFee,
+): PatioSettlementDeps {
+  const repository = new RlsPrismaImpoundPaymentRepository(client);
+  return {
+    resolveReference: reference => repository.resolveImpoundPaymentReference(reference),
+    findIntent: (tenantId, intentId) => repository.findById(tenantId, intentId),
+    runner: new PrismaSettlementUnitRunner(client),
+    persistStripeFee: true,
+    projectConfirmedStripe05bFee,
+    ...payout,
+  };
+}
+
 export function composePatioRequery(
   deps: Omit<Parameters<typeof createImpoundPaymentRequery>[0], "composeSettlement"> & PatioSettlementDeps,
 ): ImpoundPaymentRequery {
@@ -538,17 +568,12 @@ export async function createRuntimePatioRequery(
     import("../webhooks/webhook-events.prisma.js"),
     import("../webhooks/statement-refs.prisma.js"),
   ]);
-  const repository = new RlsPrismaImpoundPaymentRepository(client);
   return composePatioRequery({
     events: new PrismaWebhookEventRepository(client),
     refs: new PrismaStatementRefRepository(client),
     settlement: new StatementSettlementService(statements.repository, statements.service),
     resolvePort: () => createRecordedPatioPaymentPortResolver(client)(intent),
-    resolveReference: reference => repository.resolveImpoundPaymentReference(reference),
-    findIntent: (tenantId, intentId) => repository.findById(tenantId, intentId),
-    runner: new PrismaSettlementUnitRunner(client),
-    persistStripeFee: true,
-    payoutAllocation: "outside_provider",
+    ...recordedPatioSettlementDeps(client, recordedPatioPayout(client, "outside_provider")),
   })(intent, revalidateScope);
 }
 
@@ -562,15 +587,10 @@ export async function createChannelRuntime(options: {
   const impoundRepository = impoundClient ? new RlsPrismaImpoundPaymentRepository(impoundClient) : undefined;
   const resolvePatioPort = impoundClient ? createRecordedPatioPaymentPortResolver(impoundClient) : undefined;
   const resolveImpoundPaymentReference = impoundRepository ? (ref: string) => impoundRepository.resolveImpoundPaymentReference(ref) : undefined;
-  const impoundPayments = impoundRepository && resolveImpoundPaymentReference
-    ? composePatioSettlement({
-        resolveReference: resolveImpoundPaymentReference,
-        findIntent: (tenantId, intentId) => impoundRepository.findById(tenantId, intentId),
-        runner: await (await import("../../charging/charge-prisma.repository.js")).createPrismaSettlementUnitRunner(),
-        projectConfirmedStripe05bFee: options.projectConfirmedStripe05bFee,
-        persistStripeFee: true,
-        payoutAllocation: "outside_provider",
-      })
+  const impoundPayments = impoundClient
+    ? composePatioSettlement(recordedPatioSettlementDeps(
+        impoundClient, recordedPatioPayout(impoundClient, "outside_provider"), options.projectConfirmedStripe05bFee,
+      ))
     : undefined;
   const resolveStoredPatioPort = impoundRepository && resolvePatioPort
     ? async ({ tenantId, intentId }: ResolvedImpoundPayment, provider: string = PATIO_CHARGE_PROVIDER) => {

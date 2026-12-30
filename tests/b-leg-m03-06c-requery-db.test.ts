@@ -205,6 +205,7 @@ test("G2 DB · retorno de moeda divergente preserva recibos e posição financei
     const settlement = (currency: "BRL" | "USD") => composePatioSettlement({
       ...deps,
       async projectConfirmedStripe05bFee() {},
+      payoutAllocation: "provider_split" as const,
       async readPayoutConfirmation() {
         return {
           payment: {
@@ -294,7 +295,7 @@ test("T-2 DB · recorte, rollback antes do commit e recuperação da projeção 
     { record: async () => {} });
   const resolveReference = repository.resolveImpoundPaymentReference.bind(repository);
   const reconcileDeps = {
-    events, refs: new InMemoryStatementRefRepository(), ports: {}, patioPorts: { stripe: port as PaymentProviderPort },
+    events, refs: new InMemoryStatementRefRepository(), ports: {}, patioPorts: { stripe: port },
     settlement: new StatementSettlementService(statements, statementsService), resolveImpoundPaymentReference: resolveReference,
   };
   let failBeforeCommit = true;
@@ -333,7 +334,7 @@ test("T-2 DB · recorte, rollback antes do commit e recuperação da projeção 
     },
   };
   const service = await buildPrismaImpoundPaymentService(db, {
-    requery: composePatioRequery({ ...reconcileDeps, ...settlementDeps, resolvePort: async () => port as PaymentProviderPort }),
+    requery: composePatioRequery({ ...reconcileDeps, ...settlementDeps, resolvePort: async () => port }),
   });
   const app = express();
   app.use(express.json());
@@ -422,6 +423,7 @@ for (const alreadyPaidOnLegacy of [false, true]) test("T-06 F1 DB · webhook ass
   }
   const impoundPayments = composePatioSettlement({
     runner: w.runner, resolveReference, findIntent: repo.findById.bind(repo), now: () => registeredAt,
+    payoutAllocation: "provider_split" as const,
     async projectConfirmedStripe05bFee() {},
     async readPayoutConfirmation(notice) {
       return {

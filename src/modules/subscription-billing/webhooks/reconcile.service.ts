@@ -18,12 +18,14 @@ import type { StatementRefRepository } from "./statement-refs.repository.js";
 import type { ImpoundSettlementPort, ResolvedImpoundPayment, TrustedImpoundPayment } from "../../impound-payments/impound-payment.types.js";
 import { PATIO_CHARGE_PROVIDER } from "../../impound-payments/patio-charge.dispatch.js";
 
+type PatioWebhookPort = Pick<PaymentProviderPort, "getCharge" | "resolvePatioNotice">;
+
 export type ReconcileDeps = {
   readonly events: WebhookEventRepository;
   readonly refs: StatementRefRepository;
   /** Um adaptador por provedor de pagamento LIGADO (para a reconsulta). */
   readonly ports: Readonly<Record<string, PaymentProviderPort>>;
-  readonly patioPorts?: Readonly<Record<string, PaymentProviderPort>>;
+  readonly patioPorts?: Readonly<Record<string, PatioWebhookPort>>;
   readonly settlement: StatementSettlementService;
   /** A perna da NOTA: um adaptador por provedor de nota LIGADO e o repositório da nota (c2). */
   readonly invoicePorts?: Readonly<Record<string, InvoiceProviderPort>>;
@@ -173,7 +175,7 @@ async function bindPatioNotice(deps: ReconcileDeps, event: BillingWebhookEvent):
 /** A perna do PÁTIO (06a): `patio:<intentId>` → vínculo interno → reconsulta server-side → consumidor do pátio (R3.6/R4.5).
  * O corpo NUNCA decide (R-WH-4): o valor e a tarifa vêm da reconsulta; a organização vem do NOSSO índice (R-WH-5). Sem o
  * consumidor do pátio, o recibo fica `received` retomável (fail-closed), SEM efeito financeiro. */
-async function reconcileImpoundEvent(deps: ReconcileDeps, event: BillingWebhookEvent, configuredPort?: PaymentProviderPort): Promise<ReconcileOutcome> {
+async function reconcileImpoundEvent(deps: ReconcileDeps, event: BillingWebhookEvent, configuredPort?: PatioWebhookPort): Promise<ReconcileOutcome> {
   // Sem o consumidor do pátio (05b ainda ausente), nada a aplicar: fica `received` retomável (zero efeito financeiro).
   if (!deps.impoundPayments) return "pending_reconciliation";
   const replay = event.status === "processed";
