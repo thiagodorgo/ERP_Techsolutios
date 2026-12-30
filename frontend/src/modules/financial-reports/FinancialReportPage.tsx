@@ -8,13 +8,13 @@ import { DetailProp, formatClockTime, KpiStatCard, PageHeader, StaleDataBanner, 
 import { Button, Skeleton } from "../../components/ui";
 import { canAccessMoneyReports } from "../../layouts/appSidebarNav";
 import { usePermissions } from "../../providers/PermissionProvider";
-import { formatMoney } from "../billing-report/BillingReportPage";
 import { formatDay } from "../process-reports/components/ProcessReportPrint";
 import { ActionAlerts, ActiveFilterChips, ExportButton, FiltersButton, PrintButton, ProcessReportStyles, unavailableReason } from "../process-reports/pages/ProcessMovementsPage";
 import { canExportProcessReport } from "../process-reports/process-reports.service";
 import type { ReportActionState } from "../process-reports/process-reports.types";
 import { useOnline } from "../report-common/useOnline";
 import { useReportSessionKey } from "../report-common/useReportSessionKey";
+import { formatReportMoney as formatMoney } from "./financial-report.print";
 import { FinancialReportPrintPortal } from "./components/FinancialReportPrint";
 import { FinancialSheetDialog } from "./components/FinancialSheetDialog";
 import { CustomerFilter, SupplierFilter, useRegisteredPartyName } from "./components/PartyFilter";

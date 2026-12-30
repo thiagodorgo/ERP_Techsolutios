@@ -29,8 +29,7 @@ const { FinancialReportPage } = await import("../src/modules/financial-reports/F
 const { FinancialReportPrint } = await import("../src/modules/financial-reports/components/FinancialReportPrint");
 const { renderToStaticMarkup } = await import("react-dom/server");
 const { StockCustodyPage } = await import("../src/modules/stock-custody/pages/StockCustodyPage");
-const { buildFinancialSheet } = await import("../src/modules/financial-reports/financial-report.print");
-const { formatMoney } = await import("../src/modules/billing-report/BillingReportPage");
+const { buildFinancialSheet, formatReportMoney: formatMoney } = await import("../src/modules/financial-reports/financial-report.print");
 const { buildFinancialExportPath, financialFiltersFromSearch } = await import("../src/modules/financial-reports/financial-reports.service");
 
 const h = React.createElement;
@@ -73,7 +72,7 @@ test("os filtros escolhidos saem com nome, e o período com a data considerada",
 });
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(status < 400 ? { data } : { error: { code: "X", reason: "r", message: "technical message" } }), { status, headers: { "content-type": "application/json" } });
-let server: { total: number; changes: boolean; newPending?: boolean } = { total: 201, changes: false };
+let server: { total: number; changes: boolean; newPending?: boolean; totalAmount?: string } = { total: 201, changes: false };
 const BOLETO = { id: "00000000-0000-4000-8000-000000000001", name: "Boleto" };
 const CUSTOMER_ID = "00000000-0000-4000-8000-0000000000c1";
 const SUPPLIER_ID = "00000000-0000-4000-8000-0000000000f1";
@@ -101,7 +100,7 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
   const offset = Number(url.searchParams.get("offset"));
   const size = Math.max(0, Math.min(limit, server.total - offset));
   const items = Array.from({ length: size }, (_, index) => ({ ...row, id: `t-${offset + index}` }));
-  return json({ items, total: server.total, totalAmount: server.changes && offset > 0 ? "1.00" : "9999.99", totalPaidAmount: "0.00", pendingReviewCount: server.newPending && offset > 0 ? 1 : 0, limit, offset });
+  return json({ items, total: server.total, totalAmount: server.changes && offset > 0 ? "1.00" : server.totalAmount ?? "9999.99", totalPaidAmount: "0.00", pendingReviewCount: server.newPending && offset > 0 ? 1 : 0, limit, offset });
 }) as typeof fetch;
 
 async function mount(permissions: readonly string[], address = "/tela", screen = h(FinancialReportPage)) {
@@ -341,6 +340,22 @@ test("T-25: uma mudança nas pendências entre páginas impede a folha", async (
     await click(button(view.root, "Ver folha"));
     assert.ok(plain(view.root).includes("A lista mudou enquanto a impressão era preparada"), "aviso de que o recorte mudou");
     assert.equal(elements(view.root, (el) => el.getAttribute("role") === "dialog").length, 0);
+  } finally {
+    await view.close();
+  }
+});
+
+test("T-25: relação paginada e folha preservam o último centavo do total", async () => {
+  server = { total: 201, changes: false, totalAmount: "99999999999999.99" };
+  const view = await mount(MONEY);
+  try {
+    const totals = elements(view.root, (el) => el.getAttribute("data-totais") !== null)[0];
+    assert.ok(totals);
+    assert.match(plain(totals), /99\.999\.999\.999\.999,99/);
+    await click(button(view.root, "Ver folha"));
+    const preview = elements(view.root, (el) => el.getAttribute("role") === "dialog")[0];
+    assert.ok(preview);
+    assert.ok(plain(preview).includes("R$ 99.999.999.999.999,99"));
   } finally {
     await view.close();
   }

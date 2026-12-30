@@ -8,8 +8,7 @@ import { loadIssuingLogo } from "../registry/branches/useIssuingBranch";
 import { buildClassificationListPath } from "../registry/financial-classifications/financial-classifications.service";
 import { collectReportPages, PRINT_MAX_ROWS, saveReportFile } from "../process-reports/process-reports.service";
 import type { ReportActionState } from "../process-reports/process-reports.types";
-import { formatMoney } from "../billing-report/BillingReportPage";
-import { buildFinancialSheet, type FinancialPrintFilters, type FinancialSheet } from "./financial-report.print";
+import { buildFinancialSheet, formatReportMoney, type FinancialPrintFilters, type FinancialSheet } from "./financial-report.print";
 import {
   buildFinancialPath, downloadFinancial, fetchFinancialReport, fetchFinancialScopes, NO_FINANCIAL_SCOPES, VIEWS,
   type FinancialFilters, type FinancialReport, type FinancialScopes, type FinancialView, type ScopeOption,
@@ -211,7 +210,7 @@ export function useFinancialReport(filters: FinancialFilters, online: boolean) {
       if (currentCut.current !== cut) { if (logoUrl) URL.revokeObjectURL(logoUrl); return; }
       const sheet = buildFinancialSheet({
         view: filters.view, report, filters: printFilters(filters, allOptions, partyName ?? report.items[0]?.partyName ?? undefined), organizationName: activeContext?.tenantName ?? "",
-        now: new Date(), money: formatMoney, totalCurrency: guaranteedCurrency(report),
+        now: new Date(), money: formatReportMoney, totalCurrency: guaranteedCurrency(report),
       });
       setPrinted({ cut, mode, print: { sheet, logoUrl } });
       setPrintState({ cut, ...IDLE });
