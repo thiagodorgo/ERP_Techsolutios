@@ -241,7 +241,15 @@ export type LegacyCheckQueueRow = {
   readonly legacyPaidOn: string | null;
 };
 
+export type LegacyBatchCandidate = {
+  readonly processId: string;
+  readonly evidenceHash: string;
+  readonly verdict: "nothing_billed" | "billed_and_received";
+};
+
 export type LegacyCheckQueue = {
+  readonly canReviewBatch?: boolean;
+  readonly batchCandidates?: readonly LegacyBatchCandidate[];
   readonly rows: readonly LegacyCheckQueueRow[];
   readonly total: number;
   readonly counts: Readonly<Record<LegacyCheckQueueStatus, number>>;
@@ -262,6 +270,10 @@ export function toLegacyCheckQueueDto(queue: LegacyCheckQueue, page: { readonly 
       checkedAt: row.checkedAt?.toISOString() ?? null,
       legacyPaidOn: row.legacyPaidOn,
     })),
-    meta: { total: queue.total, limit: page.limit, offset: page.offset, counts: queue.counts, pendingByYard: queue.pendingByYard },
+    meta: {
+      total: queue.total, limit: page.limit, offset: page.offset, counts: queue.counts, pendingByYard: queue.pendingByYard,
+      ...(queue.canReviewBatch === undefined ? {} : { canReviewBatch: queue.canReviewBatch }),
+      ...(queue.batchCandidates === undefined ? {} : { batchCandidates: queue.batchCandidates }),
+    },
   };
 }

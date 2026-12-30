@@ -171,6 +171,20 @@ if (!url) {
     const divergentId = await seedWithEvidence({
       ...evidence, batchReceipt: { entryDay, billedThrough, dailyCount: 4 },
     }, "2026-06-15", "CALENDAR");
+    const query = { status: "pending", batch_candidates: "1", limit: "100" };
+    const preview = await service.queue(own.actor, query);
+    assert.equal(preview.meta.canReviewBatch, true);
+    assert.deepEqual(preview.meta.batchCandidates?.find((item) => item.processId === acceptedId), {
+      processId: acceptedId, evidenceHash: HASH, verdict: "billed_and_received",
+    });
+    assert.equal(preview.meta.batchCandidates?.some((item) => item.processId === divergentId), false);
+    assert.equal((await checks(acceptedId)).length, 0, "a lista não registra a conferência");
+    const withoutFinancialRead = {
+      ...own.actor, permissions: own.actor.permissions.filter((permission) => permission !== "legacy_archive:read_financial"),
+    };
+    const restricted = await service.queue(withoutFinancialRead, query);
+    assert.equal(restricted.meta.canReviewBatch, false);
+    assert.equal(restricted.meta.batchCandidates, undefined);
     const result = await service.batch(own.actor, {
       items: [acceptedId, divergentId].map((process_id) => ({ process_id, evidence_hash: HASH })),
       acknowledged_count: 2,
@@ -180,6 +194,8 @@ if (!url) {
     assert.equal(result.results[1]!.accepted, false);
     assert.equal((await checks(divergentId)).length, 0);
     assert.equal((await chargesOf(divergentId)).length, 0);
+    const after = await service.queue(own.actor, query);
+    assert.equal(after.meta.batchCandidates?.some((item) => item.processId === acceptedId), false);
   });
 
   test("lote db: sem charging:create o item que lancaria cobranca digitada NAO grava nada", async () => {

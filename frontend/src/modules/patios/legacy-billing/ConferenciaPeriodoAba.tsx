@@ -16,6 +16,7 @@ import { usePermissions } from "../../../providers/PermissionProvider";
 import { formatMoney } from "../charges/charges.adapter";
 import { useDebouncedValue } from "../notifications/useDebouncedValue";
 import { ConferenciaPeriodoModal, describeEvidence, describeOther, describePaidOn, describeRecord, EffectSummary, formatDay, plural, recordSignature } from "./ConferenciaPeriodoModal";
+import { ConferenciaLoteModal } from "./ConferenciaLoteModal";
 import { legacyBillingErrorMessage } from "./legacy-billing.service";
 import type { LegacyBillingApiContext, LegacyCheckStatus, LegacyQueueQuery, LegacyQueueRow, LegacyQueueYard } from "./legacy-billing.types";
 import { useLegacyBillingContext, useLegacyGate, useLegacyQueue, useLegacyReview } from "./useLegacyBilling";
@@ -100,9 +101,10 @@ function ConferenciaPeriodoFila() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [checking, setChecking] = useState<LegacyQueueRow | null>(null);
   const [version, setVersion] = useState(0);
+  const [batchQuery, setBatchQuery] = useState<LegacyQueueQuery | null>(null);
 
   const query = useMemo<LegacyQueueQuery>(
-    () => ({ status: filter, yardId: yard?.id ?? null, search: settledSearch, limit: pageSize, offset: page * pageSize }),
+    () => ({ status: filter, yardId: yard?.id ?? null, search: settledSearch, limit: pageSize, offset: page * pageSize, batchAccess: true }),
     [settledSearch, filter, page, pageSize, yard],
   );
   const { context, data, hasData, rows, stale, forbidden, lastUpdatedAt, refresh } = useLegacyQueue(query, true);
@@ -192,6 +194,20 @@ function ConferenciaPeriodoFila() {
           placeholder="Placa ou modelo…"
         />
       </div>
+
+      {data.canReviewBatch && rows === "ready" ? (
+        <div style={toolbar}>
+          <Button type="button" variant="secondary" onClick={() => setBatchQuery({ ...query, status: "pending", offset: filter === "pending" ? query.offset : 0 })}>
+            Batem exatamente
+          </Button>
+        </div>
+      ) : null}
+      {batchQuery && data.canReviewBatch ? (
+        <ConferenciaLoteModal query={batchQuery} onClose={() => {
+          setBatchQuery(null);
+          void refresh();
+        }} />
+      ) : null}
 
       {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /> : null}
 

@@ -184,6 +184,8 @@ function parseQueueFilter(query: Record<string, unknown>): LegacyCheckQueueFilte
     q,
     limit: whole(query.limit, 50, 1, 100, "limit"),
     offset: whole(query.offset, 0, 0, 1_000_000, "offset"),
+    batchAccess: query.batch_access === "1",
+    batchCandidates: query.batch_candidates === "1",
   };
 }
 

@@ -2,6 +2,8 @@ import { isMockMode } from "../../../config/env";
 import { ApiError, apiBlobRequest, apiRequest, type ApiErrorMixedCharge } from "../../../services/api/client";
 import {
   EMPTY_LEGACY_QUEUE,
+  type LegacyBatchCandidate,
+  type LegacyBatchResult,
   type LegacyBillingApiContext,
   type LegacyCheckBody,
   type LegacyCheckRecord,
@@ -130,11 +132,26 @@ export function adaptQueueRow(value: unknown): LegacyQueueRow | null {
   };
 }
 
+function adaptBatchCandidates(value: unknown): LegacyBatchCandidate[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw invalidContract();
+  return value.map((candidate) => {
+    if (!isRecord(candidate) || typeof candidate.processId !== "string" ||
+        typeof candidate.evidenceHash !== "string" || !/^[a-f0-9]{64}$/.test(candidate.evidenceHash) ||
+        (candidate.verdict !== "nothing_billed" && candidate.verdict !== "billed_and_received")) {
+      throw invalidContract();
+    }
+    return { processId: candidate.processId, evidenceHash: candidate.evidenceHash, verdict: candidate.verdict };
+  });
+}
+
 export function adaptQueue(response: unknown): LegacyQueueData {
   if (!isRecord(response) || !Array.isArray(response.data) || !isRecord(response.meta) || !isRecord(response.meta.counts)) throw invalidContract();
   const { meta } = response;
   const summary = response.meta.counts;
   return {
+    ...(meta.canReviewBatch === undefined ? {} : { canReviewBatch: meta.canReviewBatch === true }),
+    ...(meta.batchCandidates === undefined ? {} : { batchCandidates: adaptBatchCandidates(meta.batchCandidates) }),
     items: response.data.map(adaptQueueRow).filter((row): row is LegacyQueueRow => row !== null),
     summary: { pending: count(summary.pending), divergent: count(summary.divergent), confirmed: count(summary.confirmed), promoted: count(summary.promoted) },
     byYard: (Array.isArray(meta.pendingByYard) ? meta.pendingByYard : []).filter(isRecord).map((slice) => ({
@@ -252,6 +269,8 @@ export function buildQueueQuery(query: LegacyQueueQuery): string {
   if (query.search.trim()) params.set("q", query.search.trim().slice(0, 100));
   params.set("limit", String(query.limit));
   params.set("offset", String(query.offset));
+  if (query.batchAccess) params.set("batch_access", "1");
+  if (query.batchCandidates) params.set("batch_candidates", "1");
   return `?${params.toString()}`;
 }
 
@@ -284,6 +303,30 @@ export async function getLegacyReview(
     if (otherCharges) params.set("other_charges", otherCharges);
     const query = params.size > 0 ? `?${params.toString()}` : "";
     return adaptReview(await apiRequest<unknown>(`${checkPath(processId)}/review${query}`, context));
+  } catch (error) {
+    rethrow(error);
+  }
+}
+
+export async function confirmLegacyBatch(
+  context: LegacyBillingApiContext,
+  selected: readonly LegacyBatchCandidate[],
+): Promise<LegacyBatchResult> {
+  try {
+    const body = {
+      items: selected.map(({ processId, evidenceHash }) => ({ process_id: processId, evidence_hash: evidenceHash })),
+      acknowledged_count: selected.length,
+    };
+    const response = await apiRequest<unknown>("/impound-processes/legacy-billed-periods/batch", { ...context, method: "POST", body });
+    if (!isRecord(response) || !isRecord(response.data) || !Array.isArray(response.data.results)) throw invalidContract();
+    const remaining = new Set(selected.map(({ processId }) => processId));
+    const results = response.data.results.map((item) => {
+      if (!isRecord(item) || typeof item.processId !== "string" || typeof item.accepted !== "boolean" ||
+          !remaining.delete(item.processId) || (!item.accepted && typeof item.message !== "string")) throw invalidContract();
+      return { processId: item.processId, accepted: item.accepted, ...(typeof item.message === "string" ? { message: item.message } : {}) };
+    });
+    if (remaining.size > 0) throw invalidContract();
+    return { acceptedCount: results.filter((item) => item.accepted).length, results };
   } catch (error) {
     rethrow(error);
   }

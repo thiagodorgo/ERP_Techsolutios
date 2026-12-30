@@ -28,6 +28,7 @@ import {
   settledDays,
   standingDailies,
   standingOtherCharges,
+  type LegacyBatchCandidate,
   type LegacyCheckBlock,
   type LegacyCheckQueue,
   type LegacyCheckQueueRow,
@@ -71,6 +72,8 @@ export type RegisterLegacyCheckInput = LegacyCheckBody & {
 };
 
 export type LegacyCheckQueueFilter = {
+  readonly batchAccess?: boolean;
+  readonly batchCandidates?: boolean;
   readonly status?: LegacyCheckQueueStatus;
   readonly yardId?: string;
   readonly q?: string;
@@ -576,7 +579,11 @@ async function readQueueTx(tx: Prisma.TransactionClient, actor: ChargeActorConte
   const rows = result.filter((row): row is QueueSqlRow & Pick<QueueResult, "total" | "summary"> => row.id !== null);
   const counts: Record<LegacyCheckQueueStatus, number> = { pending: 0, divergent: 0, confirmed: 0, promoted: 0 };
   for (const group of groups) counts[group.conference] += group.n;
+  const wantsBatch = filter.batchAccess || filter.batchCandidates;
+  const canReviewBatch = scope.organizationWide && actor.permissions.includes("legacy_archive:read_financial");
   return {
+    ...(wantsBatch ? { canReviewBatch } : {}),
+    ...(filter.batchCandidates && canReviewBatch ? { batchCandidates: await previewBatchCandidates(tx, actor, rows, now) } : {}),
     rows: rows.map((row): LegacyCheckQueueRow => ({
       processId: row.id,
       plate: row.vehicle_plate,
@@ -602,6 +609,29 @@ async function readQueueTx(tx: Prisma.TransactionClient, actor: ChargeActorConte
 // Cada item roda na própria transação: a trava do processo é a MESMA do registro individual, e um item recusado não
 // derruba os outros. A classificação é pura em `classifyLegacyEvidence`; aqui só se monta a evidência na hora (sob a
 // trava) e se chama o registro individual para gravar.
+
+async function previewBatchCandidates(
+  tx: Prisma.TransactionClient,
+  actor: ChargeActorContext,
+  rows: readonly QueueSqlRow[],
+  now: Date,
+): Promise<readonly LegacyBatchCandidate[]> {
+  const charges = new PrismaChargeRepository(tx);
+  const candidates: LegacyBatchCandidate[] = [];
+  for (const row of rows) {
+    if (row.conference !== "pending" || row.checked_at !== null) continue;
+    const process = await readProcessForCheck(tx, actor.tenantId, row.id, { forUpdate: false });
+    if (await isReleaseActive(tx, actor.tenantId, row.id, process.status)) continue;
+    const context = await charges.loadAccrualContext(actor.tenantId, row.id);
+    if (!context) continue;
+    const evidence = await buildBatchEvidence(tx, actor.tenantId, row.id, { ...context, enteredAt: process.enteredAt ?? undefined }, now);
+    if (evidence.hash === null) continue;
+    const decision = decideBatchItem(evidence, { processId: row.id, evidenceHash: evidence.hash });
+    if (!decision.accepted || (decision.otherCharges.newItems.length > 0 && !actor.permissions.includes("charging:create"))) continue;
+    candidates.push({ processId: row.id, evidenceHash: evidence.hash, verdict: decision.verdict });
+  }
+  return candidates;
+}
 
 async function buildBatchEvidence(
   tx: Prisma.TransactionClient,
@@ -725,7 +755,10 @@ export class RlsPrismaLegacyCheckRepository implements LegacyCheckRepository {
   }
 
   queue(actor: ChargeActorContext, filter: LegacyCheckQueueFilter, now: Date = new Date()): Promise<LegacyCheckQueue> {
-    return withTenantRls(this.client, actor.tenantId, (tx) => readQueueTx(tx, actor, filter, now));
+    const read = (tx: Prisma.TransactionClient) => readQueueTx(tx, actor, filter, now);
+    return filter.batchCandidates
+      ? withTenantRlsBudget(this.client, actor.tenantId, REGISTER_BUDGET, read)
+      : withTenantRls(this.client, actor.tenantId, read);
   }
 }
 

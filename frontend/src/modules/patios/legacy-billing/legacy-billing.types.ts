@@ -21,7 +21,20 @@ export type LegacyQueueRow = {
 
 export type LegacyQueueYard = { readonly yardId: string | null; readonly yardName: string | null; readonly pending: number };
 
+export type LegacyBatchCandidate = {
+  readonly processId: string;
+  readonly evidenceHash: string;
+  readonly verdict: "nothing_billed" | "billed_and_received";
+};
+
+export type LegacyBatchResult = {
+  readonly acceptedCount: number;
+  readonly results: readonly { readonly processId: string; readonly accepted: boolean; readonly message?: string }[];
+};
+
 export type LegacyQueueData = {
+  readonly canReviewBatch?: boolean;
+  readonly batchCandidates?: readonly LegacyBatchCandidate[];
   readonly items: readonly LegacyQueueRow[];
   readonly summary: Readonly<Record<LegacyCheckStatus, number>>;
   readonly byYard: readonly LegacyQueueYard[];
@@ -30,6 +43,8 @@ export type LegacyQueueData = {
 };
 
 export type LegacyQueueQuery = {
+  readonly batchAccess?: boolean;
+  readonly batchCandidates?: boolean;
   readonly status: LegacyCheckStatus | "all";
   readonly yardId: string | null;
   readonly search: string;
