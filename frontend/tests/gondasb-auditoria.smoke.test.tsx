@@ -20,7 +20,7 @@ async function montar(path = "/audit") {
   const { AuditTenantPage } = await import("../src/modules/audit/pages/AuditTenantPage");
   const permissions = ["audit.read"];
   window.localStorage.clear();
-  setStoredSessionPermissions(mockSessionForEmail("gestor.web@techsolutions.example"), permissions);
+  setStoredSessionPermissions(mockSessionForEmail(""), permissions);
   window.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify({ tenantId: "ten-demo", tenantName: "Organização sintética", tenantStatus: "active", branchId: "branch-demo", branchName: "Filial", role: "Gestor Operacional", permissions, enabledModules: [], scope: "branch" }));
   const container = doc.createElement("div"); doc.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
