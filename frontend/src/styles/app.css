@@ -13483,3 +13483,16 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .pat-notifications-picker { display: flex; flex-direction: column; gap: var(--space-8); max-height: 220px; overflow-y: auto; border: 1px solid var(--border-subtle); border-radius: var(--radius-8); padding: var(--space-12); background: var(--surface-panel); }
 
 .pat-notifications-actions { display: flex; gap: var(--space-8); justify-content: flex-end; flex-wrap: wrap; }
+
+.pat-authority-units-effect { margin: 0; }
+.pat-authority-units-touch { min-height: 44px; }
+.pat-authority-units-yard-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: var(--space-10); margin: 0; padding: 0; border: 0; }
+.pat-authority-units-yard-option { display: flex; align-items: center; gap: var(--space-8); min-height: 44px; }
+.pat-authority-units-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-16); align-items: start; }
+.pat-authority-units-toolbar { display: flex; flex-wrap: wrap; gap: var(--space-10); align-items: center; justify-content: space-between; }
+.pat-authority-units-toolbar--action { justify-content: flex-end; }
+.pat-authority-units-chart { flex: 1 1 300px; min-width: 0; }
+.pat-authority-units-form-heading { font-size: var(--text-sm); }
+.pat-authority-units-documents { white-space: normal; padding: var(--space-4) var(--space-10); }
+.pat-authority-units-add-document { display: flex; gap: var(--space-8); align-items: end; }
+.pat-authority-units-notes { height: 64px; padding: var(--space-8); resize: none; }

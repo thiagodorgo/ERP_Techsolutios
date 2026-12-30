@@ -1,7 +1,8 @@
 import { Plus, X } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
 
-import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
+import { StatePanel } from "../../../../components/patterns";
+import { Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { DailyServiceField } from "../../../patios/profiles/components/DailyServiceField";
 import { dailyServiceProblem, dailyServiceRefusal } from "../../../patios/profiles/daily-service";
 import { getDailyCapLabel, getDailyModelLabel, getScopeLabel } from "../../../patios/profiles/profiles.adapter";
@@ -137,11 +138,7 @@ export function JurisdictionFormModal({ context, profile, knownIds, canReadYards
     <Modal open size="lg" title={profile ? `Editar ${profile.name}` : "Nova jurisdição"} onClose={onClose}>
       <form onSubmit={submit} noValidate className="page-stack">
         {serverError ? (
-          <div role="alert">
-            <Alert title="Não foi possível salvar" tone="danger">
-              {serverError}
-            </Alert>
-          </div>
+          <StatePanel embedded tone="error" title="Não foi possível salvar" detail={serverError} />
         ) : null}
         <div className="pat-authority-units-columns">
           <div className="pat-authority-units-column">
@@ -206,7 +203,7 @@ export function JurisdictionFormModal({ context, profile, knownIds, canReadYards
 
           <div className="pat-authority-units-column">
             <Checkbox label="Exigir os itens da entrada antes de ativar a custódia" checked={draft.entryCompositionRequired} onChange={(event) => change({ entryCompositionRequired: event.target.checked })} />
-            <strong style={{ fontSize: "var(--text-sm)" }}>Documentos para liberar</strong>
+            <strong className="pat-authority-units-form-heading">Documentos para liberar</strong>
             {draft.requirements.length ? (
               <div className="pat-authority-units-list" role="group" aria-label="Documentos para liberar">
                 {draft.requirements.map((item, index) => (
@@ -223,11 +220,11 @@ export function JurisdictionFormModal({ context, profile, knownIds, canReadYards
                 ))}
               </div>
             ) : (
-              <Button type="button" size="sm" variant="secondary" style={{ whiteSpace: "normal", padding: "var(--space-4) var(--space-10)" }} onClick={() => change({ requirements: [...FEDERAL_RELEASE_REQUIREMENTS] })}>
+              <Button type="button" size="sm" variant="secondary" className="pat-authority-units-documents" onClick={() => change({ requirements: [...FEDERAL_RELEASE_REQUIREMENTS] })}>
                 Usar os documentos da norma federal
               </Button>
             )}
-            <div style={{ display: "flex", gap: "var(--space-8)", alignItems: "end" }}>
+            <div className="pat-authority-units-add-document">
               <div className="pat-tag-colors__value">
                 <Input id="jur-requirement" label="Outro documento" value={requirement} maxLength={160} autoComplete="off" onChange={(event) => setRequirement(event.target.value)} />
               </div>
@@ -237,7 +234,7 @@ export function JurisdictionFormModal({ context, profile, knownIds, canReadYards
             </div>
             <label className="ui-field">
               <span>Observações</span>
-              <textarea id="jur-notes" className="ui-input" style={{ height: 64, padding: "var(--space-8)", resize: "none" }} maxLength={500} value={draft.notes} onChange={(event) => change({ notes: event.target.value })} />
+              <textarea id="jur-notes" className="ui-input pat-authority-units-notes" maxLength={500} value={draft.notes} onChange={(event) => change({ notes: event.target.value })} />
             </label>
           </div>
         </div>

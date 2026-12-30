@@ -88,14 +88,6 @@
     "/relatorios/edital-notificacao": [
       "estilo-local"
     ],
-    "/cadastros/orgaos-unidades": [
-      "estado-antigo",
-      "estilo-local"
-    ],
-    "/patios/unidades-autoridade": [
-      "estado-antigo",
-      "estilo-local"
-    ],
     "/patios/patios": [
       "sem-acesso",
       "desatualizado",
@@ -325,8 +317,6 @@
     "/relatorios/financeiro": 8,
     "/relatorios/autoridade-mensal": 8,
     "/relatorios/edital-notificacao": 3,
-    "/cadastros/orgaos-unidades": 5,
-    "/patios/unidades-autoridade": 5,
     "/patios/patios": 4,
     "/patios/patios/:yardId": 224,
     "/patios/processos": 5,

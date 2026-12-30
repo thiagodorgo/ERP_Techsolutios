@@ -23,6 +23,8 @@ const PLAT = { plataforma: true };
 export const ROTAS = [
   ["2B", "equipes", "/cadastros/equipes"],
   ["2B", "credenciais-autoridade", "/cadastros/credenciais-autoridade"],
+  ["2B", "orgaos-unidades", "/cadastros/orgaos-unidades"],
+  ["2B", "unidades-autoridade", "/patios/unidades-autoridade"],
   ["2B", "filiais", "/cadastros/filiais"],
   ["1B", "tipos", "/cadastros/tipos-veiculo"],
   ["1B", "tabelas", "/cadastros/tabelas-valores"],
@@ -109,6 +111,7 @@ function dubles(arquivo) {
   return new Proxy(contexto, {
     get(alvo, nome) {
       if (alvo[nome] === undefined) throw new Error(`dublê ausente: ${String(nome)} em ${arquivo}`);
+      if (typeof alvo[nome] === "function") return (...args) => JSON.parse(JSON.stringify(alvo[nome](...args)));
       return JSON.parse(JSON.stringify(alvo[nome]));
     },
   });
@@ -120,6 +123,7 @@ function montarApi() {
   const ab = dubles("padrao-ondas-onda1ab.smoke.test.tsx");
   const b = dubles("padrao-ondas-onda1b.smoke.test.tsx");
   const reboques = dubles("reboques.smoke.test.tsx");
+  const unidades = dubles("authority-units-console.test.tsx");
   const d = dubles("padrao-ondas-onda1d.smoke.test.tsx");
   const e = dubles("padrao-ondas-onda1e.smoke.test.tsx");
   const mm = dubles("cltelamanutmultas.smoke.test.tsx");
@@ -172,6 +176,9 @@ function montarApi() {
     const [, recurso, id] = caminho.split("/");
     switch (recurso) {
       case "teams": return lista(cad.teams);
+      case "authority-units": return caminho.endsWith("/yards")
+        ? data({ defaultYardId: unidades.NORTH, items: [{ id: unidades.NORTH, name: "Pátio Norte", active: true, selected: true }] })
+        : data(unidades.UNITS());
       case "branches": return lista(cad.branches);
       case "vehicle-types": return lista(cad.vehicleTypes);
       case "price-tables": return lista(valores.TABLES);
@@ -202,6 +209,10 @@ function montarApi() {
           if (caminho.endsWith("/occupancy")) return data({ summary: { total: 1, free: 1, occupied: 0, blocked: 0 }, items: [] });
           return data(um(yards.YARDS, id));
         }
+        if (nome === "orgaos-unidades" || nome === "unidades-autoridade") return lista([
+          { id: unidades.NORTH, name: "Pátio Norte", active: true },
+          { id: unidades.SOUTH, name: "Pátio Sul", active: true },
+        ]);
         if (nome !== "patios") return lista(b.yards);
         if (caminho.endsWith("/areas")) return data({ items: [] });
         if (caminho.endsWith("/occupancy")) return data({ summary: { total: 0, free: 0, occupied: 0, blocked: 0 }, items: [] });
@@ -271,7 +282,9 @@ function montarApi() {
       case "notifications":
         if (id === "unread-count") return { data: { count: 2 } };
         return data(id === "scheduled" ? an.agendadas : an.avisos);
-      case "me": return data(an.organizacoes);
+      case "me": return nome === "orgaos-unidades" || nome === "unidades-autoridade"
+        ? data({ accessScope: { organizationWide: true } })
+        : data(an.organizacoes);
       default: return { data: [], items: [], pagination: { limit: 100, offset: 0, total: 0 } };
     }
   };

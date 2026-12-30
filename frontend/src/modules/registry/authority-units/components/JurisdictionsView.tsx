@@ -5,7 +5,8 @@ import { CategoryDonut } from "../../../../components/charts/CategoryDonut";
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DetailProp } from "../../../../components/patterns";
-import { Alert, Button, Card, Skeleton } from "../../../../components/ui";
+import { StatePanel, StatePanelAction } from "../../../../components/patterns";
+import { Button, Card, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { DailyServiceNotices } from "../../../patios/profiles/components/DailyServiceNotices";
 import { ASK_REGISTRY_KEEPER, DAILY_FILTER_LABELS, describeCoverageGaps, matchesDailyFilter, type DailyFilter } from "../../../patios/profiles/daily-service";
@@ -126,7 +127,7 @@ function JurisdictionDetail({ revision, context, item, yards, onEdit, onToggle }
     return () => { alive = false; };
   }, [attempt, context, item.id, revision]);
 
-  if (error) return <Alert title="Não foi possível carregar os prazos" tone="danger">{error} <Button type="button" size="sm" variant="secondary" onClick={() => setAttempt((count) => count + 1)}>Tentar de novo</Button></Alert>;
+  if (error) return <StatePanel embedded tone="error" title="Não foi possível carregar os prazos" detail={error} actions={<StatePanelAction variant="secondary" label="Tentar de novo" onClick={() => setAttempt((count) => count + 1)} />} />;
   if (!profile) return <><span className="sr-only">Carregando</span><Skeleton lines={4} /></>;
 
   return (
