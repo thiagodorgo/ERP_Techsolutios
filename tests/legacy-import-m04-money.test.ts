@@ -861,7 +861,7 @@ test("T-53/T-54: atendimento e custo sem prova de situação ficam no acervo e e
     assert.equal(archive.units[0]?.[0]?.money, undefined, table);
   }
 });
-test("T-24/T-23 D: par com conta e contraparte comprovadas prepara um único efeito C", async () => {
+test("T-24/T-23 D: par com conta e contraparte comprovadas prepara um único efeito C", async (t) => {
   const { prepare } = await portaPar();
   const pacote = {
     ...pacotePar(["9", "7"].map((sourceKey) => ({
@@ -912,7 +912,7 @@ test("T-24/T-23 D: par com conta e contraparte comprovadas prepara um único efe
   assert.deepEqual(settlement, [{ ...paidProof.settlementProof, cents: 10000n, paidOn: "2020-01-03" }]);
 
   const { reconcileM04MoneyAllocation, readM04PrivatePayload } = await import("../src/modules/legacy-import/importers/m04.import.js");
-  const { legacyM04PairOrigin, legacyM04RowOrigin } = await import("../src/modules/legacy-import/importers/m04.js");
+  const { legacyM04OriginActionId, legacyM04PairOrigin, legacyM04RowOrigin } = await import("../src/modules/legacy-import/importers/m04.js");
   const sourceSystem = "synthetic-m04-par";
   const origin = legacyM04PairOrigin(legacyM04RowOrigin("conta_corrente", "7", sourceSystem),
     legacyM04RowOrigin("conta_corrente", "9", sourceSystem));
@@ -934,4 +934,69 @@ test("T-24/T-23 D: par com conta e contraparte comprovadas prepara um único efe
   assert.equal(mismatched.unexplained, 1);
   assert.equal(mismatched.totals.find(({ group }) => JSON.parse(group).at(-1) === "settlement")?.differenceCents, "-1");
   assert.equal(mismatched.totals.find(({ group }) => JSON.parse(group).at(-1) === "BRL")?.differenceCents, "0");
+
+  await t.test("G1: baixa repetida ou inesperada entra inteira na conciliação do par", async () => {
+    const { PrismaLegacyImportRepository } = await import("../src/modules/legacy-import/legacy-import-prisma.repository.js");
+    const { Prisma } = await import("@prisma/client");
+    const { reconcileM04Money } = await import("../src/modules/legacy-import/reconciliation.engine.js");
+    const date = new Date("2020-01-03T00:00:00Z");
+    const title = {
+      id: "titulo", amount: new Prisma.Decimal("100.00"), account_id: "banco-01",
+      currency: "BRL", status: "paid", competencia: "2020-01", direction: "receivable",
+      issue_date: date, due_date: date,
+    };
+    const recordedPayment = {
+      amount: new Prisma.Decimal("100.00"), account_id: "banco-01", currency: "BRL",
+      competencia: "2020-01", direction: "in", occurred_at: date, reversal_of: null,
+      client_action_id: legacyM04OriginActionId(origin, "settlement"),
+    };
+    const readLedger = async (projection: typeof paid, prepared: typeof settled, open: boolean, count: number) => {
+      const payments = Array.from({ length: count }, (_, index) =>
+        index === 0 && !open ? recordedPayment : { ...recordedPayment, client_action_id: "inesperada-" + index });
+      type LedgerSelection = { select: { titles: { select: { financial_entries: { take?: number } } } } };
+      const tx = {
+        legacyRecordMap: { findMany: async () => [{ target_id: "banco-01" }] },
+        financialAccount: { findFirst: async () => ({ id: "banco-01", currency: "BRL" }) },
+        financialTitleLaunch: { findUnique: async ({ select }: LedgerSelection) => ({ titles: [{
+          ...title, status: open ? "open" : "paid",
+          financial_entries: payments.slice(0, select.titles.select.financial_entries.take),
+        }] }) },
+      } as unknown as import("@prisma/client").Prisma.TransactionClient;
+      const input = { ...projection, ...lotePar, sourceSystem, prepared, importBatchId: tenantPar };
+      const repository = new PrismaLegacyImportRepository(tx as unknown as import("@prisma/client").PrismaClient);
+      const evidence = await repository["readM04BatchLedgerEvidence"](tx, tenantPar, input);
+      const archive = prepared.units.flat().map(({ origin: entry, record }) => ({
+        ...entry, payload: readM04PrivatePayload(rows, record.sourceTable, record.payloadSchemaVersion, record.payload),
+        retentionReasons: [],
+      }));
+      return { report: reconcileM04Money(evidence.source, evidence.target),
+        allocation: reconcileM04MoneyAllocation(input, archive, evidence) };
+    };
+
+    for (const [open, targetCount] of [[false, 2], [true, 1], [false, 3]] as const) {
+      const { report, allocation } = open
+        ? await readLedger({ ...pacote, financialMoney: true }, { ...settled, units }, true, targetCount)
+        : await readLedger(paid, settled, false, targetCount);
+      const sourceCount = open ? 0 : 1;
+      const sourceCents = String(sourceCount * 10000);
+      const targetCents = String(targetCount * 10000);
+      const differenceCents = String((targetCount - sourceCount) * 10000);
+      const group = report.totals.find(({ group }) => JSON.parse(group).at(-1) === "settlement");
+      assert.equal(group?.targetCents, targetCents);
+      assert.equal(group?.sourceCents, sourceCents);
+      assert.equal(group?.differenceCents, differenceCents);
+      assert.equal(group?.sourceCount, sourceCount);
+      assert.equal(group?.targetCount, targetCount);
+      assert.equal(report.status, "blocked");
+      assert.deepEqual(report.originDifferences, [{
+        originRef: legacyM04OriginActionId(origin, "settlement"),
+        sourceCount, targetCount, sourceCents, targetCents, differenceCents,
+      }]);
+      assert.equal(allocation.unexplained, 1);
+      const allocated = allocation.totals.find(({ group }) => JSON.parse(group).at(-1) === "settlement");
+      assert.equal(allocated?.sourceCents, sourceCents);
+      assert.equal(allocated?.importedCents, targetCents);
+      assert.equal(allocated?.differenceCents, differenceCents);
+    }
+  });
 });

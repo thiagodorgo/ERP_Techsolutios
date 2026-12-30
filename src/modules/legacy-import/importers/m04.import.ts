@@ -782,7 +782,11 @@ export function reconcileM04MoneyAllocation(
 ) {
   const archived = new Map(archive.map((row) => [m04OriginKey(row), row]));
   const sourceEffects = new Map(money.source.map((row) => [legacyM04OriginActionId(row.origin, row.effect), row]));
-  const ledger = new Map(money.target.map((row) => [legacyM04OriginActionId(row.origin, row.effect), BigInt(row.cents)]));
+  const ledger = new Map<string, bigint>();
+  for (const row of money.target) {
+    const action = legacyM04OriginActionId(row.origin, row.effect);
+    ledger.set(action, (ledger.get(action) ?? 0n) + BigInt(row.cents));
+  }
   const extracted = new Map(Object.entries(input.rows).flatMap(([table, rows]) =>
     (rows ?? []).map(({ sourceKey, row }, index) => [
       m04OriginKey({ table, sourceKey: typeof sourceKey === "string" && sourceKey.trim() ? sourceKey
@@ -811,9 +815,10 @@ export function reconcileM04MoneyAllocation(
           legacyM04RowOrigin(pair[1].table, pair[1].sourceKey, input.sourceSystem))
         : legacyM04RowOrigin(table, sourceKey, input.sourceSystem);
       const pairedSettlement = pair && entry.money?.kind === "ready" && entry.money.settlement !== undefined;
+      const unexpectedPairSettlement = pair && !pairedSettlement && ledger.has(legacyM04OriginActionId(origin, "settlement"));
       const fields: [string, LegacyM04Effect][] = [[column, "obligation"]];
       if (table === "contas") fields.push(["ct_valorpago", "settlement"]);
-      if (pairedSettlement) fields.push([column, "settlement"]);
+      if (pairedSettlement || unexpectedPairSettlement) fields.push([column, "settlement"]);
       for (const [field, effect] of fields) {
         const action = legacyM04OriginActionId(origin, effect);
         const sourceEffect = sourceEffects.get(action);
@@ -821,28 +826,30 @@ export function reconcileM04MoneyAllocation(
           ? [table, field, digestM04(sourceEffect.account), sourceEffect.month, sourceEffect.status, sourceEffect.currency]
           : [table, field];
         // O par usa cc_valor como valor da obrigação e também como valor da baixa integral.
-        if (pairedSettlement && effect === "settlement") dimensions.push(effect);
+        if (pair && effect === "settlement") dimensions.push(effect);
         const group = JSON.stringify(dimensions);
         const actualLedger = ledger.get(action);
         let source: bigint | null = null;
         let preserved: bigint | null = null;
-        try {
-          const readCents = (value: unknown) => {
-            if (value == null || typeof value === "string") return legacyM04MoneyToCents(value);
-            throw new Error("legacy_m04_money_invalid");
-          };
-          source = readCents(row[field]);
-          preserved = readCents(saved?.payload?.[field]);
-          if (pair && unit.some((member) => readCents(extracted.get(m04OriginKey(member.origin))?.[field]) !== source
-            || readCents(recordOf(member)?.payload?.[field]) !== source)) {
-            preserved = null;
+        if (!(unexpectedPairSettlement && effect === "settlement")) {
+          try {
+            const readCents = (value: unknown) => {
+              if (value == null || typeof value === "string") return legacyM04MoneyToCents(value);
+              throw new Error("legacy_m04_money_invalid");
+            };
+            source = readCents(row[field]);
+            preserved = readCents(saved?.payload?.[field]);
+            if (pair && unit.some((member) => readCents(extracted.get(m04OriginKey(member.origin))?.[field]) !== source
+              || readCents(recordOf(member)?.payload?.[field]) !== source)) {
+              preserved = null;
+              unexplained++;
+            }
+          } catch {
             unexplained++;
+            preserved = null;
           }
-        } catch {
-          unexplained++;
-          preserved = null;
         }
-        const imported = !held && entry.money?.kind === "ready" ? actualLedger ?? 0n : 0n;
+        const imported = entry.money?.kind === "ready" && (!held || effect === "settlement") ? actualLedger ?? 0n : 0n;
         const history = !held && (!entry.money || entry.money.kind === "history") ? preserved ?? 0n : 0n;
         const retained = held ? preserved ?? 0n : 0n;
         if (source === null && imported === 0n && history === 0n && retained === 0n) continue;
