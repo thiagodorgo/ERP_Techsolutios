@@ -1119,7 +1119,7 @@ function lotMatchesDesertedResult(
   lot: AuctionLotRecord, input: RecordAttemptInput | DesertAfterLotInput, eventId: string | undefined,
 ): boolean {
   return lot.tenantId === input.tenantId && lot.processId === input.processId
-    && (eventId === undefined || lot.eventId === eventId)
+    && lot.eventId === eventId
     && lot.status === "PLANNED" && !lot.withdrawnAt && lot.createdAt <= input.occurredAt;
 }
 

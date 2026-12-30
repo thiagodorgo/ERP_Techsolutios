@@ -167,6 +167,27 @@ test("T-LOTE-DESERTO · o resultado sem lance encerra o lote do evento", async (
   assert.equal(added.created, true);
 });
 
+test("J1-EDITAL-SEM-EVENTO · deserto preserva o lote de outro evento", async () => {
+  const ctx = await seedLotted();
+  const { event } = await ctx.events.create(ctx.tenantId, ctx.actorId, randomUUID(), {
+    ...ctx.eventFields, auctionOn: new Date("2027-01-15T12:00:00.000Z"),
+  });
+  const { lot } = await ctx.events.addLot(ctx.tenantId, event.id, ctx.processId, ctx.actorId, "CONSERVED", null);
+  await withApp(async (baseUrl) => {
+    const response = await call(baseUrl, pathFor(ctx.processId), ctx.tenantId, {
+      round_number: 1, custody_seq: ctx.custodySeq,
+    });
+    assert.equal(response.status, 200);
+  });
+  const persisted = await ctx.auction.getLotById(ctx.tenantId, event.id, lot.id);
+  assert.equal(persisted?.status, "PLANNED");
+  assert.equal(persisted.closeReason, undefined);
+  assert.equal((await ctx.auction.findActiveLotInEvent(ctx.tenantId, event.id, { lotId: lot.id }))?.id, lot.id);
+  const repeated = await ctx.events.addLot(ctx.tenantId, event.id, ctx.processId, ctx.actorId, "CONSERVED", null);
+  assert.equal(repeated.lot.id, lot.id);
+  assert.equal(repeated.created, false);
+});
+
 test("T-LOTE-DESERTO-ANTES · fecha o lote vinculado ao edital quando o processo ainda está elegível", async () => {
   const ctx = await seedEligible();
   const events = getMemoryAuctionEventRepositoryForTests();

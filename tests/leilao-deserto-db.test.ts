@@ -110,7 +110,7 @@ if (!connectionString) {
     }, { timeout: 30_000 }), (error) => error === rollback);
   });
 
-  test("LD1/LD5/LD6-db · atômico Prisma fecha período, encadeia eventos e aplica guardas sob a trava", async () => {
+  test("LD1/LD5/LD6-db · atômico Prisma fecha período, encadeia eventos e aplica guardas sob a trava", async (t) => {
     const suffix = randomUUID().slice(0, 8);
     const tenant = await client.tenant.create({ data: { name: `Organização teste ${suffix}`, slug: `org-teste-${suffix}` } });
     try {
@@ -220,6 +220,26 @@ if (!connectionString) {
         () => repo.defaultAuctionAtomic({ tenantId: tenant.id, processId: seeded.processId, expectedFrom: "AUCTIONED", roundNumber: 2, occurredAt: new Date() }),
         (error: unknown) => (error as { reason?: string }).reason === "default_round_not_new",
       );
+
+      await t.test("J1-EDITAL-SEM-EVENTO-db · deserto preserva o lote de outro evento", async () => {
+        const unlinked = await withTenantRls(client, tenant.id, async (tx) => {
+          await tx.auctionEdict.updateMany({
+            where: { tenant_id: tenant.id, process_id: seeded.processId, round_number: 2 },
+            data: { status: "LOTTED", event_id: null },
+          });
+          return tx.impoundProcess.update({ where: { id: seeded.processId }, data: { status: "LOTTED" } });
+        });
+        const unlinkedResult = await repo.desertAfterLotAtomic({
+          tenantId: tenant.id, processId: seeded.processId, expectedFrom: "LOTTED", roundNumber: 2,
+          expectedCustodySeq: unlinked.custody_seq_head, occurredAt: new Date(secondLot.created_at.getTime() + 1),
+        });
+        assert.equal(unlinkedResult.attempts.find((attempt) => attempt.roundNumber === 2)?.outcome, "DESERTED");
+        const preserved = await withTenantRls(client, tenant.id, (tx) => tx.auctionLot.findUniqueOrThrow({ where: { id: secondLot.id } }));
+        assert.deepEqual(
+          { status: preserved.status, reason: preserved.close_reason, closedAt: preserved.closed_at },
+          { status: "PLANNED", reason: null, closedAt: null },
+        );
+      });
     } finally {
       const tables = await client.$queryRaw<Array<{ table_name: string }>>`SELECT DISTINCT table_name FROM information_schema.columns WHERE table_schema = 'public' AND column_name = 'tenant_id' AND data_type = 'uuid' AND table_name <> 'tenants'`;
       await client.$transaction(async (tx) => {

@@ -1152,6 +1152,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
   }
 
   private async closeDesertedLot(input: RecordAttemptInput | DesertAfterLotInput, eventId: string | undefined): Promise<void> {
+    if (!eventId) return;
     await this.client.auctionLot.updateMany({
       where: {
         tenant_id: input.tenantId, process_id: input.processId, event_id: eventId,
