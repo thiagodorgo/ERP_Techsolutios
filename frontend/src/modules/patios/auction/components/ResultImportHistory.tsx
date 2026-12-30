@@ -1,10 +1,19 @@
 import { useEffect, useState } from "react";
+import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
 import { Alert, Button } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { listResultImportHistory, type ResultImportHistoryPage } from "../auction-result-import";
 import type { AuctionApiContext } from "../auction.types";
 
 type State = { readonly kind: "loading" } | { readonly kind: "ready"; readonly page: ResultImportHistoryPage } | { readonly kind: "error" | "forbidden" };
+const columns: readonly DenseColumn<ResultImportHistoryPage["items"][number]>[] = [
+  { key: "data", header: "Data", tabular: true, render: (row) => new Date(row.createdAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }) },
+  { key: "situacao", header: "Situação", render: (row) => row.label },
+  { key: "linhas", header: "Linhas", tabular: true, align: "right", render: (row) => row.total },
+  { key: "registradas", header: "Registradas", tabular: true, align: "right", render: (row) => row.applied },
+  { key: "repetidas", header: "Já registradas", tabular: true, align: "right", render: (row) => row.replayed },
+  { key: "recusadas", header: "Recusadas", tabular: true, align: "right", render: (row) => row.rejected },
+];
 
 export function ResultImportHistory({ context, eventId, refreshKey }: { readonly context: AuctionApiContext; readonly eventId: string; readonly refreshKey: unknown }) {
   const [opened, setOpened] = useState(false);
@@ -29,10 +38,9 @@ export function ResultImportHistory({ context, eventId, refreshKey }: { readonly
         {state.kind === "forbidden" ? <Alert tone="danger" title="Acesso não permitido">A sua permissão para consultar as importações mudou.</Alert> : null}
         {state.kind === "error" ? <div role="alert"><Alert tone="warning" title="Não foi possível ler o histórico">Tente carregar novamente.</Alert><Button size="sm" variant="secondary" onClick={() => setRevision(revision + 1)}>Tentar de novo</Button></div> : null}
         {state.kind === "ready" ? <>
-          {state.page.items.length === 0 ? <p className="rnota">Nenhuma importação nesta página.</p> : <table className="pat-table" aria-label="Histórico de importações de resultados">
-            <thead><tr><th scope="col">Data</th><th scope="col">Situação</th><th scope="col">Linhas</th><th scope="col">Registradas</th><th scope="col">Já registradas</th><th scope="col">Recusadas</th></tr></thead>
-            <tbody>{state.page.items.map((row) => <tr key={row.id}><td>{new Date(row.createdAt).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}</td><td>{row.label}</td><td>{row.total}</td><td>{row.applied}</td><td>{row.replayed}</td><td>{row.rejected}</td></tr>)}</tbody>
-          </table>}
+          {state.page.items.length === 0 ? <p className="rnota">Nenhuma importação nesta página.</p> : <div role="region" aria-label="Histórico de importações de resultados">
+            <DenseTable columns={columns} rows={state.page.items} keyForRow={(row) => row.id} sort={null} onSort={() => undefined} />
+          </div>}
           <div className="pat-ab-detail-actions"><Button size="sm" variant="secondary" disabled={page === 0} onClick={() => setPage(page - 1)}>Mais recentes</Button><span>Página {page + 1}</span><Button size="sm" variant="secondary" disabled={!state.page.hasMore} onClick={() => setPage(page + 1)}>Mais antigas</Button></div>
         </> : null}
       </> : null}

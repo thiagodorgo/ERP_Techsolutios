@@ -1,12 +1,25 @@
 import { useId, useState } from "react";
+import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
 import { Alert, Button } from "../../../../components/ui";
 import { AUCTION_RETURN_PAUSED } from "../auction-return-paused";
-import { resultOutcomeLabel } from "../auction-result-import";
+import { resultOutcomeLabel, type ResultFileLine, type ResultImportReceipt } from "../auction-result-import";
 import { useEventResultImport } from "../useEventResultImport";
 import type { EventLotAccess } from "./EventLotActions";
 import { ResultImportHistory } from "./ResultImportHistory";
 
 const PAGE_SIZE = 20;
+const previewColumns: readonly DenseColumn<ResultFileLine>[] = [
+  { key: "linha", header: "Linha", tabular: true, render: (row) => row.row },
+  { key: "resultado", header: "Resultado", render: (row) => resultOutcomeLabel(row.outcome) },
+  { key: "rodada", header: "Rodada", tabular: true, render: (row) => row.round },
+  { key: "valor", header: "Valor informado", tabular: true, align: "right", render: (row) => row.amount || "—" },
+  { key: "conferencia", header: "Conferência", render: (row) => row.issue ?? "A conferir no servidor" },
+];
+const receiptColumns: readonly DenseColumn<ResultImportReceipt["rows"][number]>[] = [
+  { key: "linha", header: "Linha", tabular: true, render: (row) => row.row },
+  { key: "situacao", header: "Situação", render: (row) => row.label },
+  { key: "conferencia", header: "Conferência", render: (row) => row.message ?? "—" },
+];
 
 export function EventResultImport({ eventId, access }: { readonly eventId: string; readonly access: EventLotAccess }) {
   const permissions = access.context.permissions ?? [];
@@ -60,13 +73,10 @@ function ImportForm({ eventId, access }: { readonly eventId: string; readonly ac
               ) : null}
               {count > 0 ? (
                 <>
-                  <table className="pat-table" aria-label={preview ? "Prévia dos resultados" : "Recibo por linha"}>
-                    <thead><tr><th scope="col">Linha</th><th scope="col">{preview ? "Resultado" : "Situação"}</th>{preview ? <><th scope="col">Rodada</th><th scope="col">Valor informado</th></> : null}<th scope="col">Conferência</th></tr></thead>
-                    <tbody>
-                      {preview?.lines.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((line) => <tr key={line.row}><td>{line.row}</td><td>{resultOutcomeLabel(line.outcome)}</td><td>{line.round}</td><td>{line.amount || "—"}</td><td>{line.issue ?? "A conferir no servidor"}</td></tr>)}
-                      {receipt?.rows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((line) => <tr key={line.row}><td>{line.row}</td><td>{line.label}</td><td>{line.message ?? "—"}</td></tr>)}
-                    </tbody>
-                  </table>
+                  <div role="region" aria-label={preview ? "Prévia dos resultados" : "Recibo por linha"}>
+                    {preview ? <DenseTable columns={previewColumns} rows={preview.lines.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)} keyForRow={(row) => String(row.row)} sort={null} onSort={() => undefined} /> : null}
+                    {receipt ? <DenseTable columns={receiptColumns} rows={receipt.rows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)} keyForRow={(row) => String(row.row)} sort={null} onSort={() => undefined} /> : null}
+                  </div>
                   {count > PAGE_SIZE ? <div className="pat-ab-detail-actions"><Button size="sm" variant="secondary" disabled={page === 0 || busy} onClick={() => setPage(page - 1)}>Página anterior</Button><span>Página {page + 1} de {Math.ceil(count / PAGE_SIZE)}</span><Button size="sm" variant="secondary" disabled={(page + 1) * PAGE_SIZE >= count || busy} onClick={() => setPage(page + 1)}>Próxima página</Button></div> : null}
                 </>
               ) : null}
