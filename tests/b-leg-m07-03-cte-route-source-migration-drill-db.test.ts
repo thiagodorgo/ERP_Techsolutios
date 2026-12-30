@@ -150,8 +150,8 @@ test("T-CV-drill atualiza o prefixo com processo legado e confere constraints e 
     const [after] = (await readProcess()).rows as Array<{ snapshot: Record<string, unknown> }>;
     const original = (before[0] as { snapshot: Record<string, unknown> }).snapshot;
     const added = Object.keys(after!.snapshot).filter((column) => !Object.hasOwn(original, column)).sort();
-    assert.deepEqual(added, ["supplier_id", "tow_driver_id"]);
-    assert.deepEqual(after!.snapshot, { ...original, supplier_id: null, tow_driver_id: null });
+    assert.deepEqual(added, ["authority_credential_id", "supplier_id", "tow_driver_id"]);
+    assert.deepEqual(after!.snapshot, { ...original, authority_credential_id: null, supplier_id: null, tow_driver_id: null });
     assert.deepEqual((await db.query(`SELECT count(*)::int AS count FROM ${TABLE}`)).rows, [{ count: 0 }]);
 
     const insert = (version: number, originIbge: string, processId = process, destinationUf = "RS") =>

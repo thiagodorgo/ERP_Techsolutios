@@ -211,7 +211,7 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
       </div>
       <details className="processos-more">
         <summary>Integridade da custódia</summary>
-        <div className={`${kpiRowClass(1)} removals-summary`}>
+        <div className={`${kpiRowClass(2)} removals-summary`}>
           <KpiStatCard icon={Link2} iconColor="var(--color-status-audit)" iconBg="var(--surface-panel-muted)" value={process.custodySeqHead} label="Eventos encadeados" hint="registro de custódia" onClick={() => only("linha")} pressed={isOnly("linha")} />
         </div>
       </details>
