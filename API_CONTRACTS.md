@@ -2018,6 +2018,7 @@ AGREGADO.** `DELETE /financial-entries/:id` e `POST /financial-entries/:id/rever
 
 | `reason` | Quando | Rota de saída correta |
 |---|---|---|
+| `payout_counter_mismatch` | O lançamento avulso original não corresponde à conta, à moeda ou ao valor positivo do contra-lançamento de repasse, ou não é elegível como original. | Nenhuma: a validação recusa antes de gravar a contrapartida. |
 | `reversal_pair_immutable` | O lançamento é contrapartida de estorno, ou (no `DELETE`) já foi estornado. | Nenhuma: o par é indivisível. |
 | `settlement_entry_immutable` | O lançamento liquida um título (`title_id` preenchido) e a rota é `DELETE`. | `POST /:id/reverse` — devolve o pagamento ao título na MESMA unidade. |
 | `cheque_entry_immutable` | O lançamento é ponta de um cheque ativo (`cleared_entry_id` ou `bounce_entry_id`), em qualquer das duas rotas. | `POST /cheques/:id/bounce` — a máquina de estados do cheque. |

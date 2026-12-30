@@ -16,12 +16,12 @@ import { getMenuForCurrentUser } from "../src/modules/navigation/navigation.serv
 
 const PATH = "/cadastros/credenciais-autoridade";
 
-test("GRV-CRED-02 item do menu do servidor exige exatamente AUTHORITY_CREDENTIAL_PERMISSIONS.manage; manager não recebe, tenant_admin recebe", () => {
+test("GRV-CRED-02 item do menu do servidor exige gestão e a chave de tela; manager não recebe, tenant_admin recebe", () => {
   const item = NAVIGATION_REGISTRY.find((entry) => entry.id === "registry.authorityCredentials");
   assert.ok(item);
   assert.equal(item.path, PATH);
   assert.deepEqual(item.requiredPermissions, [AUTHORITY_CREDENTIAL_PERMISSIONS.manage]);
-  assert.equal(item.requiredScreenPermissions, undefined);
+  assert.deepEqual(item.requiredScreenPermissions, ["screen:registry.authorityCredentials"]);
   assert.equal(ROLE_PERMISSIONS.manager.includes(AUTHORITY_CREDENTIAL_PERMISSIONS.manage), false);
   assert.equal(ROLE_PERMISSIONS.tenant_admin.includes(AUTHORITY_CREDENTIAL_PERMISSIONS.manage), true);
 
