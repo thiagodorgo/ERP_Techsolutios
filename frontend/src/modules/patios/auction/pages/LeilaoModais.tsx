@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 
 import { Modal } from "../../../../components/ui";
+import { formatDateBr } from "./views/leiloes.shared";
 import type {
   AuctionClassification,
   AuctionEventListItem,
@@ -25,9 +26,9 @@ const CLASSES: readonly { readonly value: AuctionClassification; readonly label:
   { value: "UNRECOVERABLE", label: "Inservível" },
 ];
 
-function Field({ label, htmlFor, hint, children }: { readonly label: string; readonly htmlFor: string; readonly hint?: string; readonly children: ReactNode }) {
+function Field({ label, htmlFor, hint, children, wide = false }: { readonly label: string; readonly htmlFor: string; readonly hint?: string; readonly children: ReactNode; readonly wide?: boolean }) {
   return (
-    <label className="leiloes-field" htmlFor={htmlFor}>
+    <label className={wide ? "leiloes-field leiloes-form__campo-largo" : "leiloes-field"} htmlFor={htmlFor}>
       <span className="leiloes-field__label">{label}</span>
       {children}
       {hint ? <span className="leiloes-field__hint">{hint}</span> : null}
@@ -94,28 +95,26 @@ export function LeilaoCadastroModal({ open, branches, busy, error, onClose, onSu
   const [clientActionId] = useState(cryptoId);
   const canSubmit = name.trim().length > 0 && auctionOn.length > 0;
   return (
-    <Modal title="Novo leilão" open={open} onClose={onClose} size="md">
+    <Modal title="Novo leilão" open={open} onClose={onClose} size="lg">
       <form
-        className="leiloes-form"
+        className="leiloes-form leiloes-cadastro-janela"
         onSubmit={(event) => {
           event.preventDefault();
           if (!canSubmit) return;
           onSubmit({ name: name.trim(), auctionOn, edictOn: edictOn || null, classification: classification || null, branchId: branchId || null, clientActionId });
         }}
       >
-        <Field label="Nome do leilão" htmlFor="leilao-nome">
-          <input id="leilao-nome" value={name} onChange={(event) => setName(event.target.value)} maxLength={160} required />
-        </Field>
-        <div className="leiloes-form__cols">
+        <div className="leiloes-form__grade-janela">
+          <Field wide label="Nome do leilão" htmlFor="leilao-nome">
+            <input id="leilao-nome" value={name} onChange={(event) => setName(event.target.value)} maxLength={160} required />
+          </Field>
           <Field label="Data do leilão" htmlFor="leilao-data">
             <input id="leilao-data" type="date" value={auctionOn} onChange={(event) => setAuctionOn(event.target.value)} required />
           </Field>
           <Field label="Data do edital" htmlFor="leilao-edital" hint="opcional; informação do rito regulatório">
             <input id="leilao-edital" type="date" value={edictOn} onChange={(event) => setEdictOn(event.target.value)} />
           </Field>
-        </div>
-        <div className="leiloes-form__cols">
-      <Field label="Classificação" htmlFor="leilao-classe" hint="defina antes de preparar o lote">
+          <Field label="Classificação" htmlFor="leilao-classe" hint="defina antes de preparar o lote">
             <ClassSelect id="leilao-classe" value={classification} onChange={setClassification} />
           </Field>
           {branches.length > 0 ? (
@@ -143,27 +142,25 @@ export function LeilaoCorrigirModal({ open, event, branches, busy, error, onClos
   const published = event.status === "PUBLISHED";
   const canSubmit = name.trim().length > 0 && auctionOn.length > 0 && (!published || reason.trim().length > 0);
   return (
-    <Modal title="Corrigir dados do leilão" open={open} onClose={onClose} size="md">
+    <Modal title="Corrigir dados do leilão" open={open} onClose={onClose} size="lg">
       <form
-        className="leiloes-form"
+        className="leiloes-form leiloes-cadastro-janela"
         onSubmit={(formEvent) => {
           formEvent.preventDefault();
           if (!canSubmit) return;
           onSubmit({ expectedVersion: event.version, name: name.trim(), auctionOn, edictOn: edictOn || null, classification: classification || null, branchId: branchId || undefined, reason: reason.trim() || undefined });
         }}
       >
-        <Field label="Nome do leilão" htmlFor="corrigir-nome">
-          <input id="corrigir-nome" value={name} onChange={(formEvent) => setName(formEvent.target.value)} maxLength={160} required />
-        </Field>
-        <div className="leiloes-form__cols">
+        <div className="leiloes-form__grade-janela">
+          <Field wide label="Nome do leilão" htmlFor="corrigir-nome">
+            <input id="corrigir-nome" value={name} onChange={(formEvent) => setName(formEvent.target.value)} maxLength={160} required />
+          </Field>
           <Field label="Data do leilão" htmlFor="corrigir-data">
             <input id="corrigir-data" type="date" value={auctionOn} onChange={(formEvent) => setAuctionOn(formEvent.target.value)} required />
           </Field>
           <Field label="Data do edital" htmlFor="corrigir-edital">
             <input id="corrigir-edital" type="date" value={edictOn} onChange={(formEvent) => setEdictOn(formEvent.target.value)} />
           </Field>
-        </div>
-        <div className="leiloes-form__cols">
           <Field label="Classificação" htmlFor="corrigir-classe">
             <ClassSelect id="corrigir-classe" value={classification} onChange={setClassification} />
           </Field>
@@ -171,13 +168,13 @@ export function LeilaoCorrigirModal({ open, event, branches, busy, error, onClos
             <Field label="Filial" htmlFor="corrigir-filial" hint="deixe em branco para manter">
               <BranchSelect id="corrigir-filial" value={branchId} onChange={setBranchId} branches={branches} emptyLabel="Manter" />
             </Field>
+            ) : null}
+          {published ? (
+            <Field wide label="Motivo da correção" htmlFor="corrigir-motivo" hint="o lote já está preparado; o motivo fica no histórico">
+              <textarea id="corrigir-motivo" value={reason} onChange={(formEvent) => setReason(formEvent.target.value)} rows={2} maxLength={240} required />
+            </Field>
           ) : null}
         </div>
-        {published ? (
-      <Field label="Motivo da correção" htmlFor="corrigir-motivo" hint="o lote já está preparado; o motivo fica no histórico">
-            <textarea id="corrigir-motivo" value={reason} onChange={(formEvent) => setReason(formEvent.target.value)} rows={2} maxLength={240} required />
-          </Field>
-        ) : null}
         <FormError error={error} />
         <Footer onClose={onClose} busy={busy} submitLabel="Salvar correção" disabled={!canSubmit} />
       </form>
@@ -191,21 +188,29 @@ export function LeilaoCancelarModal({ open, event, busy, error, onClose, onSubmi
   const [reason, setReason] = useState("");
   const canSubmit = reason.trim().length > 0;
   return (
-    <Modal title="Cancelar leilão" open={open} onClose={onClose} size="md">
+    <Modal title="Cancelar leilão" open={open} onClose={onClose} size="lg">
       <form
-        className="leiloes-form"
+        className="leiloes-form leiloes-cadastro-janela"
         onSubmit={(formEvent) => {
           formEvent.preventDefault();
           if (!canSubmit) return;
           onSubmit({ expectedVersion: event.version, reason: reason.trim() });
         }}
       >
+        <div className="leiloes-form__grade-janela">
+          <dl className="leiloes-cancelamento__resumo">
+            <dt>Leilão</dt>
+            <dd>{event.name}</dd>
+            <dt>Data do leilão</dt>
+            <dd>{formatDateBr(event.auctionOn)}</dd>
+          </dl>
+          <Field wide label="Motivo do cancelamento" htmlFor="cancelar-motivo">
+            <textarea id="cancelar-motivo" value={reason} onChange={(formEvent) => setReason(formEvent.target.value)} rows={3} maxLength={240} required />
+          </Field>
+        </div>
         <p className="leiloes-form__aviso">
-          O leilão <strong>{event.name}</strong> será cancelado. O histórico e os veículos ficam guardados; não é possível cancelar depois de uma venda efetiva.
+          O histórico e os veículos ficam guardados. Uma venda efetiva impede o cancelamento.
         </p>
-        <Field label="Motivo do cancelamento" htmlFor="cancelar-motivo">
-          <textarea id="cancelar-motivo" value={reason} onChange={(formEvent) => setReason(formEvent.target.value)} rows={3} maxLength={240} required />
-        </Field>
         <FormError error={error} />
         <Footer onClose={onClose} busy={busy} submitLabel="Cancelar o leilão" danger disabled={!canSubmit} />
       </form>

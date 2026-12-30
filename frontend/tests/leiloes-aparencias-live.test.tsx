@@ -184,6 +184,28 @@ async function mount(entry = "/patios/leiloes", summaryStatus = 200, permissions
   };
 }
 
+test("T-LEILOES-P5 · cadastro, correção e cancelamento usam a grade de três colunas", async () => {
+  const { container, unmount } = await mount();
+  try {
+    const check = async (label: string, fields: string[]) => {
+      await press(buttonText(container, label));
+      const dialog = dialogs(container)[0];
+      assert.ok(dialog);
+      assert.ok(hasClass(dialog, "ui-modal--lg"), label);
+      const grid = elements(dialog, (el) => hasClass(el, "leiloes-form__grade-janela"))[0];
+      assert.ok(grid, label);
+      for (const id of fields) assert.ok(elements(grid, (el) => el.getAttribute("id") === id)[0], id);
+      await press(ariaButton(dialog, "Fechar"));
+    };
+    await check("Novo leilão", ["leilao-nome", "leilao-data", "leilao-edital", "leilao-classe"]);
+    await press(row(container, "evt-draft"));
+    await check("Corrigir dados", ["corrigir-nome", "corrigir-data", "corrigir-edital", "corrigir-classe"]);
+    await check("Cancelar leilão", ["cancelar-motivo"]);
+  } finally {
+    await unmount();
+  }
+});
+
 test("[LL1] desenho único (B), sem menu de aparência; os indicadores e a lista vêm do servidor e a lista é pedida uma vez", async () => {
   const { container, unmount } = await mount();
   try {
