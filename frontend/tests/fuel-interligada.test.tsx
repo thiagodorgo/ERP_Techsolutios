@@ -21,10 +21,25 @@ const log = (over: Record<string, unknown>) => ({
 
 const PERMISSIONS = ["fuel_logs:read", "fuel_logs:create", "fuel_logs:update", "financial_titles:read"];
 let logs = [log({})];
+const vehicleName = (id: string) => {
+  const vehicle = VEHICLES.find((entry) => entry.id === id);
+  return vehicle ? `${vehicle.plate} ${vehicle.model}` : "";
+};
 const respond = (call: Call) => {
   if (call.path === "/vehicles") return json(200, { items: VEHICLES });
   if (call.path === "/suppliers") return json(200, { items: [SUPPLIER] });
-  if (call.path === "/fuel-logs" && call.method === "GET") return json(200, { items: logs, pagination: { limit: 100, offset: 0, total: logs.length } });
+  if (call.path === "/fuel-logs" && call.method === "GET") {
+    // Espelho do servidor: a busca filtra pelos MESMOS campos da lista (placa/modelo/fornecedor/observações/tipo).
+    const term = (call.query.get("search") ?? "").trim().toLowerCase();
+    const searched = term
+      ? logs.filter((item) =>
+          [vehicleName(item.vehicleId), item.station, item.supplierName, item.notes, item.fuelType]
+            .filter(Boolean)
+            .some((value) => String(value).toLowerCase().includes(term)),
+        )
+      : logs;
+    return json(200, { items: searched, pagination: { limit: 100, offset: 0, total: searched.length } });
+  }
   if (call.path === "/fuel-logs" && call.method === "POST") {
     const saved = log({ ...call.body, id: uuid(32) });
     logs = [saved, ...logs];

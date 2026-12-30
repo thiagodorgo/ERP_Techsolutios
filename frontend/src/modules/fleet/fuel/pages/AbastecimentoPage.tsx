@@ -337,9 +337,12 @@ export function AbastecimentoPage() {
         (data) => (data.source === "api" ? data.items : []),
         () => [],
       );
+      // A mescla só mostra o resultado do servidor PARA O TERMO PEDIDO: o dublê/servidor nunca deve
+      // empurrar um registro de outra busca para a barra lateral (o filtro da lista é a autoridade).
+      const remoteForTerm = filterFuelLogs(remote, { search, isActive: searchStatus, resolveVehicleName });
       const seen = new Set<string>();
       const merged: FuelLog[] = [];
-      for (const log of [...local, ...remote]) {
+      for (const log of [...local, ...remoteForTerm]) {
         if (seen.has(log.id)) continue;
         seen.add(log.id);
         merged.push(log);
