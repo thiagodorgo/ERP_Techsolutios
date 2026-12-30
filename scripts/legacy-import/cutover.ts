@@ -8,6 +8,7 @@ import { checkCutoverAuthorization, verifyCutoverPackageForScope } from "../../s
 import { isCutoverStage } from "../../src/modules/legacy-import/cutover-origins.js";
 import { OperationalEvidenceError, recordFinalDryRun } from "../../src/modules/legacy-import/operational-evidence.js";
 import { runPrismaCutoverDryRun, type PrismaCutoverDryRunPorts } from "../../src/modules/legacy-import/cutover-state-prisma.repository.js";
+import { loadCutoverPorts, measureWriterCoverage } from "./cutover-origins.js";
 import {
   countDatabaseWrites, countOutboundCalls, readPrivateJson, recordEvidence, resolveReceiptDestination, systemClock, writeReceipt,
 } from "./operational-evidence.js";
@@ -38,17 +39,39 @@ export async function runCutoverCommand(
 /** O mesmo ensaio seco, medido: conta o que a transação gravou e as chamadas de rede fora do banco. */
 export async function runRecordedDryRun(
   client: ReturnType<typeof createPrismaClient>, request: ReturnType<typeof parseRequest>, pkg: unknown, pin: unknown,
+  ports?: PrismaCutoverDryRunPorts,
 ) {
   return recordFinalDryRun({ pkg, pin, request }, {
     clock: systemClock,
     async dryRun() {
       const { value, calls } = await countOutboundCalls(() => withTenantRls(client, request.tenantId, async unitOfWork => {
-        const { report } = await runPrismaCutoverDryRun({ ...request, unitOfWork });
+        const { report } = await runPrismaCutoverDryRun({ ...request, unitOfWork }, ports);
         return { report, writes: await countDatabaseWrites(unitOfWork) };
       }, { isolationLevel: "RepeatableRead" }));
       return { report: value.report, externalEffects: value.writes + calls };
     },
   });
+}
+
+/** As medições fora do banco ficam prontas antes da transação, que segura a trava dos escritores. */
+export async function prepareCutoverPorts(
+  request: ReturnType<typeof parseRequest>, originsPath: string | undefined, measureCoverage = measureWriterCoverage,
+): Promise<PrismaCutoverDryRunPorts> {
+  const covered = await measureCoverage(request.identity.approved_head);
+  return {
+    ...(originsPath !== undefined && await loadCutoverPorts(await readPrivateJson(originsPath), request.identity)),
+    readWriterCoverage: async () => covered,
+  };
+}
+
+/** `--origins` e `--record` são opcionais e vêm nesta ordem. */
+export function readDryRunArguments(args: readonly string[]) {
+  const [mode, request, ...rest] = args;
+  const origins = rest[0] === "--origins" ? rest.splice(0, 2)[1] : undefined;
+  const recording = rest[0] === "--record" && rest.length === 4 ? rest.splice(0, 4).slice(1) : undefined;
+  const paths = [request, ...(args.includes("--origins") ? [origins] : []), ...(recording ?? [])];
+  if (mode !== "--dry-run" || rest.length || paths.some((path) => !path || path.startsWith("-"))) return undefined;
+  return { request: request!, origins, recording };
 }
 
 async function main(args: readonly string[]): Promise<number> {
@@ -78,35 +101,37 @@ async function main(args: readonly string[]): Promise<number> {
       return 1;
     }
   }
-  const recordDryRun = args.length === 6 && args[2] === "--record" && args.slice(3).every((path) => !path.startsWith("-"));
-  if ((args.length !== 2 && !recordDryRun) || args[0] !== "--dry-run" || args[1]!.startsWith("-")) {
-    console.error("Uso: cutover.sh --dry-run <solicitacao.json> [--record <pacote.json> <aprovacao.json> <recibo-novo.json>], --record-evidence technical_rehearsal|measured_restore <pedido.json> <recibo-novo.json>, --record-evidence acceptance_rehearsal <pedido.json> <recibo-novo.json> <recibo-tecnico.json>, --verify-package <pacote.json> <aprovacao.json> ou --verify-authorization <pacote.json> <aprovacao.json> <recibo.json>");
+  const command = readDryRunArguments(args);
+  if (!command) {
+    console.error("Uso: cutover.sh --dry-run <solicitacao.json> [--origins <indice.json>] [--record <pacote.json> <aprovacao.json> <recibo-novo.json>], --record-evidence technical_rehearsal|measured_restore <pedido.json> <recibo-novo.json>, --record-evidence acceptance_rehearsal <pedido.json> <recibo-novo.json> <recibo-tecnico.json>, --verify-package <pacote.json> <aprovacao.json> ou --verify-authorization <pacote.json> <aprovacao.json> <recibo.json>");
     return 2;
   }
   let request: ReturnType<typeof parseRequest>;
   try {
-    request = parseRequest(JSON.parse(await readFile(args[1]!, "utf8")));
+    request = parseRequest(JSON.parse(await readFile(command.request, "utf8")));
   } catch {
     console.error("cutover_request_invalid");
     return 2;
   }
-  const recording = recordDryRun ? {
-    destination: await resolveReceiptDestination(args[5]!), pkg: await readPrivateJson(args[3]!), pin: await readPrivateJson(args[4]!),
+  const [pkgPath, pinPath, receiptPath] = command.recording ?? [];
+  const recording = command.recording ? {
+    destination: await resolveReceiptDestination(receiptPath!), pkg: await readPrivateJson(pkgPath!), pin: await readPrivateJson(pinPath!),
   } : undefined;
   const databaseUrl = process.env.DATABASE_URL;
   if (!databaseUrl) {
     console.error("cutover_database_url_required");
     return 2;
   }
+  const ports = await prepareCutoverPorts(request, command.origins);
   const client = createPrismaClient(databaseUrl);
   try {
     if (recording) {
-      const { receipt } = await runRecordedDryRun(client, request, recording.pkg, recording.pin);
+      const { receipt } = await runRecordedDryRun(client, request, recording.pkg, recording.pin, ports);
       await writeReceipt(recording.destination, receipt);
       console.log(JSON.stringify({ status: "recorded", evidence: "final_dry_run", integrity_sha256: receipt.integrity_sha256 }));
       return 0;
     }
-    const report = await runCutoverCommand(client, request);
+    const report = await runCutoverCommand(client, request, ports);
     console.log(JSON.stringify(report));
     return report.status === "ready" ? 0 : 1;
   } finally {

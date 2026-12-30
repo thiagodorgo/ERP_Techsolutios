@@ -58,7 +58,7 @@ apenas o nome da evidência e o hash.
 | `technical_rehearsal` | `cutover.sh --record-evidence technical_rehearsal <pedido> <recibo-novo>` |
 | `acceptance_rehearsal` | `cutover.sh --record-evidence acceptance_rehearsal <pedido> <recibo-novo> <recibo-tecnico>` |
 | `measured_restore` | `cutover.sh --record-evidence measured_restore <pedido> <recibo-novo>` |
-| `final_dry_run` | `cutover.sh --dry-run <solicitacao> --record <pacote> <aprovacao> <recibo-novo>` |
+| `final_dry_run` | `cutover.sh --dry-run <solicitacao> --origins <indice> --record <pacote> <aprovacao> <recibo-novo>` |
 
 - **Ensaios.** O pedido tem `scope`, `execution_ref`, `phases` e `probe`. `phases` traz um comando (lista de argumentos)
   para cada fase: `source_frozen`, `load`, `reconciliation`, `restore`, `return_pre_open`, `return_post_open` e
@@ -71,8 +71,34 @@ apenas o nome da evidência e o hash.
   enxergue todas as organizações.
 - **Ensaio seco final.** Vale para o pacote aprovado cuja única falta é ele próprio, na etapa `opening`. Conta as linhas que a
   transação gravou e as chamadas HTTP do processo; qualquer uma impede o recibo, assim como relatório diferente de `ready`.
-  **Hoje ele ainda não chega a `ready`:** o comando não lê as origens dos portões nem a trava dos escritores
-  (`write_lock_missing`), então recusa com `evidence_dry_run_blocked`.
+  Só chega a `ready` com a organização congelada, sem trabalho em andamento, com os 18 portões atendidos e com a
+  cobertura dos escritores conferida: o comando roda no commit aprovado, com a árvore limpa, e as guardas
+  `legacy-cutover-boundaries` e `legacy-cutover-writer-map` passam. Faltando isso, recusa com `write_lock_missing` ou com
+  o impedimento do portão. Num contêiner sem git, recusa sempre.
+
+### Origens do ensaio seco
+
+`--origins` recebe um índice privado em JSON, `nome -> arquivo`. Nome desconhecido, arquivo ilegível, recibo adulterado ou
+identidade diferente da solicitação param o comando. Origem ausente mantém bloqueado o portão dela.
+
+| Formato | Nomes |
+|---|---|
+| Arquivo como está | `snapshot`, `manifest`, `backup` |
+| Recibo selado pelo `cutover.sh` | `technicalReceipt`, `acceptanceReceipt`, `restoreReceipt` |
+| Registro `{ identity, content }` | `writeFreezeProbe`, `mediaManifest`, `optionalMediaRequests`, `issueApprovals`, `reconciliation`, `acceptanceRehearsal`, `flowInventory`, `flowResults`, `screenAcceptance`, `rollbackReceipts`, `rehearsalWindow`, `areaRoster`, `approvalRegister`, `keyRotation`, `publicEvidence`, `financial` |
+
+O comando lê do banco as pendências, a paridade do acervo e a conciliação da carga, e usa o próprio relógio como hora da
+avaliação. Dinheiro e fiscal da conciliação saem do registro `reconciliation`, recalculados; o parecer `financial` é
+registro humano. `identity.batch_ref` precisa ser o identificador do lote.
+
+### Rotas novas no mapa da virada
+
+O censo `T-X7-MAPA` recusa rota, tarefa ou envio sem classificação. O motivo de cada entrada acrescentada fica em
+`tests/fixtures/legacy-cutover-boundary-reasons.json`. Fora da trava ficam só a leitura da volta corrente, que acompanha a
+virada, e as rotas de plataforma dos confirmadores de troca de provedor.
+
+**Lacuna conhecida:** a plataforma ainda consegue designar ou revogar um confirmador com a organização congelada. A carga
+não usa essa tabela, mas quem conduz a virada deve evitar o ato nesse período.
 
 Os recibos dos ensaios e do restore não são gravados com `NODE_ENV=production` nem com banco remoto.
 

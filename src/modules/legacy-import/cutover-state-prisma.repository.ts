@@ -68,6 +68,8 @@ export type PrismaCutoverDryRunPorts = {
   readonly readFinancial?: FinancialReadinessPort<Prisma.TransactionClient>;
   /** Confirma, na fonte do servidor, que todos os escritores do pacote respeitam a trava. */
   readWriterCoverage?(tx: Prisma.TransactionClient, tenantId: string, identity: CutoverIdentity): Promise<boolean>;
+  /** Tempos do ensaio de aceite, pelo recibo selado. Só valem quando o estado ainda não guarda a medição. */
+  readonly rehearsal?: CutoverStateObservation["rehearsal"];
 };
 
 /** A trava só é atestada com cobertura aprovada, organização congelada para a carga e dreno em zero. */
@@ -90,9 +92,11 @@ export function runPrismaCutoverDryRun(
     async readUnderLock(tx, tenantId) {
       const held = await writeLockHeld(tx, tenantId, input.identity, ports);
       const observed = await prismaCutoverStateRepository.readUnderLock(tx, tenantId);
-      return observed && held
-        ? { ...observed, writeLock: { identity: input.identity, content: { held } } }
-        : observed;
+      return observed && {
+        ...observed,
+        rehearsal: observed.rehearsal ?? ports.rehearsal,
+        ...(held && { writeLock: { identity: input.identity, content: { held } } }),
+      };
     },
   };
   return runCutoverDryRun(source, input, ports.origins, ports.readFinancial);
