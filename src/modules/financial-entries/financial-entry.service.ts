@@ -1528,7 +1528,7 @@ const memoryAccountReader: AccountReader = {
   },
 };
 
-export function createMemoryFinancialEntryService(): FinancialEntryService {
+export function createMemoryFinancialEntryService(yardAccess?: FinancialYardAccess): FinancialEntryService {
   // Chokepoint REUSADO: mesmo repositório InMemory de fechamento de período do título (um período fechado
   // bloqueia título E lançamento). Título via createMemoryFinancialTitleService (mesmo singleton de títulos).
   return new FinancialEntryService(
@@ -1544,6 +1544,7 @@ export function createMemoryFinancialEntryService(): FinancialEntryService {
       abatementReader: memoryAbatementRepository,
       financialCategoryResolver: memoryClassificationResolver,
       statementReader: memoryEntryRepository,
+      yardAccess,
     },
   );
 }
@@ -1558,7 +1559,8 @@ export function getMemoryFinancialAbatementRepositoryForTests(): InMemoryFinanci
 
 export async function createDefaultFinancialEntryService(): Promise<FinancialEntryService> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
-    return createMemoryFinancialEntryService();
+    const { memoryFinancialYardAccess } = await import("./financial-yard-memory.repository.js");
+    return createMemoryFinancialEntryService(memoryFinancialYardAccess);
   }
   defaultServicePromise ??= createPrismaFinancialEntryService();
   return defaultServicePromise;

@@ -1615,6 +1615,14 @@ async function requestJson(
   path: string,
   options: { readonly method?: string; readonly headers?: Record<string, string>; readonly body?: unknown } = {},
 ) {
+  const tenantId = options.headers?.["x-tenant-id"];
+  const userId = options.headers?.["x-user-id"];
+  if (tenantId && userId) {
+    const { getMemoryUserAccessScopeStoreForTests } = await import("../src/modules/core-saas/services/user-access-scope.service.js");
+    await getMemoryUserAccessScopeStoreForTests().replace({
+      tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
+    });
+  }
   const response = await fetch(`${baseUrl}${path}`, {
     method: options.method ?? "GET",
     headers: { "content-type": "application/json", ...options.headers },
