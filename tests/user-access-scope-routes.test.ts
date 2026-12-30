@@ -66,6 +66,16 @@ test("T-018 rota de escopo: GET/PUT sob users.manage substitui linha-por-tipo; s
     const admin = headers("tenant_admin", tenantId, ator.id);
     const url = `${baseUrl}/api/v1/users/${usuario.id}/access-scope`;
 
+    const people = await fetch(`${baseUrl}/api/v1/users`, { headers: admin });
+    assert.equal(people.status, 200);
+    const { data: listed } = (await people.json()) as { data: { id: string; canAdjustScope?: boolean }[] };
+    assert.equal(listed.find(({ id }) => id === usuario.id)?.canAdjustScope, true, "a lista publica capacidade de editar alcance");
+
+    const consultation = await fetch(`${baseUrl}/api/v1/users`, { headers: headers("manager", tenantId, ator.id) });
+    assert.equal(consultation.status, 200);
+    const { data: visible } = (await consultation.json()) as { data: { id: string; canAdjustScope?: boolean }[] };
+    assert.equal(visible.find(({ id }) => id === usuario.id)?.canAdjustScope, false, "consulta sem permissão de editar alcance");
+
     // GET inicial: sem linhas gravadas → vazio (fail-closed; a RlsUserAccessScopeRepository de produção
     // aplica o fallback legado, mas a rota nova lê o store de escopo direto).
     const vazio = await fetch(url, { headers: admin });

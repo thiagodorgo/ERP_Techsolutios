@@ -381,7 +381,7 @@ function UsersContent() {
       if (controller.signal.aborted) return;
       setUserToRead(null);
       if (user) {
-        setEditing({ ...user, manageable: userToRead.manageable });
+        setEditing({ ...user, manageable: userToRead.manageable, canAdjustScope: userToRead.canAdjustScope });
         setScopeModal(false);
         setModalOpen(true);
       } else {
@@ -396,8 +396,7 @@ function UsersContent() {
   }, [canManage, context, forbidden, userToRead]);
 
   function mayAdjustScope(user: User) {
-    return canManage && user.manageable === true && viewer?.wholeCompany !== undefined
-      && (viewer.wholeCompany || session?.user.id.toLowerCase() !== user.id.toLowerCase());
+    return canManage && user.canAdjustScope === true;
   }
 
   function closeModal() {

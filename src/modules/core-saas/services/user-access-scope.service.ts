@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 import type { AuthenticatedActor } from "../../auth/types/auth.types.js";
 import { env } from "../../../config/env.js";
@@ -38,7 +38,15 @@ import { assertScheduledExitAdminCoverage, assertTargetBelowActor, countOtherAct
 export { toPersistedScopeRow };
 export type { UserAccessScopeEntry };
 
+type ScopeEditors = {
+  readonly tenantId: string;
+  readonly actorUserId: string;
+  readonly actorRoles: readonly string[];
+  readonly targetIds: readonly string[];
+};
+
 export interface UserAccessScopeStore extends UserAccessScopeReader {
+  scopeEditors(input: ScopeEditors): Promise<ReadonlySet<string>>;
   replace(input: {
     readonly tenantId: string;
     readonly userId: string;
@@ -132,6 +140,10 @@ export class InMemoryUserAccessScopeStore implements UserAccessScopeStore {
       .sort((left, right) => left.scope_type.localeCompare(right.scope_type) || left.created_at.getTime() - right.created_at.getTime());
   }
 
+  async scopeEditors(input: ScopeEditors): Promise<ReadonlySet<string>> {
+    return new Set(input.targetIds);
+  }
+
   async replace(input: {
     readonly tenantId: string;
     readonly userId: string;
@@ -164,10 +176,76 @@ export class InMemoryUserAccessScopeStore implements UserAccessScopeStore {
   }
 }
 
+const scopeRoleAssignments = {
+  select: { role: { select: { key: true, role_permissions: { select: { permission: { select: { key: true } } } } } } },
+} satisfies Prisma.User$role_assignmentsArgs;
+
+const scopeGrants = {
+  where: { revoked_at: null },
+  select: { effect: true, permission: { select: { key: true } } },
+} satisfies Prisma.User$permission_grantsArgs;
+
+type ScopeHierarchyUser = Prisma.UserGetPayload<{
+  select: { role_assignments: typeof scopeRoleAssignments; permission_grants: typeof scopeGrants };
+}>;
+
+function scopeHierarchy(
+  input: { readonly actorUserId: string; readonly actorRoles?: readonly string[]; readonly userId: string },
+  target: ScopeHierarchyUser | null,
+  actor: ScopeHierarchyUser | undefined,
+  changesReach: boolean,
+  targetWithinActorReach: boolean,
+): Parameters<typeof assertTargetBelowActor>[0] {
+  return {
+    actorRoles: input.actorRoles,
+    isSelf: isSamePerson(input.actorUserId, input.userId),
+    currentRoles: target?.role_assignments.map(({ role }) => role.key) ?? [],
+    heldPermissionKeys: [
+      ...(target?.role_assignments ?? []).flatMap(({ role }) => role.role_permissions.map(({ permission }) => permission.key)),
+      ...(target?.permission_grants ?? []).filter(({ effect }) => effect === "allow").map(({ permission }) => permission.key),
+    ],
+    changesName: false,
+    changesStatus: false,
+    nextRoles: undefined,
+    changesReach,
+    actorHeldPermissionKeys: actor ? permissionKeysByRole([{
+      ...actor,
+      permission_grants: actor.permission_grants.filter(({ effect }) => effect === "deny"),
+    }]) : [],
+    targetWithinActorReach,
+  };
+}
+
 // ── Prisma (produção) ───────────────────────────────────────────────────────────────────────────────────────────
 // SUBSTITUIÇÃO numa tx sob RLS (deleteMany+createMany). created_by/updated_by são NOT NULL FK → o ator.
 export class PrismaUserAccessScopeStore implements UserAccessScopeStore {
   constructor(private readonly prismaClient: PrismaClient) {}
+
+  async scopeEditors(input: ScopeEditors): Promise<ReadonlySet<string>> {
+    if (input.targetIds.length === 0) return new Set();
+    return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
+      const targets = new Set(input.targetIds);
+      const people = await tx.user.findMany({
+        where: {
+          tenant_id: input.tenantId,
+          id: { in: [...new Set([...targets, input.actorUserId].filter((id) => UUID_RE.test(id)))] },
+        },
+        select: { id: true, role_assignments: scopeRoleAssignments, permission_grants: scopeGrants },
+      });
+      const actor = people.find(({ id }) => isSamePerson(id, input.actorUserId));
+      const allowed = new Set<string>();
+      for (const target of people) {
+        if (!targets.has(target.id)) continue;
+        try {
+          assertTargetBelowActor(scopeHierarchy({ ...input, userId: target.id }, target, actor, true, true));
+          allowed.add(target.id);
+        } catch (error) {
+          if (!(error instanceof CoreSaasError && error.reason === "target_not_manageable")) throw error;
+        }
+      }
+      return allowed;
+    });
+  }
 
   async listByUserForTenant(userId: string, tenantId: string): Promise<readonly PersistedUserAccessScope[]> {
     return withTenantRls(this.prismaClient, tenantId, (tx) =>
@@ -222,36 +300,22 @@ export class PrismaUserAccessScopeStore implements UserAccessScopeStore {
         where: { id: input.userId, tenant_id: input.tenantId },
         select: {
           status: true,
-          role_assignments: { select: { role: { select: { key: true, role_permissions: { select: { permission: { select: { key: true } } } } } } } },
-          permission_grants: { where: { effect: "allow", revoked_at: null }, select: { permission: { select: { key: true } } } },
+          role_assignments: scopeRoleAssignments,
+          permission_grants: scopeGrants,
           tenant: {
             select: {
               users: {
                 where: { id: { in: UUID_RE.test(input.actorUserId) ? [input.actorUserId] : [] } },
                 select: {
-                  role_assignments: { select: { role: { select: { role_permissions: { select: { permission: { select: { key: true } } } } } } } },
-                  permission_grants: { where: { effect: "deny", revoked_at: null }, select: { permission: { select: { key: true } } } },
+                  role_assignments: scopeRoleAssignments,
+                  permission_grants: scopeGrants,
                 },
               },
             },
           },
         },
       });
-      const cargo: Parameters<typeof assertTargetBelowActor>[0] = {
-        actorRoles: input.actorRoles,
-        isSelf: isSamePerson(input.actorUserId, input.userId),
-        currentRoles: (people?.role_assignments ?? []).map(({ role }) => role.key),
-        heldPermissionKeys: [
-          ...(people?.role_assignments ?? []).flatMap(({ role }) => role.role_permissions.map(({ permission }) => permission.key)),
-          ...(people?.permission_grants ?? []).map(({ permission }) => permission.key),
-        ],
-        changesName: false,
-        changesStatus: false,
-        nextRoles: undefined,
-        changesReach: !sameSet, // USR-PATIO:mesmo-conjunto
-        actorHeldPermissionKeys: permissionKeysByRole(people?.tenant.users ?? []),
-        targetWithinActorReach: writerManagesTarget(reach),
-      };
+      const cargo = scopeHierarchy(input, people, people?.tenant.users[0], !sameSet, writerManagesTarget(reach)); // USR-PATIO:mesmo-conjunto
       assertTargetBelowActor(cargo); // USR-PATIO:cargo-no-alcance
       // Manter não é dar: só se confere o que a pessoa ainda não tem.
       assertWriterMayGrant(reach, scopesNotHeld(input.scopes, heldEntries)); // USR-PATIO:manter-nao-e-dar

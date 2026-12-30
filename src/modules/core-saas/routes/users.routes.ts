@@ -182,6 +182,14 @@ export function createUsersRouter(
         () => new Set(manageableIds), // falha na leitura = botão não oferecido
       );
       const users = visible.map((user) => ({ ...user, manageable: manageableByReach(user) && !protectedGroupManagers.has(user.id) }));
+      const scopeCandidates = users
+        .filter((user) => user.manageable && (wholeCompany || !isSamePerson(user.id, actor.userId)))
+        .map(({ id }) => id);
+      const scopeEditors = actor.permissions.includes("users.manage") && scopeCandidates.length > 0
+        ? await (await createDefaultUserAccessScopeStore()).scopeEditors({
+          tenantId: actor.tenantId, actorUserId: actor.userId, actorRoles: actor.roles, targetIds: scopeCandidates,
+        }).catch(() => new Set<string>())
+        : new Set<string>();
       const visibleIds = new Set(users.map((user) => user.id));
       const pendingInvitationIds = new Set(await service.listPendingInvitationUserIds(actor.tenantId));
       // B-USUARIO-CONVITE-EMAIL F5/Q6 (D-DONO-2712-CONVITE-VENCIDO-NA-LISTA) — vencido sem senha própria, em lote
@@ -207,6 +215,7 @@ export function createUsersRouter(
       response.status(200).json({
         data: users.map((user) => ({
           ...user,
+          canAdjustScope: scopeEditors.has(user.id),
           invitationPending: user.status === "active" && pendingInvitationIds.has(user.id),
           invitationExpired: user.status === "active" && expiredInvitationIds.has(user.id),
         })),

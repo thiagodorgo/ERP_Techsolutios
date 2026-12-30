@@ -313,6 +313,7 @@ function adaptUser(input: unknown): User | null {
     invitationPending: item.invitationPending === true,
     invitationExpired: item.invitationExpired === true,
     ...(typeof item.manageable === "boolean" ? { manageable: item.manageable } : {}),
+    ...(typeof item.canAdjustScope === "boolean" ? { canAdjustScope: item.canAdjustScope } : {}),
   };
 }
 
