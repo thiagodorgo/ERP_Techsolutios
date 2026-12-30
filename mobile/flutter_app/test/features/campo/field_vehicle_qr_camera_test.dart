@@ -497,6 +497,29 @@ void main() {
     expect(m().transporte.codigos, isEmpty);
   });
 
+  testWidgets('T-QR-14: etiqueta bem formada de outra OS não abre ficha', (
+    t,
+  ) async {
+    await m().montar(t);
+    m().transporte.responder = () => _json(404, {
+      'error': {'code': 'FIELD_VEHICLE_NOT_FOUND', 'message': _recusa},
+    });
+    await m().ver(t, _qrA);
+    expect(m().transporte.codigos, [_qrA]);
+    expect(find.text(_recusa), findsOneWidget);
+    expect(find.text(_placa), findsNothing);
+    expect(find.textContaining(_qrA), findsNothing);
+    await t.tap(find.text('Ler outro veículo'));
+    await m().assentar(t);
+    expect(m().leitor.ligada, isTrue);
+    m().transporte.responder = () => _json(200, {
+      'data': {'attendedVehicle': null},
+    });
+    await m().ver(t, _qrB);
+    expect(m().transporte.codigos, [_qrA, _qrB]);
+    expect(find.text('Dados do veículo indisponíveis'), findsOneWidget);
+  });
+
   testWidgets('permissão negada: não insiste e leva às configurações', (
     t,
   ) async {
@@ -505,6 +528,9 @@ void main() {
     await m().montar(t);
     expect(find.text(_semPermissao), findsOneWidget);
     expect(find.byKey(_imagem), findsNothing);
+    m().leitor.ver(_qrA);
+    await m().assentar(t);
+    expect(m().transporte.codigos, isEmpty);
     esperarAlvosDe44(t);
 
     // O fechamento do aviso do aparelho não pede de novo.
@@ -795,17 +821,17 @@ void main() {
         tema: capturasDir == null ? criar() : _comRotuloLegivel(criar()),
       );
       await _rolarAte(t, _entrada);
-      expect(t.getSize(find.byKey(_entrada)).height, greaterThanOrEqualTo(44));
-      await capturar(t, 'entrada-$sufixo');
+      expect(t.getSize(find.byKey(_entrada)).height, greaterThanOrEqualTo(48));
+      await capturar(t, 'eacampo-2812-entrada-$sufixo', pixelRatio: 1);
 
       final abrindo = Completer<FieldVehicleQrOpening>();
       m().preparar = (l) => l.aoAbrir = () => abrindo.future;
       await t.tap(find.byKey(_entrada));
       await m().assentar(t);
-      await capturar(t, 'abrindo-$sufixo');
+      await capturar(t, 'eacampo-2812-abrindo-$sufixo', pixelRatio: 1);
       abrindo.complete(FieldVehicleQrOpening.opened);
       await m().assentar(t);
-      await capturar(t, 'lendo-$sufixo');
+      await capturar(t, 'eacampo-2812-lendo-$sufixo', pixelRatio: 1);
 
       for (final (abertura, rotulo) in [
         (FieldVehicleQrOpening.permissionDenied, 'permissao-negada'),
@@ -814,7 +840,7 @@ void main() {
         await m().ciclo(t, _sair);
         m().leitor.aoAbrir = () => abertura;
         await m().ciclo(t, _voltar);
-        await capturar(t, '$rotulo-$sufixo');
+        await capturar(t, 'eacampo-2812-$rotulo-$sufixo', pixelRatio: 1);
         m().leitor.aoAbrir = () => FieldVehicleQrOpening.opened;
         await t.tap(find.text('Tentar de novo'));
         await m().assentar(t);

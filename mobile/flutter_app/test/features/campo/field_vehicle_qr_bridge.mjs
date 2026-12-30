@@ -53,9 +53,10 @@ if (scanned === undefined) {
   const handler = createFieldVehicleQrHandler(async () => service, "work_orders:read");
   let status = 200;
   let body;
+  const readerId = process.argv[3] === "other" ? "outro-operador" : userId;
   await handler({
-    actor: { userId },
-    tenantContext: { tenantId, userId, roles: ["technician"], permissions: ["work_orders:read", "mobile:tow:access"] },
+    actor: { userId: readerId },
+    tenantContext: { tenantId, userId: readerId, roles: ["technician"], permissions: ["work_orders:read", "mobile:tow:access"] },
     body: { code: scanned },
   }, {
     setHeader() {},

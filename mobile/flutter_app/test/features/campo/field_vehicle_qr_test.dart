@@ -57,7 +57,10 @@ class _FakeTransport implements HttpClientAdapter {
 // A prova entre as três aplicações usa as dependências Node do backend e
 // frontend. Use --dart-define=CA_QR_13_INTEGRATION=true e
 // --dart-define=ERP_WEB_ORIGIN=https://app.example.
-Future<Map<String, dynamic>> _qrBridge([String? code]) async {
+Future<Map<String, dynamic>> _qrBridge([
+  String? code,
+  bool other = false,
+]) async {
   final result = await Process.run(
     'node',
     [
@@ -65,6 +68,7 @@ Future<Map<String, dynamic>> _qrBridge([String? code]) async {
       'tsx',
       'test/features/campo/field_vehicle_qr_bridge.mjs',
       ?code,
+      if (other) 'other',
     ],
     environment: {'TSX_TSCONFIG_PATH': '../../frontend/tsconfig.json'},
     stdoutEncoding: utf8,
@@ -94,12 +98,22 @@ void main() {
       final label = Uri.parse(printed['label'] as String);
       expect(label.origin, 'https://app.example');
       final statuses = <int>[];
+      var other = false;
       final transport = _FakeTransport((request) async {
         final outcome = await _qrBridge(
           (request.data as Map)['code'] as String,
+          other,
         );
         final status = outcome['status'] as int;
         statuses.add(status);
+        if (status == 404) {
+          expect(outcome['body'], {
+            'error': {
+              'code': 'FIELD_VEHICLE_NOT_FOUND',
+              'message': 'Este veículo não está em nenhuma OS sua.',
+            },
+          });
+        }
         return _json(status, outcome['body'] as Object);
       });
 
@@ -118,6 +132,17 @@ void main() {
         expect(await reader.resolve(otherLabel), isA<FieldVehicleNotFound>());
       }
       expect(transport.requests.single.uri.origin, 'https://api.example');
+      other = true;
+      expect(
+        await reader.resolve(label.toString()),
+        isA<FieldVehicleNotFound>(),
+      );
+      other = false;
+      final code = label.pathSegments.last;
+      final invalid =
+          '${code.substring(0, code.length - 1)}${code.endsWith('A') ? 'Q' : 'A'}';
+      expect(await reader.resolve(invalid), isA<FieldVehicleNotFound>());
+      expect(statuses, [200, 404, 404]);
     });
   }
 
