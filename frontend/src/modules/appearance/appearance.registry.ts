@@ -35,16 +35,6 @@ export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
       { value: "C", label: "Fila fiscal e emissão dentro da ficha" },
     ],
   },
-  // B-SAN3-24 (24a) — Cheques (referência `screen-refs/cheques-3opcoes.reference.html`, aprovada com as 3 opções em 11/11).
-  {
-    key: "cheques",
-    label: "Cheques",
-    options: [
-      { value: "A", label: "Abas do Financeiro" },
-      { value: "B", label: "Visão analítica" },
-      { value: "C", label: "Agenda do bom para" },
-    ],
-  },
   // B-SAN3-24 (24b) — Fechamento do mês (referência `screen-refs/fechamento-periodo-3opcoes.reference.html`, aprovada com as
   // 3 opções em 11/11).
   {
@@ -113,6 +103,7 @@ export const READY_SCREENS: Readonly<Record<string, Appearance>> = Object.freeze
   "ordens-de-servico": "B",
   "dashboard": "B",
   "os-vistorias": "A",
+  "cheques": "B",
   "financeiro": "A",
   "usuarios": "B",
   "checklist-editor": "A",
