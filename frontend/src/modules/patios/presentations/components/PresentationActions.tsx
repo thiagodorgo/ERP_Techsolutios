@@ -158,15 +158,15 @@ function CompleteConfirm({ item, context, onCancel, onDone, onBusy }: { readonly
           <PresentationProofField context={context} entityType="impound_presentation" entityId={item.id}
             disabled={busy || !context.token} onProof={setProofId} />
         </div>
-        <div className="pat-ab-detail-actions" style={{ justifyContent: "flex-end" }}>
+        <ErrorNotice message={error} />
+        <ClosureVersionNotice {...closure} />
+        <div className="exit-process-footer">
           <button type="button" className="pat-btn" disabled={busy} onClick={onCancel}>Cancelar</button>
           <button type="button" className="pat-btn pat-btn--primary" disabled={!canSubmit} aria-busy={busy || undefined} onClick={() => void confirm()}>
             <Check size={14} aria-hidden="true" />
             Confirmar
           </button>
         </div>
-        <ErrorNotice message={error} />
-        <ClosureVersionNotice {...closure} />
       </div>
     </Modal>
   );
@@ -244,7 +244,8 @@ function CorrectionForm({ item, context, onCancel, onDone, onBusy }: { readonly 
             <small style={{ fontWeight: "normal" }}>O novo prazo vale até o fim do dia escolhido.</small>
           </div>
         </div>
-        <div className="pat-ab-detail-actions" style={{ justifyContent: "flex-end" }}>
+        <ErrorNotice message={error} />
+        <div className="exit-process-footer">
           <button type="button" className="pat-btn" disabled={busy} onClick={onCancel}>
             Cancelar
           </button>
@@ -253,7 +254,6 @@ function CorrectionForm({ item, context, onCancel, onDone, onBusy }: { readonly 
             Salvar o novo prazo
           </button>
         </div>
-        <ErrorNotice message={error} />
       </div>
     </Modal>
   );
@@ -305,7 +305,7 @@ function VoidDialog({ item, context, onCancel, onDone, onBusy }: { readonly item
         </div>
         <ErrorNotice message={error} />
         <ClosureVersionNotice {...closure} />
-        <div className="pat-ab-detail-actions" style={{ justifyContent: "flex-end" }}>
+        <div className="exit-process-footer">
           <Button type="button" variant="ghost" onClick={close} disabled={busy} style={{ minHeight: 44 }}>Voltar</Button>
           <Button type="submit" variant="danger" disabled={!canSubmit} style={{ minHeight: 44 }}>{busy ? "Anulando…" : "Confirmar e anular"}</Button>
         </div>

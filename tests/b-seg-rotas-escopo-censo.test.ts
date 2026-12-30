@@ -238,6 +238,10 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "POST /api/v1/payouts/duplicate-refund-cases/:caseId/confirm",
     "POST /api/v1/payouts/holds/:holdId/releases",
     "POST /api/v1/payouts/reconciliation/:intentId",
+    // B-LEG-M13-05c: recebimentos por destinatário, no alcance de pátio de quem pede.
+    "GET /api/v1/reports/payment-receipts",
+    "GET /api/v1/reports/payment-receipts/export",
+    "GET /api/v1/reports/payment-receipts/exports/:exportJobId",
     // Vistoria de saída pela web: o alcance efetivo de quem pede confere o pátio do processo.
     "POST /api/v1/impound-processes/:processId/yard-exit-checklist",
     // CT-e do processo: a transação confere o pátio do processo antes de ler, confirmar o trajeto ou emitir.

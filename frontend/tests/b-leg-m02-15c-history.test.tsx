@@ -6,6 +6,7 @@ import { elements, installMiniDom, propsOf, text, type MiniDomElement } from "./
 // B-LEG-M02-15 15c-b — vistorias antigas na ficha do veículo: uma linha por vistoria, com as peças no detalhe.
 //   T-15cb-V1 linha com data, etapa, tipo e situação; abre respostas e fotos da etapa; uma aberta por vez.
 //   T-15cb-V2 foto sem arquivo mostra o quadro, sem pedido nem imagem.
+//   T-15cb-V4 carregando; releitura que falha mantém a lista com aviso; quilometragem no detalhe; nada se edita ou reabre.
 //   T-15cb-V3 sem as 3 permissões nada é pedido; sem a de mídia não há fotos; recusa, erro e vazio.
 
 process.env.VITE_USE_MOCKS = "false";
@@ -48,6 +49,7 @@ const ALL = ["impound:read", "legacy_archive:read", "legacy_archive:read_yard", 
 const urls: string[] = [];
 let listStatus = 200;
 let inspections: unknown[] = [];
+let hold: Promise<void> | undefined;
 let pieces: unknown[] = [];
 
 globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -57,6 +59,7 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
   if (url.endsWith("/file")) return new Response(new Blob(["x"], { type: "image/jpeg" }), { status: 200, headers: { "Content-Type": "image/jpeg" } });
   if (url.endsWith("/legacy-photos")) return json(200, { data: [] });
   if (url.endsWith("/media")) return json(200, { data: { pieces, media_counters: [] } });
+  if (url.endsWith("/inspections") && hold) await hold;
   if (url.endsWith("/inspections")) return listStatus === 200 ? json(200, { data: { inspections } }) : json(listStatus, { error: { message: "segredo interno" } });
   return json(404, {});
 }) as typeof fetch;
@@ -73,13 +76,17 @@ async function mount(permissions: string[] = ALL) {
   const container = dom.doc.createElement("div");
   dom.doc.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
-  const context = { permissions };
-  await act(async () => {
-    root.render(React.createElement(AuthProvider, null, React.createElement(LegacyPhotosSection, { processId: "process-test", context } as never)));
-  });
-  await settle();
+  const render = async (patch: Record<string, unknown> = {}, processId = "process-test") => {
+    const context = { permissions, tenantId: "org-a", branchId: "filial-a", ...patch };
+    await act(async () => {
+      root.render(React.createElement(AuthProvider, null, React.createElement(LegacyPhotosSection, { processId, context } as never)));
+    });
+    await settle();
+  };
+  await render();
   return {
     container,
+    render,
     unmount: async () => {
       await act(async () => root.unmount());
       dom.doc.body.removeChild(container);
@@ -96,6 +103,7 @@ async function click(el: MiniDomElement | undefined) {
 const body = () => dom.doc.body as unknown as MiniDomElement;
 const reset = () => {
   listStatus = 200;
+  hold = undefined;
   inspections = [];
   pieces = [];
 };
@@ -189,4 +197,54 @@ test("T-15cb-V3 permissões, recusa, erro com nova tentativa e vazio", async () 
   const empty = await mount();
   assert.doesNotMatch(text(empty.container), /Vistorias antigas/, "sem vistoria antiga a seção some, como as fotos");
   await empty.unmount();
+});
+
+test("T-15cb-V4 carregando, desatualizado e quilometragem, sem ação de editar ou reabrir", async () => {
+  reset();
+  inspections = [inspection({ items: [{ label: "Quilometragem", value: "123456" }, { label: "Estepe", value: "S" }] })];
+  let release!: () => void;
+  hold = new Promise<void>((resolve) => { release = resolve; });
+  const view = await mount();
+  try {
+    const loading = () => elements(view.container, (el) => propsOf(el).role === "status" && propsOf(el)["aria-label"] === "Carregando vistorias antigas");
+    assert.equal(loading().length, 1, "carregando antes da resposta");
+    assert.equal(rows(view.container).length, 0);
+    release();
+    hold = undefined;
+    await settle();
+    assert.equal(loading().length, 0);
+    await click(rows(view.container)[0]);
+    assert.match(text(view.container), /Quilometragem\s*123456/);
+    assert.equal(buttons(view.container, /editar|corrigir|reabrir|salvar|excluir/i).length, 0, "só leitura");
+    assert.equal(elements(view.container, (el) => ["input", "textarea", "select"].includes(el.localName)).length, 0);
+
+    listStatus = 503;
+    await view.render({ token: "sessao-renovada" });
+    assert.match(text(view.container), /Dados desatualizados/);
+    assert.match(text(view.container), /Quilometragem\s*123456/, "a última lista continua à vista, com o detalhe aberto");
+    assert.doesNotMatch(text(view.container), /segredo/);
+    listStatus = 200;
+    await click(buttons(view.container, /^Tentar de novo$/)[0]);
+    assert.doesNotMatch(text(view.container), /Dados desatualizados/);
+    assert.equal(rows(view.container).length, 1);
+
+    // O que foi lido nunca passa para outra organização, filial ou processo, nem sobrevive à recusa de acesso.
+    for (const [patch, processId] of [[{ tenantId: "org-b" }, "process-test"], [{ branchId: "filial-b" }, "process-test"], [{}, "outro-processo"]] as const) {
+      listStatus = 200;
+      await view.render();
+      assert.equal(rows(view.container).length, 1);
+      listStatus = 503;
+      await view.render(patch, processId);
+      assert.equal(rows(view.container).length, 0, JSON.stringify([patch, processId]));
+      assert.match(text(view.container), /Não foi possível carregar as vistorias antigas/);
+    }
+    listStatus = 200;
+    await view.render();
+    listStatus = 403;
+    await view.render({ token: "sem-acesso" });
+    assert.equal(rows(view.container).length, 0);
+    assert.match(text(view.container), /Sem acesso às vistorias antigas/);
+  } finally {
+    await view.unmount();
+  }
 });

@@ -1923,6 +1923,18 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/reports/payment-receipts": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/payment-receipts/export": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/reports/payment-receipts/exports/:exportJobId": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/reports/process-movements": {
   "classe": "LEITURA",
   "n": 1
