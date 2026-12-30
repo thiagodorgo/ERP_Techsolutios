@@ -583,7 +583,7 @@ export function adaptSecondFactorResetResponse(response: unknown): SecondFactorR
 // `auth.routes.ts` — a MESMA lista fechada de reasons do reset de senha). Frases fixas, nenhuma ecoa
 // o servidor; nenhuma revela a outra organização.
 export const SECOND_FACTOR_RESET_REASON_MESSAGE: Record<string, string> = {
-  identity_linked_elsewhere: "Este técnico tem conta ligada a outra organização. Só ele pode trocar o 2º fator.",
+  identity_linked_elsewhere: "O 2º fator de uma conta ligada a outra organização não pode ser redefinido aqui.",
   user_inactive: "Este usuário está inativo neste pátio. Reative o acesso antes de redefinir o 2º fator.",
   cannot_reset_self: "Para redefinir o seu próprio 2º fator, peça a outro administrador.",
   target_not_manageable: "O 2º fator deste usuário não pode ser redefinido por este pátio.",
