@@ -84,9 +84,26 @@ test("T-FPARTESBB-MASCARA: criação, edição e seus recibos ocultam todos os c
     assert.equal(updated.document, masked);
     assert.equal(updated.documents[0]?.value, masked);
     assert.deepEqual(await update(), updated);
-    assert.deepEqual(saved.slice(-2), [{ masked: created }, { masked: updated }]);
+    assert.deepEqual(saved.slice(-2), [{ maskVersion: 2, masked: created }, { maskVersion: 2, masked: updated }]);
     assert.equal(toPartyDto(await service.get(actor, created.id), true).document, document);
   }
+});
+
+test("T-FPARTESBB-DOCUMENTO-UNICODE: a escrita e o recibo mascaram três caracteres Unicode", async () => {
+  const service = new PartyService(new InMemoryPartyRepository());
+  const actor: PartyActor = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"], permissions: ["parties:create"] };
+  const body = {
+    ...person,
+    documents: [{ type: "FOREIGN_ID", value: "𐐀𐐁𐐂", source: "operator" }],
+    client_action_id: randomUUID(),
+  };
+  const create = () => service.writeResponse(actor, "party:create", body, async (scoped, payload) => {
+    const party = await scoped.create(actor, payload);
+    return (personal) => toPartyDto(party, personal);
+  });
+  const first = await create();
+  assert.equal(first.documents[0]?.value, "***");
+  assert.deepEqual(await create(), first);
 });
 
 test("T-FPARTESBB-RECIBO-ANTERIOR: reenvio mascara todos os campos curtos de um retrato já guardado", async () => {
@@ -95,16 +112,23 @@ test("T-FPARTESBB-RECIBO-ANTERIOR: reenvio mascara todos os campos curtos de um 
   const party = await new PartyService(repository).create(actor, { ...person, document_type: "FOREIGN", document: "72" });
   const dto = toPartyDto(party, true);
   const legacy = {
-    ...dto, document: "72", documents: [{ value: "8" }], contacts: [{ phone: "239", postalCode: null }],
+    ...dto, document: "72", documents: [{ value: "8" }, { value: "**𐐁A" }], contacts: [{ phone: "239", postalCode: null }],
   };
   const snapshot = { ...legacy, procuracaoReference: "27", authorization: "1" };
   const previous = { party: legacy, snapshot };
   const receipts = new MemoryPartyWriteReceipts();
   const body = { client_action_id: randomUUID() };
   const operation = "process-party:register:" + randomUUID();
-  await new PartyService(repository, receipts.run).writeResponse(actor, operation, body, async () => () => previous);
+  const legacyStore: PartyWriteReplay = (receipt, write) => receipts.run(receipt, async () => {
+    const response = await write();
+    if (response && typeof response === "object") Reflect.deleteProperty(response, "maskVersion");
+    return response;
+  });
+  await new PartyService(repository, legacyStore).writeResponse(actor, operation, body, async () => () => previous);
   const response = await new PartyService(repository, receipts.run).writeResponse(actor, operation, body, async () => () => previous);
-  assert.deepEqual(response.party, { ...legacy, document: "**", documents: [{ value: "*" }], contacts: [{ phone: "***", postalCode: null }] });
+  assert.deepEqual(response.party, {
+    ...legacy, document: "**", documents: [{ value: "*" }, { value: "****" }], contacts: [{ phone: "***", postalCode: null }],
+  });
   assert.deepEqual(response.snapshot, { ...response.party, procuracaoReference: "**", authorization: "*" });
 });
 

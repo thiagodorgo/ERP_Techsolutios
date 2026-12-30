@@ -4,6 +4,7 @@ import { maskDocument } from "./party.dto.js";
 import { PartyError, type PartyActor } from "./party.types.js";
 
 type Body = Record<string, unknown>;
+const CURRENT_MASK_VERSION = 2;
 type MaskablePartyData = {
   readonly document: string | null;
   readonly documents: readonly { readonly value: string | null }[];
@@ -107,14 +108,21 @@ export class PrismaPartyWriteReceipts {
   };
 }
 
+function maskLegacyDocument(value: string | null): string | null {
+  // Recibos antigos contavam unidades UTF-16. O trecho omitido podia conter pares
+  // substitutos, então um sufixo que ainda os contém não tem comprimento confiável.
+  if (value && /[\uD800-\uDFFF]/.test(value)) return "*".repeat(Array.from(value).length);
+  return maskDocument(value);
+}
+
 function maskedPartyFields(data: MaskablePartyData): MaskablePartyData {
   return {
-    document: maskDocument(data.document),
-    documents: data.documents.map((document) => ({ ...document, value: maskDocument(document.value) })),
+    document: maskLegacyDocument(data.document),
+    documents: data.documents.map((document) => ({ ...document, value: maskLegacyDocument(document.value) })),
     contacts: data.contacts.map((contact) => ({
       ...contact,
-      phone: maskDocument(contact.phone),
-      postalCode: maskDocument(contact.postalCode),
+      phone: maskLegacyDocument(contact.phone),
+      postalCode: maskLegacyDocument(contact.postalCode),
     })),
   };
 }
@@ -127,8 +135,8 @@ function maskStoredResponse<T extends PartyWriteData>(data: T): T {
     snapshot: {
       ...data.snapshot,
       ...maskedPartyFields(data.snapshot),
-      procuracaoReference: maskDocument(data.snapshot.procuracaoReference),
-      authorization: maskDocument(data.snapshot.authorization),
+      procuracaoReference: maskLegacyDocument(data.snapshot.procuracaoReference),
+      authorization: maskLegacyDocument(data.snapshot.authorization),
     },
   };
 }
@@ -146,8 +154,8 @@ export async function replayPartyResponse<T extends PartyWriteData>(
 
   const response = await run(receipt, async () => {
     const render = await write(payload);
-    return { masked: render(false), ...(personal ? { personal: render(true) } : {}) };
+    return { maskVersion: CURRENT_MASK_VERSION, masked: render(false), ...(personal ? { personal: render(true) } : {}) };
   });
-  // Recibos antigos podem ter sido gravados antes de a máscara ocultar documentos curtos.
-  return personal && response.personal !== undefined ? response.personal : maskStoredResponse(response.masked);
+  if (personal && response.personal !== undefined) return response.personal;
+  return response.maskVersion === CURRENT_MASK_VERSION ? response.masked : maskStoredResponse(response.masked);
 }

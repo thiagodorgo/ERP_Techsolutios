@@ -236,7 +236,7 @@ if (!connectionString) {
       "SELECT response FROM party_write_receipts WHERE tenant_id = $1::uuid AND actor_user_id = $2::uuid AND client_action_id = $3",
       tenantId, userId, body.client_action_id,
     );
-    assert.deepEqual(stored, [{ response: { masked, personal } }]);
+    assert.deepEqual(stored, [{ response: { maskVersion: 2, masked, personal } }]);
   });
 
   test("T-AD3: leitura pessoal Prisma registra antes de devolver; leitura mascarável não registra", async () => {

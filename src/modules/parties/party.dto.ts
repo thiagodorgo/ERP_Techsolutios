@@ -3,8 +3,9 @@ export function toPartyDto(p:Party,personal:boolean){return {id:p.id,kind:p.kind
 export function maskName(v:string|undefined){if(!v)return null;return v.split(/\s+/).filter(Boolean).map(x=>`${x[0]?.toUpperCase()??""}.`).join(" ");}
 export function maskDocument(value: string | null | undefined): string | null {
   if (!value) return null;
-  if (value.length <= 3) return "*".repeat(value.length);
-  return `${"*".repeat(value.length - 3)}${value.slice(-3)}`;
+  const characters = Array.from(value);
+  if (characters.length <= 3) return "*".repeat(characters.length);
+  return `${"*".repeat(characters.length - 3)}${characters.slice(-3).join("")}`;
 }
 export function maskText(v:string|undefined){return v?`${v[0]?.toUpperCase()??""}.`:null;}
 export function maskEmail(v:string|undefined){if(!v)return null;const [,domain]=v.split("@");return domain?`***@${domain}`:"***";}
