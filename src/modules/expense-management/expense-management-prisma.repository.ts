@@ -141,10 +141,12 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
     const visibleYards = yardId === undefined ? yardIds : yardIds?.filter((id) => id === yardId) ?? [yardId];
     const where: Prisma.ExpenseItemWhereInput = {
       tenant_id: tenantId,
-      category_key: "fuel",
-      ...(visibleYards === undefined ? {} : {
-        report: { work_order: { yard_id: { in: [...visibleYards] } } },
-      }),
+      id: input.fieldItemId,
+      category_key: input.fieldCategories ? { in: [...input.fieldCategories] } : "fuel",
+      report: {
+        ...(input.fieldCategories ? { origin: "field" } : {}),
+        ...(visibleYards === undefined ? {} : { work_order: { yard_id: { in: [...visibleYards] } } }),
+      },
     };
     const [rows, total] = await Promise.all([
       this.client.expenseItem.findMany({
@@ -154,7 +156,10 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
         take: limit,
         select: {
           id: true, report_id: true, spent_at: true, amount: true, currency: true,
-          report: { select: { work_order: { select: { yard_id: true } } } },
+          category_key: true,
+          vehicle: { select: { plate: true } },
+          report: { select: { status: true, employee: { select: { name: true } }, work_order: { select: { yard_id: true } } } },
+          receipts: { where: { upload_status: "uploaded", file_key: { not: null } }, select: { id: true }, take: 1 },
         },
       }),
       this.client.expenseItem.count({ where }),
@@ -163,6 +168,11 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
       items: rows.map((row) => ({
         id: row.id, reportId: row.report_id, spentAt: row.spent_at,
         amount: row.amount.toNumber(), currency: row.currency, yardId: row.report.work_order?.yard_id ?? null,
+        category: row.category_key === "maintenance" ? "maintenance" : "fuel",
+        plate: row.vehicle?.plate ?? null,
+        employeeName: row.report.employee.name,
+        reportStatus: row.report.status,
+        hasReceipt: row.receipts.length > 0,
       })),
       total, limit, offset,
     };
@@ -259,6 +269,7 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
         fuel_liters: input.fuelLiters ?? null,
         odometer_km: input.odometerKm ?? null,
         damage_description: input.damageDescription ?? null,
+        maintenance_description: input.maintenanceDescription ?? null,
       },
     });
 
@@ -850,6 +861,7 @@ function mapItemRecord(record: Prisma.ExpenseItemGetPayload<Record<string, never
     fuelLiters: record.fuel_liters?.toString(),
     odometerKm: record.odometer_km?.toString(),
     damageDescription: record.damage_description ?? undefined,
+    maintenanceDescription: record.maintenance_description ?? undefined,
     fleetEffectKind: (record.fleet_effect_kind as ExpenseItem["fleetEffectKind"]) ?? undefined,
     fleetEffectId: record.fleet_effect_id ?? undefined,
     createdAt: record.created_at,

@@ -113,6 +113,7 @@ export type ExpenseItem = {
   readonly fuelLiters?: string;
   readonly odometerKm?: string;
   readonly damageDescription?: string;
+  readonly maintenanceDescription?: string;
   readonly fleetEffectKind?: "fuel_log" | "damage";
   readonly fleetEffectId?: string;
   readonly createdAt: Date;
@@ -171,10 +172,14 @@ export type ListResult<T> = {
   readonly offset: number;
 };
 
+export type FieldExpenseCategory = "fuel" | "maintenance";
+
 export type ListFuelExpensesInput = {
   readonly tenantId: string;
   readonly userId: string;
   readonly yardId?: string;
+  readonly fieldCategories?: readonly FieldExpenseCategory[];
+  readonly fieldItemId?: string;
   readonly limit: number;
   readonly offset: number;
 };
@@ -186,6 +191,11 @@ export type FuelExpenseRow = {
   readonly amount: number;
   readonly currency: string;
   readonly yardId: string | null;
+  readonly category: FieldExpenseCategory;
+  readonly plate: string | null;
+  readonly employeeName: string | null;
+  readonly reportStatus: string;
+  readonly hasReceipt: boolean;
 };
 
 export type ListExpenseReportsInput = {
@@ -244,6 +254,7 @@ export type CreateExpenseItemInput = {
   readonly fuelLiters?: string;
   readonly odometerKm?: string;
   readonly damageDescription?: string;
+  readonly maintenanceDescription?: string;
 };
 
 export type CreateExpenseEventInput = {

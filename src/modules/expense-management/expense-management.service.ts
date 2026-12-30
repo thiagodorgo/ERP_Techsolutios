@@ -62,6 +62,7 @@ const expenseCategories: ExpenseCategory[] = [
   { key: "materials", label: "Materiais emergenciais", receiptRequired: true },
   { key: "other", label: "Outros", receiptRequired: false },
   { key: "damage", label: "Dano", receiptRequired: true },
+  { key: "maintenance", label: "Manutenção", receiptRequired: true },
 ];
 
 type SyncEffect = {
@@ -112,9 +113,18 @@ export class ExpenseManagementService {
 
   async listFuelExpenses(actor: ExpenseActorContext, query: RawRecord) {
     if (!hasPermission(actor, "expense_report:read")) {
-      throw new ExpenseManagementError(403, "FORBIDDEN", "permission_required", "Você não tem permissão para consultar os abastecimentos.");
+      throw new ExpenseManagementError(403, "FORBIDDEN", "permission_required", "Você não tem permissão para consultar os gastos de campo.");
     }
+    const fieldView = query.view === "field";
+    const category = query.category;
+    if (fieldView && category !== undefined && category !== "fuel" && category !== "maintenance") {
+      throw new ExpenseManagementError(400, "EXPENSE_INVALID", "invalid_category", "Tipo de gasto inválido.");
+    }
+    const fieldCategories = !fieldView ? undefined
+      : category === "fuel" || category === "maintenance" ? [category] as const : ["fuel", "maintenance"] as const;
     return this.repository.listFuelExpenses({
+      fieldCategories,
+      fieldItemId: fieldView ? parseOptionalUuid(query.item_id, "item_id") : undefined,
       tenantId: actor.tenantId,
       userId: actor.userId,
       yardId: parseOptionalUuid(query.yard_id, "yard_id")?.toLowerCase(),

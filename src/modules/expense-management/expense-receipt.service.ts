@@ -588,6 +588,14 @@ export class ExpenseReceiptService {
       itemId: input.itemId,
     });
     if (!item) throw notFound();
+    if (report.origin === "field" && report.employeeUserId !== actor.userId &&
+        (item.categoryKey === "fuel" || item.categoryKey === "maintenance")) {
+      const visible = await this.repository.listFuelExpenses({
+        tenantId: actor.tenantId, userId: actor.userId, fieldItemId: item.id,
+        fieldCategories: [item.categoryKey], limit: 1, offset: 0,
+      });
+      if (visible.total === 0) throw notFound();
+    }
     const receipt = await this.repository.findLatestStoredExpenseReceipt({ tenantId: actor.tenantId, itemId: item.id });
     if (!receipt) throw notFound();
     return { receipt };

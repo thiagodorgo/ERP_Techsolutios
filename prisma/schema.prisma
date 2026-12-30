@@ -4927,6 +4927,7 @@ model ExpenseItem {
   fuel_liters         Decimal? @db.Decimal(20, 6)
   odometer_km         Decimal? @db.Decimal(20, 6)
   damage_description  String?
+  maintenance_description String?
   fleet_effect_kind   String?
   fleet_effect_id     String?  @db.Uuid
   created_at   DateTime         @default(now()) @db.Timestamptz(6)

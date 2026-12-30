@@ -42,7 +42,7 @@ test("Financeiro lista uma linha por abastecimento do RDV, antes de paginar", as
 test("[CA-07] resposta e auditoria usam allowlist", async () => {
   const service = createMemoryExpenseManagementService();
   const categories = service.listCategories();
-  assert.equal(categories.total, 9);
+  assert.equal(categories.total, 10);
   assert.deepEqual(
     categories.items.map(({ key, label }) => [key, label]),
     [
@@ -55,6 +55,7 @@ test("[CA-07] resposta e auditoria usam allowlist", async () => {
       ["materials", "Materiais emergenciais"],
       ["other", "Outros"],
       ["damage", "Dano"],
+      ["maintenance", "Manutenção"],
     ],
   );
 
@@ -128,4 +129,44 @@ test("[CA-06] fingerprint inclui viatura, litros, odômetro e descrição do dan
     assert.equal(diff?.status, "conflict", `${label}: reenvio com o campo diferente tem de conflitar, veio ${JSON.stringify(diff)}`);
     assert.equal(diff?.errorCode, "payload_mismatch", label);
   }
+});
+test("Manutenção permanece no relatório sem viatura e a descrição participa da repetição", async () => {
+  const service = createMemoryExpenseManagementService();
+  const report = await service.createReport(actor, {
+    periodStart: "2026-12-01", periodEnd: "2026-12-31", origin: "field", cost_center: "Operação",
+  });
+  const payload = {
+    reportId: report.id, spentAt: "2026-12-18T10:00:00.000Z", amount: 125,
+    categoryKey: "maintenance", maintenanceDescription: "Conserto de pneu", odometerKm: "1000",
+  };
+  const action = { clientActionId: "77777777-7777-4777-8777-000000000099", type: "expense_item.create", payload };
+  const sync = async (value: typeof action) => (await service.syncExpenseActions(actor, { actions: [value] })).results[0];
+  assert.equal((await sync(action))?.status, "processed");
+  assert.equal((await sync(action))?.replayed, true);
+  assert.equal((await sync({ ...action, payload: { ...payload, maintenanceDescription: "Troca de pneu" } }))?.status, "conflict");
+  const saved = await service.getReport(actor, report.id);
+  assert.equal(saved.totalAmount, 125);
+  assert.equal(saved.items[0]?.maintenanceDescription, "Conserto de pneu");
+});
+test("Gastos de campo separam manutenção e abastecimento e fecham o alcance sem OS", async () => {
+  const service = createMemoryExpenseManagementService();
+  const field = await service.createReport(actor, {
+    periodStart: "2026-12-01", periodEnd: "2026-12-31", origin: "field", cost_center: "Operação",
+  });
+  const office = await service.createReport(actor, {
+    periodStart: "2026-12-01", periodEnd: "2026-12-31", origin: "travel", cost_center: "Operação",
+  });
+  const spentAt = "2026-12-19T10:00:00.000Z";
+  const maintenance = await service.addItem(actor, field.id, {
+    categoryKey: "maintenance", spentAt, amount: 125, maintenanceDescription: "Conserto de pneu",
+  });
+  await service.addItem(actor, field.id, { categoryKey: "fuel", spentAt, amount: 90 });
+  await service.addItem(actor, office.id, { categoryKey: "fuel", spentAt, amount: 204 });
+  assert.equal((await service.listFuelExpenses(actor, { view: "field" })).total, 2);
+  const filtered = await service.listFuelExpenses(actor, { view: "field", category: "maintenance" });
+  assert.deepEqual(filtered.items.map(({ id, category, reportStatus }) => [id, category, reportStatus]),
+    [[maintenance.id, "maintenance", "draft"]]);
+  assert.equal((await service.listFuelExpenses(actor, {
+    view: "field", yard_id: "55555555-5555-4555-8555-555555555555",
+  })).total, 0);
 });
