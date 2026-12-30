@@ -1,5 +1,6 @@
 import 'package:erp_techsolutions_mobile/features/campo/ui/evidencia_assinatura_telas.dart';
 import 'package:erp_techsolutions_mobile/features/campo/ui/revisar_leitura_recibo_tela.dart';
+import 'package:erp_techsolutions_mobile/features/campo/ui/prestador_telas.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -50,6 +51,25 @@ void main() {
           ),
         ),
         (
+          'estoque',
+          const EstoqueTecnicoTela(
+            viatura: 'Unidade 03',
+            responsavel: 'Técnico de plantão',
+            pecas: [
+              PecaEstoque(
+                nome: 'Disjuntor tripolar',
+                saldo: '6 un',
+                codigo: 'ELE-0102',
+                disponivel: 6,
+              ),
+            ],
+          ),
+        ),
+        (
+          'assinatura',
+          AssinaturaPaisagemTela(onConfirmar: (_) {}),
+        ),
+        (
           'recibo',
           RevisarLeituraReciboTela(
             leitura: LeituraRecibo.lida,
@@ -81,6 +101,11 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
+          if (nome == 'estoque') {
+            await tester.tap(find.text('Disjuntor tripolar'));
+            await tester.pumpAndSettle();
+            expect(find.text('CÓDIGO'), findsOneWidget);
+          }
           await capturar(
             tester,
             'eapadrao-2812-$nome-${modo.name}-${size.width.toInt()}',
