@@ -323,3 +323,10 @@ test("T-G01-FABRICA: a fábrica chama a leitura fiscal real dentro da transaçã
     rows: { patios: [{ ...Object.fromEntries(fields("patios").map((field) => [field, null])), pa_id: "7" }] },
   }), (error) => error === fiscalReadError);
 });
+
+test("P-VIRADA-APROVACAO: a composição Prisma encaminha o leitor da aprovação da virada", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("../src/runtime-apps.ts", import.meta.url), "utf8");
+
+  assert.match(source, /createPrismaLegacyImportRunTarget\(prisma,\s*readCutoverApproval\)/);
+});

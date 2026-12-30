@@ -5,6 +5,7 @@ import { env } from "./config/env.js";
 import { createPortalApp } from "./portal-app.js";
 import type { ICoreSaasService } from "./modules/core-saas/services/core-saas-service.interface.js";
 import type { LegacyImportRunDependencies } from "./modules/legacy-import/legacy-import-run.runtime.js";
+import type { ReadApprovedCutoverLoad } from "./modules/legacy-import/cutover-admission-prisma.js";
 import { createAuthorityMobileRouter } from "./modules/authority/index.js";
 import {
   AuthorityMobileAuthService,
@@ -53,7 +54,9 @@ export type ComposeRuntimeAppsDeps = {
   readonly now?: () => number;
   readonly resolveRemovalService?: () => Promise<AuthorityRemovalService>;
   readonly resolveMyRequestsService?: () => Promise<AuthorityMyRequestsService>;
-  readonly legacyImportRun?: Omit<LegacyImportRunDependencies, "resolveTarget">;
+  readonly legacyImportRun?: Omit<LegacyImportRunDependencies, "resolveTarget"> & {
+    readonly readCutoverApproval?: ReadApprovedCutoverLoad;
+  };
 };
 
 async function buildAccessLog(deps: ComposeRuntimeAppsDeps): Promise<PortalAccessLogRepository> {
@@ -125,14 +128,15 @@ export function composeRuntimeApps(
   deps: ComposeRuntimeAppsDeps = {},
 ): { app: Express; portalApp: Express } {
   const getAuthorityMobileAuthService = composeMobileAuthServiceGetter(deps);
+  const { readCutoverApproval, ...legacyImportRunOptions } = deps.legacyImportRun ?? {};
   const legacyImportRun = env.CORE_SAAS_PERSISTENCE === "prisma" && deps.legacyImportRun && {
-    ...deps.legacyImportRun,
+    ...legacyImportRunOptions,
     async resolveTarget() {
       const [{ prisma }, { createPrismaLegacyImportRunTarget }] = await Promise.all([
         import("./database/prisma.js"),
         import("./modules/legacy-import/legacy-import-run-prisma.js"),
       ]);
-      return createPrismaLegacyImportRunTarget(prisma);
+      return createPrismaLegacyImportRunTarget(prisma, readCutoverApproval);
     },
   };
   const app = createApp(coreSaasRuntime, {
