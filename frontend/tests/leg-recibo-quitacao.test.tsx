@@ -165,15 +165,19 @@ test("T-44 leitura que falha e dita como falha e se tenta de novo; recusa some",
 test("T-44 depois de quitar, a lista e relida e o recibo novo fica no topo", async () => {
   const server = serve({ list: [listItem(OLD, { amount: "99.00" })] });
   const view = await mount(panel(), [...RECEIPT_KEYS, "charging:read", "charging:settle", "screen:impound_settlement"]);
-  await click(elements(view.host, (el) => el.getAttribute("aria-label") === "Registrar quitação" && el.localName === "button")[0]);
-  const radio = elements(dom.doc.body, (el) => el.localName === "input" && propsOf(el).name === "meio" && propsOf(el).value === "pix")[0];
-  await act(async () => (propsOf(radio).onChange as () => void)());
-  const form = elements(dom.doc.body, (el) => el.localName === "form")[0];
-  await act(async () => void (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault() {}, currentTarget: form }));
-  await settle();
-  assert.ok(server.calls.includes(`POST /impound-processes/${PID}/charges/settle`), "a quitação foi enviada");
-  assert.deepEqual(rows(view.host).map((row) => text(row).replace(/\s/g, " ")), ["16/12/2026PixR$ 150,00", "16/12/2026PixR$ 99,00"]);
-  await view.unmount();
+  try {
+    await click(elements(view.host, (el) => el.getAttribute("aria-label") === "Registrar quitação" && el.localName === "button")[0]);
+    const radio = elements(dom.doc.body, (el) => el.localName === "input" && propsOf(el).name === "meio" && propsOf(el).value === "counter_received")[0];
+    assert.ok(radio, text(dom.doc.body));
+    await act(async () => (propsOf(radio).onChange as () => void)());
+    const form = elements(dom.doc.body, (el) => el.localName === "form")[0];
+    await act(async () => void (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault() {}, currentTarget: form }));
+    await settle();
+    assert.ok(server.calls.includes(`POST /impound-processes/${PID}/charges/settle`), "a quitação foi enviada");
+    assert.deepEqual(rows(view.host).map((row) => text(row).replace(/\s/g, " ")), ["16/12/2026PixR$ 150,00", "16/12/2026PixR$ 99,00"]);
+  } finally {
+    await view.unmount();
+  }
 });
 
 test("T-45 a folha mostra o valor deste ato, em numero e por extenso, e nunca a soma do processo", async () => {
