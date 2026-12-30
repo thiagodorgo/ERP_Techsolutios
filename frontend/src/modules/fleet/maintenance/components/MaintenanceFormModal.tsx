@@ -581,7 +581,7 @@ export function MaintenanceFormModal({
             error={fieldErrors.supplier}
             maxLength={160}
             autoComplete="off"
-            helper="Oficina/prestador (opcional)."
+            helper={isEdit ? "Oficina ou prestador." : "Informe o nome da oficina ou escolha um fornecedor do cadastro."}
           />
 
           {!isEdit ? (
