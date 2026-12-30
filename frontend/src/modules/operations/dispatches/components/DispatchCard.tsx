@@ -76,7 +76,7 @@ export function DispatchCard({
         style={{ borderLeft: `3px solid ${accent}` }}
       >
         <span style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 9, minWidth: 0 }}>
-          <span className="pat-mono despacho-cartao__texto" title={code} style={{ maxWidth: "30%", fontSize: 13.5, fontWeight: 800, color: "var(--color-status-info)" }}>{code}</span>
+          <span className="despacho-cartao__texto" title={code} style={{ maxWidth: "30%", fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--color-status-info)" }}>{code}</span>
           <DispatchPriorityBadge priority={item.priority} />
           <span className="despacho-cartao__texto" title={item.workOrderTitle} style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: "var(--text-secondary)" }}>{item.workOrderTitle ?? "Título não carregado"}</span>
           <DispatchStatusBadge status={item.status} />
