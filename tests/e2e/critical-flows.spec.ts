@@ -102,7 +102,7 @@ test("T-J4-08: baixa agrupada, cheque, caixa e extrato preservam a jornada do Fi
   const installment = `J4-${suffix}-1`;
   const chequeInstallment = `J4-${suffix}-2`;
   const prisma = createE2ePrisma();
-  const { yard, account, firstTitle, chequeTitle } = await test.step("Prepara conta e duas parcelas no pátio do E2E", async () => {
+  const { yard, account, category, firstTitle, chequeTitle } = await test.step("Prepara conta e duas parcelas no pátio do E2E", async () => {
     try {
       const yard = await prisma.yard.findFirstOrThrow({
         where: { tenant_id: demoTenantId, active: true },
@@ -115,6 +115,10 @@ test("T-J4-08: baixa agrupada, cheque, caixa e extrato preservam a jornada do Fi
       await prisma.financialAccountYard.create({
         data: { tenant_id: demoTenantId, account_id: account.id, yard_id: yard.id },
       });
+      const category = await prisma.financialCategory.create({
+        data: { tenant_id: demoTenantId, kind: "HISTORICO", name: `Recebimento E2E J4 ${suffix}` },
+        select: { id: true },
+      });
       const now = new Date();
       const title = (document: string, amount: number) => prisma.financialTitle.create({
         data: {
@@ -126,7 +130,7 @@ test("T-J4-08: baixa agrupada, cheque, caixa e extrato preservam a jornada do Fi
       });
       const firstTitle = await title(installment, 100);
       const chequeTitle = await title(chequeInstallment, 70);
-      return { yard, account, firstTitle, chequeTitle };
+      return { yard, account, category, firstTitle, chequeTitle };
     } finally {
       await prisma.$disconnect();
     }
@@ -158,6 +162,7 @@ test("T-J4-08: baixa agrupada, cheque, caixa e extrato preservam a jornada do Fi
     await modal.getByRole("checkbox", { name: `Marcar ${chequeInstallment} · ${customer}` }).check();
     await modal.getByRole("button", { name: "Continuar" }).click();
     await modal.getByLabel("Conta que recebeu").selectOption(account.id);
+    await modal.getByLabel("Histórico bancário").selectOption(category.id);
     await modal.locator(`tr[data-row-key="${firstTitle.id}"]`).click();
     await modal.getByLabel("Como esta parcela é paga").selectOption("dividir");
     await modal.getByLabel("Primeiro valor (R$)").fill("60,00");
