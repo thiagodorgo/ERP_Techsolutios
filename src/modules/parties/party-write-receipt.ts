@@ -107,9 +107,8 @@ export class PrismaPartyWriteReceipts {
   };
 }
 
-function maskPartyData<T extends MaskablePartyData>(data: T): T {
+function maskedPartyFields(data: MaskablePartyData): MaskablePartyData {
   return {
-    ...data,
     document: maskDocument(data.document),
     documents: data.documents.map((document) => ({ ...document, value: maskDocument(document.value) })),
     contacts: data.contacts.map((contact) => ({
@@ -121,12 +120,13 @@ function maskPartyData<T extends MaskablePartyData>(data: T): T {
 }
 
 function maskStoredResponse<T extends PartyWriteData>(data: T): T {
-  if (!("party" in data)) return maskPartyData(data);
+  if (!("party" in data)) return { ...data, ...maskedPartyFields(data) };
   return {
     ...data,
-    party: maskPartyData(data.party),
+    party: { ...data.party, ...maskedPartyFields(data.party) },
     snapshot: {
-      ...maskPartyData(data.snapshot),
+      ...data.snapshot,
+      ...maskedPartyFields(data.snapshot),
       procuracaoReference: maskDocument(data.snapshot.procuracaoReference),
       authorization: maskDocument(data.snapshot.authorization),
     },
