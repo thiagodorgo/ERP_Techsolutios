@@ -371,10 +371,10 @@ export function BranchFormModal({
               )}
             </div>
           ) : null}
-          <div style={fullWidth}>
+          <div>
             <Field id={FIELD_ID.name} label="Nome" required value={name} onChange={setName} error={fieldErrors.name} maxLength={160} autoComplete="off" helper={isSector ? "Ex.: Guincho" : "Ex.: São Paulo — Zona Sul"} />
           </div>
-          <div style={fullWidth}>
+          <div>
             <Field
               id={FIELD_ID.code}
               label="Código"
@@ -397,8 +397,7 @@ export function BranchFormModal({
 
           {!isSector ? (
             <>
-          <span style={sectionStyle}>Dados cadastrais</span>
-          <div style={fullWidth}>
+          <div>
             <Field
               id={FIELD_ID.cnpj}
               label="CNPJ"
@@ -603,20 +602,19 @@ function Field({
         value={value}
         maxLength={maxLength}
         autoComplete={autoComplete}
-        helper={helper}
         placeholder={placeholder}
         required={required}
         disabled={disabled}
         aria-required={required || undefined}
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? `${id}-error` : undefined}
+        aria-describedby={id ? (error ? `${id}-error` : helper ? `${id}-help` : undefined) : undefined}
         onChange={(event) => onChange(event.target.value)}
       />
       {error ? (
         <small className="form-error" id={`${id}-error`}>
           {error}
         </small>
-      ) : null}
+      ) : helper ? <small id={id ? `${id}-help` : undefined} style={notaStyle}>{helper}</small> : null}
     </div>
   );
 }

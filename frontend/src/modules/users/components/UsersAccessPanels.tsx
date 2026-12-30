@@ -111,7 +111,7 @@ export function UsersKpisA(props: PanelProps & { readonly tenantHint: string }) 
   const { model } = props;
   return (
     <div className="pat-kpi-row users-kpis pat-kpi-row--5"
-      style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 7rem), 1fr))" }}
+      style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 6.4rem), 1fr))" }}
       aria-live="polite">
       <KpiStatCard
         icon={Users}

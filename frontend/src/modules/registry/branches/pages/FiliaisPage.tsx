@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
+import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
 import { Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
@@ -243,7 +243,6 @@ function FiliaisContent() {
     {
       key: "name",
       header: "Filial",
-      width: "26%",
       sortable: true,
       sortValue: (branch) => branch.tradeName ?? branch.name,
       render: (branch) => branch.tradeName || branch.name,
@@ -251,7 +250,7 @@ function FiliaisContent() {
     {
       key: "code",
       header: "Código",
-      width: "11%",
+      width: "72px",
       sortable: true,
       tabular: true,
       sortValue: (branch) => branch.code,
@@ -261,7 +260,7 @@ function FiliaisContent() {
       // t3-01 — coluna CNPJ na lista; sem CNPJ aparece em vermelho.
       key: "cnpj",
       header: "CNPJ",
-      width: "21%",
+      width: "136px",
       sortable: true,
       tabular: true,
       sortValue: (branch) => branch.cnpj ?? "",
@@ -279,22 +278,10 @@ function FiliaisContent() {
     {
       key: "status",
       header: "Situação",
-      width: "18%",
+      width: "112px",
       sortable: true,
       sortValue: (branch) => situationLabel(branch),
-      render: (branch) => {
-        const missing = branch.kind === "FILIAL" ? branchMissingFields(branch) : [];
-        return (
-          <>
-            <Chip tone={situationTone(branch)}>{situationLabel(branch)}</Chip>
-            {missing.length > 0 ? (
-              <span title={`Falta: ${missing.join(", ")}`} style={{ marginLeft: "var(--space-8)" }}>
-                <Chip tone="warning">Falta completar</Chip>
-              </span>
-            ) : null}
-          </>
-        );
-      },
+      render: renderBranchStatus,
     },
   ];
 
@@ -335,7 +322,7 @@ function FiliaisContent() {
       width: "14%",
       sortable: true,
       sortValue: (branch) => situationLabel(branch),
-      render: (branch) => <Chip tone={situationTone(branch)}>{situationLabel(branch)}</Chip>,
+      render: renderBranchStatus,
     },
   ];
   const columns = kindView === "FILIAL" ? filialColumns : typedColumns;
@@ -351,7 +338,7 @@ function FiliaisContent() {
             <div className="pat-ab-detail-label" style={sectionTitleStyle}>Dados do {getBranchKindLabel(branch.kind).toLowerCase()}</div>
             <DetailProp label="Nome"><strong>{branch.name}</strong></DetailProp>
             <DetailProp label="Código">{branch.code || <span style={mutedStyle}>—</span>}</DetailProp>
-            <DetailProp label="Situação"><Chip tone={situationTone(branch)}>{situationLabel(branch)}</Chip></DetailProp>
+            <DetailProp label="Situação">{renderBranchStatus(branch)}</DetailProp>
           </div>
           {branch.kind === "SETOR" ? (
             <div className="pat-ab-detail-col">
@@ -380,11 +367,13 @@ function FiliaisContent() {
   function renderDetail(branch: BranchItem) {
     if (branch.kind !== "FILIAL") return renderTypedDetail(branch);
     const address = formatBranchAddress(branch);
+    const missing = branchMissingFields(branch);
     return (
       <div className="pat-ab-detail-content" data-detalhe-de={branch.id}>
         <div className="pat-ab-detail-grid">
           <div className="pat-ab-detail-col">
             <div className="pat-ab-detail-label" style={sectionTitleStyle}>Dados da empresa</div>
+            {missing.length > 0 ? <DetailProp label="Cadastro">{`Falta completar: ${missing.join(", ")}.`}</DetailProp> : null}
             <DetailProp label="Razão social"><strong>{branch.name}</strong></DetailProp>
             <DetailProp label="Nome fantasia">{branch.tradeName ?? <span style={mutedStyle}>não informado</span>}</DetailProp>
             <DetailProp label="CNPJ">{branch.cnpj ? formatCnpj(branch.cnpj) : <Chip tone="danger">não informado</Chip>}</DetailProp>
@@ -558,7 +547,7 @@ function FiliaisContent() {
                 }))}
               />
               <p style={{ ...mutedStyle, fontSize: "var(--text-xs)", marginTop: 10 }}>
-                Clique no estado para filtrar a lista. Responde “onde está a operação”.
+                Clique no estado para filtrar a lista.
               </p>
             </>
           )}
@@ -704,9 +693,13 @@ function situationLabel(branch: BranchItem): string {
   return branch.kind === "FILIAL" && isBranchProfileIncomplete(branch) ? "Incompleta" : masculine ? "Ativo" : "Ativa";
 }
 
-function situationTone(branch: BranchItem): "default" | "success" | "warning" {
-  if (branch.status === "inactive") return "default";
-  return branch.kind === "FILIAL" && isBranchProfileIncomplete(branch) ? "warning" : "success";
+function renderBranchStatus(branch: BranchItem) {
+  const tone = branch.status === "inactive"
+    ? { bg: "var(--surface-panel-muted)", fg: "var(--text-secondary)" }
+    : branch.kind === "FILIAL" && isBranchProfileIncomplete(branch)
+      ? { bg: "var(--ps-aviso-fundo)", fg: "var(--ps-aviso)" }
+      : { bg: "var(--ps-ok-fundo)", fg: "var(--ps-ok)" };
+  return <StatusPill label={situationLabel(branch)} {...tone} sm />;
 }
 
 export default FiliaisPage;
