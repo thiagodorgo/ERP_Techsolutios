@@ -165,6 +165,7 @@ export abstract class PrivateNfseAdapter {
     this.assertOpen(context);
     if (this.provider === "PLUGNOTAS" && !(stableKey.startsWith("nfse-cancel-") && target)) {
       const response = await this.send("GET", `/nfse/cancelar/status/${segment(stableKey)}`);
+      if (response.status >= 400) throw new PrivateNfseFailure("private_provider_lookup_failed");
       const data = object(object(response.body).data);
       if (data.protocol !== undefined && data.protocol !== stableKey) throw new PrivateNfseFailure("private_provider_reference_mismatch");
       if (data.status === "CONCLUIDO") return { found: true, outcome: "accepted", providerEventId: string(data.protocol) ?? stableKey };

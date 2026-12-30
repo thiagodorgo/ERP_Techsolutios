@@ -198,3 +198,9 @@ test("T-IDEM-11 referência Focus já existente exige consulta sem rejeitar a em
   const r = rig("FOCUSNFE", [{ status: 422, body: { mensagem: "Esta referência já existe" } }]);
   assert.deepEqual(await r.issuer.issue(request), { kind: "unknown" });
 });
+
+test("T-P-05 erro HTTP na consulta de protocolo não confirma cancelamento", async () => {
+  const r = rig("PLUGNOTAS", [{ status: 400, body: { data: { status: "CONCLUIDO", protocol: "protocol-test" } } }]);
+  await assert.rejects(r.issuer.lookupCancel(r.context, "protocol-test", { externalId: "invoice-test" }),
+    (error: unknown) => (error as { code: string }).code === "private_provider_lookup_failed");
+});
