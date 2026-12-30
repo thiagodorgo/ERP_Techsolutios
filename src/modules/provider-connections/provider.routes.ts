@@ -26,7 +26,8 @@ async function execute(request: Request, response: Response, status: number | ((
     if (error instanceof Error && "status" in error && typeof error.status === "number"
         && [403, 404, 409, 422, 503].includes(error.status) && /^[a-z_]+$/.test(error.message)) {
       if (confirmerRoute && (error.status === 403 || error.status === 409)) {
-        sendConfirmerRefusal(response, error.status, error.message);
+        const reason = request.method === "GET" && error.message === "forbidden" ? "permission_required" : error.message;
+        sendConfirmerRefusal(response, error.status, reason);
       } else {
         response.status(error.status).json({ error: error.message });
       }

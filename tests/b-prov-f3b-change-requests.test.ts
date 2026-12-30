@@ -1006,6 +1006,7 @@ test("T-CDA-02/07: a rota permite designar e revogar ao gestor reconhecido, com 
   const f = await fixture(t);
   const path = "provider-change-confirmers";
   const payload = { userId: operator, reason };
+  assert.deepEqual(outcome(await f.call(operator, path)), confirmerRefusal(403, "permission_required"));
   for (const userId of [admin, auditor, delegate, mixedRoles]) {
     assert.deepEqual(outcome(await f.call(userId, path, payload)), confirmerRefusal(403, "group_manager_required"));
   }
