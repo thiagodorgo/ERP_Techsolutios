@@ -24,7 +24,7 @@ import { EventResultImport } from "../../components/EventResultImport";
 import { EventResultBatch } from "../../components/EventResultBatch";
 import { EnviadoPorFora } from "../../components/EnviadoPorFora";
 import { RetiradosPanel } from "../../components/RetiradosPanel";
-import { EnvioLeiloeiro } from "./EnvioLeiloeiro";
+import { EnvioAcoes, EnvioLeiloeiro } from "./EnvioLeiloeiro";
 import type { LeiloesTab, LeiloesViewModel } from "./leiloes.view-model";
 
 // B-LEG-M06-01 (01c) — as peças que as três aparências de Leilões dividem (referência aprovada
@@ -553,6 +553,7 @@ function EventActions({ model, item, situation }: { readonly model: LeiloesViewM
   if (item.status === "CANCELLED") {
     return (
       <div className="pat-ab-detail-actions">
+        <EnvioAcoes model={model} item={item} />
         <span className="acao-dica">Leilão cancelado{item.cancelledAt ? ` em ${formatDateTimeBr(item.cancelledAt)}` : ""}.{item.cancelledReason ? ` Motivo: ${item.cancelledReason}.` : ""} O histórico e os veículos ficam guardados.</span>
       </div>
     );
@@ -560,12 +561,14 @@ function EventActions({ model, item, situation }: { readonly model: LeiloesViewM
   if (!model.access.manage) {
     return (
       <div className="pat-ab-detail-actions">
+        <EnvioAcoes model={model} item={item} />
         <span className="acao-dica">As ações do leilão ficam com quem tem a alçada de gestão de leilões.</span>
       </div>
     );
   }
   return (
     <div className="pat-ab-detail-actions">
+      <EnvioAcoes model={model} item={item} />
       {/* O servidor só aceita incluir em leilão em preparação e com a data por vir. */}
       {item.status === "DRAFT" && item.auctionOn >= model.today ? (
         <button type="button" className="pat-btn pat-btn--primary" onClick={() => model.onIncluir(item)}>

@@ -474,3 +474,19 @@ test("T-07A-06 recibo de prontidão contém somente a allowlist", () => {
     assert.ok(!text.includes(secret), secret);
   }
 });
+
+test("A-11 cadeia de amostras não pode exceder os destinos preservados da carga", () => {
+  const { input, snapshot } = readinessFixture();
+  const reconciliation = reconcileLegacySnapshot({
+    ...snapshot,
+    tables: snapshot.tables.map(row => ({ ...row, sourceKeys: [], preservedKeys: [], heldKeys: [], structureOnlyKeys: [] })),
+  });
+  const rehearsals = input.rehearsals.map(run => ({
+    ...run,
+    partitions: run.partitions.map(row => ({ ...row, read: 0, preserved: 0, held: 0, structureOnly: 0, live: 0 })),
+  }));
+  const result = evaluateM09CutoverReadiness({ ...input, reconciliation, rehearsals });
+  assert.equal(result.status, "blocked");
+  assert.ok(result.blockerCodes.includes("sample_chains_invalid"));
+  assert.equal(result.sampleChainsClosed, 0);
+});
