@@ -13303,3 +13303,47 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .pat-insurance-vigencia-wrap { display: flex; flex-direction: column; gap: var(--space-2); min-width: 150px; }
 
 .pat-insurance-vigencia-track { position: relative; height: 6px; width: 140px; max-width: 100%; border-radius: var(--radius-4); background: var(--surface-panel-muted); border: 1px solid var(--border-subtle); overflow: hidden; }
+
+.pat-inventory-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--space-12); margin-bottom: var(--space-16); }
+
+.pat-inventory-card { background: var(--surface-panel-muted); border: 1px solid var(--border-subtle); border-radius: var(--radius-8); padding: var(--space-12); }
+
+.pat-inventory-card-value { font-size: 20px; font-weight: 800; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+
+.pat-inventory-card-label { font-size: var(--text-sm); font-weight: 600; color: var(--text-secondary); margin-top: 2px; }
+
+.pat-inventory-section-title { font-size: var(--text-sm); font-weight: 800; color: var(--text-primary); margin: 0 0 var(--space-8); }
+
+.pat-inventory-table-wrap { border: 1px solid var(--border-subtle); border-radius: var(--radius-8); overflow: hidden; margin-bottom: var(--space-16); }
+
+.pat-inventory-qty { font-weight: 700; font-variant-numeric: tabular-nums; }
+
+.pat-inventory-empty-row { padding: 10px 12px; font-size: var(--text-sm); color: var(--text-secondary); }
+
+.pat-inventory-scroll-area { max-height: calc(100vh - 210px); overflow-y: auto; margin-top: 12px; }
+
+.pat-inventory-summary-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+
+.pat-inventory-entry-row { padding: 10px 0; border-bottom: 1px solid var(--tela-neutro-fundo); }
+
+.pat-inventory-entry-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; align-items: end; margin-top: 6px; }
+
+.pat-inventory-small-label { font-size: 10.5px; font-weight: 700; color: var(--tela-texto-4); letter-spacing: .03em; text-transform: uppercase; }
+
+.pat-inventory-report-card { border: 1px solid var(--tela-ok-borda); background: var(--tela-ok-fundo); border-radius: 12px; padding: 14px; margin-top: 12px; }
+
+.pat-inventory-footer { display: flex; justify-content: flex-end; gap: var(--space-8); margin-top: var(--space-16); flex-wrap: wrap; }
+
+.pat-inventory-tab-bar { display: flex; gap: 2px; background: var(--surface-panel-muted); border-radius: 10px; padding: 4px; margin-bottom: var(--space-16); width: fit-content; }
+
+.pat-inventory-status-row { display: flex; align-items: center; gap: var(--space-8); margin-bottom: var(--space-12); }
+
+.pat-inventory-toolbar { display: flex; gap: var(--space-8); flex-wrap: wrap; margin-bottom: var(--space-12); }
+
+.pat-inventory-list-wrap { border: 1px solid var(--border-subtle); border-radius: var(--radius-8); overflow: hidden; }
+
+.pat-inventory-success-banner { display: flex; align-items: center; gap: 10px; margin-bottom: var(--space-12); padding: 10px 12px; border-radius: var(--radius-8); background: var(--tela-ok-fundo); border: 1px solid var(--tela-ok-borda); color: var(--tela-ok-forte); font-size: var(--text-sm); font-weight: 600; }
+
+.pat-inventory-chip-row { display: flex; align-items: center; gap: var(--space-8); flex-wrap: wrap; justify-content: space-between; margin-bottom: 14px; }
+
+.pat-inventory-clear-button { border: none; background: transparent; cursor: pointer; color: inherit; display: inline-flex; padding: 2px; }

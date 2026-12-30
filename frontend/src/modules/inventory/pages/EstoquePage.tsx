@@ -1,5 +1,4 @@
 import { ClipboardList, Plus } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
@@ -78,10 +77,6 @@ const CYCLE_COUNT_CLASS_OPTIONS: readonly { value: CycleCountClassFilter; label:
 ];
 
 // Estilos ainda usados pela aba Contagem (as demais seções vivem em views/estoque.shared.tsx).
-const chipRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap", justifyContent: "space-between", marginBottom: 14 };
-const filterGroupStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
-const filterFieldStyle: CSSProperties = { minWidth: 200 };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 
 export function EstoquePage() {
   const { activeContext } = useTenantContext();
@@ -589,9 +584,9 @@ function CycleCountsTab({
     <>
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
-      <div style={chipRowStyle}>
-        <div style={filterGroupStyle}>
-          <div style={filterFieldStyle}>
+      <div className="pat-inventory-chip-row">
+        <div className="pat-fuel-filter-row">
+          <div className="pat-damages-filter-field">
             <Select label="Situação" value={ccStatus} onChange={(event) => setFilterParam("cc_status", event.target.value)}>
               {CYCLE_COUNT_STATUS_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -600,7 +595,7 @@ function CycleCountsTab({
               ))}
             </Select>
           </div>
-          <div style={filterFieldStyle}>
+          <div className="pat-damages-filter-field">
             <Select label="Classe" value={ccClass} onChange={(event) => setFilterParam("cc_class", event.target.value)}>
               {CYCLE_COUNT_CLASS_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -620,7 +615,7 @@ function CycleCountsTab({
       <Card
         title="Contagens cíclicas"
         action={
-          <span style={countStyle}>
+          <span className="pat-vehicles-count">
             {dense.total} contagem(ns)
             {total > cycleCounts.length ? ` · nas primeiras ${cycleCounts.length} de ${total}` : ""}
           </span>

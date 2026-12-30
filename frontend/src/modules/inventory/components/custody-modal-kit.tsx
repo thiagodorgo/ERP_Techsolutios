@@ -9,22 +9,8 @@ export const custodyGridStyle: CSSProperties = { display: "grid", gridTemplateCo
 export const custodyFullWidth: CSSProperties = { gridColumn: "1 / -1" };
 export const custodyFooterStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
-const accentStyle: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  gap: "var(--space-8)",
-  marginBottom: "var(--space-12)",
-  padding: "var(--space-8) var(--space-10)",
-  borderLeft: "3px solid var(--color-status-warning)",
-  borderRadius: "var(--radius-4)",
-  background: "var(--surface-panel-muted)",
-  fontSize: "var(--text-sm)",
-  color: "var(--color-status-warning)",
-  fontWeight: 700,
-};
-
 export function CustodyAccent({ children }: { readonly children: ReactNode }) {
-  return <div style={accentStyle}>{children}</div>;
+  return <div className="pat-maintenance-child-accent">{children}</div>;
 }
 
 export function CustodyField({

@@ -173,12 +173,6 @@ const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", 
 const POSITIVE_QTY_COLOR = "var(--color-status-success)";
 const NEGATIVE_QTY_COLOR = "var(--color-status-danger)";
 
-const chipRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap", justifyContent: "space-between", marginBottom: 14 };
-const statusRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
-const filterGroupStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
-const filterFieldStyle: CSSProperties = { minWidth: 200 };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
 const sectionStyle: CSSProperties = { minWidth: 0 };
 const successBannerStyle: CSSProperties = {
   display: "flex",
@@ -193,7 +187,6 @@ const successBannerStyle: CSSProperties = {
   fontSize: 13,
   fontWeight: 600,
 };
-const clearButtonStyle: CSSProperties = { border: "none", background: "transparent", cursor: "pointer", color: "inherit", display: "inline-flex", padding: 2 };
 
 const STATUS_TABS: readonly { value: InventoryStatusFilter; label: string }[] = [
   { value: "all", label: "Todos" },
@@ -226,10 +219,10 @@ export function RankingConsumo({ model }: { readonly model: EstoqueViewModel }) 
   const carregando = model.rankingCarregando && (!ranking || ranking.length === 0);
 
   return (
-    <Card title="Ranking de consumo" action={<span style={mutedStyle}>últimos 12 meses</span>}>
+    <Card title="Ranking de consumo" action={<span className="pat-maintenance-muted">últimos 12 meses</span>}>
       {carregando ? (
         <>
-          <p style={mutedStyle}>Carregando ranking…</p>
+          <p className="pat-maintenance-muted">Carregando ranking…</p>
           <Skeleton lines={3} />
         </>
       ) : model.rankingNegado ? (
@@ -354,7 +347,7 @@ export function EstoqueEstados({ model }: { readonly model: EstoqueViewModel }) 
           <CheckCircle2 size={18} aria-hidden style={{ flexShrink: 0 }} />
           <span style={{ flex: 1 }}>{model.sucesso}</span>
           {model.onDispensarSucesso ? (
-            <button type="button" aria-label="Dispensar aviso" onClick={model.onDispensarSucesso} style={clearButtonStyle}>
+            <button type="button" aria-label="Dispensar aviso" onClick={model.onDispensarSucesso} className="pat-inventory-clear-button">
               <X size={16} aria-hidden />
             </button>
           ) : null}
@@ -584,8 +577,8 @@ export function EstoqueItens({ model }: { readonly model: EstoqueViewModel }) {
 
   return (
     <>
-      <div style={chipRowStyle}>
-        <div style={statusRowStyle} role="group" aria-label="Filtrar itens por situação">
+      <div className="pat-inventory-chip-row">
+        <div className="pat-teams-filter-row" role="group" aria-label="Filtrar itens por situação">
           {STATUS_TABS.map((statusTab) => (
             <Button
               key={statusTab.value}
@@ -602,7 +595,7 @@ export function EstoqueItens({ model }: { readonly model: EstoqueViewModel }) {
             </Button>
           ))}
         </div>
-        <div style={statusRowStyle}>
+        <div className="pat-teams-filter-row">
           <Button type="button" size="sm" variant={model.abaixoMinOnly ? "primary" : "ghost"} aria-pressed={model.abaixoMinOnly} onClick={model.onToggleBelowMin}>
             <AlertTriangle size={14} aria-hidden /> Abaixo do mínimo
           </Button>
@@ -620,7 +613,7 @@ export function EstoqueItens({ model }: { readonly model: EstoqueViewModel }) {
       <Card
         title="Itens de estoque"
         action={
-          <span style={countStyle}>
+          <span className="pat-vehicles-count">
             {dense.total} item(ns)
             {itensTotal > model.itens.length ? ` · nos primeiros ${model.itens.length} de ${itensTotal}` : ""}
           </span>
@@ -844,9 +837,9 @@ export function EstoqueMovimentos({ model }: { readonly model: EstoqueViewModel 
         <MovimentosPorTipo movimentos={filtrar(model.movimentos, model.q || dense.search, undefined)} selecionado={typeFilter ?? null} onSelecionar={(tipo) => setFilterParam("tipo", tipo ?? "")} />
       )}
 
-      <div style={chipRowStyle}>
-        <div style={filterGroupStyle}>
-          <div style={filterFieldStyle}>
+      <div className="pat-inventory-chip-row">
+        <div className="pat-fuel-filter-row">
+          <div className="pat-damages-filter-field">
             <Select label="Item" value={itemFilter} onChange={(event) => setFilterParam("item", event.target.value)}>
               <option value="">Todos os itens</option>
               {model.itens.map((item) => (
@@ -856,7 +849,7 @@ export function EstoqueMovimentos({ model }: { readonly model: EstoqueViewModel 
               ))}
             </Select>
           </div>
-          <div style={filterFieldStyle}>
+          <div className="pat-damages-filter-field">
             <Select label="Tipo" value={typeFilter ?? ""} onChange={(event) => setFilterParam("tipo", event.target.value)}>
               <option value="">Todos os tipos</option>
               {STOCK_MOVEMENT_TYPE_OPTIONS.map((option) => (
@@ -867,7 +860,7 @@ export function EstoqueMovimentos({ model }: { readonly model: EstoqueViewModel 
             </Select>
           </div>
         </div>
-        <span style={mutedStyle}>Movimentações são definitivas — correções entram como ajuste.</span>
+        <span className="pat-maintenance-muted">Movimentações são definitivas — correções entram como ajuste.</span>
       </div>
 
       <FilterChip label={typeFilter ? getMovementTypeLabel(typeFilter) : null} onClear={() => setFilterParam("tipo", "")} />
@@ -875,7 +868,7 @@ export function EstoqueMovimentos({ model }: { readonly model: EstoqueViewModel 
       <Card
         title="Movimentações"
         action={
-          <span style={countStyle}>
+          <span className="pat-vehicles-count">
             {dense.total} movimento(s)
             {movimentosTotal > model.movimentos.length ? ` · nos primeiros ${model.movimentos.length} de ${movimentosTotal}` : ""}
           </span>

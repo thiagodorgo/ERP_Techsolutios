@@ -21,13 +21,10 @@ const POSITIVE_QTY_COLOR = "var(--tela-ok-marca)";
 const NEGATIVE_QTY_COLOR = "var(--tela-perigo-marca)";
 const mono = "'JetBrains Mono', monospace";
 
-const toolbarStyle: CSSProperties = { display: "flex", gap: "var(--space-8)", flexWrap: "wrap", marginBottom: "var(--space-12)" };
-const listWrapStyle: CSSProperties = { border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-8)", overflow: "hidden" };
 const gridCols = "1.3fr 1fr 1.6fr 1fr auto";
 const headStyle: CSSProperties = { display: "grid", gridTemplateColumns: gridCols, gap: 8, padding: "10px 12px", background: "var(--surface-panel-muted)", borderBottom: "1px solid var(--border-subtle)" };
 const headCellStyle: CSSProperties = { fontSize: 11, fontWeight: 700, color: "var(--text-secondary)", letterSpacing: ".03em" };
 const rowStyle: CSSProperties = { display: "grid", gridTemplateColumns: gridCols, gap: 8, padding: "11px 12px", borderBottom: "1px solid var(--border-subtle)", alignItems: "center" };
-const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
 
 function colorButtonStyle(bg: string): CSSProperties {
   return {
@@ -99,7 +96,7 @@ export function ItemMovementsPanel({
   return (
     <div>
       {canCreateMovement ? (
-        <div style={toolbarStyle} role="group" aria-label="Ações de movimentação de estoque">
+        <div className="pat-inventory-toolbar" role="group" aria-label="Ações de movimentação de estoque">
           <button type="button" aria-label="Registrar entrada de estoque" style={colorButtonStyle("var(--tela-laranja-solido)")} onClick={onOpenEntry}>
             <Plus size={14} aria-hidden /> Entrada
           </button>
@@ -140,7 +137,7 @@ export function ItemMovementsPanel({
       ) : null}
 
       {!error && rows.length > 0 ? (
-        <div style={listWrapStyle}>
+        <div className="pat-inventory-list-wrap">
           <div style={headStyle}>
             <span style={headCellStyle}>DATA</span>
             <span style={headCellStyle}>TIPO</span>
@@ -182,7 +179,7 @@ export function ItemMovementsPanel({
                     <RotateCcw size={14} aria-hidden /> Estornar
                   </Button>
                 ) : (
-                  <span style={mutedStyle}>—</span>
+                  <span className="pat-maintenance-muted">—</span>
                 )}
               </span>
             </div>

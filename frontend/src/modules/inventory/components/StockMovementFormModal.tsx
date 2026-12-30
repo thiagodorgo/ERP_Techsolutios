@@ -40,9 +40,8 @@ const FIELD_ID: Record<string, string> = {
   reason: "stock-movement-field-reason",
 };
 
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
+
 const noteStyle: CSSProperties = {
   ...fullWidth,
   display: "flex",
@@ -163,7 +162,7 @@ export function StockMovementFormModal({
           </Alert>
         ) : null}
 
-        <div style={gridStyle}>
+        <div className="pat-form-pair">
           <div>
             <Select
               id={FIELD_ID.type}
@@ -343,7 +342,7 @@ export function StockMovementFormModal({
           </p>
         </div>
 
-        <footer style={footerStyle}>
+        <footer className="pat-form-footer">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

@@ -397,7 +397,7 @@
     "/fleet/damages": 7,
     "/fleet/statement": 13,
     "/fleet/statement/:operatorProfileId": 13,
-    "/inventory": 53,
+    "/inventory": 15,
     "/inventory/:id": 38,
     "/users": 36,
     "/audit": 4,

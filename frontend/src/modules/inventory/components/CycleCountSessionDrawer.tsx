@@ -24,22 +24,11 @@ const POSITIVE_QTY_COLOR = "var(--tela-ok-marca)";
 const NEGATIVE_QTY_COLOR = "var(--tela-perigo-marca)";
 const mono = "'JetBrains Mono', monospace";
 
-const scrollAreaStyle: CSSProperties = { maxHeight: "calc(100vh - 210px)", overflowY: "auto", marginTop: 12 };
-const summaryRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 };
 const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const entryRowStyle: CSSProperties = { padding: "10px 0", borderBottom: "1px solid var(--tela-neutro-fundo)" };
-const entryGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8, alignItems: "end", marginTop: 6 };
-const smallLabelStyle: CSSProperties = { fontSize: 10.5, fontWeight: 700, color: "var(--tela-texto-4)", letterSpacing: ".03em", textTransform: "uppercase" };
+
 const valueStyle: CSSProperties = { fontSize: 13.5, fontWeight: 700, fontVariantNumeric: "tabular-nums" };
 const inputStyle: CSSProperties = { width: "100%", boxSizing: "border-box" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: 14, flexWrap: "wrap" };
-const reportCardStyle: CSSProperties = {
-  border: "1px solid var(--tela-ok-borda)",
-  background: "var(--tela-ok-fundo)",
-  borderRadius: 12,
-  padding: 14,
-  marginTop: 12,
-};
 
 type SessionState = {
   readonly cycleCount: CycleCount | null;
@@ -179,7 +168,7 @@ export function CycleCountSessionDrawer({
 
       {cycleCount ? (
         <>
-          <div style={summaryRowStyle}>
+          <div className="pat-inventory-summary-row">
             <Chip tone={getCycleCountStatusTone(cycleCount.status)}>{getCycleCountStatusLabel(cycleCount.status)}</Chip>
             <Chip tone="default">Classe {getCycleCountClassLabel(cycleCount.abcClass)}</Chip>
             <span style={mutedStyle}>
@@ -201,7 +190,7 @@ export function CycleCountSessionDrawer({
 
           {/* relatório de variância (após fechar) */}
           {report ? (
-            <div style={reportCardStyle} role="status">
+            <div className="pat-inventory-report-card" role="status">
               <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
                 <CheckCircle2 size={18} style={{ color: POSITIVE_QTY_COLOR }} aria-hidden />
                 <strong style={{ fontSize: 14 }}>Relatório de variância</strong>
@@ -238,23 +227,23 @@ export function CycleCountSessionDrawer({
 
           {/* entradas da sessão */}
           {entries.length > 0 ? (
-            <div style={scrollAreaStyle}>
+            <div className="pat-inventory-scroll-area">
               {entries.map((entry) => {
                 const item = itemById.get(entry.itemId);
                 const variance = entry.variance;
                 return (
-                  <div key={entry.id} style={entryRowStyle}>
+                  <div key={entry.id} className="pat-inventory-entry-row">
                     <div style={{ fontSize: 13, fontWeight: 700, color: "var(--text-strong)" }}>
                       {item?.name ?? "Item fora desta lista"}
                       {item ? <span style={{ ...mutedStyle, fontFamily: mono, marginLeft: 6 }}>{item.sku}</span> : null}
                     </div>
-                    <div style={entryGridStyle}>
+                    <div className="pat-inventory-entry-grid">
                       <div>
-                        <div style={smallLabelStyle}>Sistema</div>
+                        <div className="pat-inventory-small-label">Sistema</div>
                         <div style={valueStyle}>{formatQuantity(entry.systemQuantity, item?.unit)}</div>
                       </div>
                       <div>
-                        <label htmlFor={`cc-entry-${entry.id}`} style={smallLabelStyle}>
+                        <label htmlFor={`cc-entry-${entry.id}`} className="pat-inventory-small-label">
                           Contado
                         </label>
                         {canEdit ? (
@@ -275,7 +264,7 @@ export function CycleCountSessionDrawer({
                         )}
                       </div>
                       <div>
-                        <div style={smallLabelStyle}>Variância</div>
+                        <div className="pat-inventory-small-label">Variância</div>
                         <div
                           style={{
                             ...valueStyle,

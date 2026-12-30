@@ -1,5 +1,5 @@
 import { AlertTriangle, ArrowLeft, ArrowLeftRight, Package, Pencil, Plus, Receipt } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
@@ -41,7 +41,7 @@ const STABLE_WORK_ORDER_FILTERS: WorkOrdersFilters = { search: "", status: "all"
 
 const PRESSED_BORDER = "var(--color-status-info)";
 const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
+
 const COLUNAS = [COLUNAS_MOVIMENTOS.type, COLUNAS_MOVIMENTOS.quantidade, { ...COLUNAS_MOVIMENTOS.reason, width: "30%" }, COLUNAS_MOVIMENTOS.unitCost, { ...COLUNAS_MOVIMENTOS.createdAt, width: "25%" }];
 
 /** Um filtro por vez sobre as movimentações já carregadas. */
@@ -310,7 +310,7 @@ function EstoqueDetailPageForContext() {
         <Card
           title="Movimentações"
           action={
-            <span style={countStyle}>
+            <span className="pat-vehicles-count">
               {dense.total} movimento(s)
               {cortadas ? ` · nas primeiras ${movements.length} de ${movementsTotal}` : ""}
             </span>
