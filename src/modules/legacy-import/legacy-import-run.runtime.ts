@@ -162,6 +162,12 @@ function publicRunError(error: unknown): CoreSaasError {
   if (error instanceof Error && error.message === "cutover_in_progress") {
     return conflict("cutover_in_progress", "Carga suspensa durante a virada.");
   }
+  if (error instanceof Error && error.message === "legacy_user_cutover_replay_divergence") {
+    return conflict(error.message, "A ficha mudou desde a decisão da carga. Confira o lote antes de retomar.");
+  }
+  if (error instanceof Error && error.message === "legacy_user_cutover_replay_unverifiable") {
+    return conflict(error.message, "O lote tem registro anterior sem recibo verificável. Confira o lote antes de retomar.");
+  }
   if (error instanceof LegacyImportCountMismatchError) {
     const table = legacyImportYardRelation(error.sourceTable) ? error.sourceTable : null;
     return conflict(error.reason, table
