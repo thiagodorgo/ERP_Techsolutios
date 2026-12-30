@@ -3,7 +3,7 @@ import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-sco
 import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
 import { getMemoryFinancialEntryRepositoryForTests } from "./financial-entry.service.js";
-import { LEGACY_WITHOUT_YARD, yardNotFoundError, type FinancialYardAccess } from "./financial-entry.repository.js";
+import { LEGACY_WITHOUT_YARD, accountNotFoundError, yardNotFoundError, type FinancialYardAccess } from "./financial-entry.repository.js";
 import { accountReachFromYards } from "./financial-yard-scope.js";
 
 const FULL_SCAN_LIMIT = Number.MAX_SAFE_INTEGER;
@@ -27,6 +27,19 @@ function activeEntriesForTenant(tenantId: string) {
 
 export const memoryFinancialYardAccess: FinancialYardAccess = {
   resolveScope: ({ tenantId, userId }) => resolveActorReach({ tenantId, actorUserId: userId }),
+
+  async postingYards(actor, accountId) {
+    const { tenantId } = actor;
+    const account = await getMemoryFinancialAccountRepositoryForTests().findById(tenantId, accountId);
+    if (!account?.isActive) throw accountNotFoundError();
+    const scope = await this.resolveScope(actor);
+    const visible = (await this.linkedYardIds(tenantId, accountId)).filter((id) => canAccessRequiredYard(scope, id));
+    if (!scope.organizationWide && visible.length === 0) throw accountNotFoundError();
+    return visible.flatMap((id) => {
+      const yard = getMemoryYardRepositoryForTests().findYard(tenantId, id);
+      return yard?.active ? [{ id: yard.id, name: yard.name }] : [];
+    }).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  },
 
   async assertUsable(actor, yardId) {
     const scope = await this.resolveScope(actor);

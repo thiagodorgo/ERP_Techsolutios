@@ -114,6 +114,7 @@
  "GET /api/v1/financial-accounts": "{finance}",
  "GET /api/v1/financial-accounts/:financialAccountId": "{finance}",
  "GET /api/v1/financial-accounts/:financialAccountId/balance": "{finance}",
+ "GET /api/v1/financial-accounts/:financialAccountId/posting-yards": "{finance}",
  "GET /api/v1/financial-accounts/:financialAccountId/statement": "{finance}",
  "GET /api/v1/financial-cash-sessions/current": "{finance}",
  "GET /api/v1/financial-categories": "{finance}",

@@ -15,6 +15,11 @@ export type FinancialEntryServiceResolver = () => Promise<FinancialEntryService>
 export class FinancialEntryController {
   constructor(private readonly resolveService: FinancialEntryServiceResolver) {}
 
+  async postingYards(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    return { data: await service.postingYards(actor, readRouteParam(request.params.financialAccountId)) };
+  }
+
   async list(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const result = await service.list(actor, request.query as Record<string, unknown>);

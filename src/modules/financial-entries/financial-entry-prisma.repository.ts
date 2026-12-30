@@ -35,6 +35,7 @@ import {
   accountNotFoundError,
   type AccountReader,
   type FinancialAccountReadSnapshot,
+  type FinancialPostingYard,
   type FinancialAccountRef,
   type FinancialEntryAggregateReader,
   type FinancialEntryReplayReader,
@@ -683,6 +684,25 @@ export class RlsPrismaFinancialYardAccess implements FinancialYardAccess {
     if (!UUID_RE.test(actor.userId)) return Promise.resolve(NO_FINANCIAL_REACH);
     return withTenantRls(this.prismaClient, actor.tenantId, (tx) => readEffectiveReachInTx(tx, actor));
   }
+  postingYards(actor: { readonly tenantId: string; readonly userId: string }, accountId: string): Promise<readonly FinancialPostingYard[]> {
+    const { tenantId } = actor;
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const account = await tx.financialAccount.findFirst({
+        where: { tenant_id: tenantId, id: accountId, is_active: true }, select: { id: true },
+      });
+      if (!account) throw accountNotFoundError();
+      const scope = await readFinancialScopeInTx(tx, actor);
+      const linked = await linkedYardIdsTx(tx, tenantId, accountId);
+      const visible = linked.filter((id) => canAccessRequiredYard(scope, id));
+      if (!scope.organizationWide && visible.length === 0) throw accountNotFoundError();
+      return tx.yard.findMany({
+        where: { tenant_id: tenantId, active: true, id: { in: visible } },
+        select: { id: true, name: true },
+        orderBy: [{ name: "asc" }, { id: "asc" }],
+      });
+    }, { isolationLevel: "RepeatableRead" });
+  }
+
   async assertUsable(actor: { readonly tenantId: string; readonly userId: string }, yardId: string): Promise<void> {
     const reachable = canAccessRequiredYard(await this.resolveScope(actor), yardId);
     const exists =

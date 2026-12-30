@@ -114,6 +114,7 @@
   "GET /api/v1/financial-accounts": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/financial-accounts/:financialAccountId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/financial-accounts/:financialAccountId/balance": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "GET /api/v1/financial-accounts/:financialAccountId/posting-yards": {"escopo":"PATIO","prova":"src/modules/financial-entries/financial-entry-prisma.repository.ts#postingYards"},
   "GET /api/v1/financial-accounts/:financialAccountId/statement": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/financial-cash-sessions/current": {"escopo":"PATIO","prova":"src/modules/core-saas/access-scope/user-access-scope.ts#resolveActorAccessScope"},
   "GET /api/v1/financial-categories": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},

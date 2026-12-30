@@ -123,7 +123,10 @@ export type AccountReach = {
  * B-J4 (F1) — o que o serviço precisa saber de pátio. Só as fábricas de memória ficam sem esta porta (a memória não
  * tem pátio nem concessão persistida); a de produção sempre a injeta.
  */
+export type FinancialPostingYard = { readonly id: string; readonly name: string };
+
 export interface FinancialYardAccess {
+  postingYards?(actor: { readonly tenantId: string; readonly userId: string }, accountId: string): Promise<readonly FinancialPostingYard[]>;
   resolveScope(actor: { readonly tenantId: string; readonly userId: string }): Promise<EffectiveUserAccessScope>;
   /** Pátio inexistente, de outra organização ou fora do alcance do ator: 404 yard_not_found, sempre igual. */
   assertUsable(actor: { readonly tenantId: string; readonly userId: string }, yardId: string): Promise<void>;

@@ -1553,6 +1553,53 @@ for (const order of ["reverse-first", "delete-first"] as const) {
   });
 }
 
+test("seletor de lançamento devolve só os pátios ativos vinculados no alcance do perfil", async () => {
+  await withFinancialEntryApi(async ({ baseUrl, seed }) => {
+    const { getMemoryYardRepositoryForTests } = await import("../src/modules/yard/yard.service.js");
+    const { getMemoryUserAccessScopeStoreForTests } = await import("../src/modules/core-saas/services/user-access-scope.service.js");
+    const account = await createAccount(baseUrl, seed.tenantA);
+    const outsideAccount = await createAccount(baseUrl, seed.tenantA);
+    const yards = getMemoryYardRepositoryForTests();
+    const branchId = randomUUID();
+    const yard = (name: string, financialAccountId?: string) => yards.createYard({
+      tenantId: seed.tenantA.id, branchId, name, address: "Endereço de teste", timezone: "America/Sao_Paulo", financialAccountId,
+    });
+    const granted = await yard("Pátio do perfil");
+    const outside = await yard("Fora do alcance", outsideAccount.id);
+    const unlinked = await yard("Sem vínculo");
+    const accountRepository = getMemoryFinancialAccountRepositoryForTests();
+    await accountRepository.replaceLinkedYards({
+      tenantId: seed.tenantA.id, financialAccountId: account.id, yardIds: [granted.id, outside.id],
+      actor: { tenantId: seed.tenantA.id, userId: randomUUID() },
+    });
+
+    const scopedHeaders = async (tenant: Tenant, role: string, yardIds: string[]) => {
+      const headers = authHeaders(tenant, role);
+      await getMemoryUserAccessScopeStoreForTests().replace({
+        tenantId: tenant.id, userId: headers["x-user-id"], actorUserId: headers["x-user-id"],
+        scopes: yardIds.map((resourceId) => ({ scopeType: "YARD", resourceId })),
+      });
+      return headers;
+    };
+    const get = (id: string, headers: Record<string, string>) =>
+      fetch(`${baseUrl}/api/v1/financial-accounts/${id}/posting-yards`, { headers });
+    const restricted = await scopedHeaders(seed.tenantA, "finance", [granted.id, unlinked.id]);
+    const response = await get(account.id, restricted);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { data: [{ id: granted.id, name: "Pátio do perfil" }] });
+
+    for (const [id, headers] of [
+      [outsideAccount.id, restricted],
+      [account.id, await scopedHeaders(seed.tenantB, "finance", [])],
+    ] as const) {
+      const missing = await get(id, headers);
+      assert.equal(missing.status, 404);
+      assert.equal((await missing.json()).error.reason, "account_not_found");
+    }
+    assert.equal((await get(account.id, await scopedHeaders(seed.tenantA, "viewer", [granted.id]))).status, 403);
+  });
+});
+
 // ---------------------------------------------------------------- harness (espelho de financial-titles-routes)
 
 type SeedData = { readonly tenantA: Tenant; readonly tenantB: Tenant };

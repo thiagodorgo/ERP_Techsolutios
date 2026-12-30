@@ -1149,6 +1149,13 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /auction-events/:eventId/lots/:lotId/withdraw",
   ]),
   ...area({
+    area: "patios-do-lancamento", class: "SEPARA", owner: null,
+    reach: ["financial_entries:create"],
+    evidence: "tests/b-seg-financeiro-patio-db.test.ts",
+  }, [
+    "GET /financial-accounts/:financialAccountId/posting-yards",
+  ]),
+  ...area({
     area: "financeiro", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",
     reach: ANY_SIGNED_IN,
     evidence: null,

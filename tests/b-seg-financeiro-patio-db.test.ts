@@ -1175,6 +1175,7 @@ if (!connectionString) {
       return [await call(w.only1, "GET", `/financial-categories/suggestion?party_type=customer&party_id=${party}`), empty];
     },
     "GET /api/v1/financial-accounts": listProbe("/financial-accounts", (w) => w.account([w.y2])),
+    "GET /api/v1/financial-accounts/:financialAccountId/posting-yards": byId("GET", (id) => `/financial-accounts/${id}/posting-yards`, (w) => w.account([w.y2])),
     "GET /api/v1/financial-accounts/:financialAccountId": byId("GET", (id) => `/financial-accounts/${id}`, (w) => w.account([w.y2])),
     "PATCH /api/v1/financial-accounts/:financialAccountId": byId("PATCH", (id) => `/financial-accounts/${id}`, (w) => w.account([w.y2]), () => ({ name: "x" })),
     "PUT /api/v1/financial-accounts/:financialAccountId/yards": byId(
@@ -1209,6 +1210,20 @@ if (!connectionString) {
         assert.deepEqual(alien, missing);
       });
     }
+  });
+
+  test("seletor de lançamento usa vínculo e alcance na consulta persistida", async () => {
+    const w = await world();
+    const other = await organization();
+    const financialRole = await w.user([w.y1], ["financial_entries:create"]);
+    const viewer = await w.user([w.y1], ["financial_entries:read"]);
+    const anotherFinanceRole = await other.user("org", ["financial_entries:create"]);
+    const path = `/financial-accounts/${w.both}/posting-yards`;
+    const mine = await admin.yard.findFirstOrThrow({ where: { tenant_id: w.tenantId, id: w.y1 }, select: { id: true, name: true } });
+    assert.deepEqual(ok(await call(financialRole, "GET", path)), [mine]);
+    assert.equal((await call(viewer, "GET", path)).status, 403);
+    assert.equal((await call(anotherFinanceRole, "GET", path)).status, 404);
+    assert.equal((await call(financialRole, "GET", `/financial-accounts/${w.a2}/posting-yards`)).status, 404);
   });
 
   test("T-FP-20 o dia do financeiro de um pátio", async () => {

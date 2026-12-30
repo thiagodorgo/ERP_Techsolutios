@@ -386,6 +386,13 @@ export class FinancialEntryService {
     cashOutReverseBlocked: cashOutReverseBlockedError,
   });
 
+  async postingYards(actor: FinancialEntryActorContext, financialAccountId: string) {
+    const accountId = parseRequiredUuid(financialAccountId, "financialAccountId").toLowerCase();
+    const access = this.extras.yardAccess;
+    if (!access?.postingYards) throw accountNotFoundError();
+    return access.postingYards(actor, accountId);
+  }
+
   async list(actor: FinancialEntryActorContext, query: RawRecord): Promise<ListFinancialEntryResult> {
     const input: ListFinancialEntryInput = {
       tenantId: actor.tenantId,

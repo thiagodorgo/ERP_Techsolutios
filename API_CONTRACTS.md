@@ -1452,6 +1452,7 @@ O comprovante pode ser enviado pelas rotas genéricas de anexos usando `entityTy
 | GET | `/financial-entries/reconciliation-policy` | `financial_entries:read` | B-SAN3-12a: `{ canUnreconcile, delegatedToFinance }` calculado para o ator. |
 | GET | `/financial-entries/aggregate` | `financial_entries:read` | B-SAN3-12a: contagem e somas do extrato no servidor, buckets no fuso do negócio. |
 | GET | `/financial-settlements` | `financial_entries:read` + lado do título (`canActOnTitle`) | B-LEG-M04-03a (`financial_lists@2026-12-09.b-leg-m04-03a`, abaixo): listas de liquidações `?view=received\|paid` (Recebidos/Pagos), uma linha por lançamento de título, `aggregate: { count, amountCents }` do recorte inteiro, período pela data do pagamento (R9). Só leitura; classe de módulo `{finance}`. |
+| GET | `/financial-accounts/:id/posting-yards` | `financial_entries:create` | Opções para lançamento e baixa. Resposta `{ data: [{ id, name }] }` com pátios ativos vinculados à conta e no alcance do ator. Conta inexistente, inativa, de outra organização ou fora do alcance responde `404 account_not_found`. Sem permissão de lançar, `403`. |
 | GET | `/financial-accounts/:id/balance` | `financial_entries:read` | Saldo/extrato da conta. |
 | GET | `/financial-accounts/:id/statement` | `financial_entries:read` | B-LEG-M04-04 (F1): extrato da conta com saldo corrente por linha e totais do período (contrato abaixo). |
 | GET | `/financial-periods` (+ `/:period`) | `financial_period:read` | Competências / fechamento de período. |
