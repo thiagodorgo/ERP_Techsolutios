@@ -659,10 +659,10 @@ test("T-24/T-25 par Pátio/Gestor disputa o claim real e repete entre operadores
   }));
   const before = await countsBefore();
   const pairSnapshot = "par-contas-claim";
-  const runPair = (client: PrismaClient, userId: string, items: M04SourceRow[]) =>
+  const runPair = (client: PrismaClient, userId: string, items: M04SourceRow[], sourceSnapshot = pairSnapshot) =>
     new LegacyImportBatchRunner(new PrismaLegacyImportRepository(client,
       undefined, undefined, undefined, undefined, undefined, prove)).run({
-      ...input, sourceSnapshot: pairSnapshot,
+      ...input, sourceSnapshot,
       m04Projection: {
         ...input.m04Projection, rows: { ...rows, contas: [], conta_corrente: items },
         manifest: { ...input.m04Projection.manifest, contas: 0, conta_corrente: items.length },
@@ -819,6 +819,24 @@ test("T-24/T-25 par Pátio/Gestor disputa o claim real e repete entre operadores
   const sameOperatorReplay = await runPair(clientA, operator.id, accountRows);
   assert.equal(m04CheckpointOf(sameOperatorReplay.checkpoint)?.replayed, 1);
   assert.deepEqual(await snapshot(), committed);
+
+  const concurrent = await Promise.allSettled([
+    runPair(clientA, operator.id, accountRows, "par-a"),
+    runPair(clientB, replayOperator.id, [...accountRows].reverse(), "par-b"),
+  ]);
+  for (const [index, result] of concurrent.entries()) {
+    if (result.status === "rejected") {
+      assert.match(String(result.reason), /lease|already_running|in_progress/i);
+    }
+    const batch = result.status === "fulfilled" ? result.value : index === 0
+      ? await runPair(clientA, operator.id, accountRows, "par-a")
+      : await runPair(clientB, replayOperator.id, [...accountRows].reverse(), "par-b");
+    assert.equal(batch.state, "done");
+    assert.equal(m04CheckpointOf(batch.checkpoint)?.replayed, 1);
+  }
+  assert.ok(concurrent.some(({ status }) => status === "fulfilled"));
+  assert.deepEqual(await snapshot(), committed);
+  assert.deepEqual(await countsBefore(), after);
 
   // Use the mapped destination to reach the winner's fingerprint check with a divergent request.
   const persistedUnit = () => Promise.all([
