@@ -186,7 +186,7 @@ function Kpis({ shared }: { readonly shared: Shared }) {
         />
       ))}
     </div>
-    <div className="pat-ab-detail-actions" aria-label="Retorno das cartas">
+    <div className="pat-ab-detail-actions ondas-recortes" aria-label="Retorno das cartas">
       {kpiSpecs(model).slice(4).map((spec) => <button key={spec.target} type="button" className="pat-btn" aria-pressed={model.target === spec.target} aria-label={`${spec.label}: ${spec.value} — filtrar a lista`} onClick={() => press(spec.target)}>{spec.label}: {spec.value}</button>)}
     </div>
     </>

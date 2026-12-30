@@ -84,6 +84,8 @@ export function GroupPanelOrganizationDetail({
           <ColumnTitle>Financeiro</ColumnTitle>
           {finance ? (
             <>
+              <Field label="A receber">{formatMoney(finance.receivable.openAmount)}</Field>
+              <Field label="A pagar">{formatMoney(finance.payable.openAmount)}</Field>
               <Field label="Vencidos a receber">
                 <b style={{ color: finance.receivable.overdueAmount > 0 ? "var(--tela-perigo)" : "var(--text-strong)" }}>{formatMoney(finance.receivable.overdueAmount)}</b>
                 {` · ${formatCount(finance.receivable.overdueCount)} ${finance.receivable.overdueCount === 1 ? "título" : "títulos"}`}

@@ -368,7 +368,7 @@ export function DashKpiGrid({ model, footer }: { readonly model: DashboardViewMo
         );
       })}
     </div>
-    {completed ? <div className="pat-ab-detail-actions"><div className="apardash-kpi-spark"><button type="button" className="pat-btn" aria-pressed={model.state.cartao === completed.key} aria-label={`${completed.kpi.label}: ${completed.kpi.value} — ver detalhes`} title={completed.kpi.delta} onClick={() => model.onState(toggleCard(model, completed.key))}>{completed.kpi.label}: {completed.kpi.value}</button>{footer?.(completed.key)}</div></div> : null}
+    {completed ? <div className="pat-ab-detail-actions ondas-recortes"><div className="ondas-dashboard-concluidas"><button type="button" className="pat-btn" aria-pressed={model.state.cartao === completed.key} aria-label={`${completed.kpi.label}: ${completed.kpi.value} — ver detalhes`} title={completed.kpi.delta} onClick={() => model.onState(toggleCard(model, completed.key))}>{completed.kpi.label}: {completed.kpi.value}</button>{footer?.(completed.key)}</div></div> : null}
     </>
   );
 }

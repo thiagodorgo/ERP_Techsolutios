@@ -62,7 +62,7 @@ test("[DB3] mini-gráfico SÓ nos cartões com série real (OS hoje e Concluída
   const html = render();
   const sparks = html.match(/<span class="apardash-spark">/g) ?? [];
   assert.equal(sparks.length, 2);
-  const wraps = [...html.matchAll(/<div class="apardash-kpi-spark">[\s\S]*?aria-label="([^"]+)"/g)].map((m) => m[1]);
+  const wraps = [...html.matchAll(/<div class="(?:apardash-kpi-spark|ondas-dashboard-concluidas)">[\s\S]*?aria-label="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(wraps, ["OS hoje: 14 — ver detalhes", "Concluídas: 412 — ver detalhes"]);
   assert.equal((render({}, SUPORTE).match(/apardash-spark/g) ?? []).length, 0);
 });

@@ -264,7 +264,7 @@ export function DossieLiberacao({
             {people.loading ? <p>Carregando pessoas…</p> : null}
             {people.denied ? <StatePanel embedded tone="forbidden" title="Acesso não permitido às pessoas deste processo." detail={null} /> : null}
             {people.error ? <p role="alert">{people.error} <Button type="button" variant="secondary" onClick={() => void people.reload()}>Tentar novamente</Button></p> : null}
-            {people.stale ? <StaleDataBanner lastUpdatedAt={null} onRetry={() => void people.reload()} /> : null}
+            {people.stale ? <><StaleDataBanner lastUpdatedAt={null} onRetry={() => void people.reload()} /><p role="status">Atualize as pessoas antes de salvar a retirada</p></> : null}
             {eligible.map((person) => <label key={person.id} className="ondas-dossieliberacao-5" ><input type="radio" name="recipient-party" checked={selectedPartyId === person.partyId} onChange={() => choosePerson(person.partyId)} /> {person.roleLabel} · {person.snapshot.displayName}</label>)}
             {eligible.length === 0 ? <p>Registre a pessoa no cartão Pessoas do processo antes de indicar quem retira.</p> : null}
           </fieldset>

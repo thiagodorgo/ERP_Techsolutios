@@ -733,7 +733,8 @@
   margin-bottom: 10px;
 }
 
-.ondas-checklistrunspanel-2 {
+.ondas-checklistrunspanel-2,
+.ui-table .ondas-checklistrunspanel-2 {
   white-space: nowrap;
 }
 
@@ -800,7 +801,8 @@
   margin-bottom: 10px;
 }
 
-.ondas-custodyhistorypanel-2 {
+.ondas-custodyhistorypanel-2,
+.ui-table .ondas-custodyhistorypanel-2 {
   white-space: nowrap;
 }
 
@@ -1647,7 +1649,8 @@
   color: var(--tela-perigo);
 }
 
-.ondas-workorderchecklistspanel-15 {
+.ondas-workorderchecklistspanel-15,
+.ui-table .ondas-workorderchecklistspanel-15 {
   padding: 0 12px;
   font-size: 12px;
   color: var(--tela-texto-2);
@@ -1759,7 +1762,8 @@
   font-family: inherit;
 }
 
-.ondas-attachmentstab-5 {
+.ondas-attachmentstab-5,
+.ui-table .ondas-attachmentstab-5 {
   font-size: 11.5px;
   color: var(--tela-texto-4);
   font-weight: 700;
@@ -1769,7 +1773,8 @@
   letter-spacing: .3px;
 }
 
-.ondas-attachmentstab-6 {
+.ondas-attachmentstab-6,
+.ui-table .ondas-attachmentstab-6 {
   font-size: 11.5px;
   color: var(--tela-texto-4);
   font-weight: 700;
@@ -1779,7 +1784,8 @@
   letter-spacing: .3px;
 }
 
-.ondas-attachmentstab-7 {
+.ondas-attachmentstab-7,
+.ui-table .ondas-attachmentstab-7 {
   font-size: 11.5px;
   color: var(--tela-texto-4);
   font-weight: 700;
@@ -1790,7 +1796,8 @@
   width: 100px;
 }
 
-.ondas-attachmentstab-8 {
+.ondas-attachmentstab-8,
+.ui-table .ondas-attachmentstab-8 {
   font-size: 13px;
   color: var(--text-strong);
   padding: 12px 14px;
@@ -1798,7 +1805,8 @@
   vertical-align: middle;
 }
 
-.ondas-attachmentstab-9 {
+.ondas-attachmentstab-9,
+.ui-table .ondas-attachmentstab-9 {
   font-size: 13px;
   color: var(--text-strong);
   padding: 12px 14px;
@@ -1808,7 +1816,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-.ondas-attachmentstab-10 {
+.ondas-attachmentstab-10,
+.ui-table .ondas-attachmentstab-10 {
   font-size: 13px;
   color: var(--text-strong);
   padding: 12px 14px;
@@ -2164,7 +2173,8 @@
   margin-top: 12px;
 }
 
-.ondas-guiadebitos-4 {
+.ondas-guiadebitos-4,
+.ui-table .ondas-guiadebitos-4 {
   text-align: right;
   white-space: nowrap;
 }
@@ -2683,7 +2693,8 @@
   margin: 0 0 10px;
 }
 
-.ondas-cascatatable-2 {
+.ondas-cascatatable-2,
+.ui-table .ondas-cascatatable-2 {
   padding: 8px 10px;
   font-size: 11px;
   font-weight: 700;
@@ -2693,7 +2704,8 @@
   text-align: left;
 }
 
-.ondas-cascatatable-3 {
+.ondas-cascatatable-3,
+.ui-table .ondas-cascatatable-3 {
   padding: 8px 10px;
   font-size: 11px;
   font-weight: 700;
@@ -2703,7 +2715,8 @@
   text-align: right;
 }
 
-.ondas-cascatatable-4 {
+.ondas-cascatatable-4,
+.ui-table .ondas-cascatatable-4 {
   padding: 8px 10px;
   font-size: 13px;
   color: var(--text-strong);
@@ -2716,7 +2729,8 @@
   color: var(--tela-texto-3);
 }
 
-.ondas-cascatatable-6 {
+.ondas-cascatatable-6,
+.ui-table .ondas-cascatatable-6 {
   padding: 8px 10px;
   font-size: 13px;
   color: var(--text-strong);
@@ -2736,7 +2750,8 @@
   display: block;
 }
 
-.ondas-cascatatable-9 {
+.ondas-cascatatable-9,
+.ui-table .ondas-cascatatable-9 {
   padding: 8px 10px;
   font-size: 13px;
   color: var(--text-strong);
@@ -2747,7 +2762,8 @@
   font-weight: 700;
 }
 
-.ondas-cascatatable-10 {
+.ondas-cascatatable-10,
+.ui-table .ondas-cascatatable-10 {
   padding: 8px 10px;
   font-size: 13px;
   color: var(--text-strong);
@@ -2755,7 +2771,8 @@
   vertical-align: top;
 }
 
-.ondas-cascatatable-11 {
+.ondas-cascatatable-11,
+.ui-table .ondas-cascatatable-11 {
   padding: 8px 10px;
   font-size: 13px;
   color: var(--text-strong);
@@ -2765,7 +2782,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-.ondas-cascatatable-12 {
+.ondas-cascatatable-12,
+.ui-table .ondas-cascatatable-12 {
   padding: 8px 10px;
   font-size: 15px;
   color: var(--text-strong);
@@ -3049,7 +3067,8 @@
   padding: 18px;
 }
 
-.ondas-quotetab-7 {
+.ondas-quotetab-7,
+.ui-table .ondas-quotetab-7 {
   font-size: 11.5px;
   color: var(--tela-texto-4);
   font-weight: 700;
@@ -3059,7 +3078,8 @@
   letter-spacing: .3px;
 }
 
-.ondas-quotetab-8 {
+.ondas-quotetab-8,
+.ui-table .ondas-quotetab-8 {
   font-size: 11.5px;
   color: var(--tela-texto-4);
   font-weight: 700;
@@ -3069,7 +3089,8 @@
   letter-spacing: .3px;
 }
 
-.ondas-quotetab-9 {
+.ondas-quotetab-9,
+.ui-table .ondas-quotetab-9 {
   font-size: 12.5px;
   color: var(--text-strong);
   padding: 9px 12px;
@@ -3077,7 +3098,8 @@
   vertical-align: middle;
 }
 
-.ondas-quotetab-10 {
+.ondas-quotetab-10,
+.ui-table .ondas-quotetab-10 {
   font-size: 12.5px;
   color: var(--text-strong);
   padding: 9px 12px;
@@ -3086,7 +3108,8 @@
   text-align: right;
 }
 
-.ondas-quotetab-11 {
+.ondas-quotetab-11,
+.ui-table .ondas-quotetab-11 {
   font-size: 12.5px;
   color: var(--text-strong);
   padding: 9px 12px;
@@ -3096,7 +3119,8 @@
   font-weight: 700;
 }
 
-.ondas-quotetab-12 {
+.ondas-quotetab-12,
+.ui-table .ondas-quotetab-12 {
   font-size: 12.5px;
   color: var(--text-strong);
   padding: 9px 12px;
@@ -3105,7 +3129,8 @@
   font-weight: 800;
 }
 
-.ondas-quotetab-13 {
+.ondas-quotetab-13,
+.ui-table .ondas-quotetab-13 {
   font-size: 12.5px;
   color: var(--text-strong);
   padding: 9px 12px;
@@ -3288,7 +3313,8 @@
   font-family: inherit;
 }
 
-.ondas-financialtab-7 {
+.ondas-financialtab-7,
+.ui-table .ondas-financialtab-7 {
   font-size: 11.5px;
   color: var(--tela-texto-4);
   font-weight: 700;
@@ -3298,7 +3324,8 @@
   letter-spacing: .3px;
 }
 
-.ondas-financialtab-8 {
+.ondas-financialtab-8,
+.ui-table .ondas-financialtab-8 {
   font-size: 11.5px;
   color: var(--tela-texto-4);
   font-weight: 700;
@@ -3308,7 +3335,8 @@
   letter-spacing: .3px;
 }
 
-.ondas-financialtab-9 {
+.ondas-financialtab-9,
+.ui-table .ondas-financialtab-9 {
   font-size: 11.5px;
   color: var(--tela-texto-4);
   font-weight: 700;
@@ -3319,7 +3347,8 @@
   width: 90px;
 }
 
-.ondas-financialtab-10 {
+.ondas-financialtab-10,
+.ui-table .ondas-financialtab-10 {
   font-size: 13px;
   color: var(--text-strong);
   padding: 12px 14px;
@@ -3338,7 +3367,8 @@
   margin-top: 6px;
 }
 
-.ondas-financialtab-12 {
+.ondas-financialtab-12,
+.ui-table .ondas-financialtab-12 {
   font-size: 13px;
   color: var(--text-strong);
   padding: 12px 14px;
@@ -3371,7 +3401,8 @@
   max-width: 100px;
 }
 
-.ondas-financialtab-15 {
+.ondas-financialtab-15,
+.ui-table .ondas-financialtab-15 {
   font-size: 13px;
   color: var(--text-strong);
   padding: 12px 14px;
@@ -3421,7 +3452,8 @@
   cursor: pointer;
 }
 
-.ondas-financialtab-19 {
+.ondas-financialtab-19,
+.ui-table .ondas-financialtab-19 {
   font-size: 13px;
   color: var(--text-strong);
   padding: 12px 14px;
@@ -3430,7 +3462,8 @@
   font-weight: 800;
 }
 
-.ondas-financialtab-20 {
+.ondas-financialtab-20,
+.ui-table .ondas-financialtab-20 {
   font-size: 14px;
   color: var(--text-strong);
   padding: 12px 14px;
@@ -3440,7 +3473,8 @@
   font-weight: 800;
 }
 
-.ondas-financialtab-21 {
+.ondas-financialtab-21,
+.ui-table .ondas-financialtab-21 {
   font-size: 13px;
   color: var(--text-strong);
   padding: 12px 14px;
@@ -3459,7 +3493,8 @@
   white-space: nowrap;
 }
 
-.ondas-financialtab-23 {
+.ondas-financialtab-23,
+.ui-table .ondas-financialtab-23 {
   font-size: 13px;
   color: var(--tela-texto-3);
   padding: 12px 14px;
@@ -3603,7 +3638,8 @@
   margin-bottom: 12px;
 }
 
-.ondas-auctionstatepanel-3 {
+.ondas-auctionstatepanel-3,
+.ui-table .ondas-auctionstatepanel-3 {
   padding: 8px 10px;
   font-size: 11px;
   font-weight: 700;
@@ -3613,7 +3649,8 @@
   text-align: left;
 }
 
-.ondas-auctionstatepanel-4 {
+.ondas-auctionstatepanel-4,
+.ui-table .ondas-auctionstatepanel-4 {
   padding: 8px 10px;
   font-size: 13px;
   color: var(--text-strong);
@@ -4053,3 +4090,8 @@
 }
 
 .ondas-orcamento-acao { min-height: 44px; }
+
+/* Recortes complementares usam o intervalo entre blocos do sistema. */
+.ondas-recortes { margin-bottom: var(--space-16); }
+.ondas-dashboard-concluidas { display: flex; align-items: center; gap: var(--space-12); }
+.ondas-dashboard-concluidas .apardash-spark { position: static; display: block; width: 120px; flex: 0 0 120px; }

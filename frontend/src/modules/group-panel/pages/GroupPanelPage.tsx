@@ -403,7 +403,7 @@ function Indicators({
           />
       ))}
     </div>
-    <div className="pat-ab-detail-actions">
+    <div className="pat-ab-detail-actions ondas-recortes">
       {items.slice(4).map(({ spec, label, value, shown, shownNode, hint }) => (
           <button key={spec.key} type="button" className="pat-btn ondas-grupo-recorte" aria-pressed={sortKey === spec.key} onClick={() => onToggle(spec.key)} aria-label={`${label}: ${value === null ? "sem número" : shown} — ordenar a lista de pátios por este indicador`}>
             <span>{label}: {shownNode}</span><small>{hint}</small>

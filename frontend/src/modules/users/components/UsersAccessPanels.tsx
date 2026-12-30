@@ -301,7 +301,7 @@ export function UsersKpisB(props: PanelProps) {
       )}
 
     </div>
-    <div className="pat-ab-detail-actions">
+    <div className="pat-ab-detail-actions ondas-recortes">
       {model.openSessions === null ? <span className="pat-ab-detail-note">Sessões abertas agora: — · {props.sessionsNote}</span> : <button type="button" className="pat-btn" aria-pressed={props.alvo === "comsessao"} onClick={() => props.onAlvo("comsessao")} aria-label={`Sessões abertas agora: ${model.openSessions} — filtrar a lista`}>Sessões abertas agora: {model.openSessions}{model.inactiveWithSession ? ` · ${model.inactiveWithSession} de inativo` : ""}</button>}
       <InvitesKpi {...props} />
     </div>
