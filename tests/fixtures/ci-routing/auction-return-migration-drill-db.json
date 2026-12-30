@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/auction-return-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "Retorno do leilão: exige PostgreSQL real (RLS, travas, CHECKs e migração)."
+}

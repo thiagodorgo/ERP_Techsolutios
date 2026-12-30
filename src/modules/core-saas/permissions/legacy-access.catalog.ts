@@ -257,6 +257,7 @@ const YARD_WORK = [
   ...COMMON_READ,
   "auction:manage",
   "auction:record_result",
+  "auction:record_return",
   "checklist_runs:read",
   "checklist_runs:create",
   "checklist_runs:update",

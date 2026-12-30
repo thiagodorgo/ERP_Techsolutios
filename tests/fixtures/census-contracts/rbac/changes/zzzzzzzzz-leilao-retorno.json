@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "leilao-retorno",
+  "reason": "Permissão própria do retorno do leilão (lançar e conferir), nos nove papéis que já registram o resultado do leilão; a migração 20270114070100 leva a mesma lista ao banco.",
+  "decisionRef": "B-LEG-M06-07",
+  "operations": [
+    { "kind": "grant", "role": "super_admin", "permission": "auction:record_return", "after": "auction:pickup_report_export" },
+    { "kind": "grant", "role": "tenant_admin", "permission": "auction:record_return", "after": "auction:pickup_report_export" },
+    { "kind": "grant", "role": "manager", "permission": "auction:record_return", "after": "auction:record_result" },
+    { "kind": "grant", "role": "platform_admin", "permission": "auction:record_return", "after": "auction:pickup_report_export" },
+    { "kind": "grant", "role": "legacy_yard_operator", "permission": "auction:record_return", "after": "auction:record_result" },
+    { "kind": "grant", "role": "legacy_release_operator", "permission": "auction:record_return", "after": "auction:record_result" },
+    { "kind": "grant", "role": "legacy_yard_supervisor", "permission": "auction:record_return", "after": "auction:record_result" },
+    { "kind": "grant", "role": "legacy_unit_manager", "permission": "auction:record_return", "after": "auction:record_result" },
+    { "kind": "grant", "role": "legacy_unit_authority_manager", "permission": "auction:record_return", "after": "auction:record_result" }
+  ]
+}
