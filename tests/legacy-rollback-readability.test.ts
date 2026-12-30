@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { m04PrivateSourceTable } from "../src/modules/legacy-import/importers/m04.import.js";
 import { reconcileLegacySnapshot } from "../src/modules/legacy-import/reconciliation.engine.js";
 import type { LegacyReconciliationSnapshot } from "../src/modules/legacy-import/reconciliation.types.js";
 import { blocksOpening, rereadableParityCell, unreadableAfterOpening, unreadableReason } from "../src/modules/legacy-import/rollback-readability.js";
@@ -21,10 +22,10 @@ const parityOf = (tables: LegacyReconciliationSnapshot["tables"], ...codes: stri
   unreadableAfterOpening(report({ tables, parity: codes.map((reportCode) => ({ reportCode, sourceCents: "0", targetCents: "0" })) }));
 
 test("paridade: só coluna de dinheiro da lista, em tabela com linha guardada; a chave da linha é livre", () => {
-  const all = ["m10_pagamentos", "m10_estornos", "conta_corrente", "plataforma_valores"].map((name) => table(name));
+  const all = ["m10_pagamentos", "m10_estornos", "conta_corrente", "plataforma_valores", m04PrivateSourceTable("contas")].map((name) => table(name));
   assert.deepEqual(parityOf(all,
-    "m10_pagamentos.pag_pago", "m10_pagamentos.pag_saldo.77", "m10_estornos.est_valor", "conta_corrente.cc_saldo.001", "plataforma_valores.pv_valor"), []);
-  const refused = ["rel-1", "m13-07.result.revenue.total", "m10_pagamentos", "m10_pagamentos.pag_conta", "m10_webhooks.pag_pago", "constructor.name"];
+    "m10_pagamentos.pag_pago", "m10_pagamentos.pag_saldo.77", "m10_estornos.est_valor", "conta_corrente.cc_saldo.001", "plataforma_valores.pv_valor", "m04fin__contas.ct_valor"), []);
+  const refused = ["rel-1", "m13-07.result.revenue.total", "m10_pagamentos", "m10_pagamentos.pag_conta", "m10_webhooks.pag_pago", "contas.ct_valor", "m04fin__contas.ct_valorpago", "constructor.name"];
   assert.deepEqual([...parityOf(all, ...refused)].sort(), refused.map((code) => `parity:${code}`).sort());
   assert.deepEqual(parityOf([table("m10_pagamentos", "heldKeys")], "m10_pagamentos.pag_pago"), []);
   assert.deepEqual(parityOf([table("m10_pagamentos", "structureOnlyKeys")], "m10_pagamentos.pag_pago"), ["parity:m10_pagamentos.pag_pago"]);

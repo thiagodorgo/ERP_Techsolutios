@@ -113,14 +113,14 @@ export function composeEvidenceSnapshot(
     if (!parts) return "composition_missing";
     const cells: LegacyMoneyCell[] = [];
     let total = 0n;
-    for (const { field, recordClass, process, account, month, beneficiaryRef } of parts) {
+    for (const { field, recordClass, process, account, month, beneficiaryRef, negative } of parts) {
       const group = { process, account, month, beneficiary: beneficiaryRef };
       const cents = groupTotals.get(`${recordClass}|${field}|${groupKey(group)}`);
       if (cents === undefined) return "cells_row_missing";
       const found = find(group, field, cents);
       if (typeof found === "string") return found;
-      cells.push(...found);
-      total += cents;
+      cells.push(...found.map((cell) => negative ? { ...cell, negative } : cell));
+      total += negative ? -cents : cents;
     }
     return total === BigInt(targetCents) ? cells : "cells_amount_mismatch";
   };

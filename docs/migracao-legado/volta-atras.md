@@ -70,7 +70,8 @@ com `clientActionId`, `reasonCode` e `reasonNote` por ato.
    importador. Cada linha ainda precisa conferir com o selo gravado na carga, que acusa até um centavo trocado entre grupos.
    **Paridade:** o portão financeiro exige ao menos uma linha, e ela só é relida se o código disser onde está o valor:
    `<tabela>.<coluna>` para a coluna inteira ou `<tabela>.<coluna>.<chave>` para uma linha. As colunas aceitas são as de
-   dinheiro de `m10_pagamentos` e `m10_estornos`, `conta_corrente.cc_saldo` e `plataforma_valores.pv_valor`.
+   dinheiro de `m10_pagamentos` e `m10_estornos`, `conta_corrente.cc_saldo`, `plataforma_valores.pv_valor` e
+   `m04fin__contas.ct_valor` (contas a pagar e a receber no acervo do M04). Célula com `negative` subtrai.
    Os complementos do M13-07 usam `m13_07.result.<AAAA-MM>.<recorte>.<linha>` e
    `m13_07.cash_flow.<de>_<até>.<recorte>.<dia ou total>.<linha>`, e trazem em `cells` as células do acervo que formam o valor.
    O recorte é `org` (organização inteira) ou oito caracteres que resumem a filial e os pátios.

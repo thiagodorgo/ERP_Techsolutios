@@ -228,10 +228,13 @@ export const FINANCIAL_CUTOVER_EVIDENCE_SECTIONS = {
     ownerRef: text,
     dueAt: dueDate,
   }).strict()),
-  /** Composição aprovada de cada relatório: os grupos que ele soma, com o sinal de cada diferença. */
+  /**
+   * Composição aprovada de cada relatório: os grupos que ele soma, com o sinal de cada diferença. `negative` diz que o
+   * grupo entra subtraindo, como o custo no lucro; a diferença e o aceite seguem com o sinal do próprio grupo.
+   */
   parityCompositions: z.array(z.object({
     reportCode: text,
-    contributions: z.array(z.object({ ...moneyCoordinates, differenceCents: cents }).strict()),
+    contributions: z.array(z.object({ ...moneyCoordinates, differenceCents: cents, negative: z.literal(true).optional() }).strict()),
   }).strict()),
   /** Pedido aberto para cada mídia ausente. */
   mediaRequests: z.array(z.object({ referenceKey: text, requestRef: text, dueAt: dueDate }).strict()),

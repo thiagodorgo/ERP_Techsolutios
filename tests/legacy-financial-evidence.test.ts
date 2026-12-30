@@ -14,7 +14,7 @@ import { toLegacyM10ReconciliationSnapshot, transformLegacyM10PaymentsFiscal } f
 import { reconcileLegacySnapshot } from "../src/modules/legacy-import/reconciliation.engine.js";
 import type { LegacyReconciliationSnapshot } from "../src/modules/legacy-import/reconciliation.types.js";
 import { unreadableAfterOpening } from "../src/modules/legacy-import/rollback-readability.js";
-import { CUTOVER_CONTEXT, cutoverEvidenceFor } from "./helpers/m04-financial-cutover-evidence.js";
+import { acceptEveryDifference, CUTOVER_CONTEXT, cutoverEvidence, cutoverEvidenceFor, withMoney } from "./helpers/m04-financial-cutover-evidence.js";
 
 const BATCH = "8f8f8f8f-1111-4111-8111-111111111111";
 const RESULT = "m13_07.result.2026-11.org.revenue.total";
@@ -131,6 +131,71 @@ test("a evidência leva a cópia do resumo e o selo do relatório gravado, e o p
   assert.deepEqual(evidence.snapshot.carried, report.counts.carried);
   assert.deepEqual([evidence.reconciliationWitness.batchId, evidence.reconciliationWitness.integritySha256], [BATCH, report.integritySha256]);
   assert.deepEqual(evaluateFinancialCutover(evidence, CUTOVER_CONTEXT).blockers, []);
+});
+
+/** Retrato, relatório e seções de um lucro: as duas vendas somam; o custo e o gasto fixo entram subtraindo. */
+function profit(reportCode: string, cents: string, costs: readonly number[], negative: object = { negative: true }) {
+  const rows = { payments: [...legacy().payments, payment("3", "100.00"), payment("4", "20.25")], stornos: [] };
+  const plain = loaded(rows);
+  plain.parity[0] = { reportCode, sourceCents: cents, targetCents: cents };
+  const part = (index: number, sign: object = {}) => {
+    const { beneficiary, ...group } = plain.money[index]!.group;
+    return { ...group, beneficiaryRef: beneficiary, recordClass: "historical" as const, field: "paid" as const, differenceCents: "0", ...sign };
+  };
+  const of = [{ reportCode, contributions: [part(0), part(1), ...costs.map((index) => part(index, negative))] }] as FinancialCutoverEvidence["parityCompositions"];
+  const { snapshot, missing } = compose(plain, rows, of);
+  const { snapshot: _snapshot, reconciliationWitness: { batchId: _batch, integritySha256: _seal, ...witness }, ...sections } = cutoverEvidenceFor(snapshot);
+  const report = JSON.parse(JSON.stringify(reconcileLegacySnapshot(snapshot)));
+  return { snapshot, missing, report, sections: { ...sections, parityCompositions: of, reconciliationWitness: witness } };
+}
+
+// Relatório de resultados do legado: lucro bruto = vendas - custo; lucro líquido = vendas - custo - gastos fixos.
+test("lucro bruto e lucro líquido fecham no portão real com o custo subtraindo, e a volta relê o sinal", () => {
+  for (const [name, code, cents, costs] of [
+    ["bruto", "m13_07.result.2026-11.org.gross_result", "25050", [2]],
+    ["líquido", "m13_07.result.2026-11.org.net_result", "23025", [2, 3]],
+  ] as const) {
+    const { snapshot, missing, report, sections } = profit(code, cents, costs);
+    assert.deepEqual(missing, [], name);
+    assert.deepEqual(snapshot.parity[0]!.cells!.map(({ sourceKey, negative }) => [sourceKey, negative ?? false]),
+      [["1", false], ["2", false], ...costs.map((index) => [String(index + 1), true])], name);
+    const evidence = assembleFinancialEvidence(snapshot, report, sections);
+    assert.deepEqual(evaluateFinancialCutover(evidence, CUTOVER_CONTEXT).blockers, [], name);
+    assert.deepEqual(unreadableAfterOpening(reconcileLegacySnapshot(snapshot)), [], name);
+
+    const flipped = structuredClone(evidence);
+    for (const part of flipped.parityCompositions[0]!.contributions) delete (part as { negative?: true }).negative;
+    assert.deepEqual(evaluateFinancialCutover(flipped, CUTOVER_CONTEXT).blockers, ["CUTOVER_PARITY"], `${name}: custo somando não fecha`);
+    const sale = structuredClone(evidence);
+    Object.assign(sale.parityCompositions[0]!.contributions[0]!, { negative: true });
+    assert.deepEqual(evaluateFinancialCutover(sale, CUTOVER_CONTEXT).blockers, ["CUTOVER_PARITY"], `${name}: venda subtraindo não fecha`);
+    assert.deepEqual(profit(code, cents, costs, {}).missing.map(({ reason }) => reason), ["cells_amount_mismatch"], name);
+    assert.throws(() => assembleFinancialEvidence(snapshot, report, { ...sections,
+      parityCompositions: [{ ...evidence.parityCompositions[0]!, contributions: [{ ...evidence.parityCompositions[0]!.contributions[0]!, negative: false as never }] }] }),
+    { reason: "evidence_sections_invalid" }, "o sinal só tem uma escrita");
+  }
+});
+
+test("a diferença aceita no custo segue com o sinal do próprio custo, mesmo quando ele entra subtraindo", () => {
+  const evidence = cutoverEvidence(withMoney(
+    { process: "venda", field: "paid", source: "35050", target: "35050" },
+    { process: "custo", field: "paid", source: "10000", target: "9900" },
+  ), acceptEveryDifference, (item) => {
+    item.snapshot.parity = [{ reportCode: "m10_pagamentos.pag_pago", sourceCents: "25050", targetCents: "25150" }];
+    Object.assign(item.parityCompositions[0]!.contributions[1]!, { negative: true });
+  });
+  const parity = (item: FinancialCutoverEvidence) => evaluateFinancialCutover(item, CUTOVER_CONTEXT).blockers.includes("CUTOVER_PARITY");
+  assert.equal(evidence.parityCompositions[0]!.contributions[1]!.differenceCents, "100");
+  assert.equal(parity(evidence), false);
+  const inverted = structuredClone(evidence);
+  inverted.parityCompositions[0]!.contributions[1]!.differenceCents = "-100";
+  assert.equal(parity(inverted), true, "diferença invertida pelo sinal não vale");
+  inverted.moneyAcceptances[0]!.differenceCents = "-100";
+  assert.equal(parity(inverted), true, "aceite invertido também não");
+});
+
+test("sem o sinal, o selo do relatório é o de antes, byte a byte", () => {
+  assert.equal(reconcileLegacySnapshot(compose().snapshot).integritySha256, "1e234996d5b6dbeec135edfd1a7a97f5a8cd67a80743d051fb1f179e61acee68");
 });
 
 test("relatório de outra conciliação, relatório alterado ou seção que falta não viram evidência", () => {

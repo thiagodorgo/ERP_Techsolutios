@@ -170,8 +170,8 @@ function parityIsReproduced(facts: FinancialCutoverFacts): boolean {
       const signedMatch = contribution.deltaCents === group.source - group.target;
       const covered = contribution.deltaCents === 0n || accepted.get(moneyKey(row)) === contribution.deltaCents;
       if (!signedMatch || !covered) return false;
-      source += group.source;
-      target += group.target;
+      source += row.negative ? -group.source : group.source;
+      target += row.negative ? -group.target : group.target;
     }
     return (
       isUnique(contributions.map(moneyKey)) &&

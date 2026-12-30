@@ -9,6 +9,7 @@ import {
 import {
   isLegacyM10RowIntact, LEGACY_M10_FISCAL_TABLE, LEGACY_M10_MONEY_COLUMNS, legacyM10CellCents, remeasureLegacyM10,
 } from "./importers/m10.import.js";
+import { legacyM04MoneyToCents } from "./importers/m04.js";
 import { legacyIssueKeyRef } from "./legacy-import-issues.service.js";
 import { legacyCellRef, legacyReconciliationIntegrity, m04MoneyGroupKey, reconcileLegacySnapshot } from "./reconciliation.engine.js";
 import { getLegacyReconciliationDimensions, readMeasuredVersion } from "./reconciliation.repository.js";
@@ -23,7 +24,7 @@ import {
 import type { ResolveAfterOpenRollbackSources } from "./rollback-prisma.repository.js";
 import { readCarriedParts } from "./carried-parts.js";
 import {
-  rereadableComplement, rereadableM03Groups, rereadableParityCell, unreadableAfterOpening, type ArchiveCell,
+  LEGACY_M04_BILLS_TABLE, rereadableComplement, rereadableM03Groups, rereadableParityCell, unreadableAfterOpening, type ArchiveCell,
 } from "./rollback-readability.js";
 import { readConfirmedImpoundDispatches } from "./rollback-dispatch-prisma.js";
 
@@ -211,6 +212,7 @@ function archivedCents(table: string, column: string, { payload }: ArchivedRow):
   if (Object.hasOwn(LEGACY_M10_MONEY_COLUMNS, table)) return BigInt(legacyM10CellCents(column, payload));
   const cents = (payload as Record<string, unknown>)[column];
   if (cents === null || cents === undefined) return 0n;
+  if (table === LEGACY_M04_BILLS_TABLE && typeof cents === "string") return legacyM04MoneyToCents(cents) ?? 0n;
   if (typeof cents !== "string" || !/^-?\d+$/.test(cents)) throw new Error("legacy_archived_cents_invalid");
   return BigInt(cents);
 }
