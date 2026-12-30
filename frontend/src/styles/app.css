@@ -9336,42 +9336,6 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.m03-lancamento-encargo__campos {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  align-items: start;
-  gap: var(--space-12);
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.m03-lancamento-encargo__descricao {
-  grid-column: 1 / -1;
-}
-@media (max-width: 620px) {
-  .m03-lancamento-encargo__campos {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-.m03-charge-comment-form {
-  display: grid;
-  gap: var(--space-8);
-}
-.m03-charge-comment-form textarea.ui-input {
-  padding: var(--space-8) var(--space-10);
-  resize: vertical;
-}
-.m03-charge-comment-form__actions {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-8);
-}
-.m03-charge-comment-form__actions button {
-  margin-inline-start: auto;
-}
 .m03-guia-debitos .m03-guia-debitos__rolagem {
   /* P-GUIA-VALOR-CORTADO — dinheiro nunca some: a lista rola na horizontal e um valor fora do comum quebra a linha */
   overflow-x: auto;
@@ -9390,15 +9354,7 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
   text-overflow: clip;
 }
 .m03-guia-debitos .m03-guia-debitos__rolagem--compacta > .pat-ab-table {
-  min-width: 480px;
-}
-@media (max-width: 1040px) {
-  /* A forma de cobrança continua nas propriedades da linha aberta. */
-  .m03-guia-debitos__rolagem--compacta > .pat-ab-table > colgroup > col:nth-child(2),
-  .m03-guia-debitos__rolagem--compacta > .pat-ab-table > thead th:nth-child(2),
-  .m03-guia-debitos__rolagem--compacta .pat-ab-row > td:nth-child(2) {
-    display: none;
-  }
+  min-width: 617px;
 }
 .m03-guia-debitos .m03-guia-debitos__rolagem--compacta .pat-ab-row > td:nth-child(5),
 .m03-guia-debitos .m03-guia-debitos__rolagem--compacta .pat-ab-row > td:nth-child(4) {
@@ -9444,6 +9400,54 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
   white-space: normal;
 }
 /* fim B-LEG-M03-03e */
+
+.m03-lancamento-encargo__campos {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--space-12);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.m03-lancamento-encargo__descricao {
+  grid-column: 1 / -1;
+}
+@media (max-width: 620px) {
+  .m03-lancamento-encargo__campos {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.m03-charge-comment-form {
+  display: grid;
+  gap: var(--space-8);
+}
+.m03-charge-comment-form textarea.ui-input {
+  padding: var(--space-8) var(--space-10);
+  resize: vertical;
+}
+.m03-charge-comment-form__actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+.m03-charge-comment-form__actions button {
+  margin-inline-start: auto;
+}
+@media (max-width: 1040px) {
+  .m03-guia-debitos .m03-guia-debitos__rolagem--compacta > .pat-ab-table {
+    min-width: 465px;
+  }
+  /* Data e forma de cobrança ficam nas propriedades da linha aberta. */
+  .m03-guia-debitos__rolagem--compacta > .pat-ab-table > colgroup > col:is(:nth-child(2), :nth-child(3)),
+  .m03-guia-debitos__rolagem--compacta > .pat-ab-table > thead th:is(:nth-child(2), :nth-child(3)),
+  .m03-guia-debitos__rolagem--compacta .pat-ab-row > td:is(:nth-child(2), :nth-child(3)) {
+    display: none;
+  }
+}
 
 /* P-FICHA-PROCESSO-ESTOURA-LARGURA-390 — ficha do processo em tela estreita: uma coluna, nada passa da borda */
 .dossie-ficha,

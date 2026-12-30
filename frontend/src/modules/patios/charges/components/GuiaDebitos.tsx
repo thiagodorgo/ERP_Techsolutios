@@ -293,8 +293,8 @@ function GuideBody({
       { key: "teto", header: "Teto", width: 58, align: "right", tabular: true, render: (line) => line.capApplied ?? "—" },
       { key: "cobrada", header: "Cobrada", width: 72, align: "right", tabular: true, render: (line) => line.quantity },
     ] satisfies readonly DenseColumn<ChargeLine>[]) : []),
-    { key: "unitario", header: "Unitário", width: printing ? 114 : "15%", align: "right", tabular: true, render: (line) => formatMoney(line.unitAmount, line.currency) },
-    { key: "total", header: "Total", width: printing ? 114 : "15%", align: "right", tabular: true, render: (line) => formatMoney(line.totalAmount, line.currency) },
+    { key: "unitario", header: "Unitário", width: 114, align: "right", tabular: true, render: (line) => formatMoney(line.unitAmount, line.currency) },
+    { key: "total", header: "Total", width: 114, align: "right", tabular: true, render: (line) => formatMoney(line.totalAmount, line.currency) },
     {
       key: "situacao",
       header: "Situação",
