@@ -54,7 +54,7 @@ function database() {
     [state, audits] = [staged, staging];
     return result;
   } };
-  return { client: client as never, mode: () => state?.operational_mode, audits: () => audits, wait: (ms: number) => { clock += ms; }, lease: (value: number) => { leases = value; } };
+  return { client: client as never, mode: () => state?.operational_mode, rehearsal: () => state?.rehearsal_measurement, audits: () => audits, wait: (ms: number) => { clock += ms; }, lease: (value: number) => { leases = value; } };
 }
 
 const operator = async () => ({ platformOperator: true, finance: false, groupManager: false, identityId: null });
@@ -85,6 +85,30 @@ test("preparar, congelar e abrir, cada passo só depois do anterior", async () =
   assert.equal(db.mode(), "FROZEN_FOR_LOAD");
   assert.equal((await step(db, "open", opening)).mode, "OPEN");
   assert.equal(db.audits(), 3);
+});
+
+test("abrir antes de T0 é recusado: o que fosse gravado até ele ficaria fora da captura da volta", async () => {
+  const db = database();
+  await step(db, "prepare");
+  db.wait(60_001);
+  await step(db, "freeze");
+  await assert.rejects(step(db, "open", opening, { now: () => new Date(Date.parse(t0) - 1) }), /transition_opens_before_t0/);
+  assert.equal(db.mode(), "FROZEN_FOR_LOAD");
+});
+
+test("o congelamento guarda os tempos do ensaio de aceite; sem eles, nada é inventado", async () => {
+  const rehearsal = { execution_ref: "ensaio_2", phase_durations_ms: [1, 2], tests_and_acceptance_ms: 3, agreed_window_ms: 4 };
+  for (const measured of [undefined, rehearsal]) {
+    const db = database();
+    await step(db, "prepare");
+    db.wait(60_001);
+    await step(db, "freeze", { ...request, ...(measured && { rehearsal: measured }) });
+    assert.deepEqual(db.rehearsal(), measured);
+  }
+  const freeze = { tenantId, batchId, identity, actorUserId, t0 };
+  await assert.rejects(readTransitionRequest("freeze", { ...freeze, rehearsal_origins: {} }), /transition_rehearsal_missing/);
+  await assert.rejects(readTransitionRequest("freeze", { ...freeze, rehearsal_origins: { outro: "a.json" } }), /cutover_origins_index_invalid/);
+  await assert.rejects(readTransitionRequest("prepare", { tenantId, batchId, identity, actorUserId, rehearsal_origins: {} }), /transition_request_invalid/);
 });
 
 test("quem não opera a plataforma, ou código sem a trava conferida, não muda nada", async () => {

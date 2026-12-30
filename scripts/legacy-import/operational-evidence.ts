@@ -14,7 +14,9 @@ import {
   type DatabaseCounts, type EvidenceClock, type EvidenceCommand, type RehearsalContext,
 } from "../../src/modules/legacy-import/operational-evidence.js";
 
-const RESTORE_DATABASE = "erp_restore_drill";
+/** Bancos descartáveis de nome fixo. A origem nunca pode ser um deles. */
+const DISPOSABLE = { restore: "erp_restore_drill", return_pre: "erp_return_pre_drill", return_post: "erp_return_post_drill" } as const;
+export type DisposableUse = keyof typeof DISPOSABLE;
 const MAX_OUTPUT_BYTES = 1024 * 1024;
 
 export const systemClock: EvidenceClock = {
@@ -44,7 +46,7 @@ export async function writeReceipt(destination: string, receipt: unknown): Promi
 }
 
 /** Só banco desta máquina. Parâmetro extra na URL poderia trocar o servidor, então é recusado. */
-export function readLocalDatabase(value: string | undefined, use: "source" | "restore"): URL {
+export function readLocalDatabase(value: string | undefined, use: "source" | DisposableUse): URL {
   let url: URL;
   try {
     url = new URL(value ?? "");
@@ -52,8 +54,9 @@ export function readLocalDatabase(value: string | undefined, use: "source" | "re
     return refuse("evidence_database_invalid");
   }
   const local = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
-  const isRestore = decodeURIComponent(url.pathname) === `/${RESTORE_DATABASE}`;
-  if (!["postgres:", "postgresql:"].includes(url.protocol) || !local || isRestore !== (use === "restore") ||
+  const name = decodeURIComponent(url.pathname).slice(1);
+  const expected = use === "source" ? !!name && !(Object.values(DISPOSABLE) as string[]).includes(name) : name === DISPOSABLE[use];
+  if (!["postgres:", "postgresql:"].includes(url.protocol) || !local || !expected ||
       [...url.searchParams.keys()].some((key) => key !== "schema")) return refuse("evidence_database_not_disposable");
   return url;
 }
@@ -80,7 +83,7 @@ export function readOnlyTenant<T>(url: URL, tenantId: string, work: (tx: Prisma.
   }, { isolationLevel: "RepeatableRead", timeout: 10 * 60_000 });
 }
 
-const countTables = (url: URL) => readOnly(url, async (tx) => {
+export const countTables = (url: URL) => readOnly(url, async (tx) => {
   const [row] = await tx.$queryRaw<[{ tables: number }]>`SELECT count(*)::int AS tables FROM pg_tables WHERE schemaname = 'public'`;
   return row.tables;
 });
@@ -117,13 +120,33 @@ export async function feedFile(path: string, command: EvidenceCommand, env: Node
   return hash.digest("hex");
 }
 
+/** Sem herdar PG*: um PGHOSTADDR ou PGSERVICE do ambiente trocaria o servidor conferido. */
+const postgresEnv = (url: URL): NodeJS.ProcessEnv => ({
+  ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith("PG"))),
+  PGHOST: url.hostname.replace(/^\[|\]$/g, ""), PGPORT: url.port || "5432", PGDATABASE: decodeURIComponent(url.pathname).slice(1),
+  PGUSER: decodeURIComponent(url.username), PGPASSWORD: decodeURIComponent(url.password),
+});
+
 function restoreInto(url: URL, path: string): Promise<string> {
-  return feedFile(path, ["pg_restore", "--exit-on-error", "--dbname", RESTORE_DATABASE], {
-    // Sem herdar PG*: um PGHOSTADDR ou PGSERVICE do ambiente trocaria o servidor conferido.
-    ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith("PG"))),
-    PGHOST: url.hostname.replace(/^\[|\]$/g, ""), PGPORT: url.port || "5432",
-    PGUSER: decodeURIComponent(url.username), PGPASSWORD: decodeURIComponent(url.password),
-  });
+  return feedFile(path, ["pg_restore", "--exit-on-error", "--dbname", DISPOSABLE.restore], postgresEnv(url));
+}
+
+/** Copia um banco inteiro para outro, sem arquivo no disco. Falha de qualquer lado recusa a cópia. */
+export async function copyDatabase(source: URL, target: URL, commands: { readonly dump: EvidenceCommand; readonly restore: EvidenceCommand } = {
+  dump: ["pg_dump", "--format=custom"], restore: ["pg_restore", "--exit-on-error", "--dbname", decodeURIComponent(target.pathname).slice(1)],
+}): Promise<void> {
+  const start = (command: EvidenceCommand, url: URL, stdio: ("pipe" | "ignore")[]) => {
+    const child = spawn(command[0], command.slice(1), { env: postgresEnv(url), shell: false, stdio });
+    const finished = new Promise<void>((done, fail) => {
+      child.once("error", fail);
+      child.once("close", (code) => (code === 0 ? done() : fail(new Error("copy_failed"))));
+    });
+    return { child, finished };
+  };
+  const dump = start(commands.dump, source, ["ignore", "pipe", "ignore"]);
+  const restore = start(commands.restore, target, ["pipe", "ignore", "ignore"]);
+  await Promise.all([dump.finished, restore.finished, pipeline(dump.child.stdout!, restore.child.stdin!)])
+    .catch(() => { dump.child.kill(); restore.child.kill(); return refuse("evidence_copy_failed"); });
 }
 
 /** Executa um passo do ensaio. O passo recebe o contexto em ERP_REHEARSAL_CONTEXT e responde na última linha da saída. */
