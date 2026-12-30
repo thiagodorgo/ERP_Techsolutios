@@ -203,6 +203,35 @@ const rowNames = (root: MiniDomElement) =>
 
 // =============================== W1 ===============================
 
+test("grade de vistorias mantém quatro indicadores em duas colunas a 924 px", async () => {
+  const win = dom.win as unknown as { matchMedia?: (query: string) => Pick<MediaQueryList, "matches" | "addEventListener" | "removeEventListener"> };
+  const previous = win.matchMedia;
+  try {
+    for (const viewport of [1440, 924]) {
+      reset();
+      win.matchMedia = (query) => ({
+        matches: query === "(max-width: 1024px)" && viewport <= 1024,
+        addEventListener() {},
+        removeEventListener() {},
+      });
+      const view = await mount({ workOrder: workOrder([]) });
+      try {
+        const [grid] = elements(view.container, (el) =>
+          (el.getAttribute("class") ?? "").split(" ").includes("vistorias-os__indicadores"),
+        );
+        assert.ok(grid);
+        const classes = (grid.getAttribute("class") ?? "").split(" ");
+        assert.ok(classes.includes(viewport === 924 ? "pat-kpi-row--2" : "pat-kpi-row--4"));
+        assert.equal(elements(grid, (el) => (el.getAttribute("class") ?? "").split(" ").includes("pat-kpi")).length, 4);
+      } finally {
+        await view.unmount();
+      }
+    }
+  } finally {
+    win.matchMedia = previous;
+  }
+});
+
 test("W1 · só publicados: rascunho, inativo e arquivado ficam fora (função e tela)", async () => {
   reset();
   assert.deepEqual(
