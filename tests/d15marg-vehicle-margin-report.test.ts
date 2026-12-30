@@ -97,7 +97,7 @@ test("T-MARGEM-TAXA-ARQUIVADA conserva a taxa historica e usa a nova a partir da
       findMany: async ({ where }: Prisma.PlatformPayoutShareRateFindManyArgs) => {
         const status = where?.status;
         return rates.filter(row => row.tenant_id === where?.tenant_id && (
-          typeof status === "string" ? row.status === status : status?.in?.includes(row.status)
+          typeof status === "string" ? row.status === status : Array.isArray(status?.in) && status.in.includes(row.status)
         ));
       },
     },
@@ -120,4 +120,22 @@ test("T-MARGEM-TAXA-ARQUIVADA conserva a taxa historica e usa a nova a partir da
     ["new", 10000, 500, false],
   ]);
   assert.equal(after.totalEstimatedMarginCents, 750);
+});
+
+test("T-MARGEM-MES-MISTO conserva a soma sem atribuir uma taxa unica ao mes", () => {
+  const report = buildVehicleMarginReport([
+    settlement("2026-01-05", "yard-1", 10000),
+    settlement("2026-01-10", "yard-1", 10000),
+    settlement("2026-01-20", "yard-1", 10000),
+  ], paidAt => {
+    switch (paidAt.getUTCDate()) {
+      case 5: return rate;
+      case 10: return { rateId: "rate-b", version: 4, ratePercent: "5.000000" };
+      default: return { rateId: "rate-c", version: 5, ratePercent: "7.500000" };
+    }
+  });
+
+  assert.deepEqual(report.rows.map(row => [row.estimatedMarginCents, row.rateId, row.rateVersion]), [
+    [1500, null, null],
+  ]);
 });

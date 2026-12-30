@@ -51,13 +51,13 @@ export function buildVehicleMarginReport(
   rows: readonly VehicleMarginSettlementRow[],
   rateAt: (paidAt: Date) => VehicleMarginReportRate,
 ): VehicleMarginReport {
-  const groups = new Map<string, { yardId: string | null; count: number; receivedCents: number; estimatedMarginCents: number; rateId: string | null; rateVersion: number | null; hasRateForAll: boolean }>();
+  const groups = new Map<string, { yardId: string | null; count: number; receivedCents: number; estimatedMarginCents: number; uniqueRate?: VehicleMarginReportRate | null; hasRateForAll: boolean }>();
   for (const row of rows) {
     const month = monthOf(row.paidAt);
     const key = `${month}\u0000${row.yardId ?? ""}`;
     let group = groups.get(key);
     if (!group) {
-      group = { yardId: row.yardId, count: 0, receivedCents: 0, estimatedMarginCents: 0, rateId: null, rateVersion: null, hasRateForAll: true };
+      group = { yardId: row.yardId, count: 0, receivedCents: 0, estimatedMarginCents: 0, hasRateForAll: true };
       groups.set(key, group);
     }
     group.count += 1;
@@ -67,13 +67,11 @@ export function buildVehicleMarginReport(
       group.hasRateForAll = false;
     } else {
       group.estimatedMarginCents += calculatePlatformMarginCents(row.amountCents, rate.ratePercent);
-      if (group.rateId === null) {
-        group.rateId = rate.rateId;
-        group.rateVersion = rate.version;
-      } else if (group.rateId !== rate.rateId) {
-        // O mês atravessou mais de uma regra vigente: a estimativa deixa de apontar uma regra única.
-        group.rateId = null;
-        group.rateVersion = null;
+      if (group.uniqueRate === undefined) {
+        group.uniqueRate = rate;
+      } else if (group.uniqueRate?.rateId !== rate.rateId) {
+        // O grupo com mais de uma taxa mantém a soma sem indicar uma versão única.
+        group.uniqueRate = null;
       }
     }
   }
@@ -89,8 +87,8 @@ export function buildVehicleMarginReport(
       count: group.count,
       receivedCents: group.receivedCents,
       estimatedMarginCents,
-      rateId: estimatedMarginCents === null ? null : group.rateId,
-      rateVersion: estimatedMarginCents === null ? null : group.rateVersion,
+      rateId: estimatedMarginCents === null ? null : group.uniqueRate?.rateId ?? null,
+      rateVersion: estimatedMarginCents === null ? null : group.uniqueRate?.version ?? null,
       charged: false,
     };
   });
