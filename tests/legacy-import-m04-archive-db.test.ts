@@ -8,6 +8,7 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { PrismaLegacyArchiveReadRepository } from "../src/modules/legacy-archive/legacy-archive-prisma.repository.js";
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
 import { m04CheckpointOf, prepareM04Archive, readM04PrivatePayload, type M04ProveSource } from "../src/modules/legacy-import/importers/m04.import.js";
+import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 
@@ -56,6 +57,12 @@ test("T-08A2/T-59/T-60/T-71g · o runner reverte o par no CHECK e retoma as 14 f
     archive.findById(tenantId, publicRecord.id, "patios"),
   ]);
   const genericBefore = await genericSnapshot();
+  const cashEffects = () => Promise.all([
+    admin.financialTitleLaunch.count({ where }),
+    admin.financialTitle.count({ where }),
+    admin.financialEntry.count({ where }),
+  ]);
+  assert.deepEqual(await cashEffects(), [0, 0, 0]);
   const rows = Object.fromEntries(sources.map((table) => {
     const row: Record<string, string> = {};
     const column = inventory.find(({ itemId, usage }) => itemId.startsWith(`${table}.`) && usage !== "sempre_vazia");
@@ -117,12 +124,20 @@ test("T-08A2/T-59/T-60/T-71g · o runner reverte o par no CHECK e retoma as 14 f
   assert.deepEqual(await snapshot(), beforePair);
 
   const runner = new LegacyImportBatchRunner(repository);
-  const result = await runner.run({ ...input, existingBatchId: planned.id });
+  await assert.rejects(runner.run({ ...input, existingBatchId: planned.id }), /legacy_import_blocking_issues_open/);
+  const result = await admin.legacyImportBatch.findFirstOrThrow({ where: { ...where, id: planned.id } });
   assert.equal(result.rows_read, 14n);
-  assert.equal(result.state, "done");
+  assert.equal(result.state, "failed");
   const completed = await snapshot();
   assert.deepEqual(completed[1].map((record) => record.source_table).sort(), sources.map((table) => `m04fin__${table}`));
   assert.deepEqual(completed[2].map((map) => map.source_key).sort(), sources.map((table) => `origem-${table}`));
+  assert.deepEqual(
+    completed[2].map(({ source_table, target_model, target_id }) => ({ source_table, target_model, target_id }))
+      .sort((left, right) => left.source_table.localeCompare(right.source_table)),
+    completed[1].map(({ source_table, id }) => ({ source_table, target_model: "HistoricalRecord", target_id: id }))
+      .sort((left, right) => left.source_table.localeCompare(right.source_table)),
+  );
+  assert.deepEqual(await cashEffects(), [0, 0, 0], "T-55/A: as 14 fontes foram arquivadas sem efeito financeiro");
   const yardRecord = completed[1].find(({ source_table }) => source_table === "m04fin__patios");
   assert.deepEqual(completed[4].map((link) => [link.historical_record_id, link.target_entity_type, link.target_entity_id, link.relation, link.match_confidence]),
     [[yardRecord?.id, "Yard", yard.id, "record_yard", "exact"]]);
@@ -134,6 +149,144 @@ test("T-08A2/T-59/T-60/T-71g · o runner reverte o par no CHECK e retoma as 14 f
     assert.equal(await archive.findById(tenantId, record.id, "patios"), null);
   }
   assert.deepEqual(await genericSnapshot(), genericBefore);
-  await runner.run({ ...input, existingBatchId: planned.id });
+  await assert.rejects(runner.run({ ...input, existingBatchId: planned.id }), /legacy_import_blocking_issues_open/);
   assert.deepEqual(await snapshot(), completed);
+  assert.deepEqual(await cashEffects(), [0, 0, 0]);
+});
+
+test("T-72c/T-72d: o executor A cria a espera M04 distinta da de M14 e repete uma revisão sem bloquear", async (t) => {
+  const admin = createPrismaClient(url);
+  const role = await createEphemeralRole(admin, url);
+  const tenantId = randomUUID();
+  const where = { tenant_id: tenantId };
+  t.after(async () => {
+    try {
+      await admin.legacyReconciliationResult.deleteMany({ where });
+      await admin.legacyRecordMap.deleteMany({ where });
+      await admin.legacyImportIssue.deleteMany({ where });
+      await admin.historicalRecord.deleteMany({ where });
+      await admin.legacyImportBatch.deleteMany({ where });
+      await admin.user.deleteMany({ where });
+      await admin.tenant.deleteMany({ where: { id: tenantId } });
+    } finally {
+      try { await role.drop(); } finally { await admin.$disconnect(); }
+    }
+  });
+  await admin.tenant.create({ data: { id: tenantId, name: "Revisão M04 sintética", slug: `m04-review-${tenantId}` } });
+  const sourceSystem = "synthetic-m04-review";
+  const input = {
+    tenantId, sourceSystem, sourceSnapshot: "m04-review", extractorVersion: "fixture",
+    transformerVersion: "fixture", dictionaryVersion: "fixture", scope: "finance",
+    columns: [], tables: [], manifest: {},
+    m04Projection: {
+      inventory, manifest: Object.fromEntries(sources.map((table) => [table, table === "bancos" ? 1 : 0])),
+      rows: Object.fromEntries(sources.map((table) => [table, table === "bancos"
+        ? [{ sourceKey: "bank-review", row: { bc_id: "bank-review", bc_saldo: "1,00" } }] : []])),
+    },
+  } satisfies RunLegacyImportInput;
+  const prove: M04ProveSource = () => ({});
+  const repository = new PrismaLegacyImportRepository(role.client, undefined, undefined, undefined, undefined, undefined, prove);
+  const prepared = prepareM04Archive(tenantId, sourceSystem, input, input.m04Projection, prove);
+  const [unit] = prepared.units;
+  assert.ok(unit);
+  const [entry] = unit;
+  assert.ok(entry);
+  const m14 = await repository.createBatch(tenantId, { ...input, sourceSnapshot: "m14-review" });
+  const identity = {
+    ...where, source_table: entry.record.sourceTable,
+    source_key_ref: legacyIssueKeyRef(sourceSystem, entry.record.sourceTable, entry.record.sourceKey),
+    issue_code: "UNKNOWN_CODE",
+  };
+  const m14Issue = await admin.legacyImportIssue.create({ data: {
+    ...identity, import_batch_id: m14.id, severity: "blocking", reason: "Motivo sintético anterior do M14",
+  } });
+  const runner = new LegacyImportBatchRunner(repository);
+  const first = await runner.run(input);
+  assert.equal(first.state, "done");
+  assert.equal(first.rows_held, 1n);
+  const firstIssues = await admin.legacyImportIssue.findMany({ where: identity, orderBy: { id: "asc" } });
+  assert.equal(firstIssues.length, 2);
+  assert.deepEqual(firstIssues.find(({ id }) => id === m14Issue.id), m14Issue);
+  const m04Issue = firstIssues.find(({ import_batch_id }) => import_batch_id === first.id);
+  assert.ok(m04Issue);
+  assert.deepEqual([m04Issue.severity, m04Issue.state, m04Issue.reason], ["review", "open", "m04_campo_estrutural_preenchido"]);
+  const second = await runner.run({ ...input, sourceSnapshot: "m04-review-replay" });
+  assert.notEqual(second.id, first.id);
+  assert.equal(second.state, "done");
+  assert.equal(second.rows_held, 1n);
+  assert.deepEqual(await admin.legacyImportIssue.findMany({ where: identity, orderBy: { id: "asc" } }), firstIssues);
+  assert.equal(await admin.historicalRecord.count({ where }), 1);
+
+  const malformed = {
+    ...input.m04Projection,
+    reconciliation: true as const,
+    rows: { ...input.m04Projection.rows, bancos: [{ sourceKey: "bank-unknown", row: {
+      bc_id: "bank-unknown", bc_descricao: "Banco de ensaio", campo_desconhecido: "dado-sintetico",
+    } }] },
+  };
+  const unknownHolds = () => admin.legacyImportIssue.findMany({
+    where: { ...where, source_table: "m04fin__bancos", reason: "m04_campo_desconhecido", state: "open" },
+  });
+  for (const sourceSnapshot of ["m04-unknown-first", "m04-unknown-replay"]) {
+    await assert.rejects(runner.run({ ...input, sourceSnapshot, m04Projection: malformed }),
+      { message: "legacy_import_blocking_issues_open" });
+    const batch = await admin.legacyImportBatch.findFirstOrThrow({ where: { ...where, source_snapshot: sourceSnapshot } });
+    assert.equal(batch.state, "failed");
+    assert.equal(batch.rows_held, 1n);
+    assert.equal(m04CheckpointOf(batch.checkpoint)?.nextUnitIndex, 1);
+    assert.equal(m04CheckpointOf(batch.checkpoint)?.heldExisting, sourceSnapshot === "m04-unknown-first" ? 0 : 1);
+    const waits = await unknownHolds();
+    assert.equal(waits.length, 1);
+    assert.deepEqual([waits[0]?.issue_code, waits[0]?.severity], ["UNKNOWN_CODE", "blocking"]);
+    const originalBatch = await admin.legacyImportBatch.findFirstOrThrow({
+      where: { ...where, source_snapshot: "m04-unknown-first" },
+    });
+    assert.equal(waits[0]?.import_batch_id, originalBatch.id);
+  }
+  const withoutRow = {
+    ...malformed, rows: { ...malformed.rows, bancos: [] }, manifest: { ...malformed.manifest, bancos: 0 },
+  };
+  await assert.rejects(runner.run({ ...input, sourceSnapshot: "m04-unknown-gone", m04Projection: withoutRow }),
+    { message: "legacy_import_blocking_issues_open" });
+  const blockedBatch = await admin.legacyImportBatch.findFirstOrThrow({
+    where: { ...where, source_snapshot: "m04-unknown-gone" },
+  });
+  assert.equal(blockedBatch.state, "failed");
+  assert.equal(blockedBatch.rows_held, 0n);
+  const report = await admin.legacyReconciliationResult.findMany({
+    where: { ...where, import_batch_id: blockedBatch.id }, orderBy: { dimension: "asc" },
+  });
+  assert.deepEqual(report.map(({ dimension, status }) => [dimension, status]), [
+    ["money", "blocked"], ["parity", "blocked"],
+  ]);
+  assert.deepEqual((report[1]?.result as { data: { retentions: unknown } }).data.retentions,
+    [{ reason: "campo_desconhecido", count: 1 }]);
+  const [open] = await unknownHolds();
+  assert.ok(open);
+  const resolver = await admin.user.create({ data: {
+    ...where, name: "Revisor sintético", email: `${randomUUID()}@example.invalid`,
+  } });
+  await admin.legacyImportIssue.update({
+    where: { tenant_id_id: { ...where, id: open.id } },
+    data: { state: "resolved", resolution_note: "Campo conferido no cenário sintético.", resolved_by: resolver.id, resolved_at: new Date() },
+  });
+  const resumed = await runner.run({
+    ...input, sourceSnapshot: "m04-unknown-gone", existingBatchId: blockedBatch.id, m04Projection: withoutRow,
+  });
+  assert.equal(resumed.state, "done");
+  const revisedReport = await admin.legacyReconciliationResult.findMany({
+    where: { ...where, import_batch_id: blockedBatch.id }, orderBy: { dimension: "asc" },
+  });
+  assert.deepEqual(revisedReport.map(({ id }) => id), report.map(({ id }) => id));
+  assert.notEqual(revisedReport[1]?.integrity_sha256, report[1]?.integrity_sha256);
+  assert.deepEqual((revisedReport[1]?.result as { data: { retentions?: unknown } }).data.retentions ?? [], []);
+  await assert.rejects(runner.run({ ...input, sourceSnapshot: "m04-unknown-reopened", m04Projection: malformed }),
+    { message: "legacy_import_blocking_issues_open" });
+  const reopened = await unknownHolds();
+  assert.equal(reopened.length, 1);
+  assert.notEqual(reopened[0]?.id, open.id);
+  const revisions = await admin.historicalRecord.findMany({ where: { ...where, source_table: "m04fin__bancos" } });
+  assert.equal(revisions.length, 2);
+  assert.equal(revisions.some(({ payload }) => (payload as Record<string, unknown>).bc_descricao === "Banco de ensaio"), true);
+  assert.doesNotMatch(JSON.stringify(revisions), /campo_desconhecido|dado-sintetico/);
 });

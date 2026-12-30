@@ -113,7 +113,10 @@ export function AppShell() {
     "/approvals": { value: pendingApprovals, unit: "pendentes", unitOne: "pendente" },
   };
 
-  const menuPath = location.pathname === "/dispatch/console" ? "/operations/dispatches" : location.pathname;
+  // Telas sem item próprio no menu acendem o item de onde se chega a elas.
+  const menuPath = location.pathname === "/dispatch/console" ? "/operations/dispatches"
+    : /^\/legacy-import\/batches\/[^/]+\/reconciliation\/?$/.test(location.pathname) ? "/legacy-archive"
+      : location.pathname;
 
   return (
     <TextSizeFrame textSize={textSize} listDensity={listDensity}>

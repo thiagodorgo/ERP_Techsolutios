@@ -162,6 +162,7 @@ const MySubscriptionPage = lazy(() => import("./modules/settings/subscription/My
 const LegacyArchivePage = lazy(() => import("./modules/legacy-archive/pages/LegacyArchivePage").then((m) => ({ default: m.LegacyArchivePage })));
 const LegacyHoldsPage = lazy(() => import("./modules/legacy-archive/pages/LegacyHoldsPage").then((m) => ({ default: m.LegacyHoldsPage })));
 const LegacyRollbackPage = lazy(() => import("./modules/legacy-rollback/LegacyRollbackPage").then((m) => ({ default: m.LegacyRollbackPage })));
+const LegacyReconciliationPage = lazy(() => import("./modules/legacy-archive/pages/LegacyReconciliationPage").then((m) => ({ default: m.LegacyReconciliationPage })));
 const LegacyReactivationPage = lazy(() => import("./modules/legacy-reactivation/LegacyReactivationPage").then((m) => ({ default: m.LegacyReactivationPage })));
 
 const PlatformCloudBillingPage = lazy(() =>
@@ -1290,6 +1291,7 @@ export function App() {
                 </PermissionGuard>
               }
             />
+            <Route path="/legacy-import/batches/:batchId/reconciliation" element={<LegacyReconciliationPage />} />
             <Route
               path="/work-orders"
               element={

@@ -46,6 +46,8 @@ export type LegacyM04ProjectionInput = Omit<
   /** Habilita bancos, pessoas e auto_socorro com prova de origem no executor M04. */
   readonly financialAccountsAndParties?: true;
   readonly financialMoney?: true;
+  /** Solicita a conferência técnica junto do fechamento do lote. */
+  readonly reconciliation?: true;
 };
 
 export type LegacyImportBatchIdentity = {
@@ -138,6 +140,7 @@ export type ResumeLegacyImportBatchInput = LegacyImportBatchIdentity & {
   readonly m08LinkPassRan?: boolean;
   readonly actorUserId?: string | null;
   readonly finishedAt?: Date | null;
+  readonly m04Reconciliation?: M04ArchiveProjectionInput;
 };
 
 export type PutLegacyRecordMapInput = {
@@ -411,6 +414,7 @@ export interface LegacyImportRepository {
     sourceKey: string,
   ): Promise<readonly LegacyRecordMap[]>;
   countOpenBlockingIssues(tenantId: string, batchId: string, sourceSnapshot?: string): Promise<number>;
+  countOpenM04BlockingHolds?(tenantId: string): Promise<number>;
   /** Lê o acervo e as esperas confirmados para fechar um lote recortado, inclusive na retomada. */
   readYardArchiveOutcomes?(
     tenantId: string,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "../../providers/AuthProvider";
 import { useTenantContext } from "../../providers/TenantProvider";
@@ -24,19 +24,27 @@ export function useLegacyHolds(filter: LegacyHoldsFilter = {}) {
   );
 
   const [data, setData] = useState<LegacyHoldsData>(() => emptyLegacyHoldsData("mock"));
+  const [dataContext, setDataContext] = useState<LegacyArchiveApiContext>();
+  const request = useRef(0);
   const [loading, setLoading] = useState(false);
   const issueCode = filter.issueCode;
 
   const refresh = useCallback(async (background = false) => {
     if (!context.tenantId) return;
+    const id = ++request.current;
     if (!background) setLoading(true);
-    setData(await listLegacyImportIssues(context, issueCode ? { issueCode } : {}));
-    setLoading(false);
+    const result = await listLegacyImportIssues(context, issueCode ? { issueCode } : {});
+    if (id === request.current) {
+      setData(result);
+      setDataContext(context);
+      setLoading(false);
+    }
   }, [context, issueCode]);
 
   useEffect(() => {
     void refresh();
+    return () => { request.current++; };
   }, [refresh]);
 
-  return { data, loading, refresh, context };
+  return { data, loading, refresh, context, matchingOrganization: dataContext === context };
 }

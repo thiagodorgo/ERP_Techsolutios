@@ -20,6 +20,7 @@ export function LegacyHoldDetail({
   onOpenArchive,
   canOpenArchive,
   renderAudit,
+  renderReconciliation,
 }: {
   readonly issue: LegacyImportIssue;
   readonly canResolve: boolean;
@@ -28,6 +29,7 @@ export function LegacyHoldDetail({
   readonly canOpenArchive?: (issue: LegacyImportIssue) => boolean;
   /** Ligação para a auditoria de quem decidiu; a página só a passa a quem pode ver auditoria. */
   readonly renderAudit?: (issue: LegacyImportIssue) => ReactNode;
+  readonly renderReconciliation?: (issue: LegacyImportIssue) => ReactNode;
 }) {
   const archiveLinkAvailable =
     onOpenArchive !== undefined && canOpenArchive !== undefined && issue.archiveRecordId !== null && canOpenArchive(issue);
@@ -46,8 +48,9 @@ export function LegacyHoldDetail({
           {issue.state !== "open" && renderAudit ? <DetailProp label="Auditoria">{renderAudit(issue)}</DetailProp> : null}
         </div>
       </div>
-      {archiveLinkAvailable || (issue.state === "open" && canResolve) ? (
+      {archiveLinkAvailable || (issue.state === "open" && canResolve) || renderReconciliation ? (
         <div className="work-orders-actions">
+          {renderReconciliation?.(issue)}
           {archiveLinkAvailable ? (
             <Button type="button" variant="ghost" onClick={() => onOpenArchive?.(issue)}>
               Abrir no arquivo
@@ -80,6 +83,7 @@ export function LegacyHoldsTable({
   onOpenArchive,
   canOpenArchive,
   renderAudit,
+  renderReconciliation,
 }: {
   readonly issues: readonly LegacyImportIssue[];
   readonly expandedId: string | null;
@@ -90,6 +94,7 @@ export function LegacyHoldsTable({
   readonly onOpenArchive?: (issue: LegacyImportIssue) => void;
   readonly canOpenArchive?: (issue: LegacyImportIssue) => boolean;
   readonly renderAudit?: (issue: LegacyImportIssue) => ReactNode;
+  readonly renderReconciliation?: (issue: LegacyImportIssue) => ReactNode;
 }) {
   const columns: DenseColumn<LegacyImportIssue>[] = [
     { key: "sourceTable", header: "Origem", render: (issue) => <strong>{issue.sourceTable}</strong> },
@@ -130,7 +135,8 @@ export function LegacyHoldsTable({
       onRowClick={onToggle}
       expandedKey={expandedId}
       renderDetail={(issue) => (
-        <LegacyHoldDetail issue={issue} canResolve={canResolve(issue)} onDecide={onDecide} onOpenArchive={onOpenArchive} canOpenArchive={canOpenArchive} renderAudit={renderAudit} />
+        <LegacyHoldDetail issue={issue} canResolve={canResolve(issue)} onDecide={onDecide} onOpenArchive={onOpenArchive}
+          canOpenArchive={canOpenArchive} renderAudit={renderAudit} renderReconciliation={renderReconciliation} />
       )}
       cellTitle={(issue, columnKey) => (columnKey === "issueCode" ? (issue.sourceTable === "veiculos" ? legacyHoldReasonLabel(issue.reason) : issue.reason) : undefined)}
     />

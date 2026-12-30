@@ -23,6 +23,7 @@ export type M04ReconciliationMoneyEffect = {
   readonly process?: string;
   readonly yard?: string;
   readonly branch?: string;
+  readonly direction?: string;
   readonly cents: string;
 };
 
@@ -65,6 +66,10 @@ export type LegacyMoneyExplanation = {
 };
 
 export const LEGACY_RECONCILIATION_M06_VERSION = "legacy_reconciliation_m06@1";
+export const LEGACY_RECONCILIATION_M04_VERSION = "m04_reconciliation@1";
+export type PersistableLegacyReconciliationReport = LegacyReconciliationReport | (
+  ReturnType<typeof import("./reconciliation.engine.js").reconcileM04Report> & { readonly batchId: string }
+);
 export const LEGACY_COMBINED_RECONCILIATION_VERSIONS = ["legacy_reconciliation@1", LEGACY_RECONCILIATION_M06_VERSION] as const;
 export type LegacyReconciliationVersion = "legacy_reconciliation@1" | "legacy_reconciliation@2" | typeof LEGACY_RECONCILIATION_M06_VERSION;
 
