@@ -481,7 +481,7 @@ export function ProcessosPage() {
     // A entrega vem logo depois da identificação e fica visível qualquer que seja a escolha de colunas do usuário.
     const [vehicle, ...others] = chosen.filter((column) => !AWAITING_RECEIPT_REPLACED_COLUMNS.has(column.key));
     return [{ ...vehicle!, width: "108px" }, ...DELIVERY_COLUMNS, ...others];
-  }, [allColumns, visibleColumns, canReadFiscal, awaitingReceipt]);
+  }, [allColumns, visibleColumns, canReadFiscal, awaitingReceipt, compactTable]);
 
   const toggleSort = useCallback((key: string) => {
     if (!PROCESS_SORT_FIELD_BY_COLUMN[key]) return;
