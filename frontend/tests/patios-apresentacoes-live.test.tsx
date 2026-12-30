@@ -64,8 +64,21 @@ const rowsIn = (container: MiniDomNode) => elements(container, (el) => el.localN
 async function click(element: MiniDomElement | undefined) { assert.ok(element); const handler = propsOf(element).onClick as (() => void) | undefined; assert.equal(typeof handler, "function"); await act(async () => handler!()); await settle(); }
 const locationSearch = (container: MiniDomNode) => text(elements(container, (el) => el.getAttribute("data-testid") === "location")[0]);
 
-test("blocos: os cinco números são o total de cada leitura e só sai GET da rota de apresentações", async () => {
-  const mounted = await mount(); try { assert.equal(calls.length, 6, `chamadas=${calls.length}; tela=${text(mounted.container)}`); for (const [label, value] of [["Apresentação vencida", "6"], ["No prazo", "21"], ["Vencidas sem notificação", "3"], ["Apresentados", "148"], ["Anuladas", "4"]]) { const card = button(mounted.container, label); assert.ok(card, label); assert.ok(text(card).includes(value), `${label}: ${text(card)}`); } for (const call of calls) assert.equal(call.pathname, "/api/v1/impound-presentations"); } finally { await mounted.unmount(); }
+test("blocos e situações usam os cinco totais da rota de apresentações", async () => {
+  const mounted = await mount();
+  try {
+    assert.equal(calls.length, 6, `chamadas=${calls.length}; tela=${text(mounted.container)}`);
+    for (const [label, value] of [["Apresentação vencida", "6"], ["No prazo", "21"], ["Vencidas sem notificação", "3"], ["Apresentados", "148"]]) {
+      const card = button(mounted.container, label);
+      assert.ok(card, label);
+      assert.ok(text(card).includes(value), `${label}: ${text(card)}`);
+    }
+    const annulled = elements(mounted.container, (el) => el.localName === "option" && el.getAttribute("value") === "anuladas")[0];
+    assert.equal(text(annulled), "Anuladas (4)");
+    for (const call of calls) assert.equal(call.pathname, "/api/v1/impound-presentations");
+  } finally {
+    await mounted.unmount();
+  }
 });
 
 test("bloco: clique filtra, marca aria-pressed, mostra o chip e o X limpa o filtro", async () => {

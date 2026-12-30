@@ -1,10 +1,10 @@
-import { AlarmClock, BellRing, CalendarClock, CheckCircle2, XCircle, type LucideIcon } from "lucide-react";
+import { AlarmClock, BellRing, CalendarClock, CheckCircle2, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { DenseTable } from "../../../../components/dense-list/DenseTable";
 import { ProportionBars } from "../../../../components/charts";
 import type { DenseColumn } from "../../../../components/dense-list/types";
 import { KpiStatCard, PageHeader, StatePanel, StatePanelAction, StaleDataBanner, StatusPill, TablePager } from "../../../../components/patterns";
-import { formatInstantDate, monthLabel, presentationDueLabel, presentationNotificationLabel, presentationVehicleLabel, presentationState, presentationStateTone, STATE_LABELS, TARGET_LABELS } from "../presentations.adapter";
+import { formatInstantDate, monthLabel, presentationDueLabel, presentationNotificationLabel, presentationVehicleLabel, presentationState, presentationStateTone, readTarget, STATE_LABELS, TARGET_LABELS } from "../presentations.adapter";
 import type { LoadStatus, PresentationCounts, PresentationItem, PresentationList, PresentationTarget } from "../presentations.types";
 
 export type ApresentacoesViewModel = {
@@ -78,10 +78,15 @@ export function ApresentacoesView({ model }: { readonly model: ApresentacoesView
           <div className="pat-table__subtitle">Ordenada pelo prazo</div>
         </div>
         {model.status !== "forbidden" ? (
-          <button type="button" className="pat-btn" aria-pressed={model.target === "anuladas"}
-            onClick={() => model.onTarget(model.target === "anuladas" ? null : "anuladas")}>
-            <XCircle size={14} aria-hidden="true" /> Anuladas: {model.counts.anuladas}
-          </button>
+          <label style={{ display: "flex", gap: "var(--space-8)", alignItems: "center" }}>
+            <span>Situação</span>
+            <select className="ui-input" value={model.target ?? ""} onChange={(event) => model.onTarget(readTarget(event.target.value))}>
+              <option value="">Todas</option>
+              {Object.entries(TARGET_LABELS).map(([key, label]) => (
+                <option value={key} key={key}>{key === "anuladas" ? `${label} (${model.counts.anuladas})` : label}</option>
+              ))}
+            </select>
+          </label>
         ) : null}
       </div>
       {model.target ? <div className="pat-filtro-chip-bar"><span className="pat-filtro-chip">{`Filtro: ${TARGET_LABELS[model.target]}`}<button type="button" aria-label={`Remover o filtro ${TARGET_LABELS[model.target]}`} onClick={() => model.onTarget(null)}>✕</button></span></div> : null}

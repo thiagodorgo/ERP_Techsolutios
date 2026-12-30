@@ -190,21 +190,33 @@ function payoutTabs(archive: NonNullable<PayoutsContentProps["archive"]>) {
   return <Tabs tabs={[{ id: "atual", label: "Repasses" }, { id: "antigo", label: "Sistema antigo" }]} active={archive.active ? "antigo" : "atual"} onChange={archive.onSelect} />;
 }
 
+const PAYOUT_SITUATIONS = ["to_pay", "settled", "retained"] as const;
+
 function PayoutsList(props: PayoutsContentProps) {
   const { filters, list, status } = props;
   const filtered = Boolean(filters.view || filters.yardId || filters.plate || filters.month);
   const first = list ? (list.page - 1) * list.pageSize : 0;
   return (
     <section className="pat-table" aria-label="Repasses">
-      <div className="pat-table__topbar">
+      <div className="pat-table__topbar" style={{ flexWrap: "wrap" }}>
         {props.archive ? payoutTabs(props.archive) : <div className="pat-table__title">Repasses</div>}
-        {props.summary ? (
-          <button type="button" className="pat-btn" aria-pressed={filters.view === "month_taxes"}
-            aria-label={`Impostos do mês: ${formatMoney(props.summary.monthTaxes.amount)}. Filtrar a lista`}
-            onClick={() => props.onFilters({ view: filters.view === "month_taxes" ? undefined : "month_taxes" })}>
-            <Landmark size={14} aria-hidden="true" /> Impostos do mês: {formatMoney(props.summary.monthTaxes.amount)}
-          </button>
-        ) : null}
+        <div style={{ display: "flex", gap: "var(--space-8)", alignItems: "center", flexWrap: "wrap" }}>
+          <label style={{ display: "flex", gap: "var(--space-8)", alignItems: "center" }}>
+            <span>Situação</span>
+            <select className="ui-input" value={PAYOUT_SITUATIONS.find((view) => view === filters.view) ?? ""}
+              onChange={(event) => props.onFilters({ view: PAYOUT_SITUATIONS.find((view) => view === event.target.value) })}>
+              <option value="">Todas</option>
+              {PAYOUT_SITUATIONS.map((view) => <option value={view} key={view}>{VIEW_LABEL[view]}</option>)}
+            </select>
+          </label>
+          {props.summary ? (
+            <button type="button" className="pat-btn" aria-pressed={filters.view === "month_taxes"}
+              aria-label={`Impostos do mês: ${formatMoney(props.summary.monthTaxes.amount)}. Filtrar a lista`}
+              onClick={() => props.onFilters({ view: filters.view === "month_taxes" ? undefined : "month_taxes" })}>
+              <Landmark size={14} aria-hidden="true" /> Impostos do mês: {formatMoney(props.summary.monthTaxes.amount)}
+            </button>
+          ) : null}
+        </div>
       </div>
       <ActiveFilterChips chips={activeChips(props)} />
       {status === "loading" ? <div className="pat-skel" data-state="loading"><Skeleton lines={8} /></div> : null}
