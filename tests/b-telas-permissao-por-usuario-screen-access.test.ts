@@ -420,7 +420,8 @@ test("G3 · diagnóstico, menu e autorização da rota web nas telas da organiza
       const target = { id: userId, tenantId, status: "active", roles: [role] } as User;
       const permissions = composeEffectiveScreenPermissions(resolvePermissionsForRoles(target.roles), modules, []);
       const access = new Set(permissions);
-      const menu = getMenuForCurrentUser({ userId, tenantId, roles: target.roles, permissions, enabledModules: modules });
+      const organizationWide = permissions.includes("legacy_import:read") || permissions.includes("authority_units:read");
+      const menu = getMenuForCurrentUser({ userId, tenantId, roles: target.roles, permissions, enabledModules: modules, organizationWide });
       const flatten = (items: readonly NavigationItem[]): NavigationItem[] =>
         items.flatMap((item) => [item, ...flatten(item.children ?? [])]);
       const flattenedMenu = flatten(menu);

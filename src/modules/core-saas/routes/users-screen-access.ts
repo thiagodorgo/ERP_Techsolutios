@@ -1,4 +1,5 @@
 import { env } from "../../../config/env.js";
+import { canReachWholeOrganization } from "../access-scope/user-target-reach.js";
 import {
   composeEffectiveScreenPermissions, getAllowedScreenIds, getUserScreenPresentation, SCREEN_ACCESS_CATALOG, SCREEN_ACCESS_CATALOG_VERSION,
 } from "../../navigation/screen-access.registry.js";
@@ -56,13 +57,14 @@ function menuIds(items: readonly NavigationItem[]): string[] {
   return items.flatMap(({ id, children }) => [id, ...menuIds(children ?? [])]);
 }
 
-function screenSnapshot(target: User, authorization: PersistentAuthorizationResult, modules: readonly string[]) {
+function screenSnapshot(target: User, authorization: PersistentAuthorizationResult, modules: readonly string[], organizationWide: boolean) {
   const permissions = composeEffectiveScreenPermissions(authorization.permissions, modules, authorization.deniedPermissions ?? []);
   return {
     permissions: new Set(permissions),
     openGates: new Set(getAllowedScreenIds(permissions)),
     menu: new Set(menuIds(getMenuForCurrentUser({
       userId: target.id, tenantId: target.tenantId, roles: authorization.roles, permissions, enabledModules: modules,
+      organizationWide,
     }))),
   };
 }
@@ -77,8 +79,11 @@ export async function readUserScreenAccess(service: ICoreSaasService, target: Us
   const currentGrants = enabledGrants(grants, new Date());
   const [standard, effective] = await resolveTarget(target, currentGrants);
   const state = effective.targetState ?? (target.status === "active" ? "active" : "inactive");
-  const profile = screenSnapshot(target, standard, enabledModules);
-  const result = screenSnapshot(target, effective, enabledModules);
+  const organizationWide = [standard, effective].some(({ permissions }) =>
+    permissions.includes("legacy_import:read") || permissions.includes("authority_units:read"))
+    && await canReachWholeOrganization(target.tenantId, target.id).catch(() => false);
+  const profile = screenSnapshot(target, standard, enabledModules, organizationWide);
+  const result = screenSnapshot(target, effective, enabledModules, organizationWide);
   const adjustments = indexScreenGrants(currentGrants);
 
   const screens = SCREEN_ACCESS_CATALOG.filter(({ id }) => !id.startsWith("platform.")).map((screen) => {

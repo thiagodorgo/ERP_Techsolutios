@@ -45,6 +45,11 @@ export async function resolveActorReach(input: {
   return reachOf(input.actorUserId, input.tenantId);
 }
 
+// Em memória, a trava de área não exige alcance gravado. No Prisma, o menu usa a mesma leitura da trava.
+export async function canReachWholeOrganization(tenantId: string, userId: string): Promise<boolean> {
+  return env.CORE_SAAS_PERSISTENCE !== "prisma" || (await reachOf(userId, tenantId)).organizationWide;
+}
+
 export async function resolveUserTargetReach(input: {
   readonly tenantId: string;
   readonly actorUserId: string;

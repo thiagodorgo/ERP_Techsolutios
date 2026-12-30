@@ -1272,7 +1272,13 @@ export function App() {
             />
             <Route
               path="/legacy-import/rollback"
-              element={<PermissionGuard permissions={["legacy_import:read"]}><LegacyRollbackPage /></PermissionGuard>}
+              element={
+                <GovernedMenuRouteGuard path="/legacy-import/rollback">
+                  <PermissionGuard permissions={["legacy_import:read"]}>
+                    <PermissionGuard permissions={["screen:tenant.legacyRollback"]}><LegacyRollbackPage /></PermissionGuard>
+                  </PermissionGuard>
+                </GovernedMenuRouteGuard>
+              }
             />
             <Route
               path="/legacy-import/holds"

@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-ad-legacy-rollback-screen",
+  "reason": "O acompanhamento exige área integral e a chave de tela, preservando os papéis que já leem a virada.",
+  "decisionRef": "B-LEG-M14-11",
+  "operations": [
+    {
+      "kind": "grant",
+      "role": "super_admin",
+      "permission": "screen:tenant.legacyRollback",
+      "after": "legacy_import:read"
+    },
+    {
+      "kind": "grant",
+      "role": "platform_admin",
+      "permission": "screen:tenant.legacyRollback",
+      "after": "legacy_import:read"
+    },
+    {
+      "kind": "grant",
+      "role": "tenant_admin",
+      "permission": "screen:tenant.legacyRollback",
+      "after": "legacy_import:read"
+    },
+    {
+      "kind": "grant",
+      "role": "finance",
+      "permission": "screen:tenant.legacyRollback",
+      "after": "legacy_import:read"
+    }
+  ]
+}

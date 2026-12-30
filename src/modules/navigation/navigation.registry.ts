@@ -137,6 +137,8 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     order: 148,
     status: "implemented",
     requiredPermissions: ["legacy_import:read"],
+    requiredScreenPermissions: ["screen:tenant.legacyRollback"],
+    requiredAccessScope: "ORGANIZATION",
     tenantOnly: true,
     relatedEndpoints: ["GET /api/v1/legacy-import/rollback/current"],
   },
