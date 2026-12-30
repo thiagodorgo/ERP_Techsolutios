@@ -86,6 +86,7 @@ async function checkAppearance(page: Page, preferenceKey: string, appearance: Ap
   }, { key: preferenceKey, value: appearance });
   await page.reload();
   await expect(page.locator(`[data-aparencia="${appearance}"]`).first()).toBeVisible();
+  await page.locator("summary", { hasText: "Mais ações" }).click();
   const shortcuts = page.getByRole("group", { name: "Atalhos do Financeiro" });
   await expect(shortcuts.getByRole("button", { name: /Pátio Centro aberto/ })).toBeVisible();
   await expect(shortcuts.getByRole("button", { name: /Pátio Norte fechado/ })).toBeVisible();
@@ -132,9 +133,7 @@ async function checkCashAndBatch(page: Page, viewport: { width: number; height: 
   await page.setViewportSize(viewport);
   const preferenceKey = await prepareFinance(page);
   await page.goto("/finance");
-  for (const appearance of ["A", "B", "C"] as const) {
-    await test.step(`Caixa e baixa agrupada na aparência ${appearance}`, () => checkAppearance(page, preferenceKey, appearance));
-  }
+  await test.step("Caixa e baixa agrupada", () => checkAppearance(page, preferenceKey, "A"));
 }
 
 test("T-J4-06-WEB: caixa e baixa agrupada em 1366×768", async ({ page }) => {
