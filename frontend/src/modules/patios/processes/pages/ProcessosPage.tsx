@@ -245,7 +245,7 @@ export function ProcessosPage() {
     if (result.source === "fallback") throw new Error(result.fallbackReason);
     return result.items.map((process) => ({
       id: process.id,
-      label: [getVehicleLabel(process), process.vehicleModel].filter(Boolean).join(" · "),
+      label: [getVehicleLabel(process), process.vehicleBrand, process.vehicleModel].filter(Boolean).join(" · "),
       open: () => navigate(`/patios/processos/${encodeURIComponent(process.id)}`, { state: { lista: listQuery ? `?${listQuery}` : "" } }),
     }));
   }, [context, filters, listQuery, navigate]);
@@ -710,7 +710,7 @@ export function ProcessosPage() {
         setFocus((current) => current?.key === "financed" ? null : { key: "financed", label: "Financiados", filters: financedSpecs.financed });
       }}
     />;
-  const personGapPanel = <Card title="Pessoas na lista" action={<Button type="button" size="sm" variant="ghost" onClick={() => { setPersonGap(null); void saveProcessFiltersPreference(context, null).catch(() => setPersonPreferenceError("Não foi possível limpar sua preferência.")); }}>Começar do zero</Button>}><div className="pat-kpi-row" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
+  const personGapPanel = <Card title="Pessoas na lista"><div className="pat-kpi-row" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
     <KpiStatCard icon={UserRoundX} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-warning)" value={formatCount(personGapCounts.missingOwner)} label="Sem proprietário" hint="clique para filtrar" pressed={personGap === "missing_owner"} onClick={() => setPersonGap((current) => current === "missing_owner" ? null : "missing_owner")} />
     <KpiStatCard icon={UserRoundX} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-warning)" value={formatCount(personGapCounts.ownerWithoutAddress)} label="Proprietário sem endereço" hint="clique para filtrar" pressed={personGap === "owner_missing_address"} onClick={() => setPersonGap((current) => current === "owner_missing_address" ? null : "owner_missing_address")} />
   </div></Card>;
