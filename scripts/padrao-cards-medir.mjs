@@ -68,6 +68,8 @@ export const ROTAS = [
   ["3D", "patios", "/patios/patios"],
   ["3D", "patio-detalhe", "/patios/patios/yard-centro", { lista: false }],
   ["3D", "processos", "/patios/processos"],
+  ["3D", "outros-destinos", "/patios/outros-destinos"],
+  ["3D", "ordens-judiciais", "/patios/ordens-judiciais"],
   ["3D", "perfis", "/patios/perfis"],
   ["3D", "painel", "/patios/painel", { lista: false }],
   ["3D", "remuneracoes", "/finance/commissions", { fechar: "Voltar" }],
@@ -125,6 +127,7 @@ function montarApi() {
   const b = dubles("padrao-ondas-onda1b.smoke.test.tsx");
   const reboques = dubles("reboques.smoke.test.tsx");
   const unidades = dubles("authority-units-console.test.tsx");
+  const saidas = dubles("processes.exit.test.tsx");
   const d = dubles("padrao-ondas-onda1d.smoke.test.tsx");
   const e = dubles("padrao-ondas-onda1e.smoke.test.tsx");
   const mm = dubles("cltelamanutmultas.smoke.test.tsx");
@@ -173,7 +176,7 @@ function montarApi() {
     joinedCount: 0, requestedAt: AT, receivedAt: AT, updatedAt: AT, authorityName: "Órgão Sintético", yardId: "y1", yardName: "Pátio Norte", workOrderId: `os-${n}`,
   }));
 
-  return (nome, caminho) => {
+  return (nome, caminho, params = new URLSearchParams()) => {
     const [, recurso, id] = caminho.split("/");
     switch (recurso) {
       case "teams": return lista(cad.teams);
@@ -185,7 +188,14 @@ function montarApi() {
       case "price-tables": return lista(valores.TABLES);
       case "tariffs": return lista(valores.TARIFFS);
       case "financial-institutions": return lista(cad.financeiras);
-      case "impound-processes": return { data: pf.PROCESSES, pagination: lista(pf.PROCESSES).pagination };
+      case "impound-processes": {
+        if (nome === "outros-destinos" || nome === "ordens-judiciais") {
+          if (caminho.endsWith("/exit-aggregates")) return saidas.AGGREGATES;
+          const rows = nome === "outros-destinos" ? saidas.OTHER_ROWS : saidas.JUDICIAL_ROWS;
+          return { data: params.get("limit") === "1" ? rows.slice(0, 1) : rows, pagination: { limit: 100, offset: 0, total: saidas.countTotal(params) } };
+        }
+        return { data: pf.PROCESSES, pagination: lista(pf.PROCESSES).pagination };
+      }
       case "jurisdiction-profiles": return { data: pf.PROFILES, pagination: lista(pf.PROFILES).pagination };
       case "patios": return data(nome === "patios" ? yards.SUMMARY : pf.SUMMARY);
       case "commissions": return caminho.includes("calculations") ? { items: pf.CALCULATIONS, pagination: lista(pf.CALCULATIONS).pagination } : data(pf.PAYEES);
@@ -439,7 +449,7 @@ async function main(filtros) {
               },
             };
           } else {
-            corpo = api(nome, caminho);
+            corpo = api(nome, caminho, new URL(route.request().url()).searchParams);
           }
         } catch (e) {
           erros.push(e.message);

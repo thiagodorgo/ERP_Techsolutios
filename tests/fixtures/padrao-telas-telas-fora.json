@@ -121,12 +121,6 @@
       "estado-antigo",
       "estilo-local"
     ],
-    "/patios/outros-destinos": [
-      "estilo-local"
-    ],
-    "/patios/ordens-judiciais": [
-      "estilo-local"
-    ],
     "/patios/pedidos": [
       "estilo-local"
     ],
@@ -298,8 +292,6 @@
     "/patios/conferencia-vistorias": 11,
     "/patios/processos/:processId": 219,
     "/patios/caixa": 5,
-    "/patios/outros-destinos": 7,
-    "/patios/ordens-judiciais": 7,
     "/patios/pedidos": 3,
     "/patios/notificacoes": 11,
     "/patios/apresentacoes": 18,

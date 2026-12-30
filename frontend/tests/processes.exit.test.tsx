@@ -259,6 +259,7 @@ test("T-14a Outros destinos: a fila vai ao servidor, o total é o do servidor e 
   const { container, unmount } = await mount("other");
   try {
     assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B");
+    assert.equal(elements(container, (el) => (el.getAttribute("class") ?? "").split(/\s+/).includes("pat-kpi")).length, 4, "até quatro indicadores na fila");
     // Toda consulta da tela leva a fila; nenhuma consulta sem ela.
     const lists = listCalls();
     assert.ok(lists.length >= 1, "a lista foi pedida");

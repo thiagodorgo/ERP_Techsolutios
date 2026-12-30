@@ -1,5 +1,5 @@
 import { Filter, Lock } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -39,10 +39,6 @@ import { useProcesses } from "../useProcesses";
 // total é o do servidor. A linha tem uma altura, sem botão, e abre o detalhe embaixo (D-PADRAO-BLOCOS-CLICAVEIS). A saída
 // não se registra aqui: ela nasce na ficha do processo ("Registrar saída").
 
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", marginBottom: 12 };
-const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
-const ellipsisStyle: CSSProperties = { display: "inline-block", maxWidth: "100%", overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis", verticalAlign: "bottom" };
-
 export const DESTINATION_OPTIONS: readonly { readonly value: ProcessExitDestinationType; readonly label: string }[] = [
   { value: "AUTHORITY", label: "Órgão público" },
   { value: "SAME_TENANT_YARD", label: "Outro pátio da organização" },
@@ -75,21 +71,21 @@ function vehicleText(process: ProcessListItem): string {
 /** O que a linha mostra no destino: furto protegido com cadeado; os demais com o rótulo do servidor. */
 function DestinationCell({ process }: { readonly process: ProcessListItem }) {
   const exit = process.exit;
-  if (!exit) return <span style={mutedStyle}>—</span>;
+  if (!exit) return <span className="pat-processes-style-4ea6d59d">—</span>;
   if (exit.kind !== "JUDICIAL" && exit.destinationType === null) {
     return (
-      <span style={{ ...ellipsisStyle, color: "var(--text-secondary)" }} title="O destino desta saída é protegido. Quem tem permissão vê na ficha do processo.">
+      <span className="pat-processes-style-2c22f4b1" title="O destino desta saída é protegido. Quem tem permissão vê na ficha do processo.">
         <Lock size={12} aria-hidden="true" /> {exit.destinationLabel}
       </span>
     );
   }
   return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 6, maxWidth: "100%", overflow: "hidden" }} title={exit.destinationLabel}>
+    <span className="pat-processes-style-095bb552" title={exit.destinationLabel}>
       {pillFor(process)}
       {exit.kind === "JUDICIAL" && process.termIssued !== true ? (
         <StatusPill label="Termo a imprimir" fg="var(--color-status-warning)" bg="color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))" sm />
       ) : null}
-      <span style={ellipsisStyle}>{exit.destinationLabel}</span>
+      <span className="pat-processes-style-24cd289a">{exit.destinationLabel}</span>
     </span>
   );
 }
@@ -197,7 +193,7 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
       key: "vehicle",
       header: "Veículo",
       width: 160,
-      render: (process) => <span style={ellipsisStyle} title={vehicleText(process)}>{vehicleText(process)}</span>,
+      render: (process) => <span className="pat-processes-style-24cd289a" title={vehicleText(process)}>{vehicleText(process)}</span>,
     };
     const exitDate: DenseColumn<ProcessListItem> = {
       key: "exitAt",
@@ -205,7 +201,7 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
       tabular: true,
       width: 100,
       render: (process) =>
-        process.exit ? <span title={formatDateTime(process.exit.exitAt)}>{formatDate(process.exit.exitAt)}</span> : <span style={mutedStyle}>—</span>,
+        process.exit ? <span title={formatDateTime(process.exit.exitAt)}>{formatDate(process.exit.exitAt)}</span> : <span className="pat-processes-style-4ea6d59d">—</span>,
     };
     const days: DenseColumn<ProcessListItem> = {
       key: "days",
@@ -215,7 +211,7 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
       width: 64,
       render: (process) => {
         const value = daysUntilExit(process.enteredAt, process.exit?.exitAt);
-        return value === null ? <span style={mutedStyle}>—</span> : <span title="Dias no pátio, da entrada à saída">{value}</span>;
+        return value === null ? <span className="pat-processes-style-4ea6d59d">—</span> : <span title="Dias no pátio, da entrada à saída">{value}</span>;
       },
     };
     const chassis: DenseColumn<ProcessListItem> = {
@@ -224,9 +220,9 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
       width: 170,
       render: (process) =>
         process.vehicleChassis ? (
-          <span style={ellipsisStyle} title={process.vehicleChassis}>{process.vehicleChassis}</span>
+          <span className="pat-processes-style-24cd289a" title={process.vehicleChassis}>{process.vehicleChassis}</span>
         ) : (
-          <span style={mutedStyle}>—</span>
+          <span className="pat-processes-style-4ea6d59d">—</span>
         ),
     };
     const removalDocument: DenseColumn<ProcessListItem> = {
@@ -235,9 +231,9 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
       width: 160,
       render: (process) =>
         process.removalDocumentNumber ? (
-          <span style={ellipsisStyle} title={process.removalDocumentNumber}>{process.removalDocumentNumber}</span>
+          <span className="pat-processes-style-24cd289a" title={process.removalDocumentNumber}>{process.removalDocumentNumber}</span>
         ) : (
-          <span style={mutedStyle}>—</span>
+          <span className="pat-processes-style-4ea6d59d">—</span>
         ),
     };
     // A ordem da grade é a do array; o seletor só decide quais aparecem (as travadas sempre).
@@ -257,7 +253,7 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
           key: "reason",
           header: "Motivo",
           render: (process) =>
-            process.exit?.reason ? <span style={ellipsisStyle} title={process.exit.reason}>{process.exit.reason}</span> : <span style={mutedStyle}>—</span>,
+            process.exit?.reason ? <span className="pat-processes-style-24cd289a" title={process.exit.reason}>{process.exit.reason}</span> : <span className="pat-processes-style-4ea6d59d">—</span>,
         },
         exitDate,
         days,
@@ -267,7 +263,7 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
           width: 140,
           render: (process) => {
             const name = process.yardId ? yardNameById.get(process.yardId) ?? "Pátio" : null;
-            return name ? <span style={ellipsisStyle} title={name}>{name}</span> : <span style={mutedStyle}>—</span>;
+            return name ? <span className="pat-processes-style-24cd289a" title={name}>{name}</span> : <span className="pat-processes-style-4ea6d59d">—</span>;
           },
         },
       ]);
@@ -283,9 +279,9 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
         width: 210,
         render: (process) =>
           process.exit?.courtCaseNumber ? (
-            <span style={ellipsisStyle} title={process.exit.courtCaseNumber}>{process.exit.courtCaseNumber}</span>
+            <span className="pat-processes-style-24cd289a" title={process.exit.courtCaseNumber}>{process.exit.courtCaseNumber}</span>
           ) : (
-            <span style={mutedStyle}>—</span>
+            <span className="pat-processes-style-4ea6d59d">—</span>
           ),
       },
       exitDate,
@@ -374,7 +370,7 @@ export function ExitQueueScreen({ queue }: { readonly queue: ExitQueue }) {
   );
 
   const advancedFilters = filtersOpen ? (
-    <div id={filterId} className="pat-an-card" role="group" aria-label="Período da saída" style={filterRowStyle}>
+    <div id={filterId} className="pat-an-card pat-processes-style-eb52ea6c" role="group" aria-label="Período da saída" >
       <Input type="date" label="Saída (de)" value={periodStart} onChange={(event) => { setFocus(null); setPeriodStart(event.target.value); }} />
       <Input type="date" label="Saída (até)" value={periodEnd} onChange={(event) => { setFocus(null); setPeriodEnd(event.target.value); }} />
       <Button
@@ -483,7 +479,7 @@ function ExitRowDetail({ process, queue, yardName }: { readonly process: Process
             {isProtected ? (
               <>
                 {field("Data da saída", exit ? formatDateTime(exit.exitAt) : "—")}
-                <p className="pat-ab-detail-note" style={{ margin: 0 }}>
+                <p className="pat-ab-detail-note pat-processes-style-02419cff" >
                   <Lock size={12} aria-hidden="true" /> O destino e o motivo desta saída são protegidos. Quem tem permissão vê na ficha do processo.
                 </p>
               </>

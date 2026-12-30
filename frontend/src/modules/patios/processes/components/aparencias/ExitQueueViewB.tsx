@@ -44,10 +44,10 @@ export const analyticNoteStyle = { margin: 0, fontSize: 12, color: "var(--text-s
 
 /** O que um cartão analítico mostra quando os agregados não chegaram (carregando, sem permissão, erro ou sem servidor). */
 export function AggregatesFallback({ load }: { readonly load: ExitAggregatesLoad }) {
-  if (load.status === "loading") return <p style={analyticNoteStyle} aria-busy="true">Carregando…</p>;
-  if (load.status === "forbidden") return <p style={analyticNoteStyle}>Acesso não permitido.</p>;
-  if (load.status === "error") return <p style={analyticNoteStyle}>Não foi possível carregar os números do servidor.</p>;
-  return <p style={analyticNoteStyle}>{NO_SERVER_DATA}</p>;
+  if (load.status === "loading") return <p className="pat-processes-style-bda8d554" aria-busy="true">Carregando…</p>;
+  if (load.status === "forbidden") return <p className="pat-processes-style-bda8d554">Acesso não permitido.</p>;
+  if (load.status === "error") return <p className="pat-processes-style-bda8d554">Não foi possível carregar os números do servidor.</p>;
+  return <p className="pat-processes-style-bda8d554">{NO_SERVER_DATA}</p>;
 }
 
 /** Foco que vale no MESMO período dos agregados: o número da barra é o total da lista depois do clique. */
@@ -80,16 +80,16 @@ export function ExitQueueViewB(props: ExitQueueViewProps) {
         <>
           <ListBanners error={null} stale={props.stale} lastUpdatedAt={props.lastUpdatedAt} denied={false} onRetry={props.onRetry} noun={EXIT_QUEUE_COPY[queue].noun} />
           <ExitIndicatorRow queue={queue} indicators={indicators} counts={counts} focus={focus} onFocus={onFocus} onClearFocus={onClearFocus} today={today} disabled={Boolean(error)} />
-          <p style={{ margin: "-4px 0 12px", fontSize: 12, color: "var(--text-secondary)" }}>
+          <p className="pat-processes-style-9ed9878f">
             Tendência: <strong>{trendText ?? NO_SERVER_DATA}</strong>
           </p>
           <ExitRetry queue={queue} error={error} onRetry={props.onRetry} />
 
-          <div className={isOther ? undefined : "graficos-tres"} style={isOther ? { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12, marginBottom: 14 } : undefined}>
-            <section style={analyticCardStyle} aria-label={isOther ? "Saídas por mês" : "Ordens por mês"} data-grafico="saidas-por-mes">
-              <h3 style={analyticTitleStyle}>
+          <div className={isOther ? "pat-exit-queue-charts" : "graficos-tres"}>
+            <section className="pat-processes-style-ed6f4287" aria-label={isOther ? "Saídas por mês" : "Ordens por mês"} data-grafico="saidas-por-mes">
+              <h3 className="pat-processes-style-80adcb91">
                 {isOther ? "Saídas por mês" : "Ordens por mês"}
-                <small style={analyticSmallStyle}>últimos 6 meses</small>
+                <small className="pat-processes-style-d637c8f2">últimos 6 meses</small>
               </h3>
               {aggregates ? (
                 <ColumnBars
@@ -121,14 +121,14 @@ export function ExitQueueViewB(props: ExitQueueViewProps) {
                 <AggregatesFallback load={load} />
               )}
               {aggregates && isOther ? (
-                <p style={{ ...analyticNoteStyle, marginTop: 6 }}>Verde: outro destino · vermelho: ordem judicial.</p>
+                <p className="pat-processes-style-aa7cdf35">Verde: outro destino · vermelho: ordem judicial.</p>
               ) : null}
             </section>
 
             {isOther ? (
-              <section style={analyticCardStyle} aria-label="Para onde foram" data-grafico="para-onde-foram">
-                <h3 style={analyticTitleStyle}>
-                  Para onde foram<small style={analyticSmallStyle}>no período dos últimos 6 meses</small>
+              <section className="pat-processes-style-ed6f4287" aria-label="Para onde foram" data-grafico="para-onde-foram">
+                <h3 className="pat-processes-style-80adcb91">
+                  Para onde foram<small className="pat-processes-style-d637c8f2">no período dos últimos 6 meses</small>
                 </h3>
                 {aggregates ? (
                   <ProportionBars
@@ -152,13 +152,13 @@ export function ExitQueueViewB(props: ExitQueueViewProps) {
                 )}
               </section>
             ) : (
-              <section style={analyticCardStyle} aria-label="Por vara" data-grafico="por-vara">
-                <h3 style={analyticTitleStyle}>
-                  Por vara<small style={analyticSmallStyle}>no período dos últimos 6 meses</small>
+              <section className="pat-processes-style-ed6f4287" aria-label="Por vara" data-grafico="por-vara">
+                <h3 className="pat-processes-style-80adcb91">
+                  Por vara<small className="pat-processes-style-d637c8f2">no período dos últimos 6 meses</small>
                 </h3>
                 {aggregates ? (
                   aggregates.byCourt.length === 0 ? (
-                    <p style={analyticNoteStyle}>Nenhuma ordem no período.</p>
+                    <p className="pat-processes-style-bda8d554">Nenhuma ordem no período.</p>
                   ) : (
                     <ProportionBars
                       kind="list"
@@ -178,10 +178,10 @@ export function ExitQueueViewB(props: ExitQueueViewProps) {
               </section>
             )}
 
-            <section style={analyticCardStyle} aria-label={isOther ? "Dias no pátio até a saída" : "Dias no pátio até a ordem"} data-grafico="dias-no-patio">
-              <h3 style={analyticTitleStyle}>
+            <section className="pat-processes-style-ed6f4287" aria-label={isOther ? "Dias no pátio até a saída" : "Dias no pátio até a ordem"} data-grafico="dias-no-patio">
+              <h3 className="pat-processes-style-80adcb91">
                 {isOther ? "Dias no pátio até a saída" : "Dias no pátio até a ordem"}
-                <small style={analyticSmallStyle}>da entrada à saída</small>
+                <small className="pat-processes-style-d637c8f2">da entrada à saída</small>
               </h3>
               {aggregates ? (
                 <ColumnBars
@@ -206,13 +206,13 @@ export function ExitQueueViewB(props: ExitQueueViewProps) {
             </section>
 
             {isOther ? (
-              <section style={analyticCardStyle} aria-label="De onde saíram" data-grafico="de-onde-sairam">
-                <h3 style={analyticTitleStyle}>
-                  De onde saíram<small style={analyticSmallStyle}>pátio de origem</small>
+              <section className="pat-processes-style-ed6f4287" aria-label="De onde saíram" data-grafico="de-onde-sairam">
+                <h3 className="pat-processes-style-80adcb91">
+                  De onde saíram<small className="pat-processes-style-d637c8f2">pátio de origem</small>
                 </h3>
                 {aggregates ? (
                   aggregates.byYard.length === 0 ? (
-                    <p style={analyticNoteStyle}>Nenhuma saída no período.</p>
+                    <p className="pat-processes-style-bda8d554">Nenhuma saída no período.</p>
                   ) : (
                     <ProportionBars
                       ariaLabel="Saídas por pátio de origem — filtrar a lista pelo pátio"
