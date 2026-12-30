@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 
-import { createPrismaClient } from "../src/database/pg-connection.js";
+import { PrismaClient, type Prisma } from "@prisma/client";
+import { createPgAdapter, createPrismaClient } from "../src/database/pg-connection.js";
+import { withTenantRls } from "../src/database/rls.js";
 import { RlsPrismaChargeRepository } from "../src/modules/charging/charge-prisma.repository.js";
 import { ChargeService } from "../src/modules/charging/charge.service.js";
 import type { ChargeActorContext } from "../src/modules/charging/charge.types.js";
@@ -30,6 +32,8 @@ if (!url) {
   type Org = { tenantId: string; userId: string; yardId: string; profileId: string; batchId: string; actor: ChargeActorContext };
 
   let role: EphemeralRole;
+  let queueStatement: { readonly sql: string; readonly params: string } | undefined;
+  let captureQueueStatement = false;
   let own: Org;
   let charges: ChargeService;
   let service: LegacyBilledPeriodCheckService;
@@ -98,7 +102,18 @@ if (!url) {
 
   before(async () => {
     own = await createOrg();
-    role = await createEphemeralRole(admin, url, (roleUrl) => createPrismaClient(`${roleUrl}${roleUrl.includes("?") ? "&" : "?"}application_name=conferencia-lote`));
+    role = await createEphemeralRole(admin, url, (roleUrl) => {
+      const client = new PrismaClient({
+        adapter: createPgAdapter(`${roleUrl}${roleUrl.includes("?") ? "&" : "?"}application_name=conferencia-lote`),
+        log: [{ emit: "event", level: "query" }],
+      });
+      client.$on("query", (event) => {
+        if (captureQueueStatement && event.query.includes("WITH queue_rows AS MATERIALIZED")) {
+          queueStatement = { sql: event.query, params: event.params };
+        }
+      });
+      return client;
+    });
     charges = new ChargeService(new RlsPrismaChargeRepository(role.client), async () => ({ id: randomUUID(), unitPrice: 45, currency: "BRL" }) as never);
     service = buildService();
   });
@@ -397,6 +412,29 @@ if (!url) {
     for (const result of simultaneous) {
       if (result.status === "fulfilled") assert.deepEqual(result.value, expected);
     }
+    // Rodada diagnóstica fora do cronômetro, com o SELECT real e seus parâmetros da massa sintética.
+    captureQueueStatement = true;
+    try {
+      assert.deepEqual(await service.queue(org.actor, queueQuery), expected);
+    } finally {
+      captureQueueStatement = false;
+    }
+    assert.ok(queueStatement, "o diagnóstico capturou o SELECT da fila");
+    const { sql, params } = queueStatement;
+    const values = JSON.parse(params) as unknown[];
+    // O texto vem do evento do Prisma, e os valores continuam parametrizados no EXPLAIN.
+    const plan = await withTenantRls(role.client, org.tenantId, (tx) =>
+      tx.$queryRawUnsafe<Array<{ "QUERY PLAN": Prisma.JsonValue }>>(
+        `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ${sql}`, ...values,
+      ),
+    );
+    assert.equal(plan.length, 1);
+    const explained = plan[0]?.["QUERY PLAN"];
+    assert.ok(Array.isArray(explained) && explained.length === 1);
+    const summary = explained[0];
+    assert.ok(summary && typeof summary === "object" && !Array.isArray(summary));
+    assert.equal(typeof summary["Execution Time"], "number");
+    t.diagnostic(`EXPLAIN da fila: ${JSON.stringify(explained)}`);
     assert.ok(median <= 500, `a mediana da fila foi ${median.toFixed(1)} ms; a meta é 500 ms`);
   });
 }
