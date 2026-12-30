@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import test from "node:test";
+import type { PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
-import { readPrivateNfseCredential } from "../src/modules/fiscal/providers/private/private-nfse.vault.js";
+import { readPrivateNfseCredential, createVaultPrivateNfseRuntime } from "../src/modules/fiscal/providers/private/private-nfse.vault.js";
+import { ClosedNfseIssuer } from "../src/modules/fiscal/nfse-issuer.port.js";
 import { sealProviderCredential } from "../src/modules/provider-connections/provider-connections.vault.js";
 import type { PrivateNfseBinding } from "../src/modules/fiscal/providers/private/private-nfse.contract.js";
 
@@ -26,6 +28,18 @@ test("T-VLT-DB filtros reais, credencial revogada e unicidade vigente", async t 
     const binding: PrivateNfseBinding = { tenantId, issuerSettingId: randomUUID(), providerCode: "NFEIO", environment: "sandbox", contractVersion: "nfeio-v1", credentialSecretRef: `secret://provider-connections/${connectionId}`, active: true, emitterId: "synthetic", route: "municipal" };
     const read = (selection = binding, requestedKind: "api_token" | "webhook_secret" = kind) => readPrivateNfseCredential(tx, keys, selection, requestedKind, true);
     assert.equal((await read()).reveal(), secret);
+    let transports = 0;
+    // Reuse the real fixture transaction; the bridge still sets its tenant context.
+    const client = { $transaction: async (work: (transaction: typeof tx) => Promise<unknown>) => work(tx) } as unknown as PrismaClient;
+    const runtime = createVaultPrivateNfseRuntime({ client, keys, enabled: true, national: new ClosedNfseIssuer(), transport: async request => {
+      transports++;
+      assert.equal(request.headers.Authorization, secret);
+      return { status: 200, body: { flowStatus: "Issued", number: "42" } };
+    } });
+    await runtime.assertReady(binding);
+    const context = { tenantId, issuerSettingId: binding.issuerSettingId, credentialSecretRef: binding.credentialSecretRef, document: "00000000000191", municipalityCode: "3550308", providerSelection: binding };
+    assert.deepEqual(await runtime.queryStatus(context, { externalId: "synthetic" }), { kind: "confirmed", number: "42" });
+    assert.equal(transports, 1);
     for (const change of [{ tenantId: randomUUID() }, { environment: "production" as const }, { providerCode: "FOCUSNFE" as const }, { credentialSecretRef: `secret://provider-connections/${randomUUID()}` }]) {
       await assert.rejects(read({ ...binding, ...change }), { code: "private_nfse_credential_missing" });
     }
@@ -38,6 +52,8 @@ test("T-VLT-DB filtros reais, credencial revogada e unicidade vigente", async t 
     await tx.$executeRaw`ROLLBACK TO SAVEPOINT nfse_duplicate`;
     await tx.providerConnectionCredential.update({ where: { id: rowId }, data: { revoked_at: new Date() } });
     await assert.rejects(read(), { code: "private_nfse_credential_missing" });
+    await assert.rejects(runtime.assertReady(binding), { code: "nfse_dispatch_closed" });
+    assert.equal(transports, 1);
     throw rollback;
   }), error => error === rollback);
 });
