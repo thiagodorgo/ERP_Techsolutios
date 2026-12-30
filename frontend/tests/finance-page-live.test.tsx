@@ -838,19 +838,19 @@ test("F14: a página pede cada rota e cada URL de agregado UMA vez por carga, se
     const aggregateUrls = calls.filter((call) => call.method === "GET" && /^\/financial-entries\/aggregate\?/.test(call.url)).map((call) => call.url);
     assert.equal(aggregateUrls.length, 12, aggregateUrls.join(" | "));
     assert.equal(new Set(aggregateUrls).size, 12, aggregateUrls.join(" | "));
-    for (const url of aggregateUrls) assert.equal(countCalls("GET", new RegExp(`^${url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`)), 1, url);
+    for (const url of aggregateUrls) assert.equal(countCalls("GET", new RegExp(`^${url.replace(/[.*+?^${}()|[\]\\]/g, "\$&")}$`)), 1, url);
     assert.equal(dom.storage.has(appearanceKey()), false, "abrir a página não grava aparência");
     for (const label of ["Saldo em caixa", "Entradas em outubro", "Saídas em outubro", "A receber vencido", "A pagar vencido", "A conciliar"]) {
       const kpi = byLabel(container, `${label}:`);
       assert.ok(kpi && kpi.localName === "button", `indicador "${label}"`);
       assert.ok(kpi.hasAttribute("aria-pressed"), `"${label}" publica aria-pressed`);
     }
-    assert.match(text(byLabel(container, "Saldo em caixa:")!), /R\$\s12\.850,75/, "saldo em caixa do /financial-summary");
+    assert.match(text(byLabel(container, "Saldo em caixa:")!), /R$\s12\.850,75/, "saldo em caixa do /financial-summary");
     assert.match(byLabel(container, "A conciliar:")!.getAttribute("aria-label")!, /^A conciliar: 2 lançamentos/, "contagem do servidor (/aggregate)");
     assert.ok(byLabel(container, "Banco do Brasil: 1 a conciliar"), "a contagem por conta continua presente depois da rodada situacional");
     assert.ok(byLabel(container, "Caixa da loja: 1 a conciliar"), "a segunda contagem por conta continua presente depois da rodada situacional");
     // P-SAN3-20-RESUMO-CHEQUE-VINCULADO — o rótulo do valor já coberto por cheque a compensar (`cheques.linkedPending*`).
-    assert.match(text(container).replace(/\u00a0/g, " "), /R\$ 1\.000,00 em 1 cheque vinculado a títulos aguardam compensação/);
+    assert.match(text(container).replace(/\u00a0/g, " "), /R$ 1\.000,00 em 1 cheque vinculado a títulos aguardam compensação/);
   } finally {
     await unmount();
   }
@@ -930,7 +930,7 @@ test("R-B: o trilho consulta saldo e pendência da conta desativada, sem mistura
   };
   const probe = await mount({ appearance: "B", url: "/finance?aba=ext", override });
   try {
-    assert.match(text(probe.container), /R\$\s4\.321,50/);
+    assert.match(text(probe.container), /R$\s4\.321,50/);
     assert.ok(calls.some((call) => /^\/financial-entries\/aggregate\?.*account_id=acc-inactive/.test(call.url)));
   } finally {
     await probe.unmount();
@@ -1209,44 +1209,39 @@ test("R3(d-e-f): contador honesto, TablePager da biblioteca e 'Carregar mais tí
   }
 });
 
-test("R-P1/R-P6: busca documento, parte e descrição só nos títulos carregados, com pager e universo separados", async () => {
+test("busca lateral consulta os dois lados no servidor e abre um título fora da primeira página", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const distant = { ...RECEIVABLES_130[120], id: "00000000-0000-4000-8000-000000000121" };
   const { container, unmount } = await mount({
     override: (call) => {
-      if (call.method === "GET" && call.url.startsWith("/financial-titles?direction=receivable")) {
-        const url = new URL(`http://x${call.url}`);
-        const offset = Number(url.searchParams.get("offset") ?? 0);
-        return json(200, { items: RECEIVABLES_130.slice(offset, offset + 100), pagination: { limit: 100, offset, total: 130 } });
+      if (call.method !== "GET") return undefined;
+      const url = new URL(`http://x${call.url}`);
+      if (url.pathname === `/financial-titles/${distant.id}`) return json(200, { data: distant });
+      if (url.pathname !== "/financial-titles") return undefined;
+      const term = url.searchParams.get("search");
+      const direction = url.searchParams.get("direction");
+      if (term !== null) {
+        const items = term === "fora da página carregada" && direction === "receivable" ? [distant] : [];
+        return json(200, { items, pagination: { limit: 4, offset: 0, total: items.length } });
+      }
+      if (direction === "receivable") {
+        return json(200, { items: RECEIVABLES_130.slice(0, 100), pagination: { limit: 100, offset: 0, total: 130 } });
       }
       return undefined;
     },
   });
-  const counter = () => text(all(container, (el) => el.getAttribute("class") === "pat-table__count")[0]!);
-  const range = () => text(all(container, (el) => el.getAttribute("class") === "pat-pager__range")[0]!);
   try {
-    await type(byName(container, "busca-titulos"), "contrato guincho");
-    assert.equal(rows(container).length, 1, "descrição participa da busca");
-    assert.match(text(rows(container)[0]), /Cliente 006/);
-    assert.equal(counter(), "1 resultados entre 100 títulos carregados · 130 títulos no servidor (sem este filtro)");
-    assert.equal(range(), "1–1 de 1 resultados carregados · 130 títulos no servidor (sem este filtro)");
-    assert.match(text(container), /Filtro: Busca: contrato guincho/);
-
-    await type(byName(container, "busca-titulos"), "NF 0099");
-    assert.equal(rows(container).length, 1, "documento participa da busca");
-    assert.match(text(rows(container)[0]), /Cliente 099/);
-
-    await type(byName(container, "busca-titulos"), "Cliente 042");
-    assert.equal(rows(container).length, 1, "cliente participa da busca");
-
-    await type(byName(container, "busca-titulos"), "fora da página carregada");
-    assert.equal(rows(container).length, 0, "resultado fora da carga atual não é inventado");
-    assert.match(counter(), /^0 resultados entre 100 títulos carregados/);
-    await press(all(container, (el) => el.localName === "button" && text(el).startsWith("Carregar mais títulos"))[0]);
-    assert.equal(rows(container).length, 1, "o resultado aparece depois de carregar a página que o contém");
+    assert.equal(byName(container, "busca-titulos"), undefined);
+    assert.equal(rowFor(container, "Cliente 121"), undefined);
+    const results = await findPaletteItems("fora da página carregada");
+    assert.deepEqual(results.map(({ id, label }) => ({ id, label })), [{ id: distant.id, label: "NF 0121 · Cliente 121" }]);
+    assert.deepEqual(calls.filter(({ url }) => url.includes("search=")).map(({ url }) =>
+      new URL(`http://x${url}`).searchParams.get("direction")).sort(), ["payable", "receivable"]);
+    await act(async () => results[0].open());
+    await settle();
+    assert.equal(rows(container).length, 1);
     assert.match(text(rows(container)[0]), /Cliente 121/);
-
-    await press(byLabel(container, "Limpar a busca de títulos"));
-    assert.equal(rows(container).length, 20, "limpar restaura a lista carregada");
-    assert.equal(byName(container, "busca-titulos")?.value, "");
+    assert.equal(detailRows(container).length, 1);
   } finally {
     await unmount();
   }
@@ -1505,7 +1500,7 @@ test("R6: 422 overpayment com o título já pago em parte → razão da recusa +
     const body = text(baixa);
     assert.doesNotMatch(body, /já está registrada/, "o servidor RECUSOU esta baixa: nunca 'já registrada'");
     assert.match(body, /O valor ultrapassa o saldo em aberto do título\./);
-    assert.match(body, /O título mudou desde que você abriu: pago R\$\s400,00 de R\$\s1\.000,00\./);
+    assert.match(body, /O título mudou desde que você abriu: pago R$\s400,00 de R$\s1\.000,00\./);
     const valor = byName(baixa, "valor");
     assert.ok(valor, "volta ao formulário");
     assert.equal(String((valor as unknown as { value?: unknown }).value), "600,00", "o valor é refeito para o saldo em aberto relido");
@@ -1621,7 +1616,7 @@ test("F6/F21: 422 title_has_pending_cheque → bloco do cheque (valor e nº), se
     const body = text(dialog(container)!);
     assert.match(body, /Há um cheque vinculado aguardando compensação/);
     assert.match(body, /000123/);
-    assert.match(body, /R\$\s1\.000,00/);
+    assert.match(body, /R$\s1\.000,00/);
     assert.equal(byName(dialog(container)!, "valor"), undefined, "F21: nenhum campo de valor (nem parcial)");
     assert.doesNotMatch(body, /restante|parcial/i, "F21: nada de 'pagar o restante'");
     assert.equal(buttonByText(dialog(container)!, "Desvincular o cheque"), undefined, "F6: sem cheques:unlink_title não há botão");
@@ -2038,7 +2033,7 @@ test("R-P2: resumo 200 incompleto fica indisponível e não publica R$ 0,00", as
     assert.ok(panel, "resumo incompleto produz painel indisponível");
     assert.match(text(panel), /Não foi possível carregar/);
     assert.equal(byLabel(container, "Saldo em caixa:"), undefined, "nenhum indicador monetário falso");
-    assert.doesNotMatch(text(container), /R\$\s*0,00/);
+    assert.doesNotMatch(text(container), /R$\s*0,00/);
   } finally {
     await unmount();
   }
@@ -2051,14 +2046,14 @@ test("R-P2: refresh com resumo incompleto conserva o último resumo válido e ma
     override: (call) => (call.url === "/financial-summary" && incomplete ? json(200, { data: { ...SUMMARY, cash } }) : undefined),
   });
   try {
-    assert.match(text(byLabel(container, "Saldo em caixa:")!), /R\$\s12\.850,75/);
+    assert.match(text(byLabel(container, "Saldo em caixa:")!), /R$\s12\.850,75/);
     incomplete = true;
     const ticks = dom.intervals.filter((interval) => interval.fn && interval.ms === DEFAULT_AUTO_REFRESH_MS);
     assert.equal(ticks.length, 1);
     await act(async () => ticks[0].fn!());
     await settle();
     assert.ok(all(container, (el) => el.getAttribute("data-state") === "stale")[0]);
-    assert.match(text(byLabel(container, "Saldo em caixa:")!), /R\$\s12\.850,75/);
+    assert.match(text(byLabel(container, "Saldo em caixa:")!), /R$\s12\.850,75/);
     assert.equal(all(container, (el) => el.getAttribute("data-state") === "error").length, 0);
   } finally {
     await unmount();
@@ -2140,7 +2135,7 @@ test("F16 desatualizado: a atualização em 2º plano falha → faixa 'Dados des
     await settle();
     assert.ok(all(container, (el) => el.getAttribute("data-state") === "stale")[0], "faixa de dados desatualizados");
     assert.equal(rows(container).length, 2, "o dado anterior continua");
-    assert.match(text(byLabel(container, "Saldo em caixa:")!), /R\$\s12\.850,75/);
+    assert.match(text(byLabel(container, "Saldo em caixa:")!), /R$\s12\.850,75/);
     assert.equal(all(container, (el) => el.getAttribute("data-state") === "error").length, 0, "não troca a tela pelo erro");
   } finally {
     await unmount();

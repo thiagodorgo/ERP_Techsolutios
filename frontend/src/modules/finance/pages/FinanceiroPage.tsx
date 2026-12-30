@@ -34,6 +34,8 @@ import { formatMoneyInput, parseMoneyInput, reconcilePayloadFor, useFinanceActio
 import { useFinancialEntries } from "../entries/useFinancialEntries";
 import { useReconciliationPolicy } from "../entries/useReconciliationPolicy";
 import { BaixaAgrupadaModal } from "../settlement-batch/BaixaAgrupadaModal";
+import { usePaletteSource } from "../../../components/command-palette/sources";
+import { listFinancialTitlesFromApi } from "../titles/financial-titles.service";
 import { FinanceiroAtalhos, useFinanceCashBoard, type FinanceShortcutLink } from "../settlement-batch/FinanceiroAtalhos";
 import { SettlementsPage, settlementViewOf } from "../settlements/SettlementsPage";
 import { TitleHistory } from "../titles/TitleHistory";
@@ -172,6 +174,22 @@ function FinanceiroTabs() {
   access.readReceivables = readReceivables;
   access.readPayables = readPayables;
   access.readTitles = readReceivables || readPayables;
+  const receivablesContext = receivables.context;
+  const payablesContext = payables.context;
+  const findTitles = useCallback(async (search: string) => {
+    const [income, expenses] = await Promise.all([
+      readReceivables ? listFinancialTitlesFromApi(receivablesContext, { direction: "receivable", search, limit: 4 }) : null,
+      readPayables ? listFinancialTitlesFromApi(payablesContext, { direction: "payable", search, limit: 4 }) : null,
+    ]);
+    return [...(income?.items ?? []), ...(expenses?.items ?? [])].map((title) => ({
+      id: title.id,
+      label: [title.document, title.partyName].filter(Boolean).join(" · ") || "Título",
+      open: () => navigate({ search: financeStateSearch({
+        tab: title.direction === "receivable" ? "rec" : "pag", accountId: null, target: `titulo:${title.id}`,
+      }) }, { state: { openTitleFromSearch: true } }),
+    }));
+  }, [navigate, payablesContext, readPayables, readReceivables, receivablesContext]);
+  usePaletteSource(!screenAccessLoading && access.readTitles && receivablesContext.tenantId ? findTitles : null);
   const batchAccess = {
     permissions,
     directionForbidden: {
@@ -432,7 +450,6 @@ function FinanceiroTabs() {
       initialAccountId={payInitialAccountId}
       canUnlinkCheque={access.unlinkCheque}
       canCancelCheque={access.cancelCheque}
-      canReadYards={can("yard:read")}
       actions={paymentActions}
       history={historyCategories}
       onDone={() => void refreshAll(true)}
@@ -505,7 +522,9 @@ function FinanceiroTabs() {
     ...(PROJECTED_CASH_FLOW_PERMISSIONS.every((permission) => can(permission)) ? [{ to: "/finance?aba=projecao", label: "Fluxo projetado" }] : []),
     ...(canOpenFinanceSubscreen(permissions, "archive") ? [{ to: "/finance?aba=arquivo", label: "Financeiro antigo" }] : []),
   ];
-  const atalhos = <FinanceiroAtalhos board={cashBoard} onCash={openCash} links={shortcutLinks} onNewPayable={canCreatePayable && access.readAccounts ? () => setNewPayableOpen(true) : undefined} onBatch={canOpenSettlementBatch ? () => setBatchOpen(true) : undefined} />;
+  const showNewPayable = canCreatePayable && access.readAccounts;
+  const showShortcuts = showNewPayable || canOpenSettlementBatch || cashBoard.enabled || shortcutLinks.length > 0;
+  const atalhos = showShortcuts ? <FinanceiroAtalhos board={cashBoard} onCash={openCash} links={shortcutLinks} onNewPayable={showNewPayable ? () => setNewPayableOpen(true) : undefined} onBatch={canOpenSettlementBatch ? () => setBatchOpen(true) : undefined} /> : null;
   // B-LEG-M13-01 (01c) — o atalho do relatório só existe nas abas de títulos que o perfil lê.
   const reportTab = viewState.tab === "rec" && access.readReceivables ? ("rec" as const) : viewState.tab === "pag" && access.readPayables ? ("pag" as const) : null;
 
@@ -516,6 +535,7 @@ function FinanceiroTabs() {
     titleFilterActive,
     classificationPanel,
     state: viewState,
+    titleSearchSelection: location.state?.openTitleFromSearch === true ? location.key : undefined,
     onState,
     summary: summaryView.value,
     summaryAllowed,
@@ -653,7 +673,6 @@ function FinanceiroTabs() {
       {newEntryOpen ? (
         <LancamentoAvulsoForm
           accounts={accounts.items}
-          canReadYards={can("yard:read")}
           history={historyCategories}
           onCreate={actions.createEntry}
           onCreated={() => {

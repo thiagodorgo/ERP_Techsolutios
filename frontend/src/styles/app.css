@@ -10686,6 +10686,41 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   gap: 12px;
 }
 
+.financeiro-atalhos-menu { position: relative; }
+.financeiro-atalhos-menu > summary { cursor: pointer; list-style: none; }
+.financeiro-atalhos-menu > summary::-webkit-details-marker { display: none; }
+.financeiro-atalhos-menu > .baixa-agrupada-atalhos {
+  position: absolute;
+  z-index: 10;
+  inset-inline-end: 0;
+  margin-top: var(--space-8);
+  width: min(280px, 75vw);
+  display: grid;
+  padding: var(--space-8);
+  background: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  box-shadow: var(--tela-sombra-menu);
+}
+.financeiro-lista-barra, .financeiro-lista-barra .pat-os-tabs { flex-wrap: wrap; }
+.financeiro-filtros-rapidos { display: flex; flex-wrap: wrap; gap: var(--space-4); }
+.financeiro-filtros-rapidos .pat-btn { min-height: 30px; padding: 4px 8px; font-size: var(--text-xs); }
+.financeiro-filtros-rapidos .pat-btn[aria-pressed="true"] { background: var(--tela-info-fundo); color: var(--tela-info-texto); }
+.relacao-financeira-acoes .ui-button {
+  padding: 9px 14px;
+  gap: 7px;
+  background: var(--surface-panel);
+  border: 1px solid var(--tela-fio);
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--tela-texto-2);
+}
+.relacao-financeira-acoes .ui-button:hover:not(:disabled) { border-color: var(--tela-info); color: var(--tela-info); }
+.relacao-financeira-indicadores .pat-kpi { min-width: 0; }
+.relacao-financeira-indicadores__valor { display: block; font-size: clamp(14px, 1.5vw, 21px); overflow-wrap: anywhere; }
+.account-statement__indicators .pat-kpi__value { font-size: clamp(13px, 1.5vw, 23px); overflow-wrap: anywhere; }
+
 /* B-FROTA-INTERLIGADA f2 — com o cartão da Frota são 7 indicadores: o valor inteiro tem de caber a 1366 px. */
 .financeiro-kpis-frota .pat-kpi__value { font-size: 15.5px; letter-spacing: -0.4px; white-space: nowrap; }
 

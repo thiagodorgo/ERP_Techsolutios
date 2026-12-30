@@ -70,7 +70,7 @@ export function formatFinancialReportTotal(
       .join(" · ");
   }
   if (report.total > 0 && singleCurrency === null) return "—";
-  return money(paid ? report.totalPaidAmount : report.totalAmount, singleCurrency);
+  return money(paid ? report.totalPaidAmount : report.totalAmount, singleCurrency ?? "BRL");
 }
 
 export function buildFinancialSheet(input: {

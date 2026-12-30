@@ -1,5 +1,5 @@
-import { Search, AlertTriangle, ArrowDownRight, ArrowUpRight, Banknote, CheckCircle2, Clock, Plus, Wallet } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, Banknote, CheckCircle2, Clock, Plus, Wallet } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { TrendChart } from "../../../../components/charts";
 import { DenseTable } from "../../../../components/dense-list";
@@ -19,9 +19,9 @@ import { FinanceiroReportButton } from "./FinanceiroReportButton";
 import { TitleDetail } from "../../entries/components/TitleDetail";
 import type { EntriesAggregate, FinancialEntry, ReconciliationPolicy } from "../../entries/financial-entries.types";
 import { paymentMethodLabel, titleOpenBalance } from "../../entries/useFinanceActions";
-import { formatBRL, formatCompactBRL, formatDueDate, getTitleSourceLabel, getTitleStatusLabel, getTitleStatusTone } from "../../titles/financial-titles.adapter";
+import { formatBRL, formatDueDate, getTitleSourceLabel, getTitleStatusLabel, getTitleStatusTone } from "../../titles/financial-titles.adapter";
 import type { FinancialTitle } from "../../titles/financial-titles.types";
-import { daysUntil, isOpenTitle, isTitleFocusTarget, monthName, targetLabel, titleMatchesTarget, type FinanceState, type FinanceTab } from "../financeiro.state";
+import { daysUntil, focusedTitleId, isOpenTitle, isTitleFocusTarget, monthName, targetLabel, titleMatchesTarget, type FinanceState, type FinanceTab } from "../financeiro.state";
 import { ClassificationNotice, FleetCard } from "./financeiro.shared";
 import { PaymentMethodSettlementBlocks } from "./financeiro.shared";
 import { YardStampsEntryLink } from "../../yard-stamps/YardStampsAccess";
@@ -65,6 +65,7 @@ export type FinanceiroViewModel = {
   readonly titleFilterActive?: boolean;
   readonly classificationPanel?: (title: FinancialTitle) => ReactNode;
   readonly state: FinanceState;
+  readonly titleSearchSelection?: string;
   readonly onState: (next: FinanceState) => void;
   readonly summary: FinancialSummary;
   readonly summaryLoading: boolean;
@@ -159,6 +160,7 @@ export function entryMatchesSearch(entry: FinancialEntry, search: string): boole
   return [entry.description, entry.category].some((value) => normalizeSearch(value ?? "").includes(term));
 }
 
+// A baixa agrupada usa seu próprio filtro dentro da seleção.
 export function titleMatchesSearch(title: FinancialTitle, search: string): boolean {
   const term = normalizeSearch(search);
   if (!term) return true;
@@ -209,11 +211,11 @@ function BlockGroup({ label, children }: { readonly label: string; readonly chil
   );
 }
 
-function Block({ label, count, unavailableLabel = "contagem indisponível", pressed, onClick }: { readonly label: string; readonly count: number | null; readonly unavailableLabel?: string; readonly pressed: boolean; readonly onClick: () => void }) {
+function Block({ label, count, unavailableLabel = "contagem indisponível", pressed, onClick, compact = false }: { readonly label: string; readonly count: number | null; readonly unavailableLabel?: string; readonly compact?: boolean; readonly pressed: boolean; readonly onClick: () => void }) {
   return (
     <button
       type="button"
-      className="financeiro-bc__block"
+      className={compact ? "pat-btn" : "financeiro-bc__block"}
       aria-pressed={pressed}
       aria-label={`${label}: ${count ?? unavailableLabel} — filtrar a lista`}
       onClick={onClick}
@@ -229,7 +231,13 @@ export function FinanceiroViewA({
 }: FinanceiroViewModel & { readStatement?: boolean; readReconciliation?: boolean }) {
   const { state, onState, summary, access } = model;
   const [openKey, setOpenKey] = useState<string | null>(null);
-  const [titleSearch, setTitleSearch] = useState("");
+  const focusId = focusedTitleId(state);
+  useEffect(() => {
+    if (model.titleSearchSelection && focusId) {
+      setOpenKey(focusId);
+      setTitlePage(0);
+    }
+  }, [focusId, model.titleSearchSelection]);
   // Paginação client-side da lista de títulos (TablePager da biblioteca, como na tela-modelo `WorkOrdersPage`):
   // volta à primeira página em todo go(); trocar de página fecha o detalhe aberto.
   const [titlePage, setTitlePage] = useState(0);
@@ -250,8 +258,13 @@ export function FinanceiroViewA({
       actions={
         <>
           {model.onExpenses ? <button type="button" className="pat-btn" onClick={model.onExpenses}>Despesas</button> : null}
-          {model.report ? <FinanceiroReportButton link={model.report.link(titleSearch)} onOpen={model.report.open} /> : null}
+          {model.report ? <FinanceiroReportButton link={model.report.link("")} onOpen={model.report.open} /> : null}
           <YardStampsEntryLink />
+          {model.shortcuts ? (
+            <details className="financeiro-atalhos-menu">
+              <summary className="pat-btn">Mais ações</summary>
+                      </details>
+          ) : null}
           {access.createEntry ? (
             <button type="button" className="pat-btn pat-btn--primary" onClick={model.onNewEntry}>
               <Plus size={15} aria-hidden="true" />
@@ -326,7 +339,7 @@ export function FinanceiroViewA({
             iconBg="var(--tela-ok-fundo-2)"
             value={formatBRL(summary.settledThisMonth.inflow)}
             label={`Entradas em ${mes}`}
-            hint={previous ? `${monthName(previous.competencia)}: ${formatCompactBRL(previous.inflow)}` : "lançamentos do mês"}
+            hint={previous ? `${monthName(previous.competencia)}: ${formatBRL(previous.inflow)}` : "lançamentos do mês"}
             pressed={isPressed("ext", `mes:${competencia}:in`)}
             onClick={readStatement ? () => go({ tab: "ext", target: competencia ? `mes:${competencia}:in` : null, accountId: null }) : undefined}
             ariaLabel={`Entradas em ${mes}: ${formatBRL(summary.settledThisMonth.inflow)} — ver as entradas do mês`}
@@ -337,7 +350,7 @@ export function FinanceiroViewA({
             iconBg="var(--tela-perigo-fundo)"
             value={formatBRL(summary.settledThisMonth.outflow)}
             label={`Saídas em ${mes}`}
-            hint={previous ? `${monthName(previous.competencia)}: ${formatCompactBRL(previous.outflow)}` : "lançamentos do mês"}
+            hint={previous ? `${monthName(previous.competencia)}: ${formatBRL(previous.outflow)}` : "lançamentos do mês"}
             pressed={isPressed("ext", `mes:${competencia}:out`)}
             onClick={readStatement ? () => go({ tab: "ext", target: competencia ? `mes:${competencia}:out` : null, accountId: null }) : undefined}
             ariaLabel={`Saídas em ${mes}: ${formatBRL(summary.settledThisMonth.outflow)} — ver as saídas do mês`}
@@ -484,6 +497,7 @@ export function FinanceiroViewA({
   ];
 
   let intro: ReactNode = null;
+  let titleQuickFilters: ReactNode = null;
   let body: ReactNode = null;
   let footer: ReactNode = null;
   let counter = "";
@@ -496,12 +510,12 @@ export function FinanceiroViewA({
     // título qualquer que seja a situação; sem ele, só os em aberto, como sempre.
     const base = isTitleFocusTarget(state.target) ? list.items : openBase;
     const visible = base
-      .filter((title) => titleMatchesTarget(title, state.target) && titleMatchesSearch(title, titleSearch))
+      .filter((title) => titleMatchesTarget(title, state.target))
       .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
     // Contador honesto (R3(d)): com a carga completa, as linhas visíveis; incompleta, quantas há entre as carregadas e o
     // total do servidor (o idioma do extrato).
     const loadedAll = list.items.length >= list.total;
-    const hasLocalFilter = Boolean(state.target || normalizeSearch(titleSearch));
+    const hasLocalFilter = Boolean(state.target);
     counter = loadedAll
       ? plural(visible.length, "resultado", "resultados")
       : hasLocalFilter
@@ -537,49 +551,36 @@ export function FinanceiroViewA({
       const complete = list.items.length >= list.total;
       // Com filtro de classificação o total da organização não vale para esta lista: conta só o que foi carregado.
       const overdueCount = model.titleFilterActive ? (complete ? count("venc") : null) : (model.summaryLoading || model.summaryAllowed === false) ? null : receivable ? summary.receivable.overdueCount : summary.payable.overdueCount;
+      titleQuickFilters = (
+        <div className="financeiro-filtros-rapidos" role="group" aria-label="Filtros rápidos">
+          {[
+            ["venc", "Vencidos"],
+            ["hoje", "Vencem hoje"],
+            ["sem7", "Próximos 7 dias"],
+            ["parcial", receivable ? "Recebidos em parte" : "Pagos em parte"],
+          ].map(([target, label]) => (
+            <Block
+              compact
+              key={target}
+              label={label}
+              count={target === "venc" ? overdueCount : complete ? count(target) : null}
+              unavailableLabel={target === "venc" || complete ? "contagem indisponível" : "contagem disponível depois de carregar todos os títulos"}
+              pressed={state.target === target}
+              onClick={() => go({ target: state.target === target ? null : target })}
+            />
+          ))}
+          <Block
+            compact
+            label="Sem centro de custo"
+            count={null}
+            unavailableLabel="títulos a classificar"
+            pressed={Boolean(state.withoutCostCenter)}
+            onClick={() => go({ withoutCostCenter: !state.withoutCostCenter, classification: null })}
+          />
+        </div>
+      );
       intro = (
         <>
-          <div className="pat-os-toolbar">
-            <label className="pat-os-search" style={{ width: 360, maxWidth: "100%" }}>
-              <Search size={14} aria-hidden="true" />
-              <span className="sr-only">Buscar nos títulos carregados</span>
-              <input
-                type="search"
-                name="busca-titulos"
-                value={titleSearch}
-                placeholder="Documento, cliente, fornecedor ou descrição"
-                onChange={(event) => {
-                  setOpenKey(null);
-                  setTitlePage(0);
-                  setTitleSearch(event.currentTarget.value);
-                }}
-              />
-            </label>
-          </div>
-          <BlockGroup label="Blocos de resumo — clique para filtrar">
-            {[
-              ["venc", "Vencidos"],
-              ["hoje", "Vencem hoje"],
-              ["sem7", "Próximos 7 dias"],
-              ["parcial", receivable ? "Recebidos em parte" : "Pagos em parte"],
-            ].map(([target, label]) => (
-              <Block
-                key={target}
-                label={label}
-                count={target === "venc" ? overdueCount : complete ? count(target) : null}
-                unavailableLabel={target === "venc" || complete ? "contagem indisponível" : "contagem disponível depois de carregar todos os títulos"}
-                pressed={state.target === target}
-                onClick={() => go({ target: state.target === target ? null : target })}
-              />
-            ))}
-            <Block
-              label="Sem centro de custo"
-              count={null}
-              unavailableLabel="títulos a classificar"
-              pressed={Boolean(state.withoutCostCenter)}
-              onClick={() => go({ withoutCostCenter: !state.withoutCostCenter, classification: null })}
-            />
-          </BlockGroup>
           <ClassificationNotice text={model.classificationNotice} />
           {summary.cheques.linkedPendingCount > 0 ? (
             <p style={{ fontSize: 12, color: "var(--tela-info-texto)", margin: "8px 18px 0", display: "flex", gap: 6, alignItems: "center" }}>
@@ -815,19 +816,6 @@ export function FinanceiroViewA({
     });
   }
   if (state.tab === "rec" || state.tab === "pag") filterChips.push(...(model.classificationChips ?? []));
-  if (normalizeSearch(titleSearch) && (state.tab === "rec" || state.tab === "pag")) {
-    filterChips.push({
-      key: "search",
-      label: `Busca: ${titleSearch.trim()}`,
-      clearLabel: "Limpar a busca de títulos",
-      onClear: () => {
-        setOpenKey(null);
-        setTitlePage(0);
-        setTitleSearch("");
-      },
-    });
-  }
-
   return (
     <div data-aparencia="A" style={{ color: "var(--text-strong)" }}>
       {header}
@@ -857,7 +845,7 @@ export function FinanceiroViewA({
         </>
       ) : null}
       <div className="pat-table">
-        <div className="pat-table__topbar">
+        <div className="pat-table__topbar financeiro-lista-barra">
           <div className="pat-os-tabs" role="tablist" aria-label="Seções do Financeiro">
             {tabs.filter((item) => item.id === "rec" ? (access.readReceivables ?? access.readTitles) : item.id === "pag" ? (access.readPayables ?? access.readTitles) : item.id === "ext" ? readStatement : readReconciliation).map((item) => (
               <button
@@ -866,16 +854,14 @@ export function FinanceiroViewA({
                 role="tab"
                 aria-selected={state.tab === item.id}
                 className={state.tab === item.id ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
-                onClick={() => {
-                  if (item.id !== "rec" && item.id !== "pag") setTitleSearch("");
-                  go({ tab: item.id, target: null });
-                }}
+                onClick={() => go({ tab: item.id, target: null })}
               >
                 {item.label}
                 {item.count !== null ? <span style={{ marginLeft: 6, fontWeight: 800 }}>{item.count}</span> : null}
               </button>
             ))}
           </div>
+          {titleQuickFilters}
           <span className="pat-table__count">{counter}</span>
         </div>
         {intro}
@@ -904,7 +890,7 @@ export function TitlesTable({
   const columns: DenseColumn<FinancialTitle>[] = [
     {
       key: "doc",
-      header: "DOCUMENTO",
+      header: "Documento",
       width: "18%",
       render: (t) => {
         const document = t.document ?? <span className="pat-cell-muted">sem documento</span>;
@@ -924,7 +910,7 @@ export function TitlesTable({
     },
     {
       key: "party",
-      header: receivable === null ? "CLIENTE OU FORNECEDOR" : receivable ? "CLIENTE" : "FORNECEDOR",
+      header: receivable === null ? "Cliente ou fornecedor" : receivable ? "Cliente" : "Fornecedor",
       // B-LEG-M04-10 — a origem do título na MESMA linha, depois do nome (texto inline; a célula corta com reticências).
       render: (t) => {
         const origin = getTitleSourceLabel(t.sourceType);
@@ -938,7 +924,7 @@ export function TitlesTable({
     },
     {
       key: "due",
-      header: "VENCIMENTO",
+      header: "Vencimento",
       width: "16%",
       render: (t) => {
         const days = daysUntil(t.dueDate);
@@ -950,10 +936,10 @@ export function TitlesTable({
         );
       },
     },
-    { key: "amount", header: "VALOR", width: "12%", align: "right", tabular: true, render: (t) => formatBRL(t.amount) },
+    { key: "amount", header: "Valor", width: "12%", align: "right", tabular: true, render: (t) => formatBRL(t.amount) },
     {
       key: "open",
-      header: "SALDO EM ABERTO",
+      header: "Saldo em aberto",
       width: "13%",
       align: "right",
       tabular: true,
@@ -961,7 +947,7 @@ export function TitlesTable({
     },
     {
       key: "status",
-      header: "SITUAÇÃO",
+      header: "Situação",
       width: "13%",
       render: (t) => {
         const tone = t.overdue ? { bg: "var(--tela-perigo-fundo)", color: "var(--tela-perigo-marca)" } : getTitleStatusTone(t.status);

@@ -61,7 +61,6 @@ export function BaixaForm({
   initialAccountId = null,
   canUnlinkCheque,
   canCancelCheque,
-  canReadYards = false,
   actions,
   history,
   onDone,
@@ -69,7 +68,6 @@ export function BaixaForm({
 }: {
   readonly title: FinancialTitle;
   readonly accounts: readonly FinancialAccount[];
-  readonly canReadYards?: boolean;
   /** Conta sugerida pela aparência B; só é aceita quando continua ativa e pode ser trocada. */
   readonly initialAccountId?: string | null;
   readonly canUnlinkCheque: boolean;
@@ -112,7 +110,6 @@ export function BaixaForm({
 
   const locked = phase === "sending" || phase === "rereading" || phase === "reread_failed";
   const account = activeAccounts.find((item) => item.id === accountId);
-  const yardIds = account?.yardIds ?? [];
   const needsYard = !current.yardId && entryYardSelectionRequired(account);
 
   async function reread(): Promise<FinancialTitle | null> {
@@ -168,8 +165,8 @@ export function BaixaForm({
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (phase !== "form") return;
-    if (needsYard && (!canReadYards || !yardIds.includes(yardId))) {
-      setMessage(canReadYards ? "Escolha o pátio da baixa." : "Seu perfil não permite escolher um pátio para esta conta.");
+    if (needsYard && !yardId) {
+      setMessage("Escolha o pátio da baixa.");
       return;
     }
     const problem = abatementProblem({ amountText, abatementText, abatementReason }, titleOpenBalance(current));
@@ -396,7 +393,7 @@ export function BaixaForm({
             ))}
           </select>
         </label>
-        {needsYard && canReadYards ? <EntryYardField yardIds={yardIds} value={yardId} disabled={locked} onChange={setYardId} /> : null}
+        {needsYard ? <EntryYardField accountId={accountId} value={yardId} disabled={locked} onChange={setYardId} /> : null}
         <label className="ui-field">
           <span>Meio de pagamento</span>
           <select className="ui-input" name="meio" value={method} disabled={locked} onChange={(event) => setMethod(event.target.value as BaixaPaymentMethod)}>

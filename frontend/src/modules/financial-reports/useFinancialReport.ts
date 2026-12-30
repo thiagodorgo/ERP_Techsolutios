@@ -16,7 +16,7 @@ import {
 } from "./financial-reports.service";
 
 export type FinancialStatus = "loading" | "ready" | "empty" | "error" | "forbidden";
-export type ViewSummary = { readonly total: number; readonly amountLabel: string };
+export type ViewSummary = { readonly total: number; readonly amounts: readonly string[] };
 export type FinancialOptions = FinancialScopes & {
   readonly accounts: readonly ScopeOption[];
   readonly documentTypes: readonly ScopeOption[];
@@ -81,7 +81,10 @@ export function filtersForView(filters: FinancialFilters, view: FinancialView): 
 
 const summaryOf = (view: FinancialView, report: FinancialReport): ViewSummary => ({
   total: report.total,
-  amountLabel: formatFinancialReportTotal(report, view.endsWith("_paid"), formatMoney, guaranteedCurrency(report)),
+  amounts: report.totalsByCurrency?.length
+    ? report.totalsByCurrency.map((group) =>
+      formatMoney(view.endsWith("_paid") ? group.totalPaidAmount : group.totalAmount, group.currency))
+    : [formatFinancialReportTotal(report, view.endsWith("_paid"), formatMoney, guaranteedCurrency(report))],
 });
 
 /**

@@ -93,6 +93,7 @@ export type FinancialTitlesFilters = {
   readonly direction: FinancialTitleDirection;
   readonly status?: FinancialTitleStatus;
   readonly partyType?: FinancialTitlePartyType;
+  readonly search?: string;
   readonly overdue?: boolean;
   // B-LEG-M12-08bc — filtros de classificação, sempre aplicados no servidor.
   readonly costCenterId?: string;

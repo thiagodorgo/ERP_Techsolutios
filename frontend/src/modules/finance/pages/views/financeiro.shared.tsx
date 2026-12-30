@@ -38,7 +38,7 @@ export function FinanceToolbar({
   readonly tabs: readonly FinanceToolbarTab[];
   readonly search: string;
   readonly onSearch: (value: string) => void;
-  readonly searchLabel: string;
+  readonly searchLabel?: string;
   readonly count: string;
 }) {
   return (
@@ -51,11 +51,11 @@ export function FinanceToolbar({
           </button>
         ))}
       </div>
-      <label className="pat-os-search">
+      {searchLabel ? <label className="pat-os-search">
         <Search size={14} aria-hidden="true" />
         <span className="sr-only">{searchLabel}</span>
         <input type="search" value={search} placeholder="Buscar documento, cliente ou descrição" onChange={(event) => onSearch(event.currentTarget.value)} />
-      </label>
+      </label> : null}
       <span className="pat-os-count">{count}</span>
     </div>
   );

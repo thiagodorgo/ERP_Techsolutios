@@ -1,5 +1,5 @@
 import { useAuth } from "../../../../providers/AuthProvider";
-import { getYard } from "../../../patios/yards/yards.service";
+import { listPostingYards } from "../financial-entries.service";
 import type { FinancialAccount } from "../../accounts/financial-accounts.types";
 import { useFinanceApiContext } from "../../accounts/useFinancialAccounts";
 import { useServerRead } from "../../useServerRead";
@@ -9,23 +9,20 @@ export function entryYardSelectionRequired(account: FinancialAccount | undefined
 }
 
 export function EntryYardField({
-  yardIds,
+  accountId,
   value,
   disabled,
   onChange,
 }: {
-  readonly yardIds: readonly string[];
+  readonly accountId: string;
   readonly value: string;
   readonly disabled: boolean;
   readonly onChange: (yardId: string) => void;
 }) {
   const { session } = useAuth();
   const { context, ready } = useFinanceApiContext();
-  const key = JSON.stringify([context.tenantId, session?.user.id, yardIds]);
-  const yards = useServerRead(key, async () => {
-    const linked = await Promise.all(yardIds.map((id) => getYard(context, id)));
-    return linked.flatMap((yard) => yard?.active ? [{ id: yard.id, name: yard.name }] : []);
-  }, ready);
+  const key = JSON.stringify([context.tenantId, session?.user.id, accountId]);
+  const yards = useServerRead(key, () => listPostingYards(context, accountId), ready);
 
   if (yards.status === "forbidden") return <p role="status">Seu perfil não pode consultar os pátios desta conta.</p>;
   if (yards.status === "error") return (

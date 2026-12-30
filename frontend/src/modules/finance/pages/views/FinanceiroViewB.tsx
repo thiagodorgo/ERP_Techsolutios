@@ -1,5 +1,5 @@
 import { Lock, Plus, Wallet } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { BalanceBridge, ColumnBars, ReconcileDonut, type ReconcileDonutFilter } from "../../../../components/charts";
 import { PageHeader, StatusPill } from "../../../../components/patterns";
@@ -11,9 +11,9 @@ import type { FinancialAccount } from "../../accounts/financial-accounts.types";
 import { cashScope } from "../../dashboard/cash-scope";
 import { formatBRL, formatCompactBRL } from "../../titles/financial-titles.adapter";
 import { canOpenFinanceStatement } from "../financeiro.access";
-import { isOpenTitle, isTitleFocusTarget, monthName, sixMonthCompetencias, targetLabel, titleMatchesTarget } from "../financeiro.state";
+import { isOpenTitle, focusedTitleId, isTitleFocusTarget, monthName, sixMonthCompetencias, targetLabel, titleMatchesTarget } from "../financeiro.state";
 import { FinanceiroReportButton } from "./FinanceiroReportButton";
-import { AGGREGATE_KEYS, EntriesTable, FilterChips, TitlesTable, entryMatchesSearch, titleMatchesSearch, type FilterChipItem, type FinanceiroViewModel } from "./FinanceiroViewA";
+import { AGGREGATE_KEYS, EntriesTable, FilterChips, TitlesTable, entryMatchesSearch, type FilterChipItem, type FinanceiroViewModel } from "./FinanceiroViewA";
 import { AnalyticCard, ClassificationNotice, EntryPanel, FilterBlock, FinanceToolbar, PagedRows, PaymentMethodSettlementBlocks } from "./financeiro.shared";
 import { YardStampsEntryLink, useYardStampsEntry } from "../../yard-stamps/YardStampsAccess";
 
@@ -58,6 +58,10 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
   const stampsEntry = useYardStampsEntry();
   const [openKey, setOpenKey] = useState<string | null>(() => model.payPanel?.titleId ?? null);
   const [search, setSearch] = useState("");
+  const focusId = focusedTitleId(model.state);
+  useEffect(() => {
+    if (model.titleSearchSelection && focusId) setOpenKey(focusId);
+  }, [focusId, model.titleSearchSelection]);
   const requestedAccountId = model.state.accountId;
   const selected = requestedAccountId
     ? model.accounts.items.find((account) => account.id === requestedAccountId)
@@ -69,7 +73,7 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
   };
   const header = <><PageHeader kicker="FINANCEIRO · CONTAS" title="Contas e caixa" subtitle="Uma conta por vez: saldo, extrato, baixas e conciliação no mesmo lugar." actions={stampsEntry || model.onExpenses || model.access.createEntry || model.report ? <>
           {model.onExpenses ? <button type="button" className="pat-btn" onClick={model.onExpenses}>Despesas</button> : null}
-          {model.report ? <FinanceiroReportButton link={model.report.link(search)} onOpen={model.report.open} /> : null}
+          {model.report ? <FinanceiroReportButton link={model.report.link("")} onOpen={model.report.open} /> : null}
           <YardStampsEntryLink />
           {model.access.createEntry ? <button type="button" className="pat-btn pat-btn--primary" onClick={model.onNewEntry}><Plus size={15} aria-hidden="true" />Lançamento avulso</button> : null}
         </> : undefined} />{model.shortcuts}</>;
@@ -196,22 +200,22 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
   const titlesComplete = model.receivables.items.length >= model.receivables.total && model.payables.items.length >= model.payables.total;
   const titlesLoading = model.receivables.loading || model.payables.loading;
   const titlesFailed = model.receivables.failed || model.payables.failed;
-  const visibleTitles = listedTitles.filter((title) => titleMatchesTarget(title, model.state.target) && titleMatchesSearch(title, search)).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const visibleTitles = listedTitles.filter((title) => titleMatchesTarget(title, model.state.target)).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   const visibleEntries = model.entries.items.filter((entry) => entry.accountId === selected.id && entryMatchesSearch(entry, search));
   const entriesOfAccount = pending !== null && reconciled !== null ? pending + reconciled : null;
   const openTitlesCount = model.summaryLoading || model.summaryAllowed === false ? null : model.summary.receivable.openCount + model.summary.payable.openCount;
-  const hasFilter = Boolean(model.state.target || search.trim());
+  const hasFilter = Boolean(model.state.target || (!titlesMode && search.trim()));
 
   const chips: FilterChipItem[] = titlesMode ? [...(model.classificationChips ?? [])] : [];
   if (model.state.target) {
     const label = targetLabel(model.state.target);
     chips.push({ key: "target", label, clearLabel: `Remover o filtro ${label}`, onClear: () => go({ target: null }) });
   }
-  if (search.trim()) {
+  if (!titlesMode && search.trim()) {
     chips.push({
       key: "search",
       label: `Busca: ${search.trim()}`,
-      clearLabel: titlesMode ? "Limpar a busca de títulos" : "Limpar a busca do extrato",
+      clearLabel: "Limpar a busca do extrato",
       onClear: () => {
         setOpenKey(null);
         setSearch("");
@@ -452,7 +456,7 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
                 setOpenKey(null);
                 setSearch(next);
               }}
-              searchLabel={titlesMode ? "Buscar nos títulos carregados" : "Buscar nos lançamentos carregados"}
+              searchLabel={titlesMode ? undefined : "Buscar nos lançamentos carregados"}
               count={titlesMode ? plural(visibleTitles.length, "título", "títulos") : plural(visibleEntries.length, "lançamento", "lançamentos")}
             />
             {titlesMode ? titlesBody : entriesBody}

@@ -4,7 +4,7 @@ import { useSearchParams } from "react-router-dom";
 
 import { DenseTable, type DenseColumn } from "../../components/dense-list";
 import { DetailProp, formatClockTime, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../components/patterns";
-import { Button, Skeleton } from "../../components/ui";
+import { Skeleton } from "../../components/ui";
 import { usePermissions } from "../../providers/PermissionProvider";
 import { formatFinancialReportMoney as formatMoney, formatFinancialReportTotal } from "./financial-report.print";
 import { formatDay } from "../process-reports/components/ProcessReportPrint";
@@ -106,7 +106,7 @@ export function FinancialReportContent(props: FinancialReportContentProps) {
   const { status, list, filters } = props;
   const forbidden = status === "forbidden";
   const actions = (
-    <div className="process-report-actions">
+    <div className="process-report-actions relacao-financeira-acoes">
       <FiltersButton open={props.filtersOpen} onToggle={props.onToggleFilters} />
       {canExportProcessReport(props.permissions) && props.online ? <>
         <ExportButton total={list?.total ?? 0} status={status} state={props.exportState} onExport={props.onExport} />
@@ -144,7 +144,7 @@ export function FinancialReportContent(props: FinancialReportContentProps) {
 /** Mesmas condições do Imprimir: a folha na tela é a que iria para o papel. */
 function ViewSheetButton({ total, status, busy, onView }: { readonly total: number; readonly status: FinancialStatus; readonly busy: boolean; readonly onView: () => void }) {
   const reason = unavailableReason(status, total, "imprimir");
-  return <Button type="button" size="sm" variant="secondary" disabled={reason !== null || busy} title={reason ?? "Ler na tela a folha que será impressa"} onClick={onView}><FileText size={15} aria-hidden="true" /> Ver folha</Button>;
+  return <button type="button" className="pat-btn" disabled={reason !== null || busy} title={reason ?? "Ler na tela a folha que será impressa"} onClick={onView}><FileText size={15} aria-hidden="true" /> Ver folha</button>;
 }
 
 function UpdatedLine({ at, onRefresh }: { readonly at: string | null; readonly onRefresh: () => void }) {
@@ -164,14 +164,16 @@ const BLOCK_ICONS: Readonly<Record<FinancialView, LucideIcon>> = {
 
 function ViewBlocks({ filters, summaries, onFilters }: FinancialReportContentProps) {
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "var(--space-12)" }}>
+    <div className="pat-kpi-row pat-kpi-row--4 relacao-financeira-indicadores">
       {VIEWS.map((view) => {
         const summary = summaries?.[view.id];
         const on = filters.view === view.id;
         return (
           <KpiStatCard
             key={view.id} icon={BLOCK_ICONS[view.id]} iconColor="var(--color-core-primary)" iconBg="var(--surface-subtle)"
-            value={<span style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}>{summary?.amountLabel ?? "—"}</span>} label={view.short}
+            value={(summary?.amounts ?? ["—"]).map((amount) => (
+              <span className="relacao-financeira-indicadores__valor" key={amount}>{amount}</span>
+            ))} label={view.short}
             hint={summary ? `${integer(summary.total)} ${summary.total === 1 ? "título" : "títulos"}` : undefined}
             ariaLabel={`${view.label}: ver a lista`} pressed={on} border={on ? "var(--color-status-info)" : undefined}
             onClick={() => onFilters({ view: view.id })}
@@ -290,7 +292,7 @@ function financialColumns(view: FinancialView): DenseColumn<FinancialRow>[] {
   const paid = isPaidView(view);
   const text = (key: string) => (row: FinancialRow) => cellText(row, key, view);
   return [
-    { key: "document", header: "Documento", width: "110px", render: (row) => <span className="pat-mono">{cellText(row, "document", view)}</span> },
+    { key: "document", header: "Documento", width: "110px", render: text("document") },
     { key: "installment", header: "Parcela", width: "70px", render: text("installment") },
     { key: "date", header: paid ? "Pagamento" : "Vencimento", width: "104px", tabular: true, render: text("date") },
     { key: "party", header: receivable ? "Cliente/Parceiro" : "Fornecedor", render: text("party") },

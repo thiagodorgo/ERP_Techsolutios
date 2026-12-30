@@ -22,7 +22,6 @@ type EntryDirection = "in" | "out";
 export function LancamentoAvulsoForm({
   accounts,
   initialAccountId = "",
-  canReadYards = false,
   history,
   onCreate,
   onCreated,
@@ -30,7 +29,6 @@ export function LancamentoAvulsoForm({
   onClose,
 }: {
   readonly accounts: readonly FinancialAccount[];
-  readonly canReadYards?: boolean;
   /** Aberto de dentro do extrato de uma conta: ela já vem escolhida. */
   readonly initialAccountId?: string;
   readonly history: {
@@ -62,7 +60,6 @@ export function LancamentoAvulsoForm({
   const [replayed, setReplayed] = useState(false);
   const locked = sending || replayed;
   const account = activeAccounts.find((item) => item.id === accountId);
-  const yardIds = account?.yardIds ?? [];
   const needsYard = entryYardSelectionRequired(account);
 
   async function submit(event: FormEvent) {
@@ -85,8 +82,8 @@ export function LancamentoAvulsoForm({
       setError("Informe uma data válida.");
       return;
     }
-    if (needsYard && (!canReadYards || !yardIds.includes(yardId))) {
-      setError(canReadYards ? "Escolha o pátio do lançamento." : "Seu perfil não permite escolher um pátio para esta conta.");
+    if (needsYard && !yardId) {
+      setError("Escolha o pátio do lançamento.");
       return;
     }
     const payload: CreateFinancialEntryPayload = {
@@ -154,7 +151,7 @@ export function LancamentoAvulsoForm({
             ))}
           </select>
         </label>
-        {needsYard && canReadYards ? <EntryYardField yardIds={yardIds} value={yardId} disabled={locked} onChange={setYardId} /> : null}
+        {needsYard ? <EntryYardField accountId={accountId} value={yardId} disabled={locked} onChange={setYardId} /> : null}
         <label className="ui-field">
           <span>Meio de pagamento</span>
           <select className="ui-input" name="meio" value={method} disabled={locked} onChange={(event) => setMethod(event.target.value)}>

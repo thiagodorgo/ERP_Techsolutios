@@ -400,14 +400,14 @@ export class InMemoryFinancialTitleRepository implements FinancialTitleRepositor
     if (input.originCategoryId !== undefined && title.originCategoryId !== input.originCategoryId) return false;
     if (input.documentTypeId !== undefined && title.documentTypeId !== input.documentTypeId) return false;
     // B-LEG-M04-03a (§5.1) — pessoa e busca livre NORMALIZADAS (sem acento, sem maiúsculas): o mesmo
-    // efeito do translate(...) do SQL. `search` procura no nome OU no documento.
+    // efeito do translate(...) do SQL. `search` procura no documento, nome ou descrição conforme o acesso.
     if (input.partyId !== undefined && title.partyId !== input.partyId) return false;
     if (input.partyName !== undefined && !normalizeSearchText(title.partyName).includes(normalizeSearchText(input.partyName))) return false;
     if (input.search !== undefined) {
       const needle = normalizeSearchText(input.search);
-      const document = normalizeSearchText(title.document ?? "");
-      const haystack = input.searchDocumentOnly ? document : `${normalizeSearchText(title.partyName)} ${document}`;
-      if (!haystack.includes(needle)) return false;
+      const fields = input.searchDocumentOnly ? [title.document] : [title.document, title.partyName];
+      if (!input.searchDocumentOnly && input.view === undefined) fields.push(title.description);
+      if (!fields.some((value) => normalizeSearchText(value ?? "").includes(needle))) return false;
     }
     if (input.overdue !== undefined && isTitleOverdue(title.status, title.dueDate, now) !== input.overdue) return false;
     if (input.dueFrom !== undefined && title.dueDate.getTime() < input.dueFrom.getTime()) return false;

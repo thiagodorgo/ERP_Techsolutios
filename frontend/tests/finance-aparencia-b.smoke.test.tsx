@@ -246,7 +246,7 @@ test("B títulos mistura a organização, com direção por linha, blocos, e enc
       })}
     />,
   );
-  assert.match(html, /CLIENTE OU FORNECEDOR/);
+  assert.match(html, /Cliente ou fornecedor/);
   assert.match(html, /A baixa feita aqui já vem com a conta <b>Banco do Brasil<\/b> escolhida \(dá para trocar\)/);
   assert.match(html, /financeiro-bc__dir--in/);
   assert.match(html, /FORMULÁRIO INLINE DA BAIXA/);
@@ -254,7 +254,7 @@ test("B títulos mistura a organização, com direção por linha, blocos, e enc
   assert.match(html, /aria-label="Vencidos: 3 — filtrar a lista"/, "vencidos vem da contagem do servidor");
   const source = readFileSync(new URL("../src/modules/finance/pages/views/FinanceiroViewB.tsx", import.meta.url), "utf8");
   assert.match(source, /model\.onPay\(title, selected\.id\)/);
-  assert.match(source, /titleMatchesSearch\(title, search\)/);
+  assert.doesNotMatch(html, /Buscar nos títulos carregados/);
 });
 
 test("B títulos parciais: a contagem local não se passa por total do servidor", () => {

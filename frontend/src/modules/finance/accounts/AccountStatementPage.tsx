@@ -361,7 +361,6 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
       {creating ? (
         <LancamentoAvulsoForm
           accounts={accounts.items}
-          canReadYards={can("yard:read")}
           initialAccountId={accountId ?? undefined}
           history={history}
           onCreate={actions.createEntry}
