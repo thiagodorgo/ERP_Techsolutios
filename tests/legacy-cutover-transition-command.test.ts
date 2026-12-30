@@ -6,6 +6,7 @@ import {
 } from "../scripts/legacy-import/cutover-transition.js";
 import { readyCutoverPackage } from "./helpers/cutover-package-evidence.js";
 import { finalEvidenceFor } from "./helpers/m04-financial-cutover-evidence.js";
+import { m09PersistedFixture } from "./helpers/m09-persisted-evidence.js";
 
 const tenantId = "11111111-1111-4111-8111-111111111111";
 const batchId = "22222222-2222-4222-8222-222222222222";
@@ -22,10 +23,11 @@ const authorization = {
   used_at: null, unanimous_joint: true, owner_order: true,
 };
 const request: TransitionRequest = { tenantId, batchId, identity, actorUserId, t0 };
-const opening = { ...request, opening: { financial: finalEvidenceFor(identity, batchId), pkg, pin, authorization } };
+const m09 = m09PersistedFixture(tenantId, batchId, identity);
+const opening = { ...request, opening: { financial: finalEvidenceFor(identity, batchId), pkg, pin, authorization, m09: m09.input } };
 
 /** Só o banco é inventado: a transição, o portão financeiro e o pacote são os do produto. */
-function database() {
+function database(snapshot = m09.snapshot) {
   let state: Record<string, unknown> | null = null;
   let audits = 0;
   let clock = 1_000;
@@ -38,6 +40,7 @@ function database() {
     const tx = Object.assign(Object.create(queues), {
       async $executeRaw() { return 1; },
       async $queryRaw(sql: TemplateStringsArray) {
+        if (sql.join("").includes("AS snapshot")) return [{ snapshot }];
         return sql.join("").includes("legacy_cutover_admissions") ? [{ active: 0n }] : staged ? [{ ...staged, observed_at: new Date(clock) }] : [];
       },
       legacyImportBatch: { findFirst: async () => ({ id: batchId, dry_run: false, transformer_version: "v2" }) },
@@ -143,12 +146,27 @@ test("evidência financeira de outro lote bloqueia a abertura já autorizada", a
   await assert.rejects(step(db, "open", other), /cutover_financial_blocked/);
 });
 
-test("pedido fora do formato é recusado, e só a abertura lê os quatro arquivos", async () => {
+test("a abertura recalcula M09 na mesma transação e uma cadeia rompida preserva o estado congelado", async () => {
+  const snapshot = structuredClone(m09.snapshot);
+  const db = database(snapshot);
+  await step(db, "prepare");
+  db.wait(60_001);
+  await step(db, "freeze");
+  snapshot.processes.length = 0;
+  await assert.rejects(step(db, "open", opening), /cutover_opening_blocked/);
+  assert.equal(db.mode(), "FROZEN_FOR_LOAD");
+  assert.equal(db.audits(), 2, "o ato recusado não acrescenta auditoria de abertura");
+  snapshot.processes.push(...m09.snapshot.processes);
+  assert.equal((await step(db, "open", opening)).mode, "OPEN");
+  assert.equal(db.audits(), 3);
+});
+
+test("pedido fora do formato é recusado, e só a abertura lê os cinco arquivos", async () => {
   const base = { tenantId, batchId, identity, actorUserId };
   const read = async (path: string) => path;
   assert.deepEqual(await readTransitionRequest("prepare", base, read), base);
-  const files = { financial_evidence: "a", package: "b", approval: "c", authorization: "d" };
-  assert.deepEqual((await readTransitionRequest("open", { ...base, t0, ...files }, read)).opening, { financial: "a", pkg: "b", pin: "c", authorization: "d" });
+  const files = { financial_evidence: "a", package: "b", approval: "c", authorization: "d", m09_evidence: "e" };
+  assert.deepEqual((await readTransitionRequest("open", { ...base, t0, ...files }, read)).opening, { financial: "a", pkg: "b", pin: "c", authorization: "d", m09: "e" });
   for (const [action, input] of [
     ["prepare", { ...base, t0 }], ["prepare", { ...base, coverageApproved: true }], ["prepare", { ...base, identity: { ...identity, batch_ref: "outro" } }],
     ["freeze", base], ["freeze", { ...base, t0: "03/01/2027" }], ["open", { ...base, t0 }], ["prepare", null],

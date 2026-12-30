@@ -300,7 +300,7 @@ test("T-53/T-58: o menu de vínculos exige a chave de leitura e alcance da organ
   assert.equal(menu(["authority_units:read"]), undefined);
   assert.equal(menu(["authority_units:read"], false), undefined);
   assert.equal(menu([], true), undefined);
-  const visible = menu(["authority_units:read"], true);
+  const visible = menu(["authority_units:read", "screen:patios.authorityUnitYards"], true);
   assert.equal(visible?.path, path);
   assert.equal(Object.hasOwn(visible!, "requiredAccessScope"), false);
 });

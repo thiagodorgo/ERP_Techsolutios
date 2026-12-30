@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m09-07-persisted-readiness-db.test.ts",
+  "destination": "postgres",
+  "reason": "Confere o retrato MVCC e os elos persistidos do portão M09 no PostgreSQL migrado."
+}
