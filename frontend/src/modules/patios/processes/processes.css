@@ -28,7 +28,7 @@
   }
 
   .dossie-ficha [data-lista="impressoes"] col:nth-child(2) {
-    width: 118px !important;
+    width: 144px !important;
   }
 
   .dossie-ficha [data-lista="impressoes"] col:nth-child(3) {
