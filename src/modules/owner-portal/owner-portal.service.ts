@@ -1,3 +1,6 @@
+import { addAbortSignal } from "node:stream";
+
+import { createLogger } from "../../infra/logging/logger.js";
 import type { Attachment } from "../attachments/attachment.types.js";
 import { resolveAttachmentDownload } from "../attachments/attachment.storage.js";
 import type { ImpoundProcess } from "../impound/impound.types.js";
@@ -25,7 +28,7 @@ import {
 } from "../portal-shared/index.js";
 import { formatDateLabelPtBr, toOwnerDossierDto, toOwnerPortalProcessDto, type OwnerDossierDto, type OwnerPortalLookupProcessDto } from "./owner-portal.dto.js";
 import { PhotoConcurrencySaturatedError, type PhotoConcurrencyGuard } from "./photo-concurrency-guard.js";
-import { PHOTO_MAX_SOURCE_BYTES, PhotoPipelineError } from "./owner-portal.photo-pipeline.js";
+import { PHOTO_MAX_SOURCE_BYTES, PhotoPipelineError, type PhotoPipelineResult } from "./owner-portal.photo-pipeline.js";
 import { runPhotoInWorker } from "./owner-portal.photo-worker.js";
 import type { PhotoLruCache } from "./owner-portal.photo-cache.js";
 import type { OwnerPortalPartyRepository, OwnerPortalPayer, OwnerPortalPayerWriteResult } from "./owner-portal.party.types.js";
@@ -165,6 +168,21 @@ export type OwnerPhotoResult =
   | { readonly kind: "not_found" }
   | { readonly kind: "rate_limited" }
   | { readonly kind: "saturated" };
+
+type OwnerPhotoRequest = {
+  authorization?: string;
+  opaqueRef: string;
+  ip: string;
+  userAgent?: string;
+  signal: AbortSignal;
+};
+
+type PhotoAudit = (
+  outcome: "AUTHORIZED" | "SESSION_INVALID" | "RATE_LIMITED" | "NOT_FOUND",
+  processId?: string,
+) => Promise<void>;
+
+const logger = createLogger();
 
 function truncateUa(userAgent: string | undefined): string | undefined {
   if (!userAgent) return undefined;
@@ -370,40 +388,78 @@ export class OwnerPortalService {
   // (owner-portal.routes.ts) — NUNCA sob /api/v1, NUNCA com attachAuthenticatedActor. O opaqueRef é comparado
   // (C4: sem early-return, sobre TODAS as fotos do processo DA SESSÃO) — o attachmentId do cliente NUNCA existe
   // nesta rota (só o opaqueRef no path).
-  async photo(ctx: { authorization?: string; opaqueRef: string; ip: string; userAgent?: string }): Promise<OwnerPhotoResult> {
-    const startMs = this.clock();
+  async photo(ctx: OwnerPhotoRequest): Promise<OwnerPhotoResult> {
     const ip = ipHash(this.deps.logSecret, ctx.ip);
     const ua = truncateUa(ctx.userAgent);
+    const { signal } = ctx;
+    let auditWrite: Promise<void> | undefined;
+    let auditFinished = false;
+    const audit: PhotoAudit = (outcome, processId) => {
+      auditWrite ??= Promise.resolve()
+        .then(() => this.logPortal("PHOTO_VIEWED", outcome, { ip, ua, processId }))
+        .catch((error: unknown) => {
+          logger.error({ outcome }, "Falha ao gravar auditoria de foto do portal.");
+          throw error;
+        })
+        .finally(() => { auditFinished = true; });
+      return auditWrite;
+    };
+    const onDeadline = () => {
+      // Deixa o handler enviar a resposta antes de iniciar a auditoria pendente e registrar o atraso.
+      setImmediate(() => {
+        if (auditFinished) return;
+        void audit("NOT_FOUND").catch(() => { /* Falha registrada por audit. */ });
+        logger.warn("Auditoria de foto do portal pendente após o prazo da resposta.");
+      });
+    };
+
+    signal.throwIfAborted();
+    signal.addEventListener("abort", onDeadline, { once: true });
+    try {
+      const startMs = this.clock();
+      const result = await this.readPhoto(ctx, ip, audit);
+      signal.throwIfAborted();
+      return await this.settle(startMs, result);
+    } finally {
+      signal.removeEventListener("abort", onDeadline);
+    }
+  }
+
+  private async readPhoto(ctx: OwnerPhotoRequest, ip: string, audit: PhotoAudit): Promise<OwnerPhotoResult> {
+    const { signal } = ctx;
     const nowMs = this.clock();
 
     const session = await resolveOwnerSession(ctx.authorization, this.deps.sessionSecret);
+    signal.throwIfAborted();
     if (!session) {
       if (this.deps.antiAbuse.checkReadRate("anon", ip, nowMs).limited) {
-        return this.settle(startMs, { kind: "rate_limited" });
+        return { kind: "rate_limited" };
       }
-      await this.logPortal("PHOTO_VIEWED", "SESSION_INVALID", { ip, ua });
-      return this.settle(startMs, { kind: "session_invalid" });
+      await audit("SESSION_INVALID");
+      return { kind: "session_invalid" };
     }
 
     // C2 — balde DEDICADO de foto (mais restrito que o do dossiê; chave sessão+IP, mesmo padrão do readBucket).
     const rateKey = `${sessionRateKey(this.deps.logSecret, session.processId)}:${ip}`;
     if (!this.deps.photoRateLimiter.wouldAllow(rateKey, nowMs)) {
-      await this.logPortal("PHOTO_VIEWED", "RATE_LIMITED", { ip, ua });
-      return this.settle(startMs, { kind: "rate_limited" });
+      await audit("RATE_LIMITED");
+      return { kind: "rate_limited" };
     }
     this.deps.photoRateLimiter.consume(rateKey, nowMs);
 
     // processId DA SESSÃO — nunca do path/corpo. RLS garante que a sessão de A jamais lê fotos de B.
     const process = await this.deps.impound.findByIdForPortal(this.deps.tenantId, session.processId);
+    signal.throwIfAborted();
     if (!process) {
-      await this.logPortal("PHOTO_VIEWED", "NOT_FOUND", { ip, ua });
-      return this.settle(startMs, { kind: "not_found" });
+      await audit("NOT_FOUND");
+      return { kind: "not_found" };
     }
 
     // D2 — subchave derivada (NUNCA o PORTAL_LOG_SECRET cru) + C4 — recompute contra TODAS as fotos do processo,
     // SEM early-return (OR booleano, o loop sempre roda até o fim), normalizando o caso "processo sem fotos".
     const photoRefKey = derivePhotoRefKey(this.deps.logSecret);
     const candidates = await this.deps.impound.listInspectionPhotosForPortal(this.deps.tenantId, process.id);
+    signal.throwIfAborted();
     let matchedAttachmentId: string | undefined;
     for (const candidate of candidates) {
       const expected = photoRef(photoRefKey, candidate.attachmentId, process.id);
@@ -416,23 +472,25 @@ export class OwnerPortalService {
       constantTimeEqual(photoRefKey, dummyExpected, ctx.opaqueRef);
     }
     if (!matchedAttachmentId) {
-      await this.logPortal("PHOTO_VIEWED", "NOT_FOUND", { ip, ua });
-      return this.settle(startMs, { kind: "not_found" });
+      await audit("NOT_FOUND");
+      return { kind: "not_found" };
     }
 
     // C3 — cache SÓ pelo attachmentId JÁ RESOLVIDO (pós-HMAC), nunca pelo opaqueRef cru.
     const cached = this.deps.photoCache.get(matchedAttachmentId);
     if (cached) {
-      await this.logPortal("PHOTO_VIEWED", "AUTHORIZED", { ip, ua, processId: process.id });
-      return this.settle(startMs, { kind: "ok", buffer: cached.buffer, contentType: cached.contentType });
+      await audit("AUTHORIZED", process.id);
+      return { kind: "ok", buffer: cached.buffer, contentType: cached.contentType };
     }
 
     const attachment = await this.deps.impound.getInspectionPhotoAttachmentForPortal(this.deps.tenantId, process.id, matchedAttachmentId);
+    signal.throwIfAborted();
     if (!attachment || !attachment.storageProvider || !attachment.storageKey) {
-      await this.logPortal("PHOTO_VIEWED", "NOT_FOUND", { ip, ua });
-      return this.settle(startMs, { kind: "not_found" });
+      await audit("NOT_FOUND");
+      return { kind: "not_found" };
     }
 
+    let result: PhotoPipelineResult;
     try {
       // Recon #2 — resolveAttachmentDownload resolve o buffer EM MEMÓRIA (sem disco). Objeto Attachment
       // sintético: só os campos usados pela função (storageProvider/storageKey/fileName/contentType); os demais
@@ -453,22 +511,26 @@ export class OwnerPortalService {
         createdAt: new Date(0),
       };
       const download = await resolveAttachmentDownload(attachmentForDownload);
-      const sourceBuffer = Buffer.isBuffer(download.body) ? download.body : await streamToBuffer(download.body);
-
-      const result = await runPhotoInWorker(sourceBuffer, new Date(this.clock()), this.deps.photoConcurrencyGuard);
-      this.deps.photoCache.set(matchedAttachmentId, result.buffer, result.contentType);
-      await this.logPortal("PHOTO_VIEWED", "AUTHORIZED", { ip, ua, processId: process.id });
-      return this.settle(startMs, { kind: "ok", buffer: result.buffer, contentType: result.contentType });
+      const sourceBuffer = Buffer.isBuffer(download.body)
+        ? download.body
+        : await streamToBuffer(addAbortSignal(signal, download.body));
+      signal.throwIfAborted();
+      result = await runPhotoInWorker(sourceBuffer, new Date(this.clock()), this.deps.photoConcurrencyGuard, { signal });
     } catch (error) {
+      signal.throwIfAborted();
       if (error instanceof PhotoConcurrencySaturatedError) {
         // Sem log NOT_FOUND (não é "não encontrado" — é sobrecarga transitória). Sem AUTHORIZED (não serviu).
-        return this.settle(startMs, { kind: "saturated" });
+        return { kind: "saturated" };
       }
       // Decode falho / timeout (PhotoPipelineError) / storage indisponível → erro GENÉRICO, NUNCA stack ao
       // cliente. Mesma filosofia anti-oráculo: não distingue "arquivo corrompido" de "não encontrado".
-      await this.logPortal("PHOTO_VIEWED", "NOT_FOUND", { ip, ua });
-      return this.settle(startMs, { kind: "not_found" });
+      await audit("NOT_FOUND");
+      return { kind: "not_found" };
     }
+    signal.throwIfAborted();
+    this.deps.photoCache.set(matchedAttachmentId, result.buffer, result.contentType);
+    await audit("AUTHORIZED", process.id);
+    return { kind: "ok", buffer: result.buffer, contentType: result.contentType };
   }
 
   async recordPayer(ctx: {

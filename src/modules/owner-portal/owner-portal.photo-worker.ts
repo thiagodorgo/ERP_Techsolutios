@@ -12,6 +12,7 @@ import { PhotoConcurrencySaturatedError, type PhotoConcurrencyGuard } from "./ph
 type WorkerOptions = {
   readonly fork?: typeof fork;
   readonly scheduleDeadline?: (callback: () => void, ms: number) => () => void;
+  readonly signal?: AbortSignal;
 };
 
 const workerPath = fileURLToPath(import.meta.url);
@@ -88,7 +89,7 @@ function runUntilClose(
   });
 }
 
-/** A chamada retorna em até 4 s. A vaga é vinculada ao ciclo de vida do filho. */
+/** A vaga é vinculada ao ciclo de vida do filho. O portal fornece o sinal do prazo HTTP. */
 export function runPhotoInWorker(
   source: Buffer,
   date: Date,
@@ -97,6 +98,12 @@ export function runPhotoInWorker(
 ): Promise<PhotoPipelineResult> {
   if (source.length === 0 || source.length > PHOTO_MAX_SOURCE_BYTES) {
     return Promise.reject(new PhotoPipelineError());
+  }
+
+  const startChild = options.fork ?? fork;
+  const signal = options.signal;
+  if (signal) {
+    return guard.run(() => runUntilClose(source, date.getTime(), signal, startChild));
   }
 
   const deadline = new AbortController();
@@ -108,7 +115,7 @@ export function runPhotoInWorker(
     }, PHOTO_PIPELINE_TIMEOUT_MS);
 
     // O guard acompanha o close, inclusive quando fork emite error sem exit.
-    const occupied = guard.run(() => runUntilClose(source, date.getTime(), deadline.signal, options.fork ?? fork));
+    const occupied = guard.run(() => runUntilClose(source, date.getTime(), deadline.signal, startChild));
     occupied.then(
       (result) => {
         cancelDeadline();

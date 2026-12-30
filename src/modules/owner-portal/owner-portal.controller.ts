@@ -1,8 +1,10 @@
 import type { Request } from "express";
 
+import { createLogger } from "../../infra/logging/logger.js";
 import { CepError } from "../registry/geo/cep.types.js";
+import { PHOTO_PIPELINE_TIMEOUT_MS } from "./owner-portal.photo-pipeline.js";
 import { OwnerPortalBadRequestError, parseLookupRequest, parsePayerRequest, parseReleaseRequestNote } from "./owner-portal.validators.js";
-import type { OwnerPortalService } from "./owner-portal.service.js";
+import type { OwnerPhotoResult, OwnerPortalService } from "./owner-portal.service.js";
 
 export type OwnerPortalServiceResolver = () => Promise<OwnerPortalService>;
 
@@ -51,6 +53,9 @@ const PHOTO_NOT_FOUND_BODY = {
 const PHOTO_SATURATED_BODY = {
   error: { code: "PHOTO_PROCESSING_SATURATED", message: "Muitas solicitações de imagem em processamento. Tente novamente em instantes." },
 };
+// Reserva tempo para encerrar o trabalho e o Express enviar a resposta dentro dos 4 s.
+const PHOTO_RESPONSE_RESERVE_MS = 300;
+const logger = createLogger();
 
 export class OwnerPortalController {
   constructor(private readonly resolveService: OwnerPortalServiceResolver) {}
@@ -148,17 +153,33 @@ export class OwnerPortalController {
 
   // GET /portal/v1/owner/photos/:opaqueRef — exige sessão JWE. O opaqueRef vem SÓ do path (nunca attachmentId).
   async photo(request: Request): Promise<ControllerResult> {
-    const service = await this.resolveService();
-    const opaqueRefRaw = request.params.opaqueRef;
-    if (typeof opaqueRefRaw !== "string" || opaqueRefRaw.length === 0 || opaqueRefRaw.length > 256) {
-      // Formato claramente inválido — NÃO vale a pena nem tentar (mesmo desfecho 404 uniforme; sem oráculo).
-      return { status: 404, body: PHOTO_NOT_FOUND_BODY };
-    }
-    const result = await service.photo({
-      authorization: authorization(request),
-      opaqueRef: opaqueRefRaw,
-      ip: clientIp(request),
-      userAgent: userAgent(request),
+    const deadline = new AbortController();
+    let serviceReady = false;
+    const read = async (): Promise<OwnerPhotoResult> => {
+      const service = await this.resolveService();
+      deadline.signal.throwIfAborted();
+      serviceReady = true;
+      const opaqueRefRaw = request.params.opaqueRef;
+      if (typeof opaqueRefRaw !== "string" || opaqueRefRaw.length === 0 || opaqueRefRaw.length > 256) {
+        return { kind: "not_found" };
+      }
+      return service.photo({
+        authorization: authorization(request),
+        opaqueRef: opaqueRefRaw,
+        ip: clientIp(request),
+        userAgent: userAgent(request),
+        signal: deadline.signal,
+      });
+    };
+    const result = await new Promise<OwnerPhotoResult>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        deadline.abort();
+        if (!serviceReady) {
+          setImmediate(() => logger.warn("Prazo da foto esgotado antes de disponibilizar o serviço de auditoria."));
+        }
+        resolve({ kind: "not_found" });
+      }, PHOTO_PIPELINE_TIMEOUT_MS - PHOTO_RESPONSE_RESERVE_MS);
+      void read().then(resolve, reject).finally(() => clearTimeout(timer));
     });
     switch (result.kind) {
       case "ok":
