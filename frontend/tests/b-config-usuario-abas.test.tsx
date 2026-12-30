@@ -50,7 +50,7 @@ globalThis.fetch = (async (input: unknown, init: RequestInit = {}) => {
     }
     return reply(200, { data: { ...preferences } });
   }
-  if (path === "/me/security") return reply(200, { data: { secondFactorActive: factorActive, secondFactorRequired: true, recoveryCodesRemaining: factorActive ? 8 : 0 } });
+  if (path === "/me/security") return reply(200, { data: { secondFactorActive: factorActive, secondFactorRequired: true, recoveryCodesRemaining: factorActive ? 7 : 0 } });
   if (path === "/me/sessions") {
     return reply(200, {
       data: {
@@ -209,7 +209,7 @@ test("Segurança: senha errada não repete o pedido; chave e códigos ficam só 
     await type(inputs(dialog(view.container))[0], "on");
     await click(button(dialog(view.container), "Concluir"));
     assert.equal(dialog(view.container), undefined);
-    assert.match(text(view.container), /Restam 8 códigos/);
+    assert.match(text(view.container), /Restam 7 códigos/);
   } finally {
     await view.unmount();
   }
@@ -230,7 +230,7 @@ test("d4: a janela dos códigos diz a situação, não promete gerar novos e nã
     const before = calls.length;
     await click(button(view.container, "Códigos de recuperação"));
     const open = dialog(view.container);
-    assert.match(text(open), /Ainda valem8 códigos/);
+    assert.match(text(open), /Ainda valem7 códigos/);
     assert.match(text(open), /Ainda não é possível gerar novos códigos por aqui/);
     assert.doesNotMatch(text(open), /AAAA-1111/, "código que já foi mostrado não volta à tela");
     assert.equal(button(open, "Gerar novos códigos"), undefined, "sem botão que não faz nada");

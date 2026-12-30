@@ -97,7 +97,6 @@ test("F9: texto e fundo da mesma peça se leem nos dois esquemas escuros", () =>
       const [texto, fundo] = par.split(" ");
       if (/^--impresso-|^--color-neutral-0$/.test(fundo)) continue; // papel
       if (texto === fundo) continue; // passo ainda não feito: o ícone fica escondido de propósito
-      if (onde.endsWith(".users-matrix__cell--nenhum")) continue; // traço de "nenhum acesso", apagado de propósito também no claro
       const a = rgb(tokens.get(texto));
       const b = rgb(tokens.get(fundo));
       if (a && b && contraste(a, b) < 4.5) ruins.push(`${texto} sobre ${fundo} = ${contraste(a, b).toFixed(2)} (${onde})`);
