@@ -351,6 +351,23 @@ test("T-F4C-08-db evento Stripe sem cobrança é persistido uma vez após valida
     assert.deepEqual(stored.filter(row => row.revoked_at === null), [{ webhook_key_hash: secondHash, revoked_at: null }]);
     assert.equal(await store.findRoute(first.webhookKey), null);
     assert.deepEqual(await store.findRoute(second.webhookKey), route);
+    await withTenantRls(db, tenantId, (tx) => tx.providerWebhookRoute.updateMany({
+      where: { tenant_id: tenantId, connection_id: connectionId, webhook_key_hash: secondHash },
+      data: { created_at: new Date(0) },
+    }));
+    const readRoutes = () => withTenantRls(db, tenantId, (tx) => tx.providerWebhookRoute.findMany({
+      where: { tenant_id: tenantId, connection_id: connectionId },
+      orderBy: { webhook_key_hash: "asc" },
+    }));
+    const beforeExpiredReplay = await snapshot(tenantId);
+    const routesBeforeExpiredReplay = await readRoutes();
+    await assert.rejects(manager.confirmWebhookKey(connectionId, second.confirmationId), {
+      status: 409,
+      code: "webhook_key_confirmation_expired",
+    });
+    assert.deepEqual(await snapshot(tenantId), beforeExpiredReplay);
+    assert.deepEqual(await readRoutes(), routesBeforeExpiredReplay);
+    assert.deepEqual(await store.findRoute(second.webhookKey), route);
     const audit = (await snapshot(tenantId)).audit.filter(event => event.action === "provider_connection.webhook_key_created");
     assert.equal(audit.length, 2);
     assert.deepEqual(audit.map(event => event.metadata), Array.from({ length: 2 }, () => ({
