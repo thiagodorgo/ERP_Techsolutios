@@ -11,6 +11,7 @@ import { buildNoticeEdictPdf, loadActorNoticeEdictPreview, parseNoticeEdictConfe
 import { parseNotificationEdictMonth } from "../impound/impound.notification-edict.validators.js";
 import { NotificationEdictController, type NotificationEdictServiceResolver } from "./notification-edict.controller.js";
 import { ProcessReportController, type ProcessReportServiceResolver } from "./report.process.controller.js";
+import { assertProcessSheetRead } from "./report.process-sheet.access.js";
 import { ReportController, type ReportServiceResolver } from "./report.controller.js";
 import { ReleaseQueueReport } from "./report.release-queue.js";
 import { parseJobId } from "./report.validators.js";
@@ -25,9 +26,17 @@ import type { PaymentReceiptServiceResolver } from "./payment-receipts.service.j
 
 export const REPORT_PERMISSIONS = { read: "reports:read", money: "reports:money:read", export: "reports:export" } as const satisfies Record<string, Permission>;
 
-// A planilha da lista usa impound:read; o relatório de movimentações conserva suas próprias concessões.
+// A planilha exige sua concessão completa; movimentações conserva suas próprias concessões.
 const processMovementExportAccess: RequestHandler = (request, response, next) => {
-  if (request.query.profile === "process_sheet") return requirePermission("impound:read")(request, response, next);
+  if (request.query.profile === "process_sheet") {
+    try {
+      assertProcessSheetRead(requireTenantContext(request));
+    } catch (error) {
+      sendRouteError(response, error);
+      return;
+    }
+    return requirePermission("impound:read")(request, response, next);
+  }
   return requirePermission(REPORT_PERMISSIONS.read)(request, response, () =>
     requirePermission(REPORT_PERMISSIONS.export)(request, response, next));
 };

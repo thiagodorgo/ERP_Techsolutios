@@ -6,7 +6,7 @@ O perfil `process_sheet` é dedicado à lista de Processos. A exportação de mo
 
 - Arquivo: `GET /reports/process-movements/export?profile=process_sheet&format=xlsx` (também aceita `csv`).
 - Preparo em fila: `GET /reports/process-movements/exports/:exportJobId?profile=process_sheet`.
-- Permissão: `impound:read`, a mesma da lista de Processos, no botão, na geração e no download. Os filtros com concessões próprias continuam validados pelo mesmo serviço da lista. Os relatórios comuns conservam `reports:read` e `reports:export`.
+- Permissão no botão, na geração e no download: `impound:read` E `screen:reports.processMovements` E ((`reports:read` E `reports:export`) OU `reports:yard_in_out`). A alternativa `reports:yard_in_out` preserva os sete perfis principais do sistema antigo; nenhum papel moderno sem `reports:export` recebe essa chave no catálogo atual. Os filtros com concessões próprias continuam validados pelo mesmo serviço da lista. Os relatórios comuns conservam `reports:read` e `reports:export`.
 - Filtros: os mesmos nomes e valores enviados a `/impound-processes`, incluindo pátio, setor, UOP, prestador, guincheiro, tipo, placa, busca, situação e período. `limit` e `offset` da tela não limitam o arquivo. Não há período de 30 dias acrescentado pelo perfil.
 - Colunas, na ordem: Placa, Lacre, Fabricante, Modelo, Docto.Remoção, Tipo, Fotos Entrada, Fotos Saída, Pátio, Status, N.Chassi, Entrada, Saída, DF-e.
 - O fim do arquivo contém o resumo por tipo e o total da mesma seleção. Contagens de fotos consideram somente os fatos armazenados já usados pela conferência de vistorias.
@@ -19,8 +19,10 @@ A coluna DF-e segue a concessão `fiscal_documents:read`. Sem ela, não se consu
 
 O perfil de produção está ligado ao leitor histórico. As duas chaves de leitura foram autorizadas em 30/12/2026 às 18:38 e registradas em `zz-gdfe-2812-t13.json`, pela delegação `D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO`. Não há escrita nem outra leitura nova nesta ligação. Os testes curtos foram executados localmente. Os testes de banco estão preparados e roteados para o PostgreSQL do GitHub, sem execução local nesta fatia.
 
-Os testes `leg-m09-07-process-sheet` cobrem as 14 colunas, todas as páginas, filtros de frota e pátio, resumo, máscara fiscal, recusa de resultado parcial, fila e auditoria. O arquivo `-db` está preparado para conferir seleção persistida, fonte padrão, cliente RLS e ambiguidade no PostgreSQL do GitHub. A tela existente recebe somente a ação Gerar Excel, oculta sem a permissão da lista, e cancela o download se a organização, o filtro ou a concessão mudar.
+Os testes `leg-m09-07-process-sheet` cobrem as 14 colunas, todas as páginas, filtros de frota e pátio, resumo, máscara fiscal, recusa de resultado parcial, fila e auditoria. O arquivo `-db` está preparado para conferir seleção persistida, fonte padrão, cliente RLS e ambiguidade no PostgreSQL do GitHub. A tela existente recebe somente a ação Gerar Excel, oculta sem a concessão completa de exportação, e cancela o download se a organização, o filtro ou a concessão mudar.
 
 A regressão também abre o XLSX gerado e confere o DF-e na coluna N como texto, preservando zeros à esquerda. Em 101 processos, o leitor recebe duas páginas de 100 e 1 IDs, sem consultar IDs fora do filtro. As mutações dos dois filtros de organização, do recorte de IDs e da recusa de ambiguidade são detectadas pelos testes do leitor.
 
 Mapa de processo sem original histórico correspondente também recusa a geração. A consulta mantém o mapa por LEFT JOIN e verifica a presença da chave histórica antes de interpretar o número nulo. Isso distingue fonte ausente de original presente sem DF-e, sem outra tabela ou acesso T13.
+
+A regra de exportação é conferida percorrendo todos os papéis de `ROLE_PERMISSIONS`: super_admin, tenant_admin, manager, platform_admin e os sete perfis principais legados. Os demais recebem 403 na geração e no download de job pronto, e não veem Gerar Excel. As chaves obrigatórias são revalidadas nas duas portas; a leitura da lista e a concessão fiscal do DF-e permanecem independentes.

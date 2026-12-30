@@ -1,6 +1,7 @@
 import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { ROLE_PERMISSIONS } from "../../src/modules/core-saas/permissions/catalog";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 
@@ -526,7 +527,7 @@ const PARTY = ["suppliers:read", "tow_drivers:read"];
 
 test("T-G1P-UI Gerar Excel usa o último pedido da lista e o perfil de 14 colunas", async () => {
   const page = await mount(ProcessosPage, {
-    permissions: ["impound:read", "yard:read", ...PARTY],
+    permissions: ["impound:read", "yard:read", "reports:read", "reports:export", "screen:reports.processMovements", ...PARTY],
     path: `/?patio=${YARD}&setor=${SECTOR}&uop=${UOP}&prestador=${SUP}&guincheiro=${DRV}`,
     extra: (path, method) => path === "/reports/process-movements/export"
       ? new Response("arquivo sintético", { headers: { "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } })
@@ -550,6 +551,35 @@ test("T-G1P-UI sem leitura da lista a entrada Gerar Excel fica oculta", async ()
     assert.equal(page.all("button").some((button) => text(button).trim() === "Gerar Excel"), false);
     assert.equal(page.calls.some(({ url }) => url.pathname.endsWith("/export")), false);
   } finally { await page.unmount(); }
+});
+
+test("T-PERM-UI todos os papéis veem Gerar Excel somente com a concessão completa", async () => {
+  const allowed = ["super_admin", "tenant_admin", "manager", "platform_admin", "legacy_consultation",
+    "legacy_management_consultation", "legacy_yard_operator", "legacy_release_operator", "legacy_yard_supervisor",
+    "legacy_unit_manager", "legacy_unit_authority_manager"].sort();
+  const actual: string[] = [];
+  for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
+    const page = await mount(ProcessosPage, { permissions });
+    try {
+      const visible = page.all("button").some((button) => text(button).trim() === "Gerar Excel");
+      assert.equal(visible, allowed.includes(role), role);
+      if (visible) actual.push(role);
+    } finally { await page.unmount(); }
+  }
+  assert.deepEqual(actual.sort(), allowed);
+});
+
+test("T-PERM-UI-chave cada chave obrigatória controla a presença do botão", async () => {
+  for (const permissions of [
+    ["impound:read", "screen:reports.processMovements", "reports:read", "reports:export"],
+    ["impound:read", "screen:reports.processMovements", "reports:yard_in_out"],
+  ]) {
+    for (const revoked of permissions) {
+      const page = await mount(ProcessosPage, { permissions: permissions.filter((key) => key !== revoked) });
+      try { assert.equal(page.all("button").some((button) => text(button).trim() === "Gerar Excel"), false, revoked); }
+      finally { await page.unmount(); }
+    }
+  }
 });
 
 test("M09-06 Processos: prestador e guincheiro filtram, ficam no endereço e seguem para Entradas e saídas", async () => {

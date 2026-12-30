@@ -9,6 +9,7 @@ import { ProcessSheetReport } from "../src/modules/reports/report.process-sheet.
 import { InMemoryReportRepository } from "../src/modules/reports/report.repository.js";
 import { ReportService } from "../src/modules/reports/report.service.js";
 import type { ReportActor } from "../src/modules/reports/report.types.js";
+import { ROLE_PERMISSIONS, type Role } from "../src/modules/core-saas/permissions/catalog.js";
 
 function fixture() {
   const actor: ReportActor = { tenantId: randomUUID(), userId: randomUUID(), roles: ["manager"],
@@ -120,15 +121,73 @@ test("T-G1P-fila job guarda o conjunto inteiro e revalida o alcance antes de ent
   await assert.rejects(report.get({ ...f.actor, permissions: [] }, queued.jobId), { reason: "permission_required" });
 });
 
-test("T-G1P-concessao geração e download usam a permissão da lista de Processos", async () => {
+test("T-G1P-concessao leitura da lista sozinha não gera nem baixa planilha", async () => {
   const f = fixture();
   f.seed("ABC1D23");
   const reader = { ...f.actor, permissions: ["impound:read" as const] };
   const report = new ProcessSheetReport(async () => f.impound, f.reports);
-  assert.equal((await report.request(reader, { profile: "process_sheet", format: "csv" })).status, 200);
+  await assert.rejects(report.request(reader, { profile: "process_sheet", format: "csv" }), { statusCode: 403, reason: "permission_required" });
+  await assert.rejects(report.get(reader, randomUUID()), { statusCode: 403, reason: "permission_required" });
   const withoutList = { ...f.actor, permissions: f.actor.permissions.filter((key) => key !== "impound:read") };
   await assert.rejects(report.request(withoutList, { profile: "process_sheet", format: "csv" }), { reason: "permission_required" });
   await assert.rejects(report.get(withoutList, randomUUID()), { reason: "permission_required" });
+});
+
+test("T-PERM-01 todos os papéis geram e baixam em fila somente com a concessão da planilha", async () => {
+  const f = fixture();
+  f.seed("ABC1D23");
+  const tasks: (() => Promise<void>)[] = [];
+  const report = new ProcessSheetReport(async () => f.impound, f.reports, undefined, { schedule(task) { tasks.push(task); } }, 0, async () => new Map());
+  const query = { profile: "process_sheet", format: "csv" };
+  const allowed = ["super_admin", "tenant_admin", "manager", "platform_admin", "legacy_consultation",
+    "legacy_management_consultation", "legacy_yard_operator", "legacy_release_operator", "legacy_yard_supervisor",
+    "legacy_unit_manager", "legacy_unit_authority_manager"].sort();
+  const actual: string[] = [];
+  const queued = await report.request(f.actor, query);
+  assert.equal(queued.status, 202);
+  if (queued.status !== 202) throw new Error("Esperada fila");
+  await tasks.shift()!();
+  for (const [role, permissions] of Object.entries(ROLE_PERMISSIONS)) {
+    const actor = { ...f.actor, roles: [role as Role], permissions };
+    if (!role.startsWith("legacy_") && !permissions.includes("reports:export")) {
+      assert.equal(permissions.includes("reports:yard_in_out"), false, `${role}: perna legada não amplia papel moderno`);
+    }
+    if (allowed.includes(role)) {
+      const job = await report.request(actor, query);
+      assert.equal(job.status, 202, role);
+      if (job.status !== 202) throw new Error("Esperada fila");
+      await tasks.shift()!();
+      assert.equal((await report.get(actor, job.jobId)).status, 200, role);
+      actual.push(role);
+    } else {
+      await assert.rejects(report.request(actor, query), { statusCode: 403, reason: "permission_required" }, `${role}: geração`);
+      await assert.rejects(report.get(actor, queued.jobId), { statusCode: 403, reason: "permission_required" }, `${role}: download de job pronto`);
+    }
+  }
+  assert.deepEqual(actual.sort(), allowed);
+});
+
+test("T-PERM-02 cada chave obrigatória é revalidada na geração e no download de job pronto", async () => {
+  const f = fixture();
+  f.seed("ABC1D23");
+  const tasks: (() => Promise<void>)[] = [];
+  const report = new ProcessSheetReport(async () => f.impound, f.reports, undefined, { schedule(task) { tasks.push(task); } }, 0);
+  const modern = f.actor.permissions;
+  const legacy: ReportActor["permissions"] = ["impound:read", "screen:reports.processMovements", "reports:yard_in_out"];
+  const query = { profile: "process_sheet", format: "csv" };
+  for (const permissions of [modern, legacy]) {
+    const actor = { ...f.actor, permissions };
+    const queued = await report.request(actor, query);
+    assert.equal(queued.status, 202);
+    if (queued.status !== 202) throw new Error("Esperada fila");
+    await tasks.shift()!();
+    assert.equal((await report.get(actor, queued.jobId)).status, 200);
+    for (const revoked of permissions) {
+      const denied = { ...actor, permissions: permissions.filter((key) => key !== revoked) };
+      await assert.rejects(report.request(denied, query), { statusCode: 403, reason: "permission_required" }, revoked);
+      await assert.rejects(report.get(denied, queued.jobId), { statusCode: 403, reason: "permission_required" }, revoked);
+    }
+  }
 });
 
 test("T-G1P-consistencia não entrega arquivo com página repetida, seleção alterada ou auditoria falha", async () => {
@@ -167,7 +226,7 @@ test("T-DFE-06 leitor de produção usa a transação RLS e chega à coluna 14; 
       return [{ processId: id, sourcePresent: true, fiscalNumber: "000123" }];
     },
   }) } as never;
-  const actor = { ...f.actor, permissions: ["impound:read", "fiscal_documents:read"] as ReportActor["permissions"] };
+  const actor = { ...f.actor, permissions: ["impound:read", "screen:reports.processMovements", "reports:read", "reports:export", "fiscal_documents:read"] as ReportActor["permissions"] };
   const result = await new ProcessSheetReport(async () => f.impound, f.reports, undefined, undefined, undefined,
     createProcessSheetHistoricalReader(client)).request(actor, { profile: "process_sheet", format: "csv" });
   assert.equal(result.status, 200);
@@ -210,7 +269,7 @@ test("T-DFE-09 Excel preserva zeros e ausência; histórico recebe só os IDs de
       return ids.includes(expected[0]!) ? [{ processId: expected[0], sourcePresent: true, fiscalNumber: "000123" }] : [];
     },
   }) } as never;
-  const actor = { ...f.actor, permissions: ["impound:read", "fiscal_documents:read"] as ReportActor["permissions"] };
+  const actor = { ...f.actor, permissions: ["impound:read", "screen:reports.processMovements", "reports:read", "reports:export", "fiscal_documents:read"] as ReportActor["permissions"] };
   const result = await new ProcessSheetReport(async () => f.impound, f.reports, undefined, undefined, undefined,
     createProcessSheetHistoricalReader(client)).request(actor, { profile: "process_sheet", format: "xlsx", supplier_id: f.supplierId });
   assert.ok(result.status === 200);

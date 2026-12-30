@@ -1,4 +1,5 @@
 import { readProcessSheetHistoricalNumbers } from "./m09-process-sheet.repository.js";
+import { assertProcessSheetRead } from "./report.process-sheet.access.js";
 import { toImpoundProcessListDto } from "../impound/impound.dto.js";
 import { createDefaultImpoundService } from "../impound/impound.service.js";
 import { ExportJobStore, ImmediateExportExecutor } from "./report.export-jobs.js";
@@ -29,9 +30,7 @@ export class ProcessSheetReport {
   ) {}
 
   private assertRead(actor: ReportActor) {
-    if (!actor.permissions.includes("impound:read")) {
-      throw new ReportError(403, "REPORT_FORBIDDEN", "permission_required", "Seu perfil não pode gerar a planilha de Processos.");
-    }
+    assertProcessSheetRead(actor);
   }
 
   async request(actor: ReportActor, query: Record<string, unknown>): Promise<ExportResult> {

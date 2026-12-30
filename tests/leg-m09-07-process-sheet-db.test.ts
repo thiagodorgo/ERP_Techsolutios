@@ -59,7 +59,7 @@ test("T-G1P-scope-db planilha e lista usam a mesma seleção persistida de páti
       return batch;
     });
     const actor: ReportActor = { tenantId: tenant.tenantId, userId: tenant.userId, roles: ["manager"],
-      permissions: ["impound:read", "fiscal_documents:read"] };
+      permissions: ["impound:read", "screen:reports.processMovements", "reports:read", "reports:export", "fiscal_documents:read"] };
     const service = new ImpoundService(new RlsPrismaImpoundRepository(role.client), undefined, {
       listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: yards[0]!.id }],
     });
