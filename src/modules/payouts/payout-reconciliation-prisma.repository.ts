@@ -1,18 +1,21 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { BillingHttpError } from "../subscription-billing/providers/http/billing-errors.js";
+import { PrismaImpoundPaymentRepository } from "../impound-payments/impound-payment-prisma.repository.js";
 import type { LegacyObligationConfirmationPort } from "./payout-legacy-confirmation.port.js";
 import { PrismaPayoutObligationRepository } from "./payout-obligation-prisma.repository.js";
 import type { NewObligationPaymentConfirmation, PayoutObligationReceiptDecision } from "./payout-obligation.types.js";
 import { persistPayoutObligationReceipt } from "./payout-settlement.service.js";
 import type { PayoutLedgerReach } from "./payout-ledger.types.js";
-import type { PayoutReceiptFact, PayoutReconciliationFacts, PayoutReconciliationReader } from "./payout-reconciliation.service.js";
+import type { PayoutReceiptFact, PayoutReconciliationFacts, PayoutReconciliationReader, PayoutReconciliationWriteBody } from "./payout-reconciliation.service.js";
 
 export type PayoutReconciliationTarget = {
   readonly processId: string;
   readonly yardId: string;
   readonly currency: string;
   readonly provider: string;
+  readonly expectedCents: number | null;
 };
 
 type ChargeRecord = {
@@ -112,15 +115,80 @@ export class RlsPrismaPayoutReconciliationWriter {
     // N1: a leitura sobre payout_charges/impound_payment_intents (FORCE RLS) precisa do GUC de
     // tenant — sem withTenantRls o papel NOBYPASSRLS devolve zero linhas e a rota responderia 404.
     return withTenantRls(this.client, reach.tenantId, async (tx) => {
-      const rows = await tx.$queryRaw<Array<{ process_id: string; yard_id: string; currency: string; provider: string }>>(Prisma.sql`
-        SELECT c."process_id", c."yard_id", i."currency", i."provider"
+      const [row] = await tx.$queryRaw<Array<{
+        process_id: string; yard_id: string; currency: string; provider: string; expected_cents: bigint | null;
+      }>>(Prisma.sql`
+        SELECT c."process_id", c."yard_id", i."currency", i."provider",
+               CASE WHEN ledger."ledger_count" = 0 THEN ${cents(Prisma.sql`c."gross_amount"`)}
+                    WHEN ledger."bound_count" = 1 THEN ledger."amount_cents"
+               END AS "expected_cents"
         FROM "payout_charges" c
         JOIN "impound_payment_intents" i ON i."tenant_id" = c."tenant_id" AND i."id" = c."intent_id"
+        LEFT JOIN LATERAL (
+          SELECT count(*) AS "ledger_count",
+                 count(*) FILTER (WHERE l."provider_charge_id" = i."external_charge_id") AS "bound_count",
+                 min(l."amount_cents") FILTER (WHERE l."provider_charge_id" = i."external_charge_id") AS "amount_cents"
+          FROM "impound_payment_ledgers" l
+          WHERE l."tenant_id" = c."tenant_id" AND l."yard_id" = c."yard_id" AND l."intent_id" = c."intent_id"
+            AND l."operation" LIKE 'charge:%'
+        ) ledger ON true
         WHERE c."tenant_id" = ${reach.tenantId}::uuid AND c."intent_id" = ${intentId}::uuid ${yards}`);
-      const row = rows[0];
       if (!row) return null;
-      return { processId: row.process_id, yardId: row.yard_id, currency: row.currency, provider: row.provider };
+      return {
+        processId: row.process_id, yardId: row.yard_id, currency: row.currency, provider: row.provider,
+        expectedCents: row.expected_cents === null ? null : Number(row.expected_cents),
+      };
     });
+  }
+
+  async readOfficial(
+    reach: PayoutLedgerReach, intentId: string, target: PayoutReconciliationTarget,
+  ): Promise<PayoutReconciliationWriteBody | null> {
+    if (target.provider !== "stripe" || target.currency !== "BRL" || target.expectedCents === null) return null;
+    const binding = await withTenantRls(this.client, reach.tenantId, async (tx) => {
+      const intent = await new PrismaImpoundPaymentRepository(tx).findById(reach.tenantId, intentId);
+      if (!intent || intent.provider !== target.provider || intent.processId !== target.processId) return null;
+
+      const [payment, another] = await tx.impoundPaymentReceipt.findMany({
+        where: { tenant_id: reach.tenantId, intent_id: intentId, provider: target.provider },
+        take: 2,
+      });
+      if (!payment || another || payment.refunded_observed_cents > 0n || payment.dispute_id) return null;
+
+      const receipt = await new PrismaPayoutObligationRepository(tx, target.processId).findBySource({
+        tenantId: reach.tenantId, channel: "NEW", paymentRef: payment.external_charge_id,
+      });
+      if (!receipt || receipt.yardId !== target.yardId || !receipt.evidenceRef.startsWith("evt_")) return null;
+      return { intent, payment, receipt };
+    });
+    if (!binding) return null;
+
+    const { intent, payment, receipt } = binding;
+    const { createRecordedPatioPaymentPortResolver } = await import("../subscription-billing/outbox/channel.runtime.js");
+    const port = await createRecordedPatioPaymentPortResolver(this.client)(intent);
+    if (!port?.observePatioPayment) return null;
+    let observed;
+    try {
+      observed = await port.observePatioPayment({
+        resourceId: payment.provider_payment_intent_id,
+        externalReference: `patio:${intentId}`,
+        providerIntentId: payment.provider_payment_intent_id,
+        providerChargeId: payment.external_charge_id,
+      }, receipt.evidenceRef);
+    } catch (error) {
+      if (error instanceof BillingHttpError) return null;
+      throw error;
+    }
+    if (observed.status !== "confirmed" || observed.charge.paidCents !== receipt.accumulatedCents ||
+        Date.parse(observed.charge.paidAt ?? "") !== Date.parse(receipt.confirmedAt) || observed.charge.disputed ||
+        (observed.charge.refundedCents ?? 0) > 0 || receipt.expectedCents !== target.expectedCents) return null;
+
+    return {
+      provider: target.provider, currency: receipt.currency, state: "PAID",
+      expectedCents: target.expectedCents, accumulatedCents: observed.charge.paidCents,
+      paymentRef: receipt.paymentRef, obligationKey: receipt.obligationKey, evidenceRef: observed.event.eventId,
+      confirmedAt: receipt.confirmedAt, recipientCredits: receipt.recipientCredits,
+    };
   }
 
   async record(tenantId: string, processId: string, payment: NewObligationPaymentConfirmation): Promise<PayoutObligationReceiptDecision> {

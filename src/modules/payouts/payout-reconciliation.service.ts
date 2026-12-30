@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveActorReach } from "../core-saas/access-scope/user-target-reach.js";
 import type { PrismaClient } from "@prisma/client";
@@ -115,6 +116,7 @@ type ReachResolver = (input: { readonly tenantId: string; readonly actorUserId: 
 
 export type PayoutReconciliationWriter = {
   findCharge(reach: PayoutLedgerReach, intentId: string): Promise<PayoutReconciliationTarget | null>;
+  readOfficial(reach: PayoutLedgerReach, intentId: string, target: PayoutReconciliationTarget): Promise<PayoutReconciliationWriteBody | null>;
   record(tenantId: string, processId: string, payment: NewObligationPaymentConfirmation): Promise<PayoutObligationReceiptDecision>;
 };
 
@@ -207,17 +209,24 @@ export class PayoutReconciliationService {
   async reconcile(actor: PayoutActor, intentId: string, body: PayoutReconciliationWriteBody): Promise<PayoutReconciliationWriteView> {
     if (!this.writer) throw new PayoutError(503, "unavailable", "Reconciliation is not available.");
     const scope = await this.reachOf({ tenantId: actor.tenantId, actorUserId: actor.userId });
-    const target = await this.writer.findCharge(
-      { tenantId: actor.tenantId, ...(scope.organizationWide ? {} : { yardIds: [...scope.yardIds] }) }, intentId,
-    );
+    const reach = { tenantId: actor.tenantId, ...(scope.organizationWide ? {} : { yardIds: [...scope.yardIds] }) };
+    const target = await this.writer.findCharge(reach, intentId);
     if (!target) throw new PayoutError(404, "not_found", "Payout resource was not found.");
-    const verification = verifyPayoutWebhookEvent(body, target);
-    if (!verification.ok) throw new PayoutError(422, "unverified_return", "Official return could not be verified.");
+    const unverified = () => new PayoutError(422, "unverified_return", "Official return could not be verified.");
+    if (target.expectedCents === null) return { intentId, recorded: false, state: "needs_review", reason: "UNVERIFIED_PAYMENT" };
+    if (!verifyPayoutWebhookEvent(body, target).ok || body.expectedCents !== target.expectedCents) throw unverified();
+
+    const official = await this.writer.readOfficial(reach, intentId, target);
+    if (!official) return { intentId, recorded: false, state: "needs_review", reason: "UNVERIFIED_PAYMENT" };
+    const asserted = { ...body, provider: body.provider ?? target.provider };
+    if (!verifyPayoutWebhookEvent(official, target).ok || official.expectedCents !== target.expectedCents ||
+        !isDeepStrictEqual(asserted, official)) throw unverified();
+
     const decision = await this.writer.record(actor.tenantId, target.processId, {
-      tenantId: actor.tenantId, yardId: target.yardId, channel: "NEW", obligationKey: body.obligationKey,
-      paymentRef: body.paymentRef, expectedCents: body.expectedCents, state: body.state, currency: body.currency,
-      accumulatedCents: body.accumulatedCents, confirmedAt: body.confirmedAt, evidenceRef: body.evidenceRef,
-      recipientCredits: body.recipientCredits.map((credit) => ({ ...credit })),
+      tenantId: actor.tenantId, yardId: target.yardId, channel: "NEW", obligationKey: official.obligationKey,
+      paymentRef: official.paymentRef, expectedCents: official.expectedCents, state: official.state, currency: official.currency,
+      accumulatedCents: official.accumulatedCents, confirmedAt: official.confirmedAt, evidenceRef: official.evidenceRef,
+      recipientCredits: official.recipientCredits,
     });
     return toPayoutReconciliationWrite(intentId, decision);
   }

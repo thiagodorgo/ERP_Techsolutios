@@ -46,3 +46,28 @@ test("G3 · corpo de release não aceita mais ruleSnapshot (regra/conta vêm do 
   assert.throws(() => parseHoldReleaseBody({ reason: "x", target: "asaas", idempotencyKey: "k", ruleSnapshot: { version: 1 } }),
     { reason: "invalid_request" });
 });
+test("CA-13 · conferência manual recusa divergência do total e da prova oficial antes de registrar", async () => {
+  const { EmptyPayoutReconciliationReader, PayoutReconciliationService } = await import("../src/modules/payouts/payout-reconciliation.service.js");
+  const reach = { organizationWide: true, yardIds: new Set<string>() } as never;
+  const actor = { tenantId: "org", userId: "finance" } as never;
+  const official = body();
+  const target = { processId: "processo", yardId: "patio", provider: "stripe", currency: "BRL", expectedCents: 10_250 };
+  let reads = 0;
+  const recorded: unknown[] = [];
+  const writer = {
+    findCharge: async () => target,
+    readOfficial: async () => { reads += 1; return official; },
+    record: async (_tenantId: string, _processId: string, payment: unknown) => {
+      recorded.push(payment);
+      return { status: "REPLAY" as const, receipt: { kind: "PRIMARY" } as never };
+    },
+  };
+  const service = new PayoutReconciliationService(new EmptyPayoutReconciliationReader(), async () => reach, writer);
+
+  await assert.rejects(service.reconcile(actor, "intent", body({ expectedCents: 9_900, accumulatedCents: 9_900 })), { reason: "unverified_return" });
+  await assert.rejects(service.reconcile(actor, "intent", body({ evidenceRef: "outra-evidencia" })), { reason: "unverified_return" });
+  assert.deepEqual(recorded, []);
+  assert.equal((await service.reconcile(actor, "intent", official)).state, "replayed");
+  assert.equal(reads, 2);
+  assert.equal(recorded.length, 1);
+});
