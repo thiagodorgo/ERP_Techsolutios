@@ -20,11 +20,7 @@ type Capture = {
   receivedAt: Date;
 };
 
-export async function withSignedF1Webhook(
-  deps: Pick<ReconcileDeps, "events" | "impoundPayments" | "resolveImpoundPaymentReference"> | ReconcileDeps,
-  capture: Capture,
-  check: (delivery: { post: (signed: boolean) => Promise<number>; drain: () => ReturnType<typeof reconcileWebhookEvent>; eventId: string }) => Promise<void>,
-) {
+export function stripeCapture(capture: Capture) {
   const { reference, chargeId, resourceId, ledgerReference, paidAt, receivedAt } = capture;
   const eventId = "evt_f1_" + chargeId.slice(3);
   const metadata = { external_reference: reference, ledger_reference: ledgerReference };
@@ -53,6 +49,17 @@ export async function withSignedF1Webhook(
   };
   const fixtureSecret = "m05-03-webhook-test-fixture";
   const stripe = new StripePaymentAdapter(transport as BillingHttpClient, async () => fixtureSecret, () => receivedAt);
+
+  return { stripe, eventId, metadata, fixtureSecret };
+}
+
+export async function withSignedF1Webhook(
+  deps: Pick<ReconcileDeps, "events" | "impoundPayments" | "resolveImpoundPaymentReference"> | ReconcileDeps,
+  capture: Capture,
+  check: (delivery: { post: (signed: boolean) => Promise<number>; drain: () => ReturnType<typeof reconcileWebhookEvent>; eventId: string }) => Promise<void>,
+) {
+  const { resourceId, receivedAt } = capture;
+  const { stripe, eventId, metadata, fixtureSecret } = stripeCapture(capture);
 
   const queue: Array<{ provider: string; externalEventId: string }> = [];
   const app = express();

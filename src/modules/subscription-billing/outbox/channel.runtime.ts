@@ -533,6 +533,23 @@ export function recordedPatioPayout(client: PrismaClient, payoutAllocation: Pati
   return { payoutAllocation, readPayoutConfirmation: notice => writer.readPayoutConfirmation(notice) };
 }
 
+/** Mesmos vínculos Prisma para o job, a reconsulta e a repetição de uma baixa já gravada. */
+export function recordedPatioSettlementDeps(
+  client: PrismaClient,
+  payout: PatioPayout,
+  projectConfirmedStripe05bFee?: ProjectConfirmedStripe05bFee,
+): PatioSettlementDeps {
+  const repository = new RlsPrismaImpoundPaymentRepository(client);
+  return {
+    resolveReference: reference => repository.resolveImpoundPaymentReference(reference),
+    findIntent: (tenantId, intentId) => repository.findById(tenantId, intentId),
+    runner: new PrismaSettlementUnitRunner(client),
+    persistStripeFee: true,
+    projectConfirmedStripe05bFee,
+    ...payout,
+  };
+}
+
 export function composePatioRequery(
   deps: Omit<Parameters<typeof createImpoundPaymentRequery>[0], "composeSettlement"> & PatioSettlementDeps,
 ): ImpoundPaymentRequery {
@@ -551,17 +568,12 @@ export async function createRuntimePatioRequery(
     import("../webhooks/webhook-events.prisma.js"),
     import("../webhooks/statement-refs.prisma.js"),
   ]);
-  const repository = new RlsPrismaImpoundPaymentRepository(client);
   return composePatioRequery({
     events: new PrismaWebhookEventRepository(client),
     refs: new PrismaStatementRefRepository(client),
     settlement: new StatementSettlementService(statements.repository, statements.service),
     resolvePort: () => createRecordedPatioPaymentPortResolver(client)(intent),
-    resolveReference: reference => repository.resolveImpoundPaymentReference(reference),
-    findIntent: (tenantId, intentId) => repository.findById(tenantId, intentId),
-    runner: new PrismaSettlementUnitRunner(client),
-    persistStripeFee: true,
-    ...recordedPatioPayout(client, "outside_provider"),
+    ...recordedPatioSettlementDeps(client, recordedPatioPayout(client, "outside_provider")),
   })(intent, revalidateScope);
 }
 
@@ -575,15 +587,10 @@ export async function createChannelRuntime(options: {
   const impoundRepository = impoundClient ? new RlsPrismaImpoundPaymentRepository(impoundClient) : undefined;
   const resolvePatioPort = impoundClient ? createRecordedPatioPaymentPortResolver(impoundClient) : undefined;
   const resolveImpoundPaymentReference = impoundRepository ? (ref: string) => impoundRepository.resolveImpoundPaymentReference(ref) : undefined;
-  const impoundPayments = impoundClient && impoundRepository && resolveImpoundPaymentReference
-    ? composePatioSettlement({
-        resolveReference: resolveImpoundPaymentReference,
-        findIntent: (tenantId, intentId) => impoundRepository.findById(tenantId, intentId),
-        runner: await (await import("../../charging/charge-prisma.repository.js")).createPrismaSettlementUnitRunner(),
-        projectConfirmedStripe05bFee: options.projectConfirmedStripe05bFee,
-        persistStripeFee: true,
-        ...recordedPatioPayout(impoundClient, "outside_provider"),
-      })
+  const impoundPayments = impoundClient
+    ? composePatioSettlement(recordedPatioSettlementDeps(
+        impoundClient, recordedPatioPayout(impoundClient, "outside_provider"), options.projectConfirmedStripe05bFee,
+      ))
     : undefined;
   const resolveStoredPatioPort = impoundRepository && resolvePatioPort
     ? async ({ tenantId, intentId }: ResolvedImpoundPayment, provider: string = PATIO_CHARGE_PROVIDER) => {

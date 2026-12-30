@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { env } from "../src/config/env.js";
 import { sealProviderCredential } from "../src/modules/provider-connections/provider-connections.vault.js";
-import test, { after, before } from "node:test";
+import test, { after, before, type TestContext } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { RlsPrismaPayoutReconciliationReader, RlsPrismaPayoutReconciliationWriter } from "../src/modules/payouts/payout-reconciliation-prisma.repository.js";
@@ -495,10 +495,13 @@ async function seedOnlinePayment(org: Organization) {
 
 // T-22 · A baixa externa usa a montagem dos jobs. A conferência exige o recibo da obrigação
 // e a observação do evento na conexão gravada. A captura nunca prova o crédito da parte.
-test("T-22 · aviso do provedor e rota de conferência convergem; erro pela rota preserva a pendência e o crédito pendente", async (t) => {
+test("T-22 · sem recibo de obrigação o aviso baixa só a cobrança e a conferência fica pendente", t => runT22(t, false));
+test("T-22 · aviso do provedor e rota de conferência convergem em replay com recibo prévio", t => runT22(t, true));
+
+async function runT22(t: TestContext, priorObligation: boolean) {
   const [
     { default: express }, { attachAuthenticatedActor }, { signAccessToken }, { createPayoutRouter },
-    { createChannelRuntime, recordedPatioPayout }, { withSignedF1Webhook },
+    { createChannelRuntime, recordedPatioPayout, recordedPatioSettlementDeps, composePatioSettlement }, { withSignedF1Webhook },
     { createPersistentAuthorizationResolver }, { RlsUserAccessScopeRepository }, { ensurePermission },
   ] = await Promise.all([
     import("express"), import("../src/modules/auth/middleware/authenticated-actor.middleware.js"),
@@ -633,6 +636,18 @@ test("T-22 · aviso do provedor e rota de conferência convergem; erro pela rota
     await pending({ ...manual, state: "PENDING" });
     assert.deepEqual(calls, [], "sem recibo da cobrança, a rota não consulta o provedor");
 
+    // A origem canônica é uma pré-condição independente do aviso e do POST.
+    // A outra execução prova que a sua ausência não produz um recibo nem uma consulta.
+    if (priorObligation) {
+      const recorded = await writer.record(tenantId, payment.processId, {
+        ...manual, tenantId, yardId: payment.yardId, channel: "NEW",
+      });
+      assert.equal(recorded.status, "NEW_RECEIPT");
+      await pending(manual);
+      assert.deepEqual(calls, [], "o recibo de obrigação sozinho não prova a cobrança");
+    }
+    const beforeNotice = await snapshot();
+
     await withSignedF1Webhook(channel, {
       reference: "patio:" + intentId, resourceId, chargeId: providerChargeId,
       ledgerReference, paidAt: chargedAt, receivedAt: payment.registeredAt,
@@ -646,21 +661,17 @@ test("T-22 · aviso do provedor e rota de conferência convergem; erro pela rota
     const afterNotice = await snapshot();
     assert.deepEqual(afterNotice.payments.map(row => [row.external_charge_id, row.provider_payment_intent_id, row.gross_cents]),
       [[providerChargeId, resourceId, 1100n]]);
-    assert.deepEqual(afterNotice.receipts, [], "a baixa por fora não inventa a obrigação");
+    assert.deepEqual(afterNotice.receipts, beforeNotice.receipts, "a baixa por fora preserva o recibo da obrigação");
     assert.deepEqual(afterNotice.settlements, [], "M46: a quitação da entrada não é crédito do recebedor");
     assert.deepEqual(afterNotice.allocations.map(({ id, status }) => [id, status]), [[payment.allocationId, "SENT"]]);
-    assert.equal((await call()).body.state, "awaiting_confirmation");
     calls.length = 0;
-    await pending(manual);
-    assert.deepEqual(calls, [], "sem vínculo com o recibo da obrigação a rota não consulta o provedor");
-
-    // Pré-condição da reconsulta oficial: o produtor da obrigação já registrou a origem canônica.
-    // A posição antiga é desconhecida e a parte continua retida.
-    const recorded = await writer.record(tenantId, payment.processId, {
-      ...manual, tenantId, yardId: payment.yardId, channel: "NEW",
-    });
-    assert.equal(recorded.status, "NEW_RECEIPT");
-    const beforeReplay = await snapshot();
+    if (!priorObligation) {
+      assert.equal((await call()).body.state, "awaiting_confirmation");
+      await pending(manual);
+      assert.deepEqual(calls, [], "sem vínculo com o recibo da obrigação a rota não consulta o provedor");
+      return;
+    }
+    const beforeReplay = afterNotice;
     assert.deepEqual(beforeReplay.receipts.map(({ channel, kind, payout }) => [channel, kind, payout]), [["NEW", "PRIMARY", "HELD"]]);
     const confirmed = await call();
     assert.equal(confirmed.status, 200);
@@ -696,18 +707,17 @@ test("T-22 · aviso do provedor e rota de conferência convergem; erro pela rota
       receivedAt: payment.registeredAt, providerPaidAt: chargedAt, chargeStatus: "paid" as const, paidCents: 1100,
       stripeCharge: { intentId: resourceId, chargeId: providerChargeId, adjustmentPending: false, method: "pix", ledgerReference },
     };
-    const facts = await provider.readPayoutConfirmation(notice);
+    const settlement = composePatioSettlement(recordedPatioSettlementDeps(role.client, provider));
+    assert.equal(await settlement.reconcileTrustedImpoundPayment(notice), "applied");
     assert.deepEqual(calls.splice(0), officialPaths);
-    assert.equal(facts?.payment.obligationKey, obligationKey);
-    assert.deepEqual(facts?.payment.recipientCredits, []);
-    assert.equal(await provider.readPayoutConfirmation({ ...notice, externalEventId: "evt_outro" }), undefined);
-    assert.equal(await provider.readPayoutConfirmation({
+    assert.equal(await settlement.reconcileTrustedImpoundPayment({ ...notice, externalEventId: "evt_outro" }), "pending_reconciliation");
+    assert.equal(await settlement.reconcileTrustedImpoundPayment({
       ...notice, stripeCharge: { ...notice.stripeCharge, intentId: "pi_outra" },
-    }), undefined);
+    }), "pending_reconciliation");
     assert.deepEqual(calls, [], "um aviso sem vínculo com o recibo é recusado antes da consulta");
     assert.deepEqual(await snapshot(), beforeReplay);
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
-});
+}

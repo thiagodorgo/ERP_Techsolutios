@@ -295,7 +295,7 @@ test("T-2 DB · recorte, rollback antes do commit e recuperação da projeção 
     { record: async () => {} });
   const resolveReference = repository.resolveImpoundPaymentReference.bind(repository);
   const reconcileDeps = {
-    events, refs: new InMemoryStatementRefRepository(), ports: {}, patioPorts: { stripe: port as PaymentProviderPort },
+    events, refs: new InMemoryStatementRefRepository(), ports: {}, patioPorts: { stripe: port },
     settlement: new StatementSettlementService(statements, statementsService), resolveImpoundPaymentReference: resolveReference,
   };
   let failBeforeCommit = true;
@@ -334,7 +334,7 @@ test("T-2 DB · recorte, rollback antes do commit e recuperação da projeção 
     },
   };
   const service = await buildPrismaImpoundPaymentService(db, {
-    requery: composePatioRequery({ ...reconcileDeps, ...settlementDeps, resolvePort: async () => port as PaymentProviderPort }),
+    requery: composePatioRequery({ ...reconcileDeps, ...settlementDeps, resolvePort: async () => port }),
   });
   const app = express();
   app.use(express.json());

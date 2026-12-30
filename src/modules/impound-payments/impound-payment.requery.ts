@@ -20,7 +20,7 @@ export type ImpoundPaymentRequery = (
 
 type RequeryDeps = Pick<ReconcileDeps, "events" | "refs" | "settlement"> & {
   readonly runner: Runner;
-  readonly resolvePort: () => Promise<PaymentProviderPort | undefined>;
+  readonly resolvePort: () => Promise<Pick<PaymentProviderPort, "listPatioEvents" | "observePatioPayment"> | undefined>;
   readonly resolveReference: NonNullable<ReconcileDeps["resolveImpoundPaymentReference"]>;
   readonly composeSettlement: (runner: Runner, onApplied: () => void) => ImpoundSettlementPort;
   readonly now?: () => Date;
