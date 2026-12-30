@@ -218,11 +218,12 @@ test("dossiê: o selo aparece na versão feita pela web e só nela", async () =>
   const React = (await import("react")).default;
   const { renderToStaticMarkup } = await import("react-dom/server");
   const base = { templateId: "a1", templateName: "Coleta", templateVersion: 1, status: "completed", startedAt: "2026-12-29T12:00:00.000Z", reopenedFromRunId: null, supersededByRunId: null, currentRunId: null };
-  const runs = adaptChecklistRunsResponse({ data: { items: [{ ...base, id: "web", collectionJustification: JUSTIFICATION }, { ...base, id: "app", collectionJustification: null }] } });
+  const runs = adaptChecklistRunsResponse({ data: { items: [{ ...base, id: "web", collectionJustification: { ...JUSTIFICATION, justifiedByName: "Gestora de demonstração" } }, { ...base, id: "app", collectionJustification: null }] } });
   const html = renderToStaticMarkup(React.createElement(ChecklistRunsPanel, { runs, loading: false, error: null, denied: false, onRetry() {} }));
   assert.equal(html.split("Feita pela web").length - 1, 1);
   assert.match(html, /Aparelho sem bateria no local/);
   assert.match(html, /29\/12\/2026/);
+  assert.match(html, /Gestora de demonstração/);
   assert.doesNotMatch(html, /0000000000aa/);
 });
 

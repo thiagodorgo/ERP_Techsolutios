@@ -323,6 +323,7 @@ export interface ChecklistRepository {
   createRun(data: CreateRunData, template: ChecklistTemplate): Promise<CreateRunResult>;
   listRuns(tenantId: string): Promise<readonly ChecklistRun[]>;
   getRun(tenantId: string, runId: string): Promise<RepositoryRunDetails | null>;
+  findCollectionAuthorName?(tenantId: string, userId: string): Promise<string | undefined>;
   /** Versão terminal vigente da vistoria de saída ligada ao processo, sempre recortada pelo tenant. */
   getCurrentYardExitRun(input: CurrentYardExitRunInput): Promise<RepositoryRunDetails | null>;
   // P0a — lookup durável por chave de idempotência do mobile (local_run_id). tenant-scoped.

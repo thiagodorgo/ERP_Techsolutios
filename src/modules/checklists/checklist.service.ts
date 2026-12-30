@@ -1338,10 +1338,14 @@ export class ChecklistService {
 
   async getComparison(actor: ActorContext, runId: string) {
     const details = await this.assertRunReadScope(actor, runId); // B-WO-LEITURA:vistoria-comparacao
-    const template = await this.repository.getTemplateForRun(actor.tenantId, details.run.templateId);
+    const authorId = details.run.collectionJustifiedBy;
+    const [template, collectionJustifiedByName] = await Promise.all([
+      this.repository.getTemplateForRun(actor.tenantId, details.run.templateId),
+      authorId ? this.repository.findCollectionAuthorName?.(actor.tenantId, authorId) : undefined,
+    ]);
 
     return {
-      run: details.run,
+      run: { ...details.run, collectionJustifiedByName },
       template,
       answers: details.answers,
       markers: details.markers,

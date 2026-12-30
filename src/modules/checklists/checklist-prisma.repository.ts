@@ -1561,6 +1561,13 @@ export class RlsPrismaChecklistRepository implements ChecklistRepository {
     return this.withTenant(tenantId, (repository) => repository.getRun(tenantId, runId));
   }
 
+  async findCollectionAuthorName(tenantId: string, userId: string): Promise<string | undefined> {
+    const author = await withTenantRls(this.prismaClient, tenantId, (tx) =>
+      tx.user.findFirst({ where: { tenant_id: tenantId, id: userId }, select: { name: true } }),
+    );
+    return author?.name ?? undefined;
+  }
+
   getCurrentYardExitRun(input: CurrentYardExitRunInput): Promise<RepositoryRunDetails | null> {
     return this.withTenant(input.tenantId, (repository) => repository.getCurrentYardExitRun(input));
   }

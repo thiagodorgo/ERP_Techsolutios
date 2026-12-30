@@ -127,6 +127,7 @@ export type ChecklistRun = {
   // imutável uma vez gravada. Autor/hora do servidor.
   readonly collectionJustification?: string;
   readonly collectionJustifiedBy?: string;
+  readonly collectionJustifiedByName?: string;
   readonly collectionJustifiedAt?: Date;
   readonly status: ChecklistRunStatus;
   readonly startedBy?: string;

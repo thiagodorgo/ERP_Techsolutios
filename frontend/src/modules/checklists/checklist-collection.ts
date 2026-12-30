@@ -9,7 +9,7 @@ export const JUSTIFICATION_MAX = 500;
 
 export type CollectionJustification = {
   readonly reason: string;
-  readonly justifiedBy: string | null;
+  readonly justifiedByName: string | null;
   readonly justifiedAt: string;
 };
 

@@ -42,6 +42,7 @@ export type ChecklistRunSummary = {
   readonly executionTemplateType?: string;
   readonly collectionJustification?: string;
   readonly collectionJustifiedBy?: string;
+  readonly collectionJustifiedByName?: string;
   readonly collectionJustifiedAt?: Date;
   readonly status: string;
   readonly relatedEntityType?: string;

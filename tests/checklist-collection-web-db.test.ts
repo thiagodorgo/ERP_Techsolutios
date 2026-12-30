@@ -92,6 +92,8 @@ test("T-01/T-03: Supervisor consulta a coleta genérica e a API recusa alteraç�
     assert.equal(saved.status, 200);
     const detail = await requestJson(baseUrl, `${path}/comparison`, { headers: supervisor });
     assert.equal(detail.body.data.run.collectionJustification.reason, reason);
+    assert.equal(detail.body.data.run.collectionJustification.justifiedByName, "Gestora do checklist");
+    assert.equal("justifiedBy" in detail.body.data.run.collectionJustification, false);
     assert.equal(detail.body.data.answers[0].value, "Sem avarias");
 
     const body = { checklistId: template.id, collectionJustification: reason, clientActionId: randomUUID() };
