@@ -408,10 +408,10 @@ export function vistoriaIndicators(rows: readonly VistoriaRow[], now: Date = new
   const previous = rows.filter((row) => !row.current).length;
   const checklistsText = `${currentChecklists} ${currentChecklists === 1 ? "checklist" : "checklists"}`;
   return [
-    { key: "vigentes", icon: ClipboardList, color: "var(--color-status-info)", bg: "color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))", value: current.length, label: "Vistorias vigentes", hint: hasInspection ? `recepção e ${checklistsText}` : checklistsText },
+    { key: "vigentes", icon: ClipboardList, color: "var(--color-status-info)", bg: "color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))", value: current.length, label: "Vistorias vigentes", hint: hasInspection ? (currentChecklists > 0 ? `recepção e ${checklistsText}` : "recepção") : checklistsText },
     { key: "correcoes", icon: CheckCircle2, color: "var(--color-status-success)", bg: "color-mix(in srgb, var(--color-status-success) 12%, var(--surface-panel))", value: done.length, label: "Correções concluídas", hint: last ? `última em ${dateOnly(last.when)}` : "nenhuma ainda" },
     { key: "aguardando", icon: Clock, color: "var(--color-status-warning)", bg: "color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))", value: awaiting.length, label: "Aguardando o guincheiro", hint: oldest ? `pedida ${daysAgoText(oldest.when, now)}` : "nenhuma em aberto" },
-    { key: "anteriores", icon: History, color: "var(--color-status-draft)", bg: "color-mix(in srgb, var(--color-status-draft) 12%, var(--surface-panel))", value: previous, label: previous === 1 ? "Versão anterior" : "Versões anteriores", hint: "preservadas, só consulta" },
+    { key: "anteriores", icon: History, color: "var(--color-status-draft)", bg: "color-mix(in srgb, var(--color-status-draft) 12%, var(--surface-panel))", value: previous, label: previous === 1 ? "Versão anterior" : "Versões anteriores", hint: "disponíveis para consulta" },
   ];
 }
 

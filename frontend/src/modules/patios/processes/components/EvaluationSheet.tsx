@@ -257,13 +257,19 @@ function EvaluationDialog({
     <Modal title={completed ? "Corrigir a Ficha de Avaliação" : "Preencher a Ficha de Avaliação"} open onClose={onClose} size="lg">
       {reading ? <Skeleton lines={3} /> : null}
       {readError || stale ? (
-        <Alert tone="warning" title={readError ? "Falha ao carregar a ficha" : "A vistoria mudou enquanto a ficha estava aberta"}>
-          {readError ?? "Recarregue para conferir os dados atuais. Seus campos alterados serão mantidos."}{" "}
-          <Button type="button" size="sm" variant="secondary" disabled={reading} onClick={reload}>Recarregar a vistoria</Button>
-        </Alert>
+        <div role="alert" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--space-12)", marginBottom: "var(--space-16)" }}>
+          <div style={{ flex: "1 1 18rem" }}>
+            <Alert tone="warning" title={readError ? "Falha ao carregar a ficha" : "A vistoria mudou enquanto a ficha estava aberta"}>
+              {readError ?? "Recarregue para conferir os dados atuais. Seus campos alterados serão mantidos."}
+            </Alert>
+          </div>
+          <div style={{ marginInlineStart: "auto" }}>
+            <Button type="button" size="sm" variant="secondary" disabled={reading} onClick={reload}>Recarregar a vistoria</Button>
+          </div>
+        </div>
       ) : null}
       {before && values ? <form onSubmit={(event) => void submit(event)} noValidate>
-        <fieldset className="pat-form-colunas" disabled={reading || sending || stale || Boolean(readError)} style={{ border: 0, margin: 0, padding: 0 }}>
+        <fieldset className="pat-form-colunas" disabled={reading || sending || stale || Boolean(readError)} style={{ border: 0, margin: "0 0 var(--space-16)", padding: 0 }}>
           <Input label="Quantidade de portas" inputMode="numeric" value={values.door_count} onChange={set("door_count")} />
           <Input label="Ano de fabricação" inputMode="numeric" value={values.manufacture_year} onChange={set("manufacture_year")} />
           <Select label="Placa" value={values.plate_condition} onChange={set("plate_condition")}>

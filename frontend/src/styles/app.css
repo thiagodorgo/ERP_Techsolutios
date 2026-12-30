@@ -9580,7 +9580,7 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 /* B-LEG-M08-06b — documentos de saída no dossiê (só tokens) */
 .exit-documents-hint { margin: 0; color: var(--text-muted); font-size: var(--text-sm); }
 .exit-documents-detail { display: grid; gap: var(--space-8); padding: var(--space-12) var(--space-16); background: var(--surface-panel-muted); border: 1px solid var(--border-subtle); border-radius: var(--radius-8); }
-.exit-documents-props { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-4) var(--space-16); margin: 0; }
+.exit-documents-props { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)); gap: var(--space-8) var(--space-16); margin: 0; }
 .exit-documents-props dt { color: var(--text-muted); font-size: var(--text-xs); font-weight: 700; }
 .exit-documents-props dd { margin: 0; color: var(--text-primary); font-size: var(--text-sm); }
 /* fim B-LEG-M08-06b */
