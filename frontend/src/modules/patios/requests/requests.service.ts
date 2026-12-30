@@ -31,7 +31,12 @@ export async function saveTriage(context: RequestsApiContext, id: string, patch:
 
 /** `seenVersion`: o `updatedAt` que a pessoa viu; o servidor recusa (`request_changed`) se o pedido mudou depois. */
 export async function acceptRemoval(context: RequestsApiContext, id: string, seenVersion: string): Promise<RemovalDetail> {
-  const body = seenVersion ? { expectedUpdatedAt: seenVersion } : {};
+  // Depois de perder a resposta, o mesmo pedido e a mesma versao identificam o mesmo aceite.
+  const version = seenVersion ? Date.parse(seenVersion) : "sem-versao";
+  const body = {
+    client_action_id: `receive:${id.toLowerCase()}:${version}`,
+    ...(seenVersion ? { expectedUpdatedAt: seenVersion } : {}),
+  };
   return adaptDetail(await apiRequest<unknown>(path(id, "/receive"), { ...context, method: "POST", body }));
 }
 
