@@ -357,7 +357,7 @@ test("T-21 export paginado mantém a confirmação e a contagem da primeira pág
             return page;
           },
           count: async ({ where }: { where: { AND?: unknown[] } }) => selected(where).length,
-          aggregate: async () => ({ _sum: { amount: null, paid_amount: null } }),
+          groupBy: async () => [{ currency: "BRL", _sum: { amount: null, paid_amount: null } }],
         },
         auditLog: { create: async () => ({}) },
       });
