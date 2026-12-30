@@ -434,24 +434,24 @@ final checklistSyncBatchApiProvider = Provider<ChecklistSyncBatchApi>((ref) {
   return DioChecklistSyncBatchApi(sessionHttpClient(ref, config));
 });
 
-final checklistSyncReplayServiceProvider = Provider<ChecklistSyncReplayService>(
-  (ref) {
-    // PR-B: o ciclo completo do guincheiro (menos run.create) é replay-elegível
-    // agora que o app baixa o server_run_id da run pré-criada pelo despacho.
-    return ChecklistSyncReplayService(
-      queue: ref.watch(replaySyncQueueRepositoryProvider),
-      api: ref.watch(checklistSyncBatchApiProvider),
-      beginSession: () => _beginQueueSession(ref),
-      recoveryQueue: ref.watch(syncQueueRepositoryProvider),
-      supportedActionTypes: backendChecklistActionTypes,
-      extraEligibility: checklistActionReadyForBackend,
-      prepareAction: (action) => prepareAcknowledgementSignatureAction(
-        action,
-        DriftChecklistLocalStore(ref.read(appDatabaseProvider)),
-      ),
-    );
-  },
-);
+final checklistSyncReplayServiceProvider = Provider<ChecklistSyncReplayService>((
+  ref,
+) {
+  // Guardado aqui: se o acesso for renovado no meio do envio, este `ref` já não pode ser lido.
+  final store = DriftChecklistLocalStore(ref.watch(appDatabaseProvider));
+  // PR-B: o ciclo completo do guincheiro (menos run.create) é replay-elegível
+  // agora que o app baixa o server_run_id da run pré-criada pelo despacho.
+  return ChecklistSyncReplayService(
+    queue: ref.watch(replaySyncQueueRepositoryProvider),
+    api: ref.watch(checklistSyncBatchApiProvider),
+    beginSession: () => _beginQueueSession(ref),
+    recoveryQueue: ref.watch(syncQueueRepositoryProvider),
+    supportedActionTypes: backendChecklistActionTypes,
+    extraEligibility: checklistActionReadyForBackend,
+    prepareAction: (action) =>
+        prepareAcknowledgementSignatureAction(action, store),
+  );
+});
 
 final evidenceSyncBatchApiProvider = Provider<EvidenceSyncBatchApi>((ref) {
   final config = ref.watch(authenticatedApiConfigProvider);

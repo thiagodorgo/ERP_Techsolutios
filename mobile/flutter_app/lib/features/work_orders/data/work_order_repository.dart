@@ -301,18 +301,18 @@ class WorkOrderRepository extends ChangeNotifier {
   /// Demonstração: o aparelho pode ter guardado a OS de exemplo antiga, presa ao checklist de instalação de equipamento.
   /// Ela vira a de guincho, no mesmo lugar, sem perder a situação nem apagar vistoria.
   Future<List<WorkOrder>> _refreshOldSeedOrders(List<WorkOrder> orders) async {
+    final seed = _seedOrders(_session).first;
     final result = <WorkOrder>[];
     for (final order in orders) {
       final isOldSeed =
-          order.localId == 'wo-local-1' &&
-          order.code == 'OS-1042' &&
+          order.localId == seed.localId &&
+          order.code == seed.code &&
           order.serverId == null &&
           order.checklistId == 'cl-seed-1';
       if (!isOldSeed) {
         result.add(order);
         continue;
       }
-      final seed = _seedOrders(_session).first;
       final next = order.copyWith(
         title: seed.title,
         checklistId: seed.checklistId,

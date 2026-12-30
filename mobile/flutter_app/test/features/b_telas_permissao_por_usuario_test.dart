@@ -9,8 +9,11 @@ import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_codec.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/app_database.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/database_provider.dart';
 import 'package:erp_techsolutions_mobile/core/location/location_gate.dart';
 import 'package:erp_techsolutions_mobile/core/network/connectivity_repository.dart';
+import 'package:erp_techsolutions_mobile/core/sync/auto_sync_coordinator.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_factory.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
@@ -182,6 +185,8 @@ void main() {
   testWidgets('T-06 · revogação durante a vistoria offline preserva o envio', (
     tester,
   ) async {
+    final db = AppDatabase.openInMemory();
+    addTearDown(db.close);
     final world = GateWorld(accepted: true);
     final allowed = _screenSession([
       MobileScreen.workOrders,
@@ -221,6 +226,9 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         ...world.overrides,
+        appDatabaseProvider.overrideWithValue(db),
+        // O teste envia à mão, para conferir a fila entre a revogação e o envio.
+        autoSyncCoordinatorProvider.overrideWith(_SyncSoAMao.new),
         locationGateProvider.overrideWith(_OpenLocationGate.new),
         mobileBootstrapRepositoryProvider.overrideWithValue(boot),
         checklistRepositoryProvider.overrideWithValue(checklist),
@@ -400,6 +408,17 @@ class _ChecklistPhotoUpload implements ChecklistAttachmentUploadApi {
       status: 'stored',
     );
   }
+}
+
+class _SyncSoAMao extends AutoSyncCoordinator {
+  @override
+  AutoSyncState build() => const AutoSyncState();
+
+  @override
+  Future<void> syncAutomatic() async {}
+
+  @override
+  Future<void> syncIfPending({bool positions = true}) async {}
 }
 
 class _OpenLocationGate extends LocationGateNotifier {
