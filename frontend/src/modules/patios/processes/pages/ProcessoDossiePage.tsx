@@ -168,6 +168,7 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
   const openedFinancial = openedSections.has("liberacao");
   const openedCustody = openedSections.has("custodia");
   const openedChecklist = openedCustody || openedSections.has("vistoria");
+  const needsStatement = openedFinancial || openedCustody || exitModalOpen || permissions.includes("impound:void");
   const openSections = (ids: readonly DossieSectionId[]) => {
     setOpenedSections((current) => new Set([...current, ...ids]));
   };
@@ -218,7 +219,7 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
     setAsOfDate: setChargeAsOfDate,
     stale: statementStale,
     lastUpdatedAt: statementLastUpdatedAt,
-  } = useStatement(openedFinancial || openedCustody || exitModalOpen ? processId : undefined);
+  } = useStatement(needsStatement ? processId : undefined);
   const chargeComments = useChargeComments(openedFinancial ? processId : undefined);
   const entryComposition = useEntryComposition(context, openedFinancial && process?.status === "RECEPTION" ? processId : undefined, reloadStatement);
 
