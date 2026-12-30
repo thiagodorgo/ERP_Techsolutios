@@ -1144,6 +1144,11 @@ Fontes: `field-dispatch/`, `field-location/`, `field-ops-realtime/`, `technician
 | GET | `/impound-processes/:processId/yard-checklist-comparison` | `impound:read` **e** `checklist_runs:read` | Contrato `yard_exit_comparison@2026-12-21.b-leg-m02-04b-serv`. Compara as versões vigentes de entrada e saída por chave estável, ignora assinaturas e distingue ausência de zero. Allowlist 04a: `entryRunId`, `exitRunId`, situações, `state`, `differences[{componentKey,label,entryValue,exitValue}]` e `acknowledgementStatus`; a 04b-serv acrescenta EXATAMENTE `releaseId`, `recipientPartyId`, `recipientName`, `recipientVersion` e `exitProofStatus`; a 04c acrescenta `acknowledgement: {acknowledgedAt, acknowledgedBy (id opaco), acknowledgedByName (resolvido no servidor), message, observation} | null` (leitura da observação e do detalhe da ciência da saída vigente) — nunca documento do retirante, testemunhas, URL de anexo, assinatura, arquivo ou tenant. `missing_entry`, `missing_exit` e `incompatible_models` são estados explícitos; `exitProofStatus` vem da mesma função pura do portão do consume e do GET da liberação (`missing_exit`, `not_final`, `not_bound_to_release`, `recipient_signature_pending`, `signature_recipient_changed`, `acknowledgement_pending`, `recipient_mismatch`, `acknowledgement_recipient_changed`, `refusal_incomplete`, `observation_missing`, `satisfied`). Outra organização/filial/UOP → 404 uniforme. O requisito `YARD_EXIT_INSPECTION` é derivado: não aceita satisfação manual; a liberação revalida a prova na mesma transação do fechamento de diárias — saída ligada à liberação (`started_at ≥ created_at`) exige assinatura `responsible` (imagem na própria run/componente) ou recusa com motivo e duas testemunhas distintas, ciência do retirante atual sempre, e 409 `yard_exit_not_bound_to_release`/`yard_exit_recipient_signature_pending`/`yard_exit_signature_recipient_changed`/`yard_exit_acknowledgement_pending`/`yard_exit_acknowledgement_recipient_changed`/`yard_exit_refusal_incomplete` no consume. Recusa exige `metadata {recipientPartyId, refused:true, refusalReason, witnesses:[id1,id2]}` coerente com a assinatura colhida (422 `yard_exit_refusal_inconsistent`); carimbos `recipientPartyId`/`recipientVersion` são gravados pelo servidor a partir da liberação ativa — corpo vencido → 409 `yard_exit_recipient_changed`; ciência sem liberação ativa → 409 `yard_exit_no_active_release`. Trocar o retirante (inclusive só o nome) sobe `recipientVersion` (evento `RELEASE_RECIPIENT_CHANGED`, payload só `{releaseId}`) e invalida assinatura e ciência. |
 | POST | `/mobile/checklist-runs/:runId/reopen` | `checklist_runs:reopen` | Reabre a vistoria CONCLUÍDA criando uma NOVA versão vinculada (`reopened_from_run_id`); a original nunca é editada. Corpo `{ "reason": 5–500, "client_action_id"?: 1–128 }`. Contrato **`checklist_run_reopen@2026-12-08.b-leg-m02-10a`** (§3.6.3): com `client_action_id` o ato é idempotente de forma DURÁVEL — `201` com a MESMA sucessora no replay; `409 checklist_run_reopen_action_conflict` quando a chave já foi consumida por outro pedido; sem a chave, segue `409 checklist_run_already_reopened`. Gestão e admins reabrem; o campo nunca (Q6=A). |
 
+Na ficha do processo, a indicação de vistoria de saída obrigatória usa o item
+`YARD_EXIT_INSPECTION` com `required: true` no retorno da liberação. A ficha apresenta
+o veredito atual da prova e, no detalhe, a última ciência registrada com data, nome
+resolvido, mensagem e observação.
+
 #### 3.6.2.0 Painel de vistorias
 
 Contrato `checklist_runs_overview@2026-12-29.painel-vistorias`.
@@ -2916,6 +2921,24 @@ processo já publicadas (predicado canônico do módulo impound), resolvido ante
   (`scope_reader_unavailable` / `m02_reader_unavailable`), falha fechada, nunca organização inteira.
   Allowlist: nunca payload bruto, `manifest_ref`, `source_key`, hash, `storage_key`, provedor, caminho,
   URL antiga nem organização na resposta.
+
+- `GET /api/v1/legacy-archive/processes/:processId/media` acrescenta `legacy_archive:read_media`
+  aos portões das vistorias do processo. Retorna `{ data: { pieces, media_counters } }`.
+  Cada peça tem `id`, `kind`, `source_column`, `stage`, `position`, `availability`
+  e `size_bytes`. A disponibilidade é `disponivel` quando a peça está armazenada com
+  integridade verificada e conteúdo aprovado, `ausente` quando a origem está marcada
+  como faltante, e `indisponivel` nos demais casos. Peças pendentes de ingestão
+  também trazem a mensagem de apresentação `safe_message`. Cada contador traz
+  `counter_column`, `declared`, `found` e `difference`.
+- `GET /api/v1/legacy-archive/processes/:processId/media/:attachmentId/file` aplica
+  os mesmos portões e serve os bytes da peça vinculada ao processo com as duas
+  verificações. A leitura confere novamente o tamanho e a integridade. Peça
+  ausente, indisponível ou fora do alcance → `404 LEGACY_ARCHIVE_NOT_FOUND`.
+- `GET /api/v1/legacy-archive/media-counters?sourceSystem=&sourceTable=&sourceKey=`
+  exige `legacy_archive:read` e `legacy_archive:read_yard` e aplica o alcance do
+  ator à origem exata. Retorna `{ data: [{ source_system, source_table, source_key,
+  counter_column, declared, found, difference }] }`. A origem alcançável pode ter
+  contadores com `found: 0`. Origem sem contadores ou fora do alcance → 404.
 
 ## 6. Nota de manutenção
 
