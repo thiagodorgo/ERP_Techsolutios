@@ -453,7 +453,7 @@ test("T-REC-03 rascunho: só o campo alterado vai; falha e conflito mantêm o di
 test("T-REC-04 painel: obrigatórias em falta, primeira gravação libera as fotos, concluir à vista e bloqueado com o que falta, sem permissão some", async (t) => {
   // Como as telas o montam: a leitura confirmada pelo gancho e o painel por cima dela.
   const Mounted = ({ view, props }: { view: ReturnType<typeof adaptInspectionResponse>; props: Json }) =>
-    h(RecepcaoPanel, { status: "RECEPTION", reading: useInspectionReading(CONTEXT, ID, view, true), canInspect: true, canTransition: true, onOpen: () => undefined, ...props });
+    h(RecepcaoPanel, { status: "RECEPTION", reading: useInspectionReading(CONTEXT, ID, view, true), canInspect: true, canTransition: true, canReceive: true, onOpen: () => undefined, ...props });
   const panel = (view: Json | null, props: Json = {}) => h(Mounted, { view: view ? adaptInspectionResponse(view) : null, props });
 
   await t.test("do zero à custódia ativa: cria ao abrir, resposta pronta só com clique, concluir e ativar", async () => {

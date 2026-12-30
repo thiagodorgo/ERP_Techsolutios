@@ -14,8 +14,9 @@ import {
   writeScreenColumns,
 } from "../../../../components/dense-list";
 import type { DenseColumn, DenseListSort } from "../../../../components/dense-list";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import { KpiStatCard, StatusPill } from "../../../../components/patterns";
-import { Alert, Button, Card, Input, SearchBar, Select } from "../../../../components/ui";
+import { Alert, Button, Card, Input, Select } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { canAccessExitQueue, canAccessProcessReport } from "../../../../layouts/appSidebarNav";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -63,7 +64,7 @@ import {
   restrictionFilterFromValue,
   showReleasedWindowNotice,
 } from "../processes.list";
-import { getProcessFiltersPreference, listProcessBranchOptions, saveProcessFiltersPreference } from "../processes.service";
+import { getProcessFiltersPreference, listProcessBranchOptions, listProcessesFromApi, saveProcessFiltersPreference } from "../processes.service";
 import type { ImpoundQueueFilter, PersonGap, ProcessBranchOption, ProcessCreateWarning, ProcessListItem, ProcessesFilters, ProcessRestrictionFilter, ProcessStatusFilter } from "../processes.types";
 import { useProcessCounts, useProcesses } from "../useProcesses";
 import { focusFromCardKey, readProcessListUrl, writeProcessListUrl } from "../processes.url";
@@ -201,9 +202,9 @@ export function ProcessosPage() {
   ]);
   useEffect(() => { if (!canPreentry) setPreentryOpen(false); }, [canPreentry]);
   const canUpdate = can("impound:update");
-  const canReceive = can("impound:transition");
-  // Escolher vaga lê o mapa do pátio (yard:read): sem essa leitura a janela só daria erro, então a ação não aparece.
-  const canAllocate = can("impound:allocate") && can("yard:read");
+  const canReceive = can("impound:receive");
+  const canRegisterArrival = can("impound:transition");
+  const canAllocate = can("impound:allocate");
 
   const context = useMemo(
     () => ({
@@ -215,6 +216,16 @@ export function ProcessosPage() {
     }),
     [activeContext, session?.accessToken],
   );
+
+  const paletteSource = useCallback(async (search: string) => {
+    const result = await listProcessesFromApi(context, { search, limit: 8 });
+    return result.items.map((process) => ({
+      id: process.id,
+      label: [getVehicleLabel(process), process.vehicleModel].filter(Boolean).join(" · "),
+      open: () => navigate(`/patios/processos/${encodeURIComponent(process.id)}`, { state: { lista: listQuery ? `?${listQuery}` : "" } }),
+    }));
+  }, [context, listQuery, navigate]);
+  usePaletteSource(activeContext && canReadProcess && !denied ? paletteSource : null);
 
   useEffect(() => {
     // Endereço com filtro vence o filtro salvo (como em NotificacoesPage).
@@ -460,6 +471,7 @@ export function ProcessosPage() {
       canUpdate={canUpdate}
       canAllocate={canAllocate}
       canReceive={canReceive}
+      canRegisterArrival={canRegisterArrival}
       backState={backState}
       extra={
         <>
@@ -475,7 +487,11 @@ export function ProcessosPage() {
 
   const headerActions = (
     <>
-      <SearchBar value={serverSearch} onChange={setServerSearch} placeholder="Buscar por placa, chassi, RENAVAM, documento, fabricante, modelo ou cor…" />
+      {serverSearch ? (
+        <Button type="button" variant="ghost" onClick={() => setServerSearch("")}>
+          <X size={16} aria-hidden /> Limpar busca por {serverSearch}
+        </Button>
+      ) : null}
       {canAccessProcessReport(permissions, "movements") ? (
         <Link className="pat-btn" to={`/relatorios/entradas-saidas${listQuery ? `?${listQuery}` : ""}`} title="Abre Entradas e saídas com o pátio, o setor, a UOP, o tipo, a situação e o período desta lista. Sem período, mostra os últimos 30 dias.">
           <Printer size={16} aria-hidden /> Imprimir ou exportar
@@ -800,6 +816,7 @@ function ProcessRowDetail({
   canUpdate,
   canAllocate,
   canReceive,
+  canRegisterArrival,
   backState,
   extra,
 }: {
@@ -809,6 +826,7 @@ function ProcessRowDetail({
   readonly canUpdate: boolean;
   readonly canAllocate: boolean;
   readonly canReceive: boolean;
+  readonly canRegisterArrival: boolean;
   readonly backState: { readonly lista: string };
   readonly extra?: ReactNode;
 }) {
@@ -823,7 +841,8 @@ function ProcessRowDetail({
   );
   const base = `/patios/processos/${process.id}`;
   // O ato de receber mora na ficha (chegada, vistoria e ativação); o detalhe só leva até ele.
-  const receive = canReceive && process.delivery !== null && process.delivery !== undefined && receiptSection(process.status) !== null;
+  const receive = Boolean(process.delivery) && receiptSection(process.status) !== null
+    && (process.status === "IN_REMOVAL" ? canRegisterArrival : canReceive);
   return (
     <div className="pat-ab-detail-content" data-detalhe-de={process.id}>
       <div className="pat-ab-detail-grid" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
@@ -887,7 +906,7 @@ function ProcessRowDetail({
         </Link>
         {canAllocate ? (
           <Link to={`${base}?acao=mover-vaga`} state={backState} className="pat-btn">
-            Mover vaga
+            Escolher vaga
           </Link>
         ) : null}
         {canUpdate && process.status !== "IN_REMOVAL" ? (

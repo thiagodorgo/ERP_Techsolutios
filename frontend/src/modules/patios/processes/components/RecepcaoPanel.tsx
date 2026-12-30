@@ -287,6 +287,7 @@ export function RecepcaoPanel({
   reading,
   canInspect,
   canTransition,
+  canReceive,
   canRegisterPending = false,
   onOpen,
 }: {
@@ -296,6 +297,7 @@ export function RecepcaoPanel({
   readonly reading: InspectionReading;
   readonly canInspect: boolean;
   readonly canTransition: boolean;
+  readonly canReceive: boolean;
   /** FP-7: resposta do servidor para quem está lendo. */
   readonly canRegisterPending?: boolean;
   readonly onOpen: (target: ReceptionTarget) => void;
@@ -312,8 +314,8 @@ export function RecepcaoPanel({
   const current = reading.view;
   const documents = (
     <>
-      <EntryDocuments key={processId} processId={processId} context={context} canConfirm={canTransition} />
-      {canTransition && canRegisterPending ? <RegistrarPendencia key={`pendencia-${processId}`} processId={processId} context={context} /> : null}
+      <EntryDocuments key={processId} processId={processId} context={context} canConfirm={canReceive} />
+      {canReceive && canRegisterPending ? <RegistrarPendencia key={`pendencia-${processId}`} processId={processId} context={context} /> : null}
     </>
   );
   if (reading.state !== "read") {
@@ -380,7 +382,7 @@ export function RecepcaoPanel({
         </p>
         {canInspect ? (
           <Button type="button" onClick={() => onOpen(completed ? "conclusao" : "dados")}>
-            {ready && canTransition ? "Ativar custódia" : completed ? "Ver vistoria" : current ? "Continuar vistoria" : "Preencher vistoria"}
+            {ready && canTransition && canReceive ? "Ativar custódia" : completed ? "Ver vistoria" : current ? "Continuar vistoria" : "Preencher vistoria"}
           </Button>
         ) : null}
       </div>

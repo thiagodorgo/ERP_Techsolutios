@@ -99,7 +99,7 @@ test("processos renderiza cabeçalho, subtítulo, filtros e estado vazio honesto
   assert.match(html, /Fila/);
   assert.match(html, /Situação/);
   assert.match(html, /Pátio/);
-  assert.match(html, /Buscar por placa, chassi, RENAVAM, documento, fabricante, modelo ou cor/);
+  assert.doesNotMatch(html, /Buscar por placa, chassi, RENAVAM, documento, fabricante, modelo ou cor/);
   assert.match(html, /Tipo de veículo/);
   // D-007: modo mock não fabrica linhas.
   assert.match(html, /Nenhum processo de custódia/);

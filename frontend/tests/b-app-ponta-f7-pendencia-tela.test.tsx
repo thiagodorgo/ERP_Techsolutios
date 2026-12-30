@@ -63,6 +63,7 @@ async function mount(props: { status?: "RECEPTION" | "ACTIVE_CUSTODY"; canTransi
         reading: { state: "reading", view: null } as never,
         canInspect: false,
         canTransition: props.canTransition ?? true,
+        canReceive: props.canTransition ?? true,
         canRegisterPending: props.canRegisterPending ?? true,
         onOpen: () => undefined,
       }),

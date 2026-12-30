@@ -22,7 +22,9 @@ after(() => {
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router-dom");
+const { findPaletteItems } = await import("../src/components/command-palette/sources");
 const { ProcessosPage } = await import("../src/modules/patios/processes/pages/ProcessosPage");
+const { SpotPickerModal } = await import("../src/modules/patios/processes/components/SpotPickerModal");
 const { ProcessoDossiePage } = await import("../src/modules/patios/processes/pages/ProcessoDossiePage");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
@@ -44,8 +46,11 @@ const row = {
   yardId: YARD, profileId: "prof-1", status: "ACTIVE_CUSTODY", statusLabel: "Custódia ativa", enteredAt: "2026-10-01T12:00:00.000Z", releasedAt: null,
   originAuthority: "Departamento de Trânsito", custodySeqHead: 1, createdAt: "2026-10-01T12:00:00.000Z", delivery: null,
 };
+const delivered = { ...row, status: "RECEPTION", delivery: { deliveredAt: "2026-10-01T12:00:00.000Z" } };
+let listRow: typeof row | typeof delivered = row;
 let waiting = 2;
 const calls: URLSearchParams[] = [];
+const spotCalls: string[] = [];
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 globalThis.fetch = (async (input: RequestInfo | URL) => {
   const url = new URL(`http://x${String(input).replace(/^.*\/api\/v1/, "")}`);
@@ -53,7 +58,11 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
     const params = url.searchParams;
     calls.push(params);
     if (params.get("limit") === "1") return json(200, { items: [], pagination: { limit: 1, offset: 0, total: params.get("queue") === "awaiting_receipt" ? waiting : 9 } });
-    return json(200, { items: [row], pagination: { limit: 25, offset: Number(params.get("offset") ?? 0), total: 120 } });
+    return json(200, { items: [listRow], pagination: { limit: 25, offset: Number(params.get("offset") ?? 0), total: 120 } });
+  }
+  if (url.pathname === "/impound-processes/spot-options") {
+    spotCalls.push(url.search);
+    return json(200, { data: { yards: [{ id: YARD, name: "Pátio Central" }], spots: url.search ? [{ id: "vaga-1", code: "A-01", vehicleClass: "CAR", covered: true }] : [] } });
   }
   if (url.pathname === "/yards") return json(200, { items: [{ id: YARD, name: "Pátio Central", active: true, createdAt: "2026-01-01T00:00:00.000Z" }], pagination: { limit: 100, offset: 0, total: 1 } });
   return json(404, { error: { code: "NOT_FOUND", reason: "not_found", message: "não previsto no teste" } });
@@ -70,12 +79,12 @@ function Probe() {
 }
 
 const PERMISSIONS = ["impound:read", "impound:transition", "impound:update"];
-async function mount(initial: string | { pathname: string; state: unknown }) {
+async function mount(initial: string | { pathname: string; state: unknown }, permissions = PERMISSIONS) {
   dom.storage.clear();
   calls.length = 0;
   dom.intervals.length = 0;
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Operador Logistico"], permissions: [...PERMISSIONS] } });
-  dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Operação", permissions: PERMISSIONS, enabledModules: ["dashboard", "patios"], scope: "tenant" }));
+  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["Operador Logistico"], permissions: [...permissions] } });
+  dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "Operação", permissions, enabledModules: ["dashboard", "patios"], scope: "tenant" }));
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
   const tree = h(Routes, null, h(Route, { path: "/patios/processos", element: h(ProcessosPage) }), h(Route, { path: "/patios/processos/:processId", element: h(ProcessoDossiePage) }));
@@ -93,24 +102,34 @@ async function press(el: MiniDomElement | undefined) {
   await act(async () => (propsOf(el).onClick as (ev: unknown) => void)({ button: 0, preventDefault() {}, stopPropagation() {}, target: el, currentTarget: el }));
   await settle();
 }
-async function change(el: MiniDomElement | undefined, value: string) {
-  assert.ok(el, "campo não encontrado");
-  await act(async () => (propsOf(el).onChange as (ev: unknown) => void)({ target: { value }, currentTarget: { value } }));
-  await settle();
-}
-const field = (root: MiniDomNode, placeholder: RegExp) => elements(root, (el) => el.localName === "input" && placeholder.test(el.getAttribute("placeholder") ?? ""))[0];
 const lines = (root: MiniDomNode) => elements(root, (el) => el.localName === "tr" && el.hasAttribute("data-row-key"));
 const CARD = "Chegou, aguardando recebimento";
 const SAVED = `?cartao=awaitingReceipt&q=ABC&patio=${YARD}&ordem=vehicle.asc&pagina=3`;
 
-test("cartão, filtro, busca e página vão para o endereço", async () => {
+test("cartão e página vão para o endereço", async () => {
   const { container, unmount } = await mount("/patios/processos");
   try {
     assert.equal(where.search, "", "sem filtro, endereço limpo");
-    await change(field(container, /Buscar por placa/), "ABC");
     await press(byLabel(container, CARD));
     await press(elements(container, (el) => el.localName === "button" && /Próxima/.test(`${el.getAttribute("aria-label") ?? ""}${text(el)}`))[0]);
-    assert.deepEqual(query(), { q: "ABC", cartao: "awaitingReceipt", pagina: "2" });
+    assert.deepEqual(query(), { cartao: "awaitingReceipt", pagina: "2" });
+  } finally {
+    await unmount();
+  }
+});
+
+test("a busca da barra lateral consulta processos e abre o resultado com os filtros preservados", async () => {
+  const { container, unmount } = await mount(`/patios/processos${SAVED}`);
+  try {
+    assert.equal(elements(container, (el) => el.localName === "input" && /Buscar por placa/.test(el.getAttribute("placeholder") ?? "")).length, 0);
+    const [result] = await findPaletteItems("ABC1D23");
+    assert.ok(result);
+    assert.equal(calls.at(-1)?.get("search"), "ABC1D23");
+    await act(async () => result.open());
+    await settle();
+    assert.equal(where.pathname, "/patios/processos/proc-1");
+    await press(links(container, "Voltar aos processos")[0]);
+    assert.equal(where.search, SAVED);
   } finally {
     await unmount();
   }
@@ -177,5 +196,45 @@ test("valor inválido no endereço é ignorado e sai dele", async () => {
     assert.equal(lines(container).length, 1);
   } finally {
     await unmount();
+  }
+});
+
+test("P-RECEPCAO-BOTAO-RECEIVE: a continuação no detalhe exige a permissão de recepção", async () => {
+  listRow = delivered;
+  try {
+    for (const [permission, expected] of [["impound:receive", 1], ["impound:transition", 0]] as const) {
+      const { container, unmount } = await mount("/patios/processos", ["impound:read", permission]);
+      try {
+        await press(lines(container)[0]);
+        const actions = links(container, "Continuar o recebimento");
+        assert.equal(actions.length, expected, permission);
+        if (expected) assert.equal(actions[0]!.getAttribute("href"), "/patios/processos/proc-1?acao=receber");
+      } finally {
+        await unmount();
+      }
+    }
+  } finally {
+    listRow = row;
+  }
+});
+
+test("F0b: o seletor de vagas usa apenas as opções de alocação do pátio", async () => {
+  assert.equal(spotCalls.length, 0);
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  const context = { tenantId: "org-1", permissions: ["impound:allocate"] };
+  try {
+    await act(async () => root.render(h(SpotPickerModal, {
+      processId: row.id, mode: "allocate", currentYardId: YARD, context,
+      onClose() {}, onDone() {},
+    })));
+    await settle();
+    const options = elements(dom.doc.body, (element) => element.localName === "option").map((element) => text(element).trim());
+    assert.deepEqual(spotCalls, ["", `?yard_id=${YARD}`]);
+    assert.ok(options.includes("Pátio Central"));
+    assert.ok(options.includes("A-01 · Automóvel · Coberta"));
+  } finally {
+    await act(async () => root.unmount());
+    dom.doc.body.removeChild(container);
   }
 });
