@@ -163,13 +163,13 @@ function ClientesScreen() {
 
   const columns: DenseColumn<Customer>[] = [
     { key: "name", header: "Nome", sortable: true, render: (customer) => customer.name },
-    { key: "document", header: "Documento", width: "156px", tabular: true, render: (customer) => customer.document ?? "—" },
-    { key: "phone", header: "Telefone", width: "142px", tabular: true, render: (customer) => formatPhoneBr(customer.phone) || "—" },
-    { key: "location", header: "Cidade/UF", width: "19%", sortable: true, render: (customer) => formatCustomerLocation(customer) },
+    { key: "document", header: "Documento", width: "25%", tabular: true, render: (customer) => customer.document ?? "—" },
+    { key: "phone", header: "Telefone", width: "21%", tabular: true, render: (customer) => formatPhoneBr(customer.phone) || "—" },
+    { key: "location", header: "Cidade/UF", width: "16%", sortable: true, render: (customer) => formatCustomerLocation(customer) },
     {
       key: "status",
       header: "Situação",
-      width: "104px",
+      width: "82px",
       sortable: true,
       render: (customer) => <ActivePill active={customer.isActive} label={getCustomerStatusLabel(customer.isActive)} />,
     },
@@ -307,7 +307,7 @@ function ClientesScreen() {
               rows={items}
               keyForRow={(customer) => customer.id}
               columns={columns}
-              detailColumnWidth={28}
+              detailColumnWidth={32}
               sort={dense.sort}
               onSort={dense.toggleSort}
               cellTitle={(customer, key) => ({ name: customer.name, document: customer.document ?? undefined, phone: formatPhoneBr(customer.phone) || undefined, location: formatCustomerLocation(customer) })[key]}
