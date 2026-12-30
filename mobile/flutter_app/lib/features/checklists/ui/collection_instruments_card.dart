@@ -37,31 +37,51 @@ String? collectionInstrumentOf(MobileChecklistField field) {
   return null;
 }
 
+MobileChecklistField? _fieldOf(
+  List<MobileChecklistField> fields,
+  String instrument,
+) {
+  for (final field in fields) {
+    if (collectionInstrumentOf(field) == instrument) return field;
+  }
+  return null;
+}
+
+/// Os campos do modelo que o cartão desenha: o primeiro de cada leitura, como
+/// no servidor. Um segundo campo parecido segue como pergunta comum.
+Set<String> collectionInstrumentIds(List<MobileChecklistField> fields) => {
+  ?_fieldOf(fields, _odometer)?.id,
+  ?_fieldOf(fields, _fuel)?.id,
+};
+
 MobileChecklistSchema optionalCollectionInstruments(
   MobileChecklistSchema schema,
-) => MobileChecklistSchema(
-  id: schema.id,
-  checklistId: schema.checklistId,
-  version: schema.version,
-  title: schema.title,
-  instructions: schema.instructions,
-  fields: [
-    for (final field in schema.fields)
-      if (field.required && collectionInstrumentOf(field) != null)
-        MobileChecklistField(
-          id: field.id,
-          type: field.type,
-          label: field.label,
-          required: false,
-          order: field.order,
-          description: field.description,
-          options: field.options,
-          metadata: field.metadata,
-        )
-      else
-        field,
-  ],
-);
+) {
+  final ids = collectionInstrumentIds(schema.fields);
+  return MobileChecklistSchema(
+    id: schema.id,
+    checklistId: schema.checklistId,
+    version: schema.version,
+    title: schema.title,
+    instructions: schema.instructions,
+    fields: [
+      for (final field in schema.fields)
+        if (field.required && ids.contains(field.id))
+          MobileChecklistField(
+            id: field.id,
+            type: field.type,
+            label: field.label,
+            required: false,
+            order: field.order,
+            description: field.description,
+            options: field.options,
+            metadata: field.metadata,
+          )
+        else
+          field,
+    ],
+  );
+}
 
 class CollectionInstrumentsCard extends StatelessWidget {
   const CollectionInstrumentsCard({
@@ -75,23 +95,16 @@ class CollectionInstrumentsCard extends StatelessWidget {
   final Map<String, MobileChecklistAnswer> answers;
   final ValueChanged<MobileChecklistAnswer> onAnswer;
 
-  MobileChecklistField? _field(String instrument) {
-    for (final field in fields) {
-      if (collectionInstrumentOf(field) == instrument) return field;
-    }
-    return null;
-  }
-
   @override
   Widget build(BuildContext context) {
-    final odometer = _field(_odometer);
-    final fuel = _field(_fuel);
+    final odometer = _fieldOf(fields, _odometer);
+    final fuel = _fieldOf(fields, _fuel);
     final odometerId = odometer?.id ?? _odometer;
     final fuelId = fuel?.id ?? _fuel;
     final odometerAnswer = answers[odometerId];
     final selected = answers[fuelId]?.choiceValue;
-    final usesText =
-        odometer?.type == MobileChecklistFieldType.text ||
+    final usesText = odometer?.type == MobileChecklistFieldType.text;
+    final usesObservation =
         odometer?.type == MobileChecklistFieldType.observation;
     final savedOptions = <String, String>{
       for (final option
@@ -119,6 +132,7 @@ class CollectionInstrumentsCard extends StatelessWidget {
             key: ValueKey(odometerId),
             initialValue:
                 odometerAnswer?.textValue ??
+                odometerAnswer?.observationText ??
                 odometerAnswer?.numberValue?.toInt().toString(),
             keyboardType: TextInputType.number,
             inputFormatters: [
@@ -137,8 +151,13 @@ class CollectionInstrumentsCard extends StatelessWidget {
               MobileChecklistAnswer(
                 fieldId: odometerId,
                 answeredAt: DateTime.now().toUtc(),
-                numberValue: usesText ? null : double.tryParse(value),
+                numberValue: usesText || usesObservation
+                    ? null
+                    : double.tryParse(value),
                 textValue: usesText && value.isNotEmpty ? value : null,
+                observationText: usesObservation && value.isNotEmpty
+                    ? value
+                    : null,
               ),
             ),
           ),
