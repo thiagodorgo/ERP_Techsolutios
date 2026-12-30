@@ -11,6 +11,7 @@ import { withTenantRls } from "../src/database/rls.js";
 import { attachAuthenticatedActor } from "../src/modules/auth/middleware/authenticated-actor.middleware.js";
 import { signAccessToken } from "../src/modules/auth/services/jwt.service.js";
 import { createPrismaCutoverAdmission } from "../src/modules/legacy-import/cutover-admission-prisma.js";
+import { reconcileLegacySnapshot } from "../src/modules/legacy-import/reconciliation.engine.js";
 import { createPrismaLegacyRollbackService, type ResolveAfterOpenRollbackSources } from "../src/modules/legacy-import/rollback-prisma.repository.js";
 import { computeRollbackEventIntegrity } from "../src/modules/legacy-import/rollback.repository.js";
 import { createLegacyRollbackRouter } from "../src/modules/legacy-import/rollback.routes.js";
@@ -86,6 +87,14 @@ test("CA-2912-07 / T-17 · rota congela com o ledger e a repetição não duplic
     },
   } as unknown as PrismaClient;
   let isDrained = false;
+  let measuredAt = new Date(0);
+  let tamperReport = true;
+  const reconciliation = reconcileLegacySnapshot({
+    batchId,
+    tables: [{ sourceTable: "synthetic", sourceKeys: ["fact_1", "fact_2"], preservedKeys: ["fact_1", "fact_2"], heldKeys: [], structureOnlyKeys: [] }],
+    money: [], fiscal: [], media: [],
+    parity: [{ reportCode: "synthetic_total", sourceCents: "720", targetCents: "720" }],
+  });
   const sources: ResolveAfterOpenRollbackSources = () => ({
     async revalidateApprovals() { return true; },
     async verifyDrain() { return isDrained; },
@@ -96,8 +105,19 @@ test("CA-2912-07 / T-17 · rota congela com o ledger e a repetição não duplic
         { kind: "fiscal", sourceRef: "synthetic_invoice", occurredAt: t0, cents: 0, confirmed: true, decision: "KEEP_ERP_CONFIRMED" },
       ];
     },
-    async verifyReentry() { return false; },
-    async readReconciliation() { return undefined; },
+    async verifyReentry(_fact, destinationRef) { return destinationRef === "synthetic_destination"; },
+    async readReconciliation(capture) {
+      const measurement = { count: 2, digest: capture.captureDigest };
+      return {
+        tenantId, importBatchId: batchId, rollbackId, captureDigest: capture.captureDigest,
+        reportRef: "synthetic_reconciliation", measuredAt,
+        report: tamperReport ? {
+          ...reconciliation,
+          parity: [{ reportCode: "synthetic_total", sourceCents: "720", targetCents: "700" }],
+        } : reconciliation,
+        reactivation: { before: measurement, after: measurement },
+      };
+    },
   });
   const service = createPrismaLegacyRollbackService(clientWithFault, undefined, undefined, sources);
   const app = express();
@@ -114,11 +134,11 @@ test("CA-2912-07 / T-17 · rota congela com o ledger e a repetição não duplic
   const token = await signAccessToken({
     user_id: actorUserId, tenant_id: tenantId, email: "fixture@example.invalid", roles: ["platform_admin"],
   });
-  async function post(action: string, clientActionId: string, reasonNote = "") {
+  async function post(action: string, clientActionId: string, reasonNote = "", destinationRef?: string) {
     const result = await fetch(`${url}/${action}`, {
       method: "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify({ clientActionId, reasonCode: "fixture", reasonNote }),
+      body: JSON.stringify({ clientActionId, reasonCode: "fixture", reasonNote, destinationRef }),
     });
     return { status: result.status, body: await result.json() };
   }
@@ -163,6 +183,34 @@ test("CA-2912-07 / T-17 · rota congela com o ledger e a repetição não duplic
   const conflict = await post("capture-after-open", "capture_1", "nota diferente");
   assert.equal(conflict.status, 409);
   assert.equal(conflict.body.error.reason, "idempotency_conflict");
-  assert.deepEqual((await state()).events.slice(-3).map(({ event_type }) => event_type),
+  const capturedState = await state();
+  assert.deepEqual(capturedState.events.slice(-3).map(({ event_type }) => event_type),
     ["EVENTS_CAPTURED", "REENTRY_PENDING", "REENTRY_PENDING"]);
+
+  const finalize = () => post("finalize-after-open", "finalize_1");
+  const uncovered = await finalize();
+  assert.equal(uncovered.status, 409);
+  assert.equal(uncovered.body.error.reason, "legacy_rollback_invalid_transition");
+  assert.deepEqual(await state(), capturedState);
+
+  for (const [index, pendingEvent] of capturedState.events.slice(-2).entries()) {
+    const metadata = pendingEvent.metadata as { factRef?: string } | null;
+    assert.ok(metadata?.factRef);
+    const confirmed = await post(`events/${metadata.factRef}/confirm-reentry`, `confirm_${index}`, "", "synthetic_destination");
+    assert.equal(confirmed.status, 200);
+  }
+  const covered = await state();
+  const last = covered.events.at(-1);
+  assert.ok(last);
+  measuredAt = new Date(last.source_occurred_at.getTime() + 1);
+  const altered = await finalize();
+  assert.equal(altered.status, 409);
+  assert.equal(altered.body.error.reason, "legacy_rollback_reconciliation_pending");
+  assert.deepEqual(await state(), covered);
+
+  tamperReport = false;
+  assert.deepEqual(await finalize(), { status: 200, body: { phase: "AFTER_OPEN", status: "FINALIZED" } });
+  const finalized = await state();
+  assert.deepEqual(finalized.policy, frozen.policy);
+  assert.deepEqual(finalized.events.slice(-2).map(({ event_type }) => event_type), ["RECONCILED", "FINALIZED"]);
 });
