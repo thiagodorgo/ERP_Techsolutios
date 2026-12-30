@@ -5,8 +5,9 @@ import { ProportionBars } from "../../components/charts/ProportionBars";
 import { DenseTable } from "../../components/dense-list/DenseTable";
 import type { DenseColumn } from "../../components/dense-list/types";
 import {
-  DetailProp, FilterChip, KpiStatCard, PageHeader, StatePanel, StatePanelAction, StatusPill, TablePager,
+  DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill, TablePager,
 } from "../../components/patterns";
+import { Skeleton } from "../../components/ui";
 import type { RollbackRow, RollbackView } from "./legacy-rollback.service";
 import { useCurrentRollback } from "./useCurrentRollback";
 import "./legacy-rollback.css";
@@ -41,23 +42,23 @@ const columns: readonly DenseColumn<RollbackRow>[] = [
 export function LegacyRollbackPage() {
   const { tenantId, result, refresh } = useCurrentRollback();
   if (result.status === "ready") {
-    return <RollbackDashboard key={tenantId} view={result.view} stale={result.stale} />;
+    return <RollbackDashboard key={tenantId} view={result.view} stale={result.stale} onRetry={() => void refresh()} />;
   }
   return (
     <div className="legacy-rollback" data-aparencia="A">
       <PageHeader kicker="ADMINISTRAÇÃO" title="Volta ao sistema antigo" subtitle="Acompanhe a situação e as evidências da volta." />
-      {result.status === "loading" && <p role="status" className="legacy-rollback__notice">Consultando a volta…</p>}
+      {result.status === "loading" && <div role="status" aria-label="Consultando a volta"><Skeleton /></div>}
       {result.status === "empty" && <StatePanel tone="empty" title="Nenhuma volta registrada" detail="O lote corrente ainda não tem uma solicitação de volta." />}
-      {result.status === "error" && (
-        <StatePanel tone={result.forbidden ? "forbidden" : "error"} title={result.forbidden ? "Acesso não permitido" : "Consulta indisponível"}
-          detail={result.message}
-          actions={!result.forbidden && <StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />} />
+      {result.status === "error" && (result.forbidden
+        ? <StatePanel tone="forbidden" title="Acesso não permitido" detail={result.message} />
+        : <StatePanel tone="error" title="Consulta indisponível" detail={result.message}
+            actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />} />
       )}
     </div>
   );
 }
 
-function RollbackDashboard({ view, stale }: { view: RollbackView; stale: boolean }) {
+function RollbackDashboard({ view, stale, onRetry }: { view: RollbackView; stale: boolean; onRetry: () => void }) {
   const [search, setSearch] = useSearchParams();
   const [expanded, setExpanded] = useState<string | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -124,7 +125,7 @@ function RollbackDashboard({ view, stale }: { view: RollbackView; stale: boolean
           {invalidPeriod && <span role="alert">A data de início deve vir antes da data final.</span>}
         </div>
       )}
-      {stale && <p role="status" className="legacy-rollback__notice">Dados desatualizados. Exibindo a última consulta concluída.</p>}
+      {stale && <StaleDataBanner lastUpdatedAt={null} onRetry={onRetry} />}
       <div className="pat-kpi-row pat-kpi-row--4 legacy-rollback__kpis">
         {kpis.map((kpi) => (
           <KpiStatCard key={kpi.label} value={kpi.count} label={kpi.label} hint={kpi.hint}

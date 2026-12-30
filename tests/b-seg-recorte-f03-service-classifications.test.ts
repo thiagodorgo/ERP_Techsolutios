@@ -200,7 +200,7 @@ test("T-F03-COMPOSE: app, router, default e builder ligam repositório e leitore
   const has = (found: readonly Found[], text: string, owner?: string) =>
     assert.ok(found.some((item) => item.text === text && (owner === undefined || item.owner === owner)), `esperava "${text}"${owner ? ` em ${owner}` : ""}`);
 
-  has(expressions("src/app.ts"), "createFiscalRouter()");
+  has(expressions("src/app.ts"), "createFiscalRouter(undefined, options.resolveFiscalDocumentService)");
   const routes = expressions("src/modules/fiscal/fiscal.routes.ts");
   has(routes, "default resolveService = createDefaultFiscalService", "createFiscalRouter");
   has(routes, "new FiscalController(resolveService)", "createFiscalRouter");

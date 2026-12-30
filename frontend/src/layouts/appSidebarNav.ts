@@ -488,7 +488,10 @@ export function buildSidebarNav(
           && !reportSession.permissions.includes("screen:finance.period_closes")) return false;
     }
     // Fecha por conta própria: sem a sessão em mãos (ou sem qualquer parcela), o item não aparece.
-    if (item === VOLTA_LEGADO) return reportSession?.permissions.includes("legacy_import:read") === true;
+    if (item === VOLTA_LEGADO) return !hidden.has(item.path)
+      && reportSession?.permissions.includes("legacy_import:read") === true
+      && reportSession.permissions.includes("screen:tenant.legacyRollback")
+      && reportSession.menu?.items.some((entry) => entry.path === item.path && entry.status === "implemented") === true;
     if (item === CONTAS_ANTIGAS) {
       return !hidden.has(item.path) && canReactivateLegacyAccounts(reportSession?.permissions ?? [], reportSession?.backendRoles);
     }

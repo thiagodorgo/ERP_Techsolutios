@@ -170,7 +170,7 @@ test("T5 · leitura da volta usa a sessão e só descreve indisponibilidade ao o
     import("../src/modules/auth/middleware/authenticated-actor.middleware.js"),
     import("../src/modules/auth/services/jwt.service.js"),
   ]);
-  const users = { noRead: randomUUID(), viewer: randomUUID(), operator: randomUUID() };
+  const users = { noRead: randomUUID(), noScreen: randomUUID(), viewer: randomUUID(), operator: randomUUID() };
   const reads: Array<[string, string]> = [];
   const app = express();
   app.use(attachAuthenticatedActor(), createLegacyRollbackRouter(async () => ({
@@ -187,9 +187,9 @@ test("T5 · leitura da volta usa a sessão e só descreve indisponibilidade ao o
     },
   }), {
     async resolveAuthorization({ userId }) {
-      return { roles: [userId === users.operator ? "platform_admin" : "finance"],
-        permissions: userId === users.noRead ? [] : ["legacy_import:read", "platform:legacy-import:run"],
-        source: "persistent_rbac" };
+      const permissions = (["legacy_import:read", "screen:tenant.legacyRollback", "platform:legacy-import:run"] as const)
+        .filter((key) => userId !== users.noRead && (userId !== users.noScreen || key !== "screen:tenant.legacyRollback"));
+      return { roles: [userId === users.operator ? "platform_admin" : "finance"], permissions, source: "persistent_rbac" };
     },
   }));
   const server = app.listen(0, "127.0.0.1");
@@ -202,9 +202,11 @@ test("T5 · leitura da volta usa a sessão e só descreve indisponibilidade ao o
     });
     return fetch(url, { headers: { authorization: "Bearer " + token } });
   }
-  const refused = await get(users.noRead);
-  assert.equal(refused.status, 403);
-  await refused.json();
+  for (const userId of [users.noRead, users.noScreen]) {
+    const refused = await get(userId);
+    assert.equal(refused.status, 403);
+    await refused.json();
+  }
   assert.deepEqual(reads, []);
   const reader = await get(users.viewer);
   assert.equal(reader.status, 200);

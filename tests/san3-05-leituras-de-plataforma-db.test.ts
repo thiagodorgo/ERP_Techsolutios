@@ -68,6 +68,9 @@ const SUPERFICIE: ReadonlyMap<string, Superficie> = new Map([
   [`GET ${P}/cloud-usage/tenants/:tenantId/summary`, S("FORCE-POR-TENANT", ["cloud_usage_events"], "withTenantRls (filtro com tenantId)")],
   [`GET ${P}/cloud-usage/tenants/:tenantId/daily`, S("FORCE-POR-TENANT", ["cloud_usage_daily_aggregates"], "S4 — controle do T11d")],
   [`GET ${P}/overview`, S("FORCE-POR-TENANT", ["users"], "S4 — controle do T11d (listUsersForTenant sob withTenantRls)")],
+  [`GET ${P}/tenants/:tenantId/provider-change-confirmers`, S("FORCE-POR-TENANT", ["provider_change_confirmers"], "lista confirmadores sob withTenantRls na organização alvo")],
+  [`POST ${P}/tenants/:tenantId/provider-change-confirmers`, S("FORCE-POR-TENANT", ["provider_change_confirmers", "users", "audit_logs"], "valida conta ativa, designa e audita sob withTenantRls; tenants e platform_audit_logs são globais")],
+  [`POST ${P}/tenants/:tenantId/provider-change-confirmers/:confirmerId/revoke`, S("FORCE-POR-TENANT", ["provider_change_confirmers", "audit_logs"], "revoga e audita sob withTenantRls; tenants e platform_audit_logs são globais")],
   [`GET ${P}/tenants/:tenantId/detail`, S("FORCE-POR-TENANT", ["users", "tenant_subscriptions", "tenant_subscription_addons"], "usuários e assinatura sob withTenantRls")],
   [`GET ${P}/cloud-cost-allocations/runs/:runId/tenant-allocations`, S("FORCE-POR-TENANT", ["tenant_cloud_cost_allocations"], "S4 — controle do T11d (B-O6R-06)")],
   // B-EVIDENCIA-INDICE (F1): `mobile_evidences` entra na base derivada de storage do rateio (5ª posição de
