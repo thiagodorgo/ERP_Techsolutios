@@ -764,6 +764,13 @@ void main() {
       ]) {
         expect(find.text(semAcento), findsNothing, reason: semAcento);
       }
+
+      final registrar = find.text('Registrar evidência');
+      await t.ensureVisible(registrar);
+      await t.tap(registrar);
+      await t.pumpAndSettle();
+      expect(find.text('Registro de evidência'), findsOneWidget);
+      expect(find.text('Nenhuma evidência ainda'), findsOneWidget);
     });
   });
 

@@ -333,9 +333,13 @@ class _WorkOrderConclusionScreenState
     // Só o número real; leitura que falha deixa o texto sem número.
     int? photos;
     try {
-      photos = (await woRepo.loadEvidence(
-        workOrderId,
-      )).where((e) => e.mimeType.startsWith('image/')).length;
+      photos = (await woRepo.loadEvidence(workOrderId))
+          .where(
+            (e) =>
+                e.syncStatus != SyncStatus.local &&
+                e.mimeType.startsWith('image/'),
+          )
+          .length;
     } catch (_) {}
     return _ConclusionData(
       photos: photos,

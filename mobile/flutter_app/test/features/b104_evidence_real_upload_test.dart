@@ -11,6 +11,7 @@ import 'package:erp_techsolutions_mobile/core/evidence/evidence_picker.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_sync.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_upload.dart';
 import 'package:erp_techsolutions_mobile/core/local_db/app_database.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/drift_sync_action_store.dart';
 import 'package:erp_techsolutions_mobile/core/local_db/drift_work_order_local_store.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_error.dart';
@@ -25,11 +26,191 @@ import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:erp_techsolutions_mobile/core/local_db/database_provider.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_evidence_screen.dart';
 // ignore: depend_on_referenced_packages
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 void main() {
+  test('migração 28 preserva foto pendente e ação sem descrição', () async {
+    final file = await _legacyDatabaseFile(0);
+    final db = AppDatabase(NativeDatabase(file));
+    final ordem = _order(serverId: 'os-remota');
+    await db.customStatement(
+      'ALTER TABLE work_order_evidence DROP COLUMN caption',
+    );
+    await db.customStatement(
+      "INSERT INTO work_order_evidence (local_id, work_order_local_id, tenant_id, "
+      "file_name, mime_type, size_bytes, capture_source, sync_status, created_at) "
+      "VALUES ('evidencia-pendente', ?, ?, 'painel.jpg', 'image/jpeg', 3, "
+      "'camera', 'pending', 1)",
+      [ordem.localId, ordem.tenantId],
+    );
+    await db.customStatement(
+      "INSERT INTO sync_actions (tenant_id, user_id, type, payload_json, "
+      "status, client_action_id, created_at, retry_count) "
+      "VALUES (?, 'usuario', ?, ?, 'pending', 'evidencia-pendente', 1, 0)",
+      [
+        ordem.tenantId,
+        EvidenceSyncActionTypes.workOrderPhoto,
+        '{"kind":"photo"}',
+      ],
+    );
+    await db.customStatement('PRAGMA user_version = 28');
+    await db.close();
+
+    final upgraded = AppDatabase(NativeDatabase(file));
+    addTearDown(upgraded.close);
+    final evidence = await DriftWorkOrderLocalStore(
+      upgraded,
+    ).findEvidence('evidencia-pendente');
+    expect(evidence?.fileName, 'painel.jpg');
+    expect(evidence?.syncStatus, SyncStatus.pending);
+    expect(evidence?.caption, isNull);
+    final action = await upgraded
+        .customSelect(
+          "SELECT type, payload_json FROM sync_actions "
+          "WHERE client_action_id = 'evidencia-pendente'",
+        )
+        .getSingle();
+    expect(action.read<String>('type'), EvidenceSyncActionTypes.workOrderPhoto);
+    expect(action.read<String>('payload_json'), '{"kind":"photo"}');
+  });
+
+  test(
+    'rascunho de evidência reabre e confirma uma ação com a descrição',
+    () async {
+      final file = await _legacyDatabaseFile(0);
+      final firstDb = AppDatabase(NativeDatabase(file));
+      final firstQueue = PersistentSyncQueueRepository(
+        DriftSyncActionStore(firstDb),
+      );
+      final order = _order(serverId: 'os-remota');
+      await DriftWorkOrderLocalStore(firstDb).saveWorkOrder(order);
+      FileEvidenceBlobStore openBlobs() =>
+          FileEvidenceBlobStore(rootPath: file.parent.path);
+      WorkOrderRepository novoRepositorio(
+        AppDatabase db,
+        SyncQueueRepository queue,
+      ) => WorkOrderRepository(
+        session: _session,
+        syncQueue: queue,
+        actionFactory: SyncActionFactory(),
+        localStore: DriftWorkOrderLocalStore(db),
+        evidenceBlobStore: openBlobs(),
+        creationDatabase: db,
+      );
+      final initial = novoRepositorio(firstDb, firstQueue);
+      await initial.load();
+      final bytes = Uint8List.fromList([1, 2, 3]);
+      final draft = await initial.attachEvidence(
+        workOrderLocalId: order.localId,
+        fileName: 'painel.jpg',
+        mimeType: 'image/jpeg',
+        sizeBytes: bytes.length,
+        captureSource: 'camera',
+        bytes: bytes,
+        draft: true,
+      );
+      final before = await firstQueue.actionsForTenant(_tenantId);
+      initial.dispose();
+      await firstDb.close();
+      expect(before, isEmpty);
+
+      final db = AppDatabase(NativeDatabase(file));
+      addTearDown(db.close);
+      final queue = PersistentSyncQueueRepository(DriftSyncActionStore(db));
+      final reopened = novoRepositorio(db, queue);
+      addTearDown(reopened.dispose);
+      await reopened.load();
+      final saved = (await reopened.loadEvidence(order.localId)).single;
+      expect(saved.localId, draft.localId);
+      expect(saved.syncStatus, SyncStatus.local);
+      expect(await openBlobs().load(saved.localBlobRef!), bytes);
+      Future<void> confirm(String caption) => reopened.submitEvidenceDraft(
+        workOrderLocalId: order.localId,
+        evidenceId: draft.localId,
+        caption: caption,
+      );
+      await expectLater(confirm(' '), throwsArgumentError);
+      expect(await queue.actionsForTenant(_tenantId), isEmpty);
+      await confirm('  Foto do painel  ');
+      await confirm('Outra descrição');
+      final pending = (await queue.pendingForTenant(_tenantId)).single;
+      expect(pending.clientActionId, draft.localId);
+      expect(pending.type, EvidenceSyncActionTypes.workOrderPhoto);
+      expect(pending.payload['caption'], 'Foto do painel');
+      final completed = (await reopened.loadEvidence(order.localId)).single;
+      expect(completed.caption, pending.payload['caption']);
+      expect(completed.localBlobRef, saved.localBlobRef);
+      expect(completed.syncStatus, SyncStatus.pending);
+
+      await queue.update(
+        pending.copyWith(status: SyncStatus.failed, retryCount: 5),
+      );
+      await reopened.retryEvidence(order.localId, draft.localId);
+      final retry = (await queue.pendingForTenant(_tenantId)).single;
+      expect(retry.clientActionId, pending.clientActionId);
+      expect(retry.payload, pending.payload);
+      expect(retry.retryCount, 0);
+    },
+  );
+
+  testWidgets('a tela da OS reabre o rascunho e conclui a mesma foto', (
+    tester,
+  ) async {
+    final queue = InMemorySyncQueueRepository();
+    final blobs = InMemoryEvidenceBlobStore();
+    final order = _order(serverId: 'os-remota');
+    final repository = WorkOrderRepository(
+      session: _session,
+      syncQueue: queue,
+      actionFactory: SyncActionFactory(),
+      localStore: InMemoryWorkOrderLocalStore([order]),
+      evidenceBlobStore: blobs,
+    );
+    addTearDown(repository.dispose);
+    await repository.load();
+    final bytes = Uint8List.fromList([1, 2, 3]);
+    final draft = await repository.attachEvidence(
+      workOrderLocalId: order.localId,
+      fileName: 'painel.jpg',
+      mimeType: 'image/jpeg',
+      sizeBytes: bytes.length,
+      captureSource: 'camera',
+      bytes: bytes,
+      draft: true,
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          bootstrapSessionProvider.overrideWith((_) async => _session),
+          workOrderRepositoryProvider.overrideWithValue(repository),
+        ],
+        child: MaterialApp(
+          home: WorkOrderEvidenceScreen(
+            workOrderId: order.localId,
+            code: order.code,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Anexar evidência'), findsOneWidget);
+    await tester.tap(find.text('Rascunho'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'Painel fotografado');
+    await tester.tap(find.text('Salvar'));
+    await tester.pumpAndSettle();
+    expect(find.text('Rascunho'), findsNothing);
+    expect(find.text('Painel fotografado'), findsOneWidget);
+    expect(
+      (await queue.pendingForTenant(_tenantId)).single.clientActionId,
+      draft.localId,
+    );
+  });
+
   for (final column in ['sync_status', 'upload_status']) {
     test(
       'status ilegível $column em uma foto não bloqueia upload das outras',

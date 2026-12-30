@@ -138,8 +138,8 @@ class DriftWorkOrderLocalStore implements WorkOrderLocalStore {
       '(local_id, server_id, work_order_local_id, tenant_id, file_name, '
       'mime_type, size_bytes, capture_source, checksum, sync_status, '
       'upload_status, created_at, uploaded_at, upload_error_code, '
-      'local_blob_ref) '
-      'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      'local_blob_ref, caption) '
+      'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       variables: [
         Variable<String>(evidence.localId),
         Variable<String>(evidence.serverId),
@@ -156,6 +156,7 @@ class DriftWorkOrderLocalStore implements WorkOrderLocalStore {
         Variable<int>(_msOrNull(evidence.uploadedAt)),
         Variable<String>(evidence.uploadErrorCode),
         Variable<String>(evidence.localBlobRef),
+        Variable<String>(evidence.caption),
       ],
     );
   }
@@ -423,6 +424,7 @@ class DriftWorkOrderLocalStore implements WorkOrderLocalStore {
           ? 'LOCAL_STATUS_INVALID'
           : row.readNullable<String>('upload_error_code'),
       localBlobRef: row.readNullable<String>('local_blob_ref'),
+      caption: row.readNullable<String>('caption'),
     );
   }
 

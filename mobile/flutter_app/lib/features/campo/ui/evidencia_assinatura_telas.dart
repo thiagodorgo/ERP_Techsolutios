@@ -5,7 +5,14 @@ import '../../../shared/theme/ps_letra.dart';
 import '../../../shared/ui/campo_kit.dart';
 import '../../checklists/ui/signature_pad.dart';
 
-enum EnvioEvidencia { rascunho, armazenado, enviando, noAparelho, falha }
+enum EnvioEvidencia {
+  rascunho,
+  armazenado,
+  enviando,
+  noAparelho,
+  falha,
+  conflito,
+}
 
 class ArquivoEvidencia {
   const ArquivoEvidencia({
@@ -56,6 +63,7 @@ class RegistroEvidenciaTela extends StatelessWidget {
     EnvioEvidencia.enviando => ('Enviando', CampoTom.pendente),
     EnvioEvidencia.noAparelho => ('Salvo no aparelho', CampoTom.informacao),
     EnvioEvidencia.falha => ('Falha no envio', CampoTom.erro),
+    EnvioEvidencia.conflito => ('Conflito', CampoTom.erro),
   };
 
   Widget _arquivo(BuildContext context, ArquivoEvidencia arquivo) {

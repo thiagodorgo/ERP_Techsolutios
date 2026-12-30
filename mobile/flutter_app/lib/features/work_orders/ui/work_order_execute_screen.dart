@@ -7,7 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/bootstrap/app_entry_provider.dart';
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/bootstrap/bootstrap_session.dart';
-import '../../../core/evidence/evidence_picker.dart';
+import 'work_order_evidence_screen.dart';
 import '../../../core/location/gps_service.dart';
 import '../../../core/network/api_error.dart';
 import '../../../core/network/connectivity_repository.dart';
@@ -82,7 +82,6 @@ class _ExecData {
   const _ExecData({
     required this.wo,
     required this.runs,
-    required this.evidences,
     this.schemas = const {},
     this.queuedRunIds = const {},
     this.refresh = _Refresh.done,
@@ -91,7 +90,6 @@ class _ExecData {
 
   final WorkOrder wo;
   final List<MobileChecklistRun> runs;
-  final List<WorkOrderEvidence> evidences;
 
   /// C3-F1 — os modelos em cache no aparelho, por checklistId: o nome e os
   /// campos obrigatórios do subtítulo de cada cartão.
@@ -252,7 +250,6 @@ class _WorkOrderExecuteScreenState
     final runs = wo.checklistId != null
         ? await clRepo.getRunsForWorkOrder(widget.workOrderId)
         : <MobileChecklistRun>[];
-    final evidences = await woRepo.loadEvidence(widget.workOrderId);
     final schemas = <String, MobileChecklistSchema>{};
     var queued = const <String>{};
     if (towWithChecklist) {
@@ -275,7 +272,6 @@ class _WorkOrderExecuteScreenState
       wo: wo,
       collectionDamages: damages,
       runs: runs,
-      evidences: evidences,
       schemas: schemas,
       queuedRunIds: queued,
       refresh: towWithChecklist ? _refresh : _Refresh.done,
@@ -411,33 +407,6 @@ class _WorkOrderExecuteScreenState
       );
     } finally {
       if (mounted) setState(() => _isLoading = false);
-    }
-  }
-
-  Future<void> _attachEvidence(WorkOrderRepository woRepo) async {
-    if (!mounted) return;
-    final source = await showEvidenceSourcePicker(context);
-    if (source == null || !mounted) return;
-    final picker = ref.read(evidencePickerProvider);
-    final result = await picker.pickImage(source);
-    if (result == null || !mounted) return;
-    try {
-      await woRepo.attachEvidence(
-        workOrderLocalId: widget.workOrderId,
-        fileName: result.fileName,
-        mimeType: result.mimeType,
-        sizeBytes: result.sizeBytes,
-        captureSource: result.captureSource.name,
-        checksum: result.sha256,
-        bytes: result.bytes,
-      );
-      setState(() => _dataFuture = null);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Erro ao registrar evidência: $e')),
-        );
-      }
     }
   }
 
@@ -1021,10 +990,17 @@ class _WorkOrderExecuteScreenState
                       style: Theme.of(context).textTheme.titleSmall,
                     ),
                     const SizedBox(height: 8),
-                    _EvidenceSection(
-                      evidences: data.evidences,
-                      isLoading: _isLoading,
-                      onAdd: () => _attachEvidence(woRepo),
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) => WorkOrderEvidenceScreen(
+                            workOrderId: widget.workOrderId,
+                            code: data.wo.code,
+                          ),
+                        ),
+                      ),
+                      icon: const Icon(Icons.attach_file),
+                      label: const Text('Registrar evidência'),
                     ),
                   ],
                 ),
@@ -1698,133 +1674,3 @@ class _TransitionButton extends StatelessWidget {
 // ---------------------------------------------------------------------------
 // Evidence section
 // ---------------------------------------------------------------------------
-
-class _EvidenceSection extends StatelessWidget {
-  const _EvidenceSection({
-    required this.evidences,
-    required this.isLoading,
-    required this.onAdd,
-  });
-
-  final List<WorkOrderEvidence> evidences;
-  final bool isLoading;
-  final VoidCallback onAdd;
-
-  // Mapeia o estado real da evidência para o pill/faixa semânticos do
-  // protótipo (evidencias.png): Armazenado verde, Pendente sync âmbar,
-  // Salvo no aparelho azul, Falha/Conflito vermelho.
-  (String, PillTone, Color) _stateFor(WorkOrderEvidence e, PsCores c) {
-    if (e.uploadStatus == SyncStatus.synced) {
-      return ('Armazenado', PillTone.done, c.sucesso);
-    }
-    return switch (e.syncStatus) {
-      SyncStatus.synced => ('Enviando', PillTone.purple, c.pendente),
-      SyncStatus.failed => ('Falha no envio', PillTone.danger, c.erro),
-      SyncStatus.conflict => ('Conflito', PillTone.danger, c.erro),
-      SyncStatus.local => ('Salvo no aparelho', PillTone.info, c.informacao),
-      _ => ('Pendente sync', PillTone.scheduled, c.atencao),
-    };
-  }
-
-  String _sizeLabel(int bytes) {
-    if (bytes >= 1024 * 1024) {
-      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-    }
-    if (bytes >= 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
-    return '$bytes B';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final e in evidences)
-          Builder(
-            builder: (context) {
-              final (label, tone, accent) = _stateFor(e, context.psCores);
-              return Container(
-                margin: const EdgeInsets.only(bottom: 8),
-                decoration: BoxDecoration(
-                  color: context.psCores.superficie,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: context.psCores.borda),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Container(width: 4, color: accent),
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 36,
-                                height: 36,
-                                decoration: BoxDecoration(
-                                  color: context.psCores.superficie2,
-                                  shape: BoxShape.circle,
-                                ),
-                                child: Icon(
-                                  e.captureSource == 'camera'
-                                      ? Icons.camera_alt_outlined
-                                      : Icons.photo_library_outlined,
-                                  size: 17,
-                                  color: context.psCores.textoMudo,
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      e.fileName,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: PsLetra.rotulo,
-                                        fontWeight: FontWeight.w700,
-                                        color: context.psCores.texto,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      '${e.captureSource == 'camera' ? 'Câmera' : 'Galeria'}'
-                                      ' · ${_sizeLabel(e.sizeBytes)}',
-                                      style: TextStyle(
-                                        fontSize: PsLetra.legenda,
-                                        color: context.psCores.textoMudo,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              MobilePill(label: label, tone: tone),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-        if (evidences.isNotEmpty) const SizedBox(height: 8),
-        SizedBox(
-          width: double.infinity,
-          child: OutlinedButton.icon(
-            onPressed: isLoading ? null : onAdd,
-            icon: const Icon(Icons.camera_alt_outlined),
-            label: const Text('Registrar evidência'),
-          ),
-        ),
-      ],
-    );
-  }
-}

@@ -19,7 +19,7 @@ class AppDatabase extends GeneratedDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 28;
+  int get schemaVersion => 29;
 
   @override
   Iterable<TableInfo<Table, dynamic>> get allTables => const [];
@@ -375,6 +375,18 @@ class AppDatabase extends GeneratedDatabase {
           () => m.database.customStatement(_kRepairPhotoDrafts),
         );
       }
+      if (from < 29) {
+        final columns = await m.database
+            .customSelect('PRAGMA table_info(work_order_evidence)')
+            .get();
+        if (!columns.any(
+          (column) => column.read<String>('name') == 'caption',
+        )) {
+          await m.database.customStatement(
+            'ALTER TABLE work_order_evidence ADD COLUMN caption TEXT',
+          );
+        }
+      }
     },
   );
 
@@ -619,7 +631,8 @@ CREATE TABLE IF NOT EXISTS work_order_evidence (
   created_at INTEGER NOT NULL,
   uploaded_at INTEGER,
   upload_error_code TEXT,
-  local_blob_ref TEXT
+  local_blob_ref TEXT,
+  caption TEXT
 )''';
 
 const _kChecklistTemplates = '''
