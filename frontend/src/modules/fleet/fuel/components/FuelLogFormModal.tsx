@@ -55,18 +55,10 @@ async function payableNotice(context: FuelLogsApiContext, saved: FuelLog): Promi
 // Janela estável de fornecedores ATIVOS para o seletor (evita refetch a cada render do modal).
 const SUPPLIER_FILTERS: SuppliersFilters = { search: "", isActive: "active", limit: 100 };
 
-const gridStyle: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
-  alignItems: "start",
-  gap: "var(--space-12)",
-};
-
-const fieldsetStyle: CSSProperties = { border: 0, margin: 0, padding: 0, minWidth: 0 };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const halfWidth: CSSProperties = { gridColumn: "span 2" };
+
 // O rodapé fica pregado no pé da janela em paisagem: salvar não depende de rolar.
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", position: "sticky", bottom: 0, background: "var(--surface-panel)", paddingTop: "var(--space-12)" };
+
 const mutedNoteStyle: CSSProperties = { display: "block", marginTop: "var(--space-4)", fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
 const sectionTitleStyle: CSSProperties = {
   ...fullWidth,
@@ -282,9 +274,9 @@ export function FuelLogFormModal({
         ) : null}
 
         {/* Os campos travam desde o envio até a resposta. */}
-        <fieldset disabled={saving} style={fieldsetStyle}>
-        <div style={gridStyle}>
-          <div style={halfWidth}>
+        <fieldset disabled={saving} className="pat-fuel-fieldset">
+        <div className="pat-fuel-grid">
+          <div className="pat-fuel-half-width">
             <Select
               id={FIELD_ID.vehicleId}
               label="Viatura *"
@@ -310,7 +302,7 @@ export function FuelLogFormModal({
           </div>
 
           {!isEdit && (canReadUsers ? (
-            <div style={halfWidth}>
+            <div className="pat-fuel-half-width">
               <Select
                 id={FIELD_ID.operatorId}
                 label="Operador *"
@@ -334,7 +326,7 @@ export function FuelLogFormModal({
               )}
             </div>
           ) : (
-            <div style={halfWidth}>
+            <div className="pat-fuel-half-width">
               <Input
                 id={FIELD_ID.operatorId}
                 label="Operador"
@@ -546,7 +538,7 @@ export function FuelLogFormModal({
 
         </fieldset>
 
-        <footer className="frota-janela" style={footerStyle}>
+        <footer className="frota-janela pat-fuel-footer">
           <Button type="button" variant="ghost" onClick={handleClose} disabled={saving}>
             Cancelar
           </Button>

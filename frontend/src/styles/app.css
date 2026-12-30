@@ -13185,3 +13185,19 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .pat-price-tables-touch-target { min-height: 44px; }
 
 .pat-tariffs-select-wrap { min-width: 240px; }
+
+.pat-fuel-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: start; gap: var(--space-12); }
+
+.pat-fuel-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+
+.pat-fuel-half-width { grid-column: span 2; }
+
+.pat-fuel-footer { display: flex; justify-content: flex-end; gap: var(--space-8); position: sticky; bottom: 0; background: var(--surface-panel); padding-top: var(--space-12); }
+
+.pat-fuel-chart-row { display: flex; flex-wrap: wrap; gap: var(--space-16); align-items: flex-start; }
+
+.pat-fuel-chart { flex: 1 1 320px; min-width: 0; }
+
+.pat-fuel-filter-row { display: flex; align-items: flex-end; gap: var(--space-8); flex-wrap: wrap; }
+
+.pat-fuel-filter-field { min-width: 180px; }
