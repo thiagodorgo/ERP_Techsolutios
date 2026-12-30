@@ -9656,17 +9656,23 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .leiloes-data-relativa { margin-left: var(--space-6); color: var(--text-secondary); font-size: var(--text-xs); }
 .leiloes-event-dates .pat-ab-detail-val { overflow-wrap: normal; }
 .leiloes-event-name { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.leiloes-page > [data-aviso-desenho-unico] { margin-block-end: var(--space-12); }
 .leiloes-retirada-curta { display: none; }
 @media (max-width: 1100px) {
   .leiloes-bi { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .leiloes-bi__card--funil { grid-column: 1 / -1; }
   .leiloes-event-table {
+    container-type: inline-size;
     --leiloes-col-data: 98px;
     --leiloes-col-classe: 105px;
     --leiloes-col-situacao: 165px;
     --leiloes-col-filial: 0px;
     --leiloes-col-total: 54px;
     --leiloes-col-detalhe: 30px;
+  }
+  @container (min-width: 602px) {
+    /* Evita dividir a largura livre do nome com a posição oculta da Filial no colspan do detalhe. */
+    .leiloes-event-table > .pat-ab-table > colgroup > col:nth-child(2) { width: 20%; }
   }
   .leiloes-event-table > .pat-ab-table > thead > tr > th,
   .leiloes-event-table > .pat-ab-table > tbody > .pat-ab-row > td { padding-inline: var(--space-8); }
