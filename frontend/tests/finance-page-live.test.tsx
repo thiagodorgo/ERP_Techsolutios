@@ -337,7 +337,7 @@ after(() => {
 // =============================== Dados (os bytes do backend 12a) ===============================
 
 const TENANT_ID = "org-financeiro";
-const FINANCE_SCREENS = ["screen:finance.accounts", "screen:finance.statement", "screen:finance.reconciliation"];
+const FINANCE_SCREENS = ["screen:finance.accounts", "screen:finance.statement", "screen:finance.reconciliation", "screen:finance.receivables", "screen:finance.payables"];
 const FINANCE = [
   ...FINANCE_SCREENS,
   "financial_entries:read",

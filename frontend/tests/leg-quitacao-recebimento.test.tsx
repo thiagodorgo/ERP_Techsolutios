@@ -68,6 +68,8 @@ const FINANCE = [
   "screen:finance.accounts",
   "screen:finance.statement",
   "screen:finance.reconciliation",
+  "screen:finance.receivables",
+  "screen:finance.payables",
   "financial_entries:read",
   "financial_entries:create",
   "financial_entries:update",
