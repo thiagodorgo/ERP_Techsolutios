@@ -8,6 +8,7 @@ import { Alert, Button, Card, EmptyState, Skeleton } from "../../../../component
 import { VehicleDrawingProvider, vehicleDrawingType } from "../../../../components/vehicle-drawing";
 import { canAccessExitQueue } from "../../../../layouts/appSidebarNav";
 import { useAuth } from "../../../../providers/AuthProvider";
+import { useTenantContext } from "../../../../providers/TenantProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { SingleDesignNotice } from "../../../appearance";
 import { useNavigationMenu } from "../../../navigation/useNavigationMenu";
@@ -44,7 +45,7 @@ import { ProcessStatusChip } from "../components/ProcessStatusChip";
 import { ProcessTimeline } from "../components/ProcessTimeline";
 import { QrLabelPrintAction } from "../qr-label/QrLabelPrintAction";
 import { ProcessExitDetail } from "../components/ProcessExitDetail";
-import { InspectionReadingProvider, InspectionUnreadable, RecepcaoDialog, RecepcaoPanel, useInspectionReading, type ReceptionTarget } from "../components/RecepcaoPanel";
+import { InspectionReadingProvider, InspectionUnreadable, RecepcaoDialog, RecepcaoPanel, type ReceptionTarget } from "../components/RecepcaoPanel";
 import { SpotPickerModal } from "../components/SpotPickerModal";
 import { ProcessoAtosPanel } from "../components/ProcessoAtosPanel";
 import { TransicaoFsmPanel } from "../components/TransicaoFsmPanel";
@@ -54,10 +55,10 @@ import { VincularOsModal } from "../components/VincularOsModal";
 import { YardExitComparisonPanel } from "../components/YardExitComparisonPanel";
 import { InTransitPill, YardTransferCard } from "../components/YardTransferCard";
 import type { DossieSections, ProcessoDossieViewProps } from "../components/aparencias/processoDossie.shared";
-import { ProcessoDossieViewC } from "../components/aparencias/ProcessoDossieViewC";
-import { deriveActiveHold, deriveDuplicateOf, deriveReturnProcess, getVehicleLabel } from "../processes.adapter";
+import { ProcessoDossieViewC, type DossieSectionId } from "../components/aparencias/ProcessoDossieViewC";
+import { createWarningText, deriveActiveHold, deriveDuplicateOf, deriveReturnProcess, getVehicleLabel } from "../processes.adapter";
 import { receiptSection } from "../recepcao.logic";
-import type { ImpoundStatus, ProcessExitAct } from "../processes.types";
+import type { ImpoundStatus, ProcessCreateWarning, ProcessExitAct } from "../processes.types";
 import { awaitsServiceOrder } from "../service-order-link.service";
 import { useCustodyHistory } from "../useCustodyHistory";
 import { useVehicleType } from "../useVehicleType";
@@ -86,16 +87,23 @@ export function ProcessoDossiePage() {
     "screen:patios.processes",
     "screen:patios.processDetail",
   ]);
-  if (!canReadProcess) return <p>Acesso não permitido.</p>;
-  return <ProcessoDossiePageContent />;
+  const { processId } = useParams<{ processId: string }>();
+  const { activeContext } = useTenantContext();
+  if (!canReadProcess) return <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar esta ficha." />;
+  return <ProcessoDossiePageContent key={JSON.stringify([session?.user.id, activeContext?.tenantId, activeContext?.branchId, processId])} processId={processId} />;
 }
 
-function ProcessoDossiePageContent() {
-  const { processId } = useParams<{ processId: string }>();
+function ProcessoDossiePageContent({ processId }: { readonly processId: string | undefined }) {
   const { session } = useAuth();
   const { can, permissions } = usePermissions();
   const menu = useNavigationMenu();
   const location = useLocation();
+  const navigation = location.state as {
+    readonly creationNotice?: { readonly processId: string; readonly warnings: readonly ProcessCreateWarning[] };
+  } | null;
+  const creationWarnings = navigation?.creationNotice?.processId === processId ? navigation?.creationNotice?.warnings : undefined;
+  const [dismissedNotice, setDismissedNotice] = useState<string | null>(null);
+  const creationNotice = creationWarnings?.length && dismissedNotice !== location.key ? createWarningText(creationWarnings) : null;
   // O endereço da lista de onde a ficha foi aberta (com os filtros); aberta direto, o voltar leva à lista limpa.
   const [listSearch] = useState(() => {
     const value = (location.state as { lista?: unknown } | null)?.lista;
@@ -123,7 +131,7 @@ function ProcessoDossiePageContent() {
 
   // Ω-VID PR-07 — mesma lógica de fetch agora no hook COMPARTILHADO useProcessDossie (reusado pelo VehicleDossieModal).
   // Comportamento da página inalterado (mesmas chamadas/ordem/auto-refresh); a página segue como deep-link/fallback.
-  const { process, events, eventsUnread, verify, inspection: dossieInspection, yardName, currentSpot, spotUnread, loading, error, notFound, denied, stale, lastUpdatedAt, reload, context } = useProcessDossie(processId);
+  const { process, events, eventsUnread, verify, inspectionReading, yardName, currentSpot, spotUnread, loading, error, notFound, denied, stale, lastUpdatedAt, reload, context } = useProcessDossie(processId);
   // B-SAIDA-SEM-AUTORIZACAO: outro destino é de quem autoriza saídas; a ordem judicial segue de quem pode liberar veículos
   // (o servidor decide de novo, numa transação só).
   // Com o veículo a caminho de outro pátio, só se confirma a chegada ou se cancela a troca: a saída e a vaga esperam.
@@ -144,9 +152,25 @@ function ProcessoDossiePageContent() {
   const duplicateOf = useMemo(() => (process?.status === "CANCELLED" ? deriveDuplicateOf(events) : null), [events, process?.status]);
 
   const [moveState, setMoveState] = useState<MoveState>(null);
+  const currentSpotMatchesAction = moveState?.kind === "allocate"
+    ? currentSpot === null
+    : moveState?.kind === "move" ? moveState.fromSpotId === currentSpot?.id : moveState?.spotId === currentSpot?.id;
+  const validSpotAction = canTouchSpot && !spotUnread && currentSpotMatchesAction;
+  useEffect(() => {
+    if (!validSpotAction) setMoveState(null);
+  }, [validSpotAction]);
   const [chargeModalOpen, setChargeModalOpen] = useState(false);
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [exitModalOpen, setExitModalOpen] = useState(false);
+  const [openedSections, setOpenedSections] = useState<ReadonlySet<DossieSectionId>>(() =>
+    new Set(location.hash === "#vistoria-fotos" ? ["vistoria"] : searchParams.get("acao") === "receber" ? ["custodia", "vistoria"] : []),
+  );
+  const openedFinancial = openedSections.has("liberacao");
+  const openedCustody = openedSections.has("custodia");
+  const openedChecklist = openedCustody || openedSections.has("vistoria");
+  const openSections = (ids: readonly DossieSectionId[]) => {
+    setOpenedSections((current) => new Set([...current, ...ids]));
+  };
   // B-LEG-M10-03 (03c) — vínculo com a OS: a janela e o aviso valem só para o processo em que foram abertos.
   const [linkingId, setLinkingId] = useState<string | null>(null);
   useEffect(() => { if (!canLinkServiceOrder) setLinkingId(null); }, [canLinkServiceOrder]);
@@ -157,7 +181,6 @@ function ProcessoDossiePageContent() {
   // B-FECHA-RECEPCAO-TELA — a janela da recepção guarda o veículo de quando foi aberta e fica FORA da vista: a releitura
   // de fundo que falha (rede, 401, 403) tira a vista da tela, e o que está sendo digitado não pode ir junto.
   const [reception, setReception] = useState<ReceptionWindow | null>(null);
-  const inspectionReading = useInspectionReading(context, process?.id, dossieInspection, Boolean(process) && !loading);
   const inspection = inspectionReading.view;
 
   // O ato gravado (lido do servidor) vale mais que a resposta da sessão: traz o documento e sobrevive a reabrir a ficha.
@@ -184,6 +207,7 @@ function ProcessoDossiePageContent() {
   // Guia de débitos (PR-08b) — hook próprio (auto-refresh; o motor de diárias acumula por job). D-007: mock → vazio.
   const {
     statement,
+    loaded: statementLoaded,
     loading: statementLoading,
     error: statementError,
     denied: statementDenied,
@@ -194,20 +218,21 @@ function ProcessoDossiePageContent() {
     setAsOfDate: setChargeAsOfDate,
     stale: statementStale,
     lastUpdatedAt: statementLastUpdatedAt,
-  } = useStatement(processId);
-  const chargeComments = useChargeComments(processId);
-  const entryComposition = useEntryComposition(context, processId, reloadStatement);
+  } = useStatement(openedFinancial || openedCustody || exitModalOpen ? processId : undefined);
+  const chargeComments = useChargeComments(openedFinancial ? processId : undefined);
+  const entryComposition = useEntryComposition(context, openedFinancial && process?.status === "RECEPTION" ? processId : undefined, reloadStatement);
 
   // P-DOSSIE-PAGE-TABS — a página fallback passa a refletir as mesmas seções do modal (PR-08/09): Checklist do Guincho
   // (gate duplo impound:read + checklist_runs:read) e Histórico de Custódias. Reusa os MESMOS painéis puros e hooks.
   const {
     runs: checklistRuns,
     loading: checklistLoading,
+    loaded: checklistLoaded,
     error: checklistError,
     denied: checklistDenied,
     reload: reloadChecklist,
-  } = useProcessChecklistRuns(processId);
-  const { items: historyItems, loading: historyLoading, error: historyError, reload: reloadHistory } = useCustodyHistory(processId);
+  } = useProcessChecklistRuns(processId, openedChecklist);
+  const { items: historyItems, loading: historyLoading, loaded: historyLoaded, error: historyError, reload: reloadHistory } = useCustodyHistory(processId, openedCustody);
 
   const backLink = (
     <Link to={`/patios/processos${listSearch}`} style={backLinkStyle}>
@@ -346,9 +371,15 @@ function ProcessoDossiePageContent() {
         </Card>
       ),
       // P-DOSSIE-PAGE-TABS — Histórico de Custódias (PR-09): as passagens do mesmo veículo. impound:read.
-      history: <CustodyHistoryPanel items={historyItems} loading={historyLoading} error={historyError} onRetry={() => void reloadHistory()} />,
+      history: <CustodyHistoryPanel items={historyItems} loading={historyLoading || !historyLoaded} error={historyError} onRetry={() => void reloadHistory()} />,
       inspection: (
         <div id="vistoria-fotos" className="page-stack" style={{ scrollMarginTop: 76 }}>
+          {creationNotice ? (
+            <Alert title={creationNotice.title} tone="warning">
+              {creationWarnings?.map((warning) => warning.message).join(" ")}{creationNotice.next}{" "}
+              <Button type="button" size="sm" variant="ghost" onClick={() => setDismissedNotice(location.key)}>Fechar aviso</Button>
+            </Alert>
+          ) : null}
           <RecepcaoPanel
             processId={process.id}
             context={context}
@@ -365,7 +396,7 @@ function ProcessoDossiePageContent() {
           ) : (
             <>
               <Card title="Vistoria de recepção">
-                <InspectionSection view={inspection} context={context} />
+                <InspectionSection view={inspection} context={context} legacyGalleryOnly />
               </Card>
 
               <EvaluationSheet key={process.id} processId={process.id} view={inspection} context={context} onChanged={() => void reload()} />
@@ -393,7 +424,7 @@ function ProcessoDossiePageContent() {
       ),
       // P-DOSSIE-PAGE-TABS — Checklist do Guincho (PR-08): só para quem tem checklist_runs:read (gate duplo).
       checklist: canReadChecklist ? (
-        <ChecklistRunsPanel runs={checklistRuns} loading={checklistLoading} error={checklistError} denied={checklistDenied} onRetry={() => void reloadChecklist()} showStage />
+        <ChecklistRunsPanel runs={checklistRuns} loading={checklistLoading || !checklistLoaded} error={checklistError} denied={checklistDenied} onRetry={() => void reloadChecklist()} showStage />
       ) : null,
       fsm: (
         <>
@@ -448,7 +479,7 @@ function ProcessoDossiePageContent() {
               ) : null
             }
             statement={statement}
-            loading={statementLoading}
+            loading={statementLoading || !statementLoaded}
             error={statementError}
             denied={statementDenied}
             canCreate={canCreateCharge}
@@ -535,6 +566,7 @@ function ProcessoDossiePageContent() {
       release,
       releaseFailed,
       documentsCount,
+      onOpenSections: openSections,
       initialSection: location.hash === "#vistoria-fotos" ? "vistoria" : searchParams.get("acao") === "receber" ? receiptSection(process.status) : null,
       now,
       restrictionsAction: <EncerrarRestricao key={process.id} process={process} context={context} onClosed={() => void reload()} />,
@@ -636,7 +668,6 @@ function ProcessoDossiePageContent() {
           onClose={() => setReception(null)}
           onChanged={() => {
             void reload();
-            inspectionReading.retry();
             void reloadStatement();
           }}
         />
@@ -671,7 +702,7 @@ function ProcessoDossiePageContent() {
         />
       ) : null}
 
-      {moveState && process && !spotUnread && moveState.kind !== "vacate" ? (
+      {moveState && process && validSpotAction && moveState.kind !== "vacate" ? (
         <SpotPickerModal
           key={[process.id, moveState.kind, moveState.kind === "move" ? moveState.fromSpotId : ""].join(":")}
           processId={process.id}
@@ -687,7 +718,7 @@ function ProcessoDossiePageContent() {
         />
       ) : null}
 
-      {moveState && process && !spotUnread && moveState.kind === "vacate" ? (
+      {moveState && process && validSpotAction && moveState.kind === "vacate" ? (
         <VacateSpotModal
           key={[process.id, moveState.spotId].join(":")}
           processId={process.id}

@@ -7,6 +7,7 @@ import { Link } from "react-router-dom";
 import { PrintHoldBanner, type PrintReading } from "../../../../components/patterns";
 import { Alert, Button, Card, Chip, EmptyState, Modal, Skeleton, Tabs } from "../../../../components/ui";
 import { VehicleDrawingProvider, vehicleDrawingType } from "../../../../components/vehicle-drawing";
+import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { ApiError } from "../../../../services/api/client";
@@ -61,7 +62,7 @@ import { ProcessIdentityCard } from "./ProcessIdentityCard";
 import { ProcessPeopleCard } from "./ProcessPeopleCard";
 import { ProcessStatusChip } from "./ProcessStatusChip";
 import { ProcessTimeline } from "./ProcessTimeline";
-import { InspectionReadingProvider, InspectionUnreadable, RecepcaoDialog, RecepcaoPanel, useInspectionReading, type InspectionReading, type ReceptionTarget } from "./RecepcaoPanel";
+import { InspectionReadingProvider, InspectionUnreadable, RecepcaoDialog, RecepcaoPanel, type InspectionReading, type ReceptionTarget } from "./RecepcaoPanel";
 import { TransicaoFsmPanel } from "./TransicaoFsmPanel";
 
 // Ω-VID PR-07 — Dossiê do veículo num modal GRANDE (Modal size="lg" do PR-06) com ABAS (Tabs do design system),
@@ -464,7 +465,7 @@ function DossieContent({
 
         {effectiveTab === "inspection" && !correction && !unreadable ? (
           <Card title="Vistoria de recepção">
-            <InspectionSection view={inspection} context={context} />
+            <InspectionSection view={inspection} context={context} legacyGalleryOnly />
           </Card>
         ) : null}
 
@@ -473,7 +474,7 @@ function DossieContent({
             <SingleDesignNotice screenKey="vistoria-correcao" />
             {inspection && !unreadable && (!inspection.complete || !inspection.inspection.completedAt) ? (
               <Card title="Vistoria de recepção em andamento">
-                <InspectionSection view={inspection} context={context} />
+                <InspectionSection view={inspection} context={context} legacyGalleryOnly />
               </Card>
             ) : null}
             <VistoriasCorrecoesPanel
@@ -577,17 +578,21 @@ function DossieContent({
  * `onHoldChange` recebe o processo enquanto há janela ou aviso à vista (quem abre a ficha não troca de veículo por baixo) e
  * `null` quando não há. `otherRequested`: o endereço já pede outra ficha.
  */
-export function VehicleDossieModal({
-  processId,
-  onClose,
-  onHoldChange,
-  otherRequested = false,
-}: {
+type VehicleDossieModalProps = {
   readonly processId: string;
   readonly onClose: () => void;
   readonly onHoldChange?: (processId: string | null) => void;
   readonly otherRequested?: boolean;
-}) {
+};
+
+export function VehicleDossieModal(props: VehicleDossieModalProps) {
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
+  const identity = JSON.stringify([session?.user.id, activeContext?.tenantId, activeContext?.branchId, props.processId]);
+  return <VehicleDossieContent key={identity} {...props} />;
+}
+
+function VehicleDossieContent({ processId, onClose, onHoldChange, otherRequested = false }: VehicleDossieModalProps) {
   const { can } = usePermissions();
   const { activeContext } = useTenantContext();
   const canRead = can("impound:read");
@@ -604,8 +609,7 @@ export function VehicleDossieModal({
   const [chargeModalOpen, setChargeModalOpen] = useState(false);
   const [manualNoteWindowOpen, setManualNoteWindowOpen] = useState(false);
 
-  const { process, events, eventsUnread, verify, inspection: dossieInspection, read: processRead, unreadParts, yardName, currentSpot, spotUnread, loading, error, notFound, reload, context } = useProcessDossie(processId, canRead);
-  const inspectionReading = useInspectionReading(context, process?.id, dossieInspection, Boolean(process) && !loading);
+  const { process, events, eventsUnread, verify, inspectionReading, read: processRead, unreadParts, yardName, currentSpot, spotUnread, loading, error, notFound, denied, reload, context } = useProcessDossie(processId, canRead);
   const inspection = inspectionReading.view;
 
   const {
@@ -739,7 +743,6 @@ export function VehicleDossieModal({
       void reloadStatement();
       void reloadChecklist();
       void reloadHistory();
-      inspectionReading.retry();
     },
   );
   const printReady = printReading.state === "read" && isDossiePrintReady({
@@ -787,7 +790,7 @@ export function VehicleDossieModal({
     <VehicleDrawingProvider value={vehicleType === undefined ? null : vehicleDrawingType(vehicleType)}>
       <Modal title="Dossiê do veículo" open size="lg" onClose={onClose}>
       <VehicleDossieView
-        canRead={canRead}
+        canRead={canRead && !denied}
         loading={loading}
         error={error}
         notFound={notFound}
@@ -902,7 +905,6 @@ export function VehicleDossieModal({
           onClose={() => setReception(null)}
           onChanged={() => {
             reloadAll();
-            inspectionReading.retry();
           }}
         />
       ) : null}

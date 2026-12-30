@@ -23,10 +23,10 @@ import {
 // trocar de seção guarda o que foi digitado (a seção já aberta fica montada, só escondida).
 // EMENDA 04b-M, E-M.3: sem liberação aberta, o quadro DIZ isso; a lista do que falta nunca é montada a partir das seções.
 
-type SectionId = "restricoes" | "perfil" | "ident" | "custodia" | "vistoria" | "docs" | "liberacao" | "linha";
+export type DossieSectionId = "restricoes" | "perfil" | "ident" | "custodia" | "vistoria" | "docs" | "liberacao" | "linha";
 
 /** Linha de seção: a mesma marcação do `DenseExpandableRow`, mas o detalhe já aberto fica montado (o rascunho não se perde). */
-function SectionRow({ id, label, summary, open, visited, onToggle, children }: { readonly id: SectionId; readonly label: string; readonly summary: string; readonly open: boolean; readonly visited: boolean; readonly onToggle: () => void; readonly children: ReactNode }) {
+function SectionRow({ id, label, summary, open, visited, onToggle, children }: { readonly id: DossieSectionId; readonly label: string; readonly summary: string; readonly open: boolean; readonly visited: boolean; readonly onToggle: () => void; readonly children: ReactNode }) {
   const opener = useRef<HTMLTableRowElement>(null);
   const onKeyDown = (event: Pick<KeyboardEvent<HTMLTableRowElement>, "key" | "preventDefault">) => {
     if (event.key === "Enter" || event.key === " " || (event.key === "Escape" && open)) {
@@ -45,7 +45,7 @@ function SectionRow({ id, label, summary, open, visited, onToggle, children }: {
     <>
       <tr ref={opener} className="pat-ab-row" tabIndex={0} aria-expanded={open} data-row-key={id} onClick={onToggle} onKeyDown={onKeyDown}>
         <td>
-          <strong>{label}</strong>
+          {label}
         </td>
         <td title={summary}>{summary}</td>
         <td style={{ textAlign: "right" }}>
@@ -67,24 +67,25 @@ function SectionRow({ id, label, summary, open, visited, onToggle, children }: {
 
 export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
   const { process, header, banners, sections, inspection, release, releaseFailed, documentsCount, initialSection, now, restrictionsAction } = props;
-  const first: SectionId = initialSection === "vistoria" || initialSection === "custodia" ? initialSection : "restricoes";
-  const [open, setOpen] = useState<ReadonlySet<SectionId>>(() => new Set([first]));
-  const [visited, setVisited] = useState<ReadonlySet<SectionId>>(() => new Set([first]));
+  const first: DossieSectionId = initialSection === "vistoria" || initialSection === "custodia" ? initialSection : "restricoes";
+  const [open, setOpen] = useState<ReadonlySet<DossieSectionId>>(() => new Set([first]));
+  const [visited, setVisited] = useState<ReadonlySet<DossieSectionId>>(() => new Set([first]));
   const active = activeRestrictions(process, now);
   const days = daysInYard(process, now);
-  const show = (ids: readonly SectionId[]) => {
+  const show = (ids: readonly DossieSectionId[]) => {
     setOpen(new Set(ids));
+    props.onOpenSections?.(ids);
     setVisited((current) => new Set([...current, ...ids]));
   };
   // Uma seção por vez; com várias abertas ("Abrir todas"), a linha só fecha ou abre a si mesma.
-  const toggle = (id: SectionId) => {
+  const toggle = (id: DossieSectionId) => {
     if (open.has(id)) show([...open].filter((item) => item !== id));
     else show(open.size > 1 ? [...open, id] : [id]);
   };
-  const only = (id: SectionId) => show([id]);
-  const isOnly = (id: SectionId) => open.size === 1 && open.has(id);
+  const only = (id: DossieSectionId) => show([id]);
+  const isOnly = (id: DossieSectionId) => open.size === 1 && open.has(id);
 
-  const rows: readonly { readonly id: SectionId; readonly label: string; readonly summary: string; readonly content: ReactNode }[] = [
+  const rows: readonly { readonly id: DossieSectionId; readonly label: string; readonly summary: string; readonly content: ReactNode }[] = [
     {
       id: "restricoes",
       label: "Restrições legais",
@@ -154,7 +155,7 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
     <div data-aparencia="C" className="page-stack">
       {header}
       {banners}
-      <div className="pat-kpi-row pat-kpi-row--5">
+      <div className="pat-kpi-row pat-kpi-row--5" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 110px), 1fr))" }}>
         <KpiStatCard icon={AlertTriangle} iconColor="var(--color-status-escalated)" iconBg="var(--surface-panel-muted)" value={active.length} label="Restrições ativas" hint="registradas no sistema" onClick={() => only("restricoes")} pressed={isOnly("restricoes")} />
         <KpiStatCard icon={CalendarClock} iconColor="var(--color-status-info)" iconBg="var(--surface-panel-muted)" value={days === null ? "—" : days} label="Dias no pátio" hint="desde a entrada" onClick={() => only("custodia")} pressed={isOnly("custodia")} />
         <KpiStatCard
@@ -171,7 +172,7 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
         <KpiStatCard icon={Link2} iconColor="var(--color-status-audit)" iconBg="var(--surface-panel-muted)" value={process.custodySeqHead} label="Eventos encadeados" hint="registro de custódia" onClick={() => only("linha")} pressed={isOnly("linha")} />
       </div>
 
-      <div className="dossie-ficha__mesa">
+      <div className="page-stack">
         <Card
           title="Seções da ficha"
           action={
@@ -202,7 +203,7 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
             </tbody>
           </table>
         </Card>
-        <aside aria-label="Liberação e integridade" className="page-stack">
+        <aside aria-label="Liberação e integridade" className="page-stack" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 250px), 1fr))" }}>
           {releaseBox}
           {sections.integrity}
         </aside>

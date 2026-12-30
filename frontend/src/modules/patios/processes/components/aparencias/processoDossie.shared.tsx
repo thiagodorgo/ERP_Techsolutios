@@ -5,6 +5,7 @@ import { Card } from "../../../../../components/ui";
 import type { ReleaseView } from "../../../release/release.types";
 import { formatDate, NO_SERVER_DATA } from "../../processes.adapter";
 import { photoPositionLabel } from "../../recepcao.logic";
+import type { DossieSectionId } from "./ProcessoDossieViewC";
 import { InspectionAbsence } from "../RecepcaoPanel";
 import type { ImpoundStatus, InspectionView, LegalRestriction, OperationalProfile, ProcessDetail, VerifyResult } from "../../processes.types";
 
@@ -44,6 +45,7 @@ export type ProcessoDossieViewProps = {
   readonly documentsCount: number | null | undefined;
   /** Seção pedida pelo endereço (ex.: `vistoria` para `#vistoria-fotos`). */
   readonly initialSection: string | null;
+  readonly onOpenSections?: (ids: readonly DossieSectionId[]) => void;
   readonly now: Date;
   /** Ação do cartão de restrições (encerrar), montada pela página. */
   readonly restrictionsAction?: ReactNode;
