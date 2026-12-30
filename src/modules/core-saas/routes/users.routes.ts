@@ -190,6 +190,11 @@ export function createUsersRouter(
           tenantId: actor.tenantId, actorUserId: actor.userId, actorRoles: actor.roles, targetIds: scopeCandidates,
         }).catch(() => new Set<string>())
         : new Set<string>();
+      const secondFactorReaders = actor.permissions.includes("users.manage") ? new Set(scopeCandidates) : new Set<string>();
+      const secondFactorIds = secondFactorReaders.size > 0
+        ? await service.listUsersWithSecondFactor(actor.tenantId, [...secondFactorReaders]).catch(() => undefined)
+        : undefined;
+      const secondFactorEnabled = secondFactorIds === undefined ? undefined : new Set(secondFactorIds);
       const visibleIds = new Set(users.map((user) => user.id));
       const pendingInvitationIds = new Set(await service.listPendingInvitationUserIds(actor.tenantId));
       // B-USUARIO-CONVITE-EMAIL F5/Q6 (D-DONO-2712-CONVITE-VENCIDO-NA-LISTA) — vencido sem senha própria, em lote
@@ -216,6 +221,9 @@ export function createUsersRouter(
         data: users.map((user) => ({
           ...user,
           canAdjustScope: scopeEditors.has(user.id),
+          ...(secondFactorEnabled && secondFactorReaders.has(user.id)
+            ? { secondFactorConfigured: secondFactorEnabled.has(user.id) }
+            : {}),
           invitationPending: user.status === "active" && pendingInvitationIds.has(user.id),
           invitationExpired: user.status === "active" && expiredInvitationIds.has(user.id),
         })),

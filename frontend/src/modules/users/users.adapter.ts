@@ -324,7 +324,12 @@ function adaptUser(input: unknown): User | null {
     invitationExpired: item.invitationExpired === true,
     ...(typeof item.manageable === "boolean" ? { manageable: item.manageable } : {}),
     ...(typeof item.canAdjustScope === "boolean" ? { canAdjustScope: item.canAdjustScope } : {}),
+    ...(typeof item.secondFactorConfigured === "boolean" ? { secondFactorConfigured: item.secondFactorConfigured } : {}),
   };
+}
+
+export function matchesSecondFactorFilter(user: User, withoutSecondFactor: boolean): boolean {
+  return !withoutSecondFactor || user.secondFactorConfigured === false;
 }
 
 // Papéis podem vir como strings ("tenant_admin") ou objetos ({key|name|role|id}). Normaliza para chaves.

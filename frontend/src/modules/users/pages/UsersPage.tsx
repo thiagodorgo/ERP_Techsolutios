@@ -43,7 +43,7 @@ import {
   UsersKpiSkeleton,
   UsersMatrixC,
 } from "../components/UsersAccessPanels";
-import { getUserStatusLabel, hasOrganizationView, interpretCreationInvitation, interpretUserSubmitError, profileRoles, userRoleLabel, userSituation } from "../users.adapter";
+import { getUserStatusLabel, hasOrganizationView, interpretCreationInvitation, interpretUserSubmitError, matchesSecondFactorFilter, profileRoles, userRoleLabel, userSituation } from "../users.adapter";
 import {
   attentionSignals,
   buildRoleModuleMatrix,
@@ -275,6 +275,7 @@ function UsersContent() {
   const search = initialUsersSearch(searchParams.toString());
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [roleFilter, setRoleFilter] = useState("all");
+  const [withoutSecondFactor, setWithoutSecondFactor] = useState(false);
   const [alvo, setAlvo] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [page, setPage] = useState(0);
@@ -460,13 +461,16 @@ function UsersContent() {
   }, [items]);
 
   const activeFilter = useMemo(() => resolveUserFilter(alvo, now, matrix ?? undefined), [alvo, now, matrix]);
+  const hasSecondFactorStatus = canManage && items.some(({ secondFactorConfigured }) => secondFactorConfigured !== undefined);
+  const filterWithoutSecondFactor = hasSecondFactorStatus && withoutSecondFactor;
   const filtered = useMemo(() => {
     return rows
       .filter((row) => (activeFilter ? activeFilter.test(row) : true))
       .filter((row) => roleFilter === "all" || row.user.roles.includes(roleFilter))
+      .filter((row) => matchesSecondFactorFilter(row.user, filterWithoutSecondFactor))
       .filter((row) => matchesUserSearch(row, search))
       .sort((a, b) => a.user.name.localeCompare(b.user.name, "pt-BR"));
-  }, [activeFilter, roleFilter, rows, search]);
+  }, [activeFilter, filterWithoutSecondFactor, roleFilter, rows, search]);
 
   const toggleAlvo = (key: string | null) => {
     setAlvo((current) => (key === null || current === key ? null : key));
@@ -476,6 +480,7 @@ function UsersContent() {
   const chips: ActiveFilterChip[] = [];
   if (activeFilter) chips.push({ id: "alvo", label: activeFilter.label, onClear: () => toggleAlvo(null) });
   if (roleFilter !== "all") chips.push({ id: "perfil", label: `Perfil: ${userRoleLabel(roleFilter)}`, onClear: () => { setRoleFilter("all"); setPage(0); } });
+  if (filterWithoutSecondFactor) chips.push({ id: "segundo-fator", label: "Sem segundo fator", onClear: () => { setWithoutSecondFactor(false); setPage(0); } });
   if (search.trim()) chips.push({ id: "busca", label: `Busca: “${search.trim()}”`, onClear: () => { setSearchParams((params) => { const next = new URLSearchParams(params); next.delete("q"); return next; }); setPage(0); } });
   const hasFilters = chips.length > 0;
 
@@ -906,6 +911,16 @@ function UsersContent() {
               {roleOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>
+          {hasSecondFactorStatus ? (
+            <label className="ui-field">
+              <span>Segundo fator</span>
+              <select className="pat-select" value={withoutSecondFactor ? "sem" : "todos"}
+                onChange={(event) => { setWithoutSecondFactor(event.target.value === "sem"); setPage(0); }}>
+                <option value="todos">Todos</option>
+                <option value="sem">Sem segundo fator</option>
+              </select>
+            </label>
+          ) : null}
         </div>
       ) : null}
 

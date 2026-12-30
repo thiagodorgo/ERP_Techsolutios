@@ -416,6 +416,21 @@ export class PrismaCoreSaasService {
     return rows.map(({ id }) => id);
   }
 
+  async listUsersWithSecondFactor(tenantId: string, userIds: readonly string[]): Promise<readonly string[]> {
+    assertTenantId(tenantId);
+    if (userIds.length === 0) return [];
+    const client = await this.identityPrisma();
+    const people = await withTenantRls(client, tenantId, (tx) => tx.user.findMany({
+      where: {
+        tenant_id: tenantId,
+        id: { in: [...userIds] },
+        mfa_enrollments: { some: { status: "active", revoked_at: null } },
+      },
+      select: { id: true },
+    }));
+    return people.map(({ id }) => id);
+  }
+
   async listExpiredInvitationUserIds(tenantId: string, userIds: readonly string[]): Promise<readonly string[]> {
     assertTenantId(tenantId);
     if (userIds.length === 0) return [];

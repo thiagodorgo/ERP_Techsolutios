@@ -119,6 +119,10 @@ export class MemoryCoreSaasAdapter implements ICoreSaasService {
     return [];
   }
 
+  async listUsersWithSecondFactor(): Promise<readonly string[] | undefined> {
+    return undefined;
+  }
+
   async listLegacyUserSummariesForTenant(_tenantId: string): Promise<LegacyUserSummary[]> {
     return [];
   }

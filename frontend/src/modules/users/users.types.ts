@@ -20,6 +20,7 @@ export type User = {
   // B-USUARIOS-POR-PATIO — quem age pode MEXER nesta pessoa (alcance permite; não fala de cargo). Só a lista traz.
   readonly manageable?: boolean;
   readonly canAdjustScope?: boolean;
+  readonly secondFactorConfigured?: boolean;
   // B-USUARIO-CONVITE-EMAIL F5 — só a lista traz; ausente ou malformado conta como falso.
   readonly invitationPending?: boolean;
   readonly invitationExpired?: boolean;
