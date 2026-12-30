@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import React from "react";
 import { renderToString } from "react-dom/server";
 
-import { CloudBillingViewA } from "../src/modules/platform/cloud-billing/views/CloudBillingViewA";
+import { CloudBillingViewB } from "../src/modules/platform/cloud-billing/views/CloudBillingViewB";
 import { INITIAL_UI } from "../src/modules/platform/cloud-billing/cloud-billing.state";
 import type { CloudBillingAction } from "../src/modules/platform/cloud-billing/views/cloudBilling.shared";
 import { initialMonth } from "../src/modules/platform/billing-operations/pages/PlatformBillingOpsPage";
@@ -24,7 +24,7 @@ const FULL = { importCosts: true, readImports: true, runAllocation: true, manage
 function renderTenant(tenantId: string, onAction: (action: CloudBillingAction) => void = () => undefined) {
   const model = cloud.fixtureModel({ ...INITIAL_UI, aberta: `t:${tenantId}` });
   const noop = () => undefined;
-  const html = renderToString(React.createElement(CloudBillingViewA, { model, access: FULL, onTarget: noop, onToggleRow: noop, onClearTarget: noop, onMode: noop, onSearch: noop, onMonth: noop, onAction, onRetrySeries: noop }));
+  const html = renderToString(React.createElement(CloudBillingViewB, { model, access: FULL, onTarget: noop, onToggleRow: noop, onClearTarget: noop, onMode: noop, onSearch: noop, onMonth: noop, onAction, onRetrySeries: noop }));
   return html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 }
 

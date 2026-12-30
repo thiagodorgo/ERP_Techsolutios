@@ -5,6 +5,7 @@ import { useMemo } from "react";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import type { PageSize } from "../account.service";
+import type { YardOptions } from "../useYardOptions";
 import { platformStartPageGroups, startPageGroups } from "../start-page";
 
 const PAGE_SIZES: readonly PageSize[] = [20, 50, 100];
@@ -16,9 +17,13 @@ export type WorkSectionProps = {
   readonly scope: "tenant" | "platform";
   readonly onStartPageChange: (value: string) => void;
   readonly onPageSizeChange: (value: PageSize) => void;
+  /** `""`: todos os pátios da pessoa. */
+  readonly defaultYard: string;
+  readonly yards: YardOptions;
+  readonly onDefaultYardChange: (value: string) => void;
 };
 
-export function WorkSection({ startPage, pageSize, scope, onStartPageChange, onPageSizeChange }: WorkSectionProps) {
+export function WorkSection({ startPage, pageSize, scope, onStartPageChange, onPageSizeChange, defaultYard, yards, onDefaultYardChange }: WorkSectionProps) {
   const { session } = useAuth();
   const { permissions, navigation: menu } = usePermissions();
   const groups = useMemo(() => {
@@ -54,6 +59,23 @@ export function WorkSection({ startPage, pageSize, scope, onStartPageChange, onP
           </select>
         </label>
       </section>
+
+      {scope === "tenant" ? <section className="pat-card" aria-labelledby="cfg-patio">
+        <h2 className="cfg__titulo" id="cfg-patio">Pátio padrão</h2>
+        <p className="cfg__sub">
+          Processos, Ordens judiciais, Outros destinos, Liberações e Conferência das vistorias abrem neste pátio. Nada fica escondido: é só trocar o pátio ou tirar o filtro na lista.
+        </p>
+        <label className="ui-field cfg__campo">
+          <span>Abrir as listas em</span>
+          <select className="ui-input" value={defaultYard} disabled={yards.status === "loading"} onChange={(event) => onDefaultYardChange(event.target.value)}>
+            <option value="">Todos os meus pátios</option>
+            {defaultYard && !yards.items.some((yard) => yard.id === defaultYard) ? <option value={defaultYard}>Pátio escolhido</option> : null}
+            {yards.items.map((yard) => <option key={yard.id} value={yard.id}>{yard.name}</option>)}
+          </select>
+        </label>
+        {yards.status === "error" ? <p className="cfg__erro" role="alert">Não foi possível carregar os pátios. Atualize a página para tentar de novo.</p> : null}
+        {yards.status === "ready" && yards.items.length === 0 ? <p className="cfg__texto">Nenhum pátio para escolher.</p> : null}
+      </section> : null}
 
       {scope === "tenant" ? <section className="pat-card" aria-labelledby="cfg-pagina-itens">
         <h2 className="cfg__titulo" id="cfg-pagina-itens">Itens por página</h2>

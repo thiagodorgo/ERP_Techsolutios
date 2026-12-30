@@ -4,7 +4,7 @@ import { formatBRL, formatCount, formatRate, geometryNumber, marginBandOf, type 
 import type { CloudBillingView, SeriesPoint } from "../cloud-billing.state";
 import type { AlertKind } from "../cloud-billing.types";
 import { buildKpis, Card, ChartLegend, CloudBillingBanners, CloudBillingHeader, CostShareBars, KpiBlock, ListPanel, plain, SixMonthsChart, TopCostBars, type CloudBillingViewProps, type KpiKey, type KpiModel } from "./cloudBilling.shared";
-import { AttentionPanel } from "./CloudBillingViewA";
+import { AttentionPanel } from "./AttentionPanel";
 import { BridgeCard, ClosingCard, GroupsPanel, MarginMonthCard } from "./CloudBillingClosingPanels";
 
 // B-ASS-10b (T5, F5) — aparência B · Analítica (referência `screen-refs/platform-cloud-billing-3opcoes.reference.html`,

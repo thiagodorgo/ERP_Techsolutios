@@ -19,6 +19,7 @@ import {
 import { useBlock } from "../useBlock";
 import { AccountDialog } from "./AccountDialog";
 import { BlockState } from "./BlockState";
+import { RecoveryCodesDialog } from "./RecoveryCodesDialog";
 import { SecondFactorDialog } from "./SecondFactorDialog";
 
 export function formatMoment(value: string): string {
@@ -27,7 +28,7 @@ export function formatMoment(value: string): string {
 
 const deviceIcon = (label: string) => (/android|iphone|ipad|ios|celular|aplicativo/i.test(label) ? Smartphone : Monitor);
 
-type Pending = { readonly kind: "password" } | { readonly kind: "others" } | { readonly kind: "one"; readonly device: AccountDevice } | { readonly kind: "activate" };
+type Pending = { readonly kind: "password" } | { readonly kind: "others" } | { readonly kind: "one"; readonly device: AccountDevice } | { readonly kind: "activate" } | { readonly kind: "recovery" };
 
 export function SecuritySection({ context, scope }: { readonly context: AccountContext; readonly scope: "tenant" | "platform" }) {
   const navigate = useNavigate();
@@ -104,10 +105,13 @@ export function SecuritySection({ context, scope }: { readonly context: AccountC
         </div>
         <BlockState block={security} label="o segundo fator" />
         {factor?.secondFactorActive ? (
-          <p className="cfg__texto">
-            Restam <b>{factor.recoveryCodesRemaining} {factor.recoveryCodesRemaining === 1 ? "código" : "códigos"} de recuperação</b>, que servem para entrar se você ficar sem o celular.
-            {factor.secondFactorRequired ? " O segundo fator é obrigatório para o seu perfil." : ""} Se perder o celular e os códigos, peça ajuda a quem administra os usuários.
-          </p>
+          <div className="cfg-linha">
+            <p className="cfg__texto">
+              Restam <b>{factor.recoveryCodesRemaining} {factor.recoveryCodesRemaining === 1 ? "código" : "códigos"} de recuperação</b>, que servem para entrar se você ficar sem o celular.
+              {factor.secondFactorRequired ? " O segundo fator é obrigatório para o seu perfil." : ""} Se perder o celular e os códigos, peça ajuda a quem administra os usuários.
+            </p>
+            <button type="button" className="pat-btn" onClick={() => ask({ kind: "recovery" })}>Códigos de recuperação</button>
+          </div>
         ) : null}
         {factor && !factor.secondFactorActive ? (
           <div className="cfg-linha">
@@ -250,6 +254,8 @@ export function SecuritySection({ context, scope }: { readonly context: AccountC
           </div>
         </AccountDialog>
       ) : null}
+
+      {pending?.kind === "recovery" && factor ? <RecoveryCodesDialog remaining={factor.recoveryCodesRemaining} onClose={close} /> : null}
 
       {pending?.kind === "activate" ? (
         <SecondFactorDialog

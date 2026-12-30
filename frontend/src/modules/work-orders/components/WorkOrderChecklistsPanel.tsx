@@ -484,17 +484,19 @@ export function WorkOrderChecklistsPanel({
       {listArea}
       {loadingBlocks ? null : (
         <div className="os-vistorias-envio">
-          <KpiBlock
-            icon={<Smartphone size={16} />}
-            color="var(--tela-info)"
-            bg="var(--tela-info-fundo)"
-            value={appCountSentence(linesThatGoToApp(live))}
-            label="Conferir o envio"
-            hint={dispatched ? "As alterações chegam no próximo envio" : "O guincheiro recebe no envio da OS"}
-            text
-            pressed={target === "conferir"}
-            onClick={() => toggleTarget("conferir")}
-          />
+          <div className="pat-kpi-row">
+            <KpiBlock
+              icon={<Smartphone size={16} />}
+              color="var(--tela-info)"
+              bg="var(--tela-info-fundo)"
+              value={appCountSentence(linesThatGoToApp(live))}
+              label="Conferir o envio"
+              hint={dispatched ? "As alterações chegam no próximo envio" : "O guincheiro recebe no envio da OS"}
+              text
+              pressed={target === "conferir"}
+              onClick={() => toggleTarget("conferir")}
+            />
+          </div>
           <AppPreview workOrder={workOrder} collection={collectionView} delivery={deliveryView} dispatched={dispatched} />
         </div>
       )}

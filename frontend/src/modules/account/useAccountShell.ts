@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 
 import { chooseThemeColor, readPersonalThemeColor, syncPersonalThemeColor } from "../appearance/theme.storage";
 import { patchAccountPreferences, type SidebarStart } from "./account.service";
+import { setDefaultYard } from "./default-yard";
 import { setPreferredPageSize } from "./page-size";
 import { useAccount, type AccountScope } from "./useAccount";
 
@@ -43,7 +44,8 @@ export function useAccountShell(setCollapsed: (collapsed: boolean) => void, scop
 
   useEffect(() => {
     setPreferredPageSize(preferences?.pageSize);
-  }, [preferences]);
+    setDefaultYard(key, preferences?.defaultYard);
+  }, [preferences, key]);
 
   return { nickname: account?.nickname ?? null, photoUrl, textSize: preferences?.textSize ?? "default", listDensity: preferences?.listDensity ?? "comfortable" };
 }

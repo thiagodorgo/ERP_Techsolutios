@@ -28,6 +28,7 @@ import { ProfileSection } from "../components/ProfileSection";
 import { SecuritySection } from "../components/SecuritySection";
 import { WorkSection } from "../components/WorkSection";
 import { useAccount, type AccountScope } from "../useAccount";
+import { useYardOptions } from "../useYardOptions";
 
 export type AccountSection = "perfil" | "aparencia" | "seguranca" | "trabalho" | "ajuda" | "notificacoes";
 
@@ -79,6 +80,8 @@ function AccountSettings({
   const [textSizeDraft, setTextSizeDraft] = useState<TextSize | null>(null);
   const [densityDraft, setDensityDraft] = useState<ListDensity | null>(null);
   const [sizeDraft, setSizeDraft] = useState<PageSize | null>(null);
+  // `""` é "todos os meus pátios".
+  const [yardDraft, setYardDraft] = useState<string | null>(null);
   const [mutedDraft, setMutedDraft] = useState<readonly string[] | null>(null);
   const [saving, setSaving] = useState(false);
   const [nicknameError, setNicknameError] = useState<string | null>(null);
@@ -102,12 +105,15 @@ function AccountSettings({
   const savedSize = preferences?.pageSize ?? 20;
   const startPage = pageDraft ?? savedPage;
   const pageSize = sizeDraft ?? savedSize;
+  const savedYard = preferences?.defaultYard ?? "";
+  const defaultYard = yardDraft ?? savedYard;
+  const yards = useYardOptions(context, account?.access ?? null, scope === "tenant" && section === "trabalho");
   const savedMuted = preferences?.mutedNotifications ?? [];
   const muted = mutedDraft ?? savedMuted;
   const dirty =
     (section === "perfil" && nickname.trim() !== savedNickname) ||
     (section === "aparencia" && (scheme !== savedScheme || sidebarStart !== savedStart || textSize !== savedTextSize || listDensity !== savedDensity)) ||
-    (section === "trabalho" && (startPage !== savedPage || pageSize !== savedSize)) ||
+    (section === "trabalho" && (startPage !== savedPage || pageSize !== savedSize || defaultYard !== savedYard)) ||
     (section === "notificacoes" && notificationSubjects.some(({ key }) => muted.includes(key) !== savedMuted.includes(key)));
 
   // Saiu da tela com a prévia na tela: a cor volta à guardada.
@@ -145,6 +151,7 @@ function AccountSettings({
     setDensityDraft(null);
     setPageDraft(null);
     setSizeDraft(null);
+    setYardDraft(null);
     setMutedDraft(null);
     setNicknameError(null);
     setSaveError(null);
@@ -168,6 +175,7 @@ function AccountSettings({
         await patchAccountPreferences(context, {
           ...(startPage !== savedPage ? { startPage: startPage || null } : {}),
           ...(scope === "tenant" && pageSize !== savedSize ? { pageSize } : {}),
+          ...(scope === "tenant" && defaultYard !== savedYard ? { defaultYard: defaultYard || null } : {}),
         });
       } else if (section === "notificacoes") {
         // Mudar um assunto visível preserva escolhas guardadas que a pessoa não pode editar nesta sessão.
@@ -201,6 +209,7 @@ function AccountSettings({
       setDensityDraft(null);
       setPageDraft(null);
       setSizeDraft(null);
+      setYardDraft(null);
       setMutedDraft(null);
       setNotice(message);
       return true;
@@ -294,6 +303,12 @@ function AccountSettings({
                   onPageSizeChange={(value) => {
                     setNotice(null);
                     setSizeDraft(value);
+                  }}
+                  defaultYard={defaultYard}
+                  yards={yards}
+                  onDefaultYardChange={(value) => {
+                    setNotice(null);
+                    setYardDraft(value);
                   }}
                 />
               ) : null}

@@ -26,6 +26,7 @@ import { NfseRowNotes } from "../../../finance/fiscal-documents/components/NfseP
 import { FISCAL_INDICATOR_LABEL, fiscalIndicatorOf, useFiscalProcessSummaries } from "../../../finance/fiscal-documents/useFiscalProcessSummaries";
 import { useFinancialInstitutions } from "../../../registry/financial-institutions/useFinancialInstitutions";
 import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
+import { useDefaultYardFilter } from "../../../account/default-yard";
 import { listYardsFromApi } from "../../yards/yards.service";
 import type { YardItem } from "../../yards/yards.types";
 import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle-types.service";
@@ -97,6 +98,9 @@ function PartyFilterSelect({ label, all, value, status, items, onChange }: { rea
   );
 }
 
+/** Valor de `patio` no endereço quando a pessoa tem pátio padrão e escolheu ver todos. */
+const ALL_YARDS = "todos";
+
 export function ProcessosPage() {
   const navigate = useNavigate();
   const { session } = useAuth();
@@ -136,6 +140,21 @@ export function ProcessosPage() {
   const [focus, setFocus] = useState<ListFocus | null>(() => panelFocusFromSearchParams(searchParams) ?? focusFromCardKey(searchParams.get("cartao"), today, "B"));
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
 
+  const [yards, setYards] = useState<YardItem[]>([]);
+  // Pátio padrão da pessoa: só quando o endereço chegou sem filtro nenhum. "Todos os pátios" escolhido à mão fica no
+  // endereço, para a volta da ficha não religar o padrão.
+  const [allYardsChosen, setAllYardsChosen] = useState(() => searchParams.get("patio") === ALL_YARDS);
+  const yardIds = useMemo(() => yards.map((yard) => yard.id), [yards]);
+  const { defaultYardId, markChosen } = useDefaultYardFilter({
+    yardIds,
+    explicit: searchParams.size > 0,
+    apply: (yardId) => {
+      setYardFilter(yardId);
+      setUopFilter("");
+      setAllYardsChosen(false);
+    },
+  });
+
   // Filtro, foco ou ordenação trocados → volta para a primeira página (o servidor é a fonte da página). Na montagem
   // nada foi trocado: a página que veio do endereço fica.
   const querySignature = JSON.stringify([serverSearch, queueFilter, statusFilter, restrictionFilter, yardFilter, sectorFilter, uopFilter, partyFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, personGap, sort, focus]);
@@ -151,7 +170,9 @@ export function ProcessosPage() {
     vehicleTypeId: vehicleTypeFilter, financialInstitutionId: financialInstitutionFilter, financed: financedOnly, authority: authorityFilter,
     periodStart, periodEnd, missingPhotos: missingRequiredEntryPhotos, personGap, sort, page, pageSize,
   };
-  const listQuery = writeProcessListUrl(urlState, focus).toString();
+  const listParams = writeProcessListUrl(urlState, focus);
+  if (allYardsChosen && !yardFilter && defaultYardId) listParams.set("patio", ALL_YARDS);
+  const listQuery = listParams.toString();
   useEffect(() => {
     if (listQuery !== searchParams.toString()) setSearchParams(listQuery, { replace: true });
   }, [listQuery, searchParams, setSearchParams]);
@@ -202,7 +223,6 @@ export function ProcessosPage() {
   );
   useAutoRefresh(reload, { enabled: Boolean(activeContext) });
 
-  const [yards, setYards] = useState<YardItem[]>([]);
   const [vehicleTypes, setVehicleTypes] = useState<VehicleTypeItem[]>([]);
   const [sectors, setSectors] = useState<readonly ProcessBranchOption[]>([]);
   const canReadFinancialInstitutions = can("financial_institutions:read");
@@ -547,6 +567,8 @@ export function ProcessosPage() {
     setQueueFilter("all");
     setStatusFilter("all");
     setRestrictionFilter("");
+    markChosen();
+    setAllYardsChosen(true);
     setYardFilter("");
     setSectorFilter("");
     setUopFilter("");
@@ -597,7 +619,7 @@ export function ProcessosPage() {
               </option>
             ))}
           </Select>
-          <Select label="Pátio" value={yardFilter} onChange={(event) => { setYardFilter(event.target.value); setUopFilter(""); }}>
+          <Select label="Pátio" value={yardFilter} onChange={(event) => { markChosen(); setAllYardsChosen(!event.target.value); setYardFilter(event.target.value); setUopFilter(""); }}>
             <option value="">Todos os pátios</option>
             {yards.map((yard) => (
               <option key={yard.id} value={yard.id}>
@@ -673,15 +695,15 @@ export function ProcessosPage() {
 
   // FP-5b — a contagem da fila de recebimento e o foco da lista usam a mesma consulta do servidor.
   const receiptSpecs = useMemo(() => ({ awaitingReceipt: AWAITING_RECEIPT_FILTERS }), []);
-  const { counts: receiptCounts } = useProcessCounts(receiptSpecs, true, countsRevision);
+  const { counts: receiptCounts } = useProcessCounts(receiptSpecs, true, countsRevision, yardFilter);
   const onFocus = (next: ListFocus) => setFocus((current) => (current?.key === next.key ? null : next));
 
   // Indicador "Financiados" do B-LEG-M12-07b: o número e o foco da lista usam a mesma consulta do servidor.
   const financedSpecs = useMemo(() => ({ financed: { queue: "in_yard" as const, financed: true } }), []);
-  const { counts: financedCounts } = useProcessCounts(financedSpecs, true, countsRevision);
+  const { counts: financedCounts } = useProcessCounts(financedSpecs, true, countsRevision, yardFilter);
   const financedFocused = focus?.key === "financed";
   const personGapSpecs = useMemo(() => ({ missingOwner: { personGap: "missing_owner" as const }, ownerWithoutAddress: { personGap: "owner_missing_address" as const } }), []);
-  const { counts: personGapCounts } = useProcessCounts(personGapSpecs, true, countsRevision);
+  const { counts: personGapCounts } = useProcessCounts(personGapSpecs, true, countsRevision, yardFilter);
   const extraIndicator =
     <KpiStatCard
       icon={Landmark}
@@ -748,6 +770,7 @@ export function ProcessosPage() {
     lastUpdatedAt,
     onRetry: () => void reload(),
     countsRevision,
+    yardId: yardFilter,
     emptyTitle: awaitingReceipt ? "Nenhum veículo aguardando recebimento" : undefined,
     emptyDetail: awaitingReceipt ? "O veículo aparece aqui quando o guincho conclui a entrega no pátio." : hasAnyFilter ? "Ajuste a busca, a situação ou o pátio para encontrar processos." : "Os processos nascem da solicitação de remoção da autoridade. Você também pode registrar um processo manualmente.",
     columns,

@@ -257,7 +257,7 @@ export function DashboardViewB({ notice, ...model }: DashboardViewModel & { read
                       <span className="pat-dash-dot" style={{ background: "var(--tela-ok-vivo)" }} aria-hidden="true" /> {point.completed} concluídas
                     </span>
                     <span>
-                      <span className="pat-dash-dot" style={{ background: "var(--tela-fio-forte)" }} aria-hidden="true" /> {point.cancelled} canceladas
+                      <span className="pat-dash-dot" style={{ background: "var(--tela-trilho-forte)" }} aria-hidden="true" /> {point.cancelled} canceladas
                     </span>
                     <span className="apardash-dia__dica">· clique num dia</span>
                   </div>

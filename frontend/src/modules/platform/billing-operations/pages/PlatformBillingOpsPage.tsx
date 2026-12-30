@@ -1,5 +1,5 @@
 import { AlertTriangle, Lock, RefreshCw, Scale, type LucideIcon } from "lucide-react";
-import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { PlatformVehicleCollectionPage } from "./VehicleCollectionPage";
 
@@ -16,13 +16,9 @@ import { BillingOpsDialogs, type DialogAction } from "../components/BillingOpsDi
 import { ProviderPanel } from "../components/ProviderPanel";
 import { ReconciliationsDialog } from "../components/ReconciliationsDialog";
 import { BillingOpsViewA } from "../views/BillingOpsViewA";
-import { BillingOpsViewB } from "../views/BillingOpsViewB";
-import { BillingOpsViewC } from "../views/BillingOpsViewC";
 import { readAtLabel, type BillingOpsViewProps } from "../views/billingOps.shared";
 
-// A rota de Cobrança usa o desenho A. Os outros desenhos permanecem disponíveis para a comparação das funções.
-
-const VIEWS: Readonly<Record<string, ComponentType<BillingOpsViewProps>>> = { A: BillingOpsViewA, B: BillingOpsViewB, C: BillingOpsViewC };
+// B-CONFIGURACOES-USUARIO (F7) — a Cobrança tem um só desenho, o A.
 
 function StateHeader() {
   return (
@@ -64,14 +60,13 @@ export type BillingOpsScreenProps = {
   readonly data: BillingOpsData;
   readonly model: BillingOpsView;
   readonly access: BillingOpsAccess;
-  readonly appearance: string;
   readonly details: Readonly<Record<string, DetailReading>>;
   readonly channelPanel: ReactNode;
   readonly handlers: Omit<BillingOpsViewProps, "model" | "access" | "details" | "channelPanel">;
 };
 
 /** Os estados que tomam a tela inteira, separados do hook para serem renderizáveis no teste. */
-export function PlatformBillingOpsScreen({ data, model, access, appearance, details, channelPanel, handlers }: BillingOpsScreenProps) {
+export function PlatformBillingOpsScreen({ data, model, access, details, channelPanel, handlers }: BillingOpsScreenProps) {
   if (!access.read || data.listState === "forbidden") {
     return (
       <div className="cb-view">
@@ -94,7 +89,6 @@ export function PlatformBillingOpsScreen({ data, model, access, appearance, deta
       </div>
     );
   }
-  const View = VIEWS[appearance] ?? BillingOpsViewA;
   return (
     <>
       {data.stale ? (
@@ -108,7 +102,7 @@ export function PlatformBillingOpsScreen({ data, model, access, appearance, deta
           </Alert>
         </div>
       ) : null}
-      <View model={model} access={access} details={details} channelPanel={channelPanel} {...handlers} />
+      <BillingOpsViewA model={model} access={access} details={details} channelPanel={channelPanel} {...handlers} />
     </>
   );
 }
@@ -194,7 +188,7 @@ function BillingOpsContent() {
       {reconciling ? (
         <ReconciliationsDialog canDecide={access.settle} canReadOrganizations={access.readTenants} onClose={() => setReconciling(false)} />
       ) : null}
-      <PlatformBillingOpsScreen data={reading.data} model={model} access={access} appearance="A" details={details} channelPanel={channelPanel} handlers={{ ...handlers, notice: <SingleDesignNotice screenKey="platform-billing" /> }} />
+      <PlatformBillingOpsScreen data={reading.data} model={model} access={access} details={details} channelPanel={channelPanel} handlers={{ ...handlers, notice: <SingleDesignNotice screenKey="platform-billing" /> }} />
       <BillingOpsDialogs
         key={dialogKey}
         dialog={dialog}

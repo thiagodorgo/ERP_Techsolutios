@@ -842,7 +842,7 @@
 .cfg__dados dt:first-of-type, .cfg__dados dd:first-of-type { border-top: 0; }
 .cfg__nota { display: flex; gap: 9px; margin: 12px 0 0; padding: 10px 12px; border-radius: 9px; background: var(--ps-superficie-2); font-size: 12.5px; line-height: 1.5; color: var(--ps-texto); }
 
-.cfg-esquemas { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.cfg-esquemas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .cfg-esquema {
   display: flex; flex-direction: column; align-items: stretch; padding: 7px 7px 10px; border: 2px solid var(--ps-fio); border-radius: 12px;
   background: var(--ps-superficie); font: inherit; text-align: left; color: var(--ps-texto); cursor: pointer;
@@ -852,18 +852,20 @@
 .cfg-esquema__nome { display: flex; align-items: center; justify-content: space-between; min-height: 20px; margin: 8px 5px 1px; font-size: 13px; }
 .cfg-esquema__marca { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--ps-acao); color: var(--ps-sobre-acao); }
 .cfg-esquema small { margin: 0 5px; font-size: 12px; line-height: 1.4; color: var(--ps-texto-mudo); }
-.cfg-mini { display: flex; height: 100px; gap: 5px; padding: 5px; border-radius: 8px; overflow: hidden; border: 1px solid var(--ps-fio); background: var(--mini-fundo); }
+.cfg-mini { display: flex; height: 100px; gap: 5px; padding: 5px; border-radius: 8px; overflow: hidden; border: 1px solid var(--ps-fio); background: var(--mini-fundo); --mini-tela: var(--ps-previa-tela); --mini-caixa: var(--ps-previa-caixa); --mini-fio: var(--ps-previa-fio); --mini-linha: var(--ps-previa-linha); }
 .cfg-mini__menu { display: flex; flex-direction: column; gap: 5px; width: 38%; padding: 8px 5px; border-radius: 5px; background: var(--mini-menu); }
 .cfg-mini__menu i { display: block; width: 78%; height: 4px; border-radius: 2px; background: var(--mini-texto); }
 .cfg-mini__menu i:first-child { width: 100%; height: 13px; border-radius: 3px; background: var(--mini-ativo); }
-.cfg-mini__tela { display: flex; flex: 1; flex-direction: column; gap: 6px; padding: 8px 7px; border-radius: 5px; background: var(--ps-previa-tela); }
-.cfg-mini__tela i { display: block; width: 60%; height: 4px; border-radius: 2px; background: var(--ps-texto); }
-.cfg-mini__tela i:nth-child(2) { flex: 1; width: 100%; height: auto; border: 1px solid var(--ps-fio); background: var(--ps-superficie); }
+.cfg-mini__tela { display: flex; flex: 1; flex-direction: column; gap: 6px; padding: 8px 7px; border-radius: 5px; background: var(--mini-tela); }
+.cfg-mini__tela i { display: block; width: 60%; height: 4px; border-radius: 2px; background: var(--mini-linha); }
+.cfg-mini__tela i:nth-child(2) { flex: 1; width: 100%; height: auto; border: 1px solid var(--mini-fio); background: var(--mini-caixa); }
 .cfg-mini__tela i:nth-child(3) { width: 46%; height: 11px; border-radius: 3px; background: var(--mini-acao); }
 .cfg-mini[data-previa="grafite"] { --mini-fundo: var(--ps-previa-grafite-fundo); --mini-menu: var(--ps-previa-grafite-menu); --mini-texto: var(--ps-previa-grafite-texto); --mini-ativo: var(--ps-previa-grafite-ativo); --mini-acao: var(--ps-previa-grafite-acao); }
 .cfg-mini[data-previa="branca"] { --mini-fundo: var(--ps-previa-branca-fundo); --mini-menu: var(--ps-previa-branca-menu); --mini-texto: var(--ps-previa-branca-texto); --mini-ativo: var(--ps-previa-branca-ativo); --mini-acao: var(--ps-previa-branca-acao); }
 .cfg-mini[data-previa="preta"] { --mini-fundo: var(--ps-previa-preta-fundo); --mini-menu: var(--ps-previa-preta-menu); --mini-texto: var(--ps-previa-preta-texto); --mini-ativo: var(--ps-previa-preta-ativo); --mini-acao: var(--ps-previa-preta-acao); }
 .cfg-mini[data-previa="azul"] { --mini-fundo: var(--ps-previa-azul-fundo); --mini-menu: var(--ps-previa-azul-menu); --mini-texto: var(--ps-previa-azul-texto); --mini-ativo: var(--ps-previa-azul-ativo); --mini-acao: var(--ps-previa-azul-acao); }
+.cfg-mini[data-previa="escuro"] { --mini-fundo: var(--ps-previa-escuro-fundo); --mini-menu: var(--ps-previa-escuro-menu); --mini-texto: var(--ps-previa-escuro-texto); --mini-ativo: var(--ps-previa-escuro-ativo); --mini-acao: var(--ps-previa-escuro-acao); --mini-tela: var(--ps-previa-escuro-tela); --mini-caixa: var(--ps-previa-escuro-caixa); --mini-fio: var(--ps-previa-escuro-fio); --mini-linha: var(--ps-previa-escuro-linha); }
+.cfg-mini[data-previa="contraste"] { --mini-fundo: var(--ps-previa-contraste-fundo); --mini-menu: var(--ps-previa-contraste-menu); --mini-texto: var(--ps-previa-contraste-texto); --mini-ativo: var(--ps-previa-contraste-ativo); --mini-acao: var(--ps-previa-contraste-acao); --mini-tela: var(--ps-previa-contraste-tela); --mini-caixa: var(--ps-previa-contraste-caixa); --mini-fio: var(--ps-previa-contraste-fio); --mini-linha: var(--ps-previa-contraste-linha); }
 
 .cfg-opcao { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 16px 0 12px; border: 2px solid var(--ps-fio); border-radius: 10px; background: var(--ps-superficie); font: inherit; font-size: 13px; font-weight: 700; color: var(--ps-texto); cursor: pointer; }
 .cfg-opcao::before { content: ""; box-sizing: border-box; flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--ps-borda-campo); }

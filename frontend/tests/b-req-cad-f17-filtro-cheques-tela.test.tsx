@@ -23,7 +23,6 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router-dom");
 const { ChequesPage } = await import("../src/modules/finance/cheques/ChequesPage");
-const { AppearanceChoices } = await import("./helpers/appearance-choices");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
@@ -125,7 +124,7 @@ async function mount(override?: Override) {
       h(MemoryRouter, { initialEntries: ["/finance/cheques"] },
         h(AuthProvider, null,
           h(TenantProvider, null,
-            h(PermissionProvider, null, h("div", { "data-menu": "" }, h(AppearanceChoices, { onChosen: () => undefined })), h(ChequesPage))))),
+            h(PermissionProvider, null, h(ChequesPage))))),
     );
   });
   await settle();
@@ -145,12 +144,6 @@ const byAria = (c: MiniDomNode, start: string) => elements(c, (el) => el.localNa
 const range = (c: MiniDomNode) => text(elements(c, (el) => el.getAttribute("class") === "pat-pager__range")[0]!);
 const pageCalls = () => calls.filter((u) => u.pathname === "/cheques" && u.searchParams.get("limit") === "20");
 const lastPageCall = () => pageCalls().at(-1)!;
-// A escolha da aparência vale na sessão (cópia em memória): os casos abaixo partem sempre da A.
-// O rótulo da A se repete em outras telas do menu: o item sai do grupo "Cheques".
-const menuItem = (c: MiniDomNode, label: string) =>
-  elements(c, (el) => el.getAttribute("role") === "group" && el.getAttribute("aria-labelledby") === "aparencia-cheques")
-    .flatMap((group) => elements(group, (el) => el.getAttribute("role") === "menuitemradio" && text(el).includes(label)))[0];
-const chooseA = (c: MiniDomNode) => press(menuItem(c, "A · Abas do Financeiro"));
 const next = (c: MiniDomNode) => elements(c, (el) => el.localName === "button" && text(el).trim() === "Próxima")[0];
 
 async function press(el: MiniDomElement | undefined) {
@@ -195,11 +188,9 @@ test("T-F17-UI o parâmetro vai ao servidor, o offset recomeça e o total é o d
 test("T-F17-UI conserva direção, conta e situação; pendentes pede o filtro nas DUAS consultas", async () => {
   const { container, unmount } = await mount();
   try {
-    await press(elements(container, (el) => el.getAttribute("role") === "tab" && text(el) === "A receber")[0]);
     await press(byAria(container, "Registrado:"));
     await press(toggle(container));
     const q = lastPageCall().searchParams;
-    assert.equal(q.get("direction"), "received");
     assert.equal(q.get("status"), "registered");
     assert.equal(q.get("missing_settlement"), "true");
 
@@ -225,23 +216,6 @@ test("T-F17-UI conserva direção, conta e situação; pendentes pede o filtro n
   }
 });
 
-test("T-F17-UI o controle existe e filtra nas três aparências", async () => {
-  const { container, unmount } = await mount();
-  try {
-    for (const label of ["B · Visão analítica", "C · Agenda do bom para"]) {
-      await press(menuItem(container, label));
-      assert.equal(toggle(container).getAttribute("aria-pressed"), "false", label);
-      const before = calls.length;
-      await press(toggle(container));
-      assert.ok(calls.slice(before).some((u) => u.pathname === "/cheques" && u.searchParams.get("missing_settlement") === "true"), label);
-      assert.ok(rowKeys(container).length > 0 && rowKeys(container).every((key) => key.startsWith("sem-")), label);
-      await press(toggle(container));
-    }
-  } finally {
-    await unmount();
-  }
-});
-
 test("T-F17-UI resposta atrasada do filtro ligado não substitui a lista depois de desligar; vazio e erro ditos", async () => {
   let release: (() => void) | null = null;
   let hold = true;
@@ -252,7 +226,6 @@ test("T-F17-UI resposta atrasada do filtro ligado não substitui a lista depois 
     });
   });
   try {
-    await chooseA(container);
     await press(toggle(container));
     assert.ok(release, "a consulta filtrada ficou em voo");
     await press(toggle(container));
@@ -273,7 +246,6 @@ test("T-F17-UI filtro sem resultado diz 'com este filtro' e falha do servidor n�
     return Promise.resolve(mode === "empty" ? json(200, toChequeListDto({ items: [], total: 0, limit: 20, offset: 0 })) : json(500, { error: { code: "X", reason: "x", message: "x" } }));
   });
   try {
-    await chooseA(container);
     await press(toggle(container));
     assert.match(text(container), /Nenhum cheque com este filtro\./);
     await press(toggle(container));

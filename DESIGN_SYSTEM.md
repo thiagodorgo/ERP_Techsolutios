@@ -55,9 +55,12 @@ a referência do login é `docs/claude-code-handoff/screen-refs/login-patiosul.r
   azuis) é o bloco das telas azuis pelos tokens, não este passo.
 - **Cor só por token.** Nas telas da marca (o login e a sidebar), nenhuma cor é escrita solta no componente nem na folha
   de estilo da tela: toda cor vem de um token `--ps-*`.
-- **Quatro esquemas de cores.** A Grafite é o valor de base (`:root`). A Branca, a Preta e o Azul-marinho (valor `azul`) trocam
-  os valores pelo atributo `data-tema` no elemento raiz da página. O cartão do login é branco em todos. Escuro e Alto contraste
-  só entram na F9 do `B-CONFIGURACOES-USUARIO`, quando as telas seguirem o esquema.
+- **Seis esquemas de cores.** A Grafite é o valor de base (`:root`). A Branca, a Preta e o Azul-marinho (valor `azul`) trocam
+  os valores pelo atributo `data-tema` no elemento raiz da página. O cartão do login é branco nesses quatro. O Escuro e o Alto
+  contraste (F9 do `B-CONFIGURACOES-USUARIO`) trocam também o conteúdo das telas: todas as famílias de cor (`--surface-*`, `--text-*`,
+  `--border-*`, `--color-*`, `--tela-*`, `--ps-*`), só em `@media screen` (o papel segue claro). Token de cor novo entra nos dois ou na
+  lista de fixos de `frontend/tests/b-config-usuario-escuros.test.ts`, que também mede o contraste de cada par texto e fundo.
+  Fundo cheio leva `--tela-sobre-cor` na letra; fundo sempre escuro (dica, aviso flutuante, vidro do mapa) leva `--text-inverse`.
 - **Os vermelhos não se unificam aqui.** O sistema já tem `--color-status-danger` (`#DC2626`); a marca traz `--ps-perigo`
   (`#B42318`, a faixa de erro do login) e `--ps-sb-contador` (`#BF0000`, a pílula do contador), das maquetes aprovadas.
   Unificar os vermelhos é do bloco das telas azuis pelos tokens; ninguém "alinha" por conta própria.
@@ -152,7 +155,7 @@ O resto (cartão, textos, campos, botão, link, foco e faixas) é igual nas trê
 maquete aprovada (aparências 2 e 3). O logo entra sem a linha do site, porque o repositório é público
 (`P-MARCA-LOGO-SEM-SITE`). A cor escolhida aparece no login, na sidebar e na moldura (F3, `P-MARCA-SIDEBAR-BRANCA-PRETA` fechada pela maquete de 22/12); o
 conteúdo das telas segue claro e vários botões seguem no azul de hoje até a F8 (cores por módulo). O Azul-marinho troca na entrada
-o painel e o botão (`#1D4ED8`, branco sobre ele 6,7) e o link; o Escuro e o Alto contraste são da F9.
+o painel e o botão (`#1D4ED8`, branco sobre ele 6,7) e o link; o Escuro (`#181A1A` no menu, `#1F2222` no conteúdo) e o Alto contraste (preto, letra e borda brancas, ação `#FFD500`) entraram na F9.
 
 ## Typography
 - Sans-serif UI family for clarity and density

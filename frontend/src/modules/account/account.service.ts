@@ -28,6 +28,8 @@ export type AccountPreferences = {
   readonly pageSize?: PageSize;
   readonly textSize?: TextSize;
   readonly listDensity?: ListDensity;
+  /** O servidor só devolve pátio que a pessoa ainda alcança. */
+  readonly defaultYard?: string;
   readonly mutedNotifications?: readonly string[];
   readonly listColumns?: Readonly<Record<string, readonly string[]>>;
 };
@@ -43,6 +45,8 @@ export type AccountPreferencesPatch = {
   readonly pageSize?: PageSize;
   readonly textSize?: TextSize | null;
   readonly listDensity?: ListDensity | null;
+  /** `null`: as listas voltam a abrir com todos os pátios da pessoa. */
+  readonly defaultYard?: string | null;
   readonly mutedNotifications?: readonly string[] | null;
   readonly listColumns?: Readonly<Record<string, readonly string[]>> | null;
 };

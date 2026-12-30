@@ -131,7 +131,7 @@ test("B-CONFIG-USUARIO T-11: engrenagem nos dois shells, só as seções que fun
       assert.equal(gear(view.container)[0].getAttribute("aria-current"), "page");
       assert.deepEqual(
         sections(view.container),
-        ["Meu perfil", "Aparência", "Segurança", "Preferências de trabalho", "Ajuda", ...(scope === "tenant" ? ["Notificações"] : [])],
+        ["Meu perfil", "Aparência", "Segurança", "Preferências de trabalho", ...(scope === "tenant" ? ["Notificações"] : []), "Ajuda"],
       );
       assert.equal(elements(view.container, (el) => el.getAttribute("aria-label") === "Aparência das telas").length, 0, "o menu antigo saiu");
       const card = elements(view.container, (el) => (el.getAttribute("class") ?? "") === "ps-sb__info")[0];

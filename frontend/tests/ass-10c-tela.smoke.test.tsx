@@ -19,7 +19,7 @@ import * as fixture from "./helpers/billing-ops.fixture";
 const FULL: BillingOpsAccess = { read: true, readTenants: true, settle: true, manageProviders: true };
 const noop = () => undefined;
 
-function render(options: { readonly appearance?: string; readonly ui?: BillingOpsUi; readonly access?: BillingOpsAccess; readonly data?: BillingOpsData; readonly fixtureOptions?: fixture.FixtureOptions; readonly details?: BillingOpsScreenProps["details"]; readonly model?: BillingOpsView } = {}): string {
+function render(options: { readonly ui?: BillingOpsUi; readonly access?: BillingOpsAccess; readonly data?: BillingOpsData; readonly fixtureOptions?: fixture.FixtureOptions; readonly details?: BillingOpsScreenProps["details"]; readonly model?: BillingOpsView } = {}): string {
   const ui = options.ui ?? INITIAL_UI;
   const data = options.data ?? fixture.fixtureData(options.fixtureOptions);
   const model = options.model ?? fixture.fixtureModel(ui, options.fixtureOptions);
@@ -27,7 +27,6 @@ function render(options: { readonly appearance?: string; readonly ui?: BillingOp
     data,
     model,
     access: options.access ?? FULL,
-    appearance: options.appearance ?? "A",
     details: options.details ?? {},
     channelPanel: React.createElement("section", { "data-painel-canal": "" }, "painel do canal"),
     handlers: { onTarget: noop, onToggleRow: noop, onClearTarget: noop, onSearch: noop, onMonth: noop, onRefresh: noop, onRetryOrg: noop, onRetryDetail: noop, onDialog: noop, onOpenOrg: noop },
@@ -63,8 +62,8 @@ test("T-EST-3 erro: a lista de organizações falhou → erro de tela inteira co
 });
 
 test("T-EST-4 vazio: nenhum demonstrativo no mês → 'Nenhum demonstrativo em outubro de 2026'", () => {
-  for (const appearance of ["A", "B", "C"]) {
-    const html = visible(render({ appearance, fixtureOptions: { empty: true } }));
+  for (const appearance of ["A"]) {
+    const html = visible(render({ fixtureOptions: { empty: true } }));
     assert.match(html, /Nenhum demonstrativo em outubro de 2026/, appearance);
   }
 });
@@ -168,22 +167,17 @@ test("T-PERM-1 (tela) sem settle, o detalhe não desenha botão de escrita: 'Seu
 });
 
 // ---- R-APAR ----------------------------------------------------------------------------------------------------------------
-test("T-APA-1 A, B e C desenham o MESMO modelo: os mesmos números de indicador e a mesma lista", () => {
+test("T-APA-1 o desenho único mostra os números do modelo e a lista inteira", () => {
   const balances: Record<string, string[]> = {};
-  for (const appearance of ["A", "B", "C"]) {
-    const html = render({ appearance });
+  for (const appearance of ["A"]) {
+    const html = render();
     assert.match(html, new RegExp(`data-aparencia="${appearance}"`));
     const text = visible(html);
     for (const org of fixture.ORGS) assert.match(text, new RegExp(org.name), `${appearance}: ${org.name}`);
     balances[appearance] = (text.match(/R\$ [\d.]+,\d{2}/g) ?? []).filter((value) => ["R$ 1.890,00", "R$ 980,00", "R$ 0,00"].includes(value)).sort();
     assert.ok(balances[appearance]!.length >= 3, `${appearance}: os saldos do servidor`);
   }
-  assert.deepEqual(new Set(balances.A), new Set(balances.C), "A e C mostram os mesmos saldos");
-  assert.deepEqual(new Set(balances.A), new Set(balances.B), "A e B mostram os mesmos saldos");
-});
-
-test("T-APA-2 a aparência desconhecida cai na A (nunca tela vazia)", () => {
-  assert.match(render({ appearance: "Z" }), /data-aparencia="A"/);
+  assert.deepEqual(new Set(balances.A), new Set(["R$ 1.890,00", "R$ 980,00", "R$ 0,00"]), "os três saldos do servidor");
 });
 
 test("T-APA-3 Cobrança usa o desenho único e conserva o escopo da plataforma", () => {
@@ -197,7 +191,7 @@ const FORBIDDEN = /Tenant|tenant|outbox|webhook|NEEDS_REVIEW|FAILED|provider|per
 
 test("T-LIN-1 / T-ERR-2 nenhum termo técnico, código snake_case nem tenantId no texto das 3 aparências (com detalhe aberto e o canal)", () => {
   const model = fixture.fixtureModel();
-  for (const appearance of ["A", "B", "C"]) {
+  for (const appearance of ["A"]) {
     for (const row of model.rows) {
       const html = render({
         appearance,
@@ -236,8 +230,8 @@ test("T-R5-1 nota emitida sobre mês não quitado: a nota fica e o contador é a
   assert.equal(row?.backlog, "live_on_unpaid", "controle: a linha é a da nota viva sem quitar");
   const ui = toggleRow(INITIAL_UI, row!.key);
   const model = buildBillingOpsView({ data, month: fixture.MONTH, ui, today: fixture.TODAY, currentMonth: fixture.CURRENT_MONTH, serverOff: null });
-  for (const appearance of ["A", "B", "C"]) {
-    const html = visible(render({ appearance, data, ui, model }));
+  for (const appearance of ["A"]) {
+    const html = visible(render({ data, ui, model }));
     assert.match(html, /Enquanto houver valor pago no mês, a nota fica como está e o contador é avisado/, appearance);
     assert.match(html, /só é cancelada quando todo o dinheiro for devolvido/, appearance);
     assert.doesNotMatch(html, /precisa ser cancelada|saiu antes do pagamento total/, appearance);

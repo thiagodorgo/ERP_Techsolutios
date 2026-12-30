@@ -433,7 +433,7 @@ function MonthColumns({ model, alvo, onAlvo }: AlvoProps & { readonly model: Use
   );
 }
 
-function HygieneTile(props: AlvoProps & { readonly filterKey: string; readonly value: number | null; readonly label: string; readonly tone: "crit" | "warn"; readonly note: string }) {
+function HygieneTile(props: AlvoProps & { readonly filterKey: string; readonly value: number | null; readonly label: string; readonly tone: "crit" | "warn" | "count"; readonly note: string }) {
   if (props.value === null) {
     return (
       <div className="users-hygiene__locked">
@@ -447,7 +447,7 @@ function HygieneTile(props: AlvoProps & { readonly filterKey: string; readonly v
   return (
     <button
       type="button"
-      className={props.value ? `users-hygiene--${props.tone}` : "users-hygiene--ok"}
+      className={props.tone === "count" ? undefined : props.value ? `users-hygiene--${props.tone}` : "users-hygiene--ok"}
       aria-pressed={props.alvo === props.filterKey}
       aria-label={`${props.label}: ${props.value} — filtrar a lista`}
       onClick={() => props.onAlvo(props.filterKey)}
@@ -495,7 +495,7 @@ export function UsersAnalyticsB(props: PanelProps) {
           <HygieneTile {...props} filterKey="admin-dormente" value={model.adminDormant} label="Acesso total sem uso há 30+ dias" tone="crit" note={props.accessNote} />
           <HygieneTile {...props} filterKey="inativo-sessao" value={model.inactiveWithSession} label="Inativos com sessão aberta" tone="crit" note={props.sessionsNote} />
           <HygieneTile {...props} filterKey="sem-primeiro" value={model.neverOver7Days} label="Cadastrados há 7+ dias sem primeiro acesso" tone="warn" note={props.accessNote} />
-          <HygieneTile {...props} filterKey="multi" value={model.multipleProfiles} label="Com mais de um perfil — confira se é intencional" tone="warn" note="" />
+          <HygieneTile {...props} filterKey="multi" value={model.multipleProfiles} label="Com mais de um perfil" tone="count" note="" />
         </div>
       </section>
     </div>

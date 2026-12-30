@@ -59,7 +59,7 @@ export function ExitQueueViewB(props: ExitQueueViewProps) {
   const { queue, headerActions, focus, onFocus, onClearFocus, today, denied, error, otherQueueLink, yardId } = props;
   const indicators = EXIT_INDICATORS[queue];
   const specs = useMemo(() => exitIndicatorSpecs(queue, indicators.map((item) => item.key), today), [queue, indicators, today]);
-  const { counts } = useProcessCounts(specs, !denied);
+  const { counts } = useProcessCounts(specs, !denied, 0, yardId);
   const { load } = useExitAggregates(queue, yardId, !denied);
   const aggregates = load.status === "ready" ? load.aggregates : null;
   const isOther = queue === "other_destinations";

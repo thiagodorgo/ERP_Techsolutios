@@ -1,5 +1,5 @@
 import { AlertTriangle, Inbox, Lock, Play, RefreshCw, Upload, Users, type LucideIcon } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { Alert, Skeleton } from "../../../../components/ui";
@@ -25,13 +25,11 @@ import {
 import type { CloudBillingData } from "../cloud-billing.types";
 import { useCloudBilling, useInitialBillingMonth } from "../useCloudBilling";
 import { useCloudBillingActions } from "../useCloudBillingActions";
-import { CloudBillingViewA } from "../views/CloudBillingViewA";
 import { CloudBillingViewB } from "../views/CloudBillingViewB";
 import { CloudBillingBanners, CloudBillingHeader, type CloudBillingViewProps } from "../views/cloudBilling.shared";
 import { CloudBillingDialogs, type DialogAction } from "../components/CloudBillingDialogs";
 
-// A rota de Custo da nuvem usa o desenho B. Os outros desenhos permanecem disponíveis para a comparação das funções.
-const VIEWS: Readonly<Record<string, ComponentType<CloudBillingViewProps>>> = { A: CloudBillingViewA, B: CloudBillingViewB };
+// B-CONFIGURACOES-USUARIO (F7) — o Custo da nuvem tem um só desenho, o B.
 
 export type CloudBillingScreenProps = {
   readonly data: CloudBillingData;
@@ -39,7 +37,6 @@ export type CloudBillingScreenProps = {
   readonly month: string;
   readonly model: CloudBillingView;
   readonly access: CloudBillingAccess;
-  readonly appearance: string;
   readonly handlers: Omit<CloudBillingViewProps, "model" | "access">;
   readonly onRetry: () => void;
 };
@@ -81,7 +78,7 @@ function LoadingScreen() {
 }
 
 /** Os estados que tomam a tela inteira, separados do hook para serem renderizáveis no teste. */
-export function PlatformCloudBillingScreen({ data, loading, month, model, access, appearance, handlers, onRetry }: CloudBillingScreenProps) {
+export function PlatformCloudBillingScreen({ data, loading, month, model, access, handlers, onRetry }: CloudBillingScreenProps) {
   // A1: dado de outro período é tratado como carregando — nunca aparece sob o rótulo do mês selecionado.
   if (loading || !isPeriodOfMonth(data.period, month)) return <LoadingScreen />;
   if (data.forbidden) {
@@ -151,7 +148,6 @@ export function PlatformCloudBillingScreen({ data, loading, month, model, access
       </div>
     );
   }
-  const View = VIEWS[appearance] ?? CloudBillingViewB;
   return (
     <>
       {data.stale ? (
@@ -161,7 +157,7 @@ export function PlatformCloudBillingScreen({ data, loading, month, model, access
           </Alert>
         </div>
       ) : null}
-      <View model={model} access={access} {...handlers} />
+      <CloudBillingViewB model={model} access={access} {...handlers} />
     </>
   );
 }
@@ -244,7 +240,6 @@ function CloudBillingContent({ initialMonth }: { readonly initialMonth: string }
         month={month}
         model={model}
         access={access}
-        appearance="B"
         handlers={{ ...handlers, notice: <SingleDesignNotice screenKey="platform-cloud-billing" /> }}
         onRetry={() => void reading.reloadAll()}
       />

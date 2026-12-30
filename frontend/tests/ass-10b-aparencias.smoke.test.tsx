@@ -83,7 +83,7 @@ function visibleTextWithoutScale(node: MiniDomNode): string {
 }
 
 test("T-UI-1 (a) as aparências recebem o mesmo modelo e não importam adapter, service nem hook", () => {
-  assert.ok(LETTERS.includes("A"), "a aparência A existe");
+  assert.ok(LETTERS.includes("B"), "a aparência B existe");
   for (const file of readdirSync(VIEWS_DIR).filter((name) => /\.tsx?$/.test(name))) {
     const source = readFileSync(path.join(VIEWS_DIR, file), "utf8");
     assert.doesNotMatch(source, /from "\.\.\/cloud-billing\.(adapter|service)"|from "\.\.\/useCloudBilling(Actions)?"/, `${file} importa camada de dados`);
@@ -95,45 +95,10 @@ test("T-UI-1 (a) as aparências recebem o mesmo modelo e não importam adapter, 
   }
 });
 
-test("T-UI-1 (b) A: o texto de cada bloco é o literal formatado do campo que o §6.3 aponta", async () => {
-  const model = fixtureModel();
-  const g = model.global!;
-  const line = (id: string) => model.lines.find((item) => item.tenantId === id)!;
-  // a tabela do §6.3 para a aparência A (indicadores, "Para onde vai o custo", "Maior custo", "O que pede atenção")
-  const TABLE_A: Record<string, string[]> = {
-    custo: [formatBRL(g.totalCost)],
-    plat: [formatBRL(g.platformOwnCost)],
-    nr: [formatBRL(g.unallocatedOther)],
-    res: [formatBRL(g.roundingResidualCost), formatBRL(g.conversionResidualCost)],
-    sub: [formatBRL(g.subscriptionTotal)],
-    margem: [formatBRL(g.margin), formatPct(g.marginPct)],
-    alerta: ["2"],
-    semass: ["2"],
-    orgs: [formatBRL(g.tenantsCost)],
-    arr: [formatBRL(g.roundingResidualCost)],
-    conv: [formatBRL(g.conversionResidualCost)],
-    "org:t1": [formatBRL(line("t1").allocatedCost)],
-    "org:t2": [formatBRL(line("t2").allocatedCost)],
-    "org:t4": [formatBRL(line("t4").allocatedCost)],
-    "alert:warning": ["1 organização com custo"],
-    est: ["1 assinatura é estimativa"],
-  };
-  const { container, unmount } = await mount(React.createElement(VIEWS.A as never, props(model) as never));
-  try {
-    for (const [alvo, expected] of Object.entries(TABLE_A)) {
-      const blocks = elements(container, (el) => el.getAttribute("data-alvo") === alvo);
-      assert.ok(blocks.length > 0, `bloco ${alvo} ausente na A`);
-      for (const block of blocks) for (const literal of expected) assert.ok(plain(text(block)).includes(plain(literal)), `bloco ${alvo}: falta ${plain(literal)} em "${plain(text(block))}"`);
-    }
-  } finally {
-    await unmount();
-  }
-});
-
 const MINUS = String.fromCharCode(0x2212);
 
 test("T-UI-1 (c) todo R$ exibido pertence aos valores do modelo; a escala dos eixos sai pela marca data-escala", async () => {
-  assert.ok(LETTERS.includes("A"), "controle de vacuidade: a aparência A existe");
+  assert.ok(LETTERS.includes("B"), "controle de vacuidade: a aparência B existe");
   const variants = [state.INITIAL_UI, { ...state.INITIAL_UI, aberta: "t:t2" }, { ...state.INITIAL_UI, modo: "group" as const, aberta: "g:g1" }, { ...state.INITIAL_UI, modo: "global" as const, aberta: "p:orgs" }];
   for (const letter of LETTERS) {
     for (const ui of variants) {
@@ -165,7 +130,7 @@ test("T-UI-1 (c) todo R$ exibido pertence aos valores do modelo; a escala dos ei
 });
 
 test("T-UI-1 (d) o mesmo alvo dá a mesma lista de linhas, na ordem do modelo, em todas as aparências", async () => {
-  assert.ok(LETTERS.includes("A"), "controle de vacuidade: a aparência A existe");
+  assert.ok(LETTERS.includes("B"), "controle de vacuidade: a aparência B existe");
   for (const alvo of [null, "alerta", "semass", "custo", "org:t2", "faixa:neg", "est"]) {
     const ui = alvo ? state.selectTarget(state.INITIAL_UI, alvo) : state.INITIAL_UI;
     const model = fixtureModel(ui);
@@ -200,7 +165,7 @@ const rowKeys = (container: MiniDomElement) => elements(container, (el) => el.ha
 const click = async (el: MiniDomElement) => act(async () => (propsOf(el).onClick as () => void)());
 
 test("T-UI-2 indicador filtra e publica aria-pressed; a faixa sai com um clique; a linha abre o detalhe logo abaixo, um por vez", async () => {
-  assert.ok(LETTERS.includes("A"), "controle de vacuidade: a aparência A existe");
+  assert.ok(LETTERS.includes("B"), "controle de vacuidade: a aparência B existe");
   for (const letter of LETTERS) {
     const { container, unmount } = await mount(React.createElement(Harness, { View: VIEWS[letter]! }));
     try {

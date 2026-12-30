@@ -12,7 +12,7 @@ import { buildCloudBillingView, INITIAL_UI, nextCloudBillingState } from "../src
 import type { CloudBillingData } from "../src/modules/platform/cloud-billing/cloud-billing.types";
 import { emptyCloudBilling } from "../src/modules/platform/cloud-billing/cloud-billing.types";
 import { PlatformCloudBillingScreen } from "../src/modules/platform/cloud-billing/pages/PlatformCloudBillingPage";
-import { CloudBillingViewA } from "../src/modules/platform/cloud-billing/views/CloudBillingViewA";
+import { CloudBillingViewB } from "../src/modules/platform/cloud-billing/views/CloudBillingViewB";
 import { FX_PAYLOAD, globalJson, globalPayload, groupPayload, GROUPS_PAYLOAD, IMPORTS_PAYLOAD, NULL_ORIGINAL, RUNS_PAYLOAD, tenantPayload } from "./helpers/cloud-billing.fixture";
 
 // B-SAN3-06b E8 — Cloud Billing, adaptado ao B-ASS-10b (T5; plano v2 §8.2). Ficam com a MESMA propriedade, sobre a tela
@@ -323,8 +323,8 @@ test("T49 estado vazio oferece o seletor de mês que o texto promete (A2)", asyn
   }
 });
 
-test("T13 (controle) a aparência A rende sem dado do mês e marca a raiz com a letra", () => {
+test("T13 (controle) o desenho único rende sem dado do mês e marca a raiz", () => {
   const model = buildCloudBillingView({ data: emptyCloudBilling(SEPTEMBER, PERIOD, "api"), series: { months: monthsEndingAt(SEPTEMBER, 6), global: {}, tenant: {} }, groupDetails: {}, ui: INITIAL_UI, currentMonth: "2026-11", today: "2026-11-14" });
-  const html = renderToString(<CloudBillingViewA model={model} access={NO_WRITE_ACCESS} onTarget={noop} onToggleRow={noop} onClearTarget={noop} onMode={noop} onMonth={noop} onAction={noop} onRetrySeries={noop} />);
-  assert.match(html, /data-aparencia="A"/);
+  const html = renderToString(<CloudBillingViewB model={model} access={NO_WRITE_ACCESS} onTarget={noop} onToggleRow={noop} onClearTarget={noop} onMode={noop} onSearch={noop} onMonth={noop} onAction={noop} onRetrySeries={noop} />);
+  assert.match(html, /data-aparencia="B"/);
 });
