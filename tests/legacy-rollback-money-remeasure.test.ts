@@ -291,3 +291,53 @@ test("recibos da captura remeídos um a um: compensação entre valores bloqueia
   assert.deepEqual(report.parity.find(({ reportCode }) => reportCode === "rollback_total")?.differenceCents, "0",
     "pela soma total nada apareceria — é justamente o que a remedição por recibo impede");
 });
+
+test("título quitado com abatimento: o saldo compara só o que entrou no caixa e a volta não trava", async () => {
+  const effects = [effect("c1", "obligation", "paid", "2026-11", "10000"), effect("c1", "settlement", "paid", "2026-11", "9000")];
+  const state: World = {
+    ...world(),
+    reports: [...rowsFor(countsOnly), ...m04Rows(baselineOf(effects))],
+    titles: [title("t1", { paid_amount: "90.00", abatement_amount: "10.00" })],
+    entries: [entry("e1", "t1", { amount: "90.00" })],
+  };
+  const report = await measure(structuredClone(state));
+  assert.deepEqual([report?.status, report?.blockers], ["ready", []]);
+  // O abatimento não encobre dinheiro: um centavo a menos na baixa continua aparecendo no saldo.
+  (state.entries[0] as any).amount = "89.99";
+  assert.ok((await measure(state))!.blockers.some(({ dimension }) => dimension.startsWith("parity.money_saldo:")));
+});
+
+const before = new Date(Date.parse(t0) - 1);
+const after = new Date(t0); // o instante exato da abertura já é operação
+test("o que nasceu depois de abrir não entra na linha de base: o grupo volta ao que era na abertura", async () => {
+  const load = (status: string, ...settled: M04ReconciliationMoneyEffect[]) =>
+    [...rowsFor(countsOnly), ...m04Rows(baselineOf([effect("c1", "obligation", status, "2026-11", "10000"), ...settled]))];
+  const old = (id: string, over = {}) => entry(id, "t1", { created_at: before, ...over });
+  const recent = (id: string, titleId: string | null, over = {}) => entry(id, titleId, { created_at: after, ...over });
+  const cases: [string, Partial<World>][] = [
+    ["título aberto pago depois", {
+      reports: load("open"), maps: [mapRow("FinancialTitle", "t1")], entries: [recent("n1", "t1")],
+    }],
+    ["título pago em parte e quitado depois", {
+      reports: load("partially_paid", effect("c1", "settlement", "partially_paid", "2026-11", "4000")),
+      entries: [old("e1", { amount: "40.00" }), recent("n1", "t1", { amount: "60.00" })],
+    }],
+    ["baixa da carga estornada depois", {
+      reports: load("paid", effect("c1", "settlement", "paid", "2026-11", "10000")),
+      titles: [title("t1", { status: "open", paid_amount: "0.00" })],
+      entries: [old("e1"), recent("r1", null, { reversal_of: "e1" })],
+    }],
+  ];
+  for (const [name, change] of cases) {
+    const state = { ...world(), ...change };
+    const report = await measure(state);
+    assert.deepEqual([report?.status, report?.blockers], ["ready", []], name);
+    // Nada some: o saldo do título inclui a baixa nova, então um centavo dela aparece.
+    const last = state.entries.at(-1) as any;
+    last.amount = "0.01";
+    assert.equal((await measure(state))?.status, "blocked", `${name}: valor novo adulterado`);
+  }
+  // A mesma baixa, gravada antes de abrir, não é operação: é um efeito a mais na carga.
+  const extra = { ...world(), reports: load("open"), maps: [mapRow("FinancialTitle", "t1")], entries: [old("n1")] };
+  assert.equal((await measure(extra))?.status, "blocked");
+});

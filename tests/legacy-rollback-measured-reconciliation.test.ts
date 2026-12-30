@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { toLegacyM10ReconciliationSnapshot, transformLegacyM10PaymentsFiscal } from "../src/modules/legacy-import/importers/m10.import.js";
 import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import { reconcileLegacySnapshot } from "../src/modules/legacy-import/reconciliation.engine.js";
 import { getLegacyReconciliationDimensions, reconciliationDimensionResult, remeasuredVersion } from "../src/modules/legacy-import/reconciliation.repository.js";
@@ -145,4 +146,73 @@ test("a conferência relê a última medição com os mesmos fatos da captura, e
   state.facts.push(payment("p2", 5));
   const changed = await sources(state).readReconciliation(capture);
   assert.notDeepEqual(changed?.reactivation.after, changed?.reactivation.before);
+});
+
+test("dimensão sem linha no acervo do lote diz qual é, e nunca vira medição", async () => {
+  const amounts = { calculatedCents: "0", chargedCents: "0", paidCents: "0", refundedCents: "0", netCents: "0", balanceCents: "0" };
+  const settled = (recordClass: string) => ({ settlementKey: "s", recordClass,
+    group: { process: "p", account: "a", month: "2026-12", beneficiary: "b" }, source: amounts, target: amounts });
+  const cases: [string, Partial<LegacyReconciliationSnapshot>][] = [
+    ["money.settlements", { money: [settled("historical")] }],
+    ["money.test_rows", { money: [settled("test")] }],
+    ["fiscal", { fiscal: [{ documentKey: "n", type: "nfe", series: "1", status: "issued", sourceCount: 1, targetCount: 1 }] }],
+  ];
+  for (const [dimension, change] of cases) {
+    const told: string[] = [];
+    const state = { ...world(), reports: rowsFor({ ...loadReport, ...change }) };
+    assert.equal(await sources(state).measureReconciliation!(capture, (name) => { told.push(name); }), undefined);
+    assert.deepEqual(told, [dimension]);
+  }
+});
+
+test("nota antiga e extrato antigo são relidos no acervo: situação ou centavo mudado aparece", async () => {
+  const old: LegacyReconciliationSnapshot = {
+    ...empty, tables: [slice("documentos_fiscais", ["7"]), slice("conta_corrente", ["1", "2"])],
+    fiscal: [{ documentKey: "n", type: "NFS-e", series: "SEM_SERIE", status: "NAO_MAPEADA", sourceCount: 1, targetCount: 1 }],
+    parity: [
+      { reportCode: "conta_corrente.cc_saldo", sourceCents: "700", targetCents: "700" },
+      { reportCode: "conta_corrente.cc_saldo.2", sourceCents: "-300", targetCents: "-300" },
+    ],
+  };
+  const state = (): World => ({ ...world(), reports: rowsFor(old), issues: [], records: [
+    record("documentos_fiscais", "7", { df_tipo: "NFS-e", df_status: "situacao sem mapa" }),
+    record("conta_corrente", "1", { cc_saldo: "1000" }), record("conta_corrente", "2", { cc_saldo: "-300" }),
+  ] });
+  assert.deepEqual((await measure(state()))?.blockers, []);
+  const cases: [string, string, (state: World) => void][] = [
+    ["tipo da nota", "counts.legacy_fiscal", ({ records }) => { records[0]!.payload = { df_tipo: "CT-e", df_status: "x" }; }],
+    ["centavo da célula", "parity.conta_corrente.cc_saldo.2", ({ records }) => { records[2]!.payload = { cc_saldo: "-299" }; }],
+    ["centavo da coluna", "parity.conta_corrente.cc_saldo", ({ records }) => { records[1]!.payload = { cc_saldo: "999" }; }],
+    ["célula ausente", "counts.legacy_parity", ({ records }) => { records[2]!.source_key = "3"; }],
+  ];
+  for (const [name, dimension, change] of cases) {
+    const changed = state();
+    change(changed);
+    const report = await measure(changed);
+    assert.ok(report?.blockers.some((blocker) => blocker.dimension === dimension), `${name}: ${JSON.stringify(report?.blockers)}`);
+  }
+});
+
+test("dinheiro da carga refeito linha a linha: cada conferência acusa sozinha a própria diferença", async () => {
+  const pay = (id: string) => ({ pag_id: id, pag_processo: `proc-${id}`, pag_conta: "c", pag_mes: "2026-11", pag_beneficiario: "b",
+    pag_calculado: "10.00", pag_cobrado: "10.00", pag_pago: "10.00", pag_liquido: "10.00", pag_estornado: "0.00", pag_saldo: "0.00", pag_data: "2026-11-10" });
+  const load = transformLegacyM10PaymentsFiscal({ payments: [pay("1"), pay("2")] });
+  const state = () => ({ ...world(), reports: rowsFor(toLegacyM10ReconciliationSnapshot(batchId, load)), issues: [],
+    records: load.records.map((row) => ({ ...record(row.sourceTable, row.sourceKey, structuredClone(row.payload) as object), integrity_sha256: row.integritySha256 })) });
+  const blockers = async (change: (payloads: Record<string, unknown>[]) => void, reseal: boolean) => {
+    const changed = state();
+    change(changed.records.map(({ payload }) => payload as Record<string, unknown>));
+    if (reseal) for (const row of changed.records) {
+      const payload = row.payload as Record<string, unknown>;
+      row.integrity_sha256 = createHash("sha256").update(JSON.stringify(Object.fromEntries(Object.keys(payload).sort().map((key) => [key, payload[key]])))).digest("hex");
+    }
+    return (await measure(changed))!.blockers.map(({ dimension }) => dimension);
+  };
+  assert.deepEqual(await blockers(() => {}, false), []);
+  assert.deepEqual(await blockers(() => {}, true), [], "o selo refeito aqui é o mesmo que a carga grava");
+  // Mesmo com o selo refeito, o total de cada campo e a lista de grupos continuam lidos do acervo.
+  assert.deepEqual(await blockers(([first]) => { first!.pag_cobrado = "9.99"; }, true), ["parity.legacy_money.charged"]);
+  assert.deepEqual(await blockers(([first]) => { first!.pag_conta = "outra"; }, true), ["counts.legacy_money_groups"]);
+  // Um centavo trocado entre dois grupos não muda total nem grupo: quem acusa é o selo de cada linha.
+  assert.deepEqual(await blockers(([first, second]) => { first!.pag_pago = "10.01"; second!.pag_pago = "9.99"; }, false), ["counts.legacy_money_rows"]);
 });

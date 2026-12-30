@@ -123,49 +123,52 @@ export const finalPackage: Change = (evidence) => {
 
 /** Evidência completa para outro retrato sintético: todo destino, original, espera e inventário declarado. */
 export function cutoverEvidenceFor(snapshot: LegacyReconciliationSnapshot): FinancialCutoverEvidence {
-  return cutoverEvidence((evidence) => {
-    evidence.snapshot = structuredClone(snapshot) as FinancialCutoverEvidence["snapshot"];
-    const { tables, parity, fiscal, media } = evidence.snapshot;
-    evidence.destinations = {
-      tables: tables.map((table) => ({
-        sourceTable: table.sourceTable,
-        sourceKeys: table.sourceKeys,
-        workKeys: table.preservedKeys,
-        historyKeys: [],
-        holdKeys: table.heldKeys,
-        structureOnlyKeys: table.structureOnlyKeys,
-      })),
-      archive: tables.flatMap((table) => [...table.preservedKeys, ...table.heldKeys].map((sourceKey) => ({
-        sourceTable: table.sourceTable, sourceKey, sha256: "c".repeat(64), verified: true,
-      }))),
-    };
-    evidence.holds = tables.flatMap((table) => table.heldKeys.map((sourceKey) => ({
-      sourceTable: table.sourceTable,
-      sourceKey,
-      reference: `espera-${sourceKey}`,
-      reasonCode: "aguarda_conferencia",
-      ownerRef: "resp-operacao",
-      dueAt: "2027-01-15",
-      blocksCutover: false,
-    })));
-    const declared = structuredClone(parity);
-    deriveMoneyProof(evidence);
-    evidence.parityCompositions[0]!.reportCode = declared[0]!.reportCode;
-    evidence.snapshot.parity = declared;
-    Object.assign(evidence.approvedInventory, {
-      sourceTables: tables.map((table) => table.sourceTable),
-      parityReports: declared.map((row) => row.reportCode),
-      fiscalDocuments: fiscal.map((row) => row.documentKey),
-      mediaReferences: media.map((row) => row.referenceKey),
-    });
-  });
+  return cutoverEvidence(forSnapshot(snapshot));
 }
+
+const forSnapshot = (snapshot: LegacyReconciliationSnapshot): Change => (evidence) => {
+  evidence.snapshot = structuredClone(snapshot) as FinancialCutoverEvidence["snapshot"];
+  const { tables, parity, fiscal, media } = evidence.snapshot;
+  evidence.destinations = {
+    tables: tables.map((table) => ({
+      sourceTable: table.sourceTable,
+      sourceKeys: table.sourceKeys,
+      workKeys: table.preservedKeys,
+      historyKeys: [],
+      holdKeys: table.heldKeys,
+      structureOnlyKeys: table.structureOnlyKeys,
+    })),
+    archive: tables.flatMap((table) => [...table.preservedKeys, ...table.heldKeys].map((sourceKey) => ({
+      sourceTable: table.sourceTable, sourceKey, sha256: "c".repeat(64), verified: true,
+    }))),
+  };
+  evidence.holds = tables.flatMap((table) => table.heldKeys.map((sourceKey) => ({
+    sourceTable: table.sourceTable,
+    sourceKey,
+    reference: `espera-${sourceKey}`,
+    reasonCode: "aguarda_conferencia",
+    ownerRef: "resp-operacao",
+    dueAt: "2027-01-15",
+    blocksCutover: false,
+  })));
+  const declared = structuredClone(parity);
+  deriveMoneyProof(evidence);
+  evidence.parityCompositions[0]!.reportCode = declared[0]!.reportCode;
+  evidence.snapshot.parity = declared;
+  Object.assign(evidence.approvedInventory, {
+    sourceTables: tables.map((table) => table.sourceTable),
+    parityReports: declared.map((row) => row.reportCode),
+    fiscalDocuments: fiscal.map((row) => row.documentKey),
+    mediaReferences: media.map((row) => row.referenceKey),
+  });
+};
 
 /** Pacote final sintético do corte pedido: mesmo commit, retrato, manifesto, transformador e lote. */
 export function finalEvidenceFor(
   identity: Record<"approved_head" | "snapshot_sha256" | "manifest_sha256" | "transformer_version", string>, batchId: string,
+  snapshot?: LegacyReconciliationSnapshot,
 ): FinancialCutoverEvidence {
-  return cutoverEvidence(finalPackage, (evidence) => {
+  return cutoverEvidence(finalPackage, ...(snapshot ? [forSnapshot(snapshot)] : []), (evidence) => {
     evidence.approvedHead = identity.approved_head;
     for (const acceptance of evidence.acceptances) acceptance.head = identity.approved_head;
     evidence.sourceSnapshotSha256 = identity.snapshot_sha256;

@@ -175,6 +175,35 @@ export function toLegacyM10ReconciliationSnapshot(
   };
 }
 
+/** Colunas de dinheiro do acervo M10, em reais com duas casas, como a origem as gravou. */
+export const LEGACY_M10_MONEY_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+  m10_pagamentos: ["pag_calculado", "pag_cobrado", "pag_pago", "pag_liquido", "pag_estornado", "pag_saldo"],
+  m10_estornos: ["est_valor"],
+};
+export const LEGACY_M10_FISCAL_TABLE = LEGACY_M10_NOTAS_FISCAIS.table;
+
+export type LegacyM10ArchivedRow = { readonly source_key: string; readonly payload: unknown; readonly integrity_sha256: string };
+
+/** O selo que a carga gravou na linha ainda confere com o conteúdo dela. */
+export function isLegacyM10RowIntact({ payload, integrity_sha256 }: LegacyM10ArchivedRow): boolean {
+  const content = canonicalJsonObject(payload as Readonly<Record<string, unknown>>);
+  return createHash("sha256").update(content, "utf8").digest("hex") === integrity_sha256;
+}
+
+/** Refaz o dinheiro e as notas a partir das linhas guardadas no acervo, pelas mesmas contas da carga. */
+export function remeasureLegacyM10(sourceTable: string, rows: readonly LegacyM10ArchivedRow[]): Pick<LegacyM10TransformResult, "money" | "fiscal"> {
+  const kind = sourceTable === LEGACY_M10_PAYMENTS.table ? "payment" : sourceTable === LEGACY_M10_STORNOS.table ? "storno" : null;
+  return {
+    money: kind ? rows.map(({ payload }) => buildMoneyRow(payload as LegacyM10SourceRow, kind)) : [],
+    fiscal: sourceTable === LEGACY_M10_FISCAL_TABLE
+      ? rows.map(({ payload, source_key }) => buildFiscalRow(payload as LegacyM10SourceRow, source_key)) : [],
+  };
+}
+
+export function legacyM10CellCents(column: string, payload: unknown): string {
+  return m10Cents(column, (payload as LegacyM10SourceRow)[column]);
+}
+
 function buildMoneyRow(
   row: LegacyM10SourceRow,
   kind: "payment" | "storno",

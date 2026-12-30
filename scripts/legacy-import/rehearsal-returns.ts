@@ -35,6 +35,8 @@ export type ReturnRecord = {
   readonly status: "passed" | "failed";
   /** Por que reprovou. Nulo quando passou. */
   readonly reason: string | null;
+  /** A dimensão da carga que a remedição não tem como reler, quando foi isso que parou a volta. */
+  readonly detail?: string;
   readonly captured: number;
   /** Registros capturados cujo destino a volta confirmou, relidos do próprio histórico dela. */
   readonly replayed: number;
@@ -176,7 +178,9 @@ export async function runReturn(phase: ReturnPhase, client: PrismaClient, reques
   try {
     return await (phase === "return_pre_open" ? returnBeforeOpen : returnAfterOpen)(client, request, options);
   } catch (error) {
-    if (error instanceof LegacyRollbackConflict) return failed(error.reason);
+    if (error instanceof LegacyRollbackConflict) {
+      return { ...failed(error.reason), ...(error.message === error.reason ? {} : { detail: error.message }) };
+    }
     if (error instanceof Error && /^cutover_[a-z_]+$/.test(error.message)) return failed(error.message);
     throw error;
   }
