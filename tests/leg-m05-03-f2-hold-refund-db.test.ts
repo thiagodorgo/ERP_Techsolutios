@@ -822,6 +822,7 @@ const refusalScenarios = [
   ["release", "DIN-01 db · recusa integral permite novo acerto"],
   ["refund", "DIN-01 db · recusa integral permite novo estorno"],
   ["late-recovery", "DIN-02 db · fechamento chega antes da anotação da devolução"],
+  ["late-confirmed", "DIN-02 db · retoma a confirmação integral gravada mesmo sem reconsulta"],
   ["abandoned", "DIN-02 db · consulta abandonada exige prova final de ausência de débito"],
 ] as const;
 
@@ -878,6 +879,8 @@ for (const [action, name] of refusalScenarios) test(name, async () => {
   let now = businessAt;
   let complete = false;
   let sends = 0;
+  let reads = 0;
+  let providerUnavailable = false;
   let proofCalls = 0;
   let finalNoDebit = false;
   let emptyNext = false;
@@ -890,6 +893,8 @@ for (const [action, name] of refusalScenarios) test(name, async () => {
     },
     resolvePort: () => ({
       async getRefundStatus(id, key) {
+        reads++;
+        if (providerUnavailable) throw new Error("Reconsulta indisponível");
         assert.deepEqual([id, key], [chargeRef, `payout-refund:${refund.refundId}`]);
         const reply = oldReply;
         oldReply = undefined;
@@ -939,7 +944,8 @@ for (const [action, name] of refusalScenarios) test(name, async () => {
     return [h.status, h.remaining_amount.toFixed(2)];
   });
   const advance = () => { now = new Date(now.getTime() + 60 * 60_000); };
-  if (action !== "late-recovery") assert.equal(await dispatcher.dispatchOne(org.tenantId), "PENDING");
+  const receivesLateReply = action === "late-recovery" || action === "late-confirmed";
+  if (!receivesLateReply) assert.equal(await dispatcher.dispatchOne(org.tenantId), "PENDING");
   assert.deepEqual(await balance(), ["CANCELLED", "0.00"]);
   await assert.rejects(withTenantRls(role.client, org.tenantId, (tx) => tx.$executeRaw`
     UPDATE payout_holds SET status = 'DUE', remaining_amount = 18.60
@@ -948,7 +954,7 @@ for (const [action, name] of refusalScenarios) test(name, async () => {
   complete = true;
   advance();
   const store = new PrismaPayoutDispatchStore(role.client, async () => [binding]);
-  if (action === "late-recovery") {
+  if (receivesLateReply) {
     let signalOldStarted!: () => void;
     const oldStarted = new Promise<void>((resolve) => { signalOldStarted = resolve; });
     let releaseOldReply!: () => void;
@@ -958,7 +964,8 @@ for (const [action, name] of refusalScenarios) test(name, async () => {
       await releaseOld;
       return [{
         role: "MANAGER", recipientRef: org.organizationAccountRef, amountCents: cents,
-        holdReductionCents: cents, status: "RECOVERED", recoveredCents: 1, recoveryRef: "late-recovery-fixture",
+        holdReductionCents: cents, status: "RECOVERED",
+        recoveredCents: action === "late-confirmed" ? cents : 1, recoveryRef: "late-recovery-fixture",
       }];
     };
     const old = createDispatcher().dispatchOne(org.tenantId);
@@ -986,6 +993,18 @@ for (const [action, name] of refusalScenarios) test(name, async () => {
     const marker = () => withTenantRls(role.client, org.tenantId, async (tx) =>
       (await tx.payoutOutboxEvent.findUniqueOrThrow({ where: { id: refund.outboxEventId, tenant_id: org.tenantId } })).operation_fingerprint);
     assert.equal(await marker(), PAYOUT_REFUND_RECOVERY_SEEN);
+    if (action === "late-confirmed") {
+      providerUnavailable = true;
+      const previousReads = reads;
+      advance();
+      assert.equal(await dispatcher.dispatchOne(org.tenantId), "SENT");
+      assert.equal(reads, previousReads);
+      assert.deepEqual(await snapshot(), ["SENT", 6, "REFUNDED", ["18.60"]]);
+      assert.deepEqual(await balance(), ["CANCELLED", "0.00"]);
+      assert.equal(sends, 0);
+      assert.equal(await dispatcher.dispatchOne(org.tenantId), "EMPTY");
+      return;
+    }
     const [document] = await withTenantRls(role.client, org.tenantId, (tx) => tx.$queryRaw<Array<{ refund_recovery_evidence: unknown }>>`
       SELECT refund_recovery_evidence FROM payout_outbox_events
       WHERE tenant_id = ${org.tenantId}::uuid AND id = ${refund.outboxEventId}::uuid

@@ -6,9 +6,10 @@ import type { ReadLegacyPayoutPosition } from "./payout-legacy-confirmation.port
 import { lockCanonicalObligation } from "./payout-obligation-lock.js";
 import { newPayoutDisposition } from "./payout-settlement.service.js";
 import { PayoutOutboxDispatcher, payoutSendMayHaveStarted } from "./payout-outbox.dispatcher.js";
-import { PAYOUT_DISPATCH_NEEDS_REVIEW, PAYOUT_REFUND_RECOVERY_SEEN, PAYOUT_SEND_NOT_STARTED, PAYOUT_SEND_OUTCOME_UNKNOWN } from "./payout-outbox.types.js";
+import { PAYOUT_DISPATCH_NEEDS_REVIEW, PAYOUT_REFUND_RECOVERY_SEEN, PAYOUT_SEND_NOT_STARTED, PAYOUT_SEND_OUTCOME_UNKNOWN, payoutProofHash } from "./payout-outbox.types.js";
 import type {
-  ObservedRefundRecovery, PayoutDebit, PayoutDispatchDeps, PayoutDispatchCommand, PayoutDispatchLease, PayoutDispatchResult, PayoutDispatchStore,
+  ConfirmedRefundRecovery, ObservedRefundRecovery, PayoutDebit, PayoutDispatchDeps, PayoutDispatchCommand,
+  PayoutDispatchLease, PayoutDispatchResult, PayoutDispatchStore,
 } from "./payout-outbox.dispatcher.js";
 
 import { checkPayoutRefundCounters, recordPayoutRefundCounters, type ResolvePayoutCounterEntries } from "./payout-refund-counters.js";
@@ -122,8 +123,12 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
 
   private readRefund({ id, tenantId, aggregateId, target }: PayoutDispatchLease) {
     return withTenantRls(this.client, tenantId, async (tx) => {
-      const payments = await tx.$queryRaw<Array<{ charge_ref: string; refund_cents: bigint; occurred_at: Date }>>`
-        SELECT p.external_charge_id AS charge_ref, (r.amount * 100)::bigint AS refund_cents, e.occurred_at
+      const payments = await tx.$queryRaw<Array<{
+        charge_ref: string; refund_cents: bigint; occurred_at: Date;
+        refund_recovery_evidence: Array<ObservedRefundRecovery | ConfirmedRefundRecovery>;
+      }>>`
+        SELECT p.external_charge_id AS charge_ref, (r.amount * 100)::bigint AS refund_cents, e.occurred_at,
+          e.refund_recovery_evidence
         FROM payout_refunds r
         JOIN payout_outbox_events e ON e.tenant_id = r.tenant_id AND e.aggregate_id = r.id
           AND e.event_type = 'refund' AND e.id = ${id}::uuid
@@ -166,9 +171,13 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
       if (!bindings?.length || new Set(bindings.map((binding) => binding.entryId)).size !== bindings.length ||
           bindings.some((binding) => !Number.isSafeInteger(binding.amountCents) || binding.amountCents <= 0) ||
           bindings.reduce((sum, binding) => sum + BigInt(binding.amountCents), 0n) !== payment.refund_cents) return;
+      const chargeHash = payoutProofHash(payment.charge_ref);
+      const confirmation = payment.refund_recovery_evidence.find((evidence): evidence is ConfirmedRefundRecovery =>
+        "confirmedParts" in evidence && evidence.chargeHash === chargeHash);
       return {
         kind: "refund", chargeRef: payment.charge_ref, refundId: aggregateId, debits,
         counterEntries: { occurredAt: payment.occurred_at, bindings: [...bindings].sort((a, b) => a.entryId.localeCompare(b.entryId)) },
+        confirmedRecovery: confirmation?.confirmedParts,
       } as const;
     });
   }
@@ -194,15 +203,18 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
     });
   }
 
-  async endRefundObservation(lease: PayoutDispatchLease, evidence: readonly ObservedRefundRecovery[]): Promise<void> {
+  async endRefundObservation(
+    lease: PayoutDispatchLease, evidence: readonly ObservedRefundRecovery[], confirmation?: ConfirmedRefundRecovery,
+  ): Promise<void> {
+    const documents = confirmation ? [...evidence, confirmation] : evidence;
     await withTenantRls(this.client, lease.tenantId, (tx) => tx.$executeRaw`
       UPDATE payout_outbox_events SET
         refund_observation_tokens = array_remove(refund_observation_tokens, ${lease.token}::uuid),
-        operation_fingerprint = CASE WHEN ${evidence.length > 0}
+        operation_fingerprint = CASE WHEN ${documents.length > 0}
           THEN ${PAYOUT_REFUND_RECOVERY_SEEN} ELSE operation_fingerprint END,
-        refund_recovery_evidence = CASE WHEN ${evidence.length > 0} THEN (
+        refund_recovery_evidence = CASE WHEN ${documents.length > 0} THEN (
           SELECT jsonb_agg(DISTINCT proof)
-          FROM jsonb_array_elements(refund_recovery_evidence || ${JSON.stringify(evidence)}::jsonb) AS proofs(proof)
+          FROM jsonb_array_elements(refund_recovery_evidence || ${JSON.stringify(documents)}::jsonb) AS proofs(proof)
         ) ELSE refund_recovery_evidence END
       WHERE tenant_id = ${lease.tenantId}::uuid AND id = ${lease.id}::uuid AND event_type = 'refund'
         AND aggregate_id = ${lease.aggregateId}::uuid AND target = ${lease.target}

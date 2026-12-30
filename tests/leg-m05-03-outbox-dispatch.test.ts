@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
 import {
-  PayoutOutboxDispatcher, type ObservedRefundRecovery, type PayoutDispatchCommand, type PayoutDispatchLease, type PayoutDispatchResult, type PayoutDispatchStore,
+  PayoutOutboxDispatcher, type ConfirmedRefundRecovery, type ObservedRefundRecovery, type PayoutDispatchCommand,
+  type PayoutDispatchLease, type PayoutDispatchResult, type PayoutDispatchStore,
 } from "../src/modules/payouts/payout-outbox.dispatcher.js";
 import type { RecoveryPart, SplitPart, SplitPaymentProviderPort } from "../src/modules/subscription-billing/providers/payment/split-payment-provider.port.js";
 import { PAYOUT_REFUND_RECOVERY_SEEN, PAYOUT_SEND_NOT_STARTED, PAYOUT_SEND_OUTCOME_UNKNOWN } from "../src/modules/payouts/payout-outbox.types.js";
@@ -331,6 +332,47 @@ test("G1 · recusa de toda a devolução encerra após duas consultas, sem reenv
   assert.equal(await dispatcher.dispatchOne("org"), "FAILED");
   assert.deepEqual(results.map(({ status }) => status), ["PENDING", "FAILED"]);
   assert.equal(sends, 0);
+});
+
+test("DIN-02 · confirmação integral sobrevive à perda da concessão e à reconsulta indisponível", async () => {
+  type Proof = Extract<PayoutDispatchResult, { status: "SENT" }>["evidence"];
+  const { dispatcher, port, store, results } = fixture(refund, true, 7);
+  let saved: Proof | undefined;
+  let reads = 0;
+  port.getRefundStatus = async () => {
+    reads++;
+    if (reads === 1) return recovered;
+    throw new Error("Reconsulta indisponível");
+  };
+  const end = store.endRefundObservation;
+  store.endRefundObservation = async (lease, evidence, confirmed?: ConfirmedRefundRecovery) => {
+    await end(lease, evidence);
+    saved = confirmed?.confirmedParts;
+  };
+  const read = store.readCommand;
+  store.readCommand = async (lease) => {
+    const command = await read(lease);
+    return command?.kind === "refund" ? { ...command, confirmedRecovery: saved } : command;
+  };
+  const finish = store.finish;
+  let lost = true;
+  store.finish = async (lease, _command, result, now) => {
+    if (lost) {
+      lost = false;
+      return false;
+    }
+    return finish(lease, refund, result, now);
+  };
+
+  assert.equal(await dispatcher.dispatchOne("org"), "LEASE_LOST");
+  assert.equal(await dispatcher.dispatchOne("org"), "SENT");
+  assert.equal(reads, 1);
+  assert.deepEqual(results, [{ status: "SENT", evidence: recovered.map((part, index) => ({
+    role: part.role,
+    amountCents: part.amountCents,
+    referenceHash: createHash("sha256").update(part.recoveryRef!).digest("hex"),
+    partKeys: refund.debits[index]!.partIds.map((id) => `payout-refund-part:${id}`),
+  })) }]);
 });
 
 test("G1 · falha local após confirmação agenda reconsulta e preserva um lançamento", async () => {
