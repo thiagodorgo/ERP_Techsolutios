@@ -1212,6 +1212,15 @@
   "GET /api/v1/reports/notification-edicts/print": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/reports/payment-receipts": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/payment-receipts/export": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/reports/payment-receipts/exports/:exportJobId": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/reports/process-movements": {
     "classe": "SEM-DADO-DE-OS"
   },

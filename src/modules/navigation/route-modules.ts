@@ -201,6 +201,7 @@ export const ROUTE_MODULE_OVERRIDES: readonly RouteOverride[] = [
   { pattern: "/reports/stock", modules: ["finance"] },
   { pattern: "/reports/billing", modules: ["finance"] },
   { pattern: "/reports/monthly-authority-information", modules: ["finance"] },
+  { pattern: "/reports/payment-receipts", modules: ["finance"] },
   // B-LEG-M13-05a — edital mensal (leitura pura, sem money): operação de Pátios, como os relatórios de
   // movimentação/remoção acima. O /print é o mesmo conjunto-fonte, então o mesmo padrão cobre as duas rotas.
   { pattern: "/reports/notification-edicts", modules: ["patios"] },

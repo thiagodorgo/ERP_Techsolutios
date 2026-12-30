@@ -1051,6 +1051,22 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /reports/monthly-authority-information/export",
     "GET /reports/monthly-authority-information/exports/:exportJobId",
   ]),
+  // Recebimentos por destinatário (B-LEG-M13-05c): só as partes dos pátios que a pessoa alcança.
+  ...area({
+    area: "relatorios-do-patio", class: "SEPARA", owner: null,
+    reach: ["reports:money:read", "reports:read"],
+    evidence: "tests/leg-m13-05-payment-receipts-db.test.ts",
+  }, [
+    "GET /reports/payment-receipts",
+  ]),
+  ...area({
+    area: "relatorios-do-patio", class: "SEPARA", owner: null,
+    reach: ["reports:export", "reports:money:read", "reports:read"],
+    evidence: "tests/leg-m13-05-payment-receipts.test.ts",
+  }, [
+    "GET /reports/payment-receipts/export",
+    "GET /reports/payment-receipts/exports/:exportJobId",
+  ]),
   ...area({
     area: "relatorios-do-patio", class: "SEPARA", owner: null,
     reach: ["impound:notice_edict", "reports:export", "reports:read"],

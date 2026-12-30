@@ -1,0 +1,67 @@
+import { buildXlsx, csvCell } from "./report.export.js";
+import type { PaymentReceiptFilters, PaymentReceiptItem, PaymentReceiptReport, PaymentReceiptStatus } from "./payment-receipts.types.js";
+import type { ReportExportFile, ReportExportFormat } from "./report.types.js";
+
+const STATUS_LABELS: Readonly<Record<PaymentReceiptStatus, string>> = {
+  TO_PAY: "A repassar",
+  SENT: "Enviado, sem confirmação",
+  RECEIVED: "Recebido",
+  RETAINED: "Retido",
+  RELEASED: "Liberado, sem confirmação",
+  REFUNDED: "Devolvido",
+  PLATFORM_MARGIN: "Margem da plataforma",
+};
+const PART_LABELS: Readonly<Record<PaymentReceiptItem["partKind"], string>> = {
+  RULE: "Parte do pátio", RESIDUAL: "Parte da organização", PLATFORM_MARGIN: "Margem da plataforma", HOLD: "Valor retido",
+};
+const HOLD_LABELS = { NO_RULE: "Sem regra de repasse", PENDING_ACCOUNT: "Conta pendente", YARD_INACTIVE: "Pátio inativo" } as const;
+const METHOD_LABELS: Readonly<Record<string, string>> = { pix: "PIX", credit_card: "Cartão de crédito", debit_card: "Cartão de débito", boleto: "Boleto" };
+
+const COLUMNS: readonly (readonly [string, (item: PaymentReceiptItem) => string])[] = [
+  ["Emissão", (item) => item.issuedOn],
+  ["Pagamento", (item) => item.paidOn],
+  ["Placa", (item) => item.vehiclePlate ?? ""],
+  ["DRV", (item) => item.removalDocumentNumber ?? ""],
+  ["Filial", (item) => item.branchName ?? ""],
+  ["Pátio", (item) => item.yardName],
+  ["Destinatário", (item) => item.recipientName ?? "Sem destinatário"],
+  ["Parte", (item) => PART_LABELS[item.partKind]],
+  ["Forma", (item) => methodLabel(item.paymentMethod)],
+  ["Valor", (item) => item.amount],
+  ["Recebido", (item) => item.receivedAmount],
+  ["Pendente", (item) => item.pendingAmount],
+  ["Devolvido", (item) => item.refundedAmount],
+  ["Situação", (item) => STATUS_LABELS[item.status]],
+  ["Motivo da retenção", (item) => (item.holdReason ? HOLD_LABELS[item.holdReason] : "")],
+  ["Confirmado em", (item) => item.confirmedOn ?? ""],
+];
+
+function methodLabel(method: string | null): string {
+  return method === null ? "Não identificada" : METHOD_LABELS[method] ?? "Não identificada";
+}
+
+export function buildPaymentReceiptsExport(format: ReportExportFormat, report: PaymentReceiptReport, filters: PaymentReceiptFilters): ReportExportFile {
+  const { totals, heldPayments } = report;
+  const headers = COLUMNS.map(([label]) => label);
+  const line = (label: string, value: string) => headers.map((header, index) => (index === 0 ? label : header === "Valor" ? value : ""));
+  const rows = [
+    ...report.items.map((item) => COLUMNS.map(([, cell]) => cell(item))),
+    line("TOTAL", totals.amount),
+    line("Recebido", totals.received),
+    line("A repassar", totals.toPay),
+    line("Retido", totals.retained),
+    line("Devolvido", totals.refunded),
+    line("Margem da plataforma", totals.platformMargin),
+    line("Total cobrado", totals.gross),
+    line("Tarifa", totals.gatewayFee),
+    line("Imposto da nota", totals.invoiceTax),
+    line("Imposto municipal", totals.municipalTax),
+    line("Pago e ainda não distribuído", heldPayments.amount),
+  ];
+  const fileName = `recebimentos-${filters.from}-a-${filters.to}.${format}`;
+  if (format === "xlsx") {
+    return { body: buildXlsx(headers, rows), contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName, rowCount: report.items.length };
+  }
+  const csv = [headers, ...rows].map((row) => row.map(csvCell).join(";")).join("\r\n");
+  return { body: Buffer.from(`\ufeff${csv}`, "utf8"), contentType: "text/csv; charset=utf-8", fileName, rowCount: report.items.length };
+}

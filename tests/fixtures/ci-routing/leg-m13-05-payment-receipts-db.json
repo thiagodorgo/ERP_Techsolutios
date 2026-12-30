@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leg-m13-05-payment-receipts-db.test.ts",
+  "destination": "postgres",
+  "reason": "Lê o livro de repasses por SQL sob papel sem bypass de RLS, com as triggers do livro, três organizações e estornos no PostgreSQL."
+}

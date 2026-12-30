@@ -3226,6 +3226,20 @@ As respostas são allowlists: nunca incluem `tenant_id`, chave/caminho de storag
 
 `Branch.letterheadGeometry` aceita `letterhead_70x70_120x70` (default) ou `letterhead_270x99`.
 
+### Recebimentos e repasses por destinatário (M13-05)
+
+| Método | Rota | Acesso | Resposta |
+|---|---|---|---|
+| GET | `/api/v1/reports/payment-receipts` | `reports:read` e `reports:money:read` | Lista paginada com totais do conjunto filtrado. |
+| GET | `/api/v1/reports/payment-receipts/export` | Permissões da lista, mais `reports:export` e sessão ativa | CSV ou XLSX, ou 202 com job. |
+| GET | `/api/v1/reports/payment-receipts/exports/:exportJobId` | Permissões de exportação | Consulta ou baixa do job do solicitante. |
+
+`from` e `to` são obrigatórios (`AAAA-MM-DD`, inclusivos, até 366 dias) e valem para a **emissão da cobrança**, no fuso do pátio. Filtros opcionais: `yard_id`, `branch_id`, `recipient_id`, `method=pix|credit_card|debit_card|boleto` e `status=TO_PAY|SENT|RECEIVED|RETAINED|RELEASED|REFUNDED|PLATFORM_MARGIN`. Parâmetro desconhecido, inclusive de organização, retorna 400. O alcance por pátio vem do ator; pátio fora dele devolve lista vazia.
+
+Cada item é uma parte gravada no livro de repasses, sem recalcular regra, imposto ou tarifa. `RECEIVED` exige o crédito confirmado daquele destinatário. Valor retido é devido, nunca recebido. A margem da plataforma não tem confirmação individual no livro e por isso tem situação própria. Só pagamento quitado tem partes; cobrança cancelada ou pagamento devolvido por inteiro não entra, e o valor pago em parte aparece só em `heldPayments`. Nos totais, `amount = received + toPay + retained + refunded + platformMargin`; `gross`, `gatewayFee`, `invoiceTax` e `municipalTax` somam uma vez por pagamento.
+
+Sem `parties:read_personal`, o nome do sócio sai mascarado. Mais de uma moeda no recorte retorna 409 `mixed_currency`. A exportação responde 200 até 10.000 linhas e 202 acima desse limite; job de outro solicitante ou com alcance mudado retorna 404.
+
 ### Prestação mensal da autoridade (M13-05)
 
 | Método | Rota | Acesso | Resposta |
