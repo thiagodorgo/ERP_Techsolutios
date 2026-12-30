@@ -65,6 +65,7 @@ export const ROTAS = [
   ["3C", "estoque", "/inventory"],
   ["3C", "item", "/inventory/itm-1", { lista: false }],
   ["3C", "espera-legado", "/legacy-import/holds"],
+  ["3H", "conciliacao-legado", "/legacy-import/batches/lote-exemplo/reconciliation", { menuPath: "/legacy-import/batches/:batchId/reconciliation" }],
   ["3D", "liberacoes", "/patios/liberacoes"],
   ["3D", "patios", "/patios/patios"],
   ["3D", "patio-detalhe", "/patios/patios/yard-centro", { lista: false }],
@@ -82,6 +83,7 @@ export const ROTAS = [
   ["3H", "grupo", "/group", { cartoes: false }],
   ["3H", "dashboard", "/dashboard", { lista: false, pronto: "button.pat-kpi" }],
   ["3H", "ordens-servico", "/work-orders"],
+  ["3H", "orcamentos", "/operations/quotes"],
   ["3H", "nova-os", "/work-orders/new", { lista: false, cartoes: false }],
   ["3H", "detalhe-os", "/work-orders/wo-1", { lista: false, cartoes: false, menuPath: "/work-orders/:workOrderId" }],
   ["3D", "apresentacoes", "/patios/apresentacoes"],
@@ -149,6 +151,7 @@ function dubles(arquivo) {
 
 /** Resposta da API dublada: (rota, caminho) -> corpo. */
 function montarApi() {
+  const orcamentos = dubles("b-orcamento-completo.test.tsx");
   const a = dubles("padrao-ondas-onda1a.smoke.test.tsx");
   const ab = dubles("padrao-ondas-onda1ab.smoke.test.tsx");
   const b = dubles("padrao-ondas-onda1b.smoke.test.tsx");
@@ -218,6 +221,12 @@ function montarApi() {
   return (nome, caminho, params = new URLSearchParams()) => {
     const [, recurso, id] = caminho.split("/");
     switch (recurso) {
+      case "service-quotes": {
+        if (caminho.endsWith("/items")) return data([]);
+        const base = { ...orcamentos.COMPLETE, serviceCatalogId: extr.SERVICES[0].id, yardId: b.yards[0].id };
+        const rows = [base, { ...base, id: "orc-2", number: "ORC-8", status: "void" }];
+        return id ? data(rows.find((item) => item.id === id) ?? base) : lista(rows);
+      }
       case "impound-inspection-review": return vistorias.RESPONSE;
       case "authority-removals": return nome !== "pedidos-autoridade"
         ? { data: caminho === "/authority-removals" ? chamados : {}, pagination: lista(chamados).pagination }
@@ -338,15 +347,24 @@ function montarApi() {
         return id ? data(um(est.itens, id)) : lista(est.itens);
       case "stock-movements": return lista(est.movimentos);
       case "cycle-counts": return id ? data({ ...est.contagens[0], entries: [] }) : lista(est.contagens);
-      case "legacy-import": return data(espera);
+      case "legacy-import":
+        if (caminho.endsWith("/reconciliation")) return data({
+          version: "m04_reconciliation@1", status: "ready", generatedAt: AT,
+          retentions: [{ reason: "par_incompleto", count: 2 }],
+          dimensions: {
+            parity: { data: { fields: [{ missingEvidence: false, differences: 0 }], entries: [{ missingEvidence: false, differences: 0 }] } },
+            money: { data: { sourceEffects: 2, differences: 0, totals: [{ group: JSON.stringify(["receivable", "2026-06", "open", "BRL", "title"]), sourceCount: 2, targetCount: 2, sourceCents: "25000", targetCents: "25000", differenceCents: "0" }] } },
+          },
+        });
+        return data(espera);
       case "operations":
         if (caminho.startsWith("/operations/work-orders-timeseries")) return data({ from: dashboard.SERIES_POINTS[0].date, to: dashboard.SERIES_POINTS.at(-1).date, points: dashboard.SERIES_POINTS });
         if (caminho.startsWith("/operations/dispatches/")) return data({ ...um(desp.DISPATCHES, caminho.split("/")[3]), timeline: [] });
         if (caminho === "/operations/dispatches") return lista(desp.DISPATCHES);
         return { items: [] };
-      case "work-orders": return id
-        ? caminho.endsWith("/timeline") ? data([]) : data(os.actionBarWorkOrder)
-        : lista(desp.WORK_ORDERS);
+      case "work-orders":
+        if (caminho === "/work-orders/options/yards") return data({ yards: b.yards.map(({ id, name }) => ({ id, name })) });
+        return id ? caminho.endsWith("/timeline") ? data([]) : data(os.actionBarWorkOrder) : lista(desp.WORK_ORDERS);
       case "dashboard": return data(dashboard.SUMMARY_DTO);
       case "field-locations": return lista(locais);
       case "platform":
@@ -581,6 +599,46 @@ async function main(filtros) {
               for (const pane of document.querySelectorAll(".ps-conteudo__rolagem, .ps-conteudo")) pane.scrollTop = 0;
             });
             await page.screenshot({ path: path.join(process.env.CAPTURAS, `${fatia}-${nome}-${janela[0]}x${janela[1]}.png`) });
+          }
+        }
+        if (nome === "conciliacao-legado") {
+          for (const [width, height] of [[1440, 900], [924, 540]]) {
+            await page.setViewportSize({ width, height });
+            const tabela = page.locator(".conciliacao-carga__titulo-valores + .conciliacao-carga__tabela");
+            const linha = tabela.locator(".pat-ab-row").first();
+            if (await linha.getAttribute("aria-expanded") !== "true") await linha.click();
+            const detalhe = tabela.locator(".pat-ab-detail-row");
+            await detalhe.waitFor();
+            await detalhe.scrollIntoViewIfNeeded();
+            const texto = await detalhe.innerText();
+            const rotulos = texto.replace(/\s+/g, " ").toLocaleLowerCase("pt-BR");
+            const valores = (texto.match(/250,00/g) ?? []).length;
+            console.log(`Conciliação ${width}x${height}: ${JSON.stringify({ texto, valores })}`);
+            if (!rotulos.includes("sistema antigo") || !rotulos.includes("neste sistema") || valores !== 2) {
+              falha(`${width}x${height}`, `os dois valores comparados precisam continuar no detalhe: ${texto.replace(/\s+/g, " ")}`);
+            }
+            if (process.env.CAPTURAS) await page.screenshot({ path: path.join(process.env.CAPTURAS, `${fatia}-${nome}-valores-${width}x${height}.png`) });
+          }
+        }
+        if (nome === "orcamentos") {
+          await page.getByRole("button", { name: "Novo orçamento", exact: true }).click();
+          const dialogo = page.getByRole("dialog");
+          await dialogo.waitFor();
+          for (const [width, height] of [[1440, 900], [924, 540]]) {
+            await page.setViewportSize({ width, height });
+            const problemas = await dialogo.evaluate((el) => {
+              const caixa = el.getBoundingClientRect();
+              const formulario = el.querySelector("form");
+              const botoes = [...el.querySelectorAll("button.ui-button")];
+              return [
+                ...(caixa.width < caixa.height ? ["janela de orçamento sem paisagem"] : []),
+                ...(caixa.left < 0 || caixa.right > innerWidth + 1 ? ["janela de orçamento passa da tela"] : []),
+                ...(formulario && formulario.scrollWidth > formulario.clientWidth + 1 ? ["formulário de orçamento rola de lado"] : []),
+                ...botoes.filter((button) => button.getBoundingClientRect().height < 43.5).map((button) => `ação do orçamento abaixo de 44 px: ${button.textContent.trim()}`),
+              ];
+            });
+            for (const problema of problemas) falha(`${width}x${height}`, problema);
+            if (process.env.CAPTURAS) await page.screenshot({ path: path.join(process.env.CAPTURAS, `${fatia}-${nome}-cadastro-${width}x${height}.png`) });
           }
         }
         if (nome === "notificacoes" || nome === "central") {

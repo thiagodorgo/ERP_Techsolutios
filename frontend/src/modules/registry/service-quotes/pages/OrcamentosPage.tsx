@@ -39,8 +39,8 @@ type QuoteStatusFilter = "all" | ServiceQuoteStatus;
 
 // Situação: os cartões filtram por ela.
 const STATUS_FILTER_LABEL: Record<ServiceQuoteStatus, string> = { draft: "Rascunho", approved: "Aprovados", rejected: "Recusados", void: "Anulados" };
-// Na tela estreita a lista fica com serviço, cliente, total e situação; o resto está no detalhe.
-const SECONDARY_COLUMNS = new Set(["workOrderId", "vehiclePlate"]);
+// Na tela estreita a lista fica com serviço, total e situação; as demais propriedades continuam no detalhe.
+const SECONDARY_COLUMNS = new Set(["workOrderId", "vehiclePlate", "customerId"]);
 const MAX_SERVICE_BARS = 6;
 // O cartão ligado fica marcado à vista (a biblioteca só publica `aria-pressed`).
 const PRESSED_BORDER = "var(--color-status-info)";
@@ -260,7 +260,7 @@ export function OrcamentosPage() {
       key: "frozenTotal",
       header: "Total",
       sortable: true,
-      width: 140,
+      width: narrow ? 110 : 140,
       align: "right",
       tabular: true,
       sortValue: (quote) => quote.frozenTotal,
@@ -270,11 +270,11 @@ export function OrcamentosPage() {
       key: "status",
       header: "Situação",
       sortable: true,
-      width: 220,
+      width: narrow ? 150 : 220,
       sortValue: (quote) => getServiceQuoteStatusLabel(quote.status),
       render: (quote) => (
         <span className="ondas-orcamentos-4" >
-          {isIncomplete(quote) ? <><Chip tone="warning">Faltam dados</Chip> </> : null}
+          {!narrow && isIncomplete(quote) ? <><Chip tone="warning">Faltam dados</Chip> </> : null}
           <Chip tone={getServiceQuoteStatusTone(quote.status)}>{getServiceQuoteStatusLabel(quote.status)}</Chip>
         </span>
       ),

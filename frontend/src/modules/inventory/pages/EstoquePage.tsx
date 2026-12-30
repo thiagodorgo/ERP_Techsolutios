@@ -447,11 +447,11 @@ function EstoquePageForContext() {
       {/* F7b — confirmação do recálculo ABC (reescreve todas as classes) */}
       {abcConfirmOpen ? (
         <Modal title="Recalcular classes ABC" open onClose={() => (abcBusy ? undefined : setAbcConfirmOpen(false))}>
-          <p style={{ fontSize: 13.5, color: "var(--text-secondary)", lineHeight: 1.5 }}>
+          <p className="pat-inventory-style-060a0482">
             O recálculo reordena os itens por <strong>valor de consumo dos últimos 12 meses</strong> (curva de Pareto) e{" "}
             <strong>reescreve a classe ABC de todos os itens</strong> desta organização. Esta ação substitui as classes atuais.
           </p>
-          <footer style={{ display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" }}>
+          <footer className="pat-inventory-style-a39c4531">
             <Button type="button" variant="ghost" onClick={() => setAbcConfirmOpen(false)} disabled={abcBusy}>
               Cancelar
             </Button>

@@ -56,10 +56,6 @@
       "vazio",
       "erro"
     ],
-    "/cadastros/classificacoes-financeiras": [
-      "estado-antigo",
-      "estilo-local"
-    ],
     "/relatorios/estoque": [
       "estilo-local"
     ],
@@ -113,7 +109,6 @@
     "/platform/tenants": 2,
     "/platform/tenants/:tenantId": 4,
     "/platform/billing": 1,
-    "/cadastros/classificacoes-financeiras": 4,
     "/relatorios/estoque": 5,
     "/relatorios/faturamento": 6,
     "/relatorios/financeiro": 5,

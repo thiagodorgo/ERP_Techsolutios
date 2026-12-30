@@ -7,9 +7,6 @@
     "--color-primary": [
       "frontend/src/styles/app.css"
     ],
-    "--radius-full": [
-      "frontend/src/modules/registry/financial-classifications/pages/FinancialClassificationsPage.tsx"
-    ],
     "--radius-md": [
       "frontend/src/components/dense-list/ColumnSelector.tsx",
       "frontend/src/styles/app.css"

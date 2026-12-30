@@ -5,6 +5,7 @@ import { Link, useParams } from "react-router-dom";
 import { DenseTable, type DenseColumn } from "../../../components/dense-list";
 import { DetailProp, KpiStatCard, PageHeader, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
 import { Skeleton } from "../../../components/ui";
+import { useCompactOperationalTable } from "../../../hooks/useCompactOperationalTable";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { formatErpInstant } from "../legacy-archive.labels";
 import {
@@ -160,6 +161,7 @@ function ReportDetails({ report, canReadFinancial, canSeeHolds }: {
   readonly canReadFinancial: boolean;
   readonly canSeeHolds: boolean;
 }) {
+  const compact = useCompactOperationalTable();
   const [filter, setFilter] = useState<ReportFilter | null>(null);
   const [status, setStatus] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -262,7 +264,7 @@ function ReportDetails({ report, canReadFinancial, canSeeHolds }: {
             <h2 className="conciliacao-carga__titulo-valores">Valores comparados</h2>
             {money.totals.length ? (
               <div className="conciliacao-carga__tabela">
-                <DenseTable columns={MONEY_COLUMNS} rows={money.totals} keyForRow={({ group }) => group} sort={null} onSort={() => {}}
+                <DenseTable columns={compact ? MONEY_COLUMNS.filter(({ key }) => key === "group" || key === "difference") : MONEY_COLUMNS} rows={money.totals} keyForRow={({ group }) => group} sort={null} onSort={() => {}}
                   expandedKey={expanded} onRowClick={({ group }) => toggleDetail(group)}
                   cellTitle={({ group }, key) => key === "group" ? moneyGroup(group).label : undefined}
                   renderDetail={({ group, sourceCount, targetCount, sourceCents, targetCents, differenceCents }) => {

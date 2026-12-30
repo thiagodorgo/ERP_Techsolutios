@@ -54,7 +54,7 @@ export function FinancialClassificationModal({ type, item, items, context, onClo
           <span>Descrição</span>
           <textarea className="ui-input" rows={3} maxLength={500} value={description} onChange={(event) => setDescription(event.target.value)} />
         </label>
-        <footer style={{ display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" }}>
+        <footer className="pat-financial-classifications-style-a39c4531">
           <Button type="button" variant="ghost" disabled={saving} onClick={onClose}>Cancelar</Button>
           <Button type="submit" disabled={saving}>{saving ? "Salvando…" : "Salvar"}</Button>
         </footer>
