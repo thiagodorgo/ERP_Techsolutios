@@ -3822,6 +3822,21 @@ Quando falta taxa para algum recebimento de um grupo, sua estimativa vem como `n
 linhas trazem `charged: false`. Quando disponível, `yardName` acompanha a identificação do pátio.
 A leitura não cria cobrança nem dívida.
 
+`data.scopeTotals` fornece os totais monetários prontos para os filtros da tela. Cada item tem
+`month` (`YYYY-MM` ou `null` para todas as competências), `yardId` (ou `null` para todos os pátios
+autorizados), `receivedCents` e `estimatedMarginCents`. A estimativa fica `null` se faltar taxa em
+qualquer linha do recorte. O servidor recompõe os totais após aplicar o alcance de pátios e omite
+`scopeTotals` quando a pessoa não tem `reports:money:read`. O cliente seleciona o item correspondente
+ao filtro e não soma valores. Sem agregado recebido, mostra valor indisponível.
+
+`data.emptyScopeTotal` contém os totais zero para uma combinação de filtros sem recebimentos
+por fora. Ausência de percentual em um recorte com pagamentos continua sendo `null`.
+`data.directScopeTotals` consolida separadamente os recibos Stripe pelo mesmo par `month`/`yardId`,
+com `null` para todas as competências/pátios autorizados. Cada item tem `originalMarginCents`,
+`netMarginCents` (original mais ajustes), `receivedMarginCents`, `pendingMarginCents` (em conciliação)
+e `disputedMarginCents` (em contestação). O servidor recompõe esses totais após restringir os pátios.
+Sem `reports:money:read`, ambos os campos são omitidos, assim como os demais valores.
+
 Nos mesmos endpoints, `data.directRows` é a lista de cobranças diretas Stripe vinculadas a um
 recibo aplicado, sujeita ao mesmo recorte por organização e pátio. Na rota `/me`, sem
 `reports:money:read`, o campo é omitido. As linhas de `directRows` não entram nos totais do relatório

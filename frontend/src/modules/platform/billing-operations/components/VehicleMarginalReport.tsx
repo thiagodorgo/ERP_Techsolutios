@@ -49,9 +49,8 @@ export function VehicleMarginalReport({ report, organization, showValues, toolba
   const rows = matching.filter((row) => filter === "all" || (row.estimatedMarginCents != null) === (filter === "estimated"))
     .sort((a, b) => b.month.localeCompare(a.month) || (a.yardName ?? "").localeCompare(b.yardName ?? "", "pt-BR"));
   const totalCount = matching.reduce((total, row) => total + row.count, 0);
-  const totalReceived = matching.reduce((total, row) => total + (row.receivedCents ?? 0), 0);
-  const estimated = matching.every((row) => row.estimatedMarginCents != null)
-    ? matching.reduce((total, row) => total + (row.estimatedMarginCents ?? 0), 0) : null;
+  const scopeTotal = report.scopeTotals?.find(total => total.month === (month || null) && total.yardId === (yard || null)) ?? report.emptyScopeTotal;
+  const directTotal = report.directScopeTotals?.find(total => total.month === (month || null) && total.yardId === (yard || null));
   const columns: DenseColumn<VehicleMarginReportRow>[] = useMemo(() => [
     { key: "month", header: "Competência", render: (row) => monthLabel(row.month), width: "18%" },
     { key: "yard", header: "Pátio", render: (row) => row.yardName ?? "—", width: showValues ? "26%" : "54%" },
@@ -70,8 +69,8 @@ export function VehicleMarginalReport({ report, organization, showValues, toolba
       <div className="pat-kpi-row pat-kpi-row--4">
         <KpiStatCard label="Pagamentos por fora" value={countText(totalCount)} pressed={filter === "all"} onClick={() => setFilter("all")} />
         {showValues ? <>
-          <KpiStatCard label="Recebido por fora" value={money(totalReceived)} pressed={filter === "all"} onClick={() => setFilter("all")} />
-          <KpiStatCard label="Margem estimada" value={money(estimated)} hint="Não cobrada" pressed={filter === "estimated"}
+          <KpiStatCard label="Recebido por fora" value={money(scopeTotal?.receivedCents)} pressed={filter === "all"} onClick={() => setFilter("all")} />
+          <KpiStatCard label="Margem estimada" value={money(scopeTotal?.estimatedMarginCents)} hint="Não cobrada" pressed={filter === "estimated"}
             onClick={() => setFilter(filter === "estimated" ? "all" : "estimated")} />
           <KpiStatCard label="Sem percentual" value={countText(matching.filter((row) => row.estimatedMarginCents == null).reduce((sum, row) => sum + row.count, 0))}
             pressed={filter === "unestimated"} onClick={() => setFilter(filter === "unestimated" ? "all" : "unestimated")} />
@@ -117,6 +116,13 @@ export function VehicleMarginalReport({ report, organization, showValues, toolba
       </div>
       {filteredDirect.length ? <div className="cb-panel vehicle-margin-stripe">
         <div className="cb-panel__toolbar"><h2 className="cb-card__title">Margem Stripe</h2></div>
+        {directTotal ? <div className="pat-kpi-row pat-kpi-row--auto">
+          <KpiStatCard label="Margem original" value={money(directTotal.originalMarginCents)} />
+          <KpiStatCard label="Margem líquida" value={money(directTotal.netMarginCents)} />
+          <KpiStatCard label="Margem recebida" value={money(directTotal.receivedMarginCents)} />
+          <KpiStatCard label="Em conciliação" value={money(directTotal.pendingMarginCents)} />
+          <KpiStatCard label="Em contestação" value={money(directTotal.disputedMarginCents)} />
+        </div> : null}
         <DenseTable columns={directColumns()} rows={filteredDirect} keyForRow={row => row.receiptRef} sort={null} onSort={() => {}}
           expandedKey={expandedDirect} onRowClick={row => setExpandedDirect(expandedDirect === row.receiptRef ? null : row.receiptRef)}
           renderDetail={row => <dl className="pat-ab-detail-grid">
