@@ -4658,5 +4658,13 @@
  "ROTA GET /api/v1/auction-receipt-imports/:importId": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
+ },
+ "ROTA GET /api/v1/impound-processes/:processId/auction/accounting": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/impound-processes/:processId/auction/accounting": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
  }
 }

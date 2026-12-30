@@ -1,3 +1,5 @@
+import { createDefaultAuctionAccountingService } from "./auction-accounting.service.js";
+import type { ChargeActorContext } from "../charging/charge.types.js";
 import { Router, type NextFunction, type Request, type Response } from "express";
 
 import { env } from "../../config/env.js";
@@ -73,6 +75,25 @@ export function createAuctionRouter(
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
+
+  const accountingActor = (request: Request): ChargeActorContext => {
+    const actor = requireTenantContext(request);
+    if (!actor.userId) throw new AuctionError(403, "AUCTION_PERMISSION_DENIED", "permission_required", "Identifique o responsavel pela prestacao.");
+    return { tenantId: actor.tenantId, userId: actor.userId, roles: actor.roles ?? [], permissions: actor.permissions ?? [] };
+  };
+  const accountingRead = requirePermission("charging:read"), accountingMoney = requirePermission("charging:settle");
+  router.get("/impound-processes/:processId/auction/accounting", requirePermission(AUCTION_PERMISSIONS.read), accountingRead, accountingMoney,
+    handleAsyncRoute(async (request, response) => {
+      const data = await (await createDefaultAuctionAccountingService()).get(accountingActor(request), readRouteParam(request.params.processId));
+      response.setHeader("Cache-Control", "private, no-store");
+      sendResult(response, { body: { data } });
+    }));
+  router.post("/impound-processes/:processId/auction/accounting", requirePermission(AUCTION_PERMISSIONS.read), requirePermission(AUCTION_PERMISSIONS.transition), accountingRead, accountingMoney,
+    handleAsyncRoute(async (request, response) => {
+      const result = await (await createDefaultAuctionAccountingService()).receive(accountingActor(request), readRouteParam(request.params.processId), request.body ?? {});
+      response.setHeader("Cache-Control", "private, no-store");
+      sendResult(response, { status: result.created ? 201 : 200, body: { data: result.receipt } });
+    }));
 
   const receiptPermission = requirePermission("impound:notify");
   const receiptRead = requirePermission(AUCTION_PERMISSIONS.read);

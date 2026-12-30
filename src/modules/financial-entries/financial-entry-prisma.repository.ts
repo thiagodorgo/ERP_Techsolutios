@@ -305,7 +305,9 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
       where: { tenant_id: tenantId, entry_id: entryId },
       select: { id: true },
     });
-    return onlineEvent !== null;
+    if (onlineEvent !== null) return true;
+    const accounting = await this.client.$queryRaw<Array<{ id: string }>>`SELECT id FROM auction_accounting_receipts WHERE tenant_id=${tenantId}::uuid AND entry_id=${entryId}::uuid LIMIT 1`;
+    return accounting.length > 0;
   }
 
   // B-O6R-02 F4 — SELECT ... FOR UPDATE do lançamento (na transação corrente): o 2º estorno do mesmo

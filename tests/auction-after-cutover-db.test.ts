@@ -63,7 +63,7 @@ if (!process.env.DATABASE_URL) {
       assert.equal(first.status, 201, JSON.stringify(first.body));
       const roleBefore = await db.processPartyRole.findMany({ where: { tenant_id: tenant.id, process_id: process.id }, orderBy: { id: "asc" } });
       const originalCreate = PrismaProcessPartyRoleRepository.prototype.create;
-      PrismaProcessPartyRoleRepository.prototype.create = async function (input) { if (input.processId === process.id) throw new Error("falha sintética na gravação do papel"); return originalCreate.call(this, input); };
+      PrismaProcessPartyRoleRepository.prototype.create = async function (input) { if (input.processId === process.id) throw Object.assign(new Error("falha sintética na gravação do papel"), { code: "ECONNRESET" }); return originalCreate.call(this, input); };
       try { assert.equal((await post(winnerPath, { winner_party_id: secondParty.id, reason: "Correção do retorno" })).status, 500); }
       finally { PrismaProcessPartyRoleRepository.prototype.create = originalCreate; }
       assert.deepEqual(await db.processPartyRole.findMany({ where: { tenant_id: tenant.id, process_id: process.id }, orderBy: { id: "asc" } }), roleBefore);

@@ -1063,5 +1063,7 @@
  "PUT /api/v1/provider-connections/:connectionId/credentials": "NUCLEO",
  "PUT /api/v1/tenant-settings/:key": "NUCLEO",
  "PUT /api/v1/users/:userId/access-scope": "NUCLEO",
- "PUT /api/v1/users/:userId/organization-view": "NUCLEO"
+ "PUT /api/v1/users/:userId/organization-view": "NUCLEO",
+  "GET /api/v1/impound-processes/:processId/auction/accounting": "{patios}",
+  "POST /api/v1/impound-processes/:processId/auction/accounting": "{patios}"
 }

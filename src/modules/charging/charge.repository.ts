@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { prepareAuctionPaymentCredits } from "./charge.payment-credit.js";
+import { getMemoryAuctionAccountingStoreForTests } from "../auction/auction-accounting.memory.js";
 
 import { getMemoryBranchRepositoryForTests } from "../branches/branch.service.js";
 import { getMemoryFinancialAccountRepositoryForTests } from "../financial-accounts/financial-account.service.js";
@@ -197,11 +199,13 @@ export function buildSettlementEventPayload(
   settledTotal: string,
   chargeIds: readonly string[],
   origin?: SettleProcessInput["origin"],
+  accountingReceiptId?: string,
 ): CanonicalValue {
   return {
     event: "SETTLEMENT",
     ...(origin ? { origin } : {}),
-    settledTotal,
+    ...(accountingReceiptId ? { accountingReceiptId } : {}),
+    ...(origin === "auctioneer" ? {} : { settledTotal }),
     chargeIds: [...chargeIds].sort(),
   };
 }
@@ -453,6 +457,13 @@ export function chargePayableCents(line: ProcessCharge, book: readonly ProcessCh
   return Math.max(0, dailyNetCents(line.id, book, line.currency));
 }
 
+export function chargeUnpaidCents(line: ProcessCharge, book: readonly ProcessCharge[]): number {
+  return line.settledAt ? 0 : Math.max(0, chargePayableCents(line, book) - moneyToCents(line.paidAmount ?? "0.00"));
+}
+export function chargePaidCents(line: ProcessCharge, book: readonly ProcessCharge[]): number {
+  return chargePayableCents(line, book) - chargeUnpaidCents(line, book);
+}
+
 /** Total do livro no recibo da quitação: a soma das linhas, sem deixar o excedente de um desconto abater outro encargo. */
 export function settledLedgerCents(book: readonly ProcessCharge[]): number {
   return book.reduce((sum, line) => {
@@ -469,7 +480,7 @@ export function summarizeOpenCharges(book: readonly ProcessCharge[], excludedIds
     if (!isExigibleCharge(line)) continue;
     exigibleCount++;
     if (line.settledAt !== undefined || excludedIds?.has(line.id)) continue;
-    const cents = chargePayableCents(line, book);
+    const cents = chargeUnpaidCents(line, book);
     if (cents === 0) continue;
     openCharges.push({ charge: line, amountCents: cents });
     dueCents += cents;
@@ -911,7 +922,13 @@ export class InMemoryChargeRepository implements ChargeRepository {
     if (!process) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
-    assertSettlementBeforeAuctionList(process.status);
+    if (input.origin !== "auctioneer") assertSettlementBeforeAuctionList(process.status);
+    const creditBook = this.charges.filter((row) => row.tenantId === input.tenantId && row.processId === input.processId);
+    const paymentUpdates = prepareAuctionPaymentCredits(input, creditBook, process.status, (row) => isExigibleCharge(row) ? chargePayableCents(row, creditBook) : 0);
+    for (const update of paymentUpdates) {
+      const index = this.charges.findIndex((row) => row.tenantId === input.tenantId && row.processId === input.processId && row.id === update.chargeId);
+      this.charges[index] = { ...this.charges[index], paidAmount: update.after, updatedAt: new Date(), updatedBy: input.actorId };
+    }
     // (1) RECONCILIAÇÃO POR VALOR (M1): p/ cada DAILY sobre-acumulada posta o RESÍDUO que zera o LÍQUIDO
     // (=−líquido, computado do ledger ATUAL). Idempotente POR VALOR: líquido já 0 ⇒ nada a postar (nunca estorna
     // 2×); um −0,01 pré-existente ⇒ posta só o que falta; nunca sobre/sub-estorna. Estorna só as sobre-acumuladas.
@@ -958,13 +975,13 @@ export class InMemoryChargeRepository implements ChargeRepository {
       this.charges.filter((c) => c.tenantId === input.tenantId && c.processId === input.processId),
     ));
     // (4) SETTLEMENT na cadeia hash — só se HOUVE ato (idempotência: re-run sem pendência não duplica evento).
-    if (chargeIds.length > 0 || estornoCount > 0) {
+    if (chargeIds.length > 0 || estornoCount > 0 || paymentUpdates.length > 0) {
       await this.impound.appendEvent({
         tenantId: input.tenantId,
         processId: input.processId,
         event: {
           type: "SETTLEMENT",
-          payload: buildSettlementEventPayload(settledTotal, chargeIds, input.origin),
+          payload: buildSettlementEventPayload(settledTotal, chargeIds, input.origin, input.accountingReceiptId),
           occurredAt: input.occurredAt,
           actorId: input.actorId,
         },
@@ -1672,6 +1689,7 @@ export function createMemorySettlementUnitRunner(
       const run = () => uow.run(tenantId, async (fin) => {
         const posted = new Set<string>();
         const restorePaidStops = charges.snapshotPaidStops(tenantId);
+        const restoreAuctionAccounting = getMemoryAuctionAccountingStoreForTests().snapshot(tenantId);
         let restoreReturn: (() => void) | undefined;
         const restoreOnline = onlineMoney.snapshot(tenantId);
         const restoreOnlineActs = settlements instanceof InMemoryManualSettlementStore ? settlements.captureOnlineActs(tenantId) : undefined;
@@ -1747,6 +1765,15 @@ export function createMemorySettlementUnitRunner(
           return { yardFinancialAccountId: yard?.financialAccountId ?? null };
         }
         const execute = () => work({
+          async assertAuctionAccountingScope(actor, process) {
+            const [{ resolveActorAccessScope, canAccessRequiredYard }, { getMemoryUserAccessScopeStoreForTests }] = await Promise.all([
+              import("../core-saas/access-scope/user-access-scope.js"), import("../core-saas/services/user-access-scope.service.js"),
+            ]);
+            const scope = await resolveActorAccessScope(getMemoryUserAccessScopeStoreForTests(), actor);
+            if (!canAccessRequiredYard(scope, process.yardId)) throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Processo nao encontrado.");
+            return lockProcessYard(process);
+          },
+          auctionAccounting: getMemoryAuctionAccountingStoreForTests(),
           observeManualCutover: () => charges.observeManualCutover(tenantId),
           fin,
           onlineMoney,
@@ -1839,6 +1866,7 @@ export function createMemorySettlementUnitRunner(
         } catch (error) {
           // Restore the online effects before the financial unit gives up the tenant mutex.
           for (const undo of onlineUndo.reverse()) undo();
+          restoreAuctionAccounting();
           restoreOnlineActs?.();
           restoreOnline();
           charges.discardUnitCharges(posted);

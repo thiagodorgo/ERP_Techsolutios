@@ -1477,6 +1477,25 @@
     }
   },
   "internos": {
+    "auctionAccountingReceipt": {
+      "classe": "INTERNO",
+      "exige": [
+        "client_action_id",
+        "statement_reference",
+        "received_cents"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auction-accounting.service.ts",
+        "funcao": "receive"
+      },
+      "tela": "frontend/src/modules/patios/auction/components/AuctionAccountingPanel.tsx",
+      "teste": "tests/auction-accounting.test.ts",
+      "rotas": [
+        "POST /api/v1/impound-processes/:processId/auction/accounting"
+      ],
+      "falta": null,
+      "motivo": "Registra o repasse do leiloeiro contra a divida de um processo ja vendido. O recibo imutavel, a entrada financeira e o credito parcial confirmam na mesma unidade; nao cria cadastro de pessoa ou concessao de acesso."
+    },
     "auctionSaleWinnerVersion": {
       "classe": "INTERNO",
       "exige": [

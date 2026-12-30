@@ -1075,5 +1075,13 @@
   "GET /api/v1/auction-receipt-imports/:importId": {
     "escopo": "PATIO",
     "prova": "src/modules/auction/auction-receipt-import.service.ts#resolveActorAccessScope"
+  },
+  "GET /api/v1/impound-processes/:processId/auction/accounting": {
+    "escopo": "PATIO",
+    "prova": "src/modules/charging/charge.repository.ts#resolveActorAccessScope"
+  },
+  "POST /api/v1/impound-processes/:processId/auction/accounting": {
+    "escopo": "PATIO",
+    "prova": "src/modules/charging/charge.repository.ts#resolveActorAccessScope"
   }
 }
