@@ -1,12 +1,11 @@
 import { CoreSaasError, type UserPermissionGrantEffect } from "../types/core-saas.types.js";
-import { FLEET_SCREEN_PERMISSION_KEYS } from "./legacy-access.catalog.js";
+import { FLEET_SCREEN_PERMISSION_KEYS, LOCATION_SCREEN_KEYS } from "./legacy-access.catalog.js";
 
 // B-DEPLOY-ACESSOS-INICIAIS F2a — Frota e localização só abrem com a liberação do Admin da Plataforma. O administrador
 // da organização pode fechar (negar ou revogar), nunca abrir nem reabrir. A trava é chamada onde se grava, nos dois
 // serviços, para valer também para quem não passa pela rota de usuários.
 
-/** Telas de localização de pessoas e veículos: seguem a mesma autoridade das telas da Frota. */
-export const LOCATION_SCREEN_KEYS = ["screen:telemetry.rastreamento", "screen:telemetry.quilometragem"] as const;
+export { LOCATION_SCREEN_KEYS };
 
 const PLATFORM_ONLY = [...FLEET_SCREEN_PERMISSION_KEYS, ...LOCATION_SCREEN_KEYS];
 

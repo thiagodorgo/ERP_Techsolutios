@@ -11,7 +11,7 @@ import {
 } from "../src/modules/navigation/screen-access.registry.js";
 import { requirePermission } from "../src/modules/core-saas/middleware/rbac.middleware.js";
 import { isAdminPermissionAllowedForRole, PERMISSION_CATALOG, ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
-import { FINANCE_SUBSCREEN_READ, FLEET_SCREEN_PERMISSION_KEYS } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
+import { FINANCE_SUBSCREEN_READ, FLEET_SCREEN_PERMISSION_KEYS, LOCATION_SCREEN_KEYS } from "../src/modules/core-saas/permissions/legacy-access.catalog.js";
 import { getMenuForCurrentUser } from "../src/modules/navigation/navigation.service.js";
 import { NAVIGATION_REGISTRY } from "../src/modules/navigation/navigation.registry.js";
 
@@ -62,6 +62,7 @@ test("A-03: todas as telas atuais têm chave estável no catálogo versionado", 
   assert.ok(
     TENANT_SCREEN_PERMISSION_KEYS.filter(
       (permission) => !(FLEET_SCREEN_PERMISSION_KEYS as readonly string[]).includes(permission) && permission !== "screen:reports.stock"
+        && !(LOCATION_SCREEN_KEYS as readonly string[]).includes(permission) // liberação nominal da plataforma: nenhum papel herda
         && permission !== "screen:reports.billing"
         && !MONEY_REPORTS.some(([screen]) => screen === permission)
         && permission !== "screen:reports.noticeEdict"

@@ -442,3 +442,6 @@ O menu, a busca lateral, a preferência de tela inicial e os endereços das tela
 | Histórico de Repasse | Lista geral e detalhe exigem `screen:finance.payouts`. Na lista filtrada por processo, o portão de Repasse (`screen:finance.payouts`) vale primeiro — quem o tem lê pela tela de Repasse; sem ele, a lista de um processo exige `screen:patios.processDetail` e `impound:read`. As três ações de leitura do acervo e o recorte da pessoa continuam em ambas. |
 | Filtros de Remoções | Quem só tem `reports:yard_removals` precisa de Pátios. `reports:read` mantém a leitura comum de filtros. |
 | Auditoria financeira | Exige `audit.read`, inclusive dentro da organização acessada por uma conta da plataforma. |
+
+## Localização — liberação nominal (F8)
+Rastreamento e Quilometragem exigem `telemetry:read`, a concessão pessoal da respectiva tela pelo administrador da plataforma e Frota com rastreamento contratado. Nenhum papel herda as duas telas. Falta de contratação ou falha de leitura fecha as rotas e oculta as entradas do menu. As outras telas de Telemetria preservam suas regras. A migração não revoga concessões pessoais.

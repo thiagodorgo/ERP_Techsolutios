@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 
 import { LEGACY_ACCESS_ROLE_PERMISSIONS } from "../core-saas/permissions/legacy-access.catalog.js";
+import { PLATFORM_ONLY_SCREEN_KEYS } from "../core-saas/permissions/fleet-grant-authority.js";
 import type { LegacyArchiveJsonValue } from "../legacy-archive/legacy-archive.types.js";
 import {
   isIssuedLegacyPermissionMapping,
@@ -111,7 +112,7 @@ export function legacyUserPermissionSheet(origin: LegacyUserDecision) {
   const permissions = [...new Set([
     ...origin.mappedRoleKeys.flatMap((role) => LEGACY_ACCESS_ROLE_PERMISSIONS[role]),
     ...origin.mappedPermissionKeys,
-  ])].sort();
+  ])].filter((key) => !PLATFORM_ONLY_SCREEN_KEYS.includes(key)).sort();
   const permissionSheet = {
     sourceKey: origin.sourceKey,
     email: origin.normalizedEmail,

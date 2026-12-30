@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/legacy-import-m04-money-db.test.ts",
+  "destination": "postgres",
+  "reason": "T-25 disputa o claim real do par com duas conexões PostgreSQL e barreira pelo bloqueio da própria sessão; confere cardinalidade, replay e indexdef completo dos índices financeiros e de mapas. Preserva o destino anterior por convenção -db."
+}

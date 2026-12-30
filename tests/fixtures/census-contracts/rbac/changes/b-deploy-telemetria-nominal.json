@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 1,
+  "id": "b-deploy-telemetria-nominal",
+  "reason": "F8: localização somente por liberação nominal de plataforma; retira herança das duas telas.",
+  "decisionRef": "D-DONO-2212-MAPA-QUEM-TEM-ACESSO-VE-TUDO",
+  "operations": [
+    {
+      "kind": "revoke",
+      "role": "super_admin",
+      "permission": "screen:telemetry.rastreamento"
+    },
+    {
+      "kind": "revoke",
+      "role": "super_admin",
+      "permission": "screen:telemetry.quilometragem"
+    },
+    {
+      "kind": "revoke",
+      "role": "tenant_admin",
+      "permission": "screen:telemetry.rastreamento"
+    },
+    {
+      "kind": "revoke",
+      "role": "tenant_admin",
+      "permission": "screen:telemetry.quilometragem"
+    },
+    {
+      "kind": "revoke",
+      "role": "platform_admin",
+      "permission": "screen:telemetry.rastreamento"
+    },
+    {
+      "kind": "revoke",
+      "role": "platform_admin",
+      "permission": "screen:telemetry.quilometragem"
+    },
+    {
+      "kind": "revoke",
+      "role": "legacy_consultation",
+      "permission": "screen:telemetry.rastreamento"
+    },
+    {
+      "kind": "revoke",
+      "role": "legacy_consultation",
+      "permission": "screen:telemetry.quilometragem"
+    },
+    {
+      "kind": "revoke",
+      "role": "legacy_management_consultation",
+      "permission": "screen:telemetry.rastreamento"
+    },
+    {
+      "kind": "revoke",
+      "role": "legacy_management_consultation",
+      "permission": "screen:telemetry.quilometragem"
+    },
+    {
+      "kind": "revoke",
+      "role": "legacy_yard_operator",
+      "permission": "screen:telemetry.rastreamento"
+    },
+    {
+      "kind": "revoke",
+      "role": "legacy_yard_operator",
+      "permission": "screen:telemetry.quilometragem"
+    },
+    {
+      "kind": "revoke",
+      "role": "legacy_release_operator",
+      "permission": "screen:telemetry.rastreamento"
+    },
+    {
+      "kind": "revoke",
+      "role": "legacy_release_operator",
+      "permission": "screen:telemetry.quilometragem"
+    },
+    {
+      "kind": "revoke",
+      "role": "legacy_yard_supervisor",
+      "permission": "screen:telemetry.rastreamento"
+    },
+    {
+      "kind": "revoke",
+      "role": "legacy_yard_supervisor",
+      "permission": "screen:telemetry.quilometragem"
+    },
+    {
+      "kind": "revoke",
+      "role": "legacy_unit_manager",
+      "permission": "screen:telemetry.rastreamento"
+    },
+    {
+      "kind": "revoke",
+      "role": "legacy_unit_manager",
+      "permission": "screen:telemetry.quilometragem"
+    },
+    {
+      "kind": "revoke",
+      "role": "legacy_unit_authority_manager",
+      "permission": "screen:telemetry.rastreamento"
+    },
+    {
+      "kind": "revoke",
+      "role": "legacy_unit_authority_manager",
+      "permission": "screen:telemetry.quilometragem"
+    },
+    {
+      "kind": "revoke",
+      "role": "legacy_finance",
+      "permission": "screen:telemetry.rastreamento"
+    },
+    {
+      "kind": "revoke",
+      "role": "legacy_finance",
+      "permission": "screen:telemetry.quilometragem"
+    },
+    { "kind": "catalog-only", "key": "screen:telemetry.quilometragem", "after": "screen:group.panel" },
+    { "kind": "catalog-only", "key": "screen:telemetry.rastreamento", "after": "screen:telemetry.dispositivos" }
+  ]
+}

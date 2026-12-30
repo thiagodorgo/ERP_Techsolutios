@@ -99,15 +99,19 @@ test("Ω4C PR-14/PR-15: getGovernedNavigationPaths governa os 5 paths de telemet
   assert.equal(governed.includes("/telemetria/rastreamento"), true);
 });
 
+// Quilometragem e Rastreamento só aparecem para quem recebeu a liberação nominal da plataforma: nenhum papel as mostra (F8).
+const LOCATION_NAV_PATHS = ["/telemetria/quilometragem", "/telemetria/rastreamento"];
+
 for (const role of Object.keys(MAP_VISIBLE_BY_ROLE) as Role[]) {
   const hasTelemetry = ROLE_PERMISSIONS[role].includes("telemetry:read");
   test(`Ω4C PR-14: papel ${role} ${hasTelemetry ? "VÊ" : "NÃO vê"} o grupo Telemetria (gate telemetry:read)`, () => {
     const paths = menuPathsForRole(role);
     for (const telemetryPath of TELEMETRY_NAV_PATHS) {
+      const visible = hasTelemetry && !LOCATION_NAV_PATHS.includes(telemetryPath);
       assert.equal(
         paths.includes(telemetryPath),
-        hasTelemetry,
-        `${role} → ${telemetryPath} deveria ${hasTelemetry ? "aparecer" : "sumir"} no menu`,
+        visible,
+        `${role} → ${telemetryPath} deveria ${visible ? "aparecer" : "sumir"} no menu`,
       );
     }
     const pathsSemModulo = menuPathsForRole(role, withoutModule("telemetry"));

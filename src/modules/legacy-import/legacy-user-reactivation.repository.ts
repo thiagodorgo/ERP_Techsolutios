@@ -10,6 +10,7 @@ import {
   LEGACY_ACCESS_ROLE_PERMISSIONS,
   type LegacyAccessRole,
 } from "../core-saas/permissions/legacy-access.catalog.js";
+import { PLATFORM_ONLY_SCREEN_KEYS } from "../core-saas/permissions/fleet-grant-authority.js";
 import { CoreSaasError } from "../core-saas/types/core-saas.types.js";
 import { LEGACY_ARCHIVE_SOURCE_SYSTEM } from "../legacy-archive/legacy-archive.types.js";
 import { positiveLegacyId } from "./legacy-import-yard-selection.js";
@@ -135,7 +136,8 @@ async function readSheet(tx: Prisma.TransactionClient, tenantId: string, account
   const permissions = [...new Set([
     ...roleKeys.flatMap((key) => LEGACY_ACCESS_ROLE_PERMISSIONS[key]),
     ...account.mapped_permission_keys,
-  ])].filter(isValidPermission).sort();
+  // Frota e localização saem também do que já está gravado na conta: só o Admin da Plataforma as libera.
+  ])].filter((key) => isValidPermission(key) && !PLATFORM_ONLY_SCREEN_KEYS.includes(key)).sort();
   const directYard = positiveLegacyId(profile.data.us_patio);
   const yardLinks = directYard ? await tx.legacyRecordMap.findMany({
     where: { tenant_id: tenantId, source_system: account.source_system, source_table: "patios", source_key: directYard, target_model: "Yard" },

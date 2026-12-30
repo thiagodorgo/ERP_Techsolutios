@@ -876,11 +876,13 @@ test("T-24/T-25 par Pátio/Gestor disputa o claim real e repete entre operadores
   const indexes = await admin.$queryRaw<Array<{ indexname: string; indexdef: string }>>`
     SELECT indexname, indexdef FROM pg_indexes
     WHERE schemaname = 'public' AND indexname IN (
-      'financial_title_launches_actor_action_key', 'financial_entries_title_client_action_active_key'
+      'financial_title_launches_actor_action_key', 'financial_entries_title_client_action_active_key', 'legacy_record_maps_origin_target_key'
     )
   `;
   assert.deepEqual(Object.fromEntries(indexes.map(({ indexname, indexdef }) =>
     [indexname, indexdef.replace(/\s+/g, " ").trim()])), {
+    legacy_record_maps_origin_target_key:
+      "CREATE UNIQUE INDEX legacy_record_maps_origin_target_key ON public.legacy_record_maps USING btree (tenant_id, source_system, source_table, source_key, target_model, target_id)",
     financial_title_launches_actor_action_key:
       "CREATE UNIQUE INDEX financial_title_launches_actor_action_key ON public.financial_title_launches USING btree (tenant_id, created_by, client_action_id)",
     financial_entries_title_client_action_active_key:

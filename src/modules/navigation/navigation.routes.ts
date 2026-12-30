@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { organizationShowsVehicles } from "../field-location/vehicle-position-access.js";
 
 import { canReachWholeOrganization } from "../core-saas/access-scope/user-target-reach.js";
 import { resolveRequestActor } from "../auth/middleware/authenticated-actor.middleware.js";
@@ -17,6 +18,7 @@ import type { NavigationScope } from "./navigation.types.js";
 
 type NavigationRouterOptions = {
   readonly resolveAuthorization?: PersistentAuthorizationResolver;
+  readonly showsVehicles?: (tenantId: string) => Promise<boolean>;
   readonly reachesWholeOrganization?: typeof canReachWholeOrganization;
 };
 
@@ -54,11 +56,14 @@ export function createNavigationRouter(
       const enabledModules = await resolveEnabledModules(service, tenantId);
       const roles = tenantContext?.roles ?? actor.roles;
       const deniedPermissions = readDeniedPermissions(tenantContext);
-      const permissions = composeEffectiveScreenPermissions(
+      let permissions = composeEffectiveScreenPermissions(
         tenantContext?.permissions ?? [],
         enabledModules,
         deniedPermissions,
       );
+      if (!tenantId || !await (options.showsVehicles ?? organizationShowsVehicles)(tenantId).catch(() => false)) {
+        permissions = permissions.filter((key) => key !== "screen:telemetry.rastreamento" && key !== "screen:telemetry.quilometragem");
+      }
       const userId = actor.userId;
       const requiresOrganizationReach = permissions.includes("authority_units:read")
         || permissions.includes("legacy_import:read");
