@@ -28,6 +28,13 @@ export function listProviderConnections(context: ProviderApiContext) {
   return apiRequest<ProviderConnection[]>(connections, context);
 }
 
+export async function readProviderConnectionCatalog(context: ProviderApiContext) {
+  const result = await apiRequest<ProviderConnection[] | { items: ProviderConnection[]; manageYardIds: readonly string[] | null }>(
+    connections + "?includeAuthority=1", context,
+  );
+  return Array.isArray(result) ? { items: result, manageYardIds: [] } : result;
+}
+
 export function createProviderConnection(context: ProviderApiContext, body: ProviderConnectionInput) {
   return apiRequest<ProviderConnectionInput & { id: string; status: "draft" }>(
     connections, { ...context, method: "POST", body },

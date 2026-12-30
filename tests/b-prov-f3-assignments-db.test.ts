@@ -235,6 +235,14 @@ test("F3 atribuições HTTP em banco migrado sem seed", { timeout: 600_000 }, as
     const [inScope, outOfScope] = org.yardIds;
     assert.deepEqual(await assign(org.admin, org.sandboxId, org.yardIds), { status: 200, body: { changed: 2 } });
 
+    const catalog = await requestJson(baseUrl, "/api/v1/provider-connections?includeAuthority=1", {
+      method: "GET", headers: { authorization: "Bearer " + org.delegate },
+    });
+    assert.equal(catalog.status, 200);
+    const { items, manageYardIds } = catalog.body as { items: { id: string }[]; manageYardIds: string[] };
+    assert.deepEqual(manageYardIds, [inScope]);
+    assert.ok(items.some(item => item.id === org.replacementId));
+
     const scopedList = await list(org.delegate);
     assert.equal(scopedList.status, 200);
     assert.ok(Array.isArray(scopedList.body));

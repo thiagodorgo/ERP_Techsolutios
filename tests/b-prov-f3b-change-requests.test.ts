@@ -137,6 +137,11 @@ async function fixture(t: TestContext) {
           .filter(([, row]) => (row.tenant ?? org) === where.tenant_id && row.roles.includes("tenant_admin")).map(([id]) => ({ id })),
       },
       userAccessScope: {
+        findFirst: async ({ where }: { where: { tenant_id: string; user_id: string; scope_type: string } }) => {
+          const principal = users[where.user_id];
+          return principal && (principal.tenant ?? org) === where.tenant_id &&
+            where.scope_type === "ORGANIZATION" && principal.organizationScope ? { scope_type: "ORGANIZATION" } : null;
+        },
         findMany: async ({ where }: { where: { tenant_id: string; user_id: string } }) => {
           const principal = users[where.user_id];
           if (!principal || (principal.tenant ?? org) !== where.tenant_id) return [];
@@ -251,14 +256,14 @@ async function fixture(t: TestContext) {
           return [{ last4, createdAt: control.now }];
         }
         if (text.includes("FROM provider_connection_credentials")) {
-          return own(state.credentials, values[0]).filter(row => row.connectionId === values[1] && !row.revoked
+          return own(state.credentials, values[0]).filter(row => (values.length === 1 || row.connectionId === values[1]) && !row.revoked
             && (values.length < 3 || row.kind === values[2]));
         }
         if (text.includes("FROM provider_connections")) {
           const rows = own(state.connections, values[0]);
           const found = text.includes("AND is_default")
             ? rows.filter(row => row.kind === values[1] && row.environment === values[2] && row.isDefault)
-            : rows.filter(row => row.id === values[1]);
+            : values.length === 1 ? rows : rows.filter(row => row.id === values[1]);
           return found.map(row => ({ ...row, tenantId: row.tenant, updatedAt: String(row.version) }));
         }
         if (text.includes("INSERT INTO yard_provider_assignments")) {
@@ -1111,4 +1116,21 @@ test("T-CDA-10: só o repositório de confirmadores grava no modelo em src", () 
       return prismaWrite.test(source) || sqlWrite.test(source);
     });
   assert.deepEqual(writers, ["modules/provider-connections/provider-change-confirmers-prisma.repository.ts"]);
+});
+
+test("T-F1 catálogo mascarado é legível pelo delegado e informa apenas o alcance das ações", async t => {
+  const f = await fixture(t);
+  const catalog = await f.call(delegate, "provider-connections?includeAuthority=1");
+  assert.equal(catalog.status, 200, catalog.raw);
+  assert.deepEqual(catalog.body.manageYardIds, [yardA]);
+  assert.ok(catalog.body.items.some((row: Row) => row.id === current));
+  assert.equal(catalog.body.items.find((row: Row) => row.id === current).apiToken.configured, true);
+  assert.equal(catalog.raw.includes(liveKey("Old1")), false);
+
+  const legacy = await f.call(delegate, "provider-connections");
+  assert.equal(legacy.status, 200);
+  assert.deepEqual(legacy.body, catalog.body.items);
+  assert.deepEqual(outcome(await f.call(delegate, "provider-connections", { kind: "payment", environment: "sandbox", provider: "stripe", label: "Conta teste" })), refused(403, "forbidden"));
+  assert.deepEqual((await f.call(auditor, "provider-connections?includeAuthority=1")).body.manageYardIds, []);
+  assert.equal((await f.call(manager, "provider-connections?includeAuthority=1")).body.manageYardIds, null);
 });

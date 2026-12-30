@@ -24,7 +24,9 @@ const PENDING = {
 };
 
 const server = (call: Call) => {
-  if (call.path === "/provider-connections" && call.method === "GET") return json(200, CONNECTIONS);
+  if (call.path === "/provider-connections" && call.method === "GET") {
+    return json(200, call.query.get("includeAuthority") === "1" ? { items: CONNECTIONS, manageYardIds: null } : CONNECTIONS);
+  }
   if (call.path === "/provider-assignments" && call.method === "GET") {
     return json(200, call.query.get("kind") === "payment" && call.query.get("environment") === "production" ? [{ yardId: uuid(70), yardName: "Pátio Norte", kind: "payment", connectionId: uuid(1), assignedAt: "2026-12-10T12:00:00.000Z", source: "yard" }] : []);
   }
@@ -119,7 +121,9 @@ test("T-F5-01/02 Confirmar aparece somente pela capacidade do pedido devolvida p
 });
 
 test("quem só lê não tem ação; sem a permissão a tela fecha; falha não vira lista vazia", async () => {
-  const reader = await open(["provider_connections:read"]);
+  const reader = await open(["provider_connections:read"], call => call.path === "/provider-connections"
+    ? json(200, { items: CONNECTIONS, manageYardIds: [] })
+    : server(call));
   await press(row(reader.container, `c|${uuid(1)}`));
   assert.equal(button(reader.container, "Aposentar"), undefined);
   assert.equal(button(reader.container, /Nova conexão/), undefined);
@@ -135,4 +139,19 @@ test("quem só lê não tem ação; sem a permissão a tela fecha; falha não vi
   assert.match(plain(broken.container), /Não foi possível carregar as integrações/);
   assert.equal(rows(broken.container).length, 0);
   await broken.unmount();
+});
+
+test("delegado consulta o catálogo e atribui somente no pátio autorizado", async () => {
+  const screen = await open(MANAGE, call => call.path === "/provider-connections"
+    ? json(200, { items: CONNECTIONS, manageYardIds: [uuid(70)] })
+    : call.path === "/yards" ? json(200, { items: [{ id: uuid(70), name: "Pátio Norte" }, { id: uuid(71), name: "Pátio Sul" }], pagination: { limit: 200, offset: 0, total: 2 } })
+    : server(call));
+  await press(row(screen.container, `c|${uuid(1)}`));
+  assert.equal(button(screen.container, "Nova conexão"), undefined);
+  assert.equal(button(screen.container, "Aposentar"), undefined);
+  assert.equal(button(screen.container, "Pedir a troca da chave"), undefined);
+  await press(button(screen.container, "Pedir atribuição a pátios"));
+  assert.match(plain(dom.doc.body), /Pátio Norte/);
+  assert.doesNotMatch(plain(dialog(dom.doc.body)!), /Pátio Sul/);
+  await screen.unmount();
 });

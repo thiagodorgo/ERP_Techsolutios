@@ -193,8 +193,9 @@ export class ProviderStore {
     });
   }
 
-  list() {
-    return this.run("provider_connections:read", async tx => {
+  list(includeAuthority = false) {
+    return withTenantRls(this.client, this.actor.tenantId, async tx => {
+      await this.authorize(tx, "provider_connections:read");
       const rows = await tx.$queryRaw<ProviderConnectionListRow[]>`
         SELECT id,kind,provider,environment,label,status,is_default AS "isDefault",
                created_at AS "createdAt",updated_at AS "updatedAt"
@@ -203,12 +204,25 @@ export class ProviderStore {
         SELECT connection_id AS "connectionId",kind,last4,created_at AS "createdAt"
         FROM provider_connection_credentials WHERE tenant_id = ${this.actor.tenantId}::uuid AND revoked_at IS NULL`;
       const byKey = new Map(live.map(row => [row.connectionId + row.kind, row]));
-      return rows.map(row => providerConnectionView(
+      const items = rows.map(row => providerConnectionView(
         row,
         byKey.get(row.id + "api_token") ?? null,
         byKey.get(row.id + "webhook_secret") ?? null,
       ));
+      if (!includeAuthority) return items;
+      return { items, manageYardIds: await this.catalogManagementYards(tx) };
     });
+  }
+
+  private async catalogManagementYards(tx: Tx): Promise<readonly string[] | null> {
+    try {
+      if (await this.authorize(tx, "provider_connections:manage") !== "delegated") return null;
+      const reach = await assignmentTransaction(tx, this.actor).readActorYardScope();
+      return reach.type === "organization" ? null : reach.yardIds;
+    } catch (error) {
+      if (error instanceof Error && "status" in error && error.status === 403 && error.message === "forbidden") return [];
+      throw error;
+    }
   }
 
   activate(id: string) {

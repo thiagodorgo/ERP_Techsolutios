@@ -49,7 +49,7 @@ export function createProviderRouter() {
   registerProviderChangeConfirmerRoutes(router, (req, res, status, work) => execute(req, res, status, work, true));
   registerProviderChangeRequestRoutes(router, execute);
   router.get("/provider-connections", handleAsyncRoute(async (req, res) => {
-    await execute(req, res, 200, store => store.list());
+    await execute(req, res, 200, store => store.list(req.query.includeAuthority === "1"));
   }));
   router.post("/provider-connections", handleAsyncRoute(async (req, res) => {
     await execute(req, res, 201, store => store.create(req.body ?? {}));
