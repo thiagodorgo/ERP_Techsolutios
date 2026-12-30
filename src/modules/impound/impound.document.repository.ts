@@ -358,7 +358,19 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
             : undefined;
         const snapshot = await snapshotExitInspection(processId, source, releaseProof, checklists,
           (rootId) => linked.some(({ id, role }) => id === rootId && role === "custody_exit"));
-        return { ...snapshot, issuerDisplayLabel: coreSaasService.getUserForTenant(userId, tenantId).name };
+        const [{ buildExitInspectionPrint }, { getMemoryYardRepositoryForTests }, { getMemoryBranchRepositoryForTests },
+          { getMemoryImpoundRepositoryForTests }] = await Promise.all([
+          import("./impound.document-exit-inspection-print.js"), import("../yard/yard.service.js"),
+          import("../branches/branch.service.js"), import("./impound.service.js"),
+        ]);
+        const process = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, processId);
+        if (!process || !source) throw new Error("Exit inspection source disappeared during issuance.");
+        const print = await buildExitInspectionPrint(process, source, {
+          yards: getMemoryYardRepositoryForTests(), branches: getMemoryBranchRepositoryForTests(), checklists,
+          retainLogo: (tenantId, branchId, attachmentId) =>
+            stageLogo(tenantId, branchId, attachmentId, ENTRY_INSPECTION_LOGO_RETENTION),
+        });
+        return { ...snapshot, issuerDisplayLabel: coreSaasService.getUserForTenant(userId, tenantId).name, documentFields: { ...snapshot.documentFields, print } };
       },
       resolveEntryInspection: async (actor, processId) => {
         await assertEntryScope(actor, processId);

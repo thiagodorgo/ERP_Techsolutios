@@ -139,7 +139,7 @@ export function isVersionedExitDocument(type: ExitDocumentType): type is Version
   return type === "TRANSPORT_AUTHORIZATION" || type === "DRIVER_TERM" || type === "REPAIR_SHOP_TERM";
 }
 
-function readIssueMetadata(row: Record<string, unknown>, documentType: VersionedExitDocumentType) {
+function readIssueMetadata<T extends TermHistoryItem["documentType"]>(row: Record<string, unknown>, documentType: T) {
   const { documentId, issuedAt } = row;
   if (typeof documentId !== "string" || !documentId || typeof issuedAt !== "string" || !issuedAt) return null;
   return { documentId, documentType, issuedAt };
@@ -214,7 +214,7 @@ export function exitDocumentErrorMessage(reason: string | null, status: number):
 
 export type TermHistoryItem = {
   readonly documentId: string;
-  readonly documentType: VersionedExitDocumentType;
+  readonly documentType: VersionedExitDocumentType | "EXIT_INSPECTION_TERM";
   readonly version: number | null;
   readonly issuedAt: string;
 };
@@ -225,7 +225,8 @@ export function adaptTermHistory(response: unknown): readonly TermHistoryItem[] 
   if (!Array.isArray(items)) return null;
   const byDocument = new Map<string, TermHistoryItem>();
   for (const row of items.map(readRecord)) {
-    const documentType = EXIT_DOCUMENT_TYPES.find((type) => type === row?.documentType);
+    const documentType = row?.documentType === "EXIT_INSPECTION_TERM"
+      ? row.documentType : EXIT_DOCUMENT_TYPES.find((type) => type === row?.documentType);
     if (!row || !documentType) continue;
     const metadata = readIssueMetadata(row, documentType);
     if (!metadata) return null;

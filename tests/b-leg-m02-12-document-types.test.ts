@@ -390,6 +390,20 @@ test("T-12B-09: nova vistoria de saída não muda o retrato da primeira emissão
   };
   assert.equal(fields.status, "completed");
   assert.equal(fields.acknowledgement.observation, "Primeira conferência");
+  const { print } = issued.document.payload.documentFields as { print: {
+    title: string; paper: string; header: { fields: { label: string }[] }; vehicle: { fields: { label: string }[] };
+    inspection: { title: string }; signatures: { label: string; name: string | null }[]; photos: unknown[];
+  } };
+  assert.equal(print.title, "CHECKLIST DE SAÍDA DO VEÍCULO");
+  assert.equal(print.paper, "A4");
+  assert.deepEqual(print.header.fields.map(({ label }) => label), ["Empresa", "CNPJ", "Endereço", "Telefone", "E-mail", "Pátio"]);
+  assert.deepEqual(print.vehicle.fields.map(({ label }) => label), ["Data", "Hora", "Tipo", "Ano", "Cor", "Marca", "Modelo", "Chassi", "DRV", "Placa", "Renavam"]);
+  assert.equal(print.inspection.title, "Dados da Vistoria");
+  assert.deepEqual(print.photos, []);
+  assert.deepEqual(print.signatures.map(({ label, name }) => [label, name]), [
+    ["Assinatura do Vistoriador", null], ["Assinatura do Condutor", "Retirante sintético"],
+  ]);
+
   assert.deepEqual(fields.signatures.map(({ role, status, name }) => ({ role, status, name })),
     [{ role: "responsible", status: "refused", name: "Retirante sintético" }]);
   assert.equal(JSON.stringify(issued.document.payload).includes("recipientPartyId"), false);

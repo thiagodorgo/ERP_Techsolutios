@@ -722,7 +722,18 @@ function prismaTransactionForwarders(executor: Prisma.TransactionClient): Impoun
       const issuer = await executor.user.findFirstOrThrow({
         where: { tenant_id: tenantId, id: userId }, select: { name: true },
       });
-      return { ...snapshot, issuerDisplayLabel: issuer.name };
+      const [{ PrismaImpoundRepository }, { PrismaYardRepository }, { PrismaBranchRepository }, { buildExitInspectionPrint }] = await Promise.all([
+        import("./impound-prisma.repository.js"), import("../yard/yard-prisma.repository.js"),
+        import("../branches/branch-prisma.repository.js"), import("./impound.document-exit-inspection-print.js"),
+      ]);
+      const process = await new PrismaImpoundRepository(executor).findProcessById(tenantId, processId);
+      if (!process || !source) throw new Error("Exit inspection source disappeared during issuance.");
+      const print = await buildExitInspectionPrint(process, source, {
+        yards: new PrismaYardRepository(executor), branches: new PrismaBranchRepository(executor), checklists,
+        retainLogo: (tenantId, branchId, attachmentId) =>
+          attachments.markRetainedForBranchDocument(tenantId, branchId, attachmentId, ENTRY_INSPECTION_LOGO_RETENTION),
+      });
+      return { ...snapshot, issuerDisplayLabel: issuer.name, documentFields: { ...snapshot.documentFields, print } };
     },
     resolveEntryInspection: async (actor, processId) => {
       await assertEntryScope(actor, processId);
