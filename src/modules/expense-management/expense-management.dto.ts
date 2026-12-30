@@ -1,5 +1,6 @@
 import { civilDueDate } from "../financial-titles/financial-title.validators.js";
 import { expenseReportBalance } from "./expense-management.types.js";
+import { sumExpenseItemAmounts } from "./expense-management.validators.js";
 import type {
   ExpenseCategory,
   ExpenseItem,
@@ -61,6 +62,7 @@ export function toExpenseReportDto(report: ExpenseReport) {
     updatedAt: report.updatedAt.toISOString(),
     items: report.items.map(toExpenseItemDto),
     withdrawnItems: report.withdrawnItems.map(toExpenseItemDto),
+    withdrawnAmount: sumExpenseItemAmounts(report.withdrawnItems).toNumber(),
   };
 }
 
