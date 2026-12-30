@@ -128,8 +128,10 @@ export function adaptPrintRecord(response: unknown): ExitDocumentPrintRecord | n
 export function adaptPrintList(response: unknown): ExitDocumentPrintList | null {
   const root = readRecord(response);
   if (!root || !Array.isArray(root.data)) return null;
-  const items = root.data.map(adaptRecord).filter((item): item is ExitDocumentPrintRecord => item !== null);
   const meta = readRecord(root.meta);
+  const snapshotIds = new Set(Array.isArray(meta?.snapshotPrintIds) ? meta.snapshotPrintIds : []);
+  const items = root.data.map(adaptRecord).filter((item): item is ExitDocumentPrintRecord => item !== null)
+    .map((item) => snapshotIds.has(item.id) ? { ...item, hasSnapshot: true } : item);
   const nextBefore = typeof meta?.nextBefore === "string" && meta.nextBefore ? meta.nextBefore : null;
   return { items, nextBefore };
 }

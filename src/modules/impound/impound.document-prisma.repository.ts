@@ -714,6 +714,15 @@ function prismaTransactionForwarders(executor: Prisma.TransactionClient): Impoun
   };
   return {
     assertEntryScope,
+    findStandaloneTransportPrint: async (tenantId, processId, printId) => {
+      const print = await executor.processDocumentPrint.findFirst({
+        where: { tenant_id: tenantId, process_id: processId, id: printId,
+          document_type: "TRANSPORT_AUTHORIZATION", party_id: null },
+        include: { versioned_document: true },
+      });
+      const document = print?.versioned_document;
+      return document?.process_id === processId ? mapDocument(document) : undefined;
+    },
     findLatestByDocumentId: (tenantId, processId, documentId) => repo.findLatestByDocumentId(tenantId, processId, documentId),
     findByDocumentIdAndVersion: (tenantId, processId, documentId, version) => repo.findByDocumentIdAndVersion(tenantId, processId, documentId, version),
     findRepairPresentationSubject: (tenantId, processId, presentationId) => repo.findRepairPresentationSubject(tenantId, processId, presentationId),
@@ -800,7 +809,7 @@ function prismaTransactionForwarders(executor: Prisma.TransactionClient): Impoun
       if (!rows[0]) throw new Error("process disappeared while resolving document");
       const { buildTransactionalProcessDocumentService } = await import("../parties/process-document.service.js");
       const service = await buildTransactionalProcessDocumentService(executor);
-      const fields = documentType === "TRANSPORT_AUTHORIZATION"
+      const fields = documentType === "TRANSPORT_AUTHORIZATION" && partyId !== null
         ? await service.resolveTransportAuthorization(actor, processId, partyId)
         : await service.issue(actor, processId, documentType, {}, (tenantId, branchId, attachmentId) =>
           attachments.markRetainedForBranchDocument(tenantId, branchId, attachmentId, EXIT_DOCUMENT_LOGO_RETENTION[documentType]));

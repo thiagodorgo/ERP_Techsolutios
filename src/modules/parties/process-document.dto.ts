@@ -86,6 +86,9 @@ export function toExitDocumentDto(payload: ExitDocumentPayload) {
       letterhead: {
         branchId: payload.print.letterhead.branchId,
         hasLogo: payload.print.letterhead.hasLogo,
+        ...(payload.print.letterhead.logoAttachmentId === undefined ? {} : {
+          logoAttachmentId: payload.print.letterhead.logoAttachmentId,
+        }),
         address: payload.print.letterhead.address,
         phone: payload.print.letterhead.phone,
         email: payload.print.letterhead.email,
@@ -127,6 +130,8 @@ export function toPrintListDto(result: ListProcessDocumentPrintsResult, limit: n
     data: result.rows.map(toPrintRecordDto),
     meta: {
       limit,
+      snapshotPrintIds: result.rows.filter((record) => record.documentType === "TRANSPORT_AUTHORIZATION" &&
+        record.partyId === null && record.versionedDocumentId).map((record) => record.id),
       nextBefore: result.nextBefore ? `${result.nextBefore.printedAt}_${result.nextBefore.id}` : null,
     },
   };

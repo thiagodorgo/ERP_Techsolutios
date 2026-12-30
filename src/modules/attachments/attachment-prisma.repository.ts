@@ -272,6 +272,7 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
       WHERE tenant_id = ${tenantId}::uuid AND id = ${attachmentId}::uuid AND deleted_at IS NULL
         AND (metadata -> ${RECEIPT_LOGO_RETENTION}::text) IS DISTINCT FROM 'true'::jsonb
         AND (metadata -> ${ENTRY_INSPECTION_LOGO_RETENTION}::text) IS DISTINCT FROM 'true'::jsonb
+        AND (metadata -> ${EXIT_DOCUMENT_LOGO_RETENTION.TRANSPORT_AUTHORIZATION}::text) IS DISTINCT FROM 'true'::jsonb
         AND (metadata -> ${EXIT_DOCUMENT_LOGO_RETENTION.DRIVER_TERM}::text) IS DISTINCT FROM 'true'::jsonb
         AND (metadata -> ${EXIT_DOCUMENT_LOGO_RETENTION.REPAIR_SHOP_TERM}::text) IS DISTINCT FROM 'true'::jsonb
         AND (metadata -> ${EXIT_DOCUMENT_LOGO_RETENTION.EXIT_INSPECTION_TERM}::text) IS DISTINCT FROM 'true'::jsonb`;

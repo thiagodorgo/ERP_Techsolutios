@@ -14,6 +14,7 @@ import { selectStoredCustodyDocuments, type StoredCustodyDocument } from "../rel
 export const RECEIPT_LOGO_RETENTION = "retainedForManualSettlementReceipt";
 export const ENTRY_INSPECTION_LOGO_RETENTION = "retainedForEntryInspectionDocument";
 export const EXIT_DOCUMENT_LOGO_RETENTION = {
+  TRANSPORT_AUTHORIZATION: "retainedForTransportAuthorization",
   DRIVER_TERM: "retainedForDriverTerm",
   REPAIR_SHOP_TERM: "retainedForRepairShopTerm",
   EXIT_INSPECTION_TERM: "retainedForExitInspectionDocument",
@@ -30,7 +31,8 @@ export function assertAttachmentNotRetained(attachment: Attachment): void {
   if (attachment.metadata[ENTRY_INSPECTION_LOGO_RETENTION] === true) {
     throw new AttachmentError(409, "ATTACHMENT_RETAINED", "attachment_retained_by_entry_inspection", "Attachment is retained by an entry inspection document and cannot be deleted.");
   }
-  if (attachment.metadata[EXIT_DOCUMENT_LOGO_RETENTION.DRIVER_TERM] === true ||
+  if (attachment.metadata[EXIT_DOCUMENT_LOGO_RETENTION.TRANSPORT_AUTHORIZATION] === true ||
+      attachment.metadata[EXIT_DOCUMENT_LOGO_RETENTION.DRIVER_TERM] === true ||
       attachment.metadata[EXIT_DOCUMENT_LOGO_RETENTION.REPAIR_SHOP_TERM] === true ||
       attachment.metadata[EXIT_DOCUMENT_LOGO_RETENTION.EXIT_INSPECTION_TERM] === true) {
     throw new AttachmentError(409, "ATTACHMENT_RETAINED", "attachment_retained_by_exit_document", "O logo está guardado em um termo de saída e não pode ser excluído.");

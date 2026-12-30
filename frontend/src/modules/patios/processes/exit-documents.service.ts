@@ -53,10 +53,12 @@ export async function getExitDocument(
   context: ExitDocumentsApiContext,
   processId: string,
   documentType: ExitDocumentType,
+  printId?: string,
 ): Promise<ExitDocumentPayload | null> {
   if (isMockMode()) return null;
   try {
-    const response = await apiRequest<unknown>(`${basePath(processId)}/${exitDocumentSlug(documentType)}`, context);
+    const printed = printId === undefined ? "" : `?print_id=${encodeURIComponent(printId)}`;
+    const response = await apiRequest<unknown>(`${basePath(processId)}/${exitDocumentSlug(documentType)}${printed}`, context);
     const payload = adaptExitDocument(response);
     if (!payload) throw new ExitDocumentError(502, "document_contract_invalid");
     return payload;
@@ -70,17 +72,22 @@ export async function registerPrint(
   context: ExitDocumentsApiContext,
   processId: string,
   documentType: "TRANSPORT_AUTHORIZATION",
-): Promise<ExitDocumentPrintRecord> {
+  printId?: string,
+): Promise<{ record: ExitDocumentPrintRecord; snapshot: ExitDocumentPayload }> {
   if (isMockMode()) throw new ExitDocumentError(503, "mock_mode");
   try {
-    const response = await apiRequest<unknown>(`${basePath(processId)}/${exitDocumentSlug(documentType)}/prints`, {
+    const response = await apiRequest<{ snapshot?: unknown }>(`${basePath(processId)}/${exitDocumentSlug(documentType)}/prints`, {
       ...context,
       method: "POST",
-      body: {},
+      expectedStatus: 201,
+      body: printId === undefined ? {} : { print_id: printId },
     });
     const record = adaptPrintRecord(response);
-    if (!record) throw new ExitDocumentError(502, "print_contract_invalid");
-    return record;
+    const snapshot = adaptExitDocument({ data: response?.snapshot });
+    if (!record || record.processId !== processId || record.documentType !== documentType ||
+        !snapshot || snapshot.process.id !== processId || snapshot.documentType !== documentType ||
+        snapshot.party !== null || snapshot.personalData) throw new ExitDocumentError(502, "print_contract_invalid");
+    return { record, snapshot };
   } catch (error) {
     rethrow(error);
   }

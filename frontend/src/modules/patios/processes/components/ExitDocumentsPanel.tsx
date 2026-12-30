@@ -46,6 +46,7 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
   const terms = useTermHistory(context, processId, open && showTerms);
   const [openTermId, setOpenTermId] = useState<string | null>(null);
   const [termId, setTermId] = useState<string | null>(null);
+  const [sourcePrintId, setSourcePrintId] = useState<string>();
 
   const toggleRow = (id: string) => setOpenPrintId((current) => (current === id ? null : id));
   const printedByLabel = (record: ExitDocumentPrintRecord) => (currentUserId && record.printedBy === currentUserId ? "Você" : "Outro usuário");
@@ -66,7 +67,7 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
           {canIssue ? (
             <div className="work-orders-actions" data-acoes="documentos-de-saida">
               {EXIT_DOCUMENT_TYPES.filter((type) => exitDocumentOffered(type, processStatus)).map((type) => (
-                <Button key={type} type="button" variant="secondary" size="sm" onClick={() => { setTermId(null); setPrinting(type); }} aria-label={`Emitir ${EXIT_DOCUMENT_LABELS[type].toLowerCase()}`}>
+                <Button key={type} type="button" variant="secondary" size="sm" onClick={() => { setTermId(null); setSourcePrintId(undefined); setPrinting(type); }} aria-label={`Emitir ${EXIT_DOCUMENT_LABELS[type].toLowerCase()}`}>
                   <Printer size={14} aria-hidden /> {EXIT_DOCUMENT_LABELS[type]}
                 </Button>
               ))}
@@ -132,7 +133,7 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
                           ) : null) : canIssue && (term.documentType !== "TRANSPORT_AUTHORIZATION" || canVersionTransport) ? (
                             <Button type="button" variant="secondary" size="sm" onClick={() => {
                               if (term.documentType === "EXIT_INSPECTION_TERM") return;
-                              setTermId(term.documentId); setPrinting(term.documentType);
+                              setSourcePrintId(undefined); setTermId(term.documentId); setPrinting(term.documentType);
                             }}>
                               <Printer size={14} aria-hidden /> Reimprimir
                             </Button>
@@ -218,8 +219,12 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
                             <dd>{record.withPersonalData ? "Sim" : "Não — os campos de pessoa saem em branco"}</dd>
                           </div>
                         </dl>
-                        {canIssue ? (
-                          <Button type="button" variant="secondary" size="sm" onClick={() => { setTermId(null); setPrinting(record.documentType); }}>
+                        {canIssue && (record.documentType !== "TRANSPORT_AUTHORIZATION" || record.hasSnapshot) ? (
+                          <Button type="button" variant="secondary" size="sm" onClick={() => {
+                            setTermId(null);
+                            setSourcePrintId(record.documentType === "TRANSPORT_AUTHORIZATION" ? record.id : undefined);
+                            setPrinting(record.documentType);
+                          }}>
                             <Printer size={14} aria-hidden /> Imprimir de novo
                           </Button>
                         ) : null}
@@ -242,8 +247,9 @@ function ProcessExitDocumentsPanel({ processId, processStatus, context }: ExitDo
       ) : null}
       {printing && canIssue ? (
         <ExitDocumentPrint
-          key={`${printing}:${termId ?? ""}:${printing === "TRANSPORT_AUTHORIZATION" && canVersionTransport}`}
+          key={`${printing}:${sourcePrintId ?? termId ?? ""}:${printing === "TRANSPORT_AUTHORIZATION" && canVersionTransport}`}
           initialDocumentId={termId}
+          initialPrintId={sourcePrintId}
           processId={processId}
           documentType={printing}
           canVersionTransport={canVersionTransport}

@@ -38,7 +38,10 @@ export class InMemoryProcessDocumentPrintRepository implements ProcessDocumentPr
   private readonly rows: ProcessDocumentPrint[] = [];
   private lastPrintedAt = 0;
 
-  constructor(private readonly writeAccessLog?: PrintAccessLogWriter) {}
+  constructor(
+    private readonly writeAccessLog?: PrintAccessLogWriter,
+    private readonly readVersionedPrints?: (tenantId: string, processId: string) => Promise<readonly ProcessDocumentPrint[]>,
+  ) {}
 
   async create(input: RegisterProcessDocumentPrintInput): Promise<ProcessDocumentPrint> {
     // Impressões seguidas no mesmo milissegundo ficariam empatadas e a ordem estável cairia só no id
@@ -72,7 +75,8 @@ export class InMemoryProcessDocumentPrintRepository implements ProcessDocumentPr
   async listByProcess(input: ListProcessDocumentPrintsInput): Promise<ListProcessDocumentPrintsResult> {
     const cursor = input.before;
     const cursorTime = cursor ? new Date(cursor.printedAt).getTime() : undefined;
-    const matched = this.rows
+    const versioned = await this.readVersionedPrints?.(input.tenantId, input.processId) ?? [];
+    const matched = [...this.rows, ...versioned]
       .filter((row) => row.tenantId === input.tenantId && row.processId === input.processId)
       .filter((row) => {
         if (cursorTime === undefined || !cursor) return true;
@@ -90,7 +94,8 @@ export class InMemoryProcessDocumentPrintRepository implements ProcessDocumentPr
   }
 
   async countByProcess(tenantId: string, processId: string): Promise<number> {
-    return this.rows.filter((row) => row.tenantId === tenantId && row.processId === processId).length;
+    const versioned = await this.readVersionedPrints?.(tenantId, processId) ?? [];
+    return this.rows.filter((row) => row.tenantId === tenantId && row.processId === processId).length + versioned.length;
   }
 
   // Semeia a linha COMO VEIO (printed_at inclusive) para provar a paginação no mesmo instante — o
