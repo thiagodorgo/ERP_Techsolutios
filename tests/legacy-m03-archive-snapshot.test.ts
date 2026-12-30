@@ -19,6 +19,7 @@ const payment = {
 const bill = {
   ct_id: "10", ct_receber_pagar: "R", ct_docto: "proc-9", ct_cliente_forn: "7", ct_banco: "3", ct_emissao: "2026-01-05", ct_vencto: "2026-01-20",
   ct_valor: "100.00", ct_pagto: null, ct_valorpago: null, ct_taxa: null, ct_quitado: "N", ct_baixado_por: null,
+  ct_canc: "N", ct_apagado: null, ct_status_nome: null,
 };
 const paid = { ct_id: "11", ct_quitado: "S", ct_pagto: "2026-02-03", ct_valorpago: "100.00", ct_baixado_por: "42" };
 /** A prova que a carga recebe do extrator para cada conta. */
@@ -81,7 +82,7 @@ test("cada tabela é lida com organização, lote e tabela, e o banco só devolv
   for (const { sql, columns } of calls) {
     assert.match(sql, /WHERE "tenant_id" = \?::uuid AND "import_batch_id" = \?::uuid AND "source_table" = \? AND "id" > \?::uuid ORDER BY/);
     assert.match(sql, /^ SELECT "id"::text AS "id", "source_key", \(SELECT jsonb_object_agg\(name, "payload" -> name\) FROM unnest\(\?::text\[\]\) AS name\) AS "payload" FROM/);
-    assert.deepEqual(columns.filter((name) => /cpf|cnpj|nome|historico/.test(name)), []);
+    assert.deepEqual(columns.filter((name) => /cpf|cnpj|nome|historico/.test(name) && name !== "ct_status_nome"), []);
   }
   assert.deepEqual(read.money, [{ table: "m10_pagamentos", payload: payment }]);
   assert.deepEqual(read.bills, [{ archiveKey: "m04rev:a", row: bill }, { archiveKey: "m04rev:b", row: { ...bill, ...paid } }]);
@@ -141,7 +142,8 @@ test("cada motivo de espera é o da carga, dos dois lados, e bloqueia", async ()
     ["caixa_ja_efetivado", { ct_taxa: "1.00" }],
     ["autor_baixa_ausente", { ct_baixado_por: null }],
     ["autor_baixa_ausente", {}, proof],
-    ["par_incompleto", { ct_banco: null }],
+    // D-DONO-3012: sem banco, só a que não foi quitada espera; a quitada vai para o histórico.
+    ["par_incompleto", { ct_banco: null, ct_quitado: "N" }],
     ["conta_bancaria_a_confirmar", { ct_banco: "4" }],
     ["status_desconhecido", {}, {}],
   ];

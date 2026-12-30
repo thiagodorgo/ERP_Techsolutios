@@ -682,6 +682,7 @@ function indexM04Census(items: readonly M04CensusEvidence[], ids: ReadonlySet<st
 export type M04ReconciliationSnapshot = M04CensusSnapshot & {
   readonly incompleteBatch?: boolean;
   readonly allocation?: ReturnType<typeof import("./importers/m04.import.js").reconcileM04MoneyAllocation>;
+  readonly accounts?: import("./importers/m04.import.js").M04AccountDestinations;
   readonly money: {
     readonly source: readonly M04ReconciliationMoneyEffect[];
     readonly target: readonly M04ReconciliationMoneyEffect[];
@@ -692,13 +693,21 @@ export function reconcileM04Report(snapshot: M04ReconciliationSnapshot) {
   const census = reconcileM04Fields(snapshot);
   const compared = reconcileM04Money(snapshot.money.source, snapshot.money.target);
   const allocation = snapshot.allocation;
-  const money = allocation ? {
+  const allocated = allocation ? {
     ...compared, allocation,
     ...(allocation.unexplained ? {
       status: "blocked" as const, blockers: [...compared.blockers, "M04_MONEY_ALLOCATION_UNEXPLAINED"],
     } : {}),
     integritySha256: legacyReconciliationIntegrity([compared.integritySha256, allocation]),
   } : compared;
+  const { accounts } = snapshot;
+  const money = accounts ? {
+    ...allocated, accounts,
+    ...(accounts.balanced ? {} : {
+      status: "blocked" as const, blockers: [...allocated.blockers, "M04_ACCOUNT_DESTINATION_UNBALANCED"],
+    }),
+    integritySha256: legacyReconciliationIntegrity([allocated.integritySha256, accounts]),
+  } : allocated;
   const status = !snapshot.incompleteBatch && census.status === "ready" && money.status === "ready" ? "ready" : "blocked";
   const report = { version: LEGACY_RECONCILIATION_M04_VERSION, status, census, money } as const;
   return { ...report, integritySha256: legacyReconciliationIntegrity(report) };

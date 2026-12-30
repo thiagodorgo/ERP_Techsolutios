@@ -100,10 +100,12 @@ test("T-08C-CANDIDATO prova ou estado ausentes preservam a origem em espera, sem
   const naoCanonico = decide(plan, origem, contaAberta, { accountState: { state: "ABERTA", isTest: false } });
   assert.equal(naoCanonico.kind, "hold");
   if (naoCanonico.kind === "hold") assert.equal(naoCanonico.motive, "status_desconhecido");
-  // Nome e marca de cancelamento não decidem estado: linha com cara de encerrada e estado aberto comprovado é candidata.
-  const caraDeEncerrada = decide(plan, origem, { ...contaAberta, ct_nome: "CANCELADA", ct_canc: "S" }, provaAberto);
+  // O nome não decide estado: linha com cara de encerrada e estado aberto comprovado é candidata.
+  const caraDeEncerrada = decide(plan, origem, { ...contaAberta, ct_nome: "CANCELADA", ct_canc: "N" }, provaAberto);
   assert.equal(caraDeEncerrada.kind, "candidate");
   if (caraDeEncerrada.kind === "candidate") assert.equal(caraDeEncerrada.cents, 123456n);
+  // D-DONO-3012-CARGA-FINANCEIRA-ESPERA: a marca de cancelada ou apagada é a prova, e a conta só fica no histórico.
+  assert.equal(decide(plan, origem, { ...contaAberta, ct_canc: "S" }, provaAberto).kind, "history");
 });
 
 test("T-08C-CANDIDATO preserva os centavos exatos do candidato e recusa valor que não é exato", async () => {

@@ -205,7 +205,7 @@ test("T-67: cada motivo de espera M04 conserva o código e a severidade do contr
     ]],
     ["AMBIGUOUS_OPEN_STATE", "blocking", ["encerrado_reaparece_aberto"]],
     ["ORPHAN_PARENT", "blocking", ["par_disputado", "par_incompleto", "par_recombinado", "referencia_de_outra_organizacao"]],
-    ["UNKNOWN_CODE", "blocking", ["autor_baixa_ambiguo", "autor_baixa_ausente", "campo_desconhecido", "chave_reservada", "status_desconhecido"]],
+    ["UNKNOWN_CODE", "blocking", ["autor_baixa_ambiguo", "autor_baixa_ausente", "campo_desconhecido", "chave_reservada", "forma_pagamento_a_confirmar", "status_desconhecido"]],
     ["UNKNOWN_CODE", "review", ["campo_estrutural_preenchido", "conflito_de_cadastro"]],
     ["DOCUMENTO_INVALIDO", "review", ["documento_invalido"]],
     ["CONTA_BANCARIA_A_CONFIRMAR", "review", ["conta_bancaria_a_confirmar"]],

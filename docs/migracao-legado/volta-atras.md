@@ -95,6 +95,19 @@ com `clientActionId`, `reasonCode` e `reasonNote` por ato.
    no mês da emissão e o pagamento, no mês dele. Conta encerrada, cancelada ou apagada fica no histórico e só bloqueia se
    o acervo mudou. O retrato precisa citar as contas em `tables`: por `m04fin__contas`, a volta relê os valores; só por
    `contas`, a volta fica pendente. O extrato (`conta_corrente`) segue no acervo e não vira segundo pagamento.
+   **Destino de cada conta** (decisão do dono de 30/12, `D-DONO-3012-CARGA-FINANCEIRA-ESPERA`), nesta ordem:
+   1. a marca de cancelada ou apagada é a prova, e a conta fica só no histórico;
+   2. sem banco, a quitada e a aberta de "Pagamento Pendente de teste" ficam só no histórico, sem mexer em saldo. A
+      aberta que sobra vai para a lista de conferência;
+   3. valor inválido, banco a confirmar, pagamento acima do valor e os demais motivos vão para a mesma lista;
+   4. a paga sem autor entra paga, com o autor "não registrado". Autor escrito e não comprovado vai para a lista.
+
+   Cada conta tem um destino só: obrigação, histórico ou lista. `reconcileM04AccountDestinations` soma os três e compara
+   com a origem, em quantidade e em centavos; valor vazio ou ilegível é contado à parte (`withoutValue`). Se não fechar, a
+   carga para antes de gravar com `legacy_m04_account_destination_unbalanced`. Depois de gravar, a soma é refeita com o que
+   o banco guardou e sai no relatório da carga (`money.accounts`), com a lista `review`: chave da conta, valor e motivo,
+   sem dado de pessoa. Enquanto a lista tiver conta com motivo que bloqueia, o lote termina como `failed`, com o resto já
+   gravado.
    **Quem preenche:** `financial-evidence.ts compose` preenche `cells` antes da conciliação, `reconcile-snapshot.ts`
    concilia esse retrato (seco por padrão; grava só com `--record`, em linha nova) e `financial-evidence.ts assemble`
    copia o resumo e o selo do relatório gravado. Preencher `cells` depois de conciliar muda o selo e o portão não abre.
