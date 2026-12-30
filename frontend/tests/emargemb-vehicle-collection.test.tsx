@@ -9,6 +9,24 @@ import type { VehicleConfiguration, VehicleMarginReport } from "../src/modules/p
 
 Object.assign(globalThis, { React });
 
+test("T-GFIMPROV-STRIPE-TELA · mostra os totais Stripe calculados no servidor", () => {
+  const report: VehicleMarginReport = {
+    rows: [],
+    directRows: [{ receiptRef: "r1", month: "2026-01", yardId: "p1", yardName: "Pátio",
+      serviceCents: 10000, processingFeeCents: 100, ratePercent: "2.500000",
+      originalMarginCents: 250, adjustmentCents: 0, receivedMarginCents: 0, state: "reconciling" }],
+    directScopeTotals: [{ month: null, yardId: null, originalMarginCents: 12345,
+      netMarginCents: 12000, receivedMarginCents: 3000, pendingMarginCents: 8000, disputedMarginCents: 1000 }],
+  };
+  const html = renderToStaticMarkup(<VehicleMarginalReport report={report} organization="Empresa Exemplo" showValues />);
+  assert.match(html, /Margem líquida/);
+  assert.match(html, /R\$\s120,00/);
+  assert.match(html, /R\$\s80,00/);
+  assert.match(html, /R\$\s10,00/);
+  const hidden = renderToStaticMarkup(<VehicleMarginalReport report={report} organization="Empresa Exemplo" showValues={false} />);
+  assert.doesNotMatch(hidden, /Margem líquida|R\$/);
+});
+
 test("T-GFIMPROV-CLIENTE · cartões exibem os totais recebidos sem somar linhas no navegador", () => {
   const report: VehicleMarginReport = {
     rows: [{ month: "2026-12", yardId: "p1", count: 1, receivedCents: 10000,

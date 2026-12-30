@@ -52,11 +52,46 @@ export type VehicleDirectMarginReportRow = Readonly<{
 export type VehicleMarginReport = Readonly<{
   directRows?: readonly VehicleDirectMarginReportRow[];
   scopeTotals?: readonly VehicleMarginScopeTotal[];
+  directScopeTotals?: readonly VehicleDirectScopeTotal[];
+  emptyScopeTotal?: Readonly<{ receivedCents: number; estimatedMarginCents: number }>;
   rows: readonly VehicleMarginReportRow[];
   totalCount: number;
   totalReceivedCents: number;
   totalEstimatedMarginCents: number | null;
 }>;
+
+export type VehicleDirectScopeTotal = Readonly<{
+  month: string | null;
+  yardId: string | null;
+  originalMarginCents: number;
+  netMarginCents: number;
+  receivedMarginCents: number;
+  pendingMarginCents: number;
+  disputedMarginCents: number;
+}>;
+
+/** Consolida só os recibos já autorizados, sem misturar margem Stripe com recebido por fora. */
+export function withVehicleDirectMarginReport(report: VehicleMarginReport, directRows: readonly VehicleDirectMarginReportRow[]): VehicleMarginReport {
+  if (!directRows.length) return report;
+  type Total = { -readonly [K in keyof VehicleDirectScopeTotal]: VehicleDirectScopeTotal[K] };
+  const totals = new Map<string, Total>();
+  for (const row of directRows) {
+    const dimensions = [[null, null], [row.month, null], [null, row.yardId], [row.month, row.yardId]] as const;
+    for (const [month, yardId] of dimensions) {
+      const key = JSON.stringify([month, yardId]);
+      const total = totals.get(key) ?? { month, yardId, originalMarginCents: 0, netMarginCents: 0,
+        receivedMarginCents: 0, pendingMarginCents: 0, disputedMarginCents: 0 };
+      const net = row.originalMarginCents + row.adjustmentCents;
+      total.originalMarginCents += row.originalMarginCents;
+      total.netMarginCents += net;
+      total.receivedMarginCents += row.receivedMarginCents;
+      if (row.state === "reconciling") total.pendingMarginCents += net;
+      if (row.state === "disputed") total.disputedMarginCents += net;
+      totals.set(key, total);
+    }
+  }
+  return { ...report, directRows, directScopeTotals: [...totals.values()] };
+}
 
 export type VehicleMarginScopeTotal = Readonly<{
   /** null seleciona todas as competências ou todos os pátios autorizados. */
@@ -153,7 +188,8 @@ export function buildVehicleMarginReport(
   const totalEstimatedMarginCents = everyRowHasRate
     ? reportRows.reduce((sum, row) => sum + (row.estimatedMarginCents ?? 0), 0)
     : null;
-  return { rows: reportRows, totalCount, totalReceivedCents, totalEstimatedMarginCents, scopeTotals: buildScopeTotals(reportRows) };
+  return { rows: reportRows, totalCount, totalReceivedCents, totalEstimatedMarginCents, scopeTotals: buildScopeTotals(reportRows),
+    emptyScopeTotal: { receivedCents: 0, estimatedMarginCents: 0 } };
 }
 
 // CA-5 (permissão, D-DONO-2912-TAXA-DA-PLATAFORMA-SO-PELO-STRIPE) — recorte de pátio da rota /me. Quem não enxerga a
@@ -170,10 +206,10 @@ export function restrictVehicleMarginReportToYards(
   const totalEstimatedMarginCents = everyRowHasRate
     ? rows.reduce((sum, row) => sum + (row.estimatedMarginCents ?? 0), 0)
     : null;
-  return {
+  return withVehicleDirectMarginReport({
     rows, totalCount, totalReceivedCents, totalEstimatedMarginCents, scopeTotals: buildScopeTotals(rows),
-    ...(report.directRows ? { directRows: report.directRows.filter(row => allowedYardIds.has(row.yardId)) } : {}),
-  };
+    emptyScopeTotal: { receivedCents: 0, estimatedMarginCents: 0 },
+  }, report.directRows?.filter(row => allowedYardIds.has(row.yardId)) ?? []);
 }
 
 // CA-5 — a organização inteira (todos os pátios) só para quem enxerga todos os pátios (`organizationWide`). Quem não vê
