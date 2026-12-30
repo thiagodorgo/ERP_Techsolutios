@@ -925,9 +925,18 @@ for (const action of ["release", "refund"] as const) test(`DIN-01 db · ${action
   assert.equal(await dispatcher.dispatchOne(org.tenantId), "PENDING");
   assert.deepEqual(await balance(), ["CANCELLED", "0.00"]);
   advance();
+  const store = new PrismaPayoutDispatchStore(role.client);
+  const expired = await store.claim(org.tenantId, ["asaas"], now);
+  assert.ok(expired);
+  assert.equal(expired.id, refund.outboxEventId);
+  advance();
+  assert.equal(await store.finish(expired, undefined, {
+    status: "FAILED", reason: "recipient_recovery_refused",
+  }, now), false);
+  assert.deepEqual(await balance(), ["CANCELLED", "0.00"]);
   const outcomes = await Promise.all([dispatcher.dispatchOne(org.tenantId), createDispatcher().dispatchOne(org.tenantId)]);
   assert.deepEqual(outcomes.sort(), ["EMPTY", "FAILED"]);
-  assert.deepEqual(await snapshot(), ["FAILED", 3, "FAILED", []]);
+  assert.deepEqual(await snapshot(), ["FAILED", 4, "FAILED", []]);
   assert.deepEqual(await balance(), ["DUE", "18.60"]);
   assert.equal(sends, 0);
   await withTenantRls(role.client, org.tenantId, async (tx) => {
