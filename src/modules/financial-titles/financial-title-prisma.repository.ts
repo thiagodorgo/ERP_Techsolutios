@@ -46,54 +46,68 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
 
   async create(input: CreateFinancialTitleInput): Promise<FinancialTitle> {
     try {
-      const record = await this.client.financialTitle.create({
-        data: {
-          tenant_id: input.tenantId,
-          direction: input.direction,
-          party_type: input.partyType,
-          party_id: input.partyId ?? null,
-          party_name: input.partyName,
-          document: input.document ?? null,
-          category: input.category ?? null,
-          cost_center_id: input.costCenterId ?? null,
-          financial_category_id: input.financialCategoryId ?? null,
-          description: input.description ?? null,
-          amount: input.amount,
-          currency: input.currency,
-          issue_date: input.issueDate,
-          due_date: input.dueDate,
-          // paid_amount nasce 0 (dirigido por pagamentos no Ω4-4). work_order_id vem do faturamento (Ω4-3);
-          // service_quote_id ainda NÃO tem caminho de escrita (sempre null nesta fatia).
-          paid_amount: 0,
-          status: input.status,
-          competencia: input.competencia,
-          account_id: input.accountId ?? null,
-          yard_id: input.yardId ?? null,
-          // Ω4-3 — proveniência + âncora da idempotência parcial. Só o faturamento popula (create público: null).
-          work_order_id: input.workOrderId ?? null,
-          // Ω4C PR-02 — par genérico de proveniência (frota) + âncora da idempotência por origem. Só o
-          // caminho createForSource popula (create público / faturamento OS: null).
-          source_type: input.sourceType ?? null,
-          source_id: input.sourceId ?? null,
-          // B-SAN3-02 — NULL = ORIGINAL; id = COMPLEMENTAR. Só o faturamento popula; a FK de 4 colunas amarra o pai
-          // à mesma organização, OS e direção (migration 20260878000000).
-          parent_title_id: input.parentTitleId ?? null,
-          client_action_id: input.clientActionId ?? null,
-          // B-LEG-M04-02b — vínculo de parcela (só os lançamentos em parcelas/create com chave populam;
-          // os três nascem e morrem juntos pelo CHECK) + origem (categoria ORIGEM) + forma prevista.
-          launch_id: input.launchId ?? null,
-          installment_number: input.installmentNumber ?? null,
-          installment_total: input.installmentTotal ?? null,
-          origin_category_id: input.originCategoryId ?? null,
-          document_type_id: input.documentTypeId ?? null,
-          created_by: input.createdBy ?? null,
-          updated_by: input.updatedBy ?? null,
-        },
-      });
-      return mapRecord(record);
+      return mapRecord(await this.insert(input));
     } catch (error) {
       throw translatePersistenceError(error);
     }
+  }
+
+  static async createForSource(
+    tx: Prisma.TransactionClient,
+    input: Omit<CreateFinancialTitleInput, "amount" | "sourceType" | "sourceId"> & {
+      readonly amount: Prisma.Decimal;
+      readonly sourceType: "purchase_order_receipt";
+      readonly sourceId: string;
+    },
+  ): Promise<{ readonly id: string }> {
+    return new PrismaFinancialTitleRepository(tx).insert(input);
+  }
+
+  private insert(input: Omit<CreateFinancialTitleInput, "amount"> & { readonly amount: number | Prisma.Decimal }) {
+    return this.client.financialTitle.create({
+      data: {
+        tenant_id: input.tenantId,
+        direction: input.direction,
+        party_type: input.partyType,
+        party_id: input.partyId ?? null,
+        party_name: input.partyName,
+        document: input.document ?? null,
+        category: input.category ?? null,
+        cost_center_id: input.costCenterId ?? null,
+        financial_category_id: input.financialCategoryId ?? null,
+        description: input.description ?? null,
+        amount: input.amount,
+        currency: input.currency,
+        issue_date: input.issueDate,
+        due_date: input.dueDate,
+        // paid_amount nasce 0 (dirigido por pagamentos no Ω4-4). work_order_id vem do faturamento (Ω4-3);
+        // service_quote_id ainda NÃO tem caminho de escrita (sempre null nesta fatia).
+        paid_amount: 0,
+        status: input.status,
+        competencia: input.competencia,
+        account_id: input.accountId ?? null,
+        yard_id: input.yardId ?? null,
+        // Ω4-3 — proveniência + âncora da idempotência parcial. Só o faturamento popula (create público: null).
+        work_order_id: input.workOrderId ?? null,
+        // Ω4C PR-02 — par genérico de proveniência (frota) + âncora da idempotência por origem. Só o
+        // caminho createForSource popula (create público / faturamento OS: null).
+        source_type: input.sourceType ?? null,
+        source_id: input.sourceId ?? null,
+        // B-SAN3-02 — NULL = ORIGINAL; id = COMPLEMENTAR. Só o faturamento popula; a FK de 4 colunas amarra o pai
+        // à mesma organização, OS e direção (migration 20260878000000).
+        parent_title_id: input.parentTitleId ?? null,
+        client_action_id: input.clientActionId ?? null,
+        // B-LEG-M04-02b — vínculo de parcela (só os lançamentos em parcelas/create com chave populam;
+        // os três nascem e morrem juntos pelo CHECK) + origem (categoria ORIGEM) + forma prevista.
+        launch_id: input.launchId ?? null,
+        installment_number: input.installmentNumber ?? null,
+        installment_total: input.installmentTotal ?? null,
+        origin_category_id: input.originCategoryId ?? null,
+        document_type_id: input.documentTypeId ?? null,
+        created_by: input.createdBy ?? null,
+        updated_by: input.updatedBy ?? null,
+      },
+    });
   }
 
   async list(input: ListFinancialTitleInput): Promise<ListFinancialTitleResult> {

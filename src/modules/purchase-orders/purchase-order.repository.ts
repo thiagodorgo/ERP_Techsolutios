@@ -17,7 +17,11 @@ export interface PurchaseOrderStore {
   readApprovalStatus(tenantId: string, approvalId: string): Promise<ApprovalStatus | undefined>;
   receive(input: ReceivePurchaseOrderInput): Promise<PurchaseOrderReceipt>;
 }
-export interface PurchaseOrderRepository { withTenant<T>(tenantId: string, work: (store: PurchaseOrderStore) => Promise<T>): Promise<T>; reset?(): void; }
+export interface PurchaseOrderRepository {
+  withTenant<T>(tenantId: string, work: (store: PurchaseOrderStore) => Promise<T>): Promise<T>;
+  withTransaction<T>(tenantId: string, work: (store: PurchaseOrderStore) => Promise<T>): Promise<T>;
+  reset?(): void;
+}
 type MemoryOrder = Omit<PurchaseOrder, "items"> & { items: PurchaseOrderItem[] };
 
 export class InMemoryPurchaseOrderRepository implements PurchaseOrderRepository, PurchaseOrderStore {
@@ -25,6 +29,10 @@ export class InMemoryPurchaseOrderRepository implements PurchaseOrderRepository,
   private readonly receipts = new Map<string, PurchaseOrderReceipt>();
   constructor(private readonly approvals = getMemoryApprovalRepository()) {}
   withTenant<T>(_tenantId: string, work: (store: PurchaseOrderStore) => Promise<T>): Promise<T> { return work(this); }
+  withTransaction<T>(tenantId: string, work: (store: PurchaseOrderStore) => Promise<T>): Promise<T> {
+    return this.withTenant(tenantId, work);
+  }
+
   reset(): void {
     for (const order of this.orders.values()) {
       this.approvals.setPurchaseCreator(order.tenant_id, "purchase_order", order.id, null);

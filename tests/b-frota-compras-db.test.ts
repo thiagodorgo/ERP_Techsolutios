@@ -30,6 +30,7 @@ import { SupplierService } from "../src/modules/suppliers/supplier.service.js";
 import { SupplierError, type SupplierActorContext } from "../src/modules/suppliers/supplier.types.js";
 
 import { RlsUserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
+import { createPurchaseOrderRouter } from "../src/modules/purchase-orders/purchase-order.routes.js";
 import { RlsPrismaPurchaseOrderRepository } from "../src/modules/purchase-orders/purchase-order-prisma.repository.js";
 import { PurchaseOrderService, createPurchaseOrderSupplierResolver } from "../src/modules/purchase-orders/purchase-order.service.js";
 import { PurchaseOrderError } from "../src/modules/purchase-orders/purchase-order.types.js";
@@ -451,10 +452,32 @@ if (!connectionString) {
     return parts.join(" | ");
   };
 
-  test("T-05a · [CA-05] falha injetada após entradas faz rollback de pedido, recebimento, itens, estoque e título", async () => {
+  test("T-05a · [CA-05] falha injetada após entradas faz rollback de pedido, recebimento, itens, estoque e título", async (t) => {
     const w = await receiptWorld();
     const { order, itemId } = await w.approveStockOrder("10", "10.00");
     const receiver = await w.actor("manager");
+    const payload = w.body(itemId, "6");
+    const app = express();
+    app.use(express.json(), attachAuthenticatedActor());
+    app.use("/api/v1", createPurchaseOrderRouter({
+      resolveService: async () => w.orders,
+      resolveAuthorization: async ({ tenantId, userId }) => ({
+        source: "persistent_rbac",
+        roles: [...receiver.roles],
+        permissions: tenantId === receiver.tenantId && userId === receiver.userId
+          ? [...receiver.permissions, "screen:fleet.purchase-orders"] : [],
+      }),
+    }));
+    const server = app.listen(0, "127.0.0.1");
+    t.after(() => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
+    await once(server, "listening");
+    const token = await signAccessToken({
+      tenant_id: receiver.tenantId, user_id: receiver.userId, roles: [...receiver.roles], email: "sintetico@example.invalid",
+    });
+    const receiveByRoute = () => fetch(
+      `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/purchase-orders/${order.id}/receive`,
+      { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(payload) },
+    );
     const snapshot = async () => {
       const [row] = await admin.$queryRawUnsafe<Array<Record<string, unknown>>>(
         `SELECT
@@ -479,11 +502,17 @@ if (!connectionString) {
     try {
       await runHarnessDdl(admin, `CREATE TRIGGER ${trigger} BEFORE INSERT ON financial_titles FOR EACH ROW EXECUTE FUNCTION ${trigger}()`);
       await assert.rejects(
-        () => w.orders.receive(receiver, order.id, w.body(itemId, "6")),
+        () => w.orders.receive(receiver, order.id, payload),
         (error: unknown) => errorTrace(error).includes(injected),
         `a falha injetada ${injected} deveria derrubar o recebimento`,
       );
       assert.equal(await snapshot(), before, "pedido, recebimentos, itens, movimentos e título voltam ao estado anterior");
+      const failure = await receiveByRoute();
+      assert.equal(failure.status, 400);
+      const error = await failure.json() as { error: { code: string; reason: string } };
+      assert.equal(error.error.code, "BAD_REQUEST");
+      assert.equal(error.error.reason, "invalid_request");
+      assert.equal(await snapshot(), before, "a resposta de erro da rota deixa todas as tabelas no estado anterior");
     } catch (error) {
       bodyError = error;
       throw error;
@@ -495,7 +524,9 @@ if (!connectionString) {
     }
 
     // Controle positivo: sem a injeção, o MESMO recebimento grava 1× tudo (a falha era só a do gatilho).
-    const received = await w.orders.receive(receiver, order.id, w.body(itemId, "6"));
+    const success = await receiveByRoute();
+    assert.equal(success.status, 201);
+    const { data: received } = await success.json() as { data: { replayed: boolean; titleAmount: string } };
     assert.equal(received.replayed, false);
     assert.equal(received.titleAmount, "60.00");
     assert.deepEqual(await receiptCounts(w.tenantId), { receipts: 1, receiptItems: 1, movements: 1, titles: 1 });

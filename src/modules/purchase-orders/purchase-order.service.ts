@@ -75,7 +75,7 @@ export class PurchaseOrderService {
     const id = parseRequiredUuid(orderId, "purchaseOrderId");
     const scope = await this.scopeOf(actor);
     const parsed = parseReceivePurchaseOrderInput(body ?? {});
-    return this.repository.withTenant(actor.tenantId, async (store) => {
+    return this.repository.withTransaction(actor.tenantId, async (store) => {
       const current = await findScoped(store, actor, scope, id);
       return store.receive({ tenantId: actor.tenantId, orderId: current.id, receivedBy: actor.userId, clientActionId: parsed.clientActionId, nfNumber: parsed.nfNumber, nfSeries: parsed.nfSeries, receivedAt: parsed.receivedAt, dueDate: parsed.dueDate, items: parsed.items });
     });
