@@ -196,7 +196,7 @@ test("sem leitura de valores nada é pedido ao servidor; recusa do servidor apag
   assert.doesNotMatch(plain(page.root), /R\$/);
   await page.close();
   const app = await readFile(new URL("../src/App.tsx", import.meta.url), "utf8");
-  assert.match(app, /path="\/relatorios\/recebimentos"\s+element=\{\s*<PermissionGuard permissions=\{\["reports:read"\]\}>\s*<PermissionGuard permissions=\{\["reports:money:read"\]\}>\s*<PaymentReceiptsPage \/>/);
+  assert.match(app, /path="\/relatorios\/recebimentos"\s+element=\{\s*<GovernedMenuRouteGuard path="\/relatorios\/recebimentos">\s*<PermissionGuard permissions=\{\["reports:read"\]\}>\s*<PermissionGuard permissions=\{\["reports:money:read"\]\}>\s*<PaymentReceiptsPage \/>/);
 });
 
 test("a exportação leva os mesmos filtros da lista e só aparece para quem pode exportar", async () => {

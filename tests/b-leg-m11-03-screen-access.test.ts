@@ -68,6 +68,7 @@ test("A-03: todas as telas atuais têm chave estável no catálogo versionado", 
         && permission !== "screen:finance.payouts"
         && permission !== "screen:tenant.integrations"
         && permission !== "screen:reports.vehicleMargin" // tela do núcleo, sem concessão de fábrica
+        && permission !== "screen:reports.paymentReceipts" // abre com as duas leituras, sem concessão de fábrica
         && permission !== "screen:tenant.legacyRollback" // exige legacy_import:read, que a Consulta não tem
         && permission !== "screen:patios.cash" && !Object.hasOwn(FINANCE_SUBSCREEN_READ, permission),
     ).every((permission) => ROLE_PERMISSIONS.legacy_consultation.includes(permission)),

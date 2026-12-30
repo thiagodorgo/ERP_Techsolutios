@@ -632,11 +632,13 @@ export function App() {
             <Route
               path="/relatorios/recebimentos"
               element={
-                <PermissionGuard permissions={["reports:read"]}>
-                  <PermissionGuard permissions={["reports:money:read"]}>
-                    <PaymentReceiptsPage />
+                <GovernedMenuRouteGuard path="/relatorios/recebimentos">
+                  <PermissionGuard permissions={["reports:read"]}>
+                    <PermissionGuard permissions={["reports:money:read"]}>
+                      <PaymentReceiptsPage />
+                    </PermissionGuard>
                   </PermissionGuard>
-                </PermissionGuard>
+                </GovernedMenuRouteGuard>
               }
             />
             <Route

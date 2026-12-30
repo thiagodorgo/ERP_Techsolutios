@@ -918,6 +918,21 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
     requiredModules: ["finance"],
     tenantOnly: true,
   },
+  // B-LEG-M13-05 05c — Recebimentos e distribuição: as duas leituras, como o servidor exige. A chave de tela não é
+  // dada a papel nenhum; só serve para negar a tela a uma pessoa.
+  {
+    id: "reports.paymentReceipts",
+    label: "Recebimentos e distribuição",
+    path: "/relatorios/recebimentos",
+    icon: "HandCoins",
+    group: "tenant",
+    order: 278.2,
+    status: "implemented",
+    requiredPermissions: ["reports:money:read"],
+    requiredAllPermissions: ["reports:read"],
+    requiredModules: ["finance"],
+    tenantOnly: true,
+  },
   {
     id: "reports.vehicleMargin",
     label: "Margem de veículos",
