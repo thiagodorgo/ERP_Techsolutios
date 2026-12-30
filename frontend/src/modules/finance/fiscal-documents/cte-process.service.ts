@@ -1,7 +1,7 @@
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiRequest } from "../../../services/api/client";
 import { isUnknownActionOutcome } from "./fiscal-documents.labels";
-import type { FiscalApiContext } from "./fiscal-documents.types";
+import type { FiscalApiContext, FiscalRecipientRole } from "./fiscal-documents.types";
 
 export type CteMunicipality = { readonly city: string; readonly uf: string; readonly ibge: string };
 export type CteTransportConfirmation = {
@@ -26,6 +26,18 @@ function readConfirmation(data: unknown): CteTransportConfirmation {
     throw new Error("Confirmação de trajeto inválida.");
   }
   return { version, origin: readMunicipality(origin), destination: readMunicipality(destination) };
+}
+
+export async function requestCteIssue(
+  context: FiscalApiContext, processId: string, route: CteTransportConfirmation,
+  recipientRole: FiscalRecipientRole, stateRegistration: string, clientActionId: string,
+): Promise<void> {
+  await apiRequest(`/impound-processes/${encodeURIComponent(processId)}/cte`, {
+    ...context, method: "POST", body: {
+      confirmationVersion: route.version, origin: route.origin, destination: route.destination,
+      recipientRole, client_action_id: clientActionId, ...(stateRegistration.trim() && { stateRegistration: stateRegistration.trim() }),
+    },
+  });
 }
 
 function confirmationPath(processId: string) {

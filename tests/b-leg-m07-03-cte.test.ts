@@ -165,9 +165,9 @@ test("T-02b um encargo pendente impede a reserva de todo o conjunto", async () =
     { statusCode: 422, reason: "charge_not_settled" });
 });
 
-test("T-04 CT-e congela telefone e IE do proprietário CNPJ sem afetar NFS-e", () => {
+function ownerRole() {
   const now = new Date("2026-12-29T10:00:00Z");
-  const role = {
+  return {
     id: "role", tenantId: key.tenantId, processId: ledgerScope.processId, partyId: "party",
     role: "OWNER", source: "test", effectiveAt: now, createdAt: now,
     snapshot: {
@@ -180,6 +180,10 @@ test("T-04 CT-e congela telefone e IE do proprietário CNPJ sem afetar NFS-e", (
       ],
     },
   };
+}
+
+test("T-04 CT-e congela telefone e IE do proprietário CNPJ sem afetar NFS-e", () => {
+  const role = ownerRole();
   assert.equal(buildRecipientFromRole(role).number, "S/N");
   assert.throws(() => buildRecipientFromRole(role, {}), { reason: "recipient_fields_missing", statusCode: 422 });
   const input = parseCteIssueBody({ ...valid, stateRegistration: " 123456789 " });
@@ -278,4 +282,31 @@ test("T-08 exige gestão fiscal e alcance da organização antes de gravar", asy
   wholeOrganization = true;
   assert.equal((await service.initializeCteSequence(actor, body)).nextNumber, 42);
   assert.deepEqual(trace, ["scope", "scope", "write"]);
+});
+
+test("T-16 CT-e valida a IE antes de recusar a emissão fechada, sem gravar", async () => {
+  const { FiscalDocumentService } = await import("../src/modules/fiscal/fiscal-document.service.js");
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const processId = randomUUID();
+  const actor = { tenantId, userId, roles: ["finance"], permissions: ["fiscal_documents:issue", "screen:patios:processo:cte"] };
+  const role = { ...ownerRole(), tenantId, processId };
+  const repository = {
+    async findLatest() {
+      return { tenantId, processId, confirmedByUserId: userId, confirmedAt: new Date(),
+        version: 1, origin: valid.origin, destination: valid.destination };
+    },
+    async lockProcess() { assert.fail("O canal fechado não inicia escrita."); },
+    async insert() { assert.fail("O canal fechado não grava confirmação."); },
+  };
+  const service = new FiscalDocumentService(
+    {} as never, {} as never, { findActiveByRole: async () => [role] } as never, {} as never,
+    undefined, undefined, undefined, undefined, undefined, undefined,
+    (_scope, _user, write, action) => { assert.equal(write, false); return action(repository); },
+  );
+  const issue = (body: unknown) => Promise.resolve().then(() => service.issueCte(actor, processId, body));
+  const request = { ...valid, confirmationVersion: 1 };
+  await assert.rejects(issue(request), { statusCode: 422, reason: "recipient_fields_missing" });
+  await assert.rejects(issue({ ...request, stateRegistration: "123456789" }), { statusCode: 503, reason: "cte_dispatch_closed" });
+  await assert.rejects(issue({ ...request, confirmationVersion: 2 }), { statusCode: 422, reason: "cte_route_confirmation_mismatch" });
 });

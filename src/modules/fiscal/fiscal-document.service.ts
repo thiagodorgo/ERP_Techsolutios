@@ -6,7 +6,7 @@
 import { env } from "../../config/env.js";
 import { buildFiscalDailySummary, fiscalDailyWindow, type FiscalDailySummary } from "./fiscal-document-daily.js";
 import { prismaCteTransportRouteWork, type CteTransportRouteAction, type CteTransportRouteWork } from "./cte-transport-route.repository.js";
-import { confirmCteTransportRoute, CTE_TRANSPORT_PERMISSIONS } from "./cte-transport-route.js";
+import { confirmCteTransportRoute, CTE_TRANSPORT_PERMISSIONS, resolveLatestCteTransportRoute, sameMunicipality } from "./cte-transport-route.js";
 import { ClosedCTeIssuer } from "./cte-issuer.port.js";
 import { InMemoryCteCancelRepository, type CteDocument, type CteProcessDocument } from "./cte-cancel.repository.js";
 import { PrismaCteCancelRepository } from "./cte-cancel-prisma.repository.js";
@@ -33,7 +33,7 @@ import {
   type FiscalDocumentRepository,
 } from "./fiscal-document.repository.js";
 import { PrismaFiscalDocumentRepository } from "./fiscal-document-prisma.repository.js";
-import { parseCteCancelBody, parseCteTransportConfirmationBody, parseFiscalArchiveBody, parseFiscalCancelBody, parseNfseIssueBody, parseNfseIssuePreview } from "./fiscal-document.validators.js";
+import { buildRecipientFromRole, parseCteCancelBody, parseCteIssueBody, parseCteTransportConfirmationBody, parseFiscalArchiveBody, parseFiscalCancelBody, parseNfseIssueBody, parseNfseIssuePreview } from "./fiscal-document.validators.js";
 import {
   mostRecentRecipient, type NationalMunicipalityEvidence, type NfseIssueAttempt, type ScopedNfseIssue,
 } from "./fiscal-nfse-issue.js";
@@ -643,6 +643,33 @@ export class FiscalDocumentService {
       throw new FiscalDocumentError(503, "CTE_TRANSPORT_UNAVAILABLE", "cte_transport_unavailable", "A confirmação do trajeto está indisponível.");
     }
     return this.cteTransport({ tenantId: actor.tenantId, processId }, actor.userId, write, action);
+  }
+
+  async issueCte(actor: FiscalActor, processId: string, body: unknown): Promise<never> {
+    const scope = { tenantId: actor.tenantId, processId };
+    const input = await this.withCteTransport(actor, processId, false, async (repository) => {
+      const parsed = parseCteIssueBody(body);
+      const { expectedVersion } = parseCteTransportConfirmationBody({
+        ...parsed, expectedVersion: (body as Record<string, unknown>).confirmationVersion,
+      });
+      const { route, documentType } = await resolveLatestCteTransportRoute(repository, scope, String(expectedVersion));
+      if (!sameMunicipality(route.origin, parsed.origin) || !sameMunicipality(route.destination, parsed.destination)) {
+        throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "cte_route_confirmation_mismatch",
+          "Confira o trajeto vigente antes de solicitar a emissão.");
+      }
+      if (documentType !== "CTE") {
+        throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "cte_route_requires_nfse",
+          "O transporte no mesmo município segue a emissão de NFS-e.");
+      }
+      return parsed;
+    });
+
+    const role = mostRecentRecipient(await this.partyRoles.findActiveByRole(actor.tenantId, processId, input.recipientRole));
+    if (!role) {
+      throw new FiscalDocumentError(422, "FISCAL_RECIPIENT_MISSING", "recipient_missing", "Cadastre o tomador na ficha do processo.");
+    }
+    buildRecipientFromRole(role, input);
+    throw new FiscalDocumentError(503, "CTE_DISPATCH_CLOSED", "cte_dispatch_closed", "A emissão de CT-e está indisponível.");
   }
 
   async readCteTransport(actor: FiscalActor, processId: string) {

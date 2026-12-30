@@ -13085,5 +13085,4 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 
 .cte-transport-fields legend {
   margin-bottom: var(--space-8);
-  font-weight: var(--font-weight-semibold, 600);
 }
