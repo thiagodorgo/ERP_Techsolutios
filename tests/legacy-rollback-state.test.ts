@@ -222,8 +222,9 @@ test("T-15 · a captura recusa T0 sem fuso explícito", async () => {
 
 test("CA-2912-07 · captura aguarda dreno, revalida Financeiro e finaliza só sua própria conciliação", async () => {
   const { executeAfterOpenRollback } = await import("../src/modules/legacy-import/rollback.service.js");
+  const { reconcileLegacySnapshot } = await import("../src/modules/legacy-import/reconciliation.engine.js");
   type Ports = import("../src/modules/legacy-import/rollback.service.js").AfterOpenRollbackPorts;
-  const scope = { tenantId: "org", importBatchId: "batch", rollbackId: "return" };
+  const scope = { tenantId: "org", importBatchId: "11111111-1111-4111-8111-111111111111", rollbackId: "return" };
   const t0 = "2027-01-01T03:42:15.271Z";
   const state = { mode: "OPEN", phase: "AFTER_OPEN", batchId: scope.importBatchId, t0 };
   const events = ["REQUESTED", "PLATFORM_APPROVED", "GROUP_APPROVED"].map((eventType) =>
@@ -233,6 +234,13 @@ test("CA-2912-07 · captura aguarda dreno, revalida Financeiro e finaliza só su
   let finance = false;
   let correctCapture = false;
   let reportReady = true;
+  let alteredReport = false;
+  const reconciliation = reconcileLegacySnapshot({
+    batchId: scope.importBatchId,
+    tables: [{ sourceTable: "synthetic", sourceKeys: ["fact_1"], preservedKeys: ["fact_1"], heldKeys: [], structureOnlyKeys: [] }],
+    money: [], fiscal: [], media: [],
+    parity: [{ reportCode: "synthetic_count", sourceCents: "500", targetCents: "500" }],
+  });
   let verifiedDestination = false;
   const ports: Ports = {
     state, events,
@@ -256,8 +264,9 @@ test("CA-2912-07 · captura aguarda dreno, revalida Financeiro e finaliza só su
         ...scope, captureDigest: correctCapture ? capture.captureDigest : "f".repeat(64),
         reportRef: "reconciliation_1", measuredAt: new Date("2027-01-01T05:00Z"),
         report: {
-          batchId: scope.importBatchId, status: reportReady ? "ready" : "blocked",
-          integritySha256: "d".repeat(64), blockers: [],
+          ...reconciliation,
+          status: reportReady ? "ready" : "blocked",
+          parity: alteredReport ? [{ ...reconciliation.parity[0]!, targetCents: "700" }] : reconciliation.parity,
         },
         reactivation: { before: measurement, after: measurement },
       };
@@ -298,6 +307,11 @@ test("CA-2912-07 · captura aguarda dreno, revalida Financeiro e finaliza só su
   reportReady = false;
   await assert.rejects(() => executeAfterOpenRollback(ports, scope, finalize), { reason: "legacy_rollback_reconciliation_pending" });
   reportReady = true;
+  alteredReport = true;
+  const eventsBeforeTamperedReport = [...events];
+  await assert.rejects(() => executeAfterOpenRollback(ports, scope, finalize), { reason: "legacy_rollback_reconciliation_pending" });
+  assert.deepEqual(events, eventsBeforeTamperedReport);
+  alteredReport = false;
   await executeAfterOpenRollback(ports, scope, finalize);
   assert.deepEqual(events.slice(-2).map(({ eventType }) => eventType), ["RECONCILED", "FINALIZED"]);
 });

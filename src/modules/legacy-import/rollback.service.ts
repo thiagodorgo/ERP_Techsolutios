@@ -6,6 +6,8 @@ import {
   type CutoverEventType,
   type CutoverPhase,
 } from "./cutover-events.js";
+import { legacyReconciliationIntegrity } from "./reconciliation.engine.js";
+import { getLegacyReconciliationDimensions } from "./reconciliation.repository.js";
 import type { LegacyReconciliationReport } from "./reconciliation.types.js";
 
 export type RollbackScope = {
@@ -312,6 +314,7 @@ type ReentryDecision = AfterOpenCapture["facts"][number];
 export type AfterOpenResult = { readonly phase: "AFTER_OPEN"; readonly status: AfterOpenAction["eventType"] };
 
 export type AfterOpenReconciliation = RollbackReconciliation & {
+  readonly report: LegacyReconciliationReport;
   readonly measuredAt: Date;
   readonly reactivation: {
     readonly before: { readonly count: number; readonly digest: string };
@@ -368,6 +371,15 @@ export function readStoredAfterOpenReconciliation(
     ...scope, captureDigest: capture.captureDigest, reportRef: data.reportRef,
     report: { batchId: scope.importBatchId, status: "ready", integritySha256: data.reportDigest, blockers: [] },
   };
+}
+
+function isReadyAfterOpenReport(report: LegacyReconciliationReport, batchId: string): boolean {
+  const { integritySha256, ...unsigned } = report;
+  const dimensions = getLegacyReconciliationDimensions(report.version);
+  return report.batchId === batchId && report.status === "ready" &&
+    Array.isArray(report.blockers) && report.blockers.length === 0 &&
+    dimensions !== undefined && dimensions.every((dimension) => Object.hasOwn(unsigned, dimension) && unsigned[dimension] != null) &&
+    legacyReconciliationIntegrity(unsigned) === integritySha256;
 }
 
 function sameReactivation(
@@ -453,8 +465,7 @@ export async function executeAfterOpenRollback(
       if (!report || !reconciledAfter || !(report.measuredAt.getTime() > reconciledAfter.getTime()) ||
           report.tenantId !== scope.tenantId || report.importBatchId !== scope.importBatchId ||
           report.rollbackId !== scope.rollbackId || report.captureDigest !== stored.capture.captureDigest ||
-          report.report.batchId !== scope.importBatchId || report.report.status !== "ready" ||
-          report.report.blockers.length !== 0 || !/^[a-f0-9]{64}$/.test(report.report.integritySha256) ||
+          !isReadyAfterOpenReport(report.report, scope.importBatchId) ||
           !sameReactivation(report.reactivation)) {
         throw new LegacyRollbackConflict("legacy_rollback_reconciliation_pending");
       }
