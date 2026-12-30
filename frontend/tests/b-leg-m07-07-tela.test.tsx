@@ -213,6 +213,7 @@ test("T-V1 12 por página e totais completos na apresentação única, inclusive
       await settle();
       const views = elements(view.container, (node) => node.hasAttribute("data-aparencia"));
       assert.deepEqual(views.map((node) => node.getAttribute("data-aparencia")), ["A"]);
+      assert.equal(elements(view.container, (node) => node.getAttribute("data-aviso-desenho-unico") === "documentos-fiscais").length, appearance === "A" ? 0 : 1, `${appearance}: só quem tinha outro desenho é avisado`);
       assert.equal(rows(view.container).length, 12, appearance);
       const pager = elements(view.container, (el) => el.getAttribute("aria-label") === "Paginação da lista")[0]!;
       assert.deepEqual(elements(pager, (el) => el.localName === "option").map((el) => text(el).trim()), ["12"]);

@@ -19,7 +19,9 @@ test("editar: tipo existente não oferece opção vazia; legado oferece escolha"
 test("formulários alinham campos ao topo", () => {
   const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8");
   assert.match(css, /\.work-order-form-grid\s*\{[^}]*align-items:\s*start\s*;/);
+  // A grade dos processos vem depois no arquivo e não pode desfazer o alinhamento.
+  assert.match(css, /\.process-form-grid,\s*\.process-address\s*\{[^}]*align-items:\s*start\s*;/);
   const novo = renderToString(<NovoProcessoModal context={context} onClose={() => {}} onCreated={() => {}} />);
-  assert.equal(/class="work-order-form-grid"/.test(novo), true);
-  assert.equal(/class="work-order-form-grid"/.test(edit(process)), true);
+  assert.equal(/class="work-order-form-grid process-form-grid"/.test(novo), true);
+  assert.equal(/class="work-order-form-grid process-form-grid"/.test(edit(process)), true);
 });

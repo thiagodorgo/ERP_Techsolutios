@@ -182,4 +182,5 @@ export const READY_SCREENS: Readonly<Record<string, Appearance>> = Object.freeze
   "vistoria-correcao": "B",
   "processo-dossie": "C",
   "acervo-legado": "B",
+  "documentos-fiscais": "A",
 });
