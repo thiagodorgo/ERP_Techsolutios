@@ -23,7 +23,9 @@
    - `finalize-before-open` exige a mesma autoridade de plataforma e a
      confirmação técnica no ledger. Registra `FINALIZED`.
 
-   Os três pedidos aceitam `reasonCode` e `reasonNote`. Sem a fonte de alçada ou
+   Os três pedidos recebem `clientActionId`, `reasonCode` e `reasonNote`.
+   Repetir a chave com o mesmo conteúdo devolve o estado daquele ato.
+   Repetir com conteúdo diferente responde `409 idempotency_conflict`. Sem a fonte de alçada ou
    a confirmação verificável, o ato correspondente é recusado. As requisições
    registram os atos e preservam o congelamento do ERP.
 

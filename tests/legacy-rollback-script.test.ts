@@ -71,7 +71,10 @@ test("T-11 · operador valida o alvo, faz ensaio e executa somente pela API aute
     method: "POST",
     organization: tenant,
     authorization: `Bearer ${session}`,
-    body: { reasonCode: "legacy_rollback_executed", reasonNote: reason },
+    body: {
+      reasonCode: "legacy_rollback_executed", reasonNote: reason,
+      clientActionId: `${rollback}:execute:PREOPEN_EXECUTED`,
+    },
   }]);
 
   confirmed = false;

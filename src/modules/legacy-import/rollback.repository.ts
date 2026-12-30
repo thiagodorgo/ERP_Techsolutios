@@ -4,6 +4,7 @@ import type { CutoverEventType } from "./cutover-events.js";
 import type { RollbackScope } from "./rollback.service.js";
 
 export type RollbackExecuteContext = {
+  readonly clientActionId?: string;
   readonly actorUserId: string;
   readonly reasonCode: string;
   readonly reasonNote: string;

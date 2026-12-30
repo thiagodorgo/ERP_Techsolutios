@@ -16,6 +16,7 @@ import {
 import {
   assertNoForbiddenRollbackField,
   sanitizeRollbackReason,
+  validateRollbackClientActionId,
   validateRollbackRef,
 } from "./rollback.validators.js";
 import type { BeforeOpenReopeningAction } from "./rollback.service.js";
@@ -60,7 +61,7 @@ export function createLegacyRollbackRouter(
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         throw new TypeError("legacy_rollback_invalid_request");
       }
-      assertNoForbiddenRollbackField(body, ["reasonCode", "reasonNote"]);
+      assertNoForbiddenRollbackField(body, ["reasonCode", "reasonNote", "clientActionId"]);
       const reason = sanitizeRollbackReason(body.reasonCode, body.reasonNote);
       const service = await resolveService?.();
       if (!service) return sendError(response, 503, "legacy_rollback_unavailable");
@@ -68,6 +69,7 @@ export function createLegacyRollbackRouter(
         actorUserId: actor.userId,
         reasonCode: reason.reasonCode,
         reasonNote: reason.reasonNote,
+        clientActionId: body.clientActionId === undefined ? undefined : validateRollbackClientActionId(body.clientActionId),
       });
       sendResult(response, { data: result }, 200);
     }),
@@ -85,7 +87,7 @@ export function createLegacyRollbackRouter(
       if (!body || typeof body !== "object" || Array.isArray(body)) {
         throw new TypeError("legacy_rollback_invalid_request");
       }
-      const reasonFields = ["reasonCode", "reasonNote"];
+      const reasonFields = ["reasonCode", "reasonNote", "clientActionId"];
       const requiresConfirmation = eventType === "LEGACY_REOPEN_CONFIRMED";
       assertNoForbiddenRollbackField(body, requiresConfirmation ? [...reasonFields, "confirmationRef"] : reasonFields);
       const action: BeforeOpenReopeningAction = requiresConfirmation
@@ -95,6 +97,7 @@ export function createLegacyRollbackRouter(
       if (!service?.advanceBeforeOpen) return sendError(response, 503, "legacy_rollback_unavailable");
       const result = await service.advanceBeforeOpen(actor.tenantId, batchId, rollbackId, action, {
         actorUserId: actor.userId,
+        clientActionId: validateRollbackClientActionId(body.clientActionId),
         ...sanitizeRollbackReason(body.reasonCode, body.reasonNote),
       });
       sendResult(response, { data: result });

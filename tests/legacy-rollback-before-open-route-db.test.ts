@@ -79,6 +79,7 @@ test("T-04/T-05: executor Prisma da volta preserva o ledger e a política se o l
 
     const context = {
       actorUserId: randomUUID(), reasonCode: "legacy_rollback_executed", reasonNote: "volta aprovada",
+      clientActionId: "execute-rollback",
     };
     const withoutApprovals = createPrismaLegacyRollbackService(client);
     await assert.rejects(withoutApprovals.executeBeforeOpen(tenantId, batchId, rollbackId, context),
@@ -103,6 +104,13 @@ test("T-04/T-05: executor Prisma da volta preserva o ledger e a política se o l
     });
     const result = await service.executeBeforeOpen(tenantId, batchId, rollbackId, context);
     assert.equal(result.status, "executed");
+    assert.deepEqual(await service.executeBeforeOpen(tenantId, batchId, rollbackId, context), result);
+    await assert.rejects(service.executeBeforeOpen(tenantId, batchId, rollbackId, {
+      ...context, reasonNote: "conteúdo divergente",
+    }), { statusCode: 409, reason: "idempotency_conflict" });
+    assert.equal(await withTenantRls(client, tenantId, (tx) => tx.legacyCutoverEvent.count({
+      where: { tenant_id: tenantId, import_batch_id: batchId, rollback_id: rollbackId, client_action_id: context.clientActionId },
+    })), 1);
 
     const after = await service.readState(tenantId, batchId, rollbackId);
     assert.equal(after.state.status, "PREOPEN_EXECUTED");
@@ -112,6 +120,7 @@ test("T-04/T-05: executor Prisma da volta preserva o ledger e a política se o l
     }));
     assert.equal(stateRow?.is_current, true, "política continua sendo a corrente");
     assert.equal(stateRow?.operational_mode, "FROZEN_FOR_ROLLBACK");
+    assert.equal(stateRow?.policy_version, 3, "a repetição não atualiza a política");
 
     const [batchRow] = await withTenantRls(client, tenantId, (tx) => tx.$queryRaw<Array<{ state: string }>>`
       SELECT state FROM public.legacy_import_batches WHERE tenant_id = ${tenantId}::uuid AND id = ${batchId}::uuid`);

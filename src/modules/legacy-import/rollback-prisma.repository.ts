@@ -2,12 +2,13 @@ import type { LegacyCutoverEvent, Prisma, PrismaClient } from "@prisma/client";
 import { isDeepStrictEqual } from "node:util";
 import { withTenantRls } from "../../database/rls.js";
 import { validateCutoverEventMetadata, type CutoverEventType } from "./cutover-events.js";
-import { computeRollbackEventIntegrity, type RollbackExecuteContext } from "./rollback.repository.js";
+import { computeRollbackEventIntegrity, stableRollbackEvent, type RollbackExecuteContext } from "./rollback.repository.js";
 import {
   advanceBeforeOpenReopening, executeBeforeOpenRollback, foldRollbackState, LegacyRollbackConflict,
   type BeforeOpenReopeningAction, type RollbackScope,
 } from "./rollback.service.js";
 import { readCutoverPolicy } from "./cutover-write-gate.js";
+import { validateRollbackClientActionId } from "./rollback.validators.js";
 
 type Scope = { readonly tenantId: string; readonly importBatchId: string; readonly rollbackId: string };
 type Executor = Pick<Prisma.TransactionClient, "legacyCutoverEvent">;
@@ -80,6 +81,24 @@ export type BeforeOpenReopeningAuthority = {
   verifyTechnicalConfirmation(tx: Prisma.TransactionClient, scope: RollbackScope, confirmationRef: string): Promise<boolean>;
 };
 
+function actionId(scope: Scope, eventType: CutoverEventType, context: RollbackExecuteContext): string {
+  return validateRollbackClientActionId(context.clientActionId ?? `${scope.rollbackId}:execute:${eventType}`);
+}
+
+function replayedAction(
+  events: readonly LegacyCutoverEvent[], scope: Scope, eventType: CutoverEventType,
+  context: RollbackExecuteContext, metadata: Record<string, unknown>,
+): boolean {
+  const prior = events.find((event) => event.client_action_id === actionId(scope, eventType, context));
+  if (!prior) return false;
+  if (prior.event_type !== eventType || prior.actor_user_id !== context.actorUserId ||
+      prior.reason_code !== context.reasonCode || (prior.reason_note ?? "") !== context.reasonNote ||
+      stableRollbackEvent(prior.metadata) !== stableRollbackEvent(metadata)) {
+    throw new LegacyRollbackConflict("idempotency_conflict");
+  }
+  return true;
+}
+
 function prismaRollbackExecutor(
   tx: Prisma.TransactionClient,
   scope: Scope,
@@ -95,7 +114,7 @@ function prismaRollbackExecutor(
     async append(eventType: CutoverEventType, metadata: Record<string, unknown>) {
       const events = await readRollbackEvents(tx, scope);
       const previousHash = events.at(-1)?.integrity_sha256 ?? null;
-      const client_action_id = `${scope.rollbackId}:execute:${eventType}`;
+      const client_action_id = actionId(scope, eventType, context);
       const eventRef = `${scope.rollbackId}_${eventType}`;
       const integrity_sha256 = computeRollbackEventIntegrity({
         eventType, eventRef, clientActionId: client_action_id, sourceOccurredAt: now.toISOString(),
@@ -141,9 +160,16 @@ function prismaRollbackExecutor(
 export function runPrismaRollbackBeforeOpen(
   client: PrismaClient, scope: RollbackScope, context: RollbackExecuteContext, revalidate?: RevalidateRollbackApprovals,
 ) {
-  return withTenantRls(client, scope.tenantId, (tx) =>
-    executeBeforeOpenRollback(prismaRollbackExecutor(tx, scope, context, revalidate), scope),
-  { isolationLevel: "ReadCommitted" });
+  return withTenantRls(client, scope.tenantId, async (tx) => {
+    const executor = prismaRollbackExecutor(tx, scope, context, revalidate);
+    const cutover = await executor.readCurrentCutover();
+    // The exclusive lock covers replay lookup and the append. The unique
+    // tenant/rollback/action key remains the final constraint on insertion.
+    if (replayedAction(await readRollbackEvents(tx, scope), scope, "PREOPEN_EXECUTED", context, {})) {
+      return { status: "executed", phase: "BEFORE_OPEN" } as const;
+    }
+    return executeBeforeOpenRollback({ ...executor, readCurrentCutover: async () => cutover }, scope);
+  }, { isolationLevel: "ReadCommitted" });
 }
 
 /** Serviço Prisma da volta: leitura do estado dobrado e execução antes da abertura. */
@@ -166,11 +192,22 @@ export function createPrismaLegacyRollbackService(
       action: BeforeOpenReopeningAction, context: RollbackExecuteContext,
     ) {
       const scope = { tenantId, importBatchId: batchId, rollbackId };
-      return withTenantRls(client, tenantId, (tx) => advanceBeforeOpenReopening({
-        ...prismaRollbackExecutor(tx, scope, context, revalidate),
-        revalidateGroupManager: () => reopening?.revalidateGroupManager(tx, scope, context.actorUserId) ?? Promise.resolve(false),
-        verifyTechnicalConfirmation: (ref) => reopening?.verifyTechnicalConfirmation(tx, scope, ref) ?? Promise.resolve(false),
-      }, scope, action), { isolationLevel: "ReadCommitted" });
+      return withTenantRls(client, tenantId, async (tx) => {
+        const executor = prismaRollbackExecutor(tx, scope, context, revalidate);
+        const cutover = await executor.readCurrentCutover();
+        const metadata = action.eventType === "LEGACY_REOPEN_CONFIRMED"
+          ? { confirmationRef: action.confirmationRef }
+          : {};
+        if (replayedAction(await readRollbackEvents(tx, scope), scope, action.eventType, context, metadata)) {
+          return { phase: "BEFORE_OPEN", status: action.eventType } as const;
+        }
+        return advanceBeforeOpenReopening({
+          ...executor,
+          readCurrentCutover: async () => cutover,
+          revalidateGroupManager: () => reopening?.revalidateGroupManager(tx, scope, context.actorUserId) ?? Promise.resolve(false),
+          verifyTechnicalConfirmation: (ref) => reopening?.verifyTechnicalConfirmation(tx, scope, ref) ?? Promise.resolve(false),
+        }, scope, action);
+      }, { isolationLevel: "ReadCommitted" });
     },
   };
 }

@@ -50,7 +50,11 @@ async function main() {
         "content-type": "application/json",
         "x-screen-organization": organization,
       },
-      body: JSON.stringify({ reasonCode: "legacy_rollback_executed", reasonNote: note }),
+      body: JSON.stringify({
+        reasonCode: "legacy_rollback_executed",
+        reasonNote: note,
+        clientActionId: `${rollbackId}:execute:PREOPEN_EXECUTED`,
+      }),
     });
     if (response.status !== 200) {
       console.error(`A API recusou a volta (HTTP ${response.status}).`);
