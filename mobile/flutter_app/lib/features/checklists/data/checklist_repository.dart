@@ -2048,8 +2048,8 @@ class ChecklistRepository extends ChangeNotifier {
       'file_name': attachment.fileName,
       'mime_type': attachment.mimeType,
       'size_bytes': attachment.sizeBytes,
-      if (attachment.checksum case final checksum?) 'checksum': checksum,
-      if (attachment.captureSource case final source?) 'capture_source': source,
+      'checksum': ?attachment.checksum,
+      'capture_source': ?attachment.captureSource,
     },
   );
 
