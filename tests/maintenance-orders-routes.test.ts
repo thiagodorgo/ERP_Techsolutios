@@ -42,7 +42,7 @@ test("POST /maintenance-orders cria manutencao e retorna 201 com objeto completo
         vehicle_id: vehicleId,
         type: "preventiva",
         scheduled_for: IN_7_DAYS,
-        supplier: "Oficina Central",
+        budget_due_date: "2027-02-20", supplier: "Oficina Central",
         odometer: 1000,
         description: "Troca de óleo e filtros.",
       },
@@ -321,7 +321,7 @@ test("[isolamento] POST forjando tenant_id no corpo e ignorado; registro pertenc
         vehicle_id: vehicleId,
         type: "preventiva",
         description: "Forjada.",
-        supplier: "Oficina de teste",
+        budget_due_date: "2027-02-20", supplier: "Oficina de teste",
         tenant_id: seed.tenantB.id,
         tenantId: seed.tenantB.id,
       },
@@ -358,7 +358,7 @@ test("[isolamento] vehicle_id de outra organizacao retorna 400 invalid_vehicle_r
 test("[rbac] operador cria (201); finance e auditor sem create retornam 403; viewer/anonimo 403", async () => {
   await withMaintenanceApi(async ({ baseUrl, seed }) => {
     const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "OOO1O11");
-    const body = { vehicle_id: vehicleId, type: "preventiva", description: "RBAC.", supplier: "Oficina de teste" };
+    const body = { vehicle_id: vehicleId, type: "preventiva", description: "RBAC.", supplier: "Oficina de teste", budget_due_date: "2027-02-20" };
 
     const asOperator = await requestJson(baseUrl, "/api/v1/maintenance-orders", {
       method: "POST",
@@ -428,7 +428,7 @@ test("[MANUT-06] POST /maintenance-orders com next_due_at persiste a próxima; r
         vehicle_id: vehicleId,
         type: "preventiva",
         description: "Com próxima manutenção.",
-        supplier: "Oficina de teste",
+        budget_due_date: "2027-02-20", supplier: "Oficina de teste",
         next_due_at: "2027-01-10T12:00:00.000Z",
       },
     });
@@ -642,7 +642,7 @@ async function createMaintenance(
   const created = await requestJson(baseUrl, "/api/v1/maintenance-orders", {
     method: "POST",
     headers: authHeaders(tenant, user, "manager"),
-    body: { type: "preventiva", supplier: "Oficina de teste", ...body },
+    body: { type: "preventiva", budget_due_date: "2027-02-20", supplier: "Oficina de teste", ...body },
   });
 
   assert.equal(created.status, 201, `maintenance creation failed: ${JSON.stringify(created.body)}`);

@@ -31,6 +31,7 @@ export type MaintenanceOrder = {
   readonly scheduledFor: string | null;
   readonly completedAt: string | null;
   readonly cost: number | null;
+  readonly budgetDueDate?: string | null;
   readonly supplier: string | null;
   // B-FROTA-COMPRAS (a): vínculo tipado ao cadastro de fornecedores (null = só texto livre).
   readonly supplierId: string | null;
@@ -139,6 +140,8 @@ export type MaintenanceOrderDraft = {
 };
 
 export type MaintenanceOrderCreatePayload = {
+  readonly cost?: number;
+  readonly budgetDueDate?: string;
   readonly vehicleId: string;
   readonly type: MaintenanceType;
   readonly description: string;

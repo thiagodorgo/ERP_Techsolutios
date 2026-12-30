@@ -21,7 +21,7 @@ function setup() {
 
 test("[CA-06] agendamento para o veículo e restaura ao concluir", async () => {
   const { actor, creator, vehicleId, supplierId, service } = setup();
-  const order = await service.create(creator, { vehicle_id: vehicleId, supplier_id: supplierId, scheduled_for: "2027-01-10T10:00:00Z", type: "corretiva", description: "Reparo" });
+  const order = await service.create(creator, { vehicle_id: vehicleId, budget_due_date: "2027-02-20", supplier_id: supplierId, scheduled_for: "2027-01-10T10:00:00Z", type: "corretiva", description: "Reparo" });
   assert.equal(await service.hasActiveMaintenance(actor, vehicleId), false);
   const confirmed = await service.workshop(actor, order.id, { status: "confirmed" });
   assert.equal(confirmed.workshopStatus, "confirmed");
@@ -37,9 +37,9 @@ test("[CA-06] agendamento para o veículo e restaura ao concluir", async () => {
 
 test("[CA-06] cancelar e ordens simultâneas não restauram antes da última manutenção", async () => {
   const { actor, creator, vehicleId, supplierId, service } = setup();
-  const order = await service.create(creator, { vehicle_id: vehicleId, supplier_id: supplierId, scheduled_for: "2027-01-10T10:00:00Z", type: "corretiva", description: "Reparo" });
+  const order = await service.create(creator, { vehicle_id: vehicleId, budget_due_date: "2027-02-20", supplier_id: supplierId, scheduled_for: "2027-01-10T10:00:00Z", type: "corretiva", description: "Reparo" });
   await service.workshop(actor, order.id, { status: "confirmed" });
-  const other = await service.create(creator, { vehicle_id: vehicleId, type: "corretiva", description: "Outro", supplier: "Oficina de teste" });
+  const other = await service.create(creator, { vehicle_id: vehicleId, type: "corretiva", description: "Outro", budget_due_date: "2027-02-20", supplier: "Oficina de teste" });
   await service.update(actor, other.id, { status: "em_execucao" });
   await service.workshop(actor, order.id, { status: "canceled" });
   assert.equal(await service.hasActiveMaintenance(actor, vehicleId), true);
@@ -49,7 +49,7 @@ test("[CA-06] cancelar e ordens simultâneas não restauram antes da última man
 
 test("[CA-06/08/09] transição, permissão e alcance falham sem alterar ordem", async () => {
   const { actor, creator, vehicleId, supplierId, service } = setup();
-  const order = await service.create(creator, { vehicle_id: vehicleId, supplier_id: supplierId, scheduled_for: "2027-01-10T10:00:00Z", type: "corretiva", description: "Reparo" });
+  const order = await service.create(creator, { vehicle_id: vehicleId, budget_due_date: "2027-02-20", supplier_id: supplierId, scheduled_for: "2027-01-10T10:00:00Z", type: "corretiva", description: "Reparo" });
   const reason = (status: number) => (e: any) => e.statusCode === status;
   await assert.rejects(() => service.workshop(actor, order.id, { status: "done" }), reason(422));
   await assert.rejects(() => service.workshop({ ...actor, permissions: ["maintenance_orders:update"] }, order.id, { status: "confirmed" }), reason(403));
@@ -59,7 +59,7 @@ test("[CA-06/08/09] transição, permissão e alcance falham sem alterar ordem",
 
 test("[CA-06] conflito não duplica parada e erro não altera o agendamento", async () => {
   const { actor, creator, vehicleId, supplierId, service } = setup();
-  const body = { vehicle_id: vehicleId, supplier_id: supplierId, scheduled_for: "2027-01-10T10:00:00Z", type: "corretiva", description: "Reparo" };
+  const body = { vehicle_id: vehicleId, budget_due_date: "2027-02-20", supplier_id: supplierId, scheduled_for: "2027-01-10T10:00:00Z", type: "corretiva", description: "Reparo" };
   const a = await service.create(creator, body);
   const b = await service.create(creator, body);
   await service.workshop(actor, a.id, { status: "confirmed" });
@@ -81,7 +81,7 @@ test("[CA-08] chave de oficina nasce bloqueada para todos os papéis", async () 
 test("[CA-09] viatura fora do alcance e oficina não autorizada não mudam nada", async () => {
   const { actor, creator, vehicleId, supplierId, repo } = setup();
   const allowed = new MaintenanceOrderService(repo, { resolveVehicle: async () => true, resolveSupplier: async () => ({ id: supplierId, name: "Oficina" }), resolveWorkshopVehicle: async () => true, resolveWorkshopSupplier: async () => true });
-  const order = await allowed.create(creator, { vehicle_id: vehicleId, supplier_id: supplierId, scheduled_for: "2027-01-10T10:00:00Z", type: "corretiva", description: "Reparo" });
+  const order = await allowed.create(creator, { vehicle_id: vehicleId, budget_due_date: "2027-02-20", supplier_id: supplierId, scheduled_for: "2027-01-10T10:00:00Z", type: "corretiva", description: "Reparo" });
   for (const refs of [
     { resolveWorkshopVehicle: async () => false, resolveWorkshopSupplier: async () => true },
     { resolveWorkshopVehicle: async () => true, resolveWorkshopSupplier: async () => false },
@@ -93,7 +93,7 @@ test("[CA-09] viatura fora do alcance e oficina não autorizada não mudam nada"
 
 test("[CA-06] encerramento da manutenção não impede a restauração pela oficina", async () => {
   const { actor, creator, vehicleId, supplierId, service } = setup();
-  const order = await service.create(creator, { vehicle_id: vehicleId, supplier_id: supplierId, scheduled_for: "2027-01-10T10:00:00Z", type: "corretiva", description: "Reparo" });
+  const order = await service.create(creator, { vehicle_id: vehicleId, budget_due_date: "2027-02-20", supplier_id: supplierId, scheduled_for: "2027-01-10T10:00:00Z", type: "corretiva", description: "Reparo" });
   await service.workshop(actor, order.id, { status: "confirmed" });
   await service.update(actor, order.id, { status: "cancelada" });
   assert.equal(await service.hasActiveMaintenance(actor, vehicleId), true);
@@ -104,7 +104,7 @@ test("[CA-06] encerramento da manutenção não impede a restauração pela ofic
 test("[CA-08] autor da manutenção não confirma a própria oficina", async () => {
   const { actor, vehicleId, supplierId, service } = setup();
   const order = await service.create(actor, {
-    vehicle_id: vehicleId, supplier_id: supplierId,
+    vehicle_id: vehicleId, budget_due_date: "2027-02-20", supplier_id: supplierId,
     scheduled_for: "2027-01-10T10:00:00Z", type: "corretiva", description: "Reparo",
   });
 

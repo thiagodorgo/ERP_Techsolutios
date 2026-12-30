@@ -79,7 +79,7 @@ test("T-F7-SEGURO: a apólice legada aparece para conferência com vigência e s
 test("T-F4-OFICINA — conclusão soma estoque no custo, lança só serviço e compra, e desfaz erro", async (t) => {
   const { tenant, vehicle, titles, periods, request } = await fixture(t);
   const created = await request("/maintenance-orders", "POST", {
-    vehicle_id: vehicle.id, type: "preventiva", supplier: "Oficina de teste", description: "Revisão",
+    vehicle_id: vehicle.id, type: "preventiva", budget_due_date: "2027-02-20", supplier: "Oficina de teste", description: "Revisão",
   });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   const id = created.body.data.id;
@@ -116,7 +116,7 @@ test("T-F4-OFICINA — conclusão soma estoque no custo, lança só serviço e c
   const earlierPeriod = deriveCompetencia(new Date(Date.parse(`${currentPeriod}-01T12:00:00Z`) - 86_400_000));
   periods.setPeriodStatus(tenant.id, earlierPeriod, "closed");
   const { body: late } = await request("/maintenance-orders", "POST", {
-    vehicle_id: vehicle.id, type: "corretiva", supplier: "Oficina de teste", description: "Conserto em período já encerrado",
+    vehicle_id: vehicle.id, type: "corretiva", budget_due_date: "2027-02-20", supplier: "Oficina de teste", description: "Conserto em período já encerrado",
   });
   const latePath = `/maintenance-orders/${late.data.id}`;
   assert.equal((await request(latePath, "PATCH", { status: "em_execucao" })).status, 200);
@@ -130,7 +130,7 @@ test("T-F4-OFICINA — conclusão soma estoque no custo, lança só serviço e c
   assert.equal(lateTitle?.dueDate.toISOString(), incurredAt);
 
   const { body: manual } = await request("/maintenance-orders", "POST", {
-    vehicle_id: vehicle.id, type: "corretiva", supplier: "Oficina de teste", description: "Serviço avulso",
+    vehicle_id: vehicle.id, type: "corretiva", budget_due_date: "2027-02-20", supplier: "Oficina de teste", description: "Serviço avulso",
   });
   const manualPath = `/maintenance-orders/${manual.data.id}`;
   assert.equal((await request(manualPath, "PATCH", { status: "em_execucao" })).status, 200);
@@ -260,7 +260,7 @@ test("T-F4-MULTA-G1 — correção do valor ajusta o débito do responsável na 
 test("T-F4-OFICINA-G2 — ordem concluída preserva itens, custo, fornecedor e título", async (t) => {
   const { tenant, vehicle, titles, request } = await fixture(t);
   const created = await request("/maintenance-orders", "POST", {
-    vehicle_id: vehicle.id, type: "preventiva", supplier: "Oficina de teste", description: "Revisão",
+    vehicle_id: vehicle.id, type: "preventiva", budget_due_date: "2027-02-20", supplier: "Oficina de teste", description: "Revisão",
   });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   const path = `/maintenance-orders/${created.body.data.id}`;

@@ -2054,6 +2054,7 @@ model MaintenanceOrder {
   vehicle_restored_at DateTime?          @db.Timestamptz(6)
   completed_at  DateTime?              @db.Timestamptz(6)
   cost          Decimal?               @db.Decimal(20, 6)
+  budget_due_date DateTime?            @db.Date
   supplier      String?
   // B-FROTA-COMPRAS fatia (a) — fornecedor TIPADO da manutenção (oficina ligada ao cadastro). Nullable: o texto
   // livre `supplier` fica como rótulo legado compatível. FK COMPOSTA (tenant_id, supplier_id) -> suppliers RESTRICT

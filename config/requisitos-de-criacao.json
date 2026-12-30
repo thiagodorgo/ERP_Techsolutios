@@ -2006,6 +2006,18 @@
       "falta": null,
       "motivo": "Atualiza a classificação de um título existente e grava o comprovante da ação junto do histórico."
     },
+    "maintenanceOrder": {
+      "classe": "CADASTRO",
+      "exige": ["workshop", "cost_or_budget_due_date"],
+      "conferidoEm": {
+        "arquivo": "src/modules/maintenance-orders/maintenance-order.service.ts",
+        "funcao": "create"
+      },
+      "tela": "frontend/src/modules/fleet/maintenance/components/MaintenanceFormModal.tsx",
+      "teste": "tests/maintenance-orders.test.ts",
+      "rotas": ["POST /api/v1/maintenance-orders"],
+      "falta": null
+    },
     "frotaTransicaoOficina": {
       "classe": "INTERNO",
       "exige": ["status"],
@@ -3445,7 +3457,6 @@
     "MODELO impoundVoidAction",
     "MODELO intakeInspectionVersion",
     "MODELO localAuthCredential",
-    "MODELO maintenanceOrder",
     "MODELO maintenanceOrderItem",
     "MODELO mfaLoginChallenge",
     "MODELO mfaRecoveryCode",
@@ -3647,7 +3658,6 @@
     "ROTA POST /api/v1/legacy-import/media-uploads/:uploadId/abort",
     "ROTA POST /api/v1/legacy-import/media-uploads/:uploadId/complete",
     "ROTA POST /api/v1/legacy-import/media-uploads/:uploadId/parts/:partNumber/presign",
-    "ROTA POST /api/v1/maintenance-orders",
     "ROTA POST /api/v1/maintenance-orders/:id/payable",
     "ROTA POST /api/v1/maintenance-orders/:maintenanceOrderId/items",
     "ROTA POST /api/v1/me/photo",

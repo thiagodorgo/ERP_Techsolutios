@@ -17,6 +17,7 @@ import {
   getMaintenanceTypeLabel,
   interpretMaintenanceSubmitError,
   parseIntStrict,
+  parsePtBrNumber,
   validateMaintenanceOrder,
 } from "../maintenance-orders.adapter";
 import {
@@ -53,6 +54,8 @@ const FIELD_ID: Record<string, string> = {
   supplier: "maintenance-field-supplier",
   supplierId: "maintenance-field-supplier-id",
   nextDueAt: "maintenance-field-next-due-at",
+  cost: "maintenance-field-estimated-cost",
+  budgetDueDate: "maintenance-field-budget-date",
   nextDueOdometer: "maintenance-field-next-due-odometer",
 };
 
@@ -140,6 +143,8 @@ export function MaintenanceFormModal({
   const [supplier, setSupplier] = useState(order?.supplier ?? "");
   const [supplierId, setSupplierId] = useState(order?.supplierId ?? "");
   const [supplierOptions, setSupplierOptions] = useState<readonly SupplierItem[]>([]);
+  const [cost, setCost] = useState("");
+  const [budgetDueDate, setBudgetDueDate] = useState("");
   // Ω4C PR-06 — próxima manutenção (por tempo → nextDueAt). A notificação agendada é SEMPRE privada (decidido no
   // backend): não há seletor de visibilidade — broadcast tenant-wide exige notifications:create pela rota do motor.
   const [nextDueAt, setNextDueAt] = useState(toDateValue(order?.nextDueAt));
@@ -263,6 +268,17 @@ export function MaintenanceFormModal({
     event.preventDefault();
     setServerError(null);
 
+    const plannedCost = parsePtBrNumber(cost);
+    const hasCost = cost.trim() !== "";
+    const hasBudgetDate = budgetDueDate !== "";
+    const invalidCost = hasCost && (plannedCost === undefined || !Number.isFinite(plannedCost) || plannedCost < 0);
+    if (!isEdit && (hasCost === hasBudgetDate || invalidCost)) {
+      setServerError(hasCost && hasBudgetDate
+        ? "Informe o custo ou o prazo para orçamento, apenas um deles."
+        : "Informe um custo válido ou o prazo para orçamento.");
+      document.getElementById(hasCost ? FIELD_ID.cost : FIELD_ID.budgetDueDate)?.focus();
+      return;
+    }
     const draft = buildDraft();
     const errors = validateMaintenanceOrder(draft);
     if (errors.length > 0) {
@@ -291,7 +307,11 @@ export function MaintenanceFormModal({
         const updated = await updateMaintenanceOrder(context, order.id, payload);
         onSaved(updated ?? undefined);
       } else {
-        const created = await createMaintenanceOrder(context, payload);
+        const created = await createMaintenanceOrder(context, {
+          ...payload,
+          cost: plannedCost,
+          budgetDueDate: budgetDueDate || undefined,
+        });
         onSaved(created ?? undefined);
       }
     } catch (error) {
@@ -380,7 +400,7 @@ export function MaintenanceFormModal({
   const showSuggestion = odometerSuggestion !== null && !suggestionDismissed && !odometer.trim();
 
   return (
-    <Modal title={isEdit ? "Editar manutenção" : "Nova manutenção"} open onClose={onClose}>
+    <Modal title={isEdit ? "Editar manutenção" : "Nova manutenção"} size={isEdit ? "md" : "lg"} open onClose={onClose}>
       {isEdit ? (
         <div style={{ marginBottom: "var(--space-16)" }}>
           <Tabs
@@ -564,7 +584,12 @@ export function MaintenanceFormModal({
             helper="Oficina/prestador (opcional)."
           />
 
-          {/* Seção: Próxima manutenção (por tempo). Por-KM (hodômetro-alvo) é PR-16 — não há campo de KM aqui. */}
+          {!isEdit ? (
+            <>
+              <Field id={FIELD_ID.cost} label="Custo previsto (R$)" value={cost} onChange={setCost} inputMode="decimal" />
+              <Field id={FIELD_ID.budgetDueDate} label="Prazo para orçamento" type="date" value={budgetDueDate} onChange={setBudgetDueDate} helper="Preencha este prazo quando o custo ainda estiver a orçar." />
+            </>
+          ) : null}
           <h3 style={sectionTitleStyle}>Próxima manutenção</h3>
 
           <Field

@@ -162,6 +162,15 @@ export function parseCost(value: unknown): number {
   return parsed;
 }
 
+export function parseBudgetDueDate(value: unknown): Date | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === "string" && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value)) {
+    const parsed = new Date(value + "T00:00:00.000Z");
+    if (Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value) return parsed;
+  }
+  throw new MaintenanceOrderError(422, "MAINTENANCE_INVALID", "invalid_budget_due_date", "Informe uma data válida para o prazo do orçamento.");
+}
+
 export function parseOptionalCost(value: unknown): number | undefined {
   if (value === undefined || value === null || value === "") return undefined;
 

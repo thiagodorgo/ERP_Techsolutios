@@ -571,6 +571,7 @@ function adaptMaintenanceOrder(input: unknown): MaintenanceOrder | null {
     scheduledFor: readNullableString(item, ["scheduledFor", "scheduled_for"]),
     completedAt: readNullableString(item, ["completedAt", "completed_at"]),
     cost: readNullableNumber(item, ["cost"]),
+    budgetDueDate: readNullableString(item, ["budgetDueDate", "budget_due_date"]),
     supplier: readNullableString(item, ["supplier"]),
     supplierId: readNullableString(item, ["supplierId", "supplier_id"]),
     odometer: readNullableNumber(item, ["odometer"]),

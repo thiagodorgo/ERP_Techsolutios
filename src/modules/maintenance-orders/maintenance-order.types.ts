@@ -38,6 +38,7 @@ export type MaintenanceOrder = {
   readonly scheduledFor?: Date;
   readonly completedAt?: Date;
   readonly cost?: number;
+  readonly budgetDueDate?: Date;
   readonly supplier?: string;
   // B-FROTA-COMPRAS fatia (a) — fornecedor TIPADO (FK composta tenant-first). `supplier` segue como rótulo legado.
   readonly supplierId?: string;
