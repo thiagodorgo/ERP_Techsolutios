@@ -13,6 +13,7 @@ import { formatDateTime, getChecklistRunStatusLabel, getChecklistRunStatusTone }
 import type { ChecklistRunSummaryItem, InspectionVersionItem } from "../processes.types";
 import { CorrectionReasonField } from "./CorrectionReasonField";
 import { WebCollectionSeal } from "../../../checklists/components/WebCollectionSeal";
+import { formatCollectionFuel, formatCollectionOdometer } from "../../../checklists/collection-instruments";
 import {
   changedLaudoFields,
   correctionReasonError,
@@ -156,6 +157,10 @@ export function ChecklistRunsPanel({
                               rótulo genérico só quando o backend não resolve o nome. */}
                           <span style={primaryStyle}>{run.templateName ?? "Checklist do guincho"}</span>
                           <small style={legendStyle}>{`${showStage ? `${runStageLabel(run.role)} · ` : ""}Formulário v${run.templateVersion}`}</small>
+                          {run.collectionInstruments ? <small style={legendStyle}>
+                            Hodômetro: {formatCollectionOdometer(run.collectionInstruments.odometerKm)}
+                            {" · "}Combustível: {formatCollectionFuel(run.collectionInstruments.fuelLevel)}
+                          </small> : null}
                           {run.collectionJustification ? <WebCollectionSeal justification={run.collectionJustification} /> : null}
                           {isSuperseded && currentInList && (
                             <small style={legendStyle}>

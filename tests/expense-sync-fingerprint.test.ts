@@ -149,11 +149,15 @@ if (process.env.EXPENSE_SYNC_FIXTURES_ONLY !== "1") {
       fuelLiters: "30.5",
       odometerKm: "1001",
       damageDescription: "Farol quebrado",
+      maintenanceDescription: "Pneu substituído",
     };
     const fuelBase = { ...baseItem, vehicleId: "1a8fad5b-d9cb-469f-a165-70867728950e", fuelLiters: "20.5", odometerKm: "1000" };
     const damageBase = { ...baseItem, categoryKey: "damage", vehicleId: "1a8fad5b-d9cb-469f-a165-70867728950e", damageDescription: "Retrovisor" };
+    const maintenanceBase = {
+      ...baseItem, categoryKey: "maintenance", maintenanceDescription: "Reparo no pneu",
+    };
     for (const [field, value] of Object.entries(fleetVariants)) {
-      const base = field === "damageDescription" ? damageBase : fuelBase;
+      const base = field === "damageDescription" ? damageBase : field === "maintenanceDescription" ? maintenanceBase : fuelBase;
       assert.notEqual(fp("expense_item.create", { ...base, [field]: value }), fp("expense_item.create", base), `item: mudar ${field} tem de mudar o hash`);
     }
     assert.equal(

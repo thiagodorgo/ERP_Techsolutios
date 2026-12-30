@@ -1411,6 +1411,7 @@ function adaptChecklistRun(input: unknown): ChecklistRunSummaryItem | null {
   const templateId = readString(record, ["templateId", "template_id"]);
   const startedAt = readString(record, ["startedAt", "started_at"]);
   if (!id || !templateId || !startedAt) return null;
+  const readings = readRecord(record["collectionInstruments"]);
   const rawStatus = readString(record, ["status"]);
   const status = (CHECKLIST_RUN_STATUSES as readonly string[]).includes(rawStatus ?? "")
     ? (rawStatus as ChecklistRunStatus)
@@ -1430,6 +1431,12 @@ function adaptChecklistRun(input: unknown): ChecklistRunSummaryItem | null {
     supersededByRunId: readVersionRef(record, ["supersededByRunId", "superseded_by_run_id"]),
     currentRunId: readVersionRef(record, ["currentRunId", "current_run_id"]),
     historical: record["historical"] === true,
+    ...(readings ? {
+      collectionInstruments: {
+        odometerKm: typeof readings.odometerKm === "number" ? readings.odometerKm : null,
+        fuelLevel: typeof readings.fuelLevel === "string" ? readings.fuelLevel : null,
+      },
+    } : {}),
     collectionJustification: adaptCollectionJustification(record["collectionJustification"]),
   };
 }

@@ -782,12 +782,13 @@ function ReceptionWindow({
     };
   }, [appAttempt, processId, wantsApp]);
 
-  const suggestions = app.state === "ready" ? fieldSuggestions(app.suggestion) : {};
+  const suggestions = app.state === "ready" ? fieldSuggestions(app.suggestion, values) : {};
 
   /** Só daqui a resposta do app entra no formulário, e sempre por um clique. */
   const useAppAnswers = (keys: readonly ReceptionField[]) => {
     const next = { ...valuesRef.current };
-    for (const key of keys) next[key] = suggestions[key]?.value ?? next[key];
+    const latestSuggestions = app.state === "ready" ? fieldSuggestions(app.suggestion, next) : {};
+    for (const key of keys) next[key] = latestSuggestions[key]?.value ?? next[key];
     setValues(next);
     setFieldErrors((previous) => ({ ...previous, ...Object.fromEntries(keys.map((key) => [key, undefined])) }));
     setConfirming(null);

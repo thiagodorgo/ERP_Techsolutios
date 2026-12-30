@@ -471,6 +471,7 @@ export type InspectionData = {
 // null quando não há vistoria registrada (404 IMPOUND_INSPECTION_NOT_FOUND → EmptyState honesto).
 /** F2 — o que a vistoria de entrada feita no app sugere para cada campo; `null` = o app não respondeu esse campo. */
 export type EntrySuggestion = {
+  readonly hodometroOrigem?: "coleta";
   readonly pneus: string | null;
   readonly equipamentosAusentes: string | null;
   readonly lataria: string | null;
@@ -827,6 +828,7 @@ export type YardExitChecklistRun = {
 };
 
 export type ChecklistRunSummaryItem = {
+  readonly collectionInstruments?: import("../../checklists/collection-instruments").CollectionInstruments;
   readonly id: string;
   readonly templateId: string;
   // Ω-VID PR-08 — nome do formulário (rótulo público que o guincheiro já vê no app) → identidade da linha na aba

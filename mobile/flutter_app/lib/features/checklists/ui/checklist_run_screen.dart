@@ -21,6 +21,7 @@ import '../domain/checklist_models.dart';
 import '../domain/checklist_signature_answer.dart';
 import '../domain/signature_image.dart';
 import 'checklist_partes.dart';
+import 'collection_instruments_card.dart';
 import 'entrega_diferencas_card.dart';
 import 'vehicle_asset_helper.dart';
 
@@ -365,7 +366,10 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
         }
 
         final data = snapshot.data!;
-        final schema = data.schema;
+        final isCollection = widget.kind == MobileChecklistRunKind.collection;
+        final schema = isCollection
+            ? optionalCollectionInstruments(data.schema)
+            : data.schema;
         final runId = data.runId;
 
         // "Aguardando despacho": o backend não devolveu run pré-criada. Pode ser
@@ -384,7 +388,11 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
           );
         }
 
-        final fields = schema.sortedFields;
+        final fields = schema.sortedFields
+            .where(
+              (field) => !isCollection || collectionInstrumentOf(field) == null,
+            )
+            .toList();
         final totalRequired = schema.requiredFields.length;
         final answeredRequired = totalRequired == 0
             ? 0
@@ -507,6 +515,13 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
               placa: veiculo.attendedVehiclePlateMasked,
               modelo: veiculo.attendedVehicleModel,
               cor: veiculo.attendedVehicleColor,
+            ),
+          if (isCollection && (!emPartes || parte == 0))
+            CollectionInstrumentsCard(
+              key: ValueKey(runId),
+              fields: schema.fields,
+              answers: _answers,
+              onAnswer: (answer) => _onAnswer(repo, runId, answer),
             ),
           for (final field in visiveis) cartaoDoCampo(field),
           if (!emPartes && !coleta) ...[

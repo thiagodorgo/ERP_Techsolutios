@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import { Prisma } from "@prisma/client";
+
 import { deriveCompetencia } from "../../config/business-time.js";
 
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
@@ -60,6 +62,7 @@ import type {
 import { DEFAULT_MAINTENANCE_STATUS, MaintenanceOrderError } from "./maintenance-order.types.js";
 import {
   assertMaintenanceStatusTransition,
+  parseCost,
   parseLimit,
   parseMaintenanceType,
   parseOffset,
@@ -266,13 +269,23 @@ export class MaintenanceOrderService {
 
   async assertManualPayableAlreadyLinked(actor: MaintenanceOrderActorContext, orderId: string): Promise<void> {
     const unit = this.references.costUnit;
-    if (!unit) return;
+    if (!unit) {
+      this.assertNotPaidByExpenseReport(await this.getEntity(actor, orderId));
+      return;
+    }
     await unit.run(actor, [orderId], async (orders, _items, finance) => {
       const order = await this.getEntity(actor, orderId, orders);
+      this.assertNotPaidByExpenseReport(order);
       if (finance && order.status === "concluida" && await isFleetPayableReviewPending(finance, actor.tenantId, "maintenance_order", orderId)) {
         throw new MaintenanceOrderError(409, "MAINTENANCE_ORDER_CONFLICT", "maintenance_review_required", "Confira e selecione a manutenção no inventário antes de lançar a primeira conta.");
       }
     });
+  }
+
+  private assertNotPaidByExpenseReport(order: MaintenanceOrder): void {
+    if (order.expenseItemId) {
+      throw new MaintenanceOrderError(409, "MAINTENANCE_ORDER_CONFLICT", "expense_report_already_paid", "Este gasto já está no relatório de despesas.");
+    }
   }
 
   private runPayableReview<T>(
@@ -290,6 +303,45 @@ export class MaintenanceOrderService {
     return [...ids].sort().reduceRight(
       (next, id) => () => withMemoryMaintenanceOrderLock(actor.tenantId, id, next), run,
     )();
+  }
+
+  /** Registra um serviço já realizado. O chamador fornece o repositório da transação do RDV. */
+  async createFromExpenseReport(actor: MaintenanceOrderActorContext, expense: {
+    readonly itemId: string;
+    readonly vehicleId: string;
+    readonly description: string;
+    readonly spentAt: Date;
+    readonly amount: number;
+    readonly odometer?: number;
+    readonly supplier?: string;
+  }): Promise<MaintenanceOrder> {
+    const cost = parseCost(expense.amount);
+    if (new Prisma.Decimal(cost).decimalPlaces() > 2) {
+      throw new MaintenanceOrderError(400, "MAINTENANCE_INVALID", "fractional_cent", "O custo da manutenção deve ter centavos inteiros.");
+    }
+    if (cost >= 100_000_000_000_000) {
+      throw new MaintenanceOrderError(400, "MAINTENANCE_INVALID", "invalid_cost", "O custo da manutenção excede o limite de precisão.");
+    }
+    await this.assertVehicleReference(actor, expense.vehicleId);
+    if (expense.odometer !== undefined) {
+      await this.assertOdometerMonotonic(actor, expense.vehicleId, expense.odometer);
+    }
+    return this.repository.create({
+      tenantId: actor.tenantId,
+      vehicleId: expense.vehicleId,
+      expenseItemId: expense.itemId,
+      type: "corretiva",
+      status: "concluida",
+      workshopStatus: "done",
+      completedAt: expense.spentAt,
+      cost,
+      supplier: expense.supplier ?? "Oficina não informada",
+      odometer: expense.odometer,
+      description: expense.description,
+      isActive: true,
+      createdBy: actor.userId,
+      updatedBy: actor.userId,
+    });
   }
 
   async create(actor: MaintenanceOrderActorContext, body: RawRecord): Promise<MaintenanceOrder> {
@@ -310,8 +362,7 @@ export class MaintenanceOrderService {
     const supplierLink = await this.resolveSupplierLink(actor, body);
     const supplierLabel = parseOptionalSupplier(body.supplier);
 
-    // A maintenance order always starts on `agendada`; every later status change goes through the PATCH state
-    // machine (R2.1).
+    // A porta pública agenda a ordem. Toda alteração posterior de estado passa pela R2.1.
     const input: CreateMaintenanceOrderInput = {
       tenantId: actor.tenantId,
       vehicleId,
@@ -995,7 +1046,7 @@ function maintenancePayableCost(order: MaintenanceOrder, lines: readonly Mainten
   const incurredAt = order.completedAt ?? order.createdAt;
   return {
     sourceType: "maintenance_order", sourceId: order.id, legacy,
-    active: order.isActive, eligible: order.status === "concluida" && order.completedAt !== undefined,
+    active: order.isActive, eligible: !order.expenseItemId && order.status === "concluida" && order.completedAt !== undefined,
     amount, partyId: order.supplierId, partyName: order.supplier ?? "Oficina não informada",
     incurredAt, dueDate: incurredAt, description: "Manutenção da frota",
   };

@@ -20,6 +20,7 @@ import type { Vehicle, VehiclesFilters } from "../../../registry/vehicles/vehicl
 import { ReviewOldExpenses } from "../../shared/ReviewOldExpenses";
 import { maintenanceReviewOperations } from "../../shared/old-expenses-review.service";
 import { MaintenanceCompletionModal } from "../components/MaintenanceCompletionModal";
+import { MaintenanceExpenseOrigin } from "../components/MaintenanceExpenseOrigin";
 import { MaintenanceFormModal } from "../components/MaintenanceFormModal";
 import { WorkshopScheduleModal } from "../components/WorkshopScheduleModal";
 import {
@@ -806,6 +807,7 @@ function MaintenanceDetail({
             )}
           </DetailProp>
           <DetailProp label="Fornecedor">{order.supplier ?? "—"}</DetailProp>
+          {order.origin === "expense_report" ? <MaintenanceExpenseOrigin orderId={order.id} /> : null}
           <DetailProp label="Odômetro">{formatKm(order.odometer)}</DetailProp>
           <DetailProp label="Custo">{formatCost(order.cost)}</DetailProp>
           {order.cost == null && order.budgetDueDate ? (

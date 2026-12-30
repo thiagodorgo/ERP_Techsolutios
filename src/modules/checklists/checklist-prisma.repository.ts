@@ -11,7 +11,7 @@ import {
   type CreateChecklistApplicabilityRuleInput,
   type UpdateChecklistApplicabilityRuleInput,
 } from "./applicability/checklist-applicability.types.js";
-import { missingApplicabilityRules, nextChecklistAnswerVersion, prepareChecklistAnswerUpdates, type DeclaredApplicabilityRule } from "./checklist.repository.js";
+import { missingApplicabilityRules, nextChecklistAnswerVersion, prepareChecklistRunUpdate, type DeclaredApplicabilityRule } from "./checklist.repository.js";
 import {
   appendCloudUsageInTx,
   appendChecklistRunUsageInTx,
@@ -67,6 +67,8 @@ import type {
 } from "./checklist.repository.js";
 import {
   assertCollectionStartReplay,
+  collectionActionConflictError,
+  collectionReceiptKey,
   checklistReopenActionConflictError,
   checklistReopenFingerprint,
   ChecklistTemplateInUseError,
@@ -84,13 +86,28 @@ import { acquireNamedLockExclusive } from "../../database/financial-period-lock.
 // com LOG_LEVEL=silent, o erro cru do Prisma ia para o stdout do job assim mesmo.
 const logger = createLogger();
 
+type StoredCollectionReceipt = {
+  readonly fingerprint: string;
+  readonly run: Pick<ChecklistRun, "id" | "collectionOdometerKm" | "collectionFuelLevel"> & {
+    readonly collectionOdometerActionId: string | null;
+    readonly collectionFuelActionId: string | null;
+    readonly collectionOdometerState: ChecklistRun["collectionOdometerState"] | null;
+    readonly collectionFuelState: ChecklistRun["collectionFuelState"] | null;
+    readonly updatedAt: string;
+  };
+  readonly answers: readonly (Omit<ChecklistRunAnswer, "createdAt" | "updatedAt"> & {
+    readonly createdAt: string;
+    readonly updatedAt: string;
+  })[];
+};
+
 type PrismaModelDelegate = {
   count(args?: unknown): Promise<number>;
   findMany(args?: unknown): Promise<unknown[]>;
   findFirst(args: unknown): Promise<unknown | null>;
   create(args: unknown): Promise<unknown>;
   update(args: unknown): Promise<unknown>;
-  updateMany(args: unknown): Promise<unknown>;
+  updateMany(args: unknown): Promise<{ count: number }>;
   deleteMany(args: unknown): Promise<unknown>;
   createMany(args: unknown): Promise<unknown>;
   upsert?(args: unknown): Promise<unknown>;
@@ -958,6 +975,23 @@ export class PrismaChecklistRepository implements ChecklistRepository {
     return rows[0] ? this.getRun(input.tenantId, rows[0].id) : null;
   }
 
+  private findCollectionReceipt(tenantId: string, userId: string, actionId: string) {
+    const { mobileActionReceipt } = this.client as unknown as PrismaTypes.TransactionClient;
+    return mobileActionReceipt.findFirst({
+      where: {
+        tenant_id: tenantId,
+        client_action_id: collectionReceiptKey(userId, actionId),
+        actor_user_id: userId,
+        action_type: "checklist.collection",
+      },
+      select: { result_ref: true },
+    });
+  }
+
+  async hasCollectionReceipt(tenantId: string, userId: string, actionId: string): Promise<boolean> {
+    return (await this.findCollectionReceipt(tenantId, userId, actionId)) !== null;
+  }
+
   async updateRun(data: UpdateRunData): Promise<RepositoryRunDetails | null> {
     // A linha da vistoria também protege a primeira resposta, quando ainda não há linha do componente.
     // A versão de cada componente é conferida após adquirir a trava, antes de qualquer escrita do PATCH.
@@ -972,12 +1006,54 @@ export class PrismaChecklistRepository implements ChecklistRepository {
       return null;
     }
 
-    // CHECKLIST P1 PR-03 — trava de imutabilidade no repositório REAL (defesa em profundidade). Antes desta
-    // linha, um PATCH numa vistoria já concluída regravava as respostas por cima da prova assinada.
+    // withTenantRls commits the claim, readings and result together. A concurrent
+    // duplicate waits for the winner before reading its confirmed instruments.
+    const receipt = data.collectionReceipt;
+    const receipts = (this.client as unknown as PrismaTypes.TransactionClient).mobileActionReceipt;
+    const key = receipt && {
+      tenant_id: data.tenantId,
+      client_action_id: collectionReceiptKey(receipt.userId, receipt.actionId),
+    };
+    if (receipt && key) {
+      const claimed = receipt.checkOnly ? 0 : (await receipts.createMany({
+        data: [{ ...key, actor_user_id: receipt.userId, action_type: "checklist.collection" }],
+        skipDuplicates: true,
+      })).count;
+      if (!claimed) {
+        const saved = await this.findCollectionReceipt(data.tenantId, receipt.userId, receipt.actionId);
+        if (receipt.checkOnly) {
+          if (saved) throw collectionActionConflictError();
+        } else {
+          if (!saved?.result_ref) throw collectionActionConflictError();
+          const snapshot = JSON.parse(saved.result_ref) as StoredCollectionReceipt;
+          if (snapshot.run?.id !== data.runId || snapshot.fingerprint !== receipt.fingerprint) {
+            throw collectionActionConflictError();
+          }
+          return {
+            ...existing,
+            run: {
+              ...existing.run,
+              ...snapshot.run,
+              collectionOdometerActionId: snapshot.run.collectionOdometerActionId ?? undefined,
+              collectionFuelActionId: snapshot.run.collectionFuelActionId ?? undefined,
+              collectionOdometerState: snapshot.run.collectionOdometerState ?? undefined,
+              collectionFuelState: snapshot.run.collectionFuelState ?? undefined,
+              updatedAt: new Date(snapshot.run.updatedAt),
+            },
+            answers: snapshot.answers.map((answer) => ({
+              ...answer,
+              createdAt: new Date(answer.createdAt),
+              updatedAt: new Date(answer.updatedAt),
+            })),
+            replayed: true,
+          };
+        }
+      }
+    }
+
     assertChecklistRunFieldWritable(existing.run);
     assertChecklistRunStatusTransition(data.status);
-
-    const answers = prepareChecklistAnswerUpdates(data, existing.run, existing.answers);
+    const { answers, instruments } = prepareChecklistRunUpdate(data, existing.run, existing.answers);
     for (const { current, ...answer } of answers) {
       if (current) {
         await this.client.checklistRunAnswer.update({
@@ -1003,6 +1079,26 @@ export class PrismaChecklistRepository implements ChecklistRepository {
       }
     }
 
+    if (instruments) {
+      const result = await this.client.checklistRun.updateMany({
+        where: { tenant_id: data.tenantId, id: data.runId, status: "in_progress" },
+        data: {
+          collection_odometer_km: instruments.collectionOdometerKm,
+          collection_fuel_level: instruments.collectionFuelLevel,
+          collection_odometer_action_id: instruments.collectionOdometerActionId,
+          collection_fuel_action_id: instruments.collectionFuelActionId,
+          collection_odometer_state: instruments.collectionOdometerState,
+          collection_fuel_state: instruments.collectionFuelState,
+        },
+      });
+      if (!result.count) {
+        const current = await this.getRun(data.tenantId, data.runId);
+        if (current) assertChecklistRunFieldWritable(current.run);
+        if (key) throw collectionActionConflictError();
+        return null;
+      }
+    }
+
     if (data.status) {
       await this.client.checklistRun.update({
         where: {
@@ -1017,7 +1113,32 @@ export class PrismaChecklistRepository implements ChecklistRepository {
       });
     }
 
-    return this.getRun(data.tenantId, data.runId);
+    const details = await this.getRun(data.tenantId, data.runId);
+    if (key && receipt && !receipt.checkOnly) {
+      if (!details) throw collectionActionConflictError();
+      const { id, collectionOdometerKm, collectionFuelLevel, collectionOdometerActionId,
+        collectionFuelActionId, collectionOdometerState, collectionFuelState, updatedAt } = details.run;
+      const snapshot: StoredCollectionReceipt = {
+        fingerprint: receipt.fingerprint,
+        run: { id, collectionOdometerKm: collectionOdometerKm ?? null, collectionFuelLevel: collectionFuelLevel ?? null,
+          collectionOdometerActionId: collectionOdometerActionId ?? null, collectionFuelActionId: collectionFuelActionId ?? null,
+          collectionOdometerState: collectionOdometerState ?? null, collectionFuelState: collectionFuelState ?? null,
+          updatedAt: updatedAt.toISOString() },
+        answers: details.answers.map((answer) => ({
+          ...answer,
+          createdAt: answer.createdAt.toISOString(),
+          updatedAt: answer.updatedAt.toISOString(),
+        })),
+      };
+      await receipts.update({
+        where: { tenant_id_client_action_id: key },
+        data: {
+          processed_at: new Date(),
+          result_ref: JSON.stringify(snapshot),
+        },
+      });
+    }
+    return details;
   }
 
   async completeRun(
@@ -1168,6 +1289,8 @@ export class PrismaChecklistRepository implements ChecklistRepository {
         // uma execução antiga pela versão contemporânea do modelo). A justificativa NÃO é copiada: a correção
         // referencia a da anterior pela cadeia (`reopened_from_run_id`) e não pede um segundo (Emenda 1 Q4).
         execution_template_type: previous.run.executionTemplateType ?? null,
+        collection_odometer_km: previous.run.collectionOdometerKm ?? null,
+        collection_fuel_level: previous.run.collectionFuelLevel ?? null,
         status: "in_progress",
         started_by: data.actorUserId,
       },
@@ -1606,6 +1729,10 @@ export class RlsPrismaChecklistRepository implements ChecklistRepository {
     );
   }
 
+  hasCollectionReceipt(tenantId: string, userId: string, actionId: string): Promise<boolean> {
+    return this.withTenant(tenantId, (repository) => repository.hasCollectionReceipt(tenantId, userId, actionId));
+  }
+
   updateRun(data: UpdateRunData): Promise<RepositoryRunDetails | null> {
     return this.withTenant(data.tenantId, (repository) => repository.updateRun(data));
   }
@@ -1901,6 +2028,12 @@ function mapRunRecord(record: unknown): ChecklistRun {
     role?: ChecklistRunRole | null;
     // d15colsrv (F1) — idem: opcionais na forma (nem toda leitura seleciona). Ausente ⇒ `undefined`.
     execution_template_type?: ChecklistType | null;
+    collection_odometer_km?: number | null;
+    collection_fuel_level?: ChecklistRun["collectionFuelLevel"];
+    collection_odometer_state?: ChecklistRun["collectionOdometerState"] | null;
+    collection_fuel_state?: ChecklistRun["collectionFuelState"] | null;
+    collection_odometer_action_id?: string | null;
+    collection_fuel_action_id?: string | null;
     collection_justification?: string | null;
     collection_justified_by?: string | null;
     collection_justified_at?: Date | null;
@@ -1925,6 +2058,12 @@ function mapRunRecord(record: unknown): ChecklistRun {
     reopenReason: value.reopen_reason ?? undefined,
     role: value.role ?? undefined,
     executionTemplateType: value.execution_template_type ?? undefined,
+    collectionOdometerKm: value.collection_odometer_km ?? undefined,
+    collectionFuelLevel: value.collection_fuel_level ?? undefined,
+    collectionOdometerActionId: value.collection_odometer_action_id ?? undefined,
+    collectionFuelActionId: value.collection_fuel_action_id ?? undefined,
+    collectionOdometerState: value.collection_odometer_state ?? undefined,
+    collectionFuelState: value.collection_fuel_state ?? undefined,
     collectionJustification: value.collection_justification ?? undefined,
     collectionJustifiedBy: value.collection_justified_by ?? undefined,
     collectionJustifiedAt: value.collection_justified_at ?? undefined,

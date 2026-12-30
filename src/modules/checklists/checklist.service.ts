@@ -43,6 +43,7 @@ import type {
   ChecklistTemplateComponent,
 } from "./checklist.types.js";
 import { allowsCollectionWeb, ChecklistError, isCollectionExceptionRun } from "./checklist.types.js";
+import { collectionInstrument, isCollectionInspection, isSupplementalInstrument } from "./collection-instruments.js";
 import {
   assertChecklistRunFieldWritable,
   assertChecklistRunMutable,
@@ -52,9 +53,11 @@ import {
   COLLECTION_START_KEY_PREFIX,
   ChecklistTemplateInUseError,
   ChecklistTemplateStaleError,
+  collectionActionConflictError,
   InMemoryChecklistRepository,
   type AfterRunInserted,
   type ChecklistRepository,
+  type CollectionMobileAction,
   type RepositoryRunDetails,
 } from "./checklist.repository.js";
 import type { WorkOrderService } from "../work-orders/work-order.service.js";
@@ -824,6 +827,12 @@ export class ChecklistService {
     return details;
   }
 
+  async assertNoCollectionReceipt(actor: ActorContext, actionId: string): Promise<void> {
+    if (await this.repository.hasCollectionReceipt(actor.tenantId, actor.userId, actionId)) {
+      throw collectionActionConflictError();
+    }
+  }
+
   // Usado também pelo recibo de sync, cujo estado gravado pode preceder uma mudança de alcance.
   async assertCustodyRunScope(actor: ActorContext, run: { readonly relatedEntityType?: string | null; readonly relatedEntityId?: string | null }): Promise<void> {
     if (run.relatedEntityType !== "impound_process") return;
@@ -972,13 +981,19 @@ export class ChecklistService {
     if (!run.collectionJustification && !run.reopenedFromRunId) throw collectionJustificationRequired();
   }
 
-  async updateRun(actor: ActorContext, runId: string, input: UpdateChecklistRunInput): Promise<RepositoryRunDetails> {
+  async updateRun(
+    actor: ActorContext,
+    runId: string,
+    input: UpdateChecklistRunInput,
+    mobileAction?: CollectionMobileAction,
+  ): Promise<RepositoryRunDetails> {
     // CHECKLIST P1 PR-03 (D-CHK-P1-RUN-LIFECYCLE) — a vistoria concluída é a prova do estado do veículo:
     // nenhuma escrita passa. Corrigir = reabrir (nova versão). O repositório repete a trava (defesa em
     // profundidade); aqui ela vale para QUALQUER repositório, inclusive os de teste.
     const existing = await this.assertRunMutationScope(actor, runId);
     await this.assertRunWriteAuthorized(actor, existing.run, "checklist_runs:update");
-    assertChecklistRunFieldWritable(existing.run);
+    const collection = isCollectionInspection(existing.run);
+    if (!mobileAction || !collection) assertChecklistRunFieldWritable(existing.run);
     assertChecklistRunStatusTransition(input.status);
     const template = await this.repository.getTemplateForRun(actor.tenantId, existing.run.templateId);
     // B-LEG-M02-04b-serv (E2.10): a assinatura `responsible` da saída vigente é CARIMBADA PELO SERVIDOR com o
@@ -989,19 +1004,29 @@ export class ChecklistService {
     const activeRelease = stampsRecipient
       ? (await this.assertCurrentYardExit(actor, existing))?.activeRelease
       : undefined;
-    const answers = input.answers.map((answer) => {
+    const collectionReadingIds = new Set<string>();
+    const supplementalAnswers: UpdateChecklistRunInput["answers"][number][] = [];
+    const answers = input.answers.flatMap((answer) => {
       const component = template?.components.find((item) => item.id === answer.componentId);
+      if (!component && template && mobileAction && !mobileAction.preserveAnswerValue && collection &&
+          isSupplementalInstrument(answer.componentId) &&
+          !template.components.some((item) => collectionInstrument(item) === answer.componentId)) {
+        supplementalAnswers.push(answer);
+        collectionReadingIds.add(answer.componentId);
+        return [];
+      }
       if (!component) {
         throw new ChecklistError(404, "CHECKLIST_COMPONENT_NOT_FOUND", "checklist_component_not_found", "Checklist component not found.");
       }
+      if (collection && collectionInstrument(component)) collectionReadingIds.add(answer.componentId);
       assertChecklistSignatureAnswer(component, answer.value);
       if (activeRelease && parseChecklistSignatureAnswer(answer.value)?.role === "responsible") {
-        return {
+        return [{
           ...answer,
           metadata: bindToCurrentRecipient(answer.metadata, activeRelease),
-        };
+        }];
       }
-      return answer;
+      return [answer];
     });
 
     const run = await this.repository.updateRun({
@@ -1010,12 +1035,16 @@ export class ChecklistService {
       status: input.status,
       answers,
       answerChannel: input.answerChannel,
+      supplementalAnswers,
+      collectionReadingIds,
+      collectionReceipt: mobileAction && { ...mobileAction, userId: actor.userId, checkOnly: !collection },
     });
 
     if (!run) {
       throw new ChecklistError(404, "CHECKLIST_RUN_NOT_FOUND", "checklist_run_not_found", "Checklist run not found.");
     }
 
+    if (run.replayed) return run;
     await this.audit(actor, CHECKLIST_AUDIT_ACTIONS.runUpdated, "checklist_run", run.run.id, {
       status: run.run.status,
       answerCount: run.answers.length,

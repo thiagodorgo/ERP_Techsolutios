@@ -41,7 +41,7 @@ export class InMemoryMaintenanceOrderRepository implements MaintenanceOrderRepos
     const now = new Date();
     const order: MaintenanceOrder = {
       ...input,
-      workshopStatus: "scheduled",
+      workshopStatus: input.workshopStatus ?? "scheduled",
       id: randomUUID(),
       isActive: input.isActive ?? true,
       createdAt: now,
