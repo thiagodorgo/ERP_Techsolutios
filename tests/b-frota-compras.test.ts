@@ -198,7 +198,7 @@ test("[CA-02] T-02m vínculo manutenção-fornecedor resolve só no tenant do at
   const maintA = maintenanceActor(tenantA, actorA.userId);
   const vehicleId = randomUUID();
 
-  const linked = await service.create(maintA, { vehicle_id: vehicleId, type: "corretiva", description: "Freio", supplierId: own.id });
+  const linked = await service.create(maintA, { vehicle_id: vehicleId, type: "corretiva", budget_due_date: "2027-02-20", description: "Freio", supplierId: own.id });
   assert.equal(linked.supplierId, own.id);
   assert.equal(linked.supplier, "Oficina A", "rótulo legado acompanha o nome do fornecedor tipado");
   assert.equal(toMaintenanceOrderDto(linked).supplierId, own.id);

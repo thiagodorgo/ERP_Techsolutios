@@ -39,6 +39,7 @@ export class PrismaMaintenanceOrderRepository implements MaintenanceOrderReposit
         scheduled_for: input.scheduledFor ?? null,
         completed_at: input.completedAt ?? null,
         cost: input.cost ?? null,
+        budget_due_date: input.budgetDueDate ?? null,
         supplier: input.supplier ?? null,
         supplier_id: input.supplierId ?? null,
         odometer: input.odometer ?? null,
@@ -271,6 +272,7 @@ function mapMaintenanceOrderRecord(record: {
   readonly scheduled_for: Date | null;
   readonly completed_at: Date | null;
   readonly cost: unknown;
+  readonly budget_due_date: Date | null;
   readonly supplier: string | null;
   readonly supplier_id: string | null;
   readonly odometer: number | null;
@@ -299,6 +301,7 @@ function mapMaintenanceOrderRecord(record: {
     scheduledFor: record.scheduled_for ?? undefined,
     completedAt: record.completed_at ?? undefined,
     cost: record.cost === null || record.cost === undefined ? undefined : decimalToNumber(record.cost),
+    budgetDueDate: record.budget_due_date ?? undefined,
     supplier: record.supplier ?? undefined,
     supplierId: record.supplier_id ?? undefined,
     odometer: record.odometer ?? undefined,

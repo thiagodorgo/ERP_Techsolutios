@@ -64,6 +64,7 @@ import {
   parseMaintenanceType,
   parseOffset,
   parseOptionalCost,
+  parseBudgetDueDate,
   parseOptionalDate,
   parseOptionalMaintenanceStatus,
   parseOptionalMaintenanceType,
@@ -305,7 +306,7 @@ export class MaintenanceOrderService {
     }
 
     const nextDueAt = parseOptionalDate(body.next_due_at ?? body.nextDueAt, "nextDueAt");
-    const nextDueOdometer = parseOptionalOdometer(body.next_due_odometer ?? body.nextDueOdometer);
+    const nextDueOdometer = parseOptionalOdometer(body.next_due_odometer ?? body.nextDueOdometer, "next_due_odometer");
     const supplierLink = await this.resolveSupplierLink(actor, body);
     const supplierLabel = parseOptionalSupplier(body.supplier);
 
@@ -320,6 +321,7 @@ export class MaintenanceOrderService {
       scheduledFor: parseOptionalDate(body.scheduled_for ?? body.scheduledFor, "scheduledFor"),
       completedAt: parseOptionalDate(body.completed_at ?? body.completedAt, "completedAt"),
       cost: parseOptionalCost(body.cost),
+      budgetDueDate: parseBudgetDueDate(body.budget_due_date ?? body.budgetDueDate),
       supplier: supplierLabel ?? supplierLink?.name ?? undefined,
       supplierId: supplierLink?.id ?? undefined,
       odometer,
@@ -335,6 +337,12 @@ export class MaintenanceOrderService {
         ...creationRequirementMissing("maintenanceOrder", "workshop"),
         message: "Informe a oficina ou o prestador da manutenção.",
       };
+    }
+    if (input.cost === undefined && input.budgetDueDate === undefined) {
+      throw new MaintenanceOrderError(422, "MAINTENANCE_INVALID", "maintenance_budget_required", "Informe o custo ou o prazo para orçamento.");
+    }
+    if (input.cost !== undefined && input.budgetDueDate !== undefined) {
+      throw new MaintenanceOrderError(422, "MAINTENANCE_INVALID", "maintenance_budget_conflict", "Informe o custo ou o prazo para orçamento, apenas um deles.");
     }
     const created = await this.repository.create(input);
 
@@ -441,7 +449,7 @@ export class MaintenanceOrderService {
     const nextDueProvided = body.next_due_at !== undefined || body.nextDueAt !== undefined;
     const nextDueAt = parseOptionalDate(body.next_due_at ?? body.nextDueAt, "nextDueAt");
     const nextDueOdometerProvided = body.next_due_odometer !== undefined || body.nextDueOdometer !== undefined;
-    const nextDueOdometer = parseOptionalOdometer(body.next_due_odometer ?? body.nextDueOdometer);
+    const nextDueOdometer = parseOptionalOdometer(body.next_due_odometer ?? body.nextDueOdometer, "next_due_odometer");
     const supplierLabel = parseOptionalSupplier(body.supplier);
     const supplierKey = Object.hasOwn(body, "supplierId") ? "supplierId" : Object.hasOwn(body, "supplier_id") ? "supplier_id" : undefined;
     const requestedSupplier = supplierKey && body[supplierKey];

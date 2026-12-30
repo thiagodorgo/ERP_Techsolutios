@@ -806,6 +806,9 @@ function MaintenanceDetail({
           <DetailProp label="Fornecedor">{order.supplier ?? "—"}</DetailProp>
           <DetailProp label="Odômetro">{formatKm(order.odometer)}</DetailProp>
           <DetailProp label="Custo">{formatCost(order.cost)}</DetailProp>
+          {order.cost == null && order.budgetDueDate ? (
+            <DetailProp label="Prazo para orçamento">{order.budgetDueDate.split("-").reverse().join("/")}</DetailProp>
+          ) : null}
           <DetailProp label="Itens">{order.itemCount > 0 ? order.itemCount : "—"}</DetailProp>
           <DetailProp label="Valor total">{order.itemsTotal > 0 ? formatCost(order.itemsTotal) : "—"}</DetailProp>
         </div>

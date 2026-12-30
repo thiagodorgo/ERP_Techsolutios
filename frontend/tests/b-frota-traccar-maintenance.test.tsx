@@ -7,6 +7,9 @@ import { renderToString } from "react-dom/server";
 import * as adapter from "../src/modules/fleet/maintenance/maintenance-orders.adapter";
 import { MaintenanceFormModal } from "../src/modules/fleet/maintenance/components/MaintenanceFormModal";
 import type { MaintenanceOrder } from "../src/modules/fleet/maintenance/maintenance-orders.types";
+import { AuthProvider } from "../src/providers/AuthProvider";
+import { TenantProvider } from "../src/providers/TenantProvider";
+import { installMiniDom } from "./helpers/mini-dom";
 
 const ORDER = {
   id: "mo-frota-1",
@@ -27,6 +30,24 @@ const ORDER = {
   createdAt: "2026-12-17T10:00:00.000Z",
   updatedAt: "2026-12-17T10:00:00.000Z",
 } as MaintenanceOrder;
+
+test("CA-F13-2 mostra os campos de orçamento na criação e lê o prazo da API", () => {
+  const props = { vehicles: [], context: {}, onClose: () => undefined, onSaved: () => undefined };
+  const creation = renderToString(<MaintenanceFormModal {...props} order={null} />);
+  assert.match(creation, /Custo previsto/);
+  assert.match(creation, /Prazo para orçamento/);
+  installMiniDom();
+  const edition = renderToString(
+    <AuthProvider>
+      <TenantProvider>
+        <MaintenanceFormModal {...props} order={ORDER} />
+      </TenantProvider>
+    </AuthProvider>,
+  );
+  assert.doesNotMatch(edition, /Prazo para orçamento/);
+  const adapted = adapter.adaptMaintenanceOrderResponse({ data: { ...ORDER, budgetDueDate: "2027-02-20" } });
+  assert.equal(adapted?.budgetDueDate, "2027-02-20");
+});
 
 test("[CA-10] adapter preserva next_due_odometer no round-trip", () => {
   const adapted = adapter.adaptMaintenanceOrderResponse({ data: { ...ORDER, nextDueOdometer: undefined, next_due_odometer: 13_500 } });

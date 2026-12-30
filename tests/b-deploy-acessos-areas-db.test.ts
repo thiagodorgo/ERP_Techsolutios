@@ -197,7 +197,7 @@ test("T-32 liberação antiga da organização barra a subida", () => withOrgani
 
   await withTenantRls(db, org.id, async (tx) => {
     await tx.userPermissionGrant.updateMany({
-      where: { tenant_id: org.id, id: { in: grantIds.slice(5) } }, data: { revoked_at: new Date() },
+      where: { tenant_id: org.id, id: { in: grantIds.slice(6) } }, data: { revoked_at: new Date() },
     });
     const updates = [
       { revoked_at: new Date() },
@@ -205,6 +205,8 @@ test("T-32 liberação antiga da organização barra a subida", () => withOrgani
       { created_by: null, updated_by: null, created_by_platform: admin.id, updated_by_platform: admin.id },
       { starts_at: new Date("2099-01-01") },
       { expires_at: new Date("2021-01-01") },
+      // O PUT da plataforma renova o allow na mesma linha e conserva o criador original.
+      { updated_by: null, updated_by_platform: admin.id },
     ];
     for (const [index, data] of updates.entries()) {
       await tx.userPermissionGrant.update({ where: { id: grantIds[index] }, data });

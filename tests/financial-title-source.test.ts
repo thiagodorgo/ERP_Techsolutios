@@ -492,7 +492,7 @@ async function createMaintenance(baseUrl: string, tenant: Tenant, user: User): P
   const created = await requestJson(baseUrl, "/api/v1/maintenance-orders", {
     method: "POST",
     headers: authHeaders(tenant, user, "manager"),
-    body: { vehicle_id: vehicleId, type: "preventiva", description: "Troca de óleo e filtros.", supplier: "Oficina de teste" },
+    body: { vehicle_id: vehicleId, type: "preventiva", description: "Troca de óleo e filtros.", budget_due_date: "2027-02-20", supplier: "Oficina de teste" },
   });
   assert.equal(created.status, 201, `maintenance creation failed: ${JSON.stringify(created.body)}`);
   return created.body.data.id as string;

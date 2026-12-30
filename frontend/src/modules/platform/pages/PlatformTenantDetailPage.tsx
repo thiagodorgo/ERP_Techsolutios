@@ -175,6 +175,8 @@ export function PlatformTenantDetailView({ detail, usage = null, fleet = null, o
         {usage}
       </div>
 
+      {fleet}
+
       {/* Usuários da organização (REAL — PII by-design da tela platform-only, §2.8) */}
       <section className="pat-table" aria-label="Usuários">
         <div className="pat-table__topbar">
@@ -210,7 +212,6 @@ export function PlatformTenantDetailView({ detail, usage = null, fleet = null, o
           </>
         )}
       </section>
-      {fleet}
     </div>
   );
 }

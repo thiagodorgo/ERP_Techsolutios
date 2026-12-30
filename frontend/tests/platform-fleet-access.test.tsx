@@ -67,6 +67,76 @@ test("revogar o que a releitura ainda mostra liberado é dito à pessoa", async 
   await screen.unmount();
 });
 
+test("informa que a alteração foi salva quando a releitura falha e permite conferir sem repetir a escrita", async () => {
+  const Panel = () => React.createElement(FleetAccessPanel, { tenantId: "org-1", canManage: true, enabledModules: ["vehicles", "telemetry"] });
+  let saved = false;
+  let reloads = 0;
+  const screen = await mount(Panel, {
+    url: "/",
+    respond: (call: Call) => {
+      if (call.path === BASE && call.method === "GET") {
+        if (saved && ++reloads === 1) return json(500, {});
+        const person = people[0];
+        return json(200, { data: [{ ...person, grantedScreens: saved ? [] : person.grantedScreens }] });
+      }
+      if (call.path === `${BASE}/${uuid(1)}` && call.method === "DELETE") {
+        saved = true;
+        return new Response(null, { status: 204 });
+      }
+      return undefined;
+    },
+  });
+  const { container } = screen;
+  try {
+    await press(rows(container)[0]);
+    await change(container.querySelectorAll("input")[0], { checked: true });
+    await change(byLabel(container, "Motivo", "input"), { value: "Fim do acesso" });
+    await press(button(container, "Revogar (1)"));
+
+    assert.match(plain(container), /Revogação registrada para Ana Teste/);
+    assert.match(plain(container), /Ainda não foi possível conferir as telas liberadas/);
+    assert.equal(rows(container).length, 0);
+
+    await press(button(container, "Tentar de novo"));
+    assert.match(plain(rows(container)[0]), /Nenhuma/);
+    assert.doesNotMatch(plain(container), /Ainda não foi possível conferir/);
+    assert.equal(calls.filter((call) => call.method === "DELETE").length, 1);
+  } finally {
+    await screen.unmount();
+  }
+});
+
+test("permite revogar uma liberação registrada mesmo quando o perfil não abre a tela", async () => {
+  const Panel = () => React.createElement(FleetAccessPanel, { tenantId: "org-1", canManage: true, enabledModules: ["vehicles", "telemetry"] });
+  const fuel = "screen:fleet.fuel";
+  let registered = true;
+  const person = { ...people[0], grantedScreens: [], inaccessibleScreens: [fuel] };
+  const screen = await mount(Panel, {
+    url: "/",
+    respond: (call: Call) => {
+      if (call.path === BASE) return json(200, { data: [{ ...person, revocableScreens: registered ? [fuel] : [] }] });
+      if (call.path === `${BASE}/${person.userId}` && call.method === "DELETE") {
+        registered = false;
+        return new Response(null, { status: 204 });
+      }
+      return undefined;
+    },
+  });
+  const { container } = screen;
+  try {
+    assert.match(plain(rows(container)[0]), /Nenhuma/);
+    await press(rows(container)[0]);
+    await change(container.querySelectorAll("input")[1], { checked: true });
+    assert.equal(Boolean(button(container, "Liberar (1)")), false);
+    await change(byLabel(container, "Motivo", "input"), { value: "Fim do acesso" });
+    await press(button(container, "Revogar (1)"));
+    assert.deepEqual(calls.find((call) => call.method === "DELETE")?.body, { screens: [fuel], reason: "Fim do acesso" });
+    assert.match(plain(container), /Revogação registrada/);
+  } finally {
+    await screen.unmount();
+  }
+});
+
 test("sem poder de mudar, não há ações; falha de leitura é erro, nunca lista vazia", async () => {
   const Panel = () => React.createElement(FleetAccessPanel, { tenantId: "org-1", canManage: false, enabledModules: ["vehicles", "telemetry"] });
   const screen = await mount(Panel, { url: "/", respond });

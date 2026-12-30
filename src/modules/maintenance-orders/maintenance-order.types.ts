@@ -38,6 +38,7 @@ export type MaintenanceOrder = {
   readonly scheduledFor?: Date;
   readonly completedAt?: Date;
   readonly cost?: number;
+  readonly budgetDueDate?: Date;
   readonly supplier?: string;
   // B-FROTA-COMPRAS fatia (a) — fornecedor TIPADO (FK composta tenant-first). `supplier` segue como rótulo legado.
   readonly supplierId?: string;
@@ -114,6 +115,7 @@ export class MaintenanceOrderError extends Error {
     readonly code: string,
     readonly reason: string,
     message: string,
+    readonly field?: string,
   ) {
     super(message);
     this.name = "MaintenanceOrderError";
