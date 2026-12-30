@@ -11413,6 +11413,15 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 }
 .processos-chart-grid .ui-column-bars__label { min-height: 2lh; flex-shrink: 0; }
 .processos-list-tools { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-12); margin-bottom: var(--space-12); }
+.processos-operacionais .graficos-tres {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+}
+.processos-operacionais .graficos-tres section { min-width: 0; }
+.processos-grafico-nota {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
 .processos-more { margin: var(--space-16) 0; }
 .processos-more > summary { color: var(--text-strong); cursor: pointer; margin-bottom: var(--space-12); }
 @media (max-width: 720px) {
@@ -11480,6 +11489,7 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 
 @media (max-width: 1180px) {
   .processos-operacionais .processos-table-scroll .pat-ab-table { min-width: 500px; }
+  .processos-operacionais .processos-table-scroll--compact .pat-ab-table { min-width: 0; }
 }
 
 .dossie-restrictions-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); margin-bottom: var(--space-8); }

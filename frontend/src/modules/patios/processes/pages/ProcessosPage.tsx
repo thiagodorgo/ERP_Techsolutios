@@ -359,7 +359,7 @@ export function ProcessosPage() {
     {
       key: "status",
       header: "Situação",
-      width: "146px",
+      width: narrow ? "27%" : "146px",
       sortable: true,
       render: (process) => <ProcessStatusChip status={process.status} label={process.statusLabel} />,
     },
@@ -445,7 +445,7 @@ export function ProcessosPage() {
         ? <span className="pat-processes-ellipsis" title={formatMoney(process.nfse.withNoteAmount, "BRL")}>{formatMoney(process.nfse.withNoteAmount, "BRL")}</span>
         : <span className="pat-vehicle-types-muted">—</span>,
     },
-  ], [yardNameById, vehicleTypeNameById, today, fiscalSummaries]);
+  ], [yardNameById, vehicleTypeNameById, today, fiscalSummaries, narrow]);
 
   // FP-5b — a fila dos entregues que o pátio ainda não recebeu.
   const compactTable = useCompactOperationalTable();

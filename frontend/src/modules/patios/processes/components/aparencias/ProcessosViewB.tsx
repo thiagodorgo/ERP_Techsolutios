@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { ColumnBars, ProportionBars } from "../../../../../components/charts";
 import type { ColumnBarTone } from "../../../../../components/charts";
 import { KpiStatCard, kpiRowClass, PageHeader } from "../../../../../components/patterns";
+import { Card } from "../../../../../components/ui";
 import { SingleDesignNotice } from "../../../../appearance";
 import { usePatiosDashboardSummary } from "../../../dashboard/usePatiosDashboardSummary";
 import { ageBandFilters, lastSevenDaysFilters, PROCESS_INDICATOR_LABELS, RESTRICTION_TYPE_OPTIONS, YARD_AGE_BANDS } from "../../processes.list";
@@ -37,10 +38,6 @@ const TYPE_COLORS: Readonly<Record<string, string>> = {
   JUDICIAL_CASE: "var(--color-status-audit)",
 };
 
-const cardStyle = { background: "var(--surface-panel)", border: "1px solid var(--border-subtle)", borderRadius: 12, padding: "14px 16px", minWidth: 0 } as const;
-const titleStyle = { margin: "0 0 10px", fontSize: 13, fontWeight: 800, color: "var(--text-strong)" } as const;
-const smallStyle = { marginLeft: 6, fontSize: 11, fontWeight: 600, color: "var(--text-secondary)" } as const;
-const noDataStyle = { margin: 0, fontSize: 12, color: "var(--text-secondary)" } as const;
 
 export function ProcessosViewB(props: ProcessosViewProps) {
   const { headerActions, focus, onFocus, today } = props;
@@ -94,53 +91,53 @@ export function ProcessosViewB(props: ProcessosViewProps) {
       </p>
 
       <div className="graficos-tres">
-        <section style={cardStyle} aria-label="Tempo no pátio">
-          <h3 style={titleStyle}>
-            Tempo no pátio<small style={smallStyle}>dias desde a entrada</small>
-          </h3>
-          <ColumnBars
-            ariaLabel="Processos em pátio por faixa de dias desde a entrada"
-            pressedKey={focus?.key.startsWith("band:") ? focus.key.slice(5) : null}
-            onSelect={(key) => {
-              const band = YARD_AGE_BANDS.find((item) => item.key === key);
-              if (band) onFocus({ key: `band:${band.key}`, label: `${band.label} dias no pátio`, filters: specs[`band:${band.key}`] });
-            }}
-            items={YARD_AGE_BANDS.map((band, index) => {
-              const value = counts[`band:${band.key}`];
-              return {
-                key: band.key,
-                label: band.label,
-                ariaLabel: `${band.label} dias: ${formatCount(value)} processo(s) — filtrar a lista`,
-                value: value ?? null,
-                bars: [{ tone: BAND_TONES[index], value: value ?? null }],
-              };
-            })}
-          />
+        <section aria-label="Tempo no pátio">
+          <Card title="Tempo no pátio" action={<small className="processos-grafico-nota">Dias desde a entrada</small>}>
+            <ColumnBars
+              ariaLabel="Processos em pátio por faixa de dias desde a entrada"
+              pressedKey={focus?.key.startsWith("band:") ? focus.key.slice(5) : null}
+              onSelect={(key) => {
+                const band = YARD_AGE_BANDS.find((item) => item.key === key);
+                if (band) onFocus({ key: `band:${band.key}`, label: `${band.label} dias no pátio`, filters: specs[`band:${band.key}`] });
+              }}
+              items={YARD_AGE_BANDS.map((band, index) => {
+                const value = counts[`band:${band.key}`];
+                return {
+                  key: band.key,
+                  label: band.label,
+                  ariaLabel: `${band.label} dias: ${formatCount(value)} processo(s) — filtrar a lista`,
+                  value: value ?? null,
+                  bars: [{ tone: BAND_TONES[index], value: value ?? null }],
+                };
+              })}
+            />
+          </Card>
         </section>
 
-        <section style={cardStyle} aria-label="Ocupação por pátio">
-          <h3 style={titleStyle}>Ocupação por pátio</h3>
-          {dashboard.denied ? (
-            <p style={noDataStyle}>Acesso não permitido.</p>
-          ) : occupancy.length === 0 ? (
-            <p style={noDataStyle}>{dashboard.loading || !dashboard.loaded ? "Carregando…" : NO_PERIOD_DATA}</p>
-          ) : (
-            <ProportionBars
-              ariaLabel="Ocupação de cada pátio — filtrar a lista pelo pátio"
-              pressedKey={focus?.key.startsWith("yard:") ? focus.key.slice(5) : null}
-              onSelect={(yardId) => {
-                const yard = occupancy.find((item) => item.yardId === yardId);
-                if (yard) onFocus({ key: `yard:${yard.yardId}`, label: `Pátio ${yard.yardName}`, filters: { yardId: yard.yardId } });
-              }}
-              items={occupancy.map((yard) => ({
-                key: yard.yardId,
-                label: yard.yardName,
-                value: yard.totalSpots > 0 ? yard.occupiedSpots / yard.totalSpots : null,
-                displayValue: `${yard.occupiedSpots} de ${yard.totalSpots} vagas`,
-                color: "var(--color-status-info)",
-              }))}
-            />
-          )}
+        <section aria-label="Ocupação por pátio">
+          <Card title="Ocupação por pátio">
+            {dashboard.denied ? (
+              <p className="processos-grafico-nota">Acesso não permitido.</p>
+            ) : occupancy.length === 0 ? (
+              <p className="processos-grafico-nota">{dashboard.loading || !dashboard.loaded ? "Carregando…" : NO_PERIOD_DATA}</p>
+            ) : (
+              <ProportionBars
+                ariaLabel="Ocupação de cada pátio — filtrar a lista pelo pátio"
+                pressedKey={focus?.key.startsWith("yard:") ? focus.key.slice(5) : null}
+                onSelect={(yardId) => {
+                  const yard = occupancy.find((item) => item.yardId === yardId);
+                  if (yard) onFocus({ key: `yard:${yard.yardId}`, label: `Pátio ${yard.yardName}`, filters: { yardId: yard.yardId } });
+                }}
+                items={occupancy.map((yard) => ({
+                  key: yard.yardId,
+                  label: yard.yardName,
+                  value: yard.totalSpots > 0 ? yard.occupiedSpots / yard.totalSpots : null,
+                  displayValue: `${yard.occupiedSpots} de ${yard.totalSpots} vagas`,
+                  color: "var(--color-status-info)",
+                }))}
+              />
+            )}
+          </Card>
         </section>
 
       </div>
@@ -159,22 +156,21 @@ export function ProcessosViewB(props: ProcessosViewProps) {
 
       <details className="processos-more">
         <summary>Mais indicadores e análises</summary>
-        <section style={cardStyle} aria-label="Restrições ativas por tipo" data-grafico="restricao-por-tipo">
-          <h3 style={titleStyle}>
-            Restrições ativas por tipo<small style={smallStyle}>um veículo pode estar em mais de uma barra</small>
-          </h3>
-          <ProportionBars
-            ariaLabel="Processos em pátio com restrição ativa, por tipo"
-            pressedKey={focus?.key.startsWith("type:") ? focus.key.slice(5) : null}
-            onSelect={(key) => {
-              const type = RESTRICTION_TYPE_OPTIONS.find((item) => item.value === key);
-              if (type) onFocus({ key: `type:${type.value}`, label: `Restrição: ${type.label}`, filters: specs[`type:${type.value}`] });
-            }}
-            items={RESTRICTION_TYPE_OPTIONS.map((type) => {
-              const value = counts[`type:${type.value}`];
-              return { key: type.value, label: type.label, value: value ?? null, displayValue: formatCount(value), color: TYPE_COLORS[type.value] };
-            })}
-          />
+        <section aria-label="Restrições ativas por tipo" data-grafico="restricao-por-tipo">
+          <Card title="Restrições ativas por tipo" action={<small className="processos-grafico-nota">Um veículo pode estar em mais de uma barra</small>}>
+            <ProportionBars
+              ariaLabel="Processos em pátio com restrição ativa, por tipo"
+              pressedKey={focus?.key.startsWith("type:") ? focus.key.slice(5) : null}
+              onSelect={(key) => {
+                const type = RESTRICTION_TYPE_OPTIONS.find((item) => item.value === key);
+                if (type) onFocus({ key: `type:${type.value}`, label: `Restrição: ${type.label}`, filters: specs[`type:${type.value}`] });
+              }}
+              items={RESTRICTION_TYPE_OPTIONS.map((type) => {
+                const value = counts[`type:${type.value}`];
+                return { key: type.value, label: type.label, value: value ?? null, displayValue: formatCount(value), color: TYPE_COLORS[type.value] };
+              })}
+            />
+          </Card>
         </section>
         <div className={kpiRowClass(5)} aria-live="polite">
           {LIST_INDICATORS.filter((item) => item.key === "judicial" || item.key === "over30").map((item) => <IndicatorCard key={item.key} {...indicatorProps(item)} />)}

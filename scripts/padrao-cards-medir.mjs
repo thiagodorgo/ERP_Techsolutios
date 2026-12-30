@@ -59,6 +59,7 @@ export const ROTAS = [
   ["3C", "espera-legado", "/legacy-import/holds"],
   ["3D", "liberacoes", "/patios/liberacoes"],
   ["3D", "patios", "/patios/patios"],
+  ["3D", "processos", "/patios/processos"],
   ["3D", "perfis", "/patios/perfis"],
   ["3D", "painel", "/patios/painel", { lista: false }],
   ["3D", "remuneracoes", "/finance/commissions", { fechar: "Voltar" }],
