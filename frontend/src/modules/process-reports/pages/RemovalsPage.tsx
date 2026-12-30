@@ -15,7 +15,7 @@ import { useTenantContext } from "../../../providers/TenantProvider";
 import { formatDate, ProcessReportPrintPortal } from "../components/ProcessReportPrint";
 import { canExportProcessReport } from "../process-reports.service";
 import type { AuthorityComparison, ProcessReportRow, ProcessReportStatus, RemovalScope, RemovalsReport, ReportActionState, ReportPeriod, ReportScopeChoice, RemovalScopeLists } from "../process-reports.types";
-import { AUTHORITY_CHART_LIMIT, useRemovals, useRemovalsByAuthority, useReportFileActions, useRemovalScopes } from "../useProcessReport";
+import { AUTHORITY_CHART_LIMIT, reportActionStatus, useRemovals, useRemovalsByAuthority, useReportFileActions, useRemovalScopes } from "../useProcessReport";
 import { ActionAlerts, ActiveFilterChips, DATE_TYPE_LABELS, ExportButton, FiltersButton, initialPeriod, PeriodSelect, periodLabel, PrintButton, ProcessReportStyles, ReportFilterCard } from "./ProcessMovementsPage";
 
 const EMPTY: RemovalsReport = { items: [], pagination: { limit: 50, offset: 0, total: 0 }, totalVehicles: 0 };
@@ -55,13 +55,13 @@ function Removals() {
   return (
     <>
       <RemovalsContent
-        status={model.status} data={data} stale={model.stale} permissions={permissions} expandedId={expandedId}
+        status={model.status} data={data} stale={model.stale} reading={model.reading} permissions={permissions} expandedId={expandedId}
         period={period} filtersOpen={filtersOpen} onToggleFilters={() => setFiltersOpen((open) => !open)} onPeriod={(next) => reset(() => setPeriod(next))} onClearAll={() => reset(() => { setPeriod(initialPeriod(DEFAULT_DATE_TYPE)); setScope(NO_SCOPE); })}
         scopes={choices.scopes} scopesFailed={choices.failed} scopesLoading={choices.loading} onRetryScopes={() => void choices.refresh()} scope={scope} onScope={(next) => reset(() => setScope(next))} byAuthority={byAuthority} accessNarrowed={(choices.scopes?.organizationWide ?? wholeCompany) === false}
         onExpand={(id) => setExpandedId((current) => current === id ? null : id)} onRetry={() => void model.refresh()} onPage={setOffset}
-        exportState={actions.exportState} onExport={(format) => void actions.runExport(format)} printState={actions.printState} onPrint={() => void actions.runPrint()}
+        exportState={actions.exportState} onExport={(format) => void actions.runExport(format)} printState={actions.printState} onPrint={() => void actions.runPrint([periodLabel(period), ...scopeLabels(scope, choices.scopes, authorityNames).map((item) => item.label)].join(" · "))}
       />
-      {actions.printReport ? <ProcessReportPrintPortal kind="removals" title="Remoções e guarda" rows={actions.printReport.rows} totalVehicles={actions.printReport.totalVehicles} periodLabel={[periodLabel(period), ...scopeLabels(scope, choices.scopes, authorityNames).map((item) => item.label)].join(" · ")} onDone={onPrintDone} /> : null}
+      {actions.printReport ? <ProcessReportPrintPortal kind="removals" title="Remoções e guarda" rows={actions.printReport.rows} totalVehicles={actions.printReport.totalVehicles} periodLabel={actions.printReport.label} onDone={onPrintDone} /> : null}
     </>
   );
 }
@@ -78,11 +78,14 @@ export function RemovalsContent(props: {
   readonly period: ReportPeriod; readonly filtersOpen?: boolean; readonly onToggleFilters?: () => void; readonly onPeriod?: (period: ReportPeriod) => void; readonly onClearAll?: () => void;
   readonly onExpand: (id: string) => void; readonly onRetry: () => void; readonly onPage: (offset: number) => void;
   readonly exportState?: ReportActionState; readonly onExport: (format: "csv" | "xlsx") => void; readonly printState?: ReportActionState; readonly onPrint: () => void;
+  /** A lista na tela ainda é a do recorte anterior: Exportar e Imprimir esperam a leitura nova. */
+  readonly reading?: boolean;
 }) {
   const all = removalColumns();
   const [visible, setVisible] = useState(all.map((column) => column.key));
   const columns = all.filter((column) => visible.includes(column.key));
   const disabled = props.status === "error" || props.status === "forbidden";
+  const actionStatus = reportActionStatus(props.status, props);
   const showList = props.status === "ready" || (!disabled && props.stale && props.data.items.length > 0);
   const scope = props.scope ?? NO_SCOPE;
   const chips = [...scopeLabels(scope, props.scopes, props.scopes?.authorities.length ? props.scopes.authorities : props.byAuthority?.items).map((item) => ({ ...item, clear: () => props.onScope?.({ ...scope, [item.key]: null }) })), ...(props.period.dateType !== DEFAULT_DATE_TYPE ? [{ key: "date", label: DATE_TYPE_LABELS[props.period.dateType] ?? props.period.dateType, clear: () => props.onPeriod?.({ ...props.period, dateType: DEFAULT_DATE_TYPE }) }] : [])];
@@ -94,8 +97,8 @@ export function RemovalsContent(props: {
       <PeriodSelect period={props.period} onPeriod={props.onPeriod} onCustom={props.onToggleFilters} />
       <FiltersButton open={Boolean(props.filtersOpen)} onToggle={props.onToggleFilters} />
       <ColumnSelector options={all.map((column) => ({ key: column.key, label: column.header, locked: column.key === "plate" }))} visible={visible} onToggle={(key) => setVisible((current) => current.includes(key) ? current.filter((item) => item !== key) : [...current, key])} />
-      {canExportProcessReport(props.permissions) && props.permissions.includes("reports:read") ? <ExportButton total={props.data.totalVehicles} status={props.status} state={props.exportState ?? IDLE} onExport={props.onExport} /> : null}
-      <PrintButton total={props.data.totalVehicles} status={props.status} state={props.printState ?? IDLE} onPrint={props.onPrint} />
+      {canExportProcessReport(props.permissions) && props.permissions.includes("reports:read") ? <ExportButton total={props.data.totalVehicles} status={actionStatus} state={props.exportState ?? IDLE} onExport={props.onExport} /> : null}
+      <PrintButton total={props.data.totalVehicles} status={actionStatus} state={props.printState ?? IDLE} onPrint={props.onPrint} />
     </div>
   );
   return (

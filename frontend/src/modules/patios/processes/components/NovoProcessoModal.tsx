@@ -29,6 +29,7 @@ import {
   writeProcessDraft,
   type ProcessDraft,
 } from "../processes.draft";
+import { partyName, RemovalPartyFields, useRemovalPartyOptions, withYard } from "../removal-parties";
 import { createProcess, listEntryChargePreview, listProcessBranchOptions, newImpoundActionId } from "../processes.service";
 import type {
   EntryChargePreviewState,
@@ -92,6 +93,7 @@ export function NovoProcessoModal({
   readonly onCreated: (created: ProcessDetail | null, warnings: readonly ProcessCreateWarning[]) => void;
 }) {
   const permissions = context.permissions ?? [];
+  const parties = useRemovalPartyOptions(context, permissions, { credentials: true });
   const canSeeEntryValues = permissions.includes("charging:read");
   const draftKey = processDraftKey(context.tenantId, userId);
   // Sem data no rascunho, a entrada começa em "agora" (o minuto corrente, neste navegador).
@@ -152,6 +154,27 @@ export function NovoProcessoModal({
       active = false;
     };
   }, [context, optionsNonce]);
+
+  // Rascunho com prestador, guincheiro ou credencial que não valem mais: o campo volta vazio, em vez de ir escondido.
+  const { status: partiesStatus, suppliers, towDrivers, credentials } = parties;
+  useEffect(() => {
+    if (partiesStatus !== "ready") return;
+    const keep = (id: string, items: ReadonlyArray<{ readonly id: string; readonly active: boolean }>) => (items.some((item) => item.id === id && item.active) ? id : "");
+    setForm((current) => withYard({
+      ...current,
+      supplierId: keep(current.supplierId, suppliers),
+      towDriverId: keep(current.towDriverId, towDrivers),
+      authorityCredentialId: keep(current.authorityCredentialId, credentials),
+    }, current.yardId, towDrivers));
+  }, [partiesStatus, suppliers, towDrivers, credentials, form.yardId]);
+  const [partyNotice, setPartyNotice] = useState<string | null>(null);
+
+  function changeYard(next: string) {
+    const kept = withYard(form, next, towDrivers);
+    const driverGone = form.towDriverId !== "" && kept.towDriverId === "";
+    setPartyNotice(driverGone ? "O guincheiro não atende neste pátio e saiu. Escolha de novo." : null);
+    setForm((current) => ({ ...withYard(current, next, towDrivers), yardId: next }));
+  }
 
   // Acesso com um pátio só: ele já vem escolhido (o servidor também o herdaria).
   useEffect(() => {
@@ -220,6 +243,8 @@ export function NovoProcessoModal({
   }, [context, canSeeEntryValues, profileId, yardId, branchId, vehicleTypeId, enteredIso, previewNonce]);
 
   const anotherDay = entryDateIsAnotherDay(form.enteredAt);
+  // Só vai o que a lista confirmou e que atende no pátio da entrada.
+  const chosen = parties.status === "ready" ? withYard(form, form.yardId, towDrivers) : { supplierId: "", towDriverId: "", authorityCredentialId: "" };
   const payload = useMemo<ProcessCreatePayload>(
     () => ({
       actionId: form.actionId,
@@ -228,6 +253,9 @@ export function NovoProcessoModal({
       yardId: form.yardId || undefined,
       branchId: form.branchId || undefined,
       uopId: form.uopId || undefined,
+      supplierId: parties.canSuppliers ? chosen.supplierId || undefined : undefined,
+      towDriverId: parties.canTowDrivers ? chosen.towDriverId || undefined : undefined,
+      authorityCredentialId: parties.canCredentials ? chosen.authorityCredentialId || undefined : undefined,
       vehicleUnidentified: form.unidentified || undefined,
       unidentifiedReason: form.unidentified ? form.unidentifiedReason.trim() || undefined : undefined,
       vehiclePlate: form.plate.trim() || undefined,
@@ -255,7 +283,7 @@ export function NovoProcessoModal({
       entryDateReason: anotherDay ? form.entryDateReason.trim() || undefined : undefined,
       chargeItems: preview.status === "ready" ? form.chargeItems : undefined,
     }),
-    [form, anotherDay, preview.status],
+    [form, chosen.supplierId, chosen.towDriverId, chosen.authorityCredentialId, anotherDay, preview.status, parties.canSuppliers, parties.canTowDrivers, parties.canCredentials],
   );
 
   function toggleChargeItem(tariffId: string, checked: boolean) {
@@ -518,7 +546,7 @@ export function NovoProcessoModal({
         error={fieldError("yardId")}
         tag={yards.length === 1 && form.yardId === yards[0].id ? <Badge tone="info">do seu recorte</Badge> : null}
       >
-        <Select label="Pátio *" value={form.yardId} onChange={(event) => set("yardId", event.target.value)} disabled={optionsState !== "ready"} aria-invalid={invalid("yardId")}>
+        <Select label="Pátio *" value={form.yardId} onChange={(event) => changeYard(event.target.value)} disabled={optionsState !== "ready"} aria-invalid={invalid("yardId")}>
           <option value="">{optionsState === "loading" ? "Carregando pátios…" : "Selecione o pátio…"}</option>
           {yards.map((yard) => (
             <option key={yard.id} value={yard.id}>{yard.name}</option>
@@ -591,6 +619,14 @@ export function NovoProcessoModal({
       ) : (
         <div />
       )}
+      <RemovalPartyFields
+        value={{ supplierId: form.supplierId, towDriverId: form.towDriverId, authorityCredentialId: form.authorityCredentialId }}
+        options={parties}
+        errors={fieldErrors}
+        yardId={form.yardId}
+        onChange={(next) => { setPartyNotice(null); setForm((current) => ({ ...current, ...next })); }}
+      />
+      {partyNotice ? <div role="status" style={fullWidth}>{partyNotice}</div> : null}
       <div style={fullWidth}>
         <Input label="Motorista" value={form.driverName} maxLength={160} onChange={(event) => set("driverName", event.target.value)} />
       </div>
@@ -620,6 +656,8 @@ export function NovoProcessoModal({
       <Summary label="Pedido por" value={[profile?.name, form.originAuthority].filter(Boolean).join(" · ")} />
       <Summary label="Documento de remoção" value={form.removalDocumentNumber} />
       <Summary label="Pátio · Setor · UOP" value={[yardName, sectorName, uopName].filter(Boolean).join(" · ")} />
+      <Summary label="Prestador · Guincheiro" value={[partyName(suppliers, form.supplierId), partyName(towDrivers, form.towDriverId)].filter(Boolean).join(" · ")} />
+      {parties.canCredentials ? <Summary label="Credencial da autoridade" value={partyName(credentials, form.authorityCredentialId) ?? ""} /> : null}
       <Summary label="Remoção" value={[
         form.driverName,
         form.removalCalledTime ? `chamado ${form.removalCalledTime}` : "",
@@ -672,7 +710,7 @@ export function NovoProcessoModal({
             children: index < step ? <p className="ui-steps__resumo">{summaries[index] || "—"}</p> : bodies[index],
           }))}
         />
-        <div ref={actionsRef}>
+        <div className="process-form-actions" ref={actionsRef}>
           {/* Junto do botão que a pessoa acabou de usar: no alto da janela, em tela baixa, o aviso ficaria fora da vista. */}
           {notice ? (
             <div role="alert" style={{ marginTop: "var(--space-16)" }}>

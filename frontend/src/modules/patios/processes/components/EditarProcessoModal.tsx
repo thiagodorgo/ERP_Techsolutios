@@ -6,9 +6,11 @@ import { AddressFields, type AddressValue } from "../../../../components/pattern
 import { ApiError } from "../../../../services/api/client";
 import { listVehicleTypesFromApi } from "../../../registry/vehicle-types/vehicle-types.service";
 import type { VehicleTypeItem } from "../../../registry/vehicle-types/vehicle-types.types";
-import { entryDateInputValue, entryDateToIso } from "../processes.adapter";
+import { entryDateInputValue, entryDateToIso, REMOVAL_PARTY_MESSAGES } from "../processes.adapter";
 import { updateProcess } from "../processes.service";
 import type { ProcessDetail, ProcessesApiContext } from "../processes.types";
+import { hiddenTowDriverToDecide, RemovalPartyFields, useRemovalPartyOptions } from "../removal-parties";
+import type { RemovalPartyIds } from "../removal-parties";
 
 const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "var(--space-12)" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
@@ -63,6 +65,10 @@ export function EditarProcessoModal({
   const [caseNumber, setCaseNumber] = useState(process.authorityCaseNumber ?? "");
   const [incidentNumber, setIncidentNumber] = useState(process.incidentReportNumber ?? "");
   const [legalBasis, setLegalBasis] = useState(process.legalBasis ?? "");
+  const parties = useRemovalPartyOptions(context, context.permissions ?? [], { credentials: true });
+  const [savedParties] = useState<RemovalPartyIds>({ supplierId: process.supplierId ?? "", towDriverId: process.towDriverId ?? "", authorityCredentialId: process.authorityCredentialId ?? "" });
+  const [partyIds, setPartyIds] = useState(savedParties);
+  const [partyErrors, setPartyErrors] = useState<Partial<Record<keyof RemovalPartyIds, string>>>({});
   // O que a pessoa abriu: só vai ao servidor o que ela mudou em relação a isto.
   const [opened] = useState(process);
   const recordOnlyStart = RECORD_ONLY_START[process.status];
@@ -81,10 +87,15 @@ export function EditarProcessoModal({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (partyIds.towDriverId && hiddenTowDriverToDecide(partyIds, savedParties, parties)) {
+      setPartyErrors({ towDriverId: "Decida o que fazer com o guincheiro gravado antes de salvar." });
+      return;
+    }
     setSaving(true);
     setError(null);
     setVehicleTypeError(null);
     setOwnerNameError(null);
+    setPartyErrors({});
     try {
       const correctedEntry = enteredAt === originalEntry ? undefined : entryDateToIso(enteredAt);
       const typed = {
@@ -102,12 +113,15 @@ export function EditarProcessoModal({
         authorityCaseNumber: caseNumber.trim() || null,
         incidentReportNumber: incidentNumber.trim() || null,
         legalBasis: legalBasis.trim() || null,
+        supplierId: partyIds.supplierId || null,
+        towDriverId: partyIds.towDriverId || null,
+        authorityCredentialId: partyIds.authorityCredentialId || null,
       };
       const changed = Object.fromEntries((Object.keys(typed) as Array<keyof typeof typed>)
         .filter((key) => typed[key] !== (opened[key] ?? null)).map((key) => [key, typed[key]]));
       const changedAddress = Object.fromEntries((Object.keys(ownerAddress) as Array<keyof AddressValue>)
         .filter((key) => ownerAddress[key] !== (opened.ownerAddress?.[key] ?? "")).map((key) => [key, ownerAddress[key]]));
-      await updateProcess(context, process.id, {
+      await updateProcess(context, opened.id, {
         ...changed,
         ownerAddress: changedAddress,
         enteredAt: correctedEntry,
@@ -117,6 +131,10 @@ export function EditarProcessoModal({
     } catch (caught) {
       if (caught instanceof ApiError && caught.reason === "vehicle_type_required") setVehicleTypeError("Informe o tipo de veículo.");
       else if (caught instanceof ApiError && caught.field === "owner_name") setOwnerNameError("Informe o nome do proprietário.");
+      else if (caught instanceof ApiError && caught.reason && REMOVAL_PARTY_MESSAGES[caught.reason]) {
+        const field = (Object.keys(savedParties) as Array<keyof RemovalPartyIds>).find((key) => key === caught.field) ?? "supplierId";
+        setPartyErrors({ [field]: REMOVAL_PARTY_MESSAGES[caught.reason] });
+      }
       else if (caught instanceof ApiError && caught.status === 403) setError("Você não tem permissão para corrigir este processo.");
       else if (caught instanceof ApiError && caught.status === 409) setError("O processo precisa estar confirmado antes da correção.");
       else if (caught instanceof ApiError && caught.reason === "entry_correction_daily_unpostable") setError("A correção não foi salva: falta diária a lançar e não há tarifa vigente na nova data de entrada. Cadastre a tarifa e corrija de novo.");
@@ -145,6 +163,7 @@ export function EditarProcessoModal({
           <Input label="Cor" value={color} maxLength={40} onChange={(event) => setColor(event.target.value)} />
           <Input label="Ano" type="number" min={1900} max={2200} value={year} onChange={(event) => setYear(event.target.value)} />
           <Input label="Documento de remoção" value={removalDocumentNumber} maxLength={80} onChange={(event) => setRemovalDocumentNumber(event.target.value)} />
+          <RemovalPartyFields value={partyIds} saved={savedParties} options={parties} errors={partyErrors} onChange={(next) => { setPartyIds(next); setPartyErrors({}); }} />
           <Input label="Motorista" value={driverName} maxLength={160} onChange={(event) => setDriverName(event.target.value)} />
           <div>
           <Input label="Nome do proprietário" value={ownerName} maxLength={160} aria-invalid={ownerNameError ? true : undefined} onChange={(event) => { setOwnerName(event.target.value); setOwnerNameError(null); }} />
@@ -162,7 +181,7 @@ export function EditarProcessoModal({
         ) : null}
         {/* Junto do botão: no alto, a recusa ficava fora da tela para quem acabou de salvar. */}
         {error ? <Alert title="Não foi possível salvar" tone="danger">{error}</Alert> : null}
-        <footer style={footerStyle}>
+        <footer className="process-form-actions" style={footerStyle}>
           <Button type="button" variant="ghost" disabled={saving} onClick={onClose}>Cancelar</Button>
           <Button type="submit" disabled={saving}>{saving ? "Salvando…" : "Salvar correção"}</Button>
         </footer>

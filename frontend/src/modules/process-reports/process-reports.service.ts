@@ -1,7 +1,7 @@
 import { apiBlobRequest, apiRequest } from "../../services/api/client";
 import { STATUS_OPTIONS } from "../patios/processes/processes.adapter";
-import { adaptProcessMovements, adaptRemovals, adaptRemovalScopes, adaptReportScopes } from "./process-reports.adapter";
-import type { PeriodPreset, ProcessMovementFilters, ProcessMovementsReport, ProcessReportKind, RemovalFilters, RemovalScopeLists, RemovalsReport, ReportPlace, ReportScopes } from "./process-reports.types";
+import { adaptProcessMovements, adaptRemovals, adaptRemovalScopes, adaptReportScopes, VehicleTypeSummary } from "./process-reports.adapter";
+import type { PeriodPreset, ProcessMovementFilters, ProcessMovementsReport, ProcessReportKind, ProcessReportRow, RemovalFilters, RemovalScopeLists, RemovalsReport, ReportPlace, ReportScopes, VehicleTypeSummary } from "./process-reports.types";
 
 export const PROCESS_REPORT_API = { movements: "/reports/process-movements", removals: "/reports/removals", scopes: "/reports/scopes" } as const;
 
@@ -22,6 +22,8 @@ function buildQuery(filters: ProcessMovementFilters | RemovalFilters, movements:
   if (movement?.group) query.set("group", movement.group);
   if (movement?.status) query.set("status", movement.status);
   if (movement?.plate) query.set("plate", movement.plate);
+  if (movement?.supplierId) query.set("supplier_id", movement.supplierId);
+  if (movement?.towDriverId) query.set("tow_driver_id", movement.towDriverId);
   if (filters.branchId) query.set("branch_id", filters.branchId);
   if (filters.yardId) query.set("yard_id", filters.yardId);
   if (filters.uopId) query.set("uop_id", filters.uopId);
@@ -146,29 +148,35 @@ export async function collectReportPages<T>(load: (offset: number, limit: number
   return rows.slice(0, PRINT_MAX_ROWS);
 }
 
-async function loadReportForPrint(load: (offset: number, limit: number) => Promise<ProcessMovementsReport | RemovalsReport>) {
-  const first = await load(0, PRINT_PAGE_LIMIT);
+/** O que vai para o papel: linhas e totais da MESMA leitura. Se o conjunto mudou entre as páginas, nada é impresso. */
+export type ReportPrintSnapshot = { readonly rows: readonly ProcessReportRow[]; readonly byVehicleType: readonly VehicleTypeSummary[]; readonly totalVehicles: number };
+
+async function collectSnapshot(load: (offset: number, limit: number) => Promise<{ readonly items: readonly ProcessReportRow[]; readonly pagination: { readonly total: number }; readonly totalVehicles: number; readonly byVehicleType?: readonly VehicleTypeSummary[] }>): Promise<ReportPrintSnapshot> {
+  let first: Awaited<ReturnType<typeof load>> | null = null;
   const rows = await collectReportPages(async (offset, limit) => {
-    const page = offset === 0 ? first : await load(offset, limit);
+    const page = await load(offset, limit);
+    first ??= page;
+    if (page.pagination.total !== first.pagination.total || page.totalVehicles !== first.totalVehicles) throw new Error("Os dados mudaram enquanto o relatório era preparado. Imprima de novo.");
     return { items: page.items, total: page.pagination.total };
   });
-  return { rows, totalVehicles: first.totalVehicles, byVehicleType: "byVehicleType" in first ? first.byVehicleType : undefined };
+  const totals = first as Awaited<ReturnType<typeof load>> | null;
+  return { rows, byVehicleType: totals?.byVehicleType ?? [], totalVehicles: totals?.totalVehicles ?? 0 };
 }
 
-export function fetchAllProcessMovements(filters: ProcessMovementFilters) {
-  return loadReportForPrint((offset, limit) => fetchProcessMovements({ ...filters, offset, limit }));
+export function fetchAllProcessMovements(filters: ProcessMovementFilters): Promise<ReportPrintSnapshot> {
+  return collectSnapshot((offset, limit) => fetchProcessMovements({ ...filters, offset, limit }));
 }
 
-export function fetchAllRemovals(filters: RemovalFilters) {
-  return loadReportForPrint((offset, limit) => fetchRemovals({ ...filters, offset, limit }));
+export function fetchAllRemovals(filters: RemovalFilters): Promise<ReportPrintSnapshot> {
+  return collectSnapshot((offset, limit) => fetchRemovals({ ...filters, offset, limit }));
 }
 
 const LINK_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const LINK_DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
- * Filtros que chegam no endereço, com os nomes da lista de Processos (`patio`, `setor`, `uop`, `tipo`, `situacao`,
- * `periodo_de`, `periodo_ate`). Valor fora do formato é ignorado; setor e pátio juntos o servidor recusa, fica o pátio.
+ * Filtros que chegam no endereço, com os nomes da lista de Processos (`patio`, `setor`, `uop`, `prestador`, `guincheiro`, `tipo`,
+ * `situacao`, `periodo_de`, `periodo_ate`). Valor fora do formato é ignorado; setor e pátio juntos o servidor recusa, fica o pátio.
  */
 export function movementFiltersFromSearch(params: URLSearchParams): { place: ReportPlace; vehicleTypeId: string | null; range: { from: string; to: string } | null } {
   const id = (name: string) => (LINK_UUID.test(params.get(name) ?? "") ? params.get(name)! : undefined);
@@ -178,7 +186,7 @@ export function movementFiltersFromSearch(params: URLSearchParams): { place: Rep
   const from = day("periodo_de");
   const to = day("periodo_ate");
   return {
-    place: { yardId, branchId: yardId ? undefined : id("setor"), uopId: id("uop"), status: STATUS_OPTIONS.some((option) => option.value === status) ? status : undefined },
+    place: { yardId, branchId: yardId ? undefined : id("setor"), uopId: id("uop"), supplierId: id("prestador"), towDriverId: id("guincheiro"), status: STATUS_OPTIONS.some((option) => option.value === status) ? status : undefined },
     vehicleTypeId: id("tipo") ?? null,
     range: from && to && from <= to ? { from, to } : null,
   };

@@ -595,6 +595,9 @@ export function buildProcessCreateBody(payload: ProcessCreatePayload): Record<st
   if (payload.yardId) body.yard_id = payload.yardId;
   if (payload.branchId) body.branch_id = payload.branchId;
   if (payload.uopId) body.uop_id = payload.uopId;
+  if (payload.supplierId) body.supplier_id = payload.supplierId;
+  if (payload.towDriverId) body.tow_driver_id = payload.towDriverId;
+  if (payload.authorityCredentialId) body.authority_credential_id = payload.authorityCredentialId;
   const removal = {
     sealNumber: "seal_number",
     engineNumber: "engine_number",
@@ -667,6 +670,7 @@ export function toProcessBody(payload: ProcessUpdatePayload): Record<string, unk
     ["originAgentName", "origin_agent_name"], ["authorityCaseNumber", "authority_case_number"],
     ["incidentReportNumber", "incident_report_number"], ["legalBasis", "legal_basis"],
     ["financialInstitutionId", "financial_institution_id"],
+    ["supplierId", "supplier_id"], ["towDriverId", "tow_driver_id"], ["authorityCredentialId", "authority_credential_id"],
   ];
   const body = Object.fromEntries(aliases.filter(([key]) => payload[key] !== undefined).map(([key, alias]) => [alias, payload[key]]));
   if (payload.ownerAddress) {
@@ -689,6 +693,8 @@ export function buildQuery(params: Partial<ProcessesFilters>): string {
   if (params.yardId?.trim()) query.set("yard_id", params.yardId.trim());
   if (params.branchId?.trim()) query.set("branch_id", params.branchId.trim());
   if (params.uopId?.trim()) query.set("uop_id", params.uopId.trim());
+  if (params.supplierId) query.set("supplier_id", params.supplierId);
+  if (params.towDriverId) query.set("tow_driver_id", params.towDriverId);
   if (params.vehicleTypeId?.trim()) query.set("vehicle_type_id", params.vehicleTypeId.trim());
   if (params.financialInstitutionId?.trim()) query.set("financial_institution_id", params.financialInstitutionId.trim());
   if (params.financed !== undefined) query.set("financed", String(params.financed));

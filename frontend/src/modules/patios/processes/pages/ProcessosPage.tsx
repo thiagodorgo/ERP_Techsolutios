@@ -15,7 +15,7 @@ import {
 } from "../../../../components/dense-list";
 import type { DenseColumn, DenseListSort } from "../../../../components/dense-list";
 import { KpiStatCard, StatusPill } from "../../../../components/patterns";
-import { Alert, Button, Card, Input, SearchBar, Select } from "../../../../components/ui";
+import { Alert, Button, Card, Input, Select } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { canAccessExitQueue, canAccessProcessReport } from "../../../../layouts/appSidebarNav";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -66,6 +66,8 @@ import {
 import { getProcessFiltersPreference, listProcessBranchOptions, saveProcessFiltersPreference } from "../processes.service";
 import type { ImpoundQueueFilter, PersonGap, ProcessBranchOption, ProcessCreateWarning, ProcessListItem, ProcessesFilters, ProcessRestrictionFilter, ProcessStatusFilter } from "../processes.types";
 import { useProcessCounts, useProcesses } from "../useProcesses";
+import { towDriversOf, useRemovalPartyOptions, withSupplier } from "../removal-parties";
+import type { PartyOption } from "../removal-parties";
 import { focusFromCardKey, readProcessListUrl, writeProcessListUrl } from "../processes.url";
 import type { ProcessListUrlState } from "../processes.url";
 
@@ -83,6 +85,17 @@ const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end",
 const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
 const ellipsisStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, maxWidth: "100%", overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" };
 
+/** Filtro com o cadastro inteiro (inativo também: há processo antigo dele). O escolhido nunca some da caixa. */
+function PartyFilterSelect({ label, all, value, status, items, onChange }: { readonly label: string; readonly all: string; readonly value: string; readonly status: "loading" | "ready" | "error"; readonly items: readonly PartyOption[]; readonly onChange: (id: string) => void }) {
+  return (
+    <Select label={label} value={value} onChange={(event) => onChange(event.target.value)}>
+      <option value="">{status === "loading" ? "Carregando…" : status === "error" ? "Lista indisponível" : all}</option>
+      {value && !items.some((item) => item.id === value) ? <option value={value}>{label} escolhido</option> : null}
+      {items.map((item) => <option key={item.id} value={item.id}>{item.active ? item.name : `${item.name} (inativo)`}</option>)}
+    </Select>
+  );
+}
+
 export function ProcessosPage() {
   const navigate = useNavigate();
   const { session } = useAuth();
@@ -94,13 +107,14 @@ export function ProcessosPage() {
   const today = useMemo(() => new Date(), []);
   // O que estava filtrado volta do endereço (volta da ficha, link direto, voltar do navegador).
   const [initial] = useState(() => readProcessListUrl(searchParams));
-  const [serverSearch, setServerSearch] = useState(initial.search);
+  const [serverSearch] = useState(initial.search);
   const [queueFilter, setQueueFilter] = useState<ImpoundQueueFilter>(initial.queue);
   const [statusFilter, setStatusFilter] = useState<ProcessStatusFilter>(initial.status);
   const [restrictionFilter, setRestrictionFilter] = useState<ProcessRestrictionFilter>(initial.restriction);
   const [yardFilter, setYardFilter] = useState(initial.yardId);
   const [sectorFilter, setSectorFilter] = useState(initial.sectorId);
   const [uopFilter, setUopFilter] = useState(initial.uopId);
+  const [partyFilter, setPartyFilter] = useState({ supplierId: initial.supplierId, towDriverId: initial.towDriverId });
   const [vehicleTypeFilter, setVehicleTypeFilter] = useState(initial.vehicleTypeId);
   const [financialInstitutionFilter, setFinancialInstitutionFilter] = useState(initial.financialInstitutionId);
   const [financedOnly, setFinancedOnly] = useState(initial.financed);
@@ -122,7 +136,7 @@ export function ProcessosPage() {
 
   // Filtro, foco ou ordenação trocados → volta para a primeira página (o servidor é a fonte da página). Na montagem
   // nada foi trocado: a página que veio do endereço fica.
-  const querySignature = JSON.stringify([serverSearch, queueFilter, statusFilter, restrictionFilter, yardFilter, sectorFilter, uopFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, personGap, sort, focus]);
+  const querySignature = JSON.stringify([serverSearch, queueFilter, statusFilter, restrictionFilter, yardFilter, sectorFilter, uopFilter, partyFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, personGap, sort, focus]);
   const lastSignature = useRef(querySignature);
   useEffect(() => {
     if (lastSignature.current === querySignature) return;
@@ -131,7 +145,7 @@ export function ProcessosPage() {
   }, [querySignature]);
 
   const urlState: ProcessListUrlState = {
-    search: serverSearch, queue: queueFilter, status: statusFilter, restriction: restrictionFilter, yardId: yardFilter, sectorId: sectorFilter, uopId: uopFilter,
+    search: serverSearch, queue: queueFilter, status: statusFilter, restriction: restrictionFilter, yardId: yardFilter, sectorId: sectorFilter, uopId: uopFilter, ...partyFilter,
     vehicleTypeId: vehicleTypeFilter, financialInstitutionId: financialInstitutionFilter, financed: financedOnly, authority: authorityFilter,
     periodStart, periodEnd, missingPhotos: missingRequiredEntryPhotos, personGap, sort, page, pageSize,
   };
@@ -153,6 +167,7 @@ export function ProcessosPage() {
           yardId: yardFilter,
           branchId: sectorFilter,
           uopId: uopFilter,
+          ...partyFilter,
           vehicleTypeId: vehicleTypeFilter,
           financialInstitutionId: financialInstitutionFilter || undefined,
           financed: financedOnly ? true : undefined,
@@ -168,7 +183,7 @@ export function ProcessosPage() {
         }),
         focus?.filters ?? null,
       ),
-    [statusFilter, restrictionFilter, yardFilter, sectorFilter, uopFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, queueFilter, serverSearch, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, personGap, sort, page, pageSize, focus],
+    [statusFilter, restrictionFilter, yardFilter, sectorFilter, uopFilter, partyFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, queueFilter, serverSearch, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, personGap, sort, page, pageSize, focus],
   );
   const { items, pagination, loading, error, denied, stale, lastUpdatedAt, refresh } = useProcesses(filters);
   // Os números dos cartões são relidos junto com a lista (chegada registrada, transferência, atualização sozinha).
@@ -215,6 +230,7 @@ export function ProcessosPage() {
     }),
     [activeContext, session?.accessToken],
   );
+  const parties = useRemovalPartyOptions(context, permissions);
 
   useEffect(() => {
     // Endereço com filtro vence o filtro salvo (como em NotificacoesPage).
@@ -450,7 +466,7 @@ export function ProcessosPage() {
   const pageStart = pagination.total === 0 ? 0 : (page - 1) * pageSize + 1;
   const pageEnd = Math.min(page * pageSize, pagination.total);
 
-  const hasAnyFilter = Boolean(focus) || Boolean(personGap) || serverSearch.trim().length > 0 || queueFilter !== "all" || statusFilter !== "all" || restrictionFilter !== "" || yardFilter.length > 0 || sectorFilter.length > 0 || uopFilter.length > 0 || vehicleTypeFilter.length > 0 || financialInstitutionFilter.length > 0 || financedOnly || authorityFilter.trim().length > 0 || periodStart.length > 0 || periodEnd.length > 0 || missingRequiredEntryPhotos;
+  const hasAnyFilter = Boolean(focus) || Boolean(personGap) || serverSearch.trim().length > 0 || queueFilter !== "all" || statusFilter !== "all" || restrictionFilter !== "" || yardFilter.length > 0 || sectorFilter.length > 0 || uopFilter.length > 0 || partyFilter.supplierId.length > 0 || partyFilter.towDriverId.length > 0 || vehicleTypeFilter.length > 0 || financialInstitutionFilter.length > 0 || financedOnly || authorityFilter.trim().length > 0 || periodStart.length > 0 || periodEnd.length > 0 || missingRequiredEntryPhotos;
 
   const renderDetail = (process: ProcessListItem, extra?: ReactNode) => (
     <ProcessRowDetail
@@ -475,9 +491,8 @@ export function ProcessosPage() {
 
   const headerActions = (
     <>
-      <SearchBar value={serverSearch} onChange={setServerSearch} placeholder="Buscar por placa, chassi, RENAVAM, documento, fabricante, modelo ou cor…" />
       {canAccessProcessReport(permissions, "movements") ? (
-        <Link className="pat-btn" to={`/relatorios/entradas-saidas${listQuery ? `?${listQuery}` : ""}`} title="Abre Entradas e saídas com o pátio, o setor, a UOP, o tipo, a situação e o período desta lista. Sem período, mostra os últimos 30 dias.">
+        <Link className="pat-btn" to={`/relatorios/entradas-saidas${listQuery ? `?${listQuery}` : ""}`} title="Abre Entradas e saídas com o pátio, o setor, a UOP, o tipo, o prestador, o guincheiro, a situação e o período desta lista. Sem período, mostra os últimos 30 dias.">
           <Printer size={16} aria-hidden /> Imprimir ou exportar
         </Link>
       ) : null}
@@ -535,6 +550,8 @@ export function ProcessosPage() {
         {uopFilter && !yardUops?.items.some((uop) => uop.id === uopFilter) ? <option value={uopFilter}>UOP escolhida</option> : null}
         {(yardUops?.items ?? []).map((uop) => <option key={uop.id} value={uop.id}>{uop.name}</option>)}
       </Select>
+      {parties.canSuppliers ? <PartyFilterSelect label="Prestador" all="Todos os prestadores" value={partyFilter.supplierId} status={parties.status} items={parties.suppliers} onChange={(id) => setPartyFilter((current) => withSupplier(current, id, parties.towDrivers))} /> : null}
+      {parties.canTowDrivers ? <PartyFilterSelect label="Guincheiro" all="Todos os guincheiros" value={partyFilter.towDriverId} status={parties.status} items={towDriversOf(parties.towDrivers, partyFilter.supplierId)} onChange={(id) => setPartyFilter((current) => ({ ...current, towDriverId: id }))} /> : null}
       <Select label="Tipo de veículo" value={vehicleTypeFilter} onChange={(event) => setVehicleTypeFilter(event.target.value)}>
         <option value="">Todos os tipos</option>
         {vehicleTypes.map((item) => (

@@ -259,6 +259,10 @@ export type JudicialExitInput = {
 
 // Detalhe completo (GET /impound-processes/:id — impound.dto.ts toImpoundProcessDto).
 export type ProcessDetail = ProcessListItem & {
+  // B-LEG-M09-06 — prestador, guincheiro e credencial da autoridade da remoção; só no detalhe.
+  readonly supplierId?: string | null;
+  readonly towDriverId?: string | null;
+  readonly authorityCredentialId?: string | null;
   /** Documentos desta passagem para quem registra a saída; ausente = sem acesso (nunca "nenhum documento"). */
   readonly exitDocuments?: readonly CustodyDocumentOption[];
   /** Ato de saída gravado, só para quem já o vê. */
@@ -521,6 +525,9 @@ export type ProcessesFilters = {
   readonly branchId?: string;
   // B-LEG-M09-06 — UOP da entrada (vai ao servidor como uop_id).
   readonly uopId?: string;
+  // B-LEG-M09-06 — quem fez a remoção (supplier_id e tow_driver_id).
+  readonly supplierId?: string;
+  readonly towDriverId?: string;
   readonly vehicleTypeId?: string;
   readonly financialInstitutionId?: string;
   readonly financed?: boolean;
@@ -635,6 +642,9 @@ export type ProcessCreatePayload = {
   // B-LEG-M12-12b — setor/filial e UOP da entrada; lacre, motor e dados da remoção.
   readonly branchId?: string;
   readonly uopId?: string;
+  readonly supplierId?: string;
+  readonly towDriverId?: string;
+  readonly authorityCredentialId?: string;
   readonly sealNumber?: string;
   readonly engineNumber?: string;
   readonly removalCalledTime?: string;
@@ -739,6 +749,9 @@ export type ProcessUpdatePayload = {
   readonly incidentReportNumber?: string | null;
   readonly legalBasis?: string | null;
   readonly financialInstitutionId?: string | null;
+  readonly supplierId?: string | null;
+  readonly towDriverId?: string | null;
+  readonly authorityCredentialId?: string | null;
 };
 
 export type ProcessCreateField =
@@ -756,6 +769,9 @@ export type ProcessCreateField =
   | "yardId"
   | "branchId"
   | "uopId"
+  | "supplierId"
+  | "towDriverId"
+  | "authorityCredentialId"
   | "removalCalledTime"
   | "removalArrivalTime"
   | "removalDistanceKm"

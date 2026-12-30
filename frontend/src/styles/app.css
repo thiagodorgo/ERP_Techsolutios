@@ -671,7 +671,8 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
 /* B-SAIDA-JUDICIAL-MANDADO (cap1177) — a janela "Registrar saída" tem muitos campos: em 1366x768 e 924x540 o corpo rola,
    mas o rodapé (Cancelar/Registrar) não pode sumir — o botão fica à vista sem rolar (regra do dono). Fica pregado no pé
    da área visível do modal, com fundo sólido para o conteúdo não transparecer. */
-.ui-modal--lg .exit-process-footer {
+.ui-modal--lg .exit-process-footer,
+.ui-modal--lg .process-form-actions {
   position: sticky;
   bottom: 0;
   background: var(--surface-panel);

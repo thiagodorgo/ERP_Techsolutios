@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DENSE_LIST_FETCH_LIMIT, DenseListPagination, DenseTable, useDenseList } from "../../../../components/dense-list";
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { isMockMode } from "../../../../config/env";
 import { createLatestRequestGate } from "../../../../hooks/latestRequestGate";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -56,6 +56,7 @@ export function GuincheirosPage() {
   const [wholeCompany, setWholeCompany] = useState<{ readonly tenantId: string; readonly value: boolean } | null>(() => (isMockMode() ? { tenantId: activeContext?.tenantId ?? "", value: true } : null));
   const [editError, setEditError] = useState<string | null>(null);
   const editRequest = useRef(createLatestRequestGate()).current;
+  const savedVersion = useRef(0);
 
   const tenantId = activeContext?.tenantId ?? "";
   const tenantRef = useRef(tenantId);
@@ -165,17 +166,20 @@ export function GuincheirosPage() {
   const anyFilter = activeFilterLabel !== null;
 
   function openCreate() {
+    editRequest.invalidate();
     setEditing(null);
     setModalOpen(true);
   }
 
-  async function loadDetail(item: GuincheiroItem): Promise<GuincheiroItem> {
+  async function loadDetail(item: GuincheiroItem, force = false): Promise<GuincheiroItem> {
     const cached = details[item.id];
-    if (cached) return cached;
+    if (cached && !force) return cached;
     const startedIn = tenantRef.current;
+    const version = savedVersion.current;
     const detail = await getGuincheiro(context, item.id);
+    if (force && !detail) return item;
     const resolved = detail ?? item;
-    if (tenantRef.current === startedIn) setDetails((current) => ({ ...current, [item.id]: resolved }));
+    if (tenantRef.current === startedIn && savedVersion.current === version) setDetails((current) => ({ ...current, [item.id]: resolved }));
     return resolved;
   }
 
@@ -238,7 +242,6 @@ export function GuincheirosPage() {
         subtitle="Motoristas terceirizados dos fornecedores."
         actions={
           <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar guincheiros…" />
             {canCreateTowDriver && reachesAll ? (
               <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
                 <Plus size={15} aria-hidden /> Novo guincheiro
@@ -284,7 +287,7 @@ export function GuincheirosPage() {
           <StatePanel embedded tone="error" title="Não foi possível carregar os guincheiros" detail={error} actions={<StatePanelAction label="Tentar novamente" onClick={() => refreshAll()} />} />
         ) : null}
         {!loading && !error && dense.total === 0 ? (
-          <StatePanel embedded tone="empty" title={dense.search || anyFilter ? "Nenhum guincheiro neste filtro" : "Nenhum guincheiro cadastrado"} detail={dense.search || anyFilter ? "Ajuste a busca ou selecione outro resumo." : "Cadastre o primeiro guincheiro da frota."} />
+          <StatePanel embedded tone="empty" title={anyFilter ? "Nenhum guincheiro neste filtro" : "Nenhum guincheiro cadastrado"} detail={anyFilter ? "Selecione outro filtro." : "Cadastre o primeiro guincheiro da frota."} />
         ) : null}
         {dense.total > 0 ? (
           <>
@@ -311,12 +314,16 @@ export function GuincheirosPage() {
           context={context}
           equipment={equipment}
           onClose={() => setModalOpen(false)}
-          onSaved={() => {
+          onSaved={(saved) => {
+            if (tenantRef.current !== tenantId) return;
             setModalOpen(false);
             setEditing(null);
-            // Relê o que foi gravado: nada do detalhe anterior fica na tela.
+            savedVersion.current += 1;
+            editRequest.invalidate();
             setExpandedId(null);
             setDetails({});
+            const row = saved ?? editing;
+            if (row) void loadDetail(row, true).catch(() => undefined);
             refreshAll();
           }}
         />

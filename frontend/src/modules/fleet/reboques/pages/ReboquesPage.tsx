@@ -6,7 +6,8 @@ import type { DenseColumn } from "../../../../components/dense-list";
 import { DENSE_LIST_FETCH_LIMIT, DenseListPagination, DenseTable, useDenseList } from "../../../../components/dense-list";
 import { ColumnBars, type ColumnBarsItem } from "../../../../components/charts";
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
+import { createLatestRequestGate } from "../../../../hooks/latestRequestGate";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
@@ -97,6 +98,10 @@ export function ReboquesPage() {
   const [dayFilter, setDayFilter] = useState<string | null>(null);
   // A renovação em voo e o erro dela pertencem a UM reboque (id) e a uma organização: o detalhe de outra linha não os herda.
   const [renewState, setRenewState] = useState<{ readonly id: string; readonly pending: boolean; readonly error: string | null } | null>(null);
+  // Só a edição pedida por último abre o formulário; detalhe lido antes de uma gravação não volta para a tela.
+  const editRequest = useRef(createLatestRequestGate()).current;
+  const savedVersion = useRef(0);
+  const [editError, setEditError] = useState(false);
   const tenantId = activeContext?.tenantId ?? "";
   const tenantRef = useRef(tenantId);
   tenantRef.current = tenantId;
@@ -112,7 +117,9 @@ export function ReboquesPage() {
     setDayFilter(null);
     setSummaryFilter("all");
     setRenewState(null);
-  }, [tenantId]);
+    setEditError(false);
+    editRequest.invalidate();
+  }, [tenantId, editRequest]);
 
   const supplierById = useMemo(() => new Map(suppliers.items.map((supplier) => [supplier.id, supplier.name])), [suppliers.items]);
   const yardById = useMemo(() => new Map(yards.items.map((yard) => [yard.id, yard.name])), [yards.items]);
@@ -221,17 +228,21 @@ export function ReboquesPage() {
   const stale = Boolean(error && items.length > 0);
 
   function openCreate() {
+    editRequest.invalidate();
+    setEditError(false);
     setEditing(null);
     setModalOpen(true);
   }
 
-  async function loadDetail(item: ReboqueItem): Promise<ReboqueItem> {
+  async function loadDetail(item: ReboqueItem, force = false): Promise<ReboqueItem> {
     const cached = details[item.id];
-    if (cached) return cached;
+    if (cached && !force) return cached;
     const startedIn = tenantRef.current;
+    const version = savedVersion.current;
     const detail = await getReboque(context, item.id);
+    if (force && !detail) return item;
     const resolved = detail ?? item;
-    if (tenantRef.current === startedIn) setDetails((current) => ({ ...current, [item.id]: resolved }));
+    if (tenantRef.current === startedIn && savedVersion.current === version) setDetails((current) => ({ ...current, [item.id]: resolved }));
     return resolved;
   }
 
@@ -285,11 +296,22 @@ export function ReboquesPage() {
   }
 
   async function openEdit(item: ReboqueItem) {
+    setEditError(false);
+    const ticket = editRequest.begin();
+    const startedIn = tenantRef.current;
+    const isCurrent = () => editRequest.isLatest(ticket) && tenantRef.current === startedIn;
     try {
-      setEditing(await loadDetail(item));
+      const detail = await getReboque(context, item.id);
+      if (!isCurrent()) return;
+      if (!detail) {
+        setEditError(true);
+        return;
+      }
+      setDetails((current) => ({ ...current, [item.id]: detail }));
+      setEditing(detail);
       setModalOpen(true);
     } catch {
-      // Não abre o formulário com uma validade falsa quando o GET único falha.
+      if (isCurrent()) setEditError(true);
     }
   }
 
@@ -310,7 +332,6 @@ export function ReboquesPage() {
         subtitle="Frota de guinchos e reboques dos fornecedores."
         actions={
           <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar reboques…" />
             {canCreate ? (
               <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
                 <Plus size={15} aria-hidden /> Novo reboque
@@ -354,6 +375,7 @@ export function ReboquesPage() {
         </Card>
       ) : null}
       <Card title="Reboques cadastrados" action={<span>{dense.total} registro(s)</span>}>
+        {editError ? <div role="alert"><Alert title="Não foi possível abrir a edição" tone="danger">Tente editar o reboque novamente.</Alert></div> : null}
         <FilterChip label={activeFilterLabel} onClear={() => (authorizationFilter ? selectAuthorization(null) : dayFilter ? selectDay(dayFilter) : selectSummary("all"))} />
         {listLoading && summarizedItems.length === 0 ? (
           <>
@@ -365,7 +387,7 @@ export function ReboquesPage() {
           <StatePanel embedded tone="error" title="Não foi possível carregar os reboques" detail={listError} actions={<StatePanelAction label="Tentar novamente" onClick={() => refreshAll()} />} />
         ) : null}
         {!listLoading && !listError && dense.total === 0 ? (
-          <StatePanel embedded tone="empty" title={dense.search || anyFilter ? "Nenhum reboque neste filtro" : "Nenhum reboque cadastrado"} detail={dense.search || anyFilter ? "Ajuste a busca ou selecione outro resumo." : "Cadastre o primeiro reboque da frota."} />
+          <StatePanel embedded tone="empty" title={anyFilter ? "Nenhum reboque neste filtro" : "Nenhum reboque cadastrado"} detail={anyFilter ? "Selecione outro filtro." : "Cadastre o primeiro reboque da frota."} />
         ) : null}
         {dense.total > 0 ? (
           <>
@@ -387,15 +409,20 @@ export function ReboquesPage() {
       </Card>
       {modalOpen ? (
         <ReboqueFormModal
+          key={`${tenantId}:${editing?.id ?? "novo"}`}
           reboque={editing}
           context={context}
           onClose={() => setModalOpen(false)}
-          onSaved={() => {
+          onSaved={(saved) => {
+            if (tenantRef.current !== tenantId) return;
             setModalOpen(false);
             setEditing(null);
-            // O detalhe guardado ficou velho: editar de novo sem recarregar abriria a data antiga e a gravaria por cima.
+            savedVersion.current += 1;
+            editRequest.invalidate();
             setDetails({});
             setRenewState(null);
+            const row = saved ?? editing;
+            if (row) void loadDetail(row, true).catch(() => undefined);
             refreshAll();
           }}
         />
@@ -431,6 +458,8 @@ function ReboqueDetail({ item, supplierName, yardName, owner, canUpdate, renewin
       <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
         <div className="pat-ab-detail-col">
           <DetailField label="Placa">{item.plate}</DetailField>
+          <DetailField label="Placa do reboque">{item.trailerPlate ?? "—"}</DetailField>
+          <DetailField label="Marca e modelo">{[item.brand, item.model].filter(Boolean).join(" ") || "—"}</DetailField>
           <DetailField label="Tipo">{getProviderVehicleKindLabel(item.kind)}</DetailField>
           <DetailField label="Situação">{getReboqueStatusLabel(item.isActive)}</DetailField>
         </div>

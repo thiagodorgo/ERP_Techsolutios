@@ -37,6 +37,9 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
 
   // A página resolve o DTO único antes de editar; por isso a vigência atual chega preenchida.
   const [plate, setPlate] = useState(reboque?.plate ?? "");
+  const [brand, setBrand] = useState(reboque?.brand ?? "");
+  const [model, setModel] = useState(reboque?.model ?? "");
+  const [trailerPlate, setTrailerPlate] = useState(reboque?.trailerPlate ?? "");
   const [kind, setKind] = useState(reboque?.kind ?? "");
   const [isActive, setIsActive] = useState<boolean>(reboque?.isActive ?? true);
   // O dia da validade são os 10 primeiros caracteres da data do servidor (nunca reinterpretada no fuso do navegador).
@@ -79,6 +82,9 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
       supplierId: supplierId,
       yardId: yardId,
       ...(canPickTransporter ? { transporterPartyId } : {}),
+      brand: brand.trim(),
+      model: model.trim(),
+      trailerPlate: trailerPlate.trim(),
     };
   }
 
@@ -150,6 +156,9 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
               </option>
             ))}
           </Select>
+          <Input id="reboque-trailer-plate" label="Placa do reboque" helper="A segunda placa, quando houver." value={trailerPlate} maxLength={12} autoComplete="off" onChange={(event) => setTrailerPlate(event.target.value)} />
+          <Input id="reboque-brand" label="Marca" value={brand} maxLength={80} autoComplete="off" onChange={(event) => setBrand(event.target.value)} />
+          <Input id="reboque-model" label="Modelo" value={model} maxLength={80} autoComplete="off" onChange={(event) => setModel(event.target.value)} />
           <Input id="reboque-authorized-until" label="Autorizado até *" helper="Sem data, o reboque não pode retirar veículo." type="date" value={authorizedUntil} onChange={(event) => setAuthorizedUntil(event.target.value)} />
           <Select id="reboque-supplier" label="Fornecedor *" value={supplierId} onChange={(event) => setSupplierId(event.target.value)}>
             <option value="">Escolha o fornecedor</option>
