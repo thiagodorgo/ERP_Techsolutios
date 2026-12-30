@@ -1405,10 +1405,23 @@ class WorkOrderRepository extends ChangeNotifier {
       );
 
   Future<List<WorkOrderEvidence>> loadEvidence(String workOrderLocalId) async {
-    final records = await _localStore.loadEvidence(workOrderLocalId);
-    return records
-        .where((item) => item.tenantId == _session.activeTenant.tenantId)
-        .toList(growable: false);
+    final tenantId = _session.activeTenant.tenantId;
+    final records = (await _localStore.loadEvidence(
+      workOrderLocalId,
+    )).where((item) => item.tenantId == tenantId).toList(growable: false);
+    if (records.isEmpty) return records;
+    final queueStates = {
+      for (final action in await _syncQueue.actionsForTenant(tenantId))
+        if (action.type == EvidenceSyncActionTypes.workOrderPhoto &&
+            action.payload['local_id'] == workOrderLocalId)
+          action.clientActionId: action.status,
+    };
+    // Falhas de transporte ficam na fila mesmo quando o servidor não
+    // conseguiu devolver a resposta que atualiza a fotografia local.
+    return [
+      for (final record in records)
+        record.copyWith(syncStatus: queueStates[record.localId]),
+    ];
   }
 
   Future<SyncAction> _reportUnableToStartLocked({

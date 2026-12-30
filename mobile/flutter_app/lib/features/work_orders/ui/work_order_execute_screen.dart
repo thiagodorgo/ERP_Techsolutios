@@ -623,7 +623,7 @@ class _WorkOrderExecuteScreenState
 
     // B-SAN3-16 (CRIT5-04) — pedir aprovação exige `work_orders:update`, a mesma permissão da tela de pedido e do lote no
     // servidor. Sem ela o botão some (nunca um 2º "Ação não permitida" nesta tela).
-    final canApprovalRequest = session == null
+    final canUpdateWorkOrder = session == null
         ? false
         : const PermissionResolver().has(
             session.permissions,
@@ -880,7 +880,7 @@ class _WorkOrderExecuteScreenState
                               onPressed: () => _doTransition(woRepo, wo, next),
                             ),
                           ),
-                        if (canApprovalRequest &&
+                        if (canUpdateWorkOrder &&
                             allTransitions.contains(
                               WorkOrderStatus.pendingApproval,
                             ))
@@ -1000,7 +1000,11 @@ class _WorkOrderExecuteScreenState
                         ),
                       ),
                       icon: const Icon(Icons.attach_file),
-                      label: const Text('Registrar evidência'),
+                      label: Text(
+                        canUpdateWorkOrder
+                            ? 'Registrar evidência'
+                            : 'Ver evidências',
+                      ),
                     ),
                   ],
                 ),

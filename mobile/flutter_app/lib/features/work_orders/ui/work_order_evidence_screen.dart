@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -30,7 +32,37 @@ class _WorkOrderEvidenceScreenState
     extends ConsumerState<WorkOrderEvidenceScreen> {
   bool _busy = false;
   WorkOrderRepository? _repository;
-  Future<List<WorkOrderEvidence>>? _evidence;
+  static const _refreshMinutes = 15;
+  Future<({List<WorkOrderEvidence> items, DateTime readAt})>? _evidence;
+  Timer? _refreshTimer;
+  StreamSubscription<void>? _queueChanges;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshTimer = Timer.periodic(const Duration(minutes: 1), (timer) {
+      final repository = ref.read(workOrderRepositoryProvider);
+      if (timer.tick % _refreshMinutes == 0) {
+        _reload(repository);
+      } else {
+        setState(() {});
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    unawaited(_queueChanges?.cancel());
+    super.dispose();
+  }
+
+  Future<({List<WorkOrderEvidence> items, DateTime readAt})> _readEvidence(
+    WorkOrderRepository repository,
+  ) async => (
+    items: await repository.loadEvidence(widget.workOrderId),
+    readAt: DateTime.now(),
+  );
 
   bool get _canAttach {
     final session = ref.read(bootstrapSessionProvider).asData?.value;
@@ -41,9 +73,16 @@ class _WorkOrderEvidenceScreenState
         );
   }
 
-  void _reload(WorkOrderRepository repository) => setState(() {
-    _evidence = repository.loadEvidence(widget.workOrderId);
-  });
+  void _reload(WorkOrderRepository repository) {
+    if (!mounted ||
+        !identical(repository, ref.read(workOrderRepositoryProvider))) {
+      return;
+    }
+    final evidence = _readEvidence(repository);
+    setState(() {
+      _evidence = evidence;
+    });
+  }
 
   Future<void> _attach(WorkOrderRepository repository) async {
     if (_busy || !_canAttach) return;
@@ -107,11 +146,32 @@ class _WorkOrderEvidenceScreenState
 
   @override
   Widget build(BuildContext context) {
-    ref.watch(bootstrapSessionProvider);
+    final bootstrap = ref.watch(bootstrapSessionProvider);
+    final permissions = bootstrap.asData?.value.permissions;
+    final canRead =
+        permissions != null &&
+        const PermissionResolver().has(permissions, 'work_orders:read');
+    if (!canRead) {
+      return RegistroEvidenciaTela(
+        codigoOs: widget.code,
+        arquivos: const [],
+        situacao: bootstrap.isLoading
+            ? CampoSituacao.carregando
+            : bootstrap.hasError
+            ? CampoSituacao.erro
+            : CampoSituacao.semAcesso,
+        onVoltar: () => Navigator.of(context).maybePop(),
+        onTentarDeNovo: () => ref.invalidate(bootstrapSessionProvider),
+      );
+    }
     final repository = ref.watch(workOrderRepositoryProvider);
     if (!identical(repository, _repository)) {
       _repository = repository;
-      _evidence = repository.loadEvidence(widget.workOrderId);
+      _evidence = _readEvidence(repository);
+      unawaited(_queueChanges?.cancel());
+      _queueChanges = repository.queueChanges.listen(
+        (_) => _reload(repository),
+      );
     }
     ref.listen(autoSyncCoordinatorProvider.select((state) => state.isRunning), (
       previous,
@@ -120,18 +180,29 @@ class _WorkOrderEvidenceScreenState
       if (previous == true && !running) _reload(repository);
     });
     final canAttach = _canAttach;
-    return FutureBuilder<List<WorkOrderEvidence>>(
+    return FutureBuilder(
+      key: ObjectKey(repository),
       future: _evidence,
       builder: (context, snapshot) => RegistroEvidenciaTela(
         codigoOs: widget.code,
-        situacao: snapshot.connectionState == ConnectionState.waiting
+        situacao:
+            snapshot.connectionState == ConnectionState.waiting &&
+                !snapshot.hasData
             ? CampoSituacao.carregando
             : snapshot.hasError
             ? CampoSituacao.erro
             : CampoSituacao.normal,
+        minutosDesdeAtualizacao: switch (snapshot.data) {
+          final data? =>
+            DateTime.now()
+                .difference(data.readAt)
+                .inMinutes
+                .clamp(0, _refreshMinutes),
+          null => null,
+        },
         arquivos: [
-          if (snapshot.connectionState == ConnectionState.done)
-            for (final evidence in snapshot.data ?? const [])
+          if (!snapshot.hasError)
+            for (final evidence in snapshot.data?.items ?? const [])
               ArquivoEvidencia(
                 id: evidence.localId,
                 titulo: evidence.fileName,
@@ -139,10 +210,10 @@ class _WorkOrderEvidenceScreenState
                 envio: switch ((evidence.syncStatus, evidence.uploadStatus)) {
                   (SyncStatus.local, _) => EnvioEvidencia.rascunho,
                   (_, SyncStatus.synced) => EnvioEvidencia.armazenado,
-                  (SyncStatus.failed, _) ||
-                  (_, SyncStatus.failed) => EnvioEvidencia.falha,
                   (SyncStatus.syncing, _) ||
                   (_, SyncStatus.syncing) => EnvioEvidencia.enviando,
+                  (SyncStatus.failed, _) ||
+                  (_, SyncStatus.failed) => EnvioEvidencia.falha,
                   (SyncStatus.conflict, _) ||
                   (_, SyncStatus.conflict) => EnvioEvidencia.conflito,
                   _ => EnvioEvidencia.noAparelho,

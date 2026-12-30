@@ -21,6 +21,7 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_local_store.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_remote_api.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_repository.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:drift/native.dart';
@@ -92,14 +93,16 @@ void main() {
           FileEvidenceBlobStore(rootPath: file.parent.path);
       WorkOrderRepository novoRepositorio(
         AppDatabase db,
-        SyncQueueRepository queue,
-      ) => WorkOrderRepository(
+        SyncQueueRepository queue, {
+        WorkOrderRemoteApi? remoteApi,
+      }) => WorkOrderRepository(
         session: _session,
         syncQueue: queue,
         actionFactory: SyncActionFactory(),
         localStore: DriftWorkOrderLocalStore(db),
         evidenceBlobStore: openBlobs(),
         creationDatabase: db,
+        remoteApi: remoteApi,
       );
       final initial = novoRepositorio(firstDb, firstQueue);
       await initial.load();
@@ -121,9 +124,16 @@ void main() {
       final db = AppDatabase(NativeDatabase(file));
       addTearDown(db.close);
       final queue = PersistentSyncQueueRepository(DriftSyncActionStore(db));
-      final reopened = novoRepositorio(db, queue);
+      final reopened = novoRepositorio(
+        db,
+        queue,
+        remoteApi: const _EmptyWorkOrdersApi(),
+      );
       addTearDown(reopened.dispose);
-      await reopened.load();
+      await reopened.refreshLocalState();
+      expect(await reopened.refresh(), WorkOrderPullOutcome.success);
+      expect(reopened.findById(order.localId)?.localId, order.localId);
+      expect(await queue.actionsForTenant(_tenantId), isEmpty);
       final saved = (await reopened.loadEvidence(order.localId)).single;
       expect(saved.localId, draft.localId);
       expect(saved.syncStatus, SyncStatus.local);
@@ -149,6 +159,10 @@ void main() {
       await queue.update(
         pending.copyWith(status: SyncStatus.failed, retryCount: 5),
       );
+      expect(
+        (await reopened.loadEvidence(order.localId)).single.syncStatus,
+        SyncStatus.failed,
+      );
       await reopened.retryEvidence(order.localId, draft.localId);
       final retry = (await queue.pendingForTenant(_tenantId)).single;
       expect(retry.clientActionId, pending.clientActionId);
@@ -163,11 +177,12 @@ void main() {
     final queue = InMemorySyncQueueRepository();
     final blobs = InMemoryEvidenceBlobStore();
     final order = _order(serverId: 'os-remota');
+    final store = InMemoryWorkOrderLocalStore([order]);
     final repository = WorkOrderRepository(
       session: _session,
       syncQueue: queue,
       actionFactory: SyncActionFactory(),
-      localStore: InMemoryWorkOrderLocalStore([order]),
+      localStore: store,
       evidenceBlobStore: blobs,
     );
     addTearDown(repository.dispose);
@@ -209,6 +224,46 @@ void main() {
       (await queue.pendingForTenant(_tenantId)).single.clientActionId,
       draft.localId,
     );
+    expect(
+      find.textContaining('atualiza sozinho a cada 15 min'),
+      findsOneWidget,
+    );
+    final confirmed = (await repository.loadEvidence(order.localId)).single;
+    await store.saveEvidence(
+      confirmed.copyWith(uploadStatus: SyncStatus.synced),
+    );
+    expect(find.text('Armazenado'), findsNothing);
+    await tester.pump(const Duration(minutes: 15));
+    await tester.pumpAndSettle();
+    expect(find.text('Armazenado'), findsOneWidget);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        key: UniqueKey(),
+        overrides: [
+          bootstrapSessionProvider.overrideWith(
+            (_) async => const BootstrapSession(
+              activeTenant: TenantContext(
+                tenantId: _tenantId,
+                displayName: 'Tenant A',
+              ),
+              enabledModules: [],
+              permissions: PermissionSet({'work_orders:read'}),
+            ),
+          ),
+          workOrderRepositoryProvider.overrideWithValue(repository),
+        ],
+        child: MaterialApp(
+          home: WorkOrderEvidenceScreen(
+            workOrderId: order.localId,
+            code: order.code,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Armazenado'), findsOneWidget);
+    expect(find.text('Anexar evidência'), findsNothing);
   });
 
   for (final column in ['sync_status', 'upload_status']) {
@@ -631,12 +686,22 @@ void main() {
   });
 }
 
+class _EmptyWorkOrdersApi extends PendingBackendWorkOrderRemoteApi
+    implements WalkingWorkOrderRemoteApi {
+  const _EmptyWorkOrdersApi();
+
+  @override
+  Future<WorkOrderFetchResult> fetchAssignedOpenWorkOrders({
+    String? tenantId,
+  }) async => const WorkOrderFetchResult(orders: [], complete: true);
+}
+
 const _tenantId = 'tenant-a';
 
 const _session = BootstrapSession(
   activeTenant: TenantContext(tenantId: _tenantId, displayName: 'Tenant A'),
   enabledModules: [],
-  permissions: PermissionSet({'work_orders:update'}),
+  permissions: PermissionSet({'work_orders:read', 'work_orders:update'}),
 );
 
 WorkOrder _order({String? serverId}) => WorkOrder(

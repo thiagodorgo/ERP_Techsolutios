@@ -38,7 +38,7 @@ class RegistroEvidenciaTela extends StatelessWidget {
     required this.codigoOs,
     required this.arquivos,
     this.situacao = CampoSituacao.normal,
-    this.atualizado,
+    this.minutosDesdeAtualizacao,
     this.onAnexar,
     this.onSalvarDescricao,
     this.onReenviar,
@@ -50,7 +50,7 @@ class RegistroEvidenciaTela extends StatelessWidget {
   final String codigoOs;
   final List<ArquivoEvidencia> arquivos;
   final CampoSituacao situacao;
-  final String? atualizado;
+  final int? minutosDesdeAtualizacao;
   final VoidCallback? onAnexar;
   final Future<void> Function(String id, String descricao)? onSalvarDescricao;
   final ValueChanged<ArquivoEvidencia>? onReenviar;
@@ -165,7 +165,8 @@ class RegistroEvidenciaTela extends StatelessWidget {
           const CampoSecao('Evidências anexadas'),
           for (final arquivo in arquivos) _arquivo(context, arquivo),
         ],
-        if (atualizado != null) Text(atualizado!),
+        if (minutosDesdeAtualizacao case final minutos?)
+          CampoLinhaAtualizacao(minutos: minutos),
       ],
     );
   }

@@ -376,16 +376,18 @@ class AppDatabase extends GeneratedDatabase {
         );
       }
       if (from < 29) {
-        final columns = await m.database
-            .customSelect('PRAGMA table_info(work_order_evidence)')
-            .get();
-        if (!columns.any(
-          (column) => column.read<String>('name') == 'caption',
-        )) {
-          await m.database.customStatement(
-            'ALTER TABLE work_order_evidence ADD COLUMN caption TEXT',
-          );
-        }
+        await m.database.transaction(() async {
+          final columns = await m.database
+              .customSelect('PRAGMA table_info(work_order_evidence)')
+              .get();
+          if (!columns.any(
+            (column) => column.read<String>('name') == 'caption',
+          )) {
+            await m.database.customStatement(
+              'ALTER TABLE work_order_evidence ADD COLUMN caption TEXT',
+            );
+          }
+        });
       }
     },
   );
