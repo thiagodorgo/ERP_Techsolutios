@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
+import type { AuthenticatedActor } from "../src/modules/core-saas/types/core-saas.types.js";
 
 import { legacyM04RowOrigin } from "../src/modules/legacy-import/importers/m04.js";
 import { reconcileM04Fields, reconcileM04Money, reconcileM04Report } from "../src/modules/legacy-import/reconciliation.engine.js";
+import { InMemoryLegacyReconciliationRepository } from "../src/modules/legacy-import/reconciliation.repository.js";
+import { LegacyReconciliationService } from "../src/modules/legacy-import/reconciliation.service.js";
 import type { M04ReconciliationMoneyEffect } from "../src/modules/legacy-import/reconciliation.types.js";
 
 const sourceSystem = "patio_legacy";
@@ -171,4 +174,44 @@ test("T-36/T-37/T-39: a conferência conjunta bloqueia só com diferença de cam
   assert.equal(missingField.money.status, "ready");
   assert.equal(missingField.census.fields[0]?.missingEvidence, true);
   assert.notEqual(ready.integritySha256, missingField.integritySha256);
+});
+
+test("T-40/T-47: a reconciliação M04 persiste só agregados e repete sem duplicar resultados", async () => {
+  const { inventory, entries, source } = m04CensusFixture();
+  const input = { inventory, entries, source, target: source, money: { source: [base], target: [base] } };
+  const repository = new InMemoryLegacyReconciliationRepository();
+  const service = new LegacyReconciliationService(repository, {
+    listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
+  });
+  const tenantId = "00000000-0000-4000-8000-000000000001";
+  const batchId = "00000000-0000-4000-8000-000000000002";
+  const blockedBatchId = "00000000-0000-4000-8000-000000000003";
+
+  const ready = await service.generateM04(tenantId, null, batchId, input);
+  const rows = await repository.list(tenantId, batchId);
+  assert.equal(ready.status, "ready");
+  assert.deepEqual(rows.map(({ dimension }) => dimension), ["money", "parity"]);
+  assert.ok(rows.every((row) => row.report_version === ready.version && row.integrity_sha256 === ready.integritySha256));
+  assert.deepEqual(rows[0]?.result, { data: ready.money, blockers: [] });
+  assert.deepEqual(rows[1]?.result, { data: ready.census, blockers: [] });
+  assert.doesNotMatch(JSON.stringify(rows.map(({ result }) => result)), /privad/);
+  const permissions = ["legacy_import:read", "legacy_import:read_reconciliation"] as const;
+  const actor: AuthenticatedActor = {
+    tenantId, userId: "00000000-0000-4000-8000-000000000004", roles: ["finance"],
+    permissions: [...permissions, "legacy_archive:read_financial"], explicitPermissions: true,
+  };
+  const read = await service.get(actor, batchId, ready.version);
+  assert.deepEqual(read.dimensions, { money: rows[0]?.result, parity: rows[1]?.result });
+  const redacted = await service.get({ ...actor, permissions }, batchId, ready.version);
+  assert.deepEqual(redacted.dimensions, {});
+  await service.generateM04(tenantId, null, batchId, input);
+  assert.deepEqual(await repository.list(tenantId, batchId), rows);
+
+  const divergent = { ...input, money: { source: [base], target: [{ ...base, cents: "9007199254740994" }] } };
+  await assert.rejects(service.generateM04(tenantId, null, batchId, divergent), /reconciliation_integrity_mismatch/);
+  assert.deepEqual(await repository.list(tenantId, batchId), rows);
+  const blocked = await service.generateM04(tenantId, null, blockedBatchId, divergent);
+  assert.equal(blocked.status, "blocked");
+  assert.equal(blocked.money.totals[0]?.differenceCents, "1");
+  assert.deepEqual((await repository.list(tenantId, blockedBatchId)).map(({ status }) => status), ["blocked", "blocked"]);
 });

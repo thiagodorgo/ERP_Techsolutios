@@ -7,7 +7,8 @@ import {
   type LegacyBatchReconciliationRows,
   type LegacyReconciliationRepository,
 } from "./reconciliation.repository.js";
-import type { LegacyReconciliationReport } from "./reconciliation.types.js";
+import { LEGACY_RECONCILIATION_M04_VERSION, type PersistableLegacyReconciliationReport } from "./reconciliation.types.js";
+import { m04CheckpointOf } from "./importers/m04.import.js";
 import type { LegacyGeographyProjection } from "./importers/geographic.js";
 import { compareLegacyGeographicProjection, type PersistedGeographicState } from "./importers/geographic.import.js";
 import { readLegacyBatchIssueSummary } from "./legacy-import-issues.service.js";
@@ -21,15 +22,19 @@ export async function saveLegacyReconciliationTx(
   tx: Prisma.TransactionClient,
   tenantId: string,
   actorUserId: string | null,
-  report: LegacyReconciliationReport,
+  report: PersistableLegacyReconciliationReport,
 ): Promise<void> {
   const dimensions = requireLegacyReconciliationDimensions(report.version);
   await tx.$queryRaw(Prisma.sql`SELECT id FROM legacy_import_batches WHERE tenant_id = ${tenantId}::uuid AND id = ${report.batchId}::uuid FOR UPDATE`);
   const batch = await tx.legacyImportBatch.findFirst({
     where: { tenant_id: tenantId, id: report.batchId },
-    select: { id: true },
+    select: { id: true, state: true, checkpoint: true },
   });
   if (!batch) throw new Error("legacy_import_batch_not_found");
+  if (report.version === LEGACY_RECONCILIATION_M04_VERSION &&
+      (batch.state !== "done" || !m04CheckpointOf(batch.checkpoint))) {
+    throw new Error("legacy_m04_reconciliation_batch_not_complete");
+  }
   // @1 e @2 podem coexistir no lote, cada uma com suas dimensões. Cada gravação
   // preserva as demais versões; a releitura do lote exige que todas estejam prontas.
   const conflicting = await tx.legacyReconciliationResult.findFirst({
@@ -166,7 +171,7 @@ export class PrismaLegacyReconciliationRepository implements LegacyReconciliatio
     });
   }
 
-  save(tenantId: string, actorUserId: string | null, report: LegacyReconciliationReport): Promise<void> {
+  save(tenantId: string, actorUserId: string | null, report: PersistableLegacyReconciliationReport): Promise<void> {
     return withTenantRls(this.client, tenantId, (tx) => saveLegacyReconciliationTx(tx, tenantId, actorUserId, report));
   }
 

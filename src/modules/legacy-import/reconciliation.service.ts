@@ -4,9 +4,9 @@ import { createHash } from "node:crypto";
 import { canAccessScopedResource, resolveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import type { CutoverIdentity, CutoverOrigins, CutoverReconciliationCounts } from "./cutover-origins.js";
-import { legacyReconciliationIntegrity, reconcileLegacySnapshot } from "./reconciliation.engine.js";
+import { legacyReconciliationIntegrity, reconcileLegacySnapshot, reconcileM04Report, type M04ReconciliationSnapshot } from "./reconciliation.engine.js";
 import { getLegacyReconciliationDimensions, type LegacyBatchReconciliationRows, type LegacyReconciliationRepository } from "./reconciliation.repository.js";
-import { LEGACY_COMBINED_RECONCILIATION_VERSIONS, provesM10Comparison, M10_PARITY_REPORT_VERSION, type LegacyReconciliationSnapshot, type LegacyReconciliationVersion } from "./reconciliation.types.js";
+import { LEGACY_COMBINED_RECONCILIATION_VERSIONS, LEGACY_RECONCILIATION_M04_VERSION, provesM10Comparison, M10_PARITY_REPORT_VERSION, type LegacyReconciliationSnapshot, type LegacyReconciliationVersion } from "./reconciliation.types.js";
 
 const LEGACY_BATCH_ISSUE_REPORT_VERSION = "legacy_import_issues@1";
 
@@ -27,6 +27,13 @@ export class LegacyReconciliationService {
       ? await this.repository.geographicComparisons?.(tenantId, snapshot.batchId, snapshot.geographicProjection)
       : snapshot.geography;
     const report = reconcileLegacySnapshot(geography === undefined ? snapshot : { ...snapshot, geography });
+    await this.repository.save(tenantId, actorUserId, report);
+    return report;
+  }
+
+  /** As duas leituras de evidência vêm do processo interno de conferência do lote. */
+  async generateM04(tenantId: string, actorUserId: string | null, batchId: string, snapshot: M04ReconciliationSnapshot) {
+    const report = { ...reconcileM04Report(snapshot), batchId };
     await this.repository.save(tenantId, actorUserId, report);
     return report;
   }
@@ -70,7 +77,8 @@ export class LegacyReconciliationService {
       const money = report.dimensions.money;
       const data = money && typeof money === "object" && !Array.isArray(money) && money.data;
       const hasM03 = data && typeof data === "object" && !Array.isArray(data) && Object.hasOwn(data, "m03");
-      return hasM03 && !canReadFinancial ? { ...report, dimensions: {} } : report;
+      const financial = hasM03 || version === LEGACY_RECONCILIATION_M04_VERSION;
+      return financial && !canReadFinancial ? { ...report, dimensions: {} } : report;
     });
     const expected = batchReports?.expectedVersions;
     const incomplete = expected !== undefined && (!Array.isArray(expected) || expected.length === 0 ||

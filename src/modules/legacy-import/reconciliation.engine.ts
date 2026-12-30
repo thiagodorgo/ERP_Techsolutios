@@ -12,6 +12,7 @@ import {
 } from "./importers/m04.js";
 import { isM03StatementCurrency } from "./m03-payment-statement.service.js";
 import {
+  LEGACY_RECONCILIATION_M04_VERSION,
   LEGACY_RECONCILIATION_M06_VERSION,
   LEGACY_RECONCILIATION_MONEY_FIELDS,
   type LegacyMoneyAmounts,
@@ -618,6 +619,6 @@ export function reconcileM04Report(snapshot: M04ReconciliationSnapshot) {
   const census = reconcileM04Fields(snapshot);
   const money = reconcileM04Money(snapshot.money.source, snapshot.money.target);
   const status = census.status === "ready" && money.status === "ready" ? "ready" : "blocked";
-  const report = { version: "m04_reconciliation@1", status, census, money };
+  const report = { version: LEGACY_RECONCILIATION_M04_VERSION, status, census, money } as const;
   return { ...report, integritySha256: legacyReconciliationIntegrity(report) };
 }

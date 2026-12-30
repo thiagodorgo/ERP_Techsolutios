@@ -18,6 +18,8 @@ import { legacyM04OriginActionId, legacyM04PairOrigin, legacyM04RowOrigin } from
 import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { LegacyImportService } from "../src/modules/legacy-import/legacy-import.service.js";
+import { PrismaLegacyReconciliationRepository } from "../src/modules/legacy-import/reconciliation-prisma.repository.js";
+import { LegacyReconciliationService } from "../src/modules/legacy-import/reconciliation.service.js";
 import { sumLegacyM04ByTable } from "../src/modules/legacy-import/importers/m04.js";
 import { M04_FINANCIAL_REPORT_CONTRACT, m04ReportDecimalToCents } from "../src/modules/legacy-import/m04-financial-report.contract.js";
 import { PrismaReportRepository } from "../src/modules/reports/report.repository.js";
@@ -207,7 +209,7 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
   assert.equal(retained[0]?.issue_code, "MONEY_UNEXPLAINED");
   assert.equal(retained[0]?.created_by, replayOperator.id);
   assert.deepEqual((await countsBefore()).slice(0, 4), initial.slice(0, 4));
-  await service.run(actor(operator.id), input);
+  const firstBatch = await service.run(actor(operator.id), input);
   const snapshot = () => Promise.all([
     admin.financialTitleLaunch.findMany({ where, orderBy: { id: "asc" } }),
     admin.financialTitle.findMany({ where, orderBy: { id: "asc" } }),
@@ -265,6 +267,32 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
   assert.deepEqual(entries.map(({ direction }) => direction).sort(), ["in", "out"]);
   assert.ok(entries.every((entry) => entry.created_by === historicalAuthor.id && entry.account_id === account.id
     && entry.amount.toFixed(2) === "125.12" && titles.some((title) => title.id === entry.title_id)));
+  await t.test("M04: o gravador de reconciliação persiste os agregados do lote uma vez", async () => {
+    const reconciliation = new PrismaLegacyReconciliationRepository(role.client);
+    const writer = new LegacyReconciliationService(reconciliation);
+    const descriptors = readFileSync(new URL("../docs/migracao-legado/entradas-saidas-m04.csv", import.meta.url), "utf8")
+      .trimEnd().split(/\r?\n/).slice(1).map((line) => {
+        const [id, , , description] = line.split(";");
+        return { id: id!, description: description! };
+      });
+    const map = maps.find(({ source_key, target_model }) => source_key === "receive" && target_model === "FinancialEntry");
+    const entry = entries.find(({ id }) => id === map?.target_id);
+    assert.ok(entry);
+    const origin = legacyM04RowOrigin("contas", "receive", input.sourceSystem);
+    const expected = { origin, effect: "settlement", account: account.id, month: "2020-02", status: "paid", currency: "BRL", cents: "12512" } as const;
+    const observed = { ...expected, account: entry.account_id, month: entry.competencia, currency: entry.currency,
+      cents: m04ReportDecimalToCents(entry.amount.toFixed(2)).toString() };
+    // Prova do armazenamento, com a baixa nominal do lote. A matriz integral é dos ensaios de G.
+    const evidence = { inventory, entries: descriptors, source: [], target: [], money: { source: [expected], target: [observed] } };
+    const report = await writer.generateM04(tenantId, operator.id, firstBatch.id, evidence);
+    const stored = await reconciliation.list(tenantId, firstBatch.id);
+    assert.equal(report.status, "blocked");
+    assert.equal(report.money.status, "ready");
+    assert.deepEqual(stored.map(({ dimension }) => dimension).sort(), ["money", "parity"]);
+    assert.ok(stored.every(({ integrity_sha256 }) => integrity_sha256 === report.integritySha256));
+    await writer.generateM04(tenantId, replayOperator.id, firstBatch.id, evidence);
+    assert.deepEqual(await reconciliation.list(tenantId, firstBatch.id), stored);
+  });
   await service.run(actor(replayOperator.id), { ...input, sourceSnapshot: "segundo", transformerVersion: "dois" });
   assert.deepEqual(await snapshot(), before);
   const neighbor = await admin.tenant.create({ data: { name: "Vizinha sintética", slug: "m04-neighbor-" + id } });
