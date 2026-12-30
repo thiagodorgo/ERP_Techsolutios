@@ -53,7 +53,11 @@ test("J1-1b · subida e volta dos índices de suspensão preservam os intervalos
       "SELECT nspname AS schema FROM pg_namespace WHERE oid = pg_my_temp_schema()",
     );
     const schema = namespace!.schema;
-    const oldDefinition = { [oldIndex]: definition(schema, oldIndex, "(ended_at IS NULL)") };
+    // O pg_get_indexdef renderiza o esquema temporário da sessão pelo alias estável "pg_temp",
+    // nunca pelo nome real (pg_temp_N) — medido no CI (backend-postgres, PG16). O esperado se
+    // monta com o alias; o filtro pg_indexes.schemaname segue com o nome real.
+    const alias = "pg_temp";
+    const oldDefinition = { [oldIndex]: definition(alias, oldIndex, "(ended_at IS NULL)") };
     await client.query(`CREATE UNIQUE INDEX ${oldIndex} ON impound_daily_suspensions (tenant_id, process_id) WHERE ended_at IS NULL`);
 
     const insert = (reason: string, from: string, to?: string) => client.query(
@@ -67,7 +71,7 @@ test("J1-1b · subida e volta dos índices de suspensão preservam os intervalos
     await insert("LEGACY_FREEZE", "2026-12-05T00:00:00Z");
     const original = await history();
     await client.query(up);
-    assert.deepEqual(await indexes(schema), expectedUp(schema));
+    assert.deepEqual(await indexes(schema), expectedUp(alias));
     assert.deepEqual(await history(), original);
     await insert("REPAIR_EXIT", "2026-12-06T00:00:00Z");
     await assert.rejects(insert("REPAIR_EXIT", "2026-12-07T00:00:00Z"), { code: "23505", constraint: repairIndex });
@@ -75,7 +79,7 @@ test("J1-1b · subida e volta dos índices de suspensão preservam os intervalos
     assert.equal((await history()).length, 3);
     await assert.rejects(client.query(down), { code: "23505" });
     await client.query("ROLLBACK");
-    assert.deepEqual(await indexes(schema), expectedUp(schema));
+    assert.deepEqual(await indexes(schema), expectedUp(alias));
     await client.query("UPDATE impound_daily_suspensions SET ended_at = '2026-12-08T00:00:00Z' WHERE reason = 'REPAIR_EXIT'");
     const cleared = await history();
     await client.query(down);
