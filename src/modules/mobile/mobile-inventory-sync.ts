@@ -701,7 +701,7 @@ function hasAnyPermission(
 
 function requireActionPermission(
   actor: AuthenticatedActor,
-  permission: "inventory.manage" | "work_orders:update",
+  permission: "inventory.manage" | "work_orders:update" | "stock_movements:create",
 ): void {
   if (actor.permissions.includes(permission)) return;
   throw routeError(403, "FORBIDDEN", "permission_required", `One of these permissions is required: ${permission}.`);

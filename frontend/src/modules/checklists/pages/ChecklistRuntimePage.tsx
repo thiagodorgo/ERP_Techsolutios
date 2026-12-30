@@ -540,7 +540,7 @@ function ChecklistRuntimeContent() {
       subtitle={exit ? (exit.recipientName ? `Quem retira: ${exit.recipientName}` : "A liberação precisa identificar quem retira.") : "Execução web de checklists publicados da organização."}
       actions={
         <>
-          {run && canRead && !processId && run.relatedEntityType !== "impound_process" ? <ChecklistRunPrintAction context={context} runId={run.id} /> : null}
+          {run && canRead && !processId && run.relatedEntityType !== "impound_process" ? <ChecklistRunPrintAction key={run.id} context={context} runId={run.id} /> : null}
           <Button type="button" variant="secondary" onClick={() => navigate(backPath)}>
             <RotateCcw size={16} />
             Voltar

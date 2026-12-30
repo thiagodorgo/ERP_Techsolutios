@@ -248,25 +248,10 @@ export class PrismaInventoryRepository implements InventoryRepository {
     }
   }
 
-  /**
-   * R7.1/R7.3 (V1) — runs on the executor it was constructed with; wrapped by the RLS repository the whole flow
-   * lives inside ONE `$transaction`. B-O6R-04a: o lock do item vem PRIMEIRO; o saldo da custódia, o custo médio
-   * e a escrita decidem sob ele (I1, I4) — a saída concorrente espera o commit desta e relê o saldo novo.
-   */
-  private async materialCorrectionRecords(tenantId: string, itemId: string, clientActionId?: string): Promise<MaterialCorrectionRecord[]> {
-    type Row = Parameters<typeof mapMovementRecord>[0] & { correction_metadata: MaterialCorrectionMetadata };
-    const rows = await this.client.$queryRaw<Row[]>`
-      SELECT * FROM stock_movements
-       WHERE tenant_id = ${tenantId}::uuid AND source_type = ${MATERIAL_QUANTITY_CORRECTION_SOURCE}
-         AND (item_id = ${itemId}::uuid OR source_id = ${clientActionId ?? null}::uuid)
-    `;
-    return rows.map((row) => ({ movement: mapMovementRecord(row), metadata: row.correction_metadata }));
-  }
-
   async correctMaterialQuantity(input: MaterialQuantityCorrectionInput): Promise<MaterialQuantityCorrectionResult> {
     const lock = await this.lockItemForUpdate(input.tenantId, input.itemId);
     if (!lock) throw materialCorrectionError("material_source_mismatch");
-    const records = await this.materialCorrectionRecords(input.tenantId, input.itemId, input.clientActionId);
+    const records = await this.materialCorrectionRecordsLocked(lock, input.clientActionId);
     const replay = correctionReplay(input, records);
     if (replay) return replay;
     const sourceRows = await this.client.stockMovement.findMany({ where: {
@@ -281,14 +266,15 @@ export class PrismaInventoryRepository implements InventoryRepository {
     const movement = await this.insertMovement({ tenantId: input.tenantId, itemId: input.itemId, type: "ajuste",
       quantidadeSinalizada: plan.signedQuantity, workOrderId: input.workOrderId, reason: input.reason,
       sourceType: MATERIAL_QUANTITY_CORRECTION_SOURCE, sourceId: input.clientActionId,
-      custody: plan.custody, createdBy: input.userId }, lock);
-    await this.client.$executeRaw`
-      UPDATE stock_movements SET correction_metadata = ${JSON.stringify(plan.metadata)}::jsonb
-       WHERE tenant_id = ${input.tenantId}::uuid AND id = ${movement.id}::uuid
-    `;
+      custody: plan.custody, createdBy: input.userId, correctionMetadata: plan.metadata }, lock);
     return { movement, alreadyApplied: false };
   }
 
+  /**
+   * R7.1/R7.3 (V1) — runs on the executor it was constructed with; wrapped by the RLS repository the whole flow
+   * lives inside ONE `$transaction`. B-O6R-04a: o lock do item vem PRIMEIRO; o saldo da custódia, o custo médio
+   * e a escrita decidem sob ele (I1, I4) — a saída concorrente espera o commit desta e relê o saldo novo.
+   */
   async createMovement(input: CreateStockMovementInput): Promise<StockMovement | undefined> {
     const lock = await this.lockItemForUpdate(input.tenantId, input.itemId);
     if (!lock) return undefined;
@@ -408,7 +394,7 @@ export class PrismaInventoryRepository implements InventoryRepository {
 
     for (const leg of legs) {
       const signed = materialReversalQuantity(leg, leg.sourceType === "work_order_material"
-        ? await this.materialCorrectionRecords(input.tenantId, leg.itemId) : []);
+        ? await this.materialCorrectionRecordsLocked(lock) : []);
       const custody: StockCustody = {
         custodyType: leg.custodyType,
         custodyOperatorProfileId: leg.custodyOperatorProfileId,
@@ -586,7 +572,7 @@ export class PrismaInventoryRepository implements InventoryRepository {
         itemId: exit.itemId,
         type: exit.type,
         quantidadeSinalizada: materialReversalQuantity(exit, exit.sourceType === "work_order_material"
-          ? await this.materialCorrectionRecords(input.tenantId, exit.itemId) : []),
+          ? await this.materialCorrectionRecordsLocked(lock) : []),
         vehicleId: exit.vehicleId,
         reason: input.reason ?? exit.reason,
         custody: custodyOfMovement(exit),
@@ -619,6 +605,7 @@ export class PrismaInventoryRepository implements InventoryRepository {
       readonly custody: StockCustody;
       readonly transferGroupId?: string;
       readonly reversesMovementId?: string;
+      readonly correctionMetadata?: MaterialCorrectionMetadata;
     },
     lock: ItemWriteLock,
   ): Promise<StockMovement> {
@@ -646,6 +633,8 @@ export class PrismaInventoryRepository implements InventoryRepository {
         source_type: input.sourceType ?? null,
         source_id: input.sourceId ?? null,
         created_by: input.createdBy ?? null,
+        // O razão é só de inclusão: a conta da correção entra no próprio INSERT; sem ela a coluna fica NULL.
+        ...(input.correctionMetadata ? { correction_metadata: input.correctionMetadata } : {}),
       },
     });
 
@@ -659,6 +648,17 @@ export class PrismaInventoryRepository implements InventoryRepository {
     });
 
     return rows.map(mapMovementRecord);
+  }
+
+  /** Correções de quantidade do item travado; com `clientActionId`, também a do mesmo pedido em outro item (reenvio). */
+  private async materialCorrectionRecordsLocked(lock: ItemWriteLock, clientActionId?: string): Promise<MaterialCorrectionRecord[]> {
+    type Row = Parameters<typeof mapMovementRecord>[0] & { correction_metadata: MaterialCorrectionMetadata };
+    const rows = await this.client.$queryRaw<Row[]>`
+      SELECT * FROM stock_movements
+       WHERE tenant_id = ${lock.item.tenantId}::uuid AND source_type = ${MATERIAL_QUANTITY_CORRECTION_SOURCE}
+         AND (item_id = ${lock.item.id}::uuid OR source_id = ${clientActionId ?? null}::uuid)
+    `;
+    return rows.map((row) => ({ movement: mapMovementRecord(row), metadata: row.correction_metadata }));
   }
 
   private async hasReversalOfLocked(lock: ItemWriteLock, movementIds: readonly string[]): Promise<boolean> {

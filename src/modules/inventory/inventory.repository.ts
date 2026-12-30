@@ -269,8 +269,7 @@ export class InMemoryInventoryRepository implements InventoryRepository {
     const movement = this.insertMovement({ tenantId: input.tenantId, itemId: input.itemId, type: "ajuste",
       quantidadeSinalizada: plan.signedQuantity, workOrderId: input.workOrderId, reason: input.reason,
       sourceType: MATERIAL_QUANTITY_CORRECTION_SOURCE, sourceId: input.clientActionId,
-      custody: plan.custody, createdBy: input.userId });
-    this.correctionMetadata.set(movement.id, plan.metadata);
+      custody: plan.custody, createdBy: input.userId, correctionMetadata: plan.metadata });
     return { movement, alreadyApplied: false };
   }
 
@@ -515,7 +514,7 @@ export class InMemoryInventoryRepository implements InventoryRepository {
   }
 
   private insertMovement(
-    input: CreateStockMovementInput & { readonly custody: StockCustody; readonly transferGroupId?: string; readonly reversesMovementId?: string },
+    input: CreateStockMovementInput & { readonly custody: StockCustody; readonly transferGroupId?: string; readonly reversesMovementId?: string; readonly correctionMetadata?: MaterialCorrectionMetadata },
   ): StockMovement {
     const movement: StockMovement = {
       id: randomUUID(),
@@ -542,6 +541,7 @@ export class InMemoryInventoryRepository implements InventoryRepository {
     this.movements.set(movement.id, movement);
     this.movementSequence += 1;
     this.movementOrder.set(movement.id, this.movementSequence);
+    if (input.correctionMetadata) this.correctionMetadata.set(movement.id, input.correctionMetadata);
 
     return movement;
   }
