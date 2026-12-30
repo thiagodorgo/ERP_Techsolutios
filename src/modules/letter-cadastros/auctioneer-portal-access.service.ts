@@ -42,8 +42,11 @@ export class AuctioneerPortalAccessService {
     const state = uuid.test(auctioneerId) ? await this.repository.read(actor.tenantId, auctioneerId.toLowerCase()) : null;
     if (!state) return notFound();
     const { key } = state;
+    const origin = env.PORTAL_CORS_ORIGINS[0];
     return {
       enabled: this.enabled(),
+      // Mesma origem dos links do e-mail do lote; sem ela configurada, a tela não inventa endereço.
+      entryUrl: origin ? `${origin.replace(/\/$/, "")}/portal/v1/auctioneer/acesso` : null,
       auctioneer: state.auctioneer,
       key: key && { ...key, status: key.expiresAt.getTime() > Date.now() ? "ACTIVE" as const : "EXPIRED" as const },
       accesses: state.accesses,

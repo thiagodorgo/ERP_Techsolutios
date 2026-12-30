@@ -3314,6 +3314,32 @@
       "falta": null,
       "motivo": "reenvia o link de convite a um administrador que já existe; troca o convite anterior por um novo e não cria pessoa nem cadastro"
     },
+    "auctioneerPortalKey": {
+      "classe": "INTERNO",
+      "exige": ["valid_days"],
+      "conferidoEm": {
+        "arquivo": "src/modules/letter-cadastros/auctioneer-portal-access.service.ts",
+        "funcao": "issue"
+      },
+      "tela": "frontend/src/modules/patios/auction/components/AcessoDoLeiloeiro.tsx",
+      "teste": "tests/auctioneer-portal-access.test.ts",
+      "rotas": ["POST /api/v1/letter-cadastros/auctioneers/:id/portal-access"],
+      "falta": null,
+      "motivo": "gera a chave do portal para um leiloeiro já cadastrado, substitui a anterior e não cria cadastro"
+    },
+    "auctioneerPortalKeyRevoke": {
+      "classe": "INTERNO",
+      "exige": ["reason"],
+      "conferidoEm": {
+        "arquivo": "src/modules/letter-cadastros/auctioneer-portal-access.service.ts",
+        "funcao": "revoke"
+      },
+      "tela": "frontend/src/modules/patios/auction/components/AcessoDoLeiloeiro.tsx",
+      "teste": "tests/auctioneer-portal-access.test.ts",
+      "rotas": ["POST /api/v1/letter-cadastros/auctioneers/:id/portal-access/revoke"],
+      "falta": null,
+      "motivo": "cancela a chave vigente de um leiloeiro, registra o motivo e não cria cadastro"
+    },
     "externalConsultationCredentialRevoke": {
       "classe": "INTERNO",
       "exige": ["reason"],

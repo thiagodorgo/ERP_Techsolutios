@@ -6,6 +6,7 @@ import { DenseTable, type DenseColumn } from "../../../../../components/dense-li
 import { StaleDataBanner } from "../../../../../components/patterns";
 import { Alert, Chip } from "../../../../../components/ui";
 import type { AuctionEventListItem } from "../../auction.types";
+import { AcessoDoLeiloeiro } from "../../components/AcessoDoLeiloeiro";
 import { lotDispatchActions, lotDispatchAttemptLabel, lotDispatchStatusView } from "../../lot-dispatch.adapter";
 import type { LotDispatch } from "../../lot-dispatch.types";
 import { formatCountDash, formatDateTimeBr } from "./leiloes.shared";
@@ -53,6 +54,15 @@ export function EnvioLeiloeiro({ model, item, vehicleCount }: { readonly model: 
       {envio.dispatches.some((dispatch) => dispatch.attempts.some((attempt) => attempt.status === "SENT")) ? (
         <div className="pat-ab-detail-actions">
           <Link className="pat-btn" to={`/patios/leiloes?retorno=${encodeURIComponent(item.id)}`}><Undo2 size={14} aria-hidden="true" /> Retorno do leilão</Link>
+        </div>
+      ) : null}
+      {model.portalAccess && envio.auctioneers?.some(({ active }) => active) ? (
+        <div className="pat-ab-detail-actions">
+          <AcessoDoLeiloeiro
+            context={model.portalAccess}
+            auctioneers={envio.auctioneers.filter(({ active }) => active)}
+            initialId={current?.auctioneerId ?? null}
+          />
         </div>
       ) : null}
     </section>

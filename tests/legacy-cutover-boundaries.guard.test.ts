@@ -45,7 +45,7 @@ test("T-X7-MAPA tem uma linha por fronteira, com motivo e sem repetição", () =
 });
 
 test("T-X7-MAPA não atribui a trava central a quem não passa por ela", () => {
-  const outside = /^src\/(portal-app|integrations\/traccar\/|routes\/health|modules\/auth\/routes\/|modules\/(owner-portal|authority)\/[\w-]*(portal|mobile)\.routes|modules\/auction\/auction-lot-public\.routes)/;
+  const outside = /^src\/(portal-app|integrations\/traccar\/|routes\/health|modules\/auth\/routes\/|modules\/(owner-portal|authority)\/[\w-]*(portal|mobile)\.routes|modules\/auction\/(auction-lot-public|auctioneer-portal-public)\.routes)/;
   assert.deepEqual(Object.entries(reasons)
     .filter(([entry, reason]) => outside.test(entry) && /atrás da trava central|passa por createCutoverHttpGuard/.test(reason))
     .map(([entry]) => entry), []);

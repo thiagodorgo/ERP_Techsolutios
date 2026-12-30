@@ -773,6 +773,9 @@
   "GET /api/v1/letter-cadastros/auctioneers": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/letter-cadastros/auctioneers/:id/portal-access": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/letter-cadastros/authority-seals": {
     "classe": "SEM-DADO-DE-OS"
   },
