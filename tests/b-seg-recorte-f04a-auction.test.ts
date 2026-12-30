@@ -11,6 +11,7 @@ import { AuctionSettlementService } from "../src/modules/auction/auction.settlem
 // B-SEG-RECORTE-PATIO F04a corte 2 — o portão de processo das 14 ações de leilão. Reciclagem direta ligada:
 // a trava global (assertDirectRecyclingEnabled, sem dado de processo) vem antes do portão e não vaza alcance.
 env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
+env.AUCTION_DIRECT_RECYCLING_ENABLED = true;
 
 const tenantId = randomUUID();
 const processId = randomUUID();

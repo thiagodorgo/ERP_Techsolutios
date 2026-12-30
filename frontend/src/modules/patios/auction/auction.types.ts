@@ -146,6 +146,8 @@ export type AppraisalInput = {
 
 // Reciclagem por inservibilidade (impound:transition, §§16-18) — SCRAP|UNRECOVERABLE + reason (fundamento) req.
 export type UnrecoverableInput = {
+  readonly legalBasis: "OVER_ONE_YEAR" | "UNRECOVERABLE";
+  readonly authorityReference?: string;
   readonly classification: Extract<AuctionClassification, "SCRAP" | "UNRECOVERABLE">;
   readonly reason: string;
 };

@@ -116,6 +116,16 @@ export function auctionActionErrorMessage(reason: string | null | undefined, sta
       return "Veículo com Renajud ativo não pode ir para reciclagem. Antes, encerre a restrição em Restrições legais, na ficha do veículo, ou peça a quem tem essa permissão.";
     case "direct_recycling_disabled":
       return "A reciclagem direta está desativada. O veículo continua no pátio.";
+    case "recycling_basis_required":
+      return "Escolha a hipótese legal da reciclagem.";
+    case "recycling_entry_required":
+      return "Confira a data de entrada do veículo antes de reciclar.";
+    case "recycling_owner_not_notified":
+      return "Registre a notificação inicial ao proprietário ou a dispensa fundamentada.";
+    case "recycling_term_not_reached":
+      return "O prazo legal da hipótese escolhida ainda não foi atingido. Confira a entrada e o aviso de recebimento.";
+    case "recycling_authority_missing":
+      return "Informe a referência do ato da autoridade responsável pelo leilão.";
     // Preparo do certame.
     case "prep_classification_not_conserved":
       return "A preparação do leilão exige um edital com classificação Conservado (art. 328).";

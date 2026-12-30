@@ -47,6 +47,7 @@ import { authorizedExit } from "./helpers/exit-authorization.js";
 
 // B-RECICLAGEM-DIRETA-DESLIGA: a reciclagem direta nasce desligada; aqui ela é ligada para provar o código guardado.
 env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
+env.AUCTION_DIRECT_RECYCLING_ENABLED = true;
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const HOUR = 3_600_000;
@@ -362,7 +363,7 @@ test("RENAJUD-12: reciclagem por sucata e por inservibilidade com Renajud ativo 
     return id;
   };
   const scrap = (id: string) => auction.reclassifyScrap(who, id);
-  const unrecoverable = (id: string) => auction.reclassifyUnrecoverable(who, id, { classification: "UNRECOVERABLE", reason: "Laudo de inservibilidade" });
+  const unrecoverable = (id: string) => auction.reclassifyUnrecoverable(who, id, { legal_basis: "OVER_ONE_YEAR", classification: "UNRECOVERABLE", reason: "Laudo de inservibilidade" });
 
   for (const [id, run] of [[await eligible(), scrap], [await seedReleasable(tenantId, { frozenAt }), unrecoverable]] as const) {
     await restrict(tenantId, id);
@@ -380,6 +381,14 @@ test("RENAJUD-12: reciclagem por sucata e por inservibilidade com Renajud ativo 
 
   // Controle: o mesmo arranjo, sem Renajud, recicla nas duas rotas, lança diária e troca o congelamento.
   for (const [id, run] of [[await eligible(), scrap], [await seedReleasable(tenantId, { frozenAt }), unrecoverable]] as const) {
+    if (run === unrecoverable) {
+      const impound = getMemoryImpoundRepositoryForTests();
+      impound.seedProcessForTests({ ...(await impound.findProcessById(tenantId, id))!, enteredAt: new Date(Date.now() - 370 * DAY) });
+      const { getMemoryNotificationRepositoryForTests } = await import("../src/modules/impound/impound.notifications.service.js");
+      const notices = getMemoryNotificationRepositoryForTests();
+      const marked = await notices.markDue({ tenantId, processId: id, kind: "OWNER_INITIAL", dueAt: new Date(), occurredAt: new Date() });
+      if (marked.notification) await notices.waive({ tenantId, processId: id, notificationId: marked.notification.id, reason: "Dispensa documentada para o cenário", occurredAt: new Date() });
+    }
     assert.equal((await run(id)).status, "DIRECT_RECYCLING");
     const after = await fingerprint(tenantId, id);
     assert.ok(after.charges.includes("DAILY"));

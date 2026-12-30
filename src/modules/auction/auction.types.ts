@@ -357,6 +357,7 @@ export type ReclassifyScrapInput = {
 // expectedFrom + sem liberação em curso (hasActiveRelease). A classificação (SCRAP/UNRECOVERABLE) e o reason
 // (fundamento) já foram validados no serviço (guarda PURA). setFrozenAt=true + STATUS_CHANGE unrecoverable_direct.
 export type ReclassifyUnrecoverableInput = {
+  readonly legalAct: import("./auction.recycling-term.js").RecyclingAct;
   readonly tenantId: string;
   readonly processId: string;
   readonly expectedFrom: ImpoundStatus; // ACTIVE_CUSTODY

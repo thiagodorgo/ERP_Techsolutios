@@ -44,6 +44,7 @@ import type { AuctionActorContext } from "../src/modules/auction/auction.types.j
 
 // B-RECICLAGEM-DIRETA-DESLIGA: a reciclagem direta nasce desligada; aqui ela é ligada para provar o código guardado.
 env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
+env.AUCTION_DIRECT_RECYCLING_ENABLED = true;
 
 // Ω5P PR-13a — RECICLAGEM (sucata IRREVERSÍVEL, I8) = ATO EXPLÍCITO permissionado/auditado (nunca efeito colateral do
 // recordAttempt). Prova (InMemory): 2 strikes edict-backed → reclassify-scrap OK (DIRECT_RECYCLING + frozen_at); 1
@@ -136,7 +137,7 @@ async function makeActiveCustodyProcess(tenantId: string): Promise<Ctx> {
   const impound = getMemoryImpoundRepositoryForTests();
   const profileId = randomUUID();
   const dailyServiceCatalogId = randomUUID();
-  const enteredAt = new Date(Date.now() - 90 * MS_PER_DAY);
+  const enteredAt = new Date(Date.now() - 370 * MS_PER_DAY);
   const process = await impound.openFromRemovalAtomic({
     tenantId,
     serviceOrderId: randomUUID(),
@@ -176,6 +177,10 @@ async function makeActiveCustodyProcess(tenantId: string): Promise<Ctx> {
   await assignYard(tenantId, process.id);
   await completeInspection(tenantId, process.id, new Date(enteredAt.getTime() + HOUR));
   await addRemoval(tenantId, process.id);
+  const { getMemoryNotificationRepositoryForTests } = await import("../src/modules/impound/impound.notifications.service.js");
+  const notices = getMemoryNotificationRepositoryForTests();
+  const marked = await notices.markDue({ tenantId, processId: process.id, kind: "OWNER_INITIAL", dueAt: enteredAt, occurredAt: enteredAt });
+  if (marked.notification) await notices.waive({ tenantId, processId: process.id, notificationId: marked.notification.id, reason: "Dispensa documentada para o cenário", occurredAt: enteredAt });
   return { tenantId, processId: process.id, profileId };
 }
 
@@ -403,7 +408,7 @@ test("ACTIVE_CUSTODY→DIRECT_RECYCLING (inservível) SÓ com classification rec
   assert.equal(process?.status, "ACTIVE_CUSTODY");
 
   // classification=SCRAP + reason → OK → DIRECT_RECYCLING + frozen_at.
-  const view = await auction.reclassifyUnrecoverable(who, ctx.processId, { classification: "SCRAP", reason: "Veículo inservível — laudo técnico" });
+  const view = await auction.reclassifyUnrecoverable(who, ctx.processId, { legal_basis: "OVER_ONE_YEAR", classification: "SCRAP", reason: "Veículo inservível — laudo técnico" });
   assert.equal(view.status, "DIRECT_RECYCLING");
   process = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, ctx.processId);
   assert.equal(process?.status, "DIRECT_RECYCLING");
@@ -425,7 +430,7 @@ test("ACTIVE_CUSTODY→DIRECT_RECYCLING aceita classification vinda de um edital
 
   // Edital com classification=UNRECOVERABLE registrado (round 1). O corpo do reclassify não traz classification.
   await auction.registerEdict(who, ctx.processId, { round_number: 1, classification: "UNRECOVERABLE", edict_reference: "EDITAL-2026/001", published_at: "2026-01-01", business_days: 15 });
-  const view = await auction.reclassifyUnrecoverable(who, ctx.processId, { reason: "Inservível conforme classificação do edital" });
+  const view = await auction.reclassifyUnrecoverable(who, ctx.processId, { legal_basis: "OVER_ONE_YEAR", reason: "Inservível conforme classificação do edital" });
   assert.equal(view.status, "DIRECT_RECYCLING");
 });
 

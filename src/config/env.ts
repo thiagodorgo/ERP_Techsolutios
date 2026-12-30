@@ -442,6 +442,8 @@ export const envSchema = z.object({
   // B-RECICLAGEM-DIRETA-DESLIGA — condução interna do leilão. Nasce desligada e só liga com ordem do dono; hoje guarda as
   // duas reciclagens diretas. Ausente, vazia ou escrita errada = desligada.
   AUCTION_INTERNAL_CONDUCT_ENABLED: booleanFlag(false),
+  // Independente da condução do certame: ligar o leilão nunca liga a reciclagem.
+  AUCTION_DIRECT_RECYCLING_ENABLED: booleanFlag(false),
   AUCTION_TERM_FROM_ENTRY_ENABLED: z.union([z.boolean(), z.enum(["true", "false"])]).default(false)
     .transform((value) => value === true || value === "true"),
   // Chave do cofre: base64 de 32 bytes, NUNCA no banco nem no código. Vazia → cofre `unavailable` (gravar

@@ -47,6 +47,7 @@ if (!connectionString) {
   // B-RECICLAGEM-DIRETA-DESLIGA: a reciclagem direta nasce desligada; aqui ela é ligada para provar o código guardado.
   const { env } = await import("../src/config/env.js");
   env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
+env.AUCTION_DIRECT_RECYCLING_ENABLED = true;
 
   const client = createPrismaClient(connectionString);
   const auctionRepo = new RlsPrismaAuctionRepository(client);

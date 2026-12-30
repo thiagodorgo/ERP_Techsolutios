@@ -149,7 +149,7 @@ export async function reclassifyScrap(context: AuctionApiContext, processId: str
 // POST .../auction/reclassify-unrecoverable (impound:transition, §§16-18) — SCRAP|UNRECOVERABLE + reason (req).
 export async function reclassifyUnrecoverable(context: AuctionApiContext, processId: string, input: UnrecoverableInput): Promise<AuctionView | null> {
   try {
-    const body: Record<string, unknown> = { classification: input.classification, reason: input.reason.trim() };
+    const body: Record<string, unknown> = { classification: input.classification, reason: input.reason.trim(), legal_basis: input.legalBasis, authority_reference: input.authorityReference?.trim() };
     const response = await apiRequest<unknown>(auctionPath(processId, "/reclassify-unrecoverable"), { ...context, method: "POST", body });
     return adaptAuctionView(response);
   } catch (error) {

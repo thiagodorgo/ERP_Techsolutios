@@ -1,3 +1,4 @@
+import { assertRecyclingTerm, readRecyclingFactsTx } from "./auction.recycling-term.js";
 import { custodyDocumentationGap } from "./auction.custody-documentation.js";
 import { randomUUID } from "node:crypto";
 import { REPAIR_DAILY_SUSPENSION } from "../impound/impound.types.js";
@@ -552,13 +553,19 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     }
     const unrecoverableFrozenAt = input.occurredAt;
     await this.assertDailiesClosedTx(input.tenantId, input.processId, locked, unrecoverableFrozenAt, input.chargeBasis);
+    const legalBasis = assertRecyclingTerm(await readRecyclingFactsTx(this.client, input.tenantId, input.processId), input.legalAct, input.occurredAt);
+    await this.client.auditLog.create({ data: {
+      tenant_id: input.tenantId, actor_user_id: input.actorId, action: "auction.recycling.legal_act",
+      entity: "impound_process", entity_id: input.processId,
+      metadata: { legalBasis, authorityReference: typeof input.legalAct.authorityReference === "string" ? input.legalAct.authorityReference.trim() : null, reason: input.legalAct.reason ?? null, occurredAt: input.occurredAt.toISOString() },
+    } });
     await this.client.impoundProcess.update({
       where: { id: input.processId },
       data: { status: "DIRECT_RECYCLING", frozen_at: unrecoverableFrozenAt },
     });
     await this.appendEventTx(input.tenantId, input.processId, locked, {
       type: "STATUS_CHANGE",
-      payload: { from: input.expectedFrom, to: "DIRECT_RECYCLING", reason: "unrecoverable_direct" },
+      payload: { from: input.expectedFrom, to: "DIRECT_RECYCLING", reason: "unrecoverable_direct", legalBasis },
       occurredAt: input.occurredAt,
       actorId: input.actorId,
     });

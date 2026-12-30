@@ -31,6 +31,7 @@ import { attachReleaseDocument } from "./helpers/release-approval-document.js";
 
 // B-RECICLAGEM-DIRETA-DESLIGA: a reciclagem direta nasce desligada; aqui ela é ligada para provar o código guardado.
 env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
+env.AUCTION_DIRECT_RECYCLING_ENABLED = true;
 
 // B-LEG-M03-CONFERENCIA-PERIODO, fatia F1 — o motor de diárias respeita o que o sistema antigo já cobrou.
 // Diária de R$ 45,00; horários do pátio em São Paulo (UTC-3).

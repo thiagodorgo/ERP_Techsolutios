@@ -3,6 +3,7 @@ import { parseCsv } from "../../infra/csv.js";
 import { formatCents, parseCents } from "../reports/billing/billing.money.js";
 import { randomUUID } from "node:crypto";
 import { notifySettledLotsAfterCommit, type SettledLotNotifier } from "./auction-settled-notice.js";
+import { assertRecyclingTerm } from "./auction.recycling-term.js";
 import { env } from "../../config/env.js";
 import { deriveBusinessDate } from "../../config/business-time.js";
 import { canAccessRequiredYard, canAccessScopedResource, resolveActorAccessScope, resolveEffectiveActorAccessScope, scopeFromPersistedRows, type EffectiveUserAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
@@ -117,7 +118,7 @@ function tallyImport(lines: readonly ImportLine[]) {
 // B-RECICLAGEM-DIRETA-DESLIGA — a reciclagem direta está desativada até ordem do dono. Vem antes de qualquer leitura ou
 // gravação: o ato lança diárias e desfaz congelamento antes de mudar a situação, e a resposta não revela o veículo.
 function assertDirectRecyclingEnabled(): void {
-  if (env.AUCTION_INTERNAL_CONDUCT_ENABLED === true) return;
+  if (env.AUCTION_DIRECT_RECYCLING_ENABLED === true) return;
   throw new AuctionError(409, "AUCTION_GUARD_FAILED", "direct_recycling_disabled", "A reciclagem direta está desativada. O veículo continua no pátio.");
 }
 
@@ -468,9 +469,17 @@ export class AuctionService {
     const now = new Date();
     const decision = resolveTransition(process, "DIRECT_RECYCLING", { unrecoverable: gate, reason });
     await this.repository.assertRecyclingAllowed(actor.tenantId, normalizedId, decision.from); // renajud antes do efeito unrecoverable
+    if (!process.enteredAt) throw saleDailiesUnpostable();
+    const legalAct = { legalBasis: body.legal_basis, authorityReference: body.authority_reference, reason };
+    const [notices, ar] = await Promise.all([
+      this.notifications(actor.tenantId, normalizedId),
+      this.ownerArSummary?.(actor.tenantId, normalizedId),
+    ]);
+    assertRecyclingTerm({ enteredAt: process.enteredAt, ownerNotified: isOwnerInitialSatisfied(notices), ownerArAt: ar?.deliveryOrAttemptAt }, legalAct, now);
     const unrecoverableThawed = await this.repository.thawLegacyFreezeAtomic(actor.tenantId, normalizedId);
     const unrecoverableChargeBasis = await this.freezeChargeBasis(actor.tenantId, normalizedId, now, actor.userId);
     const snapshot = await this.repository.reclassifyUnrecoverableAtomic({
+      legalAct,
       tenantId: actor.tenantId,
       processId: normalizedId,
       expectedFrom: decision.from,

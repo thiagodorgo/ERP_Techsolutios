@@ -39,6 +39,7 @@ if (!baseUrl) {
   // B-RECICLAGEM-DIRETA-DESLIGA: a reciclagem nasce desligada; os casos do Renajud a ligam para provar o código guardado.
   const { env } = await import("../src/config/env.js");
   env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
+env.AUCTION_DIRECT_RECYCLING_ENABLED = true;
 
   const admin = createPrismaClient(url);
   let role: EphemeralRole;

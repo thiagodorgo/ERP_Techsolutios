@@ -109,7 +109,7 @@ async function vehicle(tenantId: string, overrides: Partial<ImpoundProcess> = {}
   const spot = await yards.createSpot({ tenantId, areaId: area.id, code: "S1" });
   impound.seedProcessForTests({
     id, tenantId, vehicleUnidentified: false, vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata", ownerName: "Pessoa proprietária", profileId, status: "ACTIVE_CUSTODY", originAuthority: "Autoridade Municipal",
-    enteredAt: new Date(now.getTime() - 3 * DAY - HOUR), custodySeqHead: 0, createdAt: now, updatedAt: now, ...overrides,
+    enteredAt: new Date(now.getTime() - 370 * DAY - HOUR), custodySeqHead: 0, createdAt: now, updatedAt: now, ...overrides,
   });
   await impound.assignSpotAtomic({ tenantId, processId: id, spotId: spot.id, occurredAt: now });
   impound.setProfileRequiredSetsForTests(tenantId, profileId, ["FRONT"]);
@@ -128,6 +128,10 @@ async function vehicle(tenantId: string, overrides: Partial<ImpoundProcess> = {}
   await getMemoryTariffRepositoryForTests().create({
     tenantId, priceTableId: table.id, serviceCatalogId: dailyServiceCatalogId, name: "Diária", billingMode: "DAILY", unitPrice: 40, currency: "BRL", origin: "test", status: "active",
   });
+  const { getMemoryNotificationRepositoryForTests } = await import("../src/modules/impound/impound.notifications.service.js");
+  const notices = getMemoryNotificationRepositoryForTests();
+  const marked = await notices.markDue({ tenantId, processId: id, kind: "OWNER_INITIAL", dueAt: now, occurredAt: now });
+  if (marked.notification) await notices.waive({ tenantId, processId: id, notificationId: marked.notification.id, reason: "Dispensa documentada para o cenário", occurredAt: now });
   return id;
 }
 
@@ -138,11 +142,14 @@ const auctionRoute = (id: string, action = "") => `/impound-processes/${id}/auct
 
 async function withInternalConduct(run: () => Promise<void>): Promise<void> {
   const original = env.AUCTION_INTERNAL_CONDUCT_ENABLED;
+  const originalRecycling = env.AUCTION_DIRECT_RECYCLING_ENABLED;
   env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
+  env.AUCTION_DIRECT_RECYCLING_ENABLED = true;
   try {
     await run();
   } finally {
     env.AUCTION_INTERNAL_CONDUCT_ENABLED = original;
+    env.AUCTION_DIRECT_RECYCLING_ENABLED = originalRecycling;
   }
 }
 
@@ -175,7 +182,7 @@ const situation = async (tenantId: string, id: string): Promise<ImpoundStatus | 
 const dailies = async (tenantId: string, id: string): Promise<number> =>
   (await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId: id })).filter((charge) => charge.kind === "DAILY").length;
 
-const UNRECOVERABLE = { classification: "UNRECOVERABLE", reason: "Laudo de inservibilidade" };
+const UNRECOVERABLE = { legal_basis: "OVER_ONE_YEAR", classification: "UNRECOVERABLE", reason: "Laudo de inservibilidade" };
 const recycle = async (api: Api, role: Role, id: string, without?: string): Promise<readonly Reply[]> => [
   await api.as(role, "POST", auctionRoute(id, "/reclassify-unrecoverable"), UNRECOVERABLE, without),
   await api.as(role, "POST", auctionRoute(id, "/reclassify-scrap"), {}, without),
@@ -382,6 +389,7 @@ test("a chave so liga com valor verdadeiro e o codigo guardado funciona", async 
   });
 
   env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
+  env.AUCTION_DIRECT_RECYCLING_ENABLED = true;
   try {
     await withApi(async (api) => {
       const tenantId = api.tenant.id;
@@ -409,5 +417,6 @@ test("a chave so liga com valor verdadeiro e o codigo guardado funciona", async 
     });
   } finally {
     env.AUCTION_INTERNAL_CONDUCT_ENABLED = false;
+    env.AUCTION_DIRECT_RECYCLING_ENABLED = false;
   }
 });

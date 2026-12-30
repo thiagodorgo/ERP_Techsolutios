@@ -7,6 +7,7 @@ import type { AccrueProcessResult, AccrualContext, ProcessCharge } from "../char
 import { centsToMoney } from "../charging/charge.validators.js";
 import { assertMemoryFiscalRito } from "../fiscal/fiscal-reversal.guard.js";
 import { assertSameRecordedAuctionDay, auctionDailyStop, requireAuctionOn, type AuctionSaleCalendar } from "./auction-daily-stop.js";
+import { assertRecyclingTerm } from "./auction.recycling-term.js";
 import { randomUUID } from "node:crypto";
 import { canReadBranchResource, resolveReadableBranchResourceScope, type ReadableBranchResourceScope, type YardBranchReader } from "../core-saas/access-scope/branch-resource-scope.js";
 import { canAccessRequiredYard, canAccessScopedResource, resolveActorAccessScope, resolveEffectiveActorAccessScope, type EffectiveUserAccessScope, type ScopedResource, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
@@ -1597,6 +1598,8 @@ export class InMemoryAuctionRepository implements AuctionRepository {
   // foram validados no serviço (guarda PURA); aqui re-verifica sob o lock: expectedFrom + sem liberação em curso
   // (anti-TOCTOU, como markEligible). setFrozenAt=true + STATUS_CHANGE unrecoverable_direct.
   async reclassifyUnrecoverableAtomic(input: ReclassifyUnrecoverableInput): Promise<AuctionStateSnapshot> {
+    const { createMemoryNotificationService, getMemoryNotificationRepositoryForTests } = await import("../impound/impound.notifications.service.js");
+    const { isOwnerInitialSatisfied } = await import("./auction.eligibility.js");
     const process = await this.impound.findProcessById(input.tenantId, input.processId);
     if (!process) {
       throw new AuctionError(404, "AUCTION_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
@@ -1607,6 +1610,11 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     if (await this.hasActiveReleaseCheck(input.tenantId, input.processId)) {
       throw new AuctionError(409, "AUCTION_GUARD_FAILED", "recycling_release_in_progress", "A release is in progress; the vehicle cannot be sent to direct recycling.");
     }
+    const [notices, ar] = await Promise.all([
+      getMemoryNotificationRepositoryForTests().listNotifications(input),
+      createMemoryNotificationService().dispatchService!.getOwnerArSummary(input.tenantId, input.processId),
+    ]);
+    const legalBasis = assertRecyclingTerm({ enteredAt: process.enteredAt, ownerNotified: isOwnerInitialSatisfied(notices), ownerArAt: ar.deliveryOrAttemptAt }, input.legalAct, input.occurredAt);
     await this.impound.applyTransition({
       tenantId: input.tenantId,
       processId: input.processId,
@@ -1616,7 +1624,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       setFrozenAt: true,
       event: {
         type: "STATUS_CHANGE",
-        payload: { from: input.expectedFrom, to: "DIRECT_RECYCLING", reason: "unrecoverable_direct" },
+        payload: { from: input.expectedFrom, to: "DIRECT_RECYCLING", reason: "unrecoverable_direct", legalBasis },
         occurredAt: input.occurredAt,
         actorId: input.actorId,
       },

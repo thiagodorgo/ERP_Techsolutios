@@ -185,7 +185,7 @@ export class AuctionController {
   async get(request: Request) {
     const [service, actor, canAppraise] = await this.resolveServiceWithActor(request);
     const view = await service.get(actor, readRouteParam(request.params.processId), request.actor?.authType === "jwt");
-    return { body: { ...toAuctionViewDto(view, canAppraise, env.AUCTION_INTERNAL_CONDUCT_ENABLED), ...toAuctionPickupProjectionDto(view.pickupState) } };
+    return { body: { ...toAuctionViewDto(view, canAppraise, env.AUCTION_DIRECT_RECYCLING_ENABLED), ...toAuctionPickupProjectionDto(view.pickupState) } };
   }
 
   // B-LEG-M06-05a — autorização de retirada. §2.8: a trilha leva só IDs opacos (nunca pessoa, documento ou placa).
