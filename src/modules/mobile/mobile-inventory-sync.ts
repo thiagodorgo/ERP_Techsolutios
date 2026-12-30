@@ -95,12 +95,11 @@ export async function syncMobileInventoryActions(
   body: unknown,
   deps: MobileInventorySyncDeps,
 ): Promise<MobileInventorySyncResponse> {
+  // Quem não está identificado é recusado antes de o corpo ser lido, como nos outros lotes do app.
+  assertBaseActor(actor);
   const request = parseSyncRequest(body);
-  if (request.actions.length > 0 && request.actions.every((action) => action.type === "work_order_material.correct_quantity")) {
-    assertBaseActor(actor);
-  } else {
-    assertSyncActor(actor);
-  }
+  const onlyCorrections = request.actions.length > 0 && request.actions.every((action) => action.type === "work_order_material.correct_quantity");
+  if (!onlyCorrections) assertSyncActor(actor);
   const accepted: MobileInventoryActionResult[] = [];
   const rejected: MobileInventoryActionResult[] = [];
   const conflicts: MobileInventoryActionResult[] = [];

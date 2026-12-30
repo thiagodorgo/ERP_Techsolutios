@@ -1979,7 +1979,19 @@ test("mobile evidence file upload stores binary metadata safely and enforces ten
       },
       files: [{ fieldName: "file", fileName: "panel-before.jpg", contentType: "image/jpeg", bytes }],
     });
+    // O PDF passou a ser aceito na evidência avulsa (decisão do dono de 30/12); o tipo fora da lista agora é o GIF.
     const invalidMime = await requestMultipart(baseUrl, "/api/v1/mobile/evidence-uploads", {
+      headers,
+      fields: {
+        evidence_id: evidenceId,
+        client_evidence_id: clientEvidenceId,
+        sha256,
+        size_bytes: String(bytes.length),
+        content_type: "image/gif",
+      },
+      files: [{ fieldName: "file", fileName: "panel-before.gif", contentType: "image/gif", bytes }],
+    });
+    const jpegDeclaredAsPdf = await requestMultipart(baseUrl, "/api/v1/mobile/evidence-uploads", {
       headers,
       fields: {
         evidence_id: evidenceId,
@@ -2093,6 +2105,8 @@ test("mobile evidence file upload stores binary metadata safely and enforces ten
     assert.equal(missingPermission.body.error.reason, "permission_required");
     assert.equal(invalidMime.status, 400);
     assert.equal(invalidMime.body.error.reason, "unsupported_content_type");
+    assert.equal(jpegDeclaredAsPdf.status, 415, "declarar PDF não basta: os bytes têm de ser de PDF");
+    assert.equal(jpegDeclaredAsPdf.body.error.reason, "content_type_mismatch");
     assert.equal(checksumMismatch.status, 400);
     assert.equal(checksumMismatch.body.error.reason, "sha256_mismatch");
     assert.equal(tooLarge.status, 413);

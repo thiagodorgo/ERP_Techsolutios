@@ -813,7 +813,7 @@ if (!databaseUrl) {
       }), "fleet_effect_advanced"],
       ["conta do abastecimento paga", fuelItem, paidTitle("fuel_log", 70), "fleet_effect_advanced"],
       ["conta da manutenção paga", orderItem, paidTitle("maintenance_order", 90), "fleet_effect_advanced"],
-      ["período fechado", fuelItem, ({ tenantId, chief }) => admin.financialPeriodClose.create({ data: { tenant_id: tenantId, period: "2026-06", closed_by: chief.userId } }), "period_closed"],
+      ["período fechado", fuelItem, ({ tenantId, chief }) => admin.financialPeriodClose.create({ data: { tenant_id: tenantId, period: "2026-06", status: "closed", closed_at: new Date(), closed_by: chief.userId } }), "period_closed"],
     ];
     for (const [label, item, advance, reason] of cases) {
       const scene = await returnedReport(item);

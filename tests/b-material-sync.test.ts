@@ -711,6 +711,16 @@ test("[RC2(20)] com inventory e sem work_orders só material é recusado por mó
   assert.equal(consume.reason, "permission_required");
 });
 
+test("lote do estoque: sem quem identifique o ator, o corpo inválido também é recusado com 403, nunca 400", async () => {
+  const ctx = await setup();
+  const deps = { inventory: ctx.inventory, workOrders: ctx.workOrders, workOrdersModuleEnabled: async () => true };
+  for (const body of [{}, { actions: "x" }, { actions: [{}] }]) {
+    await assert.rejects(syncMobileInventoryActions(undefined, body, deps), { statusCode: 403, reason: "tenant_required" });
+    await assert.rejects(syncMobileInventoryActions({ ...ctx.tecA, userId: "anonymous" }, body, deps), { statusCode: 403, reason: "user_required" });
+    await assert.rejects(syncMobileInventoryActions(ctx.tecA, body, deps), { statusCode: 400 }); // controle: o corpo é mesmo inválido
+  }
+});
+
 test("[RC2(20-r)] sem work_orders o remove não estorna a baixa ativa", async () => {
   const ctx = await setup();
   const sourceId = randomUUID();
