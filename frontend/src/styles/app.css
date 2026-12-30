@@ -10404,12 +10404,23 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 @media print { .cotacao-publica { padding: 0; background: none; } .cotacao-publica__folha { border: 0; } .cotacao-publica__imprimir, .cotacao-publica__aviso { display: none; } }
 
 /* ── Checklists em uma tela (D-DONO-2912-CHECKLISTS-UMA-TELA): abas Vistorias | Montagem ── */
-.ckl-tabs {
+.ckl-tabs, .ui-tabs-underline {
   display: flex;
   gap: var(--space-4);
   border-bottom: 1px solid var(--tela-fio, var(--border-subtle));
 }
-.ckl-tab {
+.ui-tabs-underline {
+  flex-wrap: wrap;
+}
+
+.ui-tabs-underline > button {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+}
+
+.ckl-tab, .ui-tabs-underline > button {
   min-height: 40px;
   display: inline-flex;
   align-items: center;
@@ -10420,11 +10431,11 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   font-weight: 700;
   text-decoration: none;
 }
-.ckl-tab.is-active {
+.ckl-tab.is-active, .ui-tabs-underline > button.is-active {
   border-bottom-color: var(--color-status-info);
   color: var(--color-status-info);
 }
-.ckl-tab:focus-visible {
+.ckl-tab:focus-visible, .ui-tabs-underline > button:focus-visible {
   outline: 2px solid var(--color-status-info);
   outline-offset: -2px;
 }

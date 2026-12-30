@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, ClipboardCheck, Hourglass } from "lucide-react";
+import { ClipboardCheck } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -205,10 +205,10 @@ function ConferenciaPeriodoFila({ tabs }: { tabs?: ReactNode }) {
       ariaLabel: `${slice.yardName ?? "Sem pátio"}: ${plural(slice.pending, "veículo aguardando", "veículos aguardando")}. Filtrar a lista`,
     }));
   const cards = ([
-    { key: "pending", icon: Hourglass, tone: WARN, hint: "a saída está bloqueada" },
-    { key: "divergent", icon: AlertTriangle, tone: DANGER, hint: "falta acertar com o financeiro" },
-    { key: "confirmed", icon: CheckCircle2, tone: OK, hint: "a conferência não bloqueia a saída" },
-    { key: "promoted", icon: ClipboardCheck, tone: INFO, hint: "vieram do arquivo antigo" },
+    { key: "pending", hint: "a saída está bloqueada" },
+    { key: "divergent", hint: "falta acertar com o financeiro" },
+    { key: "confirmed", hint: "a conferência não bloqueia a saída" },
+    { key: "promoted", hint: "vieram do arquivo antigo" },
   ] as const).filter((card) => card.key !== "promoted" || summary.promoted > 0);
   const listed = rows === "ready" ? data.items : [];
   const start = data.total === 0 ? 0 : data.offset + 1;
@@ -233,9 +233,6 @@ function ConferenciaPeriodoFila({ tabs }: { tabs?: ReactNode }) {
           ? cards.map((card) => (
               <KpiStatCard
                 key={card.key}
-                icon={card.icon}
-                iconBg={card.tone.bg}
-                iconColor={card.tone.fg}
                 value={summary[card.key]}
                 label={FILTER_LABEL[card.key]}
                 hint={card.hint}
@@ -245,8 +242,7 @@ function ConferenciaPeriodoFila({ tabs }: { tabs?: ReactNode }) {
             ))
           : cards.map((card) => (
               <div key={card.key} className="pat-kpi" aria-hidden="true">
-                <div className="pat-skel" style={{ width: 30, height: 30 }} />
-                <div className="pat-skel" style={{ width: 54, height: 24, marginTop: 12 }} />
+                <div className="pat-skel" style={{ width: 54, height: 24 }} />
                 <div className="pat-skel" style={{ width: "70%", height: 12, marginTop: 8 }} />
               </div>
             ))}

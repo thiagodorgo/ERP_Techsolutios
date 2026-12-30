@@ -207,6 +207,8 @@ export function LiberacoesPage() {
 
   const tabs = canCheckLegacy || canSeeHeld ? (
     <Tabs
+      variant="underline"
+      label="Liberações"
       tabs={[
         { id: "liberacoes", label: "Liberações em andamento" },
         ...(canSeeHeld ? [{ id: "pagamentos", label: "Pagamentos pela internet" }] : []),
