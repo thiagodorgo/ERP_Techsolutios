@@ -10,12 +10,12 @@ import { collectReportPages, PRINT_MAX_ROWS, saveReportFile } from "../process-r
 import type { ReportActionState } from "../process-reports/process-reports.types";
 import { buildFinancialSheet, formatReportMoney, type FinancialPrintFilters, type FinancialSheet } from "./financial-report.print";
 import {
-  buildFinancialPath, downloadFinancial, fetchFinancialReport, fetchFinancialScopes, NO_FINANCIAL_SCOPES, VIEWS,
+  buildFinancialPath, downloadFinancial, fetchFinancialReport, fetchFinancialScopes, financialReportTotal, isPaidView, NO_FINANCIAL_SCOPES, VIEWS,
   type FinancialFilters, type FinancialReport, type FinancialScopes, type FinancialView, type ScopeOption,
 } from "./financial-reports.service";
 
 export type FinancialStatus = "loading" | "ready" | "empty" | "error" | "forbidden";
-export type ViewSummary = { readonly total: number; readonly amount: string; readonly currency: string | null };
+export type ViewSummary = { readonly total: number; readonly amount: string; readonly pageOnly: boolean };
 export type FinancialOptions = FinancialScopes & {
   readonly accounts: readonly ScopeOption[];
   readonly documentTypes: readonly ScopeOption[];
@@ -31,6 +31,7 @@ const IDLE: ReportActionState = { busy: false, error: null };
 export type PrintMode = "print" | "view";
 export type FinancialPrint = { readonly sheet: FinancialSheet; readonly logoUrl: string | null };
 const CHANGED = "A lista mudou enquanto a impressão era preparada. Peça a impressão de novo.";
+const MISSING_TOTAL = "O total da relação não está disponível para impressão. Tente de novo.";
 const TOO_LONG = `São mais de ${PRINT_MAX_ROWS.toLocaleString("pt-BR")} títulos. Reduza o período ou os filtros para imprimir, ou use Exportar.`;
 
 /**
@@ -43,6 +44,7 @@ async function collectForPrint(filters: FinancialFilters, context: Parameters<ty
     const page = await fetchFinancialReport({ ...filters, offset, limit }, context);
     first ??= page;
     if (page.total > PRINT_MAX_ROWS) throw new Error(TOO_LONG);
+    if (financialReportTotal(page, filters.view) === null) throw new Error(MISSING_TOTAL);
     if (page.total !== first.total || page.totalAmount !== first.totalAmount
       || page.totalPaidAmount !== first.totalPaidAmount || page.pendingReviewCount !== first.pendingReviewCount) throw new Error(CHANGED);
     return page;
@@ -65,12 +67,8 @@ function printFilters(filters: FinancialFilters, options: FinancialOptions, part
     account: name(options.accounts, filters.accountId), from: filters.from, to: filters.to, basis: filters.basis, others,
   };
 }
-/**
- * O total do servidor soma todos os títulos da visão e não traz moeda. Só há símbolo quando a página carregada contém todos
- * eles e todos têm a mesma moeda; fora disso o número sai sem símbolo, nunca com o símbolo de outra visão.
- */
-export function guaranteedCurrency(report: FinancialReport | null): string | null {
-  if (!report || report.items.length !== report.total) return null;
+/** A folha já tem todas as linhas e usa a moeda dos títulos que ela imprime. */
+function guaranteedCurrency(report: FinancialReport): string | null {
   const currencies = new Set(report.items.map((row) => row.currency));
   return currencies.size === 1 ? [...currencies][0] : null;
 }
@@ -79,13 +77,23 @@ export function filtersForView(filters: FinancialFilters, view: FinancialView): 
   return { ...filters, view, partyId: view === filters.view ? filters.partyId : undefined };
 }
 
-const summaryOf = (view: FinancialView, report: FinancialReport): ViewSummary => ({
-  total: report.total, amount: view.endsWith("_paid") ? report.totalPaidAmount : report.totalAmount, currency: guaranteedCurrency(report),
-});
+function summaryOf(view: FinancialView, report: FinancialReport): ViewSummary {
+  const amount = financialReportTotal(report, view);
+  if (amount !== null) return { total: report.total, amount, pageOnly: false };
+
+  const paid = isPaidView(view);
+  const cents = report.items.reduce((sum, row) => {
+    const value = paid ? row.paidAmount : row.amount;
+    return sum + (value === null ? 0n : BigInt(value.replace(".", "")));
+  }, 0n);
+  const absolute = cents < 0n ? -cents : cents;
+  const fraction = String(absolute % 100n).padStart(2, "0");
+  return { total: report.total, amount: `${cents < 0n ? "-" : ""}${absolute / 100n}.${fraction}`, pageOnly: true };
+}
 
 /**
- * Lista da visão escolhida e os quatro blocos (cada um é uma consulta de uma linha, para o total vir do servidor). A resposta
- * só vale para os filtros e a organização que a pediram. Queda na atualização dos mesmos filtros mantém a tela, com aviso.
+ * Lista da visão escolhida e os quatro blocos. Uma linha basta nas outras visões quando o servidor manda o agregado.
+ * A resposta só vale para os filtros e a organização que a pediram. Queda na atualização mantém a tela, com aviso.
  */
 export function useFinancialReport(filters: FinancialFilters, online: boolean) {
   const { session } = useAuth();
@@ -114,7 +122,11 @@ export function useFinancialReport(filters: FinancialFilters, online: boolean) {
     try {
       const list = fetchFinancialReport(filters, context);
       const others = VIEWS.filter((view) => view.id !== filters.view).map(async (view) => {
-        const report = await fetchFinancialReport({ ...filtersForView(filters, view.id), limit: 1, offset: 0 }, context);
+        const firstPage = { ...filtersForView(filters, view.id), offset: 0 };
+        const sample = await fetchFinancialReport({ ...firstPage, limit: 1 }, context);
+        const report = financialReportTotal(sample, view.id) === null && sample.total > sample.items.length
+          ? await fetchFinancialReport(firstPage, context)
+          : sample;
         return [view.id, summaryOf(view.id, report)] as const;
       });
       const [listData, settled] = await Promise.all([list, Promise.allSettled(others)]);
@@ -234,13 +246,16 @@ export function useFinancialReport(filters: FinancialFilters, online: boolean) {
   const failed = failure?.key === key ? failure : null;
   const list = loaded?.key === key ? loaded.list : null;
   const status: FinancialStatus = failed?.forbidden ? "forbidden" : list ? (list.items.length === 0 ? "empty" : "ready") : failed || !online ? "error" : "loading";
+  const summaries = status !== "forbidden" && loaded?.summaryKey === summaryKey ? loaded.summaries : null;
+  // Um subtotal da página anterior não vale enquanto a nova página carrega.
+  const summaryMatchesPage = Boolean(list) || !Object.values(summaries ?? {}).some((summary) => summary?.pageOnly);
   return {
     status, list, exportState, runExport, refresh, searchTitles, options: allOptions, runPrint, clearPrint, printShown, retryDocumentTypes,
     documentTypesFailed: types?.scope === scope && types.failed,
     printMode: printed?.cut === cut ? printed.mode : "print" as PrintMode,
     printState: printState.cut === cut ? { busy: printState.busy, error: printState.error } : IDLE,
     print: printed?.cut === cut && status !== "forbidden" ? printed.print : null,
-    summaries: status !== "forbidden" && loaded?.summaryKey === summaryKey ? loaded.summaries : null,
+    summaries: summaryMatchesPage ? summaries : null,
     stale: Boolean(list && ((failed && !failed.forbidden) || !online)),
     errorDetail: failed?.message ?? null,
     updatedAt: loaded?.at ?? null,
@@ -273,7 +288,7 @@ function namedItems(input: { data?: unknown; items?: unknown }): ScopeOption[] {
 
 function printMessage(cause: unknown): string {
   if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) return "Seu perfil não pode consultar estas contas.";
-  if (cause instanceof Error && (cause.message === CHANGED || cause.message === TOO_LONG)) return cause.message;
+  if (cause instanceof Error && [CHANGED, TOO_LONG, MISSING_TOTAL].includes(cause.message)) return cause.message;
   return refusalMessage(cause) ?? "Não foi possível preparar a impressão. Tente de novo.";
 }
 

@@ -21,10 +21,10 @@ import { FinancialSheetDialog } from "./components/FinancialSheetDialog";
 import { CustomerFilter, SupplierFilter, useRegisteredPartyName } from "./components/PartyFilter";
 import { FilterSelect, useNarrowScreen } from "../stock-custody/pages/StockCustodyPage";
 import {
-  financialFiltersFromSearch, isPaidView, searchFromFinancialFilters, VIEWS,
+  FINANCIAL_REPORT_CURRENCY, financialFiltersFromSearch, financialReportTotal, isPaidView, searchFromFinancialFilters, VIEWS,
   type FinancialFilters, type FinancialReport, type FinancialRow, type FinancialView, type IdFilterKey, type OpenDateBasis,
 } from "./financial-reports.service";
-import { guaranteedCurrency, NO_OPTIONS, filtersForView, useFinancialReport, type FinancialOptions, type FinancialStatus, type ViewSummary } from "./useFinancialReport";
+import { NO_OPTIONS, filtersForView, useFinancialReport, type FinancialOptions, type FinancialStatus, type ViewSummary } from "./useFinancialReport";
 
 export const FINANCIAL_REPORT_ROUTE = "/relatorios/financeiro";
 
@@ -92,7 +92,7 @@ function FinancialReportScreen() {
 export type FinancialReportContentProps = {
   readonly status: FinancialStatus;
   readonly list: FinancialReport | null;
-  /** Contagem e total de cada visão, sempre do servidor; `null` enquanto carrega. */
+  /** Contagem do servidor e valor do recorte ou da página de cada visão. */
   readonly summaries: Partial<Record<FinancialView, ViewSummary>> | null;
   readonly stale: boolean;
   readonly online: boolean;
@@ -184,18 +184,20 @@ const BLOCK_ICONS: Readonly<Record<FinancialView, LucideIcon>> = {
   receivable_open: ArrowDownCircle, receivable_paid: CircleCheck, payable_open: ArrowUpCircle, payable_paid: CircleDollarSign,
 };
 
-function ViewBlocks({ filters, summaries, onFilters }: FinancialReportContentProps) {
+function ViewBlocks({ filters, summaries, onFilters, compact }: FinancialReportContentProps) {
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "var(--space-12)" }}>
+    <div style={{ display: "grid", gridTemplateColumns: `repeat(${compact ? 2 : 4}, minmax(0, 1fr))`, gap: "var(--space-12)", overflowWrap: "anywhere" }}>
       {VIEWS.map((view) => {
         const summary = summaries?.[view.id];
         const on = filters.view === view.id;
+        const value = formatMoney(summary?.amount, FINANCIAL_REPORT_CURRENCY);
+        const count = summary ? `${integer(summary.total)} ${summary.total === 1 ? "título" : "títulos"}` : undefined;
+        const hint = summary?.pageOnly ? `${count} · Valor só da página` : count;
         return (
           <KpiStatCard
             key={view.id} icon={BLOCK_ICONS[view.id]} iconColor="var(--color-core-primary)" iconBg="var(--surface-subtle)"
-            value={summary ? formatMoney(summary.amount, summary.currency) : "—"} label={view.short}
-            hint={summary ? `${integer(summary.total)} ${summary.total === 1 ? "título" : "títulos"}` : undefined}
-            ariaLabel={`${view.label}: ver a lista`} pressed={on} border={on ? "var(--color-status-info)" : undefined}
+            value={value} label={view.short} hint={hint}
+            ariaLabel={summary ? `${view.label}, ${value}, ${hint}: ver a lista` : `${view.label}: ver a lista`} pressed={on} border={on ? "var(--color-status-info)" : undefined}
             onClick={() => onFilters({ view: view.id })}
           />
         );
@@ -310,6 +312,7 @@ function activeChips({ filters, options = NO_OPTIONS, partyName, onFilters }: Fi
 function FinancialList(props: FinancialReportContentProps) {
   const { list, status, filters } = props;
   const view = VIEWS.find((item) => item.id === filters.view)!;
+  const total = list ? financialReportTotal(list, view.id) : null;
   return (
     <section className="ui-card" aria-label={view.label}>
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, marginBottom: 10 }}>
@@ -318,7 +321,9 @@ function FinancialList(props: FinancialReportContentProps) {
             <button key={tab.id} type="button" role="tab" aria-selected={filters.view === tab.id} className={filters.view === tab.id ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"} onClick={() => props.onFilters({ view: tab.id })}>{tab.label}</button>
           ))}
         </div>
-        {list ? <span className="pat-os-count" data-totais=""><b>{integer(list.total)}</b> {list.total === 1 ? "título" : "títulos"} · {view.paid ? "valor pago" : "valor"} <b>{formatMoney(view.paid ? list.totalPaidAmount : list.totalAmount, guaranteedCurrency(list))}</b></span> : null}
+        {list ? <span className="pat-os-count" data-totais=""><b>{integer(list.total)}</b> {list.total === 1 ? "título" : "títulos"}
+          {total !== null ? <> · {view.paid ? "valor pago" : "valor"} <b>{formatMoney(total, FINANCIAL_REPORT_CURRENCY)}</b></> : null}
+        </span> : null}
       </div>
       {status === "loading" ? <div className="pat-skel" data-state="loading"><Skeleton lines={8} /></div> : null}
       {status === "error" ? <StatePanel embedded tone="error" title={props.online ? "Não foi possível carregar as contas" : "Sem conexão"} detail={props.errorDetail ?? (props.online ? "Tente novamente para consultar os dados do servidor." : "Conecte-se à internet para consultar as contas.")} actions={props.online ? <StatePanelAction label="Tentar novamente" onClick={props.onRetry} /> : undefined} /> : null}
@@ -350,7 +355,7 @@ function financialColumns(view: FinancialView): DenseColumn<FinancialRow>[] {
   const paid = isPaidView(view);
   const text = (key: string) => (row: FinancialRow) => cellText(row, key, view);
   return [
-    { key: "document", header: "Documento", width: "110px", render: (row) => <span className="pat-mono">{cellText(row, "document", view)}</span> },
+    { key: "document", header: "Documento", width: "110px", render: text("document") },
     { key: "installment", header: "Parcela", width: "70px", render: text("installment") },
     { key: "date", header: paid ? "Pagamento" : "Vencimento", width: "104px", tabular: true, render: text("date") },
     { key: "party", header: receivable ? "Cliente/Parceiro" : "Fornecedor", render: text("party") },

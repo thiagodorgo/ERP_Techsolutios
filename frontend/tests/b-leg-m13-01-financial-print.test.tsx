@@ -211,6 +211,70 @@ const lists = () => calls.filter((call) => call.startsWith("/reports/financial-t
 const mainList = (view: string) => lists().filter((call) => call.includes(`view=${view}`) && call.includes("limit=50")).at(-1) ?? "";
 const WHO = [...MONEY, "customers:read", "suppliers:read"];
 
+const summaryCards = (root: MiniDomNode) =>
+  elements(root, (el) => el.localName === "button" && (el.getAttribute("class") ?? "").includes("pat-kpi--clickable"));
+const cardMoney = (card: MiniDomNode) =>
+  plain(elements(card, (el) => el.getAttribute("class") === "pat-kpi__value")[0]!);
+
+test("erelatb: quatro cartões paginados exibem os totais do recorte em reais", async () => {
+  const totals = {
+    receivable_open: ["99999999999999.99", "0.00"],
+    receivable_paid: ["999.00", "876.54"],
+    payable_open: ["765.43", "0.00"],
+    payable_paid: ["999.00", "654.32"],
+  };
+  interceptReport = (url) => {
+    if (url.pathname !== "/reports/financial-titles") return;
+    const view = url.searchParams.get("view") as keyof typeof totals;
+    const limit = Number(url.searchParams.get("limit"));
+    const offset = Number(url.searchParams.get("offset"));
+    const [totalAmount, totalPaidAmount] = totals[view];
+    return Promise.resolve(json({ ...report, items: [row], total: 51, totalAmount, totalPaidAmount, limit, offset }));
+  };
+  const view = await mount(MONEY, "/tela?pagina=2");
+  try {
+    assert.deepEqual(summaryCards(view.root).map(cardMoney), [
+      "R$ 99.999.999.999.999,99", "R$ 876,54", "R$ 765,43", "R$ 654,32",
+    ]);
+    assert.ok(summaryCards(view.root).every((card) => !plain(card).includes("só da página")));
+  } finally {
+    interceptReport = undefined;
+    await view.close();
+  }
+});
+
+test("erelatb: sem agregado o cartão mostra o valor só da página consultada", async () => {
+  interceptReport = (url) => {
+    if (url.pathname !== "/reports/financial-titles") return;
+    const limit = Number(url.searchParams.get("limit"));
+    const offset = Number(url.searchParams.get("offset"));
+    const firstPage = Array.from({ length: 50 }, (_, index) => ({ ...row, id: `first-${index}`, amount: "0.10", paidAmount: "0.20" }));
+    const lastPage = [{ ...row, amount: "100.01", paidAmount: "75.61" }, { ...row, id: "t-2", amount: "-0.02", paidAmount: "0.09" }];
+    return Promise.resolve(json({ items: [...firstPage, ...lastPage].slice(offset, offset + limit), total: 52, pendingReviewCount: 0, limit, offset }));
+  };
+  const view = await mount(MONEY, "/tela?pagina=2");
+  try {
+    const cards = summaryCards(view.root);
+    assert.deepEqual(cards.map(cardMoney), ["R$ 99,99", "R$ 10,00", "R$ 5,00", "R$ 10,00"]);
+    assert.ok(cards.every((card) => plain(card).includes("Valor só da página")));
+  } finally {
+    interceptReport = undefined;
+    await view.close();
+  }
+});
+
+test("erelatb: documento na tabela usa a mesma tipografia das demais células", async () => {
+  server = { total: 1, changes: false };
+  const view = await mount(MONEY);
+  try {
+    const documentCell = elements(view.root, (el) => el.localName === "td" && plain(el) === "NF 7")[0];
+    assert.ok(documentCell);
+    assert.equal(elements(documentCell, (el) => (el.getAttribute("class") ?? "").includes("pat-mono")).length, 0);
+  } finally {
+    await view.close();
+  }
+});
+
 test("T-22: o gráfico usa a contagem do servidor e abre a relação correspondente", async () => {
   server = { total: 201, changes: false };
   const view = await mount(MONEY);
