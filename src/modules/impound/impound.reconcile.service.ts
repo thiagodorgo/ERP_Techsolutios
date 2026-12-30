@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { createLogger } from "../../infra/logging/logger.js";
 
 import { env } from "../../config/env.js";
@@ -8,6 +8,11 @@ import { createDefaultImpoundService, type ImpoundService } from "./impound.serv
 // runScheduledNotificationScan: reenfileiramento de 60s pelo worker in-process (SEM node-cron). O transacional-
 // na-conclusão-da-OS foi REJEITADO (acopla o caminho genérico work-order.changeStatus + barramento best-effort).
 export const IMPOUND_RECONCILE_SCAN_INTERVAL_MS = 60_000;
+
+// P-VARREDURA-RECONCILIA-ENVENENADA — a varredura percorre TODAS as OS candidatas por cursor estável
+// (completed_at, id), em páginas desta ordem. Antes, LIMIT 500 SEM página deixava a OS de remoção do 501.º em
+// diante para trás; um candidato ruim (try/catch por linha) ocupava uma vaga do teto e a varredura envenenava.
+const IMPOUND_RECONCILE_PAGE = 500;
 
 const logger = createLogger();
 
@@ -95,58 +100,65 @@ export async function reconcileTenantRemovals(
   now: Date,
 ): Promise<number> {
   const { withTenantRls } = await import("../../database/rls.js");
-  const candidates = await withTenantRls(prismaClient, tenantId, (tx) =>
-    tx.$queryRaw<RemovalCandidate[]>`
-      SELECT wo.id, wo.code, wo.completed_at, wo.service_details, sc.custody_profile_id, wo.yard_id, ip.id AS process_id, ip.status AS process_status,
-             (SELECT r.owner_name FROM authority_removal_requests r
-              WHERE r.tenant_id = wo.tenant_id AND r.work_order_id = wo.id AND r.owner_name IS NOT NULL
-              ORDER BY r.requested_at DESC, r.id LIMIT 1) AS owner_name
-      FROM work_orders wo
-      JOIN service_catalog sc ON sc.tenant_id = wo.tenant_id AND sc.id = wo.service_catalog_id
-      LEFT JOIN impound_processes ip ON ip.tenant_id = wo.tenant_id AND ip.service_order_id = wo.id
-      WHERE wo.tenant_id = ${tenantId}::uuid
-        AND wo.status = 'completed'
-        AND sc.custody_profile_id IS NOT NULL
-        AND wo.yard_id IS NOT NULL
-        AND ip.id IS NULL
-      ORDER BY wo.completed_at ASC NULLS LAST
-      LIMIT 500
-    `,
-  );
   let opened = 0;
-  for (const candidate of candidates) {
-    const completedAt = candidate.completed_at ?? now; // referência t0 da OS (art. 21 §1º)
-    try {
-      if (candidate.process_id === null) {
-        // (i) OS sem processo → abre custódia ATÔMICA. Origem NEUTRA white-label (sem PII — só o código da OS).
-        const originAuthority = `Solicitação de remoção (OS ${candidate.code})`;
-        // Ω-VID PR-05 — hints do veículo p/ semear a identidade AGREGADORA na MESMA tx da abertura (o guard de
-        // placa + o ramo unidentified vivem no repositório; aqui só extraímos e encaminhamos).
-        const hints = extractVehicleHints(candidate.service_details);
-        const result = await service.openFromRemoval({
-          tenantId,
-          serviceOrderId: candidate.id,
-          profileId: candidate.custody_profile_id,
-          originAuthority,
-          completedAt,
-          yardId: candidate.yard_id,
-          vehiclePlate: hints.plate,
-          vehicleModel: hints.vehicle,
-          vehicleColor: hints.color,
-          vehicleChassis: hints.chassis,
-          vehicleRenavam: hints.renavam,
-          removalDocumentNumber: hints.removalDocumentNumber,
-          driverName: hints.driverName,
-          ownerName: candidate.owner_name ?? undefined,
-        });
-        if (result.opened) opened += 1;
+  let after: { at: Date; id: string } | undefined;
+  for (;;) {
+    const candidates = await withTenantRls(prismaClient, tenantId, (tx) =>
+      tx.$queryRaw<RemovalCandidate[]>`
+        SELECT wo.id, wo.code, wo.completed_at, wo.service_details, sc.custody_profile_id, wo.yard_id, ip.id AS process_id, ip.status AS process_status,
+               (SELECT r.owner_name FROM authority_removal_requests r
+                WHERE r.tenant_id = wo.tenant_id AND r.work_order_id = wo.id AND r.owner_name IS NOT NULL
+                ORDER BY r.requested_at DESC, r.id LIMIT 1) AS owner_name
+        FROM work_orders wo
+        JOIN service_catalog sc ON sc.tenant_id = wo.tenant_id AND sc.id = wo.service_catalog_id
+        LEFT JOIN impound_processes ip ON ip.tenant_id = wo.tenant_id AND ip.service_order_id = wo.id
+        WHERE wo.tenant_id = ${tenantId}::uuid
+          AND wo.status = 'completed'
+          AND sc.custody_profile_id IS NOT NULL
+          AND wo.yard_id IS NOT NULL
+          AND ip.id IS NULL
+          ${after === undefined ? Prisma.empty : Prisma.sql`AND (wo.completed_at, wo.id) > (${after.at}::timestamptz, ${after.id}::uuid)`}
+        ORDER BY wo.completed_at ASC NULLS LAST, wo.id ASC
+        LIMIT ${IMPOUND_RECONCILE_PAGE}
+      `,
+    );
+    for (const candidate of candidates) {
+      const completedAt = candidate.completed_at ?? now; // referência t0 da OS (art. 21 §1º)
+      try {
+        if (candidate.process_id === null) {
+          // (i) OS sem processo → abre custódia ATÔMICA. Origem NEUTRA white-label (sem PII — só o código da OS).
+          const originAuthority = `Solicitação de remoção (OS ${candidate.code})`;
+          // Ω-VID PR-05 — hints do veículo p/ semear a identidade AGREGADORA na MESMA tx da abertura (o guard de
+          // placa + o ramo unidentified vivem no repositório; aqui só extraímos e encaminhamos).
+          const hints = extractVehicleHints(candidate.service_details);
+          const result = await service.openFromRemoval({
+            tenantId,
+            serviceOrderId: candidate.id,
+            profileId: candidate.custody_profile_id,
+            originAuthority,
+            completedAt,
+            yardId: candidate.yard_id,
+            vehiclePlate: hints.plate,
+            vehicleModel: hints.vehicle,
+            vehicleColor: hints.color,
+            vehicleChassis: hints.chassis,
+            vehicleRenavam: hints.renavam,
+            removalDocumentNumber: hints.removalDocumentNumber,
+            driverName: hints.driverName,
+            ownerName: candidate.owner_name ?? undefined,
+          });
+          if (result.opened) opened += 1;
+        }
+      } catch (error) {
+        logger.warn(
+          { tenantId, workOrderCode: candidate.code, processId: candidate.process_id, err: errorReason(error) },
+          "impound.reconcile-removals: candidate failed; skipping",
+        );
       }
-    } catch (error) {
-      logger.warn(
-        { tenantId, workOrderCode: candidate.code, processId: candidate.process_id, err: errorReason(error) },
-        "impound.reconcile-removals: candidate failed; skipping",
-      );
     }
+    if (candidates.length < IMPOUND_RECONCILE_PAGE) break;
+    const last = candidates[candidates.length - 1]!;
+    after = { at: last.completed_at ?? now, id: last.id };
   }
   return opened;
 }

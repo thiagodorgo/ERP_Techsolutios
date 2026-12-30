@@ -209,16 +209,15 @@ test("T-ED-HY-03 documento reusa o escaping comum de relatórios", () => {
 });
 
 // B-GRV-TESTES-914 (T-914-04): a frase do portal acompanha D-DONO-1812-EDITAL-HISTORICO-2 — a unidade manda e o
-// registro antigo sem unidade fica fora; nada de pátio nem de pátio padrão da unidade.
+// vínculo ativo exclusivo do pátio pode resolver a unidade quando a UOP estiver vazia.
 test("T-ED-DOC-01 contrato do portal diz que o histórico entra só pela unidade (T-914-04)", () => {
   const source = readFileSync(new URL("../API_CONTRACTS.md", import.meta.url), "utf8");
   const line = source.split(/\r?\n/).find((candidate) => candidate.includes("/portal/v1/authority/reports/notification-edicts`"));
   assert.ok(line, "rota do edital da autoridade deve estar documentada");
-  assert.match(line, /registro antigo entra só pela unidade/);
-  assert.match(line, /UOP do recolhimento \(`ve_uop`\) com de-para único/);
+  assert.match(line, /UOP do recolhimento \(`ve_uop`\) entra quando o de-para único aponta para uma unidade da subárvore autorizada/);
+  assert.match(line, /registro sem UOP, o de-para do pátio \(`ve_patio`\) deve identificar um único pátio e seus vínculos ativos \(`authority_unit_yards`\) devem apontar para uma única unidade, dentro da subárvore autorizada/);
   assert.match(line, /promovido a processo vivo, vale a unidade da OS desse processo/);
-  assert.match(line, /sem unidade, com UOP ambígua ou sem de-para fica fora \(fail-closed\)/);
-  assert.match(line, /nem o pátio padrão da unidade/);
+  assert.match(line, /Pátio compartilhado ou sem vínculo deixa o registro fora, assim como UOP preenchida com de-para ausente ou ambíguo/);
   assert.doesNotMatch(line, /braço histórico é vazio/);
 });
 

@@ -77,6 +77,7 @@ function context(patch: Partial<PatioChargeContext> = {}): PatioChargeContext {
     ledgerId: randomUUID(),
     provider: "stripe",
     amountCents: 10100,
+    platformMarginCents: 0,
     method: "pix",
     dueDate: "2026-12-28",
     externalReference: "pcl_0123456789abcdef0123456789abcdef",
@@ -321,4 +322,20 @@ test("T-M05-11-FILA-MARGEM recusa snapshot existente com destino externo antes d
   assert.equal(repo.get(row.id)?.lastErrorCode, "platform_margin_external_destination");
   assert.deepEqual(provider.ensureCalls, []);
   assert.deepEqual(provider.createCalls, []);
+});
+
+test("T-MARGEM-PENDENTE a fila comum bloqueia a guia legada com margem interna antes do provedor", async () => {
+  const repo = new InMemoryPatioChargeRepository();
+  const provider = new RecordingProvider();
+  const now = new Date("2026-12-26T12:00:00Z");
+  const legacy = context({ amountCents: 10350, platformMarginCents: 250, hasExternalPlatformMargin: false });
+  const row = repo.add(legacy, now);
+
+  const result = await runPatioChargeDispatch({ repo, ports: { stripe: provider }, now: () => now });
+
+  assert.deepEqual(provider.createCalls.map(input => input.amountCents), []);
+  assert.equal(provider.ensureCalls.length, 0);
+  assert.equal(result.outcomes.failed, 1);
+  assert.equal(repo.get(row.id)?.status, "FAILED");
+  assert.equal(repo.get(row.id)?.lastErrorCode, "platform_margin_requires_split");
 });

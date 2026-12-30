@@ -11,13 +11,15 @@ type PaymentState = {
   readonly history: readonly ImpoundPayment[];
   readonly loading: boolean;
   readonly loaded: boolean;
+  readonly readAt: string | null;
   readonly error: ImpoundPaymentReadError | null;
 };
 
-export type PaymentRequery = { readonly busy: boolean; readonly outcome: RequeryOutcome | "unavailable" | null; readonly paymentId?: string };
+type ConsultOutcome = RequeryOutcome | "unavailable" | "access_denied" | "unknown_response";
+export type PaymentRequery = { readonly busy: boolean; readonly outcome: ConsultOutcome | null; readonly paymentId?: string };
 const IDLE_REQUERY: PaymentRequery = { busy: false, outcome: null };
 
-const INITIAL_STATE: PaymentState = { payment: null, history: [], loading: false, loaded: false, error: null };
+const INITIAL_STATE: PaymentState = { payment: null, history: [], loading: false, loaded: false, readAt: null, error: null };
 
 export function impoundPaymentReadError(error: unknown): ImpoundPaymentReadError {
   if (error instanceof ApiError && error.status === 403) {
@@ -55,7 +57,7 @@ export function useImpoundPayment(processId: string, enabled: boolean) {
     update();
   }, []);
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (onRead?: (payment: ImpoundPayment | null, history: readonly ImpoundPayment[]) => void) => {
     if (!enabled || !processId || !activeContext) return;
     const requestId = ++requestSeq.current;
     setState((prev) => ({ ...prev, loading: true, error: null }));
@@ -65,7 +67,8 @@ export function useImpoundPayment(processId: string, enabled: boolean) {
         getImpoundPaymentHistory(context, processId),
       ]);
       commit(requestId, () => {
-        setState({ payment, history, loading: false, loaded: true, error: null });
+        setState({ payment, history, loading: false, loaded: true, readAt: new Date().toISOString(), error: null });
+        onRead?.(payment, history);
       });
     } catch (cause) {
       const refusal = impoundPaymentReadError(cause);
@@ -86,23 +89,39 @@ export function useImpoundPayment(processId: string, enabled: boolean) {
   const currentConsult = useRef(0);
   const paymentId = state.payment?.id;
   useEffect(() => {
-    currentConsult.current += 1;
     setRequery(IDLE_REQUERY);
-  }, [context, processId]);
+    return () => {
+      currentConsult.current += 1;
+    };
+  }, [context, enabled, processId]);
   const consult = useCallback(async () => {
     if (!enabled || !activeContext || !processId) return;
     const consultId = ++currentConsult.current;
     setRequery({ busy: true, outcome: null });
-    let outcome: RequeryOutcome | "unavailable";
+    let outcome: ConsultOutcome;
     try {
       outcome = (await requeryImpoundPayment(context, processId)).status;
-    } catch {
-      outcome = "unavailable";
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 403) {
+        outcome = "access_denied";
+      } else if (cause instanceof ApiError && cause.status === 503 && cause.reason === "requery_unavailable") {
+        outcome = "unavailable";
+      } else {
+        outcome = "unknown_response";
+      }
+    }
+    if (currentConsult.current !== consultId) return;
+    let refreshProcess = outcome === "confirmed";
+    if (outcome !== "unavailable" && outcome !== "access_denied") {
+      await reload((payment, history) => {
+        if (outcome !== "unknown_response" || !paymentId) return;
+        const consulted = payment?.id === paymentId ? payment : history.find((entry) => entry.id === paymentId);
+        refreshProcess = consulted?.status === "settled" && consulted.appliedCents > 0;
+      });
     }
     if (currentConsult.current !== consultId) return;
     setRequery({ busy: false, outcome, paymentId });
-    if (outcome !== "unavailable") await reload();
-    return outcome;
+    return refreshProcess;
   }, [activeContext, context, enabled, paymentId, processId, reload]);
 
   return { ...state, denied: state.error?.denied ?? false, reload, requery, consult, context, tenantId: activeContext?.tenantId ?? "" };

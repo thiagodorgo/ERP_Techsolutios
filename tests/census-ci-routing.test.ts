@@ -15,13 +15,16 @@ test("CI: seleção-base permanece coberta e suíte nova -db entra sem editar YA
   // Processo isolado: a HC1b (latência) e as suítes que seguram trava GLOBAL do caminho da criação de usuário
   // (concessao, senha, senha-corrida) ou dependem de nenhuma trava alheia (trava-rotas). Em paralelo no mesmo
   // banco, as barreiras das primeiras viravam 503 K14 nas vizinhas.
+  // Completar o pátio (barreira de duas requisições) e o drill de feriados (papéis globais) também não toleram vizinhas.
   assert.deepEqual(result.byDestination["postgres-serial"], [
     "tests/b-leg-m03-05b-patio-charge-dispatch-db.test.ts",
+    "tests/b-os-completar-patio-db.test.ts",
     "tests/bapporg2s_concessao-db.test.ts",
     "tests/bapporg2s_latencia-db.test.ts",
     "tests/bapporg2s_senha-corrida-db.test.ts",
     "tests/bapporg2s_senha-db.test.ts",
     "tests/bapporg2s_trava-rotas-db.test.ts",
+    "tests/holidays-migration-drill-db.test.ts",
   ]);
   const workflow = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
   assert.doesNotMatch(workflow, /\bSUITES=/);

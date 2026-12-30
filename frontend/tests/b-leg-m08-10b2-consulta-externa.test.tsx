@@ -73,9 +73,12 @@ async function mount(permissions: readonly string[], plate: string | null = "TST
   const root = createRoot(container as unknown as Element);
   const changed = { count: 0 };
   const context = { tenantId: "org-teste", role: "Operador de Pátio", permissions: [...permissions] };
-  await act(async () => root.render(React.createElement(ProcessPeopleCard, { processId: ID, context, canUpdate: true, vehiclePlate: plate, onChanged: () => { changed.count += 1; } })));
-  await settle();
-  return { container, changed, async unmount() { await act(async () => root.unmount()); dom.doc.body.removeChild(container); } };
+  async function render(vehiclePlate: string | null) {
+    await act(async () => root.render(React.createElement(ProcessPeopleCard, { processId: ID, context, canUpdate: true, vehiclePlate, onChanged: () => { changed.count += 1; } })));
+    await settle();
+  }
+  await render(plate);
+  return { container, changed, render, async unmount() { await act(async () => root.unmount()); dom.doc.body.removeChild(container); } };
 }
 
 const buttons = (root: MiniDomElement) => elements(root, (el) => el.localName === "button");
@@ -152,6 +155,27 @@ test("T-11/T-13 · cancelar não faz POST; confirmar mostra saldo e teto, faz um
   assert.ok(!button(page.container, /Buscar na base externa/), "com o proprietário registrado o botão some");
   void release;
   await page.unmount();
+});
+
+test("T-11 · corrigir a placa invalida a confirmação de consulta paga", async (t) => {
+  const server = installServer();
+  const page = await mount([KEY]);
+  t.after(page.unmount);
+
+  await click(button(page.container, /Buscar na base externa/));
+  assert.match(text(dialog(page.container)!), /TST1A23/);
+
+  await page.render("TST4B56");
+  assert.equal(dialog(page.container), undefined, "a confirmação da placa anterior deve fechar");
+  assert.equal(server.posts().length, 0);
+
+  await page.render("TST1A23");
+  assert.equal(dialog(page.container), undefined, "a confirmação anterior não pode reaparecer");
+  await page.render("TST4B56");
+  await click(button(page.container, /Buscar na base externa/));
+  assert.match(text(dialog(page.container)!), /TST4B56/);
+  await click(button(dialog(page.container)!, /Confirmar consulta/));
+  assert.equal(server.posts().length, 1);
 });
 
 test("T-12 · a sugestão aparece só mascarada", async () => {

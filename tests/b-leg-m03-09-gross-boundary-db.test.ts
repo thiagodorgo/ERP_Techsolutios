@@ -29,11 +29,15 @@ const queuedAt = new Date("2099-02-13T12:00:00.000Z");
 const paidAt = new Date("2099-02-13T15:00:00.000Z");
 const registeredAt = new Date("2099-02-14T15:00:00.000Z");
 
-async function fixture(t: TestContext, afterIntentRead?: () => Promise<void>) {
+async function fixture(t: TestContext, options: {
+  afterIntentRead?: () => Promise<void>;
+  chargeWithMarginAlreadyAccepted?: boolean;
+} = {}) {
   const mark = randomUUID();
   const tenant = await db.tenant.create({ data: { name: mark, slug: mark } });
   const tenantId = tenant.id;
   const scope = { tenant_id: tenantId };
+  const seededChargeId = options.chargeWithMarginAlreadyAccepted ? "cs_" + mark : null;
 
   // Arranjo de n9-tarifa-plataforma-db e b-leg-m03-05b-patio-charge-dispatch-db.
   const ledger = await withTenantRls(db, tenantId, async tx => {
@@ -81,7 +85,7 @@ async function fixture(t: TestContext, afterIntentRead?: () => Promise<void>) {
       serviceDueCents: 10_000, platformMarginPercentage: "2.5",
       yardAmountCents: 8_000, managerAmountCents: 2_000,
       yardRecipientRef: "yard-ref", managerRecipientRef: "manager-ref", platformRecipientRef: "PLATFORM_MARGIN",
-      hasPlatformSplit: true,
+      hasPlatformSplit: seededChargeId !== null,
       chargeBusinessAt: queuedAt, createdBy: actor.id,
       tariff: {
         id: tariff.id, provider: "stripe", currency: "BRL", paymentMethod: "pix", cardRegion: "not_applicable",
@@ -104,9 +108,22 @@ async function fixture(t: TestContext, afterIntentRead?: () => Promise<void>) {
       VALUES (${tenantId}::uuid, ${process.id}::uuid, 'ADDITIONAL', 1, 100, 100, 'BRL')
     `;
     await writeLedgerInTx(tx, snapshot);
-    await tx.patioChargeOutbox.updateMany({
-      where: { ...scope, ledger_id: snapshot.id }, data: { next_attempt_at: queuedAt },
-    });
+    if (seededChargeId) {
+      // Estado local após aceite no provedor. Margem fica fora do despacho comum.
+      await tx.impoundPaymentLedger.updateMany({
+        where: { ...scope, id: snapshot.id }, data: { provider_charge_id: seededChargeId },
+      });
+      await tx.impoundPaymentIntent.updateMany({
+        where: { ...scope, id: snapshot.intentId }, data: { external_charge_id: seededChargeId },
+      });
+      await tx.patioChargeOutbox.updateMany({
+        where: { ...scope, ledger_id: snapshot.id }, data: { status: "DONE", attempts: 1 },
+      });
+    } else {
+      await tx.patioChargeOutbox.updateMany({
+        where: { ...scope, ledger_id: snapshot.id }, data: { next_attempt_at: queuedAt },
+      });
+    }
     return snapshot;
   });
 
@@ -132,7 +149,7 @@ async function fixture(t: TestContext, afterIntentRead?: () => Promise<void>) {
     resolveReference: intents.resolveImpoundPaymentReference.bind(intents),
     async findIntent(organizationId, intentId) {
       const intent = await intents.findById(organizationId, intentId);
-      await afterIntentRead?.();
+      await options.afterIntentRead?.();
       return intent;
     },
     now: () => registeredAt,
@@ -293,16 +310,19 @@ test("T-F2-10 · aceite, falha local e reenvio com a mesma identidade produzem u
   assert.deepEqual(await w.rows(), settled);
 });
 
-test("T-F2-05 · dois avisos da mesma captura deixam uma baixa e uma obrigação de repasse", { timeout: 30_000 }, async t => {
+async function assertDuplicateCapture(t: TestContext, withMargin: boolean) {
   let releaseReads!: () => void;
   const bothRead = new Promise<void>(resolve => { releaseReads = resolve; });
   t.after(() => releaseReads());
   let readers = 0;
-  const w = await fixture(t, async () => {
-    if (++readers === 2) releaseReads();
-    await bothRead;
+  const w = await fixture(t, {
+    chargeWithMarginAlreadyAccepted: withMargin,
+    async afterIntentRead() {
+      if (++readers === 2) releaseReads();
+      await bothRead;
+    },
   });
-  assert.equal((await w.dispatch()).outcomes.sent, 1);
+  if (!withMargin) assert.equal((await w.dispatch()).outcomes.sent, 1);
   const { ledger } = await w.sendState();
   assert.ok(ledger.provider_charge_id);
 
@@ -330,15 +350,20 @@ test("T-F2-05 · dois avisos da mesma captura deixam uma baixa e uma obrigação
   assert.equal(obligation.obligationKey, `stripe05b:v1:${w.ledger.tenantId}:${ledger.id}:${state.acts[0].id}`);
   assert.deepEqual(
     Object.fromEntries(obligation.parts.map(part => [part.kind, part.amountCents])),
-    { YARD: 8_000, MANAGER: 2_000, PLATFORM_MARGIN: 250 },
+    withMargin ? { YARD: 8_000, MANAGER: 2_000, PLATFORM_MARGIN: 250 } : { YARD: 8_000, MANAGER: 2_000 },
   );
   assert.deepEqual(obligation.allocatedFactKeys, [state.events[0].provider_fact_key]);
-});
+}
+
+test("T-F2-05 · dois avisos da mesma captura deixam uma baixa e uma obrigação de repasse", { timeout: 30_000 },
+  t => assertDuplicateCapture(t, false));
+
+test("T-F2-05-MARGEM · captura duplicada de cobrança aceita preserva a divisão com PLATFORM_MARGIN", { timeout: 30_000 },
+  t => assertDuplicateCapture(t, true));
 
 test("T-F2B-05 · prova incompleta não quita e confirmação abaixo do bruto registra ingresso retido", async t => {
-  const w = await fixture(t);
+  const w = await fixture(t, { chargeWithMarginAlreadyAccepted: true });
   assert.ok(w.ledger.platformMarginCents > 0);
-  assert.equal((await w.dispatch()).outcomes.sent, 1);
   const { ledger: sent } = await w.sendState();
   assert.ok(sent.provider_charge_id);
   const paidCents = w.ledger.amountCents - 1;

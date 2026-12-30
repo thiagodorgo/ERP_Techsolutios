@@ -14,6 +14,7 @@ export interface BillingRow extends BillingMoneyRow {
   plate?: string | null;
   brand?: string | null;
   model?: string | null;
+  vehicleTypeName?: string | null;
   description?: string | null;
   serviceCatalogId?: string | null;
   chargeType?: string | null;

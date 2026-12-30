@@ -10,8 +10,11 @@ import '../../../core/network/connectivity_repository.dart';
 import '../../../core/permissions/mobile_gates.dart';
 import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/ui/ps_componentes.dart';
+import '../../../shared/ui/erp_components.dart' show PsFocusRing;
 import '../../../shared/ui/ps_fotos.dart';
+import '../../authority_web/authority_web_removals_controller.dart';
 import '../domain/authority_removal.dart';
+import '../domain/authority_session.dart';
 import '../state/authority_auth_notifier.dart';
 import '../state/authority_position_controller.dart';
 import '../state/authority_removals_controller.dart';
@@ -34,7 +37,7 @@ const int _maxPhotos = 4;
 
 class _AuthorityRequestRemovalScreenState
     extends ConsumerState<AuthorityRequestRemovalScreen> {
-  String? _owner;
+  Object? _owner;
   final _plate = TextEditingController();
   final _location = TextEditingController();
   final _reason = TextEditingController();
@@ -46,6 +49,11 @@ class _AuthorityRequestRemovalScreenState
   List<AuthorityRemovalPhotoInput> _photos = const [];
   bool _picking = false;
   String? _photoProblem;
+  AuthorityWebRemovalsController? _webController;
+  String? _webRequestId;
+  final _retrying = <String>{};
+  final _retryFailed = <String>{};
+  int _resentPhotos = 0;
 
   /// A gravação em curso (um toque, um pedido).
   bool _saving = false;
@@ -83,6 +91,7 @@ class _AuthorityRequestRemovalScreenState
 
   @override
   void dispose() {
+    _discardWebPhotos();
     _plate.dispose();
     _location.dispose();
     _reason.dispose();
@@ -99,13 +108,25 @@ class _AuthorityRequestRemovalScreenState
       _saving = true;
       _unconfirmed = null;
     });
-    final id = await ref
-        .read(authorityRemovalsProvider.notifier)
-        .submit(
-          draft,
-          photos: _photos,
-          onPhotosNotSaved: (count) => photosNotSaved = count,
-        );
+    final controller = ref.read(authorityRemovalsProvider.notifier);
+    void countFailures(int count) => photosNotSaved = count;
+    final id = controller is AuthorityWebRemovalsController
+        ? await controller.submit(
+            draft,
+            photos: _photos,
+            onPhotosNotSaved: countFailures,
+            onRequestReceived: (id) {
+              if (!mounted || owner != _owner) return false;
+              _webController = controller;
+              _webRequestId = id;
+              return true;
+            },
+          )
+        : await controller.submit(
+            draft,
+            photos: _photos,
+            onPhotosNotSaved: countFailures,
+          );
     if (!mounted || owner != _owner) return;
     setState(() {
       _saving = false;
@@ -132,36 +153,71 @@ class _AuthorityRequestRemovalScreenState
     });
   }
 
+  void _discardWebPhotos() {
+    if (_webRequestId case final id?) {
+      _webController?.discardPhotosFor(id);
+    }
+    _webController = null;
+    _webRequestId = null;
+    _retrying.clear();
+    _retryFailed.clear();
+    _resentPhotos = 0;
+  }
+
+  Future<void> _retryPhoto(AuthorityWebPendingPhoto pending) async {
+    final controller = _webController;
+    final requestId = _webRequestId;
+    if (controller == null ||
+        requestId == null ||
+        _retrying.contains(pending.id)) {
+      return;
+    }
+
+    setState(() {
+      _retrying.add(pending.id);
+      _retryFailed.remove(pending.id);
+    });
+    await controller.retry(pending.id);
+    if (!mounted || requestId != _webRequestId) return;
+
+    setState(() {
+      _retrying.remove(pending.id);
+      if (controller
+          .pendingPhotosFor(requestId)
+          .any((photo) => photo.id == pending.id)) {
+        _retryFailed.add(pending.id);
+      } else {
+        _resentPhotos++;
+      }
+    });
+  }
+
   Future<void> _addPhoto() async {
     if (_picking || _saving) return;
     final owner = _owner;
-    final source = await showEvidenceSourcePicker(context);
-    if (source == null || !mounted) return;
     setState(() {
       _picking = true;
       _photoProblem = null;
     });
     EvidencePickerResult? picked;
+    String? problem;
     try {
-      picked = await ref.read(evidencePickerProvider).pickImage(source);
+      final source = await showEvidenceSourcePicker(context);
+      if (source != null && mounted && owner == _owner) {
+        picked = await ref.read(evidencePickerProvider).pickImage(source);
+      }
     } on EvidenceTooLargeException {
-      if (!mounted) return;
-      setState(() {
-        _picking = false;
-        if (owner == _owner) {
-          _photoProblem = 'Use foto JPG ou PNG de até 10 MB';
-        }
-      });
-      return;
+      problem = 'Use foto JPG ou PNG de até 10 MB';
+    } catch (_) {
+      problem = 'Não foi possível abrir a foto. Tente de novo.';
     }
-    if (!mounted) return;
+    if (!mounted || owner != _owner) return;
     setState(() {
       _picking = false;
+      _photoProblem = problem;
       final bytes = picked?.bytes;
-      // A foto de uma credencial nunca entra no pedido de outra.
-      if (bytes == null || owner != _owner || _photos.length >= _maxPhotos) {
-        return;
-      }
+      if (bytes == null || _photos.length >= _maxPhotos) return;
+
       final photo = _photoInput(bytes);
       if (photo == null) {
         _photoProblem = 'Use uma foto em JPG ou PNG.';
@@ -215,7 +271,10 @@ class _AuthorityRequestRemovalScreenState
           ),
         if (_photoProblem != null) ...[
           const SizedBox(height: 4),
-          Text(_photoProblem!, style: muted),
+          Semantics(
+            liveRegion: true,
+            child: Text(_photoProblem!, style: muted),
+          ),
         ],
         const SizedBox(height: 8),
         if (_photos.length < _maxPhotos)
@@ -236,28 +295,34 @@ class _AuthorityRequestRemovalScreenState
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(
-      authorityAuthStateProvider.select(
-        (v) => v.asData?.value.session?.credentialKey,
-      ),
-      (previous, next) {
-        _owner = next;
-        if (previous != next) {
-          setState(() {
-            _photos = const [];
-            _done = null;
-            _photoProblem = null;
-            _unconfirmed = null;
-            _saving = false;
-          });
+    final queue = ref.watch(authorityOfflineQueueProvider);
+    Object? ownerOf(AuthoritySession? session) =>
+        queue ? session?.credentialKey : session;
+    final sessionProvider = authorityAuthStateProvider.select(
+      (value) => value.asData?.value.session,
+    );
+    ref.listen(sessionProvider, (previous, next) {
+      if (ownerOf(previous) == ownerOf(next)) return;
+      _owner = ownerOf(next);
+      setState(() {
+        _discardWebPhotos();
+        _photos = const [];
+        _done = null;
+        _photoProblem = null;
+        _unconfirmed = null;
+        _saving = false;
+        _picking = false;
+        if (!queue) {
+          _plate.clear();
+          _location.clear();
+          _locationTyped = false;
+          _reason.clear();
         }
-      },
-    );
+      });
+    });
     ref.listen(authorityPositionProvider, (_, _) => _fillLocation());
-    final session = ref.watch(
-      authorityAuthStateProvider.select((v) => v.asData?.value.session),
-    );
-    _owner = session?.credentialKey;
+    final session = ref.watch(sessionProvider);
+    _owner = ownerOf(session);
     final allowed =
         session != null &&
         AuthorityMobileGates.pedirRemocao.permite(session.capabilities);
@@ -299,7 +364,7 @@ class _AuthorityRequestRemovalScreenState
     final missing = _draft.missingLabels;
     final queue = ref.watch(authorityOfflineQueueProvider);
     // Na web o pedido só sai com internet; no app ele espera na fila.
-    final submit = _saving || (offline && !queue) ? null : _submit;
+    final submit = _saving || _picking || (offline && !queue) ? null : _submit;
     return AuthorityPage(
       children: [
         ...authorityNotices(ref, state),
@@ -434,6 +499,7 @@ class _AuthorityRequestRemovalScreenState
     child: TextField(
       key: key,
       controller: controller,
+      readOnly: _saving,
       maxLength: maxLength,
       maxLines: lines,
       textCapitalization: capitalization,
@@ -487,15 +553,25 @@ class _AuthorityRequestRemovalScreenState
     };
     final missing = done.draft.missingLabels;
     final pendingPhotos = state.pendingPhotos[done.id] ?? 0;
+    final webPhotos = _webController?.pendingPhotosFor(done.id) ?? const [];
+    final photosNotSaved = done.photosNotSaved - _resentPhotos;
+    final photosSent = done.photos + _resentPhotos;
     void another() {
-      setState(() => _done = null);
+      setState(() {
+        _discardWebPhotos();
+        _done = null;
+      });
       _fillLocation();
     }
 
     return AuthorityPage(
+      key: const ValueKey('authority-removal-result'),
       children: [
         ...authorityNotices(ref, state),
-        PsEmptyState(icon: icon, title: title, message: message),
+        Semantics(
+          liveRegion: true,
+          child: PsEmptyState(icon: icon, title: title, message: message),
+        ),
         PsCard(
           padding: const EdgeInsets.all(14),
           child: Text(
@@ -508,16 +584,24 @@ class _AuthorityRequestRemovalScreenState
             style: TextStyle(fontSize: PsLetra.corpo, color: c.texto),
           ),
         ),
-        if (done.photosNotSaved > 0) ...[
+        if (photosNotSaved > 0) ...[
           const SizedBox(height: 8),
           AuthorityNotice(
             icon: Icons.warning_amber,
-            message: done.photosNotSaved == 1
+            message: photosNotSaved == 1
                 ? '1 foto não foi incluída no pedido.'
-                : '${done.photosNotSaved} fotos não foram incluídas no pedido.',
+                : '$photosNotSaved fotos não foram incluídas no pedido.',
           ),
         ],
-        if (done.photos > 0) ...[
+        if (webPhotos.isNotEmpty &&
+            ref.watch(networkStatusProvider) == NetworkStatus.offline)
+          const AuthorityNotice(
+            icon: Icons.wifi_off_outlined,
+            message:
+                'Sem conexão. Você pode reenviar a foto quando a internet voltar.',
+          ),
+        for (final pending in webPhotos) _retryTile(pending),
+        if (photosSent > 0) ...[
           const SizedBox(height: 8),
           if (pendingPhotos > 0)
             AuthorityNotice(
@@ -526,9 +610,9 @@ class _AuthorityRequestRemovalScreenState
             )
           else
             Text(
-              done.photos == 1
+              photosSent == 1
                   ? '1 foto enviada.'
-                  : '${done.photos} fotos enviadas.',
+                  : '$photosSent fotos enviadas.',
               style: TextStyle(fontSize: PsLetra.rotulo, color: c.textoMudo),
             ),
         ],
@@ -544,6 +628,43 @@ class _AuthorityRequestRemovalScreenState
         const SizedBox(height: 8),
         _backHome(context),
       ],
+    );
+  }
+
+  Widget _retryTile(AuthorityWebPendingPhoto pending) {
+    final label = 'Foto ${pending.number}';
+    final sending = _retrying.contains(pending.id);
+    final offline = ref.watch(networkStatusProvider) == NetworkStatus.offline;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: PsCard(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            PsPhotoThumb(bytes: pending.photo.bytes, label: label),
+            if (_retryFailed.contains(pending.id))
+              const AuthorityNotice(
+                message: 'A foto ainda não foi incluída. Tente de novo.',
+              ),
+            PsFocusRing(
+              child: TextButton.icon(
+                onPressed: sending || offline
+                    ? null
+                    : () => _retryPhoto(pending),
+                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                icon: const Icon(Icons.refresh),
+                label: Text(
+                  sending ? 'Reenviando…' : 'Reenviar foto',
+                  semanticsLabel: sending
+                      ? 'Reenviando foto ${pending.number}'
+                      : 'Reenviar foto ${pending.number}',
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

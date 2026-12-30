@@ -45,6 +45,7 @@ import { ApprovalError } from "../src/modules/work-orders/approval.types.js";
 
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { LEITURA_DA_EMPRESA_INTEIRA } from "./helpers/approval-read-scope.js";
+import { dropHarnessObjects, runHarnessDdl } from "./helpers/pg-barrier.js";
 
 // B-FROTA-COMPRAS fatia (a) — contra o Postgres REAL, sob papel NOSUPERUSER/NOBYPASSRLS (createEphemeralRole) e
 // RLS FORCE: oficina no fornecedor (padrão do banco) e o vínculo TIPADO manutenção → fornecedor, tenant-first na
@@ -369,6 +370,218 @@ if (!connectionString) {
       );
     }
     assert.deepEqual(await snapshot(), stored);
+  });
+
+  // ══ Fatia (c2) — recebimento com NF: um título por recebimento, UMA entrada por item, idempotente,
+  // atomicidade e trava da soma (E-FIX-C-01/E-FIX-C-02, T-05a/b/c). ══
+
+  async function receiptWorld() {
+    const w = await world();
+    const supplier = await w.suppliers.create(w.org, completeSupplier(w.branch, { name: `Fornecedor recebimento ${randomUUID().slice(0, 8)}` }));
+    const yardId = await w.yard("Receb");
+    const inventoryItemId = (await admin.inventoryItem.create({
+      data: { tenant_id: w.tenantId, sku: `SKU-${randomUUID().slice(0, 8)}`, name: "Peça de estoque", unit: "un" },
+    })).id;
+    const approvals = new ApprovalService(new RlsPrismaApprovalRepository(role!.client), undefined, LEITURA_DA_EMPRESA_INTEIRA);
+    const orders = new PurchaseOrderService(new RlsPrismaPurchaseOrderRepository(role!.client), {
+      resolveSupplier: createPurchaseOrderSupplierResolver(async () => w.suppliers),
+      accessScopes: new RlsUserAccessScopeRepository(role!.client),
+      resolveApprovals: async () => approvals,
+    });
+    const actor = async (roleName: "tenant_admin" | "manager" | "finance") => {
+      const user = await w.user(organization);
+      return {
+        tenantId: user.tenantId, userId: user.userId, roles: [roleName] as const,
+        permissions: ["purchase_orders:read", "purchase_orders:create", "purchase_orders:update", "purchase_orders:approve", "purchase_orders:receive"] as const,
+      };
+    };
+    const purchase = (quantity: string, unitValue: string, withStock: boolean) => ({
+      supplier_id: supplier.id, yard_id: yardId, title: "Pedido para recebimento",
+      items: [{ description: "Peça", quantity, unit_value: unitValue, ...(withStock ? { inventory_item_id: inventoryItemId } : {}) }],
+    });
+    // R7 (quem cria/envia não aprova): criador, enviador e aprovador são USUÁRIOS distintos.
+    const approveStockOrder = async (quantity = "10", unitValue = "10.00") => {
+      const creator = await actor("tenant_admin");
+      const sender = await actor("manager");
+      const approver = await actor("finance");
+      const draft = await orders.create(creator, purchase(quantity, unitValue, true));
+      const submitted = await orders.update(sender, draft.id, { status: "submitted" });
+      assert.ok(submitted.approval_id);
+      const approved = await orders.approve(approver, draft.id, {});
+      assert.equal(approved.status, "approved");
+      return { order: approved, itemId: approved.items[0]!.id };
+    };
+    const body = (orderItemId: string, quantity: string, clientActionId = randomUUID()) => ({
+      client_action_id: clientActionId, nf_number: "000123", nf_series: "01",
+      received_at: "2026-12-28", due_date: "2027-01-31",
+      items: [{ order_item_id: orderItemId, quantity }],
+    });
+    return { ...w, supplier, yardId, inventoryItemId, orders, actor, approveStockOrder, body };
+  }
+
+  const receiptCounts = async (tenantId: string) => {
+    const [[receipts], [receiptItems], [movements], [titles]] = await Promise.all([
+      admin.$queryRawUnsafe<Array<{ n: number }>>(`SELECT count(*)::int AS n FROM purchase_order_receipts WHERE tenant_id = $1::uuid`, tenantId),
+      admin.$queryRawUnsafe<Array<{ n: number }>>(`SELECT count(*)::int AS n FROM purchase_order_receipt_items WHERE tenant_id = $1::uuid`, tenantId),
+      admin.$queryRawUnsafe<Array<{ n: number }>>(`SELECT count(*)::int AS n FROM stock_movements WHERE tenant_id = $1::uuid AND source_type = 'purchase_order_receipt_item'`, tenantId),
+      admin.$queryRawUnsafe<Array<{ n: number }>>(`SELECT count(*)::int AS n FROM financial_titles WHERE tenant_id = $1::uuid AND source_type = 'purchase_order_receipt'`, tenantId),
+    ]);
+    return { receipts: receipts!.n, receiptItems: receiptItems!.n, movements: movements!.n, titles: titles!.n };
+  };
+
+  // Prisma 7 + adapter-pg embrulha o erro do gatilho em meta.driverAdapterError.cause; o texto injetado
+  // pode estar aninhado. Este rastreador recolhe `message`/`cause`/`meta`/`driverAdapterError` em profundidade.
+  const errorTrace = (error: unknown): string => {
+    const parts: string[] = [];
+    const seen = new Set<unknown>();
+    const walk = (value: unknown, depth: number): void => {
+      if (depth > 6 || value === null || seen.has(value)) return;
+      if (typeof value === "string") { parts.push(value); return; }
+      if (typeof value !== "object") return;
+      seen.add(value);
+      const record = value as Record<string, unknown>;
+      for (const key of ["message", "cause", "meta", "driverAdapterError"]) walk(record[key], depth + 1);
+    };
+    walk(error, 0);
+    return parts.join(" | ");
+  };
+
+  test("T-05a · [CA-05] falha injetada após entradas faz rollback de pedido, recebimento, itens, estoque e título", async () => {
+    const w = await receiptWorld();
+    const { order, itemId } = await w.approveStockOrder("10", "10.00");
+    const receiver = await w.actor("manager");
+    const snapshot = async () => {
+      const [row] = await admin.$queryRawUnsafe<Array<Record<string, unknown>>>(
+        `SELECT
+           (SELECT coalesce(json_agg(o ORDER BY o.id), '[]'::json) FROM purchase_orders o WHERE o.tenant_id = $1::uuid) AS orders,
+           (SELECT coalesce(json_agg(r ORDER BY r.id), '[]'::json) FROM purchase_order_receipts r WHERE r.tenant_id = $1::uuid) AS receipts,
+           (SELECT coalesce(json_agg(ri ORDER BY ri.id), '[]'::json) FROM purchase_order_receipt_items ri WHERE ri.tenant_id = $1::uuid) AS receipt_items,
+           (SELECT coalesce(json_agg(m ORDER BY m.id), '[]'::json) FROM stock_movements m WHERE m.tenant_id = $1::uuid) AS movements,
+           (SELECT coalesce(json_agg(t ORDER BY t.id), '[]'::json) FROM financial_titles t WHERE t.tenant_id = $1::uuid) AS titles`,
+        w.tenantId,
+      );
+      return JSON.stringify(row);
+    };
+
+    const before = await snapshot();
+    // A falha é injetada POR UMA DEPENDÊNCIA CONTROLADA PELO TESTE (gatilho de banco escopado à organização),
+    // exercitando o serviço e o Postgres REAIS — nunca `assert.fail` fixo. O escritor do título é o ÚLTIMO
+    // efeito; o gatilho cai DEPOIS de recebimento, itens e entradas terem sido chamados, na MESMA transação.
+    const injected = `t05a_titulo_${randomUUID().slice(0, 8)}`;
+    const trigger = `b_frota_t05a_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+    await runHarnessDdl(admin, `CREATE FUNCTION ${trigger}() RETURNS trigger LANGUAGE plpgsql AS $f$ BEGIN IF NEW.tenant_id = '${w.tenantId}'::uuid THEN RAISE EXCEPTION '${injected}'; END IF; RETURN NEW; END $f$`);
+    let bodyError: unknown;
+    try {
+      await runHarnessDdl(admin, `CREATE TRIGGER ${trigger} BEFORE INSERT ON financial_titles FOR EACH ROW EXECUTE FUNCTION ${trigger}()`);
+      await assert.rejects(
+        () => w.orders.receive(receiver, order.id, w.body(itemId, "6")),
+        (error: unknown) => errorTrace(error).includes(injected),
+        `a falha injetada ${injected} deveria derrubar o recebimento`,
+      );
+      assert.equal(await snapshot(), before, "pedido, recebimentos, itens, movimentos e título voltam ao estado anterior");
+    } catch (error) {
+      bodyError = error;
+      throw error;
+    } finally {
+      await dropHarnessObjects(admin, bodyError, [
+        `DROP TRIGGER IF EXISTS ${trigger} ON financial_titles`,
+        `DROP FUNCTION IF EXISTS ${trigger}()`,
+      ]);
+    }
+
+    // Controle positivo: sem a injeção, o MESMO recebimento grava 1× tudo (a falha era só a do gatilho).
+    const received = await w.orders.receive(receiver, order.id, w.body(itemId, "6"));
+    assert.equal(received.replayed, false);
+    assert.equal(received.titleAmount, "60.00");
+    assert.deepEqual(await receiptCounts(w.tenantId), { receipts: 1, receiptItems: 1, movements: 1, titles: 1 });
+  });
+
+  test("T-05b · [CA-05] replay do client_action_id devolve o mesmo recebimento sem escrita nova", async () => {
+    const w = await receiptWorld();
+    const { order, itemId } = await w.approveStockOrder("10", "10.00");
+    const receiver = await w.actor("manager");
+    const clientActionId = randomUUID();
+
+    const first = await w.orders.receive(receiver, order.id, w.body(itemId, "6", clientActionId));
+    const countsAfterFirst = await receiptCounts(w.tenantId);
+    const second = await w.orders.receive(receiver, order.id, w.body(itemId, "6", clientActionId));
+
+    assert.equal(first.replayed, false);
+    assert.equal(second.replayed, true);
+    assert.equal(second.id, first.id);
+    assert.equal(second.titleId, first.titleId);
+    assert.equal(second.titleAmount, first.titleAmount);
+    assert.deepEqual(second.items.map((line) => line.id), first.items.map((line) => line.id));
+    assert.deepEqual(second.items.map((line) => line.quantity), first.items.map((line) => line.quantity));
+    assert.deepEqual(await receiptCounts(w.tenantId), countsAfterFirst, "zero escrita nova no replay");
+    assert.deepEqual(countsAfterFirst, { receipts: 1, receiptItems: 1, movements: 1, titles: 1 });
+
+    // E-FIX-C-02 — entrada positiva, custódia base, custo unitário do item e origem POR ITEM do recebimento.
+    const [movement] = await admin.$queryRawUnsafe<Array<{ type: string; qty: string; cost: string; custody: string; source_type: string; source_id: string }>>(
+      `SELECT type, quantidade_sinalizada::text AS qty, unit_cost::text AS cost, custody_type AS custody, source_type, source_id::text AS source_id
+         FROM stock_movements WHERE tenant_id = $1::uuid AND source_type = 'purchase_order_receipt_item'`,
+      w.tenantId,
+    );
+    assert.deepEqual(movement, {
+      type: "entrada", qty: "6.000000", cost: "10.000000", custody: "base",
+      source_type: "purchase_order_receipt_item", source_id: first.items[0]!.id,
+    });
+  });
+
+  test("T-05c · [CA-05] dois recebimentos concorrentes não ultrapassam a quantidade pedida", async () => {
+    const w = await receiptWorld();
+    const { order, itemId } = await w.approveStockOrder("10", "10.00");
+    const receiver = await w.actor("manager");
+
+    // Segurador: trava o pedido (FOR UPDATE) numa transação própria do admin; os dois recebimentos do
+    // papel entram na fila atrás dessa trava. Barreira por pg_stat_activity (usename do papel), sem relógio.
+    let release!: () => void;
+    const mayGo = new Promise<void>((resolve) => { release = resolve; });
+    let ready!: () => void;
+    const isReady = new Promise<void>((resolve) => { ready = resolve; });
+    const holder = admin.$transaction(async (tx) => {
+      await tx.$queryRawUnsafe(`SELECT id FROM purchase_orders WHERE tenant_id = $1::uuid AND id = $2::uuid FOR UPDATE`, w.tenantId, order.id);
+      ready();
+      await mayGo;
+    }, { maxWait: 10_000, timeout: 60_000 });
+    await isReady;
+
+    const both = Promise.allSettled([
+      w.orders.receive(receiver, order.id, w.body(itemId, "6")),
+      w.orders.receive(receiver, order.id, w.body(itemId, "6")),
+    ]);
+
+    const deadline = Date.now() + 4_000;
+    let waiting = 0;
+    while (Date.now() < deadline) {
+      const rows = await admin.$queryRawUnsafe<Array<{ n: number }>>(
+        `SELECT count(*)::int AS n FROM pg_stat_activity WHERE usename = $1 AND wait_event_type = 'Lock'`,
+        role!.roleName,
+      );
+      waiting = rows[0]!.n;
+      if (waiting >= 2) break;
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    }
+    release();
+    await holder;
+
+    assert.equal(waiting, 2, "os dois recebimentos esperaram a trava FOR UPDATE do pedido");
+    const outcomes = await both;
+    const fulfilled = outcomes.filter((outcome): outcome is PromiseFulfilledResult<unknown> => outcome.status === "fulfilled");
+    const rejected = outcomes.filter((outcome): outcome is PromiseRejectedResult => outcome.status === "rejected");
+    assert.equal(fulfilled.length, 1, JSON.stringify(outcomes.map((outcome) => outcome.status)));
+    assert.equal(rejected.length, 1, "a soma 6+6>10 derruba exatamente o segundo");
+    assert.equal((rejected[0]!.reason as { statusCode?: number }).statusCode, 422);
+    assert.equal((rejected[0]!.reason as { code?: string; reason?: string }).reason, "receipt_quantity_exceeded");
+    assert.equal((rejected[0]!.reason as { code?: string }).code, "PURCHASE_ORDER_INVALID");
+
+    // Σ recebido = 6 ≤ 10 e UM recebimento/entrada/título apenas (o excesso nunca gravou).
+    const [{ sum }] = await admin.$queryRawUnsafe<Array<{ sum: string }>>(
+      `SELECT coalesce(sum(quantity), 0)::text AS sum FROM purchase_order_receipt_items WHERE tenant_id = $1::uuid`,
+      w.tenantId,
+    );
+    assert.equal(sum, "6.000");
+    assert.deepEqual(await receiptCounts(w.tenantId), { receipts: 1, receiptItems: 1, movements: 1, titles: 1 });
   });
 
   test("[CA-09] rotas de cotação e pedido isolam organização e pátio com 404", async () => {
@@ -804,7 +1017,8 @@ async function cleanup(admin: PrismaClient, tenantIds: readonly string[]): Promi
     await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
     for (const table of [
       "audit_logs", "purchase_quote_share_access", "purchase_quote_items", "purchase_quotes",
-      "purchase_order_items", "purchase_orders", "operational_approvals", "inventory_items",
+      "purchase_order_receipt_items", "purchase_order_receipts", "purchase_order_items", "purchase_orders",
+      "stock_movements", "financial_titles", "operational_approvals", "inventory_items",
       "maintenance_orders", "vehicles", "supplier_access_scopes", "suppliers",
       "user_access_scopes", "yards", "branches", "users",
     ]) {

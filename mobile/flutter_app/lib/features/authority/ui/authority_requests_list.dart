@@ -7,6 +7,7 @@ import '../../../core/network/connectivity_repository.dart';
 import '../../../shared/theme/ps_cores.dart';
 import '../../../shared/theme/ps_medidas.dart';
 import '../../../shared/ui/mobile_kit.dart';
+import '../../../shared/ui/erp_components.dart' show PsFocusRing;
 import '../../../shared/ui/ps_componentes.dart';
 import '../domain/authority_removal.dart';
 import '../state/authority_auth_notifier.dart';
@@ -167,7 +168,9 @@ int authorityOrphanPhotos(AuthorityRemovalsState state) {
 
 /// "Meus pedidos": só os da própria credencial.
 class AuthorityRequestsList extends ConsumerStatefulWidget {
-  const AuthorityRequestsList({super.key});
+  const AuthorityRequestsList({this.showTitle = true, super.key});
+
+  final bool showTitle;
 
   @override
   ConsumerState<AuthorityRequestsList> createState() =>
@@ -177,6 +180,10 @@ class AuthorityRequestsList extends ConsumerStatefulWidget {
 class _AuthorityRequestsListState extends ConsumerState<AuthorityRequestsList> {
   /// Só para o "há N min" andar; a releitura é do controlador.
   late final Timer _clock;
+  Object? _openRequest;
+
+  Object _key(AuthorityRequestItem item) =>
+      item.clientActionId ?? item.photoTargetRef ?? item;
 
   @override
   void initState() {
@@ -199,6 +206,12 @@ class _AuthorityRequestsListState extends ConsumerState<AuthorityRequestsList> {
     final controller = ref.read(authorityRemovalsProvider.notifier);
     void refresh() => unawaited(controller.sync());
 
+    ref.listen(
+      authorityAuthStateProvider.select((value) => value.asData?.value.session),
+      (previous, next) {
+        if (_openRequest != null) setState(() => _openRequest = null);
+      },
+    );
     final items = state.items;
     final updatedAt = state.updatedAt;
     final minutes = updatedAt == null
@@ -217,7 +230,7 @@ class _AuthorityRequestsListState extends ConsumerState<AuthorityRequestsList> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const PsSectionTitle('Meus pedidos'),
+        if (widget.showTitle) const PsSectionTitle('Meus pedidos'),
         ...authorityNotices(ref, state),
         if (offline)
           AuthorityNotice(
@@ -305,6 +318,13 @@ class _AuthorityRequestsListState extends ConsumerState<AuthorityRequestsList> {
               child: _RequestCard(
                 item: item,
                 offlineQueue: queue,
+                expanded: _openRequest == _key(item),
+                onToggle: queue
+                    ? null
+                    : () => setState(() {
+                        final key = _key(item);
+                        _openRequest = _openRequest == key ? null : key;
+                      }),
                 pendingPhotos: state.pendingPhotos[item.clientActionId] ?? 0,
                 onRetry: () =>
                     unawaited(controller.retry(item.clientActionId!)),
@@ -332,41 +352,66 @@ class _RequestCard extends StatelessWidget {
     required this.offlineQueue,
     required this.onRetry,
     required this.pendingPhotos,
+    required this.expanded,
+    this.onToggle,
   });
 
   final AuthorityRequestItem item;
   final bool offlineQueue;
   final int pendingPhotos;
   final VoidCallback onRetry;
+  final bool expanded;
+  final VoidCallback? onToggle;
 
   @override
   Widget build(BuildContext context) {
     final c = context.psCores;
     final muted = TextStyle(fontSize: PsLetra.rotulo, color: c.textoMudo);
     final missing = item.missingLabels;
+    final plate = item.plate ?? 'Sem placa';
+    final situation = item.situation.labelFor(offlineQueue: offlineQueue);
+    final heading = Row(
+      children: [
+        Expanded(
+          child: Text(
+            plate,
+            style: TextStyle(
+              fontSize: PsLetra.corpo,
+              fontWeight: FontWeight.w800,
+              color: c.texto,
+            ),
+          ),
+        ),
+        PsSituationLabel(situation, tone: item.situation.tone),
+        if (!offlineQueue)
+          Icon(expanded ? Icons.expand_less : Icons.expand_more),
+      ],
+    );
     return PsCard(
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  item.plate ?? 'Sem placa',
-                  style: TextStyle(
-                    fontSize: PsLetra.corpo,
-                    fontWeight: FontWeight.w800,
-                    color: c.texto,
+          if (onToggle == null)
+            heading
+          else
+            Semantics(
+              label:
+                  '${expanded ? 'Fechar' : 'Abrir'} pedido $plate, $situation',
+              button: true,
+              expanded: expanded,
+              onTap: onToggle,
+              excludeSemantics: true,
+              child: PsFocusRing(
+                child: InkWell(
+                  onTap: onToggle,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    child: heading,
                   ),
                 ),
               ),
-              PsSituationLabel(
-                item.situation.labelFor(offlineQueue: offlineQueue),
-                tone: item.situation.tone,
-              ),
-            ],
-          ),
+            ),
           const SizedBox(height: 6),
           Text(item.location ?? 'Local não informado', style: muted),
           Text(authorityWhen(item.requestedAt), style: muted),
@@ -390,10 +435,15 @@ class _RequestCard extends StatelessWidget {
             const SizedBox(height: 4),
             Text(authorityPendingPhotosMessage(pendingPhotos), style: muted),
           ],
-          if (item.photoTargetRef != null)
+          if (expanded) ...[
+            const SizedBox(height: 8),
+            Text('Motivo: ${item.reason ?? 'não informado'}', style: muted),
+          ],
+          if ((offlineQueue || expanded) && item.photoTargetRef != null)
             AuthorityRemovalPhotos(
               key: ValueKey(item.photoTargetRef),
               photoTargetRef: item.photoTargetRef!,
+              inline: !offlineQueue,
             ),
         ],
       ),

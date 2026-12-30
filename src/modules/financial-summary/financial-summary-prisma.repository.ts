@@ -21,7 +21,7 @@ export class PrismaFinancialSummaryRepository implements FinancialSummaryReposit
       this.client.financialTitle.findMany({
         where: { tenant_id: tenantId, deleted_at: null, ...(yardIds !== undefined ? { yard_id: { in: [...yardIds] } } : {}) },
         select: {
-          id: true, direction: true, status: true, amount: true, paid_amount: true,
+          id: true, direction: true, status: true, amount: true, paid_amount: true, abatement_amount: true,
           due_date: true, party_name: true, created_at: true, source_type: true, competencia: true,
         },
       }),
@@ -76,6 +76,7 @@ export class PrismaFinancialSummaryRepository implements FinancialSummaryReposit
       status: title.status,
       amount: Number(title.amount),
       paidAmount: Number(title.paid_amount),
+      abatementAmount: Number(title.abatement_amount),
       dueDate: title.due_date,
       partyName: title.party_name,
       createdAt: title.created_at,

@@ -986,6 +986,30 @@ test("dinheiro sem caixa aberto: a recusa do servidor vira frase clara e atalho 
   }
 });
 
+test("CA-08/10: a baixa em dinheiro consulta o caixa da conta escolhida", async () => {
+  const page = await mount({
+    override: (call) => {
+      const url = new URL(call.url, "http://local");
+      if (url.pathname !== "/financial-cash-sessions/current") return;
+      const account = url.searchParams.get("account_id");
+      assert.equal(url.searchParams.get("yard_id"), "patio-centro");
+      return json(200, { data: account === "acc-caixa" ? null : { id: "caixa-banco" } });
+    },
+  });
+  try {
+    await openWith(["NF 101"]);
+    await fillCommon("cash", "acc-caixa");
+    assert.match(text(dialog()), /conta selecionada sem caixa aberto/i);
+    await pick("conta", "acc-banco");
+    assert.doesNotMatch(text(dialog()), /conta selecionada sem caixa aberto/i);
+    const queried = calls.filter(({ url }) => url.startsWith("/financial-cash-sessions/current"));
+    assert.deepEqual(queried.map(({ url }) => new URL(url, "http://local").searchParams.get("account_id")), ["acc-caixa", "acc-banco"]);
+    assert.equal(posts().length, 0, "a checagem de caixa não registra a baixa");
+  } finally {
+    await page.unmount();
+  }
+});
+
 test("sem permissão a ação não aparece, e o Caixa do dia só para quem pode vê-lo", async () => {
   const reader = await mount({ permissions: BASE });
   try {

@@ -1129,6 +1129,7 @@
   "src/modules/purchase-orders/purchase-order.routes.ts router.patch \"/purchase-orders/:purchaseOrderId\"",
   "src/modules/purchase-orders/purchase-order.routes.ts router.post \"/purchase-orders\"",
   "src/modules/purchase-orders/purchase-order.routes.ts router.post \"/purchase-orders/:purchaseOrderId/approve\"",
+  "src/modules/purchase-orders/purchase-order.routes.ts router.post \"/purchase-orders/:purchaseOrderId/receive\"",
   "src/modules/purchase-orders/purchase-order.routes.ts router.post \"/purchase-orders/:purchaseOrderId/reject\"",
   "src/modules/purchase-orders/purchase-order.routes.ts router.use(createPersistentRbacContextMiddleware(options.resolveAuthorization ? { resolveAuthorization: options.resolveAuthorization } : {}));",
   "src/modules/purchase-orders/purchase-order.routes.ts router.use(tenantContextMiddleware); router.use(createPersistentRbacContextMiddleware(options.resolveAuthorization ? { resolveAuthorization: options.resolveAuthorization } : {}));",

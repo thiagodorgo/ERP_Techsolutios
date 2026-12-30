@@ -2171,7 +2171,7 @@ async function buildAuctionLotProcessSnapshots(
   if (processIds.length === 0) return map;
   const processes = await tx.impoundProcess.findMany({
     where: { ...processScope, tenant_id: tenantId, id: { in: [...processIds] } },
-    select: { id: true, yard_id: true, profile_id: true, vehicle_plate: true, vehicle_brand: true, vehicle_model: true, vehicle_type_id: true, entered_at: true },
+    select: { id: true, yard_id: true, profile_id: true, vehicle_plate: true, vehicle_brand: true, vehicle_model: true, vehicle_type_id: true, entered_at: true, status: true, frozen_at: true },
   });
   const typeIds = [...new Set(processes.flatMap((process) => (process.vehicle_type_id ? [process.vehicle_type_id] : [])))];
   const [types, restrictions] = await Promise.all([
@@ -2194,6 +2194,8 @@ async function buildAuctionLotProcessSnapshots(
       vehicleTypeName: process.vehicle_type_id ? typeName.get(process.vehicle_type_id) ?? null : null,
       enteredAt: process.entered_at ?? null,
       restrictionAlerts: restrictionByProcess.get(process.id) ?? [],
+      status: process.status ?? null,
+      frozenAt: process.frozen_at ?? null,
     });
   }
   return map;

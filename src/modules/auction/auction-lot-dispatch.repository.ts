@@ -72,6 +72,7 @@ export class InMemoryAuctionLotDispatchRepository implements AuctionLotDispatchR
         status,
         itemCount,
         downloadedAt: null,
+        lotsWithoutPhotos: null,
         createdAt,
         updatedAt,
       }));

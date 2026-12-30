@@ -283,3 +283,63 @@ test("imprimir busca todas as páginas com os mesmos filtros e sai no molde anti
   assert.equal(prints, 0);
   await failing.close();
 });
+
+test("T-04c-06 não imprime Serviços quando a paginação está incompleta ou mudou", async (t) => {
+  const many: BillingRow[] = Array.from({ length: 201 }, (_, index) => ({
+    ...ROWS[0]!, processId: `p-${String(index).padStart(3, "0")}`,
+  }));
+  type Page = ReturnType<typeof payload>;
+  const brokenPages: readonly [string, (page: Page) => Page][] = [
+    ["página vazia antes do fim", (page) => ({ ...page, items: [] })],
+    ["registro repetido", (page) => ({ ...page, items: payload(new URLSearchParams({ limit: "1" }), many).items })],
+    ["mudança da contagem", (page) => ({ ...page, total: page.total - 1, items: [] })],
+  ];
+  for (const [name, change] of brokenPages) {
+    await t.test(name, async () => {
+      billing = normal;
+      const page = await mount({ url: CHOSEN });
+      try {
+        billing = (query) => {
+          const report = payload(query, many);
+          return json(query.get("offset") === "200" ? change(report) : report);
+        };
+        await press(button(page.root, /^Imprimir/), "imprimir");
+        assert.equal(prints, 0);
+        assert.match(plain(page.root), /Não foi possível preparar a impressão/);
+      } finally {
+        billing = normal;
+        await page.close();
+      }
+    });
+  }
+});
+
+test("T-04c-06 imprime Diárias do mês com tipo, valor unitário congelado, dias e total do servidor", async () => {
+  billing = (query) => json(payload(query, query.get("view") === "monthly_dailies"
+    ? [
+      { ...ROWS[0]!, vehicleTypeName: "Automóvel", days: 1 },
+      { ...ROWS[0]!, vehicleTypeName: "Automóvel", days: 1, unitAmount: "200.00", amount: "200.00" },
+      { ...ROWS[0]!, vehicleTypeName: "Automóvel", days: 0, unitAmount: "999.00", amount: "-10.00" },
+    ]
+    : ITEM_ROWS));
+  const page = await mount({ url: `${PATH}?visao=diarias&patio=${YARD}` });
+  try {
+    calls = [];
+    await press(button(page.root, /^Imprimir/), "imprimir diárias");
+    assert.ok(calls.some((call) => {
+      const query = queryOf(call);
+      return query.view === "monthly_dailies" && query.limit === "200"
+        && query.yard_id === YARD && query.competence === TODAY.slice(0, 7);
+    }));
+    const doc = elements(dom.doc.body, (el) => el.getAttribute("data-print") === "billing-dailies")[0];
+    assert.ok(doc);
+    assert.deepEqual(all(all(doc, "thead")[0]!, "th").map(plain), ["Entrada", "Saída", "Placa", "Marca", "Modelo", "Tipo Veículo", "Val.Unit.", "Dias", "Val.Total"]);
+    for (const value of ["Automóvel", "150,00", "200,00", "987.654,32"]) assert.ok(plain(doc).includes(value), value);
+    assert.deepEqual(all(all(doc, "tbody")[0]!, "td").slice(0, 2).map(plain), ["30/11/2026", "05/12/2026"]);
+    assert.doesNotMatch(plain(doc), /999,00/);
+    assert.equal(prints, 1);
+  } finally {
+    billing = normal;
+    await page.close();
+  }
+});

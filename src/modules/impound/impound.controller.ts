@@ -762,6 +762,13 @@ function toInspectionVersionDto(version: IntakeInspectionVersion) {
       internalObjects: snapshot.internalObjects,
       missingEquipment: snapshot.missingEquipment,
       odometerKm: snapshot.odometerKm,
+      // B-LEG-M02-13a — Ficha de Avaliação congelada na versão (allowlist campo a campo; fuelQuantity é STRING).
+      doorCount: snapshot.doorCount,
+      manufactureYear: snapshot.manufactureYear,
+      plateCondition: snapshot.plateCondition,
+      fuelType: snapshot.fuelType,
+      fuelQuantity: snapshot.fuelQuantity,
+      hasKey: snapshot.hasKey,
       observations: snapshot.observations,
       signerName: snapshot.signerName,
       signatureStatus: snapshot.signatureStatus,

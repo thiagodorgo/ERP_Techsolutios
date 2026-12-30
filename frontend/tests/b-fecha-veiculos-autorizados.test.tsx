@@ -29,6 +29,7 @@ const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
 const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
+const { findPaletteItems } = await import("../src/components/command-palette/sources");
 const { ReboquesPage } = await import("../src/modules/fleet/reboques/pages/ReboquesPage");
 const { addDays, businessToday } = await import("../src/modules/fleet/reboques/reboques.adapter");
 
@@ -267,7 +268,7 @@ test("T-15 · CA-13: bloco Sem autorização usa o total do servidor e o filtro 
     assert.match(text(blockOf(page.container, "Sem autorização")!), /130\s*Sem autorização/, "o bloco mostra os 130, não os 100 carregados");
     assert.ok(server.listCalls().some((c) => c.url.includes("authorization=none") && c.url.includes("limit=100")), "o endereço abre a lista já filtrada no servidor");
     assert.equal(propsOf(blockOf(page.container, "Sem autorização")!)["aria-pressed"], true);
-    assert.match(text(page.container), /100 registro\(s\)/, "a janela carregada é a de 100 (a lista pagina no cliente)");
+    assert.match(text(page.container), /100 registros/, "a janela carregada é a de 100 (a lista pagina no cliente)");
   } finally {
     await page.unmount();
   }
@@ -365,6 +366,39 @@ test("T-19 · CA-17: gráfico de vencimentos filtra a lista e some quando a list
     assert.equal(elements(cut.container, (el) => hasClass(el, "ui-column-bars")).length, 0, "com mais reboques no servidor do que na tela, o gráfico não aparece");
   } finally {
     await cut.unmount();
+  }
+});
+
+test("A busca lateral abre o detalhe do reboque e a edição lê a validade atual", async () => {
+  const first = vehicle(1, addDays(TODAY, 1));
+  const server = installServer([first, vehicle(2, null)]);
+  const page = await mount(ALL_PERMISSIONS);
+  try {
+    const results = await findPaletteItems("tst0001");
+    assert.deepEqual(results.map(({ id }) => id), ["pveh-1"]);
+    await act(() => results[0]!.open());
+    await settle();
+    const detailReads = () => server.calls.filter(({ url }) => url === "/api/v1/provider-vehicles/pveh-1").length;
+    assert.equal(detailReads(), 1);
+    assert.equal(elements(page.container, (item) => item.getAttribute("placeholder") === "Buscar reboques…").length, 0);
+
+    const newDate = addDays(TODAY, 5);
+    first.authorizedUntil = endOfDay(newDate);
+    await click(buttonWith(page.container, /Editar/));
+    assert.equal(detailReads(), 2);
+    const date = elements(dom.doc.body, (item) => item.getAttribute("id") === "reboque-authorized-until")[0];
+    assert.ok(date);
+    assert.equal(propsOf(date).value, newDate);
+  } finally {
+    await page.unmount();
+  }
+  assert.deepEqual(await findPaletteItems("tst0001"), []);
+
+  const denied = await mount([]);
+  try {
+    assert.deepEqual(await findPaletteItems("tst0001"), [], "sem leitura não oferece reboques na busca lateral");
+  } finally {
+    await denied.unmount();
   }
 });
 

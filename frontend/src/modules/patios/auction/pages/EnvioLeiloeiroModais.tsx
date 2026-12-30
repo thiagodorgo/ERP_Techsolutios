@@ -120,17 +120,23 @@ export function EnviarLoteModal({ resend, event, dispatch, auctioneerName, busy,
           if (!busy) onSubmit();
         }}
       >
-        <div className="leiloes-form__cols">
-          <Resumo
-            rows={[
-              ["Leilão", event.name],
-              ["Data do leilão", formatDateBr(event.auctionOn)],
-              ["Leiloeiro", auctioneerName ?? "—"],
-              ["Vai para o e-mail", dispatch.recipientEmail ?? "—"],
-              ["Veículos no pacote", dispatch.itemCount === null ? "—" : String(dispatch.itemCount)],
-            ]}
-          />
-          <div className="leiloes-envio__quadro">
+        <div className="leiloes-form__cols leiloes-envio-janela__previa">
+          <section className="leiloes-envio__quadro">
+            <strong>Dados do envio</strong>
+            <Resumo
+              rows={[
+                ["Leilão", event.name],
+                ["Data do leilão", formatDateBr(event.auctionOn)],
+                ["Leiloeiro", auctioneerName ?? "—"],
+                ["Vai para o e-mail", dispatch.recipientEmail ?? "—"],
+                ["Veículos no pacote", dispatch.itemCount === null ? "—" : String(dispatch.itemCount)],
+              ]}
+            />
+          </section>
+          <section className="leiloes-envio__quadro">
+            <FotosDoPacote dispatch={dispatch} />
+          </section>
+          <section className="leiloes-envio__quadro">
             <strong>O que o leiloeiro recebe</strong>
             <ul>
               <li>Um link para baixar o pacote, válido por 7 dias</li>
@@ -141,11 +147,29 @@ export function EnviarLoteModal({ resend, event, dispatch, auctioneerName, busy,
             <ul>
               <li>Uma cópia vai para quem pode enviar os lotes desta filial</li>
             </ul>
-          </div>
+          </section>
         </div>
         <Recusa error={error} />
         <Rodape busy={busy} onClose={onClose} label={resend ? "Reenviar ao leiloeiro" : "Enviar ao leiloeiro"} />
       </form>
     </Modal>
+  );
+}
+
+function FotosDoPacote({ dispatch }: { readonly dispatch: LotDispatch }) {
+  const lots = dispatch.lotsWithoutPhotos;
+  if (lots === null) return <><strong>Fotos do pacote</strong><p>Este pacote não tem registro de veículos sem foto.</p></>;
+  if (lots.length === 0) return <><strong>Fotos do pacote</strong><p>Todos os veículos deste pacote têm foto.</p></>;
+  const vehicles = dispatch.vehiclesWithoutPhotos
+    ?? lots.map((lotNumber) => ({ lotNumber, plate: null, model: null }));
+  return (
+    <>
+      <strong>Veículos sem foto ({lots.length})</strong>
+      <ul className="leiloes-envio-janela__fotos">
+        {vehicles.map(({ lotNumber, plate, model }) => (
+          <li key={lotNumber}>{[plate, model, `Lote ${lotNumber}`].filter(Boolean).join(" · ")}</li>
+        ))}
+      </ul>
+    </>
   );
 }

@@ -270,6 +270,12 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
     "GET /api/v1/auction-pickups/exports/:exportJobId",
   ],
   "patios.tariffs": ["GET /api/v1/price-tables/yard-sheets"],
+  "reports.financialTitles": [
+    "GET /api/v1/customers",
+    "GET /api/v1/customers/:customerId",
+    "GET /api/v1/suppliers",
+    "GET /api/v1/suppliers/:supplierId",
+  ],
   "patios.processDetail": [
     "GET /api/v1/impound-processes/spot-options",
     "GET /api/v1/fiscal/documents",

@@ -15,12 +15,12 @@ type BillingItem = BillingRow & {
 function publicBillingRow(row: BillingRow): BillingRow {
   const {
     processId, amount, currency, source, date, paymentDate, eventKind, enteredAt, exitedAt,
-    plate, brand, model, yardId, yardName, branchId, branchName, description,
+    plate, brand, model, vehicleTypeName, yardId, yardName, branchId, branchName, description,
     serviceCatalogId, chargeType, quantity, unitAmount, days, selected, adjusted, publicDfeReference,
   } = row;
   return Object.fromEntries(Object.entries({
     processId, amount, currency, source, date, paymentDate, eventKind, enteredAt, exitedAt,
-    plate, brand, model, yardId, yardName, branchId, branchName, description,
+    plate, brand, model, vehicleTypeName, yardId, yardName, branchId, branchName, description,
     serviceCatalogId, chargeType, quantity, unitAmount, days, selected, adjusted, publicDfeReference,
   }).filter(([, value]) => value !== undefined)) as unknown as BillingRow;
 }
@@ -50,6 +50,7 @@ function buildGroups(rows: readonly BillingRow[], group: GroupBy): BillingItem[]
       yardId: first.yardId, yardName: first.yardName, branchId: first.branchId, branchName: first.branchName,
       enteredAt: first.enteredAt, exitedAt: first.exitedAt, source: first.source,
       date: first.date, paymentDate: first.paymentDate,
+      ...(first.vehicleTypeName === undefined ? {} : { vehicleTypeName: first.vehicleTypeName }),
     } : group === "item" ? { description: first.description, serviceCatalogId: first.serviceCatalogId }
       : group === "yard" ? { yardId: first.yardId, yardName: first.yardName }
       : { branchId: first.branchId, branchName: first.branchName };

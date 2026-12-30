@@ -13,6 +13,21 @@ import '../authority/state/authority_removals_controller.dart';
 import 'authority_web_auth_notifier.dart';
 import 'authority_web_online_submission.dart';
 
+typedef AuthorityWebPendingPhoto = ({
+  String id,
+  int number,
+  AuthorityRemovalPhotoInput photo,
+});
+
+class _PhotoAttempt {
+  _PhotoAttempt(this.requestId, this.targetRef, this.pending);
+
+  final String requestId;
+  final String targetRef;
+  final AuthorityWebPendingPhoto pending;
+  bool sending = false;
+}
+
 class AuthorityWebRemovalsController extends AuthorityRemovalsController {
   final _uuid = const Uuid();
   AuthoritySession? _session;
@@ -21,6 +36,7 @@ class AuthorityWebRemovalsController extends AuthorityRemovalsController {
   int? _submittingGeneration;
   AuthorityRemovalDraft? _lastDraft;
   String? _lastId;
+  final _photoAttempts = <String, _PhotoAttempt>{};
 
   @override
   AuthorityRemovalsState build() {
@@ -29,6 +45,8 @@ class AuthorityWebRemovalsController extends AuthorityRemovalsController {
     );
     _session = session;
     final generation = ++_generation;
+    _photoAttempts.clear();
+    ref.onDispose(_photoAttempts.clear);
     _clearPendingSubmission();
     if (session == null || !session.allows('my_requests')) {
       return const AuthorityRemovalsState(loading: false);
@@ -78,6 +96,7 @@ class AuthorityWebRemovalsController extends AuthorityRemovalsController {
     AuthorityRemovalDraft draft, {
     void Function(int count)? onPhotosNotSaved,
     List<AuthorityRemovalPhotoInput> photos = const [],
+    bool Function(String requestId)? onRequestReceived,
   }) async {
     final session = _session;
     final generation = _generation;
@@ -120,14 +139,18 @@ class AuthorityWebRemovalsController extends AuthorityRemovalsController {
       )) {
         _clearPendingSubmission();
         state = state.copyWith(clearFailure: true);
-        final stored = await _uploadPhotos(
-          session,
-          generation,
-          receipt.photoTargetRef,
-          captured,
-        );
+        final stored = onRequestReceived?.call(id) == false
+            ? 0
+            : await _uploadPhotos(
+                session,
+                generation,
+                id,
+                receipt.photoTargetRef,
+                captured,
+              );
         if (!_current(generation)) return null;
         onPhotosNotSaved?.call(captured.length - stored);
+        unawaited(sync());
         return id;
       }
       state = state.copyWith(failure: AuthoritySendFailure.transient);
@@ -150,48 +173,97 @@ class AuthorityWebRemovalsController extends AuthorityRemovalsController {
     return null; // sem confirmação
   }
 
-  /// Os anexos só vivem nesta tentativa explícita de envio.
   Future<int> _uploadPhotos(
     AuthoritySession session,
     int generation,
-    String? target,
+    String requestId,
+    String? targetRef,
     List<AuthorityRemovalPhotoInput> photos,
   ) async {
-    if (photos.isEmpty || !session.canUploadPhotos || target == null) return 0;
+    if (photos.isEmpty || !session.canUploadPhotos || targetRef == null) {
+      return 0;
+    }
 
-    final connectivity = ref.read(connectivitySourceProvider);
-    final repository = ref.read(authorityRepositoryProvider);
+    final attempts = [
+      for (final (index, photo) in photos.indexed)
+        _PhotoAttempt(requestId, targetRef, (
+          id: _uuid.v4(),
+          number: index + 1,
+          photo: photo,
+        )),
+    ];
+    _photoAttempts.addEntries(
+      attempts.map((attempt) => MapEntry(attempt.pending.id, attempt)),
+    );
     var stored = 0;
-    for (final photo in photos) {
-      if (!_current(generation)) break;
-      try {
-        if (await connectivity.fetchCurrent() != NetworkStatus.online ||
-            !_current(generation)) {
-          break;
-        }
-        final status = await repository.sendRemovalPhoto(
-          session.token,
-          target,
-          _uuid.v4(),
-          photo,
-        );
-        if (authorityPhotoStored(status)) stored++;
-      } on AuthoritySendError catch (error) {
-        if (error.failure == AuthoritySendFailure.sessionEnded &&
-            _current(generation)) {
-          await _expireSession();
-        }
-        if (error.failure != AuthoritySendFailure.rejected) break;
-      } catch (_) {
+    for (final attempt in attempts) {
+      if (!_current(generation) ||
+          !_photoAttempts.containsKey(attempt.pending.id)) {
         break;
       }
+      if (await _sendPhoto(session, generation, attempt)) stored++;
     }
     return stored;
   }
 
-  /// A web só envia pelo formulário. A lista não tem ações de fila para repetir.
+  /// Só o resultado do pedido corrente mostra as fotos sem confirmação.
+  List<AuthorityWebPendingPhoto> pendingPhotosFor(String requestId) => [
+    for (final attempt in _photoAttempts.values)
+      if (attempt.requestId == requestId) attempt.pending,
+  ];
+
+  /// A tela deixa de ter acesso às fotos assim que é fechada.
+  void discardPhotosFor(String requestId) => _photoAttempts.removeWhere(
+    (_, attempt) => attempt.requestId == requestId,
+  );
+
   @override
-  Future<void> retry(String clientActionId) async {}
+  Future<void> retry(String clientActionId) async {
+    final attempt = _photoAttempts[clientActionId];
+    final session = _session;
+    if (attempt == null || session == null || !session.canUploadPhotos) return;
+    await _sendPhoto(session, _generation, attempt);
+  }
+
+  Future<bool> _sendPhoto(
+    AuthoritySession session,
+    int generation,
+    _PhotoAttempt attempt,
+  ) async {
+    final id = attempt.pending.id;
+    bool current() => _current(generation) && _photoAttempts[id] == attempt;
+    if (!current() || attempt.sending) return false;
+    attempt.sending = true;
+    try {
+      final connectivity = ref.read(connectivitySourceProvider);
+      if (await connectivity.fetchCurrent() != NetworkStatus.online ||
+          !current()) {
+        return false;
+      }
+      final status = await ref
+          .read(authorityRepositoryProvider)
+          .sendRemovalPhoto(
+            session.token,
+            attempt.targetRef,
+            id,
+            attempt.pending.photo,
+          );
+      if (!current() || !authorityPhotoStored(status)) return false;
+      _photoAttempts.remove(id);
+      return true;
+    } on AuthoritySendError catch (error) {
+      if (error.failure == AuthoritySendFailure.sessionEnded &&
+          _current(generation)) {
+        await _expireSession();
+      }
+      return false;
+    } catch (_) {
+      // Uma resposta perdida deixa a mesma foto disponível para reenvio manual.
+      return false;
+    } finally {
+      attempt.sending = false;
+    }
+  }
 
   Future<void> onConnectionBack() => sync();
 

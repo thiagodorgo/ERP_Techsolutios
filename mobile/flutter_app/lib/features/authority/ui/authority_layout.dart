@@ -82,23 +82,24 @@ class AuthorityScaffold extends ConsumerWidget {
     ];
     final current = destination;
     final navigates = entries.length >= 2 && current != null;
+    final web = !ref.watch(authorityOfflineQueueProvider);
     // No navegador em tela larga, as mesmas entradas ficam ao lado.
     final sideways =
         navigates &&
-        !ref.watch(authorityOfflineQueueProvider) &&
+        web &&
         MediaQuery.sizeOf(context).width >= kAuthorityWideWidth;
     return Scaffold(
       appBar: AppBar(title: Text(title), actions: actions),
       body: SafeArea(
-        child: sideways
-            ? Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _AuthoritySideNavigation(entries: entries, current: current),
-                  Expanded(child: child),
-                ],
-              )
-            : child,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (sideways)
+              _AuthoritySideNavigation(entries: entries, current: current),
+            // Mantém a página montada quando a navegação troca de posição.
+            Expanded(key: const ValueKey('authority-page'), child: child),
+          ],
+        ),
       ),
       bottomNavigationBar: !navigates || sideways || !entries.contains(current)
           ? null
@@ -111,6 +112,7 @@ class AuthorityScaffold extends ConsumerWidget {
                   NavigationDestination(
                     icon: Icon(entry.icon),
                     label: entry.label,
+                    tooltip: web ? '' : null,
                   ),
               ],
             ),

@@ -189,7 +189,7 @@ test("[IV-02] cartões filtram, cada linha diz o motivo, e quem já está no lei
     assert.match(all, /Até 500 veículos por vez/);
     assert.match(all, /Aviso Renajud/);
     assert.match(all, /Já está neste leilão/);
-    assert.match(all, /SALDO NA DATA/);
+    assert.match(all, /Saldo na data/);
     assert.match(all, /1\.234,50/);
     assert.equal(boxes(container).length, 2, "p-ja sem caixa");
     await press(buttons(dialog(container), /Faltando algo/)[0], "faltando");
@@ -206,7 +206,7 @@ test("[IV-02] cartões filtram, cada linha diz o motivo, e quem já está no lei
   });
   await withPage(MANAGE, async (container) => {
     await openWindow(container);
-    assert.doesNotMatch(text(dialog(container)), /SALDO NA DATA/, "sem saldo do servidor não há coluna");
+    assert.doesNotMatch(text(dialog(container)), /Saldo na data/, "sem saldo do servidor não há coluna");
   }, () => { aptos = [vehicle("p-9", "GGG7G77", { balance_restricted: true })]; });
 });
 
@@ -330,33 +330,48 @@ test("[IV-06] escolhe no máximo 500 por vez, lendo todas as páginas", async ()
   }, () => { aptos = Array.from({ length: 501 }, (_, i) => vehicle(`m-${i}`, `MMM${1000 + i}`)); pendentes = []; });
 });
 
-test("[J1] seleção em massa por placa", async () => {
+test("[J1] seleção em massa pela faixa de tempo no pátio, sem busca local", async () => {
   await withPage(MANAGE, async (container) => {
+    assert.equal(buttons(container, "Filtrar").length, 0, "o campo de busca não abre pelo cabeçalho de leilões");
     await openWindow(container);
-    const field = elements(dialog(container), (el) =>
-      el.localName === "input" && el.getAttribute("placeholder") === "Buscar pela placa")[0];
-    assert.ok(field);
-    await act(async () => (propsOf(field).onChange as (event: unknown) => void)({ target: { value: "AAA1A11" } }));
+    await press(buttons(dialog(container), /Até 180 dias/)[0], "faixa até 180 dias");
     assert.deepEqual(rowKeys(container), ["p-1"]);
+    assert.equal(elements(dialog(container), (el) => el.getAttribute("placeholder") === "Buscar pela placa").length, 0);
     await press(buttons(dialog(container), /Escolher todos|Escolher os primeiros/)[0], "seleção em massa");
     await chooseClassification(container);
     await press(buttons(dialog(container), /^Incluir \d+ ve.culos?$/)[0], "incluir");
     assert.deepEqual(posts().map((call) => call.body), [{ process_ids: ["p-1"], classification: "CONSERVED" }]);
-  });
+  }, () => { aptos = [vehicle("p-1", "AAA1A11", { days_in_yard: 180 }), vehicle("p-2", "BBB2B22", { days_in_yard: 181 }), vehicle("p-ja", "CCC3C33", { days_in_yard: 366 })]; });
 });
 
-test("[J1-preservar] mantém escolha anterior e informa quantos estão fora da busca", async () => {
+test("[J1-preservar] mantém escolha anterior e informa quantos estão fora do filtro", async () => {
   await withPage(MANAGE, async (container) => {
     await openWindow(container);
     await check(box(container, "BBB2B22"));
-    const field = elements(dialog(container), (el) => el.localName === "input" && el.getAttribute("placeholder") === "Buscar pela placa")[0];
-    await act(async () => (propsOf(field).onChange as (event: unknown) => void)({ target: { value: "AAA1A11" } }));
-    assert.match(text(dialog(container)), /1 escolhido fora da busca atual/);
+    await press(buttons(dialog(container), /Até 180 dias/)[0], "faixa até 180 dias");
+    assert.match(text(dialog(container)), /1 escolhido fora do filtro atual/);
     await press(buttons(dialog(container), /Escolher todos|Escolher os primeiros/)[0], "seleção em massa");
-    assert.match(text(dialog(container)), /1 escolhido fora da busca atual/);
+    assert.match(text(dialog(container)), /1 escolhido fora do filtro atual/);
+    await press(buttons(dialog(container), "Limpar filtro")[0], "limpar faixa");
+    assert.deepEqual(rowKeys(container), ["p-1", "p-2"]);
     await chooseClassification(container);
     await press(buttons(dialog(container), "Incluir 2 veículos")[0], "incluir");
     assert.deepEqual(posts().map((call) => call.body), [{ process_ids: ["p-1", "p-2"], classification: "CONSERVED" }]);
+  }, () => { aptos = [vehicle("p-1", "AAA1A11", { days_in_yard: 180 }), vehicle("p-2", "BBB2B22", { days_in_yard: 365 })]; });
+});
+
+test("[IV-09] falha da prévia informa o erro e permite consultar novamente a mesma seleção", async () => {
+  await withPage(MANAGE, async (container) => {
+    preview = () => json(500, { error: { code: "X" } });
+    await openWindow(container);
+    await check(box(container, "AAA1A11"));
+    assert.match(text(dialog(container)), /Não foi possível consultar o saldo dos escolhidos/);
+    preview = () => json(200, { count: 1, balance: null });
+    await press(buttons(dialog(container), "Consultar saldo de novo")[0], "consultar saldo de novo");
+    assert.match(text(dialog(container)), /Saldo dos escolhidos: indisponível/);
+    assert.deepEqual(calls.filter((call) => call.url.endsWith("/lots/preview")).map((call) => call.body), [
+      { process_ids: ["p-1"] }, { process_ids: ["p-1"] },
+    ]);
   });
 });
 

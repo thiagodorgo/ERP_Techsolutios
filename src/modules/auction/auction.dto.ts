@@ -64,6 +64,9 @@ export function toAuctionLotWithProcessDto(
       vehicle_type_name: process.vehicleTypeName,
       entered_at: process.enteredAt ? process.enteredAt.toISOString() : null,
       restriction_alerts: process.restrictionAlerts,
+      // B-LEG-M06-04 — estado FSM e congelamento das diárias (allowlist: sem tenant/PII; null quando ausente).
+      status: process.status ?? null,
+      frozen_at: process.frozenAt ? process.frozenAt.toISOString() : null,
     } : null,
     process_restricted: processRestricted };
 }

@@ -928,6 +928,7 @@
   "POST /api/v1/provider-vehicles": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/purchase-orders": {"escopo":"ORGANIZACAO","motivo":"REVISADO: criação só na organização autenticada; o pátio informado é conferido contra o escopo do ator"},
   "POST /api/v1/purchase-orders/:purchaseOrderId/approve": {"escopo":"ORGANIZACAO","motivo":"REVISADO: aprovação na organização autenticada, com o pátio do pedido conferido contra o escopo do ator"},
+  "POST /api/v1/purchase-orders/:purchaseOrderId/receive": {"escopo":"ORGANIZACAO","motivo":"REVISADO: recebimento na organização autenticada após conferir o pátio do pedido no alcance do ator"},
   "POST /api/v1/purchase-orders/:purchaseOrderId/reject": {"escopo":"ORGANIZACAO","motivo":"REVISADO: rejeição na organização autenticada, com o pátio do pedido conferido contra o escopo do ator"},
   "POST /api/v1/purchase-quotes": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "POST /api/v1/purchase-quotes/:quoteId/approve": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},

@@ -229,12 +229,20 @@ export class ImpoundChecklistLinkController {
 
   async yardChecklistComparison(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.getYardChecklistComparison(
+      actor,
+      readRouteParam(request.params.processId),
+    );
+    // B-LEG-M02-04 (04c) — nome de quem deu a ciência, resolvido como no entryInspectionSuggestion; o id em si
+    // fica no `acknowledgedBy`. Resolução falha (sem resolver) não derruba a resposta.
+    const acknowledgedByName = result.acknowledgement?.acknowledgedBy && this.resolveUserName
+      ? await this.resolveUserName(actor.tenantId, result.acknowledgement.acknowledgedBy).catch(() => null)
+      : null;
     return {
       body: {
-        data: await service.getYardChecklistComparison(
-          actor,
-          readRouteParam(request.params.processId),
-        ),
+        data: result.acknowledgement
+          ? { ...result, acknowledgement: { ...result.acknowledgement, acknowledgedByName: acknowledgedByName ?? null } }
+          : result,
       },
     };
   }

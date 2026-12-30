@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/holidays-migration-drill-db.test.ts",
+  "destination": "postgres-serial",
+  "reason": "O drill reaplica os grants históricos sobre papéis globais e de organização. A execução serial impede que outra suíte remova suas fixtures de papéis durante os INSERTs da migração."
+}

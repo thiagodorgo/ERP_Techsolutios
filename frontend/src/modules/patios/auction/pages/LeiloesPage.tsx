@@ -2,7 +2,6 @@ import { Download, Filter, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
-import { SearchBar } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { cancelAuctionEvent, createAuctionEvent, getAuctionEvent, listAuctionLots, updateAuctionEvent } from "../auction.service";
@@ -185,7 +184,7 @@ export function LeiloesPage() {
   );
 
   const onFilter = useCallback(
-    (next: ActiveFilter) => {
+    (next: ActiveFilter | null) => {
       setOpenId(null);
       setFilter(next);
       writeParams((params) => {
@@ -302,9 +301,9 @@ export function LeiloesPage() {
   const headerActions = (
     <>
       {/* Sem acesso à aba não há o que filtrar. */}
-      {tab === "retirados" && pickupsResult.status === "forbidden" ? null : <button type="button" className={(tab === "retirados" ? !samePickupFilters(pickupQuery.filters, NO_PICKUP_FILTERS) : q) ? "pat-btn pat-btn--engaged" : "pat-btn"} aria-expanded={filtersOpen} aria-controls={filtersOpen ? "leiloes-filtros" : undefined} onClick={() => setFiltersOpen((open) => !open)}>
+      {tab === "retirados" && pickupsResult.status !== "forbidden" ? <button type="button" className={!samePickupFilters(pickupQuery.filters, NO_PICKUP_FILTERS) ? "pat-btn pat-btn--engaged" : "pat-btn"} aria-expanded={filtersOpen} aria-controls={filtersOpen ? "leiloes-filtros" : undefined} onClick={() => setFiltersOpen((open) => !open)}>
           <Filter size={15} aria-hidden="true" /> Filtrar
-        </button>}
+        </button> : null}
       {tab === "retirados" ? null : <button type="button" className="pat-btn" disabled={!exportEnabled} style={exportEnabled ? undefined : { opacity: 0.55, cursor: "not-allowed" }} title={exportHint} onClick={() => exportAuctionsCsv(events, today)}>
         <Download size={15} aria-hidden="true" /> Exportar
       </button>}
@@ -339,13 +338,9 @@ export function LeiloesPage() {
     onRetry: () => void pickupsResult.refresh(),
   };
 
-  const filterCard = !filtersOpen ? null : tab === "retirados" ? (
-    pickups.status === "forbidden" ? null : <RetiradosFilterCard key={JSON.stringify(pickupQuery.filters)} id="leiloes-filtros" pickups={pickups} />
-  ) : (
-    <div id="leiloes-filtros" className="leiloes-filtro-card">
-      <SearchBar value={q} onChange={(value) => writeParams((params) => (value ? params.set("q", value) : params.delete("q")))} placeholder="Buscar pelo nome do leilão…" />
-    </div>
-  );
+  const filterCard = filtersOpen && tab === "retirados" && pickups.status !== "forbidden"
+    ? <RetiradosFilterCard key={JSON.stringify(pickupQuery.filters)} id="leiloes-filtros" pickups={pickups} />
+    : null;
 
   const model: LeiloesViewModel = {
     status,

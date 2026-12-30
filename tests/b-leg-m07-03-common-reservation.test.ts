@@ -139,3 +139,43 @@ test("T-X7-RES-2: recusa sem reserva, preserva a primeira DPS do serviço comum 
   }
   assert.deepEqual(reads, []);
 });
+
+test("T-NAC-01 reserva: exige adesão municipal antes de consumir a primeira DPS", async () => {
+  const { repository, input, classification } = await fixture();
+  Object.assign(classification, {
+    isCte: false, nationalServiceCode: "060401", serviceMunicipalityCode: origin.ibge,
+    municipalServiceCode: "14.01", municipalSourceRef: "https://municipio.example/lei/1",
+  });
+  const unavailable = { statusCode: 422, reason: "national_issuer_unavailable_for_municipality" };
+  await assert.rejects(repository.executeIssue({ ...input, nationalMunicipality: null }, true), unavailable);
+
+  let adhesion: "not_adhered" | "confirmed" = "not_adhered";
+  let lookups = 0;
+  const scoped: ScopedNfseIssue = {
+    ...input,
+    nationalMunicipality: {
+      requiredParameterNames: ["issRate"],
+      port: {
+        async lookup(service) {
+          lookups++;
+          assert.deepEqual(service, { municipalityCode: origin.ibge, nationalTaxCode: "060401" });
+          return {
+            municipalityCode: origin.ibge,
+            adhesion,
+            service: { nationalTaxCode: "060401", parameters: { issRate: "5.00" } },
+          };
+        },
+      },
+    },
+  };
+  await assert.rejects(repository.executeIssue(scoped, true), unavailable);
+  assert.equal(await repository.findByCharge(input.actor.tenantId, input.processId, input.chargeId), undefined);
+
+  adhesion = "confirmed";
+  const reserved = await repository.executeIssue(scoped, true);
+  assert.equal(reserved?.document.dpsNumber, "1");
+
+  adhesion = "not_adhered";
+  assert.deepEqual(await repository.executeIssue(scoped, true), { replayed: true, document: reserved?.document });
+  assert.equal(lookups, 2);
+});

@@ -14,9 +14,11 @@ import { ExternalVehicleLookupService } from "../src/modules/parties/external-lo
 import { ExternalLookupError } from "../src/modules/parties/external-lookup/external-lookup.types.js";
 import { RlsPrismaImpoundRepository } from "../src/modules/impound/impound-prisma.repository.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { assertApplicationNamePropagated, buildApplicationName, countBlockedStatements, withApplicationName } from "./helpers/pg-barrier.js";
 
 const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const APPLICATION_NAME = buildApplicationName("vehicle-lookup");
 const providerResult = { status: "FOUND" as const, vehicle: { brand: "Marca Externa", model: "Modelo Externo", color: "Azul", year: 2020, chassis: "9BWZZZ377VT004251", renavam: "12345678901" }, restrictions: [{ code: "JUDICIAL_HOLD" }], observedAt: new Date("2026-12-07T00:00:00Z") };
 if (!connectionString) {
   test("B-LEG-M01-13a1 exige DATABASE_URL para testes de banco", { skip: "DATABASE_URL ausente" });
@@ -32,7 +34,9 @@ if (!connectionString) {
     source.pathname = `/${databaseName}`;
     const cli = createRequire(path.join(ROOT, "package.json")).resolve("prisma/build/index.js");
     execFileSync(process.execPath, [cli, "migrate", "deploy"], { cwd: ROOT, env: { ...process.env, DATABASE_URL: source.toString() }, stdio: "pipe", timeout: 900_000 });
-    db = createPrismaClient(source.toString()); repository = new PrismaExternalLookupRepository(db);
+    db = createPrismaClient(withApplicationName(source.toString(), APPLICATION_NAME));
+    await assertApplicationNamePropagated(db, APPLICATION_NAME);
+    repository = new PrismaExternalLookupRepository(db);
   });
   after(async () => {
     await role?.drop(); await db?.$disconnect();
@@ -99,6 +103,28 @@ if (!connectionString) {
     assert.deepEqual(await rows<object>(`SELECT * FROM third_party_vehicle_identity_merge_events WHERE tenant_id=$1::uuid ORDER BY id`, f.tenantId), beforeEvents);
   });
 
+  test("[V2 sem identidade] consulta preenche a ficha sem criar nem vincular identidade veicular", async () => {
+    const f = await fixture();
+    const before = await rows<{ identity_id: string | null }>(
+      `SELECT identity_id FROM impound_processes WHERE id=$1::uuid`, f.processId,
+    );
+    assert.deepEqual(before, [{ identity_id: null }]);
+
+    const result = await lookup(f);
+
+    assert.equal(result.vehicleApplication, "FILLED");
+    const after = await rows<{ identity_id: string | null; vehicle_model: string }>(
+      `SELECT identity_id, vehicle_model FROM impound_processes WHERE id=$1::uuid`, f.processId,
+    );
+    assert.deepEqual(after, [{ identity_id: null, vehicle_model: providerResult.vehicle.model }]);
+    assert.deepEqual(await rows<object>(
+      `SELECT id FROM third_party_vehicle_identities WHERE tenant_id=$1::uuid`, f.tenantId,
+    ), []);
+    assert.deepEqual(await rows<object>(
+      `SELECT id FROM third_party_vehicle_identity_merge_events WHERE tenant_id=$1::uuid`, f.tenantId,
+    ), []);
+  });
+
   test("[V1 alcance] histórico usa o alcance efetivo do administrador persistido", async () => {
     const f = await fixture();
     const result = await lookup(f);
@@ -141,8 +167,38 @@ if (!connectionString) {
   test("[V5] ação repetida em corrida chama provedor uma vez", async () => {
     const f = await fixture(); let calls = 0;
     const service = new ExternalVehicleLookupService(repository, { ...f.provider, lookupVehicleByPlate: async () => { calls++; return { status: "NOT_FOUND" as const }; } }, f.scopes);
-    const id = randomUUID(); const outcomes = await Promise.allSettled([service.lookupVehicle(f.actor, f.processId, id), service.lookupVehicle(f.actor, f.processId, id)]);
-    assert.deepEqual(outcomes.map((o) => o.status).sort(), ["fulfilled", "rejected"]); assert.equal(calls, 1);
+    const id = randomUUID();
+    let release!: () => void; const released = new Promise<void>((resolve) => { release = resolve; });
+    let markHeld!: () => void; const held = new Promise<void>((resolve) => { markHeld = resolve; });
+    // Segura a linha do limite diário: as duas consultas chegam à reserva e esperam a mesma trava.
+    const holder = db.$transaction(async (tx: any) => {
+      await tx.$queryRaw`SELECT daily_limit FROM external_lookup_limits WHERE tenant_id=${f.tenantId}::uuid AND user_id=${f.userId}::uuid FOR UPDATE`;
+      markHeld();
+      await released;
+    }, { timeout: 30_000 });
+    let race: Promise<PromiseSettledResult<unknown>[]> | undefined;
+    try {
+      await Promise.race([held, holder]);
+      race = Promise.allSettled([service.lookupVehicle(f.actor, f.processId, id), service.lookupVehicle(f.actor, f.processId, id)]);
+      const deadline = Date.now() + 15_000; let waiting = 0;
+      while (waiting < 2 && Date.now() < deadline) {
+        waiting = await countBlockedStatements(db, { fragment: "FROM external_lookup_limits", applicationName: APPLICATION_NAME });
+        if (waiting < 2) await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      assert.equal(waiting, 2, "as duas consultas têm de esperar a mesma trava ao mesmo tempo");
+      assert.equal(calls, 0, "o provedor pago não é chamado antes da reserva");
+    } finally {
+      release(); await holder; await race;
+    }
+    const outcomes = await race!;
+    assert.deepEqual(outcomes.map((o) => o.status).sort(), ["fulfilled", "rejected"]);
+    const refused = outcomes.find((o): o is PromiseRejectedResult => o.status === "rejected")!.reason;
+    assert.ok(refused instanceof ExternalLookupError); assert.equal(refused.statusCode, 409); assert.equal(refused.reason, "duplicate_client_action_id");
+    assert.equal(calls, 1);
+    const [usage] = await rows<{ used: number }>(`SELECT sum(used_count)::int AS used FROM external_lookup_daily_usages WHERE tenant_id=$1::uuid AND user_id=$2::uuid`, f.tenantId, f.userId);
+    assert.equal(usage!.used, 1);
+    const charged = await rows<{ id: string }>(`SELECT id::text FROM external_lookup_calls WHERE process_id=$1::uuid`, f.processId);
+    assert.equal(charged.length, 1);
   });
 
   test("[V6] filtro explícito impede leitura cruzada sob conexão privilegiada", async () => {

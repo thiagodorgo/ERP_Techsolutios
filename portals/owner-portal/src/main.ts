@@ -19,7 +19,7 @@ import { BRAZILIAN_STATES, PAYER_FIELDS, payerFailureMessage, payerProblem } fro
 const root = document.querySelector<HTMLDivElement>("#app");
 
 // Sessão do proprietário (efêmera, em memória). Emitida no lookup FOUND, consumida no dossiê / solicitar liberação.
-let ownerSession: string | null = null;
+let ownerSession: { token: string; ownerNameMasked: string | null } | null = null;
 let lastQuery: { plate: string; ownerDocument: string } = { plate: "", ownerDocument: "" };
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -59,6 +59,7 @@ function header(): HTMLElement {
 
 // ── CONSULTA (placa + documento do proprietário) ───────────────────────────────────────────────────────────────────────────────────
 function renderConsulta(prefill?: { plate: string; ownerDocument: string }): void {
+  ownerSession = null;
   if (!root) return;
   root.replaceChildren();
 
@@ -108,7 +109,7 @@ function renderConsulta(prefill?: { plate: string; ownerDocument: string }): voi
       el("h1", { class: "screen-title" }, ["Situação do veículo"]),
       el("p", { class: "screen-lead" }, ["Informe a placa e o documento do proprietário para ver a situação do veículo no pátio, o local, os débitos e as pendências."]),
       form,
-      el("p", { class: "legal-note" }, ["Consulta oficial do órgão responsável. Nenhum dado pessoal do proprietário é exibido."]),
+      el("p", { class: "legal-note" }, ["Consulta oficial do órgão responsável. O nome do proprietário aparece somente em iniciais."]),
     ]),
   );
 }
@@ -121,7 +122,7 @@ function runLookup(plate: string, ownerDocument: string): void {
 
 function onLookup(outcome: LookupOutcome): void {
   if (outcome.kind === "found") {
-    ownerSession = outcome.session;
+    ownerSession = { token: outcome.session, ownerNameMasked: outcome.process.ownerNameMasked };
     loadDossier(); // FOUND → navega ao dossiê detalhado usando a sessão
     return;
   }
@@ -153,7 +154,9 @@ function loadDossier(): void {
   }
   renderLoading("Carregando os dados do veículo…");
   const session = ownerSession;
-  void fetchDossier(session).then((outcome) => onDossier(outcome));
+  void fetchDossier(session.token).then((outcome) => {
+    if (ownerSession === session) onDossier(outcome);
+  });
 }
 
 function onDossier(outcome: DossierOutcome): void {
@@ -313,6 +316,9 @@ function photosCard(photos: OwnerDossier["photos"]): HTMLElement {
 
 function renderDossier(dossier: OwnerDossier): void {
   if (!root) return;
+  const ownerNameMasked = ownerSession?.ownerNameMasked;
+  const payerAction = el("button", { class: "btn-secondary", type: "button" }, ["Informar quem vai pagar"]);
+  payerAction.onclick = () => renderPayerForm(payerAction);
   root.replaceChildren(
     header(),
     el("main", { class: "screen" }, [
@@ -323,6 +329,7 @@ function renderDossier(dossier: OwnerDossier): void {
         ]),
         el("div", { class: "info-list" }, [
           infoRow("Veículo", vehicleDescriptor(dossier.vehicle)),
+          ...(ownerNameMasked ? [infoRow("Proprietário", ownerNameMasked)] : []),
           infoRow("Pátio", dossier.yardPublicName ?? "—"),
           infoRow("Endereço", dossier.yardPublicAddress ?? "—"),
           infoRow("Entrada no pátio", formatDate(dossier.enteredAt)),
@@ -333,7 +340,7 @@ function renderDossier(dossier: OwnerDossier): void {
       requirementsCard(dossier.requirements),
       photosCard(dossier.photos),
       el("button", { class: "btn-primary", type: "button", onclick: () => renderReleaseForm() }, ["Solicitar liberação"]),
-      el("button", { class: "btn-secondary", type: "button", onclick: () => renderPayerForm() }, ["Informar quem vai pagar"]),
+      payerAction,
       el("button", { class: "btn-secondary", type: "button", onclick: () => renderConsulta() }, ["Nova consulta"]),
     ]),
   );
@@ -371,7 +378,7 @@ function renderReleaseForm(): void {
     error.textContent = "";
     submit.disabled = true;
     submit.textContent = "Enviando…";
-    void submitReleaseRequest(ownerSession, note.value).then((outcome) => {
+    void submitReleaseRequest(ownerSession.token, note.value).then((outcome) => {
       if (outcome.kind === "ok") {
         renderReleaseConfirmation();
         return;
@@ -415,14 +422,14 @@ function renderReleaseConfirmation(): void {
 }
 
 // ── QUEM VAI PAGAR (M08-09b) ─────────────────────────────────────────────────────────────────────────────────────
-function renderPayerForm(): void {
+function renderPayerForm(opener: HTMLButtonElement): void {
   const session = ownerSession;
   if (!root || !session) {
     renderExpired();
     return;
   }
   const controls = new Map<keyof OwnerPayerInput, HTMLInputElement | HTMLSelectElement>();
-  const fields = PAYER_FIELDS.flatMap((field) => {
+  const fields = PAYER_FIELDS.map((field) => {
     const id = `payer-${field.name}`;
     const control =
       field.name === "state"
@@ -431,37 +438,62 @@ function renderPayerForm(): void {
             ...BRAZILIAN_STATES.map((uf) => el("option", { value: uf }, [uf])),
           ])
         : el("input", { class: "field-input", id, name: field.name, type: "text", maxLength: field.maxLength, inputMode: field.inputMode ?? "text" });
+    control.required = !field.optional;
     control.setAttribute("autocomplete", field.autocomplete);
     controls.set(field.name, control);
-    return [el("label", { class: "field-label", htmlFor: id }, [field.label]), control];
+    return el("div", { class: "payer-dialog__field" }, [
+      el("label", { class: "field-label", htmlFor: id }, [field.label]),
+      control,
+    ]);
   });
-  const error = el("p", { class: "form-error", role: "alert" });
+  const dialog = el("dialog", { class: "payer-dialog" });
+  dialog.setAttribute("aria-labelledby", "payer-title");
+  const error = el("p", { class: "form-error", id: "payer-error", role: "alert" });
   const submit = el("button", { class: "btn-primary", type: "submit" }, ["Salvar dados do pagador"]);
-  const form = el("form", { class: "card form", noValidate: true }, [
-    sectionTitle("Quem vai pagar"),
-    el("p", { class: "field-hint" }, ["Identificação e contato de quem paga os débitos deste veículo."]),
-    ...fields,
-    error,
-    submit,
+  const cancel = el("button", { class: "btn-secondary", type: "button", onclick: () => dialog.close() }, ["Cancelar"]);
+  const form = el("form", { class: "payer-dialog__form", noValidate: true }, [
+    el("header", { class: "payer-dialog__header" }, [
+      el("h2", { class: "section-title", id: "payer-title" }, ["Quem vai pagar"]),
+      el("p", { class: "field-hint" }, ["Identificação e contato de quem paga os débitos deste veículo."]),
+    ]),
+    el("div", { class: "payer-dialog__fields" }, fields),
+    el("footer", { class: "payer-dialog__footer" }, [
+      error,
+      el("div", { class: "payer-dialog__actions" }, [cancel, submit]),
+    ]),
   ]);
+
+  dialog.addEventListener("cancel", (event) => {
+    if (submit.disabled) event.preventDefault();
+  });
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    if (opener.isConnected) opener.focus();
+  });
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (submit.disabled) return;
     const payer = Object.fromEntries([...controls].map(([name, control]) => [name, control.value.trim()])) as unknown as OwnerPayerInput;
     const problem = payerProblem(payer);
-    controls.forEach((control) => control.removeAttribute("aria-invalid"));
+    controls.forEach((control) => {
+      control.removeAttribute("aria-invalid");
+      control.removeAttribute("aria-describedby");
+    });
     if (problem) {
       error.textContent = problem.message;
-      controls.get(problem.field)?.setAttribute("aria-invalid", "true");
-      controls.get(problem.field)?.focus();
+      const control = controls.get(problem.field);
+      control?.setAttribute("aria-invalid", "true");
+      control?.setAttribute("aria-describedby", error.id);
+      control?.focus();
       return;
     }
     error.textContent = "";
     submit.disabled = true;
+    cancel.disabled = true;
     submit.textContent = "Enviando…";
     let conflict = false;
-    void submitPayer(session, payer, () => { conflict = true; }).then((outcome) => {
-      // A pessoa saiu da tela ou refez a consulta: a resposta antiga não muda nada.
+    void submitPayer(session.token, payer, () => { conflict = true; }).then((outcome) => {
       if (!form.isConnected || ownerSession !== session) return;
       if (outcome.kind === "ok") {
         renderPayerConfirmation();
@@ -472,23 +504,21 @@ function renderPayerForm(): void {
         return;
       }
       submit.disabled = false;
+      cancel.disabled = false;
       submit.textContent = "Salvar dados do pagador";
       error.textContent = payerFailureMessage(conflict ? "conflict" : outcome.kind, navigator.onLine !== false);
     });
   });
-
-  root.replaceChildren(
-    header(),
-    el("main", { class: "screen" }, [
-      form,
-      el("button", { class: "btn-secondary", type: "button", onclick: () => loadDossier() }, ["Voltar aos dados"]),
-    ]),
-  );
-  window.scrollTo(0, 0);
+  dialog.append(form);
+  root.append(dialog);
+  dialog.showModal();
+  controls.get("payerName")?.focus();
 }
+
 
 function renderPayerConfirmation(): void {
   if (!root) return;
+  const back = el("button", { class: "btn-primary", type: "button", onclick: () => loadDossier() }, ["Voltar aos dados"]);
   root.replaceChildren(
     header(),
     el("main", { class: "screen" }, [
@@ -497,9 +527,10 @@ function renderPayerConfirmation(): void {
         el("h2", { class: "message-title" }, ["Dados do pagador salvos"]),
         el("p", { class: "message-body" }, ["O pátio já tem a identificação e o contato de quem vai pagar."]),
       ]),
-      el("button", { class: "btn-primary", type: "button", onclick: () => loadDossier() }, ["Voltar aos dados"]),
+      back,
     ]),
   );
+  back.focus();
 }
 
 // ── ESTADOS GENÉRICOS ────────────────────────────────────────────────────────────────────────────────────────────
