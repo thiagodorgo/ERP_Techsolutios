@@ -7,7 +7,6 @@ export type DraftPurchase = {
   readonly notes?: string | null;
   readonly items: readonly { id: string; description: string; partNumber?: string | null; inventoryItemId?: string | null; quantity: string; unitValue: string | null }[];
 };
-
 export type PurchaseDraftPayload = {
   readonly title?: string;
   readonly supplierId?: string;
@@ -17,4 +16,3 @@ export type PurchaseDraftPayload = {
     id?: string; description: string; partNumber: string | null; inventoryItemId: string | null; quantity: string; unitValue?: string;
   }[];
 };
-

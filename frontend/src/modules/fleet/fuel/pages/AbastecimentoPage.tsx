@@ -605,7 +605,7 @@ export function AbastecimentoPage() {
           {editRead.status === "loading" ? <Skeleton lines={4} /> : editRead.status === "forbidden" ? (
             <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar este abastecimento." />
           ) : (
-            <StatePanel tone="error" title="Não foi possível consultar o abastecimento"
+            <StatePanel tone="error" title="Não foi possível consultar o abastecimento" detail="Tente carregar os dados de novo para editar."
               actions={<StatePanelAction label="Tentar novamente" onClick={() => void editRead.refresh()} />} />
           )}
         </Modal>
