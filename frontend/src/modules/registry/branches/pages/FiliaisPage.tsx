@@ -71,9 +71,6 @@ const KPI_FILTER_LABEL: Record<KpiFilter, string> = {
   semcontador: "Sem contador",
 };
 
-const filterRowStyle = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" } as const;
-const countStyle = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 } as const;
-
 // Trocar de organização (ou de filial) remonta a página: filtro, detalhe e janela da anterior não aparecem na nova.
 export function FiliaisPage() {
   const { session } = useAuth();
@@ -565,9 +562,9 @@ function FiliaisContent() {
         {loading && items.length === 0 ? (
           Array.from({ length: 4 }).map((_, index) => (
             <div key={index} className="pat-kpi" aria-hidden="true">
-              <div className="pat-skel" style={{ width: 30, height: 30, borderRadius: 9 }} />
-              <div className="pat-skel" style={{ width: "70%", height: 22, marginTop: 12 }} />
-              <div className="pat-skel" style={{ width: "50%", height: 11, marginTop: 8 }} />
+              <div className="pat-skel pat-branches-skeleton-icon" />
+              <div className="pat-skel pat-branches-skeleton-value" />
+              <div className="pat-skel pat-branches-skeleton-label" />
             </div>
           ))
         ) : (
@@ -622,11 +619,11 @@ function FiliaisContent() {
       ) : null}
 
       {kindView === "FILIAL" && !unavailable && items.length > 0 ? (
-        <Card title="Filiais por estado" action={windowNote ? <span style={countStyle}>{windowNote}</span> : undefined}>
+        <Card title="Filiais por estado" action={windowNote ? <span className="pat-branches-count">{windowNote}</span> : undefined}>
           {ufData.length === 0 ? (
             <p className="pat-cell-muted">Nenhuma filial com UF cadastrada.</p>
           ) : (
-            <div style={{ maxHeight: "calc(var(--space-32) * 6)", overflowY: "auto" }}>
+            <div className="pat-branches-by-state">
               <ProportionBars
                 ariaLabel="Filiais por estado"
                 pressedKey={ufFilter ? `uf_${ufFilter}` : null}
@@ -647,7 +644,7 @@ function FiliaisContent() {
       {receitaWarnings.length ? (
         <Alert tone="warning" title="Situação na Receita">
           <span>Notas e cobranças dessas filiais podem ser recusadas. Confira com o contador.</span>
-          <span style={{ ...filterRowStyle, maxHeight: "calc(var(--space-32) * 3)", overflowY: "auto" }}>
+          <span className="pat-branches-filters pat-branches-warnings">
             {receitaWarnings.map((branch) => (
               <Button key={branch.id} type="button" variant="secondary" size="sm" onClick={() => openReceitaWarning(branch)}>
                 {branch.tradeName || branch.name} · {formatCnpj(branch.cnpj)} · {receitaStatusLabel(branch.receitaStatus ?? "")}
@@ -671,13 +668,13 @@ function FiliaisContent() {
       <Card
         title={getBranchKindLabel(kindView, true)}
         action={
-          <span style={countStyle}>
+          <span className="pat-branches-count">
             {noData ? "—" : `${shownTotal} ${shownTotal === 1 ? "registro" : "registros"}`}
             {windowNote ? ` · ${windowNote}` : ""}
           </span>
         }
       >
-        <div style={filterRowStyle}>
+        <div className="pat-branches-filters">
           <div className="pat-os-tabs" role="group" aria-label="Tipos de cadastro">
             {BRANCH_KINDS.map((kind) => {
               const label = getBranchKindLabel(kind, true);

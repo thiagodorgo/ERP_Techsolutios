@@ -12630,6 +12630,32 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .inspection-photos__comparisons > .inspection-photos__comparison { flex: 0 0 240px; scroll-snap-align: start; align-content: start; }
 /* A regra do X da janela (".ui-modal header button", 36/44 px) pegava também o botão do cabeçalho de um cartão dentro dela e cortava o texto. */
 .ui-modal .ui-card__header .ui-button { width: auto; height: auto; min-height: 36px; flex-shrink: 0; }
+/* Filiais: filtros, carregamento e cadastro. */
+.pat-branches-filters, .pat-branches-logo-actions { display: flex; gap: var(--space-8); flex-wrap: wrap; }
+.pat-branches-filters { align-items: center; }
+.pat-branches-count { font-size: var(--text-sm); color: var(--text-secondary); font-weight: 700; }
+.pat-branches-by-state { max-height: calc(var(--space-32) * 6); overflow-y: auto; }
+.pat-branches-warnings { max-height: calc(var(--space-32) * 3); overflow-y: auto; }
+.pat-branches-skeleton-icon { width: 30px; height: 30px; border-radius: 9px; }
+.pat-branches-skeleton-value { width: 70%; height: 22px; margin-top: var(--space-12); }
+.pat-branches-skeleton-label { width: 50%; height: 11px; margin-top: var(--space-8); }
+.pat-branches-form-tabs { margin-bottom: var(--space-12); }
+.pat-branches-full-width { grid-column: 1 / -1; }
+.pat-branches-form-label { font-size: var(--text-sm); }
+.pat-branches-address-action { padding-top: var(--space-24); }
+.pat-branches-logo-box { display: flex; flex-wrap: wrap; gap: var(--space-12); align-items: flex-start; }
+.pat-branches-logo-controls { flex: 1; min-width: min(200px, 100%); }
+.pat-branches-logo-preview { object-fit: contain; border-radius: 8px; border: 1px solid var(--border-subtle); background: var(--impresso-fundo); }
+.pat-branches-logo-box > .pat-branches-logo-preview { flex-shrink: 0; }
+.pat-branches-preview-heading { font-size: var(--text-xs); font-weight: 700; margin-bottom: var(--space-6); }
+.pat-branches-previews { display: flex; gap: var(--space-10); flex-wrap: wrap; }
+.pat-branches-preview-document { display: flex; align-items: center; gap: var(--space-6); margin-bottom: var(--space-4); }
+.pat-branches-preview-name { font-size: var(--text-xs); }
+.pat-branches-preview-line { display: block; width: 80%; height: 6px; border-radius: 3px; background: var(--surface-panel-muted); margin-block: var(--space-4); }
+.pat-branches-preview-line--first { width: 90%; }
+.pat-branches-preview-line--second { width: 70%; }
+.pat-branches-receita-comparison { display: grid; row-gap: var(--space-6); }
+
 /* Filiais: ajuda do campo, item da busca e tabela em tela estreita. */
 .filiais-page .branch-form .ui-field small {
   font-weight: 400;

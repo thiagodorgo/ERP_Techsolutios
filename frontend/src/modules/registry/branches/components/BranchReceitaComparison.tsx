@@ -1,4 +1,4 @@
-import { useEffect, useRef, type CSSProperties } from "react";
+import { useEffect, useRef } from "react";
 
 import { Alert, Checkbox } from "../../../../components/ui";
 import { branchReceitaSummary, formatReceitaDate, receitaStatusLabel } from "../branches.adapter";
@@ -40,7 +40,7 @@ export function BranchReceitaComparison({
       {lookup.nearLimit ? (
         <Alert title="Limite mensal próximo" tone="warning">Restam poucas consultas neste mês.</Alert>
       ) : null}
-      <div role="table" aria-label="Dados consultados" style={{ display: "grid", rowGap: "var(--space-6)" }}>
+      <div role="table" aria-label="Dados consultados" className="pat-branches-receita-comparison">
         <div role="row" className="pat-branches-comparison-grid">
           <strong role="columnheader">Campo</strong>
           <strong role="columnheader">Cadastro</strong>

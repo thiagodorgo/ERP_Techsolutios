@@ -63,9 +63,6 @@
       "estado-antigo",
       "componente-local"
     ],
-    "/cadastros/filiais": [
-      "estilo-local"
-    ],
     "/cadastros/classificacoes-financeiras": [
       "estado-antigo",
       "estilo-local"
@@ -320,7 +317,6 @@
     "/platform/tenants": 7,
     "/platform/tenants/:tenantId": 9,
     "/platform/billing": 1,
-    "/cadastros/filiais": 5,
     "/cadastros/classificacoes-financeiras": 4,
     "/relatorios/entradas-saidas": 3,
     "/relatorios/remocoes": 3,
