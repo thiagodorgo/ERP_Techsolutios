@@ -15,11 +15,13 @@ type Field = Point & { readonly label: string; readonly value: string; readonly 
 type Photo = ImageBox & { readonly available: boolean; readonly page: 1 | 2 };
 type Signature = {
   readonly label: string;
+  readonly name?: string;
   readonly image: ImageBox;
   readonly available: boolean;
 };
 export type EntryInspectionSheetData = {
   readonly title: string;
+  readonly historical: boolean;
   readonly header: readonly string[];
   readonly logo: ImageBox;
   readonly hasLogo: boolean;
@@ -29,6 +31,7 @@ export type EntryInspectionSheetData = {
   readonly legend: string;
   readonly inspection: readonly Field[];
   readonly observations: string;
+  readonly observationsLabel: string;
   readonly photos: readonly Photo[];
   readonly signatures: readonly Signature[];
   readonly hasCard: boolean;
@@ -70,6 +73,23 @@ function fields(value: unknown, length: number): readonly Field[] | null {
   return rows;
 }
 
+// As emissões anteriores à grade fixa guardaram os rótulos e as respostas em ordem,
+// sem coordenadas. A folha histórica compõe essas listas com os dados da própria emissão.
+function historicalFields(value: unknown, columns: number, top: number, height: number): readonly Field[] | null {
+  if (!Array.isArray(value)) return null;
+  const rowsPerColumn = Math.max(1, Math.ceil(value.length / columns));
+  const line = Math.min(12, height / rowsPerColumn);
+  const columnWidth = 540 / columns;
+  const result: Field[] = [];
+  for (const [index, item] of value.entries()) {
+    const row = record(item);
+    if (typeof row?.label !== "string") return null;
+    const x = 30 + Math.floor(index / rowsPerColumn) * columnWidth;
+    result.push({ label: row.label, value: printable(row.value), x, valueX: x, y: top + (index % rowsPerColumn) * line });
+  }
+  return result;
+}
+
 function versionOf(value: unknown): EntryTermVersion | null {
   const row = record(value);
   const version = row?.version;
@@ -86,8 +106,9 @@ export function adaptEntryInspectionIssue(value: unknown): EntryInspectionIssue 
   const vehicle = record(data?.vehicle);
   const inspection = record(data?.inspection);
   const logo = imageBox(header?.logoPosition);
-  const vehicleFields = fields(vehicle?.fields, 19);
-  const inspectionFields = fields(inspection?.legacyItems, 62);
+  const historical = Boolean(inspection && !Object.hasOwn(inspection, "legacyItems") && Array.isArray(inspection.items));
+  const vehicleFields = historical ? historicalFields(vehicle?.fields, 4, 150, 56) : fields(vehicle?.fields, 19);
+  const inspectionFields = historical ? historicalFields(inspection?.items, 3, 255, 132) : fields(inspection?.legacyItems, 62);
   if (!version || data?.paper !== "A4" || data.pages !== 2 || !logo || !vehicleFields || !inspectionFields) return null;
   if (!Array.isArray(data.photos) || data.photos.length !== 11 || !Array.isArray(data.signatures) || data.signatures.length !== 2) return null;
   const photos: Photo[] = [];
@@ -102,18 +123,21 @@ export function adaptEntryInspectionIssue(value: unknown): EntryInspectionIssue 
     const row = record(item);
     const box = imageBox(row?.position);
     if (!box || typeof row?.label !== "string") return null;
-    signatures.push({ label: row.label, image: box, available: Boolean(row.attachmentId) });
+    signatures.push({ label: row.label, image: box, available: Boolean(row.attachmentId),
+      ...(historical ? { name: printable(row.name) } : {}) });
   }
   return {
     ...version,
     print: {
       title: printable(data.title),
+      historical,
       header: [printable(header?.company), header?.cnpj ? `CNPJ: ${printable(header.cnpj)}` : "", printable(header?.address),
         printable(header?.phone), printable(header?.email)],
       logo, hasLogo: Boolean(header?.logoAttachmentId),
       vehicleTitle: printable(vehicle?.title), vehicle: vehicleFields,
       inspectionTitle: printable(inspection?.title), legend: printable(inspection?.legend),
       inspection: inspectionFields, observations: printable(inspection?.observations),
+      observationsLabel: historical ? printable(inspection?.observationsLabel) : "Observação",
       photos, signatures, hasCard: Boolean(record(data.signatures[0])?.functionalCardAttachmentId),
     },
   };

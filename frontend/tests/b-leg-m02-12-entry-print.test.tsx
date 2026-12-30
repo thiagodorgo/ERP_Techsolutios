@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
 
@@ -34,6 +34,19 @@ const example = (version: number) => ({
   } } },
 });
 
+function historicalExample() {
+  const row = example(1);
+  const print = row.payload.documentFields.print;
+  return { ...row, payload: { documentFields: { print: {
+    ...print,
+    title: "CHECKLIST DE ENTRADA HISTÓRICO",
+    vehicle: { ...print.vehicle, fields: print.vehicle.fields.map(({ label, value }) => ({ label, value })) },
+    inspection: { title: print.inspection.title, legend: "Legenda histórica", items: [
+      { label: "Item da configuração antiga", value: "Resposta congelada" },
+    ], observationsLabel: "Observação", observations: "Observação do dia" },
+  } } } };
+}
+
 const h = React.createElement;
 const act = (React as unknown as { act(callback: () => unknown): Promise<void> }).act;
 const ready = adaptInspectionResponse({
@@ -43,7 +56,11 @@ const ready = adaptInspectionResponse({
 const answer = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
 const settle = async () => { await act(async () => { await Promise.resolve(); }); };
 
-test("T-12D-RECEPCAO abre a folha de entrada e reimprime somente após o 201 da versão escolhida", async (t) => {
+test("T-12D-RECEPCAO abre a folha de entrada e reimprime somente após o 201 da versão escolhida", (t) => verifyEntryReprint(t, false));
+test("T-12D-ENTRADA-ANTIGA reimprime o molde e o retrato anteriores à grade fixa", (t) => verifyEntryReprint(t, true));
+
+async function verifyEntryReprint(t: TestContext, historical: boolean) {
+  const selectedIssue = historical ? historicalExample() : example(1);
   assert.ok(ready);
   const consoleErrors: unknown[][] = [];
   t.mock.method(console, "error", (...details: unknown[]) => { consoleErrors.push(details); });
@@ -53,8 +70,8 @@ test("T-12D-RECEPCAO abre a folha de entrada e reimprime somente após o 201 da 
   const oldFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, requested?: RequestInit) => {
     const path = String(input).replace(/^.*\/api\/v1/, "");
-    if (path.endsWith("/documents")) return answer({ items: [example(1), example(2)] });
-    if (path.endsWith("/versions/1")) return answer({ data: example(1) });
+    if (path.endsWith("/documents")) return answer({ items: [selectedIssue, example(2)] });
+    if (path.endsWith("/versions/1")) return answer({ data: selectedIssue });
     if (path.endsWith("/issue-and-print")) {
       calls.push({ path, body: JSON.parse(String(requested?.body)) });
       return new Promise<Response>((resolve) => { finishPrint = resolve; });
@@ -66,7 +83,10 @@ test("T-12D-RECEPCAO abre a folha de entrada e reimprime somente após o 201 da 
   const oldPrint = browser.print;
   browser.print = () => {
     assert.notEqual(dom.doc.body.getAttribute("data-entry-print"), null);
-    assert.equal(elements(dom.doc.body, (el) => el.getAttribute("data-entry-print-outlet") !== null).length, 1);
+    const outlets = elements(dom.doc.body, (el) => el.getAttribute("data-entry-print-outlet") !== null);
+    assert.equal(outlets.length, 1);
+    assert.match(text(outlets[0]), historical ? /Item da configuração antiga.*Resposta congelada/ : /Campo 61:/);
+    assert.doesNotMatch(text(outlets[0]), /Dado v2/);
     printCount += 1;
   };
   t.after(() => { browser.print = oldPrint; });
@@ -96,25 +116,36 @@ test("T-12D-RECEPCAO abre a folha de entrada e reimprime somente após o 201 da 
   await settle();
   assert.match(text(container), /Dado v1/);
   assert.doesNotMatch(text(container), /Dado v2/);
-  assert.match(text(container), /Campo 61:/);
+  if (historical) {
+    assert.match(text(container), /CHECKLIST DE ENTRADA HISTÓRICO/);
+    assert.match(text(container), /Legenda histórica/);
+    assert.match(text(container), /Item da configuração antiga.*Resposta congelada/);
+    assert.doesNotMatch(text(container), /Campo 61:/);
+  } else {
+    assert.match(text(container), /Campo 61:/);
+  }
 
-  await press(button("Reimprimir"));
+  const printAction = button("Imprimir");
+  assert.ok(printAction?.parentNode, "a ação está no rodapé");
+  const footer = elements(container, (el) => el.localName === "footer").find((el) => text(el).includes("Imprimir"));
+  assert.equal(printAction.parentNode, footer);
+  await press(printAction);
   assert.equal(printCount, 0);
   assert.equal(calls.length, 1);
   assert.match(calls[0]!.path, /\/ENTRY_INSPECTION_TERM\/issue-and-print$/);
   assert.deepEqual(calls[0]!.body, { documentId, version: 1 });
   assert.ok(finishPrint);
-  await act(() => finishPrint?.(answer({ data: { document: example(1), print: { id: "registro" } } }, 201)));
+  await act(() => finishPrint?.(answer({ data: { document: selectedIssue, print: { id: "registro" } } }, 201)));
   await settle();
   assert.equal(printCount, 1);
 
   const close = elements(container, (element) => element.localName === "button" && text(element).trim() === "Fechar")[0];
   await press(close);
   await press(button("Termo de vistoria de entrada"));
-  await press(button("Emitir e imprimir"));
+  await press(button("Imprimir"));
   await act(() => finishPrint?.(answer({ error: { reason: "inspection_not_completed" } }, 409)));
   await settle();
   assert.equal(printCount, 1, "um 409 não autoriza a impressão");
   assert.match(text(container), /Não foi possível confirmar o registro da impressão/);
   assert.deepEqual(consoleErrors, [], "a folha e os estados não geram avisos do React");
-});
+}

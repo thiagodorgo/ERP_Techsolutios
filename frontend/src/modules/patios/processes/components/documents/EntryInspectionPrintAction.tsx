@@ -226,13 +226,13 @@ function EntryInspectionWindow({ context, processId, onClose }: Omit<AllowedProp
           ) : null}
         </div>
       </div>
-      <div className="entry-inspection-dialog__actions">
+      <footer className="entry-inspection-dialog__actions">
         <Button type="button" variant="secondary" disabled={busy} onClick={onClose}>Fechar</Button>
         {issued ? null : <Button type="button" disabled={busy || Boolean(error) || history.status !== "ready" ||
           Boolean(selectedKey && (!paper || preview?.status !== "ready"))} onClick={() => void print()}>
-          {busy ? "Registrando…" : selected ? "Reimprimir" : "Emitir e imprimir"}
+          <Printer size={14} aria-hidden /> {busy ? "Registrando…" : "Imprimir"}
         </Button>}
-      </div>
+      </footer>
       {issued && media?.status === "ready" ? createPortal(
         <div data-entry-print-outlet="" aria-hidden="true"><EntryInspectionSheet print={issued.print} images={media.data} identity /></div>, document.body,
       ) : null}
