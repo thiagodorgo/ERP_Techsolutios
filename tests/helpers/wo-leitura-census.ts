@@ -26,6 +26,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 import { executarCenso } from "./o6r07c-census.js";
 import { regraSemEfeito } from "./regra-de-publicacao.js";
@@ -404,13 +405,31 @@ export function canariosNoCorpo(r: Resp, semente: Semente): string[] {
 const idsDa = (semente: Semente) =>
   ({ "id:run": semente.runX, "id:despacho": semente.dispA, "id:aprovacao": semente.aprA, "id:os": semente.osX }) as const;
 
+/** A composição da frota sem valores, com as chaves EXATAS da forma reservada (sem `reportId`, que depende de outra leitura). */
+function composicaoSemValores(data: { byType: Array<Record<string, unknown>>; lines: Array<Record<string, unknown>> }) {
+  return {
+    byType: data.byType.map(({ id, label }) => ({ id, label })),
+    lines: data.lines.map(({ sourceType, sourceId, label }) => ({ sourceType, sourceId, label })),
+  };
+}
+
+/** Quem não lê valores recebe só `byType` e `lines`, sem nenhum campo além dos da composição, iguais aos do gestor. */
+function custoFrotaReservado(data: unknown, doGestor: Parameters<typeof composicaoSemValores>[0]): boolean {
+  const corpo = data as Parameters<typeof composicaoSemValores>[0] | undefined;
+  if (!corpo || !Array.isArray(corpo.byType) || !Array.isArray(corpo.lines)) return false;
+  const recebido = { ...corpo, lines: corpo.lines.map(({ reportId: _reportId, ...linha }) => linha) };
+  return isDeepStrictEqual(recebido, composicaoSemValores(doGestor));
+}
+
 /** Cumpre o marcador? (Emenda 2 §2.4). `gestor` é a resposta do gestor na mesma URL (para `igual-ao-gestor`). */
-export function cumpreMarcador(marcador: string, r: Resp, semente: Semente, gestor?: Resp, persistence: "memory" | "prisma" = "memory"): boolean {
+export function cumpreMarcador(marcador: string, r: Resp, semente: Semente, gestor?: Resp, persistence: "memory" | "prisma" = "memory", leValores = true): boolean {
   if (marcador === "custo-frota-exige-prisma") {
     if (persistence === "memory") return r.k === CUSTO_FROTA_SEM_PRISMA;
-    const data = r.j?.data;
-    return r.s === 200 && gestor?.s === 200 && r.text === gestor.text &&
-      Number.isSafeInteger(data?.costCents) && Number.isSafeInteger(data?.unpricedFuelCount) && data.unpricedFuelCount >= 0;
+    // O gestor lê valores sempre; o ator, só com a leitura autorizada — `leValores` vem do catálogo, nunca da resposta.
+    const data = gestor?.j?.data;
+    if (r.s !== 200 || gestor?.s !== 200 || !Number.isSafeInteger(data?.costCents) ||
+      !Number.isSafeInteger(data?.unpricedFuelCount) || data.unpricedFuelCount < 0) return false;
+    return leValores ? r.text === gestor.text : custoFrotaReservado(r.j?.data, data);
   }
   if (!(r.s >= 200 && r.s < 300)) return false;
   if (marcador.startsWith("canario:")) return r.text.includes(marcador.slice("canario:".length));

@@ -749,6 +749,13 @@
       "routeTemplate": "/api/v1/financial-accounts/:financialAccountId/statement",
       "sourceFile": "frontend/src/modules/finance/accounts/account-statement.service.ts",
       "reason": "FinanceiroPage.tsx:88 barra a aba do extrato para quem não tem a tela do Extrato, antes de montar a página que consulta. A RBAC_MATRIX exige a tela do Extrato, e a tela Financeiro sozinha não abre esta leitura."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "GET",
+      "routeTemplate": "/api/v1/financial-entries/reconciliation-policy",
+      "sourceFile": "frontend/src/modules/finance/entries/financial-entries.service.ts",
+      "reason": "FinanceiroPage.tsx:231 só consulta a política com a leitura da Conciliação (readReconciliation); a tela Financeiro sozinha não abre esta leitura e o servidor devolve 403."
     }
   ]
 }

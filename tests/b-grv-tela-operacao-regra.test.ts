@@ -559,7 +559,7 @@ test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta",
     "GET /api/v1/financial-accounts": "finance.accounts,finance.cheques,finance.dashboard,finance.payables,finance.receivables,finance.reconciliation,finance.statement,patios.yardDetail,patios.yards,reports.financialTitles",
     "GET /api/v1/financial-accounts/:financialAccountId": "finance.accounts,finance.cheques,finance.statement",
     "GET /api/v1/financial-accounts/:financialAccountId/statement": "finance.statement",
-    "GET /api/v1/financial-entries/reconciliation-policy": "finance.dashboard,finance.reconciliation",
+    "GET /api/v1/financial-entries/reconciliation-policy": "finance.reconciliation",
     "GET /api/v1/cost-centers": "registry.financialClassifications,reports.financialTitles",
     "GET /api/v1/legacy-archive/summary": "finance.archive,finance.dashboard,tenant.legacyArchive,tenant.legacyArchiveAccessLog,tenant.legacyArchiveMedia",
     "GET /api/v1/legacy-archive/payouts": "finance.payouts,patios.processDetail,patios.yardDetail",
@@ -715,12 +715,11 @@ test("T-AC-LEITURAS · cadastros e relatório de títulos compartilham as leitur
   }
 });
 
-test("T-AC-LEITURAS · oito vínculos e a autorização da projeção do acervo", async () => {
+test("T-AC-LEITURAS · sete vínculos e a autorização da projeção do acervo", async () => {
   const summary = "/api/v1/legacy-archive/summary";
   const detail = "/api/v1/financial-accounts/:financialAccountId";
   const pairs = [
     ["finance.cheques", detail],
-    ["finance.dashboard", "/api/v1/financial-entries/reconciliation-policy"],
     ["finance.dashboard", summary],
     ["reports.financialTitles", "/api/v1/cost-centers"],
     ["reports.financialTitles", "/api/v1/financial-accounts"],
@@ -732,8 +731,8 @@ test("T-AC-LEITURAS · oito vínculos e a autorização da projeção do acervo"
     assert.ok(registro.screensForOperation("GET", path, { routeTemplate: true }).some((screen) => screen.id === id),
       `${id} → ${path}`);
   }
-  // RBAC_MATRIX: o detalhe e o extrato da conta não abrem só com a tela Financeiro.
-  for (const path of [detail, detail + "/statement"]) {
+  // RBAC_MATRIX: o detalhe, o extrato da conta e a política de desfazer conciliação não abrem só com a tela Financeiro.
+  for (const path of [detail, detail + "/statement", "/api/v1/financial-entries/reconciliation-policy"]) {
     assert.ok(!registro.screensForOperation("GET", path, { routeTemplate: true }).some((screen) => screen.id === "finance.dashboard"), path);
   }
 
@@ -753,7 +752,7 @@ test("T-AC-LEITURAS abertas · cada leitura mantém sua ação e os consumidores
   const casos = [
     [accountDetail, "financial_accounts:read", "screen:finance.cheques", ["cheques:read"]],
     [accountDetail + "/statement", "financial_entries:read", "screen:finance.statement", []],
-    ["/api/v1/financial-entries/reconciliation-policy", "financial_entries:read", "screen:finance.dashboard", []],
+    ["/api/v1/financial-entries/reconciliation-policy", "financial_entries:read", "screen:finance.reconciliation", []],
     [account, "financial_accounts:read", "screen:reports.financialTitles", reports],
   ] as const;
   for (const [path, permission, screen, consents] of casos) {

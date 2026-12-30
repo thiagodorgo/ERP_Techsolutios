@@ -165,6 +165,8 @@ export type CollectionMobileAction = {
   readonly preserveAnswerValue?: boolean;
 };
 
+export type CollectionReceiptIdentity = Pick<CollectionMobileAction, "actionId" | "fingerprint"> & { readonly userId: string };
+
 export type UpdateRunData = {
   // Fora da coleta, o sync só confere se a chave já pertence a uma leitura de coleta.
   readonly collectionReceipt?: CollectionMobileAction & { readonly userId: string; readonly checkOnly?: boolean };
@@ -450,6 +452,8 @@ export interface ChecklistRepository {
     relatedEntityId: string,
   ): Promise<readonly ChecklistRun[]>;
   hasCollectionReceipt(tenantId: string, userId: string, actionId: string): Promise<boolean>;
+  /** O resultado já gravado desta MESMA ação de coleta (mesmo ator, vistoria e conteúdo); `null` = ainda não aplicada. */
+  findCollectionReplay(tenantId: string, runId: string, receipt: CollectionReceiptIdentity): Promise<RepositoryRunDetails | null>;
   updateRun(data: UpdateRunData): Promise<RepositoryRunDetails | null>;
   completeRun(
     tenantId: string,
@@ -911,6 +915,12 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
 
   async hasCollectionReceipt(tenantId: string, userId: string, actionId: string): Promise<boolean> {
     return this.collectionReceipts.has(JSON.stringify([tenantId, collectionReceiptKey(userId, actionId)]));
+  }
+
+  async findCollectionReplay(tenantId: string, runId: string, receipt: CollectionReceiptIdentity): Promise<RepositoryRunDetails | null> {
+    const previous = this.collectionReceipts.get(JSON.stringify([tenantId, collectionReceiptKey(receipt.userId, receipt.actionId)]));
+    if (!previous || previous.details.run.id !== runId || previous.fingerprint !== receipt.fingerprint) return null;
+    return { ...structuredClone(previous.details), replayed: true };
   }
 
   async updateRun(data: UpdateRunData): Promise<RepositoryRunDetails | null> {

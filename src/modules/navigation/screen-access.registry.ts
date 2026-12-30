@@ -327,7 +327,6 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
   "patios.yards": [FINANCIAL_ACCOUNT_LIST],
   "finance.dashboard": [
     FINANCIAL_ACCOUNT_LIST,
-    "GET /api/v1/financial-entries/reconciliation-policy",
     ARCHIVE_SUMMARY,
   ],
   "tenant.legacyArchive": [ARCHIVE_SUMMARY],

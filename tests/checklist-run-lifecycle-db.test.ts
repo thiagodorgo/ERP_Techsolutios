@@ -103,8 +103,10 @@ if (!connectionString) {
     const ctx = await bootstrap(connectionString);
     const seed = await seedScenario(ctx);
     try {
-      const run = await createRun(ctx, seed, { role: "collection" });
-      const delivery = await createRun(ctx, seed, { role: "delivery" });
+      // O papel só é gravado na criação com chave do aparelho; sem ela a vistoria nasce sem papel.
+      const run = await createRun(ctx, seed, { role: "collection", clientRunKey: randomUUID() });
+      const delivery = await createRun(ctx, seed, { role: "delivery", clientRunKey: randomUUID() });
+      assert.deepEqual([run.role, delivery.role], ["collection", "delivery"]);
       const write = (runId: string, collectionInstruments: { collectionOdometerKm?: number | null; collectionFuelLevel?: "quarter" }) =>
         ctx.repo.updateRun({ tenantId: seed.tenantId, runId, answers: [], collectionInstruments });
       await assert.rejects(() => write(delivery.id, { collectionOdometerKm: 10 }), /checklist_runs_collection_instruments_role_check/);
