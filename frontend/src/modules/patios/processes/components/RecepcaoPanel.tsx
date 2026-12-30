@@ -5,6 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { KpiStatCard } from "../../../../components/patterns";
 import { Alert, Button, Card, Chip, EmptyState, Modal, Skeleton } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
+import { EVALUATION_PERMISSION } from "../evaluation.logic";
 import { TransitionError, transitionProcess } from "../fsm";
 import { formatDateTime } from "../processes.adapter";
 import { completeInspection, confirmReceptionDocuments, getEntrySuggestion, getInspection, getReceptionDocuments, saveInspection, uploadInspectionPhoto } from "../processes.service";
@@ -51,6 +52,10 @@ import { RegistrarPendencia } from "./RegistrarPendencia";
 
 export type ReceptionTarget = "dados" | "fotos" | "conclusao";
 type LoadedView = NonNullable<InspectionView>;
+
+function canAssessReception(context: ProcessesApiContext): boolean {
+  return Boolean(context.permissions?.includes("impound:inspect") && context.permissions.includes(EVALUATION_PERMISSION));
+}
 
 const errorStatus = (error: unknown): number | undefined => (error instanceof ApiError ? error.status : undefined);
 const errorReason = (error: unknown): string | undefined => (error instanceof ApiError ? error.reason : undefined);
@@ -549,7 +554,7 @@ function ReceptionWindow({
     if (Object.keys(conflictsRef.current).length > 0) return false;
     let mergedOther = false;
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      const patch = draftPatch(savedRef.current, valuesRef.current);
+      const patch = draftPatch(savedRef.current, valuesRef.current, new Date(), canAssessReception(contextRef.current));
       if (Object.keys(patch).length === 0) {
         const clean = dirtyFields(savedRef.current, valuesRef.current).length === 0;
         if (clean) setSave((previous) => (previous.kind === "saving" || previous.kind === "error" ? { kind: "saved", at: new Date() } : previous));
@@ -600,7 +605,7 @@ function ReceptionWindow({
         }
         // Nenhum campo em disputa, inclusive quando a resposta anterior se perdeu depois de gravar: a pessoa não entra em
         // conflito consigo mesma. Segue com a revisão nova.
-        mergedOther = Object.keys(draftPatch(savedRef.current, valuesRef.current)).length > 0;
+        mergedOther = Object.keys(draftPatch(savedRef.current, valuesRef.current, new Date(), canAssessReception(contextRef.current))).length > 0;
       }
     }
     setSave({ kind: "error", message: receptionErrorMessage(undefined, undefined) });
@@ -852,7 +857,7 @@ function ReceptionWindow({
                 onRetry={() => setAppAttempt((count) => count + 1)}
               />
             )}
-            {RECEPTION_FIELDS.map((field) => (
+            {RECEPTION_FIELDS.filter((field) => !field.assessment || canAssessReception(context)).map((field) => (
               <ReceptionFieldRow
                 key={field.key}
                 field={field}
@@ -1037,9 +1042,10 @@ function ReceptionFieldRow({
     "aria-describedby": error ? `${id}-erro` : undefined,
     onBlur: onLeave,
   } as const;
+  const options = field.options ?? (field.key === "signatureStatus" ? SIGNATURE_OPTIONS : undefined);
   const storedLabel =
-    field.key === "signatureStatus"
-      ? SIGNATURE_OPTIONS.find((option) => option.value === stored)?.label
+    options
+      ? options.find((option) => option.value === stored)?.label ?? stored
       : field.key === "inspectedAt" && stored
         ? formatDateTime(stored)
         : stored;
@@ -1053,9 +1059,13 @@ function ReceptionFieldRow({
           </button>
         ) : null}
       </div>
-      {field.key === "signatureStatus" ? (
+      {options ? (
         <select {...shared} onChange={(event) => onChange(event.target.value)}>
-          {SIGNATURE_OPTIONS.map((option) => (
+          {field.assessment ? <option value="">Não informado</option> : null}
+          {field.assessment && value && !options.some((option) => option.value === value)
+            ? <option value={value}>{`Valor anterior: ${value}`}</option>
+            : null}
+          {options.map((option) => (
             <option key={option.value} value={option.value}>
               {option.label}
             </option>
@@ -1065,7 +1075,7 @@ function ReceptionFieldRow({
         <input
           {...shared}
           type={field.key === "inspectedAt" ? "datetime-local" : "text"}
-          inputMode={field.key === "odometerKm" ? "decimal" : undefined}
+          inputMode={field.key === "odometerKm" ? "decimal" : field.inputMode}
           placeholder={field.key === "odometerKm" ? "Ex.: 45210,5" : undefined}
           maxLength={field.maxLength}
           onChange={(event) => onChange(event.target.value)}

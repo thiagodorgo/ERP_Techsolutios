@@ -28,7 +28,6 @@ const settle = async () => {
 };
 
 let calls: { method: string; url: string; body: Record<string, unknown> | null }[] = [];
-let putStatus = 200;
 let version = 3;
 const inspectionBody = (extra: Record<string, unknown>) => ({
   data: {
@@ -51,7 +50,6 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const body = calls.at(-1)?.body;
     return body?.expected_version === version ? json({ data: {} }, 201) : json({ error: { reason: "inspection_version_stale", message: "interno" } }, 409);
   }
-  if (method === "PUT") return putStatus === 200 ? json(inspectionBody(served)) : json({ error: { message: "interno" } }, putStatus);
   return json(inspectionBody(served));
 }) as typeof fetch;
 
@@ -61,7 +59,6 @@ const viewOf = (extra: Record<string, unknown>) => adaptInspectionResponse(inspe
 async function mount(permissions: string[], extra: Record<string, unknown> = ANTIGO) {
   calls = [];
   served = extra;
-  putStatus = 200;
   version = 3;
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
@@ -113,14 +110,15 @@ test("placa usa os códigos S/N/A e o combustível segue a lista decidida, nesta
   assert.equal(sheet.evaluationRows(viewOf({}).inspection)[3]![1], "Não informado");
 });
 
-test("salvar envia só o campo mexido; o valor antigo intocado não viaja", async () => {
+test("rascunho exibe os seis dados no dossiê sem abrir um segundo editor", async () => {
   const view = await mount(["impound:read", "impound:inspect", VIEW]);
-  await click(button(view.container, /Preencher ficha/));
-  await change(field(dom.doc.body, "Placa"), "A");
-  await submit(dom.doc.body);
-  const put = calls.find((call) => call.method === "PUT")!;
-  assert.deepEqual(put.body, { plate_condition: "A", expected_draft_revision: "rev-1" });
-  await view.unmount();
+  try {
+    assert.match(text(view.container), /Ficha de Avaliação.*Quantidade de portas/);
+    assert.equal(all(view.container, "button").length, 0);
+    assert.equal(calls.length, 0);
+  } finally {
+    await view.unmount();
+  }
 });
 
 test("vistoria concluída pede motivo e corrige por versão nova, com a versão vigente", async () => {
@@ -138,18 +136,24 @@ test("vistoria concluída pede motivo e corrige por versão nova, com a versão 
   await view.unmount();
 });
 
-test("limites e conflito: nada fora do intervalo é enviado; o 409 não fecha a janela", async () => {
-  const view = await mount(["impound:read", "impound:inspect", VIEW]);
-  await click(button(view.container, /Preencher ficha/));
-  await change(field(dom.doc.body, "Quantidade de portas"), "100");
-  await submit(dom.doc.body);
-  assert.equal(calls.filter((call) => call.method === "PUT").length, 0);
-  await change(field(dom.doc.body, "Quantidade de portas"), "2");
-  putStatus = 409;
-  await submit(dom.doc.body);
-  assert.match(text(dom.doc.body), /A vistoria mudou/);
-  assert.equal(all(dom.doc.body, "form").length, 1);
-  await view.unmount();
+test("a correção versionada mantém o limite de portas e preserva o valor no conflito", async () => {
+  const view = await mount(["impound:read", "impound:inspect", VIEW], { ...ANTIGO, completedAt: "2026-12-02T12:00:00.000Z" });
+  try {
+    await click(button(view.container, /Corrigir ficha/));
+    await change(all(dom.doc.body, "textarea")[0]!, "Conferido na ficha do veículo");
+    await change(field(dom.doc.body, "Quantidade de portas"), "100");
+    await submit(dom.doc.body);
+    assert.equal(calls.filter((call) => call.method === "POST").length, 0);
+    assert.match(text(dom.doc.body), /Portas: informe um número inteiro de 0 a 99/);
+    await change(field(dom.doc.body, "Quantidade de portas"), "2");
+    version += 1;
+    await submit(dom.doc.body);
+    assert.match(text(dom.doc.body), /A vistoria mudou/);
+    assert.equal(propsOf(field(dom.doc.body, "Quantidade de portas")).value, "2");
+    assert.equal(all(dom.doc.body, "form").length, 1);
+  } finally {
+    await view.unmount();
+  }
 });
 
 test("T-FICHA-03 — versões preservam os seis campos do laudo, inclusive ausência", () => {

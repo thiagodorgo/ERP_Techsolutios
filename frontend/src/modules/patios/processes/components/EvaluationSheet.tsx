@@ -4,78 +4,15 @@ import { useEffect, useState } from "react";
 import { DetailProp } from "../../../../components/patterns";
 import { Alert, Button, Card, Input, Modal, Select, Skeleton } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
-import { correctEvaluationSheet, getInspection, listInspectionVersions, saveInspection } from "../processes.service";
-import type { InspectionAssessmentFields, InspectionData, InspectionView, ProcessesApiContext } from "../processes.types";
+import { correctEvaluationSheet, getInspection, listInspectionVersions } from "../processes.service";
+import type { InspectionView, ProcessesApiContext } from "../processes.types";
 import { CORRECTION_REASON_MIN, CorrectionReasonField } from "./CorrectionReasonField";
+import { EVALUATION_PERMISSION, FUEL_OPTIONS, PLATE_OPTIONS, evaluationChanges, evaluationError, evaluationRows, evaluationValues, type EvaluationField, type EvaluationValues } from "../evaluation.logic";
+
+export { EVALUATION_PERMISSION, FUEL_OPTIONS, PLATE_OPTIONS, evaluationRows } from "../evaluation.logic";
 
 // B-LEG-M02-13b — Ficha de Avaliação do veículo no dossiê (6 campos). Sem a permissão a seção NÃO existe (oculta, não
 // desabilitada); preencher exige `impound:inspect`. O servidor é quem autoriza e valida.
-export const EVALUATION_PERMISSION = "screen:patios:processo:ficha-avaliacao";
-
-/** Lista fechada decidida pelo dono, nesta ordem. */
-export const FUEL_OPTIONS = ["Gasolina", "Álcool (etanol)", "Diesel", "GNV", "Outro"] as const;
-
-export const PLATE_OPTIONS = [
-  { value: "S", label: "Sim" },
-  { value: "N", label: "Não" },
-  { value: "A", label: "Avariado" },
-] as const;
-
-type Key = "door_count" | "manufacture_year" | "plate_condition" | "fuel_type" | "fuel_quantity" | "has_key";
-export type EvaluationValues = Record<Key, string>;
-
-export function evaluationValues(data: InspectionAssessmentFields): EvaluationValues {
-  return {
-    door_count: data.doorCount == null ? "" : String(data.doorCount),
-    manufacture_year: data.manufactureYear == null ? "" : String(data.manufactureYear),
-    plate_condition: data.plateCondition ?? "",
-    fuel_type: data.fuelType ?? "",
-    fuel_quantity: data.fuelQuantity == null ? "" : data.fuelQuantity.replace(".", ","),
-    has_key: data.hasKey == null ? "" : String(data.hasKey),
-  };
-}
-
-/** Só o que a pessoa mexeu. Campo intocado não viaja: valor antigo fora da lista fica byte a byte como está. */
-export function evaluationChanges(before: EvaluationValues, after: EvaluationValues): Record<string, string> {
-  const changes: Record<string, string> = {};
-  for (const key of Object.keys(before) as Key[]) {
-    if (after[key] !== before[key]) changes[key] = after[key].trim();
-  }
-  return changes;
-}
-
-function listed(value: string | null | undefined, options: readonly { readonly value: string; readonly label: string }[]): string {
-  if (!value) return "Não informado";
-  return options.find((option) => option.value === value)?.label ?? `Valor anterior: ${value}`;
-}
-
-const fuelAsOptions = FUEL_OPTIONS.map((label) => ({ value: label, label }));
-
-export function evaluationRows(data: InspectionData): readonly (readonly [string, string])[] {
-  return [
-    ["Quantidade de portas", data.doorCount == null ? "Não informado" : String(data.doorCount)],
-    ["Ano de fabricação", data.manufactureYear == null ? "Não informado" : String(data.manufactureYear)],
-    ["Placa", listed(data.plateCondition, PLATE_OPTIONS)],
-    ["Combustível", listed(data.fuelType, fuelAsOptions)],
-    ["Quantidade de combustível", data.fuelQuantity == null ? "Não informado" : `${data.fuelQuantity.replace(".", ",")} litros`],
-    ["Tem chave", data.hasKey == null ? "Não informado" : data.hasKey ? "Sim" : "Não"],
-  ];
-}
-
-export function evaluationError(values: EvaluationValues, changes: Record<string, string>, currentYear = new Date().getUTCFullYear()): string | null {
-  const doors = values.door_count.trim();
-  if ("door_count" in changes && doors !== "" && !/^\d{1,2}$/.test(doors)) return "Portas: informe um número inteiro de 0 a 99.";
-  const year = values.manufacture_year.trim();
-  if ("manufacture_year" in changes && year !== "" && !(/^\d{4}$/.test(year) && Number(year) >= 1900 && Number(year) <= currentYear + 1)) {
-    return `Ano de fabricação: informe um ano de 1900 a ${currentYear + 1}.`;
-  }
-  const litres = values.fuel_quantity.trim();
-  if ("fuel_quantity" in changes && litres !== "" && !(/^\d+([.,]\d+)?$/.test(litres) && Number(litres.replace(",", ".")) <= 9_999_999.9)) {
-    return "Quantidade de combustível: informe os litros, por exemplo 12,5.";
-  }
-  return null;
-}
-
 function failureMessage(error: unknown): string {
   if (error instanceof ApiError && error.status === 403) return "Você não tem acesso para preencher a ficha.";
   return "Não foi possível salvar a ficha. Confira a conexão e tente de novo.";
@@ -111,9 +48,9 @@ function ScopedEvaluationSheet({
     <Card
       title="Ficha de Avaliação"
       action={
-        canEdit ? (
+        canEdit && completed ? (
           <Button type="button" size="sm" variant="secondary" onClick={() => setOpen(true)}>
-            {completed ? "Corrigir ficha" : "Preencher ficha"}
+            Corrigir ficha
           </Button>
         ) : undefined
       }
@@ -125,11 +62,10 @@ function ScopedEvaluationSheet({
           </DetailProp>
         ))}
       </div>
-      {open ? (
+      {open && canEdit && completed ? (
         <EvaluationDialog
           key={current.inspection.id}
           processId={processId}
-          view={current}
           context={context}
           onClose={() => setOpen(false)}
           onSaved={async () => {
@@ -149,21 +85,18 @@ function ScopedEvaluationSheet({
 
 function EvaluationDialog({
   processId,
-  view,
   context,
   onClose,
   onSaved,
 }: {
   readonly processId: string;
-  readonly view: NonNullable<InspectionView>;
   readonly context: ProcessesApiContext;
   readonly onClose: () => void;
   readonly onSaved: () => void;
 }) {
   const [basis, setBasis] = useState<{
     values: EvaluationValues;
-    expectedVersion: number | null;
-    draftRevision?: string;
+    expectedVersion: number;
   }>();
   const [edits, setEdits] = useState<Partial<EvaluationValues>>({});
   const [attempt, setAttempt] = useState(0);
@@ -173,24 +106,22 @@ function EvaluationDialog({
   const [reason, setReason] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const completed = Boolean(view.inspection.completedAt);
 
   useEffect(() => {
     let active = true;
     async function loadBasis() {
       try {
         // A versão e seus campos vêm da mesma resposta. A versão original ainda pode não estar materializada.
-        const versions = completed ? await listInspectionVersions(context, processId) : null;
-        const expectedVersion = versions?.currentVersion ?? null;
-        const snapshot = versions?.items.find((item) => item.version === expectedVersion);
+        const versions = await listInspectionVersions(context, processId);
+        const expectedVersion = versions.currentVersion;
+        const snapshot = versions.items.find((item) => item.version === expectedVersion);
         const live = snapshot ? null : await getInspection(context, processId);
         const source = snapshot?.laudo ?? live?.inspection;
-        if (!source || (!snapshot && versions && versions.currentVersion !== 1) ||
-            (!snapshot && Boolean(live?.inspection.completedAt) !== completed)) {
+        if (!source || (!snapshot && (versions.currentVersion !== 1 || !live?.inspection.completedAt))) {
           throw new Error("inspection_changed");
         }
         if (!active) return;
-        setBasis({ values: evaluationValues(source), expectedVersion, draftRevision: live?.draftRevision });
+        setBasis({ values: evaluationValues(source), expectedVersion });
         setStale(false);
       } catch {
         if (active) setReadError("Não foi possível carregar a versão da vistoria. Tente novamente.");
@@ -200,11 +131,11 @@ function EvaluationDialog({
     }
     void loadBasis();
     return () => { active = false; };
-  }, [attempt, completed, context, processId]);
+  }, [attempt, context, processId]);
 
   const before = basis?.values;
   const values = before ? { ...before, ...edits } : null;
-  const set = (key: Key) => (event: { readonly target: { readonly value: string } }) => {
+  const set = (key: EvaluationField) => (event: { readonly target: { readonly value: string } }) => {
     const value = event.target.value;
     setEdits((previous) => {
       const next = { ...previous };
@@ -229,7 +160,7 @@ function EvaluationDialog({
       Object.keys(changes).length === 0
         ? "Nada foi alterado na ficha."
         : (evaluationError(values, changes) ??
-          (completed && reason.trim().length < CORRECTION_REASON_MIN ? "Escreva o motivo da correção, com pelo menos 5 caracteres." : null));
+          (reason.trim().length < CORRECTION_REASON_MIN ? "Escreva o motivo da correção, com pelo menos 5 caracteres." : null));
     if (invalid) {
       setError(invalid);
       return;
@@ -237,11 +168,7 @@ function EvaluationDialog({
     setSending(true);
     setError(null);
     try {
-      if (basis.expectedVersion !== null) {
-        await correctEvaluationSheet(context, processId, { reason: reason.trim(), expectedVersion: basis.expectedVersion, changes });
-      } else {
-        await saveInspection(context, processId, changes, basis.draftRevision);
-      }
+      await correctEvaluationSheet(context, processId, { reason: reason.trim(), expectedVersion: basis.expectedVersion, changes });
       onSaved();
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 409) setStale(true);
@@ -254,7 +181,7 @@ function EvaluationDialog({
     value && !known.includes(value) ? <option value={value}>{`Valor anterior: ${value}`}</option> : null;
 
   return (
-    <Modal title={completed ? "Corrigir a Ficha de Avaliação" : "Preencher a Ficha de Avaliação"} open onClose={onClose} size="lg">
+    <Modal title="Corrigir a Ficha de Avaliação" open onClose={onClose} size="lg">
       {reading ? <Skeleton lines={3} /> : null}
       {readError || stale ? (
         <div role="alert" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--space-12)", marginBottom: "var(--space-16)" }}>
@@ -297,9 +224,7 @@ function EvaluationDialog({
             <option value="false">Não</option>
           </Select>
         </fieldset>
-        {completed ? (
-          <CorrectionReasonField id="ficha-motivo" value={reason} onChange={setReason} placeholder="Ex.: ano conferido no documento do veículo" />
-        ) : null}
+        <CorrectionReasonField id="ficha-motivo" value={reason} onChange={setReason} placeholder="Ex.: ano conferido no documento do veículo" />
         {error ? <Alert tone="danger" title="Confira a ficha">{error}</Alert> : null}
         <div className="pat-form-acoes">
           <Button type="button" variant="ghost" onClick={onClose}>
