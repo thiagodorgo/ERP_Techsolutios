@@ -1,0 +1,15 @@
+import type { NfseIssueRequest } from "../../nfse-issuer.port.js";
+import { PrivateNfseAdapter } from "../private/private-nfse.adapter.js";
+import type { PrivateNfseDependencies } from "../private/private-nfse.contract.js";
+
+export class PlugNotasNfseIssuer extends PrivateNfseAdapter {
+  constructor(deps: PrivateNfseDependencies) { super(deps, "PLUGNOTAS"); }
+  protected issueBody(input: NfseIssueRequest, value: string) {
+    const r = input.recipient;
+    return [{ idIntegracao: input.stableKey, prestador: { cpfCnpj: input.issuer.document },
+      tomador: { cpfCnpj: r.documentKey, razaoSocial: r.displayName,
+        endereco: { logradouro: r.street, numero: r.number, bairro: r.neighborhood, codigoCidade: r.ibgeCode, estado: r.state, cep: r.postalCode } },
+      servico: [{ codigo: input.service.municipalServiceCode, discriminacao: input.service.description,
+        valor: { servico: value }, iss: { aliquota: input.service.ratePercent } }] }];
+  }
+}

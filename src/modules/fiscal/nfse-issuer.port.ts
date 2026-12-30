@@ -90,6 +90,10 @@ export type NfsePdfResult = { readonly bytes: Uint8Array };
 export type AssertNfseChannelOpen = () => Promise<void>;
 
 export interface NfseIssuerPort {
+  capabilities?(): import("./providers/private/private-nfse.contract.js").NfseCapabilities;
+  fetchXml?(request: NfsePdfRequest): Promise<NfsePdfResult>;
+  verifyWebhook?(request: import("./providers/private/private-nfse.contract.js").NfseWebhookRequest): Promise<import("./providers/private/private-nfse.contract.js").NfseWebhookResult>;
+  replace?(): Promise<{ readonly kind: "unsupported" }>;
   readonly cancelIdempotent?: boolean;
   issue(request: NfseIssueRequest, nationalDocument?: FiscalDocument, assertChannelOpen?: AssertNfseChannelOpen): Promise<NfseIssueOutcome>;
   lookup(stableKey: string, stamp?: NfseProviderStamp): Promise<NfseLookupResult>;
@@ -110,6 +114,10 @@ export class NfseDispatchClosedError extends Error {
 }
 
 export class ClosedNfseIssuer implements NfseIssuerPort {
+  capabilities() { return { pdf: false, xml: false, cancel: false, replace: false, webhook: false }; }
+  async fetchXml(): Promise<NfsePdfResult> { throw new NfseDispatchClosedError(); }
+  async verifyWebhook(): Promise<{ readonly ok: false }> { return { ok: false }; }
+  async replace(): Promise<{ readonly kind: "unsupported" }> { return { kind: "unsupported" }; }
   async issue(): Promise<NfseIssueOutcome> {
     throw new NfseDispatchClosedError();
   }
