@@ -52,6 +52,10 @@ export class PrismaBillingSource {
     return listHistoricalVehicleBilling(this.client, tenantId, scope, query, this.cutoverDate);
   }
 
+  listHistoricalServices(tenantId: string, scope: EffectiveUserAccessScope, query: Extract<BillingReportQuery, {view:"services"}>) {
+    return listHistoricalVehicleBilling(this.client, tenantId, scope, {...query,view:"vehicles"}, this.cutoverDate, {serviceCatalogId:query.serviceCatalogId});
+  }
+
   async countHistoricalServicesForReview(tenantId: string, scope: EffectiveUserAccessScope, query: Extract<BillingReportQuery, { view: "services" }>) {
     const { from, to, yardId, branchId } = query;
     const report = await listHistoricalVehicleBilling(
@@ -108,7 +112,7 @@ export class PrismaBillingSource {
     const expanded = { ...query, from: `${first.competence}-01` };
     const [current, history] = await Promise.all([
       this.list(tenantId, scope, expanded),
-      expanded.view === "vehicles" ? this.listHistorical(tenantId, scope, expanded) : undefined,
+      expanded.view === "vehicles" ? this.listHistorical(tenantId, scope, expanded) : this.listHistoricalServices(tenantId, scope, expanded),
     ]);
     const seriesFacts = [...current, ...(history?.rows ?? [])].flatMap((row) => row.date
       ? [{ competence: row.date.slice(0, 7), amount: row.amount, currency: row.currency }]

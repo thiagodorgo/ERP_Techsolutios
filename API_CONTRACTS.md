@@ -3840,3 +3840,7 @@ de recebimentos por fora.
 | `adjustmentCents` | inteiro com sinal. Soma dos ajustes, em centavos. |
 | `receivedMarginCents` | inteiro. Margem conciliada com o provedor, em centavos. Zero enquanto em conciliação ou em disputa. |
 | `state` | `reconciling` (em conciliação), `received` (recebida) ou `disputed` (em contestação). |
+
+
+### Histórico nominal de Serviços no faturamento
+A visão por serviço inclui itens pré-virada somente com vínculo nominal único ao catálogo da organização, seleção comprovada, quantidade e valor congelados consistentes e data de pagamento válida anterior à virada. A lista, os totais anteriores à paginação, a série e a exportação usam a mesma leitura. Origem ambígua, incompleta ou promovida sem prova de parcela financeira distinta permanece fora da soma e aparece na contagem de conferência do recorte. Essa contagem também inclui origens sem UUID atribuível, sem imputá-las ao serviço escolhido. Outro UUID comprovado fica fora do recorte escolhido. Não se cria estorno histórico; estornos continuam vindos do livro vivo.

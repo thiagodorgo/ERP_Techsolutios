@@ -18,6 +18,9 @@ import type { BillingVehiclesQuery } from "./billing.validators.js";
 import type { HistoricalBillingRows } from "./billing.types.js";
 
 interface HistoryPair {
+  item_key: string;
+  serviceResolution?: HistoricalServiceResolution;
+  overlap?: boolean;
   source_system: string;
   item_payload: Prisma.JsonValue;
   item_version: string;
@@ -40,7 +43,7 @@ export async function listHistoricalVehicleBilling(
   scope: EffectiveUserAccessScope,
   query: BillingVehiclesQuery,
   cutoverDate: string | undefined,
-  options?: { readonly reviewOnly: true },
+  options?: { readonly reviewOnly?: true; readonly serviceCatalogId?: string },
 ): Promise<HistoricalBillingRows> {
   const result: HistoricalBillingRows = { rows: [], pendingReviewCount: 0 };
   if (cutoverDate && query.from >= cutoverDate && (!query.orderBy || query.orderBy === "payment")) return result;
@@ -56,14 +59,16 @@ export async function listHistoricalVehicleBilling(
 
   // The archive origin key is unique per tenant/table. Use it to locate the vehicle, then
   // validate company and both payload versions before the projection can emit any money.
-  const pairs = await withTenantRls(client, tenantId, (tx) => tx.$queryRaw<HistoryPair[]>`
-    SELECT item.source_system,
+  const pairs = await withTenantRls(client, tenantId, async (tx) => {
+    const pairs = await tx.$queryRaw<HistoryPair[]>`
+    SELECT item.source_system, item.source_key AS item_key,
            jsonb_build_object(
              'vei_id_veic', item.payload->'vei_id_veic', 'vei_empresa', item.payload->'vei_empresa',
              'vei_valunit', item.payload->'vei_valunit', 'vei_valtotal', item.payload->'vei_valtotal',
              'vei_quant_cobrada', item.payload->'vei_quant_cobrada', 'vei_descricao', item.payload->'vei_descricao',
              'vei_tipo_cobranca', item.payload->'vei_tipo_cobranca', 'vei_apagado', item.payload->'vei_apagado',
-             'vei_selecionado', item.payload->'vei_selecionado'
+             'vei_selecionado', item.payload->'vei_selecionado',
+              'vei_item', item.payload->'vei_item', 'vei_id_planilha_setor', item.payload->'vei_id_planilha_setor'
            ) AS item_payload,
            item.payload_schema_version AS item_version, item.record_class AS item_class, item.period_state AS item_period,
            vehicle.id AS vehicle_id,
@@ -104,7 +109,72 @@ export async function listHistoricalVehicleBilling(
       )
       ${yardScope} ${branchScope}
     ORDER BY item.source_key
-  `);
+  `;
+    if (options?.serviceCatalogId && pairs.length) {
+      const itemOf = (pair: HistoryPair) => ({
+        source_table: "veiculos_itens", source_key: pair.item_key,
+        payload_schema_version: pair.item_version, payload: pair.item_payload,
+      });
+      const refs = pairs.flatMap(pair => {
+        const origin = historicalServiceReferences(itemOf(pair));
+        return origin ? [origin] : [];
+      });
+      const systems = [...new Set(pairs.map(pair => pair.source_system))];
+      const records = await tx.historicalRecord.findMany({
+        where: { tenant_id: tenantId, source_system: { in: systems }, OR: [
+          { source_table: "itens_planilha_setor", source_key: { in: refs.map(ref => ref.sector.archivedKey) } },
+          { source_table: "itens_planilha", source_key: { in: refs.map(ref => ref.catalog.archivedKey) } },
+        ] },
+        select: { ...serviceArchiveSelect, source_system: true },
+      });
+      const maps = await tx.legacyRecordMap.findMany({
+        where: { tenant_id: tenantId, source_system: { in: systems }, OR: [
+          { source_table: "itens_planilha", target_model: "ServiceCatalog", source_key: { in: refs.map(ref => ref.catalog.key) } },
+          { source_table: "veiculos", target_model: { in: ["ImpoundProcess", "WorkOrder"] },
+            source_key: { in: pairs.map(pair => String(historicalPayload(pair.vehicle_payload).ve_id ?? "")) } },
+        ] },
+        select: { tenant_id: true, source_system: true, source_table: true, source_key: true,
+          target_model: true, target_id: true, relation_type: true },
+      });
+      const targets = await tx.serviceCatalog.findMany({
+        where: { tenant_id: tenantId, id: { in: maps.filter(map => map.target_model === "ServiceCatalog").map(map => map.target_id) } },
+        select: { id: true },
+      });
+      const targetIds = new Set(targets.map(target => target.id));
+      const key = (...parts: string[]) => JSON.stringify(parts);
+      const recordsByOrigin = new Map<string, typeof records>();
+      for (const record of records) {
+        const origin = key(record.source_system, record.source_table, record.source_key);
+        const group = recordsByOrigin.get(origin) ?? [];
+        group.push(record);
+        recordsByOrigin.set(origin, group);
+      }
+      const mapsByOrigin = new Map<string, typeof maps>();
+      const promoted = new Set<string>();
+      for (const map of maps) {
+        const origin = key(map.source_system, map.source_table, map.source_key);
+        const group = mapsByOrigin.get(origin) ?? [];
+        group.push(map);
+        mapsByOrigin.set(origin, group);
+        if (map.source_table === "veiculos") promoted.add(origin);
+      }
+      for (const pair of pairs) {
+        const origin = historicalServiceReferences(itemOf(pair));
+        const sectorKey = origin?.sector.archivedKey ?? "";
+        const catalogKey = origin?.catalog.archivedKey ?? "";
+        const result = resolveHistoricalServiceMap({ tenant_id: tenantId, source_system: pair.source_system }, {
+          item: itemOf(pair),
+          sectors: recordsByOrigin.get(key(pair.source_system, "itens_planilha_setor", sectorKey)) ?? [],
+          catalogs: recordsByOrigin.get(key(pair.source_system, "itens_planilha", catalogKey)) ?? [],
+        }, mapsByOrigin.get(key(pair.source_system, "itens_planilha", origin?.catalog.key ?? "")) ?? []);
+        pair.serviceResolution = result.kind === "resolved" && !targetIds.has(result.serviceId)
+          ? { kind: "pending_review", reason: "target_missing" } : result;
+        // Sem identidade financeira que prove a parcela distinta, a promoção fica na espera.
+        pair.overlap = promoted.has(key(pair.source_system, "veiculos", String(historicalPayload(pair.vehicle_payload).ve_id)));
+      }
+    }
+    return pairs;
+  }, { isolationLevel: "RepeatableRead" });
   for (const pair of pairs) {
     if (!canAccessRequiredYard(scope, pair.yard_id)) continue;
     const car = historicalPayload(pair.vehicle_payload);
@@ -113,6 +183,16 @@ export async function listHistoricalVehicleBilling(
     if (cutoverDate && paidDate && paidDate >= cutoverDate) continue;
     if (date && (date < query.from || date > query.to)) continue;
 
+    if (options?.serviceCatalogId) {
+      // O relatório legado seleciona apenas S. Não atribuir pendência de UUID conhecido a outro serviço.
+      if (historicalPayload(pair.item_payload).vei_selecionado === "N") { result.pendingReviewCount++; continue; }
+      const resolved = pair.serviceResolution;
+      if (resolved?.kind === "resolved" && resolved.serviceId !== options.serviceCatalogId) continue;
+      if (resolved?.kind !== "resolved" || pair.overlap || pair.item_class === "promoted_to_work" || pair.vehicle_class === "promoted_to_work") {
+        result.pendingReviewCount++;
+        continue;
+      }
+    }
     const projection = projectHistoricalBillingRecord({
       sourceSystem: pair.source_system, sourceTable: "veiculos_itens", schemaVersion: pair.item_version,
       recordClass: pair.item_class, periodState: pair.item_period, payload: pair.item_payload,
@@ -148,6 +228,10 @@ export async function listHistoricalVehicleBilling(
       enteredAt: legacyCivilDate(car.ve_data_entrada) ?? undefined, exitedAt: legacyCivilDate(car.ve_data_saida) ?? undefined,
       date, paymentDate: projection.paymentDate, description: projection.description, chargeType: projection.chargeType,
       quantity: projection.quantity, unitAmount: projection.unitAmount, selected: projection.selected,
+      ...(options?.serviceCatalogId ? {
+        serviceCatalogId: options.serviceCatalogId, eventKind: "receipt" as const,
+        serviceQuantityFact: {chargeId: JSON.stringify([pair.source_system,pair.item_key]),receiptId: JSON.stringify([pair.vehicle_id,projection.paymentDate])},
+      } : {}),
     });
   }
   return result;
