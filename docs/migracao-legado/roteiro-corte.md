@@ -25,16 +25,23 @@ Inventário inicial de F10b. Cada integração deve observar a política de vira
 |---|---|---|
 | `/impound-processes/:processId/charges/settle` | [charge.service.ts](../../src/modules/charging/charge.service.ts), `settle`, com a unidade de quitação de [charge-prisma.repository.ts](../../src/modules/charging/charge-prisma.repository.ts) | Consulta a política antes das travas financeiras. T-10B-EST-W prova recusa antes dos efeitos e operação normal após abertura. |
 | `/impound-processes/:processId/settlement-receipt/:id/reverse` | [charge.settlement-reversal.ts](../../src/modules/charging/charge.settlement-reversal.ts), estorno no executor da quitação | Consulta a política nos estornos manuais antes de travar período e vaga. T-10B-EST-REV cobre bloqueio e replay. |
-| `/legacy-import/run` | [import-batch.runner.ts](../../src/modules/legacy-import/import-batch.runner.ts), `LegacyImportBatchRunner.run`; passadas e fecho do lote sob lease | Pendente. Provar observância em cada unidade persistente, inclusive na retomada e nas projeções, antes dos efeitos do lote. |
-| `/impound-processes/:processId/online-payment` e reemissão | [impound-payment-prisma.repository.ts](../../src/modules/impound-payments/impound-payment-prisma.repository.ts), onde a criação grava intenção e livro e arma o despacho | Pendente. Provar que a recusa preserva intenção, livros e fila. |
-| `runPatioChargeDispatch` | [patio-charge.dispatch.ts](../../src/modules/impound-payments/patio-charge.dispatch.ts), posse do item, chamada ao provedor e confirmação | Pendente. Provar ausência de nova chamada externa durante o bloqueio e reconciliação de uma chamada que já estava em curso. |
-| `applyOnlinePayment`, acionada pela fila de notificações do provedor | [impound-payment.online-apply.ts](../../src/modules/impound-payments/impound-payment.online-apply.ts), gravação financeira em `runner.run`; o fluxo lê o calendário antes do executor que trava períodos e processo | Pendente. Provar que a notificação continua recuperável e que o bloqueio precede baixa, crédito, estorno ou ajuste. Conferir também as entradas de reconsulta e de aplicação da retenção. |
-| `/impound-processes/:processId/release/consume` | [release-prisma.repository.ts](../../src/modules/release/release-prisma.repository.ts), `consumeReleaseAtomic` sob os locks da liberação e do processo | Pendente. Provar estado intacto de liberação, processo, vaga, custódia e cobrança. Conferir demais vias de retirada no censo final. |
-| `/impound-processes/:processId/charges/:chargeId/nfse` | [fiscal-document-prisma.repository.ts](../../src/modules/fiscal/fiscal-document-prisma.repository.ts), `executeIssue` e reserva do documento | Pendente. Provar ausência de documento ou mensagem nova; incluir cancelamento e documento manual no censo final. |
-| `createNationalNfseDispatchJobHandler` | [national-nfse-dispatch.job.ts](../../src/modules/fiscal/national-nfse-dispatch.job.ts), despacho fiscal em fila | Pendente. Conferir emissão, cancelamento e atualização, e provar que efeitos iniciados podem ser retomados sem duplicação. |
-| `createChargingAccrueDailyJobHandler` | [charge.jobs.ts](../../src/modules/charging/charge.jobs.ts), rotina que aciona a apropriação de diárias | Pendente. Provar ausência de novo lançamento enquanto a virada bloqueia escrita. |
+| `/legacy-import/run` | [import-batch.runner.ts](../../src/modules/legacy-import/import-batch.runner.ts), `LegacyImportBatchRunner.run`; passadas e fecho do lote sob lease | Coberta. `assertCutoverLoad` compara organização, lote, versões, fase e dreno na transação de cada unidade. Prova em `legacy-cutover-edges`. |
+| `/impound-processes/:processId/online-payment` e reemissão | [impound-payment-prisma.repository.ts](../../src/modules/impound-payments/impound-payment-prisma.repository.ts), onde a criação grava intenção e livro e arma o despacho | A guarda central de `/api/v1` ([cutover-work.ts](../../src/modules/legacy-import/cutover-work.ts)) recusa com 409 antes do serviço, sem intenção, livro ou fila. Prova em `legacy-cutover-edges`. |
+| `runPatioChargeDispatch` | [patio-charge.dispatch.ts](../../src/modules/impound-payments/patio-charge.dispatch.ts), posse do item, chamada ao provedor e confirmação | Coberta. Congelada, a fila não reserva, não gasta tentativa e não confirma a posse; o envio guarda recibo de dreno até o resultado ser conhecido. Prova em `legacy-cutover-dispatch`. |
+| `applyOnlinePayment`, acionada pela fila de notificações do provedor | [impound-payment.online-apply.ts](../../src/modules/impound-payments/impound-payment.online-apply.ts), gravação financeira em `runner.run`; o fluxo lê o calendário antes do executor que trava períodos e processo | Coberta. O aviso verificado fica na caixa durável e a unidade financeira recusa a baixa antes de qualquer trava ou gravação; a reconsulta aplica depois da abertura. Prova em `n9-onlbaixa`. |
+| `/impound-processes/:processId/release/consume` | [release-prisma.repository.ts](../../src/modules/release/release-prisma.repository.ts), `consumeReleaseAtomic` sob os locks da liberação e do processo | A guarda central de `/api/v1` ([cutover-work.ts](../../src/modules/legacy-import/cutover-work.ts)) recusa com 409 antes do serviço. Os portais públicos passam pela mesma admissão, com prova em `legacy-cutover-portals`. |
+| `/impound-processes/:processId/charges/:chargeId/nfse` | [fiscal-document-prisma.repository.ts](../../src/modules/fiscal/fiscal-document-prisma.repository.ts), `executeIssue` e reserva do documento | A guarda central de `/api/v1` ([cutover-work.ts](../../src/modules/legacy-import/cutover-work.ts)) recusa com 409 antes do serviço. Cancelamento e documento manual usam o mesmo prefixo. |
+| `createNationalNfseDispatchJobHandler` | [national-nfse-dispatch.job.ts](../../src/modules/fiscal/national-nfse-dispatch.job.ts), despacho fiscal em fila | Coberta. O executor de filas pede admissão antes de reservar a tarefa, e o despacho municipal guarda recibo de dreno enquanto o resultado é incerto. Prova em `legacy-cutover-edges`. |
+| `createChargingAccrueDailyJobHandler` | [charge.jobs.ts](../../src/modules/charging/charge.jobs.ts), rotina que aciona a apropriação de diárias | Coberta. A apropriação pede admissão por organização antes da fatia de lançamentos ([charge.accrual.service.ts](../../src/modules/charging/charge.accrual.service.ts)). |
 
-Revalidar as entradas HTTP, jobs e importadores com o montador, incluindo o executor, a ordem de locks e a prova de recusa antes de efeitos para cada via. Manter a abertura bloqueada até confirmar a cobertura da trava e as provas de volta no mesmo executor.
+Entradas públicas fora de `/api/v1` também passam pela admissão: portal do
+proprietário, portal da autoridade, link do leiloeiro e emissão de CT-e. Com a
+organização congelada, os portais respondem 503 com texto neutro, sem revelar a
+virada nem a validade da sessão. A consulta continua disponível.
+
+A guarda `legacy-cutover-boundaries` falha quando uma rota, tarefa ou envio novo
+entra sem classificação. Antes do corte, rode essa guarda e as provas de banco da
+virada no commit exato que será usado e repita a conferência se ele mudar.
 
 ## Conferência financeira da abertura
 
@@ -47,6 +54,7 @@ ao corte em análise. Corrija a pendência na origem e repita a conferência
 do conjunto de provas. Um parecer favorável ainda exige os demais portões,
 o voto da junta e a ordem do dono.
 
-O comando desta versão usa o repositório sem o leitor financeiro. Na etapa
-`opening`, a simulação por essa entrada fica bloqueada até a integração.
-A conferência de um pacote ou recibo isolado não libera a escrita.
+O comando `cutover.sh` não abre a escrita. Sem o leitor financeiro ligado na
+composição, a etapa `opening` e a transição de abertura ficam bloqueadas com
+`financial_gate_blocked`. A conferência de um pacote ou recibo isolado também não
+libera a escrita.

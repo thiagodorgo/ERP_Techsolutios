@@ -16,7 +16,7 @@ da abertura depende também da referência do ensaio confirmada pela fonte.
 1. `POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/execute-before-open`
    exige sessão com papel **plataforma** e permissão `platform:legacy-import:run`.
 2. O servidor confere se o lote é o corrente e se está congelado antes da abertura.
-   A execução só prossegue com a sequência de aprovações
+   A execução só prossegue com a sequência
    de aprovações completa (`REQUESTED → PLATFORM_APPROVED → GROUP_APPROVED
    [→ FINANCE_APPROVED se houver dinheiro/fiscal] → PREOPEN_READY`) e revalidação na
    mesma transação. Sem fonte de revalidação o servidor responde `409 legacy_rollback_not_approved`.
@@ -61,8 +61,28 @@ com `clientActionId`, `reasonCode` e `reasonNote` por ato.
 4. `finalize-after-open` exige conciliação nova e verde da própria captura,
    todos os destinos confirmados e prova de reativação com contagem e digest iguais.
 
-Sem fontes operacionais de alçada, dreno, fatos, destino ou conciliação, a
-composição de produção responde 503 para os quatro atos.
+### Fontes usadas pelo ERP
+
+- A alçada vem dos vínculos vigentes: Plataforma, Financeiro e gestor do grupo.
+  Plataforma e gestor precisam ser pessoas diferentes, com identidade vinculada
+  ao usuário. Usuário sem identidade vinculada não carimba. Cada carimbo é relido
+  no banco a cada ato e perde o valor se a pessoa perder a alçada.
+- A captura lê entradas, saídas, recebimentos, lançamentos e documentos fiscais
+  criados a partir de T0. O que veio do legado e o que foi desfeito fica fora.
+- O dreno exige `LEGACY_M14_ROLLBACK_MAX_WORK_SECONDS` (60 a 86400) e nenhum
+  envio reservado a provedor. Sem o valor definido, o dreno não se comprova.
+- O destino `KEEP_ERP_CONFIRMED` se confirma pelo próprio registro. `REENTER_OLD`
+  depende de prova do sistema antigo.
+
+Três provas chegam por porta e ainda não têm fonte ligada: a confirmação do
+responsável técnico, o relançamento no sistema antigo e a conciliação depois da
+captura. Sem a prova, o ato é recusado.
+
+## Pela tela
+
+A tela da volta mostra os próximos passos que o servidor liberou para a pessoa
+conectada. O destino de cada registro se confirma no detalhe da linha pendente.
+Sem volta em curso, quem tem alçada vê "Solicitar volta".
 
 ## Avisos que chegaram fechado
 
