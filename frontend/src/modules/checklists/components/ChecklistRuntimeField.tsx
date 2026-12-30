@@ -125,6 +125,7 @@ export function ChecklistRuntimeField({
       return (
         <Select
           label={component.label}
+          aria-label={component.label}
           aria-required={component.required}
           value={selected}
           disabled={disabled}

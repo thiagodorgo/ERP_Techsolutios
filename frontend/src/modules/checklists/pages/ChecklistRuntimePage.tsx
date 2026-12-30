@@ -242,7 +242,9 @@ export function ChecklistRuntimePage() {
     .filter(([componentId, value]) => !Object.is(savedAnswers.current[componentId], value))
     .map(([componentId, value]) => ({ componentId, value: value ?? null, metadata: {} })) : [];
   const locked = lock !== null || gate !== null || (yardExit && (!canUpdate || !yardProof || pendingExitAcknowledgement));
-  const progress = schema ? calculateChecklistRuntimeProgress(schema, answers, attachments, markers) : null;
+  const progress = schema && !yardExit
+    ? calculateChecklistRuntimeProgress(schema, answers, attachments, markers)
+    : null;
 
   async function handleSave(): Promise<boolean> {
     if (!context || !run || (yardExit && locked)) return false;
@@ -467,7 +469,7 @@ export function ChecklistRuntimePage() {
   const header = (
     <PageHeader
       kicker="Operação"
-      title={schema?.name ?? "Executar checklist"}
+      title={yardExit ? "Vistoria de saída" : schema?.name ?? "Executar checklist"}
       subtitle={yardExit ? "Confira o veículo e registre as condições da retirada." : "Execução web de checklists publicados da organização."}
       actions={
         <Button type="button" variant="secondary" onClick={() => navigate(yardExit && run.relatedEntityId

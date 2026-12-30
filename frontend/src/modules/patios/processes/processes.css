@@ -1,0 +1,34 @@
+@media (min-width: 924px) {
+  .yard-exit-inspection__comparison .pat-kpi-row--auto {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.yard-exit-inspection__comparison .pat-ab-detail-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.yard-exit-inspection__comparison .pat-ab-detail-col {
+  display: contents;
+}
+
+.yard-exit-inspection__comparison .pat-ab-table td strong {
+  font-weight: normal;
+}
+
+@media (max-width: 760px) {
+  .yard-exit-inspection__comparison .pat-ab-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media screen {
+  .dossie-ficha [role="dialog"]:has([data-exit-folha="autorizacao-transporte"]) {
+    min-width: min(100%, 54rem);
+  }
+
+  .dossie-ficha [data-exit-print-sheet]:has(> [data-exit-folha="autorizacao-transporte"]) {
+    max-width: min(100%, calc((100dvh - 10rem) * 0.707));
+    margin-inline: auto;
+  }
+}

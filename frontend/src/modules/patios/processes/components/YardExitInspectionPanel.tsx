@@ -9,6 +9,7 @@ import { getChecklistRunStatusLabel, yardExitInspectionAction } from "../process
 import { createYardExitChecklistRun } from "../processes.service";
 import type { ChecklistRunSummaryItem, ProcessesApiContext } from "../processes.types";
 import { YardExitComparisonPanel } from "./YardExitComparisonPanel";
+import "../processes.css";
 
 type Props = {
   readonly processId: string;
@@ -86,7 +87,11 @@ function ProcessYardExitInspection({ context, processId, runs, read, denied, err
           />
         )}
       </Card>
-      {!refused ? <YardExitComparisonPanel processId={processId} context={context} exitRequired={exitRequired} runs={runs} /> : null}
+      {!refused ? (
+        <div className="yard-exit-inspection__comparison">
+          <YardExitComparisonPanel processId={processId} context={context} exitRequired={exitRequired} runs={runs} />
+        </div>
+      ) : null}
     </>
   );
 }
