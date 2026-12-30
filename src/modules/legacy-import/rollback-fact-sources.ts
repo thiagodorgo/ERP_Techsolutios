@@ -1,6 +1,14 @@
-import type { Prisma } from "@prisma/client";
+import type { LegacyReconciliationResult, Prisma } from "@prisma/client";
 
-import type { AfterOpenFact } from "./rollback.service.js";
+import { legacyReconciliationIntegrity } from "./reconciliation.engine.js";
+import { getLegacyReconciliationDimensions } from "./reconciliation.repository.js";
+import type { LegacyReconciliationReport } from "./reconciliation.types.js";
+import {
+  planAfterOpenCapture,
+  type AfterOpenFact,
+  type AfterOpenReconciliation,
+  type RollbackCapture,
+} from "./rollback.service.js";
 import type { ResolveAfterOpenRollbackSources } from "./rollback-prisma.repository.js";
 import { readConfirmedImpoundDispatches } from "./rollback-dispatch-prisma.js";
 
@@ -89,13 +97,111 @@ export async function readAfterOpenFacts(tx: FactTx, tenantId: string, t0: strin
   return [...facts, ...dispatches];
 }
 
-/** Resolução de fontes para o serviço Prisma da volta. Leitura de fatos é real;
- * alçada viva, reentrada e reconciliação permanecem fail-closed até a infra de
- * autoridade do M14-10 / M14-11 ser ligada (não se inventa regra de negócio). */
+/** Reconstrói um `LegacyReconciliationReport` íntegro e `ready` a partir das
+ * linhas persistidas de `legacy_reconciliation_result` (a fonte REAL que o
+ * plano manda). Só devolve relatório quando a versão tem todas as dimensões,
+ * todas no mesmo digest, status `ready` e a integridade recalculada bate.
+ * Retorna `undefined` para qualquer relatório incompleto, bloqueado ou
+ * adulterado — a recusa vira `legacy_rollback_reconciliation_pending`. */
+function rebuildReadyReport(
+  rows: readonly LegacyReconciliationResult[], batchId: string,
+): LegacyReconciliationReport | undefined {
+  if (rows.length === 0) return undefined;
+  const first = rows[0]!;
+  const dimensions = getLegacyReconciliationDimensions(first.report_version);
+  if (!dimensions) return undefined;
+  const sameDigest = rows.every((row) => row.integrity_sha256 === first.integrity_sha256);
+  const complete = dimensions.length === rows.length && dimensions.every((dimension) =>
+    rows.some((row) => row.dimension === dimension));
+  if (!sameDigest || !complete) return undefined;
+  if (!rows.every((row) => row.status === "ready" || row.status === "ok")) return undefined;
+
+  const dataByDimension = Object.fromEntries(rows.map((row) => {
+    const result = row.result as { data?: unknown } | null;
+    return [row.dimension, result?.data];
+  }));
+  const unsigned: Record<string, unknown> = {
+    version: first.report_version,
+    batchId,
+    status: "ready",
+    ...(Object.fromEntries(dimensions.map((dimension) => [dimension, dataByDimension[dimension]]))),
+    blockers: [],
+  };
+  if (legacyReconciliationIntegrity(unsigned) !== first.integrity_sha256) return undefined;
+  return { ...unsigned, integritySha256: first.integrity_sha256 } as unknown as LegacyReconciliationReport;
+}
+
+/** Leitura REAL da conciliação + reativação para a finalização pós-abertura. A
+ * reativação relê os fatos desde T0 na mesma unidade RLS e recalcula a captura:
+ * contar/digest idênticos ao da captura guardada provam que nenhum fato foi
+ * perdido entre a captura e a finalização (`sameReactivation`). */
+async function readRealAfterOpenReconciliation(
+  tx: FactTx, scope: { readonly tenantId: string; readonly importBatchId: string; readonly rollbackId: string },
+  capture: RollbackCapture,
+): Promise<AfterOpenReconciliation | undefined> {
+  const rows = await tx.legacyReconciliationResult.findMany({
+    where: { tenant_id: scope.tenantId, import_batch_id: scope.importBatchId },
+    orderBy: [{ report_version: "asc" }, { dimension: "asc" }],
+  });
+  if (rows.length === 0) return undefined;
+
+  // Uma versão completa e pronta basta; agrupamos para não misturar versões.
+  const byVersion = new Map<string, LegacyReconciliationResult[]>();
+  for (const row of rows) {
+    const group = byVersion.get(row.report_version);
+    if (group) group.push(row);
+    else byVersion.set(row.report_version, [row]);
+  }
+  let report: LegacyReconciliationReport | undefined;
+  let measuredAt: Date | undefined;
+  for (const [, group] of [...byVersion.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const ready = rebuildReadyReport(group, scope.importBatchId);
+    if (ready) {
+      report = ready;
+      measuredAt = new Date(group.reduce((latest, row) => row.updated_at > latest ? row.updated_at : latest, group[0]!.updated_at));
+      break;
+    }
+  }
+  if (!report || !measuredAt) return undefined;
+
+  const [state] = await tx.$queryRaw<Array<{ t0: string | null }>>`
+    SELECT t0 FROM public.legacy_cutover_states WHERE tenant_id = ${scope.tenantId}::uuid AND is_current`;
+  const t0 = state?.t0;
+  if (!t0) return undefined;
+
+  try {
+    const reactivated = planAfterOpenCapture(scope, t0, await readAfterOpenFacts(tx, scope.tenantId, t0));
+    return {
+      tenantId: scope.tenantId,
+      importBatchId: scope.importBatchId,
+      rollbackId: scope.rollbackId,
+      captureDigest: capture.captureDigest,
+      reportRef: report.integritySha256,
+      report,
+      measuredAt,
+      reactivation: {
+        before: { count: capture.factRefs.length, digest: capture.captureDigest },
+        after: { count: reactivated.factRefs.length, digest: reactivated.captureDigest },
+      },
+    };
+  } catch {
+    // Reativação divergente (fato novo/sumido ou horário desconhecido) mantém a
+    // finalização bloqueada — não vira erro 500.
+    return undefined;
+  }
+}
+
+/** Resolução de fontes para o serviço Prisma da volta. A leitura de fatos e a
+ * conciliação são REAIS (leem o banco). A revalidação da alçada viva e a
+ * confirmação técnica de reentrada permanecem fail-closed: a fonte durável
+ * dessas autoridades (marca viva do grupo + papel corrente dos carimbadores +
+ * confirmação do responsável técnico) pertence à infraestrutura de autoridade
+ * do M14-10/M14-11 ainda não ligada; enquanto isso a rota responde com motivos
+ * explícitos (`legacy_rollback_not_approved`), nunca com aprovação. */
 export const resolvePrismaAfterOpenFacts: ResolveAfterOpenRollbackSources = (tx, scope) => ({
   readFacts: (t0) => readCustodyPaymentFiscalFacts(tx, scope.tenantId, t0),
   verifyDrain: async () => true,
   revalidateApprovals: async () => false,
   verifyReentry: async () => false,
-  readReconciliation: async () => undefined,
+  readReconciliation: (capture) => readRealAfterOpenReconciliation(tx, scope, capture),
 });

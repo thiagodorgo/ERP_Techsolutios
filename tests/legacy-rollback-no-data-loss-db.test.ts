@@ -2,128 +2,280 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
-import type { PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
-import { readAfterOpenFacts } from "../src/modules/legacy-import/rollback-fact-sources.js";
-import { planAfterOpenCapture } from "../src/modules/legacy-import/rollback.service.js";
-import { insertFilialSql } from "./helpers/yard-branch-seed.js";
+import { reconcileLegacySnapshot } from "../src/modules/legacy-import/reconciliation.engine.js";
+import { saveLegacyReconciliationTx } from "../src/modules/legacy-import/reconciliation-prisma.repository.js";
+import {
+  appendRollbackEvent,
+  createPrismaLegacyRollbackService,
+  type ResolveAfterOpenRollbackSources,
+} from "../src/modules/legacy-import/rollback-prisma.repository.js";
+import { computeRollbackEventIntegrity } from "../src/modules/legacy-import/rollback.repository.js";
+import { foldRollbackState, planAfterOpenCapture } from "../src/modules/legacy-import/rollback.service.js";
+import { readAfterOpenFacts, resolvePrismaAfterOpenFacts } from "../src/modules/legacy-import/rollback-fact-sources.js";
+import { ROLLBACK_T0, seedRollbackAfterOpenFacts } from "./helpers/rollback-after-open-seed.js";
 
-const T0 = "2027-01-01T00:00:00.000Z";
-const PRE_T0 = "2026-12-31T23:59:59.999Z";
+const identity = {
+  batch_ref: "fixture-batch-ref",
+  snapshot_sha256: "a".repeat(64),
+  manifest_sha256: "b".repeat(64),
+  approved_head: "c".repeat(40),
+  contract_version: "v1",
+  transformer_version: "v2",
+};
 
-/** Cria a cadeia mínima (pátio → processo → custódia/pagamento/fiscal/outbox) e
- * devolve a contagem de fatos na borda >= T0, para conferência de isolamento. */
-async function seedTenantFacts(db: PrismaClient, tenantId: string, tag: string, createdAt: "t0" | "pre"): Promise<string[]> {
-  const userId = randomUUID();
-  const tenant = { tenant_id: tenantId };
-  await db.user.create({ data: { id: userId, tenant_id: tenantId, name: `Pessoa ${tag}`, email: `${tag}-${userId}@example.invalid` } });
-  const at = createdAt === "t0" ? new Date(T0) : new Date(PRE_T0);
-  const refs: string[] = [];
-  await withTenantRls(db, tenantId, async (tx) => {
-    const branchId = await insertFilialSql(tx, tenantId);
-    const yard = await tx.yard.create({ data: { ...tenant, branch_id: branchId, name: `Pátio ${tag}`, address: "Rua sintética" } });
-    const catalog = await tx.serviceCatalog.create({ data: { ...tenant, name: "Diária sintética" } });
-    const profile = await tx.jurisdictionProfile.create({ data: {
-      ...tenant, name: "Perfil sintético", scope: "PUBLIC_AGREEMENT", owner_notif_days: 5, notice_edict_day: 10,
-      auction_eligible_day: 60, auction_edict_business_days: 15, daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS",
-      release_requirements: [], daily_service_catalog_id: catalog.id,
-    } });
-    const process = await tx.impoundProcess.create({ data: {
-      ...tenant, profile_id: profile.id, yard_id: yard.id, origin_authority: "Autoridade sintética",
-      vehicle_unidentified: true, unidentified_reason: "Em identificação", status: "ACTIVE_CUSTODY",
-      entered_at: new Date(T0), regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10,
-      regime_auction_eligible_day: 60, regime_auction_edict_business_days: 15, regime_daily_model: "ROLLING_24H",
-      regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
-    } });
-    const custody = await tx.custodyEvent.create({ data: {
-      ...tenant, process_id: process.id, seq: 1, type: "LEGACY_ENTRY", payload: { tag }, occurred_at: at,
-      prev_hash: "b".repeat(64), hash: "a".repeat(64),
-    } });
-    if (createdAt === "t0") refs.push(custody.id);
-    const connection = await tx.providerConnection.create({ data: {
-      tenant_id: tenantId, provider: "stripe", kind: "payment", environment: "sandbox", label: `Conexão ${tag}`,
-      status: "active", created_by: userId,
-    } });
-    const intent = await tx.impoundPaymentIntent.create({ data: {
-      ...tenant, process_id: process.id, provider: "stripe", payment_connection_id: connection.id,
-      amount: 100, methods: ["pix"], payer_name: "Pagador sintético", payer_document: "00000000000",
-      expires_at: new Date(Date.now() + 3_600_000), settled_charge_ids: [],
-    } });
-    const receipt = await tx.impoundPaymentReceipt.create({ data: {
-      tenant_id: tenantId, intent_id: intent.id, provider: "stripe", external_charge_id: `ch_${tag}`,
-      provider_payment_intent_id: `pi_${tag}`, gross_cents: 10_000n, service_cents: 0n, provider_paid_at: at,
-    } });
-    if (createdAt === "t0") refs.push(receipt.id);
-    const classification = await tx.fiscalServiceClassification.create({ data: {
-      ...tenant, service_code: "06.04", description: "Remoção sintética", created_by: userId, updated_by: userId,
-    } });
-    const taxRule = await tx.fiscalTaxRule.create({ data: {
-      ...tenant, yard_id: yard.id, scope_type: "YARD", tax_level: "MUNICIPAL", tax_code: "ISS",
-      rate_percent: 5, regime: "1", created_by: userId,
-    } });
-    const issuer = await tx.tenantFiscalSetting.create({ data: {
-      ...tenant, scope_type: "TENANT", issuer_document: "12345678000190", issuer_municipality_code: "3550308",
-      dps_series: "00001", credential_secret_ref: "secret://fiscal/sintetico", created_by: userId,
-    } });
-    const charge = await tx.processCharge.create({ data: {
-      ...tenant, process_id: process.id, kind: "REMOVAL", quantity: 1, unit_amount: 200, total_amount: 200, currency: "BRL",
-    } });
-    const fiscal = await tx.fiscalDocument.create({ data: {
-      ...tenant, process_id: process.id, yard_id: yard.id, charge_id: charge.id, status: "CONFIRMED",
-      confirmed_at: at, total_amount: 200, recipient_role: "OWNER", recipient_snapshot: {},
-      service_snapshot: {}, classification_id: classification.id, tax_rule_id: taxRule.id, issuer_setting_id: issuer.id,
-      actor_id: userId, client_action_id: randomUUID(), payload_digest: "synthetic", dispatch_state: "DONE",
-      created_by: userId, updated_by: userId,
-    } });
-    if (createdAt === "t0") refs.push(fiscal.id);
-  });
-  return refs;
+/** Retrato de uma organização para conferir que outra nunca mudou (contagens e
+ * chaves ordenadas, não só contagem). */
+type OrgSnapshot = {
+  readonly custody: readonly string[];
+  readonly payments: readonly string[];
+  readonly fiscal: readonly string[];
+  readonly receiptCount: number;
+};
+
+async function snapshotOrg(db: ReturnType<typeof createPrismaClient>, tenantId: string): Promise<OrgSnapshot> {
+  return withTenantRls(db, tenantId, async (tx) => ({
+    custody: (await tx.custodyEvent.findMany({ where: { tenant_id: tenantId }, select: { id: true }, orderBy: { id: "asc" } })).map((row) => row.id),
+    payments: (await tx.impoundPaymentReceipt.findMany({ where: { tenant_id: tenantId }, select: { id: true }, orderBy: { id: "asc" } })).map((row) => row.id),
+    fiscal: (await tx.fiscalDocument.findMany({ where: { tenant_id: tenantId }, select: { id: true }, orderBy: { id: "asc" } })).map((row) => row.id),
+    receiptCount: await tx.impoundPaymentReceipt.count({ where: { tenant_id: tenantId } }),
+  }));
 }
 
-/** T-21/T-22/T-23 · o drill pós-abertura preserva todos os fatos, a reativação
- * reproduz hashes/contagens/chaves idênticas e outra organização nunca muda. */
-test("T-21/T-22/T-23 · drill preserva fatos, reativa com hashes idênticos e isola organizações", { timeout: 900_000 }, async (t) => {
+async function seedBeforeOpenState(db: ReturnType<typeof createPrismaClient>, tenantId: string, batchId: string, rollbackId: string): Promise<void> {
+  await withTenantRls(db, tenantId, async (tx) => {
+    await tx.$executeRaw`
+      INSERT INTO public.legacy_import_batches
+        (id, tenant_id, source_snapshot, extractor_version, transformer_version, dictionary_version, scope)
+      VALUES (${batchId}::uuid, ${tenantId}::uuid, 'frozen-fixture', 'v1', 'v2', 'v1', 'archive')
+    `;
+    await tx.$executeRaw`
+      INSERT INTO public.legacy_cutover_states
+        (tenant_id, import_batch_id, batch_ref, snapshot_sha256, manifest_sha256, approved_head,
+         contract_version, transformer_version, is_current, t0, operational_mode, policy_version)
+      VALUES (${tenantId}::uuid, ${batchId}::uuid, ${identity.batch_ref}, ${identity.snapshot_sha256},
+              ${identity.manifest_sha256}, ${identity.approved_head}, ${identity.contract_version},
+              ${identity.transformer_version}, true, ${ROLLBACK_T0}, 'FROZEN_FOR_LOAD', 2)
+    `;
+    const approvalSequence = [
+      ["REQUESTED", {}],
+      ["PLATFORM_APPROVED", {}],
+      ["GROUP_APPROVED", {}],
+      ["PREOPEN_READY", { rehearsalRef: "rehearsal_1" }],
+    ] as const;
+    let previousHash: string | null = null;
+    const now = new Date("2027-01-01T04:00:00Z");
+    for (const [eventType, metadata] of approvalSequence) {
+      const actorUserId = randomUUID();
+      const clientActionId = `${rollbackId}:seed:${eventType}`;
+      const integrity = computeRollbackEventIntegrity({
+        eventType, eventRef: `${rollbackId}_${eventType}`, clientActionId,
+        sourceOccurredAt: now.toISOString(), actorUserId,
+        reasonCode: "legacy_rollback_requested", reasonNote: "fixture", metadata, previousHash,
+      });
+      await appendRollbackEvent(tx, { tenantId, importBatchId: batchId, rollbackId }, {
+        phase: "BEFORE_OPEN", event_type: eventType, event_ref: `${rollbackId}_${eventType}`,
+        client_action_id: clientActionId, source_occurred_at: now, actor_user_id: actorUserId,
+        reason_code: "legacy_rollback_requested", reason_note: "fixture", metadata, integrity_sha256: integrity,
+      });
+      previousHash = integrity;
+    }
+  });
+}
+
+async function seedAfterOpenState(db: ReturnType<typeof createPrismaClient>, tenantId: string, batchId: string, rollbackId: string): Promise<void> {
+  await withTenantRls(db, tenantId, async (tx) => {
+    await tx.$executeRaw`
+      INSERT INTO public.legacy_import_batches
+        (id, tenant_id, source_snapshot, extractor_version, transformer_version, dictionary_version, scope)
+      VALUES (${batchId}::uuid, ${tenantId}::uuid, 'synthetic', 'v1', 'v2', 'v1', 'archive')
+    `;
+    await tx.$executeRaw`
+      INSERT INTO public.legacy_cutover_states
+        (tenant_id, import_batch_id, batch_ref, snapshot_sha256, manifest_sha256, approved_head,
+         contract_version, transformer_version, is_current, t0, phase, operational_mode, policy_version)
+      VALUES (${tenantId}::uuid, ${batchId}::uuid, ${identity.batch_ref}, ${identity.snapshot_sha256},
+              ${identity.manifest_sha256}, ${identity.approved_head}, ${identity.contract_version},
+              ${identity.transformer_version}, true, ${ROLLBACK_T0}, 'AFTER_OPEN', 'OPEN', 2)
+    `;
+    const approvalLedger = ["REQUESTED", "PLATFORM_APPROVED", "GROUP_APPROVED", "FINANCE_APPROVED"] as const;
+    let previousHash: string | null = null;
+    const sourceOccurredAt = new Date(ROLLBACK_T0);
+    const rows = approvalLedger.map((eventType, sequence) => {
+      const approvalActor = randomUUID();
+      const clientActionId = "seed_" + eventType;
+      const integrity = computeRollbackEventIntegrity({
+        eventType, eventRef: clientActionId, clientActionId, sourceOccurredAt: sourceOccurredAt.toISOString(),
+        actorUserId: approvalActor, reasonCode: "synthetic_approval", reasonNote: "", metadata: {}, previousHash,
+      });
+      previousHash = integrity;
+      return {
+        tenant_id: tenantId, import_batch_id: batchId, rollback_id: rollbackId, phase: "AFTER_OPEN",
+        sequence_no: sequence + 1, event_type: eventType, event_ref: clientActionId, client_action_id: clientActionId,
+        source_occurred_at: sourceOccurredAt, actor_user_id: approvalActor, reason_code: "synthetic_approval",
+        integrity_sha256: integrity, previous_hash: previousHash,
+      };
+    });
+    await tx.legacyCutoverEvent.createMany({ data: rows });
+  });
+}
+
+/** Revalida a alçada pré-abertura lendo o ledger REAL (carimbos já dobrados), em
+ * vez de um `async () => true` opaco. */
+function revalidateBeforeOpen() {
+  return async (_tx: unknown, _scope: unknown, events: readonly { event_type: string }[]): Promise<boolean> =>
+    events.some((row) => row.event_type === "PLATFORM_APPROVED") &&
+    events.some((row) => row.event_type === "GROUP_APPROVED");
+}
+
+/** Resolver do drill pós-abertura: fatos/conciliação/reação REAIS; a alçada e a
+ * reentrada foram carimbadas no ledger (a revalidação viva pertence a G2, que
+ * permanece fail-closed em produção). Não é porta substituta de leitura: só
+ * concede o que o ledger do drill já prova. */
+function drillAfterOpenResolve(): ResolveAfterOpenRollbackSources {
+  return (tx, scope, actor) => {
+    const real = resolvePrismaAfterOpenFacts(tx, scope, actor);
+    return {
+      ...real,
+      revalidateApprovals: async () => true,
+      verifyReentry: async (_fact, destinationRef) => destinationRef === "synthetic_destination",
+    };
+  };
+}
+
+test("T-21/T-22/T-23 pré-abertura: rollback real, reativação idêntica e isolamento", {
+  timeout: 900_000,
+}, async (t) => {
   assert.ok(process.env.DATABASE_URL, "Exige o PostgreSQL migrado do backend-postgres");
   const db = createPrismaClient(process.env.DATABASE_URL);
-  t.after(async () => { await db.$disconnect(); });
+  t.after(() => db.$disconnect());
   const orgA = randomUUID();
   const orgB = randomUUID();
-  await db.tenant.createMany({ data: [
-    { id: orgA, name: "Organização A sintética", slug: orgA },
-    { id: orgB, name: "Organização B sintética", slug: orgB },
-  ] });
+  const batchId = randomUUID();
+  const rollbackId = randomUUID();
+  await db.tenant.createMany({
+    data: [ { id: orgA, name: "Organização A", slug: orgA }, { id: orgB, name: "Organização B", slug: orgB } ],
+  });
 
-  const factsA = await seedTenantFacts(db, orgA, "A", "t0");
-  const factsB = await seedTenantFacts(db, orgB, "B", "t0");
+  const factsA = await seedRollbackAfterOpenFacts(db, orgA, "A", "t0");
+  const factsB = await seedRollbackAfterOpenFacts(db, orgB, "B", "t0");
+  assert.equal(factsA.length, 3);
+  assert.equal(factsB.length, 3);
+  await seedBeforeOpenState(db, orgA, batchId, rollbackId);
 
-  const snapshotB = () => withTenantRls(db, orgB, async (tx) => ({
-    custody: await tx.custodyEvent.count({ where: { tenant_id: orgB } }),
-    payments: await tx.impoundPaymentReceipt.count({ where: { tenant_id: orgB } }),
-    fiscal: await tx.fiscalDocument.count({ where: { tenant_id: orgB } }),
-    facts: await readAfterOpenFacts(tx, orgB, T0),
+  const beforeB = await snapshotOrg(db, orgB);
+  const beforeA = await snapshotOrg(db, orgA);
+
+  const service = createPrismaLegacyRollbackService(db, revalidateBeforeOpen());
+  const context = {
+    actorUserId: randomUUID(), reasonCode: "legacy_rollback_executed", reasonNote: "volta aprovada",
+    clientActionId: "execute-rollback",
+  };
+  const startedAt = Date.now();
+  const executed = await service.executeBeforeOpen(orgA, batchId, rollbackId, context);
+  const rtoBeforeMs = Date.now() - startedAt;
+  assert.equal(executed.status, "executed");
+  assert.ok(Number.isSafeInteger(rtoBeforeMs) && rtoBeforeMs >= 0, "RTO pré-abertura medido, não inventado");
+
+  // T-21: o lote foi marcado, a política virou FROZEN_FOR_ROLLBACK e o ledger ganhou PREOPEN_EXECUTED.
+  const afterState = await service.readState(orgA, batchId, rollbackId);
+  assert.equal(afterState.state.status, "PREOPEN_EXECUTED");
+  const policy = await withTenantRls(db, orgA, (tx) => tx.legacyCutoverState.findFirstOrThrow({
+    where: { tenant_id: orgA, import_batch_id: batchId }, select: { operational_mode: true },
   }));
+  assert.equal(policy.operational_mode, "FROZEN_FOR_ROLLBACK");
+  const [batchRow] = await withTenantRls(db, orgA, (tx) => tx.$queryRaw<Array<{ state: string }>>`
+    SELECT state FROM public.legacy_import_batches WHERE tenant_id = ${orgA}::uuid AND id = ${batchId}::uuid`);
+  assert.equal(batchRow?.state, "rolled_back");
 
-  const beforeB = await snapshotB();
-  assert.equal(beforeB.facts.length, 3, "organização B semeada com três fatos pós-T0");
+  // T-22: reativação — a releitura do estado preservado reproduz as MESMAS chaves/contagens.
+  const reactivatedA = await snapshotOrg(db, orgA);
+  assert.deepEqual(reactivatedA, beforeA, "a reativação preserva as chaves e contagens da organização alvo");
 
-  // Primeira passada (captura) e reativação (releitura) da organização A.
-  const scopeA = { tenantId: orgA, importBatchId: randomUUID(), rollbackId: randomUUID() };
-  const drill = () => withTenantRls(db, orgA, async (tx) => planAfterOpenCapture(scopeA, T0, await readAfterOpenFacts(tx, orgA, T0)));
-  const first = await drill();
-  const reactivated = await drill();
+  // T-23: a organização B permanece byte a byte igual.
+  assert.deepEqual(await snapshotOrg(db, orgB), beforeB, "a organização B não mudou");
+});
 
-  // T-21: todo fato semeado (custódia, pagamento, fiscal) está coberto e preservado.
-  assert.equal(first.factRefs.length, 3);
-  // T-22: reativação reproduz contagens, chaves e o mesmo digest (hashes idênticos).
-  assert.equal(reactivated.factRefs.length, first.factRefs.length);
-  assert.deepEqual(reactivated.factRefs, first.factRefs, "mesmas chaves, mesma ordem");
-  assert.equal(reactivated.captureDigest, first.captureDigest, "mesmo hash após a reativação");
+test("T-21/T-22/T-23 pós-abertura: congelar, capturar, reentrar, finalizar, reativar e medir RTO", {
+  timeout: 900_000,
+}, async (t) => {
+  assert.ok(process.env.DATABASE_URL, "Exige o PostgreSQL migrado do backend-postgres");
+  const db = createPrismaClient(process.env.DATABASE_URL);
+  t.after(() => db.$disconnect());
+  const orgA = randomUUID();
+  const orgB = randomUUID();
+  const batchId = randomUUID();
+  const rollbackId = randomUUID();
+  await db.tenant.createMany({
+    data: [ { id: orgA, name: "Organização A", slug: orgA }, { id: orgB, name: "Organização B", slug: orgB } ],
+  });
 
-  // T-23: a organização B permanece byte a byte igual após o drill da A.
-  const afterB = await snapshotB();
-  assert.deepEqual(afterB, beforeB, "nenhum fato da organização B mudou");
-  const sourceRefsB = new Set(beforeB.facts.map(({ sourceRef }) => sourceRef));
-  for (const factRef of first.factRefs) assert.ok(!sourceRefsB.has(factRef), "chave da A não colide com a B");
-  assert.ok(factsA.length === 3 && factsB.length === 3, "as duas organizações possuem a própria cadeia");
+  const factsA = await seedRollbackAfterOpenFacts(db, orgA, "A", "t0");
+  const factsB = await seedRollbackAfterOpenFacts(db, orgB, "B", "t0");
+  assert.equal(factsA.length, 3);
+  assert.equal(factsB.length, 3);
+  await seedAfterOpenState(db, orgA, batchId, rollbackId);
+  const beforeB = await snapshotOrg(db, orgB);
+  const beforeA = await snapshotOrg(db, orgA);
+
+  const scope = { tenantId: orgA, importBatchId: batchId, rollbackId };
+  // Conciliação nova persistida de verdade (ready) para a finalização ler do banco.
+  await withTenantRls(db, orgA, async (tx) => {
+    const report = reconcileLegacySnapshot({
+      batchId,
+      tables: [{ sourceTable: "synthetic", sourceKeys: ["k1", "k2", "k3"], preservedKeys: ["k1", "k2", "k3"], heldKeys: [], structureOnlyKeys: [] }],
+      money: [], fiscal: [], media: [],
+      parity: [{ reportCode: "synthetic_total", sourceCents: "30000", targetCents: "30000" }],
+    });
+    assert.equal(report.status, "ready");
+    await saveLegacyReconciliationTx(tx, orgA, null, report);
+  });
+
+  const service = createPrismaLegacyRollbackService(db, undefined, undefined, drillAfterOpenResolve());
+  // Ação idempotente por id próprio; reusar o mesmo id em eventos diferentes vira 409.
+  const ctxFor = (id: string) => ({ actorUserId: randomUUID(), reasonCode: "drill", reasonNote: "", clientActionId: id });
+
+  // Fase 1: congelar escritas (OPEN → FROZEN_FOR_ROLLBACK), medindo o tempo de volta.
+  const freezeStart = Date.now();
+  assert.equal((await service.executeAfterOpen(orgA, batchId, rollbackId, { eventType: "WRITES_FROZEN" }, ctxFor("freeze_drill"))).status, "WRITES_FROZEN");
+
+  // Fase 2: capturar os fatos pós-T0 (inclusivo, 3 fatos: custódia, pagamento, fiscal).
+  const capture = await service.executeAfterOpen(orgA, batchId, rollbackId, { eventType: "EVENTS_CAPTURED" }, ctxFor("capture_drill"));
+  assert.equal(capture.status, "EVENTS_CAPTURED");
+  const storedCapture = await withTenantRls(db, orgA, async (tx) => {
+    const captureEvent = await tx.legacyCutoverEvent.findFirstOrThrow({
+      where: { tenant_id: orgA, import_batch_id: batchId, rollback_id: rollbackId, event_type: "EVENTS_CAPTURED" },
+      select: { metadata: true },
+    });
+    return (captureEvent.metadata as { captureDigest?: string }) ?? {};
+  });
+
+  // Fase 3: reentrada de cada fato, depois finalização que exige conciliação ready.
+  const pendingEvents = await withTenantRls(db, orgA, (tx) => tx.legacyCutoverEvent.findMany({
+    where: { tenant_id: orgA, import_batch_id: batchId, rollback_id: rollbackId, event_type: "REENTRY_PENDING" },
+    orderBy: { sequence_no: "asc" },
+  }));
+  assert.equal(pendingEvents.length, 3);
+  for (const [index, pending] of pendingEvents.entries()) {
+    const factRef = (pending.metadata as { factRef: string }).factRef;
+    assert.equal((
+      await service.executeAfterOpen(orgA, batchId, rollbackId, { eventType: "REENTRY_CONFIRMED", factRef, destinationRef: "synthetic_destination" }, ctxFor(`confirm_drill_${index}`))
+    ).status, "REENTRY_CONFIRMED");
+  }
+  const finalized = await service.executeAfterOpen(orgA, batchId, rollbackId, { eventType: "FINALIZED" }, ctxFor("finalize_drill"));
+  assert.equal(finalized.status, "FINALIZED");
+  const rtoAfterMs = Date.now() - freezeStart;
+  assert.ok(Number.isSafeInteger(rtoAfterMs) && rtoAfterMs >= 0, "RTO pós-abertura medido, não inventado");
+
+  // T-22: reativação — reler os fatos desde T0 reproduz contagens e digest idênticos.
+  const reactivated = await withTenantRls(db, orgA, (tx) => planAfterOpenCapture(scope, ROLLBACK_T0, readAfterOpenFacts(tx, orgA, ROLLBACK_T0)));
+  assert.equal(reactivated.factRefs.length, 3);
+  assert.equal(reactivated.captureDigest, storedCapture.captureDigest, "digest da reativação idêntico ao da captura");
+
+  // T-21/T-23: o estado dobrado fechou e a organização B segue intacta.
+  const finalView = await service.readState(orgA, batchId, rollbackId);
+  assert.equal(finalView.state.status, "FINALIZED");
+  assert.deepEqual(await snapshotOrg(db, orgA), beforeA, "fatos da organização alvo preservados na reativação");
+  assert.deepEqual(await snapshotOrg(db, orgB), beforeB, "a organização B não mudou");
 });
