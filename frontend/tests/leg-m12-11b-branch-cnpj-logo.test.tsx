@@ -269,8 +269,8 @@ async function mount(node: React.ReactElement) {
   };
 }
 
-const mountPage = () =>
-  mount(h(MemoryRouter, { initialEntries: ["/cadastros/filiais"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(FiliaisPage))))));
+const mountPage = (url = "/cadastros/filiais") =>
+  mount(h(MemoryRouter, { initialEntries: [url] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(FiliaisPage))))));
 
 type Item = ReturnType<typeof adaptBranchesResponse>["items"][number];
 
@@ -389,11 +389,19 @@ test("B-LEG-M12-11b: página — coluna CNPJ, linha que abre o detalhe (t3-10), 
     assert.match(text(rows(page.container)[0]), /Belo Horizonte/, "a filial filtrada é a B");
     await press(byAriaPrefix(page.container, "Limpar filtro"), "chip que limpa o filtro de UF");
 
-    // t3-01 — busca por CNPJ (dígitos) na barra de busca.
-    const search = all(page.container, (el) => el.localName === "input" && (el.getAttribute("placeholder") ?? "").startsWith("Buscar"))[0];
-    await type(search, "11.222", "barra de busca");
+    const searches = all(page.container, (el) => el.localName === "input" && (el.getAttribute("placeholder") ?? "").startsWith("Buscar"));
+    assert.equal(searches.length, 0, "a tela usa o resultado da busca da barra lateral");
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("Filiais recebe o filtro por CNPJ na navegação da barra lateral", async () => {
+  seed();
+  installFetch(freshState());
+  const page = await mountPage("/cadastros/filiais?q=11.222");
+  try {
     assert.equal(rows(page.container).length, 1, "busca por CNPJ filtra a lista");
-    // A coluna "Filial" mostra o nome fantasia quando existe (a razão social fica no detalhe).
     assert.equal(rows(page.container)[0].getAttribute("data-row-key"), "fil-a", "a filial achada pelo CNPJ é a A");
   } finally {
     await page.unmount();
@@ -440,7 +448,7 @@ test("B-LEG-M12-11b: modal — CNPJ abre mascarado, DV inválido bloqueia o envi
     assert.equal(patches.length, 1, "PATCH enviado com CNPJ válido");
     const body = patches[0].body as Record<string, unknown>;
     assert.equal(body.cnpj, "12345678000195", "o PATCH leva só os 14 dígitos (sem máscara)");
-    assert.equal(body.companyEmail, "financeiro@matriz.example", "o e-mail da empresa preservado no PATCH (t3-08)");
+    assert.deepEqual(body, { cnpj: "12345678000195" }, "a alteração de CNPJ preserva o e-mail e os demais campos sem reenviá-los");
   } finally {
     await modal.unmount();
   }

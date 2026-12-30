@@ -1,16 +1,18 @@
-import { AlertTriangle, Building2, FileImage, Layers, MapPin, Pencil, Plus, Users } from "lucide-react";
+import { AlertTriangle, Building2, FileImage, Pencil, Plus, Users } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
+import { Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { readWholeCompanyAccess } from "../../../fleet/guincheiros/guincheiros.service";
+import { getBranch } from "../branches.service";
 import { BranchFormModal } from "../components/BranchFormModal";
 import { BranchLogoPreview } from "../components/BranchLogoPreview";
 import {
@@ -42,14 +44,6 @@ const SETOR_FILTERS: BranchesFilters = { ...FILIAL_FILTERS, kind: "SETOR" };
 const UOP_FILTERS: BranchesFilters = { ...FILIAL_FILTERS, kind: "UOP" };
 const FILTERS_BY_KIND: Record<BranchKind, BranchesFilters> = { FILIAL: FILIAL_FILTERS, SETOR: SETOR_FILTERS, UOP: UOP_FILTERS };
 
-// Bloco de tipo: ícone e tom por TOKEN (a catraca de telas não aceita hex novo); o fundo mescla o mesmo tom com a superfície do painel.
-const tint = (token: string) => `color-mix(in srgb, var(${token}) 14%, var(--surface-panel))`;
-const KIND_BLOCKS: readonly { readonly kind: BranchKind; readonly icon: typeof Building2; readonly token: string; readonly hint: string }[] = [
-  { kind: "FILIAL", icon: Building2, token: "--color-status-info", hint: "as empresas do grupo" },
-  { kind: "SETOR", icon: Layers, token: "--color-status-success", hint: "divisões de cada filial" },
-  { kind: "UOP", icon: MapPin, token: "--color-status-warning", hint: "unidades operacionais" },
-];
-
 // Situação (enum `status`) — FEMININO (filial). Desativar/reativar acontece no modal de edição.
 const ACTIVE_TABS: readonly { value: BranchActiveFilter; label: string }[] = [
   { value: "all", label: "Todas" },
@@ -74,7 +68,7 @@ const KPI_FILTER_LABEL: Record<KpiFilter, string> = {
 };
 
 const filterRowStyle = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" } as const;
-const filterLabelStyle = { fontSize: "var(--text-xs)", color: "var(--text-secondary)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".04em" } as const;
+const filterLabelStyle = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" } as const;
 const countStyle = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 } as const;
 const mutedStyle = { color: "var(--text-secondary)" } as const;
 const sectionTitleStyle = { marginBottom: 6 } as const;
@@ -122,6 +116,10 @@ function FiliaisContent() {
 
   const [editing, setEditing] = useState<BranchItem | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [editRequestId, setEditRequestId] = useState<string | null>(null);
+  const [editError, setEditError] = useState(false);
+  const [draftDiscarded, setDraftDiscarded] = useState(false);
+  const [canCreateFilial, setCanCreateFilial] = useState(false);
   const [kpiFilter, setKpiFilter] = useState<KpiFilter | null>(null);
   const [ufFilter, setUfFilter] = useState<string | null>(null);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
@@ -129,10 +127,12 @@ function FiliaisContent() {
   // O servidor recusou a leitura: nada do que estava na tela fica, nem reabre sozinho se o acesso voltar.
   useEffect(() => {
     if (!refused) return;
+    if (modalOpen) setDraftDiscarded(true);
+    setEditRequestId(null);
     setExpandedKey(null);
     setModalOpen(false);
     setEditing(null);
-  }, [refused]);
+  }, [refused, modalOpen]);
 
   // Sem dado (erro ou primeira carga) o cartão mostra "—", nunca um zero fingido.
   const noData = unavailable || (loading && items.length === 0);
@@ -149,6 +149,37 @@ function FiliaisContent() {
     }),
     [activeContext, session?.accessToken],
   );
+
+  useEffect(() => {
+    setCanCreateFilial(false);
+    if (!canRead || !canCreate) return;
+    const controller = new AbortController();
+    void readWholeCompanyAccess(context, { signal: controller.signal }).then(
+      (wholeCompany) => { if (!controller.signal.aborted) setCanCreateFilial(wholeCompany); },
+      () => { if (!controller.signal.aborted) setCanCreateFilial(false); },
+    );
+    return () => controller.abort();
+  }, [canRead, canCreate, context]);
+
+  useEffect(() => {
+    if (!editRequestId || !canRead || !canUpdate) return;
+    let current = true;
+    void getBranch(context, editRequestId).then((branch) => {
+      if (!current) return;
+      setEditRequestId(null);
+      if (branch) {
+        setEditing(branch);
+        setModalOpen(true);
+      } else {
+        setEditError(true);
+      }
+    }, () => {
+      if (!current) return;
+      setEditRequestId(null);
+      setEditError(true);
+    });
+    return () => { current = false; };
+  }, [canRead, canUpdate, context, editRequestId]);
 
   // t3-09 — contagens dos blocos clicáveis, sempre sobre a janela carregada (nada fabricado, D-007).
   const kpis = useMemo(() => countBranchKpis(items), [items]);
@@ -176,8 +207,8 @@ function FiliaisContent() {
   }
 
   function openEdit(branch: BranchItem) {
-    setEditing(branch);
-    setModalOpen(true);
+    setEditError(false);
+    setEditRequestId(branch.id);
   }
 
   function closeModal() {
@@ -188,6 +219,8 @@ function FiliaisContent() {
   function selectKind(kind: BranchKind) {
     if (kind === kindView) return;
     setKindView(kind);
+    setEditRequestId(null);
+    setEditError(false);
     setKpiFilter(null);
     setUfFilter(null);
     setExpandedKey(null);
@@ -213,7 +246,7 @@ function FiliaisContent() {
       width: "26%",
       sortable: true,
       sortValue: (branch) => branch.tradeName ?? branch.name,
-      render: (branch) => <strong>{branch.tradeName || branch.name}</strong>,
+      render: (branch) => branch.tradeName || branch.name,
     },
     {
       key: "code",
@@ -415,8 +448,7 @@ function FiliaisContent() {
       actions={
         canRead ? (
           <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome, código ou CNPJ…" />
-            {canCreate && kindView !== "UOP" ? (
+            {canCreate && (kindView === "SETOR" || (kindView === "FILIAL" && canCreateFilial)) ? (
               <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
                 <Plus size={15} aria-hidden /> {createLabel}
               </button>
@@ -431,6 +463,7 @@ function FiliaisContent() {
     return (
       <section className="page-stack work-orders-page">
         {header}
+        {draftDiscarded ? <p role="alert">O acesso mudou. As alterações que você ainda não salvou foram descartadas.</p> : null}
         <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode ver os dados das filiais. Quem cuida é a administração da organização." />
       </section>
     );
@@ -442,27 +475,8 @@ function FiliaisContent() {
 
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
-      <div className="pat-kpi-row pat-kpi-row--3" aria-label="Tipos de cadastro">
-        {BRANCH_KINDS.map((kind) => {
-          const block = KIND_BLOCKS.find((entry) => entry.kind === kind)!;
-          const total = kindTotals.totals[kind];
-          const label = getBranchKindLabel(kind, true);
-          return (
-            <KpiStatCard
-              key={kind}
-              icon={block.icon}
-              iconColor={`var(${block.token})`}
-              iconBg={tint(block.token)}
-              value={total === null ? "—" : total}
-              label={label}
-              hint={block.hint}
-              pressed={kindView === kind}
-              onClick={() => selectKind(kind)}
-              ariaLabel={`${label}: ${total === null ? "total indisponível" : `${total} cadastrados`} — ver a lista`}
-            />
-          );
-        })}
-      </div>
+      {editError ? <p role="alert">Não foi possível abrir o cadastro para edição. Tente novamente pela lista.</p> : null}
+      {editRequestId ? <p role="status">Carregando cadastro…</p> : null}
 
       {kindView === "FILIAL" ? (
       <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading ? true : undefined}>
@@ -552,6 +566,7 @@ function FiliaisContent() {
       ) : null}
 
       <FilterChip label={kindChipLabel} onClear={() => selectKind("FILIAL")} />
+      <FilterChip label={dense.search ? `Busca: ${dense.search}` : null} onClear={() => dense.setSearch("")} />
       <FilterChip
         label={activeChipLabel}
         onClear={() => {
@@ -570,6 +585,18 @@ function FiliaisContent() {
         }
       >
         <div style={filterRowStyle}>
+          <div className="pat-os-tabs" aria-label="Tipos de cadastro">
+            {BRANCH_KINDS.map((kind) => {
+              const label = getBranchKindLabel(kind, true);
+              const total = kindTotals.totals[kind];
+              return (
+                <button key={kind} type="button" className={`pat-os-tab${kindView === kind ? " pat-os-tab--active" : ""}`}
+                  aria-pressed={kindView === kind} onClick={() => selectKind(kind)}>
+                  {label}{total === null ? "" : ` · ${total}`}
+                </button>
+              );
+            })}
+          </div>
           <span style={filterLabelStyle}>Situação</span>
           {(kindView === "SETOR" ? ACTIVE_TABS_MASC : ACTIVE_TABS).map((tab) => (
             <Button
@@ -604,7 +631,7 @@ function FiliaisContent() {
             title={kindView === "FILIAL" ? "Nenhuma filial cadastrada" : kindView === "SETOR" ? "Nenhum setor cadastrado" : "Nenhuma UOP cadastrada"}
             detail={
               dense.hasActiveFilters || kpiFilter || ufFilter
-                ? "Ajuste a busca ou os filtros para encontrar cadastros."
+                ? "Ajuste os filtros para encontrar cadastros."
                 : kindView === "FILIAL"
                   ? "Cadastre a matriz e as filiais do grupo com CNPJ, endereço e logo. Os documentos do pátio usam esses dados."
                   : kindView === "SETOR"
@@ -648,7 +675,7 @@ function FiliaisContent() {
         ) : null}
       </Card>
 
-      {modalOpen ? (
+      {modalOpen && (editing ? canUpdate : canCreate) ? (
         <BranchFormModal
           key={editing?.id ?? "new"}
           branch={editing}
