@@ -104,7 +104,11 @@ function CteProcessContent({ scope, processId, context, ready, canCancel }: {
       )}
       {cancelTarget && (
         <CteCancelDialog key={cancelTarget.id} row={cancelTarget} context={context} attempts={attempts.current} onClose={() => setCancelId(null)}
-          onSettled={(message) => { setNotice(message); setCancelId(null); void refresh(); }} />
+          onSettled={async (message) => {
+            setNotice(message);
+            await refresh();
+            setCancelId(null);
+          }} />
       )}
     </section>
   );
@@ -115,7 +119,7 @@ function CteCancelDialog({ row, context, attempts, onClose, onSettled }: {
   readonly context: ReturnType<typeof useFinanceApiContext>["context"];
   readonly attempts: Map<string, { reason: string; id: string }>;
   readonly onClose: () => void;
-  readonly onSettled: (message: string) => void;
+  readonly onSettled: (message: string) => Promise<void>;
 }) {
   const [reason, setReason] = useState(() => attempts.get(row.id)?.reason ?? "");
   const [problem, setProblem] = useState<string | null>(null);
@@ -143,7 +147,7 @@ function CteCancelDialog({ row, context, attempts, onClose, onSettled }: {
     try {
       const outcome = await requestCteCancellation(context, row.id, value, id);
       if (outcome === "cancelled") attempts.delete(row.id);
-      if (active.current) onSettled(outcome === "cancelled" ? "CT-e cancelado." : "Cancelamento solicitado. A confirmação ainda está pendente.");
+      if (active.current) await onSettled(outcome === "cancelled" ? "CT-e cancelado." : "Cancelamento solicitado. A confirmação ainda está pendente.");
     } catch (error) {
       const retrySameAction = cteCancellationUncertain(error);
       if (!retrySameAction) attempts.delete(row.id);
