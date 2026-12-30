@@ -93,7 +93,7 @@ export type LegacyBatchRegisterInput = {
 
 export type LegacyBatchItemResult =
   | { readonly processId: string; readonly accepted: true; readonly verdict: "nothing_billed" | "billed_and_received"; readonly checkId: string; readonly status: string; readonly legacyBilledThrough: string | null }
-  | { readonly processId: string; readonly accepted: false; readonly reason: string; readonly message: string };
+  | { readonly processId: string; readonly accepted: false; readonly reason: string; readonly message: string; readonly currentSettledAmount?: string };
 
 export type LegacyBatchResult = { readonly results: readonly LegacyBatchItemResult[] };
 
@@ -143,6 +143,12 @@ export class LegacyDaysSettledError extends ReleaseError {
   }
 }
 
+export class LegacyEvidenceChangedError extends ReleaseError {
+  constructor(readonly currentSettledAmount: string | undefined) {
+    super(409, "RELEASE_LEGACY_CHECK_CONFLICT", "legacy_billed_period_evidence_changed", "O resumo do sistema antigo mudou. Confira os dados atuais.");
+  }
+}
+
 export async function registerLegacyCheckInTx(tx: Prisma.TransactionClient, input: RegisterLegacyCheckInput): Promise<LegacyCheckRegistered> {
   const charges = new PrismaChargeRepository(tx);
   const locked = await readProcessForCheck(tx, input.tenantId, input.processId, { forUpdate: true }); // LEGACY_CHECK_LOCK
@@ -153,8 +159,10 @@ export async function registerLegacyCheckInTx(tx: Prisma.TransactionClient, inpu
   if (input.evidenceHash !== undefined) {
     if (!await canReadFinancialEvidenceTx(tx, input.actor)) throw new ReleaseError(403, "FORBIDDEN", "financial_permission_required", "Acesso não permitido.");
     const maps = await tx.legacyRecordMap.findMany({ where: { tenant_id: input.tenantId, source_system: "patio_legacy", source_table: "veiculos", target_model: "ImpoundProcess", target_id: input.processId }, select: { source_key: true } });
-    const evidence = maps.length === 1 ? await tx.historicalRecord.findFirst({ where: { tenant_id: input.tenantId, source_system: "patio_legacy", source_table: "conferencia_evidencia", source_key: maps[0]!.source_key }, select: { integrity_sha256: true } }) : null;
-    if (input.evidenceHash !== evidence?.integrity_sha256) throw new ReleaseError(409, "RELEASE_LEGACY_CHECK_CONFLICT", "legacy_billed_period_evidence_changed", "A evidência mudou; atualize a revisão.");
+    const evidence = maps.length === 1 ? await tx.historicalRecord.findFirst({ where: { tenant_id: input.tenantId, source_system: "patio_legacy", source_table: "conferencia_evidencia", source_key: maps[0]!.source_key }, select: { integrity_sha256: true, payload: true } }) : null;
+    if (input.evidenceHash !== evidence?.integrity_sha256) {
+      throw new LegacyEvidenceChangedError(readBatchSettledAmount(evidence?.payload));
+    }
   }
   const { origin } = await readOrigin(tx, input.tenantId, input.processId);
   if (!origin.legacyMapped) throw notMappedError(origin);
@@ -473,10 +481,23 @@ async function readReviewTx(tx: Prisma.TransactionClient, actor: ChargeActorCont
     checkedByName: names.get(check.checked_by) ?? null,
   }));
   let evidence = null;
+  let previousEvidenceSettledAmount: string | undefined;
   if (await canReadFinancialEvidenceTx(tx, actor)) {
     const maps = await tx.legacyRecordMap.findMany({ where: { tenant_id: tenantId, source_system: "patio_legacy", source_table: "veiculos", target_model: "ImpoundProcess", target_id: processId }, select: { source_key: true } });
-    const record = maps.length === 1 ? await tx.historicalRecord.findFirst({ where: { tenant_id: tenantId, source_system: "patio_legacy", source_table: "conferencia_evidencia", source_key: maps[0]!.source_key }, select: { payload: true, integrity_sha256: true } }) : null;
-    evidence = projectReviewEvidence(record?.integrity_sha256 ?? null, record?.payload);
+    if (maps.length === 1) {
+      const [record] = await tx.$queryRaw<Array<{
+        payload: Prisma.JsonValue; integrity_sha256: string | null; previous_amount: string | null;
+      }>>`
+        SELECT summary.payload, summary.integrity_sha256, check_row.previous_evidence_settled_amount::text AS previous_amount
+        FROM historical_records summary
+        LEFT JOIN legacy_billed_period_checks check_row ON check_row.tenant_id = summary.tenant_id
+          AND check_row.impound_process_id = ${processId}::uuid AND check_row.id = ${checks[0]?.id ?? null}::uuid
+        WHERE summary.tenant_id = ${tenantId}::uuid AND summary.source_system = 'patio_legacy'
+          AND summary.source_table = 'conferencia_evidencia' AND summary.source_key = ${maps[0]!.source_key}
+      `;
+      evidence = projectReviewEvidence(record?.integrity_sha256 ?? null, record?.payload);
+      previousEvidenceSettledAmount = record?.previous_amount ?? undefined;
+    }
   }
   const context: AccrualContext | undefined = await charges.loadAccrualContext(tenantId, processId);
   return {
@@ -484,6 +505,7 @@ async function readReviewTx(tx: Prisma.TransactionClient, actor: ChargeActorCont
     block,
     history,
     evidence,
+    previousEvidenceSettledAmount,
     legacy: { paidOn: await readLegacyPaidOnTx(tx, tenantId, processId) },
     lines: await charges.listCharges({ tenantId, processId }),
     context,
@@ -713,7 +735,15 @@ async function registerBatchItemInTx(
   if (!context) throw chargeProcessNotFoundError();
   const evidence = await buildBatchEvidence(tx, input.tenantId, item.processId, { ...context, enteredAt: locked.enteredAt ?? undefined }, input.now);
   const decision = decideBatchItem(evidence, { processId: item.processId, evidenceHash: item.evidenceHash });
-  if (!decision.accepted) return { processId: item.processId, accepted: false, reason: decision.reason, message: decision.message };
+  if (!decision.accepted) {
+    if (decision.reason === "legacy_billed_period_evidence_changed") {
+      if (!await canReadFinancialEvidenceTx(tx, input.actor)) {
+        throw new ReleaseError(403, "FORBIDDEN", "financial_permission_required", "Acesso não permitido.");
+      }
+      throw new LegacyEvidenceChangedError(evidence.settledAmount);
+    }
+    return decision;
+  }
   // G2 (permissão): "nada cobrado" com itens em aberto lança cobrança digitada — exige `charging:create` E organização
   // inteira, como no ato individual (service.canPostNewItems). Confere ANTES de qualquer escrita: sem a permissão o
   // item não grava nada.
@@ -731,6 +761,9 @@ async function registerBatchItemInTx(
 }
 
 function refuseFromError(error: unknown, processId: string): LegacyBatchItemResult {
+  if (error instanceof LegacyEvidenceChangedError) {
+    return { processId, accepted: false, reason: error.reason, message: error.message, currentSettledAmount: error.currentSettledAmount };
+  }
   if (error instanceof ReleaseError) return { processId, accepted: false, reason: error.reason, message: error.message };
   if (error instanceof ChargeError) return { processId, accepted: false, reason: error.reason, message: error.message };
   return { processId, accepted: false, reason: "legacy_billed_period_batch_failed", message: "Não foi possível conferir este processo no lote." };

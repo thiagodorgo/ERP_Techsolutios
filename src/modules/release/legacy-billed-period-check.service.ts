@@ -62,7 +62,7 @@ export class LegacyBilledPeriodCheckService {
     const otherCharges = parseReviewOtherCharges(otherChargesQuery);
     const rawSource = await this.ports.repository.review(actor, id);
     const source = actor.permissions.includes("legacy_archive:read_financial") && scope.organizationWide
-      ? rawSource : { ...rawSource, evidence: null };
+      ? rawSource : { ...rawSource, evidence: null, previousEvidenceSettledAmount: undefined };
     const now = this.now();
     if (!source.context?.enteredAt) return toLegacyCheckReviewDto(source, null, null, canPostNewItems, now);
     const context: AccrualContext & { enteredAt: Date } = { ...source.context, enteredAt: source.context.enteredAt };
@@ -112,7 +112,10 @@ export class LegacyBilledPeriodCheckService {
     for (const item of result.results) {
       if (!item.accepted) {
         refusedCount += 1;
-        results.push({ processId: item.processId, accepted: false, reason: item.reason, message: item.message });
+        results.push({
+          processId: item.processId, accepted: false, reason: item.reason, message: item.message,
+          ...(item.currentSettledAmount === undefined ? {} : { currentSettledAmount: item.currentSettledAmount }),
+        });
         continue;
       }
       acceptedCount += 1;

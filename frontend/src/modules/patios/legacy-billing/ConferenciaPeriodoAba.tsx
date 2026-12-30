@@ -219,7 +219,10 @@ function ConferenciaPeriodoFila({ tabs }: { tabs?: ReactNode }) {
     <div className="page-stack" data-screen="conferencia-periodo">
       {header}
       {batchQuery && data.canReviewBatch ? (
-        <ConferenciaLoteModal preview={preview} onClose={() => {
+        <ConferenciaLoteModal preview={preview} onEvidenceChanged={() => {
+          setVersion((value) => value + 1);
+          void refresh();
+        }} onClose={() => {
           setBatchQuery(null);
           void refresh();
           void preview.refresh();
@@ -254,7 +257,21 @@ function ConferenciaPeriodoFila({ tabs }: { tabs?: ReactNode }) {
         </Card>
       ) : null}
 
-      <Card title="Veículos do sistema antigo" action={rows === "ready" ? <span style={muted}>{plural(data.total, "veículo", "veículos")}</span> : undefined}>
+      <Card title="Veículos do sistema antigo" action={rows === "ready" ? (
+        <div className="pat-ab-detail-actions">
+          <label className="ui-checkbox" style={{ fontSize: "var(--text-sm)" }}>
+            Situação
+            <select className="ui-input" style={{ width: "min(12rem, 100%)" }} value={filter} onChange={(event) => {
+              setFilter(event.target.value as LegacyCheckStatus | "all");
+              restart();
+            }}>
+              <option value="all">Todas</option>
+              {cards.map(({ key }) => <option key={key} value={key}>{FILTER_LABEL[key]}</option>)}
+            </select>
+          </label>
+          <span style={muted}>{plural(data.total, "veículo", "veículos")}</span>
+        </div>
+      ) : undefined}>
         {filter !== "all" || yard ? (
           <div className="pat-filtro-chip-bar" style={{ gap: "var(--space-8)", flexWrap: "wrap" }}>
             {filter !== "all" ? (
@@ -390,6 +407,11 @@ function ConferenciaDetalhe({
       ) : null}
       {review ? (
         <>
+          {review.evidenceReview ? (
+            <Alert tone="warning" title="Conferência precisa de revisão">
+              Valor no resumo quando a conferência foi registrada: {formatMoney(review.evidenceReview.previousSettledAmount)}.
+            </Alert>
+          ) : null}
           <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
             <div className="pat-ab-detail-col">
               <h3 style={detailTitle}>O que o sistema antigo cobrou</h3>

@@ -31,7 +31,12 @@ export type LegacyBatchCandidate = {
 
 export type LegacyBatchResult = {
   readonly acceptedCount: number;
-  readonly results: readonly { readonly processId: string; readonly accepted: boolean; readonly message?: string }[];
+  readonly results: readonly {
+    readonly processId: string;
+    readonly accepted: boolean;
+    readonly message?: string;
+    readonly currentSettledAmount?: string;
+  }[];
 };
 
 export type LegacyQueueData = {
@@ -109,7 +114,7 @@ export type LegacyEvidenceSignal = "paid_date" | "title_settled" | "gateway_paid
 
 export type LegacyEvidenceItem = {
   /** Nulo: o sistema antigo não diz se é reboque ou outra cobrança. */
-  readonly kind: "REMOVAL" | "ADDITIONAL" | null;
+  readonly kind: "REMOVAL" | "ADDITIONAL" | "DAILY" | null;
   readonly description: string;
   /** Nulo: sem valor comprovado. Nunca vira zero. */
   readonly amount: string | null;
@@ -121,12 +126,14 @@ export type LegacyEvidence = {
   readonly signals: readonly LegacyEvidenceSignal[];
   readonly frozenUnpaid: boolean;
   readonly openCharge: boolean;
+  readonly settledAmount?: string;
   readonly items: readonly LegacyEvidenceItem[];
 };
 
 export type LegacyReview = {
   /** Nulo: sem resumo carregado ou sem acesso ao financeiro antigo. */
   readonly evidence: LegacyEvidence | null;
+  readonly evidenceReview?: { readonly previousSettledAmount: string };
   /** `person` = o servidor não sugere nada: quem decide é a pessoa. */
   readonly suggestion: "nothing_received" | "person";
   readonly current: LegacyCheckRecord | null;

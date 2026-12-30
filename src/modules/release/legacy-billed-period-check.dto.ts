@@ -52,6 +52,7 @@ export type LegacyCheckBlock =
 
 export type LegacyCheckReviewSource = {
   readonly evidence?: ReviewEvidence | null;
+  readonly previousEvidenceSettledAmount?: string;
   readonly status: LegacyBilledPeriodStatus;
   readonly block: LegacyCheckBlock | null;
   readonly history: readonly LegacyCheckRecord[]; // do mais novo para o mais antigo
@@ -187,6 +188,9 @@ export function toLegacyCheckReviewDto(
   const paidOn = checkLegacyPaidOn(source.legacy.paidOn, today);
   return {
     evidence: source.evidence ?? null,
+    ...(source.previousEvidenceSettledAmount === undefined ? {} : {
+      evidenceReview: { previousSettledAmount: source.previousEvidenceSettledAmount },
+    }),
     suggestion: suggestConference(source.evidence ?? null, source.context?.enteredAt != null),
     status: source.status,
     blockedReason: source.block,

@@ -58,6 +58,9 @@ const joinAnd = (parts: readonly string[]) => (parts.length < 2 ? parts.join("")
 
 /** O que o resumo diz, em uma linha. */
 export function describeEvidence(evidence: LegacyEvidence): string {
+  if (evidence.settledAmount !== undefined) {
+    return `Valor cobrado e recebido no sistema antigo: ${formatMoney(evidence.settledAmount)}. Confira no recibo até que dia foi pago.`;
+  }
   if (evidence.signals.length > 0) return `Há sinal de recebimento no sistema antigo: ${joinAnd(evidence.signals.map((signal) => SIGNAL_TEXT[signal]))}. Confira no recibo até que dia foi pago.`;
   if (evidence.frozenUnpaid || evidence.openCharge) {
     const found = [evidence.frozenUnpaid ? "valor travado" : null, evidence.openCharge ? "conta ou cobrança a conferir" : null].filter((part): part is string => part !== null);
@@ -77,6 +80,7 @@ export function prefillFrom(review: LegacyReview, nextKey: () => number): Prefil
   const posted: string[] = [];
   const free: string[] = [];
   for (const item of evidence.items) {
+    if (item.kind === "DAILY") continue;
     if (item.amount !== null && Number(item.amount) <= 0) free.push(item.description);
     else if (standing.some((charge) => (item.kind === "REMOVAL" && charge.kind === "REMOVAL") || sameText(charge.description, item.description))) posted.push(item.description);
     else lines.push({ key: nextKey(), kind: item.kind, description: item.description.slice(0, DESCRIPTION_MAX), amountText: item.amount === null ? "" : formatMoneyInput(Number(item.amount)) });
@@ -86,7 +90,7 @@ export function prefillFrom(review: LegacyReview, nextKey: () => number): Prefil
   return { choice: suggested ? "nothing" : null, answer: suggested && lines.length + posted.length > 0 ? "posted" : null, lines, written: review.canPostNewItems ? lines : NO_ITEMS, posted, free };
 }
 
-const twoColumns: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(330px, 1fr))", gap: "var(--space-20)", alignItems: "start" };
+const formColumns: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 244px), 1fr))", gap: "var(--space-20)", alignItems: "start" };
 const column: CSSProperties = { display: "grid", gap: "var(--space-10)", alignContent: "start", minWidth: 0 };
 const question: CSSProperties = { border: 0, margin: 0, padding: 0, minWidth: 0, display: "grid", gap: "var(--space-8)" };
 const questionTitle: CSSProperties = { padding: 0, marginBottom: "var(--space-8)", fontSize: "var(--text-md)", fontWeight: 800, color: "var(--text-strong)" };
@@ -116,7 +120,7 @@ const footer: CSSProperties = {
   background: "var(--surface-panel)",
 };
 const footerText: CSSProperties = { flex: "1 1 320px", minWidth: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)", lineHeight: 1.45 };
-const itemRow: CSSProperties = { display: "grid", gridTemplateColumns: "148px minmax(0, 1fr) 92px 44px", gap: "var(--space-8)", alignItems: "end" };
+const itemRow: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 116px), 1fr))", gap: "var(--space-8)", alignItems: "end" };
 const plain: CSSProperties = { margin: 0 };
 
 /** "2026-06-14" → "14/06/2026". Dia civil: nunca passa por fuso. */
@@ -607,6 +611,10 @@ function JanelaDoVeiculo({
   /** O que acontece com a saída do veículo, sempre à vista ao lado do botão. */
   function exitText(): string {
     if (phase === "unknown") return "Só dá para seguir com a saída depois de verificar o registro.";
+    if (review?.evidenceReview && review.current?.status === "confirmed") {
+      if (choice === "divergent") return "Se você registrar uma divergência, a saída ficará bloqueada até a correção.";
+      if (!choice || !answer) return "A conferência atual continua valendo enquanto você revisa o novo valor.";
+    }
     if (choice === "divergent") return "A saída do veículo continua bloqueada até alguém corrigir a conferência.";
     if (effect && effect.settledDays.length > 0) return "Com este dia, a conferência só pode ser registrada depois da devolução.";
     if (!choice || !answer) return "A saída do veículo fica bloqueada até a conferência ser registrada.";
@@ -674,6 +682,14 @@ function JanelaDoVeiculo({
             </p>
           ) : null}
 
+          {review.evidenceReview ? (
+            <div style={{ marginBottom: "var(--space-12)" }}>
+              <Alert tone="warning" title="Conferência precisa de revisão">
+                O resumo mudou depois do registro de {formatMoney(review.evidenceReview.previousSettledAmount)}. Confira o valor atual abaixo antes de corrigir.
+              </Alert>
+            </div>
+          ) : null}
+
           {review.evidence ? (
             <p style={{ ...factBox, margin: "0 0 var(--space-12)" }} data-resumo-antigo="">
               {suggested ? <strong>Sugestão: nada recebido no antigo. </strong> : null}
@@ -681,7 +697,7 @@ function JanelaDoVeiculo({
             </p>
           ) : null}
 
-          <div style={twoColumns}>
+          <div style={formColumns} data-conferencia-campos="">
             <div style={column}>
               <fieldset style={question} disabled={locked}>
                 <legend style={questionTitle}>1. O que o recibo antigo mostra?</legend>
@@ -873,7 +889,8 @@ function JanelaDoVeiculo({
                   ) : null}
                 </fieldset>
               )}
-
+            </div>
+            <div style={column}>
               <label className="ui-field">
                 <span>
                   {choice === "divergent" ? "2" : "3"}. Motivo {noteRequired ? "(obrigatório)" : "(opcional)"}

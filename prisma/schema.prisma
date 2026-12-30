@@ -9563,6 +9563,7 @@ model LegacyBilledPeriodCheck {
   seq                   BigInt         @default(autoincrement())
   status                String
   legacy_billed_through DateTime?      @db.Date
+  previous_evidence_settled_amount Decimal? @db.Decimal(14, 2)
   note                  String?
   other_charges         String?
   other_charge_ids      String[]       @default([]) @db.Uuid

@@ -223,7 +223,7 @@ const SIGNALS: readonly LegacyEvidenceSignal[] = ["paid_date", "title_settled", 
 function adaptEvidenceItem(value: unknown): LegacyEvidenceItem {
   if (!isRecord(value)) throw invalidContract();
   const description = text(value.description);
-  if (!description || (value.kind !== null && value.kind !== "REMOVAL" && value.kind !== "ADDITIONAL")) throw invalidContract();
+  if (!description || (value.kind !== null && value.kind !== "REMOVAL" && value.kind !== "ADDITIONAL" && value.kind !== "DAILY")) throw invalidContract();
   if (value.amount !== null && money(value.amount) === null) throw invalidContract();
   return { kind: value.kind, description, amount: money(value.amount) };
 }
@@ -235,12 +235,14 @@ function adaptEvidence(value: unknown): LegacyEvidence | null {
   if (typeof value.frozenUnpaid !== "boolean" || typeof value.openCharge !== "boolean") throw invalidContract();
   const signals = value.signals.map((raw) => SIGNALS.find((signal) => signal === raw));
   if (signals.includes(undefined)) throw invalidContract();
+  const settledAmount = money(value.settledAmount);
   return {
     hash: value.hash as string,
     signals: signals as LegacyEvidenceSignal[],
     frozenUnpaid: value.frozenUnpaid,
     openCharge: value.openCharge,
     items: value.items.map(adaptEvidenceItem),
+    ...(settledAmount === null ? {} : { settledAmount }),
   };
 }
 
@@ -251,8 +253,10 @@ export function adaptReview(response: unknown): LegacyReview {
   const current = data.current === null ? null : adaptRecord(data.current);
   if (data.current !== null && current === null) throw invalidContract();
   const evidence = adaptEvidence(data.evidence);
+  const previousSettledAmount = isRecord(data.evidenceReview) ? money(data.evidenceReview.previousSettledAmount) : null;
   return {
     evidence,
+    ...(previousSettledAmount === null ? {} : { evidenceReview: { previousSettledAmount } }),
     suggestion: evidence !== null && data.suggestion === "nothing_received" ? "nothing_received" : "person",
     current,
     history: data.history.map(adaptRecord).filter((record): record is LegacyCheckRecord => record !== null),
@@ -329,7 +333,12 @@ export async function confirmLegacyBatch(
     const results = response.data.results.map((item) => {
       if (!isRecord(item) || typeof item.processId !== "string" || typeof item.accepted !== "boolean" ||
           !remaining.delete(item.processId) || (!item.accepted && typeof item.message !== "string")) throw invalidContract();
-      return { processId: item.processId, accepted: item.accepted, ...(typeof item.message === "string" ? { message: item.message } : {}) };
+      const currentSettledAmount = money(item.currentSettledAmount);
+      return {
+        processId: item.processId, accepted: item.accepted,
+        ...(typeof item.message === "string" ? { message: item.message } : {}),
+        ...(currentSettledAmount === null ? {} : { currentSettledAmount }),
+      };
     });
     if (remaining.size > 0) throw invalidContract();
     return { acceptedCount: results.filter((item) => item.accepted).length, results };

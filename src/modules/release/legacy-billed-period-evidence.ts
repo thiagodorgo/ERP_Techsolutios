@@ -18,7 +18,7 @@ export function suggestConference(evidence: EvidenceForSuggestion | null, hasEnt
   return "nothing_received";
 }
 
-export type ReviewEvidence = { hash: string; signals: string[]; frozenUnpaid: boolean; openCharge: boolean; items: { kind: "REMOVAL" | "ADDITIONAL" | "DAILY" | null; kindReason: string | null; description: string; quantity: string | null; unitAmount: string | null; amount: string | null }[] };
+export type ReviewEvidence = { hash: string; signals: string[]; frozenUnpaid: boolean; openCharge: boolean; settledAmount?: string; items: { kind: "REMOVAL" | "ADDITIONAL" | "DAILY" | null; kindReason: string | null; description: string; quantity: string | null; unitAmount: string | null; amount: string | null }[] };
 export function projectReviewEvidence(hash: string | null, raw: unknown): ReviewEvidence | null {
   if (!hash || !raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const p = raw as Record<string, unknown>;
@@ -31,7 +31,9 @@ export function projectReviewEvidence(hash: string | null, raw: unknown): Review
     if (typeof item.description !== "string" || ![item.quantity, item.unitAmount, item.amount].every((v) => v === null || typeof v === "string")) return null;
     items.push({ kind: item.kind, kindReason: item.kind === null ? "source_unspecified" : null, description: item.description, quantity: item.quantity as string | null, unitAmount: item.unitAmount as string | null, amount: item.amount as string | null });
   }
-  return { hash, signals: p.signals, frozenUnpaid: p.frozenUnpaid, openCharge: p.openCharge, items };
+  const settledAmount = readBatchSettledAmount(raw);
+  return { hash, signals: p.signals, frozenUnpaid: p.frozenUnpaid, openCharge: p.openCharge, items,
+    ...(settledAmount === undefined ? {} : { settledAmount }) };
 }
 
 // ── F4 · lote ─────────────────────────────────────────────────────────────────────────────────────────────────

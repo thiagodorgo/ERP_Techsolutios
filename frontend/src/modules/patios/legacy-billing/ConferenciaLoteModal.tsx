@@ -11,10 +11,11 @@ import type { useLegacyQueue } from "./useLegacyBilling";
 type Candidate = LegacyBatchCandidate & Pick<LegacyQueueRow, "vehiclePlate" | "vehicleModel" | "yardName" | "enteredAt">;
 type Props = {
   preview: ReturnType<typeof useLegacyQueue>;
+  onEvidenceChanged: () => void;
   onClose: () => void;
 };
 
-export function ConferenciaLoteModal({ preview, onClose }: Props) {
+export function ConferenciaLoteModal({ preview, onEvidenceChanged, onClose }: Props) {
   const { context, data, rows, stale, forbidden, refresh } = preview;
   const candidates = (data.batchCandidates ?? []).flatMap((candidate): Candidate[] => {
     const vehicle = data.items.find((row) => row.processId === candidate.processId);
@@ -25,6 +26,7 @@ export function ConferenciaLoteModal({ preview, onClose }: Props) {
   const acknowledged = acknowledgedData === data;
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<LegacyBatchResult>();
+  const [evidenceChanged, setEvidenceChanged] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const [denied, setDenied] = useState(false);
   const inFlight = useRef(false);
@@ -82,11 +84,17 @@ export function ConferenciaLoteModal({ preview, onClose }: Props) {
     if (inFlight.current || result || uncertain || !accessible || stale || !acknowledged || count === 0) return;
     inFlight.current = true;
     setSubmitting(true);
+    setEvidenceChanged(false);
     try {
       setResult(await confirmLegacyBatch(context, selected));
     } catch (error) {
       if (error instanceof LegacyBillingError && error.status === 403) setDenied(true);
-      else setUncertain(true);
+      else if (error instanceof LegacyBillingError && error.reason === "legacy_billed_period_evidence_changed") {
+        setEvidenceChanged(true);
+        setAcknowledgedData(null);
+        void refresh();
+        onEvidenceChanged();
+      } else setUncertain(true);
     } finally {
       setSubmitting(false);
       inFlight.current = false;
@@ -117,12 +125,20 @@ export function ConferenciaLoteModal({ preview, onClose }: Props) {
           Feche a janela e atualize a lista antes de conferir novamente.
         </Alert>
       ) : null}
+      {evidenceChanged ? (
+        <div style={{ marginBottom: "var(--space-12)" }}>
+          <Alert tone="warning" title="Os valores do sistema antigo mudaram">
+            Confira a lista atualizada e marque o aceite novamente.
+          </Alert>
+        </div>
+      ) : null}
       {result ? (
         <div className="page-stack">
           <p role="status">{result.acceptedCount} {result.acceptedCount === 1 ? "veículo conferido" : "veículos conferidos"}.</p>
           {result.results.filter((item) => !item.accepted).map((item) => (
             <Alert key={item.processId} tone="warning" title={candidates.find((vehicle) => vehicle.processId === item.processId)?.vehiclePlate ?? "Veículo"}>
               {item.message}
+              {item.currentSettledAmount === undefined ? null : ` Valor atualizado: ${formatMoney(item.currentSettledAmount)}.`}
             </Alert>
           ))}
           <Button type="button" onClick={onClose}>Fechar</Button>
