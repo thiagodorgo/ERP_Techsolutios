@@ -54,6 +54,7 @@ export class PrismaPatioChargeRepository implements PatioChargeRepository {
         intent_id: string;
         provider: string;
         amount_cents: number;
+        platform_margin_cents: number;
         has_external_platform_margin: boolean;
         external_reference: string;
         tariff_payment_method: string;
@@ -64,7 +65,7 @@ export class PrismaPatioChargeRepository implements PatioChargeRepository {
         expires_at: Date;
       }>>`
         SELECT l.intent_id, l.provider, l.amount_cents, l.external_reference, l.tariff_payment_method, l.charge_business_at,
-               i.payer_name, i.payer_document, i.status, i.expires_at,
+               l.platform_margin_cents, i.payer_name, i.payer_document, i.status, i.expires_at,
                l.platform_margin_cents > 0 AND NOT EXISTS (
                  SELECT 1 FROM impound_payment_ledger_parts p
                  WHERE p.tenant_id = l.tenant_id AND p.ledger_id = l.id
@@ -84,6 +85,7 @@ export class PrismaPatioChargeRepository implements PatioChargeRepository {
         ledgerId: row.ledgerId,
         provider: found.provider,
         amountCents: found.amount_cents,
+        platformMarginCents: found.platform_margin_cents,
         hasExternalPlatformMargin: found.has_external_platform_margin,
         method: paymentMethod(found.tariff_payment_method),
         dueDate: SAO_PAULO_DAY.format(found.charge_business_at),
