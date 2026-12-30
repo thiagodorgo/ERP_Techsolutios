@@ -72,6 +72,8 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
   const [visited, setVisited] = useState<ReadonlySet<SectionId>>(() => new Set([first]));
   const active = activeRestrictions(process, now);
   const days = daysInYard(process, now);
+  const photoStatus = photosStatus(inspection);
+  const noRequiredPhotos = inspection?.requiredSets.length === 0;
   const show = (ids: readonly SectionId[]) => {
     setOpen(new Set(ids));
     setVisited((current) => new Set([...current, ...ids]));
@@ -113,7 +115,7 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
     {
       id: "vistoria",
       label: "Vistoria e fotos",
-      summary: `Fotos obrigatórias: ${photosStatus(inspection)}`,
+      summary: noRequiredPhotos ? photoStatus : `Fotos obrigatórias: ${photoStatus}`,
       content: (
         <>
           <RequiredSetsCard inspection={inspection} />
@@ -161,9 +163,9 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
           icon={Camera}
           iconColor={inspection?.complete ? "var(--color-status-success)" : "var(--color-status-warning)"}
           iconBg="var(--surface-panel-muted)"
-          value={photosStatus(inspection)}
+          value={noRequiredPhotos ? "—" : photoStatus}
           label="Fotos obrigatórias"
-          hint="situação da vistoria de recepção"
+          hint={noRequiredPhotos ? photoStatus : "situação da vistoria de recepção"}
           onClick={() => only("vistoria")}
           pressed={isOnly("vistoria")}
         />
