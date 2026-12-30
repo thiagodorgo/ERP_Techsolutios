@@ -239,7 +239,7 @@ export class InsurancePolicyService {
 
   /** Porta RETIRAR: todas as parcelas não pagas, ou nenhuma; só pagas → 409 (não há o que retirar). */
   async removePayableSchedule(actor: InsuranceActorContext, insurancePolicyId: string): Promise<{ removed: FinancialTitle[]; kept: FinancialTitle[] }> {
-    const run = this.references.financeUnit;
+    const run = this.references.payableReviewUnit;
     if (!run) throw new InsurancePolicyError(403, "INSURANCE_FORBIDDEN", "module_not_enabled", "Financeiro não habilitado.");
     const policyId = parseRequiredUuid(insurancePolicyId, "insurancePolicyId");
     return run(actor, async (policies, finance) => {
@@ -252,6 +252,10 @@ export class InsurancePolicyService {
         policyId,
         { requireRemoval: true },
       );
+    }).catch((error: unknown) => {
+      // Fora do alcance de quem pede (conferido sob trava, como no lançamento): igual a inexistente.
+      if (error instanceof FinancialTitleError && error.reason === "area_needs_whole_company") throw policyNotFound();
+      throw error;
     });
   }
 

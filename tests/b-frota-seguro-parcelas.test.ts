@@ -267,6 +267,36 @@ test("T-F4-SEGURO-6 — retirar a conta remove todas as não pagas; todas pagas 
   assert.equal((await f.request(`/insurance-policies/${outra.id}/payable`, "DELETE", undefined, asAdmin(f))).status, 404);
 });
 
+// A retirada usa o mesmo alcance do lançamento: quem alcança só um pátio recebe a resposta de apólice inexistente.
+test("T-F4-SEGURO-6b — pessoa de um pátio não retira a agenda; a resposta é igual à de apólice inexistente", async (t) => {
+  const f = await fixture(t);
+  const apolice = await f.policy(1000);
+  assert.equal((await f.request(schedulePath(apolice.id), "POST", { first_due_date: "2027-01-31", installment_count: 3 }, asAdmin(f))).status, 201);
+
+  const { InsurancePolicyService } = await import("../src/modules/insurance-policies/insurance-policy.service.js");
+  const { requireFleetPayableReview } = await import("../src/modules/fleet-finance/fleet-payable-review.js");
+  const { createDefaultFinancialUnitOfWork } = await import("../src/modules/financial-uow/index.js");
+  const uow = await createDefaultFinancialUnitOfWork();
+  const none = new Set<string>();
+  const servico = (organizationWide: boolean) => {
+    const scope = { organizationWide, branchIds: none, yardIds: new Set([randomUUID()]), teamIds: none, authorityIds: none };
+    return new InsurancePolicyService(f.policies, {
+      payableReviewUnit: (actor, work) => uow.run(actor.tenantId, async (finance) => work(f.policies, requireFleetPayableReview(finance, scope))),
+      financeUnit: (actor, work) => uow.run(actor.tenantId, async (finance) => work(f.policies, finance)),
+    });
+  };
+  const actor = { tenantId: f.tenant.id, userId: f.user.id, permissions: [] } as never;
+  const recusa = (id: string) => servico(false).removePayableSchedule(actor, id).then(
+    () => assert.fail("a retirada deveria ser recusada"),
+    (error: { statusCode: number; code: string; reason: string; message: string }) => [error.statusCode, error.code, error.reason, error.message],
+  );
+  assert.deepEqual(await recusa(apolice.id), await recusa(randomUUID()));
+  assert.equal((await recusa(apolice.id))[0], 404);
+  assert.equal((await f.active(apolice.id)).length, 3, "nenhuma parcela saiu");
+
+  assert.equal((await servico(true).removePayableSchedule(actor, apolice.id)).removed.length, 3, "quem alcança a organização inteira retira");
+});
+
 // Valor da apólice com agenda ativa: muda só depois de retirar as parcelas não pagas.
 test("T-F4-SEGURO-7 — mudar o valor com parcelas não pagas ativas é recusado", async (t) => {
   const f = await fixture(t);

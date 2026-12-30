@@ -269,6 +269,31 @@ if (!databaseUrl) {
     assert.equal(resto[0]!.status, "paid");
   });
 
+  test("T-F4-SEGURO-db 3b — pessoa de um pátio não retira a agenda, com a mesma resposta de apólice inexistente", async () => {
+    const { tenantId, vehicle, author, seedActor } = await seedTenant();
+    const apolice = await criarApolice(tenantId, vehicle.id, 300, new Date("2026-12-10T12:00:00Z"));
+    await json(201, call(author, schedulePath(apolice.id), "POST", { first_due_date: "2027-01-15", installment_count: 2 }));
+
+    const filial = await admin.branch.create({ data: { tenant_id: tenantId, code: "NORTE", name: "Filial Norte" } });
+    const patio = await admin.yard.create({ data: { tenant_id: tenantId, branch_id: filial.id, name: "Pátio Norte", address: "Rua de teste" } });
+    const limitado = await seedActor("Pessoa de um pátio", SEGURO);
+    await admin.userAccessScope.create({
+      data: { tenant_id: tenantId, user_id: limitado.userId, scope_type: "YARD", yard_id: patio.id, created_by: author.userId, updated_by: author.userId },
+    });
+    const { createDefaultInsurancePolicyService } = await import("../src/modules/insurance-policies/insurance-policy.service.js");
+    const { createCoreSaasService } = await import("../src/modules/core-saas/core-saas-runtime.js");
+    const servico = await createDefaultInsurancePolicyService(await createCoreSaasService());
+    const recusa = (id: string) => servico.removePayableSchedule({ tenantId, userId: limitado.userId, roles: ["tenant_admin"], permissions: [...SEGURO] }, id).then(
+      () => assert.fail("a retirada deveria ser recusada"),
+      (error: { statusCode: number; reason: string; message: string }) => [error.statusCode, error.reason, error.message],
+    );
+    assert.deepEqual(await recusa(apolice.id), await recusa(randomUUID()));
+    assert.equal((await recusa(apolice.id))[0], 404);
+    assert.equal((await agendaAtiva(tenantId, apolice.id)).length, 2, "nenhuma parcela saiu");
+    assert.equal((await call(limitado, `/insurance-policies/${apolice.id}/payable`, "DELETE")).ok, false, "a rota também recusa");
+    assert.equal((await agendaAtiva(tenantId, apolice.id)).length, 2);
+  });
+
   test("T-F4-SEGURO-db 4 — mês fechado recusa sem gravar nada; reaberto, lança no mês aberto preserving vencimentos", async () => {
     const { tenantId, vehicle, author } = await seedTenant();
     const agora = deriveCompetencia(new Date());
