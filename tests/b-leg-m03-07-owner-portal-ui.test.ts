@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { PAYMENT_ANNOUNCEMENT, classifyPayment, paymentFailureText, shouldContinuePaymentPolling } from "../portals/owner-portal/src/payment-view-model.js";
+import { PAYMENT_ANNOUNCEMENT, PAYMENT_METHOD_NAMES, classifyPayment, paymentFailureText, shouldContinuePaymentPolling } from "../portals/owner-portal/src/payment-view-model.js";
 import { followPaymentCheckout, type PaymentIntent } from "../portals/owner-portal/src/api.js";
+
+test("CA-AVISTA: a forma de pagamento informa cartão à vista", () => {
+  assert.equal(PAYMENT_METHOD_NAMES.credit_card, "Cartão à vista");
+});
 
 test("T-1: polling para no teto de 12 tentativas ou quando a jornada é interrompida", () => {
   assert.equal(shouldContinuePaymentPolling(0, false), true);

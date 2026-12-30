@@ -16,8 +16,8 @@ import { OwnerPortalBadRequestError, parseOwnerPaymentAction } from "./owner-por
 type PaymentService = Pick<ImpoundPaymentService, "projectPublicPayment" | "readPublicPayment">;
 type Amounts = Awaited<ReturnType<PaymentService["projectPublicPayment"]>>;
 type PublicView = Awaited<ReturnType<PaymentService["readPublicPayment"]>>;
-type PublicRoutePayments = PaymentService & Pick<ImpoundPaymentService, "createOrReplayPublicView" | "readPublicCheckout">;
-type PaymentAudit = "PAYMENT_PROJECTED" | "PAYMENT_INTENT_REQUESTED" | "PAYMENT_CONFIRMED_VIEWED";
+type PublicRoutePayments = PaymentService & Pick<ImpoundPaymentService, "createOrReplayPublicView" | "readPublicCheckout" | "requeryPublicPayment">;
+type PaymentAudit = "PAYMENT_PROJECTED" | "PAYMENT_INTENT_REQUESTED" | "PAYMENT_REQUERY_REQUESTED" | "PAYMENT_CONFIRMED_VIEWED";
 
 export type OwnerPortalPaymentOptions = {
   readonly tenantId: string;
@@ -109,6 +109,7 @@ export class OwnerPortalPaymentController {
   private readonly limits = {
     project: new AntiAbuse(OWNER_ANTI_ABUSE_DEFAULTS),
     read: new AntiAbuse(OWNER_ANTI_ABUSE_DEFAULTS),
+    requery: new AntiAbuse(OWNER_ANTI_ABUSE_DEFAULTS),
     create: new AntiAbuse(OWNER_ANTI_ABUSE_DEFAULTS),
     handoff: new AntiAbuse(OWNER_ANTI_ABUSE_DEFAULTS),
     checkout: new AntiAbuse(OWNER_ANTI_ABUSE_DEFAULTS),
@@ -169,6 +170,20 @@ export class OwnerPortalPaymentController {
         clientActionId: action.clientActionId, // B-LEG-M03-07 public replay
       } satisfies PublicPaymentAction));
       await this.audit("PAYMENT_INTENT_REQUESTED", session, ip);
+      response.json({ data: view });
+    });
+  }
+
+  requery(request: Request, response: Response) {
+    return this.authorized(request, response, "requery", async (session, ip, binding) => {
+      if (request.body !== undefined && (request.body === null || typeof request.body !== "object"
+        || Array.isArray(request.body) || Object.keys(request.body).length !== 0)) return publicError(response, 400);
+      const payments = await this.options.resolvePayments();
+      await payments.requeryPublicPayment(session, binding);
+      // Só a releitura do livro após o aplicador autoriza mostrar confirmação ao pagador.
+      const view = toPublicView(await payments.readPublicPayment(session, binding));
+      await this.audit("PAYMENT_REQUERY_REQUESTED", session, ip);
+      if (view.paidAmountLabel) await this.audit("PAYMENT_CONFIRMED_VIEWED", session, ip);
       response.json({ data: view });
     });
   }
@@ -258,7 +273,7 @@ export class OwnerPortalPaymentController {
     const ip = this.ip(request);
     const owner = await resolveOwnerSession(authorization, this.options.sessionSecret);
     const bearer = readBearerToken(authorization);
-    const binding = !owner && bearer && (operation === "read" || operation === "handoff" || operation === "checkout")
+    const binding = !owner && bearer && (operation === "read" || operation === "requery" || operation === "handoff" || operation === "checkout")
       ? await resolveOwnerPaymentLink(bearer, this.options.sessionSecret, true)
       : undefined;
     const claims = owner ?? binding;
@@ -275,6 +290,12 @@ export class OwnerPortalPaymentController {
 
   private respondError(response: Response, error: unknown) {
     if (error instanceof OwnerPortalBadRequestError) return publicError(response, 400);
+    if (error instanceof ImpoundPaymentError && error.reason === "card_installments_not_allowed") {
+      response.status(422).json({ error: {
+        code: "CARD_INSTALLMENTS_NOT_ALLOWED", message: "O pagamento com cartão está disponível somente à vista, em uma parcela.",
+      } });
+      return;
+    }
     if (error instanceof ImpoundPaymentError && [400, 404, 409, 422, 503].includes(error.statusCode)) {
       return publicError(response, error.statusCode);
     }

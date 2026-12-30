@@ -171,6 +171,10 @@ export function fetchPaymentIntent(session: string, signal: AbortSignal) {
   return requestPayment<PaymentIntent>("payment-intent", session, signal);
 }
 
+export function requeryPaymentIntent(session: string, signal: AbortSignal) {
+  return requestPayment<PaymentIntent>("payment-intent/requery", session, signal, {});
+}
+
 export function submitPaymentIntent(session: string, method: PaymentMethod, clientActionId: string, signal: AbortSignal) {
   return requestPayment<PaymentIntent>("payment-intent", session, signal, { method, client_action_id: clientActionId });
 }

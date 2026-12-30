@@ -299,6 +299,8 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
         ...(input.reconciliationReference ? { "metadata[ledger_reference]": input.externalReference } : {}),
         "payment_intent_data[metadata][external_reference]": reference,
         "payment_method_types[0]": input.method === "credit_card" ? "card" : input.method,
+        ...(input.method === "credit_card" && input.reconciliationReference?.startsWith("patio:")
+          ? { "payment_method_options[card][installments][enabled]": "false" } : {}),
       },
       cardTimeout: input.method === "credit_card",
     });
