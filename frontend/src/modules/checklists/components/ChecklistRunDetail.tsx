@@ -5,6 +5,7 @@ import { PhotoStrip, type PhotoStripItem } from "../../../components/photo-strip
 import { Button, Skeleton } from "../../../components/ui";
 import { downloadChecklistAttachment } from "../checklist-attachments.service";
 import { isCollectionTemplateType } from "../checklist-collection";
+import { formatCollectionFuel, formatCollectionOdometer } from "../collection-instruments";
 import type { OverviewItem, OverviewPhoto, RunOverview } from "../checklist-overview";
 import type { ChecklistApiContext } from "../types";
 import { useEvidenceSources } from "./ChecklistEvidencePhotos";
@@ -85,6 +86,10 @@ export function ChecklistRunDetail({
           {data.vehicle?.plate ? <DetailProp label="Placa">{data.vehicle.plate}</DetailProp> : null}
           <DetailProp label="Modelo">{data.vehicle?.model ?? "—"}</DetailProp>
           <DetailProp label="Cor">{data.vehicle?.color ?? "—"}</DetailProp>
+          {data.collectionInstruments ? <>
+            <DetailProp label="Hodômetro">{formatCollectionOdometer(data.collectionInstruments.odometerKm)}</DetailProp>
+            <DetailProp label="Combustível">{formatCollectionFuel(data.collectionInstruments.fuelLevel)}</DetailProp>
+          </> : null}
           <div className="ckl-run-detail__narrow">
             <DetailProp label="Técnico">{item.technicianName ?? "—"}</DetailProp>
             <DetailProp label="Pátio">{item.yardName ?? "—"}</DetailProp>

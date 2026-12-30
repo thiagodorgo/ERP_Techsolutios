@@ -275,9 +275,10 @@ export type FieldSuggestion = {
   readonly blocked: string | null;
 };
 
-export function fieldSuggestions(suggestion: EntrySuggestion): Readonly<Partial<Record<ReceptionField, FieldSuggestion>>> {
+export function fieldSuggestions(suggestion: EntrySuggestion, values?: ReceptionValues): Readonly<Partial<Record<ReceptionField, FieldSuggestion>>> {
   const result: Partial<Record<ReceptionField, FieldSuggestion>> = {};
   for (const [key, source] of SUGGESTION_FIELDS) {
+    if (key === "odometerKm" && suggestion.hodometroOrigem === "coleta" && values?.odometerKm.trim()) continue;
     const raw = suggestion[source]?.trim();
     if (!raw) continue;
     const number = key === "odometerKm" ? parseOdometerInput(raw) : null;
