@@ -30,10 +30,12 @@ números são de exemplo. A página carrega as fontes do Google Fonts; sem rede,
 **Pagamento no portal do proprietário (referência para avaliação):**
 [owner-portal-payment.reference.html](owner-portal-payment.reference.html) usa o cabeçalho do
 PWA público. Abra um item para ver seu detalhe ou escolha uma forma de pagamento para abrir
-o diálogo. Para conferir os estados, acrescente `?estado=` seguido de `carregando`, `vazio`,
+o diálogo. A captura injeta as cotações do domínio com provedor dublado.
+Cada opção mostra o total cotado e a composição identifica a tarifa da forma selecionada.
+Sem cotação, a opção aparece indisponível. Para conferir os estados, acrescente `?estado=` seguido de `carregando`, `vazio`,
 `erro`, `offline`, `sessao`, `acesso`, `limite`, `desatualizado`, `pendente`, `expirado`,
-`cancelado` ou `confirmado`. A referência usa dados ilustrativos e funciona localmente. A apresentação
-em 07c depende do aceite visual e da composição descrita no plano B-LEG-M03-07.
+`cancelado`, `pix-gerado` ou `confirmado`. A referência funciona localmente e o código Pix de
+exemplo não é pagável. A apresentação em 07c depende do aceite visual e da composição descrita no plano B-LEG-M03-07.
 
 **Login web da marca Pátio Sul ERP (HTML; decisão do dono, 2026-11-27, `D-DONO-2711-LOGIN-APROVADO-GRAFITE-CARTAO-BRANCO`,
 CLAUDE.md §11):** a referência do login web é `login-patiosul.reference.html`, e não o `login.png` da tabela do ERP Mobile

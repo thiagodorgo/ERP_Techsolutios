@@ -11,17 +11,17 @@ test("T-1: polling para no teto de 12 tentativas ou quando a jornada é interrom
   assert.equal(shouldContinuePaymentPolling(1, true), false);
 });
 
-test("07b: a referência do pagamento discrimina a tarifa do meio de pagamento e a taxa da plataforma", () => {
+test("07b: a referência reserva as tarifas por forma para o detalhe selecionado", () => {
   const reference = readFileSync(new URL(
     "../docs/claude-code-handoff/screen-refs/owner-portal-payment.reference.html", import.meta.url,
   ), "utf8");
-  const amounts = [...reference.matchAll(/<dt>([^<]+)<\/dt>\s*<dd>R\$\s+([\d,]+)<\/dd>/g)];
-  assert.deepEqual(amounts.map(([, label]) => label), [
-    "Valor devido ao pátio",
-    "Taxa da plataforma",
-    "Tarifa do meio de pagamento",
-    "Total a pagar",
+  const initial = reference.match(/<section[^>]+aria-labelledby="amounts-heading">([\s\S]*?)<\/section>/)?.[1] ?? "";
+  assert.match(initial, /<dt>Valor devido ao pátio<\/dt>/);
+  assert.match(initial, /<dt>Taxa da plataforma<\/dt>/);
+  assert.doesNotMatch(initial, /Tarifa|Total a pagar/);
+  assert.deepEqual([...reference.matchAll(/data-method="([^"]+)"/g)].map(([, method]) => method), [
+    "pix", "credit_card",
   ]);
-  const cents = amounts.map(([, , label]) => Number(label.replace(",", "")));
-  assert.equal(cents.at(-1), cents[0] + cents[1] + cents[2]);
+  assert.match(reference, /<dt id="method-fee-label"><\/dt><dd id="method-fee"><\/dd>/);
+  assert.match(reference, /<dt>Total a pagar<\/dt><dd id="method-total"><\/dd>/);
 });
