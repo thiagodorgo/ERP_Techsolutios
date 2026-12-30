@@ -1,5 +1,4 @@
 import type { Prisma } from "@prisma/client";
-import { setIdentityRlsContext } from "../../database/rls.js";
 import { createPersistentAuthorizationResolver } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { isPlatformRole } from "../core-saas/permissions/catalog.js";
 import { PrismaGroupManagerMarksReader } from "../group-panel/group-panel.prisma.js";
@@ -49,7 +48,10 @@ export async function readRollbackActor(
   if (roles.length === 0) return { platformOperator: false, finance: false, groupManager: false, identityId: null };
   // Com a transação informada, o leitor de marcas não usa o cliente do construtor.
   const managerMarks = await new PrismaGroupManagerMarksReader(tx as never).listMarksForActor({ tenantId, userId }, tx);
-  const identityId = await setIdentityRlsContext(tx, { tenantId, userId });
+  // Quem é a pessoa se lê pelo vínculo dela nesta organização; o contexto de identidade é só do leitor de marcas.
+  const link = await tx.authIdentityLink.findUnique({
+    where: { tenant_id_user_id: { tenant_id: tenantId, user_id: userId } }, select: { identity_id: true },
+  });
   const members = await tx.economicGroupMember.findMany({
     where: { tenant_id: tenantId }, select: { group_id: true, valid_from: true, valid_to: true },
   });
@@ -70,7 +72,7 @@ export async function readRollbackActor(
     platformOperator: roles.some(isPlatformRole) && permissions.includes("platform:legacy-import:run"),
     finance: roles.includes("finance"),
     groupManager,
-    identityId,
+    identityId: link?.identity_id ?? null,
   };
 }
 
@@ -80,33 +82,29 @@ const OPAQUE_REF = /^[a-zA-Z0-9_-]{1,80}$/;
 export function createPrismaLegacyRollbackSources({
   evidence = {}, maxWorkSeconds, now = () => new Date(), readActor = readRollbackActor,
 }: LegacyRollbackSourcesOptions = {}) {
-  /** `currentUserId` é sempre o último contexto de pessoa deixado na transação. */
-  async function withActors<T>(
-    tx: Prisma.TransactionClient, tenantId: string, currentUserId: string | undefined, work: (read: ReadRollbackActor) => Promise<T>,
-  ): Promise<T> {
+  /** Um instante só para todas as assinaturas conferidas no mesmo ato. */
+  const actorsOf = (tx: Prisma.TransactionClient, tenantId: string): ReadRollbackActor => {
     const at = now();
-    const result = await work((userId) => readActor(tx, tenantId, userId, at));
-    if (currentUserId) await setIdentityRlsContext(tx, { tenantId, userId: currentUserId });
-    return result;
-  }
+    return (userId) => readActor(tx, tenantId, userId, at);
+  };
 
   const revalidate: RevalidateRollbackApprovals = (tx, scope, rows) =>
-    withActors(tx, scope.tenantId, undefined, (read) => rollbackApprovalsStand(rows, false, read));
+    rollbackApprovalsStand(rows, false, actorsOf(tx, scope.tenantId));
 
   const reopening: BeforeOpenReopeningAuthority = {
-    revalidateGroupManager: (tx, scope, actorUserId) => withActors(tx, scope.tenantId, actorUserId, async (read) => {
+    revalidateGroupManager: async (tx, scope, actorUserId) => {
       // Quem autoriza reabrir o sistema antigo é gestor agora e não é quem assinou pela Plataforma.
       const rows = await readRollbackEvents(tx, scope);
-      return rollbackStampAllowed("GROUP_APPROVED", actorUserId, rows, read);
-    }),
+      return rollbackStampAllowed("GROUP_APPROVED", actorUserId, rows, actorsOf(tx, scope.tenantId));
+    },
     verifyTechnicalConfirmation: async (tx, scope, ref) =>
       await evidence.verifyTechnicalConfirmation?.(tx, scope, ref) === true,
   };
 
   const intake: RollbackIntakeAuthority = {
-    readActor: (tx, tenantId, userId) => withActors(tx, tenantId, userId, (read) => read(userId)),
+    readActor: (tx, tenantId, userId) => actorsOf(tx, tenantId)(userId),
     revalidateStamp: (tx, scope, { eventType, actorUserId, events }) =>
-      withActors(tx, scope.tenantId, actorUserId, (read) => rollbackStampAllowed(eventType, actorUserId, events, read)),
+      rollbackStampAllowed(eventType, actorUserId, events, actorsOf(tx, scope.tenantId)),
     async readPreOpenRehearsal(tx, scope) {
       const state = await tx.legacyCutoverState.findFirst({
         where: { tenant_id: scope.tenantId, import_batch_id: scope.importBatchId, is_current: true },
@@ -118,9 +116,9 @@ export function createPrismaLegacyRollbackSources({
     },
   };
 
-  const afterOpen: ResolveAfterOpenRollbackSources = (tx, scope, actorUserId) => ({
-    revalidateApprovals: (financeRequired) => withActors(tx, scope.tenantId, actorUserId, async (read) =>
-      rollbackApprovalsStand(await readRollbackEvents(tx, scope), financeRequired, read)),
+  const afterOpen: ResolveAfterOpenRollbackSources = (tx, scope) => ({
+    revalidateApprovals: async (financeRequired) =>
+      rollbackApprovalsStand(await readRollbackEvents(tx, scope), financeRequired, actorsOf(tx, scope.tenantId)),
     async verifyDrain(frozenAt) {
       const at = now();
       return maxWorkSeconds !== undefined && maxWorkSeconds > 0 &&

@@ -13,7 +13,7 @@ g.window.localStorage ??= { getItem: () => null, setItem: () => undefined, remov
 g.window.dispatchEvent ??= () => true;
 
 const { readCurrentRollback } = await import("../src/modules/legacy-rollback/legacy-rollback.service");
-const { rollbackRequest, rollbackRefusal, runRollbackStep, rollbackSteps } = await import("../src/modules/legacy-rollback/rollback-actions");
+const { rollbackRefusal, runRollbackStep, rollbackSteps } = await import("../src/modules/legacy-rollback/rollback-actions");
 const { RollbackDashboard } = await import("../src/modules/legacy-rollback/LegacyRollbackPage");
 const { RollbackActionWindow } = await import("../src/modules/legacy-rollback/RollbackActionWindow");
 const { ApiError } = await import("../src/services/api/client");
@@ -95,22 +95,34 @@ test("cada passo envia o pedido certo, com o lote, a volta e o destino corretos"
   const view = (await load(dto))!;
   const base = "/legacy-import/batches/lote-1/rollback";
   const common = { reasonNote: "Motivo", clientActionId: "pedido-1" };
-  assert.deepEqual(rollbackRequest({ ...view, rollbackId: null }, "REQUEST", input),
-    { path: `${base}/requests`, body: { ...common, reasonCode: "legacy_rollback_requested", expectedPhase: "AFTER_OPEN" } });
-  assert.throws(() => rollbackRequest({ ...view, rollbackId: null }, "FREEZE", input), /ainda não foi solicitada/);
-  assert.deepEqual(rollbackRequest(view, "APPROVE_GROUP", input),
-    { path: `${base}/volta-1/approvals`, body: { ...common, reasonCode: "legacy_rollback_approved", kind: "group" } });
-  assert.deepEqual(rollbackRequest(view, "CONFIRM_REOPEN", { ...input, reference: " T-1 " }).body.confirmationRef, "T-1");
-  const [kept, returning] = view.rows.filter((row) => row.factRef);
-  assert.deepEqual(rollbackRequest(view, "CONFIRM_DESTINATION", { ...input, reference: "ignorado", row: kept }),
-    { path: `${base}/volta-1/events/fato-1/confirm-reentry`, body: { ...common, reasonCode: "legacy_rollback_destination_confirmed", destinationRef: "fato-1" } });
-  assert.equal(rollbackRequest(view, "CONFIRM_DESTINATION", { ...input, reference: "123", row: returning }).body.destinationRef, "123");
-  assert.throws(() => rollbackRequest(view, "CONFIRM_DESTINATION", input), /Escolha o registro/);
-  await withResponse(200, { data: {} }, async (calls) => {
-    await runRollbackStep("org", view, "CAPTURE", input);
-    assert.ok(calls[0]!.url.endsWith(`${base}/volta-1/capture-after-open`));
-    assert.deepEqual(calls[0]!.body, { ...common, reasonCode: "legacy_rollback_captured" });
+  const send = (step: keyof typeof rollbackSteps, over: object = {}, from = view) => withResponse(200, { data: {} }, async (calls) => {
+    await runRollbackStep("org", from, step, { ...input, ...over });
+    assert.equal(calls.length, 1);
+    return { path: calls[0]!.url.slice(calls[0]!.url.indexOf("/legacy-import")), body: calls[0]!.body };
   });
+  const [kept, returning] = view.rows.filter((row) => row.factRef);
+  const expected: Record<keyof typeof rollbackSteps, [path: string, body?: object]> = {
+    REQUEST: ["requests", { expectedPhase: "AFTER_OPEN" }],
+    APPROVE_PLATFORM: ["volta-1/approvals", { kind: "platform" }],
+    APPROVE_GROUP: ["volta-1/approvals", { kind: "group" }],
+    APPROVE_FINANCE: ["volta-1/approvals", { kind: "finance" }],
+    EXECUTE_BEFORE_OPEN: ["volta-1/execute-before-open"],
+    AUTHORIZE_REOPEN: ["volta-1/authorize-legacy-reopen"],
+    CONFIRM_REOPEN: ["volta-1/confirm-legacy-reopen", { confirmationRef: "T-1" }],
+    FINALIZE_BEFORE_OPEN: ["volta-1/finalize-before-open"],
+    FREEZE: ["volta-1/freeze-after-open"],
+    CAPTURE: ["volta-1/capture-after-open"],
+    CONFIRM_DESTINATION: ["volta-1/events/fato-1/confirm-reentry", { destinationRef: "fato-1" }],
+    FINALIZE_AFTER_OPEN: ["volta-1/finalize-after-open"],
+  };
+  for (const step of Object.keys(rollbackSteps) as (keyof typeof rollbackSteps)[]) {
+    const [path, body] = expected[step];
+    assert.deepEqual(await send(step, { reference: " T-1 ", row: kept }),
+      { path: `${base}/${path}`, body: { ...common, reasonCode: rollbackSteps[step].reasonCode, ...body } }, step);
+  }
+  assert.equal((await send("CONFIRM_DESTINATION", { reference: "123", row: returning })).body.destinationRef, "123");
+  await assert.rejects(send("FREEZE", {}, { ...view, rollbackId: null }), /ainda não foi solicitada/);
+  await assert.rejects(send("CONFIRM_DESTINATION"), /Escolha o registro/);
 });
 
 test("T-27 · a janela em paisagem mantém cabeçalho, campos e rodapé à vista", async () => {
