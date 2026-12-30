@@ -104,7 +104,7 @@ function fixture() {
 
   async function insert(id: string, type: string, object: object, at = february) {
     const verified = await verify(makeEvent(id, type, object));
-    assert.deepEqual(verified, { ok: true, eventId: id, chargeId: intent.id, externalReference: reference, kind: type });
+    assert.deepEqual(verified, { ok: true, eventId: id, chargeId: intent.id, kind: type });
     await persist(id, at);
   }
 
@@ -122,23 +122,23 @@ function fixture() {
     adapter, events, writes, makeEvent, verify, insert, persist, run };
 }
 
-test("verificação usa o vínculo Stripe, aceita cobrança direta e verifica sessão única quando existe", async () => {
+test("o vínculo vem do Stripe, aceita cobrança direta e exige sessão única quando existe", async () => {
   const f = fixture();
   const object = { id: f.charge.id, payment_intent: f.intent.id, metadata: { external_reference: "patio:body" } };
   const event = f.makeEvent("evt_refund", "charge.refunded", object);
   assert.equal((await f.verify(event, epoch(march) - 301)).ok, false);
+  assert.deepEqual(await f.verify(event), { ok: true, eventId: event.id, chargeId: f.intent.id, kind: event.type });
   assert.equal(f.requests.length, 0);
-  assert.deepEqual(await f.verify(event), {
-    ok: true, eventId: event.id, chargeId: f.intent.id, externalReference: reference, kind: event.type,
-  });
+  const bound = { kind: "bound", resourceId: f.intent.id, externalReference: reference };
+  assert.deepEqual(await f.adapter.resolvePatioNotice(event.id), bound);
   f.checkout.data.push({
     id: "cs_yard", payment_intent: f.intent.id, currency: "brl", amount_total: f.intent.amount,
     metadata: { external_reference: reference },
   });
   delete (f.intent.metadata as { external_reference?: string }).external_reference;
-  assert.equal((await f.verify(event)).externalReference, reference);
+  assert.deepEqual(await f.adapter.resolvePatioNotice(event.id), bound);
   f.checkout.data.push({ ...f.checkout.data[0], id: "cs_duplicate" });
-  assert.equal((await f.verify(event)).ok, false);
+  assert.deepEqual(await f.adapter.resolvePatioNotice(event.id), { kind: "pending" });
   const connect = f.makeEvent("evt_connect", event.type, object, "acct_other");
   assert.equal((await f.verify(connect)).ok, false);
   assert.ok(f.requests.every(({ headers }) => !headers?.["Stripe-Account"]));
@@ -168,7 +168,8 @@ test("CA-3/T-3: primeiro aviso traz dois refunds em competências diferentes e r
     ]);
   }
   assert.equal(f.writes.ordinary.length, 0);
-  assert.equal(f.requests.filter(r => r.path.startsWith("/events/")).length, 3);
+  // Uma releitura a mais por recibo: a do vínculo, que não se repete depois de gravada.
+  assert.equal(f.requests.filter(r => r.path.startsWith("/events/")).length, 5);
   assert.equal(f.requests.filter(r => r.path.includes("starting_after=re_pending")).length, 3);
 });
 

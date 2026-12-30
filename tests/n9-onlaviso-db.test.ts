@@ -146,7 +146,7 @@ function notices(
   const projections: ConfirmedStripePatioSettlement[] = [];
   const impoundPayments = composePatioSettlement({
     runner, resolveReference, findIntent: impoundRepository.findById.bind(impoundRepository),
-    now: () => registeredAt, async projectConfirmedStripe05bFee(confirmed) { projections.push(confirmed); },
+    now: () => registeredAt, payoutAllocation: "outside_provider", async projectConfirmedStripe05bFee(confirmed) { projections.push(confirmed); },
   });
   const capture = {
     at: w.input.captures[0].occurredAt, grossCents: 1100, previousCapturedCents: undefined as number | undefined,

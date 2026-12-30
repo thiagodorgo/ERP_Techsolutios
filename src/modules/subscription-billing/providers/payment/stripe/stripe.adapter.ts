@@ -8,7 +8,7 @@ import {
   ProviderValidationError,
 } from "../../http/billing-errors.js";
 import type { BillingHttpClient, BillingHttpRequest, BillingHttpResponse } from "../../http/billing-http.client.js";
-import { SplitCapabilityError } from "../payment-errors.js";
+import { AmbiguousChargeReferenceError, CheckoutWindowTooShortError, SplitCapabilityError } from "../payment-errors.js";
 import type {
   ChargeLookup,
   ChargeResult,
@@ -23,6 +23,7 @@ import type {
   PatioEventPage,
   PatioEventSearch,
   PatioEventTarget,
+  PatioNoticeBinding,
   PatioPaymentObservation,
   PatioProviderEvent,
   ProviderDescription,
@@ -138,6 +139,7 @@ type CheckoutSession = {
   created?: number;
   metadata?: Record<string, string>;
   customer?: string | null;
+  client_reference_id?: string | null;
   payment_intent?: string | StripeIntent | null;
 };
 
@@ -163,6 +165,9 @@ function isResourceId(value: unknown, prefix: string): value is string {
   return typeof value === "string" && value.startsWith(prefix) &&
     /^[a-zA-Z0-9_-]+$/.test(value.slice(prefix.length));
 }
+
+/** O provedor respondeu tudo, e a cobrança não é do pátio. */
+class PatioReferenceAbsentError extends ProviderValidationError {}
 
 function isDisputeEvent(event: StripeEvent): boolean {
   return event.type === "charge.dispute.created" || event.type === "charge.dispute.closed" ||
@@ -216,6 +221,9 @@ function safeEqualHex(left: string, right: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+const CHECKOUT_MIN_MS = 30 * 60 * 1000;
+const CHECKOUT_MAX_MS = 24 * 60 * 60 * 1000;
+
 export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentProviderPort {
   constructor(
     private readonly client: BillingHttpClient,
@@ -259,13 +267,14 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     // Depois de uma queda, a listagem encontra a mesma Session mesmo se a chave já foi removida pelo Stripe.
     if (input.recoverFromReference) {
       const candidates = await this.listChargesByExternalReference(input.externalReference);
-      if (candidates.length > 1) throw new ProviderValidationError("Ambiguous Checkout reference.");
+      if (candidates.length > 1) throw new AmbiguousChargeReferenceError();
       if (candidates[0]) {
         if (!candidates[0].chargeId.startsWith("cs_")) throw new ProviderValidationError("Existing legacy payment.");
         const existing = await this.session(candidates[0].chargeId);
         return this.checkoutResult(existing, input, reference);
       }
     }
+    const expiresAt = input.expiresAt && this.checkoutExpiry(input.expiresAt);
     const session = await this.call<CheckoutSession>({
       op: "createCharge",
       method: "POST",
@@ -284,6 +293,8 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
         "line_items[0][price_data][product_data][name]": "Pagamento",
         "line_items[0][quantity]": "1",
         customer: input.customerId,
+        ...(input.reconciliationReference ? { client_reference_id: input.reconciliationReference } : {}),
+        ...(expiresAt === undefined ? {} : { expires_at: String(expiresAt) }),
         "metadata[external_reference]": reference,
         ...(input.reconciliationReference ? { "metadata[ledger_reference]": input.externalReference } : {}),
         "payment_intent_data[metadata][external_reference]": reference,
@@ -294,10 +305,19 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     return this.checkoutResult(session, input, reference);
   }
 
+  // O Stripe aceita de 30 minutos a 24 horas. O valor nasce do vencimento gravado, para a repetição mandar o mesmo.
+  private checkoutExpiry(expiresAt: Date): number {
+    const now = this.clock().getTime();
+    const seconds = Math.floor(Math.min(expiresAt.getTime(), now + CHECKOUT_MAX_MS) / 1000);
+    if (!(seconds * 1000 >= now + CHECKOUT_MIN_MS)) throw new CheckoutWindowTooShortError();
+    return seconds;
+  }
+
   private checkoutResult(session: CheckoutSession, input: CreateChargeInput, reference: string): ChargeResult {
     if (!session.id?.startsWith("cs_") || session.amount_total !== input.amountCents || session.currency !== "brl" ||
         session.metadata?.external_reference !== reference ||
-        (input.reconciliationReference && session.metadata?.ledger_reference !== input.externalReference)) {
+        (input.reconciliationReference && (session.metadata?.ledger_reference !== input.externalReference ||
+          (session.client_reference_id != null && session.client_reference_id !== input.reconciliationReference)))) {
       throw new ProviderUnavailableError("Invalid Checkout Session.");
     }
     const status = checkoutStatus(session);
@@ -748,7 +768,7 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     const session = await this.lookupPatioSession(intent, headers);
     const reference = intent.metadata?.external_reference ?? session?.metadata?.external_reference;
     if (typeof reference !== "string" || !reference.startsWith("patio:") || reference.length <= "patio:".length) {
-      throw new ProviderValidationError("Stripe yard reference could not be confirmed.");
+      throw new PatioReferenceAbsentError("Stripe yard reference could not be confirmed.");
     }
     return { charge, intent, dispute, session, reference };
   }
@@ -1136,46 +1156,50 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     }
     if (!event || !this.isWebhookAccount(event)) return { ok: false };
     const object = event.data?.object;
+    // O ingresso só prova a assinatura: nenhuma chamada ao provedor. O job relê o evt_ e decide o vínculo.
     if (isPatioAdjustmentEvent(event)) {
-      if (!isResourceId(event.id, "evt_")) return { ok: false };
-      try {
-        const binding = await this.lookupAdjustmentBinding(event, await this.authHeaders());
-        return { ok: true, eventId: event.id, kind: event.type, chargeId: binding.intent.id, externalReference: binding.reference };
-      } catch (error) {
-        if (error instanceof ProviderValidationError) return { ok: false };
-        throw error;
-      }
+      const chargeId = isResourceId(object?.payment_intent, "pi_") ? object.payment_intent
+        : isDisputeEvent(event) ? object?.charge : object?.id;
+      if (!isResourceId(event.id, "evt_") || !(isResourceId(chargeId, "pi_") || isResourceId(chargeId, "ch_"))) return { ok: false };
+      // Ajuste não traz a referência gravada na intenção; a que vier no corpo é ignorada.
+      return { ok: true, eventId: event.id, kind: event.type, chargeId };
     }
     let chargeId = object?.id;
-    let reference = object?.metadata?.external_reference;
+    const reference = object?.metadata?.external_reference;
     if (event.type === "charge.updated" && reference?.startsWith("patio:") && chargeId?.startsWith("ch_")) {
       chargeId = object?.payment_intent;
       if (!chargeId?.startsWith("pi_")) return { ok: false };
     }
-    if (chargeId?.startsWith("pi_") && reference?.startsWith("patio:")) {
-      const page = await this.call<{ data?: CheckoutSession[]; has_more?: boolean }>({
-        op: "resolveSession", method: "GET",
-        path: `/checkout/sessions?payment_intent=${pathId(chargeId)}`,
-        headers: await this.authHeaders(),
-      });
-      if (page.has_more !== false || !Array.isArray(page.data) || page.data.length > 1) return { ok: false };
-      const session = page.data[0];
-      if (session) {
-        if (!isResourceId(session.id, "cs_") || session.payment_intent !== chargeId ||
-            session.metadata?.external_reference !== reference) return { ok: false };
-        chargeId = session.id;
-        reference = session.metadata.external_reference;
-      } else {
-        const intent = await this.call<StripeIntent>({
-          op: "getEventIntent", method: "GET", path: `/payment_intents/${pathId(chargeId)}`,
-          headers: await this.authHeaders(),
-        });
-        const confirmed = intent?.metadata?.external_reference;
-        if (intent?.id !== chargeId || intent.currency !== "brl" || confirmed !== reference) return { ok: false };
-        reference = confirmed;
-      }
-    }
     return { ok: true, eventId: event.id, kind: event.type, chargeId, externalReference: reference };
+  }
+
+  async resolvePatioNotice(eventId: string, externalReference?: string): Promise<PatioNoticeBinding> {
+    const headers = await this.authHeaders();
+    try {
+      const event = await this.lookupPatioEvent(eventId, headers);
+      if (!event) return { kind: "pending" };
+      if (isPatioAdjustmentEvent(event)) {
+        const { intent, reference } = await this.lookupAdjustmentBinding(event, headers);
+        return { kind: "bound", resourceId: intent.id, externalReference: reference };
+      }
+      const object = event.data?.object;
+      // Quem decide a referência é a intenção guardada no provedor, não o objeto do aviso.
+      const intentId = object?.id?.startsWith("ch_") ? object.payment_intent : object?.id;
+      if (!isResourceId(intentId, "pi_")) return { kind: "pending" };
+      const intent = await this.call<StripeIntent>({
+        op: "getEventIntent", method: "GET", path: `/payment_intents/${pathId(intentId)}`, headers,
+      }, "Stripe PaymentIntent was not found.");
+      if (intent?.id !== intentId || intent.currency !== "brl") return { kind: "pending" };
+      const session = await this.lookupPatioSession(intent, headers);
+      const confirmed = session?.metadata?.external_reference ?? intent.metadata?.external_reference;
+      if (!confirmed?.startsWith("patio:")) return { kind: "foreign" };
+      if (externalReference !== undefined && confirmed !== externalReference) return { kind: "mismatch" };
+      return { kind: "bound", resourceId: session?.id ?? intentId, externalReference: confirmed };
+    } catch (error) {
+      if (error instanceof PatioReferenceAbsentError) return { kind: "foreign" };
+      if (error instanceof ProviderValidationError) return { kind: "pending" };
+      throw error;
+    }
   }
 
   async testConnection(): Promise<ConnectionTestResult> {

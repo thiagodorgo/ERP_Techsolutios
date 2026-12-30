@@ -543,15 +543,15 @@ test("A-SERP-01 Checkout local: repetição, consulta, busca, expiração, aviso
   const captureUpdate = {
     id: "ch_capture", payment_intent: intent.id, metadata: { external_reference: "patio:segunda" },
   };
-  for (const event of [
-    await signed("payment_intent.succeeded", intent),
-    await signed("checkout.session.async_payment_succeeded", session),
-    await signed("charge.updated", captureUpdate),
-  ]) {
-    assert.equal(event.chargeId, second.chargeId);
+  // A verificação só prova a assinatura; a troca da intenção pela sessão é do job (b-grv-pagamentos-plataforma-webhook).
+  for (const [event, resource] of [
+    [await signed("payment_intent.succeeded", intent), intent.id],
+    [await signed("checkout.session.async_payment_succeeded", session), second.chargeId],
+    [await signed("charge.updated", captureUpdate), intent.id],
+  ] as const) {
+    assert.equal(event.chargeId, resource);
     assert.equal(event.externalReference, "patio:segunda");
   }
-  assert.equal((await signed("payment_intent.succeeded", { ...intent, metadata: { external_reference: "patio:primeira" } })).ok, false);
   assert.deepEqual(await adapter.refund(second.chargeId), { chargeId: second.chargeId, status: "refunded" });
   session.amount_total++;
   await assert.rejects(adapter.getCharge(second.chargeId), ProviderValidationError);

@@ -265,17 +265,26 @@ export type ConfirmedStripePatioSettlement = {
 
 type ProjectConfirmedStripe05bFee = (confirmed: ConfirmedStripePatioSettlement) => Promise<void>;
 
+type ReadPayoutConfirmation = (notice: TrustedImpoundPayment) => Promise<ImpoundPayoutConfirmation | undefined>;
+
+/**
+ * Quem compõe a baixa declara para onde vai a tarifa e como a parte do pátio é paga. Sem isso nada é baixado, e o recibo segue
+ * retomável. "outside_provider" é o repasse por fora, com baixa própria (decisão do dono, 29/12). Quando houver fonte de
+ * crédito individual homologada, `readPayoutConfirmation` entra no lugar e exige a prova antes da baixa.
+ */
 type PatioSettlementDeps = {
   readonly runner: Pick<SettlementUnitRunner, "run">;
   readonly resolveReference: (reference: string) => Promise<ResolvedImpoundPayment | null>;
   readonly findIntent: (tenantId: string, intentId: string) => Promise<ImpoundPaymentIntent | undefined>;
   readonly now?: () => Date;
-  readonly projectConfirmedStripe05bFee?: ProjectConfirmedStripe05bFee;
-  readonly persistStripeFee?: boolean;
   readonly onApplied?: () => void;
-  /** Instalada somente após a homologação da fonte de crédito individual. */
-  readonly readPayoutConfirmation?: (notice: TrustedImpoundPayment) => Promise<ImpoundPayoutConfirmation | undefined>;
-};
+} & (
+  | { readonly persistStripeFee: true; readonly projectConfirmedStripe05bFee?: ProjectConfirmedStripe05bFee }
+  | { readonly persistStripeFee?: boolean; readonly projectConfirmedStripe05bFee: ProjectConfirmedStripe05bFee }
+) & (
+  | { readonly payoutAllocation: "outside_provider"; readonly readPayoutConfirmation?: ReadPayoutConfirmation }
+  | { readonly payoutAllocation?: "outside_provider"; readonly readPayoutConfirmation: ReadPayoutConfirmation }
+);
 
 export function composePatioSettlement(deps: PatioSettlementDeps) {
   async function boundInput(notice: TrustedImpoundPayment): Promise<OnlinePaymentInput | undefined> {
@@ -338,6 +347,10 @@ export function composePatioSettlement(deps: PatioSettlementDeps) {
       return (await applyOnlinePayment(deps.runner, { ...input, adjustment: notice })).outcome;
     },
     apply: async notice => {
+      // Só cobrança paga baixa, e só com o destino da tarifa e o do rateio declarados pela composição.
+      if (notice.chargeStatus !== undefined && notice.chargeStatus !== "paid") return "pending_reconciliation";
+      if (!deps.projectConfirmedStripe05bFee && !deps.persistStripeFee) return "pending_reconciliation";
+      if (!deps.readPayoutConfirmation && deps.payoutAllocation !== "outside_provider") return "pending_reconciliation";
       const input = await boundInput(notice);
       if (!input) return "pending_reconciliation";
       let payout: Parameters<typeof applyOnlinePayment>[2];
@@ -535,6 +548,7 @@ export async function createRuntimePatioRequery(
     findIntent: (tenantId, intentId) => repository.findById(tenantId, intentId),
     runner: new PrismaSettlementUnitRunner(client),
     persistStripeFee: true,
+    payoutAllocation: "outside_provider",
   })(intent, revalidateScope);
 }
 
@@ -555,6 +569,7 @@ export async function createChannelRuntime(options: {
         runner: await (await import("../../charging/charge-prisma.repository.js")).createPrismaSettlementUnitRunner(),
         projectConfirmedStripe05bFee: options.projectConfirmedStripe05bFee,
         persistStripeFee: true,
+        payoutAllocation: "outside_provider",
       })
     : undefined;
   const resolveStoredPatioPort = impoundRepository && resolvePatioPort

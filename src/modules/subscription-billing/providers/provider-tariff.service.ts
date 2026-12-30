@@ -164,6 +164,13 @@ function ceilDiv(value: bigint, denominator: bigint): bigint {
   return value === 0n ? 0n : (value + denominator - 1n) / denominator;
 }
 
+// Todo centavo do bruto tem destino: a base ou a tarifa. Diferença aqui é defeito nosso, nunca dado do pedido.
+export function assertGrossUpIdentity(baseCents: bigint, providerFeeCents: bigint, amountCents: bigint): void {
+  if (amountCents - baseCents !== providerFeeCents) {
+    throw new ProviderTariffError("gross_up_identity_broken", "The gross amount does not match the base plus the provider fee.", 500);
+  }
+}
+
 export function calculateStripeGrossUp(input: StripeGrossUpInput): StripeGrossUp {
   const serviceDueCents = safeNonNegative(input.serviceDueCents, "serviceDueCents");
   const platformMarginCents = safeNonNegative(input.platformMarginCents, "platformMarginCents");
@@ -176,23 +183,10 @@ export function calculateStripeGrossUp(input: StripeGrossUpInput): StripeGrossUp
   if (baseCents > BigInt(Number.MAX_SAFE_INTEGER)) {
     throw new ProviderTariffError("provider_tariff_overflow", "The tariff base exceeds Number.MAX_SAFE_INTEGER.");
   }
-  const tariffFee = (gross: bigint) => fixedFeeCents + ceilDiv(gross * percentageRateMicros, RATE_DENOMINATOR);
-  const net = (gross: bigint) => gross - tariffFee(gross);
-  let low = baseCents;
-  let high = baseCents + fixedFeeCents + 1n;
-  while (net(high) < baseCents) {
-    high *= 2n;
-    if (high > BigInt(Number.MAX_SAFE_INTEGER)) {
-      throw new ProviderTariffError("provider_tariff_overflow", "The gross amount exceeds Number.MAX_SAFE_INTEGER.");
-    }
-  }
-  while (low < high) {
-    const middle = (low + high) / 2n;
-    if (net(middle) >= baseCents) high = middle;
-    else low = middle + 1n;
-  }
-  const amountCents = low;
-  const providerFeeCents = amountCents - baseCents;
+  // Menor bruto que paga a tarifa e ainda deixa a base inteira. A tarifa percentual arredonda para cima.
+  const amountCents = ceilDiv((baseCents + fixedFeeCents) * RATE_DENOMINATOR, RATE_DENOMINATOR - percentageRateMicros);
+  const providerFeeCents = fixedFeeCents + ceilDiv(amountCents * percentageRateMicros, RATE_DENOMINATOR);
+  assertGrossUpIdentity(baseCents, providerFeeCents, amountCents);
   if (amountCents > BigInt(Number.MAX_SAFE_INTEGER) || providerFeeCents > BigInt(Number.MAX_SAFE_INTEGER)) {
     throw new ProviderTariffError("provider_tariff_overflow", "The tariff result exceeds Number.MAX_SAFE_INTEGER.");
   }

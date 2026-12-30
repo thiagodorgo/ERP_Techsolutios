@@ -128,6 +128,7 @@ test("G1 · fonte ativa sem evidência deixa pendente e F3 desligada preserva ap
   };
   const active = composePatioSettlement({
     ...deps,
+    async projectConfirmedStripe05bFee() {},
     async readPayoutConfirmation() {
       sourceReads++;
       return undefined;
@@ -137,11 +138,70 @@ test("G1 · fonte ativa sem evidência deixa pendente e F3 desligada preserva ap
   assert.deepEqual({ sourceReads, unitRuns, applied }, { sourceReads: 1, unitRuns: 0, applied: 0 });
   assert.deepEqual(await w.intents.findById(w.tenantId, w.intent.id), w.intent);
 
-  const disabled = composePatioSettlement(deps);
+  const disabled = composePatioSettlement({ ...deps, async projectConfirmedStripe05bFee() {}, payoutAllocation: "outside_provider" });
   assert.equal(await disabled.reconcileTrustedImpoundPayment(paidNotice(w)), "applied");
   assert.equal(applied, 1);
   assert.equal((await w.intents.findById(w.tenantId, w.intent.id))?.appliedCents, 1000);
 });
+
+test("CA-07 · sem destino da tarifa, sem forma de repasse ou com cobrança não paga, nada é baixado e o recibo é retomável", async () => {
+  const w = await world();
+  let unitRuns = 0;
+  const deps = {
+    runner: { run: (tenantId, work, reopen) => { unitRuns++; return w.runner.run(tenantId, work, reopen); } } satisfies Pick<typeof w.runner, "run">,
+    resolveReference: w.intents.resolveImpoundPaymentReference.bind(w.intents),
+    findIntent: w.intents.findById.bind(w.intents), now: () => now,
+  };
+  const fee = { async projectConfirmedStripe05bFee() {} };
+  const payout = { payoutAllocation: "outside_provider" as const };
+  // O tipo já recusa estas composições; o portão também vale para quem chega sem o tipo.
+  const compose = (extra: object) => composePatioSettlement({ ...deps, ...extra } as Parameters<typeof composePatioSettlement>[0]);
+  const notice = paidNotice(w);
+  assert.deepEqual({
+    semNada: await compose({}).reconcileTrustedImpoundPayment(notice),
+    semTarifa: await compose(payout).reconcileTrustedImpoundPayment(notice),
+    tarifaDesligada: await compose({ ...payout, persistStripeFee: false }).reconcileTrustedImpoundPayment(notice),
+    semRepasse: await compose(fee).reconcileTrustedImpoundPayment(notice),
+    repasseDesconhecido: await compose({ ...fee, payoutAllocation: "provider_split" }).reconcileTrustedImpoundPayment(notice),
+    emAberto: await compose({ ...fee, ...payout }).reconcileTrustedImpoundPayment({ ...notice, chargeStatus: "pending" }),
+    estadoDesconhecido: await compose({ ...fee, ...payout }).reconcileTrustedImpoundPayment({ ...notice, chargeStatus: "unknown" }),
+  }, {
+    semNada: "pending_reconciliation", semTarifa: "pending_reconciliation", tarifaDesligada: "pending_reconciliation",
+    semRepasse: "pending_reconciliation", repasseDesconhecido: "pending_reconciliation",
+    emAberto: "pending_reconciliation", estadoDesconhecido: "pending_reconciliation",
+  });
+  assert.equal(unitRuns, 0, "nenhuma unidade de baixa foi aberta");
+  assert.deepEqual(await w.intents.findById(w.tenantId, w.intent.id), w.intent);
+  assert.equal((await w.runner.listSettlementsByProcess(w.tenantId, w.process.id)).length, 0);
+
+  // O mesmo aviso baixa uma vez quando a composição está completa.
+  assert.equal(await compose({ ...fee, ...payout }).reconcileTrustedImpoundPayment(notice), "applied");
+  assert.equal((await w.runner.listSettlementsByProcess(w.tenantId, w.process.id)).length, 1);
+});
+
+for (const [label, paidCents, outcome, applied, held, settlements] of [
+  ["menor que o cobrado retém tudo e segue pendente", 1099, "pending_reconciliation", 0, 1099, 0],
+  ["maior que o cobrado quita só o devido e retém a sobra", 1101, "applied", 1000, 1, 1],
+] as const) {
+  test("CA-07 · bruto " + label, async () => {
+    const w = await world();
+    const port = composePatioSettlement({
+      runner: w.runner, resolveReference: w.intents.resolveImpoundPaymentReference.bind(w.intents),
+      findIntent: w.intents.findById.bind(w.intents), now: () => now,
+      async projectConfirmedStripe05bFee() {}, payoutAllocation: "outside_provider",
+    });
+    assert.equal(await port.reconcileTrustedImpoundPayment({ ...paidNotice(w), paidCents }), outcome);
+    const intent = await w.intents.findById(w.tenantId, w.intent.id);
+    const receipts = await w.runner.run(w.tenantId, async unit => (await unit.onlinePayments.read({
+      intentId: w.intent.id, provider: "stripe", chargeId: "ch_" + w.intent.id, providerIntentId: w.resourceId,
+      reference: "patio:" + w.intent.id, account: w.intent.account, method: "pix", ledgerReference: "pcl_" + w.intent.id,
+    }, false))?.receipts ?? []);
+    assert.deepEqual({
+      applied: intent?.appliedCents, held: receipts.reduce((sum, row) => sum + (row.heldCents ?? 0), 0),
+      settlements: (await w.runner.listSettlementsByProcess(w.tenantId, w.process.id)).length,
+    }, { applied, held, settlements });
+  });
+}
 
 async function exerciseRequery(withWebhook: boolean, unrelated = false) {
   const providerIntentId = "pi_patio";
@@ -208,6 +268,7 @@ async function exerciseRequery(withWebhook: boolean, unrelated = false) {
   };
   const settlementDeps = {
     runner: settlementRunner, resolveReference, findIntent: w.intents.findById.bind(w.intents), now: () => now,
+    async projectConfirmedStripe05bFee() {},
     async readPayoutConfirmation() {
       if (confirmation === "off") return undefined;
       return {
@@ -340,6 +401,7 @@ for (const path of ["settled", "held"] as const) {
       resolveReference: w.intents.resolveImpoundPaymentReference.bind(w.intents),
       findIntent: w.intents.findById.bind(w.intents),
       now: () => now,
+      async projectConfirmedStripe05bFee() {}, payoutAllocation: "outside_provider",
     });
     const receiptWrites: string[] = [];
     const active = composePatioSettlement({
@@ -357,6 +419,7 @@ for (const path of ["settled", "held"] as const) {
       resolveReference: w.intents.resolveImpoundPaymentReference.bind(w.intents),
       findIntent: w.intents.findById.bind(w.intents),
       now: () => now,
+      async projectConfirmedStripe05bFee() {},
       async readPayoutConfirmation() {
         return {
           payment: {
@@ -426,6 +489,7 @@ test("CA-X1 / CA-4: authenticated public process reuses the provider applicator 
     runner, resolveReference: w.intents.resolveImpoundPaymentReference.bind(w.intents),
     findIntent: w.intents.findById.bind(w.intents), now: () => now,
     resolvePort: async () => port as unknown as PaymentProviderPort,
+    payoutAllocation: "outside_provider",
     async projectConfirmedStripe05bFee(confirmed) {
       projectedPrincipals.push(confirmed.publicPrincipalId);
       if (projectedPrincipals.length === 1) throw new Error("Reprojection necessary");
@@ -491,6 +555,7 @@ test("CA-4: a processed capture held after cancellation is not a confirmed publi
     runner: w.runner, resolveReference: w.intents.resolveImpoundPaymentReference.bind(w.intents),
     findIntent: w.intents.findById.bind(w.intents), now: () => now,
     resolvePort: async () => port as unknown as PaymentProviderPort,
+    async projectConfirmedStripe05bFee() {}, payoutAllocation: "outside_provider",
   });
   const service = new ImpoundPaymentService(w.intents, undefined, { isEnabled: async () => true },
     () => now, undefined, undefined, undefined, w.runner, requery);
@@ -529,6 +594,7 @@ for (const alreadyPaidOnLegacy of [false, true]) test("T-06 F1 · webhook assina
   const before = [...receipts];
   const impoundPayments = composePatioSettlement({
     resolveReference, findIntent: w.intents.findById.bind(w.intents), now: () => now,
+    async projectConfirmedStripe05bFee() {},
     runner: {
       run: (tenantId, work, reopenProcessId) => w.runner.run(tenantId, unit => {
         const onlinePayments: typeof unit.onlinePayments = Object.create(unit.onlinePayments);

@@ -2817,6 +2817,19 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
     409 `ONLINE_PAYMENT_CONFLICT` (`ledger_replay_conflict`); falha de banco → 500 `unknown_error`, sem o texto do
     erro nem nome de tabela no corpo. Sem a porta de entradas configurada, a composição de produção recusa com
     `ledger_inputs_unset`.
+  - **Repetição, pátio e prazo na criação (B-GRV-PAGAMENTOS-PLATAFORMA).** Repetir a `client_action_id` com o mesmo
+    pedido devolve a cobrança já criada; com outro pedido (processo, meio ou pagador), responde 409
+    `client_action_id_payload_mismatch`, sem escrita. Cobrança anterior a esta regra não tem o resumo do pedido para
+    comparar e também responde 409. Processo sem pátio responde 422
+    `process_yard_missing`. Se o bruto calculado não fechar com o
+    devido, a margem e a tarifa ao centavo, a criação responde 500 e nada é gravado. A página de pagamento vence junto
+    com a cobrança, com teto de 24 horas; prazo menor que 30 minutos não abre página no provedor.
+  - **Aviso do provedor (B-GRV-PAGAMENTOS-PLATAFORMA).** A rota do aviso só confere a assinatura do corpo cru (qualquer
+    assinatura `v1` do cabeçalho, até 300 segundos de diferença para mais ou para menos), grava o recibo e enfileira:
+    não consulta o provedor. A tarefa em segundo plano liga o aviso à cobrança relendo o provedor; aviso de ajuste que
+    não é de cobrança do pátio termina sem efeito, e o que ainda não dá para ligar fica para nova tentativa. A baixa
+    exige cobrança paga e a composição do serviço com o destino da tarifa e a forma de repasse declarados; sem isso o
+    recibo fica pendente, sem lançamento.
   - `cadastros-1-005` não vira tela nova: taxa e prazo de pagamento pertencem ao M04. O vínculo fiscal pertence ao M07.
   - Ato singular com valor **acima ou abaixo** do devido continua `409 amount_mismatch`, sem escrita e **sem troco
     automático** (o troco da baixa agrupada pertence só ao acervo).
