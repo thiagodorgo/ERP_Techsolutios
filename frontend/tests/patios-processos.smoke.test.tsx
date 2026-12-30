@@ -95,7 +95,8 @@ test("processos renderiza cabeçalho, subtítulo, filtros e estado vazio honesto
   // B-LEG-M01-04 (04b): título e subtítulo da referência aprovada (`processos-3opcoes.reference.html`).
   assert.match(html, /<h1[^>]*>Processos<\/h1>/);
   assert.match(html, /Veículos sob custódia nos pátios da organização/);
-  assert.match(html, /<button[^>]*aria-expanded="false"[^>]*aria-controls="processos-filtros"[^>]*>Filtrar<\/button>/);
+  assert.match(html, /<button[^>]*aria-expanded="false"[^>]*aria-controls="processos-filtros"[^>]*><svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg>\s+Filtrar<\/button>/);
+  assert.match(html, /<div id="processos-filtros" hidden="">/);
   assert.match(html, /Situação/);
   assert.match(html, /Pátio/);
   assert.doesNotMatch(html, /Buscar por placa, chassi, RENAVAM, documento, fabricante, modelo ou cor/);
