@@ -213,6 +213,8 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
       assert.equal((await call("DELETE", `/${file.id}`)).status, 400);
       assert.equal((await row(file.id)).purge_requested_at, null);
       assert.deepEqual(await admin.releaseRequirementCheck.findUniqueOrThrow({ where: { id: check.id } }), check);
+      const usable = await repository.listStoredCustodyDocuments(tenant.id, process.id, ["crlv"]);
+      assert.deepEqual(usable.map((document) => document.id), [file.id]);
       await admin.attachment.update({ where: { id: file.id }, data: { metadata: { documentType: "crlv" } } });
       assert.equal((await call("DELETE", `/${file.id}`)).status, 204);
       const marked = await row(file.id);
@@ -223,6 +225,7 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
       assert.equal(after.attachment_id, null);
       assert.equal(after.checked_by, null);
       assert.equal(after.checked_at, null);
+      assert.deepEqual(await repository.listStoredCustodyDocuments(tenant.id, process.id, ["crlv"]), []);
       assert.ok(attachments.has(file.storage_key!));
       await sweepPendingAttachmentPurges(tenant.id, repository);
     });
