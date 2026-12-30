@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation } from "react-router-dom";
 
 import type { DenseColumn } from "../../../../components/dense-list";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { Alert, Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
@@ -222,6 +223,19 @@ export function TabelasValoresPage() {
   ];
 
   const dense = useDenseList<PriceTableItem>({ items: publishedFiltered, columns, filter: filterPriceTables, defaultSort: { key: "name", dir: "asc" } });
+  const paletteSource = useCallback((term: string) =>
+    filterPriceTables(items, { search: term, isActive: "all" }).slice(0, 8).map((table) => ({
+      id: table.id,
+      label: [table.name, table.description].filter(Boolean).join(" · "),
+      open: () => {
+        setPublishFilter("all");
+        setScopeFilter("all");
+        setCategoryFilter("all");
+        dense.searchAcrossStatuses(table.name);
+        setExpandedId(table.id);
+      },
+    })), [items, dense.searchAcrossStatuses]);
+  usePaletteSource(inPatios && !refused && !loading && !unavailable ? paletteSource : null);
   const visibleColumns = narrow ? columns.filter((column) => !SECONDARY_COLUMNS.has(column.key)) : columns;
 
   // O cartão conta o que aparece ao clicar nele: mesma busca, situação, escopo e categoria.
@@ -251,7 +265,7 @@ export function TabelasValoresPage() {
       actions={
         refused ? undefined : (
           <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome, descrição ou moeda…" />
+            {!inPatios ? <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome, descrição ou moeda…" /> : null}
             {canCreate ? (
               <Button type="button" onClick={openCreate}>
                 <Plus size={16} aria-hidden /> Nova tabela
@@ -396,6 +410,7 @@ export function TabelasValoresPage() {
               renderDetail={(table) => (
                 <PriceTableDetail
                   table={table}
+                  inPatios={inPatios}
                   canUpdate={canUpdate}
                   busy={busyId === table.id}
                   onEdit={() => openEdit(table)}
@@ -437,12 +452,14 @@ export function TabelasValoresPage() {
 // O detalhe aberto abaixo da linha: as propriedades e TODAS as ações (a linha não tem botão).
 function PriceTableDetail({
   table,
+  inPatios,
   canUpdate,
   busy,
   onEdit,
   onChangeStatus,
 }: {
   readonly table: PriceTableItem;
+  readonly inPatios: boolean;
   readonly canUpdate: boolean;
   readonly busy: boolean;
   readonly onEdit: () => void;
@@ -470,7 +487,7 @@ function PriceTableDetail({
       </div>
       {canUpdate ? (
         <div className="pat-ab-detail-actions">
-          <Button type="button" size="sm" variant="secondary" className="pat-price-tables-touch-target" aria-label={`Editar ${table.name}`} onClick={onEdit}>
+          <Button type="button" size="sm" variant="secondary" className={inPatios ? "ui-button ui-button--secondary ui-button--sm pat-price-tables-touch-target" : "pat-price-tables-touch-target"} aria-label={`Editar ${table.name}`} onClick={onEdit}>
             <Pencil size={14} aria-hidden /> Editar
           </Button>
           {getPriceTableStatusActions(table.status).map((action) => (
@@ -479,7 +496,7 @@ function PriceTableDetail({
               type="button"
               size="sm"
               variant="ghost"
-              className="pat-price-tables-touch-target"
+              className={inPatios ? "ui-button ui-button--ghost ui-button--sm pat-price-tables-touch-target" : "pat-price-tables-touch-target"}
               disabled={busy}
               aria-label={`${action.label} ${table.name}`}
               onClick={() => onChangeStatus(action.target)}
