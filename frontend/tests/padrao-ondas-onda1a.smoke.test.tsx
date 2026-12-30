@@ -48,13 +48,15 @@ let listMode: Mode = "ok";
 let detailFails = false;
 let total: number | null = null;
 let calls: string[] = [];
+let moreCustomers: typeof CUSTOMERS = [];
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-  const path = new URL(String(input), "http://localhost").pathname.replace("/api/v1", "");
+  const url = new URL(String(input), "http://localhost");
+  const path = url.pathname.replace("/api/v1", "");
   const method = init?.method ?? "GET";
   calls.push(`${method} ${path}`);
   const [, resource, id] = path.split("/");
-  const rows = resource === "customers" ? CUSTOMERS : resource === "suppliers" ? SUPPLIERS : [];
+  const rows = resource === "customers" ? [...CUSTOMERS, ...moreCustomers] : resource === "suppliers" ? SUPPLIERS : [];
   if (method !== "GET") return json(200, { data: rows.find((row) => row.id === id) });
   if (id) {
     if (detailFails) return json(500, { error: { code: "X", message: "x" } });
@@ -63,8 +65,35 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   }
   if (listMode === "pending") return new Promise<Response>(() => undefined);
   if (listMode === "fail") return json(500, { error: { code: "X", message: "x" } });
-  const items = listMode === "empty" ? [] : rows;
-  return json(200, { data: { items, pagination: { limit: 100, offset: 0, total: total ?? items.length } } });
+  const query = url.searchParams;
+  const term = query.get("search")?.toLowerCase() ?? "";
+  const digits = /^[0-9./-]+$/.test(term) ? term.replace(/\D/g, "") : undefined;
+  const filtered = (listMode === "empty" ? [] : rows).filter((row) => {
+    if (query.has("id") && query.get("id") !== row.id) return false;
+    if (query.has("is_active") && (query.get("is_active") === "true") !== row.isActive) return false;
+    if (query.has("without_document") && row.document) return false;
+    if (query.has("without_phone") && row.phone) return false;
+    if (query.has("city") && query.get("city") !== ("city" in row ? row.city : "")) return false;
+    if (query.has("state") && query.get("state") !== ("state" in row ? row.state : "")) return false;
+    if (!term) return true;
+    return digits !== "" && (row.name.toLowerCase().includes(term) || Boolean(row.document?.includes(digits ?? term)));
+  });
+  const limit = Number(query.get("limit") ?? 20);
+  const offset = Number(query.get("offset") ?? 0);
+  const customerRows = filtered.filter((row): row is (typeof CUSTOMERS)[number] => "city" in row);
+  const locations = new Map<string, { city: string; state: string; count: number }>();
+  for (const { city, state } of customerRows) {
+    const key = JSON.stringify([city, state]);
+    locations.set(key, { city, state, count: (locations.get(key)?.count ?? 0) + 1 });
+  }
+  const summary = query.has("summary") ? {
+    active: filtered.filter((row) => row.isActive).length,
+    inactive: filtered.filter((row) => !row.isActive).length,
+    noDocument: filtered.filter((row) => !row.document).length,
+    noPhone: filtered.filter((row) => !row.phone).length,
+    locations: [...locations.values()],
+  } : undefined;
+  return json(200, { data: { items: filtered.slice(offset, offset + limit), summary, pagination: { limit, offset, total: total ?? filtered.length } } });
 }) as typeof fetch;
 
 const ALL = ["customers:read", "customers:create", "customers:update", "suppliers:read", "suppliers:create", "suppliers:update"];
@@ -122,6 +151,7 @@ function reset() {
   listMode = "ok";
   detailFails = false;
   total = null;
+  moreCustomers = [];
 }
 
 type Screen = {
@@ -143,7 +173,7 @@ type Screen = {
 const SCREENS: readonly Screen[] = [
   {
     name: "Clientes", Page: ClientesPage, ids: ["c-1", "c-2", "c-3"], read: "customers:read", create: "customers:create", createLabel: "Novo cliente",
-    update: "customers:update", editLabel: "Editar Cliente Um", firstCard: "Ativos", activeIds: ["c-1", "c-3"], barKey: "Cidade Verde/PR", barIds: ["c-2"],
+    update: "customers:update", editLabel: "Editar Cliente Um", firstCard: "Ativos", activeIds: ["c-1", "c-3"], barKey: JSON.stringify(["Cidade Verde", "PR"]), barIds: ["c-2"],
     secondCard: ["Sem documento", "1", ["c-1"]],
   },
   {
@@ -205,11 +235,17 @@ for (const screen of SCREENS) {
     await page.unmount();
   });
 
-  test(`${screen.name}: lista cortada diz "nos primeiros N"`, async () => {
+  test(`${screen.name}: a contagem distingue a página do total do servidor`, async () => {
     reset();
     total = 250;
     const page = await mount(screen.Page);
-    assert.match(text(card(page.container, screen.firstCard)), /nos primeiros 3/);
+    if (screen.name === "Clientes") {
+      assert.match(text(page.container), /250 registros/);
+      assert.match(text(page.container), /1–3 de 250/);
+      assert.doesNotMatch(text(page.container), /nos primeiros/);
+    } else {
+      assert.match(text(card(page.container, screen.firstCard)), /nos primeiros 3/);
+    }
     await page.unmount();
   });
 
@@ -361,6 +397,29 @@ test("Fornecedores: a linha mostra o registro salvo mesmo com a lista falhando a
     assert.match(text(rows(page.container).find((item) => item.getAttribute("data-row-key") === "s-1")!), /Fornecedor Revisado/);
   });
   await page.unmount();
+});
+
+test("T-FPARTESB-CLIENTE-101: a busca lateral abre cliente além da primeira centena", async () => {
+  reset();
+  const seed = CUSTOMERS[0]!;
+  moreCustomers = Array.from({ length: 98 }, (_, index) => ({
+    ...seed, id: "extra-" + index,
+    name: index === 97 ? "Cliente Fora da Janela" : "Cliente Exemplo " + index,
+  }));
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const page = await mount(ClientesPage);
+  try {
+    assert.ok(!rowIds(page.container).includes("extra-97"));
+    const matches = await findPaletteItems("Cliente Fora da Janela");
+    assert.deepEqual(matches.map(({ id }) => id), ["extra-97"]);
+    await act(async () => matches[0]!.open());
+    await settle();
+    assert.deepEqual(rowIds(page.container), ["extra-97"]);
+    assert.match(text(detail(page.container)!), /Cliente Fora da Janela/);
+  } finally {
+    await page.unmount();
+    reset();
+  }
 });
 
 test("a busca da barra lateral abre o cliente encontrado e descarta a fonte ao sair", async () => {

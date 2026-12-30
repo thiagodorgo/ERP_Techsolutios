@@ -3,13 +3,14 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import type {
   Customer,
+  CustomerListSummary,
   CreateCustomerInput,
   ListCustomersInput,
   ListCustomersResult,
   UpdateCustomerInput,
 } from "./customer.types.js";
 import { CustomerError } from "./customer.types.js";
-import { canonicalFirst, documentSearchDigits, type CustomerRepository } from "./customer.repository.js";
+import { canonicalFirst, documentSearchDigits, punctuationOnlySearch, type CustomerRepository } from "./customer.repository.js";
 import { documentForms } from "./customer.validators.js";
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
@@ -49,14 +50,15 @@ export class PrismaCustomerRepository implements CustomerRepository {
 
   async list(input: ListCustomersInput): Promise<ListCustomersResult> {
     const where = buildWhere(input);
-    const [items, total] = await Promise.all([
+    const [items, total, summary] = await Promise.all([
       this.client.customer.findMany({
         where,
-        orderBy: [{ created_at: "desc" }],
+        orderBy: listOrder(input),
         take: input.limit,
         skip: input.offset,
       }),
       this.client.customer.count({ where }),
+      input.includeSummary ? this.summarize(where) : undefined,
     ]);
 
     return {
@@ -64,7 +66,23 @@ export class PrismaCustomerRepository implements CustomerRepository {
       total,
       limit: input.limit,
       offset: input.offset,
+      ...(summary ? { summary } : {}),
     };
+  }
+
+  private async summarize(where: Prisma.CustomerWhereInput): Promise<CustomerListSummary> {
+    const [active, inactive, noDocument, noPhone, locations] = await Promise.all([
+      this.client.customer.count({ where: { AND: [where, { is_active: true }] } }),
+      this.client.customer.count({ where: { AND: [where, { is_active: false }] } }),
+      this.client.customer.count({ where: { AND: [where, missingCustomerField("document")] } }),
+      this.client.customer.count({ where: { AND: [where, missingCustomerField("phone")] } }),
+      this.client.customer.groupBy({
+        by: ["city", "state"],
+        where: { AND: [where, { NOT: { AND: [missingCustomerField("city"), missingCustomerField("state")] } }] },
+        _count: { _all: true },
+      }),
+    ]);
+    return { active, inactive, noDocument, noPhone, locations: locations.map(({ city, state, _count }) => ({ city, state, count: _count._all })) };
   }
 
   async findById(tenantId: string, customerId: string): Promise<Customer | undefined> {
@@ -147,9 +165,33 @@ export async function createPrismaCustomerRepository(): Promise<RlsPrismaCustome
   return new RlsPrismaCustomerRepository(prisma);
 }
 
+function missingCustomerField(field: "document" | "phone" | "city" | "state"): Prisma.CustomerWhereInput {
+  return { OR: [{ [field]: null }, { [field]: "" }] };
+}
+
+function listOrder(input: ListCustomersInput): Prisma.CustomerOrderByWithRelationInput[] {
+  const dir = input.direction ?? "asc";
+  const order: Prisma.CustomerOrderByWithRelationInput[] = [];
+  if (input.sort === "name") order.push({ name: dir });
+  if (input.sort === "location") order.push({ city: { sort: dir, nulls: dir === "asc" ? "first" : "last" } }, { state: { sort: dir, nulls: dir === "asc" ? "first" : "last" } });
+  if (input.sort === "status") order.push({ is_active: dir === "asc" ? "desc" : "asc" });
+  return [...order, { created_at: "desc" }, { id: "asc" }];
+}
+
 function buildWhere(input: ListCustomersInput): Prisma.CustomerWhereInput {
+  const missing = [
+    ...(input.withoutDocument ? [missingCustomerField("document")] : []),
+    ...(input.withoutPhone ? [missingCustomerField("phone")] : []),
+    ...(input.city === null ? [missingCustomerField("city")] : []),
+    ...(input.state === null ? [missingCustomerField("state")] : []),
+    ...(input.search && punctuationOnlySearch(input.search) ? [{ OR: [] }] : []),
+  ];
   return {
     tenant_id: input.tenantId,
+    id: input.customerId,
+    ...(typeof input.city === "string" ? { city: input.city } : {}),
+    ...(typeof input.state === "string" ? { state: input.state } : {}),
+    ...(missing.length > 0 ? { AND: missing } : {}),
     ...(input.isActive !== undefined ? { is_active: input.isActive } : {}),
     ...(input.search
       ? {
@@ -160,6 +202,7 @@ function buildWhere(input: ListCustomersInput): Prisma.CustomerWhereInput {
             { phone: { contains: input.search, mode: "insensitive" } },
             { email: { contains: input.search, mode: "insensitive" } },
             { city: { contains: input.search, mode: "insensitive" } },
+            { state: { contains: input.search, mode: "insensitive" } },
           ],
         }
       : {}),

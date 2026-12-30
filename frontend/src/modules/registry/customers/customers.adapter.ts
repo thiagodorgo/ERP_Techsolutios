@@ -3,6 +3,7 @@ import type {
   Customer,
   CustomerCreatePayload,
   CustomerFieldError,
+  CustomerListSummary,
   CustomersData,
   CustomersFilters,
   CustomersPagination,
@@ -28,6 +29,7 @@ export function adaptCustomersResponse(response: unknown, source: CustomersData[
   return {
     items,
     pagination: adaptPagination(payload, dataRecord, items.length),
+    summary: adaptSummary(dataRecord?.summary ?? payload?.summary),
     source,
     fallbackReason,
   };
@@ -139,6 +141,24 @@ function adaptCustomer(input: unknown): Customer | null {
     notes: readNullableString(item, ["notes"]),
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
     updatedAt: readString(item, ["updatedAt", "updated_at"]) ?? readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
+  };
+}
+
+function adaptSummary(input: unknown): CustomerListSummary | undefined {
+  const summary = readRecord(input);
+  if (!summary) return undefined;
+  const locations = (readArray(summary.locations) ?? []).flatMap((entry) => {
+    const location = readRecord(entry);
+    const count = readNumber(location, ["count"]);
+    if (count === undefined) return [];
+    return [{ city: readNullableString(location, ["city"]), state: readNullableString(location, ["state"]), count }];
+  });
+  return {
+    active: readNumber(summary, ["active"]) ?? 0,
+    inactive: readNumber(summary, ["inactive"]) ?? 0,
+    noPhone: readNumber(summary, ["noPhone"]) ?? 0,
+    noDocument: readNumber(summary, ["noDocument"]) ?? 0,
+    locations,
   };
 }
 

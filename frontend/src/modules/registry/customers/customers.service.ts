@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { apiRequest } from "../../../services/api/client";
+import { ApiError, apiRequest } from "../../../services/api/client";
 import { adaptCustomerResponse, adaptCustomersResponse } from "./customers.adapter";
 import type {
   Customer,
@@ -21,11 +21,11 @@ export async function listCustomersFromApi(context: CustomersApiContext, params:
   try {
     const response = await apiRequest<unknown>(`/customers${buildQuery(params)}`, context);
     return adaptCustomersResponse(response, "api");
-  } catch {
+  } catch (error) {
     return {
       items: [],
       pagination: { ...EMPTY_PAGINATION },
-      source: "fallback",
+      source: error instanceof ApiError && (error.status === 401 || error.status === 403) ? "denied" : "fallback",
       fallbackReason: "Não foi possível consultar a API de Clientes.",
     };
   }
@@ -61,5 +61,14 @@ function buildQuery(params: Partial<CustomersFilters>): string {
   if (params.isActive === "active") query.set("is_active", "true");
   if (params.isActive === "inactive") query.set("is_active", "false");
   if (params.limit && Number.isFinite(params.limit)) query.set("limit", String(params.limit));
+  if (params.offset) query.set("offset", String(params.offset));
+  if (params.customerId) query.set("id", params.customerId);
+  if (params.city !== undefined) query.set("city", params.city ?? "");
+  if (params.state !== undefined) query.set("state", params.state ?? "");
+  if (params.withoutDocument) query.set("without_document", "true");
+  if (params.withoutPhone) query.set("without_phone", "true");
+  if (params.sort) query.set("sort", params.sort);
+  if (params.direction) query.set("direction", params.direction);
+  if (params.includeSummary) query.set("summary", "true");
   return query.size ? `?${query.toString()}` : "";
 }
