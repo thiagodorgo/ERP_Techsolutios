@@ -1103,6 +1103,22 @@ Para `paymentMode=paid_now` com módulo Financeiro ativo e
 transação. Sem a chave de lançamento financeiro, o gasto segue para
 confirmação do Financeiro.
 
+### Consumo da Frota e custo de uma ordem de serviço
+
+`GET /api/v1/fuel-logs/fleet-consumption` recebe `from` e `through` no formato
+`AAAA-MM-DD`. Sem datas, consulta do primeiro dia do mês até hoje. A chave
+`fuel_logs:read` e a tela `screen:fleet.fuel` são necessárias. A consulta limita
+as ocorrências ao alcance de pátios da sessão.
+
+O resumo retorna `costCents`, `recoveredCents`, `netCents` e `unpricedFuelCount`.
+`groups` repete os totais monetários por competência (`month`), viatura
+(`vehicleId`) e pátio do lançamento (`yardId`, que pode ser `null`). Valores
+monetários são centavos inteiros. O contador de abastecimentos sem preço permite
+mostrar que há ocorrências cujo custo ainda precisa ser conferido.
+
+`GET /api/v1/work-orders/:workOrderId/fleet-cost` usa o mesmo cálculo depois de
+autorizar a leitura da OS. A resposta traz `costCents` e `unpricedFuelCount`.
+
 ### Recebimento de pedido de compra
 
 `GET /api/v1/purchase-orders/:purchaseOrderId` devolve `items[].remainingQuantity`
@@ -1136,3 +1152,14 @@ recebe apenas `{ "status": "submitted" }`. O detalhe autenticado devolve
 `canDecide` à sessão com `purchase_quotes:approve`, após conferir a pendência,
 quem criou e quem enviou. `POST .../approve` e `POST .../reject` confirmam
 novamente essas condições. A rejeição recebe `reason`.
+
+O detalhe do pedido também apresenta `canDecide` a quem tem
+`purchase_orders:approve`. A decisão cabe a outro integrante do Financeiro ou
+administrador da organização, conforme a pendência. O motivo da rejeição é
+enviado em `reason`.
+
+`PATCH /api/v1/purchase-orders/:purchaseOrderId` com `{ "status": "canceled" }`
+cancela pedido em rascunho, aprovado, feito ou rejeitado. A anulação de cotação
+usa `PATCH /api/v1/purchase-quotes/:quoteId` com `{ "status": "void" }` nos
+estados rascunho, aprovado ou rejeitado. Cada solicitação envia só a mudança de
+estado.
