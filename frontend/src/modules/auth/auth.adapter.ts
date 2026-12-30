@@ -258,7 +258,11 @@ export const PASSWORD_CHANGE_MESSAGES: Readonly<Record<PasswordChangeFailure, st
 /** Validação local da referência aprovada: a confirmação só o cliente confere (o servidor não a recebe). */
 export const PASSWORD_CONFIRMATION_MISMATCH_MESSAGE = "A confirmação não é igual à nova senha.";
 
-/** Aviso do login depois do 200 (T.1, passo 4). */
+export const PASSWORD_CHANGE_SESSION_WARNING =
+  "Você vai sair dos aparelhos, inclusive deste, nas organizações em que a nova senha passar a valer. Onde você usa outra senha, nada muda.";
+export const OWN_PASSWORD_CHANGED_NOTICE =
+  "Senha alterada. Você saiu dos aparelhos nas organizações em que a nova senha passou a valer. Onde você usa outra senha, nada mudou. Entre de novo com a nova senha.";
+/** Aviso do login depois da recuperação de senha. */
 export const PASSWORD_CHANGED_NOTICE = "Senha alterada. Entre com a nova senha.";
 
 /** B-SENHA-CONVITE (F4) — aviso do login depois de criar a senha pelo convite. */

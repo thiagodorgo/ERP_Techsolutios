@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   columnPrefsStorageKey,
@@ -30,35 +30,14 @@ export function useAccountColumns({ context, userId, screen, options, defaults, 
   const revision = useRef(0);
   const writes = useRef(Promise.resolve());
 
-  useEffect(() => {
-    const request = ++revision.current;
-    if (!canSync) return;
-    let active = true;
-    void getAccountPreferences(context).then((preferences) => {
-      const columns = preferences.listColumns?.[screen] ?? defaults;
-      if (active && request === revision.current) {
-        setSelection({ scope, columns });
-        writeScreenColumns(storageKey, screen, columns);
-      }
-    }).catch(() => {
-      // A lista pode abrir com a última escolha deste navegador enquanto a conta está indisponível.
-    });
-    return () => { active = false; };
-  }, [canSync, context, defaults, scope, screen, storageKey]);
-
-  const current = selection?.scope === scope ? selection : null;
-  const visibleColumns = resolveVisibleColumns(current ? { [screen]: current.columns } : readColumnPrefs(storageKey), screen, options, defaults);
-
-  function chooseColumns(next: readonly string[]) {
-    const request = ++revision.current;
+  const optionalColumns = useCallback((next: readonly string[]) => {
     const resolved = resolveVisibleColumns({ [screen]: next }, screen, options, defaults);
     const locked = new Set(options.filter((option) => option.locked).map((option) => option.key));
-    const columns = resolved.filter((key) => !locked.has(key));
-    setSelection({ scope, columns });
-    writeScreenColumns(storageKey, screen, columns);
-    if (!canSync) return;
+    return resolved.filter((key) => !locked.has(key));
+  }, [defaults, options, screen]);
 
-    // A conta preserva as outras listas. Nesta lista, a última escolha deve chegar por último.
+  const saveColumns = useCallback((columns: readonly string[], request: number) => {
+    // Nesta lista, a última escolha deve chegar por último.
     writes.current = writes.current.then(async () => {
       await patchAccountPreferences(context, { listColumns: { [screen]: columns } });
     }).catch(() => {
@@ -66,6 +45,38 @@ export function useAccountColumns({ context, userId, screen, options, defaults, 
         setSelection({ scope, columns, error: "As colunas foram ajustadas aqui. Não foi possível guardar a escolha na sua conta." });
       }
     });
+  }, [context, scope, screen]);
+
+  useEffect(() => {
+    const request = ++revision.current;
+    if (!canSync) return;
+    let active = true;
+    void writes.current.then(() => getAccountPreferences(context)).then((preferences) => {
+      if (!active || request !== revision.current) return;
+      const accountColumns = preferences.listColumns?.[screen];
+      if (accountColumns !== undefined) {
+        setSelection({ scope, columns: accountColumns });
+        writeScreenColumns(storageKey, screen, accountColumns);
+        return;
+      }
+
+      const browserColumns = readColumnPrefs(storageKey)[screen];
+      if (browserColumns !== undefined) saveColumns(optionalColumns(browserColumns), request);
+    }).catch(() => {
+      // A lista pode abrir com a última escolha deste navegador enquanto a conta está indisponível.
+    });
+    return () => { active = false; };
+  }, [canSync, context, optionalColumns, saveColumns, scope, screen, storageKey]);
+
+  const current = selection?.scope === scope ? selection : null;
+  const visibleColumns = resolveVisibleColumns(current ? { [screen]: current.columns } : readColumnPrefs(storageKey), screen, options, defaults);
+
+  function chooseColumns(next: readonly string[]) {
+    const request = ++revision.current;
+    const columns = optionalColumns(next);
+    setSelection({ scope, columns });
+    writeScreenColumns(storageKey, screen, columns);
+    if (canSync) saveColumns(columns, request);
   }
 
   return { visibleColumns, chooseColumns, saveError: current?.error };

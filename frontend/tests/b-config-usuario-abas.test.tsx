@@ -232,6 +232,7 @@ test("Trocar senha: confirma, vai para a mesma tela e a sessão inteira não é 
   const view = await openSection("Segurança");
   await click(button(view.container, "Trocar senha"));
   assert.equal(route, "/minhas-configuracoes", "só depois de confirmar");
+  assert.match(text(dialog(view.container)), /Você vai sair dos aparelhos, inclusive deste, nas organizações em que a nova senha passar a valer\. Onde você usa outra senha, nada muda\./);
   await click(button(dialog(view.container), "Continuar"));
   assert.equal(route, "/change-password");
   assert.deepEqual(routeState, { voltarPara: "/minhas-configuracoes" });

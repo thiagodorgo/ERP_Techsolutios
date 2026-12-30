@@ -3,7 +3,7 @@ import { useEffect, type ReactNode } from "react";
 import { PATIOSUL_LOGO_ALT, PATIOSUL_LOGO_LOGIN_ESCURO, PATIOSUL_NOME } from "../../brand/patiosul";
 import { PasswordInput, PasswordStrengthMeter, RequirementChecklist, type RequirementItem, type RequirementStatus } from "../../components/ui";
 import { SingleDesignNotice } from "../../modules/appearance";
-import { newPasswordRuleChecks } from "../../modules/auth/auth.adapter";
+import { newPasswordRuleChecks, PASSWORD_CHANGE_SESSION_WARNING } from "../../modules/auth/auth.adapter";
 
 // Troca da senha no cartão de entrada, com requisitos e medidor da biblioteca.
 
@@ -166,7 +166,7 @@ export function ChangePasswordCard({
         </h1>
         <p className={model.email ? "lg-apoio lg-apoio--conta" : "lg-apoio"}>
           {model.voluntary
-            ? "A senha nova vale em todas as suas organizações. Ao concluir, você sai de todos os aparelhos, inclusive deste."
+            ? PASSWORD_CHANGE_SESSION_WARNING
             : CHANGE_PASSWORD_SUPPORT}
         </p>
         {model.email ? (

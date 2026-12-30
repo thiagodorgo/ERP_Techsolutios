@@ -162,6 +162,7 @@ export type LegacyArchiveApiContext = {
 export type LegacyArchiveFilters = {
   readonly screen: LegacyArchiveScreen;
   readonly sourceTable: string;
+  readonly q?: string;
   /** `test` = só os registros de teste do sistema antigo (`record_class=test`). */
   readonly recordClass?: "test";
   readonly people?: LegacyPeopleFilter;

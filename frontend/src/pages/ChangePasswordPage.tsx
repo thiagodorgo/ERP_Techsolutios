@@ -44,7 +44,7 @@ export function validatePasswordChange(
 }
 
 /** Aviso que o login mostra quando a troca termina fora daqui (estado da navegação, nunca a URL). */
-export type LoginNotice = "senha-alterada" | "senha-criada" | "sessao-expirada";
+export type LoginNotice = "senha-alterada" | "senha-propria-alterada" | "senha-criada" | "sessao-expirada";
 
 type FormState =
   | { readonly status: "idle" }
@@ -110,7 +110,7 @@ export function useChangePasswordForm(
       // Sessão inteira parada na tela: uma leitura renova o acesso vencido antes da troca.
       await voluntary?.beforeSubmit().catch(() => undefined);
       // O aviso é marcado no mesmo passo em que a sessão some (dentro do serviço), para sair junto no redirecionamento.
-      await changeOwnPassword({ currentPassword: values.current, newPassword: values.next }, { onChanged: () => setExitNotice("senha-alterada") });
+      await changeOwnPassword({ currentPassword: values.current, newPassword: values.next }, { onChanged: () => setExitNotice("senha-propria-alterada") });
     } catch (error) {
       const failure: PasswordChangeFailure = error instanceof PasswordChangeError ? error.failure : "unavailable";
       const message = error instanceof PasswordChangeError ? error.message : PASSWORD_CHANGE_MESSAGES.unavailable;

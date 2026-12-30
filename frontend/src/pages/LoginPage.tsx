@@ -7,6 +7,7 @@ import { PATIOSUL_LOGO_ALT, PATIOSUL_LOGO_LOGIN, PATIOSUL_LOGO_LOGIN_ESCURO, PAT
 import { PasswordInput } from "../components/ui";
 import { isMockMode, readFrontendEnv } from "../config/env";
 import {
+  OWN_PASSWORD_CHANGED_NOTICE,
   PASSWORD_CHANGE_MESSAGES,
   PASSWORD_CHANGED_NOTICE,
   PASSWORD_CREATED_NOTICE,
@@ -48,7 +49,7 @@ function isPasswordChangeSession(session: AuthSession | null): boolean {
 /** O aviso que a troca de senha deixa no estado da navegação (nunca na URL). */
 function readLoginNotice(state: unknown): LoginNotice | null {
   const notice = state && typeof state === "object" ? (state as { aviso?: unknown }).aviso : undefined;
-  return notice === "senha-alterada" || notice === "senha-criada" || notice === "sessao-expirada" ? notice : null;
+  return notice === "senha-alterada" || notice === "senha-propria-alterada" || notice === "senha-criada" || notice === "sessao-expirada" ? notice : null;
 }
 
 export function LoginPage() {
@@ -267,10 +268,10 @@ export function LoginPage() {
           ) : null}
 
           {/* B-USERS-ACESSO-SEG (T1) — os avisos da troca de senha, agora nas faixas da marca. */}
-          {!recovering && notice === "senha-alterada" ? (
+          {!recovering && (notice === "senha-alterada" || notice === "senha-propria-alterada") ? (
             <div role="status" data-aviso="senha-alterada" className="ps-login__faixa ps-login__faixa--ok">
               <CircleCheck size={16} aria-hidden="true" />
-              <p>{PASSWORD_CHANGED_NOTICE}</p>
+              <p>{notice === "senha-propria-alterada" ? OWN_PASSWORD_CHANGED_NOTICE : PASSWORD_CHANGED_NOTICE}</p>
             </div>
           ) : null}
           {!recovering && notice === "senha-criada" ? (

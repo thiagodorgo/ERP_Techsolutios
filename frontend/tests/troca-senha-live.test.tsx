@@ -562,7 +562,7 @@ test("[W5] o 200 apaga a sessão local e volta ao login com o aviso de senha alt
     const notice = byAttr(app.container, "data-aviso", "senha-alterada");
     assert.ok(notice, `aviso ausente: ${app.html()}`);
     assert.equal(notice.getAttribute("role"), "status");
-    assert.equal(text(notice), "Senha alterada. Entre com a nova senha.");
+    assert.equal(text(notice), "Senha alterada. Você saiu dos aparelhos nas organizações em que a nova senha passou a valer. Onde você usa outra senha, nada mudou. Entre de novo com a nova senha.");
     assert.deepEqual(calls, ["POST /auth/password"]);
   });
 });

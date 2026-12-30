@@ -33,6 +33,9 @@ const { renderToStaticMarkup } = await import("react-dom/server");
 const { createRoot } = await import("react-dom/client");
 const { LegacyArchiveDetail } = await import("../src/modules/legacy-archive/components/LegacyArchiveDetail");
 const { LegacyHoldsTable } = await import("../src/modules/legacy-archive/components/LegacyHoldsTable");
+const { MemoryRouter } = await import("react-router-dom");
+const { LegacyArchivePage } = await import("../src/modules/legacy-archive/pages/LegacyArchivePage");
+const { findPaletteItems } = await import("../src/components/command-palette/sources");
 const { LegacyHoldsPage } = await import("../src/modules/legacy-archive/pages/LegacyHoldsPage");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
@@ -230,6 +233,17 @@ function summaryFor(issueCode: string | null) {
   return { total, byCode, unidentifiedVehicles: 4, lastLoad: summaryMode === "sem-carga" ? null : LAST_LOAD };
 }
 
+const archiveLogs: readonly LegacyArchiveRecord[] = Array.from({ length: 26 }, (_, index) => ({
+  id: "acesso-" + index,
+  sourceTable: "log",
+  recordClass: "historical",
+  periodState: "closed",
+  businessDate: "2026-11-01T12:00:00.000Z",
+  payloadSchemaVersion: "log@1",
+  payload: { lg_hist: index === 25 ? "Conferência da segunda página" : "Consulta de rotina" },
+  importedAt: "2026-11-01T12:00:00.000Z",
+}));
+
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input);
   calls.push({ method: init?.method ?? "GET", url });
@@ -240,6 +254,19 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     // O servidor só inclui `summary` para ator de alcance organizacional (service.listWithSummary); sem ele, a chave
     // nem vem na resposta — é o caso "sem-resumo".
     return json(200, summaryMode === "sem-resumo" ? { data: rows } : { data: rows, summary: summaryFor(issueCode) });
+  }
+  if (url.includes("/legacy-archive/records?")) {
+    const params = new URL(url, "http://servidor").searchParams;
+    assert.equal(params.get("screen"), "access_log");
+    assert.equal(params.get("source_table"), "log");
+    const term = params.get("q");
+    const matches = archiveLogs.filter((record) => !term || String(record.payload.lg_hist).includes(term));
+    const offset = Number(params.get("cursor") ?? 0);
+    const limit = Number(params.get("limit"));
+    return json(200, {
+      data: matches.slice(offset, offset + limit),
+      meta: { total: matches.length, next_cursor: matches.length > offset + limit ? String(offset + limit) : null },
+    });
   }
   if (url.includes("/legacy-archive/records/")) {
     const recordId = decodeURIComponent(url.split("/legacy-archive/records/")[1]!.split("?")[0]!);
@@ -268,7 +295,7 @@ const FULL_PERMISSIONS = ["legacy_import:read", "legacy_import:read_holds", "leg
 
 type Mounted = { readonly container: MiniDomElement; readonly html: () => string; readonly unmount: () => Promise<void> };
 
-async function mountPage(permissions: readonly string[] = FULL_PERMISSIONS, backendRoles = ["tenant_admin"]): Promise<Mounted> {
+async function mountPage(permissions: readonly string[] = FULL_PERMISSIONS, backendRoles = ["tenant_admin"], page: React.ReactNode = h(LegacyHoldsPage)): Promise<Mounted> {
   dom.storage.clear();
   dom.intervals.length = 0;
   calls.length = 0;
@@ -291,7 +318,7 @@ async function mountPage(permissions: readonly string[] = FULL_PERMISSIONS, back
   dom.doc.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
   await act(async () => {
-    root.render(h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(LegacyHoldsPage)))) as never);
+    root.render(h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, page))) as never);
   });
   await settle();
   return {
@@ -319,6 +346,32 @@ async function click(root: MiniDomElement, tag: string, needle: string): Promise
   await settle();
   return target;
 }
+
+test("Acervo: a busca lateral encontra acesso da segunda página e aplica o termo à lista e ao total", async () => {
+  const app = await mountPage([...FULL_PERMISSIONS, "legacy_archive:read_access_log"], ["tenant_admin"],
+    <MemoryRouter><LegacyArchivePage fixedScreen="access_log" /></MemoryRouter>);
+  try {
+    assert.match(app.html(), /1–25 de 26/);
+    assert.doesNotMatch(app.html(), /data-row-key="acesso-25"/);
+    const term = "Conferência da segunda página";
+    const results = await findPaletteItems(term);
+    assert.deepEqual(results.map(({ id }) => id), ["acesso-25"]);
+    await act(async () => results[0]!.open());
+    await settle();
+    const rows = elements(app.container, (el) => el.hasAttribute("data-row-key"));
+    assert.deepEqual(rows.map((row) => row.getAttribute("data-row-key")), ["acesso-25"]);
+    assert.equal(rows[0]?.getAttribute("aria-expanded"), "true");
+    assert.match(app.html(), /1–1 de 1/);
+    const queries = calls.filter(({ url }) => url.includes("/legacy-archive/records?"))
+      .map(({ url }) => new URL(url, "http://servidor").searchParams);
+    assert.deepEqual(queries.map((params) => params.get("q")), [null, term, term]);
+    assert.ok(queries.every((params) => !params.has("cursor")));
+    await click(app.container, "button", "Limpar busca");
+    assert.match(app.html(), /1–25 de 26/);
+  } finally {
+    await app.unmount();
+  }
+});
 
 test("M05-05 F4: acoes E02 seguem a permissao de conciliacao da sessao", async () => {
   summaryMode = "completo";

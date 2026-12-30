@@ -39,6 +39,7 @@ export type LegacyArchiveDetailInput = LegacyArchiveFilters & {
 export type LegacyArchiveListInput = LegacyArchiveFilters & {
   readonly limit: number;
   readonly cursor?: LegacyArchiveCursor;
+  readonly q?: string;
   // B-LEG-M11-08b-0 — filtros de pessoas (só `usuarios`/`perfil`). `recordIds` só o serviço preenche, nunca a query.
   readonly peopleFilter?: LegacyPeopleFilter;
   readonly recordIds?: readonly string[];
@@ -110,13 +111,23 @@ export function parseLegacyArchiveListInput(query: Record<string, unknown>, time
   const filters = parseLegacyArchiveFilters(query, timeZone);
   const limit = optionalPositiveInteger(query.limit, 50);
   if (limit > 200) throw new LegacyArchiveValidationError("limit_too_large");
-  const peopleFilter = parseLegacyArchivePeopleFilter(query, filters.sourceTable);
+  const { q, ...queryWithoutTerm } = query;
+  const peopleFilter = parseLegacyArchivePeopleFilter(filters.screen === "people" ? query : queryWithoutTerm, filters.sourceTable);
+  const archiveTerm = filters.screen === "people" ? undefined : parseArchiveSearchTerm(q);
   return {
     ...filters,
     limit,
     cursor: query.cursor === undefined ? undefined : decodeCursor(query.cursor),
     ...(peopleFilter ? { peopleFilter } : {}),
+    ...(archiveTerm !== undefined ? { q: archiveTerm } : {}),
   };
+}
+
+function parseArchiveSearchTerm(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  const term = typeof value === "string" ? value.trim() : "";
+  if (term.length < 2 || term.length > 80) throw new LegacyArchiveValidationError("q_invalid");
+  return term;
 }
 
 const PEOPLE_FILTER_KEYS = ["situation", "profile_company", "profile_level", "q", "destination", "access_month"] as const;
@@ -135,11 +146,7 @@ export function parseLegacyArchivePeopleFilter(query: Record<string, unknown>, s
   if ((query.profile_company === undefined) !== (query.profile_level === undefined)) throw new LegacyArchiveValidationError("profile_invalid");
   const profileCompany = optionalPattern(query.profile_company, PROFILE_CODE, "profile_invalid");
   const profileLevel = optionalPattern(query.profile_level, PROFILE_CODE, "profile_invalid");
-  let q: string | undefined;
-  if (query.q !== undefined) {
-    q = typeof query.q === "string" ? query.q.trim() : "";
-    if (q.length < 2 || q.length > 80) throw new LegacyArchiveValidationError("q_invalid");
-  }
+  const q = parseArchiveSearchTerm(query.q);
   const destination = optionalDestination(query.destination);
   const accessMonth = optionalPattern(query.access_month, ACCESS_MONTH, "access_month_invalid");
   return {

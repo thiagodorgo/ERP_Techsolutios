@@ -53,6 +53,8 @@ export async function listLegacyArchiveRecords(
   if (cursor) query.set("cursor", cursor);
   if (filters.recordClass) query.set("record_class", filters.recordClass);
   legacyPeopleQuery(query, filters.people);
+  const q = filters.q?.trim() ?? "";
+  if (q.length >= 2 && q.length <= 80) query.set("q", q);
   try {
     const payload = await apiRequest<{ data: readonly LegacyArchiveRecord[]; meta?: { next_cursor?: string | null; total?: number | null } }>(
       `/legacy-archive/records?${query.toString()}`,

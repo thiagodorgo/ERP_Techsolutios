@@ -62,10 +62,13 @@ function recordTitle(record: LegacyArchiveRecord): string {
 }
 
 type OtherScreenProps = {
-  readonly screen: LegacyArchiveScreen;
   readonly sources: readonly string[];
   readonly sourceTable: string;
   readonly onSource: (source: string) => void;
+  readonly q: string;
+  readonly onClearSearch: () => void;
+  readonly expandedId: string | null;
+  readonly onToggleRow: (id: string) => void;
   readonly data: LegacyArchiveData;
   readonly loading: boolean;
   readonly page: number;
@@ -81,17 +84,7 @@ type OtherScreenProps = {
 
 /** Os recortes que não são de pessoas: a lista do acervo de hoje, sem nome cru de tabela e sem fonte financeira. */
 function OtherScreenList(props: OtherScreenProps) {
-  const { screen, sources, sourceTable, data, loading, page, pageSize } = props;
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  useEffect(() => setExpandedId(null), [screen, sourceTable]);
-
-  const paletteSource = useCallback((query: string) =>
-    data.records.filter((record) => JSON.stringify(record.payload).toLowerCase().includes(query.toLowerCase())).map((record) => ({
-      id: record.id,
-      label: recordTitle(record),
-      open: () => setExpandedId(record.id),
-    })), [data.records]);
-  usePaletteSource(props.context.tenantId && !loading && data.source === "api" && !data.stale ? paletteSource : null);
+  const { sources, sourceTable, data, loading, page, pageSize } = props;
   const visible = data.records;
 
   const columns: DenseColumn<LegacyArchiveRecord>[] = [
@@ -123,6 +116,9 @@ function OtherScreenList(props: OtherScreenProps) {
             </option>
           ))}
         </Select>
+        {props.q ? (
+          <button className="pat-btn" type="button" onClick={props.onClearSearch}>Limpar busca: {props.q}</button>
+        ) : null}
       </div>
 
       {loading ? <Skeleton lines={8} /> : null}
@@ -152,8 +148,8 @@ function OtherScreenList(props: OtherScreenProps) {
             keyForRow={(record) => record.id}
             sort={null}
             onSort={() => {}}
-            onRowClick={(record) => setExpandedId((current) => (current === record.id ? null : record.id))}
-            expandedKey={expandedId}
+            onRowClick={(record) => props.onToggleRow(record.id)}
+            expandedKey={props.expandedId}
             renderDetail={(record) => <LegacyArchiveDetail record={record} context={props.context} />}
             cellTitle={(record, columnKey) => (columnKey === "source" || columnKey === "businessDate" ? recordTitle(record) : undefined)}
           />
@@ -191,27 +187,29 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
   const [pendingProfile, setPendingProfile] = useState<PeopleProfileRef | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
 
-  const listFilters = useMemo(
-    () => (isPeople ? peopleListFilters(tab, filter, q.length >= 2 ? q : "") : { screen, sourceTable }),
-    [filter, isPeople, q, screen, sourceTable, tab],
+  const filtersForQuery = useCallback(
+    (query: string) => isPeople ? peopleListFilters(tab, filter, query) : { screen, sourceTable, q: query },
+    [filter, isPeople, screen, sourceTable, tab],
   );
-  const list = useLegacyArchive(listFilters, { enabled: isPeople || Boolean(sourceTable) });
+  const list = useLegacyArchive(filtersForQuery(q), { enabled: isPeople || Boolean(sourceTable) });
   const summary = useLegacyArchiveSummary("people", { enabled: isPeople });
   const { first: firstSearchPage } = list;
   const paletteSource = useCallback(async (query: string) => {
     if (query.length > 80) return [];
-    const data = await listLegacyArchiveRecords(list.context, peopleListFilters(tab, filter, query), null, list.pageSize);
+    const data = await listLegacyArchiveRecords(list.context, filtersForQuery(query), null, list.pageSize);
     return data.records.map((record) => ({
       id: record.id,
-      label: String((tab === "perfil" ? record.payload.pe_descricao : record.payload.us_nome) || recordTitle(record)),
+      label: isPeople
+        ? String((tab === "perfil" ? record.payload.pe_descricao : record.payload.us_nome) || recordTitle(record))
+        : recordTitle(record),
       open: () => {
         if (query === q) firstSearchPage();
         setQ(query);
         setExpandedId(record.id);
       },
     }));
-  }, [filter, firstSearchPage, list.context, list.pageSize, q, tab]);
-  usePaletteSource(isPeople && list.context.tenantId && list.data.source === "api" && !list.data.stale ? paletteSource : null);
+  }, [filtersForQuery, firstSearchPage, isPeople, list.context, list.pageSize, q, tab]);
+  usePaletteSource(list.context.tenantId && list.data.source === "api" && !list.data.stale ? paletteSource : null);
 
   const refresh = useCallback(async () => {
     await Promise.all([list.refresh(), isPeople ? summary.refresh() : Promise.resolve()]);
@@ -249,9 +247,15 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
   };
   const onScreen = (next: LegacyArchiveScreen) => {
     setScreen(next);
+    setQ("");
     setSourceTable(availableArchiveSources(next, permissions)[0] ?? "");
     setExpandedId(null);
   };
+  const clearSearch = () => {
+    setQ("");
+    setExpandedId(null);
+  };
+  const onToggleRow = (id: string) => setExpandedId((current) => (current === id ? null : id));
   const onTab = (next: PeopleTab) => {
     setTab(next);
     setQ("");
@@ -360,14 +364,20 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
     headerActions,
     filterCard,
     situationFilter,
-    onClearSearch: () => setQ(""),
+    onClearSearch: clearSearch,
     columnSelector: <ColumnSelector menu options={USER_COLUMN_OPTIONS} visible={visibleColumns} onToggle={toggleUserColumn} saveError={columnSaveError} />,
     otherScreen: isPeople ? null : (
       <OtherScreenList
-        screen={screen}
         sources={sources}
         sourceTable={sourceTable}
-        onSource={setSourceTable}
+        onSource={(source) => {
+          setSourceTable(source);
+          clearSearch();
+        }}
+        q={q}
+        onClearSearch={clearSearch}
+        expandedId={expandedId}
+        onToggleRow={onToggleRow}
         data={list.data}
         loading={listLoading}
         page={list.page}
@@ -391,7 +401,7 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
     },
     onFilter: applyFilter,
     onClearFilter: () => { setQ(""); applyFilter({}); },
-    onToggleRow: (id) => setExpandedId((current) => (current === id ? null : id)),
+    onToggleRow,
     onOpenProfile: (profile) => {
       onTab("perfil");
       setPendingProfile(profile);

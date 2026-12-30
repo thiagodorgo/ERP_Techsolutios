@@ -27,6 +27,19 @@ test("B-LEG-M14-03 R1: lista usa cursor 50/200 e rejeita bordas inválidas", () 
   assert.equal(manausDay.businessDateTo?.toISOString(), "2026-01-02T04:00:00.000Z");
 });
 
+test("Acervo fora de Pessoas: o termo aceito pela rota chega somente ao filtro da lista", () => {
+  for (const [screen, source_table] of [["yard", "status_veiculos"], ["access_log", "log"], ["media", "fotos"]]) {
+    const filters = parseLegacyArchiveListInput({ screen, source_table, q: "  segunda página  " });
+    assert.equal(filters.q, "segunda página");
+    assert.equal(filters.peopleFilter, undefined);
+    assert.throws(() => parseLegacyArchiveListInput({ screen, source_table, q: "x" }), /q_invalid/);
+    assert.throws(() => parseLegacyArchiveListInput({ screen, source_table, q: "x".repeat(81) }), /q_invalid/);
+  }
+  const people = parseLegacyArchiveListInput({ screen: "people", source_table: "usuarios", q: "segunda página" });
+  assert.equal(people.peopleFilter?.q, "segunda página");
+  assert.equal(people.q, undefined);
+});
+
 test("B-LEG-M14-03 R1b: stored sem as duas verificações segue indisponível", async () => {
   const repository = new FakeLegacyArchiveRepository();
   const record = historicalRecord({ tenant_id: TENANT_A, source_table: "fotos", payload_schema_version: "fotos@1", payload: {} });

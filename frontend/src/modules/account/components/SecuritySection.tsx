@@ -6,6 +6,7 @@ import { useNavigate } from "react-router-dom";
 
 import { StatusPill } from "../../../components/patterns";
 import { ApiError } from "../../../services/api/client";
+import { PASSWORD_CHANGE_SESSION_WARNING } from "../../auth/auth.adapter";
 import { ACCOUNT_PATH, PLATFORM_ACCOUNT_PATH } from "../account.labels";
 import {
   getAccountSecurity,
@@ -79,7 +80,7 @@ export function SecuritySection({ context, scope }: { readonly context: AccountC
       <section className="pat-card cfg-linha" aria-labelledby="cfg-senha">
         <div>
           <h2 className="cfg__titulo" id="cfg-senha">Senha</h2>
-          <p className="cfg__sub">A senha nova vale em todas as suas organizações. Ao trocar, você sai de todos os aparelhos, inclusive deste.</p>
+          <p className="cfg__sub">{PASSWORD_CHANGE_SESSION_WARNING}</p>
         </div>
         <button type="button" className="pat-btn" onClick={() => ask({ kind: "password" })}>
           <KeyRound size={16} aria-hidden="true" />
@@ -200,7 +201,7 @@ export function SecuritySection({ context, scope }: { readonly context: AccountC
 
       {pending?.kind === "password" ? (
         <AccountDialog title="Trocar a senha?" onClose={close}>
-          <p>A senha muda em <b>todas as suas organizações</b>, e você sai de todos os aparelhos, inclusive deste. Salve o que estiver fazendo antes de continuar.</p>
+          <p>{PASSWORD_CHANGE_SESSION_WARNING} Salve o que estiver fazendo antes de continuar.</p>
           <div className="cfg-janela__acoes">
             <button type="button" className="pat-btn" data-foco="" onClick={close}>Cancelar</button>
             <button
