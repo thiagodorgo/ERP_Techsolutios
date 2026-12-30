@@ -2,6 +2,16 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 
+import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
+import {
+  createDefaultPresentationService,
+  getMemoryPresentationRepositoryForTests,
+} from "../src/modules/impound/impound.presentation.service.js";
+import { getMemoryNotificationRepositoryForTests } from "../src/modules/impound/impound.notifications.service.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
+import { createMemoryAttachmentService, getMemoryAttachmentRepositoryForTests } from "../src/modules/attachments/attachment.service.js";
+import { sweepPendingAttachmentPurges } from "../src/modules/attachments/attachment-purge.jobs.js";
+import { LocalChecklistStorageProvider } from "../src/modules/checklists/storage/local-checklist-storage.provider.js";
 import { PNG_BYTES } from "./helpers/upload-fixtures.js";
 
 test("CA-05: indisponibilidade do arquivo ou da finalização mantém a exclusão pendente até a próxima passada", async (t) => {
@@ -86,6 +96,7 @@ test("R4: o varredor não remove nem finaliza arquivo de nota manual", async (t)
     import("../src/modules/checklists/storage/local-checklist-storage.provider.js"),
   ]);
   const deleteObject = t.mock.method(LocalChecklistStorageProvider.prototype, "deleteObject", async () => {});
+  const claim = t.mock.fn(async () => true);
   const finalize = t.mock.fn(async () => {});
   const fiscal = {
     id: randomUUID(), entityType: "fiscal_manual_document", storageKey: randomUUID(),
@@ -93,9 +104,11 @@ test("R4: o varredor não remove nem finaliza arquivo de nota manual", async (t)
   };
   await sweepPendingAttachmentPurges(randomUUID(), {
     listPendingPurges: async () => [fiscal],
+    claimPendingPurge: claim,
     finalizePurgeAfterObjectRemoval: finalize,
   });
   assert.equal(deleteObject.mock.callCount(), 0);
+  assert.equal(claim.mock.callCount(), 0);
   assert.equal(finalize.mock.callCount(), 0);
 });
 
@@ -189,4 +202,86 @@ test("comprovante do caixa marcado para remoção não serve à solicitação ne
     assert.equal(await cash.receiptAvailable(tenantId, sessionId, userId, pending), false);
     assert.equal(await cash.receiptForReview(tenantId, sessionId, userId, pending, requestId), false);
   });
+});
+
+test("CA-07: o DELETE conserva a prova de notificação emitida com apresentação aberta", async (t) => {
+  const tenantId = randomUUID(), processId = randomUUID(), userId = randomUUID();
+  const process = { id: processId, tenantId, status: "RELEASED_FOR_REPAIR" };
+  const impound = getMemoryImpoundRepositoryForTests();
+  t.mock.method(impound, "findProcessById", async () => process);
+  t.mock.method(impound, "appendEvent", async () => ({}));
+  t.mock.method(impound, "listEvents", async () => []);
+  const scopeStore = getMemoryUserAccessScopeStoreForTests();
+  t.mock.method(scopeStore, "listByUserForTenant", async () => [{ scope_type: "ORGANIZATION" }]);
+
+  const dueAt = new Date("2026-01-01T00:00:00Z");
+  const issuedAt = new Date("2026-01-02T00:00:00Z");
+  const presentations = getMemoryPresentationRepositoryForTests();
+  presentations.registerForRepairReleaseForTests({
+    id: randomUUID(), tenantId, processId, kind: "FOR_REPAIR", status: "AUTHORIZED", repairDeadline: dueAt,
+  });
+  const presentation = await presentations.createFromForRepairRelease({ tenantId, processId, actorId: userId });
+  const notifications = getMemoryNotificationRepositoryForTests();
+  const { notification } = await notifications.markDue({
+    tenantId, processId, presentationId: presentation.id, kind: "REPAIR_PRESENTATION_OVERDUE", dueAt, occurredAt: dueAt,
+  });
+  assert.ok(notification);
+  const attachments = getMemoryAttachmentRepositoryForTests();
+  const input = { tenantId, entityType: "impound_presentation", entityId: presentation.id,
+    fileUrl: "internal://fixture", storageProvider: "local", status: "stored" } as const;
+  const proof = await attachments.createAttachment({ ...input, storageKey: randomUUID() });
+  const unrelated = await attachments.createAttachment({ ...input, storageKey: randomUUID() });
+  assert.ok(proof?.storageKey && unrelated?.storageKey);
+  const objects = new Set([proof.storageKey, unrelated.storageKey]);
+  const remove = t.mock.method(LocalChecklistStorageProvider.prototype, "deleteObject", async ({ storageKey }) => {
+    objects.delete(storageKey);
+  });
+
+  const issued = await notifications.issue({
+    tenantId, processId, notificationId: notification.id, presentationId: presentation.id,
+    actorId: userId, issuedAt, occurredAt: issuedAt, channel: "IN_PERSON",
+    repairReason: "Prova da notificação emitida", repairProofId: proof.id,
+  });
+  assert.equal(issued.status, "ISSUED");
+  assert.equal(issued.issueProofId, proof.id);
+  const actor = { tenantId, userId, roles: ["tenant_admin"], permissions: ["presentation:manage", "presentation:read", "parties:read_personal"] };
+  const presentationService = await createDefaultPresentationService();
+  const subject = await presentationService.findProofSubject(actor, presentation.id);
+  assert.equal(subject.closed, false);
+  const service = createMemoryAttachmentService();
+  await assert.rejects(service.deleteAttachment(actor, proof.id), { statusCode: 409, reason: "attachment_retained_by_reference" });
+  assert.equal((await attachments.findById(tenantId, proof.id))?.id, proof.id);
+  await sweepPendingAttachmentPurges(tenantId, attachments);
+  assert.equal(remove.mock.callCount(), 0);
+  assert.equal(objects.has(proof.storageKey), true);
+  assert.equal(objects.has(unrelated.storageKey), true);
+  const retainedNotice = await notifications.findNotificationById(tenantId, notification.id);
+  assert.equal(retainedNotice?.status, "ISSUED");
+  assert.equal(retainedNotice.issueProofId, proof.id);
+});
+
+test("CA-07: vínculo criado depois da marca conserva o objeto e reabre o download", async (t) => {
+  const { getMemoryBranchRepositoryForTests } = await import("../src/modules/branches/branch.service.js");
+  const { InMemoryAttachmentRepository } = await import("../src/modules/attachments/attachment.repository.js");
+  const branches = getMemoryBranchRepositoryForTests();
+  const tenantId = randomUUID();
+  const branch = await branches.create({ tenantId, name: "Filial de teste", code: randomUUID(), kind: "FILIAL", status: "active" });
+  const repository = new InMemoryAttachmentRepository();
+  const file = await repository.createAttachment({
+    tenantId, entityType: "branch", entityId: branch.id, status: "stored",
+    fileUrl: "internal://fixture", storageProvider: "local", storageKey: `${tenantId}/branch/${branch.id}/logo.png`,
+  });
+  assert.ok(file);
+  const remove = t.mock.method(LocalChecklistStorageProvider.prototype, "deleteObject", async () => {
+    throw new Error("A retirada do objeto não deveria ser chamada.");
+  });
+
+  assert.ok((await repository.requestPurge(tenantId, file.id))?.purgeRequestedAt);
+  const linked = await branches.update({ tenantId, branchId: branch.id, logoAttachmentId: file.id });
+  assert.equal(linked?.logoAttachmentId, file.id);
+  await sweepPendingAttachmentPurges(tenantId, repository);
+
+  assert.equal(remove.mock.callCount(), 0);
+  assert.equal((await repository.findById(tenantId, file.id))?.id, file.id);
+  assert.deepEqual(await repository.listPendingPurges(tenantId, 10), []);
 });

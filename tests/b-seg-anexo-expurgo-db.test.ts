@@ -31,7 +31,7 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
     (globalThis as { prisma?: unknown }).prisma = runtime;
     const [
       { AttachmentService },
-      { RlsPrismaAttachmentRepository },
+      { PrismaAttachmentRepository, RlsPrismaAttachmentRepository },
       { createDefaultAttachmentEntityResolver },
       { createAttachmentsRouter },
       { attachAuthenticatedActor, signAccessToken },
@@ -112,7 +112,7 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
       entityId: string = randomUUID(),
       metadata: Record<string, string> = {},
     ) => {
-      const storageKey = randomUUID();
+      const storageKey = `${tenant.id}/${entityType}/${entityId}/${randomUUID()}.png`;
       attachments.set(storageKey, PNG_BYTES);
       return admin.attachment.create({
         data: {
@@ -233,6 +233,248 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
       assert.deepEqual((await releases.readApproval(approval)).documents, []);
       assert.ok(attachments.has(file.storage_key!));
       await sweepPendingAttachmentPurges(tenant.id, repository);
+    });
+
+    await t.test("T-ANX-DB-RETENCAO: cada referência protege o arquivo antes da marca e na varredura", async (matrix) => {
+      const tenant_id = tenant.id;
+      const now = new Date("2026-10-15T12:00:00Z");
+      const actor = { tenant_id, created_by: user.id, updated_by: user.id };
+      const branch = await admin.branch.create({ data: { tenant_id, name: "Filial", code: randomUUID() } });
+      const yard = await admin.yard.create({ data: { tenant_id, branch_id: branch.id, name: "Pátio", address: "Rua" } });
+      const otherYard = await admin.yard.create({ data: { tenant_id, branch_id: branch.id, name: "Outro pátio", address: "Rua" } });
+      const area = await admin.yardArea.create({ data: { tenant_id, yard_id: otherYard.id, kind: "BLOCK", name: "Quadra" } });
+      const spot = await admin.yardSpot.create({ data: { tenant_id, area_id: area.id, code: "V1" } });
+      const authority = await admin.authorityUnit.create({ data: { tenant_id, kind: "ORGAO", name: "Órgão" } });
+      const profile = await admin.jurisdictionProfile.create({ data: { tenant_id, name: "Convênio", scope: "PUBLIC_AGREEMENT" } });
+      const account = await admin.financialAccount.create({ data: { tenant_id, name: "Conta de teste" } });
+      await admin.financialAccountYard.create({ data: { tenant_id, account_id: account.id, yard_id: yard.id } });
+      const session = await admin.financialCashSession.create({
+        data: { tenant_id, yard_id: yard.id, account_id: account.id, opening_amount: 100, opened_by: user.id },
+      });
+      const prepareProcess = () => admin.impoundProcess.create({
+        data: { tenant_id, profile_id: profile.id, yard_id: yard.id, origin_authority: "Órgão", vehicle_unidentified: true,
+          unidentified_reason: "Teste", status: "IN_CUSTODY", entered_at: now },
+      });
+      type Fixture = {
+        file: Awaited<ReturnType<typeof seedAttachment>>;
+        link: () => Promise<unknown>;
+      };
+      const prepareNoticeProof = async (closed: boolean): Promise<Fixture> => {
+        const process = await prepareProcess();
+        const release = await admin.impoundRelease.create({ data: { tenant_id, process_id: process.id, kind: "FOR_REPAIR" } });
+        const notice = await admin.processNotification.create({
+          data: { tenant_id, process_id: process.id, kind: "REPAIR_PRESENTATION_OVERDUE", status: "ISSUED",
+            due_at: now, issued_at: now, channel: "IN_PERSON" },
+        });
+        const presentation = await admin.impoundPresentation.create({
+          data: { tenant_id, process_id: process.id, release_id: release.id, notification_id: notice.id, due_at: now },
+        });
+        if (closed) {
+          const closureProof = await seedAttachment("impound_presentation", presentation.id);
+          await admin.impoundPresentation.update({
+            where: { id: presentation.id },
+            data: { closure_proof_id: closureProof.id, presented_at: now, presented_by: user.id, presented_reason: "Baixa da obrigação" },
+          });
+        }
+        const file = await seedAttachment("impound_presentation", presentation.id);
+        return { file, link: () => admin.processNotification.update({ where: { id: notice.id }, data: { issue_proof_id: file.id } }) };
+      };
+      const cases: Record<string, () => Promise<Fixture>> = {
+        "branches.logo_attachment_id": async () => {
+          const target = await admin.branch.create({ data: { tenant_id, name: "Filial com logo", code: randomUUID() } });
+          const file = await seedAttachment("branch", target.id);
+          return { file, link: () => admin.branch.update({ where: { id: target.id }, data: { logo_attachment_id: file.id } }) };
+        },
+        "official_signatories.attachment_id": async () => {
+          const target = await admin.branch.create({ data: { tenant_id, name: "Filial do signatário", code: randomUUID() } });
+          const id = randomUUID();
+          const file = await seedAttachment("official_signatory_signature", id);
+          return { file, link: () => admin.officialSignatory.create({
+            data: { ...actor, id, branch_id: target.id, authority_unit_id: authority.id, signatory_role: "AUTHORITY",
+              document_type: "NOTIFICATION_LETTER", full_name: "Pessoa de teste", position: "Cargo",
+              valid_from: now, valid_until: new Date("2027-10-15T12:00:00Z"), attachment_id: file.id },
+          }) };
+        },
+        "official_authority_seals.attachment_id": async () => {
+          const id = randomUUID();
+          const file = await seedAttachment("official_authority_seal", id);
+          return { file, link: () => admin.officialAuthoritySeal.create({
+            data: { ...actor, id, branch_id: branch.id, authority_unit_id: authority.id, role_title: randomUUID(),
+              authorized_from: now, attachment_id: file.id },
+          }) };
+        },
+        "process_notifications.issue_proof_id": () => prepareNoticeProof(false),
+        "process_notifications.issue_proof_id (apresentação encerrada)": () => prepareNoticeProof(true),
+        "impound_presentations.closure_proof_id": async () => {
+          const process = await prepareProcess();
+          const release = await admin.impoundRelease.create({ data: { tenant_id, process_id: process.id, kind: "FOR_REPAIR" } });
+          const presentation = await admin.impoundPresentation.create({
+            data: { tenant_id, process_id: process.id, release_id: release.id, due_at: now },
+          });
+          const file = await seedAttachment("impound_presentation", presentation.id);
+          return { file, link: () => admin.impoundPresentation.update({
+            where: { id: presentation.id },
+            data: { closure_proof_id: file.id, presented_at: now, presented_by: user.id, presented_reason: "Baixa da obrigação" },
+          }) };
+        },
+        "impound_releases.authority_document_id": async () => {
+          const process = await prepareProcess();
+          const file = await seedAttachment("custody_document", process.id, { documentType: "crlv" });
+          return { file, link: () => admin.impoundRelease.create({
+            data: { tenant_id, process_id: process.id, status: "AUTHORIZED", authority_approved_by: user.id,
+              authority_approved_at: now, authority_document_id: file.id },
+          }) };
+        },
+        "release_internal_approval_undos.document_id": async () => {
+          const process = await prepareProcess();
+          const release = await admin.impoundRelease.create({ data: { tenant_id, process_id: process.id } });
+          const file = await seedAttachment("custody_document", process.id, { documentType: "crlv" });
+          return { file, link: () => admin.releaseInternalApprovalUndo.create({
+            data: { tenant_id, release_id: release.id, approved_by: user.id, approved_at: now, document_id: file.id,
+              undone_by: user.id, undone_at: now, reason: "Correção registrada", client_action_id: randomUUID(), request_hash: "0".repeat(64) },
+          }) };
+        },
+        "release_requirement_checks.attachment_id": async () => {
+          const process = await prepareProcess();
+          const release = await admin.impoundRelease.create({ data: { tenant_id, process_id: process.id } });
+          const file = await seedAttachment("custody_document", process.id, { documentType: "crlv" });
+          return { file, link: () => admin.releaseRequirementCheck.create({
+            data: { tenant_id, release_id: release.id, code: "OWNERSHIP_PROOF", label: "Propriedade",
+              attachment_id: file.id, satisfied: true, checked_by: user.id, checked_at: now, note: "Conferência manual" },
+          }) };
+        },
+        "process_exits.authorization_document_id": async () => {
+          const process = await prepareProcess();
+          const file = await seedAttachment("custody_document", process.id, { documentType: "crlv" });
+          return { file, link: () => admin.processExit.create({
+            data: { tenant_id, process_id: process.id, kind: "OTHER_DESTINATION", destination_type: "OTHER", destination_label: "Destino",
+              exit_at: now, recorded_at: now, authorization_document_id: file.id, authorization_document_kind: "RELEASE_DOCUMENT",
+              authorization_reference: "Autorização" },
+          }) };
+        },
+        "process_exits.order_document_id": async () => {
+          const process = await prepareProcess();
+          const file = await seedAttachment("custody_document", process.id, { documentType: "crlv" });
+          return { file, link: () => admin.processExit.create({
+            data: { tenant_id, process_id: process.id, kind: "JUDICIAL", destination_type: "OTHER", destination_label: "Destino",
+              exit_at: now, recorded_at: now, court_case_number: "Processo", court_name: "Vara", officer_name: "Oficial",
+              order_reference: "Mandado", order_document_id: file.id },
+          }) };
+        },
+        "yard_transfers.authorization_document_id": async () => {
+          const process = await prepareProcess();
+          const file = await seedAttachment("custody_document", process.id, { documentType: "crlv" });
+          return { file, link: () => admin.yardTransfer.create({
+            data: { tenant_id, process_id: process.id, from_yard_id: yard.id, to_yard_id: otherYard.id, to_spot_id: spot.id,
+              status: "RECEIVED", closed_at: now, closed_by: user.id, plate_confirmed: true, created_by: user.id,
+              authorization_document_id: file.id, authorization_document_kind: "RELEASE_DOCUMENT", authorization_reference: "Autorização" },
+          }) };
+        },
+        "cash_out_requests.receipt_id": async () => {
+          const file = await seedAttachment("financial_cash_session", session.id);
+          return { file, link: () => admin.cashOutRequest.create({
+            data: { tenant_id, yard_id: yard.id, cash_session_id: session.id, kind: "withdrawal", amount: 10,
+              destination: "Banco", responsible_name: "Pessoa de teste", status: "pending", requested_by: user.id, receipt_id: file.id },
+          }) };
+        },
+        "impound_process_documents.payload": async () => {
+          const process = await prepareProcess();
+          const file = await seedAttachment("branch", branch.id);
+          return { file, link: () => admin.impoundProcessDocument.create({
+            data: { tenant_id, process_id: process.id, document_id: randomUUID(), document_type: "AUCTION_RELEASE_TERM",
+              title: "Termo de leilão", version: 1, issued_at: now, issued_by: user.id,
+              payload: { snapshot: { logo: { branchId: branch.id, attachmentId: file.id } } } },
+          }) };
+        },
+        "impound_intake_inspection_versions.snapshot": async () => {
+          const process = await prepareProcess();
+          const inspection = await admin.intakeInspection.create({ data: { tenant_id, process_id: process.id, inspected_at: now } });
+          const file = await seedAttachment("maintenance_order");
+          return { file, link: () => admin.intakeInspectionVersion.create({
+            data: { tenant_id, process_id: process.id, inspection_id: inspection.id, version: 1,
+              state: "ORIGINAL", snapshot: { photos: [{ attachmentId: file.id, stage: "ENTRY", position: 1 }] } },
+          }) };
+        },
+        "impound_manual_settlements.receipt_snapshot": async () => {
+          const process = await prepareProcess();
+          const file = await seedAttachment("branch", branch.id);
+          const actId = randomUUID();
+          const title = await admin.financialTitle.create({ data: { ...actor, direction: "receivable", party_type: "other",
+            party_name: "Cliente", amount: 10, currency: "BRL", issue_date: now, due_date: now, paid_amount: 10, status: "paid",
+            competencia: "2026-10", source_type: "impound_process", source_id: actId } });
+          const entry = await admin.financialEntry.create({ data: { ...actor, account_id: account.id, title_id: title.id,
+            direction: "in", amount: 10, currency: "BRL", payment_method: "cash", occurred_at: now,
+            competencia: "2026-10", client_action_id: randomUUID() } });
+          return { file, link: () => admin.impoundManualSettlement.create({
+            data: { tenant_id, id: actId, process_id: process.id, actor_user_id: user.id, created_by: user.id,
+              client_action_id: randomUUID(), request_fingerprint: "0".repeat(64), title_id: title.id, entry_id: entry.id,
+              account_id: account.id, payment_method: "cash", amount: 10, paid_at: now,
+              receipt_snapshot: { version: 2, currency: "BRL", letterhead: { branchId: branch.id, logoAttachmentId: file.id } } },
+          }) };
+        },
+      };
+
+      for (const [name, prepare] of Object.entries(cases)) {
+        await matrix.test(`T-ANX-DB-RETENCAO ${name}`, async () => {
+          const existing = await prepare();
+          await existing.link();
+          assert.equal((await call("DELETE", `/${existing.file.id}`)).status, 409, "pedido com referência anterior");
+          await assert.rejects(admin.attachment.update({
+            where: { id: existing.file.id }, data: { purge_requested_at: now },
+          }), /attachment_(?:retained|supports_release)/, "marca direta com referência anterior");
+          assert.equal((await row(existing.file.id)).purge_requested_at, null);
+
+          const late = await prepare();
+          assert.equal((await call("DELETE", `/${late.file.id}`)).status, 204, "pedido anterior à referência");
+          assert.ok((await row(late.file.id)).purge_requested_at);
+          await late.link();
+          await sweepPendingAttachmentPurges(tenant_id, repository);
+
+          for (const { file } of [existing, late]) {
+            assert.equal((await row(file.id)).deleted_at, null);
+            assert.equal((await row(file.id)).purge_requested_at, null);
+            assert.deepEqual(attachments.get(file.storage_key!), PNG_BYTES);
+            assert.equal(removal.mock.calls.some((call) => call.arguments[0].storageKey === file.storage_key), false);
+            const download = await call("GET", `/${file.id}/download`);
+            assert.equal(download.status, 200);
+            assert.deepEqual(Buffer.from(await download.arrayBuffer()), PNG_BYTES);
+          }
+        });
+      }
+
+      await matrix.test("T-ANX-DB-RETENCAO vínculo novo após o início durável da remoção é recusado", async () => {
+        const { file, link } = await cases["branches.logo_attachment_id"]();
+        assert.equal((await call("DELETE", `/${file.id}`)).status, 204);
+        const mark = (await row(file.id)).purge_requested_at;
+        assert.ok(mark);
+        assert.equal(await repository.claimPendingPurge(tenant_id, file.id, mark), true);
+        await assert.rejects(link(), /attachment_purge_already_started/);
+        await sweepPendingAttachmentPurges(tenant_id, repository);
+        assert.ok((await row(file.id)).deleted_at);
+        assert.equal(attachments.has(file.storage_key!), false);
+      });
+    });
+
+    await t.test("T-ANX-DB-RETENCAO tabela nova sem regra bloqueia a marca mesmo vazia", async () => {
+      const attachment = await seedAttachment("maintenance_order");
+      await admin.$transaction(async (tx) => {
+        await tx.$executeRaw`CREATE TABLE attachment_retention_fixture (
+          tenant_id uuid NOT NULL, proof_id uuid NOT NULL,
+          FOREIGN KEY (tenant_id, proof_id) REFERENCES attachments (tenant_id, id)
+        )`;
+        const repository = new PrismaAttachmentRepository(tx);
+        await assert.rejects(repository.requestPurge(tenant.id, attachment.id), {
+          statusCode: 503, reason: "attachment_reference_rule_missing",
+        });
+        assert.equal((await tx.attachment.findUniqueOrThrow({ where: { id: attachment.id } })).purge_requested_at, null);
+        await tx.$executeRaw`DROP TABLE attachment_retention_fixture`;
+        await tx.$executeRaw`CREATE TABLE attachment_retention_fixture (attachment_id uuid)`;
+        await assert.rejects(repository.requestPurge(tenant.id, attachment.id), {
+          statusCode: 503, reason: "attachment_reference_rule_missing",
+        });
+        await tx.$executeRaw`DROP TABLE attachment_retention_fixture`;
+      });
+      assert.deepEqual(attachments.get(attachment.storage_key!), PNG_BYTES);
     });
 
     await t.test("T-ANX-DB-05 medidor e rateio contam o pendente não fiscal até a finalização", async () => {

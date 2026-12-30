@@ -31,13 +31,14 @@ export async function sweepPendingAttachmentPurges(
     for (const attachment of pending) {
       if (attachment.entityType === FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE) continue;
       try {
-        if (attachment.storageKey) {
-          if (attachment.storageProvider !== "local" && attachment.storageProvider !== "s3") {
-            logger.warn({ job: JOB_NAME }, "Anexo pendente com armazenamento desconhecido.");
-            continue;
-          }
-          await deleteStoredAttachmentFile(attachment.storageKey, attachment.storageProvider);
+        const provider = attachment.storageProvider === "local" || attachment.storageProvider === "s3"
+          ? attachment.storageProvider : undefined;
+        if (attachment.storageKey && !provider) {
+          logger.warn({ job: JOB_NAME }, "Anexo pendente com armazenamento desconhecido.");
+          continue;
         }
+        if (!await repository.claimPendingPurge(tenantId, attachment.id, attachment.purgeRequestedAt)) continue;
+        if (attachment.storageKey && provider) await deleteStoredAttachmentFile(attachment.storageKey, provider);
         await repository.finalizePurgeAfterObjectRemoval(tenantId, attachment.id, attachment.purgeRequestedAt);
       } catch {
         logger.warn({ job: JOB_NAME }, "Não foi possível concluir a exclusão do anexo. A linha continua pendente.");

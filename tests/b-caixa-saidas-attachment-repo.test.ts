@@ -14,9 +14,13 @@ function repository(options: { closed?: boolean; linked?: boolean } = {}) {
   const client = {
     $queryRaw: async (parts: TemplateStringsArray) => {
       const sql = parts.join("?");
+      if (sql.includes("attachment_live_reference")) {
+        calls.push("linked");
+        return [{ reason: options.linked ? "attachment_retained_by_cash_out" : null }];
+      }
       assert.match(sql, /FOR UPDATE/);
       if (sql.includes("financial_cash_sessions")) { calls.push("session-lock"); return options.closed ? [] : [{ id: entity }]; }
-      if (sql.includes("attachments")) { calls.push("receipt-lock"); return [{ id }]; }
+      if (sql.includes("attachments")) { calls.push("receipt-lock"); return [record]; }
       throw new Error(`unexpected SQL: ${sql}`);
     },
     // A exclusão lógica é um UPDATE só, que reconfere na própria linha se o anexo ainda pode sair.
@@ -31,7 +35,6 @@ function repository(options: { closed?: boolean; linked?: boolean } = {}) {
       create: async () => { calls.push("create"); return record; },
       findFirst: async () => { calls.push("read"); return record; },
     },
-    cashOutRequest: { findFirst: async () => { calls.push("linked"); return options.linked ? { id } : null; } },
   };
   return { repo: new PrismaAttachmentRepository(client as never), calls };
 }
