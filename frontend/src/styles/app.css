@@ -8077,7 +8077,13 @@ button.opmap-os--atd {
 /* Três cartões de gráfico lado a lado; na janela estreita quebram em vez de vazar. */
 .graficos-tres { display: grid; grid-template-columns: 1.1fr 1fr 1fr; gap: 12px; margin-bottom: 14px; }
 @media (max-width: 1100px) { .graficos-tres { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); } }
-@media (max-width: 1180px) { .processos-table-scroll { contain: inline-size; } .processos-table-scroll .pat-ab-table { min-width: 900px; } }
+.pat-ab-detail-grid.processos-detail-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 1180px) {
+  .processos-table-scroll { container-type: inline-size; }
+  .processos-table-scroll .pat-ab-table { min-width: 900px; }
+  .processos-table-scroll .pat-ab-detail-content { position: sticky; left: 20px; width: calc(100cqw - 40px); }
+  .pat-ab-detail-grid.processos-detail-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }
+}
 /* Reboques: abaixo da largura das 6 colunas (placa e selo de autorização inteiros) a tabela rola na horizontal em vez de cortar. */
 .reboques-table-scroll { overflow-x: auto; }
 .reboques-table-scroll .pat-ab-table { min-width: 570px; }
@@ -8111,6 +8117,8 @@ button.opmap-os--atd {
 .pat-ab-detail-val { color: var(--text-strong); min-width: 0; overflow-wrap: anywhere; }
 .pat-ab-detail-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .pat-ab-detail-actions a.pat-btn { text-decoration: none; }
+.pat-spot-picker-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: var(--space-12); }
+.pat-spot-picker-grid > [role="alert"] { grid-column: 1 / -1; }
 .pat-nome-patio { font-size: 13px; font-weight: 700; color: var(--text-strong); vertical-align: middle; }
 .pat-patio-tile--sm { display: inline-flex; width: 26px; height: 26px; border-radius: 8px; margin-right: 9px; vertical-align: middle; }
 
@@ -10611,6 +10619,7 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .ckl-charts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .ckl-charts > * { min-width: 0; }
 .ckl-muted { margin: 0; font-size: 12.5px; color: var(--tela-texto-3); }
+.ckl-collection-justification .ui-field small { font-weight: 400; }
 .ckl-progress { display: flex; align-items: center; gap: 8px; }
 .ckl-progress .ui-proportion-bar { flex: 1; min-width: 0; }
 .ckl-progress b { font-size: 12px; font-variant-numeric: tabular-nums; }

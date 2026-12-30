@@ -110,6 +110,7 @@ export type AfterRunInserted = (
 export type CreateRunData = CreateChecklistRunInput & {
   readonly tenantId: string;
   readonly actorUserId: string;
+  readonly authorizeCreation?: (executionTemplateType: ChecklistTemplate["type"]) => void;
   // CHECKLIST P1 PR-04c (§9) — fase da linha de junção que originou esta run. INTERNA: o parser REST
   // (`parseCreateChecklistRunDto`) não a lê, então nenhum cliente consegue declarar a própria fase; só o
   // despacho a carimba, a partir do conjunto de vistorias da ordem.
@@ -121,6 +122,25 @@ export type CreateRunData = CreateChecklistRunInput & {
   // com a run e com a auditoria). Autor/hora vêm do servidor, nunca do DTO.
   readonly collectionJustification?: string;
 };
+
+export const COLLECTION_START_KEY_PREFIX = "web-collection:";
+
+export function assertCollectionStartReplay(data: CreateRunData, run: ChecklistRun): void {
+  if (!data.collectionStartActionId) return;
+  if (
+    run.startedBy === data.actorUserId &&
+    run.templateId === data.checklistId &&
+    run.relatedEntityType === data.relatedEntityType &&
+    run.relatedEntityId === data.relatedEntityId &&
+    run.collectionJustification === data.collectionJustification
+  ) return;
+  throw new ChecklistError(
+    409,
+    "COLLECTION_START_CONFLICT",
+    "collection_start_conflict",
+    "Já existe uma vistoria para este pedido com outros dados.",
+  );
+}
 
 export type UpdateRunData = {
   readonly tenantId: string;
@@ -303,6 +323,7 @@ export interface ChecklistRepository {
   createRun(data: CreateRunData, template: ChecklistTemplate): Promise<CreateRunResult>;
   listRuns(tenantId: string): Promise<readonly ChecklistRun[]>;
   getRun(tenantId: string, runId: string): Promise<RepositoryRunDetails | null>;
+  findCollectionAuthorName?(tenantId: string, userId: string): Promise<string | undefined>;
   /** Versão terminal vigente da vistoria de saída ligada ao processo, sempre recortada pelo tenant. */
   getCurrentYardExitRun(input: CurrentYardExitRunInput): Promise<RepositoryRunDetails | null>;
   // P0a — lookup durável por chave de idempotência do mobile (local_run_id). tenant-scoped.
@@ -601,6 +622,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
     if (!currentTemplate || currentTemplate.status !== "published") {
       throw new ChecklistError(409, "CHECKLIST_NOT_PUBLISHED", "checklist_not_published", "Checklist must be published before execution.");
     }
+    data.authorizeCreation?.(currentTemplate.type);
     // P0a — idempotência durável: se já existe uma run com esta client_run_key no tenant, devolve a existente
     // (não cria duplicata). Espelha o unique [tenant_id, client_run_key] do Postgres. `created:false` faz o
     // serviço PULAR audit + publishDomainEvent (não super-conta o faturamento).
@@ -610,6 +632,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
       );
 
       if (existing) {
+        assertCollectionStartReplay(data, existing);
         await data.afterRunInserted?.(existing, false, MEMORY_CHECKLIST_TRANSACTION);
         return { run: existing, created: false };
       }
@@ -640,7 +663,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
 
     // B-LEG-M02-03a — o efeito atômico roda ANTES de a run ficar visível no double: se ele falhar, nada foi
     // gravado aqui — a mesma garantia que o rollback da transação dá no PostgreSQL.
-    await data.afterRunInserted?.(run, true, MEMORY_CHECKLIST_TRANSACTION);
+    if (data.afterRunInserted) await data.afterRunInserted(run, true, MEMORY_CHECKLIST_TRANSACTION);
 
     this.runs.set(run.id, run);
     this.upsertAnswers(data.tenantId, run.id, data.answers, now);
@@ -695,6 +718,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
       );
     }
 
+    assertChecklistRunFieldWritable(run);
     const updated: ChecklistRun = {
       ...run,
       collectionJustification: data.reason,

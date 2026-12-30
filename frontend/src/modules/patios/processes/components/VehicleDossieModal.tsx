@@ -429,7 +429,7 @@ function DossieContent({
               processId={process.id}
               status={process.status}
               inspectionComplete={inspection?.complete ?? false}
-              canTransition={canTransition}
+              canTransition={canTransition && (process.status !== "RECEPTION" || context.permissions?.includes("impound:receive") === true)}
               eventsUnread={eventsUnread}
               onRetry={onReloadAll}
               context={context}
@@ -453,6 +453,7 @@ function DossieContent({
             reading={inspectionReading}
             canInspect={canInspect}
             canTransition={canTransition}
+            canReceive={context.permissions?.includes("impound:receive") === true}
             canRegisterPending={process.canRegisterReceptionPending === true}
             onOpen={onOpenReception}
           />
@@ -897,7 +898,7 @@ export function VehicleDossieModal({
           vehicleDetail={reception.detail}
           status={reception.status}
           context={context}
-          canTransition={canTransition}
+          canTransition={canTransition && can("impound:receive")}
           initialTarget={reception.target}
           onClose={() => setReception(null)}
           onChanged={() => {

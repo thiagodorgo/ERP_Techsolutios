@@ -1,4 +1,4 @@
-import { AlertTriangle, Landmark, PackageCheck, Plus, Printer, Truck, UserRoundX, X } from "lucide-react";
+import { AlertTriangle, Filter, Landmark, PackageCheck, Plus, Printer, Truck, UserRoundX, X } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -14,8 +14,9 @@ import {
   writeScreenColumns,
 } from "../../../../components/dense-list";
 import type { DenseColumn, DenseListSort } from "../../../../components/dense-list";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import { KpiStatCard, StatusPill } from "../../../../components/patterns";
-import { Alert, Button, Card, Input, SearchBar, Select } from "../../../../components/ui";
+import { Alert, Button, Card, Input, Select } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { canAccessExitQueue, canAccessProcessReport } from "../../../../layouts/appSidebarNav";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -63,7 +64,7 @@ import {
   restrictionFilterFromValue,
   showReleasedWindowNotice,
 } from "../processes.list";
-import { getProcessFiltersPreference, listProcessBranchOptions, saveProcessFiltersPreference } from "../processes.service";
+import { getProcessFiltersPreference, listProcessBranchOptions, listProcessesFromApi, saveProcessFiltersPreference } from "../processes.service";
 import type { ImpoundQueueFilter, PersonGap, ProcessBranchOption, ProcessCreateWarning, ProcessListItem, ProcessesFilters, ProcessRestrictionFilter, ProcessStatusFilter } from "../processes.types";
 import { useProcessCounts, useProcesses } from "../useProcesses";
 import { focusFromCardKey, readProcessListUrl, writeProcessListUrl } from "../processes.url";
@@ -94,6 +95,7 @@ export function ProcessosPage() {
   const today = useMemo(() => new Date(), []);
   // O que estava filtrado volta do endereço (volta da ficha, link direto, voltar do navegador).
   const [initial] = useState(() => readProcessListUrl(searchParams));
+  const [showFilters, setShowFilters] = useState(false);
   const [serverSearch, setServerSearch] = useState(initial.search);
   const [queueFilter, setQueueFilter] = useState<ImpoundQueueFilter>(initial.queue);
   const [statusFilter, setStatusFilter] = useState<ProcessStatusFilter>(initial.status);
@@ -201,9 +203,9 @@ export function ProcessosPage() {
   ]);
   useEffect(() => { if (!canPreentry) setPreentryOpen(false); }, [canPreentry]);
   const canUpdate = can("impound:update");
-  const canReceive = can("impound:transition");
-  // Escolher vaga lê o mapa do pátio (yard:read): sem essa leitura a janela só daria erro, então a ação não aparece.
-  const canAllocate = can("impound:allocate") && can("yard:read");
+  const canReceive = can("impound:receive");
+  const canRegisterArrival = can("impound:transition");
+  const canAllocate = can("impound:allocate");
 
   const context = useMemo(
     () => ({
@@ -215,6 +217,17 @@ export function ProcessosPage() {
     }),
     [activeContext, session?.accessToken],
   );
+
+  const paletteSource = useCallback(async (search: string) => {
+    const result = await listProcessesFromApi(context, { search, limit: 8 });
+    if (result.source === "fallback") throw new Error(result.fallbackReason);
+    return result.items.map((process) => ({
+      id: process.id,
+      label: [getVehicleLabel(process), process.vehicleModel].filter(Boolean).join(" · "),
+      open: () => navigate(`/patios/processos/${encodeURIComponent(process.id)}`, { state: { lista: listQuery ? `?${listQuery}` : "" } }),
+    }));
+  }, [context, listQuery, navigate]);
+  usePaletteSource(activeContext && canReadProcess && !denied ? paletteSource : null);
 
   useEffect(() => {
     // Endereço com filtro vence o filtro salvo (como em NotificacoesPage).
@@ -460,6 +473,7 @@ export function ProcessosPage() {
       canUpdate={canUpdate}
       canAllocate={canAllocate}
       canReceive={canReceive}
+      canRegisterArrival={canRegisterArrival}
       backState={backState}
       extra={
         <>
@@ -475,7 +489,14 @@ export function ProcessosPage() {
 
   const headerActions = (
     <>
-      <SearchBar value={serverSearch} onChange={setServerSearch} placeholder="Buscar por placa, chassi, RENAVAM, documento, fabricante, modelo ou cor…" />
+      <Button type="button" variant="secondary" aria-expanded={showFilters} aria-controls="processos-filtros" onClick={() => setShowFilters((open) => !open)}>
+        <Filter size={16} aria-hidden /> Filtrar
+      </Button>
+      {serverSearch ? (
+        <Button type="button" variant="ghost" onClick={() => setServerSearch("")}>
+          <X size={16} aria-hidden /> Limpar busca por {serverSearch}
+        </Button>
+      ) : null}
       {canAccessProcessReport(permissions, "movements") ? (
         <Link className="pat-btn" to={`/relatorios/entradas-saidas${listQuery ? `?${listQuery}` : ""}`} title="Abre Entradas e saídas com o pátio, o setor, a UOP, o tipo, a situação e o período desta lista. Sem período, mostra os últimos 30 dias.">
           <Printer size={16} aria-hidden /> Imprimir ou exportar
@@ -494,7 +515,7 @@ export function ProcessosPage() {
     </>
   );
 
-  const filterRow = (
+  const listToolbar = (
     <div style={filterRowStyle}>
       <Select label="Fila" value={queueFilter} onChange={(event) => setQueueFilter(event.target.value as ImpoundQueueFilter)}>
         <option value="all">Todas as filas</option>
@@ -509,59 +530,68 @@ export function ProcessosPage() {
           </option>
         ))}
       </Select>
-      <Select label="Restrição" value={restrictionFilter} onChange={(event) => setRestrictionFilter(restrictionFilterFromValue(event.target.value))}>
-        {RESTRICTION_FILTER_OPTIONS.map((option) => (
-          <option key={option.value || "todas"} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </Select>
-      <Select label="Pátio" value={yardFilter} onChange={(event) => { setYardFilter(event.target.value); setUopFilter(""); }}>
-        <option value="">Todos os pátios</option>
-        {yards.map((yard) => (
-          <option key={yard.id} value={yard.id}>
-            {yard.name}
-          </option>
-        ))}
-      </Select>
-      <Select label="Setor" value={sectorFilter} onChange={(event) => setSectorFilter(event.target.value)}>
-        <option value="">Todos os setores</option>
-        {sectors.map((sector) => (
-          <option key={sector.id} value={sector.id}>{sector.name}</option>
-        ))}
-      </Select>
-      <Select label="UOP" value={uopFilter} disabled={!yardFilter || !yardUops} title={yardFilter ? undefined : "Escolha o pátio para ver as UOPs dele."} onChange={(event) => setUopFilter(event.target.value)}>
-        <option value="">{!yardFilter ? "Escolha o pátio" : !yardUops ? "Carregando…" : yardUops.failed ? "Lista indisponível" : "Todas as UOPs"}</option>
-        {uopFilter && !yardUops?.items.some((uop) => uop.id === uopFilter) ? <option value={uopFilter}>UOP escolhida</option> : null}
-        {(yardUops?.items ?? []).map((uop) => <option key={uop.id} value={uop.id}>{uop.name}</option>)}
-      </Select>
-      <Select label="Tipo de veículo" value={vehicleTypeFilter} onChange={(event) => setVehicleTypeFilter(event.target.value)}>
-        <option value="">Todos os tipos</option>
-        {vehicleTypes.map((item) => (
-          <option key={item.id} value={item.id}>{item.name}</option>
-        ))}
-      </Select>
-      {canReadFinancialInstitutions ? <Select label="Financeira" value={financialInstitutionFilter} onChange={(event) => { setFinancialInstitutionFilter(event.target.value); setFinancedOnly(Boolean(event.target.value)); }}>
-        <option value="">Todas as financeiras</option>
-        {financialInstitutions.filter((item) => item.isActive || item.id === financialInstitutionFilter).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </Select> : null}
-      <Input label="Autoridade" value={authorityFilter} onChange={(event) => setAuthorityFilter(event.target.value)} placeholder="Autoridade solicitante" />
-      <Input type="date" label="Período (de)" value={periodStart} onChange={(event) => setPeriodStart(event.target.value)} />
-      <Input type="date" label="Período (até)" value={periodEnd} onChange={(event) => setPeriodEnd(event.target.value)} />
-      <label className="ui-field ui-field--checkbox">
-        <span>Fotos obrigatórias</span>
-        <span><input type="checkbox" checked={missingRequiredEntryPhotos} onChange={(event) => setMissingRequiredEntryPhotos(event.target.checked)} /> Sem foto obrigatória</span>
-      </label>
-      <ColumnSelector
-        options={columnOptions}
-        visible={visibleColumns}
-        onToggle={(columnKey) => chooseColumns(toggleColumn(visibleColumns, columnOptions, columnKey))}
-        presets={[
-          { label: "Visão principal", columns: PROCESS_DEFAULT_COLUMNS },
-          { label: "Visão alternativa", columns: PROCESS_ALTERNATE_COLUMNS },
-        ]}
-        onPreset={chooseColumns}
-      />
+    </div>
+  );
+
+  const filterRow = (
+    <div id="processos-filtros" hidden={!showFilters}>
+      <Card title="Filtros avançados">
+        <div style={filterRowStyle}>
+          <Select label="Restrição" value={restrictionFilter} onChange={(event) => setRestrictionFilter(restrictionFilterFromValue(event.target.value))}>
+            {RESTRICTION_FILTER_OPTIONS.map((option) => (
+              <option key={option.value || "todas"} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </Select>
+          <Select label="Pátio" value={yardFilter} onChange={(event) => { setYardFilter(event.target.value); setUopFilter(""); }}>
+            <option value="">Todos os pátios</option>
+            {yards.map((yard) => (
+              <option key={yard.id} value={yard.id}>
+                {yard.name}
+              </option>
+            ))}
+          </Select>
+          <Select label="Setor" value={sectorFilter} onChange={(event) => setSectorFilter(event.target.value)}>
+            <option value="">Todos os setores</option>
+            {sectors.map((sector) => (
+              <option key={sector.id} value={sector.id}>{sector.name}</option>
+            ))}
+          </Select>
+          <Select label="UOP" value={uopFilter} disabled={!yardFilter || !yardUops} title={yardFilter ? undefined : "Escolha o pátio para ver as UOPs dele."} onChange={(event) => setUopFilter(event.target.value)}>
+            <option value="">{!yardFilter ? "Escolha o pátio" : !yardUops ? "Carregando…" : yardUops.failed ? "Lista indisponível" : "Todas as UOPs"}</option>
+            {uopFilter && !yardUops?.items.some((uop) => uop.id === uopFilter) ? <option value={uopFilter}>UOP escolhida</option> : null}
+            {(yardUops?.items ?? []).map((uop) => <option key={uop.id} value={uop.id}>{uop.name}</option>)}
+          </Select>
+          <Select label="Tipo de veículo" value={vehicleTypeFilter} onChange={(event) => setVehicleTypeFilter(event.target.value)}>
+            <option value="">Todos os tipos</option>
+            {vehicleTypes.map((item) => (
+              <option key={item.id} value={item.id}>{item.name}</option>
+            ))}
+          </Select>
+          {canReadFinancialInstitutions ? <Select label="Financeira" value={financialInstitutionFilter} onChange={(event) => { setFinancialInstitutionFilter(event.target.value); setFinancedOnly(Boolean(event.target.value)); }}>
+            <option value="">Todas as financeiras</option>
+            {financialInstitutions.filter((item) => item.isActive || item.id === financialInstitutionFilter).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+          </Select> : null}
+          <Input label="Autoridade" value={authorityFilter} onChange={(event) => setAuthorityFilter(event.target.value)} placeholder="Autoridade solicitante" />
+          <Input type="date" label="Período (de)" value={periodStart} onChange={(event) => setPeriodStart(event.target.value)} />
+          <Input type="date" label="Período (até)" value={periodEnd} onChange={(event) => setPeriodEnd(event.target.value)} />
+          <label className="ui-field ui-field--checkbox">
+            <span>Fotos obrigatórias</span>
+            <span><input type="checkbox" checked={missingRequiredEntryPhotos} onChange={(event) => setMissingRequiredEntryPhotos(event.target.checked)} /> Sem foto obrigatória</span>
+          </label>
+          <ColumnSelector
+            options={columnOptions}
+            visible={visibleColumns}
+            onToggle={(columnKey) => chooseColumns(toggleColumn(visibleColumns, columnOptions, columnKey))}
+            presets={[
+              { label: "Visão principal", columns: PROCESS_DEFAULT_COLUMNS },
+              { label: "Visão alternativa", columns: PROCESS_ALTERNATE_COLUMNS },
+            ]}
+            onPreset={chooseColumns}
+          />
+        </div>
+      </Card>
     </div>
   );
 
@@ -644,8 +674,9 @@ export function ProcessosPage() {
   const viewProps: ProcessosViewProps = {
     headerActions,
     filters: filterRow,
-    notices: <>
-      {notices}
+    listToolbar,
+    notices,
+    supplemental: <>
       <YardTransfersPanel context={context} onChanged={() => void reload()} />
       {personGapPanel}
       {canReadFiscal && activeContext ? (
@@ -800,6 +831,7 @@ function ProcessRowDetail({
   canUpdate,
   canAllocate,
   canReceive,
+  canRegisterArrival,
   backState,
   extra,
 }: {
@@ -809,6 +841,7 @@ function ProcessRowDetail({
   readonly canUpdate: boolean;
   readonly canAllocate: boolean;
   readonly canReceive: boolean;
+  readonly canRegisterArrival: boolean;
   readonly backState: { readonly lista: string };
   readonly extra?: ReactNode;
 }) {
@@ -823,10 +856,11 @@ function ProcessRowDetail({
   );
   const base = `/patios/processos/${process.id}`;
   // O ato de receber mora na ficha (chegada, vistoria e ativação); o detalhe só leva até ele.
-  const receive = canReceive && process.delivery !== null && process.delivery !== undefined && receiptSection(process.status) !== null;
+  const receive = Boolean(process.delivery) && receiptSection(process.status) !== null
+    && (process.status === "IN_REMOVAL" ? canRegisterArrival : canReceive);
   return (
     <div className="pat-ab-detail-content" data-detalhe-de={process.id}>
-      <div className="pat-ab-detail-grid" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
+      <div className="pat-ab-detail-grid processos-detail-grid">
         <div className="pat-ab-detail-col">
           <strong>Veículo</strong>
           {field("Chassi", process.vehicleChassis || "Não informado")}
@@ -887,7 +921,7 @@ function ProcessRowDetail({
         </Link>
         {canAllocate ? (
           <Link to={`${base}?acao=mover-vaga`} state={backState} className="pat-btn">
-            Mover vaga
+            Escolher vaga
           </Link>
         ) : null}
         {canUpdate && process.status !== "IN_REMOVAL" ? (
@@ -896,7 +930,6 @@ function ProcessRowDetail({
           </Link>
         ) : null}
         <QrLabelPrintAction processId={process.id} plate={process.vehiclePlate} />
-        <span className="pat-ab-detail-note">Ações conforme o seu perfil</span>
       </div>
     </div>
   );

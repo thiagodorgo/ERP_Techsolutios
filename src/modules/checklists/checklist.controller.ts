@@ -270,9 +270,9 @@ export class ChecklistController {
   async createChecklistAttachment(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const runId = readRouteParam(request.params.runId);
-    await service.assertRunMutationScope(actor, runId);
 
     if (isMultipartChecklistAttachmentRequest(request)) {
+      await service.assertRunAttachmentWrite(actor, runId);
       const attachment = await service.createUploadedAttachment(
         actor,
         runId,
@@ -287,6 +287,7 @@ export class ChecklistController {
       };
     }
 
+    await service.assertRunMutationScope(actor, runId);
     const attachment = await service.createAttachment(
       actor,
       runId,
