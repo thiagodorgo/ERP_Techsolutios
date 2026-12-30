@@ -30,8 +30,9 @@ test("§ 16 exige mais de um ano, data de entrada e notificação", () => {
   const anniversary = new Date("2025-04-20T12:00:00Z");
   assert.throws(() => assertRecyclingTerm(facts, {}, anniversary), { reason: "recycling_basis_required" });
   assert.throws(() => assertRecyclingTerm({ ownerNotified: true }, act, anniversary), { reason: "recycling_entry_required" });
-  assert.throws(() => assertRecyclingTerm({ ...facts, ownerNotified: false }, act, anniversary), { reason: "recycling_owner_not_notified" });
+  assert.throws(() => assertRecyclingTerm({ ...facts, ownerNotified: false }, act, new Date(anniversary.getTime() + 1)), { reason: "recycling_owner_not_notified" });
   assert.throws(() => assertRecyclingTerm(facts, act, anniversary), { reason: "recycling_term_not_reached" });
+  assert.throws(() => assertRecyclingTerm({ ...facts, ownerNotified: false }, act, anniversary), { reason: "recycling_term_not_reached" });
   assert.equal(assertRecyclingTerm(facts, act, new Date(anniversary.getTime() + 1)), "OVER_ONE_YEAR");
 });
 

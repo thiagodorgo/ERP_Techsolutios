@@ -29,9 +29,6 @@ export function assertRecyclingTerm(facts: RecyclingFacts, act: RecyclingAct, no
   if (!enteredAt || !Number.isFinite(enteredAt.getTime()) || enteredAt > now) {
     refused("recycling_entry_required", "Confira a data de entrada do veículo antes de reciclar.");
   }
-  if (!facts.ownerNotified) {
-    refused("recycling_owner_not_notified", "Registre a notificação inicial ao proprietário ou a dispensa fundamentada.");
-  }
   if (act.legalBasis === "OVER_ONE_YEAR") {
     const anniversary = new Date(enteredAt);
     anniversary.setUTCFullYear(anniversary.getUTCFullYear() + 1);
@@ -43,9 +40,12 @@ export function assertRecyclingTerm(facts: RecyclingFacts, act: RecyclingAct, no
     if (!ar || !Number.isFinite(ar.getTime()) || ar < enteredAt || now.getTime() < ar.getTime() + 60 * 86_400_000) {
       refused("recycling_term_not_reached", "Aguarde 60 dias desde a entrega ou tentativa registrada no aviso de recebimento.");
     }
-    if (typeof act.authorityReference !== "string" || !act.authorityReference.trim() || act.authorityReference.trim().length > 500) {
-      refused("recycling_authority_missing", "Informe a referência do ato da autoridade responsável pelo leilão.");
-    }
+  }
+  if (!facts.ownerNotified) {
+    refused("recycling_owner_not_notified", "Registre a notificação inicial ao proprietário ou a dispensa fundamentada.");
+  }
+  if (act.legalBasis === "UNRECOVERABLE" && (typeof act.authorityReference !== "string" || !act.authorityReference.trim() || act.authorityReference.trim().length > 500)) {
+    refused("recycling_authority_missing", "Informe a referência do ato da autoridade responsável pelo leilão.");
   }
   return act.legalBasis;
 }

@@ -1672,7 +1672,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       setFrozenAt: true,
       event: {
         type: "STATUS_CHANGE",
-        payload: { from: input.expectedFrom, to: "DIRECT_RECYCLING", reason: "unrecoverable_direct", legalBasis },
+        payload: { from: input.expectedFrom, to: "DIRECT_RECYCLING", reason: "unrecoverable_direct", legalBasis, authorityReference: maskEdictReference(typeof input.legalAct.authorityReference === "string" ? input.legalAct.authorityReference : undefined) },
         occurredAt: input.occurredAt,
         actorId: input.actorId,
       },

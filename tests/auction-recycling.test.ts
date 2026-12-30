@@ -408,7 +408,7 @@ test("ACTIVE_CUSTODY→DIRECT_RECYCLING (inservível) SÓ com classification rec
   assert.equal(process?.status, "ACTIVE_CUSTODY");
 
   // classification=SCRAP + reason → OK → DIRECT_RECYCLING + frozen_at.
-  const view = await auction.reclassifyUnrecoverable(who, ctx.processId, { legal_basis: "OVER_ONE_YEAR", classification: "SCRAP", reason: "Veículo inservível — laudo técnico" });
+  const view = await auction.reclassifyUnrecoverable(who, ctx.processId, { legal_basis: "OVER_ONE_YEAR", authority_reference: "Ato sintetico 2026-1234", classification: "SCRAP", reason: "Veículo inservível — laudo técnico" });
   assert.equal(view.status, "DIRECT_RECYCLING");
   process = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, ctx.processId);
   assert.equal(process?.status, "DIRECT_RECYCLING");
@@ -418,6 +418,8 @@ test("ACTIVE_CUSTODY→DIRECT_RECYCLING (inservível) SÓ com classification rec
   const events = await getMemoryImpoundRepositoryForTests().listEvents(tenantId, ctx.processId);
   const statusChange = events.find((e) => e.type === "STATUS_CHANGE" && (e.payload as { to?: string }).to === "DIRECT_RECYCLING");
   assert.equal((statusChange!.payload as { reason?: string }).reason, "unrecoverable_direct");
+  assert.equal((statusChange!.payload as { authorityReference?: string }).authorityReference, "\u20261234");
+  assert.equal((statusChange!.payload as { legalBasis?: string }).legalBasis, "OVER_ONE_YEAR");
   assert.equal(JSON.stringify(events.map((e) => e.payload)).includes("laudo técnico"), false, "fundamento fora da cadeia");
 });
 
