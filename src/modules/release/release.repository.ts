@@ -69,6 +69,7 @@ import {
 // Deps compostas (release DEPENDE de impound+yard; jamais o contrário). Só os métodos usados — sem acoplar o resto.
 export type ReleaseImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition" | "appendEvent" | "reenterProcessAtomic">
   & Partial<Pick<ImpoundRepository, "listLegalRestrictions">>
+  & Pick<InMemoryImpoundRepository, "openDailySuspension" | "closeDailySuspension">
   & Partial<Pick<InMemoryImpoundRepository, "assertNoOpenYardTransfer">>;
 // B-LEG-M01-06a (E3 espelho): findYardById entra no dep para RE-LER o fuso do pátio na rechecagem do consume.
 // Aditivo ao Pick — todo chamador passa o repo de pátios em memória completo (que implementa findYardById).
@@ -131,7 +132,7 @@ export interface ReleaseRepository {
   // Ω5P PR-10b — SAÍDA p/ reparo (art. 271 §2º). Cria o dossiê FOR_REPAIR (IN_PROGRESS) SEM transicionar (montar).
   startForRepairDossier(input: StartForRepairInput): Promise<ReleaseView>;
   // Ω5P PR-10b — SAÍDA atômica: lock + re-verifica (aprovação+recipient+deadline) + status=RELEASED_FOR_REPAIR
-  // (frozen_at INTACTO — D-Ω5P-REL-07) + STATUS_CHANGE + vacate. Dossiê permanece AUTHORIZED (ativo até o retorno).
+  // Abre o intervalo sem diárias (D-M02-1), registra a saída e libera a vaga. Dossiê permanece AUTHORIZED.
   exitForRepairAtomic(input: ExitForRepairInput): Promise<ReleaseView>;
   // Ω5P PR-10b — RETORNO atômico: lock + status=ACTIVE_CUSTODY (não congela) + STATUS_CHANGE + dossiê→RETURNED.
   returnFromRepairAtomic(input: ReturnFromRepairInput): Promise<ReleaseView>;
@@ -139,6 +140,7 @@ export interface ReleaseRepository {
 }
 
 const ACTIVE_STATUSES = new Set(["IN_PROGRESS", "AUTHORIZED"]);
+export const REPAIR_DAILY_SUSPENSION = "REPAIR_EXIT";
 
 export function onlineReversalPendingError(): ReleaseError {
   return new ReleaseError(409, "RELEASE_GUARD_FAILED", "online_reversal_pending", "A pending online payment reversal or an open dispute prevents release.");
@@ -795,8 +797,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
   }
 
   // Ω5P PR-10b — SAÍDA p/ reparo (I5 parcial, art. 271 §2º). RE-VERIFICA (aprovação+recipient+deadline) sob "lock"
-  // single-thread + transiciona ACTIVE_CUSTODY→RELEASED_FOR_REPAIR SEM congelar (setFrozenAt=false — D-Ω5P-REL-07:
-  // a diária SEGUE correndo) + STATUS_CHANGE + vacate. NÃO exige débitos/reconciliação/checklist (diferidos ao §1º).
+  // Transiciona ACTIVE_CUSTODY→RELEASED_FOR_REPAIR e suspende as diárias. A saída não exige quitação.
   async exitForRepairAtomic(input: ExitForRepairInput): Promise<ReleaseView> {
     const index = this.releases.findIndex((item) => item.tenantId === input.tenantId && item.id === input.releaseId);
     if (index < 0) {
@@ -835,7 +836,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       assertCarrierAuthorized(carrier);
     }
     await this.assertNoActiveAuctionLot(input.tenantId, input.processId);
-    // Transição SEM congelamento (setFrozenAt=false). O dossiê permanece AUTHORIZED (ativo até o retorno).
+    // O dossiê permanece AUTHORIZED. O intervalo de reparo é independente do congelamento da restituição padrão.
     await this.impound.applyTransition({
       tenantId: input.tenantId,
       processId: input.processId,
@@ -850,6 +851,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
         actorId: input.actorId,
       },
     });
+    await this.impound.openDailySuspension(input.tenantId, input.processId, input.occurredAt, REPAIR_DAILY_SUSPENSION);
     const updated: ImpoundRelease = { ...release, updatedBy: input.actorId ?? release.updatedBy, updatedAt: new Date() };
     this.releases[index] = updated;
     await this.vacateProcessSpot(input.tenantId, input.processId, input.actorId);
@@ -880,6 +882,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
         actorId: input.actorId,
       },
     });
+    await this.impound.closeDailySuspension(input.tenantId, input.processId, input.occurredAt, { reason: REPAIR_DAILY_SUSPENSION });
     const returned: ImpoundRelease = { ...release, status: "RETURNED", updatedBy: input.actorId ?? release.updatedBy, updatedAt: new Date() };
     this.releases[index] = returned;
     await this.closePresentationForReturn?.({ tenantId: input.tenantId, releaseId: input.releaseId, presentedAt: input.occurredAt, actorId: input.actorId });

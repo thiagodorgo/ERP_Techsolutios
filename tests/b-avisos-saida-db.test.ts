@@ -242,6 +242,8 @@ if (!connectionString) {
   }
 
   const presentationsOf = async (releaseId: string) => query(`SELECT * FROM impound_presentations WHERE release_id = $1::uuid`, releaseId);
+  const repairSuspensionsOf = async (processId: string) => query(
+    `SELECT started_at, ended_at FROM impound_daily_suspensions WHERE process_id = $1::uuid AND reason = 'REPAIR_EXIT'`, processId);
   const noticesOf = async (type: string, tenantId = a.tenantId, processId?: string) => query(
     `SELECT recipient_user_id, idempotency_key, message FROM notifications WHERE tenant_id = $1::uuid AND type = $2 AND ($3::uuid IS NULL OR metadata->>'processId' = $3::text) ORDER BY created_at`,
     tenantId, type, processId ?? null);
@@ -261,6 +263,9 @@ if (!connectionString) {
     assert.equal(rows.length, 1, "cria uma obrigação");
     assert.equal(new Date(rows[0].due_at).getTime(), new Date(deadline).getTime(), "due_at é o prazo da liberação");
     assert.equal(rows[0].presented_at, null, "aberta");
+    const suspensions = await repairSuspensionsOf(processId);
+    assert.equal(suspensions.length, 1, "a saída suspende a diária");
+    assert.equal(suspensions[0].ended_at, null);
 
     // Sem autorização, a saída é recusada e não cria obrigação.
     const refused = await vehicle();
@@ -269,6 +274,7 @@ if (!connectionString) {
     assert.equal(reason(reasonReply)[1], "release_authority_missing");
     const all = await query(`SELECT count(*)::int AS n FROM impound_presentations p JOIN impound_releases r ON r.id = p.release_id WHERE r.process_id = $1::uuid`, refused);
     assert.equal(all[0].n, 0, "saída recusada não cria obrigação");
+    assert.deepEqual(await repairSuspensionsOf(refused), [], "saída recusada não suspende diária");
   });
 
   // ── T-AV-02 ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -281,6 +287,9 @@ if (!connectionString) {
 
     await ok("volta do reparo", repairReturn(who, processId), 200);
     const closed = await presentationsOf(releaseId);
+    const suspensions = await repairSuspensionsOf(processId);
+    assert.equal(suspensions.length, 1);
+    assert.equal(new Date(suspensions[0].ended_at).getTime(), new Date(closed[0].presented_at).getTime());
     assert.ok(closed[0].presented_at, "a volta fecha a obrigação");
     assert.equal(closed[0].presented_by, who.userId, "quem apresentou");
 

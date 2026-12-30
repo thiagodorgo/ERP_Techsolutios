@@ -934,8 +934,7 @@ export class ReleaseService {
   // Res. 1025 art. 23 §1º / D-Ω5P-13). Idempotente-para-frente: (1) sem dossiê FOR_REPAIR ativo → MONTA o dossiê
   // (IN_PROGRESS, sem transição/congelamento) e devolve 201 p/ o operador registrar recipient (release/recipient) e a
   // aprovação da autoridade (release/approve, release:approve); (2) com o dossiê FOR_REPAIR ativo → dispara a SAÍDA
-  // (ACTIVE_CUSTODY→RELEASED_FOR_REPAIR) via resolveTransition (guardReleaseForRepairStart PURA) + vacate. NÃO congela
-  // (D-Ω5P-REL-07: a diária SEGUE correndo) e NÃO exige quitação (art. 271 §2º ≠ §1º — débitos ficam ABERTOS).
+  // (ACTIVE_CUSTODY→RELEASED_FOR_REPAIR), libera a vaga e suspende as diárias. Os débitos anteriores ficam abertos.
   async startForRepair(
     actor: { tenantId: string; userId?: string },
     processId: string,

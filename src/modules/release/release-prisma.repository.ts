@@ -18,7 +18,7 @@ import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user
 import { acceptedCustodyDocuments, custodyDocumentProofSelect, legacyCheckByWhere, storedCustodyDocumentWhere, type StoredCustodyDocument } from "./custody-document-proof.js";
 import { approvalProcessNotFound as processNotFound, documentRequired, releaseDocumentTypeFor, secondPersonRequired } from "./release-approval.js";
 import { syncCustodyDocumentReleaseRequirements } from "./release-document-requirements.prisma.js";
-import { activeAuctionLotError, assertCarrierAuthorized, onlineReversalPendingError, resolveCarrierFromRows, type ReleaseRepository } from "./release.repository.js";
+import { activeAuctionLotError, assertCarrierAuthorized, onlineReversalPendingError, REPAIR_DAILY_SUSPENSION, resolveCarrierFromRows, type ReleaseRepository } from "./release.repository.js";
 import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
 import { ALL_CONTENT, RECIPIENT_GROUP, TRANSPORT_GROUP, assertReleaseFresh, planContentWrite, releaseReplacedError } from "./release-version.js";
 import type { FieldVersionStamp, FieldVersions } from "./release.types.js";
@@ -1202,7 +1202,7 @@ export class PrismaReleaseRepository implements ReleaseRepository {
 
   // Ω5P PR-10b — SAÍDA atômica p/ reparo (art. 271 §2º). FOR UPDATE do processo (expectedFrom ACTIVE_CUSTODY) +
   // FOR UPDATE do dossiê + re-verifica aprovação+recipient+deadline sob lock (anti-TOCTOU) + status=RELEASED_FOR_REPAIR
-  // SEM tocar frozen_at (D-Ω5P-REL-07: a diária segue correndo) + STATUS_CHANGE na cadeia + vacate — tudo na MESMA tx.
+  // Suspende as diárias, registra a saída e libera a vaga na mesma transação.
   async exitForRepairAtomic(input: ExitForRepairInput): Promise<ReleaseView> {
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) {
@@ -1259,8 +1259,16 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     }
     await this.assertNoActiveAuctionLot(input.tenantId, input.processId);
     await assertPhysicalExitAllowedTx(this.client, { tenantId: input.tenantId, processId: input.processId, from: { status: "ACTIVE_CUSTODY" }, to: { status: "RELEASED_FOR_REPAIR" } }, new YardTransferReader(this.client)); // renajud repair prisma
-    // status=RELEASED_FOR_REPAIR SEM tocar frozen_at (custódia jurídica ativa; T_stop só no RELEASED final).
     await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: "RELEASED_FOR_REPAIR" } });
+    const currentSuspension = await this.client.impoundDailySuspension.findFirst({
+      where: { tenant_id: input.tenantId, process_id: input.processId, ended_at: null },
+      select: { id: true },
+    });
+    if (!currentSuspension) {
+      await this.client.impoundDailySuspension.create({
+        data: { tenant_id: input.tenantId, process_id: input.processId, started_at: input.occurredAt, reason: REPAIR_DAILY_SUSPENSION },
+      });
+    }
     // B-SAIDA-SEM-AUTORIZACAO (avisos) — a saída para reparo cria a obrigação de reapresentação com o prazo da
     // liberação, reusando a inserção existente (não duplica quando já existe a da mesma liberação).
     const { PrismaPresentationRepository } = await import("../impound/impound.presentation-prisma.repository.js");
@@ -1302,6 +1310,10 @@ export class PrismaReleaseRepository implements ReleaseRepository {
     if (!release || !ACTIVE_STATUSES.includes(release.status) || release.kind !== "FOR_REPAIR") {
       throw new ReleaseError(409, "RELEASE_CONFLICT", "release_for_repair_not_active", "No active for-repair release exists for this process.");
     }
+    await this.client.impoundDailySuspension.updateMany({
+      where: { tenant_id: input.tenantId, process_id: input.processId, ended_at: null, reason: REPAIR_DAILY_SUSPENSION },
+      data: { ended_at: input.occurredAt },
+    });
     await this.client.impoundProcess.update({ where: { id: input.processId }, data: { status: "ACTIVE_CUSTODY" } });
     await this.appendEventTx(input.tenantId, input.processId, locked, {
       type: "STATUS_CHANGE",

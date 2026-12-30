@@ -655,7 +655,7 @@ function ProcessReleasePanel({
         ) : null}
 
         {stage === "for_repair_out" ? (
-          <p style={subtitle}>Veículo em reparo fora do pátio (custódia jurídica ativa). Registre o retorno quando reapresentado.</p>
+          <p style={subtitle}>Veículo fora do pátio para reparo. Acompanhe o prazo de reapresentação.</p>
         ) : null}
 
         {stage === "unavailable" ? (

@@ -233,13 +233,17 @@ async function exitForRepair(
   return release.startForRepair(who, processId, {});
 }
 
-// ── (i) saída OK → RELEASED_FOR_REPAIR + vaga liberada + frozen_at NULL + A DIÁRIA SEGUE ACUMULANDO ──────────────
-test("(i) saída p/ reparo: RELEASED_FOR_REPAIR + vaga liberada + frozen_at NULL + diária SEGUE acumulando (não congela)", async () => {
+test("(i) saída para reparo libera a vaga e a diária só volta na reentrada física", async (t) => {
+  const departure = new Date("2026-12-30T12:00:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now: departure });
   const tenantId = await reset();
-  const t0 = new Date("2024-05-01T12:00:00.000Z");
+  const t0 = new Date(departure.getTime() - 2 * MS_PER_DAY - 3_600_000);
   const ctx = await makeActiveProcess(tenantId, { t0, withSpot: true });
   const release = createMemoryReleaseService();
   const who = actor(tenantId);
+  const chargeRepo = getMemoryChargeRepositoryForTests();
+  const engine = createChargeServiceWithResolver(fixedResolver(10));
+  assert.equal((await engine.accrueProcess(tenantId, ctx.processId, departure)).accrued, 2);
 
   const exited = await exitForRepair(release, who, ctx.processId, { recipientName: "Transportadora Silva", deadlineDays: 30 });
   assert.equal(exited.transitioned, true);
@@ -248,27 +252,19 @@ test("(i) saída p/ reparo: RELEASED_FOR_REPAIR + vaga liberada + frozen_at NULL
 
   const process = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, ctx.processId);
   assert.equal(process?.status, "RELEASED_FOR_REPAIR");
-  assert.equal(process?.frozenAt, undefined, "frozen_at INTACTO na saída (D-Ω5P-REL-07: NÃO congela)");
 
   // vaga liberada:
   const spots = await getMemoryYardRepositoryForTests().listSpotsByYard({ tenantId, yardId: process!.yardId! });
   assert.equal(spots.find((spot) => spot.id === ctx.spotId)?.status, "FREE", "vaga liberada na saída p/ reparo");
 
-  // A DIÁRIA SEGUE ACUMULANDO enquanto o veículo está fora (custódia jurídica ativa; sweep status-agnóstico,
-  // frozen_at NULL). Prova: com o processo JÁ em RELEASED_FOR_REPAIR, avançar o relógio acumula +1 diária.
-  const chargeRepo = getMemoryChargeRepositoryForTests();
-  const engine = createChargeServiceWithResolver(fixedResolver(10));
-  await engine.accrueProcess(tenantId, ctx.processId, new Date(t0.getTime() + 3 * MS_PER_DAY + 3_600_000));
-  const dailiesA = (await chargeRepo.listCharges({ tenantId, processId: ctx.processId })).filter((c) => c.kind === "DAILY").length;
-  assert.equal(dailiesA, 3, "3 diárias acumuladas mesmo FORA (RELEASED_FOR_REPAIR)");
-  const later = await engine.accrueProcess(tenantId, ctx.processId, new Date(t0.getTime() + 4 * MS_PER_DAY + 3_600_000));
-  assert.equal(later.accrued, 1, "avançar o relógio acumula +1 diária — prova que NÃO congelou");
-  const dailiesB = (await chargeRepo.listCharges({ tenantId, processId: ctx.processId })).filter((c) => c.kind === "DAILY").length;
-  assert.equal(dailiesB, dailiesA + 1, "a diária continuou correndo durante o reparo");
-
-  // e frozen_at continua NULL após a acumulação:
-  const stillOut = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, ctx.processId);
-  assert.equal(stillOut?.frozenAt, undefined, "frozen_at segue NULL durante o reparo");
+  t.mock.timers.tick(3 * MS_PER_DAY);
+  assert.equal((await engine.accrueProcess(tenantId, ctx.processId, new Date())).accrued, 0, "período fora do pátio sem diárias");
+  await release.returnFromRepair(who, ctx.processId);
+  assert.equal((await engine.accrueProcess(tenantId, ctx.processId, new Date())).accrued, 0, "sem lançamento retroativo na volta");
+  t.mock.timers.tick(MS_PER_DAY);
+  assert.equal((await engine.accrueProcess(tenantId, ctx.processId, new Date())).accrued, 1, "só o novo período de custódia é cobrado");
+  const daily = (await chargeRepo.listCharges({ tenantId, processId: ctx.processId })).filter((charge) => charge.kind === "DAILY");
+  assert.equal(daily.length, 3);
 });
 
 // ── (ii) saída bloqueada: sem autoridade / sem recipient / deadline ausente ou > 60d ──────────────────────────────

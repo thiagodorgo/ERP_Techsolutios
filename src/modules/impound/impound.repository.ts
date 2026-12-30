@@ -2255,10 +2255,11 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   }
 
   async closeDailySuspension(
-    tenantId: string, processId: string, endedAt: Date, options?: { cancelFutureLegacyFreeze: true },
+    tenantId: string, processId: string, endedAt: Date, options?: { cancelFutureLegacyFreeze?: true; reason?: string },
   ): Promise<boolean> {
     const index = this.dailySuspensions.findIndex(
-      (suspension) => suspension.tenantId === tenantId && suspension.processId === processId && suspension.endedAt === undefined,
+      (suspension) => suspension.tenantId === tenantId && suspension.processId === processId
+        && suspension.endedAt === undefined && (options?.reason === undefined || options.reason === suspension.reason),
     );
     if (index < 0) return false;
     const open = this.dailySuspensions[index]!;
