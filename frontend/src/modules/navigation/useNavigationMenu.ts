@@ -21,6 +21,8 @@ const emptyMenu: MenuSnapshot = {
   isFallback: true,
   governedPaths: [],
   enabledModules: [],
+  allowedScreenIds: [],
+  screenRoutes: [],
   allowedScreenPermissions: [],
 };
 
@@ -42,7 +44,7 @@ export function useNavigationMenu(options: UseNavigationMenuOptions = {}): Navig
   );
   const fallback = useMemo<MenuSnapshot>(() => ({
     ...emptyMenu,
-    // Sem menu do backend, nada é escondido por provisionamento.
+    // O menu local só é usado quando o consumidor desliga a consulta.
     items: adaptBackendNavigationMenu(getLocalNavigationMenu(scope)),
   }), [scope]);
   const [result, setResult] = useState<{ request: typeof request; menu: MenuSnapshot }>();
@@ -76,22 +78,24 @@ export function useNavigationMenu(options: UseNavigationMenuOptions = {}): Navig
       if (controller.signal.aborted) return;
 
       const items = adaptBackendNavigationMenu(response);
-      const menu = items.length === 0 && fallback.items.length > 0 ? fallback : {
+      const menu = {
         ...emptyMenu,
         items,
         isFallback: false,
         governedPaths: response.metadata?.governedPaths ?? [],
         enabledModules: response.metadata?.enabledModules ?? [],
         allowedScreenPermissions: response.metadata?.allowedScreenPermissions ?? [],
+        allowedScreenIds: response.metadata?.allowedScreenIds ?? [],
+        screenRoutes: response.metadata?.screenRoutes ?? [],
       };
       setResult({ request, menu });
     } catch (caughtError) {
       if (controller.signal.aborted) return;
 
       const error = caughtError instanceof Error ? caughtError : new Error("Navigation menu unavailable.");
-      setResult({ request, menu: { ...fallback, error } });
+      setResult({ request, menu: { ...emptyMenu, error } });
     }
-  }, [canFetch, fallback, request]);
+  }, [canFetch, request]);
 
   useEffect(() => {
     void refetch();

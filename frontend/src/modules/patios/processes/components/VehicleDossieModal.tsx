@@ -595,7 +595,8 @@ export function VehicleDossieModal({
   const canCreateCharge = can("charging:create") && can("screen:impound_charges");
   const canTransition = can("impound:transition");
   const canReadChecklist = can("checklist_runs:read");
-  const canReadLegacyPayout = canReadLegacyPayouts(LEGACY_PAYOUT_PERMISSIONS.filter((permission) => can(permission)));
+  const canReadLegacyPayout = can("impound:read") && can("screen:patios.processDetail")
+    && canReadLegacyPayouts(LEGACY_PAYOUT_PERMISSIONS.filter((permission) => can(permission)));
   const canReopenChecklist = can("checklist_runs:reopen");
   const canCorrectInspection = can("impound:inspect");
   const orgName = activeContext?.tenantName ?? null;

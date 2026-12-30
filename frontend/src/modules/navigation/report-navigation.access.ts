@@ -1,3 +1,5 @@
+import type { NavigationScreenRoute } from "./navigation.types";
+
 import { canReadBillingReport } from "../../../../src/modules/reports/billing/billing.access";
 
 export const BILLING_REPORT_NAVIGATION = {
@@ -37,6 +39,8 @@ export type ReportNavigationMenu = {
   readonly items: readonly { readonly path: string; readonly status?: string }[];
   readonly governedPaths: readonly string[];
   readonly enabledModules: readonly string[];
+  readonly allowedScreenIds?: readonly string[];
+  readonly screenRoutes?: readonly NavigationScreenRoute[];
 };
 
 export function canAccessGovernedMenuPath(

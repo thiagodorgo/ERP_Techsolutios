@@ -1,8 +1,10 @@
 // B-CONFIGURACOES-USUARIO — a "Tela inicial": a lista é o próprio menu da pessoa (mesmo cálculo do shell), e a escolha só
 // vale enquanto a tela continuar nele. O servidor continua sendo a autoridade de acesso.
+import { openableNav } from "../../components/command-palette/logic";
 import { buildSidebarNav, computeHiddenNavPaths } from "../../layouts/appSidebarNav";
 import type { ReportNavigationMenu } from "../navigation/report-navigation.access";
 import { adaptBackendNavigationMenu } from "../navigation/navigation.adapter";
+import type { BackendNavigationMenuResponse } from "../navigation/navigation.types";
 import { getNavigationMenu } from "../navigation/navigation.service";
 import { getAccountPreferences, type AccountContext } from "./account.service";
 
@@ -19,8 +21,10 @@ const PREFERENCE_TIMEOUT_MS = 3_000;
 
 export function startPageGroups(user: StartPageUser, menu: ReportNavigationMenu = NO_MENU): readonly StartPageGroup[] {
   const hidden = computeHiddenNavPaths(menu.items, menu.governedPaths, user.permissions, user.backendRoles);
+  const session = { ...user, menu };
+  const nav = buildSidebarNav(user.roles ?? [], hidden, null, [], session);
   return (
-    buildSidebarNav(user.roles ?? [], hidden, null, [], { ...user, menu })
+    openableNav(nav, (permission) => user.permissions.includes(permission), session)
       .map((group) => ({
         label: group.label,
         // O servidor só guarda caminho simples; atalho com filtro na rota fica de fora.
@@ -31,19 +35,26 @@ export function startPageGroups(user: StartPageUser, menu: ReportNavigationMenu 
 }
 
 /** O mesmo menu do servidor que o shell usa: a tela fora dele abriria em "acesso não autorizado". */
-async function readMenu(context: AccountContext): Promise<ReportNavigationMenu> {
-  const response = await getNavigationMenu(undefined, context);
+function readMenu(response: BackendNavigationMenuResponse): ReportNavigationMenu {
   return {
     items: adaptBackendNavigationMenu(response),
     governedPaths: response.metadata?.governedPaths ?? [],
     enabledModules: response.metadata?.enabledModules ?? [],
+    allowedScreenIds: response.metadata?.allowedScreenIds,
+    screenRoutes: response.metadata?.screenRoutes,
   };
 }
 
 /** O menu só é pedido a quem escolheu uma tela inicial. */
 async function readChoice(context: AccountContext) {
   const path = (await getAccountPreferences(context))?.startPage;
-  return path ? { path, menu: await readMenu(context) } : undefined;
+  if (!path) return undefined;
+  const response = await getNavigationMenu(undefined, context);
+  return {
+    path,
+    menu: readMenu(response),
+    allowedScreenPermissions: response.metadata?.allowedScreenPermissions ?? [],
+  };
 }
 
 /** A preferência só vale para tela que a pessoa pode abrir; sem preferência, sem acesso ou sem resposta, a do perfil. */
@@ -57,6 +68,11 @@ export async function resolveStartRoute(context: AccountContext, user: StartPage
   ]);
   clearTimeout(timer);
   if (!chosen) return fallback;
-  const allowed = startPageGroups(user, chosen.menu).some((group) => group.items.some((item) => item.path === chosen.path));
+  const permissions = [
+    ...user.permissions.filter((permission) => !permission.startsWith("screen:")),
+    ...chosen.allowedScreenPermissions,
+  ];
+  const allowed = startPageGroups({ ...user, permissions }, chosen.menu)
+    .some((group) => group.items.some((item) => item.path === chosen.path));
   return allowed ? chosen.path : fallback;
 }

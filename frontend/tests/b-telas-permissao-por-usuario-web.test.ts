@@ -5,7 +5,7 @@ import { canPermission, hasAnyPermission, type PermissionDecisionInput } from ".
 
 // B-TELAS-PERMISSAO-POR-USUARIO-b (T-05/T-E6, parte pura) — o predicado único de tela: `screen:*` decide SÓ
 // pelo conjunto efetivo vindo do menu (deny já aplicado, derivação incluída), SEM bypass de administrador de
-// plataforma. As chaves de ação seguem o predicado antigo (papel OU administrador de plataforma).
+// plataforma. As ações usam as chaves efetivas do login.
 
 const adminInput: PermissionDecisionInput = {
   roles: ["Super Admin"],
@@ -40,15 +40,14 @@ test("chave legacy de tela respeita o conjunto efetivo (presente → abre, ausen
   assert.equal(canPermission("screen:finance.fiscalDocuments", withKey), false);
 });
 
-test("ação continua com bypass de administrador de plataforma, tela nunca", () => {
-  assert.equal(canPermission("financial_entries:read", adminInput), true, "ação tem bypass");
-  assert.equal(canPermission("screen:anything", adminInput), false, "tela não tem bypass");
-  // O bypass só existe para administrador de plataforma: papel comum sem a chave de ação é negado.
+test("tela e ação exigem as chaves efetivas mesmo com papel de plataforma", () => {
+  assert.equal(canPermission("financial_entries:read", adminInput), false);
+  assert.equal(canPermission("screen:anything", adminInput), false);
   const plain: PermissionDecisionInput = { roles: ["Financeiro"], permissions: [], allowedScreenPermissions: new Set() };
   assert.equal(canPermission("some_unknown_action", plain), false);
 });
 
-test("hasAny mistura tela (conjunto efetivo) e ação (papel/bypass)", () => {
+test("hasAny mistura tela e ação dos respectivos conjuntos efetivos", () => {
   const input: PermissionDecisionInput = {
     roles: ["Financeiro"],
     permissions: ["financial_entries:read"],
@@ -63,4 +62,42 @@ test("conjunto efetivo vazio (menu em carregamento ou erro) é fail-closed para 
   const empty: PermissionDecisionInput = { roles: ["Super Admin"], permissions: ["platform:tenants:read"], allowedScreenPermissions: new Set() };
   assert.equal(hasAnyPermission(["screen:registry.vehicles"], empty), false);
   assert.equal(canPermission("screen:registry.vehicles", empty), false);
+});
+test("T-AC-AUDITORIA-PLATAFORMA · acesso a organizações não concede auditoria financeira", () => {
+  assert.equal(hasAnyPermission(["audit.read"], adminInput), false);
+  assert.equal(hasAnyPermission(["audit.read"], {
+    ...adminInput,
+    permissions: [...adminInput.permissions, "audit.read"],
+  }), true);
+});
+
+test("T-AC-DESTINOS · menu, busca e rota direta usam a mesma autorização efetiva", async () => {
+  const { navigationScreenAllows } = await import("../src/modules/navigation/navigation-screen.access");
+  const { canOpenDestination } = await import("../src/components/command-palette/route-access");
+  const path = "/work-orders";
+  const screenRoutes = [
+    { id: "operations.workOrders", paths: [path] },
+    { id: "operations.workOrderCreate", paths: [`${path}/new`] },
+    { id: "operations.workOrderDetail", paths: [`${path}/:workOrderId`] },
+    { id: "finance.dashboard", paths: ["/finance"] },
+    { id: "finance.statement", paths: ["/finance?aba=extrato"] },
+  ];
+  const permissions = ["work_orders:read", "work_orders:create"];
+  const menu = {
+    items: [{ path }],
+    governedPaths: [path],
+    enabledModules: ["work_orders"],
+    screenRoutes,
+    allowedScreenIds: ["operations.workOrderDetail", "finance.dashboard"],
+  };
+  const can = (permission: string) => permissions.includes(permission);
+  assert.equal(navigationScreenAllows(menu, path), false);
+  assert.equal(canOpenDestination(path, { can, session: { permissions, menu } }), false);
+  assert.equal(navigationScreenAllows(menu, `${path}/new`), false);
+  assert.equal(navigationScreenAllows(menu, `${path}/exemplo`), true);
+  assert.equal(navigationScreenAllows(menu, "/finance?aba=ext"), false);
+
+  const allowed = { ...menu, allowedScreenIds: [...menu.allowedScreenIds, "operations.workOrders"] };
+  assert.equal(navigationScreenAllows(allowed, path), true);
+  assert.equal(canOpenDestination(path, { can, session: { permissions, menu: allowed } }), true);
 });

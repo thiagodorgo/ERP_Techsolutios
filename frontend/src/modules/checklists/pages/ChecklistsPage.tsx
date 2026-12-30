@@ -17,8 +17,8 @@ export const CHECKLIST_MONTAGEM_SUBTITLE = "Monte os checklists que a equipe pre
 export function ChecklistsPage({ editor = false }: { readonly editor?: boolean } = {}) {
   const { can } = usePermissions();
   const { search } = useLocation();
-  const canRuns = can("checklist_runs:read") || can("checklist_runs:create");
-  const canBuild = can("tenant_checklists:read");
+  const canRuns = can("screen:operations.checklists") && (can("checklist_runs:read") || can("checklist_runs:create"));
+  const canBuild = can("screen:tenant.checklists") && can("tenant_checklists:read");
   const wantsBuild = editor || new URLSearchParams(search).get("aba") === "montagem";
   const aba = wantsBuild ? (canBuild ? "montagem" : "vistorias") : canRuns ? "vistorias" : "montagem";
 

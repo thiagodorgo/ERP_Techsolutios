@@ -2,6 +2,7 @@ import { createContext, useContext, useMemo, type ReactNode } from "react";
 
 import type { UserRole } from "../modules/auth/types";
 import type { TenantContext } from "../modules/context/types";
+import type { NavigationMenuState } from "../modules/navigation/navigation.types";
 import { useNavigationMenu } from "../modules/navigation/useNavigationMenu";
 import { platformAccessAllows } from "../navigation/platformNavigation";
 import { useAuth } from "./AuthProvider";
@@ -14,6 +15,7 @@ type PermissionContextValue = {
   permissions: string[];
   roles: UserRole[];
   activeContext: TenantContext | null;
+  navigation: PermissionNavigation;
   /** B-TELAS-PERMISSAO-POR-USUARIO-b — enquanto o menu carrega, a decisão de `screen:*` é fail-closed. */
   screenAccessLoading: boolean;
   screenAccessError: Error | null;
@@ -27,7 +29,8 @@ export function PermissionProvider({ children }: { children: ReactNode }) {
   return <PermissionSnapshotProvider navigation={navigation}>{children}</PermissionSnapshotProvider>;
 }
 
-type PermissionNavigation = Pick<ReturnType<typeof useNavigationMenu>, "allowedScreenPermissions" | "loading" | "error" | "refetch">;
+type PermissionNavigation = Pick<NavigationMenuState, "allowedScreenPermissions" | "loading" | "error" | "refetch">
+  & Partial<Pick<NavigationMenuState, "items" | "governedPaths" | "enabledModules" | "allowedScreenIds" | "screenRoutes">>;
 
 export function PermissionSnapshotProvider({ children, navigation }: { children: ReactNode; navigation: PermissionNavigation }) {
   const { session } = useAuth();
@@ -59,6 +62,7 @@ export function PermissionSnapshotProvider({ children, navigation }: { children:
         permissions,
         roles,
         activeContext,
+        navigation,
         can(permission) {
           return canPermission(permission, decision);
         },
@@ -70,7 +74,7 @@ export function PermissionSnapshotProvider({ children, navigation }: { children:
         retryScreenAccess,
       };
     },
-    [activeContext, allowedScreenPermissions, allowedScreenSet, retryScreenAccess, screenAccessError, screenAccessLoading, session],
+    [activeContext, allowedScreenPermissions, allowedScreenSet, navigation, retryScreenAccess, screenAccessError, screenAccessLoading, session],
   );
 
   return <PermissionContext.Provider value={value}>{children}</PermissionContext.Provider>;
