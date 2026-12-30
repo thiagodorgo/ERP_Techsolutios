@@ -235,7 +235,7 @@ function EstoqueDetailPageForContext() {
   const janela = cortadas ? `nas primeiras ${movements.length}` : null;
   const cartoes = [
     { filtro: null, icon: Package, label: "Saldo atual", value: formatQuantity(item.saldo, item.unit), hint: `mínimo ${formatQuantity(item.minQuantity, item.unit)}`, alerta: item.belowMin },
-    { filtro: { kind: "custo" }, icon: Receipt, label: "Custo médio un.", value: formatValor(costsVisible ? item.avgCost : null), hint: costsVisible ? "ver movimentações com custo" : "sem acesso ao custo", alerta: false },
+    { filtro: { kind: "custo" }, icon: Receipt, label: "Custo médio un.", value: formatValor(costsVisible ? item.avgCost : null), hint: itemStale ? "dados desatualizados" : costsVisible ? "ver movimentações com custo" : "sem acesso ao custo", alerta: false },
     { filtro: { kind: "30d" }, icon: ArrowLeftRight, label: "Movimentações 30d", value: semMovimentos ? "—" : movements30d.toLocaleString("pt-BR"), hint: semMovimentos ? "sem dado agora" : janela ?? "últimos 30 dias", alerta: false },
   ] as const;
 
