@@ -48,6 +48,9 @@ test("visão financeira exige audit.read na página de auditoria", () => {
     }
     assert.doesNotMatch(renderPage(["audit:read"]), /Exclusões, estornos e cancelamentos/);
     assert.match(renderPage(["audit.read"]), /Exclusões, estornos e cancelamentos/);
+    const authorizedPage = renderPage(["audit.read"]);
+    assert.match(authorizedPage, /aria-expanded="false" aria-controls="audit-filtros"/);
+    assert.doesNotMatch(authorizedPage, /id="audit-filtros"/);
   } finally {
     globalThis.window = previousWindow;
   }

@@ -94,7 +94,7 @@ export function AuditTenantPage() {
   const { data, loading, isRefreshing, refresh, filters, setFilter, clearFilters, loadMore, hasMore, hasActiveFilters, context, organizationName } =
     useAuditEvents();
   const { events, forbidden, source } = data;
-  const [filtersOpen, setFiltersOpen] = useState(true);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [financialView, setFinancialView] = useState(false);
   // Mesma permissão que abre a página (guarda de rota em App.tsx).
   const { hasAny } = usePermissions();
@@ -209,7 +209,7 @@ export function AuditTenantPage() {
               onClick={() => setFiltersOpen((open) => !open)}
             >
               <Filter size={15} aria-hidden="true" />
-              Filtros
+              Filtrar
             </button>
             {financialView ? null : (
             <button

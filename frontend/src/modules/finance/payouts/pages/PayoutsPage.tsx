@@ -26,6 +26,7 @@ export function PayoutsPage() {
   const [params, setParams] = useSearchParams();
   const filters = useMemo(() => filtersFromSearch(params), [params]);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [legacyFiltersOpen, setLegacyFiltersOpen] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const model = usePayouts(filters);
   const opened = model.list?.items.find((row) => row.id === expandedId)?.payoutId ?? null;
@@ -33,7 +34,16 @@ export function PayoutsPage() {
   const go = (next: PayoutFilters) => { setExpandedId(null); setParams(searchFromFilters(next), { replace: true }); };
   // B-LEG-M05-10 (F2) — a aba do histórico só existe para quem pode ler o acervo financeiro.
   const archive = canReadLegacyPayouts(permissions)
-    ? { active: params.get("aba") === "antigo", panel: <LegacyPayoutHistoryPanel />, onSelect: (id: string) => { setExpandedId(null); setParams(id === "antigo" ? new URLSearchParams({ aba: "antigo" }) : new URLSearchParams(), { replace: true }); } }
+    ? {
+        active: params.get("aba") === "antigo",
+        panel: <LegacyPayoutHistoryPanel filtersOpen={legacyFiltersOpen} />,
+        filtersOpen: legacyFiltersOpen,
+        onToggleFilters: () => setLegacyFiltersOpen((open) => !open),
+        onSelect: (id: string) => {
+          setExpandedId(null);
+          setParams(id === "antigo" ? new URLSearchParams({ aba: "antigo" }) : new URLSearchParams(), { replace: true });
+        },
+      }
     : undefined;
   return (
     <PayoutsContent
@@ -65,17 +75,17 @@ export type PayoutsContentProps = {
   readonly onRetry: () => void;
   readonly onRetryDetail: () => void;
   /** A aba "Sistema antigo"; ausente quando a pessoa não pode ler o acervo. */
-  readonly archive?: { readonly active: boolean; readonly panel: React.ReactNode; readonly onSelect: (tab: string) => void };
+  readonly archive?: { readonly active: boolean; readonly panel: React.ReactNode; readonly filtersOpen?: boolean; readonly onToggleFilters?: () => void; readonly onSelect: (tab: string) => void };
 };
 
 export function PayoutsContent(props: PayoutsContentProps) {
   const forbidden = props.status === "forbidden";
   const archive = forbidden ? undefined : props.archive;
-  const actions = <div className="process-report-actions"><FiltersButton open={props.filtersOpen} onToggle={props.onToggleFilters} /></div>;
+  const actions = <div className="process-report-actions"><FiltersButton open={archive?.active ? archive.filtersOpen ?? false : props.filtersOpen} onToggle={archive?.active ? archive.onToggleFilters : props.onToggleFilters} /></div>;
   return (
     <section className="page-stack process-reports-page" data-screen="payouts">
       <ProcessReportStyles />
-      <PageHeader kicker="FINANCEIRO" title="Repasse" subtitle="Quanto cada pátio tem a receber de cada pagamento, o que já foi repassado e o que está retido." actions={forbidden || archive?.active ? undefined : actions} />
+      <PageHeader kicker="FINANCEIRO" title="Repasse" subtitle="Quanto cada pátio tem a receber de cada pagamento, o que já foi repassado e o que está retido." actions={forbidden ? undefined : actions} />
       {archive ? <Tabs tabs={[{ id: "atual", label: "Repasses" }, { id: "antigo", label: "Sistema antigo" }]} active={archive.active ? "antigo" : "atual"} onChange={archive.onSelect} /> : null}
       {archive?.active ? archive.panel : forbidden ? (
         <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar os repasses." />

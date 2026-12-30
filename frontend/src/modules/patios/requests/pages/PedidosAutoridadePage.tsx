@@ -1,4 +1,4 @@
-import { AlertTriangle, BellRing, Inbox, ListChecks, MapPinOff } from "lucide-react";
+import { AlertTriangle, BellRing, Filter, Inbox, ListChecks, MapPinOff } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
@@ -56,7 +56,7 @@ const COLUMNS: readonly DenseColumn<RemovalItem>[] = [
       </span>
     ),
   },
-  { key: "vehicle", header: "Veículo", width: "14%", render: (item) => cell([item.vehicleModel, item.vehicleColor].filter(Boolean).join(" · ") || null) },
+  { key: "vehicle", header: "Veículo", width: "14%", render: (item) => cell(item.vehicleModel) },
   { key: "owner", header: "Proprietário", width: "15%", render: (item) => cell(item.ownerName) },
   { key: "authority", header: "Órgão", width: "16%", render: (item) => cell([item.authorityName, item.authorityUnitName].filter(Boolean).join(" · ") || null) },
   { key: "yard", header: "Pátio", width: "12%", render: (item) => cell(item.yardName, "Sem pátio") },
@@ -85,6 +85,7 @@ const COLUMNS: readonly DenseColumn<RemovalItem>[] = [
 
 export function PedidosAutoridadePage() {
   const { can } = usePermissions();
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [focus, setFocus] = useState<IndicatorKey | null>(null);
   const [status, setStatus] = useState<RemovalStatus | "">("");
   const [yardId, setYardId] = useState("");
@@ -126,7 +127,12 @@ export function PedidosAutoridadePage() {
     setTo("");
   };
 
-  const header = <PageHeader kicker="PÁTIOS" title="Pedidos das autoridades" subtitle="Remoções pedidas pelos órgãos. Complete o que falta e aceite: a ordem de serviço nasce no aceite." />;
+  const header = <PageHeader kicker="PÁTIOS" title="Pedidos das autoridades" subtitle="Remoções pedidas pelos órgãos. Complete o que falta e aceite: a ordem de serviço nasce no aceite." actions={!denied ? (
+    <button type="button" className="pat-btn" aria-expanded={filtersOpen} aria-controls="pedidos-filtros"
+      onClick={() => setFiltersOpen((open) => !open)}>
+      <Filter size={14} aria-hidden /> Filtrar
+    </button>
+  ) : undefined} />;
 
   if (denied) {
     return (
@@ -173,22 +179,8 @@ export function PedidosAutoridadePage() {
         })}
       </div>
 
-      <div className="pat-filter-card">
+      {filtersOpen ? <div className="pat-filter-card" id="pedidos-filtros">
         <div className="pat-filter-grid">
-          <div className="pat-filter-field">
-            <label htmlFor="pedidos-situacao">Situação</label>
-            <select
-              id="pedidos-situacao"
-              value={status}
-              onChange={(event) => {
-                setFocus(null);
-                setStatus(event.target.value as RemovalStatus | "");
-              }}
-            >
-              <option value="">Todas</option>
-              {(Object.keys(STATUS_LABELS) as RemovalStatus[]).map((key) => <option key={key} value={key}>{STATUS_LABELS[key]}</option>)}
-            </select>
-          </div>
           <div className="pat-filter-field">
             <label htmlFor="pedidos-patio">Pátio</label>
             <select id="pedidos-patio" value={yardId} onChange={(event) => setYardId(event.target.value)}>
@@ -207,13 +199,29 @@ export function PedidosAutoridadePage() {
           </div>
           <Button type="button" variant="secondary" size="sm" disabled={!hasFilter} onClick={clearAll}>Limpar filtros</Button>
         </div>
-      </div>
+      </div> : null}
 
       {focus ? (
         <FocusChipBar focus={{ key: focus, label: INDICATOR_LABELS[focus], filters: {} }} onClear={() => setFocus(null)} />
       ) : null}
 
       <Card title="Fila de pedidos" action={<span style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 }}>{loading || error ? "—" : `${filtered.length} pedido(s)`}</span>}>
+        <div className="pat-filter-grid" style={{ marginBottom: "var(--space-12)" }}>
+          <div className="pat-filter-field">
+            <label htmlFor="pedidos-situacao">Situação</label>
+            <select
+              id="pedidos-situacao"
+              value={status}
+              onChange={(event) => {
+                setFocus(null);
+                setStatus(event.target.value as RemovalStatus | "");
+              }}
+            >
+              <option value="">Todas</option>
+              {(Object.keys(STATUS_LABELS) as RemovalStatus[]).map((key) => <option key={key} value={key}>{STATUS_LABELS[key]}</option>)}
+            </select>
+          </div>
+        </div>
         {loading ? <Skeleton lines={5} /> : null}
         {!loading && error ? (
           <StatePanel
