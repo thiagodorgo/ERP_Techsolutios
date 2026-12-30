@@ -167,6 +167,7 @@ export async function releasePayoutHoldTx(
   const repo = new PrismaPayoutHoldRepository(tx);
   const hold = await repo.lockHold(input.tenantId, input.holdId);
   if (!hold) throw new PayoutError(404, "not_found", "Payout hold was not found.");
+  if (hold.status === "CANCELLED") throw new PayoutError(409, "hold_not_releasable", "O saldo retido foi cancelado.");
   const existing = await repo.findRelease(input.tenantId, input.holdId);
   if (existing) return { status: "REPLAY", releaseId: existing.id, releasedCents: existing.releasedCents };
   if (hold.status !== "DUE" || hold.remainingCents <= 0n) {
@@ -209,6 +210,7 @@ export class PayoutHoldService {
       if (!scope.organizationWide && ![...scope.yardIds].includes(hold.yardId)) {
         throw new PayoutError(404, "not_found", "Payout hold was not found.");
       }
+      if (hold.status === "CANCELLED") throw new PayoutError(409, "hold_not_releasable", "O saldo retido foi cancelado.");
       const existing = await repo.findRelease(actor.tenantId, holdId);
       if (existing) return { status: "REPLAY", releaseId: existing.id, releasedCents: existing.releasedCents } as const;
 

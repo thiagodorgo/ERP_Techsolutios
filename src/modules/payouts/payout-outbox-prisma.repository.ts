@@ -42,7 +42,7 @@ export async function cancelPayoutOutboxEventTx(
 ): Promise<boolean> {
   const changed = await tx.$executeRaw`
     UPDATE payout_outbox_events SET status = 'CANCELLED'
-    WHERE tenant_id = ${tenantId}::uuid AND id = ${eventId}::uuid AND status = 'PENDING'
+    WHERE tenant_id = ${tenantId}::uuid AND id = ${eventId}::uuid AND status = 'PENDING' AND attempts = 0
   `;
   return changed === 1;
 }

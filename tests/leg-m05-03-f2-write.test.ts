@@ -71,3 +71,39 @@ test("CA-13 · conferência manual recusa divergência do total e da prova ofici
   assert.equal(reads, 2);
   assert.equal(recorded.length, 1);
 });
+
+test("T-16 · estorno integral cancela o acerto pendente antes de consumir todo o saldo retido", async () => {
+  const { requestPayoutRefundTx } = await import("../src/modules/payouts/payout-refund.service.js");
+  const writes: string[] = [];
+  const tx = {
+    $queryRaw: async (strings: TemplateStringsArray) => {
+      const sql = strings.join("?");
+      if (sql.includes("FOR UPDATE OF c")) return [{ id: "charge", intent_id: "intent", process_id: "process", provider: "stripe", payment_status: "settled" }];
+      if (sql.includes("FROM payout_refunds")) return [];
+      if (sql.includes("SELECT id FROM payout_holds")) return [{ id: "hold" }];
+      if (sql.includes("AS release_exists")) return [{ id: "hold", status: "DUE", remaining_cents: 9300n, release_exists: false }];
+      if (sql.includes("FROM payout_allocations")) return [];
+      if (sql.includes("INSERT INTO payout_refunds")) return [{ id: "refund" }];
+      if (sql.includes("FOR UPDATE OF h")) return [{ id: "hold", charge_id: "charge", status: "DUE", remaining_cents: 9300n }];
+      if (sql.includes("FROM payout_hold_releases")) return [{ event_id: "release-event", status: "PENDING" }];
+      if (sql.includes("UPDATE payout_holds")) return [{ remaining_cents: 0n }];
+      if (sql.includes("INSERT INTO payout_outbox_events")) return [{ id: "refund-event" }];
+      throw new Error(sql);
+    },
+    $executeRaw: async (strings: TemplateStringsArray, ...params: unknown[]) => {
+      const sql = strings.join("?");
+      if (sql.includes("UPDATE payout_outbox_events")) {
+        assert.deepEqual(params, ["org", "release-event"]);
+        writes.push("cancelamento");
+      } else if (sql.includes("INSERT INTO payout_hold_refund_parts")) writes.push("parte");
+      else throw new Error(sql);
+      return 1;
+    },
+  };
+  const result = await requestPayoutRefundTx(tx as never, {
+    tenantId: "org", chargeId: "charge", yardIds: null, occurredAt: new Date(0),
+    amountCents: 9300n, refundRef: "request", reason: "Cancelamento integral",
+  });
+  assert.deepEqual(result, { status: "CREATED", refundId: "refund", outboxEventId: "refund-event", totalCents: 9300n });
+  assert.deepEqual(writes, ["cancelamento", "parte"]);
+});

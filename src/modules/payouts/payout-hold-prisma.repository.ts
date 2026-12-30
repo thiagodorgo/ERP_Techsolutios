@@ -111,6 +111,17 @@ export class PrismaPayoutHoldRepository {
     return { id: row.id, tenantId: input.tenantId, holdId: input.holdId, outboxEventId: input.outboxEventId, releasedCents: input.releasedCents };
   }
 
+  async findReleaseEvent(tenantId: string, holdId: string) {
+    const [row] = await this.tx.$queryRaw<Array<{ event_id: string; status: string | null }>>`
+      SELECT r.outbox_event_id AS event_id, e.status
+      FROM payout_hold_releases r
+      LEFT JOIN payout_outbox_events e ON e.tenant_id = r.tenant_id AND e.id = r.outbox_event_id
+        AND e.aggregate_type = 'hold_release' AND e.aggregate_id = r.hold_id AND e.event_type = 'hold_release'
+      WHERE r.tenant_id = ${tenantId}::uuid AND r.hold_id = ${holdId}::uuid
+    `;
+    return row;
+  }
+
   /** A posição liberável é a decisão canônica do produtor do recibo daquele pagamento. */
   async readReleasableProvider(hold: PayoutHoldRow): Promise<string | undefined> {
     const [row] = await this.tx.$queryRaw<Array<{ provider: string }>>`

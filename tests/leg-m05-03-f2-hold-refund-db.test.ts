@@ -251,3 +251,65 @@ test("G3 · repositório mantém o retido consistente (lock + reduce) sob leitur
     assert.equal(remaining, 5_300n);
   });
 });
+test("T-16 db · estorno integral cancela acerto pendente e conserva o histórico do pedido", async () => {
+  const org = await seedOrganization();
+  const { hold } = await releasableHold(org, await org.yard("Pátio Norte"), "CNL1A16");
+  const release = await withTenantRls(role.client, org.tenantId, (tx) => releasePayoutHoldTx(tx, {
+    tenantId: org.tenantId, holdId: hold.id, target: "asaas",
+    idempotencyKey: "release-pendente", reason: "Pedido de acerto", occurredAt: start,
+  }));
+  assert.equal(release.status, "REQUESTED");
+  if (release.status !== "REQUESTED") throw new Error("Esperava evento pendente.");
+
+  const refund = await withTenantRls(role.client, org.tenantId, (tx) => createPayoutRefundTx(tx, {
+    tenantId: org.tenantId, chargeId: hold.charge_id, intentId: hold.intent_id, processId: hold.process_id,
+    refundRef: "reembolso-integral", reason: "Estorno integral", target: "asaas", occurredAt: start,
+    parts: [{ kind: "hold", holdId: hold.id, cents: 2790n }],
+  }));
+  assert.equal(refund.status, "CREATED");
+  if (refund.status !== "CREATED") throw new Error("Esperava uma nova solicitação de estorno.");
+  await withTenantRls(role.client, org.tenantId, async (tx) => {
+    const cancelled = await tx.payoutHold.findFirstOrThrow({ where: { id: hold.id, tenant_id: org.tenantId } });
+    assert.deepEqual([cancelled.status, cancelled.remaining_amount.toFixed(2)], ["CANCELLED", "0.00"]);
+    const events = await tx.payoutOutboxEvent.findMany({
+      where: { tenant_id: org.tenantId, id: { in: [release.outboxEventId, refund.outboxEventId] } },
+      select: { id: true, status: true },
+    });
+    assert.deepEqual(new Map(events.map((event) => [event.id, event.status])), new Map([
+      [release.outboxEventId, "CANCELLED"], [refund.outboxEventId, "PENDING"],
+    ]));
+    assert.equal(await tx.payoutHoldRelease.count({ where: { tenant_id: org.tenantId, hold_id: hold.id } }), 1);
+  });
+  await assert.rejects(withTenantRls(role.client, org.tenantId, (tx) => releasePayoutHoldTx(tx, {
+    tenantId: org.tenantId, holdId: hold.id, target: "asaas",
+    idempotencyKey: "release-pendente", reason: "Reenvio do acerto cancelado", occurredAt: start,
+  })), { reason: "hold_not_releasable" });
+});
+
+test("T-16 db · tentativa de despacho preserva o pedido e o saldo quando o estorno é recusado", async () => {
+  const org = await seedOrganization();
+  const { hold } = await releasableHold(org, await org.yard("Pátio Norte"), "CNL1A17");
+  const release = await withTenantRls(role.client, org.tenantId, (tx) => releasePayoutHoldTx(tx, {
+    tenantId: org.tenantId, holdId: hold.id, target: "asaas",
+    idempotencyKey: "release-tentativa", reason: "Pedido de acerto", occurredAt: start,
+  }));
+  assert.equal(release.status, "REQUESTED");
+  if (release.status !== "REQUESTED") throw new Error("Esperava evento pendente.");
+
+  await withTenantRls(role.client, org.tenantId, (tx) => tx.payoutOutboxEvent.updateMany({
+    where: { id: release.outboxEventId, tenant_id: org.tenantId },
+    data: { attempts: 1 },
+  }));
+  await assert.rejects(withTenantRls(role.client, org.tenantId, (tx) => createPayoutRefundTx(tx, {
+    tenantId: org.tenantId, chargeId: hold.charge_id, intentId: hold.intent_id, processId: hold.process_id,
+    refundRef: "reembolso-com-tentativa", reason: "Estorno integral", target: "asaas", occurredAt: start,
+    parts: [{ kind: "hold", holdId: hold.id, cents: 2790n }],
+  })), { reason: "refund_requires_recovery" });
+  await withTenantRls(role.client, org.tenantId, async (tx) => {
+    const unchanged = await tx.payoutHold.findFirstOrThrow({ where: { id: hold.id, tenant_id: org.tenantId } });
+    assert.deepEqual([unchanged.status, unchanged.remaining_amount.toFixed(2)], ["DUE", "27.90"]);
+    assert.equal(await tx.payoutRefund.count({ where: { tenant_id: org.tenantId, charge_id: hold.charge_id } }), 0);
+    const event = await tx.payoutOutboxEvent.findFirstOrThrow({ where: { id: release.outboxEventId, tenant_id: org.tenantId } });
+    assert.deepEqual([event.status, event.attempts], ["PENDING", 1]);
+  });
+});

@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 
-import { appendPayoutOutboxEventTx } from "./payout-outbox-prisma.repository.js";
+import { appendPayoutOutboxEventTx, cancelPayoutOutboxEventTx } from "./payout-outbox-prisma.repository.js";
 import { PrismaPayoutHoldRepository } from "./payout-hold-prisma.repository.js";
 import { PrismaPayoutRefundRepository } from "./payout-refund-prisma.repository.js";
 import { PayoutError } from "./payout.types.js";
@@ -172,7 +172,22 @@ export async function createPayoutRefundTx(
     } else {
       // G1: estorno antes do despacho reduz o retido na MESMA transação. A trava FOR UPDATE
       // serializa release×estorno; no zero o gatilho de ciclo de vida move para CANCELLED.
-      await holdRepo.lockHold(input.tenantId, part.holdId);
+      const hold = await holdRepo.lockHold(input.tenantId, part.holdId);
+      if (!hold || hold.chargeId !== input.chargeId || hold.status !== "DUE" || part.cents > hold.remainingCents) {
+        throw new PayoutError(409, "invalid_refund_balance", "Estorno incompatível com o saldo retido.");
+      }
+      const release = await holdRepo.findReleaseEvent(input.tenantId, part.holdId);
+      if (release) {
+        if (release.status !== "PENDING") {
+          throw new PayoutError(409, "refund_requires_recovery", "O acerto exige conferência antes do estorno.");
+        }
+        if (part.cents !== hold.remainingCents) {
+          throw new PayoutError(409, "refund_requires_review", "O estorno parcial com acerto pendente exige conferência.");
+        }
+        if (!await cancelPayoutOutboxEventTx(tx, input.tenantId, release.event_id)) {
+          throw new PayoutError(409, "refund_requires_recovery", "O acerto mudou durante o pedido de estorno.");
+        }
+      }
       await repo.createHoldPart({ tenantId: input.tenantId, refundId: head.id, holdId: part.holdId, amountCents: part.cents });
       await holdRepo.reduceHoldForRefund(input.tenantId, part.holdId, part.cents);
     }
