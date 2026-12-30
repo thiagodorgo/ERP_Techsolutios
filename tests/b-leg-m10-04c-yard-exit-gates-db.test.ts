@@ -154,16 +154,24 @@ if (!connectionString) {
     const ids: string[] = [];
     for (const key of permissions) ids.push((await ensurePermission(admin as never, key)).id);
     await admin.rolePermission.createMany({ data: ids.map((permission_id) => ({ role_id: roleRow.id, permission_id })), skipDuplicates: true });
-    const signIn = async (who: { id: string; email: string }, yardId?: string): Promise<Actor> => {
+    const signIn = async (who: { id: string; email: string }, scope: "legacy" | "organization" | { readonly yardId: string }): Promise<Actor> => {
       await admin.userRoleAssignment.create({ data: { tenant_id, user_id: who.id, role_id: roleRow.id } });
-      await admin.userAccessScope.create({ data: { tenant_id, user_id: who.id, created_by: who.id, updated_by: who.id, ...(yardId ? { scope_type: "YARD", yard_id: yardId } : { scope_type: "ORGANIZATION" }) } });
+      if (scope !== "legacy") {
+        await admin.userAccessScope.create({ data: {
+          tenant_id, user_id: who.id, created_by: who.id, updated_by: who.id,
+          ...(scope === "organization" ? { scope_type: "ORGANIZATION" } : { scope_type: "YARD", yard_id: scope.yardId }),
+        } });
+      }
       const session = await admin.authSession.create({ data: { tenant_id, user_id: who.id, refresh_token_hash: randomUUID(), expires_at: new Date(Date.now() + 3_600_000) } });
       return { tenantId: tenant_id, userId: who.id, token: await signAccessToken({ user_id: who.id, tenant_id, email: who.email, roles: ["tenant_admin"], session_id: session.id }) };
     };
-    const actor = await signIn(user);
+    const actor = await signIn(user, "organization");
+    const legacyBranch = await signIn(await admin.user.create({ data: {
+      tenant_id, branch_id: branch.id, name: "Operação da filial", email: `filial-${tag}@gates-saida.test`, status: "active",
+    } }), "legacy");
     // Mesma filial, mesmo perfil e as mesmas chaves: só o pátio muda.
     const otherYard = await admin.yard.create({ data: { tenant_id, branch_id: branch.id, name: "Outro pátio", address: "Rua Exemplo, 2", city_ibge_code: "3550308", financial_account_id: account.id } });
-    const scoped = async (name: string, yardId: string) => signIn(await admin.user.create({ data: { tenant_id, name, email: `${name}-${tag}@gates-saida.test`, status: "active" } }), yardId);
+    const scoped = async (name: string, yardId: string) => signIn(await admin.user.create({ data: { tenant_id, name, email: `${name}-${tag}@gates-saida.test`, status: "active" } }), { yardId });
     const sameYard = await scoped("mesmopatio", yard.id);
     const elsewhere = await scoped("outropatio", otherYard.id);
     const withoutRelease = await scoped("semliberacao", yard.id);
@@ -205,7 +213,7 @@ if (!connectionString) {
     } });
     await admin.processCharge.create({ data: { tenant_id, process_id: process.id, kind: "REMOVAL", quantity: 1, unit_amount: "290.00", total_amount: "290.00", currency: "BRL" } });
     return {
-      tenantId: tenant_id, actor, sameYard, elsewhere, withoutRelease, processId: process.id,
+      tenantId: tenant_id, actor, sameYard, elsewhere, withoutRelease, legacyBranch, processId: process.id,
       accountId: account.id, partyId: party[0]!.id as string, componentId: component!.id as string,
       conditionId: condition!.id as string,
     };
@@ -222,11 +230,12 @@ if (!connectionString) {
 
   /** Pátio alheio da mesma organização recebe, em cada porta da saída, o mesmo 404 de um identificador inexistente, sem efeito. */
   async function assertYardScope<T>(
-    own: Awaited<ReturnType<typeof seed>>, runId: string, attachmentId: string, stamp: Json, divergence: Json,
+    own: Awaited<ReturnType<typeof seed>>, otherOrganization: Actor, runId: string, attachmentId: string, stamp: Json, divergence: Json,
     writeEffects: () => Promise<T>,
   ): Promise<void> {
     const doors = (processId: string, run: string): ReadonlyArray<readonly [string, string, Json?]> => [
       ["GET", `impound-processes/${processId}/checklist-runs`],
+      ["POST", `impound-processes/${processId}/checklist-runs`, { phase: "exit" }],
       ["GET", `impound-processes/${processId}/yard-checklist-comparison`],
       ["GET", `impound-processes/${processId}/charges/statement`],
       ["GET", `impound-processes/${processId}/exit-documents/transport-authorization`],
@@ -242,6 +251,8 @@ if (!connectionString) {
       ...(await snapshot(own.processId)),
       prints: await admin.processDocumentPrint.count({ where: { tenant_id: own.tenantId } }),
       acknowledgements: await admin.checklistAcknowledgement.count({ where: { tenant_id: own.tenantId } }),
+      linkedRuns: await admin.impoundProcessChecklistLink.count({ where: { tenant_id: own.tenantId, process_id: own.processId } }),
+      processRuns: await admin.checklistRun.count({ where: { tenant_id: own.tenantId, related_entity_type: "impound_process", related_entity_id: own.processId } }),
       run: await admin.checklistRun.findUniqueOrThrow({ where: { id: runId }, select: { status: true } }),
     });
     const { file_url: signaturePath } = await admin.checklistAttachment.findUniqueOrThrow({
@@ -252,34 +263,32 @@ if (!connectionString) {
       "organização": own.tenantId,
       "caminho interno da assinatura": signaturePath,
       "credencial": own.elsewhere.token,
+      "credencial de outra organização": otherOrganization.token,
       "assinatura em base64": PNG.toString("base64"),
     };
     const before_ = await effects();
     const unknown = doors(randomUUID(), randomUUID());
+    const readers = [own.sameYard, own.actor, own.legacyBranch];
     for (const [index, [method, route, body]] of doors(own.processId, runId).entries()) {
-      if (route.endsWith("/download")) {
-        const denied = await publicError(await request(own.elsewhere, method, route), 404, downloadMarkers, route);
-        const missing = await publicError(await request(own.elsewhere, method, unknown[index]![1]), 404, downloadMarkers, route);
-        assert.deepEqual(denied, missing, "download alheio e inexistente têm o mesmo erro público");
-        const allowed = await request(own.sameYard, method, route);
-        assert.equal(allowed.status, 200, `controle ${route}`);
-        assert.deepEqual(Buffer.from(await allowed.arrayBuffer()), PNG, "controle: os bytes sintéticos existem e são legíveis");
-        continue;
-      }
-      const shape = (reply: Reply) => [reply.status, reply.body.error?.code, reply.body.error?.reason, reply.body.error?.message];
       const checklistWrite = method === "POST" && route.startsWith("mobile/checklist-runs/");
       const beforeWrite = checklistWrite ? await writeEffects() : undefined;
-      const denied = await call(own.elsewhere, method, route, body);
-      assert.equal(denied.status, 404, `${method} ${route} ${JSON.stringify(denied.body)}`);
+      const denied = await publicError(await request(own.elsewhere, method, route, body), 404, downloadMarkers, route);
       if (checklistWrite) assert.deepEqual(await writeEffects(), beforeWrite, `${route}: recusa do pátio`);
-      const missing = await call(own.elsewhere, method, unknown[index]![1], body);
-      assert.deepEqual(shape(denied), shape(missing), `${method} ${route}: alheio e inexistente têm de ser iguais`);
-      if (checklistWrite) assert.deepEqual(await writeEffects(), beforeWrite, `${route}: UUID inexistente`);
-      // Controle: a mesma porta atende quem é do pátio (a ciência fica para o percurso principal).
+      const missing = await publicError(await request(own.elsewhere, method, unknown[index]![1], body), 404, downloadMarkers, route);
+      assert.deepEqual(denied, missing, `${method} ${route}: alheio e inexistente têm de ser iguais`);
+      const foreign = await publicError(await request(otherOrganization, method, route, body), 404, downloadMarkers, route);
+      assert.deepEqual(foreign, missing, `${method} ${route}: outra organização e inexistente têm de ser iguais`);
+      if (checklistWrite) assert.deepEqual(await writeEffects(), beforeWrite, `${route}: recusa sem efeito`);
+
       if (method === "GET") {
-        const allowed = await fetch(`${baseUrl}/api/v1/${route}`, { headers: { authorization: `Bearer ${own.sameYard.token}` } });
-        assert.equal(allowed.status, 200, `controle ${route}`);
-        await allowed.arrayBuffer();
+        for (const reader of readers) {
+          const allowed = await request(reader, method, route);
+          assert.equal(allowed.status, 200, `controle ${route}`);
+          const bytes = await allowed.arrayBuffer();
+          if (route.endsWith("/download")) {
+            assert.deepEqual(Buffer.from(bytes), PNG, "controle: os bytes sintéticos existem e são legíveis");
+          }
+        }
       }
     }
     assert.deepEqual(await effects(), before_, "pátio alheio não pode deixar efeito");
@@ -418,7 +427,7 @@ if (!connectionString) {
     assert.equal(pendingProof.exitProofStatus, "not_final", "sem a ciência a vistoria não é final");
     assert.deepEqual(pendingProof.differences, [{ componentKey: "estado", label: "Estado", entryValue: "S", exitValue: "N" }]);
 
-    await assertYardScope(own, run.id, attachment.id, stamp, divergence, writeEffects);
+    await assertYardScope(own, stranger.actor, run.id, attachment.id, stamp, divergence, writeEffects);
     await trava("RELEASE_GUARD_FAILED", "yard_exit_inspection_pending");
 
     await refusedWrite("divergence", divergence, 409, "CHECKLIST_RUN_LOCKED", "checklist_run_locked");
