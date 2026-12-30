@@ -39,7 +39,13 @@ Revalidar as entradas HTTP, jobs e importadores com o montador, incluindo o exec
 ## Pacote selado e conferência seca
 
 O pacote público `docs/migracao-legado/cutover-ready.public.json` é selado por `sealCutoverPackage`
-(`cutover_package@2`) com `integrity_sha256` `b6d862d156526f7d408375e8a4003713608592059c8fcbb87b78f74202c400f9`.
+(`cutover_package@2`) com `integrity_sha256` `9c779dd3e31328a34d3a46773410ac7db9d7c93211f5936941f3100eb0595e57`
+e status `blocked` (`operational_rehearsal_pending`): ele prova a maquinaria do selo, não a execução.
 `cutover.sh --verify-package` confere esse digest contra a aprovação privada (identidade opaca + `integrity_sha256`).
 A adulteração de qualquer hash do pacote devolve `blocked` (T-10D-02). O ensaio seco conserva a abertura bloqueada:
 a autorização (`--verify-authorization`) exige junta unânime + ordem expressa e nunca abre sozinha.
+
+**FALTA — ensaio integral:** as duas execuções integrais (técnica e aceite), o restore medido e o dry-run final sobre
+o lote aprovado ainda não foram executados e não são fabricados aqui. O pacote permanece `blocked`
+(`operational_rehearsal_pending`) até que o recibo privado vinculado ao snapshot registre essas três evidências e o
+`cutover.sh --dry-run` confira os hashes exatos do pacote aprovado.

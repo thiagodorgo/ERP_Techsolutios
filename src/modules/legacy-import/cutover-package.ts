@@ -19,7 +19,12 @@ export type CutoverPackageBlocker =
   | "approvals_proof_invalid"
   | "final_manifest_invalid"
   | "window_invalid"
-  | "production_authorization_forbidden";
+  | "production_authorization_forbidden"
+  // O pacote selado em tempo de PR prova a maquinaria (validação de provas e
+  // integridade), nunca a execução operacional. As duas execuções integrais, o
+  // restore medido e o dry-run final sobre o lote acontecem fora de PR; enquanto
+  // não existirem, o artefato público fica bloqueado com este código.
+  | "operational_rehearsal_pending";
 
 type PackageScope = CutoverIdentity & { readonly organization_ref: string };
 

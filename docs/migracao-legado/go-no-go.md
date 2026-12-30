@@ -45,14 +45,30 @@ head `c…40`, `cutover_contract@1`, `transformers@12`. Eles provam a maquinaria
 | `ensaios/ensaio-1.public.json` | Primeiro ensaio, técnico (`rehearsal-1`), restore + `pre_open`/`post_open` passando. | T-10C-01…04 |
 | `ensaios/ensaio-2.public.json` | Segundo ensaio, aceite (`rehearsal-2`), mesma identidade, aceite datado ≥ 22/12/2026. | T-10C-01…04 |
 | `ensaios/comparacao.public.json` | `consistent: true`, `differences: []`, refs `rehearsal-1`/`rehearsal-2`. | T-10C-03 |
-| `cutover-ready.public.json` | Pacote selado `cutover_package@2`, status `ready`, `integrity_sha256` `b6d862d1…c400f9`. | T-10D-01, T-10D-02 |
+| `cutover-ready.public.json` | Pacote selado `cutover_package@2`, status `blocked` (`operational_rehearsal_pending`), `integrity_sha256` `9c779dd3…95e57`. | T-10D-01, T-10D-02 |
 
 - **T-10C-01** mesmo lote/versões nos dois ensaios; **T-10C-02** segundo é aceite com `execution_ref` próprio;
   **T-10C-03** `compareIntegralRehearsals` sem divergência; **T-10C-04** restore + `validateRollbackProof` pré/pós passam.
 - **T-10D-01** o pacote referencia o ensaio de aceite (`acceptance_rehearsal_sha256` = `integrity_sha256` do ensaio 2),
-  o manifesto final (`b…64`) e as duas provas M14-11 (`rollback.pre/post` = provas do ensaio 2) e a janela.
-- **T-10D-02** `verifyCutoverPackage` retorna `ready` e a adulteração de qualquer hash (`integrity`, `scope`,
-  `acceptance_rehearsal`, `restore`, `load`, `counts`, `approvals`, `final_manifest`, `rollback.pre/post`, `comparison`)
-  devolve `blocked`.
-- A origem operacional continua pendente: o pacote real nasce de recibos privados conferidos (`sealCutoverPackage`
-  com `organization_ref` opaco), não destes agregados. O gate permanece `blocked` até a F10b fornecer as provas.
+  o manifesto final (`b…64`) e as duas provas M14-11 (`rollback.pre/post` = provas do ensaio 2) e a janela; porque as
+  execuções operacionais ainda não aconteceram, ele fica `blocked` com `operational_rehearsal_pending`.
+- **T-10D-02** a maquinaria do selo: um pacote com todas as provas válidas sela `ready` e a adulteração de qualquer
+  hash (`integrity`, `scope`, `acceptance_rehearsal`, `restore`, `load`, `counts`, `approvals`, `final_manifest`,
+  `rollback.pre/post`, `comparison`) devolve `blocked`.
+- Os artefatos são **sintéticos e provam a maquinaria**, não a execução: a origem operacional (recibos privados
+  conferidos) pertence a F10b, e as duas execuções integrais + restore medido + dry-run final são FALTA (abaixo). O
+  gate permanece `blocked` até isso ser executado no evento.
+
+### FALTA — ensaio integral (não simulado)
+
+As seguintes evidências **ainda não foram executadas** e não são fabricadas neste repositório; cada uma é operação
+sobre o ambiente descartável e sobre o lote aprovado, fora de PR:
+
+1. **Duas execuções integrais** (primeira técnica, segunda de aceite) com recibos privados `restore`, `pre_open` e
+   `post_open` medidos de verdade — os JSONs acima são a FORMA sintética, não a medição.
+2. **Restore medido** com `scripts/restore-drill.sh` (ou o comando equivalente aprovado), registrando bytes, contagens
+   antes/depois e hash do artefato restaurado.
+3. **Dry-run final** `cutover.sh --dry-run` sobre o pacote exato aprovado, conferindo hashes e o recibo de prontidão.
+
+Enquanto esses três itens não existirem e forem registrados no recibo privado vinculado ao snapshot, o pacote público
+permanece `blocked` (`operational_rehearsal_pending`) e a junta/ordem do dono não podem abrir o corte.

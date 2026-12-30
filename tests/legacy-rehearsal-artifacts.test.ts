@@ -4,6 +4,7 @@ import test from "node:test";
 
 import { compareIntegralRehearsals, validateRollbackProof } from "../src/modules/legacy-import/cutover-gates.js";
 import {
+  sealCutoverPackage,
   verifyCutoverPackage,
   type CutoverPackage,
 } from "../src/modules/legacy-import/cutover-package.js";
@@ -63,10 +64,12 @@ test("T-10C-04: restore e as duas provas de rollback passam nos dois ensaios", (
   }
 });
 
-// T-10D-01 — o pacote selado referencia o segundo ensaio, o manifesto final e as duas provas M14-11.
-test("T-10D-01: o pacote referencia o ensaio de aceite, o manifesto e as duas provas de volta", () => {
-  assert.equal(cutoverReady.status, "ready");
-  assert.deepEqual(cutoverReady.blocker_codes, []);
+// T-10D-01 — o pacote selado referencia o segundo ensaio, o manifesto final e as duas provas M14-11;
+// enquanto as duas execuções integrais, o restore medido e o dry-run final não existirem, ele é honestamente
+// bloqueado com `operational_rehearsal_pending` (não "ready").
+test("T-10D-01: o pacote referencia o ensaio de aceite e as provas, bloqueado até o ensaio integral", () => {
+  assert.equal(cutoverReady.status, "blocked");
+  assert.deepEqual(cutoverReady.blocker_codes, ["operational_rehearsal_pending"]);
   assert.equal(cutoverReady.acceptance_rehearsal_sha256, essay2.integrity_sha256);
   assert.equal(cutoverReady.final_manifest_sha256, essay2.manifest_sha256);
   assert.equal(cutoverReady.rollback.pre_open, essay2.rollback_pre_open.integrity_sha256);
@@ -74,9 +77,36 @@ test("T-10D-01: o pacote referencia o ensaio de aceite, o manifesto e as duas pr
   assert.equal(cutoverReady.window_ms, essay2.window_ms);
 });
 
-// T-10D-02 — o pacote selado verifica, e a adulteração de qualquer hash bloqueia a abertura.
-test("T-10D-02: o pacote verifica íntegro e divergência de hash bloqueia", () => {
-  assert.equal(verifyCutoverPackage(cutoverReady).status, "ready");
+// T-10D-02 — a maquinaria do selo: um pacote com todas as provas válidas sela `ready` e a adulteração
+// de qualquer hash o derruba para `blocked`. A pré-abertura operacional nunca é autorizada pelo padrão de
+// selo: ela exige as execuções reais e continua bloqueada (F10d, gate E10).
+test("T-10D-02: a maquinaria do selo verifica íntegro e divergência de hash bloqueia", () => {
+  const scope = {
+    organization_ref: "organization-synthetic",
+    batch_ref: "batch-synthetic",
+    snapshot_sha256: "a".repeat(64),
+    manifest_sha256: "b".repeat(64),
+    approved_head: "c".repeat(40),
+    contract_version: "cutover_contract@1",
+    transformer_version: "transformers@12",
+  };
+  const withScope = (extra: Record<string, unknown>) => ({ ...scope, ...extra });
+  const sealed = sealCutoverPackage({
+    identity: scope,
+    acceptance_rehearsal: withScope({ execution_ref: essay2.execution_ref, integrity_sha256: essay2.integrity_sha256 }),
+    comparison: withScope({ consistent: true, differences: [] }),
+    restore: withScope({ status: "passed", integrity_sha256: "e".repeat(64) }),
+    rollback_pre_open: essay2.rollback_pre_open,
+    rollback_post_open: essay2.rollback_post_open,
+    load: withScope({ status: "passed", integrity_sha256: "e".repeat(64) }),
+    counts: withScope({ status: "passed", integrity_sha256: "e".repeat(64) }),
+    approvals: withScope({ status: "passed", integrity_sha256: "e".repeat(64) }),
+    final_manifest: withScope({ integrity_sha256: scope.manifest_sha256 }),
+    window: withScope({ window_ms: essay2.window_ms }),
+  });
+  assert.equal(sealed.status, "ready");
+  assert.deepEqual(sealed.blocker_codes, []);
+  assert.equal(verifyCutoverPackage(sealed).status, "ready");
 
   // Reconstitui uma cópia mutável (o artefato em disco é só leitura para o teste).
   const floatAll = (value: unknown): any =>
@@ -99,7 +129,7 @@ test("T-10D-02: o pacote verifica íntegro e divergência de hash bloqueia", () 
   ];
 
   for (const target of tamperTargets) {
-    const tampered = floatAll(cutoverReady);
+    const tampered = floatAll(sealed);
     target.mutate(tampered);
     assert.equal(
       verifyCutoverPackage(tampered as CutoverPackage).status,
