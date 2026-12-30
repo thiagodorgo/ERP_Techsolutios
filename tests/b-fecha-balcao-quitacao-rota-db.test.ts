@@ -272,6 +272,34 @@ if (!connectionString) {
     await h.admin.$queryRawUnsafe("SELECT id FROM impound_processes WHERE id = $1::uuid FOR UPDATE NOWAIT", process.id);
   });
 
+  test("T-BALCAO-MEIO-DB: o CHECK admite o novo meio apenas no balcao", async () => {
+    const { h } = await world();
+    await h.admin.$transaction(async tx => {
+      await tx.$executeRaw`
+        CREATE TEMP TABLE expected_counter_method (
+          payment_method text NOT NULL,
+          origin text NOT NULL,
+          CONSTRAINT expected_method CHECK (
+            payment_method IN ('cash', 'pix', 'boleto', 'card', 'transfer')
+            OR (payment_method = 'counter_received' AND origin = 'counter')
+          )
+        ) ON COMMIT DROP
+      `;
+      const rules = await tx.$queryRaw<Array<{ conname: string; convalidated: boolean; definition: string }>>`
+        SELECT conname, convalidated, pg_get_constraintdef(oid) AS definition
+        FROM pg_constraint
+        WHERE (conrelid = 'impound_manual_settlements'::regclass AND conname = 'impound_manual_settlements_method_chk')
+           OR (conrelid = 'pg_temp.expected_counter_method'::regclass AND conname = 'expected_method')
+        ORDER BY conname
+      `;
+      assert.deepEqual(rules.map(rule => [rule.conname, rule.convalidated]), [
+        ["expected_method", true],
+        ["impound_manual_settlements_method_chk", true],
+      ]);
+      assert.equal(rules[1]!.definition, rules[0]!.definition);
+    });
+  });
+
   test("previa rota: o valor mostrado e aceito pelo ato, no total, com parte paga e no acerto de valor zero", async () => {
     const { h, a } = await world();
     const who = await person(a, "legacy_release_operator", a.yardX);
