@@ -25,26 +25,12 @@ const FIELD_ID: Record<string, string> = {
   notes: "maintenance-item-notes",
 };
 
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
+
 const totalStyle: CSSProperties = { ...fullWidth, margin: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
 const stockNoteStyle: CSSProperties = { ...fullWidth, margin: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
 // Diferenciação visual do AutEM: registro-principal (azul) × registro-filho (item = laranja/âmbar). Faixa de
 // destaque no topo do sub-modal, sem tocar o componente Modal compartilhado.
-const childAccentStyle: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  gap: "var(--space-8)",
-  marginBottom: "var(--space-12)",
-  padding: "var(--space-8) var(--space-10)",
-  borderLeft: "3px solid var(--color-status-warning)",
-  borderRadius: "var(--radius-4)",
-  background: "var(--surface-panel-muted)",
-  fontSize: "var(--text-sm)",
-  color: "var(--color-status-warning)",
-  fontWeight: 700,
-};
 
 export function MaintenanceItemModal({
   item,
@@ -113,7 +99,7 @@ export function MaintenanceItemModal({
 
   return (
     <Modal title={isEdit ? "Editar item" : "Cadastrar item"} open onClose={onClose}>
-      <div style={childAccentStyle}>Item da manutenção</div>
+      <div className="pat-maintenance-child-accent">Item da manutenção</div>
 
       <form onSubmit={handleSubmit} noValidate>
         {serverError ? (
@@ -122,7 +108,7 @@ export function MaintenanceItemModal({
           </Alert>
         ) : null}
 
-        <div style={gridStyle}>
+        <div className="pat-form-pair">
           <div>
             <Select
               id={FIELD_ID.itemType}
@@ -214,7 +200,7 @@ export function MaintenanceItemModal({
           </div>
         ) : null}
 
-        <footer style={footerStyle}>
+        <footer className="pat-form-footer">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

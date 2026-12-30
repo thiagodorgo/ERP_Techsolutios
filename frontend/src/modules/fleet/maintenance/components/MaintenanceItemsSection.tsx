@@ -10,15 +10,6 @@ import type { MaintenanceOrderItem, MaintenanceOrderTotals } from "../maintenanc
 // Ω4C PR-06 — grade de itens da manutenção + totalizadores. TODOS os valores (lineTotal por linha e os totais)
 // são DERIVADOS server-side e exibidos como vêm (D-Ω4C-MANUT-TOTALS-DERIVED) — o cliente NUNCA fabrica total.
 
-const sectionStyle: CSSProperties = { marginTop: "var(--space-16)" };
-const headRowStyle: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "var(--space-8)", marginBottom: "var(--space-8)" };
-const titleStyle: CSSProperties = { margin: 0, fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--text-secondary)" };
-const toolbarStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-6)" };
-const emptyStyle: CSSProperties = { padding: "var(--space-16)", textAlign: "center", color: "var(--text-secondary)", fontSize: "var(--text-sm)" };
-const totalsRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: "var(--space-16)", marginTop: "var(--space-12)" };
-const totalCellStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const totalGrandStyle: CSSProperties = { fontSize: "var(--text-md)", color: "var(--text-primary)", fontWeight: 700 };
-
 // Valor total DERIVADO do backend (unit × qty) — exibido como veio, nunca recalculado aqui.
 const COLUMNS: readonly DenseColumn<MaintenanceOrderItem>[] = [
   { key: "description", header: "Descrição", render: (item) => item.description || "—" },
@@ -54,10 +45,10 @@ export function MaintenanceItemsSection({
   const [openId, setOpenId] = useState<string | null>(null);
 
   return (
-    <section style={sectionStyle} aria-label="Itens da manutenção">
-      <div style={headRowStyle}>
-        <h3 style={titleStyle}>Itens</h3>
-        <div style={toolbarStyle}>
+    <section className="pat-maintenance-section" aria-label="Itens da manutenção">
+      <div className="pat-maintenance-head-row">
+        <h3 className="pat-maintenance-title">Itens</h3>
+        <div className="pat-maintenance-toolbar">
           <Button type="button" size="sm" variant="ghost" aria-label="Imprimir manutenção" onClick={onPrint} disabled={printReading.state !== "read"}>
             <Printer size={14} aria-hidden /> Imprimir
           </Button>
@@ -81,7 +72,7 @@ export function MaintenanceItemsSection({
 
       {items.length > 0 || (!loading && !error && printReading.state === "read") ? (
         items.length === 0 ? (
-          <p style={emptyStyle}>Nenhum item cadastrado nesta manutenção.</p>
+          <p className="pat-maintenance-empty">Nenhum item cadastrado nesta manutenção.</p>
         ) : (
           <DenseTable
             columns={COLUMNS}
@@ -127,14 +118,14 @@ export function MaintenanceItemsSection({
       ) : null}
 
       {/* Totalizadores DERIVADOS do backend (D-Ω4C-MANUT-TOTALS-DERIVED). ESTOQUE cai no bucket Produtos. */}
-      <div style={totalsRowStyle}>
-        <span style={totalCellStyle}>
+      <div className="pat-maintenance-totals-row">
+        <span className="pat-maintenance-muted">
           Total Serviços: <strong>{formatCost(totals.totalServices)}</strong>
         </span>
-        <span style={totalCellStyle}>
+        <span className="pat-maintenance-muted">
           Total Produtos: <strong>{formatCost(totals.totalProducts)}</strong>
         </span>
-        <span style={totalGrandStyle}>Total: {formatCost(totals.total)}</span>
+        <span className="pat-maintenance-total-grand">Total: {formatCost(totals.total)}</span>
       </div>
     </section>
   );

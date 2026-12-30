@@ -63,9 +63,7 @@ const EMPTY_TOTALS: MaintenanceOrderTotals = { totalServices: 0, totalProducts: 
 
 const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-const readOnlyRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)" };
-const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
+
 const sectionTitleStyle: CSSProperties = {
   ...fullWidth,
   margin: "var(--space-8) 0 0",
@@ -73,18 +71,6 @@ const sectionTitleStyle: CSSProperties = {
   borderTop: "1px solid var(--border-subtle)",
   fontSize: "var(--text-sm)",
   fontWeight: 700,
-  color: "var(--text-secondary)",
-};
-const suggestionStyle: CSSProperties = {
-  display: "flex",
-  flexWrap: "wrap",
-  alignItems: "center",
-  gap: "var(--space-8)",
-  marginTop: "var(--space-6)",
-  padding: "var(--space-6) var(--space-8)",
-  borderRadius: "var(--radius-4)",
-  background: "var(--surface-panel-muted)",
-  fontSize: "var(--text-sm)",
   color: "var(--text-secondary)",
 };
 
@@ -175,7 +161,6 @@ export function MaintenanceFormModal({
   const [itemError, setItemError] = useState<string | null>(null);
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
   const [printOpen, setPrintOpen] = useState(false);
-
 
   const reloadDetail = useCallback(async () => {
     if (!order) return;
@@ -475,10 +460,10 @@ export function MaintenanceFormModal({
 
         {isEdit && order ? (
           <div style={{ ...fullWidth, marginBottom: "var(--space-12)" }}>
-            <span style={mutedStyle}>Situação atual</span>
-            <div style={readOnlyRowStyle}>
+            <span className="pat-maintenance-muted">Situação atual</span>
+            <div className="pat-maintenance-read-only-row">
               <Chip tone={getMaintenanceStatusTone(order.status)}>{getMaintenanceStatusLabel(order.status)}</Chip>
-              <span style={mutedStyle}>A situação avança pelas ações da linha (Iniciar, Concluir, Cancelar).</span>
+              <span className="pat-maintenance-muted">A situação avança pelas ações da linha (Iniciar, Concluir, Cancelar).</span>
             </div>
           </div>
         ) : null}
@@ -556,7 +541,7 @@ export function MaintenanceFormModal({
               helper="Leitura em km, número inteiro (opcional)."
             />
             {showSuggestion && odometerSuggestion ? (
-              <div style={suggestionStyle} aria-live="polite">
+              <div className="pat-maintenance-suggestion" aria-live="polite">
                 <span>
                   Encontramos uma leitura de <strong>{formatOdometerSuggestion(odometerSuggestion)}</strong>. Deseja preencher?
                 </span>
@@ -662,7 +647,7 @@ export function MaintenanceFormModal({
           </div>
         ) : null}
 
-        <footer style={footerStyle}>
+        <footer className="pat-form-footer">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

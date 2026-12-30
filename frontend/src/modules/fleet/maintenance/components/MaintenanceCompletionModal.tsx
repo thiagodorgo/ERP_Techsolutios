@@ -1,4 +1,4 @@
-import type { CSSProperties, FormEvent } from "react";
+import type { FormEvent } from "react";
 import { useState } from "react";
 
 import { Alert, Button, Input, Modal } from "../../../../components/ui";
@@ -15,10 +15,6 @@ const FIELD_ID: Record<MaintenanceCompletionField, string> = {
   cost: "maintenance-complete-cost",
   completedAt: "maintenance-complete-date",
 };
-
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-const introStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", marginBottom: "var(--space-12)" };
 
 function todayDate(): string {
   const now = new Date();
@@ -93,9 +89,9 @@ export function MaintenanceCompletionModal({
           </Alert>
         ) : null}
 
-        <p style={introStyle}>Informe o custo e a data para registrar a conclusão desta manutenção.</p>
+        <p className="pat-maintenance-intro">Informe o custo e a data para registrar a conclusão desta manutenção.</p>
 
-        <div style={gridStyle}>
+        <div className="pat-form-pair">
           <div>
             <Input
               id={FIELD_ID.cost}
@@ -138,7 +134,7 @@ export function MaintenanceCompletionModal({
           </div>
         </div>
 
-        <footer style={footerStyle}>
+        <footer className="pat-form-footer">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>
