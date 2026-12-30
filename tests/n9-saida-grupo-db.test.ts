@@ -11,6 +11,7 @@ import { groupProbeClock } from "../src/modules/core-saas/services/group-peer-pr
 import { call, desmontarArnes, type Arnes } from "./bapporg2s_familia-helper.js";
 import { withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
 import { grantAuthLoginCandidatesExecuteToRole } from "./helpers/auth-login-candidates-grant.js";
+import { snapshotRoleLockWaiters, waitForRoleSessionBlockedBy } from "./helpers/pg-barrier.js";
 import { TODOS_OS_MODULOS } from "./helpers/san3-18-modulos.js";
 import { administradorDe, entrar, montarSessaoReal, novaOrganizacao, novoUsuario, papelGlobal } from "./helpers/users-seg-desativado-sessao.js";
 
@@ -262,6 +263,47 @@ for (const example of [
     assert.deepEqual(await tenantSnapshot(dependent.tenantId), accounts);
   });
 }
+
+test("P-GRUPO-COBERTURA-CONVITE-PENDENTE: só a conta que concluiu o convite cobre a saída", async () => {
+  const fixture = await joinedScenario();
+  const { origin, entrant, group } = fixture;
+  const grant = await makeGrant(origin, entrant, "tenant_admin");
+  const pair = { tenant_id: entrant.tenantId, user_id: entrant.userId };
+  await h.admin.localAuthCredential.update({
+    where: { tenant_id_user_id: pair },
+    data: { must_change_password: true },
+  });
+  const [{ AccountSecurityService }, { PrismaAccountSecurityRepository }, { getAccountSecurityRootSecret }] = await Promise.all([
+    import("../src/modules/auth/services/account-security.service.js"),
+    import("../src/modules/auth/repositories/account-security.repository.js"),
+    import("../src/config/env.js"),
+  ]);
+  let invitation: string | undefined;
+  const security = new AccountSecurityService(
+    new PrismaAccountSecurityRepository(h.role.client),
+    {
+      isAvailable: () => true,
+      deliverInvitation: async ({ token }) => { invitation = token; },
+      deliverPasswordRecovery: async () => {},
+    },
+    getAccountSecurityRootSecret(),
+  );
+  await security.issueInvitation(entrant.tenantId, entrant.userId, entrant.userId);
+  assert.ok(invitation);
+
+  const tenants = [origin.tenantId, entrant.tenantId];
+  const membershipsBefore = await snapshotOpening(group.id, tenants);
+  const refusal = await putMembers(fixture, [entrant.tenantId]);
+  assert.equal(refusal.status, 409, JSON.stringify(refusal.body.error));
+  assert.equal(refusal.body.error.reason, "member_without_own_admin");
+  assert.deepEqual(await snapshotOpening(group.id, tenants), membershipsBefore);
+  await assertGrantState(entrant.tenantId, grant.userId, true);
+
+  await security.acceptInvitation(invitation, "SenhaDefinitiva!2027");
+  const allowed = await putMembers(fixture, [entrant.tenantId]);
+  assert.equal(allowed.status, 200, JSON.stringify(allowed.body.error));
+  await assertGrantState(entrant.tenantId, grant.userId, false);
+});
 
 test("T-8A · saída da origem da marca recusa e grupo vazio com cobertura própria passa", async () => {
   const fixture = await joinedScenario(true);
@@ -770,14 +812,39 @@ test("T-8B · agendamento e desativação simultâneos preservam a cobertura adm
   const actor = await administradorDe(h, tenantId);
   await registerGrant(fixture.origin, tenantId, actor.userId);
   const target = fixture.entrant.userId;
-  let release!: () => void;
-  const start = new Promise<void>((resolve) => { release = resolve; });
-  const scheduling = start.then(() => putMembers(fixture, [tenantId], fixture.day));
-  const deactivating = start.then(() => call(h, "/api/v1/users/" + target, {
-    method: "PATCH", headers: actor.headers, body: { status: "inactive" },
-  }));
-  release();
-  const [scheduled, deactivated] = await Promise.all([scheduling, deactivating]);
+  let requests: Promise<Awaited<ReturnType<typeof call>>[]> | undefined;
+  await h.admin.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM tenants WHERE id = ${tenantId}::uuid FOR NO KEY UPDATE`;
+    const [holder] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+    const scheduling = putMembers(fixture, [tenantId], fixture.day);
+    const deactivating = call(h, "/api/v1/users/" + target, {
+      method: "PATCH", headers: actor.headers, body: { status: "inactive" },
+    });
+    requests = Promise.all([scheduling, deactivating]);
+    const early: string[] = [];
+    for (const request of [scheduling, deactivating]) {
+      void request.then(
+        (reply) => { early.push(`${reply.status} ${JSON.stringify(reply.body.error ?? null)}`); },
+        (error: unknown) => { early.push(String(error)); },
+      );
+    }
+    void requests.catch(() => undefined);
+    await waitForRoleSessionBlockedBy(h.admin, {
+      roleName: h.role.roleName,
+      blockedByPid: holder!.pid,
+      locktypes: ["tuple", "transactionid"],
+      label: "T-8B · lock da organização",
+    });
+    const deadline = Date.now() + 15_000;
+    for (;;) {
+      const waits = await snapshotRoleLockWaiters(h.admin, h.role.roleName);
+      assert.deepEqual(early, [], "um pedido terminou antes da fila da organização");
+      if (waits.filter(({ query }) => query.includes("FOR NO KEY UPDATE") && query.includes("tenants")).length === 2) break;
+      assert.ok(Date.now() < deadline, `as duas operações não chegaram à trava: ${JSON.stringify(waits)}`);
+    }
+  }, { timeout: 40_000 });
+  assert.ok(requests);
+  const [scheduled, deactivated] = await requests;
   assert.deepEqual([scheduled.status, deactivated.status].sort(), [200, 409]);
   const exit = await h.admin.economicGroupMember.findFirstOrThrow({
     where: { group_id: fixture.group.id, tenant_id: fixture.origin.tenantId },

@@ -161,6 +161,15 @@ export async function readActiveGroupExitAccounts(tx: Prisma.TransactionClient, 
         where: { tenant_id: tenantId, role: { key: TENANT_ADMIN_ROLE } },
         select: { role_id: true },
       },
+      local_auth_credentials: {
+        where: { tenant_id: tenantId },
+        select: { must_change_password: true },
+      },
+      user_invitations: {
+        where: { tenant_id: tenantId, used_at: null, revoked_at: null },
+        select: { id: true },
+        take: 1,
+      },
       access_scopes: { where: { tenant_id: tenantId }, select: { scope_type: true } },
       auth_identity_links: {
         where: { tenant_id: tenantId, attached_via: "concessao" }, select: { attached_via: true },
@@ -170,10 +179,12 @@ export async function readActiveGroupExitAccounts(tx: Prisma.TransactionClient, 
   const accounts: GroupExitAccount[] = [];
   for (const user of users) {
     const organizationWide = user.access_scopes.length === 0 || user.access_scopes.some((scope) => scope.scope_type === "ORGANIZATION");
+    const pendingPassword = user.user_invitations.length > 0 &&
+      user.local_auth_credentials[0]?.must_change_password !== false;
     const grant = user.auth_identity_links.length > 0 ? await readGrantOrigin(tx, tenantId, user.id) : null;
     accounts.push({
       userId: user.id,
-      organizationWideAdmin: user.role_assignments.length > 0 && organizationWide,
+      organizationWideAdmin: user.role_assignments.length > 0 && organizationWide && !pendingPassword,
       grant: user.auth_identity_links.length === 0 ? null : {
         tenantId: grant?.origin_tenant_id ?? null,
         grantedOn: grant ? todayBusinessDate(grant.created_at) : "",
