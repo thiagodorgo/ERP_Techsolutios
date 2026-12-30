@@ -1,9 +1,0 @@
-{
-  "schemaVersion": 1,
-  "id": "trem-ae-3012-metering",
-  "reason": "O recibo durável da criação, edição e vinculação de pessoas é tenant-scoped com FORCE RLS, no mesmo recorte das demais tabelas de partes já censuradas.",
-  "decisionRef": "prisma/migrations/20270117080100_party_write_receipts/migration.sql",
-  "operations": [
-    { "kind": "include", "table": "party_write_receipts" }
-  ]
-}
