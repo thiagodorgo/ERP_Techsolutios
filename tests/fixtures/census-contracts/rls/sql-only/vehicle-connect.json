@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "tables": [
+    {
+      "table": "vehicle_connect_accounts",
+      "classification": "tenant-required-with-rls",
+      "reason": "Cobrança direta de veículos. Tabela SQL com tenant obrigatório e política RLS ENABLE e FORCE.",
+      "decisionRef": "prisma/migrations/20270113000100_vehicle_connect_accounts/migration.sql"
+    },
+    {
+      "table": "vehicle_connect_binding_versions",
+      "classification": "tenant-required-with-rls",
+      "reason": "Cobrança direta de veículos. Tabela SQL com tenant obrigatório e política RLS ENABLE e FORCE.",
+      "decisionRef": "prisma/migrations/20270113000100_vehicle_connect_accounts/migration.sql"
+    },
+    {
+      "table": "vehicle_direct_charge_attempts",
+      "classification": "tenant-required-with-rls",
+      "reason": "Cobrança direta de veículos. Tabela SQL com tenant obrigatório e política RLS ENABLE e FORCE.",
+      "decisionRef": "prisma/migrations/20270113000200_vehicle_direct_charge/migration.sql"
+    },
+    {
+      "table": "vehicle_direct_charge_outbox",
+      "classification": "tenant-required-with-rls",
+      "reason": "Cobrança direta de veículos. Tabela SQL com tenant obrigatório e política RLS ENABLE e FORCE.",
+      "decisionRef": "prisma/migrations/20270113000200_vehicle_direct_charge/migration.sql"
+    },
+    {
+      "table": "vehicle_connect_notice_inbox",
+      "classification": "tenant-required-with-rls",
+      "reason": "Cobrança direta de veículos. Tabela SQL com tenant obrigatório e política RLS ENABLE e FORCE.",
+      "decisionRef": "prisma/migrations/20270113000300_vehicle_connect_notice/migration.sql"
+    },
+    {
+      "table": "vehicle_connect_notice_cursors",
+      "classification": "tenant-required-with-rls",
+      "reason": "Cobrança direta de veículos. Tabela SQL com tenant obrigatório e política RLS ENABLE e FORCE.",
+      "decisionRef": "prisma/migrations/20270113000300_vehicle_connect_notice/migration.sql"
+    },
+    {
+      "table": "vehicle_margin_fee_evidence",
+      "classification": "tenant-required-with-rls",
+      "reason": "Cobrança direta de veículos. Tabela SQL com tenant obrigatório e política RLS ENABLE e FORCE.",
+      "decisionRef": "prisma/migrations/20270113000300_vehicle_connect_notice/migration.sql"
+    },
+    {
+      "table": "vehicle_margin_dispute_events",
+      "classification": "tenant-required-with-rls",
+      "reason": "Cobrança direta de veículos. Tabela SQL com tenant obrigatório e política RLS ENABLE e FORCE.",
+      "decisionRef": "prisma/migrations/20270113000400_vehicle_margin_reversal/migration.sql"
+    },
+    {
+      "table": "vehicle_margin_return_requests",
+      "classification": "tenant-required-with-rls",
+      "reason": "Cobrança direta de veículos. Tabela SQL com tenant obrigatório e política RLS ENABLE e FORCE.",
+      "decisionRef": "prisma/migrations/20270113000400_vehicle_margin_reversal/migration.sql"
+    }
+  ]
+}

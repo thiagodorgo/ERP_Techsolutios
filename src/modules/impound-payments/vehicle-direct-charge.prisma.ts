@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { acquireNamedLockExclusive } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
@@ -23,32 +23,33 @@ type AttemptRow = Omit<VehicleDirectAttempt, "rate" | "serviceCents" | "marginCe
   marginCents: bigint;
   feeCents: bigint;
   amountCents: bigint;
+  providerIntentId: string | null;
   state: "ready" | "dispatching" | "uncertain" | "sent" | "refused" | "divergent";
 };
 
-async function findAttemptForDispatch(tx: Prisma.TransactionClient, scope: VehicleConnectScope, attemptId: string) {
+async function findAttemptForDispatch(tx: Prisma.TransactionClient, scope: VehicleConnectScope, attemptId: string, lock = true) {
   const [row] = await tx.$queryRaw<AttemptRow[]>`
     SELECT a.id, a.tenant_id AS "tenantId", a.environment, a.intent_id AS "intentId", a.yard_id AS "yardId",
            a.version, a.binding_version AS "bindingVersion", v.account_id AS "accountId",
            v.credential_version AS "credentialVersion", a.rate_id AS "rateId", a.rate_version AS "rateVersion",
            a.rate_percent::text AS "ratePercent", a.method, a.issued_at AS "issuedAt", a.expires_at AS "expiresAt",
            a.quote_id AS "quoteId", a.service_cents AS "serviceCents", a.fee_cents AS "feeCents",
-           a.margin_cents AS "marginCents", a.amount_cents AS "amountCents", o.state
+           a.margin_cents AS "marginCents", a.amount_cents AS "amountCents", o.state, o.provider_intent_id AS "providerIntentId"
     FROM vehicle_direct_charge_attempts a
     JOIN vehicle_direct_charge_outbox o ON o.tenant_id = a.tenant_id AND o.attempt_id = a.id
     JOIN vehicle_connect_binding_versions v
       ON v.tenant_id = a.tenant_id AND v.environment = a.environment AND v.version = a.binding_version
     WHERE a.tenant_id = ${scope.tenantId}::uuid AND a.environment = ${scope.environment} AND a.id = ${attemptId}::uuid
-    FOR UPDATE OF o
+    ${lock ? Prisma.sql`FOR UPDATE OF o` : Prisma.empty}
   `;
   if (!row) return null;
-  const { state, rateId, rateVersion, ratePercent, serviceCents, feeCents, marginCents, amountCents, ...rest } = row;
+  const { state, providerIntentId, rateId, rateVersion, ratePercent, serviceCents, feeCents, marginCents, amountCents, ...rest } = row;
   const attempt: VehicleDirectAttempt = {
     ...rest,
     rate: { id: rateId, version: rateVersion, percent: ratePercent },
     serviceCents: Number(serviceCents), feeCents: Number(feeCents), marginCents: Number(marginCents), amountCents: Number(amountCents),
   };
-  return { state, attempt };
+  return { state, attempt, providerIntentId };
 }
 
 export async function reserveVehicleDirectChargeInTx(tx: Prisma.TransactionClient, input: ReadyInput) {
@@ -184,4 +185,13 @@ export function createVehicleDirectDispatchStore(client: PrismaClient): VehicleD
       `;
     }),
   };
+}
+
+export async function findConfirmedVehicleDirectAttempt(
+  tx: Prisma.TransactionClient, scope: VehicleConnectScope & { accountId: string }, attemptId: string, lock = false,
+) {
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(attemptId)) return null;
+  const work = await findAttemptForDispatch(tx, scope, attemptId, lock);
+  if (work?.state !== "sent" || !work.providerIntentId || work.attempt.accountId !== scope.accountId) return null;
+  return { attempt: work.attempt, providerIntentId: work.providerIntentId };
 }

@@ -10,6 +10,9 @@ import type { SettlementUnitContext, SettlementUnitRunner } from "../src/modules
 import { PrismaFinancialPeriodCloseStore } from "../src/modules/financial-period-closes/financial-period-close-prisma.repository.js";
 import { FinancialPeriodCloseService } from "../src/modules/financial-period-closes/financial-period-close.service.js";
 import { applyOnlinePayment, type OnlinePaymentInput } from "../src/modules/impound-payments/impound-payment.online-apply.js";
+import { createVehicleConnectInbox, createVehicleNoticeReprocessor } from "../src/modules/impound-payments/vehicle-connect-notice.prisma.js";
+import { acceptVehicleConnectNotice, processVehicleConnectNotice } from "../src/modules/impound-payments/vehicle-connect-notice.service.js";
+import { createVehicleMarginReportRepository } from "../src/modules/impound-payments/vehicle-margin-report.prisma.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 const paidAt = new Date("2027-02-01T01:40:00.000Z");
@@ -19,7 +22,7 @@ assert.ok(databaseUrl, "DATABASE_URL é obrigatória para a suíte PostgreSQL.")
 const db = createPrismaClient(databaseUrl);
 test.after(() => db.$disconnect());
 
-async function fixture() {
+async function fixture(direct = false) {
   const mark = randomUUID();
   const [tenant] = await db.$queryRaw<Array<{ id: string }>>`INSERT INTO tenants (name, slug) VALUES (${mark}, ${mark}) RETURNING id`;
   const tenantId = tenant.id;
@@ -78,7 +81,7 @@ async function fixture() {
       VALUES ('stripe', 'BRL', 'pix', 'not_applicable', 0, 100, 0, 'gross_up_minimum_net_v1', clock_timestamp()) RETURNING id
     `;
     const ledgerReference = "pcl_" + mark;
-    await tx.$executeRaw`
+    if (!direct) await tx.$executeRaw`
       INSERT INTO impound_payment_ledgers (tenant_id, yard_id, intent_id, operation, provider, external_reference,
         service_due_cents, platform_margin_rate_micros, platform_margin_cents, provider_fee_cents, amount_cents,
         tariff_id, tariff_effective_from, tariff_payment_method, tariff_card_region, tariff_installment_count,
@@ -88,7 +91,38 @@ async function fixture() {
         1000, 0, 0, 100, 1100, ${tariff.id}::uuid, ${paidAt}, 'pix', 'not_applicable', 0, 100, 0,
         'gross_up_minimum_net_v1', ${paidAt}, repeat('a', 64), ${actor.id}::uuid)
     `;
-    return { actor, account, yard, process, connection, intent, ledgerReference };
+    const attemptId = randomUUID();
+    const providerAccount = "acct_" + mark.replaceAll("-", "");
+    if (direct) {
+      const createdAt = new Date("2027-01-31T00:00:00Z");
+      const rate = await tx.platformPayoutShareRate.create({ data: {
+        tenant_id: tenantId, version: 1, rate_percent: 2.5, status: "ACTIVE", effective_from: createdAt,
+        contract_approved_at: createdAt, contract_approved_by: actor.id, created_by: actor.id, updated_by: actor.id,
+        reason: "Prova de cobrança direta",
+      } });
+      await tx.$executeRaw`
+        INSERT INTO vehicle_connect_accounts (tenant_id, environment, account_id)
+        VALUES (${tenantId}::uuid, 'test', ${providerAccount})
+      `;
+      await tx.$executeRaw`
+        INSERT INTO vehicle_connect_binding_versions (tenant_id, environment, version, account_id, status, credential_version)
+        VALUES (${tenantId}::uuid, 'test', 1, ${providerAccount}, 'confirmed', 'fixture')
+      `;
+      await tx.$executeRaw`
+        INSERT INTO vehicle_direct_charge_attempts (
+          id, tenant_id, environment, intent_id, yard_id, version, binding_version, rate_id, rate_version,
+          rate_percent, method, issued_at, expires_at, quote_id, service_cents, margin_cents, fee_cents, amount_cents
+        ) VALUES (
+          ${attemptId}::uuid, ${tenantId}::uuid, 'test', ${intent.id}::uuid, ${yard.id}::uuid, 1, 1, ${rate.id}::uuid, 1,
+          2.5, 'pix', ${createdAt}, ${registeredAt}, 'fixture', 1000, 25, 100, 1125
+        )
+      `;
+      await tx.$executeRaw`
+        INSERT INTO vehicle_direct_charge_outbox (tenant_id, attempt_id, state, provider_intent_id)
+        VALUES (${tenantId}::uuid, ${attemptId}::uuid, 'sent', ${"pi_" + mark})
+      `;
+    }
+    return { actor, account, yard, process, connection, intent, ledgerReference, attemptId, providerAccount };
   });
   const { account, process, actor, connection, intent, ledgerReference } = fixtures;
   const runner = new PrismaSettlementUnitRunner(db);
@@ -112,7 +146,7 @@ async function fixture() {
     ref: await tx.impoundPaymentRef.findFirst({ where: { tenant_id: tenantId, intent_id: intent.id } }),
     trails: await tx.auditLog.findMany({ where: { tenant_id: tenantId, entity_id: intent.id } }),
   }));
-  return { tenantId, actor, account, process, runner, store, periods, periodActor, input, rows, setAccountActive };
+  return { tenantId, actor, account, process, runner, store, periods, periodActor, input, rows, setAccountActive, directAttempt: { id: fixtures.attemptId, environment: "test", accountId: fixtures.providerAccount } as const };
 }
 
 function afterPreRead(runner: SettlementUnitRunner, change: () => Promise<void>) {
@@ -295,4 +329,69 @@ test("B6-db: calendário esgotado mantém a observação e a reabertura efetiva 
   const after = await w.rows();
   assert.deepEqual(after.entries.map(entry => [entry.competencia, Number(entry.amount)]), [[month, 10]]);
   assert.equal(after.acts.length, 1);
+});
+
+test("T-9-db · aviso de fee antes e depois da captura confirmada lança um ato e uma margem", async () => {
+  for (const feeFirst of [true, false]) {
+    const w = await fixture(true);
+    const scope = { tenantId: w.tenantId, environment: "test", accountId: w.directAttempt.accountId } as const;
+    const inbox = createVehicleConnectInbox(db, async () => [w.tenantId]);
+    const worker = createVehicleNoticeReprocessor(db, w.runner, () => registeredAt);
+    const charge = {
+      ...scope, attemptId: w.directAttempt.id, intentId: w.input.providerIntentId,
+      chargeId: w.input.chargeId.replaceAll("-", ""), currency: "brl", amountCents: 1125, paidAt,
+    };
+    const fee = {
+      ...scope, chargeId: charge.chargeId, feeId: "fee_Exemplo", currency: "brl",
+      amountCents: 25, refundedCents: 0, balanceTransactionId: "txn_Exemplo", balanceStatus: "available",
+    } as const;
+    const notices = ["application_fee.created", "payment_intent.succeeded"];
+    if (!feeFirst) notices.reverse();
+    for (const [position, kind] of notices.entries()) {
+      const eventId = "evt_" + kind;
+      const notice = { ...scope, id: eventId, objectId: charge.intentId, destination: "connected", kind } as const;
+      assert.equal(await acceptVehicleConnectNotice(inbox, async () => notice, { environment: "test", kind: "connected" },
+        new Uint8Array(), "fixture"), "accepted");
+      if (position === 0) {
+        const refusing = createVehicleNoticeReprocessor(db, {
+          run: (tenantId, work) => w.runner.run(tenantId, async unit => {
+            const result = await work(unit);
+            if (result && typeof result === "object" && "outcome" in result && result.outcome === "applied") {
+              throw new Error("falha após lançamento da margem");
+            }
+            return result;
+          }),
+        }, () => registeredAt);
+        await assert.rejects(processVehicleConnectNotice(refusing, async () => ({ kind: "captured", charge, fee }), scope, eventId),
+          { message: "falha após lançamento da margem" });
+        assert.equal((await w.rows()).receipts.length, 0);
+        await withTenantRls(db, w.tenantId, async tx => {
+          assert.deepEqual(await tx.$queryRaw`
+            SELECT id FROM vehicle_margin_ledger_entries WHERE tenant_id = ${w.tenantId}::uuid
+          `, []);
+          assert.deepEqual(await tx.$queryRaw`
+            SELECT state FROM vehicle_connect_notice_inbox WHERE tenant_id = ${w.tenantId}::uuid
+          `, [{ state: "pending" }]);
+        });
+      }
+      assert.equal(await processVehicleConnectNotice(worker, async () => ({
+        kind: "captured", charge, fee: kind === "application_fee.created" ? fee : null,
+      }), scope, eventId), kind === "application_fee.created" || feeFirst ? "processed" : "pending");
+    }
+    assert.equal((await w.rows()).acts.length, 1);
+    const report = await createVehicleMarginReportRepository(db).read(w.tenantId);
+    assert.equal(report.totalReceivedCents, 0);
+    assert.deepEqual(report.directRows?.map(row => ({
+      original: row.originalMarginCents, received: row.receivedMarginCents, state: row.state,
+    })), [{ original: 25, received: 25, state: "received" }]);
+    await withTenantRls(db, w.tenantId, async tx => {
+      assert.deepEqual(await tx.$queryRaw`
+        SELECT base_cents, margin_cents, fee_cents FROM vehicle_margin_ledger_entries
+        WHERE tenant_id = ${w.tenantId}::uuid
+      `, [{ base_cents: 1000n, margin_cents: 25n, fee_cents: 100n }]);
+      assert.deepEqual(await tx.$queryRaw`
+        SELECT observed_cents, available FROM vehicle_margin_fee_evidence WHERE tenant_id = ${w.tenantId}::uuid
+      `, [{ observed_cents: 25n, available: true }]);
+    });
+  }
 });

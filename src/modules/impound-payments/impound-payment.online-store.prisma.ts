@@ -3,6 +3,9 @@ import type { Prisma } from "@prisma/client";
 import { PrismaFinancialPeriodCloseRepository } from "../financial-titles/financial-title-prisma.repository.js";
 import { centsToMoney } from "../charging/charge.validators.js";
 import { mapAccount, mapIntent } from "./impound-payment-prisma.repository.js";
+import { recordVehicleMarginReversalInTx } from "./vehicle-margin-adjustment.prisma.js";
+import { recordVehicleMarginInTx } from "./vehicle-margin-ledger.prisma.js";
+import { findConfirmedVehicleDirectAttempt } from "./vehicle-direct-charge.prisma.js";
 import { mapMoneyEvent } from "./impound-payment.online-money.prisma.js";
 import { recordConfirmedImpoundPayoutCredits, type RecordImpoundPayoutCredits } from "./impound-payment.provider-event.js";
 import {
@@ -66,6 +69,21 @@ export class PrismaOnlinePaymentStore implements OnlinePaymentUnitStore {
     }) : [];
     const method = ledgerMethod(input.method, row.methods);
     if (!method) return;
+    if ("directAttempt" in input && input.directAttempt) {
+      const { id, ...scope } = input.directAttempt;
+      const source = await findConfirmedVehicleDirectAttempt(tx, { tenantId, ...scope }, id, lock);
+      const direct = source?.attempt;
+      const directMethod = direct?.method === "credit" || direct?.method === "debit" ? direct.method + "_card" : direct?.method;
+      if (!source || !direct || direct.intentId !== input.intentId || source.providerIntentId !== input.providerIntentId || directMethod !== method) return;
+      const intent = mapIntent(row);
+      return {
+        intent,
+        ref: { provider: "stripe", account: intent.account, externalChargeId: source.providerIntentId },
+        ledger: { id: direct.id, amountCents: direct.amountCents, serviceDueCents: direct.serviceCents, yardId: direct.yardId, currency: "BRL" },
+        receipts: receipts.map(mapReceipt),
+        events: events.map(mapMoneyEvent),
+      };
+    }
     const ledgers = await tx.impoundPaymentLedger.findMany({
       where: {
         tenant_id: tenantId, intent_id: input.intentId, operation: "charge:" + method,
@@ -131,6 +149,16 @@ export class PrismaOnlinePaymentStore implements OnlinePaymentUnitStore {
     await this.tx.impoundPaymentReceipt.update({
       where: { tenant_id_id: { tenant_id: this.tenantId, id: receipt.id } }, data: balances,
     });
+  }
+
+  async recordVehicleMargin(input: Parameters<typeof recordVehicleMarginInTx>[1]): Promise<void> {
+    if (input.tenantId !== this.tenantId) throw new Error("Vehicle margin outside settlement unit.");
+    await recordVehicleMarginInTx(this.tx, input);
+  }
+
+  async recordVehicleReversal(input: Parameters<typeof recordVehicleMarginReversalInTx>[1]): Promise<string> {
+    if (input.tenantId !== this.tenantId) throw new Error("Vehicle margin reversal outside settlement unit.");
+    return recordVehicleMarginReversalInTx(this.tx, input);
   }
 
   async readActNumber(receiptId: string): Promise<number> {

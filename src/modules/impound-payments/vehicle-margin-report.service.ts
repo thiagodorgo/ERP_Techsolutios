@@ -35,7 +35,22 @@ export type VehicleMarginReportRow = Readonly<{
   charged: false;
 }>;
 
+export type VehicleDirectMarginReportRow = Readonly<{
+  receiptRef: string;
+  month: string;
+  yardId: string;
+  yardName: string;
+  serviceCents: number;
+  processingFeeCents: number | null;
+  ratePercent: string;
+  originalMarginCents: number;
+  adjustmentCents: number;
+  receivedMarginCents: number;
+  state: "reconciling" | "received" | "disputed";
+}>;
+
 export type VehicleMarginReport = Readonly<{
+  directRows?: readonly VehicleDirectMarginReportRow[];
   rows: readonly VehicleMarginReportRow[];
   totalCount: number;
   totalReceivedCents: number;
@@ -118,7 +133,10 @@ export function restrictVehicleMarginReportToYards(
   const totalEstimatedMarginCents = everyRowHasRate
     ? rows.reduce((sum, row) => sum + (row.estimatedMarginCents ?? 0), 0)
     : null;
-  return { rows, totalCount, totalReceivedCents, totalEstimatedMarginCents };
+  return {
+    rows, totalCount, totalReceivedCents, totalEstimatedMarginCents,
+    ...(report.directRows ? { directRows: report.directRows.filter(row => allowedYardIds.has(row.yardId)) } : {}),
+  };
 }
 
 // CA-5 — a organização inteira (todos os pátios) só para quem enxerga todos os pátios (`organizationWide`). Quem não vê

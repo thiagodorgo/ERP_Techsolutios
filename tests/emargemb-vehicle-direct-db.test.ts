@@ -5,6 +5,12 @@ import { withTenantRls } from "../src/database/rls.js";
 import { createVehicleConnectBindingStore } from "../src/modules/impound-payments/vehicle-connect.prisma.js";
 import { createVehicleDirectDispatchStore, reserveVehicleDirectChargeInTx } from "../src/modules/impound-payments/vehicle-direct-charge.prisma.js";
 import { dispatchVehicleDirectCharge } from "../src/modules/impound-payments/vehicle-direct-charge.service.js";
+import express from "express";
+import { createVehicleConnectNoticeRouter } from "../src/modules/impound-payments/vehicle-connect-notice.http.js";
+import { createVehicleConnectInbox, recordVehicleMarginFeeEvidence } from "../src/modules/impound-payments/vehicle-connect-notice.prisma.js";
+import { recordVehicleMarginInTx } from "../src/modules/impound-payments/vehicle-margin-ledger.prisma.js";
+import { dispatchVehicleMarginReturn } from "../src/modules/impound-payments/vehicle-margin-adjustment.service.js";
+import { createVehicleMarginReturnStore, recordVehicleMarginReversalInTx } from "../src/modules/impound-payments/vehicle-margin-adjustment.prisma.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
 import { createCensusPrismaClient } from "./helpers/census-db.js";
@@ -45,7 +51,7 @@ test("T-8-db · fila tem uma tentativa por operação e limite exato de soma", a
   }
 });
 
-test("T-8-db · reservar e enfileirar são um único ato; o tempo esgotado não reenvia", async () => {
+test("T-8-db e T-9-db · fila retoma o envio e rota de aviso persiste antes de responder", async (t) => {
   const databaseUrl = process.env.DATABASE_URL;
   assert.ok(databaseUrl, "DATABASE_URL obrigatória no backend-postgres");
   const db = createCensusPrismaClient(databaseUrl);
@@ -95,6 +101,7 @@ test("T-8-db · reservar e enfileirar são um único ato; o tempo esgotado não 
       return guide!;
     });
     const accountId = `acct_${tenant.id.replaceAll("-", "")}`;
+    const chargeId = `ch_${tenant.id.replaceAll("-", "")}`;
     const bindings = createVehicleConnectBindingStore(db);
     await bindings.change(scope, {
       kind: "confirm", expectedVersion: 0, actorUserId, credentialVersion: "teste",
@@ -137,6 +144,123 @@ test("T-8-db · reservar e enfileirar são um único ato; o tempo esgotado não 
       SELECT state, provider_intent_id FROM vehicle_direct_charge_outbox WHERE tenant_id = ${tenant.id}::uuid
     `);
     assert.deepEqual(rows, [{ state: "sent", provider_intent_id: "pi_Exemplo" }]);
+
+    await t.test("T-9-db · aviso validado é persistido uma vez; fee só disponível conta", async () => {
+      const inbox = createVehicleConnectInbox(db, async () => [tenant.id]);
+      const app = express();
+      app.use("/notice", createVehicleConnectNoticeRouter(inbox, async (body, signature) =>
+        signature === "fixture" && Buffer.from(body).toString("utf8") === " {}"
+          ? { environment: "test", accountId, id: "evt_Exemplo", objectId: "pi_Exemplo",
+            destination: "connected", kind: "payment_intent.succeeded" }
+          : null, { environment: "test", kind: "connected" }));
+      const server = app.listen(0, "127.0.0.1");
+      try {
+        await new Promise<void>((resolve, reject) => server.once("listening", resolve).once("error", reject));
+        const address = server.address();
+        assert.ok(address && typeof address === "object");
+        const post = (body: string) => fetch(`http://127.0.0.1:${address.port}/notice`, {
+          method: "POST", body, headers: { "content-type": "application/json", "stripe-signature": "fixture" },
+        });
+        assert.equal((await post("{}")).status, 400);
+        assert.equal((await post(" {}")).status, 202);
+        assert.equal((await post(" {}")).status, 202);
+        await withTenantRls(db, tenant.id, async tx => {
+          assert.deepEqual(await tx.$queryRaw`
+            SELECT event_id, state FROM vehicle_connect_notice_inbox WHERE tenant_id = ${tenant.id}::uuid
+          `, [{ event_id: "evt_Exemplo", state: "pending" }]);
+          const fee = { accountId, environment: "test", chargeId, feeId: "fee_Exemplo",
+            amountCents: 250, refundedCents: 0, currency: "brl", balanceTransactionId: "txn_Exemplo" } as const;
+          const evidence = { attempt, chargeId: fee.chargeId, netMarginCents: 250, observedAt: now };
+          assert.equal((await recordVehicleMarginFeeEvidence(tx, { ...evidence, fee: null })).state, "pending");
+          assert.equal((await recordVehicleMarginFeeEvidence(tx, { ...evidence, fee: { ...fee, balanceStatus: "pending" } })).state, "pending");
+          for (const _ of [1, 2]) {
+            assert.equal((await recordVehicleMarginFeeEvidence(tx, { ...evidence, fee: { ...fee, balanceStatus: "available" } })).state, "received");
+          }
+          assert.deepEqual(await tx.$queryRaw`
+            SELECT available, observed_cents FROM vehicle_margin_fee_evidence WHERE tenant_id = ${tenant.id}::uuid ORDER BY available
+          `, [{ available: false, observed_cents: 250n }, { available: true, observed_cents: 250n }]);
+        });
+      } finally {
+        await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+      }
+    });
+
+    await t.test("T-9-db e T-10-db · livro atômico, devolução externa parcial e perda posterior abatida uma vez", async () => {
+      const receiptId = randomUUID();
+      const settlement = { tenantId: tenant.id, intentId: intent.id, receiptId, installment: 1, appliedCents: 10000,
+        postingMonth: "2027-01" };
+      const register = () => withTenantRls(db, tenant.id, async tx => {
+        await tx.impoundPaymentReceipt.create({ data: {
+          tenant_id: tenant.id, id: receiptId, intent_id: intent.id, provider: "stripe", external_charge_id: chargeId,
+          provider_payment_intent_id: "pi_Exemplo", gross_cents: 10350n, service_cents: 10000n, applied_service_cents: 10000n,
+          held_service_cents: 0n, refunded_service_cents: 0n, provider_paid_at: now, is_duplicate: false,
+        } });
+        await recordVehicleMarginInTx(tx, settlement);
+        throw new Error("falha do ato");
+      });
+      await assert.rejects(register(), { message: "falha do ato" });
+      await withTenantRls(db, tenant.id, async tx => {
+        assert.equal(await tx.impoundPaymentReceipt.count({ where: { tenant_id: tenant.id, id: receiptId } }), 0);
+        assert.deepEqual(await tx.$queryRaw`
+          SELECT id FROM vehicle_margin_ledger_entries WHERE tenant_id = ${tenant.id}::uuid
+        `, []);
+        await tx.impoundPaymentReceipt.create({ data: {
+          tenant_id: tenant.id, id: receiptId, intent_id: intent.id, provider: "stripe", external_charge_id: chargeId,
+          provider_payment_intent_id: "pi_Exemplo", gross_cents: 10350n, service_cents: 10000n, applied_service_cents: 10000n,
+          held_service_cents: 0n, refunded_service_cents: 0n, provider_paid_at: now, is_duplicate: false,
+        } });
+        await recordVehicleMarginInTx(tx, settlement);
+        await recordVehicleMarginInTx(tx, settlement);
+        const context = { tenantId: tenant.id, receiptId, occurredAt: now, postingMonth: "2027-01" };
+        const refund = { kind: "refund", route: "external", movementId: "re_primeiro", returnedServiceCents: 2000,
+          feeReturn: { evidence: "comprovante_sintetico", feeAlreadyReturnedCents: 0 } } as const;
+        assert.equal(await recordVehicleMarginReversalInTx(tx, { ...context, request: refund }), "adjust");
+        assert.equal(await recordVehicleMarginReversalInTx(tx, { ...context, request: refund }), "replay");
+        assert.equal(await recordVehicleMarginReversalInTx(tx, { ...context, request: { kind: "dispute_open", disputeId: "dp_ganha" } }), "reserve");
+        assert.equal(await recordVehicleMarginReversalInTx(tx, { ...context, request: { kind: "dispute_won", disputeId: "dp_ganha" } }), "release");
+        assert.equal(await recordVehicleMarginReversalInTx(tx, { ...context, request: { kind: "dispute_open", disputeId: "dp_perdida" } }), "reserve");
+        const lost = { kind: "dispute_lost", disputeId: "dp_perdida", movementId: "txn_debito",
+          returnedServiceCents: 8000, unrecoverableFeeCents: 1800 } as const;
+        assert.equal(await recordVehicleMarginReversalInTx(tx, { ...context, request: lost }), "adjust");
+        assert.equal(await recordVehicleMarginReversalInTx(tx, { ...context, request: lost }), "replay");
+        assert.deepEqual(await tx.$queryRaw`
+          SELECT base_cents, margin_cents, fee_cents FROM vehicle_margin_ledger_entries
+          WHERE tenant_id = ${tenant.id}::uuid ORDER BY base_cents DESC
+        `, [{ base_cents: 10000n, margin_cents: 250n, fee_cents: 100n },
+          { base_cents: -2000n, margin_cents: -50n, fee_cents: 0n }, { base_cents: -8000n, margin_cents: -200n, fee_cents: 0n }]);
+        assert.deepEqual(await tx.$queryRaw`
+          SELECT economic_id, amount_cents, channel FROM vehicle_margin_return_requests WHERE tenant_id = ${tenant.id}::uuid
+        `, [{ economic_id: "re_primeiro", amount_cents: 50n, channel: "separate_fee" }]);
+        assert.deepEqual(await tx.$queryRaw`
+          SELECT company_fee_cents FROM vehicle_margin_dispute_events
+          WHERE tenant_id = ${tenant.id}::uuid AND phase = 'lost'
+        `, [{ company_fee_cents: 1800n }]);
+      });
+      await assert.rejects(withTenantRls(db, tenant.id, tx => tx.$executeRaw`
+        INSERT INTO vehicle_margin_ledger_entries (
+          tenant_id, yard_id, canonical_payment_ref, installment, channel, paid_at, competence_month,
+          base_cents, rate_id, rate_version, rate_percent, margin_cents, fee_cents, gross_cents,
+          modality, evidence, adjustment_of_entry_id, adjustment_event_ref, payment_receipt_id
+        )
+        SELECT tenant_id, yard_id, canonical_payment_ref, installment, channel, paid_at, competence_month,
+          0, rate_id, rate_version, rate_percent, -1, 0, -1, 'direct_charge_reversal', '{}', id, 're_excesso', payment_receipt_id
+        FROM vehicle_margin_ledger_entries WHERE tenant_id = ${tenant.id}::uuid AND adjustment_of_entry_id IS NULL
+      `), /vehicle_margin_reversal_limit/);
+      const returns = createVehicleMarginReturnStore(db);
+      const command = { tenantId: tenant.id, receiptId, economicId: "re_primeiro" };
+      const provider = {
+        async create(request: NonNullable<Awaited<ReturnType<typeof returns.claim>>>) {
+          assert.equal(request.channel, "separate_fee");
+          assert.equal(request.amountCents, 50);
+          return { id: "fr_Exemplo", accountId, environment: "test", feeId: request.providerFeeId,
+            economicId: request.economicId, amountCents: request.amountCents, currency: "brl" } as const;
+        },
+        async find() { throw new Error("não há tentativa incerta"); },
+      };
+      assert.equal(await dispatchVehicleMarginReturn(returns, null, command), "idle");
+      assert.equal(await dispatchVehicleMarginReturn(returns, provider, command), "sent");
+      assert.equal(await dispatchVehicleMarginReturn(returns, provider, command), "idle");
+    });
   } finally {
     await db.$disconnect();
   }
