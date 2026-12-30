@@ -31,6 +31,15 @@ export async function correctPresentation(
 
 const presentationPath = (processId: string, presentationId: string) => `/impound-processes/${encodeURIComponent(processId)}/presentations/${encodeURIComponent(presentationId)}`;
 
+export async function fetchPresentationDetail(context: PresentationsApiContext, processId: string, presentationId: string, signal?: AbortSignal) {
+  const { data } = await apiRequest<{ readonly data: unknown }>(presentationPath(processId, presentationId), { ...context, signal });
+  const [detail] = adaptPresentationsResponse({ items: [data], total: 1 }).items;
+  if (!detail || detail.id !== presentationId || detail.processId !== processId || detail.version === null) {
+    throw new Error("presentation_detail_contract_invalid");
+  }
+  return { ...detail, version: detail.version };
+}
+
 export async function voidPresentation(
   context: PresentationsApiContext, processId: string, presentationId: string,
   evidence: { readonly occurredAt: string; readonly reason: string; readonly proofId: string },

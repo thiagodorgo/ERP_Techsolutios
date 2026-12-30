@@ -7,7 +7,7 @@ import { ApiError } from "../../../../services/api/client";
 import { NotificationActions } from "../../notifications/components/NotificationActions";
 import { dueAtFromBusinessDay, formatInstantDate, isUnanswered, presentationErrorText, presentationVehicleLabel } from "../presentations.adapter";
 import { PresentationProofField } from "./PresentationProofField";
-import { completePresentation, correctPresentation, fetchPresentationHistory, voidPresentation } from "../presentations.service";
+import { completePresentation, correctPresentation, fetchPresentationDetail, fetchPresentationHistory, voidPresentation } from "../presentations.service";
 import { RepairTermPrint } from "./RepairTermPrint";
 import type { PresentationItem, PresentationsApiContext } from "../presentations.types";
 
@@ -126,8 +126,20 @@ function CompleteConfirm({ item, context, onCancel, onDone, onBusy }: { readonly
 
 function CorrectionForm({ item, context, onCancel, onDone, onBusy }: { readonly item: PresentationItem; readonly context: PresentationsApiContext; readonly onCancel: () => void; readonly onDone: () => void; readonly onBusy: (busy: boolean) => void }) {
   const mounted = useMounted();
-  // A versão é a do momento em que o formulário abriu; nunca relida de `item` no envio.
-  const [expectedVersion] = useState(item.version);
+  const { id, processId } = item;
+  const [detail, setDetail] = useState<Awaited<ReturnType<typeof fetchPresentationDetail>> | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [readError, setReadError] = useState<string | null>(null);
+  useEffect(() => {
+    if (detail) return;
+    const controller = new AbortController();
+    void fetchPresentationDetail(context, processId, id, controller.signal).then((current) => {
+      if (!controller.signal.aborted) setDetail(current);
+    }, (caught: unknown) => {
+      if (!controller.signal.aborted) setReadError(presentationErrorText(caught));
+    });
+    return () => controller.abort();
+  }, [context, processId, id, attempt, detail]);
   const [day, setDay] = useState("");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -135,22 +147,30 @@ function CorrectionForm({ item, context, onCancel, onDone, onBusy }: { readonly 
   const [error, setError] = useState<string | null>(null);
   const dueAt = dueAtFromBusinessDay(day);
   const trimmed = reason.trim();
-  const canSubmit = !busy && dueAt !== null && expectedVersion !== null && trimmed.length >= REASON_MIN && trimmed.length <= REASON_MAX;
+  const closed = detail?.state === "PRESENTED" || detail?.state === "VOIDED";
+  const canSubmit = !busy && dueAt !== null && detail !== null && !closed && trimmed.length >= REASON_MIN && trimmed.length <= REASON_MAX;
+
+  const finishSaved = async () => {
+    // A gravação confirmada deve fechar o formulário mesmo se a releitura falhar.
+    await fetchPresentationDetail(context, processId, id).catch(() => undefined);
+    if (mounted.current) onDone();
+  };
 
   const submit = async () => {
-    if (dueAt === null || expectedVersion === null) return;
+    if (!canSubmit || dueAt === null || !detail) return;
+    const expectedVersion = detail.version;
     setBusy(true);
     setError(null);
     try {
       await correctPresentation(context, item.processId, item.id, { dueAt, reason: trimmed, expectedVersion });
-      if (mounted.current) onDone();
+      await finishSaved();
     } catch (caught) {
       // Reenvio depois de resposta perdida: a versão já andou. Se a correção gravada é esta, está feito.
       const done = caught instanceof ApiError && caught.reason === "presentation_version_conflict"
         && (await fetchPresentationHistory(context, item.processId, item.id).catch(() => []))
           .some((event) => event.kind === "CORRECTED" && event.version === expectedVersion + 1 && event.dueAt === dueAt && event.reason === trimmed);
       if (!mounted.current) return;
-      if (done) onDone();
+      if (done) await finishSaved();
       else setError(presentationErrorText(caught));
     } finally {
       if (mounted.current) setBusy(false);
@@ -160,6 +180,9 @@ function CorrectionForm({ item, context, onCancel, onDone, onBusy }: { readonly 
   return (
     <Modal title="Corrigir prazo" open onClose={busy ? undefined : onCancel} size="lg">
       <div className="pat-ab-detail-content" onKeyDown={(event) => { if (event.key === "Escape" && !busy) onCancel(); }}>
+        {!detail && !readError ? <p role="status">Carregando o prazo atual…</p> : null}
+        {readError ? <div role="alert">{readError} <Button type="button" onClick={() => { setReadError(null); setAttempt((current) => current + 1); }}>Tentar novamente</Button></div> : null}
+        {closed ? <p role="alert">Esta apresentação já foi encerrada.</p> : null}
         <div className="nt-form">
           <label className="ui-field">
             <span>Motivo</span>
@@ -169,7 +192,7 @@ function CorrectionForm({ item, context, onCancel, onDone, onBusy }: { readonly 
           <Input label="Novo prazo" type="date" value={day} onChange={(event) => setDay(event.target.value)} required />
           <div className="ui-field">
             <span>Prazo atual</span>
-            <strong>{formatInstantDate(item.dueAt)}</strong>
+            <strong>{detail ? formatInstantDate(detail.dueAt) : "—"}</strong>
             <small>O novo prazo vale até o fim do dia escolhido.</small>
           </div>
         </div>

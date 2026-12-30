@@ -47,6 +47,7 @@ const calls: Call[] = [];
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const failure = (status: number, reason: string) => json(status, { error: { code: "PRESENTATION_CONFLICT", reason, message: "recusado" } });
 let listItems: unknown[] = [item({ version: 3 })];
+let correctionDetail: (() => Response) | undefined;
 let reply: Reply = () => json(200, { data: {} });
 const listCalls = () => calls.filter((call) => call.method === "GET" && call.url.searchParams.get("page_size") === "25");
 const writes = () => calls.filter((call) => call.method !== "GET");
@@ -62,6 +63,9 @@ function seed(permissions: readonly string[], role: string) {
     calls.push(call);
     if (method === "GET" && url.pathname === "/api/v1/impound-presentations") {
       return url.searchParams.get("page_size") === "1" ? json(200, { items: [], total: 1 }) : json(200, { items: listItems, total: listItems.length });
+    }
+    if (method === "GET" && url.pathname === "/api/v1/impound-processes/apr-1-process/presentations/apr-1") {
+      return correctionDetail?.() ?? json(200, { data: listItems[0] });
     }
     return reply(call);
   }) as typeof fetch;
@@ -393,25 +397,31 @@ test("M05-08a T-A01: a lista mantém a reapresentação notificada e vencida", a
   } finally { await mounted.unmount(); }
 });
 
-test("T-13 · CA-08 · atualização automática no meio da correção não troca a versão enviada", async () => {
+test("T-13 · CA-08 · abre com a versão do detalhe, conserva durante a edição e relê depois de gravar", async () => {
   listItems = [item({ version: 3 })]; reply = () => json(200, { data: {} });
+  const readsAfterWrites: number[] = [];
+  correctionDetail = () => {
+    readsAfterWrites.push(writes().length);
+    return json(200, { data: item({ version: writes().length === 0 ? 4 : 5 }) });
+  };
   const mounted = await mount(MANAGE);
   try {
     await openRow(mounted.container);
     await click(buttonExact(mounted.container, "Corrigir prazo"));
     await typeInto(fieldControl(mounted.container, "Novo prazo", "input"), "2026-12-30");
-    listItems = [item({ version: 4 })];
+    listItems = [item({ version: 5 })];
     const before = listCalls().length;
     const timer = dom.intervals.find((entry) => entry.fn);
     assert.ok(timer?.fn, "a página tem a atualização automática");
     await act(async () => timer.fn!());
     await settle();
-    assert.ok(listCalls().length > before, "a atualização automática leu a lista de novo (versão 4)");
+    assert.ok(listCalls().length > before, "a atualização automática leu a lista de novo");
     assert.equal(propsOf(fieldControl(mounted.container, "Novo prazo", "input")!).value, "2026-12-30", "o formulário continua aberto e preenchido");
     await typeInto(fieldControl(mounted.container, "Motivo", "textarea"), "termo retificado pelo juízo");
     await click(buttonExact(mounted.container, "Salvar o novo prazo"));
     const [patch] = writes();
     assert.ok(patch, "correção enviada");
-    assert.equal((patch.body as { expected_version?: unknown }).expected_version, 3, "vai a versão lida ao abrir o formulário");
-  } finally { await mounted.unmount(); }
+    assert.equal((patch.body as { expected_version?: unknown }).expected_version, 4, "vai a versão do detalhe lida ao abrir o formulário");
+    assert.deepEqual(readsAfterWrites, [0, 1], "uma leitura ao abrir e outra após gravar");
+  } finally { correctionDetail = undefined; await mounted.unmount(); }
 });
