@@ -793,6 +793,10 @@ button.fleet-cost-bars__row:focus-visible { background: var(--surface-panel-mute
   flex-direction: column;
 }
 
+.ui-modal--lg:has(> .ui-modal__body > .fleet-fuel-form) {
+  max-height: calc(100dvh - 24px);
+}
+
 .ui-modal--lg > header {
   flex: none;
 }
