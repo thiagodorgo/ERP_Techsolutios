@@ -519,3 +519,51 @@ test("T-61 · identidade exata distingue origens de mesmo valor e une um par com
     ({ origin }) => origin.table === "contas" ? { pair: { table: "atendimento_seguradora", sourceKey: "0007" } } : {}),
   /legacy_m04_pair_unproven/);
 });
+
+test("T-72a: campo desconhecido de banco vira espera bloqueante sem publicar o valor desconhecido", () => {
+  const input = m04Input();
+  input.m04Projection.rows.bancos = [{ sourceKey: "banco-sujo", row: {
+    bc_id: "banco-sujo", bc_empresa: "2", bc_apagado: "N",
+    bc_descricao: "Banco de ensaio", coluna_fora_do_contrato: "conteudo-sintetico-vedado",
+  } }];
+  input.m04Projection.manifest.bancos = 1;
+  const prepared = prepareM04Archive(tenantId, input.sourceSystem, input, {
+    ...input.m04Projection, financialAccountsAndParties: true,
+  }, () => ({ bankAccount: { institutionSourceKey: "instituicao-sintetica", agency: "0001", accountNumber: "234" } }));
+  const entry = prepared.units.flat().find(({ origin }) => origin.table === "bancos");
+  assert.ok(entry);
+  assert.deepEqual(entry.issues.map(({ issueCode, severity, reason }) => [issueCode, severity, reason]),
+    [["UNKNOWN_CODE", "blocking", "m04_campo_desconhecido"]]);
+  assert.equal((entry.record.payload as Record<string, unknown>).bc_descricao, "Banco de ensaio");
+  assert.doesNotMatch(JSON.stringify(entry), /coluna_fora_do_contrato|conteudo-sintetico-vedado/);
+  assert.equal(entry.money, undefined);
+  assert.equal(entry.accountParty, undefined);
+});
+
+test("T-72a: a unidade grava espera bloqueante de banco e a reapresentação mantém a mesma espera", async () => {
+  const input = m04Input();
+  const row = { sourceKey: "banco-sujo", row: { bc_id: "banco-sujo", coluna_fora_do_contrato: "valor-sintetico" } };
+  for (const table of tables) {
+    input.m04Projection.rows[table] = table === "bancos" ? [row] : [];
+    input.m04Projection.manifest[table] = table === "bancos" ? 1 : 0;
+  }
+  const memory = memoryM04Runner(input);
+  await assert.rejects(memory.runner.run(input), { message: "legacy_import_blocking_issues_open" });
+  assert.equal(memory.state.batch.state, "failed");
+  assert.equal(memory.state.batch.rows_held, 1n);
+  assert.equal(m04CheckpointOf(memory.state.batch.checkpoint)?.heldExisting, 0);
+  assert.equal(memory.state.records.length, 1);
+  assert.equal(memory.state.maps.length, 1);
+  assert.deepEqual(memory.state.issues.map(({ source_table, issue_code, severity, reason }) =>
+    [source_table, issue_code, severity, reason]), [
+    ["m04fin__bancos", "UNKNOWN_CODE", "blocking", "m04_campo_desconhecido"],
+  ]);
+  const stored = structuredClone(memory.state.issues);
+  await assert.rejects(memory.runner.run({ ...input, sourceSnapshot: "retrato-seguinte" }),
+    { message: "legacy_import_blocking_issues_open" });
+  assert.equal(memory.state.batch.state, "failed");
+  assert.equal(memory.state.batch.rows_held, 1n);
+  assert.equal(m04CheckpointOf(memory.state.batch.checkpoint)?.heldExisting, 1);
+  assert.equal(memory.state.records.length, 1);
+  assert.deepEqual(memory.state.issues, stored);
+});

@@ -1379,8 +1379,11 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             data: { state: "paused", updated_by: input.actorUserId ?? null },
           });
         }
-        const { outcome, held: holdUnit } = await this.persistM04ArchiveUnit(tx, tenantId, unit, input);
-        const next = { ...current, nextUnitIndex: index + 1, [outcome]: current[outcome] + 1 };
+        const { outcome, held: holdUnit, reusedHold } = await this.persistM04ArchiveUnit(tx, tenantId, unit, input);
+        const next = {
+          ...current, nextUnitIndex: index + 1, [outcome]: current[outcome] + 1,
+          heldExisting: (current.heldExisting ?? 0) + (reusedHold ? unit.length : 0),
+        };
         const held = holdUnit ? BigInt(unit.length) : 0n;
         return tx.legacyImportBatch.update({
           where: { tenant_id_id: { tenant_id: tenantId, id: locked.id } },
@@ -1412,7 +1415,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     tenantId: string,
     unit: readonly M04ArchiveEntry[],
     input: M04ArchiveProjectionInput,
-  ): Promise<{ outcome: "applied" | "replayed" | "retained" | "divergent"; held: boolean }> {
+  ): Promise<{ outcome: "applied" | "replayed" | "retained" | "divergent"; held: boolean; reusedHold: boolean }> {
     const candidates: {
       entry: M04ArchiveEntry; saved: M04StoredRevision | null; sourceKey: string; proofRef: string; yardId: string | null;
     }[] = [];
@@ -1470,12 +1473,13 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             });
           }
         }
-        return { outcome: "retained", held: true };
+        return { outcome: "retained", held: true, reusedHold: false };
       }
       candidates.push({ entry, saved, sourceKey, proofRef, yardId });
     }
 
     let held = false;
+    let allHoldsReused = true;
     let catalogDecided = false;
     let moneyApplied = false;
     const moneyPair = unit.some(({ money }) => money && "confirmedPair" in money && money.confirmedPair);
@@ -1557,14 +1561,16 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           tenantId, importBatchId: open?.import_batch_id ?? input.importBatchId, issue, actorUserId: actor,
         });
         held = true;
+        allHoldsReused &&= open !== null;
       }
     }
-    if (held && unit.some(({ money }) => money)) return { outcome: "retained", held };
-    if (moneyApplied) return { outcome: "applied", held };
-    if (divergent) return { outcome: "divergent", held };
-    if (catalogDecided) return { outcome: held ? "retained" : "applied", held };
-    if (candidates.every(({ saved }) => saved)) return { outcome: "replayed", held };
-    return { outcome: held ? "retained" : "applied", held };
+    const reuse = { held, reusedHold: held && allHoldsReused };
+    if (held && unit.some(({ money }) => money)) return { outcome: "retained", ...reuse };
+    if (moneyApplied) return { outcome: "applied", ...reuse };
+    if (divergent) return { outcome: "divergent", ...reuse };
+    if (catalogDecided) return { outcome: held ? "retained" : "applied", ...reuse };
+    if (candidates.every(({ saved }) => saved)) return { outcome: "replayed", ...reuse };
+    return { outcome: held ? "retained" : "applied", ...reuse };
   }
 
   private async readM04BatchArchiveEvidence(

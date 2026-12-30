@@ -626,6 +626,7 @@ export type M04ArchiveCheckpoint = {
   readonly replayed: number;
   readonly retained: number;
   readonly divergent: number;
+  readonly heldExisting?: number;
 };
 
 export type M04ArchivePlan = {
@@ -706,8 +707,12 @@ export function m04CheckpointOf(checkpoint: unknown): M04ArchiveCheckpoint | nul
   if (!value || typeof value !== "object") throw new Error("legacy_m04_cursor_invalid");
   const stored = value as M04ArchiveCheckpoint;
   const cursor = { ...stored, divergent: Object.hasOwn(stored, "divergent") ? stored.divergent : 0 };
-  const counts = [cursor.applied, cursor.replayed, cursor.retained, cursor.divergent, cursor.nextUnitIndex];
-  if (typeof cursor.identity !== "string" || counts.some((count) => !Number.isSafeInteger(count) || count < 0)
+  const counts = [cursor.applied, cursor.replayed, cursor.retained, cursor.divergent, cursor.nextUnitIndex,
+    Object.hasOwn(stored, "heldExisting") ? stored.heldExisting : 0];
+  if (counts.some((count) => count === undefined || !Number.isSafeInteger(count) || count < 0)) {
+    throw new Error("legacy_m04_cursor_invalid");
+  }
+  if (typeof cursor.identity !== "string"
     || cursor.applied + cursor.replayed + cursor.retained + cursor.divergent !== cursor.nextUnitIndex) {
     throw new Error("legacy_m04_cursor_invalid");
   }
@@ -919,16 +924,19 @@ export function prepareM04Archive(
       const proof = unprovenKey ? null : proveSource({ tenantId, sourceSystem, batch, origin, row: source.row });
       if ((!proof && !projectMoney) || [...source.sourceKey].length > 512) throw new Error(`legacy_m04_source_unproven:${table}`);
       const sourceProof = proof ?? {};
-      if (Object.keys(source.row).some((column) => !columnsByTable.get(table)?.has(column))) {
-        throw new Error(`legacy_m04_unknown_column:${table}`);
-      }
+      const unknownColumn = Object.keys(source.row).some((column) => !columnsByTable.get(table)?.has(column));
       // Só o catálogo habilitado admite o identificador numérico. A prova e o
       // arquivo usam a linha original, inclusive os zeros de chaves textuais.
       const id = source.row.fn_id;
       const validateAsText = table === "financeiras" && institutions && typeof id === "number"
         && Number.isSafeInteger(id) && String(id) === source.sourceKey;
       const validated = validateAsText ? { ...source, row: { ...source.row, fn_id: String(id) } } : source;
-      const { issues, missingReferences } = projectM04Row(plan, sourceSystem, table, validated);
+      const { issues, missingReferences } = unknownColumn
+        ? {
+            issues: m04HoldDraft(table, legacyIssueKeyRef(sourceSystem, table, source.sourceKey), ["campo_desconhecido"]),
+            missingReferences: [],
+          }
+        : projectM04Row(plan, sourceSystem, table, validated);
       // O vínculo do par prova a unidade de acervo. No modo monetário, a promoção aguarda a prova nominal.
       const pairIssues = (pairHolds.has(m04OriginKey(origin)) || (input.financialMoney && table === "conta_corrente"))
         ? m04HoldDraft(table, legacyIssueKeyRef(sourceSystem, table, source.sourceKey), ["par_incompleto"])
@@ -937,7 +945,8 @@ export function prepareM04Archive(
         : [];
       const payload = privateM04Payload(plan, table, source.row);
       const integritySha256 = digestM04(payload);
-      const money: M04PreparedMoney | undefined = unprovenKey ? { kind: "hold", motive: "par_incompleto" }
+      const money: M04PreparedMoney | undefined = unknownColumn ? undefined
+        : unprovenKey ? { kind: "hold", motive: "par_incompleto" }
         : projectMoney ? prepareM04Money(plan, origin, source.row, sourceProof)
         : input.financialMoney && (table === "atendimento_seguradora" || table === "veiculos_custo")
           ? { kind: "hold", motive: "status_desconhecido" }
@@ -958,9 +967,9 @@ export function prepareM04Archive(
       entries.set(m04OriginKey(origin), {
         entry: {
           origin, record, issues: [...issues, ...pairIssues], missingReferences, money, yardSourceKey: sourceProof.yardSourceKey,
-          ...(table === "financeiras" && institutions && { institution: institutions.get(source.sourceKey) }),
-          ...(classifications?.has(m04OriginKey(origin)) && { classification: classifications.get(m04OriginKey(origin)) }),
-          ...(accountsAndParties && { accountParty: planM04AccountParty(origin, source.row, sourceProof, documents) }),
+          ...(!unknownColumn && table === "financeiras" && institutions && { institution: institutions.get(source.sourceKey) }),
+          ...(!unknownColumn && classifications?.has(m04OriginKey(origin)) && { classification: classifications.get(m04OriginKey(origin)) }),
+          ...(!unknownColumn && accountsAndParties && { accountParty: planM04AccountParty(origin, source.row, sourceProof, documents) }),
         },
         pairKey: sourceProof.pair && m04OriginKey(sourceProof.pair),
         pairHalf: input.financialMoney && table === "conta_corrente" && source.pair

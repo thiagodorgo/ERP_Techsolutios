@@ -213,4 +213,34 @@ test("T-72c/T-72d: o executor A cria a espera M04 distinta da de M14 e repete um
   assert.equal(second.rows_held, 1n);
   assert.deepEqual(await admin.legacyImportIssue.findMany({ where: identity, orderBy: { id: "asc" } }), firstIssues);
   assert.equal(await admin.historicalRecord.count({ where }), 1);
+
+  const malformed = {
+    ...input.m04Projection,
+    rows: { ...input.m04Projection.rows, bancos: [{ sourceKey: "bank-unknown", row: {
+      bc_id: "bank-unknown", bc_descricao: "Banco de ensaio", campo_desconhecido: "dado-sintetico",
+    } }] },
+  };
+  const unknownHolds = () => admin.legacyImportIssue.findMany({
+    where: { ...where, source_table: "m04fin__bancos", reason: "m04_campo_desconhecido", state: "open" },
+  });
+  for (const sourceSnapshot of ["m04-unknown-first", "m04-unknown-replay"]) {
+    await assert.rejects(runner.run({ ...input, sourceSnapshot, m04Projection: malformed }),
+      { message: "legacy_import_blocking_issues_open" });
+    const batch = await admin.legacyImportBatch.findFirstOrThrow({ where: { ...where, source_snapshot: sourceSnapshot } });
+    assert.equal(batch.state, "failed");
+    assert.equal(batch.rows_held, 1n);
+    assert.equal(m04CheckpointOf(batch.checkpoint)?.nextUnitIndex, 1);
+    assert.equal(m04CheckpointOf(batch.checkpoint)?.heldExisting, sourceSnapshot === "m04-unknown-first" ? 0 : 1);
+    const waits = await unknownHolds();
+    assert.equal(waits.length, 1);
+    assert.deepEqual([waits[0]?.issue_code, waits[0]?.severity], ["UNKNOWN_CODE", "blocking"]);
+    const originalBatch = await admin.legacyImportBatch.findFirstOrThrow({
+      where: { ...where, source_snapshot: "m04-unknown-first" },
+    });
+    assert.equal(waits[0]?.import_batch_id, originalBatch.id);
+  }
+  const revisions = await admin.historicalRecord.findMany({ where: { ...where, source_table: "m04fin__bancos" } });
+  assert.equal(revisions.length, 2);
+  assert.equal(revisions.some(({ payload }) => (payload as Record<string, unknown>).bc_descricao === "Banco de ensaio"), true);
+  assert.doesNotMatch(JSON.stringify(revisions), /campo_desconhecido|dado-sintetico/);
 });

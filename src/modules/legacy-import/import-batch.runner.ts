@@ -411,6 +411,11 @@ export class LegacyImportBatchRunner {
         const projected = await project!.call(this.repository, safeInput.tenantId, projection, lease);
         const counters = countersFromBatch(projected);
         reconcileLegacyImportCounters(counters);
+        if (projected.state !== "paused" && m04.units.some((unit) =>
+          unit.some(({ issues }) => issues.some(({ reason }) => reason === "m04_campo_desconhecido"))
+        )) {
+          throw new Error("legacy_import_blocking_issues_open");
+        }
         await heartbeat?.stop();
         return await this.finishBatch(safeInput.tenantId, projected.id, safeInput, {
           ...checkpointFields(projected.checkpoint), nextTableIndex: 0, complete: projected.state !== "paused",
