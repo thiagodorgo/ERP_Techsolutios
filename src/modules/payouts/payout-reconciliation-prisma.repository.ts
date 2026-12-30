@@ -161,6 +161,7 @@ export class RlsPrismaPayoutReconciliationWriter {
 
   async readOfficial(
     reach: PayoutLedgerReach, intentId: string, target: PayoutReconciliationTarget,
+    notice?: TrustedImpoundPayment,
   ): Promise<PayoutReconciliationWriteBody | null> {
     if (target.provider !== "stripe" || target.currency !== "BRL" || target.expectedCents === null) return null;
     const binding = await withTenantRls(this.client, reach.tenantId, async (tx) => {
@@ -172,11 +173,14 @@ export class RlsPrismaPayoutReconciliationWriter {
         take: 2,
       });
       if (!payment || another || payment.refunded_observed_cents > 0n || payment.dispute_id) return null;
+      if (notice && (payment.provider_payment_intent_id !== notice.stripeCharge?.intentId ||
+          payment.external_charge_id !== notice.stripeCharge.chargeId)) return null;
 
       const receipt = await new PrismaPayoutObligationRepository(tx, target.processId).findBySource({
         tenantId: reach.tenantId, channel: "NEW", paymentRef: payment.external_charge_id,
       });
       if (!receipt || receipt.yardId !== target.yardId || !receipt.evidenceRef.startsWith("evt_")) return null;
+      if (notice && receipt.evidenceRef !== notice.externalEventId) return null;
       return { intent, payment, receipt };
     });
     if (!binding) return null;
@@ -218,9 +222,9 @@ export class RlsPrismaPayoutReconciliationWriter {
     const reach = { tenantId };
     const target = await this.findCharge(reach, intentId);
     if (!target || target.provider !== notice.provider || !stripeCharge?.chargeId) return;
-    const official = await this.readOfficial(reach, intentId, target);
-    if (!official || official.state !== "PAID" || official.paymentRef !== stripeCharge.chargeId ||
-        official.evidenceRef !== notice.externalEventId || official.accumulatedCents !== notice.paidCents ||
+    const official = await this.readOfficial(reach, intentId, target, notice);
+    if (!official || official.state !== "PAID" || official.evidenceRef !== notice.externalEventId ||
+        official.accumulatedCents !== notice.paidCents ||
         Date.parse(official.confirmedAt) !== notice.providerPaidAt?.getTime() || official.recipientCredits.length) return;
     return {
       payment: { ...official, tenantId, yardId: target.yardId, channel: "NEW", recipientCredits: [] },

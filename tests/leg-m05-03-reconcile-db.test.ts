@@ -701,6 +701,10 @@ test("T-22 · aviso do provedor e rota de conferência convergem; erro pela rota
     assert.equal(facts?.payment.obligationKey, obligationKey);
     assert.deepEqual(facts?.payment.recipientCredits, []);
     assert.equal(await provider.readPayoutConfirmation({ ...notice, externalEventId: "evt_outro" }), undefined);
+    assert.equal(await provider.readPayoutConfirmation({
+      ...notice, stripeCharge: { ...notice.stripeCharge, intentId: "pi_outra" },
+    }), undefined);
+    assert.deepEqual(calls, [], "um aviso sem vínculo com o recibo é recusado antes da consulta");
     assert.deepEqual(await snapshot(), beforeReplay);
   } finally {
     server.closeAllConnections();
