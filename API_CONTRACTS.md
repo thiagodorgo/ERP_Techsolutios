@@ -884,9 +884,9 @@ Toda OS nasce com um **pátio responsável**: o que atende e responde por ela, m
   - `PATCH /authority-removals/:callId/triage` (`receive`) com `expectedUpdatedAt` (obrigatório) e `ownerName`, `plate`,
     `vehicleModel`, `vehicleColor`, `address`, `city`, `state`, `latitude` + `longitude`, `yardId`, `serviceCatalogId`: ausente
     não mexe, `null` esvazia → `{ data: Detalhe }`.
-  - `POST /authority-removals/:callId/receive` (`receive`) aceita `{ expectedUpdatedAt? }` e responde `{ data: Detalhe }`. O aceite cria a OS na mesma transação quando aplicável.
-  - `POST /authority-removals/:callId/merge` (`receive`) aceita `{ targetCallId, expectedUpdatedAt?, targetExpectedUpdatedAt? }` e responde `{ data: Detalhe }` do destino.
-    - Envie em cada campo de versão opcional o `updatedAt` do detalhe correspondente, em ISO 8601. A comparação ocorre em milissegundos sob a trava. Valor inválido retorna 400. Versão divergente retorna 409 `request_changed` sem escrita nem criação de OS. O alcance continua retornando 404 antes da comparação. No aceite, pedido já recebido retorna 409 `call_already_received` antes da comparação.
+  - `POST /authority-removals/:callId/receive` (`receive`) requer `{ expectedUpdatedAt }` e responde `{ data: Detalhe }`. Ao criar a OS, o aceite exige local por endereço, observação ou par de coordenadas. Se faltar, retorna 422 `triage_incomplete` com `location` em `pendingFields`. A OS nasce na mesma transação do aceite.
+  - `POST /authority-removals/:callId/merge` (`receive`) requer `{ targetCallId, expectedUpdatedAt, targetExpectedUpdatedAt }` e responde `{ data: Detalhe }` do destino.
+    - Envie em cada campo de versão obrigatório o `updatedAt` do detalhe correspondente, em ISO 8601. A comparação ocorre em milissegundos sob a trava. Revisão ausente ou inválida retorna 400. Versão divergente retorna 409 `request_changed` sem escrita nem criação de OS. O alcance continua retornando 404 antes da comparação. No aceite, pedido já recebido retorna 409 `call_already_received` antes da comparação.
   - `GET /authority-units/:unitId/yards` requer `authority_units:read` e alcance ORGANIZATION.
     Retorna `{ data: { unitId, defaultYardId, items: [{ id, name, active, selected }] } }`.
   - `PUT /authority-units/:unitId/yards` requer `authority_units:update` e alcance ORGANIZATION.

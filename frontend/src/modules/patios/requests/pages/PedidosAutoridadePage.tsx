@@ -2,12 +2,14 @@ import { AlertTriangle, BellRing, Inbox, ListChecks, MapPinOff } from "lucide-re
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
-import { DEFAULT_PAGE_SIZE, DenseListPagination, DenseTable, PAGE_SIZE_OPTIONS } from "../../../../components/dense-list";
+import { DEFAULT_PAGE_SIZE, DenseTable, PAGE_SIZE_OPTIONS } from "../../../../components/dense-list";
 import type { DenseColumn } from "../../../../components/dense-list";
-import { KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatusPill } from "../../../../components/patterns";
+import { KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatusPill, TablePager } from "../../../../components/patterns";
 import { Alert, Button, Card, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
+import { useTenantContext } from "../../../../providers/TenantProvider";
 import { FocusChipBar } from "../../processes/components/aparencias/processos.shared";
 import { formatDateTime } from "../../processes/processes.adapter";
 import { RequestDetail } from "../components/RequestDetail";
@@ -84,6 +86,14 @@ const COLUMNS: readonly DenseColumn<RemovalItem>[] = [
 ];
 
 export function PedidosAutoridadePage() {
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
+  // A lista, os detalhes e os rascunhos pertencem à sessão e ao recorte em que foram lidos.
+  const scopeKey = JSON.stringify([session?.user.id, activeContext?.tenantId, activeContext?.branchId, activeContext?.role]);
+  return <PedidosAutoridadeQueue key={scopeKey} />;
+}
+
+function PedidosAutoridadeQueue() {
   const { can } = usePermissions();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [focus, setFocus] = useState<IndicatorKey | null>(null);
@@ -118,16 +128,31 @@ export function PedidosAutoridadePage() {
   const currentPage = Math.min(page, totalPages);
   const start = (currentPage - 1) * pageSize;
   const rows = filtered.slice(start, start + pageSize);
-  const hasFilter = Boolean(focus || status || yardId || from || to);
-  const clearAll = () => {
-    setFocus(null);
-    setStatus("");
+  const hasAdvancedFilter = Boolean(yardId || from || to);
+  const hasFilter = Boolean(focus || status || hasAdvancedFilter);
+  const yardLabel = yardId === NO_YARD ? "Sem pátio" : yards.find(([id]) => id === yardId)?.[1] ?? "Pátio selecionado";
+  const advancedLabel = [yardId ? yardLabel : "", from || to ? "Período de recebimento" : ""].filter(Boolean).join(" · ");
+  const clearAdvanced = () => {
     setYardId("");
     setFrom("");
     setTo("");
   };
+  const clearAll = () => {
+    setFocus(null);
+    setStatus("");
+    clearAdvanced();
+  };
 
-  const header = <PageHeader kicker="PÁTIOS" title="Pedidos das autoridades" subtitle="Remoções pedidas pelos órgãos. Complete o que falta e aceite: a ordem de serviço nasce no aceite." actions={denied ? undefined : <Button type="button" variant="secondary" aria-expanded={filtersOpen} aria-controls="filtros-pedidos" onClick={() => setFiltersOpen((open) => !open)}>Filtrar</Button>} />;
+  const header = (
+    <PageHeader
+      kicker="PÁTIOS"
+      title="Pedidos das autoridades"
+      subtitle="Confira os dados enviados pelos órgãos e complete o que falta para abrir a ordem de serviço."
+      actions={denied ? undefined : (
+        <Button type="button" variant="secondary" aria-expanded={filtersOpen} aria-controls="filtros-pedidos" onClick={() => setFiltersOpen((open) => !open)}>Filtrar</Button>
+      )}
+    />
+  );
 
   if (denied) {
     return (
@@ -174,33 +199,37 @@ export function PedidosAutoridadePage() {
         })}
       </div>
 
-      {filtersOpen ? <div className="pat-filter-card" id="filtros-pedidos">
-        <div className="pat-filter-grid">
-          <div className="pat-filter-field">
-            <label htmlFor="pedidos-patio">Pátio</label>
-            <select id="pedidos-patio" value={yardId} onChange={(event) => setYardId(event.target.value)}>
-              <option value="">Todos</option>
-              <option value={NO_YARD}>Sem pátio</option>
-              {yards.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-            </select>
+      {filtersOpen ? (
+        <div className="pat-filter-card" id="filtros-pedidos">
+          <div className="pat-filter-grid">
+            <div className="pat-filter-field">
+              <label htmlFor="pedidos-patio">Pátio</label>
+              <select id="pedidos-patio" value={yardId} onChange={(event) => setYardId(event.target.value)}>
+                <option value="">Todos</option>
+                <option value={NO_YARD}>Sem pátio</option>
+                {yards.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </select>
+            </div>
+            <div className="pat-filter-field">
+              <label htmlFor="pedidos-de">Recebido de</label>
+              <input id="pedidos-de" type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
+            </div>
+            <div className="pat-filter-field">
+              <label htmlFor="pedidos-ate">Até</label>
+              <input id="pedidos-ate" type="date" value={to} onChange={(event) => setTo(event.target.value)} />
+            </div>
+            <Button type="button" variant="secondary" size="sm" disabled={!hasAdvancedFilter} onClick={clearAdvanced}>Limpar pátio e período</Button>
           </div>
-          <div className="pat-filter-field">
-            <label htmlFor="pedidos-de">Recebido de</label>
-            <input id="pedidos-de" type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
-          </div>
-          <div className="pat-filter-field">
-            <label htmlFor="pedidos-ate">Até</label>
-            <input id="pedidos-ate" type="date" value={to} onChange={(event) => setTo(event.target.value)} />
-          </div>
-          <Button type="button" variant="secondary" size="sm" disabled={!hasFilter} onClick={clearAll}>Limpar filtros</Button>
         </div>
-      </div> : null}
-
+      ) : null}
+      {hasAdvancedFilter ? (
+        <FocusChipBar focus={{ key: "advanced", label: advancedLabel, filters: {} }} onClear={clearAdvanced} />
+      ) : null}
       {focus ? (
         <FocusChipBar focus={{ key: focus, label: INDICATOR_LABELS[focus], filters: {} }} onClear={() => setFocus(null)} />
       ) : null}
 
-      <Card title="Fila de pedidos" action={<span style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 }}>{loading || error ? "—" : `${filtered.length} pedido(s)`}</span>}>
+      <Card title="Fila de pedidos" action={<span style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 }}>{loading || error ? "—" : `${filtered.length} ${filtered.length === 1 ? "pedido" : "pedidos"}`}</span>}>
         <div className="processos-list-tools">
           <div className="pat-filter-field">
             <label htmlFor="pedidos-situacao">Situação</label>
@@ -273,17 +302,15 @@ export function PedidosAutoridadePage() {
                 )}
               />
             </div>
-            <p style={{ margin: "8px 0 0", fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>Clique na linha para ver o detalhe.</p>
-            <DenseListPagination
-              page={currentPage}
+            <TablePager
               pageSize={pageSize}
               pageSizeOptions={PAGE_SIZE_OPTIONS}
-              total={filtered.length}
-              totalPages={totalPages}
-              pageStart={start + 1}
-              pageEnd={start + rows.length}
-              onPageChange={setPage}
-              onPageSizeChange={setPageSize}
+              rangeLabel={`${start + 1}–${start + rows.length} de ${filtered.length}`}
+              canPrev={currentPage > 1}
+              canNext={currentPage < totalPages}
+              onPrev={() => setPage(currentPage - 1)}
+              onNext={() => setPage(currentPage + 1)}
+              onPageSize={setPageSize}
             />
           </>
         ) : null}

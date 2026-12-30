@@ -5,7 +5,7 @@ import test, { after } from "node:test";
 
 import { buildApplicationName, withApplicationName } from "./helpers/pg-barrier.js";
 import {
-  COMPLETO, desmontarMundoTriagem, linha, linhasDa, montarMundoTriagem, noConsole, noPortal, novaCredencial, novaPlaca, novaUnidade, pedir, pessoa, type MundoTriagem,
+  aceitarRevisado, juntarRevisados, COMPLETO, desmontarMundoTriagem, linha, linhasDa, montarMundoTriagem, noConsole, noPortal, novaCredencial, novaPlaca, novaUnidade, pedir, pessoa, type MundoTriagem,
 } from "./helpers/triagem-mundo.js";
 import { gravarAlcance, novaPessoa, type Pessoa } from "./helpers/work-order-yard.js";
 import { requestJson } from "./helpers/auth-identity-fixture.js";
@@ -153,7 +153,7 @@ if (!databaseUrl) {
     assert.deepEqual(de(doP1), ["authority.removal_new_info", "authority.removal_requested"]);
     assert.deepEqual([de(doP2), de(leitor)], [[], []]);
     for (const aviso of avisos) assert.ok(!aviso.texto.includes(COMPLETO.ownerName) && !aviso.texto.includes("Fundamento sintético"));
-    assert.equal((await noConsole(m, m.gestor, "POST", `/${pedido!.id}/receive`)).status, 200);
+    assert.equal((await aceitarRevisado(m, m.gestor, pedido!.id)).status, 200);
     const [ordem] = await m.h.admin.$queryRaw<Array<{ texto: string }>>`SELECT row_to_json(o)::text AS texto FROM work_orders o WHERE id = ${(await linha(m, pedido!.id)).work_order_id}::uuid`;
     assert.ok(!ordem!.texto.includes(COMPLETO.ownerName));
   });
@@ -213,7 +213,7 @@ if (!databaseUrl) {
     const antes = await acompanhar(m, pedido.credential_id, callId);
     assert.equal(antes.status, 200, JSON.stringify(antes.body));
     assert.deepEqual([antes.body.data.status, antes.body.data.statusLabel], [EM_ANALISE, "Pedido recebido, em análise"]);
-    assert.equal((await noConsole(m, m.gestor, "POST", `/${pedido.id}/receive`)).status, 200);
+    assert.equal((await aceitarRevisado(m, m.gestor, pedido.id)).status, 200);
     assert.equal((await acompanhar(m, pedido.credential_id, callId)).body.data.status, EM_ANALISE);
     assert.equal((await acompanhar(m, alheia, callId)).status, 404);
     await despachar(m, (await linha(m, pedido.id)).work_order_id!);
@@ -245,7 +245,7 @@ if (!databaseUrl) {
     return { a, b, terceira, pa: pa!, pb: pb!, placa };
   }
   async function comProcesso(m: MundoTriagem, principal: string): Promise<string> {
-    assert.equal((await noConsole(m, m.gestor, "POST", `/${principal}/receive`)).status, 200);
+    assert.equal((await aceitarRevisado(m, m.gestor, principal)).status, 200);
     const os = (await linha(m, principal)).work_order_id;
     const [processo] = await m.h.admin.$queryRaw<Array<{ id: string }>>`
       INSERT INTO impound_processes (tenant_id, profile_id, service_order_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at)
@@ -258,7 +258,7 @@ if (!databaseUrl) {
     const m = await mundo();
     const { a, b, terceira, pa, pb } = await doisOrgaos(m);
     for (const [c, p] of [[a, pa], [b, pb]] as const) assert.equal((await acompanhar(m, c, p.photo_target_ref)).body.data.status, EM_ANALISE);
-    assert.equal((await noConsole(m, m.gestor, "POST", `/${pa.id}/receive`)).status, 200);
+    assert.equal((await aceitarRevisado(m, m.gestor, pa.id)).status, 200);
     await despachar(m, (await linha(m, pa.id)).work_order_id!);
     const [doA, doB] = [await acompanhar(m, a, pa.photo_target_ref), await acompanhar(m, b, pb.photo_target_ref)];
     assert.deepEqual([doA.status, doB.status, doB.body.data.status], [200, 200, doA.body.data.status]);
@@ -291,7 +291,7 @@ if (!databaseUrl) {
     const m = await mundo();
     const { a, b, pa, pb, placa } = await doisOrgaos(m);
     const destino = await entrar(m, m.unidade, { plate: undefined });
-    const juntar = () => noConsole(m, m.gestor, "POST", `/${pa.id}/merge`, { targetCallId: destino.id });
+    const juntar = () => juntarRevisados(m, m.gestor, pa.id, destino.id);
     const recusado = await juntar();
     assert.deepEqual([recusado.status, recusado.body.error?.reason], [422, "merge_plate_mismatch"], "placa da origem precisa ser nula ou a do destino");
     await noConsole(m, m.gestor, "PATCH", `/${pa.id}/triage`, { expectedUpdatedAt: (await linha(m, pa.id)).updated_at.toISOString(), plate: null });

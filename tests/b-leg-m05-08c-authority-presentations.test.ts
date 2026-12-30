@@ -120,14 +120,16 @@ test("M05-08c T-C01: portal filtra situação e pagina só apresentações da ju
   assert.equal((await ctx.get("?state=NOTIFIED")).json().data.total, 0);
 });
 
-test("T-08C-LIMITE: lista e detalhe respeitam o instante exato do prazo", async t => {
+test("T-08C-LIMITE: lista e detalhe vencem na virada do dia em São Paulo", async t => {
   const ctx = await setup(t);
   const dueAt = new Date("2026-12-26T12:00:00Z");
   const row = await ctx.seed(ctx.rootId, dueAt);
   const path = `/${row.processId}/${row.id}`;
   for (const [instant, state, overdue] of [
     [dueAt, "OPEN", false],
-    [new Date(dueAt.getTime() + 1), "OVERDUE", true],
+    [new Date(dueAt.getTime() + 1), "OPEN", false],
+    [new Date("2026-12-27T02:59:59.999Z"), "OPEN", false],
+    [new Date("2026-12-27T03:00:00.000Z"), "OVERDUE", true],
   ] as const) {
     ctx.setNow(instant);
     const list = (await ctx.get()).json().data;
@@ -251,4 +253,18 @@ test("M05-08b T-E14-04: aviso versionado sem comprovante, emissão vinculada e b
     kind: "VOIDED", occurredAt: null, actorId: null, reason: null, proofId: null,
     originLabel: "importado do sistema antigo",
   }]);
+});
+
+test("P-1236: prazo de reapresentação vence depois do dia de São Paulo", async t => {
+  const ctx = await setup(t);
+  const pedido = await ctx.seed(ctx.rootId, new Date("2026-12-27T01:00:00Z"));
+  ctx.setNow(new Date("2026-12-27T02:00:00Z"));
+  const noDia = await ctx.get();
+  assert.equal(noDia.status, 200);
+  const item = noDia.json().data.items.find((row: { presentationId: string }) => row.presentationId === pedido.id);
+  assert.deepEqual([item.state, item.overdue], ["OPEN", false]);
+  ctx.setNow(new Date("2026-12-27T03:00:00Z"));
+  const noDiaSeguinte = await ctx.get();
+  const vencido = noDiaSeguinte.json().data.items.find((row: { presentationId: string }) => row.presentationId === pedido.id);
+  assert.deepEqual([vencido.state, vencido.overdue], ["OVERDUE", true]);
 });

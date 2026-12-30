@@ -23,6 +23,6 @@ test("triagem recusa retirar pátio de quem não tem empresa inteira sem escreve
   };
   const client = { $transaction: async (work: (value: typeof tx) => Promise<unknown>) => work(tx) } as unknown as PrismaClient;
   const service = new AuthorityRemovalTriageService(client);
-  await assert.rejects(service.triage({ tenantId: "org", userId: "operador", canReceive: true, canReadPersonal: false }, "pedido", { expectedUpdatedAt: now, yardId: null }), (e: any) => e.statusCode === 403 && Boolean(e.reason));
+  await assert.rejects(service.triage({ tenantId: "org", userId: "operador", canReceive: true, canReadPersonal: false }, "pedido", { expectedUpdatedAt: now, yardId: null }, async () => undefined), (e: any) => e.statusCode === 403 && Boolean(e.reason));
   assert.deepEqual(writes, []);
 });

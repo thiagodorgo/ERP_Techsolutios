@@ -1877,7 +1877,8 @@ export class ImpoundService {
       for (const key of [snake, camel]) {
         if (Object.prototype.hasOwnProperty.call(body, key)) {
           const value = body[key];
-          if (typeof value !== "string" || value.replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").trim() === "") {
+          const visible = typeof value === "string" ? value.replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").trim() : "";
+          if (!visible || (snake === "vehicle_plate" && !normalizePlateKey(visible))) {
             throw new ImpoundError(422, "IMPOUND_INVALID", "creation_requirement_missing", "Informe o proprietário, a placa, o modelo e a cor do veículo.", snake, { missing: [snake] });
           }
         }

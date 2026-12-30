@@ -305,6 +305,17 @@ test("edicao recebida recusa apagar os quatro criterios", async () => {
   for (const field of ["owner_name", "vehicle_plate", "vehicle_model", "vehicle_color", "ownerName", "vehiclePlate", "vehicleModel", "vehicleColor"]) {
     await assert.rejects(() => service.update(actor, process.id, { [field]: null }), (error: unknown) => error instanceof ImpoundError && error.reason === "creation_requirement_missing", field);
   }
+  for (const field of ["vehicle_plate", "vehiclePlate"]) {
+    const result = await service.update(actor, process.id, { [field]: "---" }).then(
+      (updated) => ({ storedPlate: updated.vehiclePlate ?? null }),
+      (error: unknown) => {
+        if (!(error instanceof ImpoundError)) throw error;
+        return { status: error.statusCode, reason: error.reason, field: error.field };
+      },
+    );
+    assert.deepEqual(result, { status: 422, reason: "creation_requirement_missing", field: "vehicle_plate" }, field);
+  }
+  assert.equal((await service.get(actor, process.id)).vehiclePlate, "ABC1D23");
 });
 
 test("preentrada rejeita invisiveis, registra motivo e aceita reenvio idempotente", async () => {

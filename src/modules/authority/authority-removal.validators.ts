@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { normalizePlateKey } from "../portal-shared/index.js";
+import { isRemovalTextBlank } from "./authority-removal-text.js";
 import { AuthorityPortalBadRequestError } from "./authority-portal.validators.js";
 
 // Ω5P PR-18b — leitor do corpo de POST /portal/v1/authority/removals. O pedido do policial NUNCA é recusado pelo conteúdo
@@ -84,6 +85,11 @@ function readText(value: unknown, max: number): string | undefined {
   return text.length === 0 || text.length > max ? undefined : text;
 }
 
+function readTriageText(value: unknown, max: number): string | undefined {
+  const text = readText(value, max);
+  return isRemovalTextBlank(text) ? undefined : text;
+}
+
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 }
@@ -99,9 +105,9 @@ function readCoordinates(lat: unknown, lng: unknown): { readonly latitude: numbe
 // (location_note é TEXT, sem corte) e `address` + `latitude`/`longitude` vão para as colunas próprias.
 function readLocation(body: Record<string, unknown>): Pick<RemovalRequestBody, "address" | "latitude" | "longitude" | "locationNote"> {
   const record = asRecord(body.location);
-  const written = readText(record ? record.address : body.location, LOCATION_MAX);
+  const written = readTriageText(record ? record.address : body.location, LOCATION_MAX);
   const coordinates = record ? readCoordinates(record.lat ?? record.latitude, record.lng ?? record.longitude) : undefined;
-  const free = readText(body.freeText, LOCATION_MAX);
+  const free = readTriageText(body.freeText, LOCATION_MAX);
   const note = [
     written,
     coordinates ? `(${coordinates.latitude.toFixed(5)}, ${coordinates.longitude.toFixed(5)})` : undefined,
@@ -129,7 +135,7 @@ function readVehicle(vehicle: Record<string, unknown> | undefined): VehicleDetai
   if (!vehicle) return undefined;
   const kind = readText(vehicle.kind, VEHICLE_KIND_MAX);
   const make = readText(vehicle.make, VEHICLE_MAKE_MAX);
-  const model = readText(vehicle.model, VEHICLE_MODEL_MAX);
+  const model = readTriageText(vehicle.model, VEHICLE_MODEL_MAX);
   const note = readText(vehicle.note, VEHICLE_NOTE_MAX);
   if (kind === undefined && make === undefined && model === undefined && note === undefined) return undefined;
   return { kind, make, model, note };
@@ -176,7 +182,7 @@ export function parseRemovalRequest(input: unknown): RemovalRequestBody {
   const vehicle = asRecord(body.vehicle);
   return {
     plate: readRemovalPlate(body.plate), // TRI:m-01
-    ownerName: readText(body.ownerName, OWNER_NAME_MAX),
+    ownerName: readTriageText(body.ownerName, OWNER_NAME_MAX),
     legalBasis: readText(body.legalBasis ?? body.reason, LEGAL_BASIS_MAX), // legalBasis OU reason (fundamento do art.14)
     ...readLocation(body),
     towType: readText(body.towType, TOW_TYPE_MAX),
@@ -185,8 +191,8 @@ export function parseRemovalRequest(input: unknown): RemovalRequestBody {
     state: readState(body.state),
     vehicleQuantity: readQuantity(body.quantity),
     vehicleDetail: readVehicle(vehicle),
-    vehicleModel: readText(vehicle?.model, VEHICLE_MODEL_MAX),
-    vehicleColor: readText(vehicle?.color, VEHICLE_COLOR_MAX),
+    vehicleModel: readTriageText(vehicle?.model, VEHICLE_MODEL_MAX),
+    vehicleColor: readTriageText(vehicle?.color, VEHICLE_COLOR_MAX),
     clientActionId: readText(body.clientActionId, CLIENT_ACTION_ID_MAX),
     ...(typeof body.yardId === "string" && YARD_UUID.test(body.yardId) ? { requestedLinkedYardId: body.yardId.toLowerCase() } : {}),
     rawInput: readRawInput(body),
