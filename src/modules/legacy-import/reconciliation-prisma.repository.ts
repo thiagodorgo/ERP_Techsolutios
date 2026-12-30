@@ -9,7 +9,7 @@ import {
   type LegacyBatchReconciliationRows,
   type LegacyReconciliationRepository,
 } from "./reconciliation.repository.js";
-import { LEGACY_RECONCILIATION_M04_VERSION, type PersistableLegacyReconciliationReport } from "./reconciliation.types.js";
+import { LEGACY_RECONCILIATION_M04_VERSION, type LegacyReconciliationReport, type PersistableLegacyReconciliationReport } from "./reconciliation.types.js";
 import { m04CheckpointOf } from "./importers/m04.import.js";
 import type { LegacyGeographyProjection } from "./importers/geographic.js";
 import { compareLegacyGeographicProjection, type PersistedGeographicState } from "./importers/geographic.import.js";

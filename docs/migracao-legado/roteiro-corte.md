@@ -114,11 +114,15 @@ O comando lê do banco as pendências, a paridade do acervo e a conciliação da
 avaliação. Dinheiro e fiscal da conciliação saem do registro `reconciliation`, recalculados; o parecer `financial` é
 registro humano. `identity.batch_ref` precisa ser o identificador do lote.
 
-### Rotas novas no mapa da virada
+### Mapa das rotas, tarefas e envios
 
-O censo `T-X7-MAPA` recusa rota, tarefa ou envio sem classificação. O motivo de cada entrada acrescentada fica em
-`tests/fixtures/legacy-cutover-boundary-reasons.json`. Fora da trava ficam só a leitura da volta corrente, que acompanha a
-virada, e as rotas de plataforma dos confirmadores de troca de provedor.
+`tests/fixtures/legacy-cutover-boundaries.json` tem uma linha por rota, tarefa ou envio do código, cada uma com o motivo.
+O censo `T-X7-MAPA` recusa entrada nova sem linha, linha sem código correspondente, motivo ausente e entrada repetida. O mapa
+diz qual proteção se espera; quem prova a proteção são os testes de cada borda.
+
+Ficam fora da trava central: acesso e identidade, avisos de provedor (que param na caixa durável), consultas dos portais,
+tarefas sem organização, o recebimento de posição do rastreador e as rotas de plataforma. Durante a virada, não use as rotas
+de plataforma que gravam e desligue o encaminhamento do rastreador.
 
 **Lacuna conhecida:** a plataforma ainda consegue designar ou revogar um confirmador com a organização congelada. A carga
 não usa essa tabela, mas quem conduz a virada deve evitar o ato nesse período.
