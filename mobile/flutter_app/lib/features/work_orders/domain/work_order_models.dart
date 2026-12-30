@@ -501,6 +501,7 @@ class WorkOrderEvidence {
     this.uploadedAt,
     this.uploadErrorCode,
     this.localBlobRef,
+    this.caption,
   });
 
   final String localId;
@@ -518,6 +519,7 @@ class WorkOrderEvidence {
   final DateTime? uploadedAt;
   final String? uploadErrorCode;
   final String? localBlobRef;
+  final String? caption;
 
   /// Uma referência local ainda necessária para enviar a foto retém a OS.
   bool get hasPendingPhoto =>
@@ -543,6 +545,7 @@ class WorkOrderEvidence {
     DateTime? uploadedAt,
     String? uploadErrorCode,
     String? localBlobRef,
+    String? caption,
     bool clearServerId = false,
     bool clearChecksum = false,
     bool clearUploadedAt = false,
@@ -566,6 +569,7 @@ class WorkOrderEvidence {
       uploadErrorCode: clearUploadErrorCode
           ? null
           : (uploadErrorCode ?? this.uploadErrorCode),
+      caption: caption ?? this.caption,
       localBlobRef: clearLocalBlobRef
           ? null
           : (localBlobRef ?? this.localBlobRef),

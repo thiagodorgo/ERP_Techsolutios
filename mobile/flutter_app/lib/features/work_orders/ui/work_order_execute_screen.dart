@@ -7,7 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/bootstrap/app_entry_provider.dart';
 import '../../../core/bootstrap/bootstrap_repository.dart';
 import '../../../core/bootstrap/bootstrap_session.dart';
-import '../../../core/evidence/evidence_picker.dart';
+import 'work_order_evidence_screen.dart';
 import '../../../core/location/gps_service.dart';
 import '../../../core/network/api_error.dart';
 import '../../../core/network/connectivity_repository.dart';
@@ -82,7 +82,6 @@ class _ExecData {
   const _ExecData({
     required this.wo,
     required this.runs,
-    required this.evidences,
     this.schemas = const {},
     this.queuedRunIds = const {},
     this.refresh = _Refresh.done,
@@ -91,7 +90,6 @@ class _ExecData {
 
   final WorkOrder wo;
   final List<MobileChecklistRun> runs;
-  final List<WorkOrderEvidence> evidences;
 
   /// C3-F1 — os modelos em cache no aparelho, por checklistId: o nome e os
   /// campos obrigatórios do subtítulo de cada cartão.
@@ -252,7 +250,6 @@ class _WorkOrderExecuteScreenState
     final runs = wo.checklistId != null
         ? await clRepo.getRunsForWorkOrder(widget.workOrderId)
         : <MobileChecklistRun>[];
-    final evidences = await woRepo.loadEvidence(widget.workOrderId);
     final schemas = <String, MobileChecklistSchema>{};
     var queued = const <String>{};
     if (towWithChecklist) {
@@ -275,7 +272,6 @@ class _WorkOrderExecuteScreenState
       wo: wo,
       collectionDamages: damages,
       runs: runs,
-      evidences: evidences,
       schemas: schemas,
       queuedRunIds: queued,
       refresh: towWithChecklist ? _refresh : _Refresh.done,
@@ -414,43 +410,6 @@ class _WorkOrderExecuteScreenState
     }
   }
 
-  Future<void> _attachEvidence(WorkOrderRepository woRepo) async {
-    if (!mounted) return;
-    final source = await showEvidenceSourcePicker(context);
-    if (source == null || !mounted) return;
-    final picker = ref.read(evidencePickerProvider);
-    final EvidencePickerResult? result;
-    try {
-      result = await picker.pickImage(source);
-    } on EvidenceTooLargeException {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text(kEvidenceTooLargeMessage)));
-      }
-      return;
-    }
-    if (result == null || !mounted) return;
-    try {
-      await woRepo.attachEvidence(
-        workOrderLocalId: widget.workOrderId,
-        fileName: result.fileName,
-        mimeType: result.mimeType,
-        sizeBytes: result.sizeBytes,
-        captureSource: result.captureSource.name,
-        checksum: result.sha256,
-        bytes: result.bytes,
-      );
-      setState(() => _dataFuture = null);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Erro ao registrar evidência: $e')),
-        );
-      }
-    }
-  }
-
   /// F5 — com a liberação da pré-entrada o guincheiro a preenche na conclusão;
   /// sem ela, conclui como hoje.
   Future<void> _concluir(
@@ -514,9 +473,8 @@ class _WorkOrderExecuteScreenState
           .updateStatus(wo.localId, next, lastDigits: lastDigits);
     } on StateError catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(e.message.toString())));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.message.toString())));
     } finally {
       if (mounted) {
         setState(() {
@@ -664,7 +622,7 @@ class _WorkOrderExecuteScreenState
 
     // B-SAN3-16 (CRIT5-04) — pedir aprovação exige `work_orders:update`, a mesma permissão da tela de pedido e do lote no
     // servidor. Sem ela o botão some (nunca um 2º "Ação não permitida" nesta tela).
-    final canApprovalRequest = session == null
+    final canUpdateWorkOrder = session == null
         ? false
         : const PermissionResolver().has(
             session.permissions,
@@ -683,8 +641,7 @@ class _WorkOrderExecuteScreenState
             const Expanded(
               child: PermissionBlockedState(
                 title: 'Ação não permitida',
-                message:
-                    'Seu perfil não tem permissão para alterar o status desta OS. Fale com o administrador da sua organização.',
+                message: 'Seu perfil não tem permissão para alterar o status desta OS. Fale com o administrador da sua organização.',
               ),
             ),
           ],
@@ -781,8 +738,7 @@ class _WorkOrderExecuteScreenState
                         data.hasQueuedTowRuns)
                       const SyncStatusBanner(
                         status: SyncStatus.pending,
-                        message:
-                            'Alterações locais aguardando sincronização com o servidor.',
+                        message: 'Alterações locais aguardando sincronização com o servidor.',
                       ),
                     if (data.isTow && MobileGates.towIntake.permite(session))
                       _TowSendBanner(wo: wo),
@@ -921,7 +877,7 @@ class _WorkOrderExecuteScreenState
                               onPressed: () => _doTransition(woRepo, wo, next),
                             ),
                           ),
-                        if (canApprovalRequest &&
+                        if (canUpdateWorkOrder &&
                             allTransitions.contains(
                               WorkOrderStatus.pendingApproval,
                             ))
@@ -952,17 +908,17 @@ class _WorkOrderExecuteScreenState
                               title: Text(
                                 _lockTitle(data),
                                 style: TextStyle(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onErrorContainer,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onErrorContainer,
                                 ),
                               ),
                               subtitle: Text(
                                 _lockMessage(data),
                                 style: TextStyle(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onErrorContainer,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onErrorContainer,
                                 ),
                               ),
                             ),
@@ -1031,10 +987,21 @@ class _WorkOrderExecuteScreenState
                       style: Theme.of(context).textTheme.titleSmall,
                     ),
                     const SizedBox(height: 8),
-                    _EvidenceSection(
-                      evidences: data.evidences,
-                      isLoading: _isLoading,
-                      onAdd: () => _attachEvidence(woRepo),
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) => WorkOrderEvidenceScreen(
+                            workOrderId: widget.workOrderId,
+                            code: data.wo.code,
+                          ),
+                        ),
+                      ),
+                      icon: const Icon(Icons.attach_file),
+                      label: Text(
+                        canUpdateWorkOrder
+                            ? 'Registrar evidência'
+                            : 'Ver evidências',
+                      ),
                     ),
                   ],
                 ),
@@ -1175,8 +1142,7 @@ class _RotaPatioCard extends ConsumerWidget {
               ] else if (chegada.status != SyncStatus.synced) ...[
                 const SyncStatusBanner(
                   status: SyncStatus.pending,
-                  message:
-                      'Alterações locais aguardando sincronização com o servidor.',
+                  message: 'Alterações locais aguardando sincronização com o servidor.',
                 ),
                 const SizedBox(height: 12),
               ],
@@ -1264,13 +1230,11 @@ class _TowSendBanner extends ConsumerWidget {
         ),
         TowSend.descartada => const SyncStatusBanner(
           status: SyncStatus.failed,
-          message:
-              'A pré-entrada não foi enviada porque foi descartada. Abra a conclusão.',
+          message: 'A pré-entrada não foi enviada porque foi descartada. Abra a conclusão.',
         ),
         TowSend.gestor => const SyncStatusBanner(
           status: SyncStatus.failed,
-          message:
-              'A pré-entrada não foi enviada porque foi mantida a versão do gestor. Abra a conclusão.',
+          message: 'A pré-entrada não foi enviada porque foi mantida a versão do gestor. Abra a conclusão.',
         ),
         TowSend.indisponivel => const SizedBox.shrink(),
         TowSend.enviada => const SyncStatusBanner(
@@ -1708,133 +1672,3 @@ class _TransitionButton extends StatelessWidget {
 // ---------------------------------------------------------------------------
 // Evidence section
 // ---------------------------------------------------------------------------
-
-class _EvidenceSection extends StatelessWidget {
-  const _EvidenceSection({
-    required this.evidences,
-    required this.isLoading,
-    required this.onAdd,
-  });
-
-  final List<WorkOrderEvidence> evidences;
-  final bool isLoading;
-  final VoidCallback onAdd;
-
-  // Mapeia o estado real da evidência para o pill/faixa semânticos do
-  // protótipo (evidencias.png): Armazenado verde, Pendente sync âmbar,
-  // Salvo no aparelho azul, Falha/Conflito vermelho.
-  (String, PillTone, Color) _stateFor(WorkOrderEvidence e, PsCores c) {
-    if (e.uploadStatus == SyncStatus.synced) {
-      return ('Armazenado', PillTone.done, c.sucesso);
-    }
-    return switch (e.syncStatus) {
-      SyncStatus.synced => ('Enviando', PillTone.purple, c.pendente),
-      SyncStatus.failed => ('Falha no envio', PillTone.danger, c.erro),
-      SyncStatus.conflict => ('Conflito', PillTone.danger, c.erro),
-      SyncStatus.local => ('Salvo no aparelho', PillTone.info, c.informacao),
-      _ => ('Pendente sync', PillTone.scheduled, c.atencao),
-    };
-  }
-
-  String _sizeLabel(int bytes) {
-    if (bytes >= 1024 * 1024) {
-      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-    }
-    if (bytes >= 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
-    return '$bytes B';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final e in evidences)
-          Builder(
-            builder: (context) {
-              final (label, tone, accent) = _stateFor(e, context.psCores);
-              return Container(
-                margin: const EdgeInsets.only(bottom: 8),
-                decoration: BoxDecoration(
-                  color: context.psCores.superficie,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: context.psCores.borda),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Container(width: 4, color: accent),
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 36,
-                                height: 36,
-                                decoration: BoxDecoration(
-                                  color: context.psCores.superficie2,
-                                  shape: BoxShape.circle,
-                                ),
-                                child: Icon(
-                                  e.captureSource == 'camera'
-                                      ? Icons.camera_alt_outlined
-                                      : Icons.photo_library_outlined,
-                                  size: 17,
-                                  color: context.psCores.textoMudo,
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      e.fileName,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: PsLetra.rotulo,
-                                        fontWeight: FontWeight.w700,
-                                        color: context.psCores.texto,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      '${e.captureSource == 'camera' ? 'Câmera' : 'Galeria'}'
-                                      ' · ${_sizeLabel(e.sizeBytes)}',
-                                      style: TextStyle(
-                                        fontSize: PsLetra.legenda,
-                                        color: context.psCores.textoMudo,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              MobilePill(label: label, tone: tone),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-        if (evidences.isNotEmpty) const SizedBox(height: 8),
-        SizedBox(
-          width: double.infinity,
-          child: OutlinedButton.icon(
-            onPressed: isLoading ? null : onAdd,
-            icon: const Icon(Icons.camera_alt_outlined),
-            label: const Text('Registrar evidência'),
-          ),
-        ),
-      ],
-    );
-  }
-}

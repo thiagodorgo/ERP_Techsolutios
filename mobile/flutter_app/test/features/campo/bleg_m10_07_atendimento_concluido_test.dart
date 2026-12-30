@@ -1,5 +1,5 @@
 import 'package:erp_techsolutions_mobile/features/campo/ui/atendimento_concluido_tela.dart';
-import 'package:erp_techsolutions_mobile/features/campo/ui/campo_kit.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/campo_kit.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'campo_test_support.dart';

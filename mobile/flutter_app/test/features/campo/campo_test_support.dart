@@ -1,5 +1,5 @@
 import 'package:erp_techsolutions_mobile/features/campo/domain/campo_os.dart';
-import 'package:erp_techsolutions_mobile/features/campo/ui/campo_kit.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/campo_kit.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';

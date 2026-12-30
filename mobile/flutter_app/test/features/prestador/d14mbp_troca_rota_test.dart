@@ -20,7 +20,7 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_stalled_resolver.dart';
 import 'package:erp_techsolutions_mobile/features/campo/ui/materiais_usados_tela.dart';
 import 'package:erp_techsolutions_mobile/features/campo/ui/atendimento_concluido_tela.dart';
-import 'package:erp_techsolutions_mobile/features/campo/ui/campo_kit.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/campo_kit.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/data/prestador_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/data/prestador_repository.dart';
 import 'package:erp_techsolutions_mobile/features/prestador/domain/prestador_models.dart';

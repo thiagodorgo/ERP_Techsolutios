@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
 
@@ -17,13 +18,42 @@ class SignatureImage {
     if (strokes.isEmpty) return Uint8List(0);
     final recorder = PictureRecorder();
     final canvas = Canvas(recorder);
-    canvas.drawRect(
-      Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
-      Paint()..color = const Color(0xFFFFFFFF),
-    );
+    final imageRect = Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble());
+    canvas.drawRect(imageRect, Paint()..color = const Color(0xFFFFFFFF));
+
+    const strokeWidth = 2.5;
+    final first = strokes.first.first;
+    final bounds = strokes
+        .expand((stroke) => stroke)
+        .fold(
+          Rect.fromPoints(first, first),
+          (bounds, point) =>
+              bounds.expandToInclude(Rect.fromPoints(point, point)),
+        );
+    final margin = math.min(strokeWidth / 2, math.min(width, height) / 4);
+    final drawable = imageRect.deflate(margin);
+    // O quadro de captura acompanha o tamanho do aparelho. Preserve a
+    // escala e a posição originais quando a tinta já cabe na imagem.
+    if (bounds.left < drawable.left ||
+        bounds.top < drawable.top ||
+        bounds.right > drawable.right ||
+        bounds.bottom > drawable.bottom) {
+      final scale = math.min(
+        1.0,
+        math.min(
+          drawable.width / bounds.width,
+          drawable.height / bounds.height,
+        ),
+      );
+      canvas
+        ..translate(drawable.center.dx, drawable.center.dy)
+        ..scale(scale)
+        ..translate(-bounds.center.dx, -bounds.center.dy);
+    }
+
     final ink = Paint()
       ..color = const Color(0xFF111827)
-      ..strokeWidth = 2.5
+      ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
     for (final stroke in strokes) {

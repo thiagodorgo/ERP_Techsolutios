@@ -19,7 +19,7 @@ class AppDatabase extends GeneratedDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 28;
+  int get schemaVersion => 30;
 
   @override
   Iterable<TableInfo<Table, dynamic>> get allTables => const [];
@@ -54,6 +54,7 @@ class AppDatabase extends GeneratedDatabase {
       await m.database.customStatement(_kYardEntryPhotoPlans); // onCreate
       await m.database.customStatement(_kYardReceptionDrafts);
       await m.database.customStatement(_kRepairPhotoDrafts);
+      await m.database.customStatement(_kLocalFormDrafts);
     },
     onUpgrade: (m, from, to) async {
       if (from < 2) {
@@ -375,6 +376,25 @@ class AppDatabase extends GeneratedDatabase {
           () => m.database.customStatement(_kRepairPhotoDrafts),
         );
       }
+      if (from < 29) {
+        await m.database.transaction(() async {
+          final columns = await m.database
+              .customSelect('PRAGMA table_info(work_order_evidence)')
+              .get();
+          if (!columns.any(
+            (column) => column.read<String>('name') == 'caption',
+          )) {
+            await m.database.customStatement(
+              'ALTER TABLE work_order_evidence ADD COLUMN caption TEXT',
+            );
+          }
+        });
+      }
+      if (from < 30) {
+        await m.database.transaction(
+          () => m.database.customStatement(_kLocalFormDrafts),
+        );
+      }
     },
   );
 
@@ -385,6 +405,18 @@ class AppDatabase extends GeneratedDatabase {
 
   static AppDatabase openInMemory() => AppDatabase(NativeDatabase.memory());
 }
+
+const _kLocalFormDrafts = '''
+CREATE TABLE IF NOT EXISTS local_form_drafts (
+  tenant_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  form TEXT NOT NULL,
+  record_id TEXT NOT NULL,
+  field_id TEXT NOT NULL,
+  values_json TEXT NOT NULL,
+  PRIMARY KEY (tenant_id, user_id, form, record_id, field_id)
+)
+''';
 
 const _kExpenseDamageDraft = '''
 CREATE TABLE IF NOT EXISTS expense_damage_draft (
@@ -619,7 +651,8 @@ CREATE TABLE IF NOT EXISTS work_order_evidence (
   created_at INTEGER NOT NULL,
   uploaded_at INTEGER,
   upload_error_code TEXT,
-  local_blob_ref TEXT
+  local_blob_ref TEXT,
+  caption TEXT
 )''';
 
 const _kChecklistTemplates = '''
