@@ -109,7 +109,7 @@ function dubles(arquivo) {
 }
 
 /** Resposta da API dublada: (rota, caminho) -> corpo. */
-function montarApi() {
+export function montarApi() {
   const valor = dubles("cltelacadvalor.smoke.test.tsx");
   const money = dubles("b-leg-m13-01-financial-print.test.tsx");
   const a = dubles("padrao-ondas-onda1a.smoke.test.tsx");
@@ -183,7 +183,33 @@ function montarApi() {
         if (caminho === "/parties/merges") return data([{ event: { id: "ev-1", reason: "Conferido com a pessoa", movedRoles: 1, createdAt: AT }, target: um1, merged: um2 }]);
         return data({});
       }
-      case "customers": return data(id ? um(a.CUSTOMERS, id) : lista(a.CUSTOMERS));
+      case "customers": {
+        if (id) return data(um(a.CUSTOMERS, id));
+        const term = query.get("search")?.trim().toLocaleLowerCase("pt-BR") ?? "";
+        const rows = a.CUSTOMERS.filter((item) => (!query.has("id") || item.id === query.get("id"))
+          && (!query.has("is_active") || item.isActive === (query.get("is_active") === "true"))
+          && (!query.has("without_document") || !item.document)
+          && (!query.has("without_phone") || !item.phone)
+          && (!query.has("city") || item.city === query.get("city"))
+          && (!query.has("state") || item.state === query.get("state"))
+          && (!term || [item.name, item.document].some((value) => value?.toLocaleLowerCase("pt-BR").includes(term))));
+        const locations = new Map();
+        for (const item of rows) {
+          const key = JSON.stringify([item.city, item.state]);
+          const previous = locations.get(key);
+          locations.set(key, { city: item.city, state: item.state, count: (previous?.count ?? 0) + 1 });
+        }
+        const limit = Number(query.get("limit") ?? 100);
+        const offset = Number(query.get("offset") ?? 0);
+        const summary = query.has("summary") ? {
+          active: rows.filter((item) => item.isActive).length,
+          inactive: rows.filter((item) => !item.isActive).length,
+          noDocument: rows.filter((item) => !item.document).length,
+          noPhone: rows.filter((item) => !item.phone).length,
+          locations: [...locations.values()],
+        } : undefined;
+        return data({ items: rows.slice(offset, offset + limit), summary, pagination: { limit, offset, total: rows.length } });
+      }
       case "suppliers": return data(id ? um(a.SUPPLIERS, id) : lista(a.SUPPLIERS));
       case "tags": return { data: ab.TAGS, pagination: lista(ab.TAGS).pagination };
       case "geographic-codes": return { data: ab.CITIES, pagination: lista(ab.CITIES).pagination };
