@@ -83,7 +83,7 @@ export function useNavigationMenu(options: UseNavigationMenuOptions = {}): Navig
         ...emptyMenu,
         items,
         isFallback: false,
-        hasMetadata: !!response.metadata,
+        hasMetadata: Object.keys(response.metadata ?? {}).length > 0,
         governedPaths: response.metadata?.governedPaths ?? [],
         enabledModules: response.metadata?.enabledModules ?? [],
         allowedScreenPermissions: response.metadata?.allowedScreenPermissions ?? [],

@@ -244,4 +244,10 @@ test("T-AC-MENU-VAZIO · a resposta vazia continua sendo a decisão do servidor"
   const probe = await mountMenu(t);
   assert.deepEqual(probe.state().paths, []);
   assert.deepEqual(probe.state().governedPaths, [billingPath]);
+
+  probe.defer();
+  await act(async () => { void probe.controls().menu.refetch(); });
+  await act(async () => probe.pending[0].complete(Response.json({ data: [billingItem], metadata: {} })));
+  assert.equal(probe.controls().menu.hasMetadata, false);
+  assert.equal(probe.state().error, null);
 });
