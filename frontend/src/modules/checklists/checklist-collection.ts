@@ -30,6 +30,7 @@ export function justificationError(reason: string): string | null {
 
 const MESSAGES: Readonly<Record<string, string>> = {
   collection_execution_permission_required: "O seu perfil não preenche coleta nem entrega pela web. Só o Gestor de unidade para cima pode.",
+  collection_start_conflict: "Já existe uma vistoria para este pedido com outros dados. Volte à lista para abri-la.",
   collection_justification_required: "Antes de preencher, informe por que a vistoria não foi feita no local.",
   collection_justification_not_applicable: "Esta vistoria não é de coleta nem de entrega, então não pede justificativa.",
   collection_justification_conflict: "A justificativa desta vistoria já foi registrada com outro texto ou por outra pessoa. A primeira é a que vale.",

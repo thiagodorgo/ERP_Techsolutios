@@ -20,6 +20,8 @@ type Opts = {
   path: string;
   type?: string;
   exception?: boolean;
+  phaseUnidentified?: boolean;
+  reopened?: boolean;
   justification?: typeof JUSTIFICATION | null;
   refuse?: { status: number; reason: string };
 };
@@ -41,7 +43,7 @@ async function montar(opts: Opts) {
     }
     if (url.includes("/comparison")) {
       return json({ data: {
-        run: { id: "r1", templateId: "a1", status: "in_progress", isCollectionException: opts.exception ?? true, role: "collection", collectionJustification: recorded },
+        run: { id: "r1", templateId: "a1", status: "in_progress", isCollectionException: opts.exception ?? true, role: opts.phaseUnidentified ? null : "collection", phaseUnidentified: opts.phaseUnidentified ?? false, reopenedFromRunId: opts.reopened ? "anterior" : null, reopenReason: opts.reopened ? "Foto fora de foco" : null, collectionJustification: recorded },
         answers: [], attachments: [], markers: [], comparison: { status: "in_progress", divergence: false },
       } });
     }
@@ -126,7 +128,9 @@ test("coleta nova: justificativa antes de tudo; curta não grava; depois cria co
   await tela.enviar();
   assert.equal(tela.writes.length, 1);
   assert.match(tela.writes[0]!.line, /POST .*\/mobile\/checklist-runs$/);
-  assert.deepEqual(tela.writes[0]!.body, { checklistId: "a1", answers: [], collectionJustification: "Sem sinal no local" });
+  const { clientActionId, ...creation } = tela.writes[0]!.body;
+  assert.match(String(clientActionId), /^[0-9a-f-]{36}$/);
+  assert.deepEqual(creation, { checklistId: "a1", answers: [], collectionJustification: "Sem sinal no local" });
   assert.equal(tela.dialog(), undefined);
   assert.match(tela.html(), /Feita pela web/);
   assert.match(tela.html(), /Motivo: Sem sinal no local/);
@@ -220,4 +224,29 @@ test("dossiê: o selo aparece na versão feita pela web e só nela", async () =>
   assert.match(html, /Aparelho sem bateria no local/);
   assert.match(html, /29\/12\/2026/);
   assert.doesNotMatch(html, /0000000000aa/);
+});
+
+test("visão legada sem evidência identifica a fase como desconhecida", async () => {
+  const tela = await montar({
+    permissions: SUPERVISOR, path: EXISTENTE, exception: false, phaseUnidentified: true,
+  });
+  try {
+    assert.match(tela.html(), /Fase não identificada/);
+    assert.equal(tela.dialog(), undefined);
+    assert.equal(tela.writes.length, 0);
+  } finally {
+    await tela.fechar();
+  }
+});
+
+test("a correção mostra seu motivo e a versão anterior sem pedir justificativa de novo", async () => {
+  const tela = await montar({ permissions: GESTOR, path: EXISTENTE, reopened: true });
+  try {
+    assert.equal(tela.dialog(), undefined);
+    assert.match(tela.html(), /Motivo da correção: Foto fora de foco/);
+    assert.match(tela.html(), /\/operations\/checklists\/vistoria\/anterior/);
+    assert.equal(tela.writes.length, 0);
+  } finally {
+    await tela.fechar();
+  }
 });
