@@ -308,6 +308,7 @@ test("T-04 · CA-04: a fila de coleta sobrevive à reatribuição e ao reinício
     const tenant = { tenant_id: tenantId };
     await h.admin.tenant.update({ where: { id: tenantId }, data: { modules: [...TODOS_OS_MODULOS] } });
     const { yardId } = await garantirPatioDaOs(h.admin, tenantId);
+    const administrador = await novaPessoa(h, tenantId, "tenant_admin", "empresa");
     const gestor = await novaPessoa(h, tenantId, "manager", "empresa");
     const legado = await novaPessoa(h, tenantId, "field_technician", "empresa");
     const misto = await novaPessoa(h, tenantId, "technician", "empresa");
@@ -322,7 +323,7 @@ test("T-04 · CA-04: a fila de coleta sobrevive à reatribuição e ao reinício
       assert.equal(response.status, status, `${method} ${route}: ${JSON.stringify(response.body)}`);
       return response.body.data;
     };
-    const model = await call(gestor.headers, "POST", "/tenant/checklists", 201, {
+    const model = await call(administrador.headers, "POST", "/tenant/checklists", 201, {
       name: `Coleta na fila ${suffix()}`, type: "towing_collection", schema: {},
       components: [
         { type: "observation", label: "Estado do veículo", required: true },
@@ -330,7 +331,7 @@ test("T-04 · CA-04: a fila de coleta sobrevive à reatribuição e ao reinício
         { type: "photo_upload", label: "Foto da coleta", required: false },
       ],
     });
-    const published = await call(gestor.headers, "POST", `/tenant/checklists/${model.id}/publish`, 200, {
+    const published = await call(administrador.headers, "POST", `/tenant/checklists/${model.id}/publish`, 200, {
       expectedUpdatedAt: model.updatedAt, applicability: regraSemEfeito(),
     });
     const [observation, signatureField, photoField] = published.components as Array<{ id: string }>;
@@ -349,8 +350,9 @@ test("T-04 · CA-04: a fila de coleta sobrevive à reatribuição e ao reinício
       const downloaded = await call(legado.headers, "GET", `${runs}?workOrderId=${os.id}&roleAware=1`, 200);
       assert.equal(downloaded.length, 1);
       const [run] = downloaded;
-      assert.equal(run.collectionJustification, null);
-      assert.equal(run.isCollectionException, true);
+      const detail = await call(legado.headers, "GET", `${runs}/${run.id}/comparison`, 200);
+      assert.equal(detail.run.collectionJustification, null);
+      assert.equal(detail.run.isCollectionException, true);
       const stored = await h.admin.checklistRun.findUniqueOrThrow({ where: { id: run.id } });
       assert.equal(stored.execution_template_type, "towing_collection");
       assert.equal(stored.collection_justification, null);
