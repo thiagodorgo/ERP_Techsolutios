@@ -12,7 +12,6 @@ import { useProcessCounts } from "../../useProcesses";
 import {
   formatCount,
   IndicatorCard,
-  indicatorColumns,
   LIST_INDICATORS,
   listIndicatorCounts,
   PROCESSOS_SUBTITLE,
@@ -64,30 +63,32 @@ export function ProcessosViewB(props: ProcessosViewProps) {
   const dashboard = usePatiosDashboardSummary();
   const occupancy = dashboard.summary?.occupancy ?? [];
 
+  const indicator = (item: (typeof LIST_INDICATORS)[number]) => (
+    <IndicatorCard
+      key={item.key}
+      focusKey={item.key}
+      label={PROCESS_INDICATOR_LABELS[item.key]}
+      hint={item.hint}
+      icon={item.icon}
+      tone={item.tone}
+      tag={item.tag}
+      value={counts[item.key]}
+      filters={specs[item.key]}
+      focus={focus}
+      onFocus={onFocus}
+    />
+  );
+
   return (
     <div data-aparencia="B">
       <PageHeader kicker="PÁTIOS" title={PROCESSOS_TITLE} subtitle={PROCESSOS_SUBTITLE} actions={headerActions} />
       <SingleDesignNotice screenKey="processos" />
       <ProcessosBanners {...props} />
-      <div className={kpiRowClass(indicatorColumns(6, props))} aria-live="polite">
+      {props.notices}
+      {props.filters}
+      <div className={kpiRowClass(4)} aria-live="polite">
         {props.leadIndicator}
-        {LIST_INDICATORS.map((indicator) => (
-          <IndicatorCard
-            key={indicator.key}
-            focusKey={indicator.key}
-            label={PROCESS_INDICATOR_LABELS[indicator.key]}
-            hint={indicator.hint}
-            icon={indicator.icon}
-            tone={indicator.tone}
-            tag={indicator.tag}
-            value={counts[indicator.key]}
-            filters={specs[indicator.key]}
-            focus={focus}
-            onFocus={onFocus}
-          />
-        ))}
-        <IndicatorCard focusKey="auction" label={PROCESS_INDICATOR_LABELS.auction} hint="prazo de leilão alcançado" icon={Landmark} tone="violet" value={counts.auction} filters={specs.auction} focus={focus} onFocus={onFocus} />
-        {props.extraIndicator}
+        {LIST_INDICATORS.filter((item) => item.key !== "judicial" && item.key !== "over30").map(indicator)}
       </div>
       <p style={{ margin: "-4px 0 12px", fontSize: 12, color: "var(--text-secondary)" }}>
         Tendência em relação ao período anterior: <strong>{NO_SERVER_DATA}</strong>
@@ -185,6 +186,13 @@ export function ProcessosViewB(props: ProcessosViewProps) {
           )
         }
       />
+
+      <div className={kpiRowClass(4)} aria-live="polite">
+        {LIST_INDICATORS.filter((item) => item.key === "judicial" || item.key === "over30").map(indicator)}
+        <IndicatorCard focusKey="auction" label={PROCESS_INDICATOR_LABELS.auction} hint="prazo de leilão alcançado" icon={Landmark} tone="violet" value={counts.auction} filters={specs.auction} focus={focus} onFocus={onFocus} />
+        {props.extraIndicator}
+      </div>
+      {props.supplemental}
     </div>
   );
 }

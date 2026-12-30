@@ -8,6 +8,7 @@ process.env.VITE_USE_MOCKS = "false";
 process.env.TZ = "America/Sao_Paulo";
 
 const dom = installMiniDom();
+Object.assign(globalThis, { requestAnimationFrame: () => 0, cancelAnimationFrame: () => undefined });
 
 const consoleErrors: string[] = [];
 const originalConsoleError = console.error;
@@ -22,6 +23,7 @@ after(() => {
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router-dom");
+const { CommandPalette } = await import("../src/components/command-palette/CommandPalette");
 const { findPaletteItems } = await import("../src/components/command-palette/sources");
 const { ProcessosPage } = await import("../src/modules/patios/processes/pages/ProcessosPage");
 const { SpotPickerModal } = await import("../src/modules/patios/processes/components/SpotPickerModal");
@@ -49,6 +51,8 @@ const row = {
 const delivered = { ...row, status: "RECEPTION", delivery: { deliveredAt: "2026-10-01T12:00:00.000Z" } };
 let listRow: typeof row | typeof delivered = row;
 let waiting = 2;
+let searchStatus = 200;
+let searchRequested: (() => void) | undefined;
 const calls: URLSearchParams[] = [];
 const spotCalls: string[] = [];
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -57,6 +61,12 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
   if (url.pathname === "/impound-processes") {
     const params = url.searchParams;
     calls.push(params);
+    if (params.get("search") === "ZZZ9Z99") {
+      searchRequested?.();
+      return searchStatus === 200
+        ? json(200, { items: [], pagination: { limit: 8, offset: 0, total: 0 } })
+        : json(searchStatus, { error: { code: "INTERNAL", message: "Falha na consulta" } });
+    }
     if (params.get("limit") === "1") return json(200, { items: [], pagination: { limit: 1, offset: 0, total: params.get("queue") === "awaiting_receipt" ? waiting : 9 } });
     return json(200, { items: [listRow], pagination: { limit: 25, offset: Number(params.get("offset") ?? 0), total: 120 } });
   }
@@ -79,7 +89,7 @@ function Probe() {
 }
 
 const PERMISSIONS = ["impound:read", "impound:transition", "impound:update"];
-async function mount(initial: string | { pathname: string; state: unknown }, permissions = PERMISSIONS) {
+async function mount(initial: string | { pathname: string; state: unknown }, permissions = PERMISSIONS, showPalette = false) {
   dom.storage.clear();
   calls.length = 0;
   dom.intervals.length = 0;
@@ -88,7 +98,7 @@ async function mount(initial: string | { pathname: string; state: unknown }, per
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
   const tree = h(Routes, null, h(Route, { path: "/patios/processos", element: h(ProcessosPage) }), h(Route, { path: "/patios/processos/:processId", element: h(ProcessoDossiePage) }));
-  await act(async () => root.render(h(MemoryRouter, { initialEntries: [initial] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(Probe), tree))))));
+  await act(async () => root.render(h(MemoryRouter, { initialEntries: [initial] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(Probe), showPalette ? h(CommandPalette, { open: true, onClose() {}, destinations: [] }) : null, tree))))));
   await settle();
   return { container, unmount: async () => { await act(async () => root.unmount()); dom.doc.body.removeChild(container); } };
 }
@@ -105,6 +115,24 @@ async function press(el: MiniDomElement | undefined) {
 const lines = (root: MiniDomNode) => elements(root, (el) => el.localName === "tr" && el.hasAttribute("data-row-key"));
 const CARD = "Chegou, aguardando recebimento";
 const SAVED = `?cartao=awaitingReceipt&q=ABC&patio=${YARD}&ordem=vehicle.asc&pagina=3`;
+
+test("Processos fecha filtros avançados e os abre pelo cabeçalho", async () => {
+  const { container, unmount } = await mount("/patios/processos");
+  try {
+    const filter = elements(container, (el) => el.localName === "button" && text(el).trim() === "Filtrar")[0];
+    const advanced = elements(container, (el) => el.getAttribute("id") === "processos-filtros")[0];
+    assert.ok(filter && advanced);
+    assert.equal(advanced.hasAttribute("hidden"), true);
+    assert.equal(filter.getAttribute("aria-expanded"), "false");
+    await press(filter);
+    assert.equal(advanced.hasAttribute("hidden"), false);
+    assert.equal(filter.getAttribute("aria-expanded"), "true");
+    await press(filter);
+    assert.equal(advanced.hasAttribute("hidden"), true);
+  } finally {
+    await unmount();
+  }
+});
 
 test("cartão e página vão para o endereço", async () => {
   const { container, unmount } = await mount("/patios/processos");
@@ -132,6 +160,34 @@ test("a busca da barra lateral consulta processos e abre o resultado com os filt
     assert.equal(where.search, SAVED);
   } finally {
     await unmount();
+  }
+});
+
+test("a busca lateral de Processos distingue erro do servidor de lista vazia", { timeout: 5000 }, async () => {
+  searchStatus = 503;
+  const { container, unmount } = await mount("/patios/processos", PERMISSIONS, true);
+  try {
+    const input = elements(container, (el) => el.getAttribute("role") === "combobox")[0]!;
+    const queryPalette = async (trigger: () => void) => {
+      const requested = new Promise<void>((resolve) => { searchRequested = resolve; });
+      await act(async () => trigger());
+      await act(async () => { await requested; });
+      await settle();
+      assert.equal(calls.at(-1)?.get("search"), "ZZZ9Z99");
+    };
+
+    await queryPalette(() => (propsOf(input).onChange as (ev: unknown) => void)({ target: { value: "ZZZ9Z99" } }));
+    assert.match(text(container), /Não foi possível buscar os registros da tela/);
+    assert.doesNotMatch(text(container), /Nenhum resultado/);
+
+    searchStatus = 200;
+    await queryPalette(() => (propsOf(input).onKeyDown as (ev: unknown) => void)({ key: "Enter", preventDefault() {} }));
+    assert.match(text(container), /Nenhum resultado/);
+    assert.doesNotMatch(text(container), /Não foi possível buscar os registros da tela/);
+  } finally {
+    await unmount();
+    searchStatus = 200;
+    searchRequested = undefined;
   }
 });
 

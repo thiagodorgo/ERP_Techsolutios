@@ -212,7 +212,7 @@ export function SpotPickerModal({
   const title = mode === "move" ? "Mover o processo de vaga" : "Alocar o processo em uma vaga";
 
   return (
-    <Modal title={title} open onClose={onClose}>
+    <Modal title={title} open onClose={onClose} size="lg">
       <form onSubmit={handleSubmit} noValidate>
         {error ? (
           <Alert title="Não foi possível concluir" tone="danger">
@@ -220,27 +220,29 @@ export function SpotPickerModal({
           </Alert>
         ) : null}
 
-        <SpotPickerSelectors
-          yards={yards}
-          yardId={yardId}
-          spots={spots}
-          spotId={spotId}
-          loadingYards={loadingYards}
-          loadingSpots={loadingSpots}
-          yardsError={yardsError}
-          spotsError={spotsError}
-          onYardChange={(nextYardId) => {
-            // Já no mesmo quadro: sem vagas antigas e sem "Nenhuma vaga livre" antes de a consulta começar.
-            setYardId(nextYardId);
-            setSpotId("");
-            setSpots([]);
-            setSpotsError(null);
-            setLoadingSpots(Boolean(nextYardId));
-          }}
-          onSpotChange={setSpotId}
-          onRetryYards={() => setYardsReload((value) => value + 1)}
-          onRetrySpots={() => setSpotsReload((value) => value + 1)}
-        />
+        <div className="pat-spot-picker-grid">
+          <SpotPickerSelectors
+            yards={yards}
+            yardId={yardId}
+            spots={spots}
+            spotId={spotId}
+            loadingYards={loadingYards}
+            loadingSpots={loadingSpots}
+            yardsError={yardsError}
+            spotsError={spotsError}
+            onYardChange={(nextYardId) => {
+              // Já no mesmo quadro: sem vagas antigas e sem "Nenhuma vaga livre" antes de a consulta começar.
+              setYardId(nextYardId);
+              setSpotId("");
+              setSpots([]);
+              setSpotsError(null);
+              setLoadingSpots(Boolean(nextYardId));
+            }}
+            onSpotChange={setSpotId}
+            onRetryYards={() => setYardsReload((value) => value + 1)}
+            onRetrySpots={() => setSpotsReload((value) => value + 1)}
+          />
+        </div>
 
         {!loadingYards && !yardsError && yards.length === 0 ? (
           <p>Nenhum pátio disponível para alocar o veículo.</p>
