@@ -17,7 +17,7 @@ abstract class RegistryOptionsApi {
 }
 
 /// Implementação real via Dio autenticado. Endpoints:
-///   GET /api/v1/vehicles  -> { data: { items: [{ id, plate, model }] } }
+///   GET /api/v1/work-orders/vehicle-options -> { items: [{ id, plate, model, type }], pagination }
 ///   GET /api/v1/teams     -> { data: { items: [{ id, name }] } }
 class DioRegistryOptionsApi implements RegistryOptionsApi {
   DioRegistryOptionsApi(this._dio);
