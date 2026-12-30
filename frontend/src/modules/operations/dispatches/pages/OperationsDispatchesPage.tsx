@@ -50,7 +50,10 @@ type LoadedDetail = { readonly id: string; readonly value: DispatchDetail | null
 export function OperationsDispatchesPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  return <DispatchesScreen key={`${activeContext?.tenantId ?? ""}/${activeContext?.branchId ?? ""}/${session?.user.id ?? ""}`} />;
+  const { can } = usePermissions();
+  const scope = [activeContext?.tenantId, activeContext?.branchId, activeContext?.role, session?.user.id,
+    can("users.read"), can("work_orders:read")].join("/");
+  return <DispatchesScreen key={scope} />;
 }
 
 function DispatchesScreen() {
@@ -379,7 +382,14 @@ function DispatchesScreen() {
               tone="error"
               title="Não foi possível carregar os despachos"
               detail="A consulta falhou. Tente de novo em instantes."
-              actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />}
+              actions={
+                <>
+                  {page > 1 ? (
+                    <StatePanelAction label="Anterior" variant="secondary" onClick={() => changePage(page - 1)} />
+                  ) : null}
+                  <StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />
+                </>
+              }
             />
           ) : items.length === 0 ? (
             <StatePanel

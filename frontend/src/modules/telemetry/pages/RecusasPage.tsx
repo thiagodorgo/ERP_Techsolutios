@@ -1,4 +1,4 @@
-import { Ban, ClipboardList, Download, SlidersHorizontal, MessageCircleQuestion } from "lucide-react";
+import { Ban, ClipboardList, Download, MessageCircleQuestion } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -10,15 +10,12 @@ import { Card, Skeleton } from "../../../components/ui";
 import { downloadCsv } from "../../../lib/csv";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { ProfessionalPicker } from "../components/ProfessionalPicker";
-import { TELEMETRY_PERIOD_NOTE, TelemetryPeriodFilter } from "../components/TelemetryPeriodFilter";
+import { TelemetryPeriodPanel, TelemetryPeriodToggle } from "../components/TelemetryPeriodFilter";
 import { DEFAULT_TELEMETRY_PERIOD } from "../telemetry.types";
 import type { TelemetryRefusalView, TelemetryPeriod } from "../telemetry.types";
 import { useTelemetryRefusals } from "../useTelemetryRefusals";
 import { useNarrowScreen } from "../../registry/price-tables/useNarrowScreen";
 
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
-const fieldStyle: CSSProperties = { minWidth: 220 };
-const noteStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", marginTop: "var(--space-6)" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 // O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
 const PRESSED_BORDER = "var(--color-status-info)";
@@ -55,8 +52,8 @@ export function RecusasPage() {
   const { activeContext } = useTenantContext();
   const [professionalId, setProfessionalId] = useState("");
   const [period, setPeriod] = useState(DEFAULT_TELEMETRY_PERIOD);
+  const [periodOpen, setPeriodOpen] = useState(false);
   const [loaded, setLoaded] = useState<Loaded>(NOTHING_LOADED);
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const canExport = loaded.items.length > 0;
   // Cada consulta tem o seu resultado: ao trocar, a resposta anterior (mesmo atrasada) não aparece sob o filtro novo.
   const queryKey = [activeContext?.tenantId, activeContext?.branchId, professionalId, period.from, period.to].join("|");
@@ -70,15 +67,8 @@ export function RecusasPage() {
         actions={
           loaded.forbidden ? undefined : (
             <>
-              <button
-                type="button"
-                className="pat-btn"
-                aria-expanded={filtersOpen}
-                aria-controls={filtersOpen ? "telemetria-filtros" : undefined}
-                onClick={() => setFiltersOpen((open) => !open)}
-              >
-                <SlidersHorizontal size={15} aria-hidden /> Filtrar
-              </button>
+              <ProfessionalPicker value={professionalId} onChange={setProfessionalId} />
+              <TelemetryPeriodToggle open={periodOpen} onToggle={() => setPeriodOpen((open) => !open)} />
               <button
                 type="button"
                 className="pat-btn"
@@ -93,19 +83,7 @@ export function RecusasPage() {
         }
       />
 
-      {!loaded.forbidden && filtersOpen ? (
-        <div id="telemetria-filtros">
-          <Card title="Filtros">
-            <div style={filterRowStyle}>
-              <div style={fieldStyle}>
-                <ProfessionalPicker value={professionalId} onChange={setProfessionalId} />
-              </div>
-              <TelemetryPeriodFilter period={period} onChange={setPeriod} />
-            </div>
-            <p style={noteStyle}>{TELEMETRY_PERIOD_NOTE}</p>
-          </Card>
-        </div>
-      ) : null}
+      {!loaded.forbidden && periodOpen ? <TelemetryPeriodPanel period={period} onChange={setPeriod} /> : null}
 
       <RefusalResult key={queryKey} professionalId={professionalId} period={period} onLoaded={setLoaded} />
     </section>
@@ -179,7 +157,7 @@ function RefusalResult({
   }
 
   if (source === "needs_professional") {
-    return <StatePanel tone="empty" title="Selecione um profissional" detail="Use Filtrar para escolher um profissional para consultar as recusas do período." />;
+    return <StatePanel tone="empty" title="Selecione um profissional" detail="Escolha um profissional no filtro acima para consultar as recusas do período." />;
   }
 
   if (source === "invalid_window") {
@@ -217,7 +195,7 @@ function RefusalResult({
     <>
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
-      <div className="pat-kpi-row pat-kpi-row--3" aria-busy={loading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--3 telemetry-kpi-row" aria-busy={loading || undefined}>
         <KpiStatCard icon={Ban} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={shown(rows.length)} label="Recusas" hint={hint("mostra todas as recusas")} pressed={listFilter === null} onClick={() => applyFilter(null)} />
         <KpiStatCard icon={MessageCircleQuestion} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={shown(rows.filter((row) => !row.reason).length)} label="Sem motivo informado" hint={hint("o profissional não disse por quê")} {...marked(NO_REASON)} onClick={() => toggleFilter(NO_REASON)} />
         <KpiStatCard icon={ClipboardList} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={shown(rows.filter((row) => row.workOrderRef).length)} label="Com ordem de serviço" hint={hint("ligadas a uma ordem")} {...marked(WITH_ORDER)} onClick={() => toggleFilter(WITH_ORDER)} />

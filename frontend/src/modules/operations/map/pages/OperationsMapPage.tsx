@@ -14,7 +14,7 @@ import {
   isInServiceWorkOrderStatus,
   resolveAssignedTechnicianName,
 } from "../operations-map.adapter";
-import type { FieldLocationItem, OperationsIncomingCall, OperationsInServiceCall } from "../operations-map.types";
+import type { FieldLocationItem, OperationsIncomingCall, OperationsInServiceCall, OperationsMapFocusTarget } from "../operations-map.types";
 import { useOperationsMap, useOperationsMapRoutes } from "../useOperationsMap";
 import { activeRoutePairs, allocationRoutePairs, backendRoutesEnabled } from "../operations-map-routes.service";
 import type { OperationsRoutePair, OperationsRouteResult } from "../operations-map.types";
@@ -64,6 +64,7 @@ import { geocodeWorkOrder } from "../../../work-orders/work-orders.service";
 const ALLOCATION_TOAST_TTL_MS = 3600;
 // Padding de câmera: o stack de 348px + margens vive à direita; a legenda ocupa a base.
 const MAP_PADDING = { top: 24, right: 384, bottom: 48, left: 24 } as const;
+const DRIVER_FOCUS_MINIMUM_ZOOM = 14;
 
 export function OperationsMapPage() {
   const {
@@ -87,8 +88,7 @@ export function OperationsMapPage() {
   // Seleção de OS ("os-selected") + detalhe de técnico + pan imperativo + popup/toast.
   const [selectedWorkOrderId, setSelectedWorkOrderId] = useState<string | undefined>(undefined);
   const [detailId, setDetailId] = useState<string | undefined>(undefined);
-  const [panTarget, setPanTarget] = useState<{ lng: number; lat: number; key: number } | null>(null);
-  const panKeyRef = useRef(0);
+  const [panTarget, setPanTarget] = useState<OperationsMapFocusTarget | null>(null);
   const [closePopupSignal, setClosePopupSignal] = useState(0);
   const [allocToast, setAllocToast] = useState<{ message: string; tone: "success" | "error" } | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -233,9 +233,8 @@ export function OperationsMapPage() {
     return assignedPin ? { id: assignedPin.id, code: assignedPin.code } : null;
   }, [detailLocation, visibleWorkOrderPins]);
 
-  const bumpPan = useCallback((coordinate: Coordinate) => {
-    panKeyRef.current += 1;
-    setPanTarget({ lng: coordinate.lng, lat: coordinate.lat, key: panKeyRef.current });
+  const bumpPan = useCallback((coordinate: Coordinate, minimumZoom?: number) => {
+    setPanTarget({ ...coordinate, minimumZoom });
   }, []);
 
   // M-5 — alerta de OS nova sobre a fila de RECEBIDAS (diff client-side; anti-spam; LGPD).
@@ -338,11 +337,11 @@ export function OperationsMapPage() {
   const detailPinnedRef = useRef(false);
 
   const openTechnicianDetail = useCallback(
-    (location: FieldLocationItem) => {
+    (location: FieldLocationItem, minimumZoom?: number) => {
       detailPinnedRef.current = true;
       setDetailId(location.id);
       if (isValidMapCoordinate(location.latitude, location.longitude)) {
-        bumpPan({ lat: location.latitude, lng: location.longitude });
+        bumpPan({ lat: location.latitude, lng: location.longitude }, minimumZoom);
       }
     },
     [bumpPan],
@@ -609,7 +608,7 @@ export function OperationsMapPage() {
                   selectedCall ? void performAllocation({ id: selectedCall.id, code: selectedCall.code }, location) : undefined
                 }
                 onDropAllocate={handleDropAllocate}
-                onOpenDetail={openTechnicianDetail}
+                onOpenDetail={(location) => openTechnicianDetail(location, DRIVER_FOCUS_MINIMUM_ZOOM)}
                 onHoverDetail={hoverTechnicianDetail}
               />
             )

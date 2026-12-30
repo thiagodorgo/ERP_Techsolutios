@@ -1,23 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
 
-import { Select } from "../../../components/ui";
-import { isMockMode } from "../../../config/env";
+import { Button, Select } from "../../../components/ui";
 import { useAuth } from "../../../providers/AuthProvider";
+import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
-import { getOperatorProfileDisplayName } from "../../registry/operator-profiles/operator-profiles.adapter";
-import { listOperatorProfilesFromApi } from "../../registry/operator-profiles/operator-profiles.service";
+import { listTelemetryProfessionals } from "../telemetry.service";
 
 // Ω4C PR-14 — seletor de profissional das telas Quilometragem/Acessos/Recusas (backend exige professionalId,
 // 422 professional_required sem ele). Reusa o registry `operator-profiles` (id + fullName). Modo mock →
 // lista vazia (D-007). Sem seleção = valor vazio → a tela mostra o estado honesto e NÃO chama o endpoint.
 
-type ProfessionalOption = { readonly id: string; readonly name: string };
-
 export function ProfessionalPicker({ value, onChange }: { value: string; onChange: (professionalId: string) => void }) {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const [options, setOptions] = useState<ProfessionalOption[]>([]);
-  const [loading, setLoading] = useState(!isMockMode());
+  const { can } = usePermissions();
+  const canRead = can("operator_profiles:read");
+  const [attempt, setAttempt] = useState(0);
 
   const context = useMemo(
     () => ({
@@ -29,27 +27,40 @@ export function ProfessionalPicker({ value, onChange }: { value: string; onChang
     }),
     [activeContext, session?.accessToken],
   );
+  const [loaded, setLoaded] = useState<{
+    readonly context: typeof context;
+    readonly attempt: number;
+    readonly result: Awaited<ReturnType<typeof listTelemetryProfessionals>>;
+  }>();
 
   useEffect(() => {
-    let active = true;
-    if (!activeContext) return undefined;
-    setLoading(!isMockMode());
-    void listOperatorProfilesFromApi(context, { isActive: "active", limit: 100 }).then((result) => {
-      if (!active) return;
-      setOptions(
-        result.items.map((item) => ({ id: item.id, name: getOperatorProfileDisplayName(item) })).filter((option) => option.name !== "—"),
-      );
-      setLoading(false);
+    if (!activeContext || !canRead) return undefined;
+    const request = new AbortController();
+    void listTelemetryProfessionals(context, request.signal).then((result) => {
+      if (!request.signal.aborted) setLoaded({ context, attempt, result });
     });
-    return () => {
-      active = false;
-    };
-  }, [activeContext, context]);
+    return () => request.abort();
+  }, [activeContext, attempt, canRead, context]);
 
-  const placeholder = loading ? "Carregando profissionais…" : "Selecione um profissional";
+  const result = loaded?.context === context && loaded.attempt === attempt ? loaded.result : undefined;
+  if (!canRead || result?.source === "forbidden") {
+    return <p role="status">Seu perfil não pode consultar a lista de profissionais.</p>;
+  }
+  if (result?.source === "fallback" || result?.source === "invalid_window") {
+    return (
+      <div>
+        <p role="alert">Não foi possível carregar os profissionais.</p>
+        <Button type="button" variant="secondary" size="sm" onClick={() => setAttempt((value) => value + 1)}>Tentar novamente</Button>
+      </div>
+    );
+  }
+  const loading = Boolean(activeContext) && !result;
+  const options = result?.items ?? [];
+  const placeholder = loading ? "Carregando profissionais…"
+    : options.length === 0 ? "Nenhum profissional disponível" : "Selecione um profissional";
 
   return (
-    <Select label="Profissional" aria-label="Profissional" value={value} onChange={(event) => onChange(event.target.value)}>
+    <Select label="Profissional" aria-label="Profissional" value={value} disabled={loading || options.length === 0} onChange={(event) => onChange(event.target.value)}>
       <option value="">{placeholder}</option>
       {options.map((option) => (
         <option key={option.id} value={option.id}>

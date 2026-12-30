@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 
-import type { FieldLocationItem, OperationsMapPadding, OperationsMapWorkOrderPin } from "../operations-map.types";
+import type { FieldLocationItem, OperationsMapFocusTarget, OperationsMapPadding, OperationsMapWorkOrderPin } from "../operations-map.types";
 import type { WorkOrderRouteFeatureCollection } from "../map/routeLines";
 import type { MapViewState } from "../hooks/useMapViewMemory";
 import { hasAwsMapKey } from "../map/mapStyle";
@@ -49,7 +49,7 @@ export function OperationsMapCanvas({
   routes?: WorkOrderRouteFeatureCollection;
   initialView?: MapViewState;
   onMoveEnd?: (view: MapViewState) => void;
-  panTarget?: { readonly lng: number; readonly lat: number; readonly key: number } | null;
+  panTarget?: OperationsMapFocusTarget | null;
   renderWorkOrderPopup?: (workOrderId: string) => ReactNode;
   closePopupSignal?: number;
 }) {

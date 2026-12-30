@@ -33,9 +33,6 @@ import type {
 // entidade inline (`id`/`code` constante) em ramo de falha (`catch`/`.catch(`/`??`/`||`). O que o guard não prova: ramo de
 // falha escrito de outra forma (ex.: `if (!ok) return {…}`), identidade por outra chave ou valor não constante, e dado de
 // demonstração fora da convenção `*.mock.ts`/`mocks/`.
-//
-// `dispatches.types.ts` não muda (fora do permitido): o 403 da lista se distingue pela razão; o detalhe ganha o
-// tipo `DispatchDetailResult` aqui mesmo, aditivo.
 
 const EMPTY_PAGINATION: DispatchPagination = { limit: 20, offset: 0, total: 0 };
 

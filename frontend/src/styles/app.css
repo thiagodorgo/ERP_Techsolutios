@@ -1960,30 +1960,29 @@ button.fleet-cost-bars__row:focus-visible { background: var(--surface-panel-mute
   align-items: center;
   gap: var(--space-8);
   padding: var(--space-10) var(--space-12);
-  border: 1px solid rgb(148 163 184 / 22%);
-  border-left: 4px solid var(--call-priority, rgb(148 163 184 / 45%));
+  border: 1px solid var(--border-subtle);
+  border-left: 4px solid var(--call-priority, var(--border-strong));
   border-radius: var(--radius-8);
-  background: rgb(var(--surface-glass-navy-rgb) / 94%);
-  backdrop-filter: blur(14px);
-  box-shadow: 0 8px 24px rgb(2 6 23 / 45%);
-  color: #f1f5f9;
+  background: var(--surface-panel);
+  box-shadow: var(--shadow-overlay);
+  color: var(--text-primary);
   font-size: var(--text-sm);
   animation: operations-map-toast-in 200ms ease-out;
 }
 
 .operations-map-toast__icon {
   flex: 0 0 auto;
-  color: var(--call-priority, #7cc4e6);
+  color: var(--call-priority, var(--color-status-info));
 }
 
 .operations-map-toast__text {
   flex: 1 1 auto;
   min-width: 0;
-  color: #e2e8f0;
+  color: var(--text-primary);
 }
 
 .operations-map-toast__text strong {
-  color: #f8fafc;
+  color: var(--text-strong);
 }
 
 .operations-map-toast__dismiss {
@@ -1995,18 +1994,18 @@ button.fleet-cost-bars__row:focus-visible { background: var(--surface-panel-mute
   height: 28px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-6);
   background: transparent;
-  color: #cbd5e1;
+  color: var(--text-secondary);
   cursor: pointer;
 }
 
 .operations-map-toast__dismiss:hover {
-  background: rgb(148 163 184 / 18%);
+  background: var(--surface-panel-muted);
 }
 
 .operations-map-toast__dismiss:focus-visible {
-  outline: 2px solid #7cc4e6;
+  outline: 2px solid var(--color-status-info);
   outline-offset: 2px;
 }
 
@@ -2084,8 +2083,7 @@ button.fleet-cost-bars__row:focus-visible { background: var(--surface-panel-mute
   background: rgb(14 116 144 / 34%);
 }
 
-/* Ω1 — Mapa Operacional real (MapLibre GL + Amazon Location). J-MAPAS-10: basemap CLARO
-   "voyager-like" (D1) — o fundo de carregamento acompanha (#dde7ee, o mesmo do protótipo). */
+/* Ω1 — Mapa Operacional (MapLibre GL + Amazon Location). */
 .operations-map-libre {
   position: relative;
   display: flex;
@@ -2095,7 +2093,7 @@ button.fleet-cost-bars__row:focus-visible { background: var(--surface-panel-mute
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-8);
   overflow: hidden;
-  background: #dde7ee;
+  background: var(--surface-panel-muted);
 }
 
 /* M-2 — o canvas do mapa ocupa o espaço restante acima do rodapé (antes era absolute inset:0). */
@@ -2113,16 +2111,16 @@ button.fleet-cost-bars__row:focus-visible { background: var(--surface-panel-mute
   align-items: center;
   justify-content: center;
   gap: var(--space-8);
-  color: #cbd5e1;
+  color: var(--text-secondary);
   font-size: var(--text-sm);
-  background: rgb(var(--surface-glass-navy-rgb) / 82%);
+  background: color-mix(in srgb, var(--surface-panel) 95%, transparent);
 }
 
 .operations-map-libre__spinner {
   width: 18px;
   height: 18px;
-  border: 2px solid rgb(148 163 184 / 35%);
-  border-top-color: #38bdf8;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--color-status-info);
   border-radius: 999px;
   animation: operations-map-libre-spin 0.8s linear infinite;
 }
@@ -2131,14 +2129,29 @@ button.fleet-cost-bars__row:focus-visible { background: var(--surface-panel-mute
   to { transform: rotate(360deg); }
 }
 
-/* Atribuição/controles MapLibre sobre o basemap navy */
-.operations-map-libre .maplibregl-ctrl-attrib {
-  background: rgb(var(--surface-glass-navy-rgb) / 78%);
+/* A pilha ocupa o lado direito e a legenda ocupa o rodapé. O canto livre é acima da legenda, à esquerda. */
+.opmap-stage__map .maplibregl-ctrl-bottom-right {
+  inset: auto auto var(--space-32) 0;
 }
 
-.operations-map-libre .maplibregl-ctrl-attrib a,
-.operations-map-libre .maplibregl-ctrl-attrib {
-  color: #94a3b8;
+.opmap-stage__map .maplibregl-ctrl-bottom-right .maplibregl-ctrl {
+  float: left;
+  margin: 0 0 var(--space-8) var(--space-8);
+}
+
+.opmap-stage__map .maplibregl-ctrl-attrib {
+  background: var(--surface-panel);
+  color: var(--text-secondary);
+}
+
+.opmap-stage__map .maplibregl-ctrl-attrib a {
+  color: var(--text-primary);
+}
+
+@media (max-width: 768px) {
+  .opmap-stage__map .maplibregl-ctrl-bottom-right {
+    bottom: 0;
+  }
 }
 
 .operations-map-marker {
@@ -6278,7 +6291,7 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
   overflow: hidden;
   flex: 1 1 auto;
   min-height: 0;
-  background: #dde7ee;
+  background: var(--surface-panel-muted);
 }
 
 .opmap-page {
@@ -6293,6 +6306,10 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
 
 @media (max-width: 860px) {
   .opmap-page { margin: calc(var(--space-16) * -1); height: calc(100% + var(--space-16) * 2); }
+}
+
+@media (max-height: 599px) {
+  .ps-palco:has(.opmap-page) { min-height: 0; }
 }
 
 .opmap-stage__map {
@@ -6344,17 +6361,17 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
   display: flex;
   align-items: center;
   gap: 5px;
-  background: rgb(13 21 38 / 78%);
+  background: color-mix(in srgb, var(--surface-panel) 96%, transparent);
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
-  border: 1px solid rgb(148 163 184 / 18%);
+  border: 1px solid var(--border-subtle);
   border-radius: 99px;
   padding: 4px 9px;
-  color: #e2e8f0;
+  color: var(--text-primary);
   font-size: 10.5px;
   font-weight: 600;
   white-space: nowrap;
-  box-shadow: 0 4px 14px rgb(2 6 23 / 35%);
+  box-shadow: var(--shadow-overlay);
 }
 
 .opmap-chip i {
@@ -6362,13 +6379,13 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
   height: 7px;
   border-radius: 50%;
   flex: none;
-  background: #94a3b8;
+  background: var(--color-status-draft);
 }
 
-.opmap-chip[data-tone="ok"] i { background: #22c55e; }
-.opmap-chip[data-tone="warn"] i { background: #f59e0b; }
-.opmap-chip[data-tone="danger"] i { background: #ef4444; }
-.opmap-chip[data-tone="info"] i { background: #3b82f6; }
+.opmap-chip[data-tone="ok"] i { background: var(--color-status-success); }
+.opmap-chip[data-tone="warn"] i { background: var(--color-status-warning); }
+.opmap-chip[data-tone="danger"] i { background: var(--color-status-danger); }
+.opmap-chip[data-tone="info"] i { background: var(--color-status-info); }
 
 .opmap-chip--action {
   cursor: pointer;
@@ -6378,7 +6395,7 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
 }
 
 .opmap-chip--action:hover {
-  background: rgb(30 41 59 / 90%);
+  background: var(--surface-panel);
 }
 
 .opmap-chip--action:focus-visible,
@@ -6394,7 +6411,7 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
 .opmap-detail__x:focus-visible,
 .opmap-os__geocode-btn:focus-visible,
 .opmap-banner__retry:focus-visible {
-  outline: 2px solid #7cc4e6;
+  outline: 2px solid var(--color-status-info);
   outline-offset: 2px;
 }
 
@@ -6404,10 +6421,10 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
   gap: 3px;
   margin-left: 4px;
   padding: 1px 7px;
-  border: 1px solid rgb(148 163 184 / 30%);
+  border: 1px solid var(--border-strong);
   border-radius: 99px;
-  background: rgb(30 41 59 / 70%);
-  color: #bfdbfe;
+  background: var(--surface-panel-muted);
+  color: var(--color-status-info);
   font-size: 10px;
   font-weight: 700;
   cursor: pointer;
@@ -6420,10 +6437,10 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
   flex-wrap: wrap;
   max-width: 560px;
   padding: 6px 10px;
-  border: 1px solid rgb(245 158 11 / 40%);
+  border: 1px solid color-mix(in srgb, var(--color-status-warning) 40%, transparent);
   border-radius: 10px;
-  background: rgb(120 53 15 / 85%);
-  color: #fde68a;
+  background: var(--surface-panel);
+  color: var(--color-status-warning);
   font-size: 11px;
 }
 
@@ -6432,10 +6449,10 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
-  border: 1px solid #3b82f6;
+  border: 1px solid var(--color-status-info);
   border-radius: 7px;
-  background: rgb(37 99 235 / 35%);
-  color: #bfdbfe;
+  background: color-mix(in srgb, var(--color-status-info) 35%, transparent);
+  color: var(--color-status-info);
   font-size: 10.5px;
   font-weight: 700;
   cursor: pointer;
@@ -6447,9 +6464,9 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
   top: 48px;
   right: 376px;
   z-index: 700;
-  background: rgb(34 197 94 / 16%);
-  border: 1px solid rgb(34 197 94 / 40%);
-  color: #4ade80;
+  background: color-mix(in srgb, var(--color-status-success) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-status-success) 40%, transparent);
+  color: var(--color-status-success);
   border-radius: 99px;
   padding: 4px 11px;
   font-size: 11px;
@@ -6479,27 +6496,27 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
 
 .opmap-panel {
   pointer-events: auto;
-  background: rgb(13 21 38 / 78%);
+  background: color-mix(in srgb, var(--surface-panel) 96%, transparent);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
-  border: 1px solid rgb(148 163 184 / 18%);
+  border: 1px solid var(--border-subtle);
   border-radius: 12px;
-  color: #e2e8f0;
-  box-shadow: 0 8px 28px rgb(2 6 23 / 45%);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-overlay);
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
 }
 
-/* Fallback sem backdrop-filter: navy quase opaco preserva a legibilidade sobre o mapa claro. */
+/* Fallback sem backdrop-filter: superfície sólida preserva a legibilidade sobre o mapa claro. */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .opmap-panel,
   .opmap-chip,
   .opmap-pill,
   .opmap-detail,
   .opmap-legend {
-    background: rgb(13 21 38 / 97%);
+    background: var(--surface-panel);
   }
 }
 
@@ -6512,7 +6529,7 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
   align-items: center;
   gap: 8px;
   padding: 9px 12px;
-  border-bottom: 1px solid rgb(148 163 184 / 18%);
+  border-bottom: 1px solid var(--border-subtle);
   flex: none;
 }
 
@@ -6521,8 +6538,8 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
 }
 
 .opmap-cnt {
-  background: rgb(59 130 246 / 22%);
-  color: #93c5fd;
+  background: color-mix(in srgb, var(--color-status-info) 22%, transparent);
+  color: var(--color-status-info);
   border-radius: 99px;
   padding: 1px 8px;
   font-size: 11px;
@@ -6531,14 +6548,14 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
 
 /* M-5 — contador de Recebidas realçado enquanto há OS em janela de "novo". */
 .opmap-cnt--new {
-  background: rgb(34 197 94 / 25%);
-  color: #bbf7d0;
+  background: color-mix(in srgb, var(--color-status-success) 25%, transparent);
+  color: var(--color-status-success);
   animation: opmap-cnt-blink 1500ms ease-in-out infinite;
 }
 
 @keyframes opmap-cnt-blink {
-  0%, 100% { box-shadow: 0 0 0 0 rgb(74 222 128 / 0%); }
-  50% { box-shadow: 0 0 0 4px rgb(74 222 128 / 20%); }
+  0%, 100% { box-shadow: 0 0 0 0 transparent; }
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-status-success) 20%, transparent); }
 }
 
 .opmap-col {
@@ -6550,14 +6567,14 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
   display: grid;
   place-items: center;
   background: none;
-  color: #94a3b8;
+  color: var(--text-secondary);
   cursor: pointer;
   font: inherit;
 }
 
 .opmap-col:hover {
-  background: rgb(148 163 184 / 15%);
-  color: #fff;
+  background: var(--surface-panel-muted);
+  color: var(--text-primary);
 }
 
 .opmap-pbody {
@@ -6574,12 +6591,12 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
 }
 
 .opmap-pbody::-webkit-scrollbar-thumb {
-  background: rgb(148 163 184 / 30%);
+  background: var(--border-strong);
   border-radius: 3px;
 }
 
 .opmap-empty {
-  color: #94a3b8;
+  color: var(--text-secondary);
   font-size: 11.5px;
   text-align: center;
   padding: 14px 8px;
@@ -6599,16 +6616,16 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
   display: flex;
   align-items: center;
   gap: 6px;
-  background: rgb(13 21 38 / 78%);
+  background: color-mix(in srgb, var(--surface-panel) 96%, transparent);
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
-  border: 1px solid rgb(148 163 184 / 18%);
+  border: 1px solid var(--border-subtle);
   border-radius: 99px;
-  color: #e2e8f0;
+  color: var(--text-primary);
   padding: 6px 12px;
   font-size: 11.5px;
   font-weight: 600;
-  box-shadow: 0 4px 14px rgb(2 6 23 / 35%);
+  box-shadow: var(--shadow-overlay);
   cursor: pointer;
   font-family: inherit;
 }
@@ -6630,31 +6647,31 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
 
 .opmap-os {
   position: relative;
-  border: 1px solid rgb(148 163 184 / 18%);
-  border-left: 3px solid #f59e0b;
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--color-status-warning);
   border-radius: 9px;
-  background: rgb(30 41 59 / 50%);
+  background: var(--surface-panel-muted);
   cursor: grab;
   transition: border-color 0.15s, background 0.15s;
 }
 
 .opmap-os:hover {
-  background: rgb(51 65 85 / 60%);
+  background: var(--surface-panel-muted);
 }
 
 /* Junta pixel: no protótipo as regras de prioridade vêm DEPOIS de .sel, então o card selecionado
    MANTÉM a borda esquerda da sua prioridade (urgente segue vermelha). A ordem estava invertida e
    pintava tudo de azul ao selecionar — tolerância zero de cor em estado interativo. */
 .opmap-os.sel {
-  border-color: #3b82f6;
-  background: rgb(37 99 235 / 18%);
-  box-shadow: 0 0 0 1px #3b82f6;
+  border-color: var(--color-status-info);
+  background: color-mix(in srgb, var(--color-status-info) 18%, transparent);
+  box-shadow: 0 0 0 1px var(--color-status-info);
 }
 
-.opmap-os.p-urgente { border-left-color: #ef4444; }
-.opmap-os.p-alta { border-left-color: #f59e0b; }
-.opmap-os.p-media { border-left-color: #38bdf8; }
-.opmap-os.p-baixa { border-left-color: #64748b; }
+.opmap-os.p-urgente { border-left-color: var(--color-status-danger); }
+.opmap-os.p-alta { border-left-color: var(--color-status-warning); }
+.opmap-os.p-media { border-left-color: var(--color-status-info); }
+.opmap-os.p-baixa { border-left-color: var(--text-muted); }
 
 .opmap-os.dragging {
   opacity: 0.45;
@@ -6694,7 +6711,7 @@ button.opmap-os--atd {
 
 .opmap-os__r1 b {
   font-size: 12.5px;
-  color: #e2e8f0;
+  color: var(--text-primary);
 }
 
 .opmap-os__badge {
@@ -6707,13 +6724,13 @@ button.opmap-os--atd {
   text-transform: uppercase;
 }
 
-.b-urgente { background: rgb(239 68 68 / 20%); color: #fca5a5; }
-.b-alta { background: rgb(245 158 11 / 20%); color: #fcd34d; }
-.b-media { background: rgb(56 189 248 / 18%); color: #7dd3fc; }
-.b-baixa { background: rgb(100 116 139 / 25%); color: #cbd5e1; }
+.b-urgente { background: color-mix(in srgb, var(--color-status-danger) 20%, transparent); color: var(--color-status-danger); }
+.b-alta { background: color-mix(in srgb, var(--color-status-warning) 20%, transparent); color: var(--color-status-warning); }
+.b-media { background: color-mix(in srgb, var(--color-status-info) 18%, transparent); color: var(--color-status-info); }
+.b-baixa { background: color-mix(in srgb, var(--color-status-draft) 25%, transparent); color: var(--text-secondary); }
 
 .opmap-os__r2 {
-  color: #94a3b8;
+  color: var(--text-secondary);
   font-size: 11.5px;
   margin-top: 2px;
   display: flex;
@@ -6728,24 +6745,24 @@ button.opmap-os--atd {
 }
 
 .opmap-os__tech-tag {
-  color: #93c5fd;
+  color: var(--color-status-info);
   font-weight: 600;
 }
 
 /* M-7 — o relógio do card colore SÓ com prazo REAL (data-tone; proxy honesto fica neutro). */
-.opmap-os__clock[data-tone="danger"] { color: #f87171; font-weight: 700; }
-.opmap-os__clock[data-tone="warning"] { color: #fbbf24; font-weight: 700; }
-.opmap-os__clock[data-tone="info"] { color: #7cc4e6; }
+.opmap-os__clock[data-tone="danger"] { color: var(--color-status-danger); font-weight: 700; }
+.opmap-os__clock[data-tone="warning"] { color: var(--color-status-warning); font-weight: 700; }
+.opmap-os__clock[data-tone="info"] { color: var(--color-status-info); }
 
 .opmap-os__nogps {
-  color: #fcd34d;
+  color: var(--color-status-warning);
   font-size: 10.5px;
 }
 
 .opmap-os__new {
   font-size: 9px;
-  background: rgb(34 197 94 / 20%);
-  color: #86efac;
+  background: color-mix(in srgb, var(--color-status-success) 20%, transparent);
+  color: var(--color-status-success);
   border-radius: 99px;
   padding: 1px 6px;
   font-weight: 700;
@@ -6766,9 +6783,9 @@ button.opmap-os--atd {
 }
 
 .opmap-os__geocode-btn {
-  background: rgb(37 99 235 / 30%);
-  border: 1px solid #3b82f6;
-  color: #bfdbfe;
+  background: color-mix(in srgb, var(--color-status-info) 30%, transparent);
+  border: 1px solid var(--color-status-info);
+  color: var(--color-status-info);
   border-radius: 7px;
   padding: 3px 9px;
   font-size: 11px;
@@ -6783,7 +6800,7 @@ button.opmap-os--atd {
 }
 
 .opmap-os__geocode-error {
-  color: #fcd34d;
+  color: var(--color-status-warning);
   font-size: 10.5px;
 }
 
@@ -6797,12 +6814,12 @@ button.opmap-os--atd {
 }
 
 .opmap-fchip {
-  border: 1px solid rgb(148 163 184 / 18%);
+  border: 1px solid var(--border-subtle);
   background: none;
   border-radius: 99px;
   padding: 3px 10px;
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--text-secondary);
   font-weight: 600;
   cursor: pointer;
   font-family: inherit;
@@ -6811,16 +6828,16 @@ button.opmap-os--atd {
 }
 
 .opmap-fchip.on {
-  background: rgb(37 99 235 / 30%);
-  border-color: #3b82f6;
-  color: #bfdbfe;
+  background: color-mix(in srgb, var(--color-status-info) 30%, transparent);
+  border-color: var(--color-status-info);
+  color: var(--color-status-info);
 }
 
 .opmap-sort {
   margin-left: auto;
-  background: rgb(30 41 59 / 70%);
-  border: 1px solid rgb(148 163 184 / 18%);
-  color: #e2e8f0;
+  background: var(--surface-panel-muted);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
   border-radius: 7px;
   padding: 3px 6px;
   font-size: 11px;
@@ -6852,12 +6869,12 @@ button.opmap-os--atd {
 }
 
 .opmap-trow:hover {
-  background: rgb(51 65 85 / 55%);
+  background: var(--surface-panel-muted);
 }
 
 .opmap-trow.droptarget {
-  background: rgb(34 197 94 / 16%);
-  border-color: #22c55e;
+  background: color-mix(in srgb, var(--color-status-success) 16%, transparent);
+  border-color: var(--color-status-success);
 }
 
 .opmap-trow.off {
@@ -6884,7 +6901,7 @@ button.opmap-os--atd {
   height: 9px;
   border-radius: 50%;
   flex: none;
-  box-shadow: 0 0 0 3px rgb(255 255 255 / 7%);
+  box-shadow: 0 0 0 3px var(--border-subtle);
 }
 
 .opmap-trow__nm {
@@ -6894,13 +6911,13 @@ button.opmap-os--atd {
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
-  color: #e2e8f0;
+  color: var(--text-primary);
 }
 
 .opmap-trow__old {
   font-size: 9px;
-  background: rgb(245 158 11 / 18%);
-  color: #fcd34d;
+  background: color-mix(in srgb, var(--color-status-warning) 18%, transparent);
+  color: var(--color-status-warning);
   border-radius: 99px;
   padding: 1px 6px;
   font-weight: 700;
@@ -6912,7 +6929,7 @@ button.opmap-os--atd {
   flex: none;
   text-align: right;
   font-size: 11.5px;
-  color: #94a3b8;
+  color: var(--text-secondary);
   white-space: nowrap;
 }
 
@@ -6931,22 +6948,22 @@ button.opmap-os--atd {
 }
 
 .opmap-trow__eta b {
-  color: #e2e8f0;
+  color: var(--text-primary);
 }
 
 .opmap-trow__eta.good b {
-  color: #4ade80;
+  color: var(--color-status-success);
 }
 
 .opmap-trow__eta.mid b {
-  color: #fcd34d;
+  color: var(--color-status-warning);
 }
 
 .opmap-trow__go {
   flex: none;
-  background: #2563eb;
+  background: var(--color-status-info);
   border: 0;
-  color: #fff;
+  color: var(--text-inverse);
   border-radius: 7px;
   padding: 4px 9px;
   font-size: 11px;
@@ -6956,12 +6973,12 @@ button.opmap-os--atd {
 }
 
 .opmap-trow__go:hover {
-  background: #1d4ed8;
+  background: var(--color-core-accent-strong);
 }
 
 .opmap-trow__go:disabled {
-  background: #334155;
-  color: #64748b;
+  background: var(--surface-panel-muted);
+  color: var(--text-muted);
   cursor: not-allowed;
 }
 
@@ -6976,10 +6993,10 @@ button.opmap-os--atd {
   gap: 6px;
   align-items: center;
   padding: 4px 10px;
-  background: rgb(13 21 38 / 82%);
+  background: var(--surface-panel);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
-  color: #cbd5e1;
+  color: var(--text-secondary);
   font-size: 10.5px;
 }
 
@@ -7008,13 +7025,13 @@ button.opmap-os--atd {
   font-weight: 600;
   white-space: nowrap;
   transition: opacity 0.15s;
-  color: #fff;
+  color: var(--text-primary);
   font-size: 10.5px;
   font-family: inherit;
 }
 
 .opmap-lg:hover {
-  background: rgb(148 163 184 / 14%);
+  background: var(--surface-panel-muted);
 }
 
 .opmap-lg.off {
@@ -7022,7 +7039,7 @@ button.opmap-os--atd {
 }
 
 .opmap-lg.off i {
-  background: #64748b !important;
+  background: var(--color-status-draft) !important;
 }
 
 .opmap-lg i {
@@ -7045,15 +7062,15 @@ button.opmap-os--atd {
   transform: translateX(-50%) translateY(3px);
   opacity: 0;
   pointer-events: none;
-  background: #0f172a;
-  border: 1px solid rgb(148 163 184 / 18%);
-  color: #e2e8f0;
+  background: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
   padding: 4px 10px;
   border-radius: 7px;
   font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
-  box-shadow: 0 6px 18px rgb(2 6 23 / 50%);
+  box-shadow: var(--shadow-overlay);
   transition: all 0.13s;
   z-index: 900;
 }
@@ -7069,7 +7086,7 @@ button.opmap-os--atd {
   display: flex;
   gap: 10px;
   align-items: center;
-  color: #64748b;
+  color: var(--text-muted);
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -7079,7 +7096,7 @@ button.opmap-os--atd {
 
 .opmap-legend__hint,
 .opmap-legend__disclaimer {
-  color: #64748b;
+  color: var(--text-muted);
   white-space: nowrap;
 }
 
@@ -7090,13 +7107,13 @@ button.opmap-os--atd {
   top: 64px;
   z-index: 900;
   width: 270px;
-  background: rgb(13 21 38 / 78%);
+  background: color-mix(in srgb, var(--surface-panel) 96%, transparent);
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
-  border: 1px solid rgb(148 163 184 / 18%);
+  border: 1px solid var(--border-subtle);
   border-radius: 12px;
-  color: #e2e8f0;
-  box-shadow: 0 10px 34px rgb(2 6 23 / 55%);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-overlay);
   display: flex;
   flex-direction: column;
 }
@@ -7106,7 +7123,7 @@ button.opmap-os--atd {
   align-items: center;
   gap: 9px;
   padding: 11px 12px;
-  border-bottom: 1px solid rgb(148 163 184 / 18%);
+  border-bottom: 1px solid var(--border-subtle);
 }
 
 .opmap-detail__av {
@@ -7117,7 +7134,7 @@ button.opmap-os--atd {
   place-items: center;
   font-weight: 700;
   font-size: 12px;
-  color: #fff;
+  color: var(--text-inverse);
   flex: none;
 }
 
@@ -7132,42 +7149,42 @@ button.opmap-os--atd {
 
 .opmap-detail__id span {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--text-secondary);
 }
 
 .opmap-detail__x {
   margin-left: auto;
   background: none;
   border: 0;
-  color: #94a3b8;
+  color: var(--text-secondary);
   cursor: pointer;
   font: inherit;
 }
 
 .opmap-detail__x:hover {
-  color: #fff;
+  color: var(--text-primary);
 }
 
 .opmap-detail__dwarn {
   margin: 8px 10px 10px;
-  background: rgb(245 158 11 / 13%);
-  border: 1px solid rgb(245 158 11 / 35%);
+  background: color-mix(in srgb, var(--color-status-warning) 13%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-status-warning) 35%, transparent);
   border-radius: 8px;
   padding: 7px 9px;
   font-size: 11px;
-  color: #fcd34d;
+  color: var(--color-status-warning);
 }
 
 .opmap-detail__dg {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 1px;
-  background: rgb(148 163 184 / 18%);
+  background: var(--border-subtle);
   margin: 0;
 }
 
 .opmap-detail__dg > div {
-  background: rgb(13 21 38 / 60%);
+  background: var(--surface-panel-muted);
   padding: 7px 12px;
 }
 
@@ -7176,7 +7193,7 @@ button.opmap-os--atd {
   font-size: 9.5px;
   letter-spacing: 0.6px;
   text-transform: uppercase;
-  color: #94a3b8;
+  color: var(--text-secondary);
   font-weight: 600;
 }
 
@@ -7191,22 +7208,22 @@ button.opmap-os--atd {
 }
 
 .opmap-detail__os-link {
-  color: #3b82f6;
+  color: var(--color-status-info);
   text-decoration: none;
 }
 
 .opmap-detail__os-link:hover {
-  color: #60a5fa;
+  color: var(--color-status-info);
 }
 
 /* ── Popup do marker de OS (wrapper MapLibre + conteúdo .opmap-pp) ── */
 .opmap-popup .maplibregl-popup-content {
-  background: rgb(13 21 38 / 88%);
+  background: var(--surface-panel);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
-  color: #e2e8f0;
+  color: var(--text-primary);
   border-radius: 10px;
-  box-shadow: 0 8px 28px rgb(2 6 23 / 50%);
+  box-shadow: var(--shadow-overlay);
   padding: 10px 12px;
   font-size: 12px;
   line-height: 1.5;
@@ -7214,12 +7231,12 @@ button.opmap-os--atd {
 }
 
 .opmap-popup .maplibregl-popup-tip {
-  border-top-color: rgb(13 21 38 / 85%);
-  border-bottom-color: rgb(13 21 38 / 85%);
+  border-top-color: var(--surface-panel);
+  border-bottom-color: var(--surface-panel);
 }
 
 .opmap-popup .maplibregl-popup-close-button {
-  color: #94a3b8;
+  color: var(--text-secondary);
 }
 
 .opmap-pp__title {
@@ -7227,7 +7244,7 @@ button.opmap-os--atd {
 }
 
 .opmap-pp__sub {
-  color: #94a3b8;
+  color: var(--text-secondary);
   font-size: 11px;
   margin-bottom: 6px;
 }
@@ -7237,12 +7254,12 @@ button.opmap-os--atd {
   align-items: center;
   gap: 7px;
   padding: 4px 0;
-  border-top: 1px solid rgb(148 163 184 / 18%);
+  border-top: 1px solid var(--border-subtle);
   font-size: 11.5px;
 }
 
 .opmap-pp__prow--empty {
-  color: #94a3b8;
+  color: var(--text-secondary);
 }
 
 .opmap-pp__dot {
@@ -7260,7 +7277,7 @@ button.opmap-os--atd {
 }
 
 .opmap-pp__eta {
-  color: #94a3b8;
+  color: var(--text-secondary);
   white-space: nowrap;
 }
 
@@ -7270,9 +7287,9 @@ button.opmap-os--atd {
 
 .opmap-pp__allocate {
   margin-left: auto;
-  background: #2563eb;
+  background: var(--color-status-info);
   border: 0;
-  color: #fff;
+  color: var(--text-inverse);
   border-radius: 6px;
   padding: 2px 8px;
   font-size: 10.5px;
@@ -7282,19 +7299,19 @@ button.opmap-os--atd {
 }
 
 .opmap-pp__allocate:hover {
-  background: #1d4ed8;
+  background: var(--color-core-accent-strong);
 }
 
 .opmap-pp__allocate:disabled {
-  background: #334155;
-  color: #64748b;
+  background: var(--surface-panel-muted);
+  color: var(--text-muted);
   cursor: wait;
 }
 
 .opmap-pp__open {
   background: none;
   border: 0;
-  color: #3b82f6;
+  color: var(--color-status-info);
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
@@ -7303,7 +7320,7 @@ button.opmap-os--atd {
 }
 
 .opmap-pp__open:hover {
-  color: #60a5fa;
+  color: var(--color-status-info);
 }
 
 /* ── Toast de alocação bottom-center (verbatim; variante de erro para feedback real) ── */
@@ -7313,11 +7330,11 @@ button.opmap-os--atd {
   bottom: 44px;
   transform: translateX(-50%) translateY(16px);
   z-index: 1000;
-  background: rgb(22 101 52 / 92%);
+  background: var(--color-status-success);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
-  border: 1px solid rgb(74 222 128 / 40%);
-  color: #dcfce7;
+  border: 1px solid color-mix(in srgb, var(--color-status-success) 40%, transparent);
+  color: var(--text-inverse);
   border-radius: 10px;
   padding: 9px 16px;
   font-size: 12.5px;
@@ -7325,7 +7342,7 @@ button.opmap-os--atd {
   opacity: 0;
   transition: all 0.3s;
   pointer-events: none;
-  box-shadow: 0 8px 24px rgb(2 6 23 / 50%);
+  box-shadow: var(--shadow-overlay);
 }
 
 .opmap-toast.show {
@@ -7334,9 +7351,9 @@ button.opmap-os--atd {
 }
 
 .opmap-toast[data-tone="error"] {
-  background: rgb(127 29 29 / 92%);
-  border-color: rgb(248 113 113 / 40%);
-  color: #fecaca;
+  background: var(--color-status-danger);
+  border-color: color-mix(in srgb, var(--color-status-danger) 40%, transparent);
+  color: var(--color-status-danger);
 }
 
 /* ── Overlay de estado vazio (empties honestos sobre o mapa no default Brasil) ── */
@@ -7416,32 +7433,32 @@ button.opmap-os--atd {
   font-size: 11.5px;
   font-weight: 600;
   backdrop-filter: blur(10px);
-  box-shadow: 0 4px 14px rgb(2 6 23 / 35%);
+  box-shadow: var(--shadow-overlay);
 }
 
 .opmap-error-banner {
-  background: rgb(127 29 29 / 82%);
-  border: 1px solid rgb(248 113 113 / 45%);
-  color: #fecaca;
+  background: var(--surface-panel);
+  border: 1px solid color-mix(in srgb, var(--color-status-danger) 45%, transparent);
+  color: var(--color-status-danger);
 }
 
 .opmap-error-banner button {
-  border: 1px solid rgb(248 113 113 / 55%);
+  border: 1px solid color-mix(in srgb, var(--color-status-danger) 55%, transparent);
   border-radius: 99px;
   padding: 2px 10px;
   background: none;
-  color: #fecaca;
+  color: var(--color-status-danger);
   font: inherit;
   font-weight: 700;
   cursor: pointer;
 }
 
-.opmap-error-banner button:hover { background: rgb(248 113 113 / 18%); }
+.opmap-error-banner button:hover { background: color-mix(in srgb, var(--color-status-danger) 18%, transparent); }
 
 .opmap-context-banner {
-  background: rgb(13 21 38 / 78%);
-  border: 1px solid rgb(148 163 184 / 18%);
-  color: #e2e8f0;
+  background: color-mix(in srgb, var(--surface-panel) 96%, transparent);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
 }
 
 .opmap-context-banner button {
@@ -7451,12 +7468,12 @@ button.opmap-os--atd {
   height: 20px;
   border: none;
   border-radius: 50%;
-  background: rgb(148 163 184 / 18%);
-  color: #cbd5e1;
+  background: var(--border-subtle);
+  color: var(--text-secondary);
   cursor: pointer;
 }
 
-.opmap-context-banner button:hover { background: rgb(148 163 184 / 32%); color: #fff; }
+.opmap-context-banner button:hover { background: var(--border-subtle); color: var(--text-primary); }
 
 
 /* Junta pixel + render real: a legenda é UMA linha de 27px como no protótipo. Os 8 itens têm
@@ -13338,4 +13355,21 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .conferencia-lote-rodape {
   padding-block-start: var(--space-12);
   border-block-start: 1px solid var(--border-subtle);
+}
+
+/* Cartão e trilha de Despachos. */
+
+.telemetry-track-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
+  align-items: start;
+  gap: var(--space-12);
+}
+
+.telemetry-track-results > * {
+  min-width: 0;
+}
+
+.telemetry-kpi-row.pat-kpi-row {
+  max-width: none;
 }

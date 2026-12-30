@@ -209,6 +209,23 @@ async function montar(cenario: { page?: "despachos" | "console"; permissions?: r
   return { all, byClass, botao, cards, ids, abrir, kpi, valor, detalhes, estado, clicar, segundoPlano, mudar, busca, cliqueDuplo, esperar, fechar, server, texto: () => container.textContent };
 }
 
+test("despachos: volta à página anterior quando a próxima falha", async () => {
+  const tela = await montar({ items: [...DISPATCHES, ...Array.from({ length: 11 }, (_, i) => dispatch(i + 11, "assigned"))] });
+  try {
+    assert.equal(tela.cards().length, 20);
+    tela.server.mode = 503;
+    await tela.clicar(tela.all((el) => el.getAttribute("aria-label") === "Próxima página")[0]);
+    assert.match(tela.texto(), /Não foi possível carregar os despachos/);
+    tela.server.mode = "ok";
+    await tela.clicar(tela.botao("Anterior"));
+    assert.equal(tela.cards().length, 20);
+    assert.ok(tela.server.reads.at(-1)?.includes("offset=0"));
+  } finally {
+    await tela.fechar();
+  }
+});
+
+
 test("despachos: cabeçalho, quatro números e um cartão por despacho com a trilha, como na referência", async () => {
   const tela = await montar();
   assert.equal(tela.byClass("pat-page-header").length, 1);

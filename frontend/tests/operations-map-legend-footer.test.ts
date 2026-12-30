@@ -141,18 +141,18 @@ test("toggle: estado off vira classe .off/aria-pressed=false; onClick dispara on
 });
 
 // 5 — item de OS usa o QUADRADO 8px rotacionado (losango) e o dot é redondo; barra verbatim.
-test("CSS: item de OS = quadrado rotate(45deg) radius 2; barra bottom-0 com bg rgba(13,21,38,0.82)", () => {
+test("CSS: item de OS em losango; legenda e dica de contexto usam a superfície da biblioteca", () => {
   assert.match(CSS, /\.opmap-lg i\.sq\s*\{[^}]*border-radius:\s*2px/);
   assert.match(CSS, /\.opmap-lg i\.sq\s*\{[^}]*transform:\s*rotate\(45deg\)/);
   assert.match(CSS, /\.opmap-lg i\s*\{[^}]*width:\s*8px/);
   const bar = CSS.match(/(?:^|\n)\.opmap-legend\s*\{([^}]*)\}/);
   assert.ok(bar);
   assert.match(bar![1], /bottom:\s*0/);
-  assert.match(bar![1], /background:\s*rgb\(13 21 38 \/ 82%\)/);
+  assert.match(bar![1], /background:\s*var\(--surface-panel\)/);
   assert.match(bar![1], /padding:\s*4px 10px/);
-  // Tooltip ::after do protótipo (bottom calc(100% + 9px), bg #0f172a, radius 7).
+  // A dica continua acima da legenda para não sair do mapa.
   assert.match(CSS, /\.opmap-lg::after\s*\{[^}]*bottom:\s*calc\(100% \+ 9px\)/);
-  assert.match(CSS, /\.opmap-lg::after\s*\{[^}]*background:\s*#0f172a/);
+  assert.match(CSS, /\.opmap-lg::after\s*\{[^}]*background:\s*var\(--surface-panel\)/);
 });
 
 // 6 — hint verbatim + disclaimer honesto das estimativas presentes à direita da barra.

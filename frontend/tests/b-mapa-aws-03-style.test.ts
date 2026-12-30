@@ -49,7 +49,7 @@ test("T-W02 endereço com região e esquema claro", () => {
   );
 });
 
-test("T-W03 sem chave não carrega estilo (esquemático no canvas); a chave nunca vai ao erro", async (context) => {
+test("T-W03 sem chave há esquema, erro sem chave e P-MAPA-NOMES-INGLES prefere português", async (context) => {
   const original = process.env.VITE_AWS_LOCATION_MAP_KEY;
   context.after(() => {
     if (original === undefined) delete process.env.VITE_AWS_LOCATION_MAP_KEY;
@@ -68,9 +68,35 @@ test("T-W03 sem chave não carrega estilo (esquemático no canvas); a chave nunc
   process.env.VITE_AWS_LOCATION_MAP_KEY = "chave-teste";
   assert.equal(hasAwsMapKey(), true);
   await assert.rejects(loadOperationalMapStyle(offline), (error: Error) => !error.message.includes("chave-teste"), "erro não vaza o valor da chave");
-  const ok = (async () => new Response(JSON.stringify(synthetic), { status: 200 })) as typeof fetch;
+  const english = ["coalesce", ["get", "name:en"], ["get", "name"]];
+  const reference = ["get", "ref"];
+  const descriptor = {
+    ...synthetic,
+    layers: [{
+      id: "place_label",
+      type: "symbol",
+      layout: {
+        "text-size": 12,
+        "text-field": ["case", ["has", "ref"], reference, ["upcase", english]],
+      },
+    }],
+  };
+  const ok: typeof fetch = async () => new Response(JSON.stringify(descriptor), { status: 200 });
   const styled = await loadOperationalMapStyle(ok);
-  assert.deepEqual(styled, buildPatioSulAwsStyle(synthetic), "depois da falha, tenta de novo");
+  assert.deepEqual(styled, descriptor, "depois da falha, tenta de novo");
+
+  const localized = await loadOperationalMapStyle(ok, "pt");
+  assert.deepEqual(localized.sources, descriptor.sources);
+  assert.deepEqual(localized.layers[0], {
+    ...descriptor.layers[0],
+    layout: {
+      "text-size": 12,
+      "text-field": ["case", ["has", "ref"], reference, ["upcase", [
+        "coalesce", ["get", "name:pt"], ["get", "name:en"], ["get", "name"],
+      ]]],
+    },
+  });
+  assert.deepEqual(await loadOperationalMapStyle(ok), descriptor, "a preferência do mapa operacional não altera os outros consumidores");
 });
 
 test("T-W01/M17 atribuição da AWS fica sempre ligada (AWS_MAP_ATTRIBUTION_CONTROL)", () => {

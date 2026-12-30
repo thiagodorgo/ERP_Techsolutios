@@ -1,4 +1,4 @@
-import { CalendarDays, Download, SlidersHorizontal, LogIn, LogOut } from "lucide-react";
+import { CalendarDays, Download, LogIn, LogOut } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -10,15 +10,12 @@ import { Card, Chip, Skeleton } from "../../../components/ui";
 import { downloadCsv } from "../../../lib/csv";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { ProfessionalPicker } from "../components/ProfessionalPicker";
-import { TELEMETRY_PERIOD_NOTE, TelemetryPeriodFilter } from "../components/TelemetryPeriodFilter";
+import { TelemetryPeriodPanel, TelemetryPeriodToggle } from "../components/TelemetryPeriodFilter";
 import { getAccessTone } from "../telemetry.adapter";
 import { DEFAULT_TELEMETRY_PERIOD } from "../telemetry.types";
 import type { TelemetryAccessView, TelemetryPeriod } from "../telemetry.types";
 import { useTelemetryAccess } from "../useTelemetryAccess";
 
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
-const fieldStyle: CSSProperties = { minWidth: 220 };
-const noteStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", marginTop: "var(--space-6)" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 // O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
 const PRESSED_BORDER = "var(--color-status-info)";
@@ -67,8 +64,8 @@ export function AcessosTelemetriaPage() {
   const { activeContext } = useTenantContext();
   const [professionalId, setProfessionalId] = useState("");
   const [period, setPeriod] = useState(DEFAULT_TELEMETRY_PERIOD);
+  const [periodOpen, setPeriodOpen] = useState(false);
   const [loaded, setLoaded] = useState<Loaded>(NOTHING_LOADED);
-  const [filtersOpen, setFiltersOpen] = useState(false);
   const canExport = loaded.items.length > 0;
   // Cada consulta tem o seu resultado: ao trocar, a resposta anterior (mesmo atrasada) não aparece sob o filtro novo.
   const queryKey = [activeContext?.tenantId, activeContext?.branchId, professionalId, period.from, period.to].join("|");
@@ -82,15 +79,8 @@ export function AcessosTelemetriaPage() {
         actions={
           loaded.forbidden ? undefined : (
             <>
-              <button
-                type="button"
-                className="pat-btn"
-                aria-expanded={filtersOpen}
-                aria-controls={filtersOpen ? "telemetria-filtros" : undefined}
-                onClick={() => setFiltersOpen((open) => !open)}
-              >
-                <SlidersHorizontal size={15} aria-hidden /> Filtrar
-              </button>
+              <ProfessionalPicker value={professionalId} onChange={setProfessionalId} />
+              <TelemetryPeriodToggle open={periodOpen} onToggle={() => setPeriodOpen((open) => !open)} />
               <button
                 type="button"
                 className="pat-btn"
@@ -105,19 +95,7 @@ export function AcessosTelemetriaPage() {
         }
       />
 
-      {!loaded.forbidden && filtersOpen ? (
-        <div id="telemetria-filtros">
-          <Card title="Filtros">
-            <div style={filterRowStyle}>
-              <div style={fieldStyle}>
-                <ProfessionalPicker value={professionalId} onChange={setProfessionalId} />
-              </div>
-              <TelemetryPeriodFilter period={period} onChange={setPeriod} />
-            </div>
-            <p style={noteStyle}>{TELEMETRY_PERIOD_NOTE}</p>
-          </Card>
-        </div>
-      ) : null}
+      {!loaded.forbidden && periodOpen ? <TelemetryPeriodPanel period={period} onChange={setPeriod} /> : null}
 
       <AccessResult key={queryKey} professionalId={professionalId} period={period} onLoaded={setLoaded} />
     </section>
@@ -194,7 +172,7 @@ function AccessResult({
   }
 
   if (source === "needs_professional") {
-    return <StatePanel tone="empty" title="Selecione um profissional" detail="Use Filtrar para escolher um profissional para consultar os acessos do período." />;
+    return <StatePanel tone="empty" title="Selecione um profissional" detail="Escolha um profissional no filtro acima para consultar os acessos do período." />;
   }
 
   if (source === "invalid_window") {
@@ -229,7 +207,7 @@ function AccessResult({
     <>
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
-      <div className="pat-kpi-row pat-kpi-row--3" aria-busy={loading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--3 telemetry-kpi-row" aria-busy={loading || undefined}>
         <KpiStatCard icon={LogIn} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={shown(rows.filter(isEntry).length)} label="Entradas" hint={hint("conectou ao aplicativo")} {...marked("entradas")} onClick={() => toggleFilter("entradas")} />
         <KpiStatCard icon={LogOut} iconBg="var(--ps-superficie-2)" iconColor="var(--text-secondary)" value={shown(rows.filter((row) => !isEntry(row)).length)} label="Saídas" hint={hint("desconectou do aplicativo")} {...marked("saidas")} onClick={() => toggleFilter("saidas")} />
         <KpiStatCard icon={CalendarDays} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={shown(dayCounts.size)} label="Dias com acesso" hint={hint("mostra todos os acessos")} pressed={listFilter === null} onClick={() => applyFilter(null)} />

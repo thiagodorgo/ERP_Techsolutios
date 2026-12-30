@@ -73,6 +73,63 @@ export function DispatchesFilters({
           <button type="button" className="pat-btn" onClick={onClear}>Limpar</button>
         </div>
       </div>
-    </section>
+    </div>
+  );
+}
+
+export function DispatchesFilters({
+  filters, operatorOptions, canReadPriority, onChange, onClear,
+}: {
+  readonly filters: DispatchesFilterState;
+  readonly operatorOptions: readonly OperatorOption[];
+  readonly canReadPriority: boolean;
+  readonly onChange: (filters: DispatchesFilterState) => void;
+  readonly onClear: () => void;
+}) {
+  return (
+    <form
+      id="despachos-filtros"
+      className="pat-filter-card"
+      aria-label="Filtros dos despachos"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const code = new FormData(event.currentTarget).get("operatorCode");
+        onChange({ ...filters, operatorUserId: typeof code === "string" ? code.trim() : "" });
+      }}
+    >
+      <div className="pat-filter-grid">
+        {canReadPriority ? (
+          <div className="pat-filter-field">
+            <label htmlFor="despachos-prioridade">Prioridade</label>
+            <select id="despachos-prioridade" value={filters.priority} onChange={(event) => onChange({ ...filters, priority: event.target.value as DispatchesFilterState["priority"] })}>
+              <option value="all">Todas</option>
+              {DISPATCH_PRIORITIES.map((priority) => (
+                <option key={priority} value={priority}>{getDispatchPriorityLabel(priority)}</option>
+              ))}
+            </select>
+          </div>
+        ) : null}
+        {operatorOptions.length > 0 ? (
+          <div className="pat-filter-field">
+            <label htmlFor="despachos-operador">Operador</label>
+            <select id="despachos-operador" value={filters.operatorUserId} onChange={(event) => onChange({ ...filters, operatorUserId: event.target.value })}>
+              <option value="">Todos</option>
+              {filters.operatorUserId && !operatorOptions.some((option) => option.id === filters.operatorUserId) ? (
+                <option value={filters.operatorUserId}>Operador selecionado</option>
+              ) : null}
+              {operatorOptions.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+            </select>
+          </div>
+        ) : null}
+        <div className="pat-filter-field">
+          <label htmlFor="despachos-operador-codigo">Código do operador</label>
+          <input key={filters.operatorUserId} id="despachos-operador-codigo" name="operatorCode" defaultValue={filters.operatorUserId} />
+        </div>
+        <div className="pat-ab-detail-actions">
+          <button type="submit" className="pat-btn pat-btn--primary">Aplicar código</button>
+          <button type="button" className="pat-btn" onClick={onClear}>Limpar</button>
+        </div>
+      </div>
+    </form>
   );
 }
