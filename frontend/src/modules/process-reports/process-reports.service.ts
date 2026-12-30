@@ -1,6 +1,6 @@
 import { apiBlobRequest, apiRequest } from "../../services/api/client";
 import { STATUS_OPTIONS } from "../patios/processes/processes.adapter";
-import { adaptProcessMovements, adaptRemovals, adaptRemovalScopes, adaptReportScopes, VehicleTypeSummary } from "./process-reports.adapter";
+import { adaptProcessMovements, adaptRemovals, adaptRemovalScopes, adaptReportScopes } from "./process-reports.adapter";
 import type { PeriodPreset, ProcessMovementFilters, ProcessMovementsReport, ProcessReportKind, ProcessReportRow, RemovalFilters, RemovalScopeLists, RemovalsReport, ReportPlace, ReportScopes, VehicleTypeSummary } from "./process-reports.types";
 
 export const PROCESS_REPORT_API = { movements: "/reports/process-movements", removals: "/reports/removals", scopes: "/reports/scopes" } as const;
