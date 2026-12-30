@@ -185,7 +185,9 @@ test("detalhe: o que falta fica destacado, só a contagem do outro pátio aparec
   await fire(button(container, /^Salvar$/), "onClick");
   assert.match(text(container), /o que você digitou foi mantido/);
   assert.equal(propsOf(control(container, /^Proprietário/)).value, "Maria Sintética");
-
+  assert.equal(propsOf(button(container, /^Salvar$/)).disabled, true);
+  await fire(button(container, /^Descartar rascunho$/), "onClick");
+  await fire(control(container, /^Proprietário/), "onChange", "Maria Sintética");
   await fire(control(container, /^Cor/), "onChange", "Prata");
   await fire(control(container, /^Pátio/), "onChange", YARD);
   await fire(control(container, /^Serviço/), "onChange", SERVICE);
@@ -197,6 +199,44 @@ test("detalhe: o que falta fica destacado, só a contagem do outro pátio aparec
   assert.deepEqual(receive.body, { expectedUpdatedAt: detailVersion }, "o aceite manda a versão vista");
   assert.match(text(container), /Pedido aceito/);
   await unmount();
+});
+
+test("reabrir filtros avançados mantém a situação disponível na lista", async () => {
+  const { container, unmount } = await mountPage(READ_AND_RECEIVE);
+  const byId = (id: string) => elements(container, (el) => el.getAttribute("id") === id)[0];
+  try {
+    assert.ok(byId("pedidos-situacao"));
+    assert.equal(byId("pedidos-de"), undefined, "período fica recolhido ao abrir a página");
+    await fire(button(container, /^Filtrar$/), "onClick");
+    assert.ok(byId("pedidos-de"), "período aparece ao abrir os filtros");
+    await fire(button(container, /^Filtrar$/), "onClick");
+    assert.equal(byId("pedidos-de"), undefined);
+    assert.ok(byId("pedidos-situacao"));
+  } finally {
+    await unmount();
+  }
+});
+
+test("reabrir não reaproveita um rascunho como se fosse da versão nova", async () => {
+  const originalVersion = detailVersion;
+  const { container, unmount } = await mountPage(READ_AND_RECEIVE);
+  try {
+    await fire(rows(container)[0]!, "onClick");
+    await fire(control(container, /^Proprietário/), "onChange", "Pessoa do rascunho");
+    await fire(rows(container)[0]!, "onClick");
+    detailVersion = "2026-12-20T14:00:00.000Z";
+    await fire(rows(container)[0]!, "onClick");
+    assert.match(text(container), /O pedido mudou enquanto você editava/);
+    assert.equal(propsOf(button(container, /^Salvar$/)).disabled, true);
+    assert.equal(propsOf(button(container, /^Aceitar pedido$/)).disabled, true);
+    assert.equal(propsOf(control(container, /^Proprietário/)).value, "Pessoa do rascunho");
+    await fire(button(container, /^Descartar rascunho$/), "onClick");
+    assert.equal(propsOf(control(container, /^Proprietário/)).value, "");
+    assert.ok(!calls.some((call) => call.method === "PATCH" || call.method === "POST"));
+  } finally {
+    detailVersion = originalVersion;
+    await unmount();
+  }
 });
 
 test("juntar manda a versão vista do pedido e a do pedido de destino", async () => {

@@ -31,7 +31,7 @@ export async function saveTriage(context: RequestsApiContext, id: string, patch:
 
 /** `seenVersion`: o `updatedAt` que a pessoa viu; o servidor recusa (`request_changed`) se o pedido mudou depois. */
 export async function acceptRemoval(context: RequestsApiContext, id: string, seenVersion: string): Promise<RemovalDetail> {
-  const body = seenVersion ? { expectedUpdatedAt: seenVersion } : {};
+  const body = { expectedUpdatedAt: seenVersion };
   return adaptDetail(await apiRequest<unknown>(path(id, "/receive"), { ...context, method: "POST", body }));
 }
 
@@ -43,8 +43,8 @@ export async function mergeRemoval(
 ): Promise<RemovalDetail> {
   const body = {
     targetCallId,
-    ...(seen.origin ? { expectedUpdatedAt: seen.origin } : {}),
-    ...(seen.target ? { targetExpectedUpdatedAt: seen.target } : {}),
+    expectedUpdatedAt: seen.origin,
+    targetExpectedUpdatedAt: seen.target,
   };
   return adaptDetail(await apiRequest<unknown>(path(id, "/merge"), { ...context, method: "POST", body }));
 }

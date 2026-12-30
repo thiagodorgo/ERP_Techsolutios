@@ -2,9 +2,9 @@ import { AlertTriangle, BellRing, Inbox, ListChecks, MapPinOff } from "lucide-re
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
-import { DEFAULT_PAGE_SIZE, DenseListPagination, DenseTable, PAGE_SIZE_OPTIONS } from "../../../../components/dense-list";
+import { DEFAULT_PAGE_SIZE, DenseTable, PAGE_SIZE_OPTIONS } from "../../../../components/dense-list";
 import type { DenseColumn } from "../../../../components/dense-list";
-import { KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatusPill } from "../../../../components/patterns";
+import { KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatusPill, TablePager } from "../../../../components/patterns";
 import { Alert, Button, Card, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -47,7 +47,7 @@ const COLUMNS: readonly DenseColumn<RemovalItem>[] = [
     width: "13%",
     render: (item) => (
       <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-        <strong className="pat-mono">{item.plate || "Sem placa"}</strong>
+        <span>{item.plate || "Sem placa"}</span>
         {item.hasNewInfo ? (
           <span title="Informação nova" aria-label="Informação nova" role="img" style={{ display: "inline-flex", color: "var(--color-status-pending)" }}>
             <BellRing size={13} aria-hidden="true" />
@@ -68,7 +68,7 @@ const COLUMNS: readonly DenseColumn<RemovalItem>[] = [
       item.pendingFields.length === 0 ? (
         <span style={{ color: "var(--text-secondary)" }}>—</span>
       ) : (
-        <span style={{ ...ellipsis, color: "var(--color-status-warning)", fontWeight: 700 }} title={`Falta: ${item.pendingFields.map((field) => PENDING_LABELS[field]).join(", ")}`}>
+        <span style={{ ...ellipsis, color: "var(--color-status-warning)" }} title={`Falta: ${item.pendingFields.map((field) => PENDING_LABELS[field]).join(", ")}`}>
           {item.pendingFields.length} {item.pendingFields.length === 1 ? "item" : "itens"}
         </span>
       ),
@@ -85,6 +85,7 @@ const COLUMNS: readonly DenseColumn<RemovalItem>[] = [
 
 export function PedidosAutoridadePage() {
   const { can } = usePermissions();
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [focus, setFocus] = useState<IndicatorKey | null>(null);
   const [status, setStatus] = useState<RemovalStatus | "">("");
   const [yardId, setYardId] = useState("");
@@ -98,6 +99,19 @@ export function PedidosAutoridadePage() {
 
   const query = useMemo(() => queryFor(focus, status), [focus, status]);
   const { items, total, counts, loading, error, denied, stale, lastUpdatedAt, context, refresh } = useRemovalRequests(query);
+  const draftScope = JSON.stringify([context.tenantId, context.branchId, context.role]);
+  useEffect(() => {
+    setExpanded(null);
+    setEdits({});
+    setNotice(null);
+    setFocus(null);
+    setStatus("");
+    setYardId("");
+    setFrom("");
+    setTo("");
+    setFiltersOpen(false);
+  }, [draftScope]);
+
   useAutoRefresh(refresh, { enabled: context.ready });
 
   useEffect(() => {
@@ -117,16 +131,31 @@ export function PedidosAutoridadePage() {
   const currentPage = Math.min(page, totalPages);
   const start = (currentPage - 1) * pageSize;
   const rows = filtered.slice(start, start + pageSize);
-  const hasFilter = Boolean(focus || status || yardId || from || to);
-  const clearAll = () => {
-    setFocus(null);
-    setStatus("");
+  const hasAdvancedFilter = Boolean(yardId || from || to);
+  const hasFilter = Boolean(focus || status || hasAdvancedFilter);
+  const yardLabel = yardId === NO_YARD ? "Sem pátio" : yards.find(([id]) => id === yardId)?.[1] ?? "Pátio selecionado";
+  const advancedLabel = [yardId ? yardLabel : "", from || to ? "Período de recebimento" : ""].filter(Boolean).join(" · ");
+  const clearAdvanced = () => {
     setYardId("");
     setFrom("");
     setTo("");
   };
+  const clearAll = () => {
+    setFocus(null);
+    setStatus("");
+    clearAdvanced();
+  };
 
-  const header = <PageHeader kicker="PÁTIOS" title="Pedidos das autoridades" subtitle="Remoções pedidas pelos órgãos. Complete o que falta e aceite: a ordem de serviço nasce no aceite." />;
+  const header = (
+    <PageHeader
+      kicker="PÁTIOS"
+      title="Pedidos das autoridades"
+      subtitle="Confira os dados enviados pelos órgãos e complete o que falta para abrir a ordem de serviço."
+      actions={denied ? undefined : (
+        <Button type="button" variant="secondary" aria-expanded={filtersOpen} aria-controls="filtros-pedidos" onClick={() => setFiltersOpen((open) => !open)}>Filtrar</Button>
+      )}
+    />
+  );
 
   if (denied) {
     return (
@@ -173,7 +202,37 @@ export function PedidosAutoridadePage() {
         })}
       </div>
 
-      <div className="pat-filter-card">
+      {filtersOpen ? (
+        <div className="pat-filter-card" id="filtros-pedidos">
+          <div className="pat-filter-grid">
+            <div className="pat-filter-field">
+              <label htmlFor="pedidos-patio">Pátio</label>
+              <select id="pedidos-patio" value={yardId} onChange={(event) => setYardId(event.target.value)}>
+                <option value="">Todos</option>
+                <option value={NO_YARD}>Sem pátio</option>
+                {yards.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </select>
+            </div>
+            <div className="pat-filter-field">
+              <label htmlFor="pedidos-de">Recebido de</label>
+              <input id="pedidos-de" type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
+            </div>
+            <div className="pat-filter-field">
+              <label htmlFor="pedidos-ate">Até</label>
+              <input id="pedidos-ate" type="date" value={to} onChange={(event) => setTo(event.target.value)} />
+            </div>
+            <Button type="button" variant="secondary" size="sm" disabled={!hasAdvancedFilter} onClick={clearAdvanced}>Limpar pátio e período</Button>
+          </div>
+        </div>
+      ) : null}
+      {hasAdvancedFilter ? (
+        <FocusChipBar focus={{ key: "advanced", label: advancedLabel, filters: {} }} onClear={clearAdvanced} />
+      ) : null}
+      {focus ? (
+        <FocusChipBar focus={{ key: focus, label: INDICATOR_LABELS[focus], filters: {} }} onClear={() => setFocus(null)} />
+      ) : null}
+
+      <Card title="Fila de pedidos" action={<span style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 }}>{loading || error ? "—" : `${filtered.length} pedido(s)`}</span>}>
         <div className="pat-filter-grid">
           <div className="pat-filter-field">
             <label htmlFor="pedidos-situacao">Situação</label>
@@ -189,31 +248,7 @@ export function PedidosAutoridadePage() {
               {(Object.keys(STATUS_LABELS) as RemovalStatus[]).map((key) => <option key={key} value={key}>{STATUS_LABELS[key]}</option>)}
             </select>
           </div>
-          <div className="pat-filter-field">
-            <label htmlFor="pedidos-patio">Pátio</label>
-            <select id="pedidos-patio" value={yardId} onChange={(event) => setYardId(event.target.value)}>
-              <option value="">Todos</option>
-              <option value={NO_YARD}>Sem pátio</option>
-              {yards.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-            </select>
-          </div>
-          <div className="pat-filter-field">
-            <label htmlFor="pedidos-de">Recebido de</label>
-            <input id="pedidos-de" type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
-          </div>
-          <div className="pat-filter-field">
-            <label htmlFor="pedidos-ate">Até</label>
-            <input id="pedidos-ate" type="date" value={to} onChange={(event) => setTo(event.target.value)} />
-          </div>
-          <Button type="button" variant="secondary" size="sm" disabled={!hasFilter} onClick={clearAll}>Limpar filtros</Button>
         </div>
-      </div>
-
-      {focus ? (
-        <FocusChipBar focus={{ key: focus, label: INDICATOR_LABELS[focus], filters: {} }} onClear={() => setFocus(null)} />
-      ) : null}
-
-      <Card title="Fila de pedidos" action={<span style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 }}>{loading || error ? "—" : `${filtered.length} pedido(s)`}</span>}>
         {loading ? <Skeleton lines={5} /> : null}
         {!loading && error ? (
           <StatePanel
@@ -255,13 +290,16 @@ export function PedidosAutoridadePage() {
                 expandedKey={expanded}
                 renderDetail={(item) => (
                   <RequestDetail
-                    key={item.id}
+                    key={`${draftScope}:${item.id}`}
                     item={item}
                     context={context}
                     canReceive={can("authority_removals:receive")}
                     canOpenWorkOrder={can("work_orders:read")}
-                    edits={edits[item.id] ?? {}}
-                    onEdits={(update) => setEdits((current) => ({ ...current, [item.id]: update(current[item.id] ?? {}) }))}
+                    edits={edits[`${draftScope}:${item.id}`] ?? {}}
+                    onEdits={(update) => {
+                      const draftKey = `${draftScope}:${item.id}`;
+                      setEdits((current) => ({ ...current, [draftKey]: update(current[draftKey] ?? {}) }));
+                    }}
                     onChanged={(message) => {
                       if (message) setNotice(message);
                       void refresh(true);
@@ -270,17 +308,15 @@ export function PedidosAutoridadePage() {
                 )}
               />
             </div>
-            <p style={{ margin: "8px 0 0", fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>Clique na linha para ver o detalhe.</p>
-            <DenseListPagination
-              page={currentPage}
+            <TablePager
               pageSize={pageSize}
               pageSizeOptions={PAGE_SIZE_OPTIONS}
-              total={filtered.length}
-              totalPages={totalPages}
-              pageStart={start + 1}
-              pageEnd={start + rows.length}
-              onPageChange={setPage}
-              onPageSizeChange={setPageSize}
+              rangeLabel={`${start + 1}–${start + rows.length} de ${filtered.length}`}
+              canPrev={currentPage > 1}
+              canNext={currentPage < totalPages}
+              onPrev={() => setPage(currentPage - 1)}
+              onNext={() => setPage(currentPage + 1)}
+              onPageSize={setPageSize}
             />
           </>
         ) : null}

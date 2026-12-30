@@ -14,7 +14,9 @@ import type { RemovalDetail, RemovalItem, RemovalOptions, RequestsApiContext, Tr
 import { MergeRequestModal } from "./MergeRequestModal";
 import { RemovalPhotos } from "./RemovalPhotos";
 
-export type TriageEdits = Partial<TriageForm>;
+export type TriageEdits = Partial<TriageForm> & {
+  readonly baseVersion?: string;
+};
 
 type Load = { readonly detail: RemovalDetail; readonly options: RemovalOptions | null; readonly optionsFailed: boolean };
 type Message = { readonly tone: "info" | "warning" | "danger"; readonly title: string; readonly text: string };
@@ -72,7 +74,11 @@ export function RequestDetail({
       if (!opened.current && item.hasNewInfo && canReceive) changed.current();
       opened.current = true;
     } catch (error) {
-      if (alive.current) setFailed(actionMessage(error));
+      if (!alive.current) return;
+      if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+        setLoad(null);
+      }
+      setFailed(actionMessage(error));
     }
   }, [context, item.id, item.hasNewInfo, canReceive]);
 
@@ -86,7 +92,7 @@ export function RequestDetail({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.id]);
 
-  if (failed && !load) {
+  if (failed) {
     return (
       <StatePanel tone="error" embedded title="Não foi possível abrir o pedido" detail={failed} actions={<Button type="button" size="sm" variant="secondary" onClick={() => void reload()}>Tentar novamente</Button>} />
     );
@@ -97,17 +103,26 @@ export function RequestDetail({
   const open = detail.status === "OPEN" && !detail.mergedIntoId;
   const editable = canReceive && open && detail.workOrderId === null;
   const base = formOf(detail, options);
-  const form: TriageForm = { ...base, ...edits };
-  const patch = editable ? triagePatch(base, form, detail.updatedAt) : null;
+  const { baseVersion, ...changedFields } = edits;
+  const draftChanged = baseVersion !== undefined && baseVersion !== detail.updatedAt;
+  const versionReady = Number.isFinite(Date.parse(detail.updatedAt));
+  const form: TriageForm = { ...base, ...changedFields };
+  const patch = editable && versionReady && !draftChanged ? triagePatch(base, form, baseVersion ?? detail.updatedAt) : null;
+  const blocked = busy !== null || !versionReady || draftChanged;
   // Pedido que já nasceu com OS é aceito como está.
   const missing = editable ? missingIn(form) : [];
   const set = (key: keyof TriageForm) => (value: string) => {
     // Atualização funcional: o CEP grava endereço, cidade e UF em seguida, e nenhuma gravação pode apagar a outra.
-    onEdits((current) => ({ ...current, [key]: value }));
+    onEdits((current) => ({
+      ...current,
+      baseVersion: current.baseVersion ?? detail.updatedAt,
+      [key]: value,
+    }));
     setMessage(null);
   };
 
   async function run(kind: "save" | "accept") {
+    if (blocked) return;
     setBusy(kind);
     setMessage(null);
     let saved = false;
@@ -115,12 +130,14 @@ export function RequestDetail({
       let current = detail;
       if (patch) {
         current = await saveTriage(context, detail.id, patch);
+        if (!alive.current) return;
         saved = true;
         onEdits(() => ({}));
         setLoad({ detail: current, options, optionsFailed });
       }
       if (kind === "accept") {
         const accepted = await acceptRemoval(context, detail.id, current.updatedAt);
+        if (!alive.current) return;
         setLoad({ detail: accepted, options: null, optionsFailed: false });
         onChanged(`Pedido aceito${accepted.plate ? ` (placa ${accepted.plate})` : ""}. A ordem de serviço foi criada.`);
       } else {
@@ -128,6 +145,7 @@ export function RequestDetail({
         onChanged();
       }
     } catch (error) {
+      if (!alive.current) return;
       const reason = reasonOf(error);
       const text = actionMessage(error);
       setMessage({
@@ -140,7 +158,7 @@ export function RequestDetail({
       // Versão velha ou estado que mudou: relê sem apagar o que foi digitado.
       if (conflict || reason === "request_changed" || reason === "call_already_received" || reason === "call_has_work_order" || reason === "triage_incomplete") {
         await reload();
-        onChanged();
+        if (alive.current) onChanged();
       }
     } finally {
       if (alive.current) setBusy(null);
@@ -154,7 +172,7 @@ export function RequestDetail({
       "aria-invalid": lacking || undefined,
       style: lacking ? { borderColor: "var(--color-status-warning)", background: "color-mix(in srgb, var(--color-status-warning) 8%, var(--surface-panel))" } : undefined,
       value: form[key],
-      disabled: busy !== null,
+      disabled: blocked,
     };
   };
 
@@ -212,6 +230,22 @@ export function RequestDetail({
           <Alert tone={message.tone} title={message.title}>{message.text}</Alert>
         </div>
       ) : null}
+      {draftChanged ? (
+        <div role="alert">
+          <Alert tone="warning" title="O pedido mudou enquanto você editava">
+            O rascunho foi mantido para conferência. Descarte-o para ver os dados atuais e fazer a correção novamente.
+          </Alert>
+          <Button type="button" variant="secondary" size="sm" onClick={() => {
+            onEdits(() => ({}));
+            setMessage(null);
+          }}>Descartar rascunho</Button>
+        </div>
+      ) : null}
+      {open && canReceive && !versionReady ? (
+        <Alert tone="warning" title="Não foi possível conferir a atualização do pedido">
+          Reabra o pedido antes de alterar os dados ou aceitar.
+        </Alert>
+      ) : null}
       {optionsFailed ? <Alert tone="warning" title="Pátios e serviços não carregaram">Feche e abra o pedido para tentar de novo.</Alert> : null}
 
       {editable ? (
@@ -238,7 +272,7 @@ export function RequestDetail({
             <CepField
               label="CEP (preenche o endereço)"
               context={context}
-              disabled={busy !== null}
+              disabled={blocked}
               line={{ value: form.address, onChange: set("address") }}
               onFound={(found) => {
                 set("city")(cepFill("city", form.city, found.cidade));
@@ -258,15 +292,15 @@ export function RequestDetail({
       {canReceive && open ? (
         <div className="pat-ab-detail-actions">
           {editable ? (
-            <Button type="button" variant="secondary" size="sm" disabled={!patch || busy !== null} onClick={() => void run("save")}>
+            <Button type="button" variant="secondary" size="sm" disabled={!patch || blocked} onClick={() => void run("save")}>
               <Save size={14} aria-hidden /> {busy === "save" ? "Salvando…" : "Salvar"}
             </Button>
           ) : null}
-          <Button type="button" size="sm" disabled={missing.length > 0 || busy !== null} title={missing.length > 0 ? "Complete os campos destacados para aceitar." : undefined} onClick={() => void run("accept")}>
+          <Button type="button" size="sm" disabled={missing.length > 0 || blocked} title={missing.length > 0 ? "Complete os campos destacados para aceitar." : undefined} onClick={() => void run("accept")}>
             <Check size={14} aria-hidden /> {busy === "accept" ? "Aceitando…" : "Aceitar pedido"}
           </Button>
           {editable ? (
-            <Button type="button" variant="secondary" size="sm" disabled={busy !== null} onClick={() => setMerging(true)}>
+            <Button type="button" variant="secondary" size="sm" disabled={blocked} onClick={() => setMerging(true)}>
               <Combine size={14} aria-hidden /> Juntar com outro pedido
             </Button>
           ) : null}
