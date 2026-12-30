@@ -24,6 +24,7 @@ import { AuctionLotDispatchController, type AuctionLotDispatchServiceResolver } 
 import { AuctionReturnController, type AuctionReturnServiceResolver } from "./auction-return.controller.js";
 import { createDefaultAuctionLotDispatchService } from "./auction.runtime.js";
 import { parseNewEdictRequirements } from "./auction.validators.js";
+import { AuctionError } from "./auction.types.js";
 
 type ControllerResult = {
   readonly status?: number;

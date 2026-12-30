@@ -23,7 +23,7 @@ function lastByRoot(rows: LotNotice[]) {
 export class AuctionLotNoticeService {
   constructor(private readonly unit: LotNoticeUnit, private readonly scopes: UserAccessScopeReader, private readonly now = () => new Date()) {}
   private async scope(actor: AuctionActorContext, write = false) {
-    if (!actor.userId || !["impound:read", ...(write ? ["auction:send_lot"] : [])].every(key => actor.permissions?.includes(key))) fail(403, "permission_required", "Você não tem permissão para esta ação.");
+    if (!actor.userId || !actor.permissions?.includes("impound:read") || (write && !actor.permissions?.includes("auction:send_lot"))) fail(403, "permission_required", "Você não tem permissão para esta ação.");
     return resolveEffectiveActorAccessScope(this.scopes, actor);
   }
   private async event(tx: LotNoticeTx, tenantId: string, eventId: string, scope: EffectiveUserAccessScope) {

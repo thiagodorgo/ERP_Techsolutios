@@ -26,7 +26,7 @@ import { PrismaYardRepository } from "../yard/yard-prisma.repository.js";
 import { resolveTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import { buildAccrualParams, computeDuePeriods, effectiveAsOf, summarizeAccrual, type AccrualSuspension, type DuePeriod } from "./charge.accrual.js";
-import { centsToMoney, moneyToCents, moneyToExactCents } from "./charge.validators.js";
+import { centsToMoney, moneyToCents, moneyToExactCents, toMoneyString } from "./charge.validators.js";
 import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
 import { assertChargeProcessInScopeInTx, chargeProcessNotFoundError } from "./charge.process-access.js";
 import { assertFiscalRitoInTx } from "../fiscal/fiscal-reversal.guard.js";
@@ -1630,6 +1630,7 @@ type ChargeRecord = {
   readonly quantity: Prisma.Decimal;
   readonly unit_amount: Prisma.Decimal;
   readonly total_amount: Prisma.Decimal;
+  readonly paid_amount: Prisma.Decimal;
   readonly currency: string;
   readonly tariff_id: string | null;
   readonly service_catalog_id: string | null;
