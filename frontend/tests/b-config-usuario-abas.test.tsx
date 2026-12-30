@@ -215,6 +215,33 @@ test("Segurança: senha errada não repete o pedido; chave e códigos ficam só 
   }
 });
 
+test("d4: a janela dos códigos diz a situação, não promete gerar novos e não pede nada ao servidor", async () => {
+  seed();
+  const view = await openSection("Segurança");
+  try {
+    await click(button(view.container, "Ativar"));
+    await type(inputs(dialog(view.container))[0], "certa");
+    await submit(view.container);
+    await type(inputs(dialog(view.container))[0], "123456");
+    await submit(view.container);
+    await type(inputs(dialog(view.container))[0], "on");
+    await click(button(dialog(view.container), "Concluir"));
+
+    const before = calls.length;
+    await click(button(view.container, "Códigos de recuperação"));
+    const open = dialog(view.container);
+    assert.match(text(open), /Ainda valem8 códigos/);
+    assert.match(text(open), /Ainda não é possível gerar novos códigos por aqui/);
+    assert.doesNotMatch(text(open), /AAAA-1111/, "código que já foi mostrado não volta à tela");
+    assert.equal(button(open, "Gerar novos códigos"), undefined, "sem botão que não faz nada");
+    await click(button(open, "Fechar"));
+    assert.equal(dialog(view.container), undefined);
+    assert.equal(calls.length, before, "abrir e fechar não chama o servidor");
+  } finally {
+    await view.unmount();
+  }
+});
+
 test("Segurança: sem permissão no bloco, a tela diz e não mostra dado", async () => {
   seed();
   failures = { "/me/sessions": { status: 403, reason: "forbidden" } };

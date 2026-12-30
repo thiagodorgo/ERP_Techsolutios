@@ -7,6 +7,7 @@ import { PasswordInput } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
 import { confirmSecondFactor, startSecondFactor, type AccountContext } from "../account.service";
 import { AccountDialog } from "./AccountDialog";
+import { RecoveryCodesStep } from "./RecoveryCodesDialog";
 
 const FAILURES: Readonly<Record<string, string>> = {
   invalid_credentials: "A senha atual não confere.",
@@ -23,15 +24,11 @@ export function SecondFactorDialog({ context, onClose, onEnabled }: { readonly c
   const [enrollment, setEnrollment] = useState<Awaited<ReturnType<typeof startSecondFactor>> | null>(null);
   const [code, setCode] = useState("");
   const [recovery, setRecovery] = useState<readonly string[] | null>(null);
-  const [kept, setKept] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Com os códigos na tela, só sai quem disse que guardou: eles não aparecem de novo.
   const close = () => {
-    if (busy || (recovery && !kept)) return;
-    if (recovery) onEnabled();
-    else onClose();
+    if (!busy) onClose();
   };
 
   async function run(event: FormEvent, action: () => Promise<void>) {
@@ -50,27 +47,7 @@ export function SecondFactorDialog({ context, onClose, onEnabled }: { readonly c
 
   const alert = error ? <p className="cfg__erro" role="alert">{error}</p> : null;
 
-  if (recovery) {
-    return (
-      <AccountDialog title="Guarde os códigos de recuperação" onClose={close}>
-        <p>Cada código vale uma vez e serve para entrar se você ficar sem o celular. Eles não aparecem de novo.</p>
-        <ul className="cfg-codigos">
-          {recovery.map((item) => (
-            <li key={item}>
-              <code>{item}</code>
-            </li>
-          ))}
-        </ul>
-        <label className="cfg-marcar">
-          <input type="checkbox" data-foco="" checked={kept} onChange={(event) => setKept(event.target.checked)} />
-          Guardei os códigos em um lugar seguro
-        </label>
-        <div className="cfg-janela__acoes">
-          <button type="button" className="pat-btn pat-btn--primary" disabled={!kept} onClick={close}>Concluir</button>
-        </div>
-      </AccountDialog>
-    );
-  }
+  if (recovery) return <RecoveryCodesStep codes={recovery} onDone={onEnabled} />;
 
   if (enrollment) {
     return (
