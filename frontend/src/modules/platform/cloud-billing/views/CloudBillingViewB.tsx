@@ -3,7 +3,9 @@ import { ALERT_LABEL, alertLabelOf, monthName } from "../cloud-billing.labels";
 import { formatBRL, formatCount, formatRate, geometryNumber, marginBandOf, type Geometry, type MarginBand } from "../cloud-billing.money";
 import type { CloudBillingView, SeriesPoint } from "../cloud-billing.state";
 import type { AlertKind } from "../cloud-billing.types";
-import { buildKpis, Card, ChartLegend, CloudBillingBanners, CloudBillingHeader, CostShareBars, KpiBlock, ListPanel, plain, SixMonthsChart, type CloudBillingViewProps, type KpiKey, type KpiModel } from "./cloudBilling.shared";
+import { buildKpis, Card, ChartLegend, CloudBillingBanners, CloudBillingHeader, CostShareBars, KpiBlock, ListPanel, plain, SixMonthsChart, TopCostBars, type CloudBillingViewProps, type KpiKey, type KpiModel } from "./cloudBilling.shared";
+import { AttentionPanel } from "./CloudBillingViewA";
+import { BridgeCard, ClosingCard, GroupsPanel, MarginMonthCard } from "./CloudBillingViewC";
 
 // B-ASS-10b (T5, F5) — aparência B · Analítica (referência `screen-refs/platform-cloud-billing-3opcoes.reference.html`,
 // `renderB`): ver de relance quem dá prejuízo e quem está perto. 4 indicadores grandes com a tendência de 6 meses, 4
@@ -215,6 +217,7 @@ export function CloudBillingViewB(props: CloudBillingViewProps) {
   return (
     <div className="cb-view cb-view--b" data-aparencia="B">
       <CloudBillingHeader model={model} access={access} onMonth={onMonth} onAction={onAction} />
+      {props.notice}
       <CloudBillingBanners model={model} access={access} onAction={onAction} />
       <div className="cb-kpis">
         {BIG.map((key) => (
@@ -252,7 +255,19 @@ export function CloudBillingViewB(props: CloudBillingViewProps) {
           </div>
         </Card>
       </div>
+      <div className="cb-consolidated-panels">
+        <ClosingCard model={model} access={access} onTarget={onTarget} onAction={onAction} />
+        <AttentionPanel model={model} onTarget={onTarget} onAction={onAction} />
+      </div>
       <ListPanel {...props} showGroupColumn pctBar />
+      <div className="cb-consolidated-panels">
+        <BridgeCard model={model} onTarget={onTarget} />
+        <MarginMonthCard model={model} onMonth={onMonth} onRetrySeries={onRetrySeries} />
+        <Card title="Maior custo por organização">
+          <TopCostBars model={model} onTarget={onTarget} />
+        </Card>
+        <GroupsPanel model={model} access={access} onTarget={onTarget} onAction={onAction} />
+      </div>
     </div>
   );
 }

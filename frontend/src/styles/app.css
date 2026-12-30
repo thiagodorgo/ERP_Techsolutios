@@ -10764,6 +10764,15 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .financeiro-conta-detalhe > .pat-btn { margin-bottom: var(--space-12); }
 .financeiro-conta-detalhe .financeiro-b__months { grid-column: 1 / -1; }
 
+.cb-consolidated-panels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+  gap: var(--space-12);
+  margin-block: var(--space-16);
+}
+.cb-consolidated-panels > * { min-width: 0; }
+[data-motivo-pendencia] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .cheques-agenda { margin-bottom: var(--space-16); }
 .cheques-agenda__dias,
 .cheques-agenda__prazos { display: grid; gap: var(--space-8); }

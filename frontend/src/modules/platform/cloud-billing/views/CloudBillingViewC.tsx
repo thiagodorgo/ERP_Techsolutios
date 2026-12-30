@@ -89,7 +89,7 @@ function MiniColumn({ item, pressed, onTarget }: { readonly item: MiniModel; rea
   );
 }
 
-function BridgeCard({ model, onTarget }: Pick<CloudBillingViewProps, "model" | "onTarget">) {
+export function BridgeCard({ model, onTarget }: Pick<CloudBillingViewProps, "model" | "onTarget">) {
   const g = model.global;
   const tone = ALERT_TONE[g?.alert ?? "unknown"];
   return (
@@ -222,7 +222,7 @@ function closingItems(model: CloudBillingView, access: CloudBillingViewProps["ac
   return items;
 }
 
-function ClosingCard({ model, access, onTarget, onAction }: Pick<CloudBillingViewProps, "model" | "access" | "onTarget" | "onAction">) {
+export function ClosingCard({ model, access, onTarget, onAction }: Pick<CloudBillingViewProps, "model" | "access" | "onTarget" | "onAction">) {
   return (
     <Card title={`Fechamento de ${monthName(model.month)}`} hint="o que precisa estar certo para a margem valer">
       <div className="cb-checks">
@@ -310,7 +310,7 @@ function groupSummary(row: GroupRow): string {
   return `${count} · assina: ${row.payers.length ? row.payers.map((member) => member.tenantName).join(", ") : "ninguém"}`;
 }
 
-function GroupsPanel({ model, access, onTarget, onAction }: Pick<CloudBillingViewProps, "model" | "access" | "onTarget" | "onAction">) {
+export function GroupsPanel({ model, access, onTarget, onAction }: Pick<CloudBillingViewProps, "model" | "access" | "onTarget" | "onAction">) {
   const scheduled = model.scheduled;
   return (
     <aside className="cb-groups" aria-label="Grupos econômicos">
@@ -361,6 +361,15 @@ function GroupsPanel({ model, access, onTarget, onAction }: Pick<CloudBillingVie
 }
 
 // ---- a aparência ------------------------------------------------------------------------------------------------------
+export function MarginMonthCard({ model, onMonth, onRetrySeries }: Pick<CloudBillingViewProps, "model" | "onMonth" | "onRetrySeries">) {
+  return (
+    <Card title="Margem mês a mês" hint="com o dólar usado em cada mês · clique para trocar o mês da tela">
+      <MonthSeriesChart mode="margin" points={marginPoints(model)} pressedKey={model.month} onSelect={onMonth} ariaLabel="Margem dos últimos 6 meses" />
+      <SeriesStatus model={model} onRetrySeries={onRetrySeries} />
+    </Card>
+  );
+}
+
 export function CloudBillingViewC(props: CloudBillingViewProps) {
   const { model, access, onTarget, onMonth, onAction, onRetrySeries } = props;
   return (
@@ -372,10 +381,7 @@ export function CloudBillingViewC(props: CloudBillingViewProps) {
         <ClosingCard model={model} access={access} onTarget={onTarget} onAction={onAction} />
       </div>
       <div className="cb-meses-c">
-        <Card title="Margem mês a mês" hint="com o dólar usado em cada mês · clique para trocar o mês da tela">
-          <MonthSeriesChart mode="margin" points={marginPoints(model)} pressedKey={model.month} onSelect={onMonth} ariaLabel="Margem dos últimos 6 meses" />
-          <SeriesStatus model={model} onRetrySeries={onRetrySeries} />
-        </Card>
+        <MarginMonthCard model={model} onMonth={onMonth} onRetrySeries={onRetrySeries} />
       </div>
       <div className="cb-base-c">
         <ListPanel {...props} showGroupColumn pctBar={false} />

@@ -4,7 +4,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { Alert, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
-import { useScreenAppearance } from "../../../appearance";
+import { SingleDesignNotice } from "../../../appearance";
 import { billingOpsAccess, type BillingOpsAccess } from "../billing-ops.access";
 import { buildBillingOpsView, clearTarget, INITIAL_UI, selectTarget, setSearch, toggleRow, type BillingOpsUi, type BillingOpsView, type Row } from "../billing-ops.state";
 import { currentMonthInSaoPaulo, shiftMonth, todayInSaoPaulo } from "../billing-ops.service";
@@ -19,12 +19,7 @@ import { BillingOpsViewB } from "../views/BillingOpsViewB";
 import { BillingOpsViewC } from "../views/BillingOpsViewC";
 import { readAtLabel, type BillingOpsViewProps } from "../views/billingOps.shared";
 
-// B-ASS-10c-OPERACAO — a tela de operação da cobrança da plataforma (`/platform/billing`), com as 3 aparências aprovadas
-// pelo dono em 20/11 (maquete `cob-op-3opcoes.reference.html`, "3 completo"). Esta página é o CONTÊINER (molde:
-// `PlatformCloudBillingPage.tsx`): lê (`useBillingOps`), guarda o estado da tela (mês, alvo, linha aberta, busca, canal),
-// monta o MODELO ÚNICO (`buildBillingOpsView`) e o entrega à aparência escolhida pelo usuário
-// (`useScreenAppearance("platform-billing")`) — trocar de aparência não repete leitura. É a ÚNICA porta do módulo para fora
-// (só o `App.tsx` a monta). Estados §7: carregando, acesso não permitido, erro, vazio e dados desatualizados.
+// A rota de Cobrança usa o desenho A. Os outros desenhos permanecem disponíveis para a comparação das funções.
 
 const VIEWS: Readonly<Record<string, ComponentType<BillingOpsViewProps>>> = { A: BillingOpsViewA, B: BillingOpsViewB, C: BillingOpsViewC };
 
@@ -127,7 +122,6 @@ function BillingOpsContent() {
   const [params] = useSearchParams();
   const { permissions } = usePermissions();
   const access = useMemo(() => billingOpsAccess(permissions), [permissions]);
-  const { appearance } = useScreenAppearance("platform-billing");
   const currentMonth = currentMonthInSaoPaulo();
   const today = todayInSaoPaulo();
   const [month, setMonth] = useState(() => initialMonth(params.get("mes"), currentMonth));
@@ -198,7 +192,7 @@ function BillingOpsContent() {
       {reconciling ? (
         <ReconciliationsDialog canDecide={access.settle} canReadOrganizations={access.readTenants} onClose={() => setReconciling(false)} />
       ) : null}
-      <PlatformBillingOpsScreen data={reading.data} model={model} access={access} appearance={appearance} details={details} channelPanel={channelPanel} handlers={handlers} />
+      <PlatformBillingOpsScreen data={reading.data} model={model} access={access} appearance="A" details={details} channelPanel={channelPanel} handlers={{ ...handlers, notice: <SingleDesignNotice screenKey="platform-billing" /> }} />
       <BillingOpsDialogs
         key={dialogKey}
         dialog={dialog}

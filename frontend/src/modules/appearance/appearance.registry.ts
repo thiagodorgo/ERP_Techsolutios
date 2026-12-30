@@ -23,35 +23,11 @@ export type AppearanceScreen = {
   readonly scope?: AppearanceScope;
 };
 
-export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
-  // B-ASS-10b (T5) — Cloud Billing, no console da plataforma (referência `screen-refs/platform-cloud-billing-3opcoes.reference.html`,
-  // "aprovo as telas de custos", 14/11, `D-DONO-1411-T5-TRES-OPCOES`); padrão A, sem entrada em SCREEN_DEFAULT_APPEARANCE.
-  {
-    key: "platform-cloud-billing",
-    label: "Custo da nuvem",
-    scope: "platform",
-    options: [
-      { value: "A", label: "Fiel à referência" },
-      { value: "B", label: "Analítica" },
-      { value: "C", label: "Fechamento e grupos" },
-    ],
-  },
-  // B-ASS-10c-OPERACAO — Cobrança, no console da plataforma (maquete `cob-op-3opcoes.reference.html`, aprovada pelo dono em
-  // 20/11: "3 completo"); padrão A, sem entrada em SCREEN_DEFAULT_APPEARANCE.
-  {
-    key: "platform-billing",
-    label: "Cobrança",
-    scope: "platform",
-    options: [
-      { value: "A", label: "Fiel ao console" },
-      { value: "B", label: "Mesa de revisão" },
-      { value: "C", label: "Por organização" },
-    ],
-  },
-];
+export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [];
 
 /** O escopo da tela; tela fora do registro conta como da organização (o comportamento de antes do escopo). */
 export function appearanceScopeOf(screenKey: string): AppearanceScope {
+  if (screenKey === "platform-cloud-billing" || screenKey === "platform-billing") return "platform";
   return APPEARANCE_SCREENS.find((screen) => screen.key === screenKey)?.scope ?? "tenant";
 }
 
@@ -81,10 +57,12 @@ export const READY_SCREENS: Readonly<Record<string, Appearance>> = Object.freeze
   "ordens-de-servico": "B",
   "dashboard": "B",
   "os-vistorias": "A",
-  "fechamento": "B",
-  "documentos-fiscais": "B",
+  "platform-cloud-billing": "B",
+  "platform-billing": "A",
   "cheques": "B",
   "financeiro": "A",
+  "fechamento": "B",
+  "documentos-fiscais": "B",
   "usuarios": "B",
   "checklist-editor": "A",
 });

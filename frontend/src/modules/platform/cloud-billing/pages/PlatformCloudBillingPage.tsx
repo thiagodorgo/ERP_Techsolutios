@@ -4,7 +4,7 @@ import { useNavigate } from "react-router-dom";
 
 import { Alert, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
-import { useScreenAppearance } from "../../../appearance";
+import { SingleDesignNotice } from "../../../appearance";
 import { cloudBillingAccess, type CloudBillingAccess } from "../cloud-billing.access";
 import { monthLabel } from "../cloud-billing.labels";
 import { currentBillingMonth, todayInSaoPaulo } from "../cloud-billing.service";
@@ -29,15 +29,7 @@ import { CloudBillingViewC } from "../views/CloudBillingViewC";
 import { CloudBillingBanners, CloudBillingHeader, type CloudBillingViewProps } from "../views/cloudBilling.shared";
 import { CloudBillingDialogs, type DialogAction } from "../components/CloudBillingDialogs";
 
-// B-ASS-10b (T5) — a tela de custo e margem da plataforma (`/platform/cloud-billing`), com as 3 aparências aprovadas pelo
-// dono em 14/11 ("aprovo as telas de custos"; referência `screen-refs/platform-cloud-billing-3opcoes.reference.html`).
-// Esta página é o CONTÊINER (molde: `PatiosPage.tsx` e `FinanceiroPage.tsx`): lê uma vez (`useCloudBilling`), guarda o
-// estado da tela (mês, `modo/alvo/aberta/busca`), monta o MODELO ÚNICO (`buildCloudBillingView`) e o entrega à aparência
-// escolhida pelo usuário (`useScreenAppearance("platform-cloud-billing")`) — trocar de aparência não repete leitura.
-// É a ÚNICA porta do módulo para fora (T44: só o `App.tsx` a monta). Estados §7: carregando, acesso não permitido, erro
-// (nenhum valor; os 3 erros 500 do contrato), vazio e dados desatualizados.
-
-/** As aparências prontas; a que ainda não existe cai na A (o Dev-B acrescenta B e C nas F5 e F6). */
+// A rota de Custo da nuvem usa o desenho B. Os outros desenhos permanecem disponíveis para a comparação das funções.
 const VIEWS: Readonly<Record<string, ComponentType<CloudBillingViewProps>>> = { A: CloudBillingViewA, B: CloudBillingViewB, C: CloudBillingViewC };
 
 /** O estado inicial da lista em cada aparência: a C abre por grupo (a referência: `S.c = { modo:'group', … }`). */
@@ -182,15 +174,8 @@ function CloudBillingContent({ initialMonth }: { readonly initialMonth: string }
   const navigate = useNavigate();
   const { permissions } = usePermissions();
   const access = useMemo(() => cloudBillingAccess(permissions), [permissions]);
-  const { appearance } = useScreenAppearance("platform-cloud-billing");
   const [month, setMonth] = useState(initialMonth);
-  const [ui, setUi] = useState<CloudBillingUi>(() => initialUiFor(appearance));
-  // Trocar de aparência recomeça a lista no estado inicial dela (como cada vista da referência tem o seu).
-  const [uiAppearance, setUiAppearance] = useState(appearance);
-  if (uiAppearance !== appearance) {
-    setUiAppearance(appearance);
-    setUi(initialUiFor(appearance));
-  }
+  const [ui, setUi] = useState<CloudBillingUi>(INITIAL_UI);
   const [dialog, setDialog] = useState<DialogAction | null>(null);
   const reading = useCloudBilling(month, { readImports: access.readImports });
   const actions = useCloudBillingActions(access);
@@ -247,8 +232,8 @@ function CloudBillingContent({ initialMonth }: { readonly initialMonth: string }
         month={month}
         model={model}
         access={access}
-        appearance={appearance}
-        handlers={handlers}
+        appearance="B"
+        handlers={{ ...handlers, notice: <SingleDesignNotice screenKey="platform-cloud-billing" /> }}
         onRetry={() => void reading.reloadAll()}
       />
       <CloudBillingDialogs dialog={dialog} model={model} access={access} actions={actions} onClose={() => setDialog(null)} onDone={rereadAfterWrite} onMonth={changeMonth} />

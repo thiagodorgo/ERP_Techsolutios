@@ -25,6 +25,7 @@ import type { ReactNode } from "react";
 import { ColumnBars, ProportionBars, type ColumnBarTone, type ColumnBarsItem, type ProportionBarItem } from "../../../../components/charts";
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
 import { KpiStatCard, StatusPill } from "../../../../components/patterns";
+import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 import type { BillingOpsAccess } from "../billing-ops.access";
 import { errorText } from "../billing-ops.errors";
 import {
@@ -62,6 +63,7 @@ import type { DetailReading } from "../useBillingOps";
 // calculado aqui (R-T5-DIN): cada valor exibido é o texto do servidor, formatado por `formatBRL`.
 
 export type BillingOpsViewProps = {
+  readonly notice?: ReactNode;
   readonly model: BillingOpsView;
   readonly access: BillingOpsAccess;
   readonly details: Readonly<Record<string, DetailReading>>;
@@ -207,11 +209,11 @@ export function KpiBlock({ kpi, pressed, onTarget }: { readonly kpi: Kpi; readon
 }
 
 /** O bloco "Canal de cobrança": abre o painel de provedores logo abaixo (não filtra). */
-export function ChannelBlock({ model, onTarget }: Pick<BillingOpsViewProps, "model" | "onTarget">) {
+export function ChannelBlock({ model, onTarget, canOpen }: Pick<BillingOpsViewProps, "model" | "onTarget"> & { readonly canOpen: boolean }) {
   const channel = model.channel;
   const tone = channel.state !== "ok" ? { bg: "var(--tela-neutro-fundo)", fg: "var(--tela-texto-3)" } : channel.on ? { bg: "var(--tela-sucesso-fundo)", fg: "var(--tela-sucesso)" } : { bg: "var(--tela-perigo-fundo)", fg: "var(--tela-perigo)" };
   return (
-    <div className="cb-alvo" data-alvo="canal">
+    <div className="cb-alvo" data-alvo={canOpen ? "canal" : undefined}>
       <KpiStatCard
         icon={Power}
         iconColor={tone.fg}
@@ -219,9 +221,9 @@ export function ChannelBlock({ model, onTarget }: Pick<BillingOpsViewProps, "mod
         value={<span style={{ color: tone.fg }}>{channel.value}</span>}
         label="Canal de cobrança"
         hint={channel.hint}
-        pressed={model.ui.canal}
-        ariaLabel={`Canal de cobrança: ${channel.value} · ${channel.hint} — abre o painel do canal`}
-        onClick={() => onTarget("canal")}
+        pressed={canOpen ? model.ui.canal : undefined}
+        ariaLabel={canOpen ? `Canal de cobrança: ${channel.value} · ${channel.hint} — abre o painel do canal` : undefined}
+        onClick={canOpen ? () => onTarget("canal") : undefined}
       />
     </div>
   );
@@ -350,12 +352,13 @@ function DueCell({ row }: { readonly row: Row }) {
   );
 }
 
-function OrgCell({ row }: { readonly row: Row }) {
+function OrgCell({ row, reason }: { readonly row: Row; readonly reason?: string }) {
   const attention = row.review.length + row.failed.length > 0;
   return (
     <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
       <b style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.org.name}</b>
       {attention ? <AlertTriangle size={12} color="var(--tela-aviso)" aria-label="Fila de envio pede ação" /> : null}
+      {reason ? <span className="pat-cell-sub" title={reason} data-motivo-pendencia="">{reason}</span> : null}
     </span>
   );
 }
@@ -364,18 +367,26 @@ export const rowTitle = (row: Row) =>
   `${row.org.name} · ${monthLabel(row.statement.period)} · saldo ${plain(formatBRL(row.statement.balance))}${row.review.length ? " · fila em revisão" : row.failed.length ? " · fila com falha" : ""}`;
 
 /** As colunas da lista larga (A) e da estreita (B). */
-export function statementColumns(wide: boolean): DenseColumn<Row>[] {
+function selectedReason(row: Row, target: string | null): string | undefined {
+  if (target === "perfil" && row.profile && !row.profile.complete) {
+    return `Faltam: ${row.profile.missing.map(profileFieldLabel).join(", ")}`;
+  }
+  const lines = target === "revisao" ? row.review : target === "falha" ? row.failed : [...row.review, ...row.failed].filter((line) => target === `q:${line.id}`);
+  return lines.length ? [...new Set(lines.map(queueReason))].join(" · ") : undefined;
+}
+
+export function statementColumns(wide: boolean, reasonFilter: string | null = null, narrow = false): DenseColumn<Row>[] {
   const columns: DenseColumn<Row>[] = [
-    { key: "org", header: "Organização", render: (row) => <OrgCell row={row} /> },
-    { key: "situacao", header: "Situação", width: wide ? 132 : 126, render: (row) => <StatementPill row={row} /> },
-    { key: "cobranca", header: "Cobrança", width: wide ? 186 : 150, render: (row) => <ChargeCell row={row} /> },
+    { key: "org", header: "Organização", render: (row) => <OrgCell row={row} reason={selectedReason(row, reasonFilter)} /> },
+    { key: "situacao", header: "Situação", width: narrow ? 100 : wide ? 132 : 126, render: (row) => <StatementPill row={row} /> },
+    { key: "cobranca", header: "Cobrança", width: narrow ? 114 : wide ? 186 : 150, render: (row) => <ChargeCell row={row} /> },
   ];
   if (wide) {
     columns.push({ key: "nota", header: "Nota", width: 170, render: (row) => <InvoiceCell row={row} /> });
     columns.push({ key: "total", header: "Total", width: 112, align: "right", tabular: true, render: (row) => <MoneyCell value={row.statement.totalAmount} /> });
   }
-  columns.push({ key: "saldo", header: "Saldo", width: wide ? 112 : 104, align: "right", tabular: true, render: (row) => <MoneyCell value={row.statement.balance} muted={!hasValue(row.statement.balance)} /> });
-  columns.push({ key: "venc", header: "Vencimento", width: wide ? 112 : 96, tabular: true, render: (row) => <DueCell row={row} /> });
+  columns.push({ key: "saldo", header: "Saldo", width: narrow ? 95 : wide ? 112 : 104, align: "right", tabular: true, render: (row) => <MoneyCell value={row.statement.balance} muted={!hasValue(row.statement.balance)} /> });
+  columns.push({ key: "venc", header: "Vencimento", width: narrow ? 88 : wide ? 112 : 96, tabular: true, render: (row) => <DueCell row={row} /> });
   return columns;
 }
 
@@ -752,8 +763,13 @@ export function TotalsNote({ children }: { readonly children: ReactNode }) {
   );
 }
 
-export function StatementList(props: BillingOpsViewProps & { readonly wide: boolean }) {
-  const { model, access, details, onToggleRow, onRetryOrg, onDialog, onOpenOrg, onRetryDetail, wide } = props;
+export function StatementList(props: BillingOpsViewProps & {
+  readonly wide: boolean;
+  readonly showReasons?: boolean;
+  readonly renderHistory?: (row: Row) => ReactNode;
+}) {
+  const { model, access, details, onToggleRow, onRetryOrg, onDialog, onOpenOrg, onRetryDetail, wide, showReasons, renderHistory } = props;
+  const narrow = useNarrowScreen();
   return (
     <section className="cb-panel" aria-label={`Demonstrativos de ${monthLabel(model.month)}`} data-lista="">
       <div className="cb-panel__toolbar">
@@ -767,7 +783,7 @@ export function StatementList(props: BillingOpsViewProps & { readonly wide: bool
       <NotLoadedRows model={model} onRetryOrg={onRetryOrg} />
       {model.rows.length ? (
         <DenseTable
-          columns={statementColumns(wide)}
+          columns={statementColumns(wide && !narrow, showReasons ? model.ui.alvo : null, narrow)}
           rows={model.rows}
           keyForRow={(row) => row.key}
           sort={null}
@@ -775,7 +791,12 @@ export function StatementList(props: BillingOpsViewProps & { readonly wide: bool
           expandedKey={model.ui.aberta}
           onRowClick={(row) => onToggleRow(row.key)}
           cellTitle={(row) => rowTitle(row)}
-          renderDetail={(row) => <StatementDetail row={row} reading={details[row.statement.id]} access={access} onDialog={onDialog} onOpenOrg={onOpenOrg} onRetry={() => onRetryDetail(row)} />}
+          renderDetail={(row) => (
+            <>
+              {renderHistory?.(row)}
+              <StatementDetail row={row} reading={details[row.statement.id]} access={access} onDialog={onDialog} onOpenOrg={onOpenOrg} onRetry={() => onRetryDetail(row)} />
+            </>
+          )}
         />
       ) : (
         <div className="pat-table__empty">

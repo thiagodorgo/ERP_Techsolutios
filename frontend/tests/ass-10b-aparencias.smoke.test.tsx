@@ -255,8 +255,10 @@ test("T-UI-1 (b) B: o texto de cada bloco é o literal formatado do campo que o 
   };
   const { container, unmount } = await mount(React.createElement(VIEWS.B as never, props(model) as never));
   try {
+    // O fechamento e a ponte também filtram por custo e margem. Aqui medimos os blocos originais da Analítica.
+    const analyticBlocks = elements(container, (el) => ["cb-kpis", "cb-mini-grid", "cb-ana"].includes(el.getAttribute("class") ?? ""));
     for (const [alvo, expected] of Object.entries(TABLE_B)) {
-      const blocks = elements(container, (el) => el.getAttribute("data-alvo") === alvo);
+      const blocks = analyticBlocks.flatMap((section) => elements(section, (el) => el.getAttribute("data-alvo") === alvo));
       assert.ok(blocks.length > 0, `bloco ${alvo} ausente na B`);
       for (const block of blocks) for (const literal of expected) assert.ok(plain(text(block)).includes(plain(literal)), `bloco ${alvo}: falta ${plain(literal)} em "${plain(text(block))}"`);
     }
@@ -269,7 +271,9 @@ test("T-UI-1 (b) B: o texto de cada bloco é o literal formatado do campo que o 
       assert.ok(aria.includes(plain(formatBRL(line.subscriptionAmount))), `ponto ${line.tenantId}: assinatura literal em "${aria}"`);
     }
     // os 6 meses em barras, cada mês um botão; o dólar do mês com a versão
-    assert.equal(elements(container, (el) => el.hasAttribute("data-mes") && el.getAttribute("role") === "button").length, 6, "6 meses no gráfico de barras");
+    const analytics = analyticBlocks.find((section) => section.getAttribute("class") === "cb-ana");
+    assert.ok(analytics);
+    assert.equal(elements(analytics, (el) => el.hasAttribute("data-mes") && el.getAttribute("role") === "button").length, 6, "6 meses no gráfico de barras");
     assert.match(plain(text(container)), /Dólar de outubro: 5,412300 \(versão 2\)/);
   } finally {
     await unmount();
@@ -420,5 +424,30 @@ test("T-UI-2 C: a lista da C abre por grupo (como na referência); A e B abrem p
     assert.match(text(tab), /Por grupo/);
   } finally {
     await unmount();
+  }
+});
+
+test("CA-14 D4 Custo da nuvem: a visão analítica reúne fechamento, margem mensal, grupos e maiores custos", async () => {
+  const model = fixtureModel({ ...state.INITIAL_UI, modo: "group", aberta: "g:g1" });
+  const actions: string[] = [];
+  const values = props(model, { onAction: (action) => actions.push(action.kind) });
+  const page = await mount(React.createElement(VIEWS.B as never, values as never));
+  try {
+    const control = elements(page.container, (el) => el.getAttribute("data-fechamento") === "dolar" && el.localName === "button")[0];
+    assert.ok(control, "a própria lista analítica deve oferecer a ação do dólar no fechamento");
+    await click(control);
+    assert.deepEqual(actions, ["fx"]);
+    for (const label of ["Da assinatura à margem", "Margem mês a mês", "Maior custo por organização", "O que pede atenção", "Grupos"]) {
+      assert.ok(text(page.container).includes(label), label);
+    }
+  } finally {
+    await page.unmount();
+  }
+
+  const readOnly = await mount(React.createElement(VIEWS.B as never, props(model, { access: NO_WRITE_ACCESS }) as never));
+  try {
+    assert.doesNotMatch(text(readOnly.container), /Novo grupo|Rodar de novo|Corrigir|Importar arquivo de custo/);
+  } finally {
+    await readOnly.unmount();
   }
 });

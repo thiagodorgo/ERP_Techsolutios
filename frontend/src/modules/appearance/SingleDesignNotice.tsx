@@ -5,8 +5,8 @@ import { useCallback, useSyncExternalStore } from "react";
 import { Alert, Button } from "../../components/ui";
 import { useAuth } from "../../providers/AuthProvider";
 import { useTenantContext } from "../../providers/TenantProvider";
-import { READY_SCREENS } from "./appearance.registry";
-import { appearanceStorageKey, readAppearancePrefs, subscribeAppearance, writeScreenAppearance } from "./appearance.storage";
+import { appearanceScopeOf, READY_SCREENS } from "./appearance.registry";
+import { appearanceStorageKey, platformAppearanceStorageKey, readAppearancePrefs, subscribeAppearance, writeScreenAppearance } from "./appearance.storage";
 
 function useStaleChoice(screenKey: string) {
   let userId: string | undefined;
@@ -18,7 +18,7 @@ function useStaleChoice(screenKey: string) {
   } catch {
     userId = undefined;
   }
-  const key = appearanceStorageKey(tenantId, userId);
+  const key = appearanceScopeOf(screenKey) === "platform" ? platformAppearanceStorageKey(userId) : appearanceStorageKey(tenantId, userId);
   const ready = READY_SCREENS[screenKey];
   const getSnapshot = useCallback(() => {
     const stored = readAppearancePrefs(key)[screenKey];

@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { MonthSeriesChart, ProportionBar, ProportionBars, type MonthSeriesPoint, type ProportionBarItem } from "../../../../components/charts";
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
 import { KpiStatCard, StatusPill } from "../../../../components/patterns";
+import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 import { canCreateGroup, type CloudBillingAccess } from "../cloud-billing.access";
 import {
   ALERT_LABEL,
@@ -51,6 +52,7 @@ export type CloudBillingAction =
   | { readonly kind: "retry" };
 
 export type CloudBillingViewProps = {
+  readonly notice?: ReactNode;
   readonly model: CloudBillingView;
   readonly access: CloudBillingAccess;
   /** Clicar num bloco que filtra a lista (indicador, barra, ponto, item do painel). */
@@ -956,16 +958,16 @@ export function ParcelDetail({ model, parcel, access, onAction, onMode }: { read
 
 const tenantTitle = (line: TenantLineJson) => `${line.tenantName}${line.groupName ? ` · ${line.groupName}` : ""} · ${alertLabelOf(line)}`;
 
-function tenantColumns(model: CloudBillingView, showGroup: boolean, pctBar: boolean): DenseColumn<TenantLineJson>[] {
+function tenantColumns(model: CloudBillingView, showGroup: boolean, pctBar: boolean, narrow: boolean): DenseColumn<TenantLineJson>[] {
   const columns: DenseColumn<TenantLineJson>[] = [{ key: "nome", header: "Organização", render: (line) => <b>{line.tenantName}</b> }];
-  if (showGroup) columns.push({ key: "grupo", header: "Grupo", width: 110, render: (line) => (line.groupName ? line.groupName : <span className="cb-muted">—</span>) });
+  if (showGroup && !narrow) columns.push({ key: "grupo", header: "Grupo", width: 110, render: (line) => (line.groupName ? line.groupName : <span className="cb-muted">—</span>) });
   columns.push(
     {
       key: "assinatura",
       header: "Assinatura",
       align: "right",
       tabular: true,
-      width: 118,
+      width: narrow ? 96 : 118,
       render: (line) => (
         <>
           <MoneyCell value={line.subscriptionAmount} />
@@ -973,12 +975,12 @@ function tenantColumns(model: CloudBillingView, showGroup: boolean, pctBar: bool
         </>
       ),
     },
-    { key: "custo", header: "Custo", align: "right", tabular: true, width: 168, render: (line) => <CostCell value={line.allocatedCost} original={line.allocatedCostOriginal} currency={model.originalCurrency} /> },
-    { key: "margem", header: "Margem", align: "right", tabular: true, width: 110, render: (line) => <MoneyCell value={line.margin} negativeTone /> },
+    { key: "custo", header: "Custo", align: "right", tabular: true, width: narrow ? 108 : 168, render: (line) => <CostCell value={line.allocatedCost} original={line.allocatedCostOriginal} currency={model.originalCurrency} /> },
+    { key: "margem", header: "Margem", align: "right", tabular: true, width: narrow ? 100 : 110, render: (line) => <MoneyCell value={line.margin} negativeTone /> },
     { key: "pct", header: "%", align: "right", tabular: true, width: pctBar ? 110 : 76, render: (line) => <PctCell pct={line.marginPct} withBar={pctBar} /> },
-    { key: "situacao", header: "Situação", width: 124, render: (line) => <AlertPill alert={line.alert} label={shortAlertLabel(line)} /> },
+    { key: "situacao", header: "Situação", width: narrow ? 100 : 124, render: (line) => <AlertPill alert={line.alert} label={shortAlertLabel(line)} /> },
   );
-  return columns;
+  return narrow ? columns.filter(({ key }) => key !== "pct") : columns;
 }
 
 const groupColumns = (pctBar: boolean): DenseColumn<GroupRow>[] => [
@@ -1017,6 +1019,7 @@ function parcelColumns(model: CloudBillingView): DenseColumn<Parcel>[] {
 
 export function ListPanel({ model, access, onTarget, onToggleRow, onClearTarget, onMode, onSearch, onAction, onMonth, showGroupColumn, pctBar }: CloudBillingViewProps & { readonly showGroupColumn: boolean; readonly pctBar: boolean }) {
   const ui = model.ui;
+  const narrow = useNarrowScreen();
   void onTarget;
   const tabs: { readonly id: ListMode; readonly label: string; readonly rowCount?: number }[] = [
     { id: "tenant", label: "Por organização", rowCount: model.lines.length },
@@ -1034,7 +1037,7 @@ export function ListPanel({ model, access, onTarget, onToggleRow, onClearTarget,
   if (ui.modo === "tenant") {
     body = model.tenantRows.length ? (
       <DenseTable
-        columns={tenantColumns(model, showGroupColumn, pctBar)}
+        columns={tenantColumns(model, showGroupColumn, pctBar, narrow)}
         rows={model.tenantRows}
         keyForRow={(line) => `t:${line.tenantId}`}
         sort={null}
@@ -1067,7 +1070,7 @@ export function ListPanel({ model, access, onTarget, onToggleRow, onClearTarget,
   } else if (ui.modo === "group") {
     body = model.groupRows.length ? (
       <DenseTable
-        columns={groupColumns(pctBar)}
+        columns={narrow ? groupColumns(false).filter(({ key }) => key !== "pct" && key !== "orgs") : groupColumns(pctBar)}
         rows={model.groupRows}
         keyForRow={(row) => row.rowId}
         sort={null}
