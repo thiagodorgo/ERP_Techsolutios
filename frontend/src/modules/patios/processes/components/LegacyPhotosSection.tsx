@@ -67,7 +67,7 @@ export function LegacyPhotosSection({ processId, context }: { readonly processId
             {stages.map((stage) => (
               <div key={stage}>
                 <h4>{LEGACY_PHOTO_STAGE_LABELS[stage]}</h4>
-                <div className="inspection-photos__thumbs">
+                <div className="inspection-photos__thumbs inspection-photos__gallery-thumbs" tabIndex={0} aria-label={`Fotos do sistema antigo: ${LEGACY_PHOTO_STAGE_LABELS[stage]}`} style={{ display: "grid", gridAutoColumns: "minmax(104px, 132px)", justifyContent: "start" }}>
                   {photos.filter((photo) => photo.stage === stage).map((photo) => (
                     <LegacyThumb key={photo.id} photo={photo} label={labels.get(photo.id)!} processId={processId} context={context} onOpen={() => setGalleryId(photo.id)} />
                   ))}
