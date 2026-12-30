@@ -796,7 +796,7 @@ test("F3b lista: campos fechados, disponibilidade só no pendente, filtro e reco
   const all = await f.list(auditor);
   assert.equal(all.cache, "no-store");
   assert.equal(all.body.length, 3);
-  assert.deepEqual(Object.keys(all.body[0]).sort(), ["approvalBasis", "confirmationAvailability", "connectionId", "credentialKind",
+  assert.deepEqual(Object.keys(all.body[0]).sort(), ["approvalBasis", "canConfirm", "confirmationAvailability", "connectionId", "credentialKind",
     "decidedAt", "decidedBy", "decisionReason", "environment", "expiresAt", "id", "kind", "operation", "proposedAt", "proposedBy",
     "reason", "stateHash", "status", "yardIds"]);
   assert.ok(all.body.every((row: Row) => row.confirmationAvailability === "no_confirmer"));
@@ -810,6 +810,29 @@ test("F3b lista: campos fechados, disponibilidade só no pendente, filtro e reco
   assert.deepEqual(outcome(await f.cancel(delegate, lot.body.id)), refused(404, "change_request_not_found"));
   assert.deepEqual(outcome(await f.confirm(delegate, lot.body.id, lot.body.stateHash)), refused(404, "change_request_not_found"));
   assert.deepEqual(outcome(await f.cancel(delegate, own.body.id)), { status: 200, body: { id: own.body.id, status: "cancelled" } });
+});
+
+test("F5 capacidade da lista acompanha a autoridade viva de quem lê", async t => {
+  const f = await fixture(t);
+  const created = await f.create(admin, changes.activate);
+  assert.equal(created.status, 201);
+  const capability = async (userId: string) => {
+    const result = await f.list(userId);
+    assert.equal(result.status, 200);
+    return result.body.find((row: Row) => row.id === created.body.id)?.canConfirm;
+  };
+  assert.deepEqual(await Promise.all([admin, otherAdmin, auditor, manager].map(capability)), [false, false, false, true]);
+  f.managers.add(admin);
+  assert.equal(await capability(admin), false);
+  f.managers.delete(admin);
+  const roles = f.users[manager].roles;
+  f.users[manager].roles = ["tenant_admin"];
+  f.managers.delete(manager);
+  assert.equal(await capability(manager), false);
+  f.managers.add(manager);
+  f.users[manager].roles = roles;
+  assert.equal((await f.confirm(manager, created.body.id, created.body.stateHash)).status, 200);
+  assert.equal(await capability(manager), false);
 });
 
 test("F3b auditor só lê; sem poder, papel de plataforma somado e cabeçalho legado recebem 403", async t => {

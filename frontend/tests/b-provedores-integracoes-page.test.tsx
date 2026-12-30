@@ -20,7 +20,7 @@ const CONNECTIONS = [connection(1, { label: "Conta do grupo", isDefault: true })
 const PENDING = {
   id: uuid(50), operation: "set_default", kind: "payment", environment: "production", connectionId: uuid(1), yardIds: [], credentialKind: null,
   reason: "Troca da conta principal", status: "pending", approvalBasis: null, proposedBy: uuid(60), proposedAt: "2026-12-20T12:00:00.000Z",
-  expiresAt: "2026-12-21T12:00:00.000Z", decidedBy: null, decidedAt: null, decisionReason: null, stateHash: "h".repeat(64), confirmationAvailability: "no_confirmer",
+  expiresAt: "2026-12-21T12:00:00.000Z", decidedBy: null, decidedAt: null, decisionReason: null, stateHash: "h".repeat(64), confirmationAvailability: "no_confirmer", canConfirm: true,
 };
 
 const server = (call: Call) => {
@@ -104,6 +104,18 @@ test("a recusa do servidor na confirmação é dita em português e a janela fic
   assert.equal(writes()[0]!.body.stateHash, PENDING.stateHash);
   assert.match(plain(dom.doc.body), /Quem pediu não pode confirmar o próprio pedido/);
   await screen.unmount();
+});
+
+test("T-F5-01/02 Confirmar aparece somente pela capacidade do pedido devolvida pelo servidor", async () => {
+  for (const [permissions, canConfirm] of [[MANAGE, false], [["provider_connections:read"], true]] as const) {
+    const screen = await open(permissions, (call: Call) => call.path === "/provider-change-requests" && call.method === "GET"
+      ? json(200, [{ ...PENDING, canConfirm }])
+      : server(call));
+    await press(row(screen.container, `r|${uuid(50)}`));
+    assert.match(plain(screen.container), /Sem confirmador designado\. O gestor do grupo pode confirmar\./);
+    assert.equal(Boolean(button(screen.container, "Confirmar")), canConfirm);
+    await screen.unmount();
+  }
 });
 
 test("quem só lê não tem ação; sem a permissão a tela fecha; falha não vira lista vazia", async () => {

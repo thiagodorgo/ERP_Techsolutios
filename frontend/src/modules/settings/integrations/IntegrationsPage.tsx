@@ -1,4 +1,4 @@
-import { CircleDollarSign, FileClock, FileWarning, PencilLine, PlugZap, Plus, Warehouse } from "lucide-react";
+import { CircleDollarSign, FileClock, PencilLine, PlugZap, Plus, Warehouse } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { DenseColumn } from "../../../components/dense-list";
@@ -58,14 +58,13 @@ type Data = {
   readonly requests: readonly ProviderChangeRequest[];
 };
 type Load = { readonly status: "loading" | "forbidden" | "error" } | { readonly status: "ready"; readonly data: Data; readonly key: string };
-type Filter = "active" | "draft" | "pending" | "yards" | "nodefault" | null;
+type Filter = "active" | "draft" | "pending" | "yards" | null;
 
 const FILTER_LABELS: Readonly<Record<Exclude<Filter, null>, string>> = {
   active: "Conexões ativas",
   draft: "Rascunhos",
   pending: "Pedidos aguardando confirmação",
   yards: "Pátios com provedor próprio",
-  nodefault: "Tipo sem padrão do grupo",
 };
 const KINDS: readonly ProviderKind[] = ["payment", "invoice"];
 const tile = (color: string) => ({ iconColor: color, iconBg: `color-mix(in srgb, ${color} 12%, var(--surface-panel))` });
@@ -152,7 +151,7 @@ export function IntegrationsPage() {
     <PageHeader
       kicker="Configurações"
       title="Integrações de pagamento e de nota"
-      subtitle="O pátio usa o provedor próprio; sem ele, o padrão do grupo. Sem nenhum dos dois, a operação é recusada."
+      subtitle="Gerencie as conexões de pagamento e de nota do grupo e de cada pátio."
       actions={
         canRead ? (
           <>
@@ -203,8 +202,7 @@ export function IntegrationsPage() {
   const connectionRows = connections.filter(
     (item) =>
       (filter !== "active" || item.status === "active") &&
-      (filter !== "draft" || item.status === "draft") &&
-      (filter !== "nodefault" || noDefault.includes(item.kind)),
+      (filter !== "draft" || item.status === "draft"),
   );
   const requestRows = filter === "pending" ? pending : requests;
 
@@ -291,7 +289,7 @@ export function IntegrationsPage() {
       record: `retire:${item.id}`,
       title: "Aposentar conexão",
       confirm: "Aposentar",
-      note: `${item.label} deixa de ser usada agora e nada assume o lugar dela.${item.isDefault ? " Ela é o padrão do grupo: pátios sem provedor próprio passam a ser recusados." : ""}`,
+      note: `${item.label} deixa de ser usada agora e nada assume o lugar dela.${item.isDefault ? " Ela é o padrão do grupo." : ""}`,
       fields: ["reason"],
       submit: async (values) => {
         await retireProviderConnection(context, item.id, values.reason);
@@ -362,7 +360,7 @@ export function IntegrationsPage() {
 
   // ── Listas ─────────────────────────────────────────────────────────────────────────────────────────────────────
   const connectionColumns: DenseColumn<ProviderConnection>[] = [
-    { key: "label", header: "Conexão", width: "28%", render: (item) => <strong>{item.label}</strong> },
+    { key: "label", header: "Conexão", width: "28%", render: (item) => item.label },
     { key: "provider", header: "Provedor", width: "18%", render: (item) => providerLabel(item.provider) },
     { key: "kind", header: "Tipo", width: "16%", render: (item) => KIND_LABELS[item.kind] },
     { key: "status", header: "Situação", width: "22%", render: (item) => <Chip tone={CONNECTION_STATUS[item.status].tone}>{CONNECTION_STATUS[item.status].label}</Chip> },
@@ -435,7 +433,7 @@ export function IntegrationsPage() {
   );
 
   const requestColumns: DenseColumn<ProviderChangeRequest>[] = [
-    { key: "operation", header: "Pedido de mudança", width: "30%", render: (item) => <strong>{OPERATION_LABELS[item.operation]}</strong> },
+    { key: "operation", header: "Pedido de mudança", width: "30%", render: (item) => OPERATION_LABELS[item.operation] },
     { key: "connection", header: "Conexão", width: "30%", render: (item) => connectionName(item.connectionId) },
     { key: "status", header: "Situação", width: "22%", render: (item) => <Chip tone={REQUEST_STATUS[item.status].tone}>{REQUEST_STATUS[item.status].label}</Chip> },
     { key: "when", header: "Pedido em", width: "18%", render: (item) => dateTime(item.proposedAt) },
@@ -473,10 +471,10 @@ export function IntegrationsPage() {
                   </div>
                 </div>
                 {item.status === "pending" && item.confirmationAvailability === "no_confirmer" ? <p className="pat-form-nota">Sem confirmador designado. O gestor do grupo pode confirmar.</p> : null}
-                {canManage && item.status === "pending" ? (
+                {item.status === "pending" && (item.canConfirm === true || canManage) ? (
                   <div className="pat-ab-detail-actions">
-                    <Button type="button" size="sm" onClick={() => setModal(decide(item, "confirm"))}>Confirmar</Button>
-                    <Button type="button" size="sm" variant="danger" onClick={() => setModal(decide(item, "cancel"))}>Cancelar pedido</Button>
+                    {item.canConfirm === true ? <Button type="button" size="sm" onClick={() => setModal(decide(item, "confirm"))}>Confirmar</Button> : null}
+                    {canManage ? <Button type="button" size="sm" variant="danger" onClick={() => setModal(decide(item, "cancel"))}>Cancelar pedido</Button> : null}
                   </div>
                 ) : null}
               </div>
@@ -487,7 +485,7 @@ export function IntegrationsPage() {
     ) : null;
 
   const assignmentColumns: DenseColumn<ProviderAssignment>[] = [
-    { key: "yard", header: "Pátio", width: "34%", render: (row) => <strong>{row.yardName}</strong> },
+    { key: "yard", header: "Pátio", width: "34%", render: (row) => row.yardName },
     { key: "kind", header: "Tipo", width: "18%", render: (row) => KIND_LABELS[row.kind] },
     { key: "connection", header: "Conexão", width: "32%", render: (row) => connectionName(row.connectionId) },
     { key: "since", header: "Desde", width: "16%", render: (row) => new Date(row.assignedAt).toLocaleDateString("pt-BR") },
@@ -542,21 +540,21 @@ export function IntegrationsPage() {
   return page(
     <>
       {staleAt ? <StaleDataBanner lastUpdatedAt={staleAt} onRetry={() => void reload()} /> : null}
-      {noDefault.length > 0 ? (
-        <Alert tone="warning" title={`Sem padrão do grupo para ${noDefault.map((kind) => KIND_LABELS[kind].toLowerCase()).join(" e ")} em ${ENVIRONMENT_LABELS[environment].toLowerCase()}`}>
-          Pátio sem provedor próprio tem a operação recusada; nada cai para outra conta.
-        </Alert>
-      ) : null}
       {notice ? <div role="status"><Alert title="Feito">{notice}</Alert></div> : null}
-      <div className="pat-kpi-row pat-kpi-row--5">
+      <div className="pat-kpi-row pat-kpi-row--4">
         <KpiStatCard icon={CircleDollarSign} {...tile("var(--color-status-success)")} value={String(connections.filter((item) => item.status === "active").length)} label="Conexões ativas" {...card("active")} />
         <KpiStatCard icon={PencilLine} {...tile("var(--color-status-pending)")} value={String(connections.filter((item) => item.status === "draft").length)} label="Rascunhos" {...card("draft")} />
         <KpiStatCard icon={FileClock} {...tile("var(--color-status-warning)")} value={environment === "production" ? String(pending.length) : "—"} label="Aguardando confirmação" {...card("pending")} />
         <KpiStatCard icon={Warehouse} {...tile("var(--color-status-info)")} value={String(ownYards)} label="Pátios com provedor próprio" {...card("yards")} />
-        <KpiStatCard icon={FileWarning} {...tile("var(--color-status-danger)")} value={String(noDefault.length)} label="Tipos sem padrão" {...card("nodefault")} />
       </div>
       <FilterChip label={filter ? FILTER_LABELS[filter] : null} onClear={() => setFilter(null)} />
       {cards}
+      {noDefault.length > 0 ? (
+        <Alert tone="warning" title={`Sem padrão do grupo para ${noDefault.map((kind) => KIND_LABELS[kind].toLowerCase()).join(" e ")} em ${ENVIRONMENT_LABELS[environment].toLowerCase()}`}>
+          {noDefault.includes("payment") ? "O pagamento on-line exige uma conexão do pátio ou do grupo. " : null}
+          {noDefault.includes("invoice") ? "Sem conexão de nota do pátio ou do grupo, a emissão usa o emissor nacional." : null}
+        </Alert>
+      ) : null}
       {modal ? <IntegrationModal key={modal.record} spec={modal} yards={yards} yardsProblem={yardsProblem} onClose={() => setModal(null)} /> : null}
     </>,
   );

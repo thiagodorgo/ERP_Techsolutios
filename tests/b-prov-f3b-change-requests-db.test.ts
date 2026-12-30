@@ -748,7 +748,10 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
     assert.deepEqual(await org.notices(), []);
     assert.deepEqual((await org.audits("provider_change.requested")).map(row => row.metadata.confirmationRecipientUserIds), [[]]);
     const { body } = await org.call(org.admin);
-    assert.deepEqual(body.map((row: Row) => [row.id, row.status, row.confirmationAvailability]), [[created.id, "pending", "no_confirmer"]]);
+    assert.deepEqual(body.map((row: Row) => [row.id, row.status, row.confirmationAvailability, row.canConfirm]), [[created.id, "pending", "no_confirmer", false]]);
+    const managerList = await org.call(org.manager);
+    assert.equal(managerList.status, 200);
+    assert.deepEqual(managerList.body.map((row: Row) => [row.id, row.canConfirm]), [[created.id, true]]);
     assert.equal((await org.confirm(org.manager, created)).status, 200);
     assert.deepEqual((await org.notices()).map(row => [row.recipient_user_id, row.type]),
       [org.admin.id, org.otherAdmin.id].sort().map(id => [id, "provider_change.applied"]));

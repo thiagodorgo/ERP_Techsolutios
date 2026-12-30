@@ -62,12 +62,12 @@ export class ProviderChangeRequestsService {
     const views = [];
     for (const request of visible) {
       if (request.status !== "pending") {
-        views.push(providerChangeRequestView(request, null));
+        views.push(providerChangeRequestView(request, null, false));
         continue;
       }
       const reader = this.tx;
       const liveRecipientIds = await listQualifiedConfirmers(reader, request);
-      views.push(providerChangeRequestView(request, liveRecipientIds.length > 0 ? "ready" : "no_confirmer"));
+      views.push(providerChangeRequestView(request, liveRecipientIds.length > 0 ? "ready" : "no_confirmer", await this.canConfirm(request)));
     }
     return views;
   }
@@ -112,7 +112,7 @@ export class ProviderChangeRequestsService {
   }
 
   async confirm(requestId: string, body: unknown): Promise<{ id: string; status: "applied" } | CommittedRefusal> {
-    const { tx, actor, gate } = this;
+    const { tx, gate } = this;
     await gate.authorize("provider_connections:manage");
     const input = (body ?? {}) as { reason?: unknown; stateHash?: unknown };
     const decisionReason = parseChangeReason(input.reason);
@@ -124,8 +124,8 @@ export class ProviderChangeRequestsService {
     if (request.status !== "pending") throw changeRequestError(409, "request_not_pending");
     if (request.overdue) return this.markExpired(request);
 
-    if (request.proposedBy === actor.userId) throw changeRequestError(409, "same_actor");
-    if (!(await isIndependentConfirmer(gate, request, actor))) throw changeRequestError(409, "confirmer_not_independent");
+    const refusal = await this.confirmationRefusal(request);
+    if (refusal) throw changeRequestError(409, refusal);
     if (input.stateHash !== request.stateHash) throw changeRequestError(409, "hash_mismatch");
 
     const current = await snapshotProviderChange(tx, request, { lock: true });
@@ -148,6 +148,23 @@ export class ProviderChangeRequestsService {
     }
     await this.record(request, "provider_change.cancelled", { decidedBy: actor.userId, reason: decisionReason });
     return { id: request.id, status: "cancelled" };
+  }
+
+  private async canConfirm(request: ProviderChangeRequest): Promise<boolean> {
+    try {
+      await this.assertReach(request);
+      return await this.confirmationRefusal(request) === null;
+    } catch (error) {
+      if (error instanceof Error && "status" in error &&
+          ((error.status === 403 && error.message === "forbidden") ||
+           (error.status === 404 && error.message === "change_request_not_found"))) return false;
+      throw error;
+    }
+  }
+
+  private async confirmationRefusal(request: ProviderChangeRequest): Promise<"same_actor" | "confirmer_not_independent" | null> {
+    if (request.proposedBy === this.actor.userId) return "same_actor";
+    return await isIndependentConfirmer(this.gate, request, this.actor) ? null : "confirmer_not_independent";
   }
 
   private async reach(need: ProviderNeed): Promise<ProviderAssignmentReach> {
