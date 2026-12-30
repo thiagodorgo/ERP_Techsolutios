@@ -6,6 +6,7 @@ import { DenseListPagination, DenseTable, useDenseList } from "../../../../compo
 import { KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
 import { Alert, Button, Card, SearchBar, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
+import { useAuth } from "../../../../providers/AuthProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { availableCredentialActions, credentialAccess, type AuthorityCredentialAccess, type AuthorityCredentialAction } from "../authority-credentials.actions";
 import { agentPhoneLabel, nextPhotoState, unitYardLabel } from "../authority-credentials.adapter";
@@ -13,6 +14,7 @@ import { describeAuthorityCredentialError } from "../authority-credentials.error
 import { reactivate, revoke, sendAccessLink, setAuthorityCredentialPhotoUpload, suspend } from "../authority-credentials.service";
 import type { AuthorityCredentialItem, AuthorityCredentialStatus } from "../authority-credentials.types";
 import { AuthorityCredentialFormModal } from "../components/AuthorityCredentialFormModal";
+import { PartnerCredentialsCard } from "../components/PartnerCredentialsCard";
 import { UnitYardModal } from "../components/UnitYardModal";
 import { useAuthorityCredentials } from "../useAuthorityCredentials";
 
@@ -42,6 +44,7 @@ export function AuthorityCredentialsPage() {
 
 function AuthorityCredentialsView() {
   const { can } = usePermissions();
+  const { session } = useAuth();
   const canManage = can("authority_credentials:manage");
   const { items, loading, error, stale, lastUpdatedAt, refresh, context } = useAuthorityCredentials({ enabled: canManage });
   const [filter, setFilter] = useState<Filter | null>(null);
@@ -116,6 +119,9 @@ function AuthorityCredentialsView() {
       {!loading && !error && dense.total === 0 ? <StatePanel embedded tone="empty" title={filter || dense.search ? "Nenhuma credencial neste filtro" : "Nenhuma credencial cadastrada"} detail={filter || dense.search ? "Tire o filtro ou ajuste a busca." : "Cadastre a primeira credencial com o órgão, a unidade e o pátio que atende."} /> : null}
       {dense.total > 0 ? <><DenseTable rows={dense.visibleItems} keyForRow={(item) => item.id} columns={columns} sort={dense.sort} onSort={dense.toggleSort} onRowClick={(item) => setExpandedId((current) => current === item.id ? null : item.id)} expandedKey={expandedId} renderDetail={(item) => <CredentialDetail item={item} busy={busyId === item.id} onAction={(action) => void runAction(item, action)} onPhoto={() => void togglePhoto(item)} onYard={can("authority_units:update") && item.authorityUnitId ? () => setYardUnit({ id: item.authorityUnitId!, name: item.authorityUnitName ?? "Unidade" }) : undefined} />} /><DenseListPagination page={dense.page} pageSize={dense.pageSize} pageSizeOptions={dense.pageSizeOptions} total={dense.total} totalPages={dense.totalPages} pageStart={dense.pageStart} pageEnd={dense.pageEnd} onPageChange={dense.setPage} onPageSizeChange={dense.setPageSize} /></> : null}
     </Card>
+    {context.tenantId && session && session.tenant?.id === context.tenantId && session.user.backendRoles?.includes("tenant_admin") ? (
+      <PartnerCredentialsCard key={session.user.id} context={context} />
+    ) : null}
     {modalOpen ? <AuthorityCredentialFormModal context={context} canReadYards={can("yard:read")} onClose={() => setModalOpen(false)} onSaved={(credential) => { setModalOpen(false); setExpandedId(credential.id); setNotice({ title: "Credencial cadastrada", detail: linkNotice(credential) }); void refresh(); }} /> : null}
     {yardUnit ? <UnitYardModal key={yardUnit.id} context={context} unit={yardUnit} canReadYards={can("yard:read")} onClose={() => setYardUnit(null)} onSaved={() => { setYardUnit(null); void refresh(); }} /> : null}
   </section>;

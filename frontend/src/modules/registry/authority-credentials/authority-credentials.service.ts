@@ -12,6 +12,43 @@ export async function listAuthorityCredentials(context: AuthorityCredentialApiCo
   return toAuthorityCredentialList(await apiRequest<unknown>("/authority-credentials", context));
 }
 
+export type PartnerCredential = {
+  readonly id: string;
+  readonly partnerName: string;
+  readonly partnerCnpj: string;
+  readonly status: "Ativa" | "Cancelada";
+  readonly revokeReason: string | null;
+};
+
+const PARTNER_CREDENTIALS = "/external-consultation-credentials";
+
+function partnerCredential(raw: unknown): PartnerCredential {
+  if (typeof raw !== "object" || raw === null) throw new Error("Credencial de parceiro inválida.");
+  const { id, partnerName, partnerCnpj, status, revokeReason } = raw as Record<string, unknown>;
+  if (typeof id !== "string" || typeof partnerName !== "string" || typeof partnerCnpj !== "string" ||
+      (status !== "Ativa" && status !== "Cancelada")) throw new Error("Credencial de parceiro inválida.");
+  return { id, partnerName, partnerCnpj, status, revokeReason: typeof revokeReason === "string" ? revokeReason : null };
+}
+
+export async function listPartnerCredentials(context: AuthorityCredentialApiContext, signal: AbortSignal) {
+  const data = dataOf(await apiRequest<unknown>(PARTNER_CREDENTIALS, { ...context, signal }));
+  if (!Array.isArray(data)) throw new Error("Lista de credenciais de parceiros inválida.");
+  return data.map(partnerCredential);
+}
+
+export async function issuePartnerCredential(context: AuthorityCredentialApiContext, partnerName: string, partnerCnpj: string) {
+  const data = dataOf(await apiRequest<unknown>(PARTNER_CREDENTIALS, { ...context, method: "POST", body: { partnerName, partnerCnpj } }));
+  const credential = partnerCredential(data);
+  const { accessKey } = data as Record<string, unknown>;
+  if (typeof accessKey !== "string" || !accessKey) throw new Error("Acesso não recebido.");
+  return { credential, accessKey };
+}
+
+export async function cancelPartnerCredential(context: AuthorityCredentialApiContext, id: string, reason: string) {
+  const data = dataOf(await apiRequest<unknown>(`${PARTNER_CREDENTIALS}/${encodeURIComponent(id)}/revoke`, { ...context, method: "POST", body: { reason } }));
+  return partnerCredential(data);
+}
+
 export async function createAuthorityCredential(context: AuthorityCredentialApiContext, input: CreateAuthorityCredentialInput): Promise<AuthorityCredentialItem> {
   return toAuthorityCredentialItem(dataOf(await apiRequest<unknown>("/authority-credentials", { ...context, method: "POST", body: toCreateBody(input) })));
 }

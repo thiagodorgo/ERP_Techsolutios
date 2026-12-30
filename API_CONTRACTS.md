@@ -124,6 +124,13 @@ organização configurada no portal. A consulta não recebe organização nem p�
 As respostas usam `Cache-Control: no-store`. A consulta do proprietário e a leitura autenticada da
 etiqueta do veículo têm rotas próprias.
 
+A administração de credenciais usa `GET /api/v1/external-consultation-credentials`,
+`POST /api/v1/external-consultation-credentials` com `{partnerName,partnerCnpj}` e
+`POST /api/v1/external-consultation-credentials/:credentialId/revoke` com `{reason}`.
+Exige sessão da organização, papel `tenant_admin`, permissão `authority_credentials:manage`
+e alcance de toda a organização. A resposta 201 da emissão inclui a chave de acesso uma única
+vez e usa `Cache-Control: no-store`. A listagem e o cancelamento devolvem apenas os dados de gestão.
+
 ### 2.1-bis Ingestão do Traccar — rota de SERVIÇO, **não é API de cliente** (B-TRC-01)
 
 **Contrato:** `traccar_position_ingest@2026-10-11.b-trc-01`. **App Express SEPARADO**
