@@ -604,7 +604,7 @@ void main() {
   testWidgets('a tela mostra o motivo, a hora e só abre o que pode mudar', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(1200, 3000);
+    tester.view.physicalSize = const Size(1200, 4500);
     addTearDown(tester.view.reset);
     final s = await _Scene.submitted();
     await s.repository.markItemSynced(s.reportId, s.itemId, 'srv-item');
