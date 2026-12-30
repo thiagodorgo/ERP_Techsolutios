@@ -255,7 +255,9 @@ test("T-3-HISTORICO · a linha abre datas e tentativas do envio para quem pode l
     assert.deepEqual(labels(container), []);
     await press(row);
     assert.equal(row.getAttribute("aria-expanded"), "false");
-    assert.doesNotMatch(text(section), /Último download|Recebimento confirmado|Tentativa 1/);
+    // A situação "Recebimento confirmado" fica na linha; o que se recolhe é o histórico, com datas e tentativas.
+    assert.doesNotMatch(text(section), /Último download|Tentativa 1/);
+    assert.ok(!text(section).includes(`Recebimento confirmado${formatDateTimeBr("2026-02-20T13:10:00.000Z")}`));
   }, () => {
     listDispatches = () => json(200, { items: [dispatch("CONFIRMED", {
       downloadedAt: "2026-02-20T13:08:00.000Z",

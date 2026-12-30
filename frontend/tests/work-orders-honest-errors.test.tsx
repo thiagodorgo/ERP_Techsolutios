@@ -811,6 +811,7 @@ test("[P3] lista VAZIA de verdade: [data-state=empty], sem role=alert", async ()
 
 test("[P4] detalhe: not-found / forbidden / error / stale são 4 estados distintos; no stale a OS continua no HTML", async () => {
   const { WorkOrderDetailView } = await import("../src/modules/work-orders/pages/WorkOrderDetailPage");
+  const { AuthProvider } = await import("../src/providers/AuthProvider");
   const base = {
     timeline: [] as WorkOrderEvent[],
     loading: false,
@@ -827,7 +828,9 @@ test("[P4] detalhe: not-found / forbidden / error / stale são 4 estados distint
   const render = (props: Partial<Parameters<typeof WorkOrderDetailView>[0]>) =>
     renderToString(
       <MemoryRouter>
-        <WorkOrderDetailView {...base} workOrder={null} status="not-found" {...props} />
+        <AuthProvider>
+          <WorkOrderDetailView {...base} workOrder={null} status="not-found" {...props} />
+        </AuthProvider>
       </MemoryRouter>,
     );
 

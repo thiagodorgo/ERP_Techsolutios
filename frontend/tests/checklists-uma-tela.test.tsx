@@ -36,7 +36,7 @@ async function renderTela(permissions: readonly string[], path: string): Promise
   const { setStoredSessionPermissions } = await import("./helpers/session-permissions");
   const { AuthProvider } = await import("../src/providers/AuthProvider");
   const { TenantProvider } = await import("../src/providers/TenantProvider");
-  const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+  const { PermissionSnapshotProvider } = await import("../src/providers/PermissionProvider");
   const { ChecklistsPage } = await import("../src/modules/checklists/pages/ChecklistsPage");
   store.clear();
   setStoredSessionPermissions(mockSessionForEmail("gestor.web@techsolutions.example"), permissions);
@@ -48,7 +48,8 @@ async function renderTela(permissions: readonly string[], path: string): Promise
     React.createElement(MemoryRouter, { initialEntries: [path] },
       React.createElement(AuthProvider, null,
         React.createElement(TenantProvider, null,
-          React.createElement(PermissionProvider, null, React.createElement(ChecklistsPage))))),
+          // As duas telas liberadas pelo menu do servidor: quem decide a aba aqui é a permissão de ação.
+          React.createElement(PermissionSnapshotProvider, { navigation: { allowedScreenPermissions: ["screen:operations.checklists", "screen:tenant.checklists"], loading: false, error: null, refetch: async () => undefined }, children: React.createElement(ChecklistsPage) })))),
   );
 }
 

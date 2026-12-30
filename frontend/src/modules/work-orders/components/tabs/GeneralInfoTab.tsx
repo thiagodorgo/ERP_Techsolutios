@@ -322,7 +322,7 @@ function ApprovalPanel({
               {approval.decidedByName ? <DetailProp label="Decidido por">{approval.decidedByName}</DetailProp> : null}
               {approval.decidedAt ? <DetailProp label="Decidido em">{fmtDate(approval.decidedAt)}</DetailProp> : null}
             </div>
-            <ApprovalDecisionPanel approval={approval} canDecide={canDecide} decision={decision} />
+            <ApprovalDecisionPanel key={approval.id} approval={approval} canDecide={canDecide} decision={decision} />
           </div>
         ) : null}
       </Card>

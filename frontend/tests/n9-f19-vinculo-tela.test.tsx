@@ -96,6 +96,11 @@ async function open(permissions: string[], server: Partial<Server> = {}) {
     const path = String(input).replace(/^.*\/api\/v1/, "").replace(/\?.*$/, "");
     const key = `${init?.method ?? "GET"} ${path}`;
     calls.push({ key, body: typeof init?.body === "string" ? JSON.parse(init.body) : null });
+    // O servidor só devolve o item a quem tem a chave fiscal (navigation.registry, tenant.fiscalConfiguration).
+    if (path === "/navigation/menu") return json(200, {
+      data: permissions.includes("fiscal_config:manage") ? [{ id: "tenant.fiscalConfiguration", label: "Configuração fiscal", path: PATH, icon: "Receipt", group: "finance", order: 426, status: "implemented", requiredPermissions: ["fiscal_config:manage"] }] : [],
+      metadata: { governedPaths: [PATH], allowedScreenPermissions: [] },
+    });
     const links = path.match(/^\/fiscal\/yards\/([^/]+)\/charge-service-links$/);
     if (path.startsWith("/fiscal/") && !key.startsWith("GET")) return active.write(key);
     if (links) return active.links(links[1]!);

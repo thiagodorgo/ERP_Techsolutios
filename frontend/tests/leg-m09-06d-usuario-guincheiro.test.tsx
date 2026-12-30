@@ -514,7 +514,7 @@ test("sem leitura de guincheiros confirma e permanece em Usuários", async () =>
   } finally { await page.unmount(); }
 });
 
-test("06d: Usuários nas três aparências (A, B, C) abre janela em paisagem e navega para Guincheiros após gravar", async () => {
+test("06d: Usuários tem um desenho só, qualquer que seja a escolha antiga; abre janela em paisagem e navega para Guincheiros após gravar", async () => {
   const { appearanceStorageKey } = await import("../src/modules/appearance/appearance.storage");
   const key = appearanceStorageKey(ORG, session.user.id)!;
   assert.ok(key, "chave de aparência por tenant e usuário");
@@ -530,8 +530,8 @@ test("06d: Usuários nas três aparências (A, B, C) abre janela em paisagem e n
     const page = await mount();
     dom.storage.clear = originalClear;
     try {
-      const rootEl = elements(dom.doc.body, (el) => el.getAttribute("data-aparencia") === app)[0];
-      assert.ok(rootEl, `aparência ${app} montada em Usuários`);
+      const rootEl = elements(dom.doc.body, (el) => el.getAttribute("data-aparencia") === "B")[0];
+      assert.ok(rootEl, `escolha antiga ${app}: Usuários monta o desenho único`);
       await page.openRow("Ana Ativa");
       const btn = page.button(ACTION);
       assert.ok(btn, `${app}: ação Usar como guincheiro visível`);

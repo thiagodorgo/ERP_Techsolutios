@@ -172,7 +172,7 @@ test("C3-08 Cheques desatualizado: a releitura falha ⇒ os indicadores de dinhe
   const { container, unmount } = await mount(ChequesPage, "/finance/cheques");
   try {
     assert.match(text(container), /R\$\s4\.000,00/, "o resumo do servidor na 1ª leitura");
-    assert.equal(byLabel(container, /^Devolvidos: 1 — filtrar a lista$/).length, 1, "a contagem de devolvidos na 1ª leitura");
+    assert.equal(byLabel(container, /^Devolvido: 1 — filtrar a lista$/).length, 1, "a contagem de devolvidos na 1ª leitura");
     failing = true;
     const ticks = dom.intervals.filter((interval) => interval.fn && interval.ms === DEFAULT_AUTO_REFRESH_MS);
     assert.ok(ticks.length > 0, "a tela se atualiza sozinha");
@@ -182,7 +182,7 @@ test("C3-08 Cheques desatualizado: a releitura falha ⇒ os indicadores de dinhe
     assert.match(shown, /Dados desatualizados/);
     assert.match(shown, /R\$\s4\.000,00/, "o último resumo bom continua na tela");
     assert.doesNotMatch(shown, /Indisponível/, "sem trocar os indicadores por 'indisponível'");
-    assert.equal(byLabel(container, /^Devolvidos: 1 — filtrar a lista$/).length, 1, "a contagem fica com o último valor bom");
+    assert.equal(byLabel(container, /^Devolvido: 1 — filtrar a lista$/).length, 1, "a contagem fica com o último valor bom");
     assert.equal(byLabel(container, /^Registrado: 1 — filtrar a lista$/).length, 1, "os blocos de situação ficam com o último valor bom");
   } finally {
     await unmount();
@@ -236,12 +236,12 @@ function fechRoute(closed: ReadonlyMap<string, string>): Route {
   };
 }
 
-test("C3-12 Fechamento C pelos hooks reais: o bloco 'Terminaram e não estão fechados' conta os mesmos meses que o calendário marca abertos", async (t) => {
+test("C3-12 Fechamento pelos hooks reais: o bloco 'Terminaram e não estão fechados' conta os mesmos meses que o calendário marca abertos", async (t) => {
   seed(FECH_TENANT, FECH_PERMS, { fechamento: "C" });
   installFetch(fechRoute(new Map([[TWO_BACK, "closed"]])));
   const { container, unmount } = await mount(FechamentoPage, "/finance/fechamento");
   try {
-    assert.equal(elements(container, (el) => el.hasAttribute("data-aparencia"))[0]?.getAttribute("data-aparencia"), "C");
+    assert.equal(elements(container, (el) => el.hasAttribute("data-aparencia"))[0]?.getAttribute("data-aparencia"), "B", "a escolha antiga não muda o desenho");
     const year = CURRENT.slice(0, 4);
     const endedThisYear = Array.from({ length: Number(CURRENT.slice(5, 7)) - 1 }, (_, index) => `${year}-${String(index + 1).padStart(2, "0")}`);
     const openTiles = endedThisYear.filter((period) => byLabel(container, new RegExp(`^${periodName(period).replace("/", "\\/")}: (aberto|reaberto) — abrir o checklist$`)).length === 1);

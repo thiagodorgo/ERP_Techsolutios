@@ -280,8 +280,8 @@ test("rastreamento (render): PT-BR, breadcrumb Telemetria, seletor obrigatório,
   assert.match(html, /Telemetria/);
   // Seletor de profissional obrigatório → sem seleção, estado honesto (endpoint não chamado).
   assert.match(html, /Selecione um profissional/);
-  // Período: nota do default de 24 horas.
-  assert.match(html, /24 horas/);
+  // Período: recolhido no botão "Filtrar"; o padrão de 24 horas só aparece no resumo do trajeto lido.
+  assert.match(html, /aria-expanded="false"[^>]*>.*?Filtrar/);
   // §2.8 — nenhuma coordenada/IP/tenant no DOM (a coordenada só existe na polyline do mapa, não montado no SSR).
   assert.doesNotMatch(html, /latitude|longitude|ip_address/i);
   assert.doesNotMatch(html, /\btenant_id\b/i);

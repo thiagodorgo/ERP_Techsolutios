@@ -166,7 +166,7 @@ test("T-44 depois de quitar, a lista e relida e o recibo novo fica no topo", asy
   const server = serve({ list: [listItem(OLD, { amount: "99.00" })] });
   const view = await mount(panel(), [...RECEIPT_KEYS, "charging:read", "charging:settle", "screen:impound_settlement"]);
   await click(elements(view.host, (el) => el.getAttribute("aria-label") === "Registrar quitação" && el.localName === "button")[0]);
-  const radio = elements(dom.doc.body, (el) => el.localName === "input" && propsOf(el).name === "meio" && propsOf(el).value === "pix")[0];
+  const radio = elements(dom.doc.body, (el) => el.localName === "input" && propsOf(el).name === "meio" && propsOf(el).value === "counter_received")[0];
   await act(async () => (propsOf(radio).onChange as () => void)());
   const form = elements(dom.doc.body, (el) => el.localName === "form")[0];
   await act(async () => void (propsOf(form).onSubmit as (event: unknown) => void)({ preventDefault() {}, currentTarget: form }));

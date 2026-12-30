@@ -184,8 +184,11 @@ test("T-S2 para cada um dos 6 perfis, o nav desenha os grupos e as rotas de buil
 });
 
 test("T-S3 um e só um item com aria-current='page', também no mapa (sem título visível) e em Aprovações", async (t) => {
+  // A aba Cobranças só entra no menu com a chave de tela que o servidor devolve junto com o menu.
   t.mock.method(globalThis, "fetch", async (input: unknown) =>
-    Response.json(String(input).endsWith("/navigation/menu") ? getMockNavigationMenu() : { data: [] }));
+    Response.json(String(input).endsWith("/navigation/menu")
+      ? { ...getMockNavigationMenu(), metadata: { allowedScreenPermissions: ["screen:finance.receivables"] } }
+      : { data: [] }));
   const cases: ReadonlyArray<readonly [string, string]> = [
     ["/dashboard", "Dashboard"],
     ["/operations/map", "Mapa Operacional"],

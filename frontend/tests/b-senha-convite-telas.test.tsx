@@ -123,7 +123,7 @@ const NEW_USER = { id: "33333333-3333-4333-8333-333333333333", name: "Nova Pesso
 
 async function createFromUsersPage(appearance: "A" | "B" | "C", created: Record<string, unknown>) {
   serve({
-    "GET /users": () => ({ body: { items: [], pagination: { limit: 200, offset: 0, total: 0 } } }),
+    "GET /users": () => ({ body: { items: [], pagination: { limit: 200, offset: 0, total: 0 }, viewer: { wholeCompany: true, assignableRoles: ["manager"] } } }),
     "POST /users": () => ({ status: 201, body: { data: { ...NEW_USER, ...created } } }),
     [`POST /auth/users/${NEW_USER.id}/invite`]: () => ({ status: 202, body: { data: { accepted: true } } }),
   });
@@ -143,6 +143,8 @@ async function createFromUsersPage(appearance: "A" | "B" | "C", created: Record<
   await type(byId(form, "user-field-cpf"), "11144477735");
   const role = elements(form, (el) => el.localName === "input" && propsOf(el).type === "checkbox")[0]!;
   await act(async () => (propsOf(role).onChange as () => void)());
+  // Sem dizer onde a pessoa trabalha, o cadastro não sai.
+  await act(async () => (propsOf(byId(form, "user-field-scope-organization")!).onChange as () => void)());
   await submit(form);
   return view;
 }

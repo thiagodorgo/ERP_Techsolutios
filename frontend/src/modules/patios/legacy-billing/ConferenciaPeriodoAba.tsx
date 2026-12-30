@@ -339,7 +339,7 @@ function ConferenciaPeriodoFila() {
       </Card>
 
       {batch ? (
-        <ConferenciaLoteModal items={batch} context={context} onSaved={onSaved} onClose={() => setBatch(null)} />
+        <ConferenciaLoteModal key={batch.map((item) => item.processId).join(",")} items={batch} context={context} onSaved={onSaved} onClose={() => setBatch(null)} />
       ) : null}
       {checking ? (
         <ConferenciaPeriodoModal

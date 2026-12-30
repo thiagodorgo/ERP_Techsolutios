@@ -117,23 +117,30 @@ async function renderShell(): Promise<string> {
   const { setStoredSessionPermissions } = await import("./helpers/session-permissions");
   const { AuthProvider } = await import("../src/providers/AuthProvider");
   const { TenantProvider } = await import("../src/providers/TenantProvider");
-  const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+  const { PermissionSnapshotProvider } = await import("../src/providers/PermissionProvider");
   const { AppShell } = await import("../src/layouts/AppShell");
+  const { adaptNavigationAccess } = await import("../src/modules/navigation/navigation.adapter");
+  const { getMockNavigationMenu } = await import("../src/modules/navigation/navigation.mock");
+  const { fixtureMenuMetadata } = await import("./helpers/fixture-menu");
 
   // Papel de administração: era o item de menu com badge estático "4" (P-011).
   setStoredSessionPermissions(mockSessionForEmail("alice.admin@techsolutions.example"), [
     "dashboard:view",
     "notifications:read",
+    "screen:dashboard",
+    "screen:notifications",
   ]);
+  const menu = adaptNavigationAccess({ data: getMockNavigationMenu().data, metadata: fixtureMenuMetadata() } as Parameters<typeof adaptNavigationAccess>[0]);
   seedContext("Administrador", ["dashboard:view", "notifications:read"]);
 
   return renderToString(
     <MemoryRouter initialEntries={["/dashboard"]}>
       <AuthProvider>
         <TenantProvider>
-          <PermissionProvider>
+          {/* O menu só mostra a tela que o servidor liberou; aqui ele já respondeu. */}
+          <PermissionSnapshotProvider navigation={{ ...menu, loading: false, error: null, refetch: () => undefined }}>
             <AppShell />
-          </PermissionProvider>
+          </PermissionSnapshotProvider>
         </TenantProvider>
       </AuthProvider>
     </MemoryRouter>,

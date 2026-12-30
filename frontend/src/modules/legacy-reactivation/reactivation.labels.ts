@@ -25,6 +25,7 @@ const ACTIONS: Readonly<Record<string, string>> = {
   photos_upload_repairs: "enviar fotos de reparo", read_dashboard: "ver o painel do pátio",
   read_judicial_removals: "ver as remoções judiciais", read_notifications: "ver as notificações", void: "anular lançamento",
   read_other_destinations: "ver os outros destinos", transition: "mudar a etapa", yard_checklist_create: "criar vistoria no pátio",
+  yard_exit_checklist_execute: "preencher a vistoria de saída",
   cancel: "cancelar", receive: "receber o veículo", requery: "consultar de novo", grant: "autorizar", read_financial: "ver os valores",
   approve: "aprovar", process: "processar", revert: "estornar",
   billing: "faturamento", billing_monthly: "faturamento mensal", receipts: "recibos", services_by_vehicle: "serviços por veículo",

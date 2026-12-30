@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { PATIOSUL_MARCA_CURTA } from "../brand/patiosul";
@@ -31,6 +31,7 @@ export function AppShell() {
   const location = useLocation();
   const sessionKey = useReportSessionKey();
   const [collapsed, setCollapsed] = useState(false);
+  const openedScreen = useRef<string | null>(null);
   const { nickname, photoUrl, textSize, listDensity } = useAccountShell(setCollapsed);
   // Paleta de comandos (Ctrl+K / ⌘K) — destinos filtrados pela permissão do papel.
   const { open: paletteOpen, openPalette, closePalette } = useCommandPalette();
@@ -118,6 +119,15 @@ export function AppShell() {
     : /^\/legacy-import\/batches\/[^/]+\/reconciliation\/?$/.test(location.pathname) ? "/legacy-archive"
       : location.pathname;
 
+  // Menu relido com a tela aberta (a sessão renovou): o que a pessoa digitou fica. Troca de organização, de usuário ou de
+  // endereço recomeça do zero, e a resposta nova do menu volta a decidir (mesma regra do GovernedMenuRouteGuard).
+  const navigationAllowed = !noOrganizationNavigation && location.pathname === ACCOUNT_PATH
+    ? undefined
+    : navigationScreenAllows(reportSession.menu, location.pathname + location.search);
+  const screen = `${activeContext?.tenantId}|${session?.user.id}|${location.pathname}`;
+  if (!menu.loading) openedScreen.current = !menu.error && navigationAllowed !== false ? screen : null;
+  const keepScreen = menu.loading && openedScreen.current === screen;
+
   return (
     <TextSizeFrame textSize={textSize} listDensity={listDensity}>
       <div className="ps-shell">
@@ -147,9 +157,7 @@ export function AppShell() {
         <div className="ps-conteudo">
           <div className="scrl ps-conteudo__rolagem">
             <ScreenRefusalBanner page={location.pathname} />
-            <PermissionGuard navigationAllowed={!noOrganizationNavigation && location.pathname === ACCOUNT_PATH
-              ? undefined
-              : navigationScreenAllows(reportSession.menu, location.pathname + location.search)}>
+            <PermissionGuard navigationAllowed={keepScreen ? undefined : navigationAllowed}>
               <RecordBoundary><Outlet context={{ reportSession, navigationLoading: menu.loading, identity: `${activeContext?.tenantId}|${session?.user.id}` } satisfies ReportNavigationOutletContext} /></RecordBoundary>
             </PermissionGuard>
           </div>

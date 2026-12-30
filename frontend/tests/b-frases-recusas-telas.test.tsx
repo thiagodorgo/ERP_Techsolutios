@@ -100,6 +100,7 @@ test("formulário de usuário mostra last_org_wide_admin", async () => {
   serve("last_org_wide_admin", 409);
   const m = await mount(h(UserFormModal, { user: user as never, context, onClose() {}, onSaved() { throw new Error("salvou"); } }));
   try {
+    await change(m.container, "user-field-name", "Administrador Geral");
     await submit(m.container);
     assert.ok(requests.some((r) => r.method === "PATCH" && r.url.includes("/users/")));
     assert.match(text(m.container), /Esta pessoa é a única que administra a empresa inteira\. Dê esse acesso a outra pessoa antes de alterar seu cadastro\./);
@@ -145,13 +146,10 @@ test("edição do alcance mostra last_org_wide_admin", async () => {
       : { data: { items: [], pagination: { limit: 20, offset: 0, total: 0 } } };
     return new Response(JSON.stringify(body), { status: isPut ? 409 : 200, headers: { "content-type": "application/json" } });
   }) as typeof fetch;
-  const m = await mount(h(UserFormModal, { user: user as never, context, wholeCompany: true, onClose() {}, onSaved() { throw new Error("salvou"); } }));
+  const m = await mount(h(UserFormModal, { user: user as never, context, wholeCompany: true, initialScopeOpen: true, onClose() {}, onSaved() { throw new Error("salvou"); } }));
   try {
-    const btn = elements(m.container, (el) => el.localName === "button" && /Ajustar escopo de acesso/.test(text(el)))[0];
-    assert.ok(btn);
-    const click = propsOf(btn).onClick as () => void;
-    await act(async () => click());
     await settle();
+    await toggle(m.container, "user-field-scope-organization");
     await submit(m.container);
     assert.ok(requests.some((r) => r.method === "PUT" && r.url.includes("/access-scope")));
     assert.match(text(m.container), /Esta pessoa é a única que administra a empresa inteira\. Dê esse acesso a outra pessoa antes de alterar seu acesso\./);

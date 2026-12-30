@@ -112,7 +112,7 @@ test("F-PAPEIS-CAMPO — o formulário oferece Técnico de Campo e Estoque", asy
   assert.equal(USER_ROLE_OPTIONS.some((option) => option.value === "organization_view"), false, "a concessão não aparece como perfil comum");
 });
 
-test("F-FORM-PRESERVA — o administrador edita só o nome de quem tem a visão → o PATCH leva roles com organization_view", async () => {
+test("F-FORM-PRESERVA — o administrador edita só o nome de quem tem a visão → o PATCH leva só o nome; ao mexer nos perfis, organization_view segue junto", async () => {
   const React = await import("react");
   const { createRoot } = await import("react-dom/client");
   const { adaptUserResponse, preserveOrganizationViewRole } = await import("../src/modules/users/users.adapter");
@@ -123,7 +123,7 @@ test("F-FORM-PRESERVA — o administrador edita só o nome de quem tem a visão 
     for (let i = 0; i < 4; i++) await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
   };
 
-  // Com a visão no original ela vai no PATCH; sem ela, nada é inventado.
+  // Com a visão no original ela vai no PATCH dos perfis; sem ela, nada é inventado.
   const cases = [
     { roles: ["field_technician", "organization_view"], expected: ["field_technician", "organization_view"] },
     { roles: ["inventory"], expected: ["inventory"] },
@@ -164,10 +164,22 @@ test("F-FORM-PRESERVA — o administrador edita só o nome de quem tem a visão 
       assert.equal(sent.length, 1, `um pedido só: ${JSON.stringify(sent.map((r) => `${r.method} ${r.url}`))}`);
       assert.equal(sent[0].method, "PATCH");
       assert.match(sent[0].url, /\/users\/u1$/);
-      const body = JSON.parse(String(sent[0].body)) as { name: string; roles: string[]; status: string };
-      assert.equal(body.name, "Ana Beatriz");
-      assert.deepEqual([...body.roles].sort(), [...expected].sort());
+      assert.deepEqual(JSON.parse(String(sent[0].body)), { name: "Ana Beatriz" }, "perfil que ninguém mexeu não vai no pedido");
       assert.equal(saved.length, 1, "o modal avisou que salvou");
+
+      const unchecked = elements(host, (el) => el.localName === "input" && propsOf(el).type === "checkbox" && propsOf(el).checked === false)[0];
+      assert.ok(unchecked, "há um perfil a marcar");
+      await act(async () => (propsOf(unchecked).onChange as () => void)());
+      await act(async () => {
+        await (propsOf(elements(host, (el) => el.localName === "form")[0]!).onSubmit as (event: unknown) => Promise<void>)({ preventDefault() {} });
+      });
+      await settle();
+      assert.equal(sent.length, 2);
+      const body = JSON.parse(String(sent[1].body)) as { roles: string[]; expected_roles: string[] };
+      assert.equal(body.roles.length, expected.length + 1, "o perfil marcado entrou");
+      for (const role of expected) assert.ok(body.roles.includes(role), `${role} segue no pedido`);
+      assert.equal(body.roles.includes("organization_view"), expected.includes("organization_view"));
+      assert.deepEqual([...body.expected_roles].sort(), [...expected].sort(), "o servidor confere os perfis lidos");
     } finally {
       await act(async () => root.unmount());
       document.body.removeChild(container as unknown as Node);
