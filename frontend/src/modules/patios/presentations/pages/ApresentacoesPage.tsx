@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { StatusPill } from "../../../../components/patterns";
+import { StatePanel, StatusPill } from "../../../../components/patterns";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { useAuth } from "../../../../providers/AuthProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { ApresentacoesView, type ApresentacoesViewModel } from "../components/ApresentacoesView";
 import { PresentationActions } from "../components/PresentationActions";
@@ -16,6 +17,8 @@ function Field({ label, children }: { readonly label: string; readonly children:
 
 export function ApresentacoesPage() {
   const { activeContext } = useTenantContext();
+  const { isAuthenticated } = useAuth();
+  if (!isAuthenticated) return <StatePanel tone="forbidden" title="Acesso não permitido" detail="Entre novamente para consultar os veículos a apresentar." />;
   return <ApresentacoesContent key={JSON.stringify([activeContext?.tenantId, activeContext?.branchId])} />;
 }
 

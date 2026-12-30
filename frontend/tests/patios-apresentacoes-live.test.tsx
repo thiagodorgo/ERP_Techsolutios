@@ -46,7 +46,7 @@ let reply: Reply = defaultReply;
 
 function seed() {
   dom.storage.clear(); calls.length = 0; dom.intervals.length = 0;
-  const permissions = ["presentation:read"];
+  const permissions = ["presentation:read", "impound:read"];
   setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, permissions } });
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-a", tenantName: "Organização A", tenantStatus: "active", role: "Operação", permissions, enabledModules: ["patios"], scope: "tenant" }));
   globalThis.fetch = (async (input: RequestInfo | URL) => { const url = new URL(String(input), "http://localhost"); calls.push(url); return reply(url, calls.length); }) as typeof fetch;

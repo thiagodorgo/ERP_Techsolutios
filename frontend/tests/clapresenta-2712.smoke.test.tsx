@@ -43,6 +43,7 @@ const lost = () => Promise.reject(new TypeError("fetch failed"));
 
 let listItems: unknown[] = [item()];
 let listFailure: (() => Response | Promise<Response>) | null = null;
+let correctionDetail = item();
 let history = { versions: [] as unknown[], acts: [] as unknown[] };
 let photos: unknown[] = [];
 let terms: unknown[] = [];
@@ -52,7 +53,7 @@ const origin = (id = "apr-1", version = 3) => ({ kind: "REPAIR_PRESENTATION", id
 const term = (dueAt = DUE, documentId = "doc-1", sourceAct: unknown = origin()) => ({ documentId, documentType: "REPAIR_PRESENTATION_TERM", issuedAt: "2026-12-20T12:00:00.000Z", payload: { dueAt, presentedAt: null, ...(sourceAct ? { sourceAct } : {}) } });
 
 function reset() {
-  listItems = [item()]; listFailure = null; history = { versions: [], acts: [] }; photos = []; terms = []; printed = 0;
+  listItems = [item()]; listFailure = null; correctionDetail = item(); history = { versions: [], acts: [] }; photos = []; terms = []; printed = 0;
   write = () => json(200, { data: {} });
 }
 
@@ -69,6 +70,9 @@ async function mount(permissions: readonly string[] = ALL) {
     if (call.path === "/impound-presentations") {
       if (listFailure) return listFailure();
       return json(200, call.query.get("page_size") === "1" ? { items: [], total: 7 } : { items: listItems, total: listItems.length });
+    }
+    if (call.method === "GET" && call.path === "/impound-processes/proc-1/presentations/apr-1") {
+      return json(200, { data: correctionDetail });
     }
     if (call.path === "/attachments") return json(201, { data: { id: "prova-1", status: "stored", entityType: "impound_presentation", entityId: "apr-1" } });
     if (call.method === "GET" && call.path.endsWith("/history") && call.path.includes("/presentations/")) return json(200, { data: history });
@@ -222,7 +226,8 @@ test("corrigir: resposta perdida e conflito de versão com a própria correção
     await click(button(mounted.container, "Salvar o novo prazo"));
     assert.match(alerts(mounted.container), /não chegou/);
     write = () => refusal(409, "presentation_version_conflict");
-    history = { versions: [{ version: 4, kind: "CORRECTION", reason: "termo retificado", recordedAt: DUE, snapshot: { dueAt: "2027-01-11T02:59:59.999Z" } }], acts: [] };
+    correctionDetail = { ...item(), version: 4, dueAt: "2027-01-11T02:59:59.999Z" };
+    history = { versions: [{ version: 4, kind: "CORRECTION", reason: "termo retificado", recordedAt: DUE, snapshot: { dueAt: correctionDetail.dueAt } }], acts: [] };
     await click(button(mounted.container, "Salvar o novo prazo"));
     const sent = writes().filter((call) => call.method === "PATCH");
     assert.equal(sent.length, 2);
@@ -248,7 +253,13 @@ test("histórico e fotos: só o que a resposta traz; foto de outra obrigação e
     const content = text(mounted.container);
     assert.match(content, /Criada · .*Corrigida · .*termo retificado.*Anulada · .*decisão registrada/);
     assert.doesNotMatch(content, /Baixada|NAO-MOSTRAR|ator-interno/);
-    assert.equal(elements(mounted.container, (el) => el.localName === "button" && (el.getAttribute("aria-label") ?? "").startsWith("Abrir foto do reparo")).length, 1);
+    const strip = elements(mounted.container, (el) => el.hasAttribute("data-fotos-reparo"))[0];
+    assert.ok(strip);
+    const openPhotos = elements(strip, (el) => el.localName === "button" && (el.getAttribute("aria-label") ?? "").startsWith("Abrir foto:"));
+    assert.equal(openPhotos.length, 1);
+    assert.deepEqual(calls.filter((call) => call.path.endsWith("/download")).map((call) => call.path), [
+      "/impound-processes/proc-1/inspection/photos/f1/download",
+    ]);
   } finally { await mounted.unmount(); }
 });
 
