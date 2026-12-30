@@ -433,6 +433,6 @@ O menu, a busca lateral, a preferência de tela inicial e os endereços das tela
 | --- | --- |
 | Pedidos das autoridades | `screen:patios.authorityRemovals` com `authority_removals:read` ou `authority_removals:receive`, conforme a operação da fila. A tomada do chamado no app continua regida pela rota de `work_orders:claim`. |
 | Restrições legais e perfil operacional | Operações do dossiê com `impound:read` na lista e `impound:update` nas escritas. Perfis do sistema antigo passam também pelo portão do dossiê. |
-| Histórico de Repasse | Lista geral e detalhe exigem `screen:finance.payouts`. A lista de um processo exige `screen:patios.processDetail` e `impound:read`. As três ações de leitura do acervo e o recorte da pessoa continuam em ambas. |
+| Histórico de Repasse | Lista geral e detalhe exigem `screen:finance.payouts`. Na lista filtrada por processo, o portão de Repasse (`screen:finance.payouts`) vale primeiro — quem o tem lê pela tela de Repasse; sem ele, a lista de um processo exige `screen:patios.processDetail` e `impound:read`. As três ações de leitura do acervo e o recorte da pessoa continuam em ambas. |
 | Filtros de Remoções | Quem só tem `reports:yard_removals` precisa de Pátios. `reports:read` mantém a leitura comum de filtros. |
 | Auditoria financeira | Exige `audit.read`, inclusive dentro da organização acessada por uma conta da plataforma. |
