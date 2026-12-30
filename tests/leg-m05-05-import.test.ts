@@ -210,7 +210,7 @@ test("B-LEG-M05-05 T-09: resumo divergente bloqueia a conferência publicada em 
   assert.equal((await service.get(actor, blockedSnapshot.batchId)).status, "blocked", "a mídia segue bloqueando");
   summaries.set(snapshot.batchId, { ...summary, version: 2, rowsArchived: 7 });
   const invalid = await service.get(actor, snapshot.batchId);
-  assert.equal(invalid.status, "ready");
+  assert.equal(invalid.status, "blocked", "resumo de versão desconhecida não libera a conferência");
   assert.equal(Object.hasOwn(invalid, "m05PayoutSummary"), false);
 
   for (const rowsArchived of [8, 7, 9]) {

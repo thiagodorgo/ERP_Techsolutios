@@ -71,6 +71,9 @@ function scopedRunner(runner: Runner, intent: ImpoundPaymentIntent, target: Pati
         incrementAct: unit.onlinePayments.incrementAct.bind(unit.onlinePayments),
         saveIntent: unit.onlinePayments.saveIntent.bind(unit.onlinePayments),
         appendTrail: unit.onlinePayments.appendTrail.bind(unit.onlinePayments),
+        ...(unit.onlinePayments.lockPayoutObligation
+          ? { lockPayoutObligation: unit.onlinePayments.lockPayoutObligation.bind(unit.onlinePayments) }
+          : {}),
         ...(unit.onlinePayments.projectStripeFee
           ? { projectStripeFee: unit.onlinePayments.projectStripeFee.bind(unit.onlinePayments) }
           : {}),

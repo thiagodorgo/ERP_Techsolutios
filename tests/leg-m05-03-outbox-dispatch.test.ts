@@ -296,14 +296,20 @@ for (const attempt of [1, 8]) {
   });
 }
 
-test("G1 · recusa de toda a devolução pelo provedor continua terminal", async () => {
+test("G1 · recusa de toda a devolução fica aberta para revisão, sem reenvio e sem prender o saldo", async () => {
   const { dispatcher, port, results } = fixture(refund, true, 7);
   port.getRefundStatus = async () => recovered.map(({ role, recipientRef, amountCents, holdReductionCents }) => ({
     role, recipientRef, amountCents, holdReductionCents, status: "FAILED",
   }));
-  assert.equal(await dispatcher.dispatchOne("org"), "FAILED");
-  assert.equal(await dispatcher.dispatchOne("org"), "EMPTY");
-  assert.equal(results[0]?.status, "FAILED");
+  let sends = 0;
+  port.refundSplit = async () => { sends++; return recovered; };
+  assert.equal(await dispatcher.dispatchOne("org"), "PENDING");
+  assert.equal(await dispatcher.dispatchOne("org"), "PENDING");
+  assert.deepEqual(results.map(({ status }) => status), ["PENDING", "PENDING"]);
+  assert.equal(results[0]?.status === "PENDING" && results[0].operationFingerprint, "outcome_unknown");
+  assert.equal(sends, 0);
+  port.getRefundStatus = async () => recovered;
+  assert.equal(await dispatcher.dispatchOne("org"), "SENT");
 });
 
 test("G1 · falha local após confirmação agenda reconsulta e preserva um lançamento", async () => {

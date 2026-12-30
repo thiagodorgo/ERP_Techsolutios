@@ -252,7 +252,11 @@ function verifiedRecovery(expected: readonly PayoutDebit[], parts: readonly Reco
     references.add(part.recoveryRef);
     evidence.push({ role: part.role, amountCents: debit.amountCents, referenceHash: payoutProofHash(part.recoveryRef), partKeys: debit.partIds.map((id) => `payout-refund-part:${id}`) });
   }
-  if (refused === expected.length) return { status: "FAILED", reason: "recipient_recovery_refused" };
+  // O pedido já reduziu o saldo da retenção. Encerrar como FAILED prenderia esse valor sem caminho de volta:
+  // a recusa total fica aberta para reconsulta e revisão, e nunca é reenviada.
+  if (refused === expected.length) {
+    return { status: "PENDING", reason: "recipient_recovery_refused", operationFingerprint: PAYOUT_SEND_OUTCOME_UNKNOWN };
+  }
   if (evidence.length === expected.length) return { status: "SENT", evidence };
   return { status: "PENDING", reason: "recipient_recovery_pending" };
 }

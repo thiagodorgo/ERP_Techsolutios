@@ -40,8 +40,9 @@ test("B-LEG-M09-07 mostra KPIs clicáveis, validade do GET único e affordances 
   assert.match(page, /\bgetReboque\b/);
   assert.match(page, /label="Autorizado até"/);
   assert.match(page, /<Pencil size=\{14\}/);
-  assert.match(page, /usePaletteSource\(canRead && !listLoading && !listError \? paletteSource : null\)/);
-  assert.match(page, /dense\.setSearch\(item\.plate\)/);
+  assert.match(page, /const canSearch = canRead && can\("screen:registry\.providerVehicles"\) && Boolean\(activeContext\) && !listLoading && !listError;/);
+  assert.match(page, /usePaletteSource\(canSearch \? paletteSource : null\)/);
+  assert.match(page, /setFoundId\(item\.id\);\s*dense\.setSearch\(""\);\s*void toggleDetail\(item, true\);/);
   assert.doesNotMatch(page, /placeholder="Buscar reboques…"/);
   assert.match(modal, /reboque\?\.authorizedUntil/);
 });
