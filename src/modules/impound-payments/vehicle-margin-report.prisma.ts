@@ -44,15 +44,18 @@ export function createVehicleMarginReportRepository(client: PrismaClient): Vehic
           }),
         ]);
 
-        const rules: PayoutPlatformMarginRule[] = rateRows.map((row) => ({
-          id: row.id,
-          version: row.version,
-          status: row.status,
-          percentage: row.rate_percent.toFixed(6),
-          validFrom: row.effective_from ?? new Date(0),
-          validTo: row.effective_to,
-          contractApprovedAt: row.contract_approved_at,
-        }));
+        const rules: PayoutPlatformMarginRule[] = rateRows.flatMap((row) => {
+          if ((row.status !== "ACTIVE" && row.status !== "ARCHIVED") || row.effective_from === null) return [];
+          return [{
+            id: row.id,
+            version: row.version,
+            status: row.status,
+            percentage: row.rate_percent.toFixed(6),
+            validFrom: row.effective_from,
+            validTo: row.effective_to,
+            contractApprovedAt: row.contract_approved_at,
+          }];
+        });
 
         const rateAt = (paidAt: Date): VehicleMarginReportRate => {
           const snapshot = resolvePlatformMarginSnapshot(rules, paidAt, { includeArchived: true });
