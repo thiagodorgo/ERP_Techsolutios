@@ -227,6 +227,7 @@ export function ReboquesPage() {
 
   const dense = useDenseList({
     items: foundItem ? [foundItem] : summarizedItems,
+    sourceTotal: foundItem ? null : pagination.total,
     columns,
     filter: (source, values) => {
       const query = values.search.toLocaleLowerCase("pt-BR").trim();
@@ -389,7 +390,7 @@ export function ReboquesPage() {
           <ColumnBars ariaLabel="Vencimentos nos próximos 7 dias" items={expiryColumns} pressedKey={dayFilter} onSelect={selectDay} />
         </Card>
       ) : null}
-      <Card title="Reboques cadastrados" action={<span className="fleet-list-note">{dense.total} registro(s)</span>}>
+      <Card title="Reboques cadastrados" action={<span className="fleet-list-note">{dense.truncated ? `mostrando os primeiros ${items.length} de ${dense.sourceTotal} — refine a busca` : `${dense.total} registro(s)`}</span>}>
         <Button size="sm" variant="secondary" aria-expanded={authorizationOpen} onClick={() => setAuthorizationOpen((open) => !open)}>Autorização de transporte</Button>
         {authorizationOpen && (
           <div className="pat-kpi-row pat-kpi-row--4" role="group" aria-label="Autorização de transporte (só reboques ativos)">
