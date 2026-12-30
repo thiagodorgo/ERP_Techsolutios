@@ -12260,7 +12260,7 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .vistoria-saida-impresso__anexo { grid-column: 1 / -1; padding: 24px; }
 .vistoria-saida-impresso__anexo > * + section { margin-top: 24px; }
 .vistoria-saida-impresso__pagina { display: block; width: min(100%, 595px); margin-inline: auto; background: var(--surface-panel); }
-.vistoria-saida-impresso__observacao { color: inherit; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 8px; }
+.vistoria-saida-impresso__observacao { color: inherit; white-space: pre-wrap; overflow-wrap: anywhere; text-align: justify; font-size: 8px; }
 @media screen {
   .ps-conteudo .exit-inspection-term-window > .ui-overlay--center {
     position: absolute;
