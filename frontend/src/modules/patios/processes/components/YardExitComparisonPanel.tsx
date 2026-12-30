@@ -12,13 +12,13 @@ import { downloadChecklistAttachment } from "../../../checklists/checklist-attac
 import { getRunOverview, type OverviewPhoto } from "../../../checklists/checklist-overview";
 import { useEvidenceSources } from "../../../checklists/components/ChecklistEvidencePhotos";
 import type { ChecklistApiContext } from "../../../checklists/types";
-import { getChecklistRunStatusLabel } from "../processes.adapter";
+import { formatDateTime, getChecklistRunStatusLabel } from "../processes.adapter";
 import type { ChecklistRunSummaryItem, ProcessesApiContext } from "../processes.types";
 import { useYardExitComparison } from "../useYardExitComparison";
 import { COMPARISON_NOTES, PROOF_LABELS, type YardDifference, type YardExitComparison } from "../yard-exit-comparison";
 
 // B-LEG-M02-04 04c — vistoria de saída × entrada: indicadores que filtram, lista de uma linha que abre o detalhe e as
-// fotos das duas vistorias numa única faixa deslizante. Somente leitura: o preenchimento é no aplicativo.
+// fotos das duas vistorias numa única faixa deslizante. Esta seção é somente leitura.
 // Componente solto: quem monta passa o processo e o contexto. Só aparece para quem tem as duas permissões do servidor.
 // Na Ficha, `exitRequired` diz se a liberação pede a vistoria de saída: sem o pedido e sem vistoria, o quadro não existe.
 
@@ -65,7 +65,7 @@ export function YardExitComparisonPanel({ processId, context, exitRequired, runs
       ) : failed && !data ? (
         <StatePanel tone="error" embedded title="Não foi possível carregar a comparação" detail="Nada foi alterado." actions={<StatePanelAction label="Tentar novamente" onClick={() => void reload()} />} />
       ) : !data || nothingToCompare ? (
-        <StatePanel tone="empty" embedded title="Ainda sem vistoria de entrada ou de saída" detail="As vistorias são preenchidas no aplicativo e aparecem aqui." />
+        <StatePanel tone="empty" embedded title="Ainda sem vistoria de entrada ou de saída" detail="As diferenças aparecem quando há registros das duas etapas." />
       ) : (
         <>
           {failed ? <StaleDataBanner lastUpdatedAt={loadedAt} onRetry={() => void reload()} /> : null}
@@ -127,6 +127,14 @@ function Comparison({ data, context, runs }: { readonly data: YardExitComparison
               <DetailProp label="Situação">{PROOF_LABELS[data.proof]}</DetailProp>
               <DetailProp label="Quem retira">{data.recipientName ?? (data.hasRelease ? "Ainda não informado" : "Sem liberação aberta")}</DetailProp>
               <DetailProp label="Diferenças">{ACKNOWLEDGEMENT_LABEL[data.acknowledgement]}</DetailProp>
+              {data.lastAcknowledgement ? (
+                <>
+                  <DetailProp label="Última ciência registrada">{formatDateTime(data.lastAcknowledgement.acknowledgedAt)}</DetailProp>
+                  {data.lastAcknowledgement.acknowledgedByName ? <DetailProp label="Registrada por">{data.lastAcknowledgement.acknowledgedByName}</DetailProp> : null}
+                  {data.lastAcknowledgement.message ? <DetailProp label="Mensagem">{data.lastAcknowledgement.message}</DetailProp> : null}
+                  {data.lastAcknowledgement.observation ? <DetailProp label="Observação">{data.lastAcknowledgement.observation}</DetailProp> : null}
+                </>
+            ) : null}
             </div>
           </div>
         </div>

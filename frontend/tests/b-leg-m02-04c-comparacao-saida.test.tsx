@@ -21,6 +21,8 @@ after(() => {
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { YardExitComparisonPanel } = await import("../src/modules/patios/processes/components/YardExitComparisonPanel");
+const { releaseRequiresExitInspection } = await import("../src/modules/patios/processes/useYardExitComparison");
+type ReleaseView = import("../src/modules/patios/release/release.types").ReleaseView;
 
 const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
 const settle = async () => {
@@ -64,6 +66,15 @@ const click = async (node: MiniDomElement) => {
 };
 const button = (root: MiniDomElement, name: RegExp) => elements(root, (el) => el.localName === "button" && name.test(`${propsOf(el)["aria-label"] ?? ""} ${text(el)}`))[0]!;
 const captions = (root: MiniDomElement) => elements(root, (el) => el.localName === "figcaption").map(text);
+
+test("a comparação só trata a vistoria como exigida quando a conferência da liberação é obrigatória", () => {
+  const view = (required: boolean) => ({
+    checks: [{ code: "YARD_EXIT_INSPECTION", required, satisfied: false }],
+  }) as ReleaseView;
+  assert.equal(releaseRequiresExitInspection(view(false)), false);
+  assert.equal(releaseRequiresExitInspection(view(true)), true);
+  assert.equal(releaseRequiresExitInspection(null), false);
+});
 
 test("a situação de cada lado vem da lista de vistorias e a versão substituída é dita como substituída", async () => {
   comparisonStatus = 200;
@@ -110,6 +121,35 @@ test("indicador filtra a faixa e sai com um clique; a prova abre quem retira", a
   await click(button(view.container, /Prova de retirada/));
   assert.match(text(view.container), /Pessoa de Exemplo/);
   await view.unmount();
+});
+
+test("a ciência registrada mostra data, nome e observação sem expor o identificador do usuário", async () => {
+  comparisonStatus = 200;
+  comparisonBody = {
+    ...COMPARISON,
+    acknowledgementStatus: "acknowledged",
+    exitProofStatus: "satisfied",
+    acknowledgement: {
+      acknowledgedAt: "2026-12-29T14:00:00.000Z",
+      acknowledgedBy: "u-xyz",
+      acknowledgedByName: "Operador de Exemplo",
+      message: "Diferenças informadas na retirada",
+      observation: "Pneu traseiro avariado",
+    },
+  };
+  const view = await mount();
+  try {
+    assert.doesNotMatch(text(view.container), /Pneu traseiro avariado/);
+    await click(button(view.container, /Prova de retirada/));
+    const details = text(view.container);
+    assert.match(details, /Última ciência registrada\s*29\/12\/2026/);
+    assert.match(details, /Operador de Exemplo/);
+    assert.match(details, /Diferenças informadas na retirada/);
+    assert.match(details, /Pneu traseiro avariado/);
+    assert.doesNotMatch(details, /u-xyz/);
+  } finally {
+    await view.unmount();
+  }
 });
 
 test("sem permissão nada é pedido; 403, erro, vazio e sem saída têm estados próprios", async () => {
