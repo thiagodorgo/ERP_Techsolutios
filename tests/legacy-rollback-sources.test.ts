@@ -3,11 +3,13 @@ import test from "node:test";
 import { Prisma } from "@prisma/client";
 
 import type { RollbackActor } from "../src/modules/legacy-import/rollback-authority.js";
-import { createPrismaLegacyRollbackSources } from "../src/modules/legacy-import/rollback-authority-prisma.js";
+import { createPrismaLegacyRollbackSources, readRollbackActor } from "../src/modules/legacy-import/rollback-authority-prisma.js";
 import { readAfterOpenFacts } from "../src/modules/legacy-import/rollback-facts-prisma.js";
 import { createPrismaLegacyRollbackService } from "../src/modules/legacy-import/rollback-prisma.repository.js";
 import { planAfterOpenCapture } from "../src/modules/legacy-import/rollback.service.js";
 
+// Só para o cliente do banco ser montado; nenhum teste daqui conecta.
+process.env.DATABASE_URL ??= "postgresql://unused:unused@127.0.0.1:1/unused";
 const scope = { tenantId: "tenant", importBatchId: "batch", rollbackId: "rollback" };
 const t0 = "2027-01-01T03:00:00.000Z";
 const opening = new Date(t0);
@@ -191,4 +193,35 @@ test("sem volta em curso, só quem pode abrir uma recebe o lote corrente, e só 
   assert.deepEqual((await read("BEFORE_OPEN", "FROZEN_FOR_LOAD", true))?.actions, ["REQUEST"]);
   assert.equal(await read("AFTER_OPEN", "OPEN", false), null);
   assert.equal(await read("BEFORE_OPEN", "PREPARING", true), null);
+});
+
+test("ler a marca de gestor devolve o contexto de identidade que estava no banco, com sucesso ou com erro", async () => {
+  for (const failure of [undefined, new Error("marks_unavailable")]) {
+    const context: Record<string, string> = { "app.current_identity_id": "identity-before" };
+    let during: string | undefined;
+    const list = (rows: unknown[]) => ({ findMany: async () => rows });
+    const tx = {
+      async $executeRaw(sql: TemplateStringsArray, ...values: string[]) {
+        if (values.length === 2) context[values[0]!] = values[1]!;
+        return 1;
+      },
+      async $queryRaw(sql: TemplateStringsArray) {
+        return sql.join("").includes("current_setting")
+          ? [{ identityId: context["app.current_identity_id"] }] : [{ identity_id: "identity-actor" }];
+      },
+      user: { findFirst: async () => ({ status: "active", local_auth_credentials: [] }) },
+      userRoleAssignment: list([{ role: { id: "role", key: "finance" } }]), rolePermission: list([]), userPermissionGrant: list([]),
+      economicGroupManager: { async findMany() {
+        during = context["app.current_identity_id"];
+        if (failure) throw failure;
+        return [];
+      } },
+      authIdentityLink: { findUnique: async () => ({ identity_id: "identity-actor" }) }, economicGroupMember: list([]),
+    };
+    const read = readRollbackActor(tx as never, scope.tenantId, "user", later);
+    if (failure) await assert.rejects(read, failure);
+    else assert.deepEqual(await read, { platformOperator: false, finance: true, groupManager: false, identityId: "identity-actor" });
+    assert.equal(during, "identity-actor", "a marca é lida como a própria pessoa");
+    assert.equal(context["app.current_identity_id"], "identity-before");
+  }
 });

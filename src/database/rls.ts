@@ -238,6 +238,23 @@ async function restoreIdentityRlsContext(tx: Prisma.TransactionClient, previousI
   await tx.$executeRaw`SELECT set_config(${IDENTITY_RLS_GUC}, ${previousIdentityId}, true)`;
 }
 
+/** Devolve o contexto de identidade que encontrou, para uma leitura que o troca no meio de uma transação maior. */
+export async function withPreservedIdentityRlsContext<T>(tx: Prisma.TransactionClient, work: () => Promise<T>): Promise<T> {
+  const [previous] = await tx.$queryRaw<Array<{ identityId: string | null }>>`
+    SELECT current_setting(${IDENTITY_RLS_GUC}, true) AS "identityId"
+  `;
+  let failed = true;
+  try {
+    const result = await work();
+    failed = false;
+    return result;
+  } finally {
+    const restored = restoreIdentityRlsContext(tx, previous?.identityId ?? "");
+    // Com a transação já abortada, a restauração também falha: sobe o erro original.
+    await (failed ? restored.catch(() => undefined) : restored);
+  }
+}
+
 // B-SEG-RESET-GESTOR-GRUPO (§3.1 do plano) — contexto TEMPORÁRIO da identidade do ALVO de um reset por administrador,
 // para ler a marca de gestor do grupo pelo braço de identidade da política. Contrato:
 //   - guarda os dois GUCs (organização e identidade) que encontrou, inclusive vazios;

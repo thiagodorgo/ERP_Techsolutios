@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { withPreservedIdentityRlsContext } from "../../database/rls.js";
 import { createPersistentAuthorizationResolver } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { isPlatformRole } from "../core-saas/permissions/catalog.js";
 import { PrismaGroupManagerMarksReader } from "../group-panel/group-panel.prisma.js";
@@ -47,7 +48,8 @@ export async function readRollbackActor(
   // Usuário inativo, sem papel ou com senha provisória não assina nem sustenta carimbo.
   if (roles.length === 0) return { platformOperator: false, finance: false, groupManager: false, identityId: null };
   // Com a transação informada, o leitor de marcas não usa o cliente do construtor.
-  const managerMarks = await new PrismaGroupManagerMarksReader(tx as never).listMarksForActor({ tenantId, userId }, tx);
+  const managerMarks = await withPreservedIdentityRlsContext(tx, () =>
+    new PrismaGroupManagerMarksReader(tx as never).listMarksForActor({ tenantId, userId }, tx));
   // Quem é a pessoa se lê pelo vínculo dela nesta organização; o contexto de identidade é só do leitor de marcas.
   const link = await tx.authIdentityLink.findUnique({
     where: { tenant_id_user_id: { tenant_id: tenantId, user_id: userId } }, select: { identity_id: true },
