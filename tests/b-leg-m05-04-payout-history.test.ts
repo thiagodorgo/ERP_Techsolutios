@@ -66,11 +66,15 @@ async function setup(seeds: readonly Seed[], scopes: Scope[] = [{ scopeType: "OR
         parts.map((payload, index) => ({ recordId: `${candidate.id}-${index}`, groupKey: candidate.groupKey, payload })));
     },
   };
-  const session: { role: Role; permissions: Permission[] } = { role: "finance", permissions: [READ, YARD, FINANCIAL] };
+  const session: { role: Role; permissions: Permission[]; deniedPermissions: Permission[] } = {
+    role: "finance",
+    permissions: [READ, YARD, FINANCIAL, "screen:finance.payouts", "screen:patios.processDetail", "impound:read"],
+    deniedPermissions: [],
+  };
   const app = express();
   app.use(express.json());
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyArchiveRouter(undefined, undefined, async () => new LegacyPayoutHistoryService(reader, store),
-    async () => ({ source: "persistent_rbac", roles: [session.role], permissions: session.permissions })));
+    async () => ({ source: "persistent_rbac", roles: [session.role], permissions: session.permissions, deniedPermissions: session.deniedPermissions })));
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/legacy-archive/payouts`;
@@ -186,7 +190,7 @@ test("T-07: as duas rotas exigem as três chaves ao mesmo tempo e recusam antes 
       }
     }
     assert.equal(h.reads.length, 0);
-    h.session.permissions = [READ, YARD, FINANCIAL];
+    h.session.permissions = [READ, YARD, FINANCIAL, "screen:finance.payouts"];
     for (const path of ["", `/${uuid(1)}`]) assert.equal((await h.call(path)).status, 200);
   });
 });
@@ -352,4 +356,24 @@ test("T-G2: cursor sem data continua a cauda por id; cursor com data mantém o k
   const datedSql = dated.statements[0]!.sql;
   assert.match(datedSql, /"date" IS NULL OR/, "cursor com data: cauda sem data segue acessível");
   assert.match(datedSql, /"date" = \?::text AND "id" COLLATE "C" > \?::text COLLATE "C"/, "cursor com data: empate de data desempata por id");
+});
+
+test("T-AC-REPASSE · negação de Repasse bloqueia lista geral e detalhe; o dossiê conserva o próprio portão", async () => {
+  const processId = uuid(70);
+  await withArchive([seed(1, { processId })], async (h) => {
+    h.session.deniedPermissions = ["screen:finance.payouts"];
+    for (const path of ["", `/${uuid(1)}`]) {
+      const response = await h.call(path);
+      assert.equal(response.status, 403, path);
+      assert.equal(response.body.error.reason, "screen_permission_required");
+    }
+    assert.equal(h.reads.length, 0);
+    assert.equal((await h.call(`?processId=${processId}`)).status, 200);
+
+    h.session.deniedPermissions = ["screen:patios.processDetail"];
+    assert.equal((await h.call()).status, 200);
+    const response = await h.call(`?processId=${processId}`);
+    assert.equal(response.status, 403);
+    assert.equal(response.body.error.reason, "screen_permission_required");
+  });
 });

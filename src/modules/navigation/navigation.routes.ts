@@ -12,7 +12,7 @@ import type { ICoreSaasService } from "../core-saas/services/core-saas-service.i
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import { getGovernedNavigationPaths, getMenuForCurrentUser, isNavigationScope } from "./navigation.service.js";
-import { composeEffectiveScreenPermissions, getAllowedScreenIds } from "./screen-access.registry.js";
+import { composeEffectiveScreenPermissions, getAllowedScreenIds, getNavigationScreenRoutes } from "./screen-access.registry.js";
 import type { NavigationScope } from "./navigation.types.js";
 
 type NavigationRouterOptions = {
@@ -82,7 +82,8 @@ export function createNavigationRouter(
           // Ω-ACESSO — conjunto governado pelo registry, para o gating dinâmico do sidebar.
           governedPaths: getGovernedNavigationPaths(),
           enabledModules: normalizeModuleKeys(enabledModules),
-          allowedScreenIds: getAllowedScreenIds(permissions),
+          allowedScreenIds: getAllowedScreenIds(permissions, enabledModules ?? []),
+          screenRoutes: getNavigationScreenRoutes(),
           // B-TELAS-PERMISSAO-POR-USUARIO-b — as CHAVES de tela efetivas (`screen:*`), já com deny aplicado e a
           // derivação por módulo+ação. É o que a web usa para decidir `can("screen:X")`: os ids de
           // `allowedScreenIds` não são bijeção com as chaves que as guardas antigas usam (ex.: `screen:billing_catalog`

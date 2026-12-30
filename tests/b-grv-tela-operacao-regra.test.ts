@@ -488,8 +488,14 @@ test("T-TOP-04 nome literal não casa com parâmetro e nenhuma rota fica solta",
     "GET /api/v1/fines/payable-review": "",
     "GET /api/v1/insurance-policies/payable-review": "",
     // B-LEG-M04-07a/07d: a lista serve aos seletores e o detalhe tem as telas Contas e Extrato.
-    "GET /api/v1/financial-accounts": "finance.accounts,finance.cheques,finance.dashboard,finance.payables,finance.receivables,finance.reconciliation,finance.statement,patios.yardDetail,patios.yards",
-    "GET /api/v1/financial-accounts/:financialAccountId": "finance.accounts,finance.statement",
+    "GET /api/v1/financial-accounts": "finance.accounts,finance.cheques,finance.dashboard,finance.payables,finance.receivables,finance.reconciliation,finance.statement,patios.yardDetail,patios.yards,reports.financialTitles",
+    "GET /api/v1/financial-accounts/:financialAccountId": "finance.accounts,finance.cheques,finance.dashboard,finance.statement",
+    "GET /api/v1/financial-accounts/:financialAccountId/statement": "finance.dashboard,finance.statement",
+    "GET /api/v1/financial-entries/reconciliation-policy": "finance.dashboard,finance.reconciliation",
+    "GET /api/v1/cost-centers": "registry.financialClassifications,reports.financialTitles",
+    "GET /api/v1/legacy-archive/summary": "finance.archive,finance.dashboard,tenant.legacyArchive,tenant.legacyArchiveAccessLog,tenant.legacyArchiveMedia",
+    "GET /api/v1/legacy-archive/payouts": "finance.payouts,patios.processDetail",
+    "GET /api/v1/legacy-archive/payouts/:groupId": "finance.payouts",
     "GET /api/v1/impound-processes/auction-funnel": "patios.auctions",
     "GET /api/v1/impound-processes/branch-options": "patios.processes",
     "GET /api/v1/impound-processes/entry-charge-preview": "patios.processes",
@@ -617,4 +623,33 @@ test("tela desligada: sem os detalhes e com Liberações, a pessoa libera, aprov
     }
   }
   assert.deepEqual([...operaram].sort(), [...LIBERAR_E_QUITAR].sort(), "toda operação foi exercida por algum perfil real");
+});
+
+test("T-AC-LEITURAS · dez vínculos e a autorização da projeção do acervo", async () => {
+  const summary = "/api/v1/legacy-archive/summary";
+  const detail = "/api/v1/financial-accounts/:financialAccountId";
+  const pairs = [
+    ["finance.cheques", detail],
+    ["finance.dashboard", detail],
+    ["finance.dashboard", detail + "/statement"],
+    ["finance.dashboard", "/api/v1/financial-entries/reconciliation-policy"],
+    ["finance.dashboard", summary],
+    ["reports.financialTitles", "/api/v1/cost-centers"],
+    ["reports.financialTitles", "/api/v1/financial-accounts"],
+    ["tenant.legacyArchive", summary],
+    ["tenant.legacyArchiveAccessLog", summary],
+    ["tenant.legacyArchiveMedia", summary],
+  ] as const;
+  for (const [id, path] of pairs) {
+    assert.ok(registro.screensForOperation("GET", path, { routeTemplate: true }).some((screen) => screen.id === id),
+      `${id} → ${path}`);
+  }
+
+  const route = rotas.find(({ operacao }) => operacao === "GET " + summary)!;
+  const read = ["legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_media", "screen:tenant.legacyArchive", "screen:tenant.legacyArchiveMedia"];
+  const actor: Ator = { nome: "Leitura do arquivo", papeis: ["manager"], permissoes: new Set(read) };
+  assert.equal(await respostaDaRota(route, actor, undefined, { screen: "media" }), null);
+  const blocked = { ...actor, negadas: ["screen:tenant.legacyArchiveMedia"] };
+  assert.equal(await respostaDaRota(route, blocked, undefined, { screen: "media" }), "screen_permission_required");
+  assert.equal(await respostaDaRota(route, blocked, undefined, { screen: "yard" }), null);
 });

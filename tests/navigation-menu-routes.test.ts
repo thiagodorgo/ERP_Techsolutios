@@ -4,6 +4,11 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import express from "express";
+import { createAuthorityRemovalQueueRouter } from "../src/modules/authority/authority-removal-queue.routes.js";
+import type { AuthorityRemovalQueueService } from "../src/modules/authority/authority-removal-queue.service.js";
+import { createReportRouter } from "../src/modules/reports/report.routes.js";
+import { InMemoryReportRepository } from "../src/modules/reports/report.repository.js";
+import { ReportService } from "../src/modules/reports/report.service.js";
 import { AuthorityUnitService } from "../src/modules/authority/authority-unit.service.js";
 
 import { attachAuthenticatedActor } from "../src/modules/auth/middleware/authenticated-actor.middleware.js";
@@ -212,7 +217,17 @@ async function withNavigationApi(
   const seed = seedCoreSaas(registry, extraModules);
   const service = new MemoryCoreSaasAdapter(registry);
   const app = resolveAuthorization
-    ? express().use("/api/v1/navigation", attachAuthenticatedActor(), createNavigationRouter(service, { resolveAuthorization }))
+    ? express()
+      .use("/api/v1/navigation", attachAuthenticatedActor(), createNavigationRouter(service, { resolveAuthorization }))
+      .use("/api/v1", attachAuthenticatedActor(), createAuthorityRemovalQueueRouter(
+        async () => ({ list: async () => ({ items: [], total: 0, limit: 50, offset: 0 }) }) as unknown as AuthorityRemovalQueueService,
+        resolveAuthorization,
+      ))
+      .use("/api/v1", attachAuthenticatedActor(), createReportRouter(
+        async () => new ReportService(new InMemoryReportRepository(), { listByUserForTenant: async () => [] }),
+        undefined, undefined, undefined, undefined,
+        { resolveAuthorization, resolveCoreSaasService: async () => service },
+      ))
     : createApp(service);
   const server = app.listen(0, "127.0.0.1");
   const baseUrl = await getBaseUrl(server);
@@ -338,4 +353,57 @@ test("T-58: menu HTTP conserva as demais telas quando a consulta de alcance falh
     roles: ["viewer"],
     permissions: ["tenant_checklists:read", "authority_units:read", "screen:patios.authorityUnitYards"],
   }), ["patios"]);
+});
+
+test("T-AC-TRIAGEM · menu e leitura HTTP seguem a negação da tela", async () => {
+  const screen = "screen:patios.authorityRemovals";
+  const resolveAuthorization: PersistentAuthorizationResolver = async ({ userId }) => ({
+    source: "persistent_rbac",
+    roles: ["manager"],
+    permissions: ["authority_removals:read"],
+    deniedPermissions: userId === "triagem-negada" ? [screen] : [],
+  });
+  await withNavigationApi(async ({ baseUrl, seed }) => {
+    for (const allowed of [true, false]) {
+      const token = await signAccessToken({
+        user_id: allowed ? "triagem-liberada" : "triagem-negada",
+        tenant_id: seed.tenantA.id,
+        email: "triagem@example.invalid",
+        roles: ["manager"],
+      });
+      const headers = { authorization: `Bearer ${token}` };
+      const menu = await requestJson(baseUrl, "/api/v1/navigation/menu", { headers });
+      assert.equal(menu.body.data.some(({ id }: { id: string }) => id === "patios.authorityRemovals"), allowed);
+      assert.equal(menu.body.metadata.allowedScreenIds.includes("patios.authorityRemovals"), allowed);
+      const queue = await requestJson(baseUrl, "/api/v1/authority-removals", { headers });
+      assert.equal(queue.status, allowed ? 200 : 403);
+      if (!allowed) assert.equal(queue.body.error.reason, "screen_permission_required");
+    }
+  }, resolveAuthorization, ["patios"]);
+});
+
+test("T-AC-ESCOPOS · a chave exclusiva de Remoções exige Pátios; a leitura comum permanece disponível", async () => {
+  for (const patios of [false, true]) {
+    let generalUser: string;
+    await withNavigationApi(async ({ baseUrl, seed }) => {
+      generalUser = seed.adminA.id;
+      for (const user of [seed.viewerA, seed.adminA]) {
+        const token = await signAccessToken({
+          user_id: user.id, tenant_id: seed.tenantA.id, email: user.email, roles: ["manager"],
+        });
+        const response = await requestJson(baseUrl, "/api/v1/reports/scopes", {
+          headers: { authorization: `Bearer ${token}` },
+        });
+        const general = user.id === generalUser;
+        assert.equal(response.status, general || patios ? 200 : 403);
+        if (!general && !patios) assert.equal(response.body.error.reason, "module_not_enabled");
+        if (!general && patios) assert.deepEqual(Object.keys(response.body.data).sort(), ["origins", "uops", "vehicleTypes"]);
+        if (general) assert.ok("branches" in response.body.data);
+      }
+    }, async ({ userId }) => ({
+      source: "persistent_rbac",
+      roles: ["manager"],
+      permissions: [userId === generalUser ? "reports:read" : "reports:yard_removals"],
+    }), patios ? ["patios"] : []);
+  }
 });

@@ -328,6 +328,30 @@ if (!connectionString) {
     assert.equal(await m.h.admin.impoundRelease.count({ where: { process_id: processo } }), 0);
   });
 
+  test("T-AC-DB-DOSSIE · tela negada fecha as restrições legais para um perfil legado", async () => {
+    const m = await mundo();
+    const quem = await pessoa(m, "ac-dossie", ["legacy_yard_supervisor"]);
+    const caminho = `${p}/${m.a.processo}/legal-restrictions`;
+    assert.equal((await chamar(m, quem, "GET", caminho)).status, 200);
+    await negar(m, quem, "screen:patios.processDetail");
+    const resposta = await chamar(m, quem, "GET", caminho);
+    assert.deepEqual([resposta.status, resposta.reason], [403, "screen_permission_required"]);
+  });
+
+  test("T-AC-DB-TRIAGEM · negação vigente fecha a fila e o item de menu da mesma sessão", async () => {
+    const m = await mundo();
+    const quem = await pessoa(m, "ac-triagem", ["legacy_yard_supervisor"]);
+    assert.equal((await chamar(m, quem, "GET", "/authority-removals")).status, 200);
+    await negar(m, quem, "screen:patios.authorityRemovals");
+    const fila = await chamar(m, quem, "GET", "/authority-removals");
+    assert.deepEqual([fila.status, fila.reason], [403, "screen_permission_required"]);
+
+    const menu = await requestJson(m.h.baseUrl, "/api/v1/navigation/menu", { headers: quem.headers });
+    assert.equal(menu.status, 200);
+    assert.equal((menu.body.metadata.allowedScreenIds as readonly string[]).includes("patios.authorityRemovals"), false);
+    assert.equal((menu.body.data as readonly { id: string }[]).some(({ id }) => id === "patios.authorityRemovals"), false);
+  });
+
   // D-DONO-2612-TELA-DESLIGADA — negação individual gravada no banco, login real, perfis reais.
   test("tela desligada: sem os detalhes segue operando no próprio pátio; pátio de fora recusa; sem Liberações, 403", async () => {
     const m = await mundo();
