@@ -225,5 +225,5 @@ test("T-09: relatório por lote projeta apenas contadores e bloqueia diferença 
   const balanced = { ...summary, rowsArchived: 8 };
   assert.deepEqual(inspectM05PayoutSummary(balanced), { summary: balanced, blocked: false });
   assert.deepEqual(inspectM05PayoutSummary(undefined), { summary: undefined, blocked: false });
-  assert.deepEqual(inspectM05PayoutSummary(null), { summary: undefined, blocked: true });
+  assert.deepEqual(inspectM05PayoutSummary({ ...balanced, rowsArchived: null }), { summary: undefined, blocked: true });
 });

@@ -112,15 +112,17 @@ export class LegacyReconciliationService {
 }
 
 export function inspectM05PayoutSummary(value: unknown) {
-  const summary = projectPayoutSummary(value);
-  return { summary, blocked: value !== undefined && (!summary || summary.rowsRead !== summary.rowsArchived) };
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      !("version" in value) || value.version !== 1) {
+    return { summary: undefined, blocked: false };
+  }
+  const summary = projectPayoutSummary(value as Record<string, unknown>);
+  return { summary, blocked: !summary || summary.rowsRead !== summary.rowsArchived };
 }
 
-function projectPayoutSummary(value: unknown) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const source = value as Record<string, unknown>;
+function projectPayoutSummary(source: Record<string, unknown>) {
   const issues = source.issuesByCode;
-  if (source.version !== 1 || !issues || typeof issues !== "object" || Array.isArray(issues)) return undefined;
+  if (!issues || typeof issues !== "object" || Array.isArray(issues)) return undefined;
   const counts = issues as Record<string, unknown>;
   const keys = ["M05_E01", "M05_E02", "M05_E03", "M05_E04", "M05_E05", "M05_E06"] as const;
   const valid = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;

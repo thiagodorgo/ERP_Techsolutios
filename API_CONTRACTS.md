@@ -2808,8 +2808,9 @@ partição de linhas de todas as versões; os totais públicos vêm da primeira 
 Quando o lote tem um resumo de repasses válido no ponto de retomada, a resposta inclui
 `data.m05PayoutSummary` com `version: 1`, `rowsRead`, `rowsArchived`, `draftsCreated` e
 `issuesByCode` com os contadores de `M05_E01` a `M05_E06`. O resumo pertence ao lote, inclusive na consulta
-por versão. Contagens de leitura e acervo diferentes deixam o relatório `blocked`. Um resumo presente
-com formato inválido também bloqueia o relatório e fica fora da resposta.
+por versão. Contagens de leitura e acervo diferentes deixam o relatório `blocked`. Um resumo de versão 1
+com formato inválido também bloqueia o relatório e fica fora da resposta. O relatório omite o resumo
+quando o lote ainda não tem esse dado ou quando a versão é desconhecida.
 
 
 ## 5-bis. Acervo do sistema velho — resumo e filtros de pessoas (B-LEG-M11-08b-0)
