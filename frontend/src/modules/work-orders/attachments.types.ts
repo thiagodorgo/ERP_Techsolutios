@@ -7,6 +7,7 @@ import type { WorkOrdersApiContext } from "./work-orders.types";
 export type WorkOrderAttachmentStatus = "stored" | "rejected" | "scan_failed" | "pending_review";
 
 export type WorkOrderAttachment = {
+  readonly source?: "evidence";
   readonly id: string;
   readonly workOrderId: string;
   readonly fileName: string;

@@ -6,7 +6,7 @@ import {
   deleteAttachment,
   downloadAttachment,
   formatBytes,
-  listAttachments,
+  listWorkOrderFiles,
   uploadAttachment,
 } from "../../attachments.service";
 import type { WorkOrderAttachment, WorkOrderAttachmentApiContext, WorkOrderAttachmentStatus } from "../../attachments.types";
@@ -88,7 +88,7 @@ export function AttachmentsTab({
     setLoading(true);
     setError(null);
     try {
-      const data = await listAttachments(context, workOrderId);
+      const data = await listWorkOrderFiles(context, workOrderId);
       setAttachments(data.items);
     } catch {
       setError("Não foi possível carregar os arquivos desta ordem de serviço.");
@@ -126,7 +126,7 @@ export function AttachmentsTab({
     setBusy(true);
     setActionError(null);
     try {
-      await downloadAttachment(context, workOrderId, attachment.id, attachment.fileName);
+      await downloadAttachment(context, workOrderId, attachment.id, attachment.fileName, attachment.source);
     } catch (err) {
       // 409 attachment_not_ready quando o status mudou desde o carregamento.
       setActionError(err instanceof ApiError && err.status === 409 ? "Arquivo ainda não está disponível para download." : "Não foi possível baixar o arquivo.");
@@ -274,7 +274,7 @@ export function AttachmentRow({
           >
             <Download size={15} />
           </button>
-          {canDelete ? (
+          {canDelete && attachment.source !== "evidence" ? (
             <button type="button" style={{ ...iconBtn, color: "var(--tela-perigo-marca)" }} disabled={busy} onClick={onDelete} aria-label="Excluir arquivo"><Trash2 size={15} /></button>
           ) : null}
         </div>

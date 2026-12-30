@@ -31,6 +31,38 @@ export async function listAttachments(
   return adaptList(response);
 }
 
+// Evidências do app compartilham a leitura da OS; não são anexos excluíveis pela web.
+export async function listWorkOrderFiles(
+  context: WorkOrderAttachmentApiContext,
+  workOrderId: string,
+): Promise<WorkOrderAttachmentList> {
+  if (isMockMode()) return { items: [] };
+  const [attachments, response] = await Promise.all([
+    listAttachments(context, workOrderId),
+    apiRequest<unknown>(`/work-orders/${encodeURIComponent(workOrderId)}/evidences`, context),
+  ]);
+  const data = asRecord(readData(response));
+  const evidences: WorkOrderAttachment[] = [];
+  for (const raw of Array.isArray(data.items) ? data.items : []) {
+    const item = asRecord(raw);
+    const file = asRecord(item.file);
+    const id = readString(item.id);
+    if (!id || !item.file) continue;
+    const mimeType = readString(file.mimeType) ?? "application/octet-stream";
+    const extension = mimeType === "application/pdf" ? "pdf" : mimeType === "image/jpeg" ? "jpg" : mimeType === "image/png" ? "png" : "bin";
+    evidences.push({
+      id, workOrderId, source: "evidence",
+      fileName: `Evidência ${id}.${extension}`,
+      mimeType, sizeBytes: readNumber(file.sizeBytes) ?? 0,
+      status: adaptStatus(file.status),
+      downloadPath: null,
+      uploadedBy: null,
+      uploadedByName: readString(item.createdByName) ?? null,
+      createdAt: readString(item.createdAt) ?? "",
+    });
+  }
+  return { items: [...attachments.items, ...evidences] };
+}
 export async function uploadAttachment(
   context: WorkOrderAttachmentApiContext,
   workOrderId: string,
@@ -56,8 +88,10 @@ export async function downloadAttachment(
   workOrderId: string,
   attachmentId: string,
   fallbackFileName?: string,
+  source?: "evidence",
 ): Promise<void> {
-  const { blob, fileName } = await apiBlobRequest(`${basePath(workOrderId)}/${encodeURIComponent(attachmentId)}/download`, context);
+  const collection = source === "evidence" ? `/work-orders/${encodeURIComponent(workOrderId)}/evidences` : basePath(workOrderId);
+  const { blob, fileName } = await apiBlobRequest(`${collection}/${encodeURIComponent(attachmentId)}/download`, context);
 
   if (typeof document === "undefined" || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
     return;
