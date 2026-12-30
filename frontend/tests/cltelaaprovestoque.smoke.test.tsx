@@ -285,7 +285,7 @@ for (const rota of ["fila", "aprovacao"] as const) {
     await tela.segundoPlano();
     assert.equal(tela.acoes("Aprovar").length, 0);
     if (rota === "fila") assert.deepEqual(tela.chaves().sort(), ["ap-2", "ap-3", "ap-4"]);
-    else assert.match(tela.texto(), /Decisão registrada\./);
+    else assert.match(tela.texto(), /Aprovação registrada\./);
     await tela.fechar();
   });
 
@@ -378,6 +378,29 @@ test("estoque: a barra do ranking e a barra do tipo filtram com o mesmo chip", a
   assert.equal(tela.acoes("Abrir OS registrada")[0]?.getAttribute("href"), "/work-orders/os-1");
   assert.equal(tela.all((el) => el.localName === "a" && el.getAttribute("href") === "/inventory/itm-1").length, 1);
   await tela.fechar();
+});
+
+test("estoque: a busca lateral filtra e abre a linha em cada aba", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const tela = await montar("estoque");
+  try {
+    for (const [aba, termo, id] of [
+      ["Itens", "Material 2", "itm-2"],
+      ["Movimentações", "Motivo 2", "mov-2"],
+      ["Contagem", "Aberta", "cont-1"],
+    ]) {
+      await tela.clicar(tela.acoes(aba)[0]!);
+      assert.equal(tela.all((el) => el.getAttribute("type") === "search").length, 0);
+      const results = await findPaletteItems(termo);
+      assert.deepEqual(results.map((result) => result.id), [id]);
+      await act(async () => { results[0]!.open(); });
+      assert.deepEqual(tela.chaves(), [id]);
+      assert.equal(tela.row(id).getAttribute("aria-expanded"), "true");
+      assert.deepEqual(tela.chip(), [`Filtro: Busca: ${termo}`]);
+    }
+  } finally {
+    await tela.fechar();
+  }
 });
 
 test("estoque: as ações do item seguem a permissão, e Desativar envia o mesmo pedido", async () => {
@@ -700,6 +723,8 @@ test("P-APROVACAO-NOMES: o detalhe apresenta número e nomes fornecidos na leitu
     decided_by: "decisor-interno",
     decided_by_name: "Pessoa responsável",
     decided_at: horasAtras(1),
+    reason: "Conferido com a equipe",
+    safe_message: "Aguardando decis\u00e3o",
   };
   const tela = await montar("aprovacao", {
     responder: ({ url }) => PRINCIPAL.aprovacao.test(url) ? { corpo: { data: approval } } : undefined,
@@ -708,6 +733,9 @@ test("P-APROVACAO-NOMES: o detalhe apresenta número e nomes fornecidos na leitu
     assert.match(tela.texto(), /OS-2048/);
     assert.match(tela.texto(), /Pessoa solicitante/);
     assert.match(tela.texto(), /Pessoa responsável/);
+    assert.match(tela.texto(), /Decidido em/);
+    assert.match(tela.texto(), /Conferido com a equipe/);
+    assert.doesNotMatch(tela.texto(), /Aguardando decis\u00e3o/);
     assert.doesNotMatch(tela.texto(), /solicitante-1|decisor-interno/);
   } finally {
     await tela.fechar();

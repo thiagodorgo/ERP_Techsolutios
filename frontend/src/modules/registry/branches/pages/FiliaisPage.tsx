@@ -1,4 +1,4 @@
-import { AlertTriangle, Building2, FileImage, Layers, MapPin, Pencil, Plus, Users } from "lucide-react";
+import { AlertTriangle, Building2, FileImage, Pencil, Plus, Users } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
@@ -6,7 +6,7 @@ import { usePaletteSource } from "../../../../components/command-palette/sources
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, sortItems, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Button, Card, Chip, Skeleton } from "../../../../components/ui";
+import { Button, Card, Chip, Skeleton, Tabs } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -42,14 +42,6 @@ const FILIAL_FILTERS: BranchesFilters = { search: "", isActive: "all", kind: "FI
 const SETOR_FILTERS: BranchesFilters = { ...FILIAL_FILTERS, kind: "SETOR" };
 const UOP_FILTERS: BranchesFilters = { ...FILIAL_FILTERS, kind: "UOP" };
 const FILTERS_BY_KIND: Record<BranchKind, BranchesFilters> = { FILIAL: FILIAL_FILTERS, SETOR: SETOR_FILTERS, UOP: UOP_FILTERS };
-
-// Bloco de tipo: ícone e tom por TOKEN (a catraca de telas não aceita hex novo); o fundo mescla o mesmo tom com a superfície do painel.
-const tint = (token: string) => `color-mix(in srgb, var(${token}) 14%, var(--surface-panel))`;
-const KIND_BLOCKS: readonly { readonly kind: BranchKind; readonly icon: typeof Building2; readonly token: string; readonly hint: string }[] = [
-  { kind: "FILIAL", icon: Building2, token: "--color-status-info", hint: "as empresas do grupo" },
-  { kind: "SETOR", icon: Layers, token: "--color-status-success", hint: "divisões de cada filial" },
-  { kind: "UOP", icon: MapPin, token: "--color-status-warning", hint: "unidades operacionais" },
-];
 
 // Situação (enum `status`) — FEMININO (filial). Desativar/reativar acontece no modal de edição.
 const ACTIVE_TABS: readonly { value: BranchActiveFilter; label: string }[] = [
@@ -451,28 +443,6 @@ function FiliaisContent() {
 
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
-      <div className="pat-kpi-row pat-kpi-row--3" aria-label="Tipos de cadastro">
-        {BRANCH_KINDS.map((kind) => {
-          const block = KIND_BLOCKS.find((entry) => entry.kind === kind)!;
-          const total = kindTotals.totals[kind];
-          const label = getBranchKindLabel(kind, true);
-          return (
-            <KpiStatCard
-              key={kind}
-              icon={block.icon}
-              iconColor={`var(${block.token})`}
-              iconBg={tint(block.token)}
-              value={total === null ? "—" : total}
-              label={label}
-              hint={block.hint}
-              pressed={kindView === kind}
-              onClick={() => selectKind(kind)}
-              ariaLabel={`${label}: ${total === null ? "total indisponível" : `${total} cadastrados`} — ver a lista`}
-            />
-          );
-        })}
-      </div>
-
       {kindView === "FILIAL" ? (
       <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading ? true : undefined}>
         {loading && items.length === 0 ? (
@@ -579,6 +549,17 @@ function FiliaisContent() {
           </span>
         }
       >
+        <Tabs
+          tabs={BRANCH_KINDS.map((kind) => ({
+            id: kind,
+            label: `${getBranchKindLabel(kind, true)} · ${kindTotals.totals[kind] ?? "—"}`,
+          }))}
+          active={kindView}
+          onChange={(id) => {
+            const kind = BRANCH_KINDS.find((option) => option === id);
+            if (kind) selectKind(kind);
+          }}
+        />
         <div style={filterRowStyle}>
           <span style={filterLabelStyle}>Situação</span>
           {(kindView === "SETOR" ? ACTIVE_TABS_MASC : ACTIVE_TABS).map((tab) => (

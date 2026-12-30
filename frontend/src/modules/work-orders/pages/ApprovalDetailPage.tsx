@@ -19,7 +19,7 @@ import { AGE_COLOR, APPROVAL_STATUS_PILL, formatApprovalDate, formatPendingAge }
 // "Aprovação · detalhe" (sc_approvalDetail) — Onda 1. Lê o :approvalId REAL da rota (useParams) e consome
 // GET /api/v1/approvals/:approvalId. D-007: SÓ os campos reais do DTO — REMOVIDOS itens do pedido, centro
 // de custo, alçada/threshold, trilha de 3 passos e "Solicitar revisão" (todos fabricados).
-// Quem pediu, quem decidiu e o registro vêm só como código do servidor: sem nome, não aparecem.
+// Nomes e número do registro aparecem quando a leitura os fornece.
 // B-PADRAO-ONDAS-WEB 3C — o endereço de um registro só: não há lista nem soma, então não há cartão nem gráfico.
 
 const columnsStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
@@ -88,10 +88,6 @@ export function ApprovalDetailView({
                   <StatusPill sm label={age.label} bg={AGE_COLOR[age.tone].bg} fg={AGE_COLOR[age.tone].fg} />
                 </DetailProp>
               ) : null}
-              {approval.decidedByName ? <DetailProp label="Decidido por">{approval.decidedByName}</DetailProp> : null}
-              {approval.decidedAt ? <DetailProp label="Decidido em">{formatApprovalDate(approval.decidedAt)}</DetailProp> : null}
-              {approval.note ? <DetailProp label="Observação">{approval.note}</DetailProp> : null}
-              {approval.reason ? <DetailProp label="Motivo">{approval.reason}</DetailProp> : null}
             </div>
             {approval.workOrderId ? (
               <div className="pat-ab-detail-actions">
@@ -106,7 +102,17 @@ export function ApprovalDetailView({
       <div style={{ flex: "1 1 280px", minWidth: 0 }}>
         <Card title="Decisão">
           <div style={stackStyle} aria-live="polite">
-            <ApprovalDecisionPanel approval={approval} canDecide={canDecide} decision={decision} />
+            {approval.status === "pending_approval" ? (
+              <ApprovalDecisionPanel approval={approval} canDecide={canDecide} decision={decision} />
+            ) : (
+              <div className="pat-ab-detail-col">
+                <p style={{ margin: 0 }}>{approval.status === "approved" ? "Aprovação registrada." : "Reprovação registrada."}</p>
+                <DetailProp label="Decidido por">{approval.decidedByName ?? "Não informado"}</DetailProp>
+                <DetailProp label="Decidido em">{approval.decidedAt ? formatApprovalDate(approval.decidedAt) : "Não informado"}</DetailProp>
+                <DetailProp label="Motivo">{approval.reason ?? approval.note ?? "Não informado"}</DetailProp>
+                {approval.reason && approval.note ? <DetailProp label="Observação">{approval.note}</DetailProp> : null}
+              </div>
+            )}
           </div>
         </Card>
       </div>

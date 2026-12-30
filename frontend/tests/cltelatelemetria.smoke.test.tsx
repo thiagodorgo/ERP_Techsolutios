@@ -130,7 +130,11 @@ async function montar(qual: Qual, cenario: { profissional?: null; responder?: ()
     await esperar();
   };
   const limpar = () => clicar(all((el) => el.getAttribute("aria-label") === "Limpar filtro")[0]!);
-  if (qual !== "dispositivos" && cenario.profissional !== null) await escolher("op-1");
+  if (qual !== "dispositivos" && cenario.profissional !== null) {
+    const filtro = botao("Filtrar");
+    if (filtro) await clicar(filtro);
+    await escolher("op-1");
+  }
   const fechar = async () => {
     await act(async () => { root.unmount(); });
     doc.body.removeChild(container);
@@ -141,6 +145,8 @@ async function montar(qual: Qual, cenario: { profissional?: null; responder?: ()
 test("P-TELEMETRIA-LIMITE-200: o seletor pede profissionais com limite aceito pelo servidor", async () => {
   const tela = await montar("quilometragem", { profissional: null });
   try {
+    assert.equal(tela.pedidos.some((url) => url.startsWith("/api/v1/operator-profiles")), false);
+    await tela.clicar(tela.botao("Filtrar"));
     const pedido = tela.pedidos.find((url) => url.startsWith("/api/v1/operator-profiles"));
     assert.ok(pedido);
     assert.equal(new URL(pedido, "http://localhost").searchParams.get("limit"), "100");

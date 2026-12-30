@@ -383,7 +383,7 @@ export function DanosPage() {
   );
 
   // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
-  const tight = useNarrowScreen("(max-width: 800px)");
+  const tight = useNarrowScreen("(max-width: 1024px)");
   const dense = useDenseList<Damage>({ items, columns, filter: denseFilter, defaultSort: { key: "data", dir: "desc" } });
   useDenseListPalette(
     can("damages:read") && !forbidden,
@@ -595,7 +595,7 @@ export function DanosPage() {
             <DenseTable
               rows={dense.visibleItems}
               keyForRow={(damage) => damage.id}
-              columns={tight ? columns.filter((column) => !["vehicle", "workOrder", "driver", "data", "custoEstimado"].includes(column.key)) : columns}
+              columns={tight ? columns.filter((column) => !["vehicle", "workOrder", "driver", "data", "custoEstimado"].includes(column.key)).map((column) => ({ ...column, width: undefined })) : columns}
               sort={dense.sort}
               onSort={dense.toggleSort}
               expandedKey={openKey}

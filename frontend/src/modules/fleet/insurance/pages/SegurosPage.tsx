@@ -362,7 +362,7 @@ export function SegurosPage() {
   );
 
   // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
-  const tight = useNarrowScreen("(max-width: 800px)");
+  const tight = useNarrowScreen("(max-width: 1024px)");
   const dense = useDenseList<InsurancePolicy>({ items, columns, filter: denseFilter, defaultSort: { key: "vigencia", dir: "asc" } });
   useDenseListPalette(
     canRead,
@@ -634,7 +634,7 @@ export function SegurosPage() {
             <DenseTable
               rows={dense.visibleItems}
               keyForRow={(policy) => policy.id}
-              columns={tight ? columns.filter((column) => !["vehicle", "valor"].includes(column.key)) : columns}
+              columns={tight ? columns.filter((column) => !["numeroApolice", "vehicle", "valor"].includes(column.key)) : columns}
               sort={dense.sort}
               onSort={dense.toggleSort}
               cellTitle={cellTitle}

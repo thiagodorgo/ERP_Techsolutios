@@ -165,6 +165,8 @@ function seed(permissions: readonly string[] = PERMISSIONS) {
 const h = React.createElement;
 const all = (root: MiniDomNode, match: (el: MiniDomElement) => boolean) => elements(root, match);
 const byAriaPrefix = (root: MiniDomNode, prefix: string) => all(root, (el) => (el.getAttribute("aria-label") ?? "").startsWith(prefix))[0];
+const byTab = (root: MiniDomNode, name: string) =>
+  all(root, (el) => el.getAttribute("role") === "tab" && el.textContent.startsWith(`${name} · `))[0];
 const rows = (root: MiniDomNode) => all(root, (el) => el.localName === "tr" && (el.getAttribute("class") ?? "").split(/\s+/).includes("pat-ab-row"));
 const detailRows = (root: MiniDomNode) => all(root, (el) => el.localName === "tr" && (el.getAttribute("class") ?? "").split(/\s+/).includes("pat-ab-detail-row"));
 const rowForKey = (root: MiniDomNode, key: string) => rows(root).find((row) => row.getAttribute("data-row-key") === key);
@@ -251,17 +253,17 @@ test("T-06 · CA-06: página Filiais carrega por tipo e troca para Setores", asy
     assert.deepEqual(rows(page.container).map((row) => row.getAttribute("data-row-key")).sort(), ["fil-a", "fil-b", "fil-c"], "só filiais na lista inicial");
     assert.match(text(page.container), /Filiais, setores e UOPs da organização/, "subtítulo novo");
 
-    // Totais dos 3 blocos: do servidor, por tipo, com limit=1 (nada fabricado).
+    // Totais das 3 abas: do servidor, por tipo, com limit=1 (nada fabricado).
     const totalCalls = listCalls().filter((call) => call.query.get("limit") === "1");
     assert.deepEqual(totalCalls.map((call) => call.query.get("kind")).sort(), ["FILIAL", "SETOR", "UOP"], "um pedido de total por tipo");
-    const blocoFiliais = byAriaPrefix(page.container, "Filiais:");
-    const blocoSetores = byAriaPrefix(page.container, "Setores:");
-    const blocoUops = byAriaPrefix(page.container, "UOPs:");
-    assert.ok(blocoFiliais && blocoSetores && blocoUops, "os 3 blocos de tipo existem");
+    const blocoFiliais = byTab(page.container, "Filiais");
+    const blocoSetores = byTab(page.container, "Setores");
+    const blocoUops = byTab(page.container, "UOPs");
+    assert.ok(blocoFiliais && blocoSetores && blocoUops, "as 3 abas de tipo existem");
     assert.match(text(blocoFiliais), /3/, "Filiais mostra o total do servidor");
-    assert.match(text(blocoSetores), /^7/, "Setores mostra o total do servidor (7), não as 2 linhas carregadas");
+    assert.match(text(blocoSetores), / · 7$/, "Setores mostra o total do servidor (7), não as 2 linhas carregadas");
     assert.match(text(blocoUops), /1/, "UOPs mostra o total do servidor");
-    assert.equal(propsOf(blocoFiliais)["aria-pressed"], true, "Filiais é o bloco ativo");
+    assert.equal(propsOf(blocoFiliais)["aria-selected"], true, "Filiais é a aba ativa");
 
     // Cadastro incompleto e logo só fazem sentido em Filiais.
     assert.ok(byAriaPrefix(page.container, "Sem logo:"), "bloco 'Sem logo' existe em Filiais");
@@ -276,14 +278,14 @@ test("T-06 · CA-06: página Filiais carrega por tipo e troca para Setores", asy
     assert.match(text(rowForKey(page.container, "set-2")!), /Filial Belo Horizonte/, "idem para o segundo setor");
     assert.equal(byAriaPrefix(page.container, "Sem logo:"), undefined, "bloco 'Sem logo' some fora de Filiais");
     assert.equal(byAriaPrefix(page.container, "Cadastro incompleto:"), undefined, "bloco de cadastro incompleto some fora de Filiais");
-    assert.equal(propsOf(byAriaPrefix(page.container, "Setores:")!)["aria-pressed"], true, "Setores passa a ser o bloco ativo");
+    assert.equal(propsOf(byTab(page.container, "Setores")!)["aria-selected"], true, "Setores passa a ser a aba ativa");
 
     // O filtro de tipo aparece acima da lista e sai com um clique.
     await press(byAriaPrefix(page.container, "Limpar filtro"), "chip do tipo");
     assert.deepEqual(rows(page.container).map((row) => row.getAttribute("data-row-key")).sort(), ["fil-a", "fil-b", "fil-c"], "o chip devolve a lista de Filiais");
 
     // Linha de uma altura que abre o detalhe do setor.
-    await press(byAriaPrefix(page.container, "Setores:"), "bloco Setores de novo");
+    await press(byTab(page.container, "Setores"), "bloco Setores de novo");
     await press(rowForKey(page.container, "set-1"), "linha do setor");
     assert.equal(detailRows(page.container).length, 1, "um detalhe aberto");
     assert.match(text(detailRows(page.container)[0]), /Matriz Campinas/, "o detalhe do setor traz a filial-mãe");
@@ -299,7 +301,7 @@ test("T-06 · CA-06: quem não lê filiais não vê bloco nem número (acesso n�
   const page = await mountPage();
   try {
     assert.match(text(page.container), /Acesso não permitido/);
-    assert.equal(byAriaPrefix(page.container, "Setores:"), undefined, "nenhum bloco de tipo");
+    assert.equal(byTab(page.container, "Setores"), undefined, "nenhuma aba de tipo");
     assert.equal(listCalls().filter((call) => call.query.get("limit") === "1").length, 0, "nenhum pedido de total sem permissão");
   } finally {
     await page.unmount();
@@ -392,7 +394,7 @@ test("T-06b · CA-06: resposta atrasada de OUTRO tipo é descartada (a lista de 
   const page = await mountPage();
   try {
     // A lista de Filiais ainda não respondeu; os totais já chegaram. O usuário troca para Setores.
-    await press(byAriaPrefix(page.container, "Setores:"), "bloco Setores");
+    await press(byTab(page.container, "Setores"), "bloco Setores");
     assert.deepEqual(rows(page.container).map((row) => row.getAttribute("data-row-key")).sort(), ["set-1", "set-2"], "Setores carregou");
 
     // Agora a resposta velha (Filiais) chega.

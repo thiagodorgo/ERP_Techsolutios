@@ -2793,8 +2793,8 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
 }
 
 .command-palette__option[aria-selected="true"] {
-  background: var(--color-core-primary);
-  color: var(--text-inverse);
+  background: var(--ps-sb-ativo-fundo);
+  color: var(--ps-sb-ativo-texto);
 }
 
 .command-palette__option-path {
@@ -2804,7 +2804,7 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
 }
 
 .command-palette__option[aria-selected="true"] .command-palette__option-path {
-  color: var(--text-inverse);
+  color: var(--ps-sb-ativo-texto);
 }
 
 .command-palette__empty {

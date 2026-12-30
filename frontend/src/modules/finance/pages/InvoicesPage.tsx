@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
+import { usePaletteSource } from "../../../components/command-palette";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { canAccessExitQueue } from "../../../layouts/appSidebarNav";
 import { saoPauloDay } from "../../../lib/sao-paulo-day";
@@ -18,7 +19,7 @@ import { FiscalReportPrintPortal } from "../fiscal-documents/components/FiscalRe
 import { canExportFiscalReport, canReadFiscalDocuments } from "../fiscal-documents/fiscal-documents.labels";
 import { fetchFiscalDocumentPdf, getFiscalDocument } from "../fiscal-documents/fiscal-documents.service";
 import type { FiscalDocument, FiscalDocumentDetail } from "../fiscal-documents/fiscal-documents.types";
-import { chartPeriod, fiscalFilterQuery, readFiscalFilter, UUID, writeFiscalFilter, type FiscalFilter } from "../fiscal-documents/fiscal-filter";
+import { chartPeriod, FISCAL_SEARCH_MAX, fiscalFilterQuery, readFiscalFilter, UUID, writeFiscalFilter, type FiscalFilter } from "../fiscal-documents/fiscal-filter";
 import { buildFiscalReportSheet } from "../fiscal-documents/fiscal-report";
 import { useFiscalDaily } from "../fiscal-documents/useFiscalDaily";
 import { useFiscalDocuments } from "../fiscal-documents/useFiscalDocuments";
@@ -91,6 +92,16 @@ function FiscalDocumentsContext({ processId, invalid, search }: { readonly proce
   const list = invalid || !canRead
     ? { ...result, data: null, loading: false, failed: canRead, forbidden: !canRead, stale: false }
     : result;
+  const searchFiscalDocuments = useCallback((term: string) => {
+    const q = term.slice(0, FISCAL_SEARCH_MAX);
+    return [{
+      id: "fiscal-documents-search",
+      label: `Buscar “${q}” em Documentos fiscais`,
+      open: () => go({ ...filter, q }, 1),
+    }];
+  }, [filter, go]);
+  usePaletteSource(Boolean(activeContext?.tenantId) && !list.forbidden && !invalid ? searchFiscalDocuments : null);
+
   const canExport = !list.forbidden && canExportFiscalReport({ has: can });
   const context = list.context;
 
@@ -204,7 +215,6 @@ function FiscalDocumentsContext({ processId, invalid, search }: { readonly proce
     report: canExport ? report : null,
     daily,
     print,
-    searchesNames: can("parties:read_personal"),
     canOpenProcess,
   };
 

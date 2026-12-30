@@ -1,5 +1,5 @@
-import { AlertTriangle, Ban, CheckCircle2, FileSpreadsheet, FileText, Hourglass, Printer, ReceiptText, Search, XCircle } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { AlertTriangle, Ban, CheckCircle2, FileSpreadsheet, FileText, Hourglass, Printer, ReceiptText, XCircle } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { DenseTable } from "../../../../components/dense-list";
@@ -11,7 +11,7 @@ import { StatePanel, StatePanelAction } from "../../../../components/patterns/St
 import { PeriodFields } from "../../yard-stamps/YardStampsFilters";
 import { FISCAL_SITUATION, LISTED_STATUSES, RECIPIENT_LABEL, formatBrl, formatCents, formatDateTime, formatDay, situationOf, type FiscalSituation } from "../fiscal-documents.labels";
 import type { FiscalDocument, FiscalDocumentDetail, FiscalDocumentDetailWithCapabilities, FiscalDocumentStatus, FiscalSort } from "../fiscal-documents.types";
-import { appliedPeriod, EMPTY_FISCAL_FILTER, FISCAL_SEARCH_MAX, fiscalPeriodProblem, UUID, type FiscalFilter } from "../fiscal-filter";
+import { appliedPeriod, EMPTY_FISCAL_FILTER, fiscalPeriodProblem, UUID, type FiscalFilter } from "../fiscal-filter";
 import { periodText } from "../fiscal-report";
 import type { useFiscalDaily } from "../useFiscalDaily";
 import type { FiscalDocumentsState } from "../useFiscalDocuments";
@@ -45,8 +45,6 @@ export type FiscalDocumentsViewModel = FiscalActionsHost & {
   readonly report: FiscalReportActions | null;
   readonly daily: ReturnType<typeof useFiscalDaily>;
   readonly print: NfsePrint;
-  /** O servidor só procura pelo nome para quem lê dado pessoal. */
-  readonly searchesNames: boolean;
   readonly canOpenProcess: boolean;
 };
 
@@ -287,48 +285,6 @@ export function YardSelect({ model }: { readonly model: FiscalDocumentsViewModel
   );
 }
 
-/** Busca por número (e por nome, para quem lê dado pessoal). Vai ao servidor quando a pessoa para de digitar, ou no Enter. */
-function FiscalSearch({ model }: { readonly model: FiscalDocumentsViewModel }) {
-  const applied = model.filter.q;
-  const [text, setText] = useState(applied);
-  const sent = useRef(applied);
-  const latest = useRef(model);
-  latest.current = model;
-  // O filtro mudou por fora (chip, voltar): o campo acompanha. A própria digitação nunca é reescrita.
-  useEffect(() => {
-    if (applied === sent.current) return;
-    sent.current = applied;
-    setText(applied);
-  }, [applied]);
-  const send = () => {
-    const q = text.trim();
-    if (q === sent.current) return;
-    sent.current = q;
-    latest.current.onFilter({ ...latest.current.filter, q });
-  };
-  const sendRef = useRef(send);
-  sendRef.current = send;
-  useEffect(() => {
-    const timer = window.setTimeout(() => sendRef.current(), 400);
-    return () => window.clearTimeout(timer);
-  }, [text]);
-  const label = model.searchesNames ? "Buscar por número ou nome" : "Buscar por número";
-  return (
-    <form
-      role="search"
-      onSubmit={(event) => {
-        event.preventDefault();
-        send();
-      }}
-    >
-      <label className="pat-os-search">
-        <Search size={14} aria-hidden="true" />
-        <input type="search" aria-label={label} placeholder={label} maxLength={FISCAL_SEARCH_MAX} value={text} onChange={(event) => setText(event.currentTarget.value)} />
-      </label>
-    </form>
-  );
-}
-
 /** F5 — "Arquivadas": só as notas arquivadas (o servidor as tira da lista normal). Ao lado do pátio; o chip sai num clique. */
 export function ArchivedToggle({ model }: { readonly model: FiscalDocumentsViewModel }) {
   const pressed = model.filter.archived;
@@ -556,7 +512,6 @@ export function FiscalListPanel({ model, title, withBlocks = true, withProgress 
     <section className="financeiro-bc__panel" aria-label={title ?? "Lista de notas fiscais"}>
       <div className="financeiro-bc__toolbar">
         {title ? <b style={{ fontSize: 14 }}>{title}</b> : null}
-        <FiscalSearch model={model} />
         <YardSelect model={model} />
         <PeriodFields value={model.filter} onChange={({ from, to }) => model.onFilter({ ...model.filter, from, to })} hint="Pela data de emissão da nota." />
         <ArchivedToggle model={model} />

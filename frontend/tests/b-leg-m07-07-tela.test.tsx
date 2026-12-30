@@ -315,16 +315,19 @@ test("T-V1 o filtro mora no endereço: recarregar mantém, valor desconhecido n�
   }
 });
 
-test("T-V1 busca vai ao servidor; período pela metade avisa e não filtra", async () => {
+test("T-V1 busca lateral vai ao servidor; período pela metade avisa e não filtra", async () => {
   docs = [doc("71"), doc("82")];
   const view = await mount();
   try {
-    assert.ok(byLabel(view.container, /^Buscar por número$/), "sem ler dado pessoal, a busca não promete o nome");
-    await type(byLabel(view.container, /^Buscar por número$/), " 82 ");
+    assert.equal(elements(view.container, (el) => el.getAttribute("type") === "search").length, 0);
+    const { findPaletteItems } = await import("../src/components/command-palette/sources");
+    const [option] = await findPaletteItems(" 82 ");
+    assert.equal(option?.label, "Buscar “82” em Documentos fiscais");
+    await act(async () => { option!.open(); });
     assert.equal(at("").at(-1)!.searchParams.get("q"), "82");
     assert.equal(rows(view.container).length, 1);
     await click(byLabel(view.container, /^Limpar o filtro/));
-    assert.equal(propsOf(byLabel(view.container, /^Buscar por número$/)!).value, "", "o campo acompanha o filtro");
+    assert.equal(at("").at(-1)!.searchParams.has("q"), false, "limpar o chip tira a busca do servidor");
     await type(byLabel(view.container, /^Início do período$/), daysAgo(3));
     assert.match(text(view.container), /Preencha as duas datas/);
     assert.equal(at("").at(-1)!.searchParams.has("issued_from"), false);
