@@ -50,12 +50,8 @@ export class ReleaseQueueReport {
       total: (await list({ ...filters, status, limit: 1 })).total,
     })));
     const selectedCount = pages.reduce((total, page) => total + page.total, 0);
-    const generate = async () => {
-      const report = await this.reports();
-      const options = await report.listScopes(actor);
-      const yards = new Map(("yards" in options ? options.yards : []).map(({ id, label }) => [id, label]));
-      const personalDataRead = actor.permissions.includes("parties:read_personal");
-      const rows: string[][] = [];
+    const personalDataRead = actor.permissions.includes("parties:read_personal");
+    async function* selectedProcesses() {
       for (const page of pages) {
         for (let offset = 0; offset < page.total; offset += PAGE_LIMIT) {
           const result = await list({ ...filters, status: page.status, limit: PAGE_LIMIT, offset });
@@ -65,22 +61,44 @@ export class ReleaseQueueReport {
             const searchable = [item.vehiclePlate, item.vehicleBrand, item.vehicleModel, item.vehicleColor,
               item.ownerDisplayName, item.removalDocumentNumber, item.originAuthority].join(" ").toLowerCase();
             if (search && !searchable.includes(search)) continue;
-            rows.push([
-              item.vehiclePlate ?? (item.vehicleUnidentified ? "Não identificado" : "Sem placa informada"),
-              item.sealNumber ?? "", item.vehicleBrand ?? "", item.vehicleModel ?? "", item.vehicleColor ?? "",
-              item.ownerDisplayName ?? "", item.removalDocumentNumber ?? "", item.statusLabel,
-              item.enteredAt?.slice(0, 10) ?? "", item.yardId ? yards.get(item.yardId) ?? "Pátio" : "Sem pátio",
-              item.originAuthority,
-            ]);
+            yield item;
           }
         }
       }
+    }
+
+    const selection = selectedProcesses();
+    const selected: ReturnType<typeof toImpoundProcessListDto>["items"][number][] = [];
+    const hasPostFilter = unassigned || authority !== undefined || Boolean(search);
+    // Sem filtro após a leitura, o próprio total do banco decide. Nos demais casos, lemos só até provar
+    // que a seleção passou do limite e retomamos a mesma paginação se precisarmos preparar o arquivo na fila.
+    const aboveLimitByCount = !hasPostFilter && selectedCount > this.syncLimit;
+    if (!aboveLimitByCount) {
+      while (selected.length <= this.syncLimit) {
+        const next = await selection.next();
+        if (next.done) break;
+        selected.push(next.value);
+      }
+    }
+
+    const generate = async () => {
+      for await (const item of selection) selected.push(item);
+      const report = await this.reports();
+      const options = await report.listScopes(actor);
       if ((await impound.releaseQueueExportView(actor)).key !== key) throw unavailable();
+      const yards = new Map(("yards" in options ? options.yards : []).map(({ id, label }) => [id, label]));
+      const rows = selected.map((item) => [
+        item.vehiclePlate ?? (item.vehicleUnidentified ? "Não identificado" : "Sem placa informada"),
+        item.sealNumber ?? "", item.vehicleBrand ?? "", item.vehicleModel ?? "", item.vehicleColor ?? "",
+        item.ownerDisplayName ?? "", item.removalDocumentNumber ?? "", item.statusLabel,
+        item.enteredAt?.slice(0, 10) ?? "", item.yardId ? yards.get(item.yardId) ?? "Pátio" : "Sem pátio",
+        item.originAuthority,
+      ]);
       const file = format === "print" ? buildPrint(rows) : buildTabularExport(format, HEADERS, rows, null, "liberacoes");
       await report.recordReleaseQueueExport(actor, format, file.rowCount).catch(() => { throw unavailable(); });
       return file;
     };
-    if (selectedCount <= this.syncLimit) return { status: 200, file: await generate() };
+    if (!aboveLimitByCount && selected.length <= this.syncLimit) return { status: 200, file: await generate() };
 
     const jobId = this.jobs.enqueue(actor.tenantId, actor.userId, kind, key);
     this.executor.schedule(async () => {

@@ -67,6 +67,46 @@ test("Liberações: planilha, impressão e busca respeitam a seleção e a mesma
   }
 });
 
+test("T-05F-LIMITE · limite síncrono usa os registros selecionados, inclusive além da primeira página", async () => {
+  const { actor, seed, resolver, reports } = fixture();
+  const older = new Date("2026-12-15T12:00:00Z");
+  const newer = new Date("2026-12-16T12:00:00Z");
+  seed("ABC1A23", { enteredAt: older, originAuthority: "Polícia" });
+  for (let index = 0; index < 100; index++) {
+    seed("ABC2A" + index.toString().padStart(2, "0"), { enteredAt: newer, originAuthority: "Polícia Rodoviária" });
+  }
+  const queued: (() => Promise<void>)[] = [];
+  const report = new ReleaseQueueReport(resolver, reports, undefined, {
+    schedule(task) { queued.push(task); },
+  }, 1);
+
+  const byAuthority = await report.request(actor, { format: "csv", authority: "Polícia" });
+  const bySearch = await report.request(actor, { format: "csv", search: "ABC1A23" });
+  for (const result of [byAuthority, bySearch]) {
+    assert.equal(result.status, 200);
+    if (result.status === 200) {
+      assert.equal(result.file.rowCount, 1);
+      assert.match(result.file.body.toString(), /ABC1A23/);
+      assert.doesNotMatch(result.file.body.toString(), /ABC2A/);
+    }
+  }
+  assert.equal(queued.length, 0);
+
+  const large = await report.request(actor, { format: "csv", search: "ABC2A" });
+  assert.equal(large.status, 202);
+  assert.equal(queued.length, 1);
+  if (large.status === 202) {
+    await queued[0]!();
+    const ready = await report.get(actor, large.jobId);
+    assert.equal(ready.status === 200 && ready.file.rowCount, 100);
+    if (ready.status === 200) {
+      const csv = ready.file.body.toString();
+      assert.equal(new Set(csv.match(/ABC2A[0-9]{2}/g)).size, 100);
+      assert.doesNotMatch(csv, /ABC1A23/);
+    }
+  }
+});
+
 test("Liberações: excedente gera arquivo em fila vinculado à visibilidade da sessão", async () => {
   const { actor, seed, resolver } = fixture();
   seed("ABC1A23");
