@@ -76,7 +76,8 @@ function ChecklistRuntimeContent() {
   const { can, permissions } = usePermissions();
   const canException = allowsCollectionWeb(session?.user.backendRoles, permissions);
   const canCreate = can("checklist_runs:create");
-  const canExecuteYardExit = permissions.includes("impound:yard_exit_checklist_execute");
+  const canExecuteYardExit = ["impound:read", "checklist_runs:read", "impound:yard_exit_checklist_execute"]
+    .every((permission) => permissions.includes(permission));
   const context = useMemo(() => buildChecklistContext(session?.accessToken, activeContext), [activeContext, session?.accessToken]);
   const [exit, setExit] = useState<YardExitComparison | null>(null);
   const [observation, setObservation] = useState("");

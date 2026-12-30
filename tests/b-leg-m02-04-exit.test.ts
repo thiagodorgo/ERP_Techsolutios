@@ -123,6 +123,8 @@ test("T-04W-1 e T-04W-2: a vistoria web inicia sem a chave genérica e reaprovei
   });
   const denied = await startViaApi("tenant_admin", ["impound:read", "checklist_runs:read", "checklist_runs:create"]);
   assert.equal(denied.status, 403, await denied.text());
+  const unreadable = await startViaApi("legacy_yard_operator", ["impound:yard_exit_checklist_execute"]);
+  assert.equal(unreadable.status, 403, await unreadable.text());
   assert.equal((await yard.listChecklistRuns(actor, processId)).some(({ role }) => role === "custody_exit"), false);
 
   const response = await startViaApi("legacy_yard_operator");
