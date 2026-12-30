@@ -13289,3 +13289,17 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .pat-damages-cost-strip { display: flex; flex-wrap: wrap; gap: var(--space-16); align-items: baseline; padding: var(--space-8) var(--space-12); border: 1px solid var(--border-subtle); border-radius: var(--radius-6); background: var(--surface-panel); font-size: var(--text-sm); color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 
 .pat-damages-cost-value { color: var(--text-primary); font-weight: 700; }
+
+.pat-insurance-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-12); align-items: start; }
+
+.pat-insurance-aside { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-12); align-items: start; margin-top: var(--space-12); }
+
+.pat-insurance-footer { display: flex; justify-content: flex-end; gap: var(--space-8); margin-top: var(--space-12); position: sticky; bottom: 0; z-index: 1; padding: var(--space-8) 0 var(--space-2); background: var(--surface-panel); }
+
+.pat-insurance-insurer-cell { display: flex; align-items: center; gap: var(--space-8); min-width: 0; }
+
+.pat-insurance-insurer-name { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+.pat-insurance-vigencia-wrap { display: flex; flex-direction: column; gap: var(--space-2); min-width: 150px; }
+
+.pat-insurance-vigencia-track { position: relative; height: 6px; width: 140px; max-width: 100%; border-radius: var(--radius-4); background: var(--surface-panel-muted); border: 1px solid var(--border-subtle); overflow: hidden; }

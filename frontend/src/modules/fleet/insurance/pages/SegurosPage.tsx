@@ -63,28 +63,9 @@ const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", 
 
 const NO_INSURER = "sem-seguradora";
 const INCOMPLETE_LABEL = "Apólices incompletas";
-const insurerCellStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", minWidth: 0 };
-const insurerNameStyle: CSSProperties = { overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 };
-const chartRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
-const chartStyle: CSSProperties = { flex: "1 1 300px", minWidth: 0 };
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", justifyContent: "space-between", marginBottom: "var(--space-10)" };
-const filterGroupStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const coverageStyle: CSSProperties = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" };
 
 // Barra de vigência (progressbar acessível). Track + preenchimento tingido pela proximidade do fim.
-const vigenciaWrapStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-2)", minWidth: 150 };
-const vigenciaTrackStyle: CSSProperties = {
-  position: "relative",
-  height: 6,
-  width: 140,
-  maxWidth: "100%",
-  borderRadius: "var(--radius-4)",
-  background: "var(--surface-panel-muted)",
-  border: "1px solid var(--border-subtle)",
-  overflow: "hidden",
-};
+
 const vigenciaFillStyle: CSSProperties = { display: "block", height: "100%", borderRadius: "var(--radius-4)" };
 
 const VIGENCIA_BAR_COLOR: Record<"default" | "warning" | "danger", string> = {
@@ -284,8 +265,8 @@ export function SegurosPage() {
       sortValue: (policy) => policy.seguradora,
       render: (policy) =>
         isMissingCoverage(policy) ? (
-          <span style={insurerCellStyle}>
-            <strong style={insurerNameStyle}>{policy.seguradora || "—"}</strong>
+          <span className="pat-insurance-insurer-cell">
+            <strong className="pat-insurance-insurer-name">{policy.seguradora || "—"}</strong>
             <StatusPill sm label="Sem cobertura" bg="var(--ps-aviso-fundo)" fg="var(--ps-aviso)" />
           </span>
         ) : (
@@ -507,9 +488,9 @@ export function SegurosPage() {
       </div>
 
       {scoped.length > 0 ? (
-        <div style={chartRowStyle}>
-          <div style={chartStyle}>
-            <Card title="Apólices por situação" action={windowNote ? <span style={countStyle}>{windowNote}</span> : undefined}>
+        <div className="pat-fuel-chart-row">
+          <div className="pat-maintenance-chart">
+            <Card title="Apólices por situação" action={windowNote ? <span className="pat-vehicles-count">{windowNote}</span> : undefined}>
               <CategoryDonut
                 ariaLabel="Apólices por situação"
                 centerValue={totals.count}
@@ -524,8 +505,8 @@ export function SegurosPage() {
               />
             </Card>
           </div>
-          <div style={chartStyle}>
-            <Card title="Valor das apólices vigentes por seguradora" action={windowNote ? <span style={countStyle}>{windowNote}</span> : undefined}>
+          <div className="pat-maintenance-chart">
+            <Card title="Valor das apólices vigentes por seguradora" action={windowNote ? <span className="pat-vehicles-count">{windowNote}</span> : undefined}>
               {insurers.length > 0 ? (
                 <ProportionBars
                   ariaLabel="Valor das apólices vigentes por seguradora"
@@ -534,7 +515,7 @@ export function SegurosPage() {
                   items={insurers.map((insurer) => ({ ...insurer, displayValue: formatValor(insurer.value), color: "var(--color-status-info)" }))}
                 />
               ) : (
-                <p style={mutedStyle}>Nenhuma apólice vigente para somar.</p>
+                <p className="pat-maintenance-muted">Nenhuma apólice vigente para somar.</p>
               )}
             </Card>
           </div>
@@ -547,14 +528,14 @@ export function SegurosPage() {
       <Card
         title="Apólices de seguro"
         action={
-          <span style={countStyle}>
+          <span className="pat-vehicles-count">
             {dense.total} registro(s)
             {windowNote ? ` · ${windowNote}` : ""}
           </span>
         }
       >
-        <div style={filterRowStyle}>
-          <div style={filterGroupStyle}>
+        <div className="pat-maintenance-filter-row">
+          <div className="pat-fuel-filter-row">
             <div className="pat-os-tabs" role="tablist" aria-label="Filtrar apólices por registro ativo ou inativo">
               {STATUS_TABS.map((tab) => (
                 <button
@@ -747,7 +728,7 @@ function PolicyDetail({
         </div>
       </div>
       <DetailProp label="Cobertura">
-        <span style={coverageStyle}>{isMissingCoverage(policy) ? "Sem cobertura. Informe em Editar." : policy.cobertura}</span>
+        <span className="pat-service-catalog-description">{isMissingCoverage(policy) ? "Sem cobertura. Informe em Editar." : policy.cobertura}</span>
       </DetailProp>
       {canUpdate ? (
         <>
@@ -778,7 +759,7 @@ function PolicyDetail({
               {policy.isActive ? "Desativar" : "Reativar"} registro
             </Button>
           </div>
-          <p style={mutedStyle}>Cancelar ou reativar a apólice muda a situação dela. Desativar o registro só o tira dos ativos; a situação não muda.</p>
+          <p className="pat-maintenance-muted">Cancelar ou reativar a apólice muda a situação dela. Desativar o registro só o tira dos ativos; a situação não muda.</p>
         </>
       ) : null}
     </div>
@@ -789,10 +770,10 @@ function PolicyDetail({
 // Sempre acompanha rótulo textual acessível ("Vence em N dias"/"Vencida há N dias") — nunca cor sozinha.
 function VigenciaCell({ policy, now }: { readonly policy: InsurancePolicy; readonly now: Date }) {
   const info = computeVigencia(policy.vigenciaInicio, policy.vigenciaFim, now, policy.status);
-  if (!info.hasRange) return <span style={mutedStyle}>—</span>;
+  if (!info.hasRange) return <span className="pat-maintenance-muted">—</span>;
   const barColor = VIGENCIA_BAR_COLOR[info.tone];
   return (
-    <div style={vigenciaWrapStyle}>
+    <div className="pat-insurance-vigencia-wrap">
       <span style={{ fontVariantNumeric: "tabular-nums" }}>
         {info.start} – {info.end}
       </span>
@@ -802,12 +783,12 @@ function VigenciaCell({ policy, now }: { readonly policy: InsurancePolicy; reado
         aria-valuemax={100}
         aria-valuenow={Math.round(info.percent)}
         aria-label={info.label}
-        style={vigenciaTrackStyle}
+        className="pat-insurance-vigencia-track"
       >
         <span style={{ ...vigenciaFillStyle, width: `${info.percent}%`, background: barColor }} />
       </div>
       {info.tone === "default" ? (
-        <span style={mutedStyle}>{info.label}</span>
+        <span className="pat-maintenance-muted">{info.label}</span>
       ) : (
         <span>
           <Chip tone={info.tone}>{info.label}</Chip>

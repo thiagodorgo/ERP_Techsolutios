@@ -393,7 +393,7 @@
     "/fleet/fuel": 2,
     "/fleet/maintenance": 29,
     "/fleet/fines": 11,
-    "/fleet/insurance": 26,
+    "/fleet/insurance": 10,
     "/fleet/damages": 7,
     "/fleet/statement": 13,
     "/fleet/statement/:operatorProfileId": 13,
