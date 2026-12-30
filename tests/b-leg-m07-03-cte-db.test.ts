@@ -1,12 +1,15 @@
 import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
 import test from "node:test";
 import type { PrismaClient } from "@prisma/client";
 import { parseCteIssueBody } from "../src/modules/fiscal/fiscal-document.validators.js";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { PrismaCteReservationRepository } from "../src/modules/fiscal/cte-reservation.repository.js";
+import { dispatchNextPendingCte, resolveStalledCteDispatch } from "../src/modules/fiscal/cte-dispatch.jobs.js";
 import { reserveCteNumberInTx } from "../src/modules/fiscal/fiscal-sequence.repository.js";
 import type { ProcessPartyRole } from "../src/modules/parties/process-party.types.js";
 import { openPrismaKit } from "./helpers/ass-08c3-prisma-kit.js";
@@ -159,3 +162,129 @@ test("T-06/T-07/T-08 DB: série exige confirmação, reverte reserva e preserva 
     await kit.close();
   }
 });
+
+
+test("T-09-db mantém número e intenção quando a resposta se perde depois de SENT", async () => {
+  const url = process.env.DATABASE_URL;
+  assert.ok(url, "DATABASE_URL é obrigatória");
+  const kit = await openPrismaKit(url, "cte_dispatch");
+  try {
+    const { owner } = kit;
+    const { key, sequenceIdentity, makeRequest, userId } = await seedCteSeries(owner);
+    await owner.fiscalSequence.create({ data: {
+      ...sequenceIdentity, confirmed_last_number: 6, next_number: 7, confirmed_by: userId,
+    } });
+    const repository = new PrismaCteReservationRepository(kit.role.client);
+    const request = await makeRequest("TSQ1A02");
+    const { document } = await repository.reserve(request.identity, request.steps);
+    const readDocument = () => owner.fiscalCteDocument.findUniqueOrThrow({ where: { id: document.id } });
+    const now = new Date();
+    const issuedKeys: string[] = [];
+    const statesBeforeIssue: string[] = [];
+    const lookedUpKeys: string[] = [];
+    const dependencies = {
+      repository,
+      channelOpen: () => true,
+      issuer: {
+        async issue({ stableKey }: { stableKey: string }): Promise<never> {
+          issuedKeys.push(stableKey);
+          statesBeforeIssue.push((await readDocument()).dispatch_state);
+          throw new Error("Conexão perdida após o envio");
+        },
+        async lookup(stableKey: string) {
+          lookedUpKeys.push(stableKey);
+          return { kind: "accepted", externalId: "referencia-sintetica" } as const;
+        },
+      },
+    };
+
+    assert.equal(await dispatchNextPendingCte(key.tenantId, { ...dependencies, channelOpen: () => false }, now), "closed");
+    assert.equal((await readDocument()).dispatch_state, "PENDING");
+    assert.equal(await dispatchNextPendingCte(key.tenantId, dependencies, now), "unknown");
+    const unknown = await readDocument();
+    assert.deepEqual([unknown.number, unknown.status, unknown.dispatch_state], [7, "UNKNOWN", "UNKNOWN"]);
+    assert.equal(await resolveStalledCteDispatch(key.tenantId, dependencies, now), "idle");
+    assert.equal(await resolveStalledCteDispatch(key.tenantId, dependencies, new Date(now.getTime() + 60_000)), "accepted");
+    assert.deepEqual(issuedKeys, lookedUpKeys);
+    assert.equal(issuedKeys.length, 1);
+    assert.deepEqual(statesBeforeIssue, ["SENT"]);
+    const recovered = await readDocument();
+    assert.deepEqual([recovered.number, recovered.status, recovered.dispatch_state], [7, "PROCESSING", "DONE"]);
+    assert.equal(recovered.external_id, "referencia-sintetica");
+    assert.equal(await owner.fiscalCteDocument.count({ where: { tenant_id: key.tenantId } }), 1);
+    assert.equal((await owner.fiscalSequence.findFirstOrThrow({ where: sequenceIdentity })).next_number, 8);
+    await proveCteReadRoute(owner, kit.role.client, recovered);
+  } finally {
+    await kit.close();
+  }
+});
+
+
+async function proveCteReadRoute(owner: PrismaClient, runtime: PrismaClient, document: {
+  tenant_id: string; process_id: string; yard_id: string; id: string; number: number;
+}) {
+  const { env } = await import("../src/config/env.js");
+  const registry = globalThis as typeof globalThis & { prisma?: PrismaClient };
+  const previousClient = registry.prisma;
+  const previousPersistence = env.CORE_SAAS_PERSISTENCE;
+  registry.prisma = runtime;
+  env.CORE_SAAS_PERSISTENCE = "prisma";
+
+  try {
+    const { createApp } = await import("../src/app.js");
+    const { signAccessToken } = await import("../src/modules/auth/index.js");
+    const { PrismaCoreSaasService } = await import("../src/modules/core-saas/services/prisma-core-saas.service.js");
+    const { PrismaCoreSaasStore } = await import("../src/modules/core-saas/store/prisma-core-saas.store.js");
+
+    const tenantId = document.tenant_id;
+    const role = await owner.role.create({ data: { tenant_id: tenantId, key: "auditor", name: "Leitor fiscal", scope: "tenant" } });
+    const readPermission = await owner.permission.upsert({
+      where: { key: "fiscal_documents:read" },
+      create: { key: "fiscal_documents:read", description: "Consultar documentos fiscais" },
+      update: {},
+    });
+    await owner.rolePermission.create({ data: { role_id: role.id, permission_id: readPermission.id } });
+    const otherYard = await owner.yard.create({
+      data: { tenant_id: tenantId, branch_id: await insertFilialSql(owner, tenantId), name: "Pátio fiscal Dois",
+        address: "Rua Dois, 2", city_ibge_code: "3550308" },
+    });
+
+    async function session(yardId: string) {
+      const email = `consulta-cte-${randomUUID()}@example.invalid`;
+      const user = await owner.user.create({ data: { tenant_id: tenantId, name: "Leitor fiscal", email, status: "active" } });
+      await owner.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: user.id, role_id: role.id } });
+      await owner.userAccessScope.create({
+        data: { tenant_id: tenantId, user_id: user.id, scope_type: "YARD", yard_id: yardId, created_by: user.id, updated_by: user.id },
+      });
+      return signAccessToken({ user_id: user.id, tenant_id: tenantId, email, roles: [role.key] });
+    }
+
+    const localToken = await session(document.yard_id);
+    const otherYardToken = await session(otherYard.id);
+    const server = createApp(new PrismaCoreSaasService(new PrismaCoreSaasStore(runtime), runtime)).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/impound-processes`;
+      async function read(id: string, token: string) {
+        const response = await fetch(`${base}/${id}/cte`, {
+          headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000),
+        });
+        return { status: response.status, body: await response.json() };
+      }
+      assert.deepEqual(await read(document.process_id, localToken), {
+        status: 200,
+        body: { data: [{
+          id: document.id, documentType: "CTE", number: document.number, status: "PROCESSING", issuedAt: null, canCancel: false,
+        }] },
+      });
+      const missing = await read(randomUUID(), localToken);
+      assert.equal(missing.status, 404);
+      assert.deepEqual(await read(document.process_id, otherYardToken), missing);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  } finally {
+    registry.prisma = previousClient;
+    env.CORE_SAAS_PERSISTENCE = previousPersistence;
+  }
+}
