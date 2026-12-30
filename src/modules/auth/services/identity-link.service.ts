@@ -1244,6 +1244,13 @@ export class IdentityLinkService {
     if ("roles" in actor && actor.roles.some(isPlatformRole)) return;
 
     await setTenantRlsContext(tx, actor.tenantId);
+    // P-10: a proteção do designado independe de permissão e de vínculo com grupo.
+    const designation = await tx.providerChangeConfirmer.findFirst({
+      where: { tenant_id: actor.tenantId, user_id: targetUserId, revoked_at: null },
+      select: { id: true },
+    });
+    assertDeadline(deadline);
+    if (designation) throw new GroupManagerResetForbiddenError();
     const day = todayBusinessDate(resetGroupClock.now());
     const groupId = await IdentityLinkService.groupOfTenantToday(tx, actor.tenantId, day);
     if (groupId === null) return;
