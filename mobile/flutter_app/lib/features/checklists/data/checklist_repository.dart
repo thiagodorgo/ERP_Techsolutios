@@ -1854,7 +1854,7 @@ class ChecklistRepository extends ChangeNotifier {
       signature = await _prepareAttachment(
         runId: runId,
         fieldId: schema.fields.first.id,
-        fileName: 'ciencia.png',
+        fileName: 'assinatura.png',
         mimeType: 'image/png',
         captureSource: 'acknowledgement_signature',
         bytes: signatureBytes,
