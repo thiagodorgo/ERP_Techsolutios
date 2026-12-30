@@ -343,4 +343,99 @@ if (!connectionString) {
       await teardown(client, ctx.tenantId);
     }
   });
+
+  test("T04B-xx-db — client_action_id vazio ou acima de 128 falha ANTES do storage (limite 1–128)", async () => {
+    const { client, service } = await bootstrap(connectionString);
+    const ctx = await seedTenant(client, `f${Date.now()}-${randomUUID().slice(0, 8)}`);
+    try {
+      const processId = await openReceptionWithInspection(service, ctx.actor, ctx.profileId, ctx.yardId);
+
+      await assert.rejects(
+        () => uploadEntryPhoto(service, ctx.actor, processId, "", JPEG_BYTES),
+        (error: unknown) => error instanceof ImpoundError && error.statusCode === 400 && error.reason === "invalid_client_action_id",
+        "client_action_id vazio dá 400 invalid_client_action_id",
+      );
+      await assert.rejects(
+        () => uploadEntryPhoto(service, ctx.actor, processId, "x".repeat(129), JPEG_BYTES),
+        (error: unknown) => error instanceof ImpoundError && error.statusCode === 400 && error.reason === "invalid_client_action_id",
+        "client_action_id com 129 caracteres dá 400 invalid_client_action_id",
+      );
+
+      const inspection = await service.getInspection(ctx.actor, processId);
+      assert.equal(inspection.photos.length, 0, "nenhuma foto gravada após recusa");
+      const attCount = await attachmentCount(client, ctx.tenantId, inspection.inspection.id);
+      assert.equal(attCount[0].count, 0, "nenhum Attachment após recusa (falha antes do storage)");
+      const eventCount = await photoSetCount(client, ctx.tenantId, processId);
+      assert.equal(eventCount[0].count, 0, "nenhum PHOTO_SET após recusa");
+    } finally {
+      await teardown(client, ctx.tenantId);
+    }
+  });
+
+  test("T04B-13-db — PUT e foto ENTRY fora do pátio/org/id desconhecido devolvem 404 uniforme (recorte antes de replay/storage)", async () => {
+    const { client, service } = await bootstrap(connectionString);
+    const ctx = await seedTenant(client, `g${Date.now()}-${randomUUID().slice(0, 8)}`);
+    try {
+      const processId = await openReceptionWithInspection(service, ctx.actor, ctx.profileId, ctx.yardId);
+
+      const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
+      const { ImpoundService } = await import("../src/modules/impound/impound.service.js");
+      const repo = new RlsPrismaImpoundRepository(client);
+
+      const outOfScope = (yardIds: readonly string[], authorityIds: readonly string[]) => new ImpoundService(repo, undefined, {
+        readEffectiveReachForTenant: async () => ({
+          organizationWide: false,
+          branchIds: new Set<string>(),
+          yardIds: new Set<string>(yardIds),
+          teamIds: new Set<string>(),
+          authorityIds: new Set<string>(authorityIds),
+        }),
+        listByUserForTenant: async () => [],
+      });
+
+      const body = { agent_name: "Guincho", signature_status: "ABSENT" };
+
+      // pátio fora do escopo na MESMA organização -> 404 uniforme em PUT e foto ENTRY.
+      await assert.rejects(
+        () => outOfScope([randomUUID()], [randomUUID()]).saveInspection(ctx.actor, processId, body),
+        (error: unknown) => error instanceof ImpoundError && error.statusCode === 404 && error.reason === "not_found",
+        "saveInspection fora do pátio dá 404 IMPOUND_NOT_FOUND",
+      );
+      await assert.rejects(
+        () => outOfScope([randomUUID()], [randomUUID()]).addInspectionPhoto(ctx.actor, processId, {
+          stage: "ENTRY",
+          position: "FRONT",
+          clientActionId: "acao-fora-escopo",
+          file: uploadFile(JPEG_BYTES, "f.jpg", "image/jpeg"),
+        }),
+        (error: unknown) => error instanceof ImpoundError && error.statusCode === 404 && error.reason === "not_found",
+        "addInspectionPhoto fora do pátio dá 404 (get roda antes de replay/storage)",
+      );
+
+      // processo de id desconhecido -> mesma resposta pública 404, inclusive num corpo que faria replay no próprio processo.
+      await assert.rejects(
+        () => outOfScope([randomUUID()], [randomUUID()]).saveInspection(ctx.actor, randomUUID(), body),
+        (error: unknown) => error instanceof ImpoundError && error.statusCode === 404,
+        "processId desconhecido dá 404 uniforme",
+      );
+
+      // outra organização -> o tenantId não vê o processo, 404 uniforme.
+      await assert.rejects(
+        () => outOfScope([randomUUID()], [randomUUID()]).saveInspection({ ...ctx.actor, tenantId: randomUUID() }, processId, body),
+        (error: unknown) => error instanceof ImpoundError && error.statusCode === 404,
+        "outra organização dá 404 uniforme",
+      );
+
+      // Controle: o ator com o pátio e a autoridade do processo grava.
+      const saved = await outOfScope([ctx.yardId], [ctx.profileId]).saveInspection(ctx.actor, processId, body);
+      assert.ok(saved.id, "no pátio permitido o PUT grava");
+
+      // Integridade dos alvos recusados: a foto fora do escopo não criou Attachment.
+      const inspection = await service.getInspection(ctx.actor, processId);
+      const attCount = await attachmentCount(client, ctx.tenantId, inspection.inspection.id);
+      assert.equal(attCount[0].count, 0, "nenhum Attachment gravado pelos alvos recusados");
+    } finally {
+      await teardown(client, ctx.tenantId);
+    }
+  });
 }
