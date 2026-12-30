@@ -6,10 +6,19 @@ import type { PrismaClient } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
+import { RlsPrismaChequeRepository } from "../src/modules/cheques/cheque-prisma.repository.js";
 import type { AuthenticatedActor } from "../src/modules/core-saas/types/core-saas.types.js";
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
+import {
+  RlsPrismaAccountReader, RlsPrismaFinancialEntryRepository, RlsPrismaFinancialYardAccess,
+} from "../src/modules/financial-entries/financial-entry-prisma.repository.js";
+import { FinancialEntryService } from "../src/modules/financial-entries/financial-entry.service.js";
 import { PrismaFinancialTitleLaunchRepository } from "../src/modules/financial-titles/financial-title-launch-prisma.repository.js";
-import { createFinancialUowContextForTx } from "../src/modules/financial-uow/financial-uow-prisma.js";
+import {
+  RlsPrismaFinancialPeriodCloseRepository, RlsPrismaFinancialTitleRepository,
+} from "../src/modules/financial-titles/financial-title-prisma.repository.js";
+import { FinancialTitleService } from "../src/modules/financial-titles/financial-title.service.js";
+import { createFinancialUowContextForTx, PrismaFinancialUnitOfWork } from "../src/modules/financial-uow/financial-uow-prisma.js";
 import {
   applyLegacyM04Finance, LEGACY_M04_PAIR_CLAIM_ACTOR_ID, M04OriginClaimConflict, m04CheckpointOf,
   type M04ProveSource, type M04ResolvedMoney, type M04SourceRow,
@@ -28,6 +37,7 @@ import { PrismaReportRepository } from "../src/modules/reports/report.repository
 import { ReportService } from "../src/modules/reports/report.service.js";
 import { FINANCIAL_VIEW_PROFILES, type FinancialReportFilters, type FinancialReportView } from "../src/modules/reports/report.types.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
+import { concederOrganizacao } from "./helpers/financeiro-montagem.js";
 import {
   buildApplicationName, captureSettled, expectAllFulfilled, expectRejected,
   waitForOwnBlockedOrSettled, withApplicationName,
@@ -939,4 +949,52 @@ test("G1: a carga publica no Postgres todas as baixas de uma origem", async (t) 
   assert.deepEqual(settlement && [
     settlement.sourceCount, settlement.targetCount, settlement.sourceCents, settlement.targetCents, settlement.differenceCents,
   ], [1, 2, "10000", "20000", "10000"]);
+});
+
+test("G1: a carga publica baixa líquida zero após estorno pelo serviço do razão", async (t) => {
+  const { admin, role, repository, service, tenantId, where, operator, input, rows, changeRow, actor } =
+    await createMoneyFixture(t);
+  await concederOrganizacao(role.client, tenantId, operator.id);
+  const entries = new RlsPrismaFinancialEntryRepository(role.client);
+  const periods = new RlsPrismaFinancialPeriodCloseRepository(role.client);
+  const accounts = new RlsPrismaAccountReader(role.client);
+  const titles = new FinancialTitleService(new RlsPrismaFinancialTitleRepository(role.client), periods,
+    async (orgId, accountId) => Boolean(await accounts.findAccount(orgId, accountId)));
+  const ledger = new FinancialEntryService(entries, periods, accounts, async () => titles,
+    async () => new PrismaFinancialUnitOfWork(role.client),
+    async () => new RlsPrismaChequeRepository(role.client),
+    { yardAccess: new RlsPrismaFinancialYardAccess(role.client) });
+  const project = repository.projectM04Batch.bind(repository);
+  t.mock.method(repository, "projectM04Batch", async (...args: Parameters<typeof project>) => {
+    const batch = await project(...args);
+    const payment = await admin.financialEntry.findFirstOrThrow({ where: { ...where, title_id: { not: null } } });
+    assert.ok(payment.title_id);
+    const ledgerActor = {
+      tenantId, userId: operator.id, roles: ["tenant_admin"],
+      permissions: ["financial_entries:reverse", "financial_receivables:read"],
+    } as const;
+    const counter = await ledger.reverse(ledgerActor, payment.id);
+    assert.equal(counter.reversalOf, payment.id);
+    assert.equal(counter.titleId, undefined);
+    await assert.rejects(ledger.reverse(ledgerActor, counter.id), { reason: "reversal_pair_immutable" });
+    const title = await admin.financialTitle.findFirstOrThrow({ where: { ...where, id: payment.title_id } });
+    assert.equal(title.status, "open");
+    return batch;
+  });
+  const batch = await service.run(actor(operator.id), {
+    ...input, sourceSnapshot: "reconciliacao-baixa-estornada",
+    m04Projection: {
+      ...input.m04Projection, reconciliation: true,
+      rows: { ...rows, contas: [changeRow("receive", { ct_valor: "100,00", ct_valorpago: "100,00" }, true)], patio_split: [] },
+      manifest: { ...input.m04Projection.manifest, contas: 1, patio_split: 0 },
+    },
+  });
+  const stored = await new PrismaLegacyReconciliationRepository(role.client).list(tenantId, batch.id);
+  const report = stored.find(({ dimension }) => dimension === "money");
+  assert.equal(report?.status, "blocked");
+  const { data } = report?.result as { data: ReturnType<typeof import("../src/modules/legacy-import/reconciliation.engine.js").reconcileM04Money> };
+  const settlement = data.totals.find(({ group }) => JSON.parse(group).at(-1) === "settlement");
+  assert.deepEqual(settlement && [
+    settlement.sourceCount, settlement.targetCount, settlement.sourceCents, settlement.targetCents, settlement.differenceCents,
+  ], [1, 0, "10000", "0", "-10000"]);
 });

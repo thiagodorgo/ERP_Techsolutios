@@ -1757,7 +1757,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
               financial_entries: {
                 where: { ...whereTenant, deleted_at: null },
                 select: {
-                  account_id: true, currency: true, competencia: true, amount: true, yard_id: true, direction: true,
+                  id: true, account_id: true, currency: true, competencia: true, amount: true, yard_id: true, direction: true,
                   yard: { select: { branch_id: true } }, reversal_of: true, client_action_id: true,
                   occurred_at: true,
                 },
@@ -1766,10 +1766,20 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           },
         },
       });
+      const titles = launch?.titles ?? [];
+      const paymentIds = titles.flatMap(({ financial_entries }) => financial_entries.map(({ id }) => id));
+      // O estorno grava a contrapartida sem título e mantém o original no razão.
+      // Cada par ativo tem efeito líquido zero, e a contrapartida não pode ser estornada.
+      const reversals = paymentIds.length === 0 ? [] : await tx.financialEntry.findMany({
+        where: { ...whereTenant, deleted_at: null, reversal_of: { in: paymentIds } },
+        select: { reversal_of: true },
+      });
+      const reversedPayments = new Set(reversals.map(({ reversal_of }) => reversal_of));
       const settlementAction = legacyM04OriginActionId(origin, "settlement");
-      for (const title of launch?.titles ?? []) {
+      for (const title of titles) {
         if (!FINANCIAL_TITLE_STATUSES.some((status) => status === title.status)) continue;
         for (const payment of title.financial_entries) {
+          if (reversedPayments.has(payment.id)) continue;
           const proven = !payment.reversal_of && payment.client_action_id === settlementAction;
           target.push({
             origin, effect: "settlement", account: payment.account_id, status: title.status as FinancialTitleStatus,
@@ -1780,11 +1790,11 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           });
         }
       }
-      const title = launch?.titles.length === 1 ? launch.titles[0] : undefined;
+      const title = titles.length === 1 ? titles[0] : undefined;
       if (!title?.account_id || !FINANCIAL_TITLE_STATUSES.some((status) => status === title.status)) continue;
       const status = title.status as FinancialTitleStatus;
       const amountCents = m04ReportDecimalToCents(title.amount.toFixed(2)).toString();
-      const payments = title.financial_entries;
+      const payments = title.financial_entries.filter(({ id }) => !reversedPayments.has(id));
       const [payment] = payments;
       const proven = payment && payments.length === 1 && !payment.reversal_of && payment.client_action_id === settlementAction;
       if (!pair && entry.origin.table === "contas") {

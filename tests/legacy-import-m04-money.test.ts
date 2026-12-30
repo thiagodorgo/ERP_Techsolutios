@@ -935,7 +935,7 @@ test("T-24/T-23 D: par com conta e contraparte comprovadas prepara um único efe
   assert.equal(mismatched.totals.find(({ group }) => JSON.parse(group).at(-1) === "settlement")?.differenceCents, "-1");
   assert.equal(mismatched.totals.find(({ group }) => JSON.parse(group).at(-1) === "BRL")?.differenceCents, "0");
 
-  await t.test("G1: baixa repetida ou inesperada entra inteira na conciliação do par", async () => {
+  await t.test("G1: baixa repetida ou inesperada entra inteira na conciliação do par", async (ledgerTest) => {
     const { PrismaLegacyImportRepository } = await import("../src/modules/legacy-import/legacy-import-prisma.repository.js");
     const { Prisma } = await import("@prisma/client");
     const { reconcileM04Money } = await import("../src/modules/legacy-import/reconciliation.engine.js");
@@ -946,17 +946,33 @@ test("T-24/T-23 D: par com conta e contraparte comprovadas prepara um único efe
       issue_date: date, due_date: date,
     };
     const recordedPayment = {
-      amount: new Prisma.Decimal("100.00"), account_id: "banco-01", currency: "BRL",
+      id: "baixa-original", amount: new Prisma.Decimal("100.00"), account_id: "banco-01", currency: "BRL",
       competencia: "2020-01", direction: "in", occurred_at: date, reversal_of: null,
       client_action_id: legacyM04OriginActionId(origin, "settlement"),
     };
-    const readLedger = async (projection: typeof paid, prepared: typeof settled, open: boolean, count: number, extraTitle = false) => {
+    const readLedger = async (
+      projection: typeof paid, prepared: typeof settled, open: boolean, count: number, extraTitle = false,
+      reversal?: { tenantId: string; deletedAt: Date | null },
+    ) => {
       const payments = Array.from({ length: count }, (_, index) =>
-        index === 0 && !open ? recordedPayment : { ...recordedPayment, client_action_id: "inesperada-" + index });
+        index === 0 && (!open || reversal) ? recordedPayment : {
+          ...recordedPayment, id: "baixa-" + index, client_action_id: "inesperada-" + index,
+        });
       type LedgerSelection = { select: { titles: { select: { financial_entries: { take?: number } } } } };
+      type ReversalFilter = { tenant_id?: string; deleted_at?: null; reversal_of: { in: string[] } };
       const tx = {
         legacyRecordMap: { findMany: async () => [{ target_id: "banco-01" }] },
         financialAccount: { findFirst: async () => ({ id: "banco-01", currency: "BRL" }) },
+        financialEntry: { findMany: async ({ where }: { where: ReversalFilter }) => {
+          if (!reversal) return [];
+          const counter = {
+            tenant_id: reversal.tenantId, title_id: null, deleted_at: reversal.deletedAt,
+            reversal_of: recordedPayment.id,
+          };
+          return (where.tenant_id === undefined || counter.tenant_id === where.tenant_id)
+            && (where.deleted_at === undefined || counter.deleted_at === where.deleted_at)
+            && where.reversal_of.in.includes(counter.reversal_of) ? [counter] : [];
+        } },
         financialTitleLaunch: { findUnique: async ({ select }: LedgerSelection) => {
           const financialEntries = payments.slice(0, select.titles.select.financial_entries.take);
           const firstTitle = { ...title, status: open ? "open" : "paid", financial_entries: financialEntries };
@@ -1010,5 +1026,34 @@ test("T-24/T-23 D: par com conta e contraparte comprovadas prepara um único efe
     assert.equal(addedPayments?.differenceCents, "10000");
     assert.equal(ambiguous.report.status, "blocked");
     assert.equal(ambiguous.report.originDifferences.length, 2, "falta um titulo inequivoco e sobra uma baixa");
+
+    await ledgerTest.test("G1: conciliação publica apenas as baixas líquidas após estorno", async () => {
+      const scenarios = [
+        { name: "ativa", open: false, count: 1, net: 1, status: "ready" },
+        { name: "estornada e reaberta", open: true, count: 1, net: 0, status: "blocked", tenantId: tenantPar },
+        { name: "estornada e refeita", open: false, count: 2, net: 1, status: "blocked", tenantId: tenantPar },
+        { name: "contrapartida de outra organização", open: false, count: 1, net: 1, status: "ready",
+          tenantId: "00000000-0000-4000-8000-000000000002" },
+        { name: "contrapartida apagada", open: false, count: 1, net: 1, status: "ready", tenantId: tenantPar, deletedAt: date },
+      ];
+      for (const scenario of scenarios) {
+        const reversal = scenario.tenantId
+          ? { tenantId: scenario.tenantId, deletedAt: scenario.deletedAt ?? null } : undefined;
+        const { report } = await readLedger(paid, settled, scenario.open, scenario.count, false, reversal);
+        const settlements = report.totals.filter(({ group }) => JSON.parse(group).at(-1) === "settlement");
+        const totals = settlements.reduce((total, group) => ({
+          sourceCount: total.sourceCount + group.sourceCount,
+          targetCount: total.targetCount + group.targetCount,
+          sourceCents: total.sourceCents + BigInt(group.sourceCents),
+          targetCents: total.targetCents + BigInt(group.targetCents),
+        }), { sourceCount: 0, targetCount: 0, sourceCents: 0n, targetCents: 0n });
+        assert.deepEqual(
+          [totals.sourceCount, totals.targetCount, totals.sourceCents, totals.targetCents,
+            totals.targetCents - totals.sourceCents, report.status],
+          [1, scenario.net, 10000n, BigInt(scenario.net * 10000), BigInt((scenario.net - 1) * 10000), scenario.status],
+          scenario.name,
+        );
+      }
+    });
   });
 });
