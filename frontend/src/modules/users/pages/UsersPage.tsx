@@ -509,7 +509,7 @@ function UsersContent() {
     return (
       <span className="users-row-name">
         <InitialsAvatar name={row.user.name} size={26} />
-        <span className="pat-cell-main">{row.user.name}</span>
+        <span className="pat-cell-main" style={appearance === "A" ? { fontWeight: "normal" } : undefined}>{row.user.name}</span>
         {pending && remaining ? (
           <span className="users-signal" style={{ background: "var(--ps-aviso-fundo)", color: "var(--ps-aviso)" }} title={`Dados pessoais: faltam ${missingLabel(pending)}`}>
             {remaining}
@@ -651,7 +651,7 @@ function UsersContent() {
             </div>
           </div>
         ) : null}
-        <div className="pat-ab-detail-actions users-detail-actions">
+        <div className={appearance === "A" ? "pat-ab-detail-actions" : "pat-ab-detail-actions users-detail-actions"}>
           {isTenantAdmin && activeContext?.tenantId ? (
             <button type="button" className="pat-btn" onClick={() => setScreenTarget({ id: user.id, tenantId: activeContext.tenantId })}>Acessos por tela</button>
           ) : null}
@@ -912,7 +912,7 @@ function UsersContent() {
       ) : null}
 
       {/* Lista padronizada: linha de 1 altura sem botão; o clique abre um único detalhe logo abaixo. */}
-      <div className="pat-table users-table">
+      <div className={appearance === "A" ? "pat-table" : "pat-table users-table"}>
         <div className="pat-table__topbar">
           <span className="users-table__title">{appearance === "C" ? "Usuários pelo último acesso" : "Usuários da organização"}</span>
           <span className="pat-table__count">{countLabel}</span>

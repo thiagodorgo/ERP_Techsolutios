@@ -38,7 +38,7 @@ function cpfInput(value: string): string {
   return formatDocumentBr(digits);
 }
 
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
+const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "var(--space-12)" };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 // B-GRAVE-M11-2FA-RESET — o rodapé do modo de edição passa a ter 4 botões e eles NÃO cabem numa linha.
 // Medido no CSS do repositório: `.ui-modal` tem `width: min(420px, 92vw)` e `padding: var(--space-16)`

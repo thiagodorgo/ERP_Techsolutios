@@ -216,12 +216,13 @@ export async function resetUserSecondFactor(context: UsersApiContext, userId: st
   return result;
 }
 
-// PATCH /users/:id (perm users.manage) → edição de nome/papéis e ativação/desativação lógica.
+// GET /users/:id (users.read) → cadastro atual antes da edição.
 export async function getUserDetails(context: UsersApiContext, id: string, options?: ApiReadOptions): Promise<User | null> {
   const response = await apiRequest<unknown>(`/users/${encodeURIComponent(id)}`, { ...context, ...options });
   return adaptUserResponse(response);
 }
 
+// PATCH /users/:id (perm users.manage) → edição de nome/papéis e ativação/desativação lógica.
 export async function updateUser(context: UsersApiContext, id: string, patch: UserUpdatePayload): Promise<User | null> {
   const response = await apiRequest<unknown>(`/users/${id}`, {
     ...context,
