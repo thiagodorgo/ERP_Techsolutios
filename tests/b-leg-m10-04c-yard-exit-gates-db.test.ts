@@ -58,7 +58,7 @@ if (!connectionString) {
       import("../src/modules/auth/services/jwt.service.js"),
     ]);
     signAccessToken = jwt.signAccessToken;
-    permissions = catalog.ROLE_PERMISSIONS.tenant_admin as readonly string[];
+    permissions = [...catalog.ROLE_PERMISSIONS.tenant_admin, "impound:yard_exit_checklist_execute"];
     server = createApp(new PrismaCoreSaasService(new PrismaCoreSaasStore(role.client), role.client)).listen(0, "127.0.0.1");
     baseUrl = await getBaseUrl(server);
   });
@@ -235,7 +235,8 @@ if (!connectionString) {
   ): Promise<void> {
     const doors = (processId: string, run: string): ReadonlyArray<readonly [string, string, Json?]> => [
       ["GET", `impound-processes/${processId}/checklist-runs`],
-      ["POST", `impound-processes/${processId}/checklist-runs`, { phase: "exit" }],
+      ["POST", `impound-processes/${processId}/checklist-runs`, { phase: "entry" }],
+      ["POST", `impound-processes/${processId}/yard-exit-checklist`, {}],
       ["GET", `impound-processes/${processId}/yard-checklist-comparison`],
       ["GET", `impound-processes/${processId}/charges/statement`],
       ["GET", `impound-processes/${processId}/exit-documents/transport-authorization`],
@@ -338,7 +339,12 @@ if (!connectionString) {
     await ok(call(actor, "PATCH", entryRoute, { answers: [{ componentId: own.conditionId, value: "S" }] }));
     await ok(call(actor, "POST", `${entryRoute}/complete`, {}));
 
-    const run = await ok(call(actor, "POST", `impound-processes/${processId}/checklist-runs`, { phase: "exit" }));
+    await trava("RELEASE_GUARD_FAILED", "yard_exit_inspection_pending");
+    const beforeExit = await snapshot(processId);
+    await refused(call(actor, "POST", `impound-processes/${processId}/checklist-runs`, { phase: "exit" }), 422, "YARD_EXIT_ROUTE_REQUIRED", "yard_exit_route_required");
+    assert.deepEqual(await snapshot(processId), beforeExit);
+    assert.equal(await admin.checklistRun.count({ where: { tenant_id: own.tenantId, related_entity_id: processId, role: "custody_exit" } }), 0);
+    const run = await ok(call(actor, "POST", `impound-processes/${processId}/yard-exit-checklist`, {}));
     const runRoute = `mobile/checklist-runs/${run.id}`;
     const runWhere = { tenant_id: own.tenantId, run_id: run.id };
     const orderBy = { id: "asc" } as const;

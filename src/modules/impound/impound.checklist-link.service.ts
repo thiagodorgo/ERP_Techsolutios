@@ -460,6 +460,15 @@ export class ImpoundChecklistLinkService {
       return { kind: "conflict", reason: yardConflictReasonForStatus(current.status), runId: current.id };
     }
 
+    // A saída nasce só com a permissão dela, também pela fila do aparelho. A trava fica depois do replay e do
+    // conflito: a ação já gravada continua devolvendo o mesmo recibo.
+    if (role === "custody_exit" && !actor.permissions.includes("impound:yard_exit_checklist_execute")) {
+      throw new ImpoundChecklistLinkError(
+        403, "FORBIDDEN", "permission_required",
+        "One of these permissions is required: impound:yard_exit_checklist_execute.",
+      );
+    }
+
     // 3) Criação atômica. Se dois replays da mesma chave chegam juntos, o unique `(tenant_id,
     //    client_run_key)` arbitra: o perdedor recebe `created:false` e o upsert do vínculo não duplica.
     let inserted = false;
@@ -584,9 +593,9 @@ export class ImpoundChecklistLinkService {
     await this.assertYardProcessIsReachable(actor, validProcessId);
 
     // A ChecklistRun referenciada precisa pertencer ao MESMO tenant (404 se não — nunca vaza existência
-    // cross-tenant).
+    // cross-tenant). A vistoria de saída vale só para o processo em que nasceu: ligada a outro, passaria por saída dele.
     const run = await this.repository.findChecklistRun(actor.tenantId, checklistRunId);
-    if (!run) {
+    if (!run || (run.role === "custody_exit" && run.relatedEntityId?.toLowerCase() !== validProcessId.toLowerCase())) {
       throw new ImpoundChecklistLinkError(404, "IMPOUND_CHECKLIST_RUN_NOT_FOUND", "checklist_run_not_found", "Checklist run was not found for this tenant.");
     }
 

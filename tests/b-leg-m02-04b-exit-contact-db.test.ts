@@ -298,6 +298,12 @@ test("T-04W-2 DB: acesso efetivo do Operador fica restrito à saída de seu pát
     assert.equal(denied.status, 403, JSON.stringify(denied.body));
     assert.equal(denied.body.error?.reason, "permission_required");
   }
+  const exitRuns = () => admin.checklistRun.count({ where: { tenant_id: ctx.tenantId, role: "custody_exit" } });
+  const before = await exitRuns();
+  const genericExit = await post(base + "/checklist-runs", tow, { phase: "exit" });
+  assert.equal(genericExit.status, 422, JSON.stringify(genericExit.body));
+  assert.equal(genericExit.body.error?.reason, "yard_exit_route_required");
+  assert.equal(await exitRuns(), before, "a recusa não cria vistoria de saída");
   const oldEntry = await post(base + "/checklist-runs", own, { phase: "entry" });
   assert.equal(oldEntry.status, 403, JSON.stringify(oldEntry.body));
   const generic = await post("/api/v1/mobile/checklist-runs", own);

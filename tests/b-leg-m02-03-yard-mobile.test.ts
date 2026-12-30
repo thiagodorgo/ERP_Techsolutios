@@ -624,10 +624,8 @@ test("M02-04 T-09/T-11 · fila móvel só cria a saída com a permissão da saí
     assert.equal(denied.recibo.error.reason, "permission_required");
     assert.deepEqual(await ctx.repo.listChecklistRunsForProcess(seed.tenantA.id, processId), []);
 
-    const headers = {
-      ...guincheiro,
-      "x-permissions": [...ROLE_PERMISSIONS.field_technician, "impound:yard_exit_checklist_execute"].join(","),
-    };
+    // Quem acumula o perfil do pátio tem a permissão da saída.
+    const headers = cabecalhos(seed.tenantA.id, seed.guincheiroA.id, "field_technician,legacy_yard_operator");
     const created = await syncUma(ctx, headers, action);
     assert.equal(created.onde, "accepted", JSON.stringify(created.recibo));
     const runId = created.recibo.server_run_id;
