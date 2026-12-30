@@ -1,225 +1,116 @@
 import 'package:flutter/material.dart';
 
 import '../../../shared/theme/ps_cores.dart';
-
-import '../../checklists/ui/signature_pad.dart';
 import '../../../shared/ui/campo_kit.dart';
+import '../../checklists/ui/signature_pad.dart';
 
-/// Momento do registro da evidência.
-enum MomentoEvidencia { antes, durante, depois }
-
-/// Estado de envio de um arquivo de evidência, com o selo do PNG aprovado:
-/// `stored` = Armazenado; `uploading` = Enviando (barra); `local`/`pending`
-/// = Salvo no aparelho; `failed`/`scan_failed`/`rejected` = Falha + Reenviar,
-/// e o arquivo continua no aparelho (B-108).
-enum EnvioEvidencia { armazenado, enviando, noAparelho, falha }
+enum EnvioEvidencia { rascunho, armazenado, enviando, noAparelho, falha }
 
 class ArquivoEvidencia {
   const ArquivoEvidencia({
+    required this.id,
     required this.titulo,
-    required this.detalhe,
     required this.envio,
+    this.descricao = '',
     this.documento = false,
     this.progresso,
   });
 
+  final String id;
   final String titulo;
-  final String detalhe;
+  final String descricao;
   final EnvioEvidencia envio;
   final bool documento;
-
-  /// 0–1, só em [EnvioEvidencia.enviando].
   final double? progresso;
 }
 
-/// B-LEG-M10-07 — Registro de evidência (evidencias.png aprovado, maquete
-/// 37d335d8): Antes/Durante/Depois, as duas fotos obrigatórias, o status de
-/// cada arquivo (Armazenado, Enviando, Salvo no aparelho, Falha + Reenviar)
-/// e "Rascunho" + "Coletar assinatura".
+/// A origem dos arquivos, a gravação e o reenvio pertencem ao fluxo da OS.
 class RegistroEvidenciaTela extends StatelessWidget {
   const RegistroEvidenciaTela({
     required this.codigoOs,
-    required this.equipamento,
-    required this.tipoServico,
-    this.momento = MomentoEvidencia.antes,
-    this.fotoAntes,
-    this.fotoDepois,
-    this.arquivos = const [],
-    this.semCamera = false,
+    required this.arquivos,
     this.situacao = CampoSituacao.normal,
-    this.onMomento,
-    this.onFotoAntes,
-    this.onFotoDepois,
+    this.atualizado,
+    this.onAnexar,
+    this.onSalvarDescricao,
     this.onReenviar,
-    this.onAbrirConfiguracoes,
-    this.onRascunho,
-    this.onColetarAssinatura,
     this.onVoltar,
     this.onTentarDeNovo,
-    this.onAtualizar,
     super.key,
   });
 
   final String codigoOs;
-  final String equipamento;
-  final String tipoServico;
-  final MomentoEvidencia momento;
-
-  /// Hora da foto do "antes" (null = ainda não tirada).
-  final String? fotoAntes;
-  final String? fotoDepois;
   final List<ArquivoEvidencia> arquivos;
-
-  /// O app não tem permissão de câmera.
-  final bool semCamera;
   final CampoSituacao situacao;
-  final ValueChanged<MomentoEvidencia>? onMomento;
-  final VoidCallback? onFotoAntes;
-  final VoidCallback? onFotoDepois;
+  final String? atualizado;
+  final VoidCallback? onAnexar;
+  final Future<void> Function(String id, String descricao)? onSalvarDescricao;
   final ValueChanged<ArquivoEvidencia>? onReenviar;
-  final VoidCallback? onAbrirConfiguracoes;
-  final VoidCallback? onRascunho;
-  final VoidCallback? onColetarAssinatura;
   final VoidCallback? onVoltar;
   final VoidCallback? onTentarDeNovo;
-  final VoidCallback? onAtualizar;
 
-  static (String, CampoTom, IconData) _selo(EnvioEvidencia e) => switch (e) {
-    EnvioEvidencia.armazenado => (
-      'Armazenado',
-      CampoTom.sucesso,
-      Icons.verified_user_outlined,
-    ),
-    EnvioEvidencia.enviando => ('Enviando', CampoTom.pendente, Icons.sync),
-    EnvioEvidencia.noAparelho => (
-      'Salvo no aparelho',
-      CampoTom.informacao,
-      Icons.schedule,
-    ),
-    EnvioEvidencia.falha => (
-      'Falha na leitura',
-      CampoTom.erro,
-      Icons.error_outline,
-    ),
+  static (String, CampoTom) _selo(EnvioEvidencia envio) => switch (envio) {
+    EnvioEvidencia.rascunho => ('Rascunho', CampoTom.neutro),
+    EnvioEvidencia.armazenado => ('Armazenado', CampoTom.sucesso),
+    EnvioEvidencia.enviando => ('Enviando', CampoTom.pendente),
+    EnvioEvidencia.noAparelho => ('Salvo no aparelho', CampoTom.informacao),
+    EnvioEvidencia.falha => ('Falha no envio', CampoTom.erro),
   };
 
-  Widget _botaoFoto(
-    BuildContext context,
-    String rotulo,
-    String? hora,
-    VoidCallback? onTap,
-  ) {
-    final t = Theme.of(context).textTheme;
-    final c = context.psCores;
-    final ok = campoTom(context, CampoTom.sucesso);
-    final feita = hora != null;
-    return Expanded(
-      child: Semantics(
-        button: true,
-        label: feita
-            ? 'Foto $rotulo tirada às $hora'
-            : 'Tirar a foto $rotulo, obrigatória',
-        excludeSemantics: true,
-        child: InkWell(
-          onTap: onTap ?? () {},
-          borderRadius: BorderRadius.circular(12),
-          child: Container(
-            height: 96,
-            decoration: BoxDecoration(
-              color: feita ? ok.fundo : c.superficie,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: feita ? ok.frente : c.textoMudo,
-                width: feita ? 2 : 1,
-              ),
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  Icons.photo_camera_outlined,
-                  color: feita ? ok.frente : c.textoMudo,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  feita ? '$rotulo · $hora' : '$rotulo · obrigatório',
-                  style: t.labelMedium?.copyWith(
-                    color: feita ? ok.frente : c.textoMudo,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _arquivo(BuildContext context, ArquivoEvidencia a) {
-    final t = Theme.of(context).textTheme;
-    final (rotulo, tom, icone) = _selo(a.envio);
-    final cor = campoTom(context, tom).frente;
+  Widget _arquivo(BuildContext context, ArquivoEvidencia arquivo) {
+    final (rotulo, tom) = _selo(arquivo.envio);
+    final salvar = onSalvarDescricao;
     return CampoCartao(
-      padding: EdgeInsets.zero,
-      child: Container(
-        decoration: BoxDecoration(
-          border: Border(left: BorderSide(color: cor, width: 4)),
-        ),
-        padding: const EdgeInsets.all(12),
-        child: Row(
-          children: [
-            Icon(
-              a.documento
-                  ? Icons.description_outlined
-                  : Icons.photo_camera_outlined,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+      key: ValueKey(arquivo.id),
+      child: InkWell(
+        onTap: arquivo.envio == EnvioEvidencia.rascunho && salvar != null
+            ? () => showDialog<void>(
+                context: context,
+                builder: (context) => _DescricaoEvidencia(
+                  arquivo: arquivo,
+                  onSalvar: (descricao) => salvar(arquivo.id, descricao),
+                ),
+              )
+            : null,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: campoAlvoMinimo),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
                 children: [
-                  Text(
-                    a.titulo,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
-                  ),
-                  Text(
-                    a.detalhe,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.bodySmall,
-                  ),
-                  if (a.envio == EnvioEvidencia.enviando)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: LinearProgressIndicator(
-                        value: a.progresso,
-                        semanticsLabel: 'Envio',
+                  Icon(arquivo.documento
+                      ? Icons.description_outlined
+                      : Icons.photo_camera_outlined),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(arquivo.titulo)),
+                ],
+              ),
+              if (arquivo.descricao.trim().isNotEmpty) Text(arquivo.descricao),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  CampoChip(rotulo, tom: tom),
+                  if (arquivo.envio == EnvioEvidencia.falha && onReenviar != null)
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(campoAlvoMinimo, campoAlvoMinimo),
                       ),
+                      onPressed: () => onReenviar!(arquivo),
+                      child: const Text('Reenviar'),
                     ),
                 ],
               ),
-            ),
-            const SizedBox(width: 8),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                CampoChip(rotulo, tom: tom, icone: icone),
-                if (a.envio == EnvioEvidencia.falha)
-                  TextButton(
-                    style: TextButton.styleFrom(
-                      minimumSize: const Size(campoAlvoMinimo, campoAlvoMinimo),
-                    ),
-                    onPressed: () => onReenviar?.call(a),
-                    child: Text(
-                      'Reenviar',
-                      semanticsLabel: 'Reenviar ${a.titulo}',
-                    ),
-                  ),
-              ],
-            ),
-          ],
+              if (arquivo.envio == EnvioEvidencia.enviando &&
+                  arquivo.progresso != null)
+                LinearProgressIndicator(
+                  value: arquivo.progresso,
+                  semanticsLabel: 'Envio da evidência',
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -227,145 +118,109 @@ class RegistroEvidenciaTela extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final protegidas = arquivos
-        .where((a) => a.envio == EnvioEvidencia.armazenado)
-        .length;
-    final vazio = fotoAntes == null && arquivos.isEmpty;
     return CampoTela(
       situacao: situacao,
       cabecalho: CampoCabecalho(
-        titulo: 'Registro de Evidência',
-        subtitulo: '$codigoOs · $equipamento',
-        selo: situacao.bloqueiaConteudo
-            ? null
-            : const CampoSelo('Técnico', CampoTom.informacao),
-        rotuloVoltar: 'Voltar para a OS',
+        titulo: 'Registro de evidência',
+        subtitulo: codigoOs,
         onVoltar: onVoltar,
       ),
+      filaNoRodape: false,
       rotuloCarregando: 'Carregando as evidências',
       tituloErro: 'Não foi possível carregar as evidências',
-      textoErro:
-          'Os arquivos guardados no aparelho continuam aqui. Tente de novo.',
-      textoSemAcesso: 'Seu perfil não pode registrar evidências nesta OS.',
       onTentarDeNovo: onTentarDeNovo,
-      filaNoRodape: false,
       corpo: [
-        const CampoFaixa(
-          tom: CampoTom.informacao,
-          icone: Icons.info_outline,
-          texto:
-              'Registre a condição do equipamento antes e depois do serviço.',
-        ),
-        if (semCamera)
-          CampoFaixa(
-            tom: CampoTom.erro,
-            icone: Icons.no_photography_outlined,
-            destaque: 'O app não tem acesso à câmera.',
-            texto: 'Libere nas configurações do aparelho.',
-            acao: 'Abrir',
-            onAcao: onAbrirConfiguracoes,
+        if (onAnexar != null)
+          CampoBotaoPrincipal(
+            rotulo: 'Anexar evidência',
+            icone: Icons.attach_file,
+            onPressed: onAnexar,
           ),
-        CampoTopoSituacao(
-          situacao: situacao,
-          onAtualizar: onAtualizar,
-          textoSemRede:
-              'Sem conexão. Pode registrar: os arquivos ficam no aparelho e vão quando a internet voltar.',
-          textoDesatualizado:
-              'Pode haver evidência nova de outra pessoa nesta OS.',
-        ),
-        Semantics(
-          container: true,
-          label: 'Momento do registro',
-          child: SizedBox(
-            width: double.infinity,
-            child: SegmentedButton<MomentoEvidencia>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(
-                  value: MomentoEvidencia.antes,
-                  label: Text('Antes'),
-                ),
-                ButtonSegment(
-                  value: MomentoEvidencia.durante,
-                  label: Text('Durante'),
-                ),
-                ButtonSegment(
-                  value: MomentoEvidencia.depois,
-                  label: Text('Depois'),
-                ),
-              ],
-              selected: {momento},
-              onSelectionChanged: (s) => onMomento?.call(s.first),
-            ),
-          ),
-        ),
-        const CampoSecao('Fotos'),
-        Row(
-          children: [
-            _botaoFoto(context, 'Antes', fotoAntes, onFotoAntes),
-            const SizedBox(width: 8),
-            _botaoFoto(context, 'Depois', fotoDepois, onFotoDepois),
-          ],
-        ),
-        const SizedBox(height: 12),
-        if (vazio)
+        if (arquivos.isEmpty)
           const CampoVazio(
-            icone: Icons.photo_camera_outlined,
+            icone: Icons.attach_file,
             titulo: 'Nenhuma evidência ainda',
-            descricao:
-                'Tire a foto do "antes" para começar. Os arquivos ficam no aparelho até a central confirmar.',
-          )
-        else ...[
-          CampoSecao(
-            'Status das evidências',
-            acao: CampoChip(
-              '$protegidas de ${arquivos.length} protegidas',
-              tom: CampoTom.sucesso,
-              icone: Icons.verified_user_outlined,
-            ),
           ),
-          for (final a in arquivos) _arquivo(context, a),
-          CampoCartao(
-            child: Column(
-              children: [
-                CampoInfoLinha(
-                  icone: Icons.inventory_2_outlined,
-                  rotulo: 'Equipamento/Bem',
-                  valor: equipamento,
-                ),
-                CampoInfoLinha(
-                  icone: Icons.build_outlined,
-                  rotulo: 'Tipo de serviço',
-                  valor: tipoServico,
-                ),
-              ],
-            ),
-          ),
+        if (arquivos.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          const CampoSecao('Evidências anexadas'),
+          for (final arquivo in arquivos) _arquivo(context, arquivo),
         ],
+        if (atualizado != null) Text(atualizado!),
       ],
-      rodape: CampoRodape(
-        botao: Row(
-          children: [
-            Expanded(
-              child: CampoBotaoPrincipal(
-                rotulo: 'Rascunho',
-                secundario: true,
-                onPressed: onRascunho ?? () {},
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              flex: 2,
-              child: CampoBotaoPrincipal(
-                rotulo: 'Coletar assinatura',
-                onPressed: onColetarAssinatura ?? () {},
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
+}
+
+class _DescricaoEvidencia extends StatefulWidget {
+  const _DescricaoEvidencia({required this.arquivo, required this.onSalvar});
+
+  final ArquivoEvidencia arquivo;
+  final Future<void> Function(String descricao) onSalvar;
+
+  @override
+  State<_DescricaoEvidencia> createState() => _DescricaoEvidenciaState();
+}
+
+class _DescricaoEvidenciaState extends State<_DescricaoEvidencia> {
+  final _form = GlobalKey<FormState>();
+  late final _descricao = TextEditingController(text: widget.arquivo.descricao);
+  bool _salvando = false;
+  bool _erro = false;
+
+  @override
+  void dispose() {
+    _descricao.dispose();
+    super.dispose();
+  }
+
+  Future<void> _salvar() async {
+    if (_salvando || !_form.currentState!.validate()) return;
+    setState(() {
+      _salvando = true;
+      _erro = false;
+    });
+    try {
+      await widget.onSalvar(_descricao.text.trim());
+      if (mounted) Navigator.of(context).pop();
+    } catch (_) {
+      if (mounted) setState(() => _erro = true);
+    } finally {
+      if (mounted) setState(() => _salvando = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Descrever evidência'),
+    scrollable: true,
+    content: Form(
+      key: _form,
+      child: TextFormField(
+        controller: _descricao,
+        enabled: !_salvando,
+        minLines: 2,
+        maxLines: 5,
+        decoration: InputDecoration(
+          labelText: 'Descrição obrigatória',
+          errorText: _erro ? 'Não foi possível salvar. Tente novamente.' : null,
+        ),
+        validator: (valor) => (valor ?? '').trim().isEmpty
+            ? 'Informe a descrição da evidência.'
+            : null,
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: _salvando ? null : () => Navigator.of(context).pop(),
+        child: const Text('Voltar'),
+      ),
+      FilledButton(
+        onPressed: _salvando ? null : _salvar,
+        child: const Text('Salvar'),
+      ),
+    ],
+  );
 }
 
 /// B-LEG-M10-07 — Assinatura deitada (assinatura.png aprovado, maquete
