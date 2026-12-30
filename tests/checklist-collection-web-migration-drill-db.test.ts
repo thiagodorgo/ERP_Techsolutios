@@ -135,8 +135,31 @@ test("T-07 · CA-07: só retira a nova chave dos papéis locais e a segunda exec
     const permissions = await snapshot("permissions");
     const expected = [before[0], before[2]];
 
+    await db.query(`
+      WITH outside_role AS (
+        INSERT INTO roles (key, name, scope, tenant_id)
+        VALUES ('local_custom', 'Papel personalizado', 'tenant', gen_random_uuid()) RETURNING id
+      )
+      INSERT INTO role_permissions (role_id, permission_id)
+      SELECT outside_role.id, p.id FROM outside_role CROSS JOIN permissions p
+      WHERE p.key = 'checklist_runs:execute_collection_exception';
+    `);
+    const unexpected = await grants();
+    await assert.rejects(db.query(repair), {
+      code: "23514",
+      message: "Unexpected local role grant for checklist_runs:execute_collection_exception",
+    });
+    await db.query("ROLLBACK");
+    assert.deepEqual(await grants(), unexpected);
+    await db.query(`
+      DELETE FROM role_permissions USING roles
+      WHERE role_permissions.role_id = roles.id AND roles.key = 'local_custom';
+      DELETE FROM roles WHERE key = 'local_custom';
+    `);
+
     for (const removed of [1, 0]) {
-      const [, deletion] = await db.query(repair) as unknown as import("pg").QueryResult[];
+      const results = await db.query(repair) as unknown as import("pg").QueryResult[];
+      const deletion = results.find(({ command }) => command === "DELETE");
       assert.equal(deletion?.rowCount, removed);
       assert.deepEqual(await grants(), expected);
       assert.deepEqual(await snapshot("user_permission_grants"), individual);
