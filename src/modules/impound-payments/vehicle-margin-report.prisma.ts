@@ -119,7 +119,7 @@ async function readDirectRows(tx: Prisma.TransactionClient, tenantId: string, ya
           AND NOT EXISTS (
             SELECT 1 FROM vehicle_margin_dispute_events closed
             WHERE closed.tenant_id = d.tenant_id AND closed.origin_entry_id = d.origin_entry_id
-              AND closed.provider_dispute_id = d.provider_dispute_id AND closed.phase <> 'open'
+              AND closed.provider_dispute_id = d.provider_dispute_id AND closed.phase IN ('won', 'lost')
           )
       ) AS disputed
     FROM payments p JOIN yards y ON y.tenant_id = ${tenantId}::uuid AND y.id = p.yard_id

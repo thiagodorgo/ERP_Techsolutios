@@ -465,7 +465,23 @@ async function applyUnderLocks(
     previous.pendingCode && (previous.refundedObservedCents || previous.disputeId))) {
     return { outcome: "pending_reconciliation", receiptId: previous.id };
   }
-  if (plan.replay && previous) return { outcome: "applied", kind: "replay", receiptId: previous.id };
+  if (plan.replay && previous) {
+    const disputeEvents = input.directAttempt && plan.reversal
+      ? input.vehicleReversals?.filter(request => request.kind === "dispute_open" || request.kind === "dispute_lost") : undefined;
+    if (disputeEvents?.length && plan.reversal) {
+      const rollback = await unit.onlineSavepoint();
+      try {
+        // Replay of the receipt can still carry the missing opening or proof for the margin book.
+        await recordDirectVehicleReversals(unit, input.tenantId, previous.id, disputeEvents, plan.reversal, read.events,
+          (occurredAt, postedOn) => (postedOn ?? deriveBusinessDate(occurredAt)).slice(0, 7));
+      } catch (error) {
+        if (!(error instanceof ReversalBlocked)) throw error;
+        await rollback();
+        return { outcome: "pending_reconciliation", receiptId: previous.id };
+      }
+    }
+    return { outcome: "applied", kind: "replay", receiptId: previous.id };
+  }
   if (!plan.reversal && previous && !previous.pendingCode && input.grossCents <= previous.grossCents) {
     return { outcome: "pending_reconciliation", receiptId: previous.id };
   }
@@ -792,23 +808,8 @@ async function applyAdjustmentInUnit(
       sum + (effectiveMovements.has(row.movementId) ? row.amountCents : 0), 0);
     if (refundedGrossCents !== reversal.observed) throw new ReversalBlocked("online_reversal_pending");
     if (input.directAttempt && input.vehicleReversals?.length) {
-      const record = unit.onlinePayments.recordVehicleReversal?.bind(unit.onlinePayments);
-      if (!record) throw new ReversalBlocked("vehicle_margin_adjustment_unavailable");
-      for (const request of input.vehicleReversals) {
-        const fact = "movementId" in request
-          ? confirmed?.events.find(event => event.providerMovementId === request.movementId && event.state !== "observed")
-          : undefined;
-        if ("movementId" in request && (!fact || fact.kind === "capture" || fact.kind === "dispute_credit" ||
-            request.returnedServiceCents !== fact.serviceCents)) throw new ReversalBlocked("vehicle_margin_movement_unconfirmed");
-        const occurredAt = fact?.occurredAt ?? reversal.disputedAt;
-        if (!occurredAt || ("disputeId" in request && request.disputeId !== reversal.disputeId) ||
-            (request.kind === "dispute_won" && reversal.result !== "won") ||
-            (request.kind === "dispute_lost" && reversal.result !== "lost")) {
-          throw new ReversalBlocked("vehicle_margin_dispute_unconfirmed");
-        }
-        const status = await record({ tenantId, receiptId, request, occurredAt, postingMonth: resolve(occurredAt).competencia });
-        if (status === "review") throw new ReversalBlocked("vehicle_margin_adjustment_divergent");
-      }
+      await recordDirectVehicleReversals(unit, tenantId, receiptId, input.vehicleReversals, reversal,
+        confirmed?.events ?? [], occurredAt => resolve(occurredAt).competencia);
     }
     receipt = { ...receipt, pendingCode: null, refundedGrossCents,
       ...(reversal.result ? { disputeResult: reversal.result } : {}) };
@@ -825,6 +826,31 @@ async function applyAdjustmentInUnit(
   }
   await saveAdjustment(unit, read, receipt, registeredAt, unlinked, reapplied);
   return { outcome: "applied", kind: "held", receiptId };
+}
+
+async function recordDirectVehicleReversals(
+  unit: SettlementUnitContext, tenantId: string, receiptId: string,
+  requests: NonNullable<OnlinePaymentInput["vehicleReversals"]>, reversal: ReversalPlan,
+  events: readonly OnlinePaymentMoneyEvent[], postingMonth: (occurredAt: Date, postedOn?: string) => string,
+) {
+  const record = unit.onlinePayments.recordVehicleReversal?.bind(unit.onlinePayments);
+  if (!record) throw new ReversalBlocked("vehicle_margin_adjustment_unavailable");
+  for (const request of requests) {
+    const fact = "movementId" in request
+      ? events.find(event => event.providerMovementId === request.movementId && event.state !== "observed")
+      : undefined;
+    if ("movementId" in request && (!fact || fact.kind === "capture" || fact.kind === "dispute_credit" ||
+        request.returnedServiceCents !== fact.serviceCents)) throw new ReversalBlocked("vehicle_margin_movement_unconfirmed");
+    const occurredAt = fact?.occurredAt ?? reversal.disputedAt;
+    if (!occurredAt || ("disputeId" in request && request.disputeId !== reversal.disputeId) ||
+        (request.kind === "dispute_won" && reversal.result !== "won") ||
+        (request.kind === "dispute_lost" && reversal.result !== "lost")) {
+      throw new ReversalBlocked("vehicle_margin_dispute_unconfirmed");
+    }
+    const status = await record({ tenantId, receiptId, request, occurredAt,
+      postingMonth: postingMonth(occurredAt, fact?.state === "posted" ? fact.postingDate : undefined) });
+    if (status === "review") throw new ReversalBlocked("vehicle_margin_adjustment_divergent");
+  }
 }
 
 function matchDisputeCredit(credit: OnlinePaymentMoneyEvent, events: readonly OnlinePaymentMoneyEvent[]) {

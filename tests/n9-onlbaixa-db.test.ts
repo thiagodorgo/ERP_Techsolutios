@@ -12,6 +12,7 @@ import { FinancialPeriodCloseService } from "../src/modules/financial-period-clo
 import { applyOnlinePayment, type OnlinePaymentInput } from "../src/modules/impound-payments/impound-payment.online-apply.js";
 import { createVehicleConnectInbox, createVehicleNoticeReprocessor } from "../src/modules/impound-payments/vehicle-connect-notice.prisma.js";
 import { acceptVehicleConnectNotice, processVehicleConnectNotice } from "../src/modules/impound-payments/vehicle-connect-notice.service.js";
+import type { VehicleNoticeObservation } from "../src/modules/impound-payments/vehicle-connect-notice.service.js";
 import { createVehicleMarginReportRepository } from "../src/modules/impound-payments/vehicle-margin-report.prisma.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
@@ -393,5 +394,71 @@ test("T-9-db · aviso de fee antes e depois da captura confirmada lança um ato 
         SELECT observed_cents, available FROM vehicle_margin_fee_evidence WHERE tenant_id = ${w.tenantId}::uuid
       `, [{ observed_cents: 25n, available: true }]);
     });
+  }
+});
+
+test("T-10-db · aviso guarda perda antecipada, abertura conclui e prova tardia completa uma única obrigação", async () => {
+  for (const lossFirst of [false, true]) {
+    const w = await fixture(true);
+    const scope = { tenantId: w.tenantId, environment: "test", accountId: w.directAttempt.accountId } as const;
+    const inbox = createVehicleConnectInbox(db, async () => [w.tenantId]);
+    const worker = createVehicleNoticeReprocessor(db, w.runner, () => registeredAt);
+    const charge = { ...scope, attemptId: w.directAttempt.id, intentId: w.input.providerIntentId,
+      chargeId: w.input.chargeId.replaceAll("-", ""), currency: "brl", amountCents: 1125, paidAt };
+    const fee = { ...scope, chargeId: charge.chargeId, feeId: "fee_Disputa", currency: "brl", amountCents: 25,
+      refundedCents: 0, balanceTransactionId: "txn_Fee", balanceStatus: "available" } as const;
+    const disputeId = "dp_Exemplo";
+    const movementId = "txn_Debito";
+    const disputedAt = "2027-02-02T11:00:00.000Z";
+    const loss = { kind: "dispute_lost", disputeId, movementId, returnedServiceCents: 1000, unrecoverableFeeCents: 12 } as const;
+    type Adjustment = NonNullable<Extract<VehicleNoticeObservation, { kind: "captured" }>["adjustment"]>;
+    const send = async (id: string, kind: string, pointer?: { lost: boolean; margin: Adjustment["margin"] }, refunded = 0) => {
+      const verified = { ...scope, id, objectId: charge.intentId, destination: "connected", kind } as const;
+      assert.equal(await acceptVehicleConnectNotice(inbox, async () => verified, { environment: "test", kind: "connected" },
+        new Uint8Array(), "fixture"), "accepted");
+      return processVehicleConnectNotice(worker, async () => ({
+        kind: "captured", charge, fee: { ...fee, refundedCents: refunded },
+        ...(pointer ? { adjustment: {
+          facts: { tenantId: w.tenantId, intentId: w.input.intentId, provider: "stripe", externalEventId: id,
+            externalResourceId: charge.intentId, receivedAt: registeredAt, paidCents: 1125, disputed: true,
+            disputeId, disputedCents: 1125, disputedAt,
+            stripeCharge: { intentId: charge.intentId, chargeId: charge.chargeId, adjustmentPending: false },
+            ...(pointer.lost ? { disputeResult: "lost" as const,
+              disputeMovements: [{ kind: "debit" as const, movementId, amountCents: 1125, occurredAt: disputedAt }] } : {}),
+          }, margin: pointer.margin,
+        } } : {}),
+      }), scope, id);
+    };
+    const opened = { lost: false, margin: [{ kind: "dispute_open", disputeId }] } as const;
+    const lost = { lost: true, margin: [loss] } as const;
+    const ordered = () => withTenantRls(db, w.tenantId, tx => tx.$queryRaw`
+      SELECT economic_id, amount_cents, dispatch_state, provider_returned_cents, return_evidence
+      FROM vehicle_margin_return_requests WHERE tenant_id = ${w.tenantId}::uuid
+    `);
+    assert.equal(await send("evt_Captura", "payment_intent.succeeded"), "processed");
+    if (lossFirst) {
+      assert.equal(await send("evt_Perda", "charge.dispute.closed", lost), "processed");
+      assert.deepEqual(await ordered(), []);
+      assert.deepEqual(await withTenantRls(db, w.tenantId, tx => tx.$queryRaw`
+        SELECT phase FROM vehicle_margin_dispute_events WHERE tenant_id = ${w.tenantId}::uuid
+      `), [{ phase: "loss_pending" }]);
+      assert.equal(await send("evt_Abertura", "charge.dispute.created", opened), "review");
+    } else {
+      assert.equal(await send("evt_Abertura", "charge.dispute.created", opened), "processed");
+      assert.equal(await send("evt_Perda", "charge.dispute.closed", lost), "review");
+    }
+    assert.deepEqual(await ordered(), [{ economic_id: movementId, amount_cents: 25n, dispatch_state: "awaiting_evidence",
+      provider_returned_cents: null, return_evidence: null }]);
+    const proven = { lost: true, margin: [{ ...loss, feeReturn: { evidence: "prova_Tardia", feeAlreadyReturnedCents: 25 } }] } as const;
+    for (const id of ["evt_Prova", "evt_Repetida"]) {
+      assert.equal(await send(id, "charge.dispute.closed", proven, 25), "processed");
+    }
+    assert.deepEqual(await ordered(), [{ economic_id: movementId, amount_cents: 25n, dispatch_state: "satisfied",
+      provider_returned_cents: 25n, return_evidence: "prova_Tardia" }]);
+    assert.deepEqual(await withTenantRls(db, w.tenantId, tx => tx.$queryRaw`
+      SELECT base_cents, margin_cents, fee_cents, gross_cents FROM vehicle_margin_ledger_entries
+      WHERE tenant_id = ${w.tenantId}::uuid ORDER BY base_cents DESC
+    `), [{ base_cents: 1000n, margin_cents: 25n, fee_cents: 100n, gross_cents: 1125n },
+      { base_cents: -1000n, margin_cents: -25n, fee_cents: 0n, gross_cents: -1025n }]);
   }
 });

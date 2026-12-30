@@ -33,16 +33,19 @@ export async function recordVehicleMarginInTx(tx: Prisma.TransactionClient, paym
       AND r.provider = 'stripe' AND r.provider_payment_intent_id = o.provider_intent_id
     WHERE a.tenant_id = ${payment.tenantId}::uuid AND a.intent_id = ${payment.intentId}::uuid AND r.id = ${payment.receiptId}::uuid
       AND r.gross_cents = a.amount_cents AND NOT r.is_duplicate
+    FOR UPDATE OF r
   `;
   if (!source) return;
 
   const ref = `vehicle-receipt:${payment.receiptId}`;
-  const [prior] = await tx.$queryRaw<{ service: bigint; margin: bigint }[]>`
-    SELECT COALESCE(sum(base_cents), 0)::bigint AS service, COALESCE(sum(margin_cents), 0)::bigint AS margin
+  const [prior] = await tx.$queryRaw<{ service: bigint; margin: bigint; already_recorded: boolean }[]>`
+    SELECT COALESCE(sum(base_cents), 0)::bigint AS service,
+      COALESCE(sum(margin_cents), 0)::bigint AS margin,
+      COALESCE(bool_or(installment = ${payment.installment}), false) AS already_recorded
     FROM vehicle_margin_ledger_entries
     WHERE tenant_id = ${payment.tenantId}::uuid AND canonical_payment_ref = ${ref} AND adjustment_of_entry_id IS NULL
-      AND installment < ${payment.installment}
   `;
+  if (prior!.already_recorded) return;
   const remaining = source.service_cents - prior!.service;
   if (remaining <= 0n) return;
   const actCents = BigInt(payment.appliedCents);
@@ -51,8 +54,8 @@ export async function recordVehicleMarginInTx(tx: Prisma.TransactionClient, paym
   if (applied <= 0n || cumulative > source.service_cents) throw new Error("Applied direct service outside captured guide.");
   const margin = (2n * source.margin_cents * cumulative + source.service_cents) / (2n * source.service_cents) - prior!.margin;
   if (margin < 0n) throw new Error("Applied direct margin outside captured guide.");
-  // The provider fee belongs to the whole charge. An incomplete application retains that fee in capture evidence.
-  const fee = applied === source.service_cents ? source.fee_cents : 0n;
+  // The last act that exhausts the captured service carries the whole processing fee.
+  const fee = cumulative === source.service_cents ? source.fee_cents : 0n;
   const evidence = JSON.stringify({ attemptId: source.attempt_id, providerChargeId: source.charge_id,
     capturedProcessingFeeCents: Number(source.fee_cents) });
   await tx.$executeRaw`

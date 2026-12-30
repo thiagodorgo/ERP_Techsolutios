@@ -218,19 +218,36 @@ test("T-8-db e T-9-db · fila retoma o envio e rota de aviso persiste antes de r
         assert.equal(await recordVehicleMarginReversalInTx(tx, { ...context, request: refund }), "replay");
         assert.equal(await recordVehicleMarginReversalInTx(tx, { ...context, request: { kind: "dispute_open", disputeId: "dp_ganha" } }), "reserve");
         assert.equal(await recordVehicleMarginReversalInTx(tx, { ...context, request: { kind: "dispute_won", disputeId: "dp_ganha" } }), "release");
-        assert.equal(await recordVehicleMarginReversalInTx(tx, { ...context, request: { kind: "dispute_open", disputeId: "dp_perdida" } }), "reserve");
         const lost = { kind: "dispute_lost", disputeId: "dp_perdida", movementId: "txn_debito",
           returnedServiceCents: 8000, unrecoverableFeeCents: 1800 } as const;
-        assert.equal(await recordVehicleMarginReversalInTx(tx, { ...context, request: lost }), "adjust");
+        assert.equal(await recordVehicleMarginReversalInTx(tx, { ...context, request: lost }), "await_open");
+        assert.deepEqual(await tx.$queryRaw`
+          SELECT phase FROM vehicle_margin_dispute_events
+          WHERE tenant_id = ${tenant.id}::uuid AND provider_dispute_id = 'dp_perdida'
+        `, [{ phase: "loss_pending" }]);
+        assert.equal(await recordVehicleMarginReversalInTx(tx, { ...context, request: { kind: "dispute_open", disputeId: "dp_perdida" } }), "adjust");
         assert.equal(await recordVehicleMarginReversalInTx(tx, { ...context, request: lost }), "replay");
+        assert.deepEqual(await tx.$queryRaw`
+          SELECT amount_cents, dispatch_state FROM vehicle_margin_return_requests
+          WHERE tenant_id = ${tenant.id}::uuid AND economic_id = 'txn_debito'
+        `, [{ amount_cents: 200n, dispatch_state: "awaiting_evidence" }]);
+        const confirmed = { ...lost, feeReturn: { evidence: "confirmacao_provedor", feeAlreadyReturnedCents: 12 } };
+        assert.equal(await recordVehicleMarginReversalInTx(tx, { ...context, request: confirmed }), "completed");
+        assert.equal(await recordVehicleMarginReversalInTx(tx, { ...context, request: confirmed }), "replay");
         assert.deepEqual(await tx.$queryRaw`
           SELECT base_cents, margin_cents, fee_cents FROM vehicle_margin_ledger_entries
           WHERE tenant_id = ${tenant.id}::uuid ORDER BY base_cents DESC
         `, [{ base_cents: 10000n, margin_cents: 250n, fee_cents: 100n },
           { base_cents: -2000n, margin_cents: -50n, fee_cents: 0n }, { base_cents: -8000n, margin_cents: -200n, fee_cents: 0n }]);
         assert.deepEqual(await tx.$queryRaw`
-          SELECT economic_id, amount_cents, channel FROM vehicle_margin_return_requests WHERE tenant_id = ${tenant.id}::uuid
-        `, [{ economic_id: "re_primeiro", amount_cents: 50n, channel: "separate_fee" }]);
+          SELECT economic_id, amount_cents, channel, provider_returned_cents, return_evidence, dispatch_state
+          FROM vehicle_margin_return_requests WHERE tenant_id = ${tenant.id}::uuid ORDER BY economic_id
+        `, [
+          { economic_id: "re_primeiro", amount_cents: 50n, channel: "separate_fee", provider_returned_cents: null,
+            return_evidence: null, dispatch_state: "ready" },
+          { economic_id: "txn_debito", amount_cents: 200n, channel: "separate_fee", provider_returned_cents: 12n,
+            return_evidence: "confirmacao_provedor", dispatch_state: "ready" },
+        ]);
         assert.deepEqual(await tx.$queryRaw`
           SELECT company_fee_cents FROM vehicle_margin_dispute_events
           WHERE tenant_id = ${tenant.id}::uuid AND phase = 'lost'
@@ -251,8 +268,10 @@ test("T-8-db e T-9-db · fila retoma o envio e rota de aviso persiste antes de r
       const provider = {
         async create(request: NonNullable<Awaited<ReturnType<typeof returns.claim>>>) {
           assert.equal(request.channel, "separate_fee");
-          assert.equal(request.amountCents, 50);
-          return { id: "fr_Exemplo", accountId, environment: "test", feeId: request.providerFeeId,
+          const dispute = request.economicId === "txn_debito";
+          assert.equal(request.amountCents, dispute ? 188 : 50);
+          assert.equal(request.evidence, dispute ? "confirmacao_provedor" : "comprovante_sintetico");
+          return { id: dispute ? "fr_Perda" : "fr_Exemplo", accountId, environment: "test", feeId: request.providerFeeId,
             economicId: request.economicId, amountCents: request.amountCents, currency: "brl" } as const;
         },
         async find() { throw new Error("não há tentativa incerta"); },
@@ -260,6 +279,13 @@ test("T-8-db e T-9-db · fila retoma o envio e rota de aviso persiste antes de r
       assert.equal(await dispatchVehicleMarginReturn(returns, null, command), "idle");
       assert.equal(await dispatchVehicleMarginReturn(returns, provider, command), "sent");
       assert.equal(await dispatchVehicleMarginReturn(returns, provider, command), "idle");
+      const disputeCommand = { ...command, economicId: "txn_debito" };
+      assert.equal(await dispatchVehicleMarginReturn(returns, provider, disputeCommand), "sent");
+      assert.equal(await dispatchVehicleMarginReturn(returns, provider, disputeCommand), "idle");
+      await assert.rejects(withTenantRls(db, tenant.id, tx => tx.$executeRaw`
+        UPDATE vehicle_margin_return_requests SET return_evidence = 'prova_diferente'
+        WHERE tenant_id = ${tenant.id}::uuid AND receipt_id = ${receiptId}::uuid AND economic_id = 'txn_debito'
+      `), /vehicle_margin_return_evidence_immutable/);
     });
   } finally {
     await db.$disconnect();

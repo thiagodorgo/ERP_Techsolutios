@@ -2,7 +2,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 
 import type { VehicleConnectMethod } from "./vehicle-connect.service.js";
-import { acceptsVehicleRefundRoute, decideVehicleMarginAdjustment, planVehicleMarginReturn, type VehicleMarginReversal, type VehicleMarginReturnStore, type VehicleMarginReturnClaim } from "./vehicle-margin-adjustment.service.js";
+import { acceptsVehicleRefundRoute, decideVehicleMarginAdjustment, planVehicleMarginReturn, type FeeReturnEvidence, type VehicleDisputeLoss, type VehicleMarginReversal, type VehicleMarginReturnStore, type VehicleMarginReturnClaim } from "./vehicle-margin-adjustment.service.js";
 
 type ReversalEvidence = {
   tenantId: string;
@@ -13,8 +13,54 @@ type ReversalEvidence = {
 };
 
 type Origin = { id: string; service: bigint; margin: bigint };
+type LossFact = Pick<VehicleDisputeLoss, "movementId" | "returnedServiceCents" | "unrecoverableFeeCents"> & { postingMonth: string };
+type DisputeEvent = { id: string; originId: string; observedAt: Date } & (
+  | { phase: "open" | "won"; details: null }
+  | { phase: "loss_pending"; details: LossFact }
+  | { phase: "loss_evidence"; details: FeeReturnEvidence }
+  | { phase: "lost"; details: LossFact | null }
+);
 
-export async function recordVehicleMarginReversalInTx(tx: Prisma.TransactionClient, input: ReversalEvidence) {
+function sameLoss(saved: LossFact, request: VehicleDisputeLoss) {
+  return saved.movementId === request.movementId && saved.returnedServiceCents === request.returnedServiceCents &&
+    saved.unrecoverableFeeCents === request.unrecoverableFeeCents;
+}
+
+function validFeeEvidence(fee: FeeReturnEvidence, maxCents: number) {
+  return !!fee.evidence.trim() && fee.evidence.length <= 200 &&
+    Number.isSafeInteger(fee.feeAlreadyReturnedCents) && fee.feeAlreadyReturnedCents >= 0 &&
+    fee.feeAlreadyReturnedCents <= maxCents;
+}
+
+async function completeDisputeReturn(tx: Prisma.TransactionClient, input: ReversalEvidence, request: VehicleDisputeLoss) {
+  const fee = request.feeReturn;
+  if (!fee) return "replay";
+  if (!validFeeEvidence(fee, Number.MAX_SAFE_INTEGER)) return "review";
+  const { tenantId, receiptId } = input;
+  const [order] = await tx.$queryRaw<{ amount: bigint; state: string; providerReturned: bigint | null }[]>`
+    SELECT amount_cents AS amount, dispatch_state AS state, provider_returned_cents AS "providerReturned"
+    FROM vehicle_margin_return_requests
+    WHERE tenant_id = ${tenantId}::uuid AND receipt_id = ${receiptId}::uuid AND economic_id = ${request.movementId}
+    FOR UPDATE
+  `;
+  if (!order) return "replay";
+  if (order.state !== "awaiting_evidence") {
+    return order.providerReturned === null || order.providerReturned === BigInt(fee.feeAlreadyReturnedCents) ? "replay" : "review";
+  }
+  if (!validFeeEvidence(fee, Number(order.amount))) return "review";
+  const state = BigInt(fee.feeAlreadyReturnedCents) === order.amount ? "satisfied" : "ready";
+  await tx.$executeRaw`
+    UPDATE vehicle_margin_return_requests
+    SET provider_returned_cents = ${fee.feeAlreadyReturnedCents}::bigint, return_evidence = ${fee.evidence}, dispatch_state = ${state}
+    WHERE tenant_id = ${tenantId}::uuid AND receipt_id = ${receiptId}::uuid AND economic_id = ${request.movementId}
+      AND dispatch_state = 'awaiting_evidence'
+  `;
+  return "completed";
+}
+
+type ReversalResult = "not_applied" | "review" | "replay" | "adjust" | "reserve" | "release" | "await_open" | "completed";
+
+export async function recordVehicleMarginReversalInTx(tx: Prisma.TransactionClient, input: ReversalEvidence): Promise<ReversalResult> {
   const { tenantId, receiptId, occurredAt, postingMonth, request } = input;
   const canonical = "vehicle-receipt:" + receiptId;
   // The receipt is already locked by the settlement unit. Its lock serializes all of its economic movements.
@@ -48,20 +94,36 @@ export async function recordVehicleMarginReversalInTx(tx: Prisma.TransactionClie
       (SELECT COALESCE(sum(observed), 0)::bigint FROM events) AS observed
     FROM adjustments
   `;
-  const disputes = await tx.$queryRaw<{ id: string; phase: "open" | "won" | "lost" }[]>`
-    SELECT provider_dispute_id AS id, phase FROM vehicle_margin_dispute_events
-    WHERE tenant_id = ${tenantId}::uuid AND origin_entry_id = ${origin.id}::uuid
+  const disputes = await tx.$queryRaw<DisputeEvent[]>`
+    SELECT provider_dispute_id AS id, origin_entry_id AS "originId", phase, details, observed_at AS "observedAt"
+    FROM vehicle_margin_dispute_events
+    WHERE tenant_id = ${tenantId}::uuid AND origin_entry_id = ANY(ARRAY[
+      SELECT id FROM vehicle_margin_ledger_entries
+      WHERE tenant_id = ${tenantId}::uuid AND canonical_payment_ref = ${canonical} AND adjustment_of_entry_id IS NULL
+    ])
   `;
-  const terminal = new Set(disputes.filter(row => row.phase !== "open").map(row => row.id));
+  const terminal = new Set(disputes.filter(row => row.phase === "lost" || row.phase === "won").map(row => row.id));
   const opened = disputes.find(row => row.phase === "open" && !terminal.has(row.id));
-  if ("disputeId" in request) {
-    if (!request.disputeId.trim() || request.disputeId.length > 190) return "review";
-    const existing = disputes.find(row => row.id === request.disputeId && row.phase !== "open");
+  const disputeId = "disputeId" in request ? request.disputeId : undefined;
+  const pending = disputes.find((row): row is Extract<DisputeEvent, { phase: "loss_pending" }> =>
+    row.id === disputeId && row.phase === "loss_pending");
+  const earlyProof = disputes.find((row): row is Extract<DisputeEvent, { phase: "loss_evidence" }> =>
+    row.id === disputeId && row.phase === "loss_evidence");
+  if (disputeId !== undefined) {
+    if (!disputeId.trim() || disputeId.length > 190) return "review";
+    const existing = disputes.find(row => row.id === disputeId && (row.phase === "lost" || row.phase === "won"));
     if (existing) {
-      return request.kind === "dispute_open" ||
-        (request.kind === "dispute_won" ? existing.phase === "won" : existing.phase === "lost") ? "replay" : "review";
+      if (request.kind === "dispute_open") return "replay";
+      if (request.kind === "dispute_won") return existing.phase === "won" ? "replay" : "review";
+      if (request.kind !== "dispute_lost" || existing.phase !== "lost") return "review";
+      if (!existing.details) return "replay";
+      return sameLoss(existing.details, request) ? completeDisputeReturn(tx, input, request) : "review";
+    }
+    if (pending && (request.kind === "dispute_won" || (request.kind === "dispute_lost" && !sameLoss(pending.details, request)))) {
+      return "review";
     }
   }
+  const disputeOriginId = pending?.originId ?? (opened?.id === disputeId ? opened?.originId : undefined) ?? origin.id;
   const total = origins.reduce((sums, row) => ({
     serviceCents: sums.serviceCents + Number(row.service), marginCents: sums.marginCents + Number(row.margin),
   }), { serviceCents: 0, marginCents: 0 });
@@ -80,15 +142,38 @@ export async function recordVehicleMarginReversalInTx(tx: Prisma.TransactionClie
   }, financialRequest, frozenGuide);
 
   if (decision.kind === "review" || decision.kind === "replay") return decision.kind;
+  const feeReturn = "feeReturn" in request ? request.feeReturn : undefined;
+  if ("movementId" in request && request.movementId.length > 190) return "review";
+  const lossFact: LossFact | null = request.kind === "dispute_lost" ? {
+    movementId: request.movementId, returnedServiceCents: request.returnedServiceCents,
+    unrecoverableFeeCents: request.unrecoverableFeeCents, postingMonth,
+  } : null;
+
+  if (decision.kind === "await_open" && request.kind === "dispute_lost") {
+    if (feeReturn && (!validFeeEvidence(feeReturn, decision.marginCents) ||
+        (earlyProof && earlyProof.details.feeAlreadyReturnedCents !== feeReturn.feeAlreadyReturnedCents))) return "review";
+    if (!pending) await tx.$executeRaw`
+      INSERT INTO vehicle_margin_dispute_events (tenant_id, origin_entry_id, provider_dispute_id, phase,
+        reserved_margin_cents, company_fee_cents, observed_at, details)
+      VALUES (${tenantId}::uuid, ${disputeOriginId}::uuid, ${request.disputeId}, 'loss_pending',
+        0, 0, ${occurredAt}, ${JSON.stringify(lossFact)}::jsonb)
+      ON CONFLICT (tenant_id, origin_entry_id, provider_dispute_id, phase) DO NOTHING
+    `;
+    if (feeReturn && !earlyProof) await tx.$executeRaw`
+      INSERT INTO vehicle_margin_dispute_events (tenant_id, origin_entry_id, provider_dispute_id, phase,
+        reserved_margin_cents, company_fee_cents, observed_at, details)
+      VALUES (${tenantId}::uuid, ${disputeOriginId}::uuid, ${request.disputeId}, 'loss_evidence',
+        0, 0, ${occurredAt}, ${JSON.stringify(feeReturn)}::jsonb)
+      ON CONFLICT (tenant_id, origin_entry_id, provider_dispute_id, phase) DO NOTHING
+    `;
+    return "await_open";
+  }
+
   if (decision.kind === "adjust") {
-    if (decision.economicId.length > 190) return "review";
-    const feeReturn = "feeReturn" in request ? request.feeReturn : undefined;
-    if (feeReturn && (feeReturn.evidence.length > 200 || !feeReturn.evidence.trim() ||
-        !Number.isSafeInteger(feeReturn.feeAlreadyReturnedCents) || feeReturn.feeAlreadyReturnedCents < 0 ||
-        feeReturn.feeAlreadyReturnedCents > decision.returnedMarginCents)) return "review";
-    const instruction = feeReturn ? planVehicleMarginReturn({
+    if (feeReturn && !validFeeEvidence(feeReturn, decision.returnedMarginCents)) return "review";
+    const instruction = feeReturn && request.kind === "refund" ? planVehicleMarginReturn({
       economicId: decision.economicId, marginCents: decision.returnedMarginCents, ...feeReturn,
-      mode: request.kind === "refund" && request.route === "external" ? "external_confirmed" : "provider_refund_confirmed",
+      mode: request.route === "external" ? "external_confirmed" : "provider_refund_confirmed",
     }) : null;
     let baseLeft = BigInt(decision.returnedServiceCents);
     let marginLeft = BigInt(decision.returnedMarginCents);
@@ -123,6 +208,17 @@ export async function recordVehicleMarginReversalInTx(tx: Prisma.TransactionClie
       marginLeft -= marginDelta;
     }
     if (baseLeft || marginLeft) throw new Error("Direct charge reversal exceeds the original entries.");
+    if (lossFact && decision.returnedMarginCents > 0 && request.kind === "dispute_lost") {
+      await tx.$executeRaw`
+        INSERT INTO vehicle_margin_return_requests (tenant_id, receipt_id, economic_id, channel, amount_cents,
+          evidence, requested_at, dispatch_state, provider_returned_cents, return_evidence)
+        VALUES (${tenantId}::uuid, ${receiptId}::uuid, ${decision.economicId}, 'separate_fee',
+          ${decision.returnedMarginCents}::bigint, ${request.disputeId}, ${occurredAt},
+          ${!feeReturn ? "awaiting_evidence" : feeReturn.feeAlreadyReturnedCents === decision.returnedMarginCents ? "satisfied" : "ready"},
+          ${feeReturn?.feeAlreadyReturnedCents ?? null}::bigint, ${feeReturn?.evidence ?? null})
+        ON CONFLICT (tenant_id, receipt_id, economic_id) DO NOTHING
+      `;
+    }
     if (instruction) {
       await tx.$executeRaw`
         INSERT INTO vehicle_margin_return_requests (tenant_id, receipt_id, economic_id, channel, amount_cents, evidence, requested_at)
@@ -132,17 +228,23 @@ export async function recordVehicleMarginReversalInTx(tx: Prisma.TransactionClie
       `;
     }
   }
-  const disputeId = decision.kind === "adjust" ? decision.resolvedDisputeId : decision.disputeId;
-  if (disputeId) {
+  if (decision.kind === "reserve" || decision.kind === "release" || (decision.kind === "adjust" && decision.resolvedDisputeId)) {
     const phase = decision.kind === "reserve" ? "open" : decision.kind === "release" ? "won" : "lost";
     await tx.$executeRaw`
       INSERT INTO vehicle_margin_dispute_events (tenant_id, origin_entry_id, provider_dispute_id, phase,
-        reserved_margin_cents, company_fee_cents, observed_at)
-      VALUES (${tenantId}::uuid, ${origin.id}::uuid, ${disputeId}, ${phase},
+        reserved_margin_cents, company_fee_cents, observed_at, details)
+      VALUES (${tenantId}::uuid, ${disputeOriginId}::uuid, ${disputeId}, ${phase},
         ${decision.kind === "reserve" ? decision.marginCents : 0}::bigint,
-        ${decision.kind === "adjust" ? decision.separateCompanyFeeCents : 0}::bigint, ${occurredAt})
+        ${decision.kind === "adjust" ? decision.separateCompanyFeeCents : 0}::bigint, ${occurredAt},
+        ${lossFact ? JSON.stringify(lossFact) : null}::jsonb)
       ON CONFLICT (tenant_id, origin_entry_id, provider_dispute_id, phase) DO NOTHING
     `;
+    if (decision.kind === "reserve" && pending) {
+      const { postingMonth, ...loss } = pending.details;
+      return recordVehicleMarginReversalInTx(tx, { ...input, occurredAt: pending.observedAt, postingMonth,
+        request: { ...loss, kind: "dispute_lost", disputeId: decision.disputeId,
+          ...(earlyProof ? { feeReturn: earlyProof.details } : {}) } });
+    }
   }
   return decision.kind;
 }
@@ -154,7 +256,8 @@ export function createVehicleMarginReturnStore(db: PrismaClient): VehicleMarginR
         amountCents: bigint; state: "ready" | "dispatching" | "uncertain";
       })[]>`
         SELECT q.tenant_id AS "tenantId", q.receipt_id AS "receiptId", q.economic_id AS "economicId",
-               q.amount_cents AS "amountCents", q.channel, q.evidence, q.dispatch_state AS state,
+               q.amount_cents - COALESCE(q.provider_returned_cents, 0) AS "amountCents", q.channel,
+               COALESCE(q.return_evidence, q.evidence) AS evidence, q.dispatch_state AS state,
                binding.account_id AS "accountId", a.environment, fee.provider_fee_id AS "providerFeeId"
         FROM vehicle_margin_return_requests q
         JOIN impound_payment_receipts r ON r.tenant_id = q.tenant_id AND r.id = q.receipt_id AND r.provider = 'stripe'

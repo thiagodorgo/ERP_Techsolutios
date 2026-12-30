@@ -12,6 +12,7 @@ const migrations = [
   "20270113000200_vehicle_direct_charge",
   "20270113000300_vehicle_connect_notice",
   "20270113000400_vehicle_margin_reversal",
+  "20270113000500_vehicle_margin_dispute_completion",
 ];
 
 const tablesAdded = [
@@ -19,6 +20,7 @@ const tablesAdded = [
   ["vehicle_direct_charge_attempts", "vehicle_direct_charge_outbox"],
   ["vehicle_connect_notice_cursors", "vehicle_connect_notice_inbox", "vehicle_margin_fee_evidence"],
   ["vehicle_margin_dispute_events", "vehicle_margin_return_requests"],
+  [],
 ];
 
 async function readMigration(name: string) {

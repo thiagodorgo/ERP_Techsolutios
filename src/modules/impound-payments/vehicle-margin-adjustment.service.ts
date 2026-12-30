@@ -2,13 +2,18 @@ import type { VehicleConnectMethod } from "./vehicle-connect.service.js";
 
 type MarginOrigin = Readonly<{ serviceCents: number; marginCents: number }>;
 
-type FeeReturnEvidence = { feeAlreadyReturnedCents: number; evidence: string };
+export type FeeReturnEvidence = { feeAlreadyReturnedCents: number; evidence: string };
 
 export type VehicleMarginReversal =
   | { kind: "refund"; movementId: string; returnedServiceCents: number; route: "provider" | "external"; externalProof?: string; feeReturn?: FeeReturnEvidence }
   | { kind: "dispute_open"; disputeId: string }
   | { kind: "dispute_won"; disputeId: string }
-  | { kind: "dispute_lost"; disputeId: string; movementId: string; returnedServiceCents: number; unrecoverableFeeCents: number; feeReturn?: FeeReturnEvidence };
+  | VehicleDisputeLoss;
+
+export type VehicleDisputeLoss = {
+  kind: "dispute_lost"; disputeId: string; movementId: string;
+  returnedServiceCents: number; unrecoverableFeeCents: number; feeReturn?: FeeReturnEvidence;
+};
 
 export function acceptsVehicleRefundRoute(method: VehicleConnectMethod, request: VehicleMarginReversal) {
   if (request.kind !== "refund") return true;
@@ -48,10 +53,6 @@ export function decideVehicleMarginAdjustment(origin: MarginOrigin, prior: Prior
   if (!request.movementId.trim()) return { kind: "review" } as const;
   const alreadyApplied = prior.appliedMovementIds.has(request.movementId);
   if (alreadyApplied && request.kind === "refund") return { kind: "replay" } as const;
-  if (request.kind === "dispute_lost" && prior.openDisputeId !== request.disputeId) {
-    return alreadyApplied ? { kind: "replay" } as const : { kind: "review" } as const;
-  }
-
   requireCents(request.returnedServiceCents);
   const remainder = origin.serviceCents - prior.returnedServiceCents;
   const returnedServiceCents = alreadyApplied ? 0 : request.returnedServiceCents;
@@ -63,6 +64,9 @@ export function decideVehicleMarginAdjustment(origin: MarginOrigin, prior: Prior
   if (delta < 0 || target > origin.marginCents) return { kind: "review" } as const;
   const companyFeeCents = request.kind === "dispute_lost" ? request.unrecoverableFeeCents : 0;
   requireCents(companyFeeCents);
+  if (request.kind === "dispute_lost" && prior.openDisputeId !== request.disputeId) {
+    return { kind: "await_open", marginCents: delta } as const;
+  }
   return {
     kind: "adjust",
     economicId: request.movementId,
