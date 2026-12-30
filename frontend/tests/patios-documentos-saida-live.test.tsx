@@ -248,6 +248,10 @@ function installFetch(server: Server) {
         }
         issueSeq += 1;
         document = issuedDocument(issueMatch[1] as ImpoundDocumentType, `doc-novo-${issueSeq}`, "NOV1A00", "2026-12-20T15:00:00.000Z");
+        if (issueMatch[1] === "TRANSPORT_AUTHORIZATION") {
+          document.payload.documentFields.personalData = false;
+          document.payload.documentFields.party = { id: "transporte-da-fixture" };
+        }
         server.issued = [...(server.issued ?? []), document];
       }
       if (reply === "network-saved") throw new TypeError("rede caiu");
@@ -950,7 +954,7 @@ test("CA-2812-M02-12D/b · T-12D-01 e T-12D-03 emite com a sessão mínima e rei
     assert.deepEqual(toImpoundDocumentListDto([saved]).items, [{
       documentId: saved.documentId, processId: PID, documentType: "TRANSPORT_AUTHORIZATION",
       documentTypeLabel: "Autorização de Transporte", title: "Autorização de Transporte", version: 1,
-      issuedAt: saved.issuedAt.toISOString(), payload: null,
+      issuedAt: saved.issuedAt.toISOString(), withPersonalData: false, payload: null,
     }]);
 
     await press(byAria(view.container, "Fechar documento"), "Fechar após emitir");

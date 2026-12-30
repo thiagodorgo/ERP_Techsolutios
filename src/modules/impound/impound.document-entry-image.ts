@@ -3,7 +3,7 @@ import { USER_TERM_IDENTITY_ENTITY_TYPE } from "../attachments/attachment.types.
 import { ENTRY_INSPECTION_LOGO_RETENTION } from "../attachments/attachment.repository.js";
 import { resolveStoredAttachmentDownload, type AttachmentDownload } from "../attachments/attachment.storage.js";
 import { resolveChecklistAttachmentDownload } from "../checklists/checklist-attachment.storage.js";
-import type { ChecklistRepository } from "../checklists/checklist.repository.js";
+import type { ChecklistRepository, RepositoryRunDetails } from "../checklists/checklist.repository.js";
 import type { ImpoundChecklistLinkRepository } from "./impound.checklist-link.repository.js";
 import type { InspectionPhotoAttachment } from "./impound.intake.types.js";
 import type { ImpoundProcessDocument } from "./impound.document.types.js";
@@ -70,16 +70,35 @@ export async function readEntryDocumentImage(
 
   if (slot === "carteira") return undefined;
   const linked = await readers.links.listChecklistRunsForProcess(tenantId, processId);
-  const runs = linked.filter(({ role }) => role === "custody_yard").flatMap(({ id, currentRunId }) => currentRunId ? [id, currentRunId] : [id]);
+  const inspection = record(print.inspection);
+  const historical = inspection && !Object.hasOwn(inspection, "legacyItems") && Array.isArray(inspection.items);
+  const runs: { id: string; linkedRoot?: string }[] = [];
+  for (const link of linked.filter(({ role }) => role === "custody_yard")) {
+    runs.push({ id: link.id });
+    if (link.currentRunId && link.currentRunId !== link.id) {
+      runs.push({ id: link.currentRunId, ...(historical ? { linkedRoot: link.id } : {}) });
+    }
+  }
   const source = record(document.payload.sourceAct);
   if (typeof item?.checklistRunId === "string" && source?.kind === "INTAKE_INSPECTION_VERSION") {
     // O id vem exclusivamente do retrato que o servidor congelou antes de registrar a emissão.
-    runs.unshift(item.checklistRunId);
+    runs.unshift({ id: item.checklistRunId });
   }
-  for (const runId of new Set(runs)) {
-    const details = await readers.checklists.getRun(tenantId, runId);
-    const file = details?.attachments.find((attachment) => attachment.id === id);
-    if (file) return resolveChecklistAttachmentDownload(file);
+
+  // O retrato antigo só tem o id do anexo. Procura entre a vistoria vigente e
+  // a raiz vinculada para recuperar a assinatura mesmo após outra reabertura.
+  const loaded = new Map<string, RepositoryRunDetails | null>();
+  for (const run of runs) {
+    let runId: string | undefined = run.id;
+    const seen = new Set<string>();
+    while (runId && !seen.has(runId)) {
+      seen.add(runId);
+      if (!loaded.has(runId)) loaded.set(runId, await readers.checklists.getRun(tenantId, runId));
+      const details = loaded.get(runId);
+      const file = details?.attachments.find((attachment) => attachment.id === id);
+      if (file) return resolveChecklistAttachmentDownload(file);
+      runId = run.linkedRoot && runId !== run.linkedRoot ? details?.run.reopenedFromRunId : undefined;
+    }
   }
   return undefined;
 }

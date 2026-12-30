@@ -97,7 +97,7 @@ function toListItem(document: ImpoundProcessDocument, money: DocumentMoneyVisibi
       title: dto.title,
       version: dto.version,
       issuedAt: dto.issuedAt,
-      withPersonalData,
+      ...(scope === "collection" ? { withPersonalData } : {}),
       payload: null,
     };
   }

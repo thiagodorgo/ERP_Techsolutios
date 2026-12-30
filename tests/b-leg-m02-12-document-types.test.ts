@@ -813,6 +813,48 @@ test("T-12D-MIDIA: consulta a imagem no retrato de entrada da versão exata", as
   assert.equal(f.repo.countPrintsForTests(), 1);
 });
 
+test("T-12D-ENTRADA-MIDIA-ANTIGA: reimpressão busca a assinatura congelada da vistoria intermediária", async (t) => {
+  const { readEntryDocumentImage } = await import("../src/modules/impound/impound.document-entry-image.js");
+  const { LocalChecklistStorageProvider } = await import("../src/modules/checklists/storage/local-checklist-storage.provider.js");
+  const tenantId = randomUUID();
+  const processId = randomUUID();
+  const date = new Date("2026-12-20T14:00:00Z");
+  const signature = Buffer.from("assinatura da emissão intermediária");
+  const storageKey = `\${tenantId}/custody_yard/assinatura-v2.png`;
+  t.mock.method(LocalChecklistStorageProvider.prototype, "getObject", async ({ storageKey: key }) => {
+    assert.equal(key, storageKey);
+    return { body: signature };
+  });
+
+  const baseRun = { tenantId, templateId: "modelo", templateVersion: 1,
+    role: "custody_yard", status: "completed", startedAt: date, completedAt: date, createdAt: date, updatedAt: date } as const;
+  const findRun = new Map([
+    ["v1", { ...baseRun, id: "v1" }],
+    ["v2", { ...baseRun, id: "v2", reopenedFromRunId: "v1" }],
+    ["v3", { ...baseRun, id: "v3", reopenedFromRunId: "v2" }],
+  ]);
+  const attachment = { id: "assinatura-v2", tenantId, runId: "v2", componentId: "assinatura",
+    fileName: "assinatura-v2.png", mimeType: "image/png", fileUrl: "local://fixture",
+    metadata: { storageDriver: "local", storageKey }, createdAt: date };
+  const file = await readEntryDocumentImage({
+    id: "linha", documentId: "termo-antigo", documentType: "ENTRY_INSPECTION_TERM", version: 1,
+    title: "Termo de vistoria de entrada", tenantId, processId, issuedAt: date,
+    payload: { documentFields: { print: { inspection: { items: [] },
+      signatures: [{}, { attachmentId: attachment.id }] } } },
+  }, "assinatura-1", {
+    attachments: { findById: async () => undefined },
+    inspectionPhotos: { getInspectionPhotoAttachment: async () => undefined },
+    links: { listChecklistRunsForProcess: async () => [{ ...baseRun, id: "v1", currentRunId: "v3" }] },
+    checklists: { getRun: async (tenant, id) => {
+      assert.equal(tenant, tenantId);
+      const run = findRun.get(id);
+      return run ? { run, answers: [], attachments: id === "v2" ? [attachment] : [], markers: [], acknowledgements: [] } : null;
+    } },
+  });
+  assert.deepEqual(file?.body, signature);
+  assert.equal(file?.mimeType, "image/png");
+});
+
 test("T-12D-RETEM: assinatura e carteira no retrato sobrevivem à tentativa de excluir os anexos", async () => {
   const f = await fixture();
   const { getMemoryAttachmentRepositoryForTests } = await import("../src/modules/attachments/attachment.service.js");
