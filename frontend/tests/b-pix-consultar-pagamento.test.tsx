@@ -168,6 +168,12 @@ test("[M03-06c] resposta perdida relê a cobrança e não afirma que nada mudou"
   try {
     await press(button(view.container, /Consultar pagamento/), "Consultar pagamento");
     assert.doesNotMatch(text(view.container), /Nada foi alterado/);
+    assert.match(text(view.container), /A cobrança aparece como liquidada na última leitura do sistema/);
+    const time = all(view.container, (el) => el.localName === "time")[0];
+    assert.ok(time);
+    const timestamp = propsOf(time).dateTime;
+    assert.ok(typeof timestamp === "string", "o aviso informa quando a situação foi lida");
+    assert.ok(Number.isFinite(Date.parse(timestamp)));
     assert.match(text(view.container), /A resposta da consulta não chegou/);
     const postIndex = requests.findIndex((entry) => entry.method === "POST");
     assert.notEqual(postIndex, -1);

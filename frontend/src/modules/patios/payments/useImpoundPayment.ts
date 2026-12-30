@@ -11,6 +11,7 @@ type PaymentState = {
   readonly history: readonly ImpoundPayment[];
   readonly loading: boolean;
   readonly loaded: boolean;
+  readonly readAt: string | null;
   readonly error: ImpoundPaymentReadError | null;
 };
 
@@ -18,7 +19,7 @@ type ConsultOutcome = RequeryOutcome | "unavailable" | "access_denied" | "unknow
 export type PaymentRequery = { readonly busy: boolean; readonly outcome: ConsultOutcome | null; readonly paymentId?: string };
 const IDLE_REQUERY: PaymentRequery = { busy: false, outcome: null };
 
-const INITIAL_STATE: PaymentState = { payment: null, history: [], loading: false, loaded: false, error: null };
+const INITIAL_STATE: PaymentState = { payment: null, history: [], loading: false, loaded: false, readAt: null, error: null };
 
 export function impoundPaymentReadError(error: unknown): ImpoundPaymentReadError {
   if (error instanceof ApiError && error.status === 403) {
@@ -66,7 +67,7 @@ export function useImpoundPayment(processId: string, enabled: boolean) {
         getImpoundPaymentHistory(context, processId),
       ]);
       commit(requestId, () => {
-        setState({ payment, history, loading: false, loaded: true, error: null });
+        setState({ payment, history, loading: false, loaded: true, readAt: new Date().toISOString(), error: null });
         onRead?.(payment, history);
       });
     } catch (cause) {
