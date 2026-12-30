@@ -1120,6 +1120,7 @@ mostrar que há ocorrências cujo custo ainda precisa ser conferido.
 
 `GET /api/v1/work-orders/:workOrderId/fleet-cost` usa o mesmo cálculo depois de
 autorizar a leitura da OS. A resposta traz `costCents` e `unpricedFuelCount`.
+A aba **Informações gerais** mostra o custo total. A quantidade de abastecimentos sem preço só aparece para quem pode consultar Abastecimento.
 
 ### Recebimento de pedido de compra
 

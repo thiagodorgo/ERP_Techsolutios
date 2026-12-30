@@ -10,6 +10,7 @@ import type { OperationalApproval } from "../../approval.types";
 import { getWorkOrderChecklistLinkKey, getWorkOrderChecklistRoleLabel, getWorkOrderChecklistSourceLabel, workOrderYardLabel } from "../../work-orders.adapter";
 import { WorkOrderYardAction } from "../ChangeWorkOrderYardModal";
 import { WorkOrderChecklistsPanel, useWorkOrderChecklistsAppearance } from "../WorkOrderChecklistsPanel";
+import { WorkOrderFleetCost } from "../WorkOrderFleetCost";
 import { WorkOrderRegistryLinksCard } from "../WorkOrderRegistryLinksCard";
 import type { WorkOrderDetail, WorkOrderEvent, WorkOrderPriority, WorkOrderStatus, WorkOrdersApiContext } from "../../work-orders.types";
 
@@ -189,6 +190,10 @@ export function GeneralInfoTab({
 
         {/* C2: cadastros vinculados (cliente/viatura/equipe/serviço) */}
         <WorkOrderRegistryLinksCard workOrder={workOrder} />
+        {permissions?.includes("work_orders:read") ? (
+          <WorkOrderFleetCost workOrderId={workOrder.id} context={context}
+            showUnpriced={permissions.includes("fuel_logs:read") && permissions.includes("screen:fleet.fuel")} />
+        ) : null}
 
         {/* timeline */}
         <div style={{ ...card, padding: 20 }}>
