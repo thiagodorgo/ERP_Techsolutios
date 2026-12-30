@@ -36,10 +36,9 @@ export function AppShell() {
   // Paleta de comandos (Ctrl+K / ⌘K) — destinos filtrados pela permissão do papel.
   const { open: paletteOpen, openPalette, closePalette } = useCommandPalette();
 
-  const paletteKey = JSON.stringify([
-    sessionKey, location.pathname, [...permissions].sort(), menu.loading,
-    (menu.items ?? []).map(({ path, status }) => [path, status]),
-  ]);
+  // A busca recomeça na troca de pessoa, organização, permissão da sessão ou endereço. O menu que chega com ela aberta
+  // só troca os destinos e as fontes: o que a pessoa já digitou fica.
+  const paletteKey = JSON.stringify([sessionKey, location.pathname]);
   // B-GRUPO-GESTOR-1b (Emenda 1b §2.3) — o Painel do grupo só entra no menu com 2 ou mais pátios no /group-panel/scope.
   // Mesmo molde do `approvalContext`: sem `financial_entries:read` na organização ativa, nem lê. O servidor é a autoridade.
   const groupPanelContext = useMemo(() => {
