@@ -964,11 +964,6 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /purchase-quotes/:quoteId/share/revoke",
   ]),
   ...area({
-    area: "compras", class: "SEPARA", owner: null,
-    reach: ["purchase_orders:receive", "screen:fleet.purchase-orders"],
-    evidence: "tests/b-frota-compras-db.test.ts",
-  }, ["POST /purchase-orders/:purchaseOrderId/receive"]),
-  ...area({
     area: "prestadores", class: "SEPARA", owner: null,
     reach: ["suppliers:create", "suppliers:read", "suppliers:update"],
     evidence: "tests/leg-m09-03-supplier-access-db.test.ts",

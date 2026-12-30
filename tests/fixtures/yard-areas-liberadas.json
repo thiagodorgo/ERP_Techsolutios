@@ -219,6 +219,7 @@
   "POST /financial-yard-stamps/batches/:batchId/exclude",
   "POST /financial-yard-stamps/batches/:batchId/undo",
   "POST /fines",
+  "POST /fiscal/cte-sequences",
   "POST /fuel-logs",
   "POST /geographic-codes",
   "POST /holidays",
