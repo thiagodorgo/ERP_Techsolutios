@@ -1324,6 +1324,7 @@ Na rota existente `POST /fuel-logs/:id/payable`, valor e favorecido vêm do abas
 | Operação | Status e reason | Condição |
 |---|---|---|
 | `PATCH /users/:userId` e `PUT /users/:userId/access-scope` | `409 last_org_wide_admin` | A alteração retiraria o último administrador ativo com alcance de empresa inteira. |
+| `PATCH /users/:userId` e `PUT /users/:userId/access-scope` | `503 user_edit_busy` | Contenção transitória no banco. A resposta inclui `Retry-After: 2` e orienta tentar de novo. |
 | `POST /users` e `POST /users/access-grants` | `422 scope_type_not_allowed` | Alcance na criação diferente de empresa inteira, filial, pátio ou grupo de pátios (equipe e autoridade ficam para a edição). |
 | `POST /users` e `POST /users/access-grants` | `422 scope_not_available` | Pátio ou filial indicada não disponível na organização. |
 | `POST /users` e `POST /users/access-grants` | `422 cpf_required` / `422 cpf_invalid` | CPF ausente ou inválido. |

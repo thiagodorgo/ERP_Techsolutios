@@ -337,7 +337,7 @@ export function createUsersRouter(
       response.status(200).json({
         data: user,
       });
-    }),
+    }, { databaseBusyReason: "user_edit_busy" }),
   );
 
   // B-USERS-CONCESSAO-PAINEL — conceder / retirar SÓ a "Visão da organização". O corpo é IGNORADO por inteiro (nenhum papel,
@@ -515,7 +515,7 @@ export function createUsersRouter(
       response.status(200).json({
         data: { userId, scopes: rows.map(toUserAccessScopeEntry) },
       });
-    }),
+    }, { databaseBusyReason: "user_edit_busy" }),
   );
 
   // B-USUARIOS-POR-PATIO F2 — seletor enxuto de pessoas (Nova OS, Equipes, Multas, Remunerações e avisos): só id, nome,

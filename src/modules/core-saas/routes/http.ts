@@ -1,5 +1,6 @@
 import type { Request, RequestHandler, Response } from "express";
 
+import { isTransientDbError } from "../../../database/transient-db-error.js";
 import { createLogger } from "../../../infra/logging/logger.js";
 import { classifyPublicError, publicText } from "../../../infra/logging/public-error.js";
 import { CoreSaasError } from "../types/core-saas.types.js";
@@ -24,17 +25,20 @@ export function handleRoute(handler: RouteHandler): RequestHandler {
   };
 }
 
-export function handleAsyncRoute(handler: AsyncRouteHandler): RequestHandler {
+export function handleAsyncRoute(
+  handler: AsyncRouteHandler,
+  options: { readonly databaseBusyReason?: string } = {},
+): RequestHandler {
   return async (request, response) => {
     try {
       await handler(request, response);
     } catch (error) {
-      sendRouteError(response, error);
+      sendRouteError(response, error, options.databaseBusyReason);
     }
   };
 }
 
-export function sendRouteError(response: Response, error: unknown): void {
+export function sendRouteError(response: Response, error: unknown, databaseBusyReason?: string): void {
   if (error instanceof CoreSaasError) {
     response.status(error.statusCode).json({
       error: {
@@ -60,7 +64,6 @@ export function sendRouteError(response: Response, error: unknown): void {
     return;
   }
 
-  const errorClass = classifyPublicError(error);
   const request = (response as { req?: Partial<Pick<Request, "method" | "originalUrl" | "url">> }).req;
   const url = request?.originalUrl ?? request?.url;
   const where = {
@@ -68,6 +71,20 @@ export function sendRouteError(response: Response, error: unknown): void {
     ...(typeof url === "string" ? { path: url.split("?")[0] } : {}),
   };
 
+  if (databaseBusyReason && isTransientDbError(error)) {
+    logger.warn({ err: error, ...where }, "route error: database contention");
+    response.setHeader("Retry-After", "2");
+    response.status(503).json({
+      error: {
+        code: "SERVICE_UNAVAILABLE",
+        reason: databaseBusyReason,
+        message: "O sistema está ocupado. Tente de novo em instantes.",
+      },
+    });
+    return;
+  }
+
+  const errorClass = classifyPublicError(error);
   if (errorClass === "infra_down") {
     logger.error({ err: error, ...where }, "route error: infrastructure down");
     response.status(INFRA_DOWN_STATUS).json({
