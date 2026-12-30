@@ -55,6 +55,7 @@ let searchStatus = 200;
 let searchRequested: (() => void) | undefined;
 const calls: URLSearchParams[] = [];
 const spotCalls: string[] = [];
+let spotOptionsStatus = 200;
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 globalThis.fetch = (async (input: RequestInfo | URL) => {
   const url = new URL(`http://x${String(input).replace(/^.*\/api\/v1/, "")}`);
@@ -72,6 +73,9 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
   }
   if (url.pathname === "/impound-processes/spot-options") {
     spotCalls.push(url.search);
+    if (spotOptionsStatus === 403 || (spotOptionsStatus === 404 && url.search)) {
+      return json(spotOptionsStatus, { error: { code: "IMPOUND", reason: "unavailable", message: "technical message" } });
+    }
     return json(200, { data: { yards: [{ id: YARD, name: "Pátio Central" }], spots: url.search ? [{ id: "vaga-1", code: "A-01", vehicleClass: "CAR", covered: true }] : [] } });
   }
   if (url.pathname === "/yards") return json(200, { items: [{ id: YARD, name: "Pátio Central", active: true, createdAt: "2026-01-01T00:00:00.000Z" }], pagination: { limit: 100, offset: 0, total: 1 } });
@@ -292,5 +296,32 @@ test("F0b: o seletor de vagas usa apenas as opções de alocação do pátio", a
   } finally {
     await act(async () => root.unmount());
     dom.doc.body.removeChild(container);
+  }
+});
+
+test("F0b: o seletor distingue falta de permissão e pátio indisponível", async () => {
+  for (const [status, message] of [
+    [403, /Seu perfil não permite escolher vagas/],
+    [404, /Este pátio não está disponível para escolher vagas/],
+  ] as const) {
+    spotOptionsStatus = status;
+    const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+    const root = createRoot(container as unknown as Element);
+    try {
+      await act(async () => root.render(h(SpotPickerModal, {
+        processId: row.id, mode: "allocate", currentYardId: YARD,
+        context: { tenantId: "org-1", permissions: ["impound:allocate"] },
+        onClose() {}, onDone() {},
+      })));
+      await settle();
+      assert.match(text(dom.doc.body), message);
+      assert.doesNotMatch(text(dom.doc.body), /technical message|Tentar de novo/);
+      const submit = elements(dom.doc.body, (el) => el.localName === "button" && el.getAttribute("type") === "submit")[0];
+      assert.ok(submit?.hasAttribute("disabled"));
+    } finally {
+      await act(async () => root.unmount());
+      dom.doc.body.removeChild(container);
+      spotOptionsStatus = 200;
+    }
   }
 });

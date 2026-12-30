@@ -37,8 +37,8 @@ export function SpotPickerSelectors({
   readonly spotsError: string | null;
   readonly onYardChange: (yardId: string) => void;
   readonly onSpotChange: (spotId: string) => void;
-  readonly onRetryYards: () => void;
-  readonly onRetrySpots: () => void;
+  readonly onRetryYards?: () => void;
+  readonly onRetrySpots?: () => void;
 }) {
   return (
     <>
@@ -61,9 +61,11 @@ export function SpotPickerSelectors({
         <div role="alert">
           <Alert title="Não foi possível carregar os pátios" tone="warning">
             {yardsError}{" "}
-            <Button type="button" size="sm" variant="secondary" onClick={onRetryYards}>
-              Tentar de novo
-            </Button>
+            {onRetryYards ? (
+              <Button type="button" size="sm" variant="secondary" onClick={onRetryYards}>
+                Tentar de novo
+              </Button>
+            ) : null}
           </Alert>
         </div>
       ) : null}
@@ -88,14 +90,28 @@ export function SpotPickerSelectors({
         <div role="alert">
           <Alert title="Não foi possível carregar as vagas" tone="warning">
             {spotsError}{" "}
-            <Button type="button" size="sm" variant="secondary" onClick={onRetrySpots}>
-              Tentar de novo
-            </Button>
+            {onRetrySpots ? (
+              <Button type="button" size="sm" variant="secondary" onClick={onRetrySpots}>
+                Tentar de novo
+              </Button>
+            ) : null}
           </Alert>
         </div>
       ) : null}
     </>
   );
+}
+
+type OptionsError = { readonly message: string; readonly retryable: boolean };
+
+function optionsError(error: unknown, retryMessage: string): OptionsError {
+  if (error instanceof ApiError && error.status === 403) {
+    return { message: "Seu perfil não permite escolher vagas.", retryable: false };
+  }
+  if (error instanceof ApiError && error.status === 404) {
+    return { message: "Este pátio não está disponível para escolher vagas.", retryable: false };
+  }
+  return { message: retryMessage, retryable: true };
 }
 
 export function SpotPickerModal({
@@ -122,8 +138,8 @@ export function SpotPickerModal({
   const [spotId, setSpotId] = useState("");
   const [loadingYards, setLoadingYards] = useState(true);
   const [loadingSpots, setLoadingSpots] = useState(false);
-  const [yardsError, setYardsError] = useState<string | null>(null);
-  const [spotsError, setSpotsError] = useState<string | null>(null);
+  const [yardsError, setYardsError] = useState<OptionsError | null>(null);
+  const [spotsError, setSpotsError] = useState<OptionsError | null>(null);
   const [yardsReload, setYardsReload] = useState(0);
   const [spotsReload, setSpotsReload] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -140,10 +156,10 @@ export function SpotPickerModal({
         setYards(available);
         if (currentYardId) setYardId(available[0]?.id ?? "");
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (!active) return;
         setYards([]);
-        setYardsError("Tente novamente para consultar os pátios disponíveis.");
+        setYardsError(optionsError(error, "Tente novamente para consultar os pátios disponíveis."));
       })
       .finally(() => {
         if (active) setLoadingYards(false);
@@ -167,12 +183,14 @@ export function SpotPickerModal({
       .then((data) => {
         if (!active) return;
         // Só vagas LIVRES são destino válido (a vaga de origem não aparece).
-        setSpots(data.spots.filter((spot) => spot.id !== fromSpotId));
+        const available = data.spots.filter((spot) => spot.id !== fromSpotId);
+        setSpots(available);
+        setSpotId((selected) => available.some((spot) => spot.id === selected) ? selected : "");
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (!active) return;
         setSpots([]);
-        setSpotsError("Tente novamente para consultar as vagas livres.");
+        setSpotsError(optionsError(error, "Tente novamente para consultar as vagas livres."));
       })
       .finally(() => {
         if (active) setLoadingSpots(false);
@@ -185,7 +203,8 @@ export function SpotPickerModal({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
-    if (!spotId) {
+    if (saving || loadingYards || loadingSpots || yardsError || spotsError) return;
+    if (!spots.some((spot) => spot.id === spotId)) {
       setError("Selecione a vaga de destino.");
       return;
     }
@@ -228,8 +247,8 @@ export function SpotPickerModal({
             spotId={spotId}
             loadingYards={loadingYards}
             loadingSpots={loadingSpots}
-            yardsError={yardsError}
-            spotsError={spotsError}
+            yardsError={yardsError?.message ?? null}
+            spotsError={spotsError?.message ?? null}
             onYardChange={(nextYardId) => {
               // Já no mesmo quadro: sem vagas antigas e sem "Nenhuma vaga livre" antes de a consulta começar.
               setYardId(nextYardId);
@@ -239,8 +258,8 @@ export function SpotPickerModal({
               setLoadingSpots(Boolean(nextYardId));
             }}
             onSpotChange={setSpotId}
-            onRetryYards={() => setYardsReload((value) => value + 1)}
-            onRetrySpots={() => setSpotsReload((value) => value + 1)}
+            onRetryYards={yardsError?.retryable ? () => setYardsReload((value) => value + 1) : undefined}
+            onRetrySpots={spotsError?.retryable ? () => setSpotsReload((value) => value + 1) : undefined}
           />
         </div>
 
@@ -255,7 +274,7 @@ export function SpotPickerModal({
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>
-          <Button type="submit" disabled={saving || !spotId}>
+          <Button type="submit" disabled={saving || loadingYards || loadingSpots || Boolean(yardsError || spotsError) || !spotId}>
             {saving ? "Salvando…" : mode === "move" ? "Mover" : "Alocar"}
           </Button>
         </footer>
@@ -272,6 +291,8 @@ export function messageFor(err: unknown): string {
     if (err.reason === "yard_transfer_in_transit") return YARD_TRANSFER_IN_TRANSIT_MESSAGE;
     if (err.reason === "process_already_parked") return "Este veículo já ocupa uma vaga. Confira a vaga na ficha antes de movê-lo.";
     if (err.reason === "process_left_yard") return "O veículo já saiu do pátio e não ocupa vaga. Atualize a tela.";
+    if (err.status === 403) return "Seu perfil não permite escolher vagas.";
+    if (err.status === 404) return "O veículo ou a vaga não está mais disponível. Volte à ficha e atualize a consulta.";
     if (err.status === 409) return "A vaga não está mais livre ou o processo já está estacionado. Recarregue e tente novamente.";
     if (err.status === 422) return "Movimentação não permitida para o estado atual do processo.";
     return err.safeMessage;
