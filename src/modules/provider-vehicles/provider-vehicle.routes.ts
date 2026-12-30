@@ -1,7 +1,7 @@
 import { Router, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { requirePermission, requireScreen } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { ProviderVehicleController, type ProviderVehicleServiceResolver } from "./provider-vehicle.controller.js";
@@ -39,6 +39,7 @@ export function createProviderVehicleRouter(
   router.post(
     "/provider-vehicles",
     requirePermission(PROVIDER_VEHICLE_PERMISSIONS.create),
+    requireScreen("screen:registry.providerVehicles"),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
     }),

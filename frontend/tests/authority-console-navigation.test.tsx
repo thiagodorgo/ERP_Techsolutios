@@ -94,3 +94,10 @@ test("G0 — as escritas de credenciais exigem o ato e a chave da tela na rota d
   }
   assert.match(router, /AUTHORITY_CREDENTIAL_SCREEN\s*=\s*"screen:registry\.authorityCredentials"/);
 });
+
+test("G0 — cadastrar reboque exige a chave de Reboques e o ato de criar", () => {
+  const router = readFileSync(new URL("../../src/modules/provider-vehicles/provider-vehicle.routes.ts", import.meta.url), "utf8");
+  const operation = router.match(/router\.post\(\s*"\/provider-vehicles",([\s\S]*?)handleAsyncRoute/)?.[1] ?? "";
+  assert.match(operation, /requirePermission\(PROVIDER_VEHICLE_PERMISSIONS\.create\)/);
+  assert.match(operation, /requireScreen\("screen:registry\.providerVehicles"\)/);
+});
