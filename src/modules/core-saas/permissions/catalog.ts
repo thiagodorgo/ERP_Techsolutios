@@ -2152,6 +2152,12 @@ const BASE_ROLE_PERMISSIONS = {
 // Mantém a concessão da tela igual à leitura efetiva do papel, inclusive para o provisionador.
 const rolePermissions: Record<Role, readonly Permission[]> = { ...BASE_ROLE_PERMISSIONS };
 const financeSubscreenKeys = Object.keys(FINANCE_SUBSCREEN_READ) as (keyof typeof FINANCE_SUBSCREEN_READ)[];
+// Provisiona as concessões persistidas para manter os acessos dos perfis padrão de cadastro.
+const registryScreenGrants = [
+  ["authority_credentials:manage", "screen:registry.authorityCredentials"],
+  ["provider_vehicles:read", "screen:registry.providerVehicles"],
+  ["provider_vehicles:create", "screen:registry.providerVehicles"],
+] as const satisfies readonly (readonly [Permission, Permission])[];
 for (const role of DEFAULT_ROLES) {
   const permissions = rolePermissions[role];
   const screens = financeSubscreenKeys.filter((screen) =>
@@ -2160,6 +2166,7 @@ for (const role of DEFAULT_ROLES) {
   rolePermissions[role] = [...new Set([
     ...permissions.filter((key) => !Object.hasOwn(FINANCE_SUBSCREEN_READ, key)),
     ...screens,
+    ...registryScreenGrants.filter(([action]) => permissions.includes(action)).map(([, screen]) => screen),
   ])];
 }
 export const ROLE_PERMISSIONS: Readonly<typeof rolePermissions> = rolePermissions;

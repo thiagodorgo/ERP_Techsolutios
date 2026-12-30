@@ -106,7 +106,7 @@ if (!connectionString) {
       roleId = (await admin.role.create({ data: { tenant_id, key: roleKey, name: roleKey, scope: "tenant" } })).id;
       const ids: string[] = [];
       // Papel da organização do teste: só chaves de operação. As de tela entrariam na conta global de outra suíte (T-P4-a).
-      for (const key of catalog[roleKey]!.filter((item) => !item.startsWith("screen:"))) ids.push((await ensurePermission(admin as never, key)).id);
+      for (const key of catalog[roleKey]!.filter((item) => !item.startsWith("screen:") || item === "screen:registry.providerVehicles")) ids.push((await ensurePermission(admin as never, key)).id);
       await admin.rolePermission.createMany({ data: ids.map((permission_id) => ({ role_id: roleId!, permission_id })), skipDuplicates: true });
     }
     await admin.userRoleAssignment.create({ data: { tenant_id, user_id: user.id, role_id: roleId } });
