@@ -110,7 +110,9 @@ function GrowthSpark({ values, color }: { readonly values: readonly number[]; re
 export function UsersKpisA(props: PanelProps & { readonly tenantHint: string }) {
   const { model } = props;
   return (
-    <div className="pat-kpi-row users-kpis pat-kpi-row--5" aria-live="polite">
+    <div className="pat-kpi-row users-kpis pat-kpi-row--5"
+      style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 7rem), 1fr))" }}
+      aria-live="polite">
       <KpiStatCard
         icon={Users}
         iconColor="var(--tela-info)"
