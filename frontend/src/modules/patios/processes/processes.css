@@ -16,6 +16,30 @@
   font-weight: normal;
 }
 
+@media (min-width: 924px) and (max-width: 1100px) {
+  .yard-exit-inspection__comparison .pat-kpi {
+    padding-inline: var(--space-8);
+  }
+
+  .yard-exit-inspection__comparison .pat-kpi__value {
+    font-size: var(--text-lg);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .dossie-ficha [data-lista="impressoes"] col:nth-child(2) {
+    width: 118px !important;
+  }
+
+  .dossie-ficha [data-lista="impressoes"] col:nth-child(3) {
+    width: 105px !important;
+  }
+}
+
+.dossie-ficha [data-exit-documents-panel] .exit-documents-detail > .ui-button {
+  justify-self: start;
+}
+
 @media (max-width: 760px) {
   .yard-exit-inspection__comparison .pat-ab-detail-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -23,12 +47,23 @@
 }
 
 @media screen {
+  .dossie-ficha [role="presentation"]:has(> [role="dialog"] [data-exit-folha="autorizacao-transporte"]) {
+    position: absolute !important;
+    background: color-mix(in srgb, var(--color-neutral-900) 50%, transparent) !important;
+  }
+
   .dossie-ficha [role="dialog"]:has([data-exit-folha="autorizacao-transporte"]) {
     min-width: min(100%, 54rem);
   }
 
   .dossie-ficha [data-exit-print-sheet]:has(> [data-exit-folha="autorizacao-transporte"]) {
-    max-width: min(100%, calc((100dvh - 10rem) * 0.707));
+    width: min(100%, 28rem, calc((100dvh - 10rem) * 0.707));
     margin-inline: auto;
+  }
+}
+
+@media screen and (max-width: 1100px) {
+  .dossie-ficha [data-exit-print-sheet]:has(> [data-exit-folha="autorizacao-transporte"]) {
+    max-width: 21rem;
   }
 }

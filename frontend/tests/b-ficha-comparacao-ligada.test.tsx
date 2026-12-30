@@ -116,6 +116,20 @@ function installFetch() {
     if (path === `${base}/release` && scenario.exitRequired) {
       return json(200, { data: { id: "rel-1", processId: PROCESS_ID, kind: "OWNER", status: "IN_PROGRESS" }, checks: [{ id: "chk-1", code: "YARD_EXIT_INSPECTION", label: "Vistoria de saída", required: true, satisfied: false }] });
     }
+    if (path === `${base}/checklist-runs`) {
+      return json(200, { items: scenario.runs ? [{
+        id: "run-e",
+        templateId: "template-vistoria",
+        role: "custody_entry",
+        relatedEntityType: "impound_process",
+        relatedEntityId: PROCESS_ID,
+        status: "completed",
+        startedAt: "2026-10-01T13:00:00.000Z",
+        reopenedFromRunId: null,
+        supersededByRunId: null,
+        currentRunId: null,
+      }] : [] });
+    }
     if (path === `${base}/yard-checklist-comparison`) {
       if (scenario.comparisonStatus !== 200) return json(scenario.comparisonStatus, { error: { code: "X", message: "interno" } });
       return json(200, {
