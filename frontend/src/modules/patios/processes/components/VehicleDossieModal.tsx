@@ -7,6 +7,7 @@ import { Link } from "react-router-dom";
 import { PrintHoldBanner, type PrintReading } from "../../../../components/patterns";
 import { Alert, Button, Card, Chip, EmptyState, Modal, Skeleton, Tabs } from "../../../../components/ui";
 import { VehicleDrawingProvider, vehicleDrawingType } from "../../../../components/vehicle-drawing";
+import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { ApiError } from "../../../../services/api/client";
@@ -25,6 +26,7 @@ import { canReadLegacyPayouts, LEGACY_PAYOUT_PERMISSIONS } from "../../../legacy
 import { LiberacaoPanel } from "../../release/components/LiberacaoPanel";
 import { LiquidacaoPanel } from "../../settlement/components/LiquidacaoPanel";
 import { NotificationsDossierSection } from "../../notifications/components/NotificationDispatchPanel";
+import { canReadProcessDossie } from "../dossie-access";
 import { deriveActiveHold, deriveReturnProcess, getVehicleLabel } from "../processes.adapter";
 import { correctInspection } from "../processes.service";
 import type {
@@ -588,9 +590,10 @@ export function VehicleDossieModal({
   readonly onHoldChange?: (processId: string | null) => void;
   readonly otherRequested?: boolean;
 }) {
-  const { can } = usePermissions();
+  const { can, permissions } = usePermissions();
+  const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const canRead = can("impound:read");
+  const canRead = canReadProcessDossie(permissions, session?.user.backendRoles);
   const canUpdate = can("impound:update");
   const canCreateCharge = can("charging:create") && can("screen:impound_charges");
   const canTransition = can("impound:transition");
