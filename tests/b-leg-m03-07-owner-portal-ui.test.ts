@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { PAYMENT_ANNOUNCEMENT, classifyPayment, paymentFailureText, shouldContinuePaymentPolling } from "../portals/owner-portal/src/payment-view-model.js";
-import type { PaymentIntent } from "../portals/owner-portal/src/api.js";
+import { followPaymentCheckout, type PaymentIntent } from "../portals/owner-portal/src/api.js";
 
 test("T-1: polling para no teto de 12 tentativas ou quando a jornada é interrompida", () => {
   assert.equal(shouldContinuePaymentPolling(0, false), true);
@@ -52,4 +52,26 @@ test("T-R1-F1/F4: referência distingue forma indisponível e início do pagamen
   assert.match(reference, /<label for="pix-code">Código Pix<\/label>/);
   assert.match(reference, /aria-label="Pátio Sul"/);
   assert.match(api, /window\.location\.assign\("\/portal\/v1\/owner\/payment-intent\/checkout"\);/);
+});
+
+test("T-R1-F4: checkout navega pelo próprio portal após o handoff sem JSON", async t => {
+  const navigations: string[] = [];
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", {
+    configurable: true, value: { location: { assign: (path: string) => navigations.push(path) } },
+  });
+  try {
+    t.mock.method(globalThis, "fetch", async (path, options) => {
+      assert.equal(path, "/portal/v1/owner/payment-intent/checkout-handoff");
+      assert.equal(options.method, "POST");
+      assert.equal(options.body, "{}");
+      return new Response(null, { status: 204 });
+    });
+    const result = await followPaymentCheckout("sessao-sintetica", new AbortController().signal);
+    assert.equal(result.kind, "ok");
+    assert.deepEqual(navigations, ["/portal/v1/owner/payment-intent/checkout"]);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "window", previous);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
 });
