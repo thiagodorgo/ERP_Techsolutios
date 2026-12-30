@@ -817,7 +817,7 @@ for (const [name, Page, path] of [["Entradas e saídas", ProcessMovementsPage, "
 
   test(`M09-06 ${name}: filtro trocado durante a preparação descarta o impresso e avisa`, async () => {
     const printing = held();
-    const page = await mount(Page, { permissions: ["reports:read"], extra: (called, _method, url) => (called === path ? (url.searchParams.get("limit") === "200" ? printing.response : report([movement("p-1", "ABC1D23")], 1)) : undefined) });
+    const page = await mount(Page, { permissions: ["reports:read", "reports:export"], extra: (called, _method, url) => (called === path ? (url.searchParams.get("limit") === "200" ? printing.response : report([movement("p-1", "ABC1D23")], 1)) : undefined) });
     try {
       await page.click("Imprimir");
       await page.fire(page.all("select").find((el) => el.getAttribute("aria-label") === "Período"), "onChange", { target: { value: "7d" } });
@@ -830,7 +830,7 @@ for (const [name, Page, path] of [["Entradas e saídas", ProcessMovementsPage, "
 
 test("M09-06 Entradas e saídas: o cabeçalho do impresso espera o nome do prestador escolhido", async () => {
   const names = held();
-  const page = await mount(ProcessMovementsPage, { permissions: ["reports:read", "suppliers:read"], path: `/?prestador=${SUP}`, extra: (path) => (path === "/suppliers" ? names.response : undefined) });
+  const page = await mount(ProcessMovementsPage, { permissions: ["reports:read", "reports:export", "suppliers:read"], path: `/?prestador=${SUP}`, extra: (path) => (path === "/suppliers" ? names.response : undefined) });
   try {
     assert.equal(button(page, "Imprimir").disabled, true);
     await names.release(list([{ id: SUP, name: "Prestador Um", isActive: true }]));
