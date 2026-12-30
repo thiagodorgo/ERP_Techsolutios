@@ -1,3 +1,6 @@
+import { parseDay, parseOtherCharges, type LegacyOtherChargesAnswer } from "./legacy-billed-period-check.validators.js";
+import { ReleaseError } from "./release.types.js";
+
 type EvidenceForSuggestion = {
   readonly signals: readonly string[];
   readonly frozenUnpaid: boolean;
@@ -35,12 +38,7 @@ export function projectReviewEvidence(hash: string | null, raw: unknown): Review
 
 export type LegacyEvidenceVerdict = "nothing_billed" | "billed_and_received" | "individual";
 
-export type LegacyBatchEvidenceItem = {
-  readonly description: string;
-  readonly quantity: string | null;
-  readonly unitAmount: string | null;
-  readonly amount: string | null;
-};
+export type LegacyBatchEvidenceItem = Pick<ReviewEvidence["items"][number], "kind" | "description" | "quantity" | "unitAmount" | "amount">;
 
 export type LegacyBatchEvidence = {
   /** As quatro fontes do antigo foram lidas até o fim para esta organização e este veículo tem resumo. */
@@ -57,28 +55,51 @@ export type LegacyBatchEvidence = {
   readonly billedThrough: string | null;
 };
 
-export function classifyLegacyEvidence(evidence: LegacyBatchEvidence): LegacyEvidenceVerdict {
-  if (!evidence.loadComplete) return "individual"; // EXACT_LOAD
-  if (evidence.signals.length === 0 && !evidence.frozenUnpaid && !evidence.openCharge
-    && evidence.items.every((item) => item.amount !== null)) return "nothing_billed";
-  if (!evidence.receivedInFull) return "individual"; // EXACT_RECEIVED
-  return "billed_and_received";
-}
-
 export function hashEvidence(current: LegacyBatchEvidence | null | undefined): string | null {
   return current?.hash ?? null;
 }
 
 export type LegacyBatchItem = { readonly processId: string; readonly evidenceHash: string };
 
+type ExactBatchOutcome = {
+  readonly verdict: Exclude<LegacyEvidenceVerdict, "individual">;
+  readonly otherCharges: LegacyOtherChargesAnswer;
+};
+
+function exactBatchOutcome(evidence: LegacyBatchEvidence): ExactBatchOutcome | null {
+  if (!evidence.loadComplete || evidence.frozenUnpaid || evidence.openCharge) return null; // EXACT_LOAD
+  try {
+    if (evidence.signals.length > 0) {
+      if (!evidence.receivedInFull) return null; // EXACT_RECEIVED
+      parseDay(evidence.billedThrough);
+      return { verdict: "billed_and_received", otherCharges: { answer: "none", newItems: [], existingChargeIds: [] } };
+    }
+    const newItems = [];
+    for (const { kind, description, amount } of evidence.items) {
+      if ((kind !== "REMOVAL" && kind !== "ADDITIONAL") || amount === null) return null; // EXACT_CHARGE_EVIDENCE
+      if (/^0{1,10}(?:\.0{1,2})?$/.test(amount)) continue;
+      newItems.push({ kind, description, amount });
+    }
+    const otherCharges = parseOtherCharges({ answer: newItems.length ? "posted" : "none", new_items: newItems });
+    return { verdict: "nothing_billed", otherCharges };
+  } catch (error) {
+    if (error instanceof ReleaseError) return null;
+    throw error;
+  }
+}
+
+export function classifyLegacyEvidence(evidence: LegacyBatchEvidence): LegacyEvidenceVerdict {
+  return exactBatchOutcome(evidence)?.verdict ?? "individual";
+}
+
 export type LegacyBatchItemDecision =
-  | { readonly accepted: true; readonly processId: string; readonly verdict: "nothing_billed" | "billed_and_received" }
+  | ({ readonly accepted: true; readonly processId: string } & ExactBatchOutcome)
   | { readonly accepted: false; readonly processId: string; readonly reason: string; readonly message: string };
 
 export function decideBatchItem(current: LegacyBatchEvidence, item: LegacyBatchItem): LegacyBatchItemDecision {
   if (hashEvidence(current) !== item.evidenceHash) return changedItem(item); // EXACT_HASH
-  const verdict = classifyLegacyEvidence(current);
-  return verdict === "individual" ? individualRefusal(item, current) : { accepted: true, processId: item.processId, verdict };
+  const outcome = exactBatchOutcome(current);
+  return outcome === null ? individualRefusal(item, current) : { accepted: true, processId: item.processId, ...outcome };
 }
 
 export function changedItem(item: LegacyBatchItem): LegacyBatchItemDecision {

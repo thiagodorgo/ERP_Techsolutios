@@ -138,7 +138,10 @@ if (!url) {
   test("lote db: nada cobrado com reboque em aberto lanca a cobranca (nenhum dia perdido)", async () => {
     const processId = await seedWithEvidence({
       signals: [], frozenUnpaid: false, openCharge: false,
-      items: [{ kind: null, description: "Reboque", quantity: "1", unitAmount: "164.00", amount: "164.00" }],
+      items: [
+        { kind: "REMOVAL", description: "Acionamento de guincho", quantity: "1", unitAmount: "164.00", amount: "164.00" },
+        { kind: "ADDITIONAL", description: "Taxa isenta", quantity: "1", unitAmount: "0.00", amount: "0.00" },
+      ],
     });
     const result = await service.batch(own.actor, { items: [{ process_id: processId, evidence_hash: HASH }], acknowledged_count: 1 });
     assert.equal(result.results[0]!.accepted, true);
@@ -149,12 +152,13 @@ if (!url) {
     const removals = (await chargesOf(processId)).filter((line) => line.kind === "REMOVAL");
     assert.equal(removals.length, 1, "reboque lançado uma vez");
     assert.equal(removals[0]!.total_amount.toString(), "164");
+    assert.equal((await chargesOf(processId)).some((line) => line.kind === "ADDITIONAL"), false);
   });
 
   test("lote db: sem charging:create o item que lancaria cobranca digitada NAO grava nada", async () => {
     const processId = await seedWithEvidence({
       signals: [], frozenUnpaid: false, openCharge: false,
-      items: [{ kind: null, description: "Reboque", quantity: "1", unitAmount: "164.00", amount: "164.00" }],
+      items: [{ kind: "REMOVAL", description: "Reboque", quantity: "1", unitAmount: "164.00", amount: "164.00" }],
     });
     // Mesma pessoa e mesmo recorte (organização inteira), mas sem a permissão de lançar cobrança nova.
     const noCreate = { ...own.actor, permissions: own.actor.permissions.filter((permission) => permission !== "charging:create") };
@@ -163,6 +167,21 @@ if (!url) {
     assert.equal(result.results[0]!.reason, "charge_permission_required");
     assert.equal((await checks(processId)).length, 0, "sem a permissão não gravou conferência");
     assert.equal((await chargesOf(processId)).length, 0, "sem a permissão não gravou cobrança");
+  });
+
+  test("CA-13 db: lote encaminha tipo sem prova à conferência individual sem gravar", async () => {
+    const processId = await seedWithEvidence({
+      signals: [], frozenUnpaid: false, openCharge: false,
+      items: [{ kind: null, description: "Reboque", quantity: "1", unitAmount: "164.00", amount: "164.00" }],
+    });
+    const result = await service.batch(own.actor, {
+      items: [{ process_id: processId, evidence_hash: HASH }],
+      acknowledged_count: 1,
+    });
+    assert.equal(result.results[0]!.accepted, false);
+    assert.equal(result.acceptedCount, 0);
+    assert.equal((await checks(processId)).length, 0);
+    assert.equal((await chargesOf(processId)).length, 0);
   });
 
   test("lote db: número do lote fica na auditoria de cada item", async () => {

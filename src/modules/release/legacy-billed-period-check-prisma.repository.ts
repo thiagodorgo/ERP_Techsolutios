@@ -1,4 +1,4 @@
-import { decideBatchItem, type LegacyBatchEvidence } from "./legacy-billed-period-evidence.js";
+import { decideBatchItem, type LegacyBatchEvidence, type LegacyBatchItemDecision } from "./legacy-billed-period-evidence.js";
 import { projectReviewEvidence } from "./legacy-billed-period-evidence.js";
 import { randomUUID } from "node:crypto";
 
@@ -636,41 +636,29 @@ async function buildBatchEvidence(
     signals: projected.signals,
     frozenUnpaid: projected.frozenUnpaid,
     openCharge: projected.openCharge,
-    items: projected.items.map((item) => ({ description: item.description, quantity: item.quantity, unitAmount: item.unitAmount, amount: item.amount })),
+    items: projected.items,
     receivedInFull,
     billedThrough: null,
   };
 }
 
-function toBatchTypedItems(items: readonly LegacyBatchEvidence["items"][number][]): LegacyTypedChargeItem[] {
-  return items.map((item) => ({
-    kind: normalizeChargeDescription(item.description) === "reboque" ? "REMOVAL" : "ADDITIONAL",
-    description: item.description,
-    amount: item.amount!, // "nada cobrado" só é dado pelo classificador quando nenhum item está sem preço
-  }));
-}
-
 function toBatchRegisterInput(
   input: LegacyBatchRegisterInput,
-  processId: string,
   evidenceHash: string,
   evidence: LegacyBatchEvidence,
-  verdict: "nothing_billed" | "billed_and_received",
+  decision: Extract<LegacyBatchItemDecision, { accepted: true }>,
   batchId: string,
 ): RegisterLegacyCheckInput {
-  const otherCharges: LegacyOtherChargesAnswer = verdict === "nothing_billed" && evidence.items.length > 0
-    ? { answer: "posted", newItems: toBatchTypedItems(evidence.items), existingChargeIds: [] }
-    : { answer: "none", newItems: [], existingChargeIds: [] };
   return {
     status: "confirmed",
-    legacyBilledThrough: verdict === "billed_and_received" ? evidence.billedThrough : null,
+    legacyBilledThrough: decision.verdict === "billed_and_received" ? evidence.billedThrough : null,
     prepaid: false,
-    otherCharges,
+    otherCharges: decision.otherCharges,
     note: null,
     expectedCheckId: null,
     evidenceHash,
     tenantId: input.tenantId,
-    processId,
+    processId: decision.processId,
     actor: input.actor,
     now: input.now,
     batchId,
@@ -695,7 +683,7 @@ async function registerBatchItemInTx(
   // G2 (permissão): "nada cobrado" com itens em aberto lança cobrança digitada — exige `charging:create` E organização
   // inteira, como no ato individual (service.canPostNewItems). Confere ANTES de qualquer escrita: sem a permissão o
   // item não grava nada.
-  const postsTypedCharges = decision.verdict === "nothing_billed" && evidence.items.length > 0; // LEGACY_BATCH_CREATE
+  const postsTypedCharges = decision.otherCharges.newItems.length > 0; // LEGACY_BATCH_CREATE
   if (postsTypedCharges && !input.canPostNewItems) {
     return {
       processId: item.processId,
@@ -704,7 +692,7 @@ async function registerBatchItemInTx(
       message: "Acesso não permitido. Lançar a cobrança em aberto deste veículo no lote exige a permissão própria e a organização inteira; confira este processo um a um.",
     };
   }
-  const registered = await registerLegacyCheckInTx(tx, toBatchRegisterInput(input, item.processId, item.evidenceHash, evidence, decision.verdict, batchId));
+  const registered = await registerLegacyCheckInTx(tx, toBatchRegisterInput(input, item.evidenceHash, evidence, decision, batchId));
   return { processId: item.processId, accepted: true, verdict: decision.verdict, checkId: registered.id, status: registered.status, legacyBilledThrough: registered.legacyBilledThrough };
 }
 

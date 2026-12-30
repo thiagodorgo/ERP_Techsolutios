@@ -31,10 +31,34 @@ test("lote: so entra o que bate — nada cobrado", () => {
   assert.equal(classifyLegacyEvidence({ ...clean, frozenUnpaid: true }), "individual");
   assert.equal(classifyLegacyEvidence({ ...clean, openCharge: true }), "individual");
   // Item "marcado e em aberto" vira cobrança; item sem preço vai para um a um.
-  const priced = { ...clean, items: [{ description: "Reboque", quantity: "1", unitAmount: "164.00", amount: "164.00" }] };
+  const priced = { ...clean, items: [{ kind: "REMOVAL" as const, description: "Reboque", quantity: "1", unitAmount: "164.00", amount: "164.00" }] };
   assert.equal(classifyLegacyEvidence(priced), "nothing_billed");
-  const unpriced = { ...clean, items: [{ description: "Sem valor", quantity: "1", unitAmount: null, amount: null }] };
+  const unpriced = { ...clean, items: [{ kind: "ADDITIONAL" as const, description: "Sem valor", quantity: "1", unitAmount: null, amount: null }] };
   assert.equal(classifyLegacyEvidence(unpriced), "individual");
+});
+
+test("CA-13: lote conserva o tipo comprovado e não lança item de valor zero", () => {
+  const items = [
+    { kind: "REMOVAL", description: "Acionamento de guincho", quantity: "1", unitAmount: "164.00", amount: "164.00" },
+    { kind: "ADDITIONAL", description: "Taxa isenta", quantity: "1", unitAmount: "0.00", amount: "0.00" },
+  ] as const;
+  const decision = decideBatchItem({
+    ...clean,
+    items,
+  }, { processId: "p-1", evidenceHash: clean.hash! });
+  assert.ok(decision.accepted);
+  assert.deepEqual(decision.otherCharges.newItems, [
+    { kind: "REMOVAL", description: "Acionamento de guincho", amount: "164.00" },
+  ]);
+});
+
+test("CA-13: lote encaminha cobrança sem tipo, diária e valor inválido à conferência individual", () => {
+  const item = { processId: "p-1", evidenceHash: clean.hash! };
+  for (const [kind, amount] of [[null, "23.00"], ["DAILY", "23.00"], ["ADDITIONAL", "-23.00"], ["ADDITIONAL", "NaN"]] as const) {
+    const items = [{ kind, amount, description: "Serviço", quantity: "1", unitAmount: amount }];
+    const decision = decideBatchItem({ ...clean, items }, item);
+    assert.equal(decision.accepted, false, `${kind}: ${amount}`);
+  }
 });
 
 test("lote: so entra o que bate — cobrado e recebido (cada condicao quebrada cai um a um)", () => {
