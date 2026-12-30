@@ -1462,6 +1462,38 @@ export async function reverseEntryInUnit(
   return { counter, restoredTitle };
 }
 
+export type PayoutCounterEntryInput = {
+  readonly tenantId: string;
+  readonly userId: string;
+  readonly entryId: string;
+  readonly accountId: string;
+  readonly amountCents: number;
+  readonly currency: string;
+  readonly occurredAt: Date;
+};
+
+/** The binding identifies the actual posted entry and its account in the same financial unit. */
+export async function recordPayoutCounterEntryInUnit(
+  ctx: FinancialUowContext,
+  input: PayoutCounterEntryInput,
+): Promise<FinancialEntry> {
+  const competencia = deriveCompetencia(input.occurredAt);
+  await ctx.assertPeriodOpenShared(competencia, periodClosedError);
+  const original = await ctx.entries.findByIdForUpdate(input.tenantId, input.entryId);
+  if (!original || original.deletedAt != null) throw entryNotFoundError();
+  if (original.reversalOf || original.titleId || original.cashSessionId || original.settlementBatchId ||
+      original.accountId !== input.accountId || original.currency !== input.currency ||
+      !Number.isSafeInteger(input.amountCents) || input.amountCents <= 0 ||
+      Math.round(original.amount * 100) !== input.amountCents) {
+    throw new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "payout_counter_mismatch",
+      "O contra-lançamento precisa corresponder ao lançamento avulso original do repasse.");
+  }
+  const previous = await ctx.entries.findActiveReversalOf(input.tenantId, input.entryId);
+  if (previous) return previous;
+  const { counter } = await reverseEntryInUnit(ctx, { ...input, competencia, withoutCashSession: true });
+  return counter;
+}
+
 function assertEntryMutable(entry: FinancialEntry): void {
   if (entry.reconciled) {
     throw new FinancialEntryError(422, "FINANCIAL_ENTRY_UNPROCESSABLE", "entry_reconciled", "A reconciled financial entry is immutable.");

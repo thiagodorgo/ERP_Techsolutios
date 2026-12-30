@@ -6,8 +6,15 @@ import type {
   PayoutDebit, PayoutDispatchCommand, PayoutDispatchLease, PayoutDispatchResult, PayoutDispatchStore,
 } from "./payout-outbox.dispatcher.js";
 
+import { recordPayoutRefundCounters, type ResolvePayoutCounterEntries } from "./payout-refund-counters.js";
+
+const leaseLostAfterCounters = Symbol("payout_dispatch_lease_lost_after_counters");
+
 export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
-  constructor(private readonly client: PrismaClient) {}
+  constructor(
+    private readonly client: PrismaClient,
+    private readonly resolveRefundCounters?: ResolvePayoutCounterEntries,
+  ) {}
 
   claim(tenantId: string, targets: readonly string[], now: Date): Promise<PayoutDispatchLease | undefined> {
     const token = randomUUID();
@@ -17,7 +24,8 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
         WITH candidate AS (
           SELECT id FROM payout_outbox_events
           WHERE tenant_id = ${tenantId}::uuid AND status = 'PENDING'
-            AND event_type IN ('hold_release', 'refund') AND target = ANY(${[...targets]}::text[])
+            AND (event_type = 'hold_release' OR (${this.resolveRefundCounters !== undefined} AND event_type = 'refund'))
+            AND target = ANY(${[...targets]}::text[])
             AND (next_attempt_at IS NULL OR next_attempt_at <= ${now})
             AND (lease_until IS NULL OR lease_until <= ${now})
           ORDER BY occurred_at, id
@@ -70,11 +78,13 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
     });
   }
 
-  private readRefund({ tenantId, aggregateId, target }: PayoutDispatchLease) {
+  private readRefund({ id, tenantId, aggregateId, target }: PayoutDispatchLease) {
     return withTenantRls(this.client, tenantId, async (tx) => {
-      const payments = await tx.$queryRaw<Array<{ charge_ref: string; refund_cents: bigint }>>`
-        SELECT p.external_charge_id AS charge_ref, (r.amount * 100)::bigint AS refund_cents
+      const payments = await tx.$queryRaw<Array<{ charge_ref: string; refund_cents: bigint; occurred_at: Date }>>`
+        SELECT p.external_charge_id AS charge_ref, (r.amount * 100)::bigint AS refund_cents, e.occurred_at
         FROM payout_refunds r
+        JOIN payout_outbox_events e ON e.tenant_id = r.tenant_id AND e.aggregate_id = r.id
+          AND e.event_type = 'refund' AND e.id = ${id}::uuid
         JOIN impound_payment_receipts p ON p.tenant_id = r.tenant_id AND p.intent_id = r.intent_id
         WHERE r.tenant_id = ${tenantId}::uuid AND r.id = ${aggregateId}::uuid AND r.status IN ('PENDING', 'PROCESSING')
           AND p.provider = ${target} AND NOT p.is_duplicate AND p.dispute_id IS NULL
@@ -110,7 +120,14 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
           part.sourceRefs.some((ref) => !ref?.trim())) ||
           rows.reduce((sum, part) => sum + part.amountCents, 0n) !== payment.refund_cents) return;
       const debits = rows.map((part) => ({ ...part, amountCents: Number(part.amountCents), heldCents: Number(part.heldCents) }));
-      return { kind: "refund", chargeRef: payment.charge_ref, refundId: aggregateId, debits } as const;
+      const bindings = await this.resolveRefundCounters?.(tx, { tenantId, refundId: aggregateId });
+      if (!bindings?.length || new Set(bindings.map((binding) => binding.entryId)).size !== bindings.length ||
+          bindings.some((binding) => !Number.isSafeInteger(binding.amountCents) || binding.amountCents <= 0) ||
+          bindings.reduce((sum, binding) => sum + BigInt(binding.amountCents), 0n) !== payment.refund_cents) return;
+      return {
+        kind: "refund", chargeRef: payment.charge_ref, refundId: aggregateId, debits,
+        counterEntries: { occurredAt: payment.occurred_at, bindings: [...bindings].sort((a, b) => a.entryId.localeCompare(b.entryId)) },
+      } as const;
     });
   }
 
@@ -121,6 +138,11 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
           SELECT id FROM payout_charges WHERE tenant_id = ${lease.tenantId}::uuid AND id = ${command.chargeId}::uuid
           FOR UPDATE
         `;
+      }
+      const postsCounters = result.status === "SENT" && command?.kind === "refund";
+      if (postsCounters) {
+        if (!command.counterEntries) throw new Error("payout_counter_binding_missing");
+        await recordPayoutRefundCounters(tx, lease.tenantId, command.counterEntries.occurredAt, command.counterEntries.bindings);
       }
       const evidence = result.status === "SENT" ? JSON.stringify(result.evidence) : null;
       const updated = await tx.$executeRaw`
@@ -133,7 +155,10 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
         WHERE tenant_id = ${lease.tenantId}::uuid AND id = ${lease.id}::uuid AND status = 'PENDING'
           AND claim_token = ${lease.token}::uuid AND lease_until > ${now}
       `;
-      if (updated !== 1) return false;
+      if (updated !== 1) {
+        if (postsCounters) throw leaseLostAfterCounters;
+        return false;
+      }
       if (result.status === "SENT" && command?.kind === "release") {
         const changed = await tx.$executeRaw`
           UPDATE payout_holds h SET remaining_amount = 0, status = 'RELEASED'
@@ -152,6 +177,9 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
         if (changed !== 1 && result.status === "SENT") throw new Error("payout_refund_state_changed");
       }
       return true;
+    }).catch((error: unknown) => {
+      if (error === leaseLostAfterCounters) return false;
+      throw error;
     });
   }
 }

@@ -180,3 +180,12 @@ test("T-12 · retomada usa 1, 5, 15 e 60 minutos e termina na oitava falha", asy
   assert.deepEqual(results.at(-1), { status: "FAILED", reason: "provider_response_unavailable" });
   assert.equal(await dispatcher.dispatchOne("org"), "EMPTY");
 });
+
+test("T-11-R2 · 429 mantém a dívida pendente até a janela informada pelo provedor", async () => {
+  const { dispatcher, port, results } = fixture(release, true);
+  port.getSplitStatus = async () => { throw { code: "provider_rate_limited", retryAfterMs: 93_000 }; };
+  assert.equal(await dispatcher.dispatchOne("org"), "PENDING");
+  assert.deepEqual(results[0], {
+    status: "PENDING", reason: "provider_rate_limited", operationRef: undefined, retryAt: new Date(start.getTime() + 93_000),
+  });
+});

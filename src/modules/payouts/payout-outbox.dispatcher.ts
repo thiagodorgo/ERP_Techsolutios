@@ -1,3 +1,4 @@
+import type { PayoutCounterEntryBinding } from "./payout-refund-counters.js";
 import type {
   RecoveryPart, SplitPaymentProviderPort, SplitRole,
 } from "../subscription-billing/providers/payment/split-payment-provider.port.js";
@@ -32,7 +33,10 @@ export type PayoutDispatchCommand =
       holdSplitRef: string; fromRecipientRef: string; toRecipientRef: string;
       heldCents: number; yardCents: number;
     }
-  | { kind: "refund"; chargeRef: string; refundId: string; debits: readonly PayoutDebit[] };
+  | {
+      kind: "refund"; chargeRef: string; refundId: string; debits: readonly PayoutDebit[];
+      counterEntries?: { occurredAt: Date; bindings: readonly PayoutCounterEntryBinding[] };
+    };
 
 type ConfirmedPart = { role: SplitRole; amountCents: number; reference: string; partKeys: readonly string[] };
 export type PayoutDispatchResult =
@@ -79,20 +83,25 @@ export class PayoutOutboxDispatcher {
 
     const command = await this.deps.store.readCommand(lease);
     let observation: Observation;
+    let retryAfterMs: number | undefined;
     try {
       observation = !command ? { status: "FAILED", reason: "dispatch_evidence_unavailable" }
         : command.kind === "release"
           ? await this.release(lease, port, command)
           : await this.refund(lease, port, command);
-    } catch {
-      observation = { status: "PENDING", reason: "provider_response_unavailable" };
+    } catch (error) {
+      if (error && typeof error === "object" && "code" in error && error.code === "provider_rate_limited") {
+        const delay = "retryAfterMs" in error ? error.retryAfterMs : undefined;
+        retryAfterMs = typeof delay === "number" && Number.isFinite(delay) && delay > 0 ? delay : 60_000;
+      }
+      observation = { status: "PENDING", reason: retryAfterMs === undefined ? "provider_response_unavailable" : "provider_rate_limited" };
     }
     const now = clock();
     const result: PayoutDispatchResult = observation.status === "SENT" ? observation :
-      observation.status === "FAILED" || lease.attempt >= OUTBOX_MAX_ATTEMPTS
+      observation.status === "FAILED" || (retryAfterMs === undefined && lease.attempt >= OUTBOX_MAX_ATTEMPTS)
         ? { status: "FAILED", reason: observation.reason }
         : { status: "PENDING", reason: observation.reason, operationRef: observation.operationRef,
-            retryAt: new Date(now.getTime() + backoffMsForAttempt(lease.attempt)) };
+            retryAt: new Date(now.getTime() + (retryAfterMs ?? backoffMsForAttempt(lease.attempt))) };
     return await this.deps.store.finish(lease, command, result, now) ? result.status : "LEASE_LOST";
   }
 
