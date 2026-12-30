@@ -59,6 +59,7 @@ export const ROTAS = [
   ["3C", "espera-legado", "/legacy-import/holds"],
   ["3D", "liberacoes", "/patios/liberacoes"],
   ["3D", "patios", "/patios/patios"],
+  ["3D", "patio-detalhe", "/patios/patios/yard-centro", { lista: false }],
   ["3D", "processos", "/patios/processos"],
   ["3D", "perfis", "/patios/perfis"],
   ["3D", "painel", "/patios/painel", { lista: false }],
@@ -187,7 +188,14 @@ function montarApi() {
       case "tags": return { data: ab.TAGS, pagination: lista(ab.TAGS).pagination };
       case "geographic-codes": return { data: ab.CITIES, pagination: lista(ab.CITIES).pagination };
       case "pois": return { data: ab.POIS, pagination: lista(ab.POIS).pagination };
+      case "yard-areas":
+        return data({ items: [{ id: "vaga-1", areaId: "area-1", code: "A-01", vehicleClass: "ANY", status: "FREE" }] });
       case "yards": {
+        if (nome === "patio-detalhe") {
+          if (caminho.endsWith("/areas")) return data({ items: [{ id: "area-1", yardId: id, kind: "BLOCK", name: "Quadra A", covered: false, vehicleClass: "ANY" }] });
+          if (caminho.endsWith("/occupancy")) return data({ summary: { total: 1, free: 1, occupied: 0, blocked: 0 }, items: [] });
+          return data(um(yards.YARDS, id));
+        }
         if (nome !== "patios") return lista(b.yards);
         if (caminho.endsWith("/areas")) return data({ items: [] });
         if (caminho.endsWith("/occupancy")) return data({ summary: { total: 0, free: 0, occupied: 0, blocked: 0 }, items: [] });

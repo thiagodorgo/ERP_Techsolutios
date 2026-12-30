@@ -1,10 +1,10 @@
-import { ArrowLeft, Pencil, Plus } from "lucide-react";
+import { ArrowLeft, Ban, Car, CircleCheck, MapPin, Pencil, Plus } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
-import { PageHeader } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, EmptyState, Skeleton } from "../../../../components/ui";
+import { DetailProp, KpiStatCard, kpiRowClass, PageHeader, StatePanel, StatePanelAction } from "../../../../components/patterns";
+import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -28,12 +28,11 @@ import { payoutRuleAccess } from "../usePayoutRules";
 import { linkLabel, useYardLinkOptions } from "../useYardLinkOptions";
 import { formatDocumentBr, formatPhoneBr, formatZipCodeBr, getYardActiveLabel, getYardActiveTone } from "../yards.adapter";
 import { getYard, getYardOccupancy, listYardAreas, listYardSpots } from "../yards.service";
-import type { YardAreaItem, YardItem, YardOccupancy, YardSpotItem } from "../yards.types";
+import type { YardAreaItem, YardItem, YardOccupancy, YardSpotItem, YardSpotStatus } from "../yards.types";
 
 const backLinkStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, color: "var(--tela-info)", fontSize: 13, fontWeight: 700, marginBottom: 14, textDecoration: "none" };
 const mutedStyle: CSSProperties = { color: "var(--text-secondary)", fontSize: "var(--text-sm)" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const summaryGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 14 };
 const rowStyle: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "10px 4px", borderBottom: "1px solid var(--border-subtle)", flexWrap: "wrap" };
 
 type AreaNode = { readonly area: YardAreaItem; readonly depth: number };
@@ -72,19 +71,20 @@ export function PatioSpotsState({
   if (loading) return <Skeleton lines={5} />;
   if (error) {
     return (
-      <div role="alert">
-        <Alert title="Não foi possível carregar as vagas" tone="warning">
-          {error}{" "}
-          <Button type="button" size="sm" variant="secondary" onClick={onRetry}>
-            Tentar de novo
-          </Button>
-        </Alert>
-      </div>
+      <StatePanel
+        embedded
+        tone="error"
+        title="Não foi possível carregar as vagas"
+        detail={error}
+        actions={<StatePanelAction label="Tentar de novo" onClick={onRetry} />}
+      />
     );
   }
   if (isEmpty) {
     return (
-      <EmptyState
+      <StatePanel
+        embedded
+        tone="empty"
         title="Nenhuma vaga cadastrada"
         detail="Cadastre a primeira vaga desta área. A situação começa como Livre; o bloqueio operacional (Livre⇄Bloqueada) é feito no botão Editar de cada vaga."
       />
@@ -153,6 +153,7 @@ export function PatioDetailPage() {
   const [spots, setSpots] = useState<YardSpotItem[]>([]);
   const [processIndex, setProcessIndex] = useState<Map<string, ProcessListItem>>(new Map());
   const [selectedAreaId, setSelectedAreaId] = useState<string | null>(null);
+  const [spotFilter, setSpotFilter] = useState<YardSpotStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
@@ -264,6 +265,7 @@ export function PatioDetailPage() {
   const links = useYardLinkOptions(context, Boolean(yardId && activeContext));
   const tree = useMemo(() => toTree(areas), [areas]);
   const selectedArea = useMemo(() => areas.find((area) => area.id === selectedAreaId) ?? null, [areas, selectedAreaId]);
+  const visibleSpots = spotFilter ? spots.filter((spot) => spot.status === spotFilter) : spots;
   const spotsView = spotsViewState({
     selectedAreaId,
     loadedAreaId: spotsAreaId,
@@ -303,7 +305,7 @@ export function PatioDetailPage() {
       ) : null}
 
       {!loading && !error && notFound ? (
-        <EmptyState title="Pátio não encontrado" detail="O pátio pode ter sido removido ou o endereço está incorreto. Volte à lista de pátios." />
+        <StatePanel tone="not-found" title="Pátio não encontrado" detail="O pátio pode ter sido removido ou o endereço está incorreto. Volte à lista de pátios." />
       ) : null}
 
       {yard ? (
@@ -326,30 +328,73 @@ export function PatioDetailPage() {
             }
           />
 
+          {occupancy ? (
+            <div className={kpiRowClass(4)} aria-label="Ocupação do pátio">
+              <KpiStatCard
+                icon={MapPin}
+                iconBg="var(--tela-info-fundo)"
+                iconColor="var(--tela-info)"
+                label="Vagas"
+                value={occupancy.summary.total}
+                onClick={selectedArea ? () => setSpotFilter(null) : undefined}
+                pressed={spotFilter === null}
+              />
+              <KpiStatCard
+                icon={CircleCheck}
+                iconBg="var(--tela-ok-fundo)"
+                iconColor="var(--tela-ok-marca)"
+                label="Livres"
+                value={occupancy.summary.free}
+                onClick={selectedArea ? () => setSpotFilter((current) => current === "FREE" ? null : "FREE") : undefined}
+                pressed={spotFilter === "FREE"}
+              />
+              <KpiStatCard
+                icon={Car}
+                iconBg="var(--tela-aviso-fundo)"
+                iconColor="var(--tela-aviso-marca)"
+                label="Ocupadas"
+                value={occupancy.summary.occupied}
+                onClick={selectedArea ? () => setSpotFilter((current) => current === "OCCUPIED" ? null : "OCCUPIED") : undefined}
+                pressed={spotFilter === "OCCUPIED"}
+              />
+              <KpiStatCard
+                icon={Ban}
+                iconBg="var(--tela-perigo-fundo)"
+                iconColor="var(--tela-perigo-marca)"
+                label="Bloqueadas"
+                value={occupancy.summary.blocked}
+                onClick={selectedArea ? () => setSpotFilter((current) => current === "BLOCKED" ? null : "BLOCKED") : undefined}
+                pressed={spotFilter === "BLOCKED"}
+              />
+            </div>
+          ) : (
+            <p style={mutedStyle}>Resumo de ocupação indisponível no momento.</p>
+          )}
+
           <Card title="Dados do pátio">
-            <div style={summaryGridStyle}>
-              <DetailStat label="CPF/CNPJ" value={yard.document ? formatDocumentBr(yard.document) : "—"} />
-              <DetailStat label="Razão social" value={yard.legalName ?? "—"} />
-              <DetailStat label="Nome fantasia" value={yard.tradeName ?? "—"} />
-              <DetailStat label="Código IBGE" value={yard.cityIbgeCode ?? "—"} />
-              <DetailStat label="Logradouro" value={yard.street ?? "—"} />
-              <DetailStat label="Número" value={yard.addressNumber ?? "—"} />
-              <DetailStat label="Complemento" value={yard.addressComplement ?? "—"} />
-              <DetailStat label="Bairro" value={yard.addressNeighborhood ?? "—"} />
-              <DetailStat label="Cidade" value={yard.addressCity ?? "—"} />
-              <DetailStat label="UF" value={yard.addressState ?? "—"} />
-              <DetailStat label="CEP" value={yard.zipCode ? formatZipCodeBr(yard.zipCode) : "—"} />
-              <DetailStat label="Telefone" value={yard.phone ? formatPhoneBr(yard.phone) : "—"} />
-              <DetailStat label="E-mail" value={yard.email ?? "—"} />
-              <DetailStat label="Responsável" value={yard.managerName ?? "—"} />
-              <DetailStat label="CPF do responsável" value={yard.managerDocument ? formatDocumentBr(yard.managerDocument) : "—"} />
-              <DetailStat label="Delegacia de referência" value={linkLabel(yard.policeStationId, links.policeStations)} />
-              <DetailStat label="Caixa (conta financeira)" value={linkLabel(yard.financialAccountId, links.financialAccounts)} />
-              <DetailStat label="Banco" value={yard.bankCode ?? "—"} />
-              <DetailStat label="Agência" value={[yard.bankAgency, yard.bankAgencyDigit].filter(Boolean).join("-") || "—"} />
-              <DetailStat label="Conta" value={[yard.bankAccount, yard.bankAccountDigit].filter(Boolean).join("-") || "—"} />
-              <DetailStat label="Tipo de conta" value={yard.bankAccountType === "CONTA_POUPANCA" ? "Conta poupança" : yard.bankAccountType === "CONTA_CORRENTE" ? "Conta corrente" : "—"} />
-              <DetailStat label="Coordenadas" value={yard.latitude != null && yard.longitude != null ? `${yard.latitude}, ${yard.longitude}` : "—"} />
+            <div className="patio-dados-grid">
+              <DetailProp label="CPF/CNPJ">{yard.document ? formatDocumentBr(yard.document) : "—"}</DetailProp>
+              <DetailProp label="Razão social">{yard.legalName ?? "—"}</DetailProp>
+              <DetailProp label="Nome fantasia">{yard.tradeName ?? "—"}</DetailProp>
+              <DetailProp label="Código IBGE">{yard.cityIbgeCode ?? "—"}</DetailProp>
+              <DetailProp label="Logradouro">{yard.street ?? "—"}</DetailProp>
+              <DetailProp label="Número">{yard.addressNumber ?? "—"}</DetailProp>
+              <DetailProp label="Complemento">{yard.addressComplement ?? "—"}</DetailProp>
+              <DetailProp label="Bairro">{yard.addressNeighborhood ?? "—"}</DetailProp>
+              <DetailProp label="Cidade">{yard.addressCity ?? "—"}</DetailProp>
+              <DetailProp label="UF">{yard.addressState ?? "—"}</DetailProp>
+              <DetailProp label="CEP">{yard.zipCode ? formatZipCodeBr(yard.zipCode) : "—"}</DetailProp>
+              <DetailProp label="Telefone">{yard.phone ? formatPhoneBr(yard.phone) : "—"}</DetailProp>
+              <DetailProp label="E-mail">{yard.email ?? "—"}</DetailProp>
+              <DetailProp label="Responsável">{yard.managerName ?? "—"}</DetailProp>
+              <DetailProp label="CPF do responsável">{yard.managerDocument ? formatDocumentBr(yard.managerDocument) : "—"}</DetailProp>
+              <DetailProp label="Delegacia de referência">{linkLabel(yard.policeStationId, links.policeStations)}</DetailProp>
+              <DetailProp label="Caixa (conta financeira)">{linkLabel(yard.financialAccountId, links.financialAccounts)}</DetailProp>
+              <DetailProp label="Banco">{yard.bankCode ?? "—"}</DetailProp>
+              <DetailProp label="Agência">{[yard.bankAgency, yard.bankAgencyDigit].filter(Boolean).join("-") || "—"}</DetailProp>
+              <DetailProp label="Conta">{[yard.bankAccount, yard.bankAccountDigit].filter(Boolean).join("-") || "—"}</DetailProp>
+              <DetailProp label="Tipo de conta">{yard.bankAccountType === "CONTA_POUPANCA" ? "Conta poupança" : yard.bankAccountType === "CONTA_CORRENTE" ? "Conta corrente" : "—"}</DetailProp>
+              <DetailProp label="Coordenadas">{yard.latitude != null && yard.longitude != null ? `${yard.latitude}, ${yard.longitude}` : "—"}</DetailProp>
             </div>
           </Card>
 
@@ -362,19 +407,6 @@ export function PatioDetailPage() {
           {payoutAccess.canReadRules ? (
             <PayoutRulePanel key={yard.id} yardId={yard.id} timezone={yard.timezone} context={context} canReadRules canManageRules={payoutAccess.canManageRules} />
           ) : null}
-
-          <Card title="Ocupação">
-            {occupancy ? (
-              <div style={summaryGridStyle}>
-                <SummaryStat label="Vagas" value={occupancy.summary.total} />
-                <SummaryStat label="Livres" value={occupancy.summary.free} tone="success" />
-                <SummaryStat label="Ocupadas" value={occupancy.summary.occupied} tone="warning" />
-                <SummaryStat label="Bloqueadas" value={occupancy.summary.blocked} tone="danger" />
-              </div>
-            ) : (
-              <p style={mutedStyle}>Resumo de ocupação indisponível no momento.</p>
-            )}
-          </Card>
 
           <Card
             title="Áreas"
@@ -389,7 +421,7 @@ export function PatioDetailPage() {
             }
           >
             {tree.length === 0 ? (
-              <EmptyState title="Nenhuma área cadastrada" detail="Cadastre a primeira área (quadra, corredor ou fileira) para organizar as vagas do pátio." />
+              <StatePanel embedded tone="empty" title="Nenhuma área cadastrada" detail="Cadastre a primeira área (quadra, corredor ou fileira) para organizar as vagas do pátio." />
             ) : (
               <div>
                 {areas.some((area) => area.duplicateTopName) ? (
@@ -459,17 +491,27 @@ export function PatioDetailPage() {
                       <span style={mutedStyle}>Use o botão Editar de cada vaga para ajustar a configuração ou bloquear/desbloquear (Livre⇄Bloqueada).</span>
                     </div>
                   ) : null}
-                  <OccupancyMap
-                    spots={spots}
-                    resolveProcess={resolveProcess}
-                    canAllocate={canAllocate}
-                    canEdit={canUpdate}
-                    onAllocate={(spot) => setSpotAction({ kind: "allocate", spot })}
-                    onMove={(spot, processId) => setSpotAction({ kind: "move", spot, processId })}
-                    onVacate={(spot, processId) => setSpotAction({ kind: "vacate", spot, processId })}
-                    onEdit={(spot) => setSpotModal({ open: true, spot })}
-                    onOpenDossie={openDossie}
-                  />
+                  {visibleSpots.length ? (
+                    <OccupancyMap
+                      spots={visibleSpots}
+                      resolveProcess={resolveProcess}
+                      canAllocate={canAllocate}
+                      canEdit={canUpdate}
+                      onAllocate={(spot) => setSpotAction({ kind: "allocate", spot })}
+                      onMove={(spot, processId) => setSpotAction({ kind: "move", spot, processId })}
+                      onVacate={(spot, processId) => setSpotAction({ kind: "vacate", spot, processId })}
+                      onEdit={(spot) => setSpotModal({ open: true, spot })}
+                      onOpenDossie={openDossie}
+                    />
+                  ) : (
+                    <StatePanel
+                      embedded
+                      tone="empty"
+                      title="Nenhuma vaga nesta situação"
+                      detail="A área selecionada não tem vagas na situação escolhida."
+                      actions={<StatePanelAction label="Mostrar todas as vagas" onClick={() => setSpotFilter(null)} />}
+                    />
+                  )}
                 </>
               </PatioSpotsState>
             </Card>
@@ -563,25 +605,6 @@ export function PatioDetailPage() {
         <VehicleDossieModal key={shownDossie} processId={shownDossie} otherRequested={shownDossie !== dossieProcessId} onHoldChange={setHeldDossie} onClose={closeDossie} />
       ) : null}
     </section>
-  );
-}
-
-function DetailStat({ label, value }: { readonly label: string; readonly value: string }) {
-  return (
-    <div style={{ background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 12, padding: 12 }}>
-      <div style={{ fontSize: 12, color: "var(--tela-texto-3)" }}>{label}</div>
-      <div style={{ fontSize: 14, fontWeight: 700, color: "var(--text-strong)", wordBreak: "break-word" }}>{value}</div>
-    </div>
-  );
-}
-
-function SummaryStat({ label, value, tone }: { readonly label: string; readonly value: number; readonly tone?: "success" | "warning" | "danger" }) {
-  const color = tone === "success" ? "var(--tela-ok-marca)" : tone === "warning" ? "var(--tela-aviso-marca)" : tone === "danger" ? "var(--tela-perigo-marca)" : "var(--text-strong)";
-  return (
-    <div style={{ background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 12, padding: 16 }}>
-      <div style={{ fontSize: 24, fontWeight: 800, color, fontVariantNumeric: "tabular-nums" }}>{value.toLocaleString("pt-BR")}</div>
-      <div style={{ fontSize: 12, color: "var(--tela-texto-3)", marginTop: 1 }}>{label}</div>
-    </div>
   );
 }
 

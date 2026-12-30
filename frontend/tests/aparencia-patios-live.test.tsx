@@ -786,6 +786,12 @@ test("o fuso aparece pelo nome (Brasília (UTC−3)) no detalhe, nunca o identif
 const SHEET = { id: "sheet-1", yardId: "yard-centro", vehicleCategory: "CARRO", createdAt: "2026-11-30T00:00:00.000Z", updatedAt: "2026-11-30T00:00:00.000Z" };
 const detailOverrides: FetchOverride[] = [
   (url, init) => {
+    if (url === "/yard-areas/area-1/spots") {
+      return json(200, { data: { items: [
+        { id: "vaga-ocupada", areaId: "area-1", code: "OC-01", vehicleClass: "ANY", status: "OCCUPIED" },
+        { id: "vaga-livre", areaId: "area-1", code: "LI-01", vehicleClass: "ANY", status: "FREE" },
+      ] } });
+    }
     if (/^\/price-tables\/yard-sheets\?yard_id=yard-centro/.test(url)) return json(200, { items: [SHEET], pagination: { limit: 20, offset: 0, total: 1 } });
     if (/^\/price-tables\/yard-sheets\/sheet-1\/items$/.test(url) && init?.method === "POST") {
       const body = JSON.parse(String(init.body));
@@ -839,6 +845,26 @@ test("detalhe: cabeçalho do padrão (título e subtítulo à esquerda, 'Editar 
     assert.match(page, /01001-000/);
     assert.match(page, /\(11\) 3000-0000/);
     assert.match(page, /529\.982\.247-25/);
+  } finally {
+    await unmount();
+  }
+});
+
+test("detalhe: os indicadores filtram as vagas da área selecionada", async () => {
+  const { container, unmount } = await mountDetail();
+  try {
+    assert.match(text(container), /OC-01/);
+    assert.match(text(container), /LI-01/);
+    const free = elements(container, (el) => el.localName === "button" && el.getAttribute("aria-label") === "Livres")[0];
+    assert.ok(free);
+    const reads = countCalls(/^GET \/yard-areas\/area-1\/spots/);
+    await press(free);
+    assert.equal(free.getAttribute("aria-pressed"), "true");
+    assert.match(text(container), /LI-01/);
+    assert.doesNotMatch(text(container), /OC-01/);
+    await press(free);
+    assert.match(text(container), /OC-01/);
+    assert.equal(countCalls(/^GET \/yard-areas\/area-1\/spots/), reads);
   } finally {
     await unmount();
   }

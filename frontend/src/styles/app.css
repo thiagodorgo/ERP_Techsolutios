@@ -11413,6 +11413,15 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 }
 .processos-chart-grid .ui-column-bars__label { min-height: 2lh; flex-shrink: 0; }
 .processos-list-tools { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-12); margin-bottom: var(--space-12); }
+.patio-dados-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 165px), 1fr));
+  gap: var(--space-12);
+}
+.patio-dados-grid .pat-ab-detail-val {
+  overflow-wrap: anywhere;
+}
+
 .processos-operacionais .graficos-tres {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
 }
