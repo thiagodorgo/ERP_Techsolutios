@@ -114,6 +114,33 @@ function signature(status: number, headers: Headers, body: string) {
   };
 }
 
+test("consulta credenciada interrompida pelo corte conserva a entrada para reenviar", async () => {
+  const fixture = world();
+  let frozen = true;
+  const options = {
+    ...fixture.options,
+    cutoverAdmission: {
+      async begin(organization: string) {
+        assert.equal(organization, tenantId);
+        return frozen ? undefined : null;
+      },
+      async complete() { throw new Error("baixa sem recibo"); },
+    },
+  };
+  await withPortal(options, async (url) => {
+    const body = JSON.stringify(requestBody);
+    const refused = await post(url, body);
+    assert.equal(refused.status, 409);
+    assert.equal(JSON.parse(refused.body).error.reason, "cutover_in_progress");
+    assert.deepEqual(fixture.logs, []);
+    assert.deepEqual(fixture.orders, []);
+    frozen = false;
+    assert.equal((await post(url, body)).status, 200);
+    assert.equal(fixture.logs.length, 1);
+    assert.deepEqual(fixture.orders, [requestBody.workOrderCode]);
+  });
+});
+
 function postDuplicatedHeader(url: string, accessKey: string): Promise<ReturnType<typeof signature>> {
   return new Promise((resolve, reject) => {
     const request = nodeRequest(url, {

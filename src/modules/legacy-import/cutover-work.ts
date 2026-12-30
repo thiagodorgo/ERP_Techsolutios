@@ -1,4 +1,4 @@
-import type { RequestHandler } from "express";
+import type { RequestHandler, Response } from "express";
 import { env } from "../../config/env.js";
 import type { CutoverAdmissionEdge } from "./cutover-admission.js";
 
@@ -38,6 +38,17 @@ export async function runCutoverWork<T>(
   return result;
 }
 
+/** Para portais que já resolveram a organização pela sua própria autenticação. */
+export function runPublicCutoverWork<T>(
+  tenantId: string, work: () => Promise<T>, port?: CutoverAdmission,
+): Promise<T> {
+  return tenantId ? runCutoverWork(tenantId, "http", work, () => true, port) : work();
+}
+
+export function sendCutoverConflict(response: Response): void {
+  response.status(409).json({ error: { code: "CONFLICT", reason: "cutover_in_progress", message: "Virada em andamento." } });
+}
+
 // Somente caminhos de leitura verificados. GET que grava ou emite URL passa pela admissão.
 const reads = new Set(["/roles", "/navigation/menu"]);
 const rollbackReadPath = /^\/legacy-import\/batches\/[^/]+\/rollback\/[^/]+\/?$/i;
@@ -72,7 +83,7 @@ export function createCutoverHttpGuard(port?: CutoverAdmission): RequestHandler 
       next();
     } catch (error) {
       if (!(error instanceof CutoverInProgress)) return next(error);
-      response.status(409).json({ error: { code: "CONFLICT", reason: error.reason, message: "Virada em andamento." } });
+      sendCutoverConflict(response);
     }
   };
 }
