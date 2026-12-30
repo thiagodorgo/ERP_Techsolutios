@@ -1,5 +1,5 @@
 import { ArrowLeft, Download, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { DenseTable } from "../../../components/dense-list";
@@ -32,22 +32,24 @@ type LoadState =
 function useFieldExpenses(category: FieldExpenseCategory | null, offset: number, itemId: string | null, order: "asc" | "desc", limit: number) {
   const { context, ready } = useFinanceApiContext();
   const [revision, setRevision] = useState(0);
-  const [state, setState] = useState<LoadState>({ kind: "loading" });
+  const query = useMemo(() => ({ context, category, offset, itemId, order, limit, revision }),
+    [context, category, offset, itemId, order, limit, revision]);
+  const [response, setResponse] = useState<{ query: typeof query; state: LoadState }>();
 
   useEffect(() => {
     if (!ready) return;
     const request = new AbortController();
-    setState({ kind: "loading" });
-    listFieldExpenses(context, { category, offset, itemId, order, limit }, request.signal)
+    listFieldExpenses(query.context, query, request.signal)
       .then(({ items, pagination }) => {
-        if (!request.signal.aborted) setState({ kind: "ready", rows: items, total: pagination.total });
+        if (!request.signal.aborted) setResponse({ query, state: { kind: "ready", rows: items, total: pagination.total } });
       })
       .catch((error: unknown) => {
-        if (!request.signal.aborted) setState({ kind: error instanceof ApiError && error.status === 403 ? "forbidden" : "error" });
+        if (!request.signal.aborted) setResponse({ query, state: { kind: error instanceof ApiError && error.status === 403 ? "forbidden" : "error" } });
       });
     return () => request.abort();
-  }, [category, context, itemId, limit, offset, order, ready, revision]);
+  }, [query, ready]);
 
+  const state: LoadState = ready && response?.query === query ? response.state : { kind: "loading" };
   return { context, state, retry: () => setRevision((value) => value + 1) };
 }
 
