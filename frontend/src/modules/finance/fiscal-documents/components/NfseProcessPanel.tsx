@@ -1,3 +1,4 @@
+import { matchesFiscalCard, type FiscalCard } from "../nfse-process-rows";
 import { Info, Receipt, Send, ShieldAlert } from "lucide-react";
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 
@@ -98,6 +99,9 @@ export function NfseProcessPanel({
   const documents = list.data?.items ?? [];
   // Antes da liberação, sem nenhuma nota, o painel mostra o vazio honesto ("Nenhuma nota ainda"), não uma lista de espera.
   const rows = useMemo(() => (released || documents.length > 0 ? buildNfseRows(lines, documents, released) : []), [lines, documents, released]);
+  const [card, setCard] = useState<FiscalCard | null>(null);
+  const activeCard = list.data && canRead && !list.forbidden ? card : null;
+  const visibleRows = rows.filter((row) => matchesFiscalCard(row.situation, activeCard));
   const counts = countRows(rows);
   const issuable = rows.filter((row) => row.issuable);
   // B-LEG-M07-02 (02c) — "N serviços com nota · R$ X de R$ Y quitados": somado no SERVIDOR; relê quando as notas mudam.
@@ -108,6 +112,12 @@ export function NfseProcessPanel({
   ).data;
 
   const [openKey, setOpenKey] = useState<string | null>(null);
+
+  function selectCard(next: FiscalCard | null) {
+    setOpenKey(null);
+    setCard(activeCard === next ? null : next);
+  }
+
   // `reissue`: a janela de "Emitir de novo" de UMA nota cancelada (EM-NFSE-F5-REEMISSAO). Nota cancelada nunca entra no
   // lote: ela só é emitida de novo por este gesto, na própria linha, uma por vez.
   const [dialog, setDialog] = useState<{ readonly chargeIds: readonly string[]; readonly reissue?: boolean } | null>(null);
@@ -349,6 +359,13 @@ export function NfseProcessPanel({
         </span>
       </div>
     );
+  } else if (activeCard && visibleRows.length === 0) {
+    body = (
+      <div className="pat-banner pat-banner--info" role="status">
+        <Info size={15} aria-hidden="true" />
+        Nenhum serviço nesta situação.
+      </div>
+    );
   } else if (rows.length === 0) {
     body = (
       <div className="pat-banner pat-banner--info" data-state="empty">
@@ -387,7 +404,7 @@ export function NfseProcessPanel({
     body = (
       <DenseTable
         columns={columns}
-        rows={rows}
+        rows={visibleRows}
         keyForRow={(row) => row.chargeId}
         sort={null}
         onSort={() => undefined}
@@ -478,14 +495,15 @@ export function NfseProcessPanel({
         {header}
       </header>
       {list.stale ? <StaleDataBanner lastUpdatedAt={list.lastUpdatedAt} onRetry={() => void refresh(false)} /> : null}
-      {ready && appearance === "B" ? (
+      {ready ? (
         <div className="pat-kpi-row pat-kpi-row--4" style={{ marginBottom: 12 }}>
-          <KpiStatCard icon={Receipt} iconColor="var(--color-status-success)" iconBg="color-mix(in srgb, var(--color-status-success) 12%, var(--surface-panel))" value={confirmed} label="Emitidas" hint="confirmadas pela prefeitura" />
-          <KpiStatCard icon={Receipt} iconColor="var(--color-status-info)" iconBg="color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))" value={inProgress} label="Em andamento" hint={(counts.STUCK ?? 0) > 0 ? `${counts.STUCK} parada(s) na prefeitura` : "na prefeitura ou na fila de envio"} />
-          <KpiStatCard icon={Send} iconColor="var(--color-status-warning)" iconBg="color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))" value={toIssue} label="A emitir" hint="serviços quitados sem nota" />
-          <KpiStatCard icon={Receipt} iconColor="var(--color-status-danger)" iconBg="color-mix(in srgb, var(--color-status-danger) 12%, var(--surface-panel))" value={counts.REJECTED ?? 0} label="Rejeitadas" hint="a prefeitura recusou" />
+          <KpiStatCard icon={Receipt} iconColor="var(--color-status-success)" iconBg="color-mix(in srgb, var(--color-status-success) 12%, var(--surface-panel))" value={confirmed} label="Emitidas" pressed={activeCard === "CONFIRMED"} onClick={() => selectCard("CONFIRMED")} hint="confirmadas pela prefeitura" />
+          <KpiStatCard icon={Receipt} iconColor="var(--color-status-info)" iconBg="color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))" value={inProgress} label="Em andamento" pressed={activeCard === "PROCESSING"} onClick={() => selectCard("PROCESSING")} hint={(counts.STUCK ?? 0) > 0 ? `${counts.STUCK} parada(s) na prefeitura` : "na prefeitura ou na fila de envio"} />
+          <KpiStatCard icon={Send} iconColor="var(--color-status-warning)" iconBg="color-mix(in srgb, var(--color-status-warning) 12%, var(--surface-panel))" value={toIssue} label="A emitir" pressed={activeCard === "TO_ISSUE"} onClick={() => selectCard("TO_ISSUE")} hint="serviços quitados sem nota" />
+          <KpiStatCard icon={Receipt} iconColor="var(--color-status-danger)" iconBg="color-mix(in srgb, var(--color-status-danger) 12%, var(--surface-panel))" value={counts.REJECTED ?? 0} label="Rejeitadas" pressed={activeCard === "REJECTED"} onClick={() => selectCard("REJECTED")} hint="a prefeitura recusou" />
         </div>
       ) : null}
+      {ready && activeCard ? <button type="button" className="pat-link" onClick={() => selectCard(null)}>Mostrar todos os serviços</button> : null}
       {ready && appearance === "C" && canIssue && issuable.length > 0 ? (
         <div style={{ border: "1px solid var(--border-subtle)", borderRadius: 12, padding: 14, marginBottom: 12 }}>
           <b style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 13.5 }}>

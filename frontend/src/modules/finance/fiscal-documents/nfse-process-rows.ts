@@ -94,3 +94,12 @@ export function countRows(rows: readonly NfseRow[]): Readonly<Partial<Record<Fis
   for (const row of rows) counts[row.situation] = (counts[row.situation] ?? 0) + 1;
   return counts;
 }
+
+export type FiscalCard = "CONFIRMED" | "PROCESSING" | "TO_ISSUE" | "REJECTED";
+
+export function matchesFiscalCard(status: FiscalSituation, card: FiscalCard | null): boolean {
+  if (card === "PROCESSING") {
+    return ["PROCESSING", "STUCK", "DRAFT", "UNKNOWN"].includes(status);
+  }
+  return card === null || status === card;
+}
