@@ -271,7 +271,7 @@ function ChecklistRuntimeContent() {
     typeof value === "object" && value !== null && "role" in value && "status" in value &&
     value.role === "responsible" && value.status === "refused");
   const photoComponents = schema?.components.filter(({ type }) => type === "single_choice" || type === "observation") ?? [];
-  const progress = schema ? calculateChecklistRuntimeProgress(schema, answers, attachments, markers) : null;
+  const progress = schema && !exit ? calculateChecklistRuntimeProgress(schema, answers, attachments, markers) : null;
 
   async function handleSave(): Promise<boolean> {
     if (!context || !run) return false;
