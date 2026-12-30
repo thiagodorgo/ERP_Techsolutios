@@ -532,6 +532,14 @@ export class ImpoundPaymentService {
     return intents.filter(row => (LIVE_INTENT_STATUSES as readonly string[]).includes(row.status)).at(-1) ?? intents.at(-1);
   }
 
+  /** Endereço Stripe utilizável: cartão numa intenção stripe vigente, com origem exata e sem credencial embutida. */
+  private usableCheckoutUrl(intent: ImpoundPaymentIntent): string | undefined {
+    if (intent.provider !== "stripe" || intent.methods.length !== 1 || intent.methods[0] !== "credit_card" || !intent.payUrl) return undefined;
+    const url = URL.canParse(intent.payUrl) ? new URL(intent.payUrl) : undefined;
+    if (!url || url.origin !== "https://checkout.stripe.com" || url.username || url.password) return undefined;
+    return url.href;
+  }
+
   async readPublicPayment(session: PublicPaymentSession, binding?: { intentId: string; method: PublicPaymentMethod }) {
     const { tenantId, processId } = session;
     if (!await this.gate.isEnabled(tenantId)) throw requeryUnavailable();
@@ -554,7 +562,7 @@ export class ImpoundPaymentService {
     return {
       ...amounts, method, status, expiresAt: intent.expiresAt.toISOString(),
       ...(payable && method === "pix" && intent.pixCopyPaste ? { pixCopyPaste: intent.pixCopyPaste } : {}),
-      checkoutAvailable: payable && method === "credit_card" && Boolean(intent.payUrl),
+      checkoutAvailable: payable && this.usableCheckoutUrl(intent) !== undefined,
       ...(status === "settled" && intent.appliedCents > 0 ? {
         paidCents: intent.paidCents,
         ...(intent.settledAt ? { paidAt: intent.settledAt.toISOString() } : {}),
@@ -568,11 +576,9 @@ export class ImpoundPaymentService {
     const checkout = await this.repository.withProcessLock(tenantId, processId, async scope => {
       const intent = await this.findCurrentPublicIntent(scope);
       if (!intent || (expectedIntentId !== undefined && intent.id !== expectedIntentId)
-        || intent.methods.length !== 1 || intent.methods[0] !== "credit_card" || intent.status !== "pending"
-        || intent.expiresAt <= this.clock() || intent.provider !== "stripe" || !intent.payUrl) return undefined;
-      const url = URL.canParse(intent.payUrl) ? new URL(intent.payUrl) : undefined;
-      if (!url || url.origin !== "https://checkout.stripe.com" || url.username || url.password) return undefined;
-      return { intentId: intent.id, url: url.href };
+        || intent.status !== "pending" || intent.expiresAt <= this.clock()) return undefined;
+      const url = this.usableCheckoutUrl(intent);
+      return url ? { intentId: intent.id, url } : undefined;
     });
     if (!checkout) throw notFound();
     return checkout;

@@ -584,6 +584,34 @@ test("T-F4 · a leitura pública só entrega Pix válido da intenção vigente",
   assert.equal("payUrl" in view, false);
 });
 
+test("T-06F · checkout usa a intenção vigente do pagador e só entrega o endereço Stripe", async () => {
+  const { service, repository, session, changePayer } = fixture({ paymentMethod: "credit_card" });
+  const intent = await service.createOrReplayPublic(session, { clientActionId: randomUUID(), method: "credit_card" });
+  const payUrl = "https://checkout.stripe.com/c/pay/checkout-fixture";
+  const checkout = { ...intent, payUrl };
+  repository.seedIntentForTests(checkout);
+  const before = repository.allIntentsForTests();
+  const outbox = repository.outboxForTests();
+  assert.deepEqual(await service.readPublicCheckout(session, intent.id), { intentId: intent.id, url: payUrl });
+  assert.deepEqual(repository.allIntentsForTests(), before);
+  assert.deepEqual(repository.outboxForTests(), outbox);
+  await assert.rejects(service.readPublicCheckout(session, randomUUID()), { statusCode: 404 });
+
+  for (const unavailable of [
+    { ...checkout, expiresAt: intent.createdAt },
+    { ...checkout, status: "cancelled" as const },
+    { ...checkout, payUrl: "https://example.invalid/checkout" },
+  ]) {
+    repository.seedIntentForTests(unavailable);
+    assert.equal((await service.readPublicPayment(session)).checkoutAvailable, false);
+    await assert.rejects(service.readPublicCheckout(session, intent.id), { statusCode: 404 });
+  }
+
+  repository.seedIntentForTests(checkout);
+  changePayer(undefined);
+  await assert.rejects(service.readPublicCheckout(session, intent.id), { statusCode: 404 });
+});
+
 test("T-R1-F2: a validade da intenção pública termina no vencimento sem mudar o livro", async () => {
   for (const method of ["pix", "credit_card"] as const) {
     const { service, repository, session, moveClock } = fixture({ paymentMethod: method });

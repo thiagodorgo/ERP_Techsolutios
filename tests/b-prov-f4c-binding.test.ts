@@ -249,6 +249,15 @@ test("J1-SEG-01 · devolver a proposta da chave preserva a anterior até confirm
   await manager.confirmWebhookKey(connectionId, replacement.confirmationId);
   assert.equal(audit.length, 1);
   assert.equal(JSON.stringify({ rows, audit }).includes(replacement.webhookKey), false);
+  const active = rows.find((row) => row.confirmation_id === replacement.confirmationId);
+  assert.ok(active);
+  active.created_at = new Date(0);
+  const beforeExpiredReplay = structuredClone({ rows, audit });
+  await assert.rejects(manager.confirmWebhookKey(connectionId, replacement.confirmationId), {
+    status: 409,
+    code: "webhook_key_confirmation_expired",
+  });
+  assert.deepEqual({ rows, audit }, beforeExpiredReplay);
   const expired = await manager.rotateWebhookKey(connectionId);
   const pending = rows.find((row) => row.confirmation_id === expired.confirmationId);
   assert.ok(pending);
