@@ -60,6 +60,9 @@ com `clientActionId`, `reasonCode` e `reasonNote` por ato.
    destino verificado pela fonte, com a decisão já registrada no ledger.
 4. `finalize-after-open` exige conciliação nova e verde da própria captura,
    todos os destinos confirmados e prova de reativação com contagem e digest iguais.
+   A conciliação da carga é anterior à abertura e não serve. Com todos os destinos confirmados,
+   `remeasureReconciliation` mede de novo e grava uma versão numerada (`<versão>#medicao-N`), sem alterar
+   a da carga. Vale sempre a última medição.
 
 Sem fontes operacionais de alçada, dreno, fatos, destino ou conciliação, a
 composição de produção responde 503 para os quatro atos.

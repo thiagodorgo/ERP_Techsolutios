@@ -47,6 +47,35 @@ O formato de cada medição está em `go-no-go.md`.
 A adulteração de qualquer hash do pacote devolve `blocked` (T-10D-02). O ensaio seco conserva a abertura bloqueada:
 a autorização (`--verify-authorization`) exige junta unânime + ordem expressa e nunca abre sozinha.
 
+### Gravação das medições
+
+`cutover.sh` mede e grava os quatro recibos. O pedido traz só o que não se mede (escopo, referência, comandos, arquivo);
+uma medida digitada nele é recusada. O recibo é um arquivo novo, fora de qualquer repositório, e a saída do comando mostra
+apenas o nome da evidência e o hash.
+
+| Recibo | Comando |
+|---|---|
+| `technical_rehearsal` | `cutover.sh --record-evidence technical_rehearsal <pedido> <recibo-novo>` |
+| `acceptance_rehearsal` | `cutover.sh --record-evidence acceptance_rehearsal <pedido> <recibo-novo> <recibo-tecnico>` |
+| `measured_restore` | `cutover.sh --record-evidence measured_restore <pedido> <recibo-novo>` |
+| `final_dry_run` | `cutover.sh --dry-run <solicitacao> --record <pacote> <aprovacao> <recibo-novo>` |
+
+- **Ensaios.** O pedido tem `scope`, `execution_ref`, `phases` e `probe`. `phases` traz um comando (lista de argumentos)
+  para cada fase: `source_frozen`, `load`, `reconciliation`, `restore`, `return_pre_open`, `return_post_open` e
+  `external_effects`. Cada comando recebe o contexto em `ERP_REHEARSAL_CONTEXT` e responde, na última linha da saída, um JSON
+  com `phase`, `status`, `execution_ref`, `organization_ref` e `identity`. O `probe` responde as medidas de volume. Resposta
+  de outra execução ou fase reprovada encerra sem recibo. O comando cronometra; não julga se cada fase fez o trabalho certo:
+  os comandos usados são conferidos pela junta.
+- **Restore.** O pedido tem `scope` e `backup_path`. `ERP_EVIDENCE_SOURCE_URL` aponta a base do ensaio e
+  `ERP_EVIDENCE_RESTORE_URL` o banco vazio `erp_restore_drill`, ambos nesta máquina. Exige `pg_restore` no PATH e usuário que
+  enxergue todas as organizações.
+- **Ensaio seco final.** Vale para o pacote aprovado cuja única falta é ele próprio, na etapa `opening`. Conta as linhas que a
+  transação gravou e as chamadas HTTP do processo; qualquer uma impede o recibo, assim como relatório diferente de `ready`.
+  **Hoje ele ainda não chega a `ready`:** o comando não lê as origens dos portões nem a trava dos escritores
+  (`write_lock_missing`), então recusa com `evidence_dry_run_blocked`.
+
+Os recibos dos ensaios e do restore não são gravados com `NODE_ENV=production` nem com banco remoto.
+
 **FALTA — ensaio integral:** as duas execuções integrais (técnica e aceite), o restore medido e o dry-run final sobre
 o lote aprovado ainda não foram executados e não são fabricados aqui. O pacote permanece `blocked`
 (`operational_rehearsal_pending`) até que o recibo privado vinculado ao snapshot registre essas três evidências e o

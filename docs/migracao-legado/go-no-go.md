@@ -67,6 +67,9 @@ Para sair de `blocked`, o selo exige em `operational_evidence`, todas do mesmo e
 | `measured_restore` | Bytes e hash da cópia, hash do arquivo restaurado igual, contagens esperadas e restauradas iguais; é o mesmo recibo da prova `restore`. |
 | `final_dry_run` | Ensaio seco depois do aceite, sem efeito externo, citando o `content_sha256` do pacote conferido. Mudou uma prova, ele deixa de valer. |
 
+Os quatro recibos são gravados por `cutover.sh` (comandos em `roteiro-corte.md`, "Gravação das medições"), que mede e
+recusa número digitado.
+
 O selo confere forma, coerência e vínculo; não sabe se alguém inventou os números. A autenticidade das medições é
 conferida pela junta no recibo privado, e a abertura segue bloqueada por fora do pacote.
 

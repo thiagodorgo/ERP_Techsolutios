@@ -14,10 +14,10 @@ export async function runRehearsal(input: RehearsalServiceInput): Promise<Rehear
   return measurement;
 }
 
-const dryPhases = [
+export const dryRehearsalPhases = [
   "source_frozen", "load", "reconciliation", "restore", "return_pre_open", "return_post_open", "external_effects",
 ] as const;
-export type DryRehearsalPhase = typeof dryPhases[number];
+export type DryRehearsalPhase = typeof dryRehearsalPhases[number];
 
 type DryRehearsalScope = {
   readonly organization_ref: string;
@@ -61,7 +61,7 @@ export async function runDryRehearsal(input: DryRehearsalInput): Promise<DryRehe
   try {
     const measurement = await measureRehearsal({
       execution_ref, now: input.now, probe: input.probe,
-      phases: dryPhases.map((phase) => async () => {
+      phases: dryRehearsalPhases.map((phase) => async () => {
         let proof: DryPhaseReceipt | undefined;
         try {
           proof = await input.executePhase(phase, scope);

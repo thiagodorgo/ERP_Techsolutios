@@ -30,7 +30,7 @@ const operationalEvidenceNames = [
 export type OperationalEvidenceName = (typeof operationalEvidenceNames)[number];
 type OperationalDigests = Record<OperationalEvidenceName, string>;
 
-type PackageScope = CutoverIdentity & { readonly organization_ref: string };
+export type PackageScope = CutoverIdentity & { readonly organization_ref: string };
 
 const scopeKeys = [
   "organization_ref", "batch_ref", "snapshot_sha256", "manifest_sha256",
@@ -110,7 +110,7 @@ function hasProductionAuthorization(value: unknown): boolean {
   return isRecord(value) && forbiddenAuthorization.some((key) => Object.hasOwn(value, key));
 }
 
-function readScope(value: unknown): PackageScope | undefined {
+export function readPackageScope(value: unknown): PackageScope | undefined {
   if (!isRecord(value)) return undefined;
   const organizationRef = safeString(value.organization_ref, OPAQUE_REF);
   if (!organizationRef || !isCutoverIdentity(value)
@@ -190,6 +190,26 @@ function measuredRestore(receipt: ProofPayload): boolean {
     canonicalJson(expected) === canonicalJson(restored);
 }
 
+const evidenceForm: Record<OperationalEvidenceName, (receipt: ProofPayload) => boolean> = {
+  technical_rehearsal: (receipt) => measuredRehearsal(receipt, "technical") && ranAfter(receipt, 0),
+  acceptance_rehearsal: (receipt) => measuredRehearsal(receipt, "acceptance") && ranAfter(receipt, 0),
+  measured_restore: measuredRestore,
+  final_dry_run: (receipt) => receipt.external_effects === 0 && ranAfter(receipt, 0) &&
+    safeString(receipt.content_sha256, SHA256) !== "",
+};
+
+/** Fecha uma medição no formato que o selo aceita. O selo ainda confere vínculo e ordem entre os recibos. */
+export function sealOperationalReceipt<T extends ProofPayload>(name: OperationalEvidenceName, scope: PackageScope, measured: T) {
+  const content = { ...measured, ...scope, status: "passed" as const };
+  if (!evidenceForm[name](content)) throw new Error("evidence_measurement_invalid");
+  return { ...content, integrity_sha256: digestOf(content) };
+}
+
+/** O recibo recebido é desta virada, está íntegro e tem a forma da medição pedida. */
+export function acceptsOperationalReceipt(name: OperationalEvidenceName, scope: PackageScope, receipt: unknown): receipt is ProofPayload {
+  return isRecord(receipt) && matchesScope(receipt, scope) && passedDigest(receipt) !== "" && evidenceForm[name](receipt);
+}
+
 /** Digest de cada medição operacional aceita; vazio para a que falta ou não confere. */
 function readOperationalEvidence(
   received: ProofPayload, scope: PackageScope | undefined, proofs: Partial<Record<ProofName, ProofPayload>>, contentSha256: string,
@@ -229,7 +249,7 @@ function readOperationalEvidence(
  * package commits to the organization without exposing its private reference. */
 export function sealCutoverPackage(input: CutoverPackageInput): CutoverPackage {
   const blockers = new Set<CutoverPackageBlocker>();
-  const scope = readScope(input.identity);
+  const scope = readPackageScope(input.identity);
   const proofs: Partial<Record<ProofName, ProofPayload>> = {};
   if (!scope) blockers.add("identity_invalid");
   const received = isRecord(input.operational_evidence) ? input.operational_evidence : {};
@@ -300,7 +320,7 @@ export function verifyCutoverPackageForScope(
   pkg: unknown, pin: unknown,
 ): CutoverPackageVerification {
   if (!isRecord(pkg) || !isRecord(pin)) return { status: "blocked" };
-  const scope = readScope(pin.identity);
+  const scope = readPackageScope(pin.identity);
   const approvedDigest = safeString(pin.integrity_sha256, SHA256);
   if (!scope || !approvedDigest || pkg.integrity_sha256 !== approvedDigest ||
       pkg.scope_sha256 !== digestOf(scope) || !Array.isArray(pkg.blocker_codes)) {
@@ -330,9 +350,9 @@ export function checkCutoverAuthorization(authorization: unknown, pin: unknown, 
 } {
   if (!isRecord(authorization)) return { status: "blocked", opening: "blocked", blockers: ["authorization_missing"] };
   const blockers: AuthorizationBlocker[] = [];
-  const receivedScope = readScope(authorization.identity);
+  const receivedScope = readPackageScope(authorization.identity);
   const expected = isRecord(pin) ? pin : {};
-  const expectedScope = readScope(expected.identity);
+  const expectedScope = readPackageScope(expected.identity);
   if (!receivedScope || !expectedScope || !matchesScope(receivedScope, expectedScope)) {
     blockers.push("authorization_scope_mismatch");
   }
