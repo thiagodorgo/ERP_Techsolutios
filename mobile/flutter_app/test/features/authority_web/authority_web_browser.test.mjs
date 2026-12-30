@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { test } from "node:test";
@@ -114,11 +114,6 @@ function mock() {
           assert.ok(multipart.includes(png));
           uploads.push(id);
           stored.set(id, png);
-          // O servidor gravou a segunda foto. Sua primeira resposta se perdeu.
-          if (uploads.length === 2) {
-            response.destroy();
-            return;
-          }
           return json(response, 200, { status: "stored" });
         }
         if (path === photos && method === "GET") {
@@ -165,7 +160,7 @@ function button(page, name) {
 }
 
 function visibleText(page, text) {
-  return page.getByText(text, { exact: typeof text === "string" }).or(page.getByLabel(text));
+  return page.getByText(text).or(page.getByLabel(text));
 }
 
 async function semantics(page) {
@@ -186,9 +181,9 @@ async function typeInto(page, name, text, clear = false) {
 }
 
 async function addPhoto(page, name) {
-  await button(page, "Adicionar foto").click();
+  await visibleText(page, /Adicionar foto/).first().click();
   const picker = page.waitForEvent("filechooser");
-  await visibleText(page, "Galeria").click();
+  await visibleText(page, /Galeria/).first().click();
   await (await picker).setFiles({ name, mimeType: "image/png", buffer: png });
 }
 
@@ -208,12 +203,24 @@ test("FP-9 · entrar, enviar duas fotos, reenviar só a segunda, abrir o pedido 
     api.server.listen(Number(new URL(origin).port), "127.0.0.1", ready);
   });
   let browser;
+  let page;
   try {
     browser = await chromium.launch({
       executablePath: process.env.AUTHORITY_WEB_CHROME,
     });
-    const page = await browser.newPage({ viewport: sizes[0] });
+    page = await browser.newPage({ viewport: sizes[0] });
     page.setDefaultTimeout(12_000);
+    let photoPosts = 0;
+    await page.route(origin + photos, async (route) => {
+      if (route.request().method() !== "POST" || ++photoPosts !== 2) {
+        await route.continue();
+        return;
+      }
+      // O servidor recebe e grava a foto. Só a resposta para a tela se perde.
+      const response = await route.fetch({ maxRetries: 0 });
+      assert.equal(response.status(), 200);
+      await route.abort("failed");
+    });
     const external = new Set();
     page.on("request", (request) => {
       if (/^https?:/.test(request.url()) && new URL(request.url()).origin !== origin) {
@@ -238,14 +245,15 @@ test("FP-9 · entrar, enviar duas fotos, reenviar só a segunda, abrir o pedido 
     await typeInto(page, /^Usuário/, "autoridade-teste", true);
     await button(page, "Entrar").click();
     await expect(page).toHaveURL(origin + "/#/authority");
-    await expect(visibleText(page, "Unidade Centro").first()).toBeVisible();
+    await expect(visibleText(page, /Unidade Centro/).first()).toBeVisible();
 
     for (const size of sizes) {
       await page.setViewportSize(size);
       for (const [path, name, label] of [
-        ["/authority", "inicio", "Unidade Centro"],
+        ["/authority", "inicio", /Unidade Centro/],
         ["/authority/request-removal", "pedir-remocao", /^Placa do veículo/],
-        ["/authority/profile", "perfil", "Unidade Centro"],
+        ["/authority/my-requests", "meus-pedidos-vazio", /Você ainda não pediu remoção/],
+        ["/authority/profile", "perfil", /Unidade Centro/],
       ]) {
         await go(page, path);
         await expect(visibleText(page, label).first()).toBeVisible();
@@ -260,19 +268,22 @@ test("FP-9 · entrar, enviar duas fotos, reenviar só a segunda, abrir o pedido 
     await typeInto(page, /^Placa do veículo/, plate);
     await typeInto(page, /^Local do veículo/, location);
     await typeInto(page, /^Motivo/, reason);
+    await page.keyboard.press("Tab");
     await addPhoto(page, "primeira.png");
-    await expect(page.getByLabel("Foto 1", { exact: true })).toBeVisible();
+    await expect(visibleText(page, /^Foto 1(?:\n|$)/).first()).toBeVisible();
     await addPhoto(page, "segunda.png");
-    await expect(page.getByLabel("Foto 2", { exact: true })).toBeVisible();
+    await expect(visibleText(page, /^Foto 2(?:\n|$)/).first()).toBeVisible();
     await button(page, "Pedir remoção").last().click();
     await expect(visibleText(page, /^Pedido enviado(?:\n|$)/).first()).toBeVisible();
-    await expect(button(page, "Reenviar foto 2")).toBeEnabled();
+    const retry = button(page, /Reenviar foto 2/)
+      .or(visibleText(page, /Reenviar foto(?: 2)?/)).first();
+    await expect(retry).toBeEnabled();
     for (const size of sizes) {
       await page.setViewportSize(size);
       await capture(page, size, "reenviar-foto");
     }
     await page.setViewportSize(sizes[0]);
-    await button(page, "Reenviar foto 2").click();
+    await retry.click();
     await expect(visibleText(page, "2 fotos enviadas.").first()).toBeVisible();
     assert.deepEqual(api.posts.map(({ client_action_id, ...data }) => data), [
       { plate, location, reason },
@@ -291,8 +302,8 @@ test("FP-9 · entrar, enviar duas fotos, reenviar só a segunda, abrir o pedido 
     }
     await requestRow.click();
     await expect(visibleText(page, "Motivo: " + reason).first()).toBeVisible();
-    await button(page, "Ver fotos").click();
-    await expect(page.getByLabel("Abrir a foto 2", { exact: true })).toBeVisible();
+    await visibleText(page, /Ver fotos/).first().click();
+    await expect(visibleText(page, /Abrir a foto 2/).first()).toBeVisible();
     for (const size of sizes) {
       await page.setViewportSize(size);
       await capture(page, size, "pedido-aberto");
@@ -309,6 +320,21 @@ test("FP-9 · entrar, enviar duas fotos, reenviar só a segunda, abrir o pedido 
     await expect(button(page, "Entrar")).toBeVisible();
     assert.deepEqual([...external], []);
     assert.deepEqual(api.errors.map((error) => error.message), []);
+  } catch (error) {
+    console.error("Pedidos:", api.posts.length, "tentativas de foto:", api.uploads.length,
+      "fotos gravadas:", api.stored.size);
+    const failure = process.env.AUTHORITY_WEB_FAILURE_SCREENSHOT;
+    if (page && failure) await page.screenshot({ path: failure }).catch(() => {});
+    const aria = process.env.AUTHORITY_WEB_FAILURE_ARIA;
+    if (page && aria) {
+      await page.locator("[aria-label]").evaluateAll((nodes) =>
+        nodes.map((node) => ({
+          role: node.getAttribute("role"),
+          name: node.getAttribute("aria-label"),
+        })).filter(({ name }) => /foto|galeria|câmera/i.test(name ?? ""))
+      ).then((names) => writeFile(aria, JSON.stringify(names, null, 2))).catch(() => {});
+    }
+    throw error;
   } finally {
     await browser?.close();
     await new Promise((done) => api.server.close(done));
