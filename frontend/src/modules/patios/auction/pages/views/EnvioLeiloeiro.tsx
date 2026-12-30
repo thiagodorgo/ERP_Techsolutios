@@ -66,7 +66,7 @@ function EnvioCorpo({ model, current, canPrepare, noVehicles }: { readonly model
       </div>
     );
   }
-  if (!current) {
+  if (envio.dispatches.length === 0) {
     const next = noVehicles ? " Inclua veículos no leilão para montar o lote." : canPrepare ? " Monte o lote para juntar os dados e as fotos dos veículos; o envio é um passo à parte." : "";
     return <p className="rnota">Nada foi enviado ao leiloeiro.{next}</p>;
   }
@@ -102,7 +102,31 @@ function EnvioCorpo({ model, current, canPrepare, noVehicles }: { readonly model
           </tbody>
         </table>
       </div>
-      <p className="rnota" role="status">{lotDispatchStatusView(current).note}</p>
+      {current ? (
+        <>
+          <p className="rnota" role="status">{lotDispatchStatusView(current).note}</p>
+          <LinhaDoTempoDoLote dispatch={current} />
+        </>
+      ) : null}
     </>
+  );
+}
+
+function LinhaDoTempoDoLote({ dispatch }: { readonly dispatch: LotDispatch }) {
+  const milestones = [
+    { label: "Montagem solicitada", date: dispatch.createdAt },
+    { label: "Último envio aceito", date: dispatch.lastSentAt },
+    { label: "Último download", date: dispatch.downloadedAt },
+    { label: "Recebimento confirmado", date: dispatch.confirmedAt },
+  ];
+  return (
+    <dl className="leiloes-envio__resumo" aria-label="Linha do tempo do lote vigente">
+      {milestones.map(({ label, date }) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd>{date ? <time dateTime={date}>{formatDateTimeBr(date)}</time> : "—"}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }

@@ -66,6 +66,7 @@ export type AuctionLotDispatchListItem = {
   readonly status: string;
   readonly itemCount: number;
   readonly downloadedAt: Date | null;
+  readonly lotsWithoutPhotos?: readonly string[] | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
   readonly prepareError?: string;

@@ -162,6 +162,42 @@ const situations = (container: MiniDomNode) => elements(panel(container), (el) =
 const posts = () => calls.filter((call) => call.method === "POST");
 const reads = () => calls.filter((call) => call.method === "GET" && /\/lot-dispatches$/.test(call.url)).length;
 
+test("[L8B] histórico conserva lote substituído e mostra os marcos comprovados do vigente", async () => {
+  await withPage(SEND, async (container) => {
+    await open(container);
+    assert.deepEqual(situations(container), ["SUPERSEDED", "CONFIRMED"]);
+    assert.match(text(panel(container)), /Substituído/);
+    const timeline = elements(panel(container), (el) => el.getAttribute("aria-label") === "Linha do tempo do lote vigente")[0];
+    assert.ok(timeline);
+    assert.deepEqual(elements(timeline, (el) => el.localName === "time").map((el) => el.getAttribute("datetime") ?? el.getAttribute("dateTime")), [
+      "2026-02-20T13:00:00.000Z", "2026-02-20T13:06:00.000Z", "2026-02-20T13:08:00.000Z", "2026-02-20T13:09:00.000Z",
+    ]);
+    assert.ok(button(container, "Reenviar ao leiloeiro"));
+  }, () => {
+    listDispatches = () => json(200, { items: [dispatch("SUPERSEDED", { id: "envio-anterior" }), dispatch("CONFIRMED", {
+      downloadedAt: "2026-02-20T13:08:00.000Z", confirmedAt: "2026-02-20T13:09:00.000Z",
+      attempts: [
+        { attemptNo: 1, status: "SENT", completedAt: "2026-02-20T13:06:00.000Z" },
+        { attemptNo: 2, status: "FAILED", completedAt: "2026-02-20T13:07:00.000Z" },
+      ],
+    })] });
+  });
+});
+
+test("[L8B] prévia mostra os lotes sem foto do pacote e distingue pacote antigo sem registro", async () => {
+  for (const [photos, expected] of [
+    [["002", "008"], /Veículos sem foto.*Lote 002.*Lote 008/],
+    [[], /Todos os veículos deste pacote têm foto/],
+    [undefined, /Este pacote não tem registro de veículos sem foto/],
+  ] as const) {
+    await withPage(SEND, async (container) => {
+      await open(container);
+      await press(button(container, "Enviar ao leiloeiro"), "Enviar");
+      assert.match(text(dialog(container)!), expected);
+    }, () => { listDispatches = () => json(200, { items: [dispatch("READY", { lotsWithoutPhotos: photos })] }); });
+  }
+});
+
 test("[EL-01] sem permissão de enviar lotes o histórico aparece e nenhuma ação existe", async () => {
   for (const status of ["READY", "SENT", "FAILED"]) {
     await withPage(READ, async (container) => {

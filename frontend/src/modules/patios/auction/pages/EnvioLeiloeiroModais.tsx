@@ -121,15 +121,18 @@ export function EnviarLoteModal({ resend, event, dispatch, auctioneerName, busy,
         }}
       >
         <div className="leiloes-form__cols">
-          <Resumo
-            rows={[
-              ["Leilão", event.name],
-              ["Data do leilão", formatDateBr(event.auctionOn)],
-              ["Leiloeiro", auctioneerName ?? "—"],
-              ["Vai para o e-mail", dispatch.recipientEmail ?? "—"],
-              ["Veículos no pacote", dispatch.itemCount === null ? "—" : String(dispatch.itemCount)],
-            ]}
-          />
+          <div className="leiloes-form">
+            <Resumo
+              rows={[
+                ["Leilão", event.name],
+                ["Data do leilão", formatDateBr(event.auctionOn)],
+                ["Leiloeiro", auctioneerName ?? "—"],
+                ["Vai para o e-mail", dispatch.recipientEmail ?? "—"],
+                ["Veículos no pacote", dispatch.itemCount === null ? "—" : String(dispatch.itemCount)],
+              ]}
+            />
+            <FotosDoPacote lots={dispatch.lotsWithoutPhotos} />
+          </div>
           <div className="leiloes-envio__quadro">
             <strong>O que o leiloeiro recebe</strong>
             <ul>
@@ -147,5 +150,16 @@ export function EnviarLoteModal({ resend, event, dispatch, auctioneerName, busy,
         <Rodape busy={busy} onClose={onClose} label={resend ? "Reenviar ao leiloeiro" : "Enviar ao leiloeiro"} />
       </form>
     </Modal>
+  );
+}
+
+function FotosDoPacote({ lots }: { readonly lots: readonly string[] | null }) {
+  if (lots === null) return <p className="leiloes-form__aviso">Este pacote não tem registro de veículos sem foto.</p>;
+  if (lots.length === 0) return <p className="leiloes-form__aviso">Todos os veículos deste pacote têm foto.</p>;
+  return (
+    <div className="leiloes-envio__quadro">
+      <strong>Veículos sem foto ({lots.length})</strong>
+      <ul>{lots.map((lot) => <li key={lot}>Lote {lot}</li>)}</ul>
+    </div>
   );
 }

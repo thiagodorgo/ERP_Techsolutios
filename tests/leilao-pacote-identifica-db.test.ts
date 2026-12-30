@@ -93,6 +93,10 @@ test("lote: preparo grava sequência, preserva número e exclui documento antigo
     assert.deepEqual(readXlsx(entries.get("resultado.xlsx")!).rows.slice(1).map((row) => row.cells[0].text), [
       "004", "999", "1000",
     ]);
+    const [prepared] = await repository.listDispatches(org.tenantId, eventId, scopeFromPersistedRows([{ scope_type: "ORGANIZATION" }]));
+    assert.equal(prepared?.id, dispatch.id);
+    assert.equal(prepared.status, "READY");
+    assert.deepEqual(prepared.lotsWithoutPhotos, ["004", "999", "1000"]);
     const saved = async (id: string) => (await client.auctionLot.findUniqueOrThrow({ where: { id } })).lot_number;
     assert.deepEqual(await Promise.all([saved(numbered.id), saved(first.id), saved(next.id), saved(cancelled.id)]), ["004", "999", "1000", "998"]);
 

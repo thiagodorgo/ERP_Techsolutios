@@ -267,6 +267,13 @@ async function writePreparedArtifact(
          WHERE tenant_id=${tenantId}::uuid AND id=${dispatchId}::uuid AND status='PREPARING' AND version=${version}
       `;
       if (changed !== 1) throw new Error("lot_prepare_state_changed");
+      // A prévia só fica visível junto com o ZIP verificado e o estado READY.
+      await tx.$executeRaw`
+        UPDATE auction_lot_dispatch_outboxes
+           SET payload=coalesce(payload,'{}'::jsonb) || jsonb_build_object('lots_without_photos', ${JSON.stringify(result.lotsWithoutPhotos)}::jsonb)
+         WHERE tenant_id=${tenantId}::uuid AND dispatch_id=${dispatchId}::uuid
+           AND event_type='auction.lot_dispatch.created' AND idempotency_key=${`${dispatchId}:created`}
+      `;
     });
   } finally {
     await rm(tempDirectory, { recursive: true, force: true });
