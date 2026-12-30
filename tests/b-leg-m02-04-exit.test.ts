@@ -8,6 +8,7 @@ import { YARD_CHECKLIST_TEMPLATE_DEFINITIONS } from "../src/modules/checklists/y
 import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import {
+  ImpoundChecklistLinkService,
   createMemoryImpoundChecklistLinkService,
   getMemoryImpoundChecklistLinkRepositoryForTests,
   resetImpoundChecklistLinkRuntimeForTests,
@@ -63,6 +64,56 @@ test("T-01 cria saída custody_exit dos quatro tipos sem OS e preserva versões"
     assert.equal(resolved.entryRunId, entry.id);
     assert.equal(resolved.exitRunId, successor.id);
   }
+});
+
+
+test("T-04W-1 e T-04W-2: a vistoria web inicia sem a chave genérica e reaproveita a saída vinculada", async () => {
+  resetImpoundChecklistLinkRuntimeForTests();
+  const setup = yardActor();
+  const actor = { ...setup, roles: ["legacy_yard_operator"] as const, permissions: ROLE_PERMISSIONS.legacy_yard_operator };
+  const checklists = createMemoryChecklistService();
+  const links = getMemoryImpoundChecklistLinkRepositoryForTests();
+  const yardId = randomUUID();
+  const yard = new ImpoundChecklistLinkService(links, async () => checklists, {
+    listByUserForTenant: async () => [{ scope_type: "YARD", yard_id: yardId }],
+  });
+  const draft = await checklists.createTemplate(setup, {
+    name: "Vistoria de saída", type: "custom", schema: { vehicleInspectionType: "CAR" },
+    components: [{ componentKey: "estado", type: "single_choice", label: "Estado", required: false, config: { options: ["S", "N", "A"] }, validationRules: {}, visibilityRules: {} }],
+  });
+  const template = await checklists.publishTemplate(setup, draft.id, undefined, regraSemEfeito());
+  const processId = randomUUID();
+  links.registerYardProcessForTests(actor.tenantId, processId, "CAR", { yardId, hasServiceOrder: false });
+  const otherProcessId = randomUUID();
+  links.registerYardProcessForTests(actor.tenantId, otherProcessId, "CAR", { yardId: randomUUID(), hasServiceOrder: false });
+  links.registerYardTemplateForTests(actor.tenantId, "CAR", "custody_yard", template.id);
+  links.registerYardTemplateForTests(actor.tenantId, "CAR", "custody_exit", template.id);
+  links.registerYardExitRecipientForTests(actor.tenantId, processId, randomUUID(), {
+    releaseId: randomUUID(), releaseCreatedAt: new Date(0),
+  });
+
+  assert.ok(actor.permissions.includes("impound:yard_exit_checklist_execute"));
+  for (const permission of ["impound:yard_checklist_create", "checklist_runs:create", "checklist_runs:update", "checklist_runs:complete", "checklist_runs:acknowledge"] as const) {
+    assert.equal(actor.permissions.includes(permission), false, permission);
+  }
+  for (const role of ["field_technician", "legacy_consultation"] as const) {
+    assert.equal((ROLE_PERMISSIONS[role] as readonly string[]).includes("impound:yard_exit_checklist_execute"), false, role);
+  }
+
+  const entry = await yard.createYardChecklistRun(setup, processId, { phase: "entry" });
+  const start = (target = processId) => yard.createYardChecklistRun(actor, target, { phase: "exit" }, { startExitOnly: true });
+  await assert.rejects(() => start(otherProcessId), { statusCode: 404, reason: "process_not_found" });
+  const exit = await start();
+  assert.equal(exit.role, "custody_exit");
+  assert.equal((await yard.listChecklistRuns(actor, processId)).find(({ id }) => id === exit.id)?.id, exit.id);
+  await assert.rejects(start, { statusCode: 409, reason: "yard_checklist_already_active" });
+  await assert.rejects(checklists.updateRun(actor, entry.id, {
+    answers: [{ componentId: template.components[0]!.id, value: "S", metadata: {} }],
+  }), { statusCode: 403 });
+  const saved = await checklists.updateRun(actor, exit.id, {
+    answers: [{ componentId: template.components[0]!.id, value: "A", metadata: {} }],
+  });
+  assert.equal(saved.answers[0]?.value, "A");
 });
 
 test("T-02 preserva SNA km combustível assinatura e recusa com duas testemunhas", () => {
