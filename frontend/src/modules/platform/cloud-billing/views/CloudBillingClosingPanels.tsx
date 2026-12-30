@@ -6,7 +6,7 @@ import { ALERT_TONE, capitalize, currencyName, formatDateTime, formatDay, format
 import { formatBRL, formatCount, formatOriginal, formatPct, formatRate, geometryNumber, isNegative } from "../cloud-billing.money";
 import { canCreateGroup } from "../cloud-billing.access";
 import type { CloudBillingView, GroupRow, SeriesPoint } from "../cloud-billing.state";
-import { AlertPill, Card, CloudBillingBanners, CloudBillingHeader, ListPanel, plain, SeriesStatus, type CloudBillingAction, type CloudBillingViewProps } from "./cloudBilling.shared";
+import { AlertPill, Card, plain, SeriesStatus, type CloudBillingAction, type CloudBillingViewProps } from "./cloudBilling.shared";
 
 // B-ASS-10b (T5, F6) — aparência C · Fechamento e grupos (referência `screen-refs/platform-cloud-billing-3opcoes.reference.html`,
 // `renderC`): a rotina do mês e a margem do cliente pelo grupo (3.Q2). A ponte "da assinatura à margem" (7 degraus, o
@@ -367,26 +367,5 @@ export function MarginMonthCard({ model, onMonth, onRetrySeries }: Pick<CloudBil
       <MonthSeriesChart mode="margin" points={marginPoints(model)} pressedKey={model.month} onSelect={onMonth} ariaLabel="Margem dos últimos 6 meses" />
       <SeriesStatus model={model} onRetrySeries={onRetrySeries} />
     </Card>
-  );
-}
-
-export function CloudBillingViewC(props: CloudBillingViewProps) {
-  const { model, access, onTarget, onMonth, onAction, onRetrySeries } = props;
-  return (
-    <div className="cb-view cb-view--c" data-aparencia="C">
-      <CloudBillingHeader model={model} access={access} onMonth={onMonth} onAction={onAction} />
-      <CloudBillingBanners model={model} access={access} onAction={onAction} />
-      <div className="cb-topo-c">
-        <BridgeCard model={model} onTarget={onTarget} />
-        <ClosingCard model={model} access={access} onTarget={onTarget} onAction={onAction} />
-      </div>
-      <div className="cb-meses-c">
-        <MarginMonthCard model={model} onMonth={onMonth} onRetrySeries={onRetrySeries} />
-      </div>
-      <div className="cb-base-c">
-        <ListPanel {...props} showGroupColumn pctBar={false} />
-        <GroupsPanel model={model} access={access} onTarget={onTarget} onAction={onAction} />
-      </div>
-    </div>
   );
 }

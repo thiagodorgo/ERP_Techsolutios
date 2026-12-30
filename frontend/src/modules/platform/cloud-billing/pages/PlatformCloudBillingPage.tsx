@@ -25,17 +25,11 @@ import { useCloudBilling, useInitialBillingMonth } from "../useCloudBilling";
 import { useCloudBillingActions } from "../useCloudBillingActions";
 import { CloudBillingViewA } from "../views/CloudBillingViewA";
 import { CloudBillingViewB } from "../views/CloudBillingViewB";
-import { CloudBillingViewC } from "../views/CloudBillingViewC";
 import { CloudBillingBanners, CloudBillingHeader, type CloudBillingViewProps } from "../views/cloudBilling.shared";
 import { CloudBillingDialogs, type DialogAction } from "../components/CloudBillingDialogs";
 
 // A rota de Custo da nuvem usa o desenho B. Os outros desenhos permanecem disponíveis para a comparação das funções.
-const VIEWS: Readonly<Record<string, ComponentType<CloudBillingViewProps>>> = { A: CloudBillingViewA, B: CloudBillingViewB, C: CloudBillingViewC };
-
-/** O estado inicial da lista em cada aparência: a C abre por grupo (a referência: `S.c = { modo:'group', … }`). */
-export function initialUiFor(appearance: string): CloudBillingUi {
-  return appearance === "C" ? { ...INITIAL_UI, modo: "group" } : INITIAL_UI;
-}
+const VIEWS: Readonly<Record<string, ComponentType<CloudBillingViewProps>>> = { A: CloudBillingViewA, B: CloudBillingViewB };
 
 export type CloudBillingScreenProps = {
   readonly data: CloudBillingData;
@@ -155,7 +149,7 @@ export function PlatformCloudBillingScreen({ data, loading, month, model, access
       </div>
     );
   }
-  const View = VIEWS[appearance] ?? CloudBillingViewA;
+  const View = VIEWS[appearance] ?? CloudBillingViewB;
   return (
     <>
       {data.stale ? (
