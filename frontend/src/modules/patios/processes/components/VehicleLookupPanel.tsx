@@ -423,7 +423,7 @@ function Detalhe({ item }: { readonly item: VehicleLookupItem }) {
   );
   return (
     <div className="pat-ab-detail-content">
-      <div className="pat-ab-detail-grid">
+      <div className="pat-ab-detail-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 190px), 1fr))" }}>
         <div className="pat-ab-detail-col">
           {field("Consultado em", formatarDataHora(item.occurredAt))}
           {field("Por", item.performedByName ?? "—")}
