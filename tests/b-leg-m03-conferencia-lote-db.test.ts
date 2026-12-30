@@ -226,6 +226,15 @@ if (!url) {
     assert.deepEqual(flagged.evidenceReview, { previousSettledAmount: "61.75" });
     assert.equal(flagged.evidence?.settledAmount, "61.80");
     assert.deepEqual(await chargesOf(decidedId), savedCharges);
+    await assert.rejects(
+      withTenantRls(role.client, own.tenantId, (tx) => tx.$executeRaw`
+        UPDATE legacy_billed_period_checks
+        SET previous_evidence_settled_amount = 0
+        WHERE tenant_id = ${own.tenantId}::uuid AND id = ${saved.id}::uuid
+      `),
+      /legacy_billed_period_checks_previous_evidence_amount_positive/,
+    );
+    assert.deepEqual((await read(decidedId)).evidenceReview, flagged.evidenceReview);
     const summaries = () => admin.historicalRecord.findMany({
       where: { tenant_id: own.tenantId, source_table: "conferencia_evidencia", source_key: { in: keys } }, orderBy: { source_key: "asc" },
     });
