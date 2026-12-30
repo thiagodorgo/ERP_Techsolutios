@@ -26,10 +26,15 @@ test("04c ASSIGN: marca o chamado pela OS dentro da transação do chamador", as
       const yard = await tx.yard.create({
         data: { tenant_id: tenantId, branch_id: branchId, name: "Pátio sintético", address: "Rua Sintética" },
       });
+      // F13 (credential_unit_not_null): credencial só nasce com unidade; unidade sintética é dado de fixture.
+      const unit = await tx.authorityUnit.create({
+        data: { tenant_id: tenantId, kind: "ORGAO", name: "Unidade sintética" },
+      });
       const credential = await tx.authorityCredential.create({
         data: {
           tenant_id: tenantId, authority_name: "Órgão sintético",
           username: `despacho-${suffix}`, password_hash: "sintetico",
+          authority_unit_id: unit.id,
         },
       });
       const receiver = await tx.user.create({
@@ -108,6 +113,7 @@ test("04c ASSIGN: marca o chamado pela OS dentro da transação do chamador", as
       await tx.workOrder.deleteMany({ where: { tenant_id: tenantId } });
       await tx.user.deleteMany({ where: { tenant_id: tenantId } });
       await tx.authorityCredential.deleteMany({ where: { tenant_id: tenantId } });
+      await tx.authorityUnit.deleteMany({ where: { tenant_id: tenantId } });
       await tx.yard.deleteMany({ where: { tenant_id: tenantId } });
       await tx.branch.deleteMany({ where: { tenant_id: tenantId } });
     });

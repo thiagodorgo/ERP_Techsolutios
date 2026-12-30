@@ -94,7 +94,10 @@ if (!connectionString) {
     const second = await party("Prestador do segundo", [yards[1]]);
     const stopped = await party("Prestador parado", yards, false);
     const stoppedDriver = (await admin.towDriver.create({ data: { tenant_id, supplier_id: both.supplier, full_name: "Guincheiro parado", yard_id: yards[0], is_active: false } })).id;
-    const credential = async (status: string) => (await admin.authorityCredential.create({ data: { tenant_id, authority_name: `Órgão ${label}`, username: `org-${status.toLowerCase()}-${tag}`, password_hash: "scrypt$1024$8$1$c2FsdA$aGFzaA", status } })).id;
+    // F13 (credential_unit_not_null): credencial só nasce com unidade. A unidade SEM pátio padrão preserva o
+    // comportamento medido antes do NOT NULL (alcance com yardId nulo: "sem unidade, só a organização inteira").
+    const unidade = (await admin.authorityUnit.create({ data: { tenant_id, kind: "ORGAO", name: `Unidade ${label} ${tag}` } })).id;
+    const credential = async (status: string) => (await admin.authorityCredential.create({ data: { tenant_id, authority_name: `Órgão ${label}`, username: `org-${status.toLowerCase()}-${tag}`, password_hash: "scrypt$1024$8$1$c2FsdA$aGFzaA", status, authority_unit_id: unidade } })).id;
     return { id: tenant_id, yards, profileId: profile.id, typeId: type.id, both, second, stopped, stoppedDriver, credential: await credential("ACTIVE"), revoked: await credential("REVOKED") };
   }
 
@@ -203,8 +206,10 @@ if (!connectionString) {
     // Credencial da mesma organização: vale o pátio da unidade; sem unidade, só a organização inteira.
     const own = async (yard?: string) => {
       const tag = randomUUID().slice(0, 8);
-      const unit = yard && (await admin.authorityUnit.create({ data: { tenant_id: orgA.id, kind: "ORGAO", name: `Unidade ${tag}`, default_yard_id: yard } })).id;
-      return (await admin.authorityCredential.create({ data: { tenant_id: orgA.id, authority_name: "Órgão A", username: `org-${tag}`, password_hash: "scrypt$1024$8$1$c2FsdA$aGFzaA", ...(unit ? { authority_unit_id: unit } : {}) } })).id;
+      // F13 (credential_unit_not_null): sem pátio, a unidade nasce SEM default_yard — o alcance continua nulo
+      // (a mesma recusa de antes para quem tem escopo de pátio); com pátio, o comportamento não muda.
+      const unit = (await admin.authorityUnit.create({ data: { tenant_id: orgA.id, kind: "ORGAO", name: `Unidade ${tag}`, default_yard_id: yard ?? null } })).id;
+      return (await admin.authorityCredential.create({ data: { tenant_id: orgA.id, authority_name: "Órgão A", username: `org-${tag}`, password_hash: "scrypt$1024$8$1$c2FsdA$aGFzaA", authority_unit_id: unit } })).id;
     };
     const [first, second] = [await own(orgA.yards[0]), await own(orgA.yards[1])];
     assert.equal(await send(firstYard, { authority_credential_id: second }), credential, "credencial de outro pátio");
