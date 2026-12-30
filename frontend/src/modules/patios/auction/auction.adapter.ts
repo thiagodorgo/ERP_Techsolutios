@@ -126,6 +126,10 @@ export function auctionActionErrorMessage(reason: string | null | undefined, sta
       return "O prazo legal da hipótese escolhida ainda não foi atingido. Confira a entrada e o aviso de recebimento.";
     case "recycling_authority_missing":
       return "Informe a referência do ato da autoridade responsável pelo leilão.";
+    case "winner_reason_required":
+      return "Informe o motivo da correção ou da confirmação do arrematante.";
+    case "winner_reason_too_long":
+      return "O motivo deve ter até 1.000 caracteres.";
     // Preparo do certame.
     case "prep_classification_not_conserved":
       return "A preparação do leilão exige um edital com classificação Conservado (art. 328).";
@@ -452,7 +456,10 @@ export function adaptAuctionView(response: unknown): AuctionView | null {
   const edicts = (readArray(payload.edicts) ?? [])
     .map((item) => adaptEdict(item))
     .filter((item): item is AuctionEdictDto => Boolean(item));
+  const winner = readRecord(dataRecord.saleWinner);
+  const winnerPartyId = winner && readString(winner, ["partyId"]);
   return {
+    ...(winnerPartyId ? { saleWinner: { partyId: winnerPartyId, blockedForReader: winner?.blockedForReader === true } } : {}),
     status,
     strikeCount,
     maxAttempts,

@@ -182,6 +182,13 @@ export class AuctionEventController {
 export class AuctionController {
   constructor(private readonly resolveService: AuctionServiceResolver) {}
 
+  async recordWinner(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const result = await service.recordWinner(actor, readRouteParam(request.params.processId), request.body ?? {});
+    const { tenantId: _tenantId, ...data } = result.winner;
+    return { status: result.created ? 201 : 200, body: { data } };
+  }
+
   async get(request: Request) {
     const [service, actor, canAppraise] = await this.resolveServiceWithActor(request);
     const view = await service.get(actor, readRouteParam(request.params.processId), request.actor?.authType === "jwt");

@@ -316,6 +316,13 @@ export async function authorizeAuctionPickup(context: AuctionApiContext, process
 }
 
 // POST .../auction/pickup-authorizations/:id/replace (+ auction:pickup_authorization_revoke). Cria a versão seguinte.
+export async function correctAuctionWinner(context: AuctionApiContext, processId: string, partyId: string, reason: string): Promise<void> {
+  try {
+    await apiRequest<unknown>(auctionPath(processId, "/winner"), { ...context, method: "POST", body: { winner_party_id: partyId, reason: reason.trim() } });
+  } catch (error) { rethrow(error); }
+}
+
+// POST .../auction/pickup-authorizations/:id/replace (+ auction:pickup_authorization_revoke). Cria a versão seguinte.
 export async function replaceAuctionPickupAuthorization(
   context: AuctionApiContext,
   processId: string,

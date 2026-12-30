@@ -11,6 +11,8 @@ export type RecyclingFacts = {
   readonly enteredAt?: Date | null;
   readonly ownerNotified: boolean;
   readonly ownerArAt?: Date | null;
+  readonly registeredNotice?: boolean;
+  readonly fromEntryEnabled?: boolean;
 };
 
 function refused(reason: string, message: string): never {
@@ -37,7 +39,7 @@ export function assertRecyclingTerm(facts: RecyclingFacts, act: RecyclingAct, no
       refused("recycling_term_not_reached", "A reciclagem pelo § 16 exige mais de um ano de permanência no depósito.");
     }
   } else {
-    const ar = facts.ownerArAt;
+    const ar = facts.ownerArAt ?? (facts.registeredNotice === true && facts.fromEntryEnabled === true ? enteredAt : undefined);
     if (!ar || !Number.isFinite(ar.getTime()) || ar < enteredAt || now.getTime() < ar.getTime() + 60 * 86_400_000) {
       refused("recycling_term_not_reached", "Aguarde 60 dias desde a entrega ou tentativa registrada no aviso de recebimento.");
     }
@@ -50,11 +52,15 @@ export function assertRecyclingTerm(facts: RecyclingFacts, act: RecyclingAct, no
 
 // Chamado no cliente da transação que já travou o processo; todas as leituras levam a organização.
 export async function readRecyclingFactsTx(tx: Prisma.TransactionClient, tenantId: string, processId: string): Promise<RecyclingFacts> {
-  const rows = await tx.$queryRaw<Array<{ entered_at: Date | null; owner_notified: boolean; owner_ar_at: Date | null }>>`
+  const rows = await tx.$queryRaw<Array<{ entered_at: Date | null; owner_notified: boolean; registered_notice: boolean; owner_ar_at: Date | null }>>`
     SELECT p.entered_at,
       EXISTS (SELECT 1 FROM process_notifications n
                WHERE n.tenant_id=p.tenant_id AND n.process_id=p.id AND n.kind='OWNER_INITIAL'
                  AND (n.status='ISSUED' OR (n.status='WAIVED' AND length(trim(coalesce(n.reason,'')))>0))) AS owner_notified,
+      EXISTS (SELECT 1 FROM process_notifications n
+               WHERE n.tenant_id=p.tenant_id AND n.process_id=p.id AND n.kind='OWNER_INITIAL'
+                 AND ((n.status='ISSUED' AND n.channel IN ('EDICT','IN_PERSON'))
+                      OR (n.status='WAIVED' AND length(trim(coalesce(n.reason,'')))>0))) AS registered_notice,
       (SELECT d.returned_at FROM process_notification_dispatches d
          JOIN process_notifications n ON n.tenant_id=d.tenant_id AND n.id=d.notification_id AND n.process_id=d.process_id
         WHERE d.tenant_id=p.tenant_id AND d.process_id=p.id AND n.kind='OWNER_INITIAL'
@@ -63,5 +69,5 @@ export async function readRecyclingFactsTx(tx: Prisma.TransactionClient, tenantI
         ORDER BY d.sent_at DESC, d.sequence DESC LIMIT 1) AS owner_ar_at
       FROM impound_processes p WHERE p.tenant_id=${tenantId}::uuid AND p.id=${processId}::uuid
   `;
-  return { enteredAt: rows[0]?.entered_at, ownerNotified: rows[0]?.owner_notified ?? false, ownerArAt: rows[0]?.owner_ar_at };
+  return { enteredAt: rows[0]?.entered_at, ownerNotified: rows[0]?.owner_notified ?? false, registeredNotice: rows[0]?.registered_notice ?? false, ownerArAt: rows[0]?.owner_ar_at };
 }

@@ -109,7 +109,7 @@ async function vehicle(tenantId: string, overrides: Partial<ImpoundProcess> = {}
   const spot = await yards.createSpot({ tenantId, areaId: area.id, code: "S1" });
   impound.seedProcessForTests({
     id, tenantId, vehicleUnidentified: false, vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata", ownerName: "Pessoa proprietária", profileId, status: "ACTIVE_CUSTODY", originAuthority: "Autoridade Municipal",
-    enteredAt: new Date(now.getTime() - 370 * DAY - HOUR), custodySeqHead: 0, createdAt: now, updatedAt: now, ...overrides,
+    enteredAt: new Date(now.getTime() - 3 * DAY - HOUR), custodySeqHead: 0, createdAt: now, updatedAt: now, ...overrides,
   });
   await impound.assignSpotAtomic({ tenantId, processId: id, spotId: spot.id, occurredAt: now });
   impound.setProfileRequiredSetsForTests(tenantId, profileId, ["FRONT"]);
@@ -394,7 +394,7 @@ test("a chave so liga com valor verdadeiro e o codigo guardado funciona", async 
     await withApi(async (api) => {
       const tenantId = api.tenant.id;
       const seed = async () => {
-        const [custody, eligible] = [await vehicle(tenantId), await vehicle(tenantId, { status: "AUCTION_ELIGIBLE" })];
+        const [custody, eligible] = [await vehicle(tenantId, { enteredAt: new Date(Date.now() - 370 * DAY) }), await vehicle(tenantId, { status: "AUCTION_ELIGIBLE" })];
         await twoDesertedRounds(api, eligible);
         return [recyclePath(custody, "/reclassify-unrecoverable", UNRECOVERABLE), recyclePath(eligible, "/reclassify-scrap", {})];
       };

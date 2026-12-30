@@ -39,7 +39,7 @@ if (!baseUrl) {
   // B-RECICLAGEM-DIRETA-DESLIGA: a reciclagem nasce desligada; os casos do Renajud a ligam para provar o código guardado.
   const { env } = await import("../src/config/env.js");
   env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
-env.AUCTION_DIRECT_RECYCLING_ENABLED = true;
+  env.AUCTION_DIRECT_RECYCLING_ENABLED = true;
 
   const admin = createPrismaClient(url);
   let role: EphemeralRole;
@@ -295,7 +295,7 @@ env.AUCTION_DIRECT_RECYCLING_ENABLED = true;
     // Congelado de verdade e com diária vencida: é o que a recusa não pode mexer.
     const frozen = async (status: "ACTIVE_CUSTODY" | "AUCTION_ELIGIBLE"): Promise<string> => {
       const id = await processIn(org, status);
-      await admin.impoundProcess.update({ where: { id }, data: { frozen_at: FROZEN, regime_daily_service_catalog_id: catalog.id } });
+      await admin.impoundProcess.update({ where: { id }, data: { frozen_at: FROZEN, regime_daily_service_catalog_id: catalog.id, ...(status === "ACTIVE_CUSTODY" ? { entered_at: new Date(Date.now() - 370 * 86_400_000) } : {}) } });
       if (status === "AUCTION_ELIGIBLE") for (const round of [1, 2]) {
         await admin.auctionEdict.create({ data: {
           tenant_id: org.tenantId, process_id: id, round_number: round, classification: "SCRAP", edict_reference: `EDITAL-${round}`,
@@ -317,7 +317,7 @@ env.AUCTION_DIRECT_RECYCLING_ENABLED = true;
     const service = await createDefaultAuctionService();
     const actor = { tenantId: org.tenantId, userId: org.userId };
     const scrap = (id: string) => outcomeOf(service.reclassifyScrap(actor, id));
-    const unrecoverable = (id: string) => outcomeOf(service.reclassifyUnrecoverable(actor, id, { classification: "UNRECOVERABLE", reason: "Laudo de inservibilidade" }));
+    const unrecoverable = (id: string) => outcomeOf(service.reclassifyUnrecoverable(actor, id, { legal_basis: "OVER_ONE_YEAR", classification: "UNRECOVERABLE", reason: "Laudo de inservibilidade" }));
     for (const [status, run] of [["AUCTION_ELIGIBLE", scrap], ["ACTIVE_CUSTODY", unrecoverable]] as const) {
       const blocked = await frozen(status);
       await renajud(org, blocked);
@@ -326,6 +326,7 @@ env.AUCTION_DIRECT_RECYCLING_ENABLED = true;
       assert.deepEqual(await state(blocked), before, `${status}: a recusa não deixa efeito`);
 
       const control = await frozen(status);
+      if (status === "ACTIVE_CUSTODY") await admin.processNotification.create({ data: { tenant_id: org.tenantId, process_id: control, kind: "OWNER_INITIAL", status: "WAIVED", reason: "Dispensa documentada para o cenário", due_at: new Date() } });
       assert.equal(await run(control), "passou", `${status}: o mesmo arranjo, sem Renajud, recicla`);
       const after = await state(control);
       assert.ok(after.charges.includes("DAILY") && after.frozenAt !== FROZEN.toISOString(), `${status}: e aí sim lança diária e troca o congelamento`);
@@ -397,7 +398,7 @@ env.AUCTION_DIRECT_RECYCLING_ENABLED = true;
     const actor = { tenantId: A.tenantId, userId: A.userId };
     const DISABLED = "409 direct_recycling_disabled";
     const run = (act: "scrap" | "unrecoverable", id: string) => outcomeOf(act === "scrap"
-      ? service.reclassifyScrap(actor, id) : service.reclassifyUnrecoverable(actor, id, { classification: "UNRECOVERABLE", reason: "Laudo de inservibilidade" }));
+      ? service.reclassifyScrap(actor, id) : service.reclassifyUnrecoverable(actor, id, { legal_basis: "OVER_ONE_YEAR", classification: "UNRECOVERABLE", reason: "Laudo de inservibilidade" }));
 
     // A sessão de verdade: perfil do Operador e da Consulta e negação individual, lidos do banco.
     const { createApp } = await import("../src/app.js");
@@ -429,6 +430,8 @@ env.AUCTION_DIRECT_RECYCLING_ENABLED = true;
 
     const server = createApp(new PrismaCoreSaasService(new PrismaCoreSaasStore(role.client), role.client)).listen(0, "127.0.0.1");
     const chave = env.AUCTION_INTERNAL_CONDUCT_ENABLED;
+    const chaveReciclagem = env.AUCTION_DIRECT_RECYCLING_ENABLED;
+    env.AUCTION_DIRECT_RECYCLING_ENABLED = false;
     env.AUCTION_INTERNAL_CONDUCT_ENABLED = (await import("../src/config/env.js")).envSchema.parse({}).AUCTION_INTERNAL_CONDUCT_ENABLED; // o padrão do servidor
     try {
       if (!server.listening) await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -459,6 +462,7 @@ env.AUCTION_DIRECT_RECYCLING_ENABLED = true;
       for (const id of [vehicles[2]!.id, vehicles[4]!.id, randomUUID()]) assert.equal(await outcomeOf(service.get(actor, id)), "404 process_not_found");
     } finally {
       env.AUCTION_INTERNAL_CONDUCT_ENABLED = chave;
+      env.AUCTION_DIRECT_RECYCLING_ENABLED = chaveReciclagem;
       await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
     }
   });

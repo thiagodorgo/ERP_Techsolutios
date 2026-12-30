@@ -3,6 +3,7 @@ import { parseCsv } from "../../infra/csv.js";
 import { formatCents, parseCents } from "../reports/billing/billing.money.js";
 import { randomUUID } from "node:crypto";
 import { notifySettledLotsAfterCommit, type SettledLotNotifier } from "./auction-settled-notice.js";
+import type { RecordAuctionWinnerResult } from "./auction-winner-version.js";
 import { assertRecyclingTerm } from "./auction.recycling-term.js";
 import { env } from "../../config/env.js";
 import { deriveBusinessDate } from "../../config/business-time.js";
@@ -201,6 +202,7 @@ export class AuctionService {
     }
     assertAuctionPickupScope(await this.pickupScope(actor), process);
     const pickupState = await this.repository.getPickupState?.(actor.tenantId, normalizedId);
+    const saleWinner = await this.repository.getSaleWinner?.(actor.tenantId, normalizedId);
     const closeBlocked = snapshot.status === "AUCTIONED" && isSaleAuthor(snapshot.attempts, actor.userId);
     const samePersonExceptionAvailable = viaJwt && !!actor.userId &&
       (snapshot.status === "AUCTIONED" || snapshot.status === "AUCTION_CLOSED") &&
@@ -210,6 +212,7 @@ export class AuctionService {
     return {
       ...this.toView(snapshot, process.financialInstitutionId, process.financialInstitutionName),
       pickupState,
+      ...(saleWinner ? { saleWinner: { partyId: saleWinner.partyId, blockedForReader: saleWinner.recordedBy === actor.userId } } : {}),
       closeBlockedReason: closeBlocked ? "self_confirmation_forbidden" : null,
       samePersonExceptionAvailable,
     };
@@ -242,6 +245,15 @@ export class AuctionService {
     const scope = await this.pickupScope(actor);
     assertAuctionPickupScope(scope, process);
     return { process, scope, normalizedId };
+  }
+
+  async recordWinner(actor: AuctionActorContext, processId: string, body: RawRecord): Promise<RecordAuctionWinnerResult> {
+    const { scope, normalizedId } = await this.requirePickupProcess(actor, processId, ["auction:record_result", "impound:transition"]);
+    const partyId = parseRequiredUuid(body.winner_party_id, "winner_party_id");
+    const reason = typeof body.reason === "string" ? body.reason.trim() : null;
+    if (reason && reason.length > 1000) throw new AuctionError(422, "AUCTION_INVALID", "winner_reason_too_long", "O motivo deve ter até 1.000 caracteres.");
+    if (!this.repository.recordWinnerPartyAtomic) throw new Error("auction_winner_repository_unavailable");
+    return this.repository.recordWinnerPartyAtomic({ tenantId: actor.tenantId, processId: normalizedId, partyId, actorId: actor.userId, reason, occurredAt: this.pickupClock(), scope });
   }
 
   // POST .../auction/pickup-authorization (auction:pickup + impound:transition). 201 nova; 200 reentrega idêntica.
@@ -475,7 +487,7 @@ export class AuctionService {
       this.notifications(actor.tenantId, normalizedId),
       this.ownerArSummary?.(actor.tenantId, normalizedId),
     ]);
-    assertRecyclingTerm({ enteredAt: process.enteredAt, ownerNotified: isOwnerInitialSatisfied(notices), ownerArAt: ar?.deliveryOrAttemptAt }, legalAct, now);
+    assertRecyclingTerm({ enteredAt: process.enteredAt, ownerNotified: isOwnerInitialSatisfied(notices), ownerArAt: ar?.deliveryOrAttemptAt, registeredNotice: hasRegisteredOwnerNotice(notices), fromEntryEnabled: env.AUCTION_TERM_FROM_ENTRY_ENABLED }, legalAct, now);
     const unrecoverableThawed = await this.repository.thawLegacyFreezeAtomic(actor.tenantId, normalizedId);
     const unrecoverableChargeBasis = await this.freezeChargeBasis(actor.tenantId, normalizedId, now, actor.userId);
     const snapshot = await this.repository.reclassifyUnrecoverableAtomic({
@@ -1488,6 +1500,8 @@ function wireMemoryAuctionPickupDeps(): void {
   const impound = getMemoryImpoundRepositoryForTests();
   const roles = getMemoryProcessPartyRoleRepositoryForTests();
   memoryAuctionRepository.setPickupDeps({
+    endRole: (tenantId, roleId, actorId) => roles.end(tenantId, roleId, actorId),
+    winnerTransaction: (tenantId, processId, work) => roles.runProcessAtomic(tenantId, processId, work),
     findParty: (tenantId, partyId) => getMemoryPartyRepositoryForTests().findById(tenantId, partyId),
     findActiveRoles: (tenantId, processId, role) => roles.findActiveByRole(tenantId, processId, role),
     findRoleById: (tenantId, roleId) => roles.findById(tenantId, roleId),

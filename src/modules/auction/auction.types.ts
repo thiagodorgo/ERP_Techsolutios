@@ -245,6 +245,7 @@ export type AuctionAttempt = {
 // + o teto (AUCTION_MAX_ATTEMPTS) + os editais designados por rodada. O status permite à UI saber se já reciclou
 // (DIRECT_RECYCLING).
 export type AuctionView = {
+  readonly saleWinner?: { readonly partyId: string; readonly blockedForReader: boolean };
   readonly attempts: readonly AuctionAttempt[];
   readonly edicts: readonly AuctionEdict[];
   readonly strikeCount: number;

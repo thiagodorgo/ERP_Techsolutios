@@ -3,10 +3,11 @@ import { Router, type NextFunction, type Request, type Response } from "express"
 import { env } from "../../config/env.js";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { requirePermission, requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { canReadNonDebtMoney } from "../core-saas/permissions/money-visibility.js";
-import { handleAsyncRoute, sendRouteError } from "../core-saas/routes/http.js";
+import { handleAsyncRoute, readRouteParam, sendRouteError } from "../core-saas/routes/http.js";
+import { createDefaultAuctionReceiptImportService } from "./auction-receipt-import.service.js";
 import { AuctionPickupReportController, type AuctionPickupReportServiceResolver } from "./auction-pickup-report.controller.js";
 import { AUCTION_PICKUP_EXPORT_PERMISSION, type AuctionPickupExportJobs } from "./auction-pickup-report.jobs.js";
 import { AuctionController, AuctionEventController, type AuctionServiceResolver } from "./auction.controller.js";
@@ -72,6 +73,24 @@ export function createAuctionRouter(
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());
+
+  const receiptPermission = requirePermission("impound:notify");
+  const receiptRead = requirePermission(AUCTION_PERMISSIONS.read);
+  router.post("/auction-receipt-imports", receiptRead, receiptPermission, handleAsyncRoute(async (request, response) => {
+    const data = await (await createDefaultAuctionReceiptImportService()).submit(requireTenantContext(request), request.body ?? {});
+    response.setHeader("Cache-Control", "private, no-store");
+    sendResult(response, { body: { data } });
+  }));
+  router.get("/auction-receipt-imports", receiptRead, receiptPermission, handleAsyncRoute(async (request, response) => {
+    const data = await (await createDefaultAuctionReceiptImportService()).list(requireTenantContext(request));
+    response.setHeader("Cache-Control", "private, no-store");
+    sendResult(response, { body: { data } });
+  }));
+  router.get("/auction-receipt-imports/:importId", receiptRead, receiptPermission, handleAsyncRoute(async (request, response) => {
+    const data = await (await createDefaultAuctionReceiptImportService()).get(requireTenantContext(request), readRouteParam(request.params.importId));
+    response.setHeader("Cache-Control", "private, no-store");
+    sendResult(response, { body: { data } });
+  }));
 
   const legacyEventScreen = requirePermission("screen:patios.auctions");
   const eventScreen = (request: Request, response: Response, next: NextFunction) =>
@@ -291,6 +310,12 @@ export function createAuctionRouter(
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.recordSale(request));
     }),
+  );
+  router.post(
+    "/impound-processes/:processId/auction/winner",
+    requirePermission(AUCTION_PERMISSIONS.recordResult),
+    requirePermission(AUCTION_PERMISSIONS.transition),
+    handleAsyncRoute(async (request, response) => { sendResult(response, await controller.recordWinner(request)); }),
   );
   // B-LEG-M06-05a — retirada física pelo arrematante (o GET .../auction projeta a versão vigente e a saída).
   router.post(

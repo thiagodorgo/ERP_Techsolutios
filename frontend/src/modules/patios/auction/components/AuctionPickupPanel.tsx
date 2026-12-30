@@ -8,7 +8,7 @@ import { formatDateTime } from "../../processes/processes.adapter";
 import { holdProcess, ImpoundActionError, releaseProcessHold, searchPartyRegistry } from "../../processes/processes.service";
 import type { ActiveHold, PartyRegistrySearchItem, ProcessDetail, ProcessPartyDto } from "../../processes/processes.types";
 import { useProcessPeople } from "../../processes/useProcessPeople";
-import { AuctionActionError, authorizeAuctionPickup, recordAuctionPickup, replaceAuctionPickupAuthorization } from "../auction.service";
+import { AuctionActionError, authorizeAuctionPickup, correctAuctionWinner, recordAuctionPickup, replaceAuctionPickupAuthorization } from "../auction.service";
 import type { AuctionApiContext, AuctionPickupAuthorization, AuctionPickupAuthorizationInput, AuctionPickupModality, AuctionView } from "../auction.types";
 
 // B-LEG-M06-05 (F2) — retirada do veículo pelo arrematante, na ficha: autorizar, corrigir, ordem judicial e registrar a
@@ -151,6 +151,70 @@ function PersonOptions({ process, registry }: { readonly process: readonly Perso
       ) : null}
     </>
   );
+}
+
+function WinnerCorrectionWindow({ processId, context, currentPartyId, busy, problem, onClose, onSubmit }: {
+  readonly processId: string; readonly context: AuctionApiContext; readonly currentPartyId?: string;
+  readonly busy: boolean; readonly problem: string | null; readonly onClose: () => void;
+  readonly onSubmit: (partyId: string, reason: string) => void;
+}) {
+  const { can } = usePermissions();
+  const people = useProcessPeople(context, processId);
+  const [partyId, setPartyId] = useState(currentPartyId ?? "");
+  const [reason, setReason] = useState("");
+  const [search, setSearch] = useState("");
+  const [registry, setRegistry] = useState<PersonOption[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchNote, setSearchNote] = useState<string | null>(null);
+  const request = useRef(0);
+  useEffect(() => () => { request.current++; }, []);
+  async function findPeople() {
+    if (search.trim().length < 3) { setSearchNote("Escreva ao menos 3 letras ou números."); return; }
+    const reading = ++request.current;
+    setSearching(true); setSearchNote(null);
+    try {
+      const found = await searchPartyRegistry(context, search.trim());
+      if (reading !== request.current) return;
+      setRegistry((before) => [...before.filter((item) => item.partyId === partyId), ...found.rows.filter(({ party }) => party.id !== partyId).map(({ party }) => ({ partyId: party.id, label: [party.displayName, party.document].filter(Boolean).join(" · ") }))]);
+      setSearchNote(found.total ? "Escolha o arrematante na lista." : "Nenhuma pessoa encontrada. Confira o nome ou o documento.");
+    } catch { if (reading === request.current) setSearchNote("Não foi possível buscar no cadastro. Tente novamente."); }
+    finally { if (reading === request.current) setSearching(false); }
+  }
+  return <PickupWindow title="Corrigir arrematante" submitLabel="Registrar correção" busy={busy} problem={problem} submitDisabled={!partyId || !reason.trim() || people.loading || people.stale || people.denied || Boolean(people.error)} onClose={onClose} onSubmit={() => onSubmit(partyId, reason)}>
+    <p className="rp-janela__largo">A venda anterior fica preservada. Outra pessoa deverá autorizar a retirada. Se já houver autorização, ela precisará ser trocada para o arrematante correto.</p>
+    {people.loading ? <Skeleton lines={1} /> : null}
+    {people.error || people.stale || people.denied ? <Alert title="Pessoas do processo indisponíveis" tone="warning">Confira seu acesso ou tente novamente. {people.denied ? null : <Button type="button" variant="secondary" onClick={() => void people.reload()}>Tentar novamente</Button>}</Alert> : null}
+    <Select label="Arrematante correto *" data-foco="" value={partyId} onChange={(event) => setPartyId(event.target.value)} required>
+      <option value="">Escolha a pessoa</option><PersonOptions process={processPeopleOptions(people.items)} registry={registry} />
+    </Select>
+    {can("parties:read") ? <div style={searchStyle} className="rp-janela__largo"><Input label="Buscar no cadastro" value={search} onChange={(event) => setSearch(event.target.value)} /><Button type="button" variant="secondary" disabled={searching || busy} onClick={() => void findPeople()}><Search size={15} aria-hidden />{searching ? "Buscando…" : "Buscar"}</Button></div> : null}
+    {searchNote ? <p role="status">{searchNote}</p> : null}
+    <TextArea label="Motivo da correção *" value={reason} onChange={(event) => setReason(event.target.value)} required maxLength={1000} />
+  </PickupWindow>;
+}
+
+export function AuctionWinnerCorrection({ processId, context, auction, onChanged }: { readonly processId: string; readonly context: AuctionApiContext; readonly auction: AuctionView; readonly onChanged: () => Promise<void> }) {
+  const { can } = usePermissions();
+  const [open, setOpen] = useState(false), [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null), [notice, setNotice] = useState<string | null>(null);
+  const submitting = useRef(false), opener = useRef<HTMLButtonElement>(null);
+  if (!can("auction:record_result") || !can("impound:transition") || auction.pickup || !["AUCTIONED", "AUCTION_CLOSED"].includes(auction.status)) return null;
+  function close() { if (!submitting.current) { setOpen(false); opener.current?.focus(); } }
+  async function submit(partyId: string, reason: string) {
+    if (submitting.current) return;
+    submitting.current = true; setBusy(true); setProblem(null);
+    try {
+      await correctAuctionWinner(context, processId, partyId, reason);
+      setOpen(false); setNotice("Arrematante corrigido. Confira a autorização de retirada."); opener.current?.focus();
+      await onChanged();
+    } catch (error) { setProblem(describeProblem(error).text); }
+    finally { submitting.current = false; setBusy(false); }
+  }
+  return <Card title="Arrematante da venda">
+    {notice ? <p role="status">{notice}</p> : null}
+    <Button type="button" variant="secondary" onClick={(event) => { opener.current = event.currentTarget; setProblem(null); setNotice(null); setOpen(true); }}><PencilLine size={15} aria-hidden />Corrigir arrematante</Button>
+    {open ? <WinnerCorrectionWindow processId={processId} context={context} currentPartyId={auction.saleWinner?.partyId} busy={busy} problem={problem} onClose={close} onSubmit={(partyId, reason) => void submit(partyId, reason)} /> : null}
+  </Card>;
 }
 
 function AuthorizationWindow({ current, people, canSearch, needsOwnReason, busy, problem, context, onClose, onSubmit }: {
@@ -405,7 +469,7 @@ export function AuctionPickupPanel({ process, auction, activeHold, context, onCh
   const pickupState = { authorization: auction.pickupAuthorization ?? null, pickup: auction.pickup ?? null, hasActiveCourtOrder: activeHold !== null };
   const { authorization, pickup } = pickupState;
   const blockedByCourt = pickupState.hasActiveCourtOrder;
-  const canOperate = can("auction:pickup") && can("impound:transition");
+  const canOperate = can("auction:pickup") && can("impound:transition") && auction.saleWinner?.blockedForReader !== true;
   // Estas duas chaves nascem bloqueadas até para o administrador: valem só se estiverem escritas na sessão.
   const canReplace = canOperate && permissions.includes("auction:pickup_authorization_revoke");
   const canHold = permissions.includes("impound:hold");
@@ -484,6 +548,7 @@ export function AuctionPickupPanel({ process, auction, activeHold, context, onCh
           ) : null}
 
           {summary}
+          {!pickup && auction.saleWinner?.blockedForReader ? <Alert title="Outra pessoa deve autorizar a retirada" tone="info">Você registrou o arrematante vigente. Peça a outra pessoa para conferir a autorização e registrar a saída.</Alert> : null}
 
           {!pickup && (canOperate || canHold) ? (
             <div style={actionsStyle}>

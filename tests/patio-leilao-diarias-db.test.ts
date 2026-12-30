@@ -47,7 +47,7 @@ if (!connectionString) {
   // B-RECICLAGEM-DIRETA-DESLIGA: a reciclagem direta nasce desligada; aqui ela é ligada para provar o código guardado.
   const { env } = await import("../src/config/env.js");
   env.AUCTION_INTERNAL_CONDUCT_ENABLED = true;
-env.AUCTION_DIRECT_RECYCLING_ENABLED = true;
+  env.AUCTION_DIRECT_RECYCLING_ENABLED = true;
 
   const client = createPrismaClient(connectionString);
   const auctionRepo = new RlsPrismaAuctionRepository(client);
@@ -655,7 +655,7 @@ env.AUCTION_DIRECT_RECYCLING_ENABLED = true;
 
   test("L3 · reciclagem por inservibilidade: 90 diárias, total do livro 3750.00", async () => {
     const ctx = await seed("L3");
-    const view = await (await createDefaultAuctionService()).reclassifyUnrecoverable(actor(ctx), ctx.processId, { classification: "UNRECOVERABLE", reason: "Carcaça queimada, sem condição de circular" });
+    const view = await (await createDefaultAuctionService()).reclassifyUnrecoverable(actor(ctx), ctx.processId, { legal_basis: "UNRECOVERABLE", authority_reference: "Ato de destinação sintético", classification: "UNRECOVERABLE", reason: "Carcaça queimada, sem condição de circular" });
     const statement = await (await createDefaultChargeService()).getStatement(actor(ctx), ctx.processId);
     assert.deepEqual({ estado: view.status, diarias: await count(ctx, "DAILY"), total: statement.total }, { estado: "DIRECT_RECYCLING", diarias: 90, total: "3750.00" });
     await assertChainValid(ctx);
@@ -679,7 +679,7 @@ env.AUCTION_DIRECT_RECYCLING_ENABLED = true;
     const unrec = await seed("L4r-u", { tariff: false });
     const auction = await createDefaultAuctionService();
     const scrapResult = await outcome(() => auction.reclassifyScrap(actor(scrap), scrap.processId));
-    const unrecResult = await outcome(() => auction.reclassifyUnrecoverable(actor(unrec), unrec.processId, { classification: "UNRECOVERABLE", reason: "Carcaça queimada" }));
+    const unrecResult = await outcome(() => auction.reclassifyUnrecoverable(actor(unrec), unrec.processId, { legal_basis: "UNRECOVERABLE", authority_reference: "Ato de destinação sintético", classification: "UNRECOVERABLE", reason: "Carcaça queimada" }));
     assert.deepEqual(
       {
         sucata: scrapResult,
@@ -1647,9 +1647,14 @@ ${thaw.out}`;
     );
   });
 
-  test("W4b · legado ACTIVE_CUSTODY congelado há 5 dias (5 diárias): a reciclagem por inservibilidade congela no instante do ato; 10 diárias; total do livro 550.00", async () => {
-    const ctx = await seedLegacyFrozen("W4b", "ACTIVE_CUSTODY");
-    const view = await (await createDefaultAuctionService()).reclassifyUnrecoverable(actor(ctx), ctx.processId, { classification: "UNRECOVERABLE", reason: "Carcaça queimada, sem condição de circular" });
+  test("W4b · legado ACTIVE_CUSTODY com 90 dias de pátio, 80 já suspensos e congelado há 5 dias: a reciclagem por inservibilidade congela no instante do ato; 10 diárias; total do livro 550.00", async () => {
+    const ctx = await seed("W4b", { status: "ACTIVE_CUSTODY", enteredAt: ago(90), frozenAt: ago(5, 0) });
+    await withTenantRls(client, ctx.tenantId, (tx) => tx.impoundDailySuspension.create({ data: {
+      tenant_id: ctx.tenantId, process_id: ctx.processId, started_at: ctx.enteredAt,
+      ended_at: new Date(ctx.enteredAt.getTime() + 80 * MS_PER_DAY), reason: "LEGACY_FREEZE",
+    } }));
+    await (await createDefaultChargeService()).accrueProcess(ctx.tenantId, ctx.processId, new Date(), ctx.userId);
+    const view = await (await createDefaultAuctionService()).reclassifyUnrecoverable(actor(ctx), ctx.processId, { legal_basis: "UNRECOVERABLE", authority_reference: "Ato de destinação sintético", classification: "UNRECOVERABLE", reason: "Carcaça queimada, sem condição de circular" });
     const statement = await (await createDefaultChargeService()).getStatement(actor(ctx), ctx.processId);
     assert.deepEqual(
       { estado: view.status, congelamentoNoAto: (await frozenMs(ctx)) === (await lastEventAt(ctx, "STATUS_CHANGE")), diarias: await count(ctx, "DAILY"), total: statement.total },

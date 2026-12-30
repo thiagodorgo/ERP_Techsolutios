@@ -13,6 +13,7 @@ import { NO_PICKUP_FILTERS, readPickupQuery, samePickupFilters, writePickupQuery
 import { AUCTION_PICKUPS_PAGE_SIZE } from "../auction-pickups.service";
 import type { AuctionPickupQuery } from "../auction-pickups.types";
 import { IncluirVeiculosModal } from "../components/IncluirVeiculosModal";
+import { AuctionReceiptImportAction } from "../components/AuctionReceiptImportAction";
 import { RetiradosFilterCard } from "../components/RetiradosPanel";
 import { useAuctionPickups } from "../useAuctionPickups";
 import { useAuctionReleased } from "../useAuctionReleased";
@@ -349,6 +350,7 @@ function LeiloesListPage() {
 
   const headerActions = (
     <>
+      <AuctionReceiptImportAction key={`${context.tenantId ?? ""}:${context.branchId ?? ""}`} context={context} />
       {/* Sem acesso à aba não há o que filtrar. */}
       {status !== "forbidden" && (tab === "ativos" || (tab === "retirados" && pickupsResult.status !== "forbidden")) ? (
         <button

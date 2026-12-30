@@ -27,6 +27,19 @@ export class InMemoryProcessPartyRoleRepository implements ProcessPartyRoleRepos
   private readonly rows: ProcessPartyRole[] = [];
   private readonly userNames = new Map<string, string>();
 
+  // Unidade de memória da correção do arrematante. O chamador serializa este processo;
+  // falha restaura somente seus papéis, preservando os das demais passagens.
+  async runProcessAtomic<T>(tenantId: string, processId: string, work: () => Promise<T>): Promise<T> {
+    const own = (row: ProcessPartyRole) => row.tenantId === tenantId && row.processId === processId;
+    const before = this.rows.filter(own);
+    try { return await work(); }
+    catch (error) {
+      for (let index = this.rows.length - 1; index >= 0; index--) if (own(this.rows[index])) this.rows.splice(index, 1);
+      this.rows.push(...before);
+      throw error;
+    }
+  }
+
   async create(input: RegisterProcessPartyRoleInput): Promise<ProcessPartyRole> {
     const now = new Date();
     const row: ProcessPartyRole = {
