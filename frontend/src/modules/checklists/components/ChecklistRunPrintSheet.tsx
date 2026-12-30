@@ -41,7 +41,7 @@ export function ChecklistRunPrintSheet({ print, images, logoUrl }: { readonly pr
       <style>{PAPER_CSS}</style>
       {pages.map((marks, index) => (
         <svg key={index} className="vistoria-os-folha" viewBox="0 0 595.28 841.89" role="img" aria-label={`${print.title}, página ${index + 1} de ${pages.length}`}
-          fontFamily="Helvetica, Arial, sans-serif" fontSize={8} color="#282828" fill="currentColor">
+          fontFamily="Helvetica, Arial, sans-serif" fontSize={8} color="var(--impresso-texto)" fill="currentColor">
           <rect width={595.28} height={841.89} fill="white" />
           <BranchLetterhead variant="termo" state={{ status: "idle" }} resolved={{ ...print.letterhead, logoUrl }} />
           <text x={570} y={30} textAnchor="end">{`Página ${number(index + 1)}/${number(pages.length)}`}</text>
