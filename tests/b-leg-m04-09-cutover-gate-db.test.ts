@@ -9,55 +9,16 @@ import type { PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { evaluateFinancialCutover } from "../src/modules/legacy-import/financial-cutover-gate.js";
-import type { FinancialCutoverEvidence } from "../src/modules/legacy-import/financial-cutover.types.js";
 import { reconcileLegacySnapshot } from "../src/modules/legacy-import/reconciliation.engine.js";
 import { PrismaLegacyReconciliationRepository } from "../src/modules/legacy-import/reconciliation-prisma.repository.js";
 import type { LegacyReconciliationSnapshot } from "../src/modules/legacy-import/reconciliation.types.js";
 import { syntheticReconciliationSnapshot } from "./legacy-reconcile-test-support.js";
+import { cutoverEvidenceFor } from "./helpers/m04-financial-cutover-evidence.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
 
 const CONTEXT = { publicRunId: "run-db-0001", utcAt: "2026-12-20T12:00:00.000Z" };
-
-function evidenceForWitness(snapshot: LegacyReconciliationSnapshot, integritySha256: string): FinancialCutoverEvidence {
-  return {
-    mode: "rehearsal1",
-    sourceSnapshotSha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    manifestSha256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    transformerVersions: ["transformers@1"],
-    dictionaryVersions: ["dictionaries@1"],
-    approvedHead: "6938f372eabe912d9230fc775e4ef9f81ee6984c",
-    reconciliationWitness: {
-      batchId: snapshot.batchId,
-      integritySha256,
-      generatedAtMs: 2,
-      executorId: "executor-opaque",
-      financeDesigneeId: "designee-opaque",
-      canAcceptFinancialDifferenceAtAct: true,
-      attemptStartedAtMs: 1,
-      readCompletedAtMs: 2,
-      generateOutcome: "committed",
-    },
-    snapshot,
-    destinations: {
-      tables: [{ sourceTable: "synthetic_records", sourceKeys: ["row-1", "row-2"], workKeys: ["row-1"], historyKeys: [], holdKeys: [], structureOnlyKeys: [] }],
-      archive: [{ sourceKey: "row-1", sha256: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", verified: true }],
-    },
-    holds: [],
-    acceptances: [{ id: "acc-m14", module: "M14", capabilityId: "m14-lote", head: "6938f372eabe912d9230fc775e4ef9f81ee6984c", job: "backend", status: "passed" }],
-    routeAtomicity: [{ route: "POST /settle", errorStatus: 422, beforeSha256: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", afterSha256: "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd" }],
-    printParity: [],
-    screenMatrix: [{ category: "financeiro", screen: "FinanceiroPage", action: "view", permissionKey: "legacy:fin:read", serverProved: true, uiProved: true, appearances: ["A", "B", "C"], respectsActorAccessUnit: true }],
-    gatewayProbe: { credentialRemoved: true, importerOldGatewayCalls: 0 },
-    rehearsals: [{ id: "reh-1", environment: "desc-1", capacityPercent: 160, freezeConfirmed: true, startedAt: "2026-12-20T00:00:00.000Z", endedAt: "2026-12-20T01:00:00.000Z", restoreSeconds: 5, postOpenSeconds: 5, snapshotSha256: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", rollbackSha256: "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff", postOpenFactsRecoveredOnce: true }],
-    financialEffects: [],
-    openChargesAtCutover: [],
-    moneyGroups: [],
-    moneyAcceptances: [],
-    legacyCloudKeyRotated: { confirmed: true, emittedByRef: "resp-tecnico-legado", effectiveAt: "2026-12-19T00:00:00.000Z" },
-  };
-}
 
 if (!connectionString) {
   test("B-LEG-M04-09 T-D1: exige DATABASE_URL e banco migrado", { skip: "Executado no backend-postgres do CI." });
@@ -103,14 +64,20 @@ if (!connectionString) {
     const rowsA = await repository.list(h.tenantIds[0]!, batches[0]!.id);
     assert.ok(rowsA.length > 0);
 
-    const ready = evaluateFinancialCutover(evidenceForWitness(snapshotA, reportA.integritySha256), CONTEXT);
+    // O testemunho sai das linhas relidas sob RLS, não do relatório em memória.
+    const [persistedSha256, ...otherSha256] = [...new Set(rowsA.map((row) => row.integrity_sha256))];
+    assert.deepEqual(otherSha256, []);
+    const evidence = cutoverEvidenceFor(snapshotA);
+    const witness = { ...evidence.reconciliationWitness, integritySha256: persistedSha256! };
+    const ready = evaluateFinancialCutover({ ...evidence, reconciliationWitness: witness }, CONTEXT);
+    assert.deepEqual(ready.blockers, []);
     assert.equal(ready.overall, "ready");
 
     const diverged = evaluateFinancialCutover(
-      evidenceForWitness(snapshotA, "0".repeat(64)),
+      { ...evidence, reconciliationWitness: { ...witness, integritySha256: "0".repeat(64) } },
       CONTEXT,
     );
-    assert.ok(diverged.blockers.includes("RECONCILIATION_WITNESS"));
+    assert.deepEqual(diverged.blockers, ["RECONCILIATION_WITNESS"]);
 
     const listB = await repository.list(h.tenantIds[0]!, batches[1]!.id);
     assert.deepEqual(listB, []);

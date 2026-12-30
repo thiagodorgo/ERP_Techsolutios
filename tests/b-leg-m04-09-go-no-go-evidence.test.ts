@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { isValidFinancialCutoverPublicReport } from "../src/modules/legacy-import/financial-cutover-gate.js";
+import { evaluateFinancialCutover, isValidFinancialCutoverPublicReport } from "../src/modules/legacy-import/financial-cutover-gate.js";
 import type { FinancialCutoverPublicReport } from "../src/modules/legacy-import/financial-cutover.types.js";
+import { cutoverEvidence, finalPackage } from "./helpers/m04-financial-cutover-evidence.js";
 
 const ROOT = new URL("..", import.meta.url);
 const REHEARSAL_2 = JSON.parse(
@@ -18,6 +19,12 @@ const REHEARSAL_1 = JSON.parse(
 
 test("T-E2: relatório do ensaio 2 é distinto, posterior e completo", () => {
   assert.deepEqual(REHEARSAL_2, EXPECTED_2);
+  const { publicRunId, utcAt } = REHEARSAL_2;
+  assert.deepEqual(
+    evaluateFinancialCutover(cutoverEvidence(finalPackage), { publicRunId, utcAt }),
+    REHEARSAL_2,
+    "o documento é a saída da catraca",
+  );
   assert.equal(isValidFinancialCutoverPublicReport(REHEARSAL_2), true);
   assert.equal(REHEARSAL_2.mode, "final");
   assert.equal(REHEARSAL_2.overall, "ready");

@@ -3,12 +3,14 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
+  evaluateFinancialCutover,
   isValidFinancialCutoverPublicReport,
 } from "../src/modules/legacy-import/financial-cutover-gate.js";
 import {
   FINANCIAL_CUTOVER_PUBLIC_REPORT_KEYS,
   type FinancialCutoverPublicReport,
 } from "../src/modules/legacy-import/financial-cutover.types.js";
+import { cutoverEvidence } from "./helpers/m04-financial-cutover-evidence.js";
 
 const ACTUAL = JSON.parse(
   readFileSync(new URL("../docs/migracao-legado/m04/ensaio-1-publico.json", import.meta.url), "utf8"),
@@ -22,6 +24,8 @@ const SHA256 = /^[0-9a-f]{64}$/;
 
 test("T-E1: relatório do ensaio 1 segue o contrato público sanitizado", () => {
   assert.deepEqual(ACTUAL, EXPECTED);
+  const { publicRunId, utcAt } = ACTUAL;
+  assert.deepEqual(evaluateFinancialCutover(cutoverEvidence(), { publicRunId, utcAt }), ACTUAL, "o documento é a saída da catraca");
   assert.deepEqual(Object.keys(ACTUAL).sort(), [...FINANCIAL_CUTOVER_PUBLIC_REPORT_KEYS].sort());
   assert.equal(isValidFinancialCutoverPublicReport(ACTUAL), true);
 

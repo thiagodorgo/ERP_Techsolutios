@@ -8,7 +8,7 @@ reentrada e pacote go/no-go; **não** autoriza abertura.
 | ID público | `run-pub-reh2` |
 | Modo | `final` |
 | Head aprovado | `6938f372eabe912d9230fc775e4ef9f81ee6984c` |
-| Ambiente | `desc-1` (reh-1) e `desc-1` (reh-2; janela distinta 2026-12-23) |
+| Ambiente | `desc-1` (reh-1) e `desc-2` (reh-2; janela distinta 2026-12-23) |
 | Data civil | 2026-12-23T00:00Z (≥ 22/12/2026) |
 | Restore/rollback | 5 s cada um dos dois ensaios |
 | Mídia indispensável | resolvida neste modo (nenhuma ausência) |

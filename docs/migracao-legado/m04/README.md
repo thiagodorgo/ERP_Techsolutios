@@ -18,7 +18,14 @@ evidências dos módulos, aplica os aceites e devolve somente o DTO público san
   execução, fornecidos pelo executor — nunca pelo arquivo);
 - `destinations`, `holds`, `acceptances`, `routeAtomicity`, `printParity`, `screenMatrix`,
   `gatewayProbe`, `rehearsals`, `financialEffects`, `openChargesAtCutover`, `moneyGroups`,
-  `moneyAcceptances`, `legacyCloudKeyRotated`.
+  `moneyAcceptances`, `parityCompositions`, `mediaRequests`, `areaSignoffs`, `legacyCloudKeyRotated`;
+- `approvedInventory`: o que tem de ser provado (tabelas, aceites, rotas, impressos, telas,
+  relatórios, documentos fiscais, mídias, cobranças antigas e emissor da rotação). O executor o
+  vincula, como o testemunho. Lista vazia só vale quando o inventário a declara vazia; tabelas,
+  aceites, rotas, impressos, telas e relatórios nunca podem ser vazios.
+
+A entrada é fechada em toda a profundidade: campo ausente, vazio, desconhecido, data que não existe
+no calendário ou chave a mais bloqueia com `EVIDENCE_SHAPE` e com o código da prova que faltou.
 
 O arquivo de entrada não fornece ator, relógio, conclusão do `generate` nem assinatura financeira.
 
@@ -35,6 +42,14 @@ storage key, base64, segredo ou hash privado aparece na saída. Qualquer chave f
 bloqueia e não produz arquivo parcial.
 
 ## Regras de aprovação (resumo)
+
+A lista completa está em `FINANCIAL_CUTOVER_CONDITIONS`. O relatório sai `ready` somente quando
+todas as condições estão provadas; condição que não pode ser avaliada conta como não provada. Regra
+nova entra nessa lista, com um caso de teste que retira a prova.
+
+A diferença é comparada grupo a grupo, campo a campo, em centavos inteiros. O total geral nunca
+compensa grupos. O aceite vale para um único grupo e valor, com sinal, e traz justificativa, autor,
+data anterior ao início, responsável e prazo.
 
 `ready` exige, ao mesmo tempo: testemunho da reconciliação coerente e fresco; inventário e head
 completos; partição exata sem duplicar acervo; diferença zero nos seis campos monetários ou aceite

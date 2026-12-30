@@ -17,12 +17,19 @@ import {
 } from "../src/modules/legacy-import/financial-cutover.types.js";
 import { reconcileLegacySnapshot } from "../src/modules/legacy-import/reconciliation.engine.js";
 import type { LegacyReconciliationSnapshot } from "../src/modules/legacy-import/reconciliation.types.js";
+import {
+  acceptEveryDifference,
+  CUTOVER_CONTEXT,
+  cutoverEvidence,
+  finalPackage,
+  withMoney,
+} from "./helpers/m04-financial-cutover-evidence.js";
 
 const FIXTURE = JSON.parse(
   readFileSync(new URL("./fixtures/legacy-import/m04-financial-cutover-contract.json", import.meta.url), "utf8"),
 ) as FinancialCutoverEvidence;
 
-const CONTEXT = { publicRunId: "run-public-0001", utcAt: "2026-12-20T12:00:00.000Z" };
+const CONTEXT = CUTOVER_CONTEXT;
 const ALLOWLIST = [...FINANCIAL_CUTOVER_PUBLIC_REPORT_KEYS].sort();
 
 function evidence(overrides: Partial<FinancialCutoverEvidence> = {}): FinancialCutoverEvidence {
@@ -45,15 +52,6 @@ function evidenceWithSnapshot(
   });
 }
 
-const ZERO_AMOUNTS = {
-  calculatedCents: "0",
-  chargedCents: "0",
-  paidCents: "0",
-  refundedCents: "0",
-  netCents: "0",
-  balanceCents: "0",
-} as const;
-
 test("T-01: gate verde reusa o motor M14 e devolve ready", () => {
   const result = evaluateFinancialCutover(evidence(), CONTEXT);
   assert.equal(result.overall, "ready");
@@ -66,7 +64,7 @@ test("T-01: gate verde reusa o motor M14 e devolve ready", () => {
 
 test("T-02: inventário incompleto ou head divergente bloqueia", () => {
   const noAcceptance = evidence({ acceptances: [] });
-  assert.deepEqual(evaluateFinancialCutover(noAcceptance, CONTEXT).blockers, ["ACCEPTANCE_HEAD"]);
+  assert.deepEqual(evaluateFinancialCutover(noAcceptance, CONTEXT).blockers, ["ACCEPTANCE_HEAD", "ACCEPTANCE_INVENTORY"]);
 
   const wrongHead = evidence({
     acceptances: [{ ...FIXTURE.acceptances[0]!, head: "0000000000000000000000000000000000000000" }],
@@ -94,54 +92,9 @@ test("T-03: chave de origem em dois destinos bloqueia a partição", () => {
 });
 
 test("T-04: diferença monetária exige aceite financeiro por grupo", () => {
-  const snapshot: LegacyReconciliationSnapshot = {
-    ...FIXTURE.snapshot,
-    money: [
-      {
-        settlementKey: "set-1",
-        recordClass: "open",
-        group: { process: "proc-1", account: "conta-1", month: "2026-11", beneficiary: "ben-1" },
-        source: { ...ZERO_AMOUNTS, calculatedCents: "500" },
-        target: { ...ZERO_AMOUNTS, calculatedCents: "400" },
-      },
-    ],
-    moneyExplanations: [],
-  };
-  const groups = [
-    {
-      groupRef: "g1",
-      field: "calculated" as const,
-      process: "proc-1",
-      account: "conta-1",
-      month: "2026-11",
-      beneficiaryRef: "ben-1",
-      sourceCents: "500",
-      targetCents: "400",
-      differenceCents: "100",
-    },
-  ];
-  const semAceite = evidenceWithSnapshot(snapshot, { moneyGroups: groups });
-  assert.ok(evaluateFinancialCutover(semAceite, CONTEXT).blockers.includes("MONEY_ACCEPTANCE"));
-
-  const comAceite = evidenceWithSnapshot(snapshot, {
-    moneyGroups: groups,
-    moneyAcceptances: [
-      {
-        field: "calculated",
-        groupRef: "g1",
-        process: "proc-1",
-        account: "conta-1",
-        month: "2026-11",
-        beneficiaryRef: "ben-1",
-        differenceCents: "100",
-        justification: "lançamento de origem confere com o retrato",
-        acceptedByRef: "designee-opaque",
-        acceptedAtMs: 500,
-        actorId: "designee-opaque",
-      },
-    ],
-  });
-  assert.equal(evaluateFinancialCutover(comAceite, CONTEXT).overall, "ready");
+  const difference = withMoney({ process: "proc-1", field: "calculated", source: "500", target: "400" });
+  assert.ok(evaluateFinancialCutover(cutoverEvidence(difference), CONTEXT).blockers.includes("MONEY_ACCEPTANCE"));
+  assert.equal(evaluateFinancialCutover(cutoverEvidence(difference, acceptEveryDifference), CONTEXT).overall, "ready");
 });
 
 test("T-14: evidência de grupo que não reconcilia com o total bloqueia", () => {
@@ -224,18 +177,15 @@ test("T-10: rollback medido e delta pós-abertura são obrigatórios", () => {
   assert.ok(evaluateFinancialCutover(delta, CONTEXT).blockers.includes("POST_OPEN_DELTA"));
 });
 
-test("T-11: modo final exige dois ensaios distintos após 22/12", () => {
+test("T-11: modo final exige dois ensaios distintos após 22/12 em São Paulo", () => {
   const finalOne = evidence({ mode: "final" });
   assert.ok(evaluateFinancialCutover(finalOne, CONTEXT).blockers.includes("REHEARSAL_COUNT"));
 
-  const second = { ...FIXTURE.rehearsals[0]!, id: "reh-2", startedAt: "2026-12-21T00:00:00.000Z", endedAt: "2026-12-21T01:00:00.000Z" };
-  const early = evidence({ mode: "final", rehearsals: [FIXTURE.rehearsals[0]!, second] });
-  const resultEarly = evaluateFinancialCutover(early, CONTEXT);
-  assert.ok(resultEarly.blockers.includes("REHEARSAL_TIMING"));
-
-  const secondOk = { ...second, id: "reh-2", startedAt: "2026-12-23T00:00:00.000Z", endedAt: "2026-12-23T01:00:00.000Z" };
-  const ok = evidence({ mode: "final", rehearsals: [FIXTURE.rehearsals[0]!, secondOk] });
-  assert.equal(evaluateFinancialCutover(ok, CONTEXT).overall, "ready");
+  const secondStartingAt = (startedAt: string) =>
+    evaluateFinancialCutover(cutoverEvidence(finalPackage, (e) => { e.rehearsals[1]!.startedAt = startedAt; }), CONTEXT);
+  assert.deepEqual(secondStartingAt("2026-12-22T01:00:00.000Z").blockers, ["REHEARSAL_TIMING"]);
+  assert.deepEqual(secondStartingAt("2026-12-22T02:59:59.000Z").blockers, ["REHEARSAL_TIMING"]);
+  assert.equal(secondStartingAt("2026-12-22T03:00:00.000Z").overall, "ready");
 });
 
 test("T-12: DTO público é allowlist e determinístico", () => {
@@ -251,6 +201,24 @@ test("T-12: DTO público é allowlist e determinístico", () => {
   assert.equal(withTenant, false);
   const withPath = isValidFinancialCutoverPublicReport({ ...result, path: "/tmp/x" });
   assert.equal(withPath, false);
+
+  // A allowlist vale em toda a profundidade, e "ready" não convive com bloqueio nem com dado sem prova.
+  const forged: Record<string, unknown> = {
+    states: { ...result.states, tenantId: "ready" },
+    counts: { ...result.counts, prints: 0 },
+    rehearsalSeconds: [{ restore: 5, postOpen: 5, path: "x" }],
+    blockers: ["CODIGO_LIVRE"],
+    head: "unproven",
+    oldGatewayCalls: null,
+    credentialRemoved: false,
+    publicRunId: "sha256:0123456789abcdef01234567",
+  };
+  for (const [key, value] of Object.entries(forged)) {
+    assert.equal(isValidFinancialCutoverPublicReport({ ...result, [key]: value }), false, key);
+  }
+  const hash = financialCutoverPublicReportHash(result);
+  assert.notEqual(financialCutoverPublicReportHash({ ...result, manifestSha256: "0".repeat(64) }), hash);
+  assert.notEqual(financialCutoverPublicReportHash({ ...result, rehearsalSeconds: [{ restore: 6, postOpen: 5 }] }), hash);
 });
 
 test("T-13: CLI autenticada publica só o DTO público e recusa execução direta", async () => {
@@ -312,16 +280,18 @@ test("T-17p: paridade com diferença não coberta bloqueia", () => {
 });
 
 test("T-17m: mídia indispensável ausente avisa no ensaio e bloqueia no final", () => {
-  const snapshot: LegacyReconciliationSnapshot = {
-    ...FIXTURE.snapshot,
-    media: [{ referenceKey: "m-1", objectPresent: false, requiredForCutover: true }],
+  const missingMedia = (e: FinancialCutoverEvidence) => {
+    e.snapshot.media = [{ referenceKey: "m-1", objectPresent: false, requiredForCutover: true }];
+    e.approvedInventory.mediaReferences = ["m-1"];
+    e.mediaRequests = [{ referenceKey: "m-1", requestRef: "pedido-1", dueAt: "2027-01-15" }];
   };
-  const rehearsal = evaluateFinancialCutover(evidenceWithSnapshot(snapshot, { mode: "rehearsal1" }), CONTEXT);
+  const rehearsal = evaluateFinancialCutover(cutoverEvidence(missingMedia), CONTEXT);
   assert.deepEqual(rehearsal.notices, ["CUTOVER_MEDIA_PROVISIONAL"]);
   assert.equal(rehearsal.overall, "ready");
 
-  const final = evaluateFinancialCutover(evidenceWithSnapshot(snapshot, { mode: "final", rehearsals: [FIXTURE.rehearsals[0]!, { ...FIXTURE.rehearsals[0]!, id: "reh-2", startedAt: "2026-12-23T00:00:00.000Z", endedAt: "2026-12-23T01:00:00.000Z" }] }), CONTEXT);
-  assert.ok(final.blockers.includes("CUTOVER_MEDIA"));
+  const final = evaluateFinancialCutover(cutoverEvidence(finalPackage, missingMedia), CONTEXT);
+  assert.deepEqual(final.blockers, ["CUTOVER_MEDIA"]);
+  assert.deepEqual(final.notices, []);
 });
 
 test("T-18: rotação da chave confirmada antes do primeiro ensaio", () => {

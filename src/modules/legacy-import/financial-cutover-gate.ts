@@ -3,126 +3,499 @@ import { createHash } from "node:crypto";
 import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
 import {
   FINANCIAL_CUTOVER_CONTRACT_VERSION,
+  FINANCIAL_CUTOVER_EVIDENCE_SECTIONS,
+  FINANCIAL_CUTOVER_MONEY_FIELDS,
   FINANCIAL_CUTOVER_PUBLIC_REPORT_KEYS,
+  FINANCIAL_CUTOVER_REQUIRED_MODULES,
+  FINANCIAL_CUTOVER_SIGNOFF_AREAS,
+  FINANCIAL_CUTOVER_STATES,
+  FINANCIAL_CUTOVER_UNPROVEN,
+  financialCutoverContextSchema,
+  financialCutoverEvidenceSchema,
+  financialCutoverPublicReportSchema,
+  type FinancialCutoverBlockerCode,
   type FinancialCutoverContext,
   type FinancialCutoverEvidence,
   type FinancialCutoverMoneyAcceptance,
-  type FinancialCutoverMoneyGroup,
-  type FinancialCutoverPublicDimensionState,
+  type FinancialCutoverMoneyField,
   type FinancialCutoverPublicReport,
-  type FinancialCutoverRehearsal,
+  type FinancialCutoverState,
 } from "./financial-cutover.types.js";
 import type { LegacyReconciliationReport } from "./reconciliation.types.js";
 
+/** Meia-noite de 22/12/2026 em São Paulo. */
 const FINAL_MEDIA_FLOOR_MS = Date.parse("2026-12-22T03:00:00.000Z");
-const MONEY_FIELDS = ["calculated", "charged", "paid", "refunded", "net", "balance"] as const;
+/** Pico medido no piloto mais 50% (decisão do dono, ambiente dos ensaios). */
+const MINIMUM_CAPACITY_PERCENT = 150;
 
-export type { FinancialCutoverContext };
+type MoneyCoordinates = Pick<
+  FinancialCutoverMoneyAcceptance,
+  "field" | "recordClass" | "process" | "account" | "month" | "beneficiaryRef"
+>;
+type ComputedGroup = { readonly source: bigint; readonly target: bigint };
 
-type VerifiedApproval = {
-  readonly acceptance: FinancialCutoverMoneyAcceptance;
-  readonly deltaCents: bigint;
+/**
+ * Fatos lidos da entrada. Ler uma seção inválida, ou o relatório que o motor recusou, lança: a
+ * condição que dependia dela fica sem prova. Nenhum valor padrão substitui o que faltou.
+ */
+export type FinancialCutoverFacts = {
+  readonly evidence: FinancialCutoverEvidence;
+  readonly context: FinancialCutoverContext;
+  readonly report: LegacyReconciliationReport;
+  /** Entrada inteira conferida: nenhuma seção falta, sobra ou está malformada. */
+  readonly evidenceIsClosed: boolean;
 };
 
-function sha256(text: string): string {
-  return createHash("sha256").update(text).digest("hex");
+type FinancialCutoverCondition = {
+  readonly id: string;
+  readonly code: FinancialCutoverBlockerCode;
+  readonly state: FinancialCutoverState;
+  readonly proves: (facts: FinancialCutoverFacts) => boolean;
+};
+
+const identity = (...parts: readonly string[]): string => JSON.stringify(parts);
+const isUnique = (keys: readonly string[]): boolean => new Set(keys).size === keys.length;
+
+/** Mesmo conjunto nos dois sentidos, sem repetição em nenhum dos lados. */
+function sameKeys(left: readonly string[], right: readonly string[]): boolean {
+  const expected = new Set(right);
+  return isUnique(left) && isUnique(right) && left.length === right.length && left.every((key) => expected.has(key));
 }
 
-function everyTablePartitionedExactly(evidence: FinancialCutoverEvidence): boolean {
-  return evidence.destinations.tables.every((table) => {
-    const sets = [
-      new Set(table.workKeys),
-      new Set(table.historyKeys),
-      new Set(table.holdKeys),
-      new Set(table.structureOnlyKeys),
-    ];
-    return table.sourceKeys.every((key) => sets.filter((set) => set.has(key)).length === 1);
-  });
+const moneyKey = (at: MoneyCoordinates): string =>
+  identity(at.field, at.recordClass, at.process, at.account, at.month, at.beneficiaryRef);
+
+/** Assentamentos que entram nas somas do motor. */
+function countedSettlements({ evidence }: FinancialCutoverFacts) {
+  return evidence.snapshot.money.filter((row) => row.recordClass !== "test");
 }
 
-function verifiedMoneyAcceptances(
-  evidence: FinancialCutoverEvidence,
-  attemptStartedAtMs: number,
-): VerifiedApproval[] {
+/** Os seis campos de cada grupo, somados direto do retrato. O total geral nunca compensa grupos. */
+function computeMoneyGroups(facts: FinancialCutoverFacts): Map<string, ComputedGroup> {
+  const groups = new Map<string, ComputedGroup>();
+  for (const { group, recordClass, source, target } of facts.evidence.snapshot.money) {
+    if (recordClass === "test") continue;
+    for (const field of FINANCIAL_CUTOVER_MONEY_FIELDS) {
+      const { beneficiary: beneficiaryRef, ...coordinates } = group;
+      const key = moneyKey({ ...coordinates, beneficiaryRef, field, recordClass });
+      const current = groups.get(key) ?? { source: 0n, target: 0n };
+      groups.set(key, {
+        source: current.source + centsOf(source, field),
+        target: current.target + centsOf(target, field),
+      });
+    }
+  }
+  return groups;
+}
+
+function centsOf(amounts: FinancialCutoverEvidence["snapshot"]["money"][number]["source"], field: FinancialCutoverMoneyField): bigint {
+  return BigInt(amounts[`${field}Cents`]);
+}
+
+/** Aceites cuja autoria vale: designado, habilitado, independente, do mesmo lote e anterior ao início. */
+function verifiedMoneyAcceptances({ evidence }: FinancialCutoverFacts): Map<string, bigint> {
   const witness = evidence.reconciliationWitness;
-  const approved: VerifiedApproval[] = [];
+  const attemptStartedAtMs = witness.attemptStartedAtMs;
+  const groupRefs = new Map(evidence.moneyGroups.map((group) => [moneyKey(group), group.groupRef]));
+  const verified = new Map<string, bigint>();
   for (const approval of evidence.moneyAcceptances) {
+    const acceptedAtMs = approval.acceptedAtMs;
     const signerDesignated = witness.financeDesigneeId === approval.actorId;
     const signerPermitted = witness.canAcceptFinancialDifferenceAtAct;
     const signerEligible = signerDesignated && signerPermitted;
     const signerIsIndependent = approval.actorId !== witness.executorId;
-    const acceptedAtMs = approval.acceptedAtMs;
+    const signerIsAuthor = approval.acceptedByRef === approval.actorId;
     const acceptedBeforeStart = acceptedAtMs < attemptStartedAtMs;
-    const deltaCents = BigInt(approval.differenceCents);
-    if (signerEligible && signerIsIndependent && acceptedBeforeStart) {
-      approved.push({ acceptance: approval, deltaCents });
+    const sameAttempt = approval.batchId === witness.batchId && approval.head === evidence.approvedHead;
+    const sameGroup = groupRefs.get(moneyKey(approval)) === approval.groupRef;
+    if (signerEligible && signerIsIndependent && signerIsAuthor && acceptedBeforeStart && sameAttempt && sameGroup) {
+      verified.set(moneyKey(approval), BigInt(approval.differenceCents));
     }
   }
-  return approved;
+  return verified;
 }
 
-function approvalCoversGroup(verified: VerifiedApproval, group: FinancialCutoverMoneyGroup): boolean {
-  const acceptance = verified.acceptance;
+/** Cada grupo com diferença tem exatamente um aceite, do mesmo valor com sinal; aceite sem diferença reprova. */
+function everyDifferenceIsAccepted(facts: FinancialCutoverFacts): boolean {
+  const accepted = verifiedMoneyAcceptances(facts);
+  const differences = [...computeMoneyGroups(facts)].filter(([, group]) => group.source !== group.target);
   return (
-    acceptance.field === group.field &&
-    acceptance.groupRef === group.groupRef &&
-    acceptance.process === group.process &&
-    acceptance.account === group.account &&
-    acceptance.month === group.month &&
-    acceptance.beneficiaryRef === group.beneficiaryRef &&
-    verified.deltaCents === BigInt(group.differenceCents)
+    sameKeys(facts.evidence.moneyAcceptances.map(moneyKey), differences.map(([key]) => key)) &&
+    differences.every(([key, group]) => accepted.get(key) === group.source - group.target)
   );
 }
 
-function computeGroupAttribution(
-  moneyGroups: readonly FinancialCutoverMoneyGroup[],
-  report: LegacyReconciliationReport,
-): boolean {
-  for (const field of MONEY_FIELDS) {
-    const rows = moneyGroups.filter((group) => group.field === field);
-    const internallyConsistent = rows.every(
-      (group) => BigInt(group.sourceCents) - BigInt(group.targetCents) === BigInt(group.differenceCents),
-    );
-    if (!internallyConsistent) return false;
-    const sum = rows.reduce(
-      (total, group) => total + BigInt(group.sourceCents) - BigInt(group.targetCents),
-      0n,
-    );
-    if (sum !== BigInt(report.money.totals[field].differenceCents)) return false;
-  }
-  return true;
+/** A apuração dos dois lados cobre todos os grupos do retrato e repete cada centavo deles. */
+function groupsMatchSnapshot(facts: FinancialCutoverFacts): boolean {
+  const computed = computeMoneyGroups(facts);
+  const rows = facts.evidence.moneyGroups;
+  const placeOf = (row: (typeof rows)[number]) =>
+    identity(row.recordClass, row.process, row.account, row.month, row.beneficiaryRef);
+  const places = new Set(rows.map(placeOf));
+  const references = new Set(rows.map((row) => row.groupRef));
+  const pairs = new Set(rows.map((row) => identity(row.groupRef, placeOf(row))));
+  return (
+    computed.size > 0 &&
+    sameKeys(rows.map(moneyKey), [...computed.keys()]) &&
+    places.size === pairs.size &&
+    references.size === pairs.size &&
+    rows.every((row) => {
+      const group = computed.get(moneyKey(row));
+      return (
+        group !== undefined &&
+        BigInt(row.sourceCents) === group.source &&
+        BigInt(row.targetCents) === group.target &&
+        BigInt(row.differenceCents) === group.source - group.target
+      );
+    })
+  );
 }
 
-function matchesAcceptedContributions(
-  reportRow: LegacyReconciliationReport["parity"][number],
-  groupEvidence: readonly FinancialCutoverMoneyGroup[],
-  verifiedApprovals: readonly VerifiedApproval[],
-): boolean {
-  if (reportRow.differenceCents === "0") return true;
-  const contribution = { deltaCents: BigInt(reportRow.differenceCents) };
-  void groupEvidence;
-  return verifiedApprovals.some((accepted) => {
-    const signedMatch = contribution.deltaCents === accepted.deltaCents;
-    return signedMatch;
+/** Refaz os dois totais do relatório pelos grupos que ele soma; diferença só passa com aceite do próprio grupo. */
+function parityIsReproduced(facts: FinancialCutoverFacts): boolean {
+  const { evidence, report } = facts;
+  const computed = computeMoneyGroups(facts);
+  const accepted = verifiedMoneyAcceptances(facts);
+  const compositions = new Map(evidence.parityCompositions.map((row) => [row.reportCode, row.contributions]));
+  if (!sameKeys(evidence.parityCompositions.map((row) => row.reportCode), report.parity.map((row) => row.reportCode))) return false;
+  return report.parity.every((reportRow) => {
+    const contributions = compositions.get(reportRow.reportCode)!;
+    let source = 0n;
+    let target = 0n;
+    for (const row of contributions) {
+      const group = computed.get(moneyKey(row));
+      if (!group) return false;
+      const contribution = { deltaCents: BigInt(row.differenceCents) };
+      const signedMatch = contribution.deltaCents === group.source - group.target;
+      const covered = contribution.deltaCents === 0n || accepted.get(moneyKey(row)) === contribution.deltaCents;
+      if (!signedMatch || !covered) return false;
+      source += group.source;
+      target += group.target;
+    }
+    return (
+      isUnique(contributions.map(moneyKey)) &&
+      source === BigInt(reportRow.sourceCents) &&
+      target === BigInt(reportRow.targetCents)
+    );
   });
 }
 
-function checkSecondRehearsalTiming(
-  rehearsals: readonly FinancialCutoverRehearsal[],
-  mode: FinancialCutoverEvidence["mode"],
-): string | null {
-  if (mode === "rehearsal1") return null;
-  if (rehearsals.length < 2) return "REHEARSAL_COUNT";
-  const ids = new Set(rehearsals.map((rehearsal) => rehearsal.id));
-  if (ids.size !== rehearsals.length) return "REHEARSAL_DISTINCT";
-  const second = rehearsals[1]!;
-  if (rehearsals[0]!.startedAt >= second.startedAt) return "REHEARSAL_ORDER";
-  if (Date.parse(second.startedAt) < FINAL_MEDIA_FLOOR_MS) return "REHEARSAL_TIMING";
-  return null;
+/** Cada chave do retrato está em exatamente um destino, e os dois lados declaram as mesmas chaves. */
+function partitionIsExact({ evidence, report }: FinancialCutoverFacts): boolean {
+  const { tables } = evidence.destinations;
+  const snapshotTables = new Map(evidence.snapshot.tables.map((table) => [table.sourceTable, table]));
+  return (
+    tables.length > 0 &&
+    report.counts.missingKeys === 0 &&
+    report.counts.unexpectedKeys === 0 &&
+    sameKeys(tables.map((table) => table.sourceTable), evidence.approvedInventory.sourceTables) &&
+    sameKeys(tables.map((table) => table.sourceTable), [...snapshotTables.keys()]) &&
+    tables.every((table) => {
+      const origin = snapshotTables.get(table.sourceTable)!;
+      const destinations = [...table.workKeys, ...table.historyKeys, ...table.holdKeys, ...table.structureOnlyKeys];
+      return (
+        sameKeys(table.sourceKeys, origin.sourceKeys) &&
+        sameKeys(destinations, table.sourceKeys) &&
+        sameKeys([...table.workKeys, ...table.historyKeys], origin.preservedKeys) &&
+        sameKeys(table.holdKeys, origin.heldKeys) &&
+        sameKeys(table.structureOnlyKeys, origin.structureOnlyKeys)
+      );
+    })
+  );
 }
 
-function dimensionState(logicalReady: boolean): FinancialCutoverPublicDimensionState {
-  return logicalReady ? "ready" : "blocked";
+const screenKey = (cell: { category: string; screen: string; action: string }): string =>
+  identity(cell.category, cell.screen, cell.action);
+const chargeKey = (charge: { obligationKey: string; instrumentKey: string }): string =>
+  identity(charge.obligationKey, charge.instrumentKey);
+const showsAppearance = (appearance: "A" | "B" | "C") => ({ evidence }: FinancialCutoverFacts): boolean =>
+  evidence.screenMatrix.every((cell) => cell.appearances.filter((shown) => shown === appearance).length === 1);
+
+const KNOWN_RAW_BLOCKERS: ReadonlySet<string> = new Set([
+  "MONEY_UNEXPLAINED", "COUNT_UNEXPLAINED", "FISCAL_UNEXPLAINED", "PARITY_UNEXPLAINED", "MEDIA_REQUIRED_MISSING", "GEOGRAPHY_FIELD_MISMATCH",
+]);
+const hasNoRawBlocker = (code: LegacyReconciliationReport["blockers"][number]["code"]) => ({ report }: FinancialCutoverFacts): boolean =>
+  report.blockers.every((blocker) => blocker.code !== code);
+
+/**
+ * Lista fechada do que precisa estar provado. `ready` exige todas; o que não se prova bloqueia com o
+ * código da própria condição. Uma regra nova entra aqui, nunca como exceção no avaliador.
+ */
+export const FINANCIAL_CUTOVER_CONDITIONS = [
+  // Execução e entrada
+  { id: "run-context", code: "RUN_CONTEXT", state: "reconciliation",
+    proves: ({ context }) => financialCutoverContextSchema.safeParse(context).success },
+  { id: "evidence-closed", code: "EVIDENCE_SHAPE", state: "reconciliation",
+    proves: ({ evidenceIsClosed }) => evidenceIsClosed },
+
+  // Reconciliação do motor M14
+  { id: "witness-matches", code: "RECONCILIATION_WITNESS", state: "reconciliation",
+    proves: ({ evidence: { reconciliationWitness: witness }, report }) =>
+      report.integritySha256 === witness.integritySha256 && report.batchId === witness.batchId },
+  { id: "witness-fresh", code: "RECONCILIATION_STALE", state: "reconciliation",
+    proves: ({ evidence: { reconciliationWitness: attempt } }) => {
+      const { attemptStartedAtMs, generatedAtMs, readCompletedAtMs } = attempt;
+      const resultIsFresh = generatedAtMs >= attemptStartedAtMs;
+      const withinReadBound = generatedAtMs <= readCompletedAtMs;
+      const preparationSucceeded = attempt.generateOutcome === "committed";
+      return resultIsFresh && withinReadBound && preparationSucceeded;
+    } },
+  { id: "raw-blockers-known", code: "CUTOVER_RAW_UNKNOWN", state: "reconciliation",
+    proves: ({ report }) => report.blockers.every((blocker) => KNOWN_RAW_BLOCKERS.has(blocker.code)) },
+  { id: "counts-closed", code: "CUTOVER_COUNT", state: "reconciliation", proves: hasNoRawBlocker("COUNT_UNEXPLAINED") },
+  { id: "geography-closed", code: "CUTOVER_GEOGRAPHY", state: "reconciliation", proves: hasNoRawBlocker("GEOGRAPHY_FIELD_MISMATCH") },
+  { id: "fiscal-inventory", code: "FISCAL_INVENTORY", state: "reconciliation",
+    proves: ({ evidence }) =>
+      sameKeys(evidence.snapshot.fiscal.map((row) => row.documentKey), evidence.approvedInventory.fiscalDocuments) },
+  { id: "fiscal-closed", code: "CUTOVER_FISCAL", state: "reconciliation",
+    proves: ({ report }) => report.fiscal.differenceCount === 0 },
+  { id: "parity-inventory", code: "PARITY_INVENTORY", state: "reconciliation",
+    proves: ({ evidence }) =>
+      evidence.snapshot.parity.length > 0 &&
+      sameKeys(evidence.snapshot.parity.map((row) => row.reportCode), evidence.approvedInventory.parityReports) },
+  { id: "parity-reproduced", code: "CUTOVER_PARITY", state: "reconciliation", proves: parityIsReproduced },
+  { id: "media-inventory", code: "MEDIA_INVENTORY", state: "reconciliation",
+    proves: ({ evidence }) =>
+      sameKeys(evidence.snapshot.media.map((row) => row.referenceKey), evidence.approvedInventory.mediaReferences) },
+  { id: "media-requested", code: "MEDIA_REQUEST", state: "reconciliation",
+    proves: ({ evidence }) =>
+      sameKeys(
+        evidence.mediaRequests.map((row) => row.referenceKey),
+        evidence.snapshot.media.filter((row) => !row.objectPresent).map((row) => row.referenceKey),
+      ) },
+  { id: "media-present", code: "CUTOVER_MEDIA", state: "reconciliation",
+    proves: ({ evidence, report }) => report.media.requiredMissing === 0 || evidence.mode === "rehearsal1" },
+
+  // Destinos e acervo
+  { id: "partition-exact", code: "DESTINATION_PARTITION", state: "destinations", proves: partitionIsExact },
+  { id: "archive-covered", code: "ARCHIVE_COVERAGE", state: "destinations",
+    proves: ({ evidence }) => {
+      const originals = evidence.snapshot.tables.flatMap((table) =>
+        [...table.preservedKeys, ...table.heldKeys].map((key) => identity(table.sourceTable, key)));
+      const { archive } = evidence.destinations;
+      return (
+        archive.length > 0 &&
+        sameKeys(archive.map((entry) => identity(entry.sourceTable, entry.sourceKey)), originals) &&
+        archive.every((entry) => entry.verified)
+      );
+    } },
+
+  // Espera
+  { id: "holds-accounted", code: "HOLD_ACCOUNTABILITY", state: "holds",
+    proves: ({ evidence }) =>
+      isUnique(evidence.holds.map((hold) => hold.reference)) &&
+      sameKeys(
+        evidence.holds.map((hold) => identity(hold.sourceTable, hold.sourceKey)),
+        evidence.snapshot.tables.flatMap((table) => table.heldKeys.map((key) => identity(table.sourceTable, key))),
+      ) },
+  { id: "holds-do-not-block", code: "HOLD_BLOCKS_CUTOVER", state: "holds",
+    proves: ({ evidence }) => evidence.holds.every((hold) => !hold.blocksCutover) },
+
+  // Dinheiro
+  { id: "money-groups-match", code: "GROUP_ATTRIBUTION", state: "money", proves: groupsMatchSnapshot },
+  { id: "money-differences-accepted", code: "MONEY_ACCEPTANCE", state: "money", proves: everyDifferenceIsAccepted },
+  { id: "money-explained-in-engine", code: "MONEY_ACCEPTANCE", state: "money", proves: hasNoRawBlocker("MONEY_UNEXPLAINED") },
+  { id: "settlements-not-repeated", code: "SETTLEMENT_COLLISION", state: "money",
+    proves: ({ report }) =>
+      report.money.duplicateSettlementsIgnored === 0 && (report.money.m03?.duplicateSettlementsIgnored ?? 0) === 0 },
+  { id: "effects-single", code: "MULTIPLE_EFFECTS", state: "money",
+    proves: ({ evidence }) =>
+      isUnique(evidence.financialEffects.map((effect) => effect.settlementKey)) &&
+      evidence.financialEffects.every((effect) => effect.titleCount === 1 && effect.entryCount === 1) },
+  { id: "effects-cover-paid", code: "EFFECT_INVENTORY", state: "money",
+    proves: (facts) =>
+      sameKeys(
+        [...new Set(facts.evidence.financialEffects.map((effect) => effect.settlementKey))],
+        countedSettlements(facts)
+          .filter((row) => centsOf(row.source, "paid") !== 0n || centsOf(row.target, "paid") !== 0n)
+          .map((row) => row.settlementKey),
+      ) },
+  { id: "payout-single", code: "DUPLICATE_PAYOUT", state: "money",
+    proves: ({ evidence }) => evidence.financialEffects.every((pair) => pair.payoutSetCount === 1) },
+
+  // Cobrança antiga (D11/Q16)
+  { id: "charge-inventory", code: "CHARGE_INVENTORY", state: "money",
+    proves: ({ evidence }) =>
+      sameKeys(evidence.openChargesAtCutover.map(chargeKey), evidence.approvedInventory.openCharges.map(chargeKey)) },
+  { id: "charge-risk-listed", code: "CUTOVER_CHARGE_RISK", state: "money",
+    proves: ({ evidence }) =>
+      evidence.openChargesAtCutover.every((charge) => charge.cancelOutcome === "CONFIRMED" || charge.riskListed) },
+  { id: "charge-cancel-witnessed", code: "CUTOVER_CANCEL_EVIDENCE", state: "money",
+    proves: ({ evidence }) => evidence.openChargesAtCutover.every((charge) => charge.cancelEvidenceRef.trim() !== "") },
+  { id: "charge-reissued-once", code: "CUTOVER_REISSUE", state: "money",
+    proves: ({ evidence }) =>
+      evidence.openChargesAtCutover.every((charge) => {
+        const balanceOpen = !charge.canceled && BigInt(charge.balanceCents) !== 0n;
+        const cancelConfirmed = charge.cancelOutcome === "CONFIRMED";
+        const requiresReissue = balanceOpen && cancelConfirmed;
+        return !cancelConfirmed || charge.reissueLinked === requiresReissue;
+      }) },
+  { id: "charge-statement-covered", code: "CUTOVER_STATEMENT", state: "money",
+    proves: ({ evidence }) =>
+      evidence.openChargesAtCutover.every(
+        (charge) => charge.canceled || BigInt(charge.balanceCents) === 0n || charge.dailyStatementCovered,
+      ) },
+
+  // Aceites dos módulos e das áreas
+  { id: "acceptance-inventory", code: "ACCEPTANCE_INVENTORY", state: "acceptances",
+    proves: ({ evidence: { acceptances, approvedInventory } }) => {
+      const capability = (row: { module: string; capabilityId: string }) => identity(row.module, row.capabilityId);
+      const modules = new Set(acceptances.map((row) => row.module));
+      return (
+        isUnique(acceptances.map((row) => row.id)) &&
+        sameKeys(acceptances.map(capability), approvedInventory.acceptances.map(capability)) &&
+        FINANCIAL_CUTOVER_REQUIRED_MODULES.every((required) => modules.has(required))
+      );
+    } },
+  { id: "acceptances-at-head", code: "ACCEPTANCE_HEAD", state: "acceptances",
+    proves: ({ evidence }) =>
+      evidence.acceptances.length > 0 &&
+      evidence.acceptances.every(
+        (acceptance) => acceptance.status === "passed" && acceptance.head === evidence.approvedHead,
+      ) },
+  { id: "areas-signed", code: "AREA_SIGNOFF", state: "acceptances",
+    proves: ({ evidence, context }) => {
+      // O ensaio 1 não habilita abertura; as assinaturas são do pacote final.
+      if (evidence.mode === "rehearsal1") return true;
+      const { areaSignoffs, reconciliationWitness: witness } = evidence;
+      const lastRehearsalEnd = Math.max(...evidence.rehearsals.map((rehearsal) => Date.parse(rehearsal.endedAt)));
+      const consolidation = areaSignoffs.find((row) => row.area === "group_admin");
+      const areas = areaSignoffs.filter((row) => row !== consolidation);
+      return (
+        consolidation !== undefined &&
+        sameKeys(areaSignoffs.map((row) => row.area), FINANCIAL_CUTOVER_SIGNOFF_AREAS) &&
+        areaSignoffs.every(
+          (row) =>
+            row.ownerRef !== witness.executorId &&
+            Date.parse(row.acceptedAt) >= lastRehearsalEnd &&
+            Date.parse(row.acceptedAt) <= Date.parse(context.utcAt),
+        ) &&
+        areas.every(
+          (row) =>
+            row.ownerRef !== consolidation.ownerRef &&
+            Date.parse(row.acceptedAt) <= Date.parse(consolidation.acceptedAt) &&
+            (row.area !== "finance" || row.ownerRef === witness.financeDesigneeId),
+        )
+      );
+    } },
+
+  // Gateway antigo e rotas de escrita financeira
+  { id: "gateway-credential-removed", code: "OLD_GATEWAY_ACTIVE", state: "gateway",
+    proves: ({ evidence }) => evidence.gatewayProbe.credentialRemoved },
+  { id: "gateway-not-called", code: "IMPORTER_GATEWAY_CALL", state: "gateway",
+    proves: ({ evidence }) => evidence.gatewayProbe.importerOldGatewayCalls === 0 },
+  { id: "route-inventory", code: "ROUTE_INVENTORY", state: "money",
+    proves: ({ evidence }) =>
+      evidence.routeAtomicity.length > 0 &&
+      sameKeys(evidence.routeAtomicity.map((row) => row.route), evidence.approvedInventory.routes) },
+  { id: "routes-atomic", code: "ROUTE_ATOMICITY", state: "money",
+    proves: ({ evidence }) => evidence.routeAtomicity.every((route) => route.beforeSha256 === route.afterSha256) },
+
+  // Telas e impressos
+  { id: "screen-inventory", code: "SCREEN_INVENTORY", state: "screens",
+    proves: ({ evidence }) =>
+      evidence.screenMatrix.length > 0 &&
+      sameKeys(evidence.screenMatrix.map(screenKey), evidence.approvedInventory.screens.map(screenKey)) },
+  { id: "screens-proved", code: "SCREEN_EVIDENCE", state: "screens",
+    proves: ({ evidence }) =>
+      evidence.screenMatrix.every((cell) => cell.serverProved && cell.uiProved && cell.respectsActorAccessUnit) },
+  { id: "appearance-a", code: "APPEARANCE_A", state: "screens", proves: showsAppearance("A") },
+  { id: "appearance-b", code: "APPEARANCE_B", state: "screens", proves: showsAppearance("B") },
+  { id: "appearance-c", code: "APPEARANCE_C", state: "screens", proves: showsAppearance("C") },
+  { id: "print-inventory", code: "PRINT_INVENTORY", state: "prints",
+    proves: ({ evidence }) =>
+      evidence.printParity.length > 0 &&
+      sameKeys(evidence.printParity.map((print) => print.document), evidence.approvedInventory.prints) },
+  { id: "prints-match", code: "PRINT_ORDER", state: "prints",
+    proves: ({ evidence }) =>
+      evidence.printParity.every(
+        (print) =>
+          identity(...print.fields) === identity(...print.legacyFields) && print.titlesAndFixedTextsMatch && print.layoutMatch,
+      ) },
+
+  // Ensaios
+  { id: "rehearsal-count", code: "REHEARSAL_COUNT", state: "rehearsals",
+    proves: ({ evidence: { mode, rehearsals } }) => (mode === "final" ? rehearsals.length >= 2 : rehearsals.length === 1) },
+  { id: "rehearsals-distinct", code: "REHEARSAL_DISTINCT", state: "rehearsals",
+    proves: ({ evidence: { rehearsals } }) =>
+      isUnique(rehearsals.map((rehearsal) => rehearsal.id)) && isUnique(rehearsals.map((rehearsal) => rehearsal.environment)) },
+  { id: "rehearsals-ordered", code: "REHEARSAL_ORDER", state: "rehearsals",
+    proves: ({ evidence: { rehearsals } }) =>
+      rehearsals.every(
+        (rehearsal, index) =>
+          Date.parse(rehearsal.startedAt) < Date.parse(rehearsal.endedAt) &&
+          (index === 0 || Date.parse(rehearsals[index - 1]!.endedAt) <= Date.parse(rehearsal.startedAt)),
+      ) },
+  { id: "rehearsals-timed", code: "REHEARSAL_TIMING", state: "rehearsals",
+    proves: ({ evidence: { rehearsals }, context }) =>
+      rehearsals.every(
+        (rehearsal, index) =>
+          (index === 0 || Date.parse(rehearsal.startedAt) >= FINAL_MEDIA_FLOOR_MS) &&
+          Date.parse(rehearsal.endedAt) <= Date.parse(context.utcAt),
+      ) },
+  { id: "rehearsal-capacity", code: "REHEARSAL_CAPACITY", state: "rehearsals",
+    proves: ({ evidence }) => evidence.rehearsals.every((rehearsal) => rehearsal.capacityPercent >= MINIMUM_CAPACITY_PERCENT) },
+  { id: "rehearsal-frozen", code: "FREEZE_UNCONFIRMED", state: "rehearsals",
+    proves: ({ evidence }) => evidence.rehearsals.every((rehearsal) => rehearsal.freezeConfirmed) },
+  { id: "restore-measured", code: "RESTORE_TIME", state: "rehearsals",
+    proves: ({ evidence }) =>
+      evidence.rehearsals.every((rehearsal) => rehearsal.restoreSeconds > 0 && rehearsal.postOpenSeconds > 0) },
+  { id: "restore-faithful", code: "RESTORE_HASH", state: "rehearsals",
+    proves: ({ evidence }) => evidence.rehearsals.every((rehearsal) => rehearsal.rollbackSha256 === rehearsal.snapshotSha256) },
+  { id: "post-open-recovered", code: "POST_OPEN_DELTA", state: "rehearsals",
+    proves: ({ evidence }) => evidence.rehearsals.every((rehearsal) => rehearsal.postOpenFactsRecoveredOnce) },
+  { id: "cloud-key-rotated", code: "ROTATION_PROOF", state: "rehearsals",
+    proves: ({ evidence: { legacyCloudKeyRotated: rotation, rehearsals, approvedInventory } }) =>
+      rotation.confirmed &&
+      rotation.emittedByRef === approvedInventory.legacyTechnicalOwnerRef &&
+      Date.parse(rotation.effectiveAt) < Date.parse(rehearsals[0]!.startedAt) },
+] as const satisfies readonly FinancialCutoverCondition[];
+
+export type FinancialCutoverConditionId = (typeof FINANCIAL_CUTOVER_CONDITIONS)[number]["id"];
+
+/** Condição que lança não está provada: a entrada não trouxe o que ela lê. */
+function isProven(condition: FinancialCutoverCondition, facts: FinancialCutoverFacts): boolean {
+  try {
+    return condition.proves(facts) === true;
+  } catch {
+    return false;
+  }
+}
+
+export function unprovenFinancialCutoverConditions(facts: FinancialCutoverFacts): readonly FinancialCutoverCondition[] {
+  return FINANCIAL_CUTOVER_CONDITIONS.filter((condition) => !isProven(condition, facts));
+}
+
+/** Confere cada seção pelo próprio esquema. A seção inválida só existe como erro de leitura. */
+export function readFinancialCutoverFacts(input: unknown, context: FinancialCutoverContext): FinancialCutoverFacts {
+  const raw = (input !== null && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  const evidence = {};
+  for (const [section, schema] of Object.entries(FINANCIAL_CUTOVER_EVIDENCE_SECTIONS)) {
+    const parsed = schema.safeParse(raw[section]);
+    Object.defineProperty(evidence, section, {
+      enumerable: true,
+      get() {
+        if (!parsed.success) throw new Error(`financial_cutover_section_unproven:${section}`);
+        return parsed.data;
+      },
+    });
+  }
+  const sections = evidence as FinancialCutoverEvidence;
+  let report: LegacyReconciliationReport | undefined;
+  try {
+    report = reconcileLegacySnapshot(sections.snapshot);
+  } catch {
+    // Retrato inválido ou assentamento em conflito: sem relatório, nada que dependa dele se prova.
+  }
+  return {
+    evidence: sections,
+    context,
+    evidenceIsClosed: financialCutoverEvidenceSchema.safeParse(input).success,
+    get report() {
+      if (!report) throw new Error("financial_cutover_reconciliation_unproven");
+      return report;
+    },
+  };
 }
 
 export function publicKeySetMatches(candidate: unknown): boolean {
@@ -134,267 +507,73 @@ export function publicKeySetMatches(candidate: unknown): boolean {
   return keys.every((key, index) => key === expected[index]);
 }
 
+/** Chaves, tipos e valores em toda a profundidade; `ready` nunca convive com bloqueio ou dado sem prova. */
 export function isValidFinancialCutoverPublicReport(candidate: unknown): boolean {
-  // Validação da chave: o retorno incondicional de true abriria a allowlist (M12).
-  return publicKeySetMatches(candidate);
+  if (!publicKeySetMatches(candidate)) return false;
+  const parsed = financialCutoverPublicReportSchema.safeParse(candidate);
+  if (!parsed.success) return false;
+  const { blockers, counts, credentialRemoved, head, manifestSha256, mode, oldGatewayCalls, overall, sourceSnapshotSha256, states, utcAt } = parsed.data;
+  if (overall === "blocked") return blockers.length > 0;
+  return (
+    blockers.length === 0 &&
+    Object.values(states).every((state) => state === "ready") &&
+    [head, manifestSha256, mode, sourceSnapshotSha256, utcAt].every((value) => value !== FINANCIAL_CUTOVER_UNPROVEN) &&
+    Object.values(counts).every((items) => items > 0) &&
+    oldGatewayCalls === 0 &&
+    credentialRemoved
+  );
 }
 
-/** Aplica os aceites aprovados sobre a reconciliação M14 e as evidências dos módulos. Pura: zero banco, zero rede. */
-export function evaluateFinancialCutover(
-  evidence: FinancialCutoverEvidence,
-  context: FinancialCutoverContext,
-): FinancialCutoverPublicReport {
-  const report = reconcileLegacySnapshot(evidence.snapshot);
-  const { mode } = evidence;
-  const gatewayProbe = evidence.gatewayProbe;
-  const witness = evidence.reconciliationWitness;
-  const blockers = new Set<string>();
-  const notices = new Set<string>();
-
-  const sameReconciliationWitness =
-    report.integritySha256 === witness.integritySha256 && report.batchId === witness.batchId;
-  if (!sameReconciliationWitness) blockers.add("RECONCILIATION_WITNESS");
-
-  const generatedAtMs = witness.generatedAtMs;
-  const attemptStartedAtMs = witness.attemptStartedAtMs;
-  const readCompletedAtMs = witness.readCompletedAtMs;
-  const resultIsFresh = generatedAtMs >= attemptStartedAtMs;
-  const withinReadBound = generatedAtMs <= readCompletedAtMs;
-  const attempt = witness;
-  const preparationSucceeded = attempt.generateOutcome === "committed";
-  if (!resultIsFresh || !withinReadBound || !preparationSucceeded) blockers.add("RECONCILIATION_STALE");
-
-  const allAcceptancesMatchHead =
-    evidence.acceptances.length > 0 &&
-    evidence.acceptances.every(
-      (acceptance) => acceptance.status === "passed" && acceptance.head === evidence.approvedHead,
-    );
-  if (!allAcceptancesMatchHead) blockers.add("ACCEPTANCE_HEAD");
-
-  const partitionIsExact =
-    report.counts.missingKeys === 0 &&
-    report.counts.unexpectedKeys === 0 &&
-    everyTablePartitionedExactly(evidence);
-  if (!partitionIsExact) blockers.add("DESTINATION_PARTITION");
-
-  const verifiedApprovals = verifiedMoneyAcceptances(evidence, attemptStartedAtMs);
-  const allNonzeroDifferencesAccepted = evidence.moneyGroups.every(
-    (group) =>
-      BigInt(group.differenceCents) === 0n ||
-      verifiedApprovals.some((v) => approvalCoversGroup(v, group)),
-  );
-  const sixFieldsZero = MONEY_FIELDS.every(
-    (field) => report.money.totals[field].differenceCents === "0",
-  );
-  const groupAttributionMatches = computeGroupAttribution(evidence.moneyGroups, report);
-  if (!groupAttributionMatches) blockers.add("GROUP_ATTRIBUTION");
-  if (!sixFieldsZero || report.money.unexplainedDifferenceCents !== "0") {
-    if (!allNonzeroDifferencesAccepted) blockers.add("MONEY_ACCEPTANCE");
-  }
-  if (report.money.duplicateSettlementsIgnored !== 0) blockers.add("SETTLEMENT_COLLISION");
-
-  const singlePatioGestorEffect = evidence.financialEffects.every(
-    (effect) => effect.titleCount === 1 && effect.entryCount === 1,
-  );
-  if (!singlePatioGestorEffect) blockers.add("MULTIPLE_EFFECTS");
-
-  const holdsHaveOwnerReasonDeadline = evidence.holds.every(
-    (hold) =>
-      hold.reference !== "" && hold.reasonCode !== "" && hold.ownerRef !== "" && hold.dueAt !== "",
-  );
-  if (!holdsHaveOwnerReasonDeadline) blockers.add("HOLD_ACCOUNTABILITY");
-
-  if (!gatewayProbe.credentialRemoved) blockers.add("OLD_GATEWAY_ACTIVE");
-  if (gatewayProbe.importerOldGatewayCalls !== 0) blockers.add("IMPORTER_GATEWAY_CALL");
-
-  const routeAtomicityHolds = evidence.routeAtomicity.every(
-    (route) => route.beforeSha256 === route.afterSha256 && /^[0-9a-f]{64}$/.test(route.beforeSha256),
-  );
-  if (!routeAtomicityHolds) blockers.add("ROUTE_ATOMICITY");
-
-  for (const cell of evidence.screenMatrix) {
-    const appearances = cell.appearances;
-    if (!appearances.includes("C")) blockers.add("APPEARANCE_C");
-    if (!cell.serverProved || !cell.uiProved || !cell.respectsActorAccessUnit) {
-      blockers.add("SCREEN_EVIDENCE");
-    }
-  }
-
-  const printFieldOrderMatches = evidence.printParity.every(
-    (print) =>
-      print.fields.length === print.legacyFields.length &&
-      print.fields.every((field, index) => field === print.legacyFields[index]) &&
-      print.titlesAndFixedTextsMatch &&
-      print.layoutMatch,
-  );
-  if (!printFieldOrderMatches) blockers.add("PRINT_ORDER");
-
-  for (const rehearsal of evidence.rehearsals) {
-    const restoreSeconds = rehearsal.restoreSeconds;
-    if (restoreSeconds <= 0) blockers.add("RESTORE_TIME");
-    if (!rehearsal.freezeConfirmed) blockers.add("FREEZE_UNCONFIRMED");
-  }
-  const allPostOpenFactsRecoveredOnce = evidence.rehearsals.every(
-    (rehearsal) => rehearsal.postOpenFactsRecoveredOnce,
-  );
-  if (!allPostOpenFactsRecoveredOnce) blockers.add("POST_OPEN_DELTA");
-  const rehearsalTiming = checkSecondRehearsalTiming(evidence.rehearsals, mode);
-  if (rehearsalTiming) blockers.add(rehearsalTiming);
-
-  const allOriginalsVerified =
-    evidence.destinations.archive.length > 0 &&
-    evidence.destinations.archive.every((entry) => entry.verified && /^[0-9a-f]{64}$/.test(entry.sha256));
-  if (!allOriginalsVerified) blockers.add("ARCHIVE_COVERAGE");
-
-  if (report.fiscal.differenceCount !== 0) blockers.add("CUTOVER_FISCAL");
-
-  const allParityContributionsCovered = report.parity.every((reportRow) =>
-    matchesAcceptedContributions(reportRow, evidence.moneyGroups, verifiedApprovals),
-  );
-  if (!allParityContributionsCovered) blockers.add("CUTOVER_PARITY");
-
-  const missingRequiredMedia = report.media.requiredMissing !== 0;
-  if (missingRequiredMedia && mode === "final") blockers.add("CUTOVER_MEDIA");
-  if (missingRequiredMedia && mode === "rehearsal1") notices.add("CUTOVER_MEDIA_PROVISIONAL");
-
-  const firstRehearsalStartedAt = evidence.rehearsals[0]?.startedAt ?? "";
-  const rotationConfirmedBeforeFirstStart =
-    evidence.legacyCloudKeyRotated.confirmed &&
-    evidence.legacyCloudKeyRotated.emittedByRef !== "" &&
-    evidence.legacyCloudKeyRotated.effectiveAt !== "" &&
-    evidence.legacyCloudKeyRotated.effectiveAt <= firstRehearsalStartedAt;
-  if (!rotationConfirmedBeforeFirstStart) blockers.add("ROTATION_PROOF");
-
-  const riskInventoryMatches = evidence.openChargesAtCutover.every(
-    (charge) => charge.cancelOutcome !== "REFUSED_OR_UNPROVEN" || charge.riskListed,
-  );
-  if (!riskInventoryMatches) blockers.add("CUTOVER_CHARGE_RISK");
-
-  const allCancelOutcomesWitnessed = evidence.openChargesAtCutover.every(
-    (charge) => charge.cancelEvidenceRef !== "",
-  );
-  if (!allCancelOutcomesWitnessed) blockers.add("CUTOVER_CANCEL_EVIDENCE");
-
-  const reissuesMatchEligibleBalances = evidence.openChargesAtCutover.every((charge) => {
-    const balanceOpen = charge.canceled === false && BigInt(charge.balanceCents) !== 0n;
-    const cancelConfirmed = charge.cancelOutcome === "CONFIRMED";
-    const requiresReissue = balanceOpen && cancelConfirmed;
-    if (requiresReissue) return charge.reissueLinked === true;
-    if (cancelConfirmed) return charge.reissueLinked === false;
-    return true;
-  });
-  if (!reissuesMatchEligibleBalances) blockers.add("CUTOVER_REISSUE");
-
-  const dailyStatementCoverageMatches = evidence.openChargesAtCutover.every((charge) => {
-    const hasOpenBalance = BigInt(charge.balanceCents) !== 0n && charge.canceled === false;
-    return !hasOpenBalance || charge.dailyStatementCovered;
-  });
-  if (!dailyStatementCoverageMatches) blockers.add("CUTOVER_STATEMENT");
-
-  for (const pair of evidence.financialEffects) {
-    if (pair.payoutSetCount !== 1) blockers.add("DUPLICATE_PAYOUT");
-  }
-
-  for (const blocker of report.blockers) {
-    switch (blocker.code) {
-      case "MONEY_UNEXPLAINED":
-        // A regra de aceite por grupo já é aplicada sobre os seis campos acima.
-        break;
-      case "COUNT_UNEXPLAINED":
-        blockers.add("CUTOVER_COUNT");
-        break;
-      case "FISCAL_UNEXPLAINED":
-        blockers.add("CUTOVER_FISCAL");
-        break;
-      case "PARITY_UNEXPLAINED":
-        if (!allParityContributionsCovered) blockers.add("CUTOVER_PARITY");
-        break;
-      case "MEDIA_REQUIRED_MISSING":
-        break;
-      case "GEOGRAPHY_FIELD_MISMATCH":
-        blockers.add("CUTOVER_GEOGRAPHY");
-        break;
-      default:
-        blockers.add("CUTOVER_RAW_UNKNOWN");
-        break;
-    }
-  }
-
-  const overall: "ready" | "blocked" = blockers.size === 0 ? "ready" : "blocked";
-  const result = {
-    blockers,
-    notices,
-    report,
-    evidence,
-    overall,
-  };
-  return sanitizeFinancialCutoverReport(result, report, context);
+/** Aplica a lista fechada sobre a reconciliação M14 e as evidências dos módulos. Pura: zero banco, zero rede. */
+export function evaluateFinancialCutover(input: unknown, context: FinancialCutoverContext): FinancialCutoverPublicReport {
+  const facts = readFinancialCutoverFacts(input, context);
+  return publishFinancialCutoverReport(facts, unprovenFinancialCutoverConditions(facts));
 }
 
-export function sanitizeFinancialCutoverReport(
-  result: {
-    readonly blockers: Set<string>;
-    readonly notices: Set<string>;
-    readonly report: LegacyReconciliationReport;
-    readonly evidence: FinancialCutoverEvidence;
-    readonly overall: "ready" | "blocked";
-  },
-  report: LegacyReconciliationReport,
-  context: FinancialCutoverContext,
+function publishFinancialCutoverReport(
+  facts: FinancialCutoverFacts,
+  unproven: readonly FinancialCutoverCondition[],
 ): FinancialCutoverPublicReport {
-  const { evidence } = result;
-  void report;
-  const states = {
-    reconciliation: dimensionState(result.blockers.size === 0 || !result.blockers.has("RECONCILIATION_WITNESS")),
-    destinations: dimensionState(!result.blockers.has("DESTINATION_PARTITION")),
-    money: dimensionState(
-      !result.blockers.has("MONEY_ACCEPTANCE") &&
-        !result.blockers.has("GROUP_ATTRIBUTION") &&
-        !result.blockers.has("SETTLEMENT_COLLISION"),
-    ),
-    holds: dimensionState(!result.blockers.has("HOLD_ACCOUNTABILITY")),
-    acceptances: dimensionState(!result.blockers.has("ACCEPTANCE_HEAD")),
-    gateway: dimensionState(
-      !result.blockers.has("OLD_GATEWAY_ACTIVE") && !result.blockers.has("IMPORTER_GATEWAY_CALL"),
-    ),
-    screens: dimensionState(
-      !result.blockers.has("APPEARANCE_C") && !result.blockers.has("SCREEN_EVIDENCE"),
-    ),
-    prints: dimensionState(!result.blockers.has("PRINT_ORDER")),
-    rehearsals: dimensionState(
-      !result.blockers.has("RESTORE_TIME") &&
-        !result.blockers.has("POST_OPEN_DELTA") &&
-        !result.blockers.has("ROTATION_PROOF") &&
-        !result.blockers.has("REHEARSAL_COUNT") &&
-        !result.blockers.has("REHEARSAL_DISTINCT") &&
-        !result.blockers.has("REHEARSAL_ORDER") &&
-        !result.blockers.has("REHEARSAL_TIMING"),
-    ),
+  const { evidence } = facts;
+  /** Publica o que foi provado; a seção inválida sai com o marcador, nunca com o valor recebido. */
+  const published = <Value, Missing>(read: () => Value, missing: Missing): Value | Missing => {
+    try {
+      return read();
+    } catch {
+      return missing;
+    }
   };
+  const context = financialCutoverContextSchema.safeParse(facts.context);
+  const states = Object.fromEntries(
+    FINANCIAL_CUTOVER_STATES.map((state) => [state, unproven.some((condition) => condition.state === state) ? "blocked" : "ready"]),
+  ) as FinancialCutoverPublicReport["states"];
 
   const candidate: FinancialCutoverPublicReport = {
     version: FINANCIAL_CUTOVER_CONTRACT_VERSION,
-    head: evidence.approvedHead,
-    sourceSnapshotSha256: evidence.sourceSnapshotSha256,
-    manifestSha256: evidence.manifestSha256,
-    publicRunId: context.publicRunId,
-    utcAt: context.utcAt,
-    mode: evidence.mode,
+    head: published(() => evidence.approvedHead, FINANCIAL_CUTOVER_UNPROVEN),
+    sourceSnapshotSha256: published(() => evidence.sourceSnapshotSha256, FINANCIAL_CUTOVER_UNPROVEN),
+    manifestSha256: published(() => evidence.manifestSha256, FINANCIAL_CUTOVER_UNPROVEN),
+    publicRunId: context.success ? context.data.publicRunId : FINANCIAL_CUTOVER_UNPROVEN,
+    utcAt: context.success ? context.data.utcAt : FINANCIAL_CUTOVER_UNPROVEN,
+    mode: published(() => evidence.mode, FINANCIAL_CUTOVER_UNPROVEN),
     states,
-    overall: result.overall,
-    blockers: [...result.blockers].sort(),
-    notices: [...result.notices].sort(),
+    overall: unproven.length === 0 ? "ready" : "blocked",
+    blockers: [...new Set(unproven.map((condition) => condition.code))].sort(),
+    notices: published(
+      () => evidence.mode === "rehearsal1" && facts.report.media.requiredMissing !== 0 ? ["CUTOVER_MEDIA_PROVISIONAL" as const] : [],
+      [],
+    ),
     counts: {
-      acceptances: evidence.acceptances.length,
-      screens: evidence.screenMatrix.length,
-      prints: evidence.printParity.length,
+      acceptances: published(() => evidence.acceptances.length, 0),
+      screens: published(() => evidence.screenMatrix.length, 0),
+      prints: published(() => evidence.printParity.length, 0),
     },
-    rehearsalSeconds: evidence.rehearsals.map((rehearsal) => ({
-      restore: rehearsal.restoreSeconds,
-      postOpen: rehearsal.postOpenSeconds,
-    })),
-    oldGatewayCalls: evidence.gatewayProbe.importerOldGatewayCalls,
-    credentialRemoved: evidence.gatewayProbe.credentialRemoved,
+    rehearsalSeconds: published(
+      () => evidence.rehearsals.map(({ restoreSeconds, postOpenSeconds }) => ({ restore: restoreSeconds, postOpen: postOpenSeconds })),
+      [],
+    ),
+    oldGatewayCalls: published(() => evidence.gatewayProbe.importerOldGatewayCalls, null),
+    credentialRemoved: published(() => evidence.gatewayProbe.credentialRemoved, false),
     sourceRawDataPublished: false,
     mechanismApproved: true,
   };
@@ -405,7 +584,13 @@ export function sanitizeFinancialCutoverReport(
   return candidate;
 }
 
-/** Hash canônico do DTO público, sem incluir o próprio hash (E7). */
+/** Hash canônico do DTO público inteiro, sem incluir o próprio hash (E7). */
 export function financialCutoverPublicReportHash(report: FinancialCutoverPublicReport): string {
-  return sha256(JSON.stringify([report.version, report.head, report.sourceSnapshotSha256, report.publicRunId, report.utcAt, report.states, report.overall, report.blockers, report.notices]));
+  return createHash("sha256").update(JSON.stringify(canonical(report))).digest("hex");
+}
+
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value === null || typeof value !== "object") return value;
+  return Object.entries(value).sort(([left], [right]) => (left < right ? -1 : 1)).map(([key, item]) => [key, canonical(item)]);
 }

@@ -1,257 +1,314 @@
+import { z } from "zod";
+
 import { M04_FINANCIAL_REPORT_CONTRACT } from "./m04-financial-report.contract.js";
-import type { LegacyReconciliationReport, LegacyReconciliationSnapshot } from "./reconciliation.types.js";
+import type { LegacyReconciliationReport } from "./reconciliation.types.js";
 
-/** A catraca financeira só decide entre o ensaio de virada e a janela final. Nunca abre produção sozinha. */
-export type FinancialCutoverMode = "rehearsal1" | "final";
-
+/**
+ * Contrato da catraca financeira. A entrada é fechada em toda a profundidade: campo ausente, vazio,
+ * desconhecido, data inexistente ou chave a mais reprova a prova. Os tipos saem dos próprios
+ * esquemas, para o que se compila e o que se confere em execução nunca divergirem.
+ */
 export const FINANCIAL_CUTOVER_CONTRACT_VERSION = "m04-financial-cutover@1";
 
-type Sha256 = string;
+const SHA256 = /^[0-9a-f]{64}$/;
+const GIT_HEAD = /^[0-9a-f]{40}$/;
+const CENTS = /^(0|-?[1-9][0-9]*)$/;
+const UNSIGNED_CENTS = /^(0|[1-9][0-9]*)$/;
 
-export type FinancialCutoverDestinationTable = {
-  readonly sourceTable: string;
-  /** Chave de origem inventariada; cada uma deve cair em exatamente um destino. */
-  readonly sourceKeys: readonly string[];
-  readonly workKeys: readonly string[];
-  readonly historyKeys: readonly string[];
-  readonly holdKeys: readonly string[];
-  readonly structureOnlyKeys: readonly string[];
+/** Instante UTC canônico. A ida e volta recusa data que não existe no calendário. */
+export function isUtcInstant(value: string): boolean {
+  const instant = Date.parse(value);
+  return Number.isFinite(instant) && new Date(instant).toISOString() === value;
+}
+
+/** Prazo: dia civil existente ou instante UTC canônico. */
+function isDueDate(value: string): boolean {
+  return isUtcInstant(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00.000Z` : value);
+}
+
+const text = z.string().max(500).refine((value) => value.trim() !== "");
+const sha256 = z.string().regex(SHA256);
+const gitHead = z.string().regex(GIT_HEAD);
+const cents = z.string().regex(CENTS);
+const instant = z.string().refine(isUtcInstant);
+const dueDate = z.string().refine(isDueDate);
+const count = z.number().int().nonnegative().safe();
+const epochMs = z.number().int().positive().safe();
+const keys = z.array(text);
+const versions = keys.min(1).refine((values) => new Set(values).size === values.length);
+
+export const FINANCIAL_CUTOVER_MONEY_FIELDS = ["calculated", "charged", "paid", "refunded", "net", "balance"] as const;
+const moneyField = z.enum(FINANCIAL_CUTOVER_MONEY_FIELDS);
+/** Classe desconhecida reprova: "test" sai das somas do motor e não pode nascer de um valor novo. */
+const countedRecordClass = z.enum(["open", "work", "historical", "both"]);
+const recordClass = z.enum([...countedRecordClass.options, "test"]);
+
+const amounts = z.object({
+  calculatedCents: cents, chargedCents: cents, paidCents: cents, refundedCents: cents, netCents: cents, balanceCents: cents,
+}).strict();
+const m03Facts = z.array(z.object({
+  obligationKey: text, settlementKey: text, currency: text, process: text, account: text, month: text,
+  beneficiary: text, state: text, amounts,
+}).strict());
+
+/** Retrato do motor M14, conferido por inteiro antes de o motor recalcular. */
+const snapshot = z.object({
+  reportVersion: z.literal("legacy_reconciliation_m06@1").optional(),
+  geographicProjection: z.unknown().optional(),
+  batchId: text,
+  tables: z.array(z.object({
+    sourceTable: text, sourceKeys: keys, preservedKeys: keys, heldKeys: keys, structureOnlyKeys: keys,
+  }).strict()),
+  money: z.array(z.object({
+    settlementKey: text,
+    recordClass,
+    group: z.object({ process: text, account: text, month: text, beneficiary: text }).strict(),
+    source: amounts,
+    target: amounts,
+  }).strict()),
+  geography: z.array(z.object({
+    sourceTable: text, sourceKey: text, field: text, sourceValue: z.unknown(), targetValue: z.unknown(),
+  }).strict().refine((row) => Object.hasOwn(row, "sourceValue") && Object.hasOwn(row, "targetValue"))).optional(),
+  moneyExplanations: z.array(z.object({
+    field: moneyField, originalDifferenceCents: cents, justification: text, acceptedBy: text,
+  }).strict()).optional(),
+  m03Money: z.object({ source: m03Facts, target: m03Facts }).strict().optional(),
+  fiscal: z.array(z.object({
+    documentKey: text, type: text, series: text, status: text, sourceCount: count, targetCount: count,
+  }).strict()),
+  media: z.array(z.object({ referenceKey: text, objectPresent: z.boolean(), requiredForCutover: z.boolean() }).strict()),
+  parity: z.array(z.object({ reportCode: text, sourceCents: cents, targetCents: cents }).strict()),
+}).strict();
+
+/** Coordenada completa de um grupo monetário: o aceite e a composição citam exatamente esta tupla. */
+const moneyCoordinates = {
+  field: moneyField, recordClass: countedRecordClass, process: text, account: text, month: text, beneficiaryRef: text,
 };
+const screenIdentity = { category: text, screen: text, action: text };
 
-export type FinancialCutoverDestinations = {
-  readonly tables: readonly FinancialCutoverDestinationTable[];
-  /** Cobertura do acervo: cada original tem hash conferido no manifesto privado. */
-  readonly archive: readonly { readonly sourceKey: string; readonly sha256: Sha256; readonly verified: boolean }[];
-};
+/** Módulos cujos aceites o corte exige (plano, seção 0.1). Falta de um deles bloqueia. */
+export const FINANCIAL_CUTOVER_REQUIRED_MODULES = ["M03", "M04", "M05", "M08", "M09", "M11", "M13", "M14"] as const;
 
-export type FinancialCutoverHold = {
-  readonly reference: string;
-  readonly reasonCode: string;
-  readonly ownerRef: string;
-  readonly dueAt: string;
-  readonly blocksCutover: boolean;
-};
+/** Áreas que assinam o corte. O administrador do grupo consolida e não substitui nenhuma delas. */
+export const FINANCIAL_CUTOVER_SIGNOFF_AREAS = ["finance", "operations", "security_data", "group_admin"] as const;
 
-export type FinancialCutoverAcceptance = {
-  readonly id: string;
-  readonly module: string;
-  readonly capabilityId: string;
-  readonly head: string;
-  readonly job: string;
-  readonly status: "passed" | "blocked";
-};
-
-export type FinancialCutoverRouteAtomicity = {
-  readonly route: string;
+/** Cada seção é lida separadamente: uma seção inválida reprova todas as condições que dependem dela. */
+export const FINANCIAL_CUTOVER_EVIDENCE_SECTIONS = {
+  /** A catraca só decide entre o ensaio de virada e a janela final. Nunca abre produção sozinha. */
+  mode: z.enum(["rehearsal1", "final"]),
+  sourceSnapshotSha256: sha256,
+  manifestSha256: sha256,
+  transformerVersions: versions,
+  dictionaryVersions: versions,
+  approvedHead: gitHead,
+  /** Testemunho persistido do relatório do motor, vinculado pelo executor autenticado. */
+  reconciliationWitness: z.object({
+    batchId: text,
+    integritySha256: sha256,
+    generatedAtMs: epochMs,
+    executorId: text,
+    financeDesigneeId: text,
+    canAcceptFinancialDifferenceAtAct: z.boolean(),
+    attemptStartedAtMs: epochMs,
+    readCompletedAtMs: epochMs,
+    generateOutcome: z.enum(["committed", "failed"]),
+  }).strict(),
+  /**
+   * Inventário aprovado do que tem de ser provado, vinculado pelo executor autenticado como o
+   * testemunho. É contra ele que a falta aparece: lista vazia só vale quando o inventário a declara.
+   */
+  approvedInventory: z.object({
+    sourceTables: keys,
+    acceptances: z.array(z.object({ module: text, capabilityId: text }).strict()),
+    routes: keys,
+    prints: keys,
+    screens: z.array(z.object(screenIdentity).strict()),
+    parityReports: keys,
+    fiscalDocuments: keys,
+    mediaReferences: keys,
+    openCharges: z.array(z.object({ obligationKey: text, instrumentKey: text }).strict()),
+    /** Único emissor aceito para a prova de rotação da chave antiga. */
+    legacyTechnicalOwnerRef: text,
+  }).strict(),
+  snapshot,
+  destinations: z.object({
+    tables: z.array(z.object({
+      /** Chave de origem inventariada; cada uma cai em exatamente um destino. */
+      sourceTable: text, sourceKeys: keys, workKeys: keys, historyKeys: keys, holdKeys: keys, structureOnlyKeys: keys,
+    }).strict()),
+    /** Cobertura do acervo: cada original tem hash conferido no manifesto privado. */
+    archive: z.array(z.object({ sourceTable: text, sourceKey: text, sha256, verified: z.boolean() }).strict()),
+  }).strict(),
+  /** Uma espera por chave retida. */
+  holds: z.array(z.object({
+    sourceTable: text, sourceKey: text, reference: text, reasonCode: text, ownerRef: text, dueAt: dueDate, blocksCutover: z.boolean(),
+  }).strict()),
+  acceptances: z.array(z.object({
+    id: text, module: text, capabilityId: text, head: gitHead, job: text, status: z.enum(["passed", "blocked"]),
+  }).strict()),
+  areaSignoffs: z.array(z.object({
+    area: z.enum(FINANCIAL_CUTOVER_SIGNOFF_AREAS), ownerRef: text, evidenceRef: text, acceptedAt: instant,
+  }).strict()),
   /** Resposta de erro medida; estado antes/depois deve ser idêntico. */
-  readonly errorStatus: number;
-  readonly beforeSha256: Sha256;
-  readonly afterSha256: Sha256;
-};
+  routeAtomicity: z.array(z.object({
+    route: text, errorStatus: z.number().int().min(400).max(599), beforeSha256: sha256, afterSha256: sha256,
+  }).strict()),
+  printParity: z.array(z.object({
+    document: text, legacySource: text, fields: keys.min(1), legacyFields: keys.min(1),
+    titlesAndFixedTextsMatch: z.boolean(), layoutMatch: z.boolean(),
+  }).strict()),
+  screenMatrix: z.array(z.object({
+    ...screenIdentity, permissionKey: text, serverProved: z.boolean(), uiProved: z.boolean(),
+    appearances: z.array(z.enum(["A", "B", "C"])), respectsActorAccessUnit: z.boolean(),
+  }).strict()),
+  gatewayProbe: z.object({ credentialRemoved: z.boolean(), importerOldGatewayCalls: count }).strict(),
+  rehearsals: z.array(z.object({
+    id: text,
+    environment: text,
+    capacityPercent: count,
+    freezeConfirmed: z.boolean(),
+    startedAt: instant,
+    endedAt: instant,
+    restoreSeconds: z.number().finite(),
+    postOpenSeconds: z.number().finite(),
+    snapshotSha256: sha256,
+    /** Hash do estado depois do rollback; restauração correta devolve o do retrato. */
+    rollbackSha256: sha256,
+    /** Fatos confirmados pós-abertura reentrados no destino sem duplicidade. */
+    postOpenFactsRecoveredOnce: z.boolean(),
+  }).strict()),
+  /** O par Pátio/Gestor é uma origem só: um assentamento aparece uma única vez. */
+  financialEffects: z.array(z.object({
+    settlementKey: text, patio: text, gestor: text, titleCount: count, entryCount: count, payoutSetCount: count,
+  }).strict()),
+  /** Fotografia da cobrança antiga (D11/Q16). Ausência de resultado não equivale a recusa documentada. */
+  openChargesAtCutover: z.array(z.object({
+    obligationKey: text,
+    instrumentKey: text,
+    currency: z.string().regex(/^[A-Z]{3}$/),
+    balanceCents: z.string().regex(UNSIGNED_CENTS),
+    cancelOutcome: z.enum(["CONFIRMED", "REFUSED_OR_UNPROVEN"]),
+    canceled: z.boolean(),
+    /** Vazio é um estado possível do produtor; a condição própria o recusa com o código dela. */
+    cancelEvidenceRef: z.string().max(500),
+    reissueLinked: z.boolean(),
+    riskListed: z.boolean(),
+    dailyStatementCovered: z.boolean(),
+  }).strict()),
+  /** Apuração independente dos dois lados: uma linha por grupo e campo, inclusive com diferença zero. */
+  moneyGroups: z.array(z.object({
+    ...moneyCoordinates, groupRef: text, sourceCents: cents, targetCents: cents, differenceCents: cents,
+  }).strict()),
+  /** Aceite financeiro escrito: signatário designado, habilitado e independente do executor. */
+  moneyAcceptances: z.array(z.object({
+    ...moneyCoordinates,
+    groupRef: text,
+    batchId: text,
+    head: gitHead,
+    differenceCents: cents,
+    justification: text,
+    acceptedByRef: text,
+    acceptedAtMs: epochMs,
+    actorId: text,
+    ownerRef: text,
+    dueAt: dueDate,
+  }).strict()),
+  /** Composição aprovada de cada relatório: os grupos que ele soma, com o sinal de cada diferença. */
+  parityCompositions: z.array(z.object({
+    reportCode: text,
+    contributions: z.array(z.object({ ...moneyCoordinates, differenceCents: cents }).strict()),
+  }).strict()),
+  /** Pedido aberto para cada mídia ausente. */
+  mediaRequests: z.array(z.object({ referenceKey: text, requestRef: text, dueAt: dueDate }).strict()),
+  legacyCloudKeyRotated: z.object({ confirmed: z.boolean(), emittedByRef: text, effectiveAt: instant }).strict(),
+} as const;
 
-export type FinancialCutoverPrintParity = {
-  readonly document: string;
-  readonly legacySource: string;
-  readonly fields: readonly string[];
-  readonly legacyFields: readonly string[];
-  readonly titlesAndFixedTextsMatch: boolean;
-  readonly layoutMatch: boolean;
-};
-
-export type FinancialCutoverScreenCell = {
-  readonly category: string;
-  readonly screen: string;
-  readonly action: string;
-  readonly permissionKey: string;
-  readonly serverProved: boolean;
-  readonly uiProved: boolean;
-  readonly appearances: readonly ("A" | "B" | "C")[];
-  readonly respectsActorAccessUnit: boolean;
-};
-
-export type FinancialCutoverGatewayProbe = {
-  readonly credentialRemoved: boolean;
-  readonly importerOldGatewayCalls: number;
-};
-
-export type FinancialCutoverRehearsal = {
-  readonly id: string;
-  readonly environment: string;
-  readonly capacityPercent: number;
-  readonly freezeConfirmed: boolean;
-  readonly startedAt: string;
-  readonly endedAt: string;
-  readonly restoreSeconds: number;
-  readonly postOpenSeconds: number;
-  readonly snapshotSha256: Sha256;
-  readonly rollbackSha256: Sha256;
-  /** Fatos confirmados pós-abertura reentrados no destino sem duplicidade. */
-  readonly postOpenFactsRecoveredOnce: boolean;
-};
-
-export type FinancialCutoverFinancialEffect = {
-  readonly settlementKey: string;
-  readonly patio: string;
-  readonly gestor: string;
-  readonly titleCount: number;
-  readonly entryCount: number;
-  readonly payoutSetCount: number;
-};
-
-/** Fotografia da cobrança antiga (D11/Q16). Ausência de resultado não equivale a recusa documentada. */
-export type FinancialCutoverOpenCharge = {
-  readonly obligationKey: string;
-  readonly instrumentKey: string;
-  readonly currency: string;
-  readonly balanceCents: string;
-  readonly cancelOutcome: "CONFIRMED" | "REFUSED_OR_UNPROVEN";
-  readonly canceled: boolean;
-  readonly cancelEvidenceRef: string;
-  readonly reissueLinked: boolean;
-  readonly riskListed: boolean;
-  readonly dailyStatementCovered: boolean;
-};
-
-export type FinancialCutoverCloudKeyRotation = {
-  readonly confirmed: boolean;
-  readonly emittedByRef: string;
-  readonly effectiveAt: string;
-};
-
-/** Prova privada de grupo: cada lado apura as seis coordenadas em centavos inteiros. */
-export type FinancialCutoverMoneyGroup = {
-  readonly groupRef: string;
-  readonly field: "calculated" | "charged" | "paid" | "refunded" | "net" | "balance";
-  readonly process: string;
-  readonly account: string;
-  readonly month: string;
-  readonly beneficiaryRef: string;
-  readonly sourceCents: string;
-  readonly targetCents: string;
-  readonly differenceCents: string;
-};
-
-export type FinancialCutoverMoneyField = "calculated" | "charged" | "paid" | "refunded" | "net" | "balance";
-
-/** Aceite financeiro escrito por área: signatário designado, habilitado e independente do executor. */
-export type FinancialCutoverMoneyAcceptance = {
-  readonly field: FinancialCutoverMoneyField;
-  readonly groupRef: string;
-  readonly process: string;
-  readonly account: string;
-  readonly month: string;
-  readonly beneficiaryRef: string;
-  readonly differenceCents: string;
-  readonly justification: string;
-  readonly acceptedByRef: string;
-  readonly acceptedAtMs: number;
-  readonly actorId: string;
-};
+export const financialCutoverEvidenceSchema = z.object(FINANCIAL_CUTOVER_EVIDENCE_SECTIONS).strict();
 
 /** Entrada privada da catraca. Lida por arquivo local explícito; nunca tem credencial nem ator. */
-export type FinancialCutoverEvidence = {
-  readonly mode: FinancialCutoverMode;
-  readonly sourceSnapshotSha256: Sha256;
-  readonly manifestSha256: Sha256;
-  readonly transformerVersions: readonly string[];
-  readonly dictionaryVersions: readonly string[];
-  readonly approvedHead: string;
-  /** Testemunho persistido do relatório do motor, conferido pelo executor autenticado. */
-  readonly reconciliationWitness: {
-    readonly batchId: string;
-    readonly integritySha256: Sha256;
-    readonly generatedAtMs: number;
-    readonly executorId: string;
-    readonly financeDesigneeId: string;
-    readonly canAcceptFinancialDifferenceAtAct: boolean;
-    readonly attemptStartedAtMs: number;
-    readonly readCompletedAtMs: number;
-    readonly generateOutcome: "committed" | "failed";
-  };
-  readonly snapshot: LegacyReconciliationSnapshot;
-  readonly destinations: FinancialCutoverDestinations;
-  readonly holds: readonly FinancialCutoverHold[];
-  readonly acceptances: readonly FinancialCutoverAcceptance[];
-  readonly routeAtomicity: readonly FinancialCutoverRouteAtomicity[];
-  readonly printParity: readonly FinancialCutoverPrintParity[];
-  readonly screenMatrix: readonly FinancialCutoverScreenCell[];
-  readonly gatewayProbe: FinancialCutoverGatewayProbe;
-  readonly rehearsals: readonly FinancialCutoverRehearsal[];
-  readonly financialEffects: readonly FinancialCutoverFinancialEffect[];
-  readonly openChargesAtCutover: readonly FinancialCutoverOpenCharge[];
-  readonly moneyGroups: readonly FinancialCutoverMoneyGroup[];
-  readonly moneyAcceptances: readonly FinancialCutoverMoneyAcceptance[];
-  readonly legacyCloudKeyRotated: FinancialCutoverCloudKeyRotation;
-};
+export type FinancialCutoverEvidence = z.infer<typeof financialCutoverEvidenceSchema>;
+export type FinancialCutoverMode = FinancialCutoverEvidence["mode"];
+export type FinancialCutoverRehearsal = FinancialCutoverEvidence["rehearsals"][number];
+export type FinancialCutoverMoneyField = (typeof FINANCIAL_CUTOVER_MONEY_FIELDS)[number];
+export type FinancialCutoverMoneyGroup = FinancialCutoverEvidence["moneyGroups"][number];
+export type FinancialCutoverMoneyAcceptance = FinancialCutoverEvidence["moneyAcceptances"][number];
 
-export type FinancialCutoverPublicDimensionState = "ready" | "blocked";
+export const financialCutoverContextSchema = z.object({
+  /** Identidade pública emitida pelo executor ANTES e independente da fonte. */
+  publicRunId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/),
+  utcAt: instant,
+}).strict();
 
 /** Contexto confiável fornecido pelo executor autenticado; nunca vem do arquivo de entrada. */
-export type FinancialCutoverContext = {
-  /** Identidade pública emitida pelo executor ANTES e independente da fonte. */
-  readonly publicRunId: string;
-  readonly utcAt: string;
-};
+export type FinancialCutoverContext = z.infer<typeof financialCutoverContextSchema>;
 
-export type FinancialCutoverPublicReport = {
-  readonly version: string;
-  readonly head: string;
-  readonly sourceSnapshotSha256: Sha256;
-  readonly manifestSha256: Sha256;
-  readonly publicRunId: string;
-  readonly utcAt: string;
-  readonly mode: FinancialCutoverMode;
-  readonly states: {
-    readonly reconciliation: FinancialCutoverPublicDimensionState;
-    readonly destinations: FinancialCutoverPublicDimensionState;
-    readonly money: FinancialCutoverPublicDimensionState;
-    readonly holds: FinancialCutoverPublicDimensionState;
-    readonly acceptances: FinancialCutoverPublicDimensionState;
-    readonly gateway: FinancialCutoverPublicDimensionState;
-    readonly screens: FinancialCutoverPublicDimensionState;
-    readonly prints: FinancialCutoverPublicDimensionState;
-    readonly rehearsals: FinancialCutoverPublicDimensionState;
-  };
-  readonly overall: "ready" | "blocked";
-  readonly blockers: readonly string[];
-  readonly notices: readonly string[];
-  readonly counts: {
-    readonly acceptances: number;
-    readonly screens: number;
-    readonly prints: number;
-  };
-  readonly rehearsalSeconds: readonly { readonly restore: number; readonly postOpen: number }[];
-  readonly oldGatewayCalls: number;
-  readonly credentialRemoved: boolean;
-  readonly sourceRawDataPublished: false;
-  readonly mechanismApproved: true;
-};
+export const FINANCIAL_CUTOVER_STATES = [
+  "reconciliation", "destinations", "money", "holds", "acceptances", "gateway", "screens", "prints", "rehearsals",
+] as const;
+export type FinancialCutoverState = (typeof FINANCIAL_CUTOVER_STATES)[number];
+export type FinancialCutoverPublicDimensionState = "ready" | "blocked";
+
+/** Códigos públicos fixos. Nada fora desta lista sai no relatório. */
+export const FINANCIAL_CUTOVER_BLOCKER_CODES = [
+  "RUN_CONTEXT", "EVIDENCE_SHAPE",
+  "RECONCILIATION_WITNESS", "RECONCILIATION_STALE",
+  "CUTOVER_RAW_UNKNOWN", "CUTOVER_COUNT", "CUTOVER_GEOGRAPHY",
+  "FISCAL_INVENTORY", "CUTOVER_FISCAL",
+  "PARITY_INVENTORY", "CUTOVER_PARITY",
+  "MEDIA_INVENTORY", "MEDIA_REQUEST", "CUTOVER_MEDIA",
+  "DESTINATION_PARTITION", "ARCHIVE_COVERAGE",
+  "HOLD_ACCOUNTABILITY", "HOLD_BLOCKS_CUTOVER",
+  "GROUP_ATTRIBUTION", "MONEY_ACCEPTANCE", "SETTLEMENT_COLLISION", "MULTIPLE_EFFECTS", "EFFECT_INVENTORY", "DUPLICATE_PAYOUT",
+  "CHARGE_INVENTORY", "CUTOVER_CHARGE_RISK", "CUTOVER_CANCEL_EVIDENCE", "CUTOVER_REISSUE", "CUTOVER_STATEMENT",
+  "ACCEPTANCE_INVENTORY", "ACCEPTANCE_HEAD", "AREA_SIGNOFF",
+  "OLD_GATEWAY_ACTIVE", "IMPORTER_GATEWAY_CALL",
+  "ROUTE_INVENTORY", "ROUTE_ATOMICITY",
+  "SCREEN_INVENTORY", "SCREEN_EVIDENCE", "APPEARANCE_A", "APPEARANCE_B", "APPEARANCE_C",
+  "PRINT_INVENTORY", "PRINT_ORDER",
+  "REHEARSAL_COUNT", "REHEARSAL_DISTINCT", "REHEARSAL_ORDER", "REHEARSAL_TIMING", "REHEARSAL_CAPACITY",
+  "FREEZE_UNCONFIRMED", "RESTORE_TIME", "RESTORE_HASH", "POST_OPEN_DELTA", "ROTATION_PROOF",
+] as const;
+export type FinancialCutoverBlockerCode = (typeof FINANCIAL_CUTOVER_BLOCKER_CODES)[number];
+
+/** Valor publicado no lugar de um dado que a entrada não provou. Só existe em relatório bloqueado. */
+export const FINANCIAL_CUTOVER_UNPROVEN = "unproven";
+const unproven = z.literal(FINANCIAL_CUTOVER_UNPROVEN);
+const publicState = z.enum(["ready", "blocked"]);
+
+export const financialCutoverPublicReportSchema = z.object({
+  version: z.literal(FINANCIAL_CUTOVER_CONTRACT_VERSION),
+  head: gitHead.or(unproven),
+  sourceSnapshotSha256: sha256.or(unproven),
+  manifestSha256: sha256.or(unproven),
+  publicRunId: financialCutoverContextSchema.shape.publicRunId,
+  utcAt: instant.or(unproven),
+  mode: FINANCIAL_CUTOVER_EVIDENCE_SECTIONS.mode.or(unproven),
+  states: z.object({
+    reconciliation: publicState, destinations: publicState, money: publicState, holds: publicState, acceptances: publicState,
+    gateway: publicState, screens: publicState, prints: publicState, rehearsals: publicState,
+  } satisfies Record<FinancialCutoverState, typeof publicState>).strict(),
+  overall: publicState,
+  blockers: z.array(z.enum(FINANCIAL_CUTOVER_BLOCKER_CODES)),
+  notices: z.array(z.literal("CUTOVER_MEDIA_PROVISIONAL")),
+  counts: z.object({ acceptances: count, screens: count, prints: count }).strict(),
+  rehearsalSeconds: z.array(z.object({ restore: z.number().finite(), postOpen: z.number().finite() }).strict()),
+  /** `null` quando a sonda não foi provada: nunca publicar zero no lugar de ausência. */
+  oldGatewayCalls: count.nullable(),
+  credentialRemoved: z.boolean(),
+  sourceRawDataPublished: z.literal(false),
+  mechanismApproved: z.literal(true),
+}).strict();
+
+export type FinancialCutoverPublicReport = z.infer<typeof financialCutoverPublicReportSchema>;
+export type FinancialCutoverPublicReportKey = keyof FinancialCutoverPublicReport;
 
 /**
  * Chave de primeiro nível permitida no DTO público. Qualquer chave fora desta lista bloqueia a
  * publicação; o validador final recusa chave proibida (ex.: `tenantId`, `path`, `rawSource`).
  */
-export const FINANCIAL_CUTOVER_PUBLIC_REPORT_KEYS = Object.freeze([
-  "version",
-  "head",
-  "sourceSnapshotSha256",
-  "manifestSha256",
-  "publicRunId",
-  "utcAt",
-  "mode",
-  "states",
-  "overall",
-  "blockers",
-  "notices",
-  "counts",
-  "rehearsalSeconds",
-  "oldGatewayCalls",
-  "credentialRemoved",
-  "sourceRawDataPublished",
-  "mechanismApproved",
-] as const);
-
-export type FinancialCutoverPublicReportKey = (typeof FINANCIAL_CUTOVER_PUBLIC_REPORT_KEYS)[number];
+export const FINANCIAL_CUTOVER_PUBLIC_REPORT_KEYS = Object.freeze(
+  Object.keys(financialCutoverPublicReportSchema.shape) as FinancialCutoverPublicReportKey[],
+);
 
 export const FINANCIAL_CUTOVER_EVIDENCE_VERSION = M04_FINANCIAL_REPORT_CONTRACT.version;
 
