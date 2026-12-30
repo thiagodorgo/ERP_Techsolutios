@@ -10,6 +10,8 @@ export interface HistoricalBillingRecord {
   sourceTable: string;
   schemaVersion?: string;
   payload: unknown;
+  /** Item da carga M03: dinheiro em centavos inteiros. Ausente ou falso: reais, como o antigo escrevia. */
+  amountsInCents?: boolean;
   recordClass: string;
   periodState: string;
 }
@@ -55,7 +57,8 @@ function legacyDecimal(value: unknown, scale: number, signed: boolean): string |
   return `${match[1]}${BigInt(match[2])}${match[3] ? `.${match[3]}` : ""}`;
 }
 
-function legacyMoney(value: unknown): string | null {
+function legacyMoney(value: unknown, inCents = false): string | null {
+  if (inCents) return typeof value === "string" && /^-?\d{1,18}$/.test(value) ? formatCents(BigInt(value)) : null;
   const decimal = legacyDecimal(value, 2, true);
   if (decimal === null) return null;
   const [whole, fraction = ""] = decimal.split(".");
@@ -87,8 +90,8 @@ export function projectHistoricalBillingRecord(
 
   const paymentDate = legacyCivilDate(car.ve_data_pagto);
   const quantity = legacyDecimal(row.vei_quant_cobrada, 0, false);
-  const unitAmount = legacyMoney(row.vei_valunit);
-  const amount = legacyMoney(row.vei_valtotal);
+  const unitAmount = legacyMoney(row.vei_valunit, item.amountsInCents);
+  const amount = legacyMoney(row.vei_valtotal, item.amountsInCents);
   const { vei_descricao: description, vei_tipo_cobranca: chargeType, vei_selecionado: selected } = row;
   if (!paymentDate || quantity === null || unitAmount === null || amount === null || !matchesQuantity(quantity, unitAmount, amount)) return pending;
   if (typeof description !== "string" || !description.trim() || typeof chargeType !== "string" || !chargeType.trim() || (selected !== "S" && selected !== "N")) return pending;

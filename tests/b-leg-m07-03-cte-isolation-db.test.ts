@@ -273,7 +273,13 @@ test("A9 PostgreSQL | três organizações, cada uma só lê o seu CT-e, sob pap
       await role?.drop();
     } finally {
       try {
-        for (const tenant of tenants) await sweepTenant(db, tenant, []);
+        // Perfil e conferência do CT-e só recebem linha nova: a limpeza da organização sintética desliga os gatilhos na transação.
+        for (const tenant of tenants) {
+          await db.$transaction(async (tx) => {
+            await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+            await sweepTenant(tx, tenant, []);
+          }, { timeout: 120_000 });
+        }
       } finally {
         await db.$disconnect();
       }

@@ -7,6 +7,7 @@ import {
   legacyCivilDate,
   projectHistoricalBillingRecord,
 } from "./billing-history.adapter.js";
+import { m03AmountInCentsSql } from "../../legacy-import/m03-cents-origin.js";
 import {
   historicalServiceMapOrigin,
   historicalServiceReferences,
@@ -26,6 +27,7 @@ interface HistoryPair {
   item_version: string;
   item_class: string;
   item_period: string;
+  item_in_cents: boolean;
   vehicle_id: string | null;
   vehicle_payload: Prisma.JsonValue | null;
   vehicle_version: string | null;
@@ -71,6 +73,7 @@ export async function listHistoricalVehicleBilling(
               'vei_item', item.payload->'vei_item', 'vei_id_planilha_setor', item.payload->'vei_id_planilha_setor'
            ) AS item_payload,
            item.payload_schema_version AS item_version, item.record_class AS item_class, item.period_state AS item_period,
+           ${m03AmountInCentsSql("item", "veiculos_itens")} AS item_in_cents,
            vehicle.id AS vehicle_id,
            jsonb_build_object(
              've_id', vehicle.payload->'ve_id', 've_empresa', vehicle.payload->'ve_empresa',
@@ -196,6 +199,7 @@ export async function listHistoricalVehicleBilling(
     const projection = projectHistoricalBillingRecord({
       sourceSystem: pair.source_system, sourceTable: "veiculos_itens", schemaVersion: pair.item_version,
       recordClass: pair.item_class, periodState: pair.item_period, payload: pair.item_payload,
+      amountsInCents: pair.item_in_cents,
     }, pair.vehicle_id && pair.vehicle_version && pair.vehicle_class && pair.vehicle_period ? {
       sourceSystem: pair.source_system, sourceTable: "veiculos", schemaVersion: pair.vehicle_version,
       recordClass: pair.vehicle_class, periodState: pair.vehicle_period, payload: pair.vehicle_payload,

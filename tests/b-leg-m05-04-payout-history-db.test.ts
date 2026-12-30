@@ -82,7 +82,7 @@ async function seedOrganization() {
   const grant = (scope: { scope_type: "ORGANIZATION" } | { scope_type: "YARD"; yard_id: string } | { scope_type: "BRANCH"; branch_id: string }) => admin.userAccessScope.create({ data: {
     tenant_id: tenantId, user_id: userId, created_by: userId, updated_by: userId, ...scope,
   } });
-  return { tenantId, userId, actor: { tenantId, userId } as never, yard, map, line, pair, grant, branchId };
+  return { tenantId, userId, batchId, actor: { tenantId, userId } as never, yard, map, line, pair, grant, branchId };
 }
 
 const service = () => new LegacyPayoutHistoryService(new RlsPrismaLegacyPayoutHistoryRepository(role.client), new RlsUserAccessScopeRepository(role.client));
@@ -110,6 +110,16 @@ test("T-13/T-15: a mesma transação antiga em duas organizações não se mistu
   assert.deepEqual(await count(), before);
 });
 
+test("saldo de linha da carga M03 está em centavos: 6238 é R$ 62,38, nunca cem vezes mais", async () => {
+  const org = await seedOrganization();
+  await org.grant({ scope_type: "ORGANIZATION" });
+  await admin.legacyImportBatch.update({ where: { id: org.batchId }, data: { checkpoint: { m03: { identity: "sintetica", byTable: { conta_corrente: {} } } } } });
+  await org.pair(901, {}, ["6238", "21.11"]);
+  const { groups } = await service().list(org.actor, { limit: 50 });
+  // A segunda metade foi escrita em reais num lote que grava centavos: sai sem valor, não é adivinhada.
+  assert.deepEqual(groups[0]!.parts.map(({ role: part, balanceCents }) => [part, balanceCents]), [["yard", 6_238], ["manager", null]]);
+});
+
 test("T-15: rota de erro nao muda banco — 400, 403 e 404 pela rota, com auditoria e fila de saída no retrato", async () => {
   const [{ default: express }, { createLegacyArchiveRouter }, { attachAuthenticatedActor }, { signAccessToken }] = await Promise.all([
     import("express"), import("../src/modules/legacy-archive/index.js"),
@@ -133,7 +143,7 @@ test("T-15: rota de erro nao muda banco — 400, 403 e 404 pela rota, com audito
     const where = { where: { tenant_id: { in: [a.tenantId, b.tenantId] } }, orderBy: { id: "asc" as const } };
     return {
       records: await admin.historicalRecord.findMany(where), maps: await admin.legacyRecordMap.findMany(where),
-      links: await admin.historicalLink.findMany(where), audit: await admin.auditLog.findMany(where),
+      links: await admin.historicalLink.findMany(where), audit: await admin.auditLog.findMany({ ...where, where: { ...where.where, action: { not: "permission.denied" } } }),
       payoutOutbox: await admin.payoutOutboxEvent.findMany(where), impoundOutbox: await admin.impoundOutboxEvent.findMany(where),
       billingOutbox: await admin.billingOutbox.findMany(where), entries: await admin.financialEntry.findMany(where),
     };
@@ -166,6 +176,9 @@ test("T-15: rota de erro nao muda banco — 400, 403 e 404 pela rota, com audito
     permissions = ["screen:finance.payouts", "legacy_archive:read", "legacy_archive:read_yard"];
     for (const path of ["", `/${inA}`]) assert.equal((await call(path)).status, 403, path);
     assert.deepEqual(await snapshot(), before);
+    // A única linha nova é a trilha da própria recusa: uma por 403, na organização de quem pediu.
+    const denied = await admin.auditLog.findMany({ where: { tenant_id: { in: [a.tenantId, b.tenantId] }, action: "permission.denied" } });
+    assert.deepEqual(denied.map((row) => [row.tenant_id, row.actor_user_id, row.entity]), Array(2).fill([a.tenantId, a.userId, "http_route"]));
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
