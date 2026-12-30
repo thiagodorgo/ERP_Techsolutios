@@ -32,6 +32,9 @@ test("field dispatch routes enforce RBAC and expose create/list/detail/status/re
     const detailed = await requestJson(baseUrl, `/api/v1/operations/dispatches/${dispatchId}`, {
       headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
     });
+    const operatorDetail = await requestJson(baseUrl, `/api/v1/operations/dispatches/${dispatchId}`, {
+      headers: authHeaders(seed.tenantA, seed.operatorA, "operator"),
+    });
     const accepted = await requestJson(baseUrl, `/api/v1/operations/dispatches/${dispatchId}/status`, {
       method: "PATCH",
       headers: authHeaders(seed.tenantA, seed.operatorA, "operator"),
@@ -57,7 +60,11 @@ test("field dispatch routes enforce RBAC and expose create/list/detail/status/re
     assert.equal(listed.status, 200);
     assert.equal(listed.body.items.length, 1);
     assert.equal(listed.body.pagination.total, 1);
+    assert.equal(listed.body.items[0].operatorName, seed.operatorA.name);
     assert.equal(detailed.body.data.id, dispatchId);
+    assert.equal(detailed.body.data.operatorName, seed.operatorA.name);
+    assert.equal(operatorDetail.status, 200);
+    assert.equal(operatorDetail.body.data.operatorName, null);
     assert.deepEqual(
       detailed.body.data.timeline.map((event: { eventType: string }) => event.eventType),
       ["field_dispatch_created"],

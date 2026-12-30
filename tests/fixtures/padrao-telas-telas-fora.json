@@ -177,10 +177,6 @@
       "componente-local",
       "estilo-local"
     ],
-    "/patios/liberacoes": [
-      "estado-antigo",
-      "estilo-local"
-    ],
     "/patios/caixa": [
       "estado-antigo",
       "estilo-local"
@@ -210,13 +206,7 @@
       "acoes-na-linha",
       "estilo-local"
     ],
-    "/patios/perfis": [
-      "estilo-local"
-    ],
     "/patios/tarifas": [
-      "estilo-local"
-    ],
-    "/patios/painel": [
       "estilo-local"
     ],
     "/fleet/fuel": [
@@ -308,9 +298,6 @@
     "/group": [
       "kpi-popup"
     ],
-    "/finance/documentos-fiscais": [
-      "estilo-local"
-    ],
     "/finance/cheques": [
       "vazio",
       "componente-local",
@@ -322,13 +309,6 @@
       "estilo-local"
     ],
     "/finance/repasses": [
-      "estilo-local"
-    ],
-    "/finance/commissions": [
-      "acoes-na-linha",
-      "estilo-local"
-    ],
-    "/operations/dispatches": [
       "estilo-local"
     ],
     "/operations/quotes": [
@@ -426,28 +406,25 @@
     "/relatorios/financeiro": 9,
     "/relatorios/autoridade-mensal": 8,
     "/relatorios/edital-notificacao": 3,
-    "/cadastros/orgaos-unidades": 14,
-    "/patios/unidades-autoridade": 14,
+    "/cadastros/orgaos-unidades": 13,
+    "/patios/unidades-autoridade": 13,
     "/cadastros/tipos-veiculo": 6,
     "/cadastros/cidades": 1,
     "/cadastros/pontos-interesse": 5,
     "/cadastros/profissionais": 10,
     "/patios/patios": 6,
-    "/patios/patios/:yardId": 248,
+    "/patios/patios/:yardId": 230,
     "/patios/processos": 20,
     "/patios/conferencia-vistorias": 11,
-    "/patios/processos/:processId": 240,
-    "/patios/liberacoes": 32,
+    "/patios/processos/:processId": 222,
     "/patios/caixa": 5,
     "/patios/outros-destinos": 7,
     "/patios/ordens-judiciais": 7,
     "/patios/pedidos": 3,
-    "/patios/notificacoes": 14,
-    "/patios/apresentacoes": 21,
+    "/patios/notificacoes": 11,
+    "/patios/apresentacoes": 18,
     "/patios/leiloes": 2,
-    "/patios/perfis": 14,
     "/patios/tarifas": 9,
-    "/patios/painel": 10,
     "/fleet/fuel": 12,
     "/fleet/maintenance": 63,
     "/fleet/fines": 32,
@@ -467,13 +444,10 @@
     "/telemetria/dispositivos": 3,
     "/telemetria/rastreamento": 10,
     "/dispatch/console": 10,
-    "/finance": 15,
-    "/finance/documentos-fiscais": 7,
+    "/finance": 11,
     "/finance/cheques": 3,
     "/finance/fechamento": 1,
     "/finance/repasses": 8,
-    "/finance/commissions": 39,
-    "/operations/dispatches": 3,
     "/operations/quotes": 42,
     "/administrator/settings": 8,
     "/work-orders": 133,

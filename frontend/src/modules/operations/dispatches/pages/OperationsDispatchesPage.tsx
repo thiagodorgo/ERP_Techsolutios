@@ -1,8 +1,10 @@
 import { CheckCircle2, Clock, Send, SlidersHorizontal, Truck, Zap } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { usePaletteSource } from "../../../../components/command-palette/sources";
+import { DenseListPagination } from "../../../../components/dense-list";
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
 import { Card } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
@@ -17,9 +19,9 @@ import { DispatchStatusActions } from "../components/DispatchStatusActions";
 import { DispatchTrackingPanel, isTrackableDispatch } from "../components/DispatchTrackingPanel";
 import { DispatchesFilters } from "../components/DispatchesFilters";
 import { RemovalCallsPanel } from "../components/RemovalCallsPanel";
-import { buildInitialDispatchesFilters, calculateDispatchesSummary } from "../dispatches.adapter";
+import { buildInitialDispatchesFilters, calculateDispatchesSummary, filterDispatches } from "../dispatches.adapter";
 import { createDispatch, getDispatchFromApi, reassignDispatch, updateDispatchStatus } from "../dispatches.service";
-import type { DispatchDetail, DispatchesFilters as DispatchesFilterState } from "../dispatches.types";
+import type { DispatchDetail, DispatchListItem, DispatchesFilters as DispatchesFilterState } from "../dispatches.types";
 import { describeDispatchWriteError, groupLabel, inDispatchGroup, type DispatchGroup } from "../dispatches-view.logic";
 import { useAcceptedRemovals } from "../useAcceptedRemovals";
 import { useDispatchIntentKey } from "../useDispatchIntentKey";
@@ -38,6 +40,7 @@ const CARDS: readonly { readonly group: DispatchGroup; readonly hint: string; re
 ];
 const tint = (color: string) => `color-mix(in srgb, ${color} 12%, var(--surface-panel))`;
 const PRESSED = { border: "var(--color-status-info)", tag: { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" } };
+const PAGE_SIZES = [20, 50, 100] as const;
 const NO_FILTERS: DispatchesFilterState = { search: "", status: "all", priority: "all", operatorUserId: "" };
 
 type LoadedDetail = { readonly id: string; readonly value: DispatchDetail | null; readonly problem: "refused" | "failed" | null };
@@ -56,6 +59,8 @@ function DispatchesScreen() {
   const initialWorkOrderId = searchParams.get("workOrderId") ?? "";
   const initialOperatorUserId = searchParams.get("operatorUserId") ?? searchParams.get("operatorId") ?? "";
   const [filters, setFilters] = useState<DispatchesFilterState>(() => buildInitialDispatchesFilters(searchParams));
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[0]);
   const [group, setGroup] = useState<DispatchGroup>("all");
   const [showFilters, setShowFilters] = useState(Boolean(filters.search || filters.operatorUserId));
   const [showCreate, setShowCreate] = useState(Boolean(initialWorkOrderId && initialOperatorUserId));
@@ -67,7 +72,8 @@ function DispatchesScreen() {
   // B-O6R-09 — a chave de repetição por intenção da criação: a nova tentativa depois de um erro reusa a mesma.
   const dispatchIntent = useDispatchIntentKey();
   const callIntent = useDispatchIntentKey();
-  const { items, allItems, total, context, loading, denied, failed, stale, lastUpdatedAt, refresh } = useOperationsDispatches(filters);
+  const { items, allItems, pagination, context, loading, denied, failed, stale, lastUpdatedAt, refresh } =
+    useOperationsDispatches(filters, pageSize, (page - 1) * pageSize);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
@@ -80,9 +86,53 @@ function DispatchesScreen() {
     const summary = calculateDispatchesSummary(allItems);
     return { ...summary, all: summary.total };
   }, [allItems]);
-  const operatorOptions = useMemo(() => [...new Set(allItems.map((item) => item.operatorUserId))].sort(), [allItems]);
+  const operatorOptions = useMemo(() => {
+    const options = new Map<string, string>();
+    for (const item of allItems) {
+      if (item.operatorName) options.set(item.operatorUserId, item.operatorName);
+    }
+    return [...options].sort((a, b) => a[1].localeCompare(b[1], "pt-BR"));
+  }, [allItems]);
   const visible = items.filter((item) => inDispatchGroup(item, group));
-  const cut = known && total > allItems.length;
+  const paginated = pagination.total > pagination.limit;
+  const displayedPage = 1 + Math.floor(pagination.offset / pagination.limit);
+  const totalPages = Math.max(1, Math.ceil(pagination.total / pagination.limit));
+
+  function changePage(next: number) {
+    setPage(next);
+    setOpenId(null);
+    setPanel(null);
+    setWriteError(null);
+  }
+
+  function changeFilters(next: DispatchesFilterState) {
+    setFilters(next);
+    changePage(1);
+  }
+
+  const paletteScope = useRef<symbol | null>(null);
+  const canSearch = can("field_dispatch:read") && !denied;
+  useEffect(() => {
+    paletteScope.current = canSearch ? Symbol() : null;
+    return () => { paletteScope.current = null; };
+  }, [canSearch, allItems]);
+  const paletteSource = useCallback((term: string) => {
+    const scope = paletteScope.current;
+    if (!scope) return [];
+    return filterDispatches(allItems, { ...NO_FILTERS, search: term }).map((item: DispatchListItem) => ({
+      id: item.id,
+      label: [item.workOrderCode ?? item.workOrderTitle ?? "Despacho", item.operatorName].filter(Boolean).join(" · "),
+      open: () => {
+        if (paletteScope.current !== scope) return;
+        setGroup("all");
+        setFilters((previous) => ({ ...previous, search: "", priority: "all" }));
+        setOpenId(item.id);
+        setPanel(null);
+        setWriteError(null);
+      },
+    }));
+  }, [allItems]);
+  usePaletteSource(canSearch ? paletteSource : null);
   const activeFilters = [filters.search, filters.operatorUserId, filters.status !== "all", filters.priority !== "all"].filter(Boolean).length;
   const canCreate = can("field_dispatch:create") && !denied;
   const canCancel = can("field_dispatch:cancel");
@@ -160,7 +210,7 @@ function DispatchesScreen() {
 
   function clearFilters() {
     setGroup("all");
-    setFilters(NO_FILTERS);
+    changeFilters(NO_FILTERS);
   }
 
   return (
@@ -218,7 +268,7 @@ function DispatchesScreen() {
                   iconBg={tint(card.color)}
                   value={known ? counts[card.group] : "—"}
                   label={groupLabel(card.group)}
-                  hint={cut ? `nos primeiros ${allItems.length}` : card.hint}
+                  hint={paginated ? `Nesta página · ${card.hint}` : card.hint}
                   tag={pressed ? PRESSED.tag : undefined}
                   border={pressed ? PRESSED.border : undefined}
                   pressed={pressed}
@@ -235,7 +285,7 @@ function DispatchesScreen() {
               group={group}
               counts={known ? counts : null}
               onGroup={setGroup}
-              onChange={setFilters}
+              onChange={changeFilters}
               onClear={clearFilters}
             />
           ) : null}
@@ -274,7 +324,7 @@ function DispatchesScreen() {
           ) : null}
 
           <FilterChip label={group === "all" ? null : groupLabel(group)} onClear={() => setGroup("all")} />
-          <FilterChip label={filters.workOrderId ? "ordem de serviço escolhida" : null} onClear={() => setFilters({ ...filters, workOrderId: undefined })} />
+          <FilterChip label={filters.workOrderId ? "ordem de serviço escolhida" : null} onClear={() => changeFilters({ ...filters, workOrderId: undefined })} />
 
           {!known && loading ? (
             <div role="status" aria-label="Carregando os despachos" style={{ display: "grid", gap: "var(--space-12)" }}>
@@ -353,13 +403,21 @@ function DispatchesScreen() {
                   ) : null}
                 </DispatchCard>
               ))}
-              {cut ? (
-                <p style={{ margin: 0, fontSize: "var(--text-xs)", color: "var(--text-secondary)" }}>
-                  {`Mostrando ${visible.length} dos ${allItems.length} primeiros despachos, de ${total} no total. Use o filtro para achar os demais.`}
-                </p>
-              ) : null}
             </section>
           )}
+          {known && !loading ? (
+            <DenseListPagination
+              page={displayedPage}
+              pageSize={pageSize}
+              pageSizeOptions={PAGE_SIZES}
+              total={pagination.total}
+              totalPages={totalPages}
+              pageStart={allItems.length === 0 ? 0 : pagination.offset + 1}
+              pageEnd={pagination.offset + allItems.length}
+              onPageChange={changePage}
+              onPageSizeChange={(size) => { setPageSize(size); changePage(1); }}
+            />
+          ) : null}
         </>
       )}
     </div>

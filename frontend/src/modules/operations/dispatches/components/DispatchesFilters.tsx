@@ -12,7 +12,7 @@ export function DispatchesFilters({
   onClear,
 }: {
   readonly filters: DispatchesFilterState;
-  readonly operatorOptions: readonly string[];
+  readonly operatorOptions: readonly (readonly [id: string, name: string])[];
   readonly group: DispatchGroup;
   /** `null` = sem número conhecido (carregando ou erro). */
   readonly counts: Readonly<Record<DispatchGroup, number>> | null;
@@ -37,10 +37,6 @@ export function DispatchesFilters({
       </div>
       <div className="pat-filter-grid">
         <div className="pat-filter-field">
-          <label htmlFor="despachos-busca">Busca</label>
-          <input id="despachos-busca" value={filters.search} onChange={(event) => onChange({ ...filters, search: event.target.value })} placeholder="Buscar por OS, código ou operador" />
-        </div>
-        <div className="pat-filter-field">
           <label htmlFor="despachos-situacao">Situação</label>
           <select id="despachos-situacao" value={filters.status} onChange={(event) => onChange({ ...filters, status: event.target.value as DispatchesFilterState["status"] })}>
             <option value="all">Todas</option>
@@ -60,12 +56,13 @@ export function DispatchesFilters({
         </div>
         <div className="pat-filter-field">
           <label htmlFor="despachos-operador">Operador</label>
-          <input id="despachos-operador" list="despachos-operadores" value={filters.operatorUserId} onChange={(event) => onChange({ ...filters, operatorUserId: event.target.value })} placeholder="Escolha ou digite" />
-          <datalist id="despachos-operadores">
-            {operatorOptions.map((operatorId) => (
-              <option key={operatorId} value={operatorId} />
-            ))}
-          </datalist>
+          <select id="despachos-operador" value={filters.operatorUserId} onChange={(event) => onChange({ ...filters, operatorUserId: event.target.value })}>
+            <option value="">Todos</option>
+            {filters.operatorUserId && !operatorOptions.some(([id]) => id === filters.operatorUserId) ? (
+              <option value={filters.operatorUserId}>Operador selecionado</option>
+            ) : null}
+            {operatorOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </select>
         </div>
         <button type="button" className="pat-btn" onClick={onClear}>Limpar</button>
       </div>

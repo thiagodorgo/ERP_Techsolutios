@@ -11315,3 +11315,26 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .financeiro-impresso__cabecalho {
   font-weight: 700;
 }
+
+/* Cartão e trilha de Despachos. */
+
+.despacho-cartao__trilha {
+  position: absolute;
+  top: var(--space-8);
+  height: var(--space-4);
+  border-radius: 2px;
+}
+
+.despacho-cartao__texto {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.despacho-cartao__rodape-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-width: 0;
+  color: var(--text-secondary);
+}

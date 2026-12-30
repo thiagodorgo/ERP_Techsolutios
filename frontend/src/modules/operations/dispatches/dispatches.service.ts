@@ -42,12 +42,17 @@ export async function listDispatchesFromApi(
   // Ω3F-7 (pós-análise M1) — `enrich:false` PULA o GET da lista inteira de OS que anexa código/título/
   // prioridade aos despachos. A aba Mobile da OS só lê status+timestamps do despacho, então enriquecer era
   // 1 request extra (a lista completa) para ganho zero. A página de Despachos segue enriquecendo (default).
-  options: { readonly enrich?: boolean } = {},
+  options: { readonly enrich?: boolean; readonly pagination?: Pick<DispatchPagination, "limit" | "offset"> } = {},
 ): Promise<DispatchesData> {
-  if (isMockMode()) return getMockDispatchesData("mock");
+  if (isMockMode()) {
+    const data = getMockDispatchesData("mock");
+    if (!options.pagination) return data;
+    const { limit, offset } = options.pagination;
+    return { ...data, items: data.items.slice(offset, offset + limit), pagination: { ...data.pagination, limit, offset } };
+  }
 
   try {
-    const response = await apiRequest<unknown>(`/operations/dispatches${buildQuery(params)}`, context);
+    const response = await apiRequest<unknown>(`/operations/dispatches${buildQuery(params, options.pagination)}`, context);
     const data = adaptDispatchesResponse(response, "api");
     const items = options.enrich === false ? data.items : await enrichWithWorkOrdersIfAllowed(context, data.items);
     return { ...data, items };
@@ -145,11 +150,15 @@ async function enrichWithWorkOrdersIfAllowed(context: DispatchesApiContext, item
   }
 }
 
-function buildQuery(params: Partial<DispatchesFilters>): string {
+function buildQuery(params: Partial<DispatchesFilters>, pagination?: Pick<DispatchPagination, "limit" | "offset">): string {
   const query = new URLSearchParams();
   if (params.status && params.status !== "all") query.set("status", params.status);
   if (params.search) query.set("search", params.search);
   if (params.operatorUserId) query.set("operatorUserId", params.operatorUserId);
   if (params.workOrderId) query.set("workOrderId", params.workOrderId);
+  if (pagination) {
+    query.set("limit", String(pagination.limit));
+    query.set("offset", String(pagination.offset));
+  }
   return query.size ? `?${query.toString()}` : "";
 }

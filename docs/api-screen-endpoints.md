@@ -216,6 +216,8 @@ Regras:
 - `tenant_id` vem do contexto autenticado;
 - `workOrderId` deve apontar para OS do mesmo tenant;
 - `operatorUserId` deve apontar para usuario/operador do mesmo tenant;
+- a lista aceita `limit` (1 a 100, padrão 20) e `offset` (padrão 0), e devolve os itens da página com `pagination.limit`, `pagination.offset` e `pagination.total`;
+- lista e detalhe fornecem `operatorName` para quem pode consultar a pessoa pelo alcance de `users.read`. Quando o nome está indisponível, o campo é nulo;
 - status suportados: `draft`, `assigned`, `accepted`, `on_route`, `arrived`, `in_service`, `completed`, `cancelled`, `reassigned` e `failed`;
 - cancelamento exige `reason`;
 - detalhe retorna `timeline` com eventos `field_dispatch_created`, `field_dispatch_status_changed`, `field_dispatch_reassigned` e `field_dispatch_cancelled`;
@@ -227,6 +229,10 @@ Fallback frontend de Work Orders:
 - `VITE_USE_MOCKS=true`, API vazia, falha de API ou erro de autorizacao local usam dados demonstrativos seguros;
 - o fallback deve ficar visivel como `Dados demonstrativos` ou `Fallback local`;
 - o frontend nao cria endpoints de operadores e aceita atribuicao manual por UUID ate a etapa de despacho.
+
+### Cadastro de Pessoas
+
+`GET /parties/registry` aceita `month=AAAA-MM` para consultar as pessoas cadastradas no mês. O filtro cobre da meia-noite UTC do primeiro dia até o início do mês seguinte, sem incluir esse limite. A lista e o total aplicam o filtro antes da paginação, junto com os demais filtros. O gráfico mantém sua série mensal completa para permitir trocar o mês. Formato ou mês inválido retorna HTTP 400.
 
 ### Mapa Operacional
 

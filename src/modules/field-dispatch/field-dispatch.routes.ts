@@ -6,6 +6,7 @@ import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
+import { createUserNameResolver } from "../core-saas/users/user-name-resolver.js";
 import { FieldDispatchController, type FieldDispatchServiceResolver } from "./field-dispatch.controller.js";
 import { createDefaultFieldDispatchService } from "./field-dispatch.service.js";
 
@@ -28,7 +29,7 @@ export function createFieldDispatchRouter(
   resolveService: FieldDispatchServiceResolver = () => createDefaultFieldDispatchService(coreService),
 ): Router {
   const router = Router();
-  const controller = new FieldDispatchController(resolveService);
+  const controller = new FieldDispatchController(resolveService, createUserNameResolver(coreService));
 
   router.use(tenantContextMiddleware);
   router.use(createPersistentRbacContextMiddleware());

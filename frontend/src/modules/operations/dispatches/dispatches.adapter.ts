@@ -103,7 +103,7 @@ export function filterDispatches(items: readonly DispatchListItem[], filters: Di
     if (operator && item.operatorUserId !== operator) return false;
     if (!search) return true;
 
-    return [item.id, item.workOrderId, item.workOrderCode, item.workOrderTitle, item.operatorUserId, item.observation, item.reason]
+    return [item.id, item.workOrderId, item.workOrderCode, item.workOrderTitle, item.operatorName, item.operatorUserId, item.observation, item.reason]
       .filter(Boolean)
       .some((value) => normalize(String(value)).includes(search));
   });
@@ -184,6 +184,7 @@ function adaptDispatchItem(input: unknown): DispatchListItem | null {
     workOrderCode: readString(item, ["workOrderCode", "work_order_code"]),
     workOrderTitle: readString(item, ["workOrderTitle", "work_order_title"]),
     operatorUserId,
+    operatorName: readString(item, ["operatorName", "operator_name"]),
     status,
     priority: normalizePriority(readString(item, ["priority"])) ?? "unknown",
     observation: readNullableString(item, ["observation"]),

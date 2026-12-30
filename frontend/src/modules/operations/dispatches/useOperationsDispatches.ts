@@ -15,7 +15,7 @@ type DispatchesState = {
   readonly lastUpdatedAt: string | null;
 };
 
-export function useOperationsDispatches(filters: DispatchesFilters) {
+export function useOperationsDispatches(filters: DispatchesFilters, limit: number, offset: number) {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const [state, setState] = useState<DispatchesState>({ data: EMPTY, failure: null, lastUpdatedAt: null });
@@ -38,7 +38,7 @@ export function useOperationsDispatches(filters: DispatchesFilters) {
     if (!activeContext) return;
     const mine = ++turn.current;
     if (!background) setLoading(true);
-    const next = await listDispatchesFromApi(context, filters);
+    const next = await listDispatchesFromApi(context, filters, { pagination: { limit, offset } });
     // Só a consulta mais nova escreve: resposta atrasada de um filtro anterior não volta para a tela.
     if (mine !== turn.current) return;
     setState((prev) => {
@@ -46,7 +46,7 @@ export function useOperationsDispatches(filters: DispatchesFilters) {
       return next.refused ? { data: EMPTY, failure: "refused", lastUpdatedAt: null } : { ...prev, failure: "failed" };
     });
     setLoading(false);
-  }, [activeContext, context, filters]);
+  }, [activeContext, context, filters, limit, offset]);
 
   useEffect(() => {
     void refresh();
@@ -56,7 +56,7 @@ export function useOperationsDispatches(filters: DispatchesFilters) {
   return {
     items: useMemo(() => filterDispatches(data.items, filters), [data.items, filters]),
     allItems: data.items,
-    total: Math.max(data.pagination.total, data.items.length),
+    pagination: data.pagination,
     context,
     loading,
     // Sem sessão (o servidor respondeu 401 e ela foi encerrada) também não há acesso.
