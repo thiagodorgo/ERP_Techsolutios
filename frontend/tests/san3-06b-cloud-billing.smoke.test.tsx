@@ -47,7 +47,7 @@ function visibleText(html: string): string {
 
 function Screen({ data, month, onMonth = noop }: { readonly data: CloudBillingData; readonly month: string; readonly onMonth?: (month: string) => void }) {
   const model = buildCloudBillingView({ data, series: { months: monthsEndingAt(data.month, 6), global: {}, tenant: {} }, groupDetails: {}, ui: INITIAL_UI, currentMonth: "2026-11", today: "2026-11-14" });
-  const handlers = { onTarget: noop, onToggleRow: noop, onClearTarget: noop, onMode: noop, onSearch: noop, onMonth, onAction: noop, onRetrySeries: noop };
+  const handlers = { onTarget: noop, onToggleRow: noop, onClearTarget: noop, onMode: noop, onMonth, onAction: noop, onRetrySeries: noop };
   return <PlatformCloudBillingScreen data={data} loading={false} month={month} model={model} access={NO_WRITE_ACCESS} appearance="A" handlers={handlers} onRetry={noop} />;
 }
 
@@ -325,6 +325,6 @@ test("T49 estado vazio oferece o seletor de mês que o texto promete (A2)", asyn
 
 test("T13 (controle) a aparência A rende sem dado do mês e marca a raiz com a letra", () => {
   const model = buildCloudBillingView({ data: emptyCloudBilling(SEPTEMBER, PERIOD, "api"), series: { months: monthsEndingAt(SEPTEMBER, 6), global: {}, tenant: {} }, groupDetails: {}, ui: INITIAL_UI, currentMonth: "2026-11", today: "2026-11-14" });
-  const html = renderToString(<CloudBillingViewA model={model} access={NO_WRITE_ACCESS} onTarget={noop} onToggleRow={noop} onClearTarget={noop} onMode={noop} onSearch={noop} onMonth={noop} onAction={noop} onRetrySeries={noop} />);
+  const html = renderToString(<CloudBillingViewA model={model} access={NO_WRITE_ACCESS} onTarget={noop} onToggleRow={noop} onClearTarget={noop} onMode={noop} onMonth={noop} onAction={noop} onRetrySeries={noop} />);
   assert.match(html, /data-aparencia="A"/);
 });

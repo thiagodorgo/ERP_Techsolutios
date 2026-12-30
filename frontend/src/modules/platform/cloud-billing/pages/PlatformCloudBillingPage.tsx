@@ -1,8 +1,10 @@
 import { AlertTriangle, Inbox, Lock, Play, RefreshCw, Upload, Users, type LucideIcon } from "lucide-react";
-import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { Alert, Skeleton } from "../../../../components/ui";
+import { normalizeText } from "../../../../components/command-palette/logic";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useScreenAppearance } from "../../../appearance";
 import { cloudBillingAccess, type CloudBillingAccess } from "../cloud-billing.access";
@@ -15,7 +17,7 @@ import {
   isPeriodOfMonth,
   selectTarget,
   setListMode,
-  setSearch,
+  tenantRowId,
   toggleRow,
   type CloudBillingUi,
   type CloudBillingView,
@@ -200,6 +202,23 @@ function CloudBillingContent({ initialMonth }: { readonly initialMonth: string }
     () => buildCloudBillingView({ data: reading.data, series: reading.series, groupDetails: reading.groupDetails, composition: reading.composition, ui, currentMonth, today }),
     [reading.data, reading.series, reading.groupDetails, reading.composition, ui, currentMonth, today],
   );
+  const paletteSource = useCallback((query: string) => {
+    const term = normalizeText(query);
+    const organizations = model.lines
+      .filter((line) => normalizeText(`${line.tenantName} ${line.groupName ?? ""}`).includes(term))
+      .map((line) => ({ id: tenantRowId(line.tenantId), label: line.tenantName, mode: "tenant" as const }));
+    const groups = model.groupRows
+      .filter((row) => normalizeText(row.line.groupName ?? "Sem grupo").includes(term))
+      .map((row) => ({ id: row.rowId, label: row.line.groupName ?? "Sem grupo", mode: "group" as const }));
+    return [...groups, ...organizations].map(({ id, label, mode }) => ({
+      id,
+      label,
+      open: () => setUi({ modo: mode, aberta: id, alvo: null, busca: "" }),
+    }));
+  }, [model.groupRows, model.lines]);
+  const paletteReady = !reading.loading && !reading.data.forbidden && !reading.data.failure &&
+    reading.data.source === "api" && isPeriodOfMonth(reading.data.period, month);
+  usePaletteSource(paletteReady ? paletteSource : null);
 
   // A linha da organização que abre lê a composição por serviço do rateio do mês (moeda original; B2).
   const runId = reading.data.tenant?.cost.runId ?? null;
@@ -221,7 +240,6 @@ function CloudBillingContent({ initialMonth }: { readonly initialMonth: string }
     onToggleRow: (rowId) => setUi((current) => toggleRow(current, rowId)),
     onClearTarget: () => setUi((current) => clearTarget(current)),
     onMode: (modo) => setUi((current) => setListMode(current, modo)),
-    onSearch: (text) => setUi((current) => setSearch(current, text)),
     onMonth: changeMonth,
     onAction: (action) => {
       if (action.kind === "open-org") navigate(`/platform/tenants/${encodeURIComponent(action.tenantId)}`);

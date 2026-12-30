@@ -152,7 +152,7 @@ export function GroupMembersDialog({ model, actions, onClose, onDone, groupId }:
       ) : (
         <>
           <div className="cb-dialog__section">Organizações no grupo a partir da data abaixo</div>
-          <div className="cb-dialog__checks">
+          <div className="cb-dialog__checks cb-dialog__checks--members">
             {options.map((option) => {
               const scheduled = isScheduledMember(detail.members, option.tenantId) || detail.members.some((member) => member.tenantId === option.tenantId && member.validTo === null && member.validFrom > model.today);
               return (

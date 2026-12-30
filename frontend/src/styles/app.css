@@ -8797,6 +8797,7 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .cb-panel .pat-filtro-chip-bar { padding: 8px 16px 0; }
 .cb-panel .pat-ab-table { margin-top: 6px; }
 .cb-panel .pat-table__empty { padding: 28px 16px; text-align: center; }
+.cb-panel .cb-member > .cb-val { flex-shrink: 0; white-space: nowrap; }
 .cb-panel__totals { display: flex; justify-content: flex-end; gap: 18px; flex-wrap: wrap; padding: 10px 16px; border-top: 1px solid var(--tela-neutro-fundo); font-size: 12px; color: var(--tela-texto-3); }
 .cb-panel__totals b { font-family: var(--font-mono); color: var(--text-strong); font-weight: 800; }
 /* J-567 (CV-10): o contador das abas é o do sistema (`.financeiro-bc__tab-count`, as cores da referência); aqui, só o espaço */
@@ -8805,10 +8806,10 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .cb-btn--danger { color: var(--tela-perigo); border-color: var(--tela-perigo-borda); }
 .cb-btn--danger:hover { background: var(--tela-perigo-fundo); }
 .cb-muted { color: var(--tela-texto-4); }
-.cb-val { font-family: var(--font-mono); font-weight: 700; color: var(--text-strong); font-size: 11.5px; }
+.cb-val { font-variant-numeric: tabular-nums; color: var(--text-strong); font-size: 11.5px; }
 .cb-val--neg { color: var(--tela-perigo); }
 .cb-val--pos { color: var(--tela-ok); }
-.cb-usd { font-family: var(--font-mono); color: var(--tela-texto-4); font-size: 10.5px; margin-left: 5px; }
+.cb-usd { font-variant-numeric: tabular-nums; color: var(--tela-texto-4); font-size: 10.5px; margin-left: 5px; }
 .cb-usd--inline { margin-left: 0; }
 .cb-estimate { display: inline-flex; vertical-align: middle; margin-left: 4px; color: var(--tela-aviso); }
 .cb-pct { display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end; width: 100%; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -8914,11 +8915,17 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
   .cb-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cb-charts-a { grid-template-columns: minmax(0, 1fr); }
 }
+@media (max-width: 1100px) {
+  .cb-panel .pat-ab-detail-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }
+  .cb-panel .pat-ab-detail-col { min-width: 0; overflow-wrap: anywhere; }
+  .cb-panel .pat-ab-detail-actions { flex-wrap: wrap; }
+  .cb-panel td .cb-usd { display: none; }
+}
 
 /* B-ASS-10b (T5) · Dev-A — as 10 janelas da tela de custo e margem (Modal da biblioteca + campos .ui-field). */
 .cb-dialog { display: flex; flex-direction: column; gap: 12px; padding: 4px 0; min-width: 0; }
 .cb-dialog .ui-field { display: flex; flex-direction: column; gap: 4px; }
-.cb-dialog .ui-field small { font-size: 11.5px; color: var(--tela-texto-3); line-height: 1.45; }
+.cb-dialog .ui-field small { font-size: 11.5px; font-weight: 400; color: var(--tela-texto-3); line-height: 1.45; }
 .cb-dialog__footer { display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
 .cb-dialog__hint { margin-right: auto; font-size: 11.5px; color: var(--tela-texto-3); }
 .cb-dialog__summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
@@ -8932,6 +8939,8 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .cb-dialog__table th { text-align: left; padding: 6px 8px; background: var(--surface-panel-muted); border-bottom: 1px solid var(--tela-fio); font-size: 10.5px; font-weight: 800; color: var(--tela-texto-3); text-transform: uppercase; letter-spacing: .05em; }
 .cb-dialog__table td { padding: 7px 8px; border-bottom: 1px solid var(--tela-neutro-fundo); color: var(--tela-texto); }
 .cb-dialog__checks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; max-height: 280px; overflow-y: auto; }
+.cb-dialog__checks--members, .cb-dialog__move { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.cb-dialog__move > .ui-field { min-width: 0; }
 .cb-dialog__check { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border: 1px solid var(--tela-neutro-fundo); border-radius: 8px; font-size: 12.5px; color: var(--text-strong); min-height: 44px; cursor: pointer; }
 .cb-dialog__check input { margin-top: 3px; width: 16px; height: 16px; flex-shrink: 0; }
 .cb-dialog__check input:disabled + span { color: var(--tela-texto-3); }
@@ -8940,7 +8949,7 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .cb-btn--danger-solid { background: var(--tela-perigo-solido); border-color: var(--tela-perigo); }
 .cb-btn--danger-solid:hover { background: var(--tela-perigo-solido-forte); }
 @media (max-width: 640px) {
-  .cb-dialog__summary, .cb-dialog__checks { grid-template-columns: minmax(0, 1fr); }
+  .cb-dialog__summary, .cb-dialog__checks, .cb-dialog__move { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* ═══ B-ASS-11 — "Minha assinatura" (referência `screen-refs/minha-assinatura-3opcoes.reference.html`) ═══ */

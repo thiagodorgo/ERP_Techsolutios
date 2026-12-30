@@ -56,7 +56,7 @@ const noop = () => undefined;
 const FULL_ACCESS = { importCosts: true, readImports: true, runAllocation: true, manageBilling: true, createAdmin: true };
 
 function props(model: import("../src/modules/platform/cloud-billing/cloud-billing.state").CloudBillingView, over: Partial<ViewProps> = {}): ViewProps {
-  return { model, access: FULL_ACCESS, onTarget: noop, onToggleRow: noop, onClearTarget: noop, onMode: noop, onSearch: noop, onMonth: noop, onAction: noop, onRetrySeries: noop, ...over };
+  return { model, access: FULL_ACCESS, onTarget: noop, onToggleRow: noop, onClearTarget: noop, onMode: noop, onMonth: noop, onAction: noop, onRetrySeries: noop, ...over };
 }
 
 async function mount(element: unknown): Promise<{ readonly container: MiniDomElement; readonly unmount: () => Promise<void> }> {
@@ -193,7 +193,6 @@ function Harness({ View }: { readonly View: (props: ViewProps) => unknown }) {
     onToggleRow: (rowId: string) => setUi((current) => state.toggleRow(current, rowId)),
     onClearTarget: () => setUi((current) => state.clearTarget(current)),
     onMode: (modo: "tenant" | "group" | "global") => setUi((current) => state.setListMode(current, modo)),
-    onSearch: (value: string) => setUi((current) => state.setSearch(current, value)),
   } as never);
 }
 
