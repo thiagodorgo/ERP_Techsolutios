@@ -84,6 +84,7 @@ export function NfseIssueResults({
 export function NfseIssueForm({
   rows,
   initialSelected,
+  suggestedRecipient,
   mode,
   busy,
   outcomes,
@@ -98,6 +99,7 @@ export function NfseIssueForm({
 }: {
   readonly rows: readonly NfseRow[];
   readonly initialSelected: readonly string[];
+  readonly suggestedRecipient?: "OWNER" | "DRIVER";
   readonly mode: "single" | "steps" | "inline";
   readonly busy: boolean;
   readonly outcomes: readonly NfseIssueOutcome[] | null;
@@ -131,6 +133,9 @@ export function NfseIssueForm({
           </label>
         ))}
       </div>
+      {suggestedRecipient ? (
+        <p className="pat-cell-muted" data-tomador-sugerido="">Sugestão do recibo: {RECIPIENT_LABEL[suggestedRecipient]}.</p>
+      ) : null}
       <p style={{ fontSize: 11.5, color: "var(--color-status-draft)", margin: "6px 0 0" }}>Não precisa ser quem retirou o veículo. O sistema confere se o cadastro tem o que a prefeitura exige.</p>
     </fieldset>
   );

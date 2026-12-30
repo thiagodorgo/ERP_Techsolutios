@@ -490,20 +490,21 @@ export function NfseProcessPanel({
             <Send size={15} aria-hidden="true" />
             Próximo passo: emitir {issuable.length > 1 ? `${issuable.length} notas` : "1 nota"}
           </b>
-          <NfseIssueForm key={issuable.map((row) => row.chargeId).join(",")} rows={issuable} initialSelected={issuable.map((row) => row.chargeId)} mode="inline" busy={busy} outcomes={null} yardId={yardId} pendingOf={previews.pendingOf} checking={previews.checking} onVerify={() => void previews.refresh()} onSubmit={(role, ids) => void submit(ids.map((chargeId) => ({ chargeId, role })), false, [])} />
+          <NfseIssueForm key={issuable.map((row) => row.chargeId).join(",")} rows={issuable} initialSelected={issuable.map((row) => row.chargeId)} mode="inline" busy={busy} outcomes={null} suggestedRecipient={totals?.suggestedRecipient} yardId={yardId} pendingOf={previews.pendingOf} checking={previews.checking} onVerify={() => void previews.refresh()} onSubmit={(role, ids) => void submit(ids.map((chargeId) => ({ chargeId, role })), false, [])} />
         </div>
       ) : null}
       {resultsBox(false)}
       {resultsBox(true)}
       {body}
       {dialog ? (
-        <Modal title={dialog.reissue ? "Emitir nota de novo" : appearance === "B" ? "Emitir notas de serviço" : "Emitir nota fiscal de serviço"} open onClose={closeDialog}>
+        <Modal title={dialog.reissue ? "Emitir nota de novo" : appearance === "B" ? "Emitir notas de serviço" : "Emitir nota fiscal de serviço"} open onClose={closeDialog} size="lg">
           {dialog.reissue ? (
             <p role="note" data-reemissao="" className="pat-banner pat-banner--warning" style={{ margin: "0 0 10px" }}>
               A nota anterior deste serviço foi cancelada. Emitir de novo cria outra nota, com novo imposto.
             </p>
           ) : null}
           <NfseIssueForm
+            suggestedRecipient={totals?.suggestedRecipient}
             key={`${dialog.reissue ? "reemissao" : "emissao"}:${dialog.chargeIds.join(",")}`}
             rows={dialog.reissue ? rows.filter((row) => row.chargeId === dialog.chargeIds[0]) : rows.filter((row) => (!row.reissuable || outcomes?.some((outcome) => outcome.chargeId === row.chargeId)) && (dialog.chargeIds.includes(row.chargeId) || (appearance === "B" && row.issuable)))}
             initialSelected={dialog.chargeIds}
@@ -533,36 +534,49 @@ export function NfseReleaseTrigger({ processId, yardId = null, lines }: { readon
   const canIssue = canIssueNfse(perms);
   const query = useMemo(() => ({ page: 1, pageSize: 100, processId }), [processId]);
   const list = useFiscalDocuments(query, { enabled: canRead });
-  const rows = useMemo(() => (list.data ? buildNfseRows(lines, list.data.items, true) : []), [lines, list.data]);
+  const documents = list.data?.items;
+  const release = useServerRead(
+    JSON.stringify([list.context.tenantId ?? null, processId, documents?.map(({ id, status }) => [id, status])]),
+    () => getNfseProcessTotals(list.context, processId),
+    canRead && documents !== undefined,
+  ).data;
+  const rows = useMemo(() => {
+    if (!documents) return [];
+    const pending = new Set(release?.releasePendingChargeIds);
+    return buildNfseRows(lines, documents, true).filter((row) => row.document || pending.has(row.chargeId));
+  }, [documents, lines, release]);
   const issuable = rows.filter((row) => row.issuable);
   const previews = useNfsePreviews({ context: list.context, processId, yardId, chargeIds: issuable.map((row) => row.chargeId), lines, enabled: canRead && canIssue });
   if (!canRead || !list.data) return null;
   const counts = countRows(rows);
-  const toIssue = (counts.TO_ISSUE ?? 0) + (counts.REJECTED ?? 0);
+  const toIssue = counts.TO_ISSUE ?? 0;
+  const rejected = counts.REJECTED ?? 0;
+  const needsAttention = toIssue > 0 || rejected > 0;
   if (rows.length === 0) return null;
   // F19 — o que falta configurar aparece já na liberação; o atalho segue a mesma regra do aviso da linha.
   const waiting = issuable.map((row) => previews.pendingOf(row.chargeId)).filter((item) => item !== null);
   const detail = [
     counts.CONFIRMED ? `${counts.CONFIRMED} ${counts.CONFIRMED > 1 ? "emitidas" : "emitida"}` : null,
     (counts.PROCESSING ?? 0) + (counts.STUCK ?? 0) + (counts.DRAFT ?? 0) ? `${(counts.PROCESSING ?? 0) + (counts.STUCK ?? 0) + (counts.DRAFT ?? 0)} em processamento na prefeitura` : null,
+    rejected ? (rejected === 1 ? "1 rejeitada" : rejected + " rejeitadas") : null,
     counts.UNKNOWN ? `${counts.UNKNOWN} sem confirmação` : null,
   ]
     .filter(Boolean)
     .join(", ");
   return (
-    <div className={toIssue ? "pat-banner pat-banner--warning" : "pat-banner pat-banner--info"} data-gatilho-nfse="" style={{ marginTop: 8 }}>
+    <div className={needsAttention ? "pat-banner pat-banner--warning" : "pat-banner pat-banner--info"} data-gatilho-nfse="" style={{ marginTop: 8 }}>
       <Receipt size={15} aria-hidden="true" />
       <span style={{ flex: 1 }}>
-        <b>{toIssue ? (toIssue === 1 ? "1 nota de serviço a emitir" : `${toIssue} notas de serviço a emitir`) : "Notas desta liberação sem pendência"}</b>
+        <b>{toIssue ? (toIssue === 1 ? "1 nota de serviço a emitir" : `${toIssue} notas de serviço a emitir`) : rejected ? "Notas desta liberação" : "Notas desta liberação sem pendência"}</b>
         {detail ? ` · ${detail}` : ""}
         {waiting.length > 0 ? ` · ${waiting.length === 1 ? "1 sem serviço fiscal definido" : `${waiting.length} sem serviço fiscal definido`}` : ""}
       </span>
       {waiting.length > 0 ? <FiscalServiceShortcut pending={{ canManageSelectedYard: waiting.every((item) => item.canManageSelectedYard) }} yardId={yardId} /> : null}
-      {toIssue ? (
+      {needsAttention ? (
         canIssue ? (
           <a className="pat-btn pat-btn--primary" href={`#${NFSE_PANEL_ANCHOR}`}>
             <Send size={13} aria-hidden="true" />
-            {toIssue > 1 ? "Emitir notas" : "Emitir nota"}
+            {toIssue > 1 ? "Emitir notas" : toIssue === 1 ? "Emitir nota" : "Conferir notas"}
           </a>
         ) : (
           <span className="pat-cell-muted" style={{ fontSize: 12 }}>

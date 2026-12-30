@@ -143,7 +143,10 @@ test("T-21–26 · GET da ficha fiscal concilia a guia e usa a fonte fiscal", as
     assert.equal(serviceLine.situation, "to_issue");
     assert.equal(serviceLine.fiscalServiceLabel, "Estadia");
     assert.equal(serviceLine.document, null);
-    assert.equal(data.lines.find((line: { chargeId: string }) => line.chargeId === example.transport.id).notEligibleReason, "cte");
+    assert.equal(serviceLine.releasePending, true, "a fila da ficha usa a restituição comprovada");
+    const transportLine = data.lines.find((line: { chargeId: string }) => line.chargeId === example.transport.id);
+    assert.equal(transportLine.notEligibleReason, "cte");
+    assert.equal(transportLine.releasePending, false);
     assert.deepEqual(data.recipients, [
       { role: "OWNER", present: true, foreign: false, missing: [] },
       { role: "ATTORNEY", present: true, foreign: false, missing: ["postalCode", "ibgeCode"] },
@@ -201,6 +204,7 @@ test("T-21–26 · GET da ficha fiscal concilia a guia e usa a fonte fiscal", as
     });
     const projected = (await request(example.processId)).body.data.lines.find((line: { chargeId: string }) => line.chargeId === example.service.id);
     assert.equal(projected.situation, "rejected");
+    assert.equal(projected.releasePending, false, "documento explícito conserva seu próprio estado");
     assert.deepEqual(Object.keys(projected.document).sort(), [
       "id", "recipientRole", "number", "competence", "readyAt", "sentAt", "confirmedAt",
       "daysInProcessing", "rejectionReason", "cancellationRequestedAt",
