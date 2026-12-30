@@ -131,10 +131,16 @@ export type LegacyEvidence = {
   readonly items: readonly LegacyEvidenceItem[];
 };
 
+export type LegacyLargerProof = { readonly settledAmount: string; readonly billedThrough: string };
+
 export type LegacyReview = {
   /** Nulo: sem resumo carregado ou sem acesso ao financeiro antigo. */
   readonly evidence: LegacyEvidence | null;
-  readonly evidenceReview?: { readonly previousSettledAmount: string };
+  readonly evidenceReview?: {
+    readonly previousSettledAmount?: string;
+    /** Uma carga anterior comprovava mais dias ou mais valor do que o resumo atual. */
+    readonly largerProof?: LegacyLargerProof;
+  };
   /** `person` = o servidor não sugere nada: quem decide é a pessoa. */
   readonly suggestion: "nothing_received" | "person";
   readonly current: LegacyCheckRecord | null;

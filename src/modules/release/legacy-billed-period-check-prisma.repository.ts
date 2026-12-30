@@ -57,6 +57,7 @@ import {
   readLegacyPaidOnTx,
   type LegacyBilledPeriodStatus,
 } from "./release-legacy-billed-period.js";
+import { dropsLegacyPaidDays, largerLegacyReceipt, readLegacyReceiptProofsTx, readLegacyReceiptProofTx, type LegacyReceipt, type LegacyReceiptProof } from "./legacy-receipt-proof.js";
 import { ReleaseError } from "./release.types.js";
 
 // B-LEG-M03-CONFERENCIA-PERIODO (F2) — grava a conferência do que o sistema antigo já cobrou. Dinheiro: tudo numa
@@ -111,7 +112,7 @@ type ProcessForCheck = {
   readonly profile_id: string;
 };
 
-type LatestCheck = { readonly id: string; readonly status: string; readonly legacy_billed_through: Date | null };
+type LatestCheck = { readonly id: string; readonly status: string; readonly legacy_billed_through: Date | null; readonly evidence_version_seen: bigint | null };
 type MixedChargeConfirmation = { chargeId: string; code: "distinct_from_catalog"; catalogServices: readonly { id: string; name: string }[] };
 type SettledOtherCharges = { ids: readonly string[]; confirmations: MixedChargeConfirmation[] };
 
@@ -172,12 +173,17 @@ export async function registerLegacyCheckInTx(tx: Prisma.TransactionClient, inpu
   const latest: LatestCheck | null = await tx.legacyBilledPeriodCheck.findFirst({
     where: { tenant_id: input.tenantId, impound_process_id: input.processId },
     orderBy: { seq: "desc" },
-    select: { id: true, status: true, legacy_billed_through: true },
+    select: { id: true, status: true, legacy_billed_through: true, evidence_version_seen: true },
   });
   if ((latest?.id ?? null) !== input.expectedCheckId) throw checkChangedError(); // LEGACY_CHECK_EXPECTED
   if (latest !== null && input.note === null) throw noteRequiredError(); // LEGACY_CHECK_NOTE
 
   const through = input.legacyBilledThrough;
+  // Só quem vê o resumo atual (hash) e escreve o motivo pode reconhecer menos dias do que uma carga anterior comprovava.
+  const confirmsEvidence = input.status === "confirmed" && input.evidenceHash !== undefined;
+  const proof = await readLegacyReceiptProofTx(tx, input.tenantId, input.processId);
+  const dropsPaidDays = input.status === "confirmed" && dropsLegacyPaidDays(proof, through);
+  if (dropsPaidDays && (!confirmsEvidence || input.note === null)) throw largerProofError(); // LEGACY_CHECK_LARGER_PROOF
   let reversedDailies = 0;
   let otherCharges: SettledOtherCharges = { ids: [], confirmations: [] };
   if (input.status === "confirmed") {
@@ -204,6 +210,7 @@ export async function registerLegacyCheckInTx(tx: Prisma.TransactionClient, inpu
       note: input.note,
       other_charges: input.otherCharges?.answer ?? null,
       other_charge_ids: [...otherChargeIds],
+      evidence_version_seen: confirmsEvidence ? proof.lastVersion : latest?.evidence_version_seen ?? null, // LEGACY_CHECK_SEEN
       checked_by: input.actor.userId,
       checked_at: input.now,
     },
@@ -226,6 +233,7 @@ export async function registerLegacyCheckInTx(tx: Prisma.TransactionClient, inpu
       otherChargeIds: [...otherChargeIds],
       ...(mixedChargeConfirmations.length ? { mixedChargeConfirmations } : {}),
       reversedDailies,
+      ...(dropsPaidDays ? { largerProofDismissed: true } : {}),
       ...(input.batchId !== undefined ? { batchId: input.batchId } : {}),
     },
   };
@@ -482,6 +490,7 @@ async function readReviewTx(tx: Prisma.TransactionClient, actor: ChargeActorCont
   }));
   let evidence = null;
   let previousEvidenceSettledAmount: string | undefined;
+  let largerProof: LegacyReceipt | null = null;
   if (await canReadFinancialEvidenceTx(tx, actor)) {
     const maps = await tx.legacyRecordMap.findMany({ where: { tenant_id: tenantId, source_system: "patio_legacy", source_table: "veiculos", target_model: "ImpoundProcess", target_id: processId }, select: { source_key: true } });
     if (maps.length === 1) {
@@ -497,6 +506,7 @@ async function readReviewTx(tx: Prisma.TransactionClient, actor: ChargeActorCont
       `;
       evidence = projectReviewEvidence(record?.integrity_sha256 ?? null, record?.payload);
       previousEvidenceSettledAmount = record?.previous_amount ?? undefined;
+      largerProof = largerLegacyReceipt(await readLegacyReceiptProofTx(tx, tenantId, processId));
     }
   }
   const context: AccrualContext | undefined = await charges.loadAccrualContext(tenantId, processId);
@@ -506,6 +516,7 @@ async function readReviewTx(tx: Prisma.TransactionClient, actor: ChargeActorCont
     history,
     evidence,
     previousEvidenceSettledAmount,
+    largerProof,
     legacy: { paidOn: await readLegacyPaidOnTx(tx, tenantId, processId) },
     lines: await charges.listCharges({ tenantId, processId }),
     context,
@@ -606,6 +617,11 @@ async function readQueueTx(tx: Prisma.TransactionClient, actor: ChargeActorConte
   for (const group of groups) counts[group.conference] += group.n;
   const wantsBatch = filter.batchAccess || filter.batchCandidates;
   const canReviewBatch = scope.organizationWide && actor.permissions.includes("legacy_archive:read_financial");
+  const proofs = canReviewBatch ? await readLegacyReceiptProofsTx(tx, actor.tenantId, rows.map((row) => row.id)) : new Map<string, LegacyReceiptProof>();
+  const hasLargerProof = (processId: string) => {
+    const proof = proofs.get(processId);
+    return proof !== undefined && largerLegacyReceipt(proof) !== null;
+  };
   return {
     ...(wantsBatch ? { canReviewBatch } : {}),
     ...(filter.batchCandidates && canReviewBatch ? { batchCandidates: await previewBatchCandidates(tx, actor, rows, now) } : {}),
@@ -619,7 +635,7 @@ async function readQueueTx(tx: Prisma.TransactionClient, actor: ChargeActorConte
       status: row.conference,
       legacyBilledThrough: fromDbDay(row.legacy_billed_through),
       checkedAt: row.checked_at,
-      ...(canReviewBatch && row.needs_evidence_review ? { needsEvidenceReview: true } : {}),
+      ...(canReviewBatch && (row.needs_evidence_review || hasLargerProof(row.id)) ? { needsEvidenceReview: true } : {}),
       legacyPaidOn: checkLegacyPaidOn(row.paid_on, localDateStr(row.checked_at ?? now, row.timezone)).day,
     })),
     total: result[0]?.total ?? 0,
@@ -700,6 +716,7 @@ async function buildBatchEvidence(
     receivedInFull: billedThrough !== null,
     billedThrough,
     ...(billedThrough !== null || settledAmount === "0.00" ? { settledAmount } : {}),
+    largerReceipt: largerLegacyReceipt(await readLegacyReceiptProofTx(tx, tenantId, processId)),
   };
 }
 
@@ -840,6 +857,10 @@ function entryMissingError(): ReleaseError {
 
 function checkChangedError(): ReleaseError {
   return conflict("legacy_billed_period_changed", "Outra pessoa registrou esta conferência agora. Veja o registro dela antes de continuar.");
+}
+
+function largerProofError(): ReleaseError {
+  return conflict("legacy_billed_period_larger_proof", "Uma carga anterior do sistema antigo comprovava mais dias pagos. Confira o resumo atual e escreva o motivo.");
 }
 
 function otherChargesStillOpenError(): ReleaseError {

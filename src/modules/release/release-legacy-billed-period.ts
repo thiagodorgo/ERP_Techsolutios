@@ -5,6 +5,7 @@ import {
   PROMOTION_LINK_RELATION,
   PROMOTION_TARGET_ENTITY_TYPE,
 } from "../legacy-archive/legacy-archive-promotion.types.js";
+import { legacyReceiptFloor, readLegacyReceiptProofsTx, readLegacyReceiptProofTx, type LegacyReceiptProof } from "./legacy-receipt-proof.js";
 import { ReleaseError } from "./release.types.js";
 
 export type LegacyBilledPeriodStatus = "not_applicable" | "pending" | "confirmed" | "divergent";
@@ -154,37 +155,13 @@ export function decideLegacyChargeBasis(
   };
 }
 
-// CA-13 (J2-03) — dia comprovadamente pago no sistema antigo nunca volta a ser devido. A decisão vigente pode ter
-// ficado em "nada cobrado" (through nulo) depois de uma recarga que traz um recibo positivo; o recibo em vigor é o
-// piso da cobertura diária. Lê direto a evidência `conferencia_evidencia` do processo (mesma origem lida pelo lote).
-async function readLegacyReceiptThroughTx(
-  tx: Prisma.TransactionClient,
-  tenantId: string,
-  processId: string,
-): Promise<string | null> {
-  const rows = await tx.$queryRaw<Array<{ payload: Prisma.JsonValue }>>`
-    SELECT hr.payload AS payload
-    FROM impound_processes page
-    JOIN legacy_record_maps lrm ON lrm.tenant_id = page.tenant_id AND lrm.source_system = 'patio_legacy'
-      AND lrm.source_table = 'veiculos' AND lrm.target_model = 'ImpoundProcess' AND lrm.target_id = page.id
-    JOIN historical_records hr ON hr.tenant_id = page.tenant_id AND hr.source_table = 'conferencia_evidencia'
-      AND hr.source_key = lrm.source_key AND hr.payload_schema_version = 'conferencia_evidencia@1'
-    WHERE page.tenant_id = ${tenantId}::uuid AND page.id = ${processId}::uuid
-    ORDER BY hr.imported_at DESC
-    LIMIT 1
-  `;
-  const payload = rows[0]?.payload;
-  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return null;
-  const receipt = (payload as Record<string, unknown>).batchReceipt;
-  if (receipt === null || typeof receipt !== "object" || Array.isArray(receipt)) return null;
-  const fields = receipt as Record<string, unknown>;
-  // Recibo em zero não prova pagamento: não serve de piso. Um valor positivo menor que R$ 1 (ex.: cinco diárias
-  // quitadas por R$ 0,95) prova pagamento do mesmo jeito; o mínimo de R$ 1 não pode apagar prova de dia pago (J3-01).
-  if (typeof fields.settledAmount === "string" && fields.settledAmount !== "0.00"
-      && /^(?:0|[1-9]\d{0,11})\.\d{2}$/.test(fields.settledAmount) && typeof fields.billedThrough === "string") {
-    return parseLegacyPaidOn(fields.billedThrough);
-  }
-  return null;
+// CA-13 — dia comprovadamente pago no sistema antigo nunca volta a ser devido, mesmo com a decisão em "nada cobrado" ou
+// com uma recarga que traga menos prova. O recibo só alarga `through` (cobertura diária); nunca vira parada de
+// pagamento ("quitou tudo"). A diária e o extrato do leilão passam por aqui.
+function withReceiptFloor(basis: LegacyChargeBasis, proof: LegacyReceiptProof | undefined): LegacyChargeBasis {
+  const floor = legacyReceiptFloor(proof);
+  if (basis.hold || floor === null || (basis.through !== null && floor <= basis.through)) return basis;
+  return { ...basis, through: floor };
 }
 
 export async function readLegacyChargeBasisTx(
@@ -196,20 +173,13 @@ export async function readLegacyChargeBasisTx(
   const promoted = mapped === 0 ? await tx.historicalLink.count({ where: { tenant_id: tenantId, target_entity_id: processId, target_entity_type: PROMOTION_TARGET_ENTITY_TYPE, relation: PROMOTION_LINK_RELATION } }) : 0;
   const legacyMapped = mapped + promoted;
   const latest = legacyMapped === 0 ? null : await readLatestCheckTx(tx, tenantId, processId);
-  let basis = decideLegacyChargeBasis(legacyMapped, latest);
-  if (basis === null) return null;
+  const decided = decideLegacyChargeBasis(legacyMapped, latest);
+  if (decided === null) return null;
   // A data do antigo só é lida quando o resto já vale: a varredura não ganha uma consulta por processo.
-  const paidOn = latest !== null && basis.through !== null && latest.otherCharges === "none"
+  const paidOn = latest !== null && decided.through !== null && latest.otherCharges === "none"
     ? await readLegacyPaidOnTx(tx, tenantId, processId) : null; // LEGACY_PAID_ON_READ_ONLY_IF_NEEDED
-  if (paidOn !== null) basis = decideLegacyChargeBasis(legacyMapped, latest, paidOn);
-  // O recibo vigente só alarga `through` (cobertura diária), nunca vira parada de pagamento ("quitou tudo").
-  if (!basis.hold) {
-    const receiptThrough = await readLegacyReceiptThroughTx(tx, tenantId, processId);
-    if (receiptThrough !== null && (basis.through === null || receiptThrough > basis.through)) {
-      basis = { ...basis, through: receiptThrough };
-    }
-  }
-  return basis;
+  const basis = paidOn === null ? decided : decideLegacyChargeBasis(legacyMapped, latest, paidOn) ?? decided;
+  return basis.hold ? basis : withReceiptFloor(basis, await readLegacyReceiptProofTx(tx, tenantId, processId));
 }
 
 type LegacyAuctionFacts = {
@@ -253,7 +223,7 @@ export async function readLegacyAuctionFacts(
     SELECT * FROM (${legacyPaidOnOfPageSql()}) paid
   `;
   const paidOn = new Map(payments.map((row) => [row.process_id, row.paid_on]));
-  return new Map(processIds.map((id) => {
+  const facts = processIds.map((id) => {
     const row = latestByProcess.get(id);
     const latest = row ? {
       status: row.status, checkedAt: row.checked_at, otherCharges: row.other_charges,
@@ -264,8 +234,11 @@ export async function readLegacyAuctionFacts(
     return [id, {
       billed: decideLegacyBilledPeriod({ legacyMapped, promotedFromArchive, latest }),
       basis: decideLegacyChargeBasis(Number(legacyMapped || promotedFromArchive), latest, paidOn.get(id)),
-    }];
-  }));
+    }] as const;
+  });
+  if (!includePaidBasis) return new Map(facts);
+  const proofs = await readLegacyReceiptProofsTx(tx, tenantId, facts.flatMap(([id, { basis }]) => (basis && !basis.hold ? [id] : [])));
+  return new Map(facts.map(([id, fact]) => [id, { ...fact, basis: fact.basis && withReceiptFloor(fact.basis, proofs.get(id)) }])); // LEGACY_AUCTION_RECEIPT_FLOOR
 }
 
 // A MESMA leitura para o motor, a revisão e o registro; a fila usa o mesmo fragmento. Devolve o texto como está no antigo.

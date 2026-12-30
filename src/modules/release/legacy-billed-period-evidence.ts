@@ -1,6 +1,7 @@
 import { buildAccrualParams, computeDuePeriods, endOfLocalDay, localDateStr } from "../charging/charge.accrual.js";
 import type { AccrualContext } from "../charging/charge.types.js";
 import { parseDay, parseOtherCharges, type LegacyOtherChargesAnswer } from "./legacy-billed-period-check.validators.js";
+import type { LegacyReceipt } from "./legacy-receipt-proof.js";
 import { ReleaseError } from "./release.types.js";
 
 type EvidenceForSuggestion = {
@@ -58,6 +59,8 @@ export type LegacyBatchEvidence = {
   /** Último dia cobrado e recebido, em AAAA-MM-DD, quando `receivedInFull`. */
   readonly billedThrough: string | null;
   readonly settledAmount?: string;
+  /** Uma carga anterior comprovava mais dias ou mais valor e ninguém conferiu a diferença ainda. */
+  readonly largerReceipt?: LegacyReceipt | null;
 };
 
 export function verifiedBatchThrough(
@@ -124,6 +127,7 @@ type ExactBatchOutcome = {
 
 function exactBatchOutcome(evidence: LegacyBatchEvidence): ExactBatchOutcome | null {
   if (!evidence.loadComplete || evidence.frozenUnpaid || evidence.openCharge) return null; // EXACT_LOAD
+  if (evidence.largerReceipt) return null; // EXACT_LARGER_RECEIPT
   try {
     if (evidence.signals.length > 0) {
       if (!evidence.receivedInFull || evidence.settledAmount === undefined || evidence.settledAmount === "0.00") return null; // EXACT_RECEIVED
@@ -168,6 +172,9 @@ export function changedItem(item: LegacyBatchItem): LegacyBatchItemDecision {
 export function individualRefusal(item: LegacyBatchItem, evidence: LegacyBatchEvidence): LegacyBatchItemDecision {
   if (!evidence.loadComplete) {
     return { accepted: false, processId: item.processId, reason: "legacy_billed_period_load_incomplete", message: "Carga incompleta: confira este processo um a um." };
+  }
+  if (evidence.largerReceipt) {
+    return { accepted: false, processId: item.processId, reason: "legacy_billed_period_larger_proof", message: "Uma carga anterior comprovava mais pagamento: confira um a um." };
   }
   if (evidence.frozenUnpaid) {
     return { accepted: false, processId: item.processId, reason: "legacy_billed_period_value_frozen", message: "Valor travado sem recebimento: confira um a um." };

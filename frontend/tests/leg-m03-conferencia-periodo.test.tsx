@@ -10,6 +10,8 @@ import { elements, installMiniDom, propsOf, text, type MiniDomElement, type Mini
 process.env.VITE_USE_MOCKS = "false";
 process.env.VITE_API_BASE_URL = "/api/v1";
 const dom = installMiniDom();
+// A busca da barra lateral põe o foco no campo por aqui; o mini-DOM não tem.
+Object.assign(globalThis, { requestAnimationFrame: (run: () => void) => setTimeout(run, 0), cancelAnimationFrame: clearTimeout });
 
 const consoleErrors: string[] = [];
 const originalConsoleError = console.error;
@@ -23,7 +25,8 @@ after(() => {
 
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { MemoryRouter, useNavigate } = await import("react-router-dom");
+const { MemoryRouter } = await import("react-router-dom");
+const { CommandPalette } = await import("../src/components/command-palette/CommandPalette");
 const { LiberacoesPage } = await import("../src/modules/patios/release/pages/LiberacoesPage");
 const { ConferenciaPeriodoAviso } = await import("../src/modules/patios/legacy-billing/ConferenciaPeriodoAba");
 const { LiberacaoPanel } = await import("../src/modules/patios/release/components/LiberacaoPanel");
@@ -167,7 +170,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 
 const BOTH = ["impound:read", "charging:settle", "release:process", "charging:create"];
 
-async function mount(node: React.ReactElement, permissions: string[], path = "/patios/liberacoes?aba=conferencia", roles: string[] = []) {
+async function mount(node: React.ReactElement, permissions: string[], path = "/patios/liberacoes?aba=conferencia", roles: string[] = [], palette = false) {
   dom.storage.clear();
   setStoredSessionPermissions({ ...mockSession, user: { ...mockSession.user, roles: roles as never } }, permissions);
   dom.win.localStorage.setItem(
@@ -177,23 +180,19 @@ async function mount(node: React.ReactElement, permissions: string[], path = "/p
   const container = dom.doc.createElement("div");
   dom.doc.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
-  let navigate: ReturnType<typeof useNavigate> | undefined;
-  function ObserveNavigation() {
-    navigate = useNavigate();
-    return null;
-  }
   await act(async () => {
-    root.render(h(MemoryRouter, { initialEntries: [path] }, h(React.Fragment, null, h(ObserveNavigation),
-      h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, node)))) as never) as never);
+    root.render(h(MemoryRouter, { initialEntries: [path] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null,
+      palette ? h("aside", null, h(CommandPalette, { open: true, onClose: () => undefined, destinations: [] })) : null, node))) as never) as never);
   });
   await settle();
+  const field = () => all(container, (el) => el.getAttribute("role") === "combobox")[0];
   return {
     container,
-    async search(value: string) {
-      const params = new URLSearchParams({ aba: "conferencia" });
-      if (value) params.set("q", value);
-      assert.ok(navigate);
-      await act(async () => navigate?.("/patios/liberacoes?" + params));
+    /** Digita no campo real da busca da barra lateral. */
+    type: (value: string) => change(field(), value, "busca da barra lateral"),
+    options: () => all(container, (el) => el.getAttribute("role") === "option"),
+    async key(name: string) {
+      await act(async () => (propsOf(field()!).onKeyDown as (event: unknown) => void)({ key: name, preventDefault() {} }));
       await settle();
     },
     unmount: async () => {
@@ -203,6 +202,7 @@ async function mount(node: React.ReactElement, permissions: string[], path = "/p
   };
 }
 const mountPage = (permissions = BOTH) => mount(h(LiberacoesPage), permissions);
+const mountWithSearch = () => mount(h(LiberacoesPage), BOTH, undefined, [], true);
 
 const all = (root: MiniDomNode, match: (el: MiniDomElement) => boolean) => elements(root, match);
 const button = (root: MiniDomNode, label: string) => all(root, (el) => el.localName === "button" && (text(el).trim() === label || el.getAttribute("aria-label") === label))[0];
@@ -305,13 +305,13 @@ test("aba e botao so com as duas chaves", async () => {
   await common.unmount();
 });
 
-/** Relógio da busca: só as esperas de 350 ms ficam nas mãos do teste; as demais seguem o relógio de verdade. */
+/** Relógio da busca: as esperas da barra lateral (200 ms) e da lista (350 ms) ficam nas mãos do teste. */
 function holdSearchDelay() {
   const real = { set: globalThis.setTimeout, clear: globalThis.clearTimeout };
   const waiting = new Map<number, () => void>();
   let next = -1;
   globalThis.setTimeout = ((run: () => void, delay?: number, ...rest: unknown[]) => {
-    if (delay !== 350) return (real.set as (...args: unknown[]) => unknown)(run, delay, ...rest);
+    if (delay !== 350 && delay !== 200) return (real.set as (...args: unknown[]) => unknown)(run, delay, ...rest);
     next -= 1;
     waiting.set(next, run);
     return next;
@@ -331,59 +331,108 @@ function holdSearchDelay() {
     },
   };
 }
-test("consulta da fila agrupa mudanças da rota e cancela o pedido velho", async () => {
+const queueParams = () => calls.filter((call) => call.url.includes("/queue")).map((call) => new URL(call.url, "http://x").searchParams);
+const isPalette = (params: URLSearchParams) => params.get("limit") === "8";
+const expandedOf = (root: MiniDomNode) => all(root, (el) => el.getAttribute("data-detail") !== null).map((el) => el.getAttribute("data-detail"));
+
+test("busca da barra lateral acha por placa ou modelo e abre o veículo na fila", async () => {
   resetNetwork();
-  const queueCalls = () => calls.filter((call) => call.url.includes("/queue"));
+  const confirmed = { ...row(PID_DIVERGENT, "ZZZ9Z99", "confirmed"), vehicle: "Caminhão Teste" };
+  onQueue = (call) => json(200, new URL(call.url, "http://x").searchParams.get("q") ? { ...QUEUE, data: [confirmed], meta: { ...QUEUE.meta, total: 1 } } : QUEUE);
   const clock = holdSearchDelay();
   try {
-    const page = await mountPage();
+    const page = await mountWithSearch();
     await clock.pass();
-    assert.equal(queueCalls().length, 1);
-    let release: (response: Response) => void = () => undefined;
-    onQueue = () => new Promise<Response>((resolve) => { release = resolve; });
-    for (const value of ["T", "TS", "TST", "TST2", "TST2B", "TST2B2", "TST2B22"]) await page.search(value);
-    assert.equal(queueCalls().length, 1, "digitando, nenhum pedido");
-    assert.equal(clock.pending(), 1, "cada letra recomeça a espera");
-    await clock.pass();
-    assert.deepEqual(queueCalls().slice(1).map((call) => new URL(call.url, "http://x").searchParams.get("q")), ["TST2B22"], "uma placa, um pedido");
+    for (const term of ["ZZZ9", "Caminhão"]) {
+      calls = [];
+      for (const size of [1, 2, 3]) await page.type(term.slice(0, size));
+      await page.type(term);
+      assert.deepEqual(queueParams(), [], "digitando, nenhum pedido");
+      await clock.pass();
+      assert.deepEqual(queueParams().map((params) => [params.get("q"), params.get("status"), params.get("yard_id"), params.get("limit")]), [[term, null, null, "8"]], "uma leitura, em todas as situações");
+      assert.deepEqual(page.options().map((option) => text(option)), ["ZZZ9Z99 · Caminhão Teste"]);
+      assert.deepEqual(expandedOf(page.container), []);
 
-    // Trocou a busca com o pedido no ar: o velho é cancelado, e a resposta atrasada dele não aparece.
-    const late = release;
-    onQueue = () => json(200, { ...QUEUE, data: [row(PID, "NOV4D44", "pending")] });
-    await page.search("NOV");
+      await page.key("Enter");
+      await clock.pass();
+      assert.deepEqual(expandedOf(page.container), [PID_DIVERGENT], "o conferido aparece mesmo com a fila aberta em Aguardando");
+      assert.equal(queueParams().filter((params) => !isPalette(params)).at(-1)?.get("q"), "ZZZ9Z99");
+      assert.match(text(page.container), /Busca: ZZZ9Z99/);
+
+      await press(button(page.container, "Tirar a busca"), "Tirar a busca");
+      await clock.pass();
+      assert.equal(queueParams().at(-1)?.get("q"), null);
+      assert.deepEqual(expandedOf(page.container), []);
+      assert.match(text(page.container), /TST1A11/);
+    }
+    await page.type("T");
+    calls = [];
     await clock.pass();
-    const [, old, current] = queueCalls();
-    assert.deepEqual([old?.signal?.aborted, current?.signal?.aborted, queueCalls().length], [true, false, 3]);
-    late(json(200, { ...QUEUE, data: [row(PID, "VEL0A00", "pending")] }));
-    await settle();
-    assert.match(text(page.container), /NOV4D44/);
-    assert.doesNotMatch(text(page.container), /VEL0A00/);
+    assert.deepEqual(queueParams(), [], "uma letra não procura");
     await page.unmount();
   } finally {
     clock.restore();
   }
 });
 
-test("busca nova volta para a primeira pagina num pedido so", async () => {
+test("escolher outro veículo na busca cancela o pedido velho e volta para a primeira página", async () => {
   resetNetwork();
-  onQueue = () => json(200, { ...QUEUE, meta: { ...QUEUE.meta, total: 60 } });
-  const asked = () => calls.filter((call) => call.url.includes("/queue")).map((call) => new URL(call.url, "http://x").searchParams).map((params) => [params.get("q"), params.get("offset")]);
+  const plate = (term: string | null) => (term?.startsWith("NOV") ? row(PID, "NOV4D44", "pending") : row(PID_DIVERGENT, "VEL0A00", "pending"));
+  const meta = { ...QUEUE.meta, total: 60 };
+  let release: (response: Response) => void = () => undefined;
+  let hold = false;
+  onQueue = (call) => {
+    const params = new URL(call.url, "http://x").searchParams;
+    if (hold && !isPalette(params) && params.get("q") === "VEL0A00") return new Promise<Response>((resolve) => { release = resolve; });
+    return json(200, { ...QUEUE, data: [plate(params.get("q"))], meta });
+  };
   const clock = holdSearchDelay();
-  try {
-    const page = await mountPage();
+  const choose = async (page: Awaited<ReturnType<typeof mountWithSearch>>, term: string) => {
+    await page.type(term);
     await clock.pass();
-    const goNext = () => press(all(page.container, (el) => el.localName === "button" && text(el).includes("Próxima"))[0], "Próxima");
-    await goNext();
-    for (const value of ["TST", "", "TST"]) {
-      await page.search(value);
-      await clock.pass();
-      if (value) await goNext();
-    }
-    assert.deepEqual(asked(), [[null, "0"], [null, "25"], ["TST", "0"], ["TST", "25"], [null, "0"], ["TST", "0"], ["TST", "25"]]);
+    await page.key("Enter");
+    await clock.pass();
+  };
+  try {
+    const page = await mountWithSearch();
+    await clock.pass();
+    await press(all(page.container, (el) => el.localName === "button" && text(el).includes("Próxima"))[0], "Próxima");
+    hold = true;
+    await choose(page, "VEL");
+    const listCall = () => calls.filter((call) => call.url.includes("/queue") && !call.url.includes("limit=8&"));
+    const old = listCall().at(-1);
+    assert.match(old?.url ?? "", /q=VEL0A00.*offset=0/, "busca nova começa na primeira página");
+    await choose(page, "NOV");
+    const current = listCall().at(-1);
+    assert.match(current?.url ?? "", /q=NOV4D44/);
+    assert.deepEqual([old?.signal?.aborted, current?.signal?.aborted], [true, false]);
+    release(json(200, { ...QUEUE, data: [row(PID_DIVERGENT, "VEL0A00", "pending")], meta }));
+    await settle();
+    const lines = text(all(page.container, (el) => el.localName === "tbody")[0]!);
+    assert.match(lines, /NOV4D44/);
+    assert.doesNotMatch(lines, /VEL0A00/);
     await page.unmount();
   } finally {
     clock.restore();
   }
+});
+
+test("prova anterior maior: a tela avisa, mantém os dias pagos e pede motivo para reconhecer menos", async () => {
+  resetNetwork();
+  onReview = (call) => json(200, review(throughOf(call), null, { evidenceReview: { largerProof: { settledAmount: "61.75", billedThrough: "2026-06-14" } } }));
+  const page = await mountPage();
+  await openRow(page.container, "TST1A11");
+  assert.match(text(page.container), /pagamento até 14\/06\/2026.*61,75/);
+  await press(button(page.container, "Registrar conferência"), "Registrar conferência");
+  await fillConfirmed(page.container, "2026-06-12");
+  assert.match(text(dialog(page.container)!), /pagamento até 14\/06\/2026/);
+  assert.match(text(dialog(page.container)!), /Falta escrever o motivo/);
+  await submit(page.container);
+  assert.equal(posts().length, 0);
+  await fillConfirmed(page.container, "2026-06-14");
+  assert.doesNotMatch(text(dialog(page.container)!), /Falta escrever o motivo/);
+  await page.unmount();
+  assert.throws(() => adaptReview(review(null, null, { evidenceReview: { largerProof: { settledAmount: "61.75" } } })), "aviso pela metade é recusado");
 });
 
 test("efeito antes de confirmar e 409 sem reenvio", async () => {

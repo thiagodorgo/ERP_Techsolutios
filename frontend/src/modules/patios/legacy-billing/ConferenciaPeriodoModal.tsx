@@ -69,6 +69,23 @@ export function describeEvidence(evidence: LegacyEvidence): string {
   return "Sem data de pagamento, conta quitada, cobrança autorizada nem nota.";
 }
 
+/** O que mudou no resumo desde a conferência ou desde uma carga anterior. */
+export function EvidenceReviewAlert({ review }: { readonly review: LegacyReview["evidenceReview"] }) {
+  if (!review) return null;
+  const { previousSettledAmount, largerProof } = review;
+  return (
+    <Alert tone="warning" title="Conferência precisa de revisão">
+      {previousSettledAmount !== undefined ? <>Valor no resumo quando a conferência foi registrada: {formatMoney(previousSettledAmount)}. </> : null}
+      {largerProof ? (
+        <>
+          Uma carga anterior mostrava pagamento até {formatDay(largerProof.billedThrough)}, no valor de {formatMoney(largerProof.settledAmount)}, e o
+          resumo atual mostra menos. Os dias já pagos não voltam a ser cobrados enquanto ninguém registrar a diferença.
+        </>
+      ) : null}
+    </Alert>
+  );
+}
+
 const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** Do resumo para a janela. Com sinal, valor travado, cobrança a conferir ou registro anterior, nada é escrito. */
@@ -400,7 +417,10 @@ function JanelaDoVeiculo({
   const removalPosted = charges.some((charge) => charge.kind === "REMOVAL");
   // Cobrança do resumo que ficou de fora: só com motivo (é dinheiro que o antigo não recebeu).
   const removed = answer === null || choice === "divergent" ? [] : prefill.lines.filter((line) => answer === "none" || !items.some((item) => item.key === line.key));
-  const noteRequired = choice === "divergent" || correcting || prepaid || removed.length > 0; // LEGACY_PREFILL_REMOVED
+  // Reconhecer menos dias do que uma carga anterior comprovava exige motivo (o servidor recusa sem ele).
+  const largerProof = review?.evidenceReview?.largerProof;
+  const dropsProof = largerProof !== undefined && (choice === "nothing" || (choice === "through" && validDay && day < largerProof.billedThrough)); // LEGACY_LARGER_PROOF_NOTE
+  const noteRequired = choice === "divergent" || correcting || prepaid || dropsProof || removed.length > 0; // LEGACY_PREFILL_REMOVED
   const dirty = choice !== prefill.choice || answer !== prefill.answer || note.trim() !== "" || (items !== prefill.written && items.length + prefill.written.length > 0);
   const suggested = prefill.choice !== null;
 
@@ -684,9 +704,7 @@ function JanelaDoVeiculo({
 
           {review.evidenceReview ? (
             <div style={{ marginBottom: "var(--space-12)" }}>
-              <Alert tone="warning" title="Conferência precisa de revisão">
-                O resumo mudou depois do registro de {formatMoney(review.evidenceReview.previousSettledAmount)}. Confira o valor atual abaixo antes de corrigir.
-              </Alert>
+              <EvidenceReviewAlert review={review.evidenceReview} />
             </div>
           ) : null}
 

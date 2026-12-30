@@ -5,6 +5,7 @@ import { confirmLegacyPaidStop, dailyNetCents, openNonDailyCents } from "../char
 import { centsToMoney, moneyToCents, toMoneyString } from "../charging/charge.validators.js";
 import { checkLegacyPaidOn, legacyPaidStopCandidate, type LegacyBilledPeriodStatus } from "./release-legacy-billed-period.js";
 import { legacyHorizon, type LegacyCheckDays } from "./legacy-billed-period-check.validators.js";
+import type { LegacyReceipt } from "./legacy-receipt-proof.js";
 import { ReleaseError } from "./release.types.js";
 
 export { parseLegacyPaidOn } from "./release-legacy-billed-period.js";
@@ -53,6 +54,7 @@ export type LegacyCheckBlock =
 export type LegacyCheckReviewSource = {
   readonly evidence?: ReviewEvidence | null;
   readonly previousEvidenceSettledAmount?: string;
+  readonly largerProof?: LegacyReceipt | null;
   readonly status: LegacyBilledPeriodStatus;
   readonly block: LegacyCheckBlock | null;
   readonly history: readonly LegacyCheckRecord[]; // do mais novo para o mais antigo
@@ -188,10 +190,13 @@ export function toLegacyCheckReviewDto(
   const paidOn = checkLegacyPaidOn(source.legacy.paidOn, today);
   return {
     evidence: source.evidence ?? null,
-    ...(source.previousEvidenceSettledAmount === undefined ? {} : {
-      evidenceReview: { previousSettledAmount: source.previousEvidenceSettledAmount },
+    ...(source.previousEvidenceSettledAmount === undefined && !source.largerProof ? {} : {
+      evidenceReview: {
+        ...(source.previousEvidenceSettledAmount === undefined ? {} : { previousSettledAmount: source.previousEvidenceSettledAmount }),
+        ...(source.largerProof ? { largerProof: source.largerProof } : {}),
+      },
     }),
-    suggestion: suggestConference(source.evidence ?? null, source.context?.enteredAt != null),
+    suggestion: source.largerProof ? "person" : suggestConference(source.evidence ?? null, source.context?.enteredAt != null),
     status: source.status,
     blockedReason: source.block,
     current: source.history[0] ? toHistoryDto(source.history[0]) : null,

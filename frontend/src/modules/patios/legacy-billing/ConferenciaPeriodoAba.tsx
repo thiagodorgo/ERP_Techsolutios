@@ -1,9 +1,10 @@
 import { ClipboardCheck } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { ProportionBars, type ProportionBarItem } from "../../../components/charts/ProportionBars";
+import { usePaletteSource } from "../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../components/dense-list";
 import { DenseTable } from "../../../components/dense-list";
 import { DetailProp, KpiStatCard, PageHeader, StatusPill, TablePager } from "../../../components/patterns";
@@ -15,9 +16,9 @@ import { isPlatformAdmin } from "../../../navigation/types";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { formatMoney } from "../charges/charges.adapter";
 import { useDebouncedValue } from "../notifications/useDebouncedValue";
-import { ConferenciaPeriodoModal, describeEvidence, describeOther, describePaidOn, describeRecord, EffectSummary, formatDay, plural, recordSignature } from "./ConferenciaPeriodoModal";
+import { ConferenciaPeriodoModal, describeEvidence, describeOther, describePaidOn, describeRecord, EffectSummary, EvidenceReviewAlert, formatDay, plural, recordSignature } from "./ConferenciaPeriodoModal";
 import { ConferenciaLoteModal } from "./ConferenciaLoteModal";
-import { legacyBillingErrorMessage } from "./legacy-billing.service";
+import { legacyBillingErrorMessage, listLegacyQueue } from "./legacy-billing.service";
 import type { LegacyBillingApiContext, LegacyCheckStatus, LegacyQueueQuery, LegacyQueueRow, LegacyQueueYard } from "./legacy-billing.types";
 import { useLegacyBillingContext, useLegacyGate, useLegacyQueue, useLegacyReview } from "./useLegacyBilling";
 
@@ -29,6 +30,7 @@ import { useLegacyBillingContext, useLegacyGate, useLegacyQueue, useLegacyReview
 const PAGE_SIZE_OPTIONS = [25, 50, 100] as const;
 // A busca espera a pessoa parar de digitar (o mesmo tempo da tela de notificações).
 const SEARCH_DEBOUNCE_MS = 350;
+const PALETTE_LIMIT = 8; // o que a busca da barra lateral mostra
 const OK = { fg: "var(--ps-ok)", bg: "var(--ps-ok-fundo)" } as const;
 const WARN = { fg: "var(--ps-aviso)", bg: "var(--ps-aviso-fundo)" } as const;
 const DANGER = { fg: "var(--ps-perigo)", bg: "var(--ps-perigo-fundo)" } as const;
@@ -88,7 +90,7 @@ export function ConferenciaPeriodoAba({ tabs }: { tabs?: ReactNode }) {
 }
 
 function ConferenciaPeriodoFila({ tabs }: { tabs?: ReactNode }) {
-  const [queryParams] = useSearchParams();
+  const [queryParams, setQueryParams] = useSearchParams();
   const search = queryParams.get("q") ?? "";
   const settledSearch = useDebouncedValue(search, SEARCH_DEBOUNCE_MS); // LEGACY_QUEUE_DEBOUNCE
   // Abre no que falta fazer: a pessoa do balcão chega com o papel na mão.
@@ -103,7 +105,12 @@ function ConferenciaPeriodoFila({ tabs }: { tabs?: ReactNode }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [checking, setChecking] = useState<LegacyQueueRow | null>(null);
   const [version, setVersion] = useState(0);
-  useEffect(() => setOpenId(null), [search]);
+  // Trocar a busca fecha o detalhe aberto, menos o do veículo escolhido na busca da barra lateral.
+  const chosen = useRef<string | null>(null);
+  useEffect(() => {
+    setOpenId(chosen.current);
+    chosen.current = null;
+  }, [search]);
   const [batchQuery, setBatchQuery] = useState<LegacyQueueQuery | null>(null);
 
   const query = useMemo<LegacyQueueQuery>(
@@ -120,6 +127,32 @@ function ConferenciaPeriodoFila({ tabs }: { tabs?: ReactNode }) {
     void refresh();
     if (!batchQuery && mayReviewBatch) void preview.refresh();
   }, { enabled: hasData });
+
+  const applySearch = useCallback((term: string) => setQueryParams((current) => {
+    const next = new URLSearchParams(current);
+    if (term) next.set("q", term);
+    else next.delete("q");
+    return next;
+  }, { replace: true }), [setQueryParams]);
+  // Busca da barra lateral com a fila aberta: acha por placa ou modelo em todas as situações, na mesma leitura do servidor
+  // que alimenta a lista (permissão e alcance são os dele), e mostra o veículo com o detalhe aberto.
+  const openFound = useRef<(row: LegacyQueueRow, term: string) => void>(() => undefined);
+  openFound.current = (row, term) => {
+    const next = row.vehiclePlate ?? term;
+    if (next !== search) {
+      chosen.current = row.processId;
+      applySearch(next);
+    }
+    setFilter("all");
+    setYard(null);
+    setPage(0);
+    setOpenId(row.processId);
+  };
+  const paletteSource = useCallback(async (term: string) => {
+    const found = await listLegacyQueue(context, { status: "all", yardId: null, search: term, limit: PALETTE_LIMIT, offset: 0 });
+    return found.items.map((row) => ({ id: row.processId, label: vehicleLine(row), open: () => openFound.current(row, term) }));
+  }, [context]);
+  usePaletteSource(forbidden ? null : paletteSource); // LEGACY_QUEUE_PALETTE
 
   // A última linha da página saiu da lista (foi conferida): volta uma página em vez de mostrar vazio.
   useEffect(() => {
@@ -273,12 +306,23 @@ function ConferenciaPeriodoFila({ tabs }: { tabs?: ReactNode }) {
           <span style={muted}>{plural(data.total, "veículo", "veículos")}</span>
         </div>
       ) : undefined}>
-        {filter !== "all" || yard ? (
+        {filter !== "all" || yard || search.trim() ? (
           <div className="pat-filtro-chip-bar" style={{ gap: "var(--space-8)", flexWrap: "wrap" }}>
             {filter !== "all" ? (
               <span className="pat-filtro-chip">
                 Filtro: {FILTER_LABEL[filter]}
                 <button type="button" aria-label={`Tirar o filtro ${FILTER_LABEL[filter]}`} onClick={() => chooseFilter(filter)}>
+                  ×
+                </button>
+              </span>
+            ) : null}
+            {search.trim() ? (
+              <span className="pat-filtro-chip">
+                Busca: {search.trim()}
+                <button type="button" aria-label="Tirar a busca" onClick={() => {
+                  applySearch("");
+                  restart();
+                }}>
                   ×
                 </button>
               </span>
@@ -408,11 +452,7 @@ function ConferenciaDetalhe({
       ) : null}
       {review ? (
         <>
-          {review.evidenceReview ? (
-            <Alert tone="warning" title="Conferência precisa de revisão">
-              Valor no resumo quando a conferência foi registrada: {formatMoney(review.evidenceReview.previousSettledAmount)}.
-            </Alert>
-          ) : null}
+          <EvidenceReviewAlert review={review.evidenceReview} />
           <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
             <div className="pat-ab-detail-col">
               <h3 style={detailTitle}>O que o sistema antigo cobrou</h3>

@@ -8,7 +8,9 @@ import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legac
 import {
   decideBatchItem, projectReviewEvidence, readBatchSettledAmount, verifiedBatchThrough,
 } from "../src/modules/release/legacy-billed-period-evidence.js";
-import { readLegacyChargeBasisTx } from "../src/modules/release/release-legacy-billed-period.js";
+import { registerLegacyCheckInTx } from "../src/modules/release/legacy-billed-period-check-prisma.repository.js";
+import { dropsLegacyPaidDays, foldLegacyReceiptProofs, largerLegacyReceipt, legacyReceiptFloor } from "../src/modules/release/legacy-receipt-proof.js";
+import { readLegacyAuctionFacts, readLegacyChargeBasisTx } from "../src/modules/release/release-legacy-billed-period.js";
 import { changedReceipt, conferenceReload, positiveReceipt, threeDayReceipt, zeroReceipt } from "./helpers/conference-reload-fixture.js";
 
 const context: AccrualContext = {
@@ -22,12 +24,23 @@ function setup() {
   let summary: Summary;
   let input: ReturnType<typeof conferenceReload>;
   let packageHash: string;
-  const decision = { id: "check", checkedBy: "manager", checkedAt: now, status: "confirmed" };
+  type Version = Pick<Summary, "payload" | "integrity_sha256"> & { seq: bigint; import_batch_id: string };
+  const versions: Version[] = [];
+  const decision = { id: "check", checkedBy: "manager", checkedAt: now, status: "confirmed", versionSeen: null as bigint | null };
   const review = { previousAmount: null as string | null, summaryUpdates: 0, markers: 0, holds: 0 };
+  const storedDecision = () => ({
+    id: "check", evidence_version_seen: decision.versionSeen,
+    impound_process_id: context.processId, status: decision.status, checked_at: decision.checkedAt, created_at: decision.checkedAt,
+    legacy_billed_through: null, other_charges: "none",
+  });
+  const proofRows = () => [{ ...summary, seq: null }, ...versions].map((row) => ({
+    process_id: context.processId, seen: decision.versionSeen, seq: row.seq, receipt: row.payload.batchReceipt ?? null,
+  }));
+  const proof = () => foldLegacyReceiptProofs(proofRows()).get(context.processId)!;
   const transaction = {
     $queryRaw: async (sql: TemplateStringsArray) => sql.join("?").includes("conferencia_evidencia")
-      ? [{ process_id: context.processId, payload: summary.payload }]
-      : [{ id: context.processId }],
+      ? proofRows()
+      : [{ id: context.processId, status: "ACTIVE_CUSTODY", entered_at: context.enteredAt, yard_id: null, profile_id: "profile" }],
     $executeRaw: async (sql: TemplateStringsArray, amount: string) => {
       const statement = sql.join("?");
       if (statement.includes("set_config")) return 1;
@@ -43,11 +56,19 @@ function setup() {
       create: async () => { review.holds++; },
     },
     legacyRecordMap: { count: async () => 1, findMany: async () => [{ source_key: "1", target_id: context.processId }] },
-    legacyBilledPeriodCheck: { findFirst: async () => ({
-      status: decision.status, checked_at: decision.checkedAt, legacy_billed_through: null, other_charges: "none",
-    }) },
+    historicalLink: { findMany: async () => [], count: async () => 0 },
+    userAccessScope: { findMany: async () => [{ scope_type: "ORGANIZATION" }] },
+    impoundRelease: { count: async () => 0 },
+    legacyBilledPeriodCheck: {
+      findFirst: async () => storedDecision(),
+      findMany: async () => [storedDecision()],
+    },
+    historicalRecordVersion: {
+      create: async ({ data }: { data: Omit<Version, "seq"> }) => { versions.push({ ...data, seq: BigInt(versions.length + 1) }); },
+    },
     impoundProcess: { findMany: async () => [{ id: context.processId, status: "ACTIVE_CUSTODY" }] },
     historicalRecord: {
+      findFirst: async () => summary,
       findMany: async () => [{ source_key: "1", payload: input.vehicles[0], branch_id: null, import_batch: { source_snapshot: packageHash } }],
       findUnique: async () => summary,
       upsert: async ({ create }: { create: Omit<Summary, "id"> }) => (summary = { ...create, id: "summary" }),
@@ -67,14 +88,26 @@ function setup() {
       packageHash = hashChar.repeat(64);
       input = conferenceReload("1", packageHash, reload);
       await repo.projectM03ConferenceEvidence(context.tenantId, {
-        sourceSystem: "patio_legacy", importBatchId: "batch", sources: input.sources,
+        sourceSystem: "patio_legacy", importBatchId: `batch-${hashChar}`, sources: input.sources,
       });
     },
     current: () => summary,
-    dueDays: async () => {
-      const basis = await readLegacyChargeBasisTx(
-        transaction as unknown as Parameters<typeof readLegacyChargeBasisTx>[0], context.tenantId, context.processId,
-      );
+    versions,
+    proof,
+    /** Registro individual até a porta da prova: passar por ela chega à leitura da conta, que este dublê não tem. */
+    register: async (through: string | null, options: { hash?: string; note: string | null }) => {
+      const error = await registerLegacyCheckInTx(transaction as unknown as Parameters<typeof registerLegacyCheckInTx>[0], {
+        status: "confirmed", legacyBilledThrough: through, prepaid: false, otherCharges: { answer: "none", newItems: [], existingChargeIds: [] },
+        note: options.note, expectedCheckId: "check", evidenceHash: options.hash, tenantId: context.tenantId, processId: context.processId, now,
+        actor: { tenantId: context.tenantId, userId: "00000000-0000-4000-8000-000000000001", roles: [], permissions: ["legacy_archive:read_financial"] },
+      }).then(() => null, (reason: unknown) => reason);
+      return (error as { reason?: string }).reason ?? "passou";
+    },
+    dueDays: async (reader: "daily" | "auction" = "daily") => {
+      const tx = transaction as unknown as Parameters<typeof readLegacyChargeBasisTx>[0];
+      const basis = reader === "daily"
+        ? await readLegacyChargeBasisTx(tx, context.tenantId, context.processId)
+        : (await readLegacyAuctionFacts(tx, context.tenantId, [context.processId], true)).get(context.processId)!.basis;
       const fields = legacyAccrualFields(basis, [], context.timezone);
       return computeDuePeriods(buildAccrualParams({ ...context, ...fields }, now)).map(({ refDate }) => refDate);
     },
@@ -85,6 +118,7 @@ function setup() {
       return decideBatchItem({
         ...evidence, loadComplete: evidence.signals.length > 0 || summary.payload.batchNothingBilled === true,
         receivedInFull: billedThrough !== null, billedThrough, settledAmount: readBatchSettledAmount(summary.payload),
+        largerReceipt: largerLegacyReceipt(proof()),
       }, { processId: context.processId, evidenceHash: hash });
     },
     decision,
@@ -144,7 +178,7 @@ test("recarga: linha do título ausente na carga completa invalida o recebimento
   assert.deepEqual(flow.current().payload.signals, ["paid_date"]);
   const current = flow.decide();
   assert.ok(!current.accepted);
-  assert.equal(current.reason, "legacy_billed_period_partial_receipt");
+  assert.equal(current.reason, "legacy_billed_period_larger_proof");
   assert.equal(flow.review.previousAmount, "61.75");
   await flow.load(changedReceipt, "c");
   const restored = flow.decide();
@@ -153,16 +187,15 @@ test("recarga: linha do título ausente na carga completa invalida o recebimento
   assert.equal(flow.review.previousAmount, "61.75");
 });
 
-test("recarga: positivo para linhas financeiras ausentes na carga completa dá nada cobrado", async () => {
+test("recarga: positivo para linhas financeiras ausentes na carga completa exige conferência individual", async () => {
   const flow = setup();
   await flow.load(positiveReceipt);
   const oldHash = flow.current().integrity_sha256;
   await flow.load("no-rows", "b");
   assertStale(flow.decide(oldHash));
   const current = flow.decide();
-  assert.ok(current.accepted);
-  assert.equal(current.verdict, "nothing_billed");
-  assert.equal(current.settledAmount, "0.00");
+  assert.ok(!current.accepted, "a carga anterior provava pagamento: ninguém confirma nada cobrado em lote");
+  assert.equal(current.reason, "legacy_billed_period_larger_proof");
   assert.equal(flow.review.previousAmount, "61.75");
 });
 
@@ -297,4 +330,76 @@ test("CA-13 J3-02: recibo com o mesmo total e dois dias pagos a mais atualiza a 
   const overlap = (await flow.dueDays()).filter((day) => day <= proof.billedThrough);
   const actual = { reloadError, updatedHash: prior.integrity_sha256 !== flow.current().integrity_sha256, overlap };
   assert.deepEqual(actual, { reloadError: null, updatedHash: true, overlap: [] });
+});
+
+test("G1: recarga com menos dias não devolve os dias já pagos, na diária e no extrato do leilão", async () => {
+  const flow = setup();
+  await flow.load("no-rows");
+  const before = await flow.dueDays();
+  await flow.load(positiveReceipt, "b");
+  await flow.load(threeDayReceipt, "c");
+  assert.equal(readBatchSettledAmount(flow.current().payload), "37.05", "o resumo vigente é o da última carga");
+  assert.deepEqual(await flow.dueDays(), before.slice(5), "13 e 14/06 já foram pagos");
+  assert.deepEqual(await flow.dueDays("auction"), before.slice(5), "o leilão usa o mesmo piso");
+  await flow.load("no-rows", "d");
+  assert.deepEqual(await flow.dueDays(), before.slice(5), "a carga sem linhas também não apaga a prova");
+  assert.equal(flow.review.previousAmount, "0.00", "a conferência fica marcada para revisão");
+});
+
+test("G1: menos dias com o mesmo total não derruba a carga nem reduz os dias pagos", async () => {
+  const flow = setup();
+  await flow.load({ unit: "12.00", total: "60.00" });
+  const due = await flow.dueDays();
+  await flow.load({ unit: "20.00", total: "60.00", dailyCount: 3, paidOn: "2026-06-13" }, "b");
+  assert.deepEqual(await flow.dueDays(), due);
+  assert.equal(flow.review.previousAmount, "60.00");
+});
+
+test("G2: cada troca guarda resumo, conteúdo e lote anteriores; carga idêntica não cria versão", async () => {
+  const flow = setup();
+  const seen: { payload: unknown; integrity_sha256: string; import_batch_id: string }[] = [];
+  for (const [reload, batch] of [["no-rows", "a"], [positiveReceipt, "b"], [threeDayReceipt, "c"], ["no-title", "d"], [zeroReceipt, "e"]] as const) {
+    await flow.load(reload, batch);
+    const { payload, integrity_sha256 } = structuredClone(flow.current());
+    assert.deepEqual(flow.versions.map((row) => ({ payload: row.payload, integrity_sha256: row.integrity_sha256, import_batch_id: row.import_batch_id })), seen);
+    seen.push({ payload, integrity_sha256, import_batch_id: `batch-${batch}` });
+    await flow.load(reload, batch);
+    assert.equal(flow.versions.length, seen.length - 1, "a repetição não escreve");
+  }
+});
+
+test("G1: o lote recusa a carga menor e a pessoa só reconhece menos dias com o resumo atual e o motivo", async () => {
+  const flow = setup();
+  await flow.load(positiveReceipt);
+  await flow.load(threeDayReceipt, "b");
+  const refused = flow.decide();
+  assert.ok(!refused.accepted);
+  assert.equal(refused.reason, "legacy_billed_period_larger_proof");
+  assert.deepEqual(largerLegacyReceipt(flow.proof()), { settledAmount: "61.75", billedThrough: "2026-06-14" });
+
+  const hash = flow.current().integrity_sha256;
+  assert.equal(await flow.register("2026-06-12", { note: "Confere com o recibo" }), "legacy_billed_period_larger_proof");
+  assert.equal(await flow.register(null, { note: "Confere com o recibo" }), "legacy_billed_period_larger_proof");
+  assert.equal(await flow.register("2026-06-12", { hash, note: "Confere com o recibo" }), "passou");
+  assert.equal(await flow.register("2026-06-14", { note: "Confere com o recibo" }), "passou", "manter os dias comprovados não pede dispensa");
+
+  // Registrada a decisão sobre a versão 1, só o resumo vigente vale; uma carga menor DEPOIS dela volta a segurar os dias.
+  flow.decision.versionSeen = 1n;
+  assert.equal(legacyReceiptFloor(flow.proof()), "2026-06-12");
+  assert.equal(largerLegacyReceipt(flow.proof()), null);
+  await flow.load("no-rows", "c");
+  assert.equal(legacyReceiptFloor(flow.proof()), "2026-06-12");
+  assert.equal(dropsLegacyPaidDays(flow.proof(), null), true);
+});
+
+test("G1: mesmos dias com valor menor vai para a conferência; mais prova não vira diferença", async () => {
+  const flow = setup();
+  await flow.load(positiveReceipt);
+  await flow.load(changedReceipt, "b");
+  assert.equal(largerLegacyReceipt(flow.proof()), null);
+  assert.equal(flow.decide().accepted, true);
+  await flow.load(positiveReceipt, "c");
+  assert.equal(largerLegacyReceipt(flow.proof())?.settledAmount, "61.80");
+  assert.equal(flow.decide().accepted, false);
+  assert.equal(dropsLegacyPaidDays(flow.proof(), "2026-06-14"), false);
 });

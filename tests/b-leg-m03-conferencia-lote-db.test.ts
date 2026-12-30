@@ -20,7 +20,7 @@ import { LegacyBilledPeriodCheckService, type LegacyCheckPorts } from "../src/mo
 import { LegacyBilledPeriodCheckController } from "../src/modules/release/release.controller.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
-import { conferenceReload, positiveReceipt, zeroReceipt } from "./helpers/conference-reload-fixture.js";
+import { conferenceReload, positiveReceipt, threeDayReceipt, zeroReceipt } from "./helpers/conference-reload-fixture.js";
 
 // B-LEG-M03-CONFERENCIA-PERIODO (F4) — lote no Postgres, em banco só migrado (sem seed de permissão). Tudo é
 // semeado aqui, em organizações novas. Reconferir o hash item a item: o que mudou não grava e o resto grava.
@@ -275,7 +275,7 @@ if (!url) {
   const reloadCases = [
     { label: "positivo para zero explícito", before: positiveReceipt, after: zeroReceipt, previous: "61.75", next: "0.00", verdict: "individual" },
     { label: "positivo para título ausente na carga completa", before: positiveReceipt, after: "no-title", previous: "61.75", next: undefined, verdict: "individual" },
-    { label: "positivo para linhas ausentes na carga completa", before: positiveReceipt, after: "no-rows", previous: "61.75", next: undefined, verdict: "nothing_billed" },
+    { label: "positivo para linhas ausentes na carga completa", before: positiveReceipt, after: "no-rows", previous: "61.75", next: undefined, verdict: "individual" },
     { label: "zero para positivo", before: zeroReceipt, after: positiveReceipt, previous: "0.00", next: "61.75", verdict: "billed_and_received" },
     { label: "nada cobrado para recibo em zero", before: "no-rows", after: zeroReceipt, previous: "0.00", next: "0.00", verdict: "individual" },
     { label: "recibo em zero para nada cobrado", before: zeroReceipt, after: "no-rows", previous: "0.00", next: undefined, verdict: "nothing_billed" },
@@ -361,7 +361,10 @@ if (!url) {
         assert.deepEqual(issues.map((issue) => issue.reason), ["conferencia_fonte_incompleta:prova_ausente_ou_invalida:contas"]);
       } else {
         assert.notEqual(current.evidence.hash, opened.evidence.hash);
-        assert.deepEqual(assessment.evidenceReview, { previousSettledAmount: scenario.previous });
+        assert.deepEqual(assessment.evidenceReview, {
+          previousSettledAmount: scenario.previous,
+          ...(scenario.before === positiveReceipt ? { largerProof: { settledAmount: "61.75", billedThrough: "2026-06-14" } } : {}),
+        });
         const reviewed = (await service.queue(org.actor, { status: "confirmed", limit: "100" })).data.find(({ processId }) => processId === decidedId);
         assert.equal(reviewed?.needsEvidenceReview, true);
         const controller = new LegacyBilledPeriodCheckController(async () => service);
@@ -394,6 +397,73 @@ if (!url) {
     });
   }
 
+  test("CA-13 db: carga menor guarda a versão, mantém os dias pagos e só uma decisão com motivo reconhece menos", async () => {
+    const org = await createOrg();
+    const key = "610090";
+    const processId = await seedWithEvidence(undefined, null, "CALENDAR", key, org);
+    const repo = new PrismaLegacyImportRepository(role.client);
+    const batches: string[] = [];
+    async function load(reload: Parameters<typeof conferenceReload>[2], hashChar: string) {
+      const packageHash = hashChar.repeat(64);
+      const batch = await admin.legacyImportBatch.create({ data: {
+        tenant_id: org.tenantId, source_snapshot: packageHash, extractor_version: "1", transformer_version: "1", dictionary_version: "1", scope: "archive",
+      } });
+      batches.push(batch.id);
+      const { vehicles, sources } = conferenceReload(key, packageHash, reload);
+      await admin.historicalRecord.update({
+        where: { tenant_id_source_table_source_key: { tenant_id: org.tenantId, source_table: "veiculos", source_key: key } },
+        data: { import_batch_id: batch.id, payload_schema_version: "veiculos@2", payload: vehicles[0] as Prisma.InputJsonValue },
+      });
+      const run = () => repo.projectM03ConferenceEvidence(org.tenantId, { importBatchId: batch.id, sourceSystem: "patio_legacy", actorUserId: org.userId, sources });
+      await run();
+      await run();
+    }
+    const summary = () => admin.historicalRecord.findFirstOrThrow({ where: { tenant_id: org.tenantId, source_table: "conferencia_evidencia" } });
+    const versions = () => admin.historicalRecordVersion.findMany({ where: { tenant_id: org.tenantId }, orderBy: { seq: "asc" } });
+    const firstDue = async () => {
+      const repository = new RlsPrismaChargeRepository(role.client);
+      const accrual = await repository.loadAccrualContext(org.tenantId, processId);
+      return accrual?.legacyBilledThrough ?? null;
+    };
+    const body = (through: string | null, expected: string | null, hash: string | undefined, note?: string) => ({
+      status: "confirmed", ...(through ? { legacy_billed_through: through } : { nothing_billed: true }), other_charges: { answer: "none" },
+      expected_check_id: expected, ...(hash ? { evidence_hash: hash } : {}), ...(note ? { note } : {}),
+    });
+
+    await load("no-rows", "a");
+    const empty = await summary();
+    const first = await service.register(org.actor, processId, body(null, null, empty.integrity_sha256!));
+    await load(positiveReceipt, "b");
+    const five = await summary();
+    await load(threeDayReceipt, "c");
+    const three = await summary();
+    const kept = await versions();
+    assert.deepEqual(kept.map((row) => [row.historical_record_id, row.integrity_sha256, row.payload, row.import_batch_id]), [
+      [three.id, empty.integrity_sha256, empty.payload, batches[0]],
+      [three.id, five.integrity_sha256, five.payload, batches[1]],
+    ], "uma versão por troca; a repetição não escreve");
+    assert.equal(three.import_batch_id, batches[2]);
+    assert.equal(await firstDue(), "2026-06-14", "13 e 14/06 seguem pagos");
+
+    const review = await service.review(org.actor, processId, undefined);
+    assert.deepEqual(review.evidenceReview, { previousSettledAmount: "0.00", largerProof: { settledAmount: "61.75", billedThrough: "2026-06-14" } });
+    const withoutFinance = { ...org.actor, permissions: org.actor.permissions.filter((permission) => permission !== "legacy_archive:read_financial") };
+    assert.equal((await service.review(withoutFinance, processId, undefined)).evidenceReview, undefined);
+    await assert.rejects(service.register(withoutFinance, processId, body("2026-06-12", first.id, undefined, "Recibo confere")), { reason: "legacy_billed_period_larger_proof" });
+    assert.equal((await checks(processId)).length, 1);
+
+    await service.register(org.actor, processId, body("2026-06-12", first.id, three.integrity_sha256!, "Recibo confere"));
+    assert.equal(await firstDue(), "2026-06-12", "a decisão com motivo vale");
+    assert.equal((await checks(processId)).at(-1)?.evidence_version_seen, kept.at(-1)!.seq);
+    assert.equal((await service.review(org.actor, processId, undefined)).evidenceReview, undefined);
+
+    await assert.rejects(admin.$executeRaw`UPDATE historical_record_versions SET integrity_sha256 = integrity_sha256 WHERE tenant_id = ${org.tenantId}::uuid`, /historical_record_version_immutable/);
+    await assert.rejects(admin.$executeRaw`DELETE FROM historical_record_versions WHERE tenant_id = ${org.tenantId}::uuid`, /historical_record_version_immutable/);
+    const foreign = await withTenantRls(role.client, own.tenantId, (tx) => tx.$queryRaw<Array<{ n: number }>>`
+      SELECT count(*)::int AS n FROM historical_record_versions WHERE tenant_id = ${org.tenantId}::uuid
+    `);
+    assert.equal(foreign[0]?.n, 0, "outra organização não vê as versões");
+  });
 
   test("lote db: cobrado e recebido sem diaria nem titulo conciliado NAO confirma e nao usa a data de pagamento", async () => {
     const processId = await seedWithEvidence({ signals: ["paid_date"], frozenUnpaid: false, openCharge: false, items: [] }, "2026-06-15");

@@ -475,15 +475,13 @@ function m03CatalogTerm(payload: Readonly<Record<string, unknown>>, column: "it_
   return new Prisma.Decimal(cents).div(100);
 }
 
-// J3-02 (CA-13): só o recibo (batchReceipt) traz a cobertura diária comprovada — entryDay e billedThrough.
-// Usada pelo ponto de gravação da conferência para distinguir "o total é o mesmo, mas há mais diárias quitadas".
-function readBatchReceiptCoverage(raw: unknown): { entryDay: string; billedThrough: string } | null {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const proof = (raw as Record<string, unknown>).batchReceipt;
-  if (proof === null || typeof proof !== "object" || Array.isArray(proof)) return null;
-  const fields = proof as Record<string, unknown>;
-  if (typeof fields.entryDay !== "string" || typeof fields.billedThrough !== "string") return null;
-  return { entryDay: fields.entryDay, billedThrough: fields.billedThrough };
+// J3-02 (CA-13): o mesmo total cobrindo mais dias é prova nova e não pede revisão do valor. Todo o resto pede.
+function onlyExtendsReceipt(previous: unknown, current: unknown): boolean {
+  const [before, after] = [previous, current].map((payload) => (payload as Record<string, unknown>).batchReceipt as
+    { entryDay?: unknown; billedThrough?: unknown; settledAmount?: unknown } | null | undefined);
+  return typeof before?.billedThrough === "string" && typeof after?.billedThrough === "string"
+    && before.entryDay === after.entryDay && before.settledAmount === after.settledAmount
+    && after.billedThrough > before.billedThrough;
 }
 
 const HELD_TERM_TEMPLATE_REASONS = {
@@ -506,7 +504,7 @@ const HELD_MEMBER_REASONS = {
 import { OPEN_PROCESS_STATUSES, type ImpoundStatus } from "../impound/impound.types.js";
 import { conferenceCompletenessError } from "./importers/m03-conference-evidence.js";
 import { projectConferenceEvidence, type M03ConferenceProjectionInput } from "./importers/m03-conference-evidence.import.js";
-import { hasNothingBilledProof, readConferenceEvidenceAmount } from "../release/legacy-billed-period-evidence.js";
+import { readConferenceEvidenceAmount } from "../release/legacy-billed-period-evidence.js";
 import { PrismaLegacyUserReconciliationRepository } from "./legacy-user-reconciliation-prisma.repository.js";
 
 /**
@@ -2449,71 +2447,43 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             update: {},
           });
           if (saved.source_system === input.sourceSystem && saved.integrity_sha256 === integrity) return;
-          const sameEvidenceSource = saved.source_system === input.sourceSystem && saved.payload_schema_version === "conferencia_evidencia@1";
-          const previousAmount = readConferenceEvidenceAmount(saved.payload);
-          const currentAmount = readConferenceEvidenceAmount(payload);
-          // Mesmo em zero, só a prova de que nada foi cobrado permite esse aceite em lote.
-          const zeroProofChanged = previousAmount === "0.00" && currentAmount === "0.00"
-            && hasNothingBilledProof(saved.payload) !== hasNothingBilledProof(payload);
-          const amountChanged = previousAmount !== currentAmount;
-          // J3-02 (CA-13): recarga que mantém o total mas amplia a cobertura (mais diárias quitadas) é prova nova.
-          // Um dia comprovadamente pago nunca volta a ser devido; só o CRESCIMENTO vira nova versão — recuo de
-          // dias pagos continua indo para a conferência manual (mismatch).
-          const previousCoverage = readBatchReceiptCoverage(saved.payload);
-          const currentCoverage = readBatchReceiptCoverage(payload);
-          const coverageGrew = previousCoverage !== null && currentCoverage !== null
-            && previousCoverage.entryDay === currentCoverage.entryDay
-            && currentCoverage.billedThrough > previousCoverage.billedThrough;
-          if (sameEvidenceSource && (amountChanged || zeroProofChanged || coverageGrew)) {
-            const processId = mapped.get(sourceKey)![0]!;
-            // A decisão e a recarga usam a mesma trava antes de comparar o hash gravado.
-            await tx.$queryRaw`SELECT id FROM impound_processes WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid FOR UPDATE`;
-            const updated = await tx.historicalRecord.updateMany({
-              where: { id: saved.id, tenant_id: tenantId, integrity_sha256: saved.integrity_sha256 },
-              data: {
-                payload: payload as unknown as Prisma.InputJsonValue, integrity_sha256: integrity,
-                import_batch_id: input.importBatchId, updated_by: input.actorUserId ?? null,
-              },
-            });
-            if (updated.count === 1) {
-              // O valor anterior só é marcado quando o VALOR mudou (ou a prova de zero trocou); ampliar a
-              // cobertura com o mesmo total não é correção de valor e não pede revisão do montante.
-              if (previousAmount !== undefined && (amountChanged || zeroProofChanged)) await tx.$executeRaw`
-                UPDATE legacy_billed_period_checks
-                SET previous_evidence_settled_amount = ${previousAmount}::numeric
-                WHERE tenant_id = ${tenantId}::uuid AND previous_evidence_settled_amount IS NULL
-                  AND id = (
-                    SELECT id FROM legacy_billed_period_checks
-                    WHERE tenant_id = ${tenantId}::uuid AND impound_process_id = ${processId}::uuid
-                    ORDER BY seq DESC LIMIT 1
-                  )
-              `;
-              return;
-            }
+          if (saved.source_system !== input.sourceSystem || saved.payload_schema_version !== "conferencia_evidencia@1" || saved.integrity_sha256 === null) {
+            throw new Error("legacy_import_checkpoint_identity_mismatch:conferencia_evidencia");
+          }
+          // Todo conteúdo diferente da mesma origem é versão nova, sem lista de formas aceitas. O anterior fica guardado;
+          // o piso do motor lê os dois, então uma carga menor nunca devolve dia já pago.
+          const processId = mapped.get(sourceKey)![0]!;
+          // A decisão e a recarga usam a mesma trava antes de comparar o hash gravado.
+          await tx.$queryRaw`SELECT id FROM impound_processes WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid FOR UPDATE`;
+          const updated = await tx.historicalRecord.updateMany({
+            where: { id: saved.id, tenant_id: tenantId, integrity_sha256: saved.integrity_sha256 },
+            data: {
+              payload: payload as unknown as Prisma.InputJsonValue, integrity_sha256: integrity,
+              import_batch_id: input.importBatchId, updated_by: input.actorUserId ?? null,
+            },
+          });
+          if (updated.count !== 1) {
             const latest = await tx.historicalRecord.findUnique({ where, select: { integrity_sha256: true } });
             if (latest?.integrity_sha256 === integrity) return;
             throw new Error("legacy_import_checkpoint_identity_mismatch:conferencia_evidencia");
           }
-          const { batchReceipt, batchNothingBilled, ...priorPayload } = payload;
-          if ((batchReceipt || batchNothingBilled) && saved.source_system === input.sourceSystem) {
-            const compatible: object[] = [priorPayload];
-            if (batchReceipt) {
-              const { entryDay, billedThrough, dailyCount } = batchReceipt;
-              compatible.push({ ...payload, batchReceipt: { entryDay, billedThrough, dailyCount } });
-            }
-            const priorHash = compatible
-              .map((previous) => createHash("sha256").update(JSON.stringify(previous), "utf8").digest("hex"))
-              .find((hash) => hash === saved.integrity_sha256);
-            if (priorHash) {
-              // Recarga só acrescenta prova aos mesmos fatos; o novo hash invalida listas de lote já abertas.
-              const upgraded = await tx.historicalRecord.updateMany({
-                where: { id: saved.id, tenant_id: tenantId, integrity_sha256: priorHash },
-                data: { payload: payload as unknown as Prisma.InputJsonValue, integrity_sha256: integrity },
-              });
-              if (upgraded.count === 1) return;
-            }
-          }
-          throw new Error("legacy_import_checkpoint_identity_mismatch:conferencia_evidencia");
+          await tx.historicalRecordVersion.create({ data: {
+            tenant_id: tenantId, historical_record_id: saved.id, payload: saved.payload as Prisma.InputJsonValue,
+            payload_schema_version: saved.payload_schema_version, integrity_sha256: saved.integrity_sha256,
+            import_batch_id: saved.import_batch_id, created_by: input.actorUserId ?? null,
+          } }); // EVIDENCE_VERSION
+          const previousAmount = readConferenceEvidenceAmount(saved.payload);
+          if (previousAmount === undefined || onlyExtendsReceipt(saved.payload, payload)) return;
+          await tx.$executeRaw`
+            UPDATE legacy_billed_period_checks
+            SET previous_evidence_settled_amount = ${previousAmount}::numeric
+            WHERE tenant_id = ${tenantId}::uuid AND previous_evidence_settled_amount IS NULL
+              AND id = (
+                SELECT id FROM legacy_billed_period_checks
+                WHERE tenant_id = ${tenantId}::uuid AND impound_process_id = ${processId}::uuid
+                ORDER BY seq DESC LIMIT 1
+              )
+          `;
         },
       });
     }, { timeout: 600_000 });

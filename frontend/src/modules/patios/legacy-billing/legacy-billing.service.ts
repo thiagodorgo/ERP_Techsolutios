@@ -58,6 +58,8 @@ export function legacyBillingErrorMessage(reason: string | null, status: number)
       return "Outra pessoa registrou esta conferência agora. Veja o que foi registrado antes de continuar.";
     case "legacy_billed_period_evidence_changed":
       return "O resumo do sistema antigo mudou. Confira os dados atuais antes de confirmar.";
+    case "legacy_billed_period_larger_proof":
+      return "Uma carga anterior mostrava mais dias pagos. Confira o resumo atual e escreva o motivo. Sem acesso ao financeiro antigo, peça a quem tem.";
     case "legacy_billed_period_not_applicable":
       return "Este veículo não veio do sistema antigo. Não há o que conferir.";
     case "legacy_billed_period_release_active":
@@ -247,6 +249,18 @@ function adaptEvidence(value: unknown): LegacyEvidence | null {
   };
 }
 
+function adaptEvidenceReview(value: unknown): LegacyReview["evidenceReview"] {
+  if (value === undefined || value === null) return undefined;
+  if (!isRecord(value)) throw invalidContract();
+  const previousSettledAmount = money(value.previousSettledAmount);
+  if (value.largerProof === undefined) return previousSettledAmount === null ? undefined : { previousSettledAmount };
+  // Aviso de prova maior pela metade é erro: a pessoa não pode decidir sem ver o dia e o valor.
+  const proof = isRecord(value.largerProof) ? value.largerProof : {};
+  const [settledAmount, billedThrough] = [money(proof.settledAmount), day(proof.billedThrough)];
+  if (settledAmount === null || billedThrough === null) throw invalidContract();
+  return { ...(previousSettledAmount === null ? {} : { previousSettledAmount }), largerProof: { settledAmount, billedThrough } };
+}
+
 export function adaptReview(response: unknown): LegacyReview {
   const data = isRecord(response) ? response.data : null;
   // `current` ausente não é "sem registro": sem ele a tela gravaria sem saber o que já existe.
@@ -254,10 +268,10 @@ export function adaptReview(response: unknown): LegacyReview {
   const current = data.current === null ? null : adaptRecord(data.current);
   if (data.current !== null && current === null) throw invalidContract();
   const evidence = adaptEvidence(data.evidence);
-  const previousSettledAmount = isRecord(data.evidenceReview) ? money(data.evidenceReview.previousSettledAmount) : null;
+  const evidenceReview = adaptEvidenceReview(data.evidenceReview);
   return {
     evidence,
-    ...(previousSettledAmount === null ? {} : { evidenceReview: { previousSettledAmount } }),
+    ...(evidenceReview ? { evidenceReview } : {}),
     suggestion: evidence !== null && data.suggestion === "nothing_received" ? "nothing_received" : "person",
     current,
     history: data.history.map(adaptRecord).filter((record): record is LegacyCheckRecord => record !== null),
