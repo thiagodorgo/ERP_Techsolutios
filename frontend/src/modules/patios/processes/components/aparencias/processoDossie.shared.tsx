@@ -78,7 +78,7 @@ function RestrictionRows({ rows }: { readonly rows: readonly LegalRestriction[] 
     <ul className="dossie-restrictions">
       {rows.map((item) => (
         <li key={item.id}>
-          <dl className="dossie-restriction-grid">
+          <dl className="pat-operational-detail-grid">
             <div><dt>Tipo</dt><dd>{item.typeLabel}</dd></div>
             <div><dt>Origem</dt><dd>{item.originLabel}</dd></div>
             <div><dt>Desde</dt><dd>{formatDate(item.validFrom)}</dd></div>

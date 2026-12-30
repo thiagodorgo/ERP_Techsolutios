@@ -10733,14 +10733,14 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 }
 .dossie-restrictions { display: grid; gap: var(--space-8); list-style: none; padding: 0; }
 .dossie-restrictions > li { padding: var(--space-8); }
-.dossie-restriction-grid {
+.pat-operational-detail-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-8);
   margin: 0;
 }
-.dossie-restriction-grid dt { font-size: var(--text-xs); color: var(--text-secondary); }
-.dossie-restriction-grid dd { margin: 0; overflow-wrap: anywhere; }
+.pat-operational-detail-grid dt { font-size: var(--text-xs); color: var(--text-secondary); }
+.pat-operational-detail-grid dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 670px) {
   .dossie-section-summary { grid-template-columns: minmax(0, 1fr); }
 }
@@ -10756,8 +10756,8 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .dossie-restrictions-heading h3 { font-size: var(--text-sm); margin: 0; }
 
 .ui-steps.ui-steps--compact { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-8); margin-bottom: var(--space-12); }
-.ui-steps--compact .ui-steps__item { margin: 0; min-width: 0; padding: 0 0 0 32px; }
-.ui-steps--compact .ui-steps__item::before { content: none; }
+.ui-steps.ui-steps--compact .ui-steps__item { margin: 0; min-width: 0; padding: 0 0 0 32px; }
+.ui-steps.ui-steps--compact .ui-steps__item::before { content: none; }
 .ui-steps--compact .ui-steps__head { gap: var(--space-4); flex-wrap: wrap; align-content: center; margin: 0; }
 .ui-steps--compact .ui-steps__action { margin-left: 0; padding: 1px var(--space-4); }
 

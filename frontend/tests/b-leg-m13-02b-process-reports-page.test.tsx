@@ -68,7 +68,9 @@ test("T-02b-P2 filtros e números só do servidor", () => {
   assert.doesNotMatch(html, />100%</);
   assert.match(html, /aria-pressed="true"/);
   assert.match(html, /Limpar filtro/);
-  assert.match(html, /Abrir o dossiê do processo/);
+  assert.doesNotMatch(html, /Abrir o dossiê do processo/);
+  const withDossier = renderMovements("ready", ["reports:read", "impound:read"], "still_in_yard", "vt-1", "p-1");
+  assert.match(withDossier, /Abrir o dossiê do processo/);
 });
 
 test("T-02b-P3 impressão no molde do sistema antigo", async () => {

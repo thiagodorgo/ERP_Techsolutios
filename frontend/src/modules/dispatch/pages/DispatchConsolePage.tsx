@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { AlertTriangle, ClipboardList, MapPin, Send, UserRound } from "lucide-react";
+import { useCompactOperationalTable } from "../../../hooks/useCompactOperationalTable";
 import { DenseTable, type DenseColumn } from "../../../components/dense-list";
 import type { CSSProperties, ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
@@ -222,7 +223,7 @@ export function DispatchConsoleView({ tenantName, summary, workOrders, locations
         <section aria-label="Fila de despacho" data-block="queue" data-state={blockState(workOrders)} style={{ ...card, flex: "999 1 645px", minWidth: 0 }}>
           <div style={cardHead}>
             <div>
-              <h2 style={cardTitle}>Fila de Despacho</h2>
+              <h2 style={cardTitle}>Fila de despacho</h2>
               <div style={cardSubtitle}>priorize por prioridade e prazo{updatedSuffix(workOrders)}</div>
             </div>
           </div>
@@ -346,7 +347,7 @@ function ConsoleKpis({
           </button>
         </div>
       ) : null}
-      <div className="pat-kpi-row pat-kpi-row--4 pat-kpi-row--patios" aria-live="polite">
+      <div className="pat-kpi-row pat-kpi-row--4" aria-live="polite">
         {kpiCard(summary, {
           key: "kpi-queued",
           icon: ClipboardList,
@@ -483,6 +484,7 @@ function QueueBody({
   readonly onAll: () => void;
 }) {
   const [expanded, setExpanded] = useState<string | null>(null);
+  const compactTable = useCompactOperationalTable();
   if (block.status === "loading") return <SkeletonRows count={4} />;
   if (block.status === "error" || block.status === "forbidden") {
     return (
@@ -514,7 +516,7 @@ function QueueBody({
     { key: "code", header: "OS", width: "100px", render: (row) => row.code },
     { key: "service", header: "Serviço", render: (row) => row.service },
     { key: "priority", header: "Prioridade", width: "100px", render: (row) => <span style={{ color: PRIORITY_TONE[row.priority].fg }}>{WORK_ORDER_PRIORITY_LABEL[row.priority]}</span> },
-    { key: "sla", header: "Prazo", width: "100px", render: (row) => <span style={{ color: SLA_COLOR[row.slaTone] }}>{row.slaLabel}</span> },
+    { key: "sla", header: "Prazo", width: "142px", render: (row) => <span title={row.slaLabel} style={{ color: SLA_COLOR[row.slaTone] }}>{row.slaLabel.replace(/^Agendado para /, "")}</span> },
     { key: "status", header: "Situação", width: "130px", render: (row) => <StatusPill label={WORK_ORDER_STATUS_LABEL[row.status]} {...STATUS_TONE[row.status]} sm /> },
   ];
   return (
@@ -522,17 +524,19 @@ function QueueBody({
       <DenseTable
         rows={visible}
         keyForRow={(row) => row.id}
-        columns={columns}
+        columns={compactTable ? columns.filter((column) => column.key !== "priority") : columns}
         sort={null}
         onSort={() => undefined}
         onRowClick={(row) => setExpanded((current) => current === row.id ? null : row.id)}
         expandedKey={expanded}
         renderDetail={(row) => (
           <div className="pat-ab-detail-content">
-            <dl className="dossie-restriction-grid">
+            <dl className="pat-operational-detail-grid">
               <div><dt>Cliente</dt><dd>{row.customerName ?? "Sem cliente vinculado"}</dd></div>
               <div><dt>Serviço</dt><dd>{row.service}</dd></div>
               <div><dt>Técnico</dt><dd>{row.technicianName ?? (row.assigned ? "Atribuído" : "Sem técnico")}</dd></div>
+              <div><dt>Prioridade</dt><dd>{WORK_ORDER_PRIORITY_LABEL[row.priority]}</dd></div>
+              <div><dt>Prazo</dt><dd>{row.slaLabel}</dd></div>
             </dl>
             <div className="pat-ab-detail-actions">
               <button type="button" className="pat-btn" onClick={() => onOpen(row.id)}>Abrir OS</button>
