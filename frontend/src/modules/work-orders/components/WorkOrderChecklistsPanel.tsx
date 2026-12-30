@@ -6,8 +6,8 @@ import { useNavigate } from "react-router-dom";
 import { DenseExpandableRow } from "../../../components/dense-list";
 import { Modal } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
-import { defaultAppearanceFor, type Appearance } from "../../appearance/appearance.storage";
-import { useScreenAppearance } from "../../appearance/useScreenAppearance";
+import { SingleDesignNotice } from "../../appearance";
+import type { Appearance } from "../../appearance/appearance.storage";
 import { listTenantChecklists } from "../../checklists/checklist.service";
 import type { ChecklistApiContext, TenantChecklist } from "../../checklists/types";
 import {
@@ -51,23 +51,6 @@ import { StatePanel, StatePanelAction } from "../../../components/patterns/State
 // depois do 200, incluir a nova.
 
 export const OS_VISTORIAS_APPEARANCE_KEY = "os-vistorias";
-
-/**
- * O único lugar do front que lê a aparência das vistorias da OS (o guard de aparência exige UM contêiner). A página, a
- * janela da OS (pela `WorkOrderDetailView`) e a aba Informações gerais leem por aqui.
- *
- * LEITURA do dev, declarada (§A6): sem os provedores de sessão e de organização (render isolado da View nos testes de SSR,
- * que já existiam antes deste bloco), `useScreenAppearance` lança; aqui isso vira o padrão da tela (A). Com os provedores
- * — sempre, no app — a leitura é a de toda tela com aparência. A presença dos provedores não muda entre renders da mesma
- * árvore, então a ordem dos hooks é estável.
- */
-export function useWorkOrderChecklistsAppearance(): Appearance {
-  try {
-    return useScreenAppearance(OS_VISTORIAS_APPEARANCE_KEY).appearance;
-  } catch {
-    return defaultAppearanceFor(OS_VISTORIAS_APPEARANCE_KEY);
-  }
-}
 
 /** Data e hora no formato da ficha da OS (o mesmo `fmtDate` de Informações gerais, sem o import circular). */
 function fmtDate(iso?: string | null): string {
@@ -500,7 +483,10 @@ export function WorkOrderChecklistsPanel({
         </div>
         <ManageTemplatesLink show={canEdit} />
       </div>
-      <div style={{ padding: "0 18px" }}>{banners}</div>
+      <div style={{ padding: "0 18px" }}>
+        <SingleDesignNotice screenKey={OS_VISTORIAS_APPEARANCE_KEY} />
+        {banners}
+      </div>
       {loadingBlocks ? (
         <div style={{ padding: "0 18px 14px" }}>
           <SkeletonBlocks count={4} columns={4} />
@@ -540,6 +526,22 @@ export function WorkOrderChecklistsPanel({
         </div>
       )}
       {listArea}
+      {loadingBlocks ? null : (
+        <div className="os-vistorias-envio">
+          <KpiBlock
+            icon={<Smartphone size={16} />}
+            color="var(--tela-info)"
+            bg="var(--tela-info-fundo)"
+            value={appCountSentence(linesThatGoToApp(live))}
+            label="Conferir o envio"
+            hint={dispatched ? "As alterações chegam no próximo envio" : "O guincheiro recebe no envio da OS"}
+            text
+            pressed={target === "conferir"}
+            onClick={() => toggleTarget("conferir")}
+          />
+          <AppPreview workOrder={workOrder} collection={collectionView} delivery={deliveryView} dispatched={dispatched} />
+        </div>
+      )}
       {dialogNode}
       {toastNode}
     </div>
@@ -879,7 +881,7 @@ function AppPreview({ workOrder, collection, delivery, dispatched }: { readonly 
 }
 
 const previewItem: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 10, padding: "9px 10px", display: "flex", flexDirection: "column", gap: 4 };
-const previewOff: CSSProperties = { background: "var(--tela-neutro-fundo)", borderStyle: "dashed" };
+const previewOff: CSSProperties = { background: "var(--tela-neutro-fundo)", border: "1px dashed var(--tela-fio)" };
 const previewTitle: CSSProperties = { fontSize: 11.5, fontWeight: 800, color: "var(--text-strong)" };
 const previewText: CSSProperties = { fontSize: 11, color: "var(--tela-texto-2)", lineHeight: 1.4 };
 const previewSeal: CSSProperties = { display: "inline-flex", alignItems: "center", fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 99, width: "fit-content" };

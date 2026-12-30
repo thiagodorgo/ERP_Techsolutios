@@ -580,3 +580,28 @@ test("W5a · o painel renderiza a raiz data-aparencia da aparência escolhida", 
     assert.deepEqual(roots, [appearance], `aparência ${appearance}`);
   }
 });
+
+test("CA-14 D2 Vistorias da OS: o desenho aprovado confere o envio e mostra o que vai ao guincheiro", async () => {
+  reset();
+  const { container, unmount } = await mount({ workOrder: workOrder([line(C1, "collection", 0), line(E1, "delivery", 1)]) });
+  try {
+    const preview = elements(container, (el) => el.localName === "aside" && el.getAttribute("aria-label") === "Prévia do que o app do guincheiro vai mostrar")[0];
+    assert.ok(preview, "a prévia fica disponível no desenho aprovado");
+    assert.match(text(preview), /Coleta padrão — reboque/);
+    assert.match(text(preview), /Entrega padrão — reboque/);
+    const records = () => elements(container, (el) => el.localName === "tr" && el.hasAttribute("data-row-key"));
+    assert.ok(records().some((row) => text(row).includes("Conferência de itens")));
+    const filter = buttons(container, /Conferir o envio/)[0];
+    assert.ok(filter);
+    assert.match(text(filter), /2 vistorias vão ao app/);
+    await click(filter);
+    assert.equal(filter.getAttribute("aria-pressed"), "true");
+    assert.equal(records().some((row) => text(row).includes("Conferência de itens")), false);
+    assert.equal(records().length, 2);
+    await click(filter);
+    assert.ok(records().some((row) => text(row).includes("Conferência de itens")));
+    assert.equal(patchCalls().length, 0, "conferir só filtra a lista");
+  } finally {
+    await unmount();
+  }
+});

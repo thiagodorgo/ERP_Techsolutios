@@ -174,20 +174,20 @@ function userProfileName(record: LegacyArchiveRecord): string {
   return userProfileRef(record)?.name ?? "—";
 }
 
-const NAME_COLUMN: PeopleColumn = { key: "nome", header: "NOME", width: 206, render: (r) => <span className="acervo-nome">{userName(r)}</span>, title: userName };
+const NAME_COLUMN: PeopleColumn = { key: "nome", header: "Nome", width: 206, render: (r) => <span className="acervo-nome">{userName(r)}</span>, title: userName };
 const EMAIL_COLUMN: PeopleColumn = {
   key: "email",
-  header: "E-MAIL",
+  header: "E-mail",
   render: (r) => (text(r.payload.us_email) ? text(r.payload.us_email) : <span className="acervo-nada">Sem e-mail</span>),
   title: (r) => text(r.payload.us_email) || "Sem e-mail",
 };
-const PROFILE_COLUMN: PeopleColumn = { key: "perfil", header: "PERFIL ANTIGO", width: 164, render: userProfileName, title: userProfileName };
-const LOTATION_COLUMN: PeopleColumn = { key: "lotacao", header: "PÁTIO · SETOR", width: 166, render: yardSectorText, title: yardSectorText };
-const SITUATION_COLUMN: PeopleColumn = { key: "situacao", header: "NO SISTEMA VELHO", width: 132, render: (r) => <SituationPill situation={r.legacyContext?.situation} /> };
-const RECORD_COLUMN: PeopleColumn = { key: "registro", header: "REGISTRO", width: 150, render: (r) => legacyRecordClassLabel(r.recordClass) };
+const PROFILE_COLUMN: PeopleColumn = { key: "perfil", header: "Perfil antigo", width: 164, render: userProfileName, title: userProfileName };
+const LOTATION_COLUMN: PeopleColumn = { key: "lotacao", header: "Pátio · setor", width: 166, render: yardSectorText, title: yardSectorText };
+const SITUATION_COLUMN: PeopleColumn = { key: "situacao", header: "Situação antiga", width: 132, render: (r) => <SituationPill situation={r.legacyContext?.situation} /> };
+const RECORD_COLUMN: PeopleColumn = { key: "registro", header: "Registro", width: 150, render: (r) => legacyRecordClassLabel(r.recordClass) };
 export const DESTINATION_COLUMN: PeopleColumn = {
   key: "destino",
-  header: "DESTINO NO ERP",
+  header: "Destino no ERP",
   width: 168,
   render: (r) => <DestinationPill status={r.legacyContext?.migration?.status ?? null} />,
 };
@@ -222,8 +222,8 @@ export function profileColumns(byProfile: readonly LegacyPeopleProfileGroup[] | 
     { key: "perfil", header: "PERFIL", render: name, title: name },
     { key: "usuarios", header: "USUÁRIOS LIGADOS", width: 150, className: "acervo-num", render: (r) => <b>{users(r)}</b> },
     { key: "areas", header: "ÁREAS COM ACESSO", width: 150, className: "acervo-num", render: (r) => `${profileAreaMarks(r.payload).length} de ${LEGACY_PROFILE_AREA_TOTAL}` },
-    { key: "situacao", header: "NO SISTEMA VELHO", width: 140, render: (r) => <SituationPill situation={isLegacyMarked(r.payload.pe_apagado) ? "apagado" : "ativo"} /> },
-    { key: "registro", header: "REGISTRO", width: 160, render: (r) => legacyRecordClassLabel(r.recordClass) },
+    { key: "situacao", header: "Situação antiga", width: 140, render: (r) => <SituationPill situation={isLegacyMarked(r.payload.pe_apagado) ? "apagado" : "ativo"} /> },
+    { key: "registro", header: "Registro", width: 160, render: (r) => legacyRecordClassLabel(r.recordClass) },
   ];
 }
 
@@ -340,7 +340,7 @@ function PeopleRows({ model, columns, groups }: { readonly model: LegacyArchiveV
     <table className="pat-ab-table">
       <colgroup>
         {columns.map((column) => (
-          <col key={column.key} style={column.width ? { width: column.width } : undefined} />
+          <col key={column.key} style={column.width ? { width: `calc(${column.width}px * var(--acervo-col-factor, 1))` } : undefined} />
         ))}
         <col style={{ width: 44 }} />
       </colgroup>

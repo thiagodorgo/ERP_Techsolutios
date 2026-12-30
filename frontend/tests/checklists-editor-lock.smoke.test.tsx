@@ -463,8 +463,8 @@ test("CE-30: sem preferência → A; valor inválido → A; a escolha de outro u
   const foreign = await renderEditor({ appearance: "C", foreignAppearance: true });
   for (const [name, html] of [["sem preferência", none], ["inválida", invalid], ["de outro usuário", foreign]] as const) {
     assert.match(html, /Ver vistorias/, name);
-    assert.doesNotMatch(html, /Em uso agora/, `${name}: não é a C`);
-    assert.doesNotMatch(html, /pat-kpi--clickable/, `${name}: não é a B`);
+    assertMarker(html, "Em uso agora", name);
+    assert.equal((html.match(/pat-kpi pat-kpi--clickable/g) ?? []).length, 3, name);
     assert.match(visible(html), /Há 4 vistorias em andamento com este checklist\. Agora só os textos podem mudar: nome, descrição, nomes de seção, pergunta e ajuda\./, name);
   }
 });
@@ -708,4 +708,23 @@ test("C3-01 (forma): Inativar só depois do diálogo; Sobrescrever relê antes d
   assert.ok(branchAt >= 0, '(c) handleWriteError sem o ramo outcome.kind === "unknown"');
   const unknownBranch = blockAfter(source.indexOf(writeError) + branchAt, '(c) ramo outcome.kind === "unknown"');
   assert.ok(unknownBranch.includes('setLock({ kind: "unknown" })'), "(c) o ramo unknown de handleWriteError não trava a tela");
+});
+
+test("CA-14 D2 Editor: mostra o uso e compara a versão salva dentro do diálogo aprovado", async () => {
+  const locked = await renderEditor({ appearance: "A", selectedKey: "campo_3" });
+  assertMarker(locked, "Em uso agora", "a situação da vistoria aparece no desenho aprovado");
+  assert.equal((locked.match(/pat-kpi pat-kpi--clickable/g) ?? []).length, 3);
+  assertMarker(locked, "Como mudar os campos", "o painel orienta como esperar o fim das vistorias");
+  assertMarker(locked, "Configurações do campo", "o editor mantém o painel do campo e suas permissões");
+
+  const free = await renderEditor({ appearance: "A", checklist: modelo({ activeRuns: 0 }) });
+  assert.doesNotMatch(free, /Em uso agora|pat-kpi--clickable/);
+
+  const conflict = await renderEditor({
+    appearance: "A", checklist: modelo({ activeRuns: 0 }),
+    conflict: { latest: outraPessoa(), draftName: "Vistoria de coleta — Guincho" },
+  });
+  assert.match(conflict, /ckb-ed-modal-overlay[\s\S]*c22-cmp/);
+  assertMarker(conflict, "Seu (não salvo)", "o diálogo compara a edição local");
+  assertMarker(conflict, "Recarregar o checklist", "o diálogo preserva a saída segura");
 });

@@ -5926,6 +5926,8 @@ a.pat-cell-main:focus-visible { outline: 2px solid var(--tela-info); outline-off
   }
 }
 /* Opção B — composição de .pat-kpi--clickable, .pat-filtro-chip e .pat-ab-table acima da grade do editor */
+.ckb-ed-inspector-stack { display: flex; flex-direction: column; gap: var(--space-12); min-width: 0; }
+.ckb-ed-modal.ckb-ed-modal--compare { width: min(720px, 100%); max-width: 720px; max-height: calc(100dvh - 32px); overflow-y: auto; }
 .b22-faixa {
   padding: var(--space-12) var(--space-24) 0;
 }
@@ -8604,6 +8606,22 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .aparos-ciclo__passo b { font-size: 11px; font-weight: 700; color: var(--tela-texto-3); white-space: nowrap; }
 .aparos-ciclo__passo.is-feito b, .aparos-ciclo__passo.is-atual b { color: var(--text-strong); }
 .aparos-ciclo__passo small { font-family: var(--font-mono); font-size: 10.5px; color: var(--tela-texto-4); white-space: nowrap; }
+.wo-detail-layout { display: grid; grid-template-columns: 216px minmax(0, 1fr); gap: var(--space-20); align-items: start; }
+.wo-detail-tabs { background: var(--surface-panel); border: 1px solid var(--tela-fio); border-radius: 14px; padding: var(--space-8); position: sticky; top: var(--space-16); }
+.wo-detail-tabs > button { width: 100%; }
+.wo-detail-content { min-width: 0; }
+@media (max-width: 1080px) {
+  .wo-detail-layout { grid-template-columns: minmax(0, 1fr); }
+  .wo-detail-tabs { display: flex; flex-wrap: wrap; gap: var(--space-4); position: static; }
+  .wo-detail-tabs > button { width: auto; }
+}
+.os-vistorias-envio {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: var(--space-12);
+  align-items: start;
+  padding: 0 var(--space-16) var(--space-16);
+}
 /* Janela fixa do detalhe (B e C) — corpo de altura fixa dentro do `Modal size="lg"` */
 .aparos-janela { min-height: min(728px, calc(92vh - 92px)); padding: 16px; border-radius: 8px; background: var(--tela-neutro-fundo); }
 @media (max-width: 1340px) {
@@ -9545,7 +9563,14 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .acervo-recortes__nota { display: inline-flex; align-items: center; gap: var(--space-6); font-size: var(--text-xs); color: var(--text-muted); }
 .acervo-tabn { margin-left: var(--space-4); font-weight: 700; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .acervo-topo-dir { display: flex; align-items: center; gap: var(--space-12); }
-.acervo-nome { font-weight: 700; color: var(--text-strong); }
+.acervo-nome { color: var(--text-strong); }
+.acervo-lista > .pat-ab-table thead th { letter-spacing: normal; font-weight: 600; }
+@media (max-width: 1080px) {
+  .acervo-lista { --acervo-col-factor: .48; }
+  .acervo-lista > .pat-ab-table { min-width: 0; }
+  .acervo-lista > .pat-ab-table thead th { white-space: normal; }
+  .acervo-lista > .pat-ab-table thead th, .acervo-lista .pat-ab-row td { padding-inline: var(--space-6); }
+}
 .acervo-nada { color: var(--text-muted); font-style: italic; }
 .acervo-num { text-align: right; font-variant-numeric: tabular-nums; }
 .acervo-grupo-n { background: var(--surface-panel-muted); color: var(--text-muted); }

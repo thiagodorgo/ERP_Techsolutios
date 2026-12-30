@@ -451,10 +451,10 @@ test("T-T9 segurança da migração e destino", () => {
   assert.match(html, /Precisam de revisão: 18 — filtrar a lista/);
   assert.match(html, /Autoridade a revisar: 4 — filtrar a lista/);
   assert.match(html, /Ficam só no acervo: 150 — filtrar a lista/);
-  assert.match(html, /DESTINO NO ERP/);
+  assert.match(html, /Destino no ERP/);
   // (c) sem people.destination no resumo, nada de blocos nem coluna, mesmo com users.read.
   const without = renderView("B", { summaryData: { summary: summary({ destination: false }), source: "api", stale: false } });
-  assert.doesNotMatch(without, /DESTINO NO ERP/);
+  assert.doesNotMatch(without, /Destino no ERP/);
   assert.doesNotMatch(without, /Aguardam convite no ERP/);
 });
 

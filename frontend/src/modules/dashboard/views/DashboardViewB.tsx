@@ -1,5 +1,7 @@
+import type { ReactNode } from "react";
+
 import { CategoryDonut, Sparkline } from "../../../components/charts";
-import type { DashboardSummaryByStatus } from "../dashboard.adapter";
+import { parseCriticalOrder, type DashboardSummaryByStatus } from "../dashboard.adapter";
 import {
   BlockEmpty,
   BlockForbidden,
@@ -18,6 +20,7 @@ import {
   FilterChip,
   KPI_QUEUE_FILTER,
   KpiPanel,
+  queueWorkOrderId,
   RegistryStrip,
   SkeletonRows,
   sortCritical,
@@ -120,7 +123,7 @@ const PRIORITY_TABS = [
   { key: "os_sem_operador", label: "Sem técnico" },
 ] as const;
 
-export function DashboardViewB(model: DashboardViewModel) {
+export function DashboardViewB({ notice, ...model }: DashboardViewModel & { readonly notice?: ReactNode }) {
   const header = <DashHeader model={model} kicker="VISÃO GERAL · ANALÍTICA" subtitle="Onde a operação trava, o que vence primeiro e quem está em campo" />;
   if (model.summary.status === "forbidden") {
     return (
@@ -149,7 +152,16 @@ export function DashboardViewB(model: DashboardViewModel) {
   const dia = state.dia !== null && state.dia < days.length ? state.dia : days.length - 1;
   const point = days[dia];
 
-  const all = sortCritical(model.summary.critical, model.now);
+  const priorityTabs = PRIORITY_TABS.filter(({ key }) => hasPriorityQueueSource(model, key));
+  const priorityTab = priorityTabs.find(({ key }) => state.bloco === key);
+  const priorities = priorityTabs.length > 0 ? buildPriorityQueue(model).items : [];
+  const criticalIds = new Set(model.summary.critical.map(({ id }) => id));
+  const scheduledOrUrgent = new Set(priorities.filter(({ kind }) => kind === "os_atrasada" || kind === "os_prioritaria").map(queueWorkOrderId));
+  const additionalCritical = (model.workOrders?.items ?? [])
+    .filter(({ id }) => scheduledOrUrgent.has(id) && !criticalIds.has(id))
+    .map(parseCriticalOrder)
+    .filter((order) => order !== null);
+  const all = sortCritical([...model.summary.critical, ...additionalCritical], model.now);
   const tab = CRITICAL_TABS.find((entry) => entry.key === state.aba) ?? CRITICAL_TABS[0];
   const kpiFilter = state.cartao ? KPI_QUEUE_FILTER[state.cartao] ?? null : null;
   const etapa = state.etapa ? ETAPAS.find((entry) => entry.key === state.etapa) ?? null : null;
@@ -158,9 +170,6 @@ export function DashboardViewB(model: DashboardViewModel) {
     .filter((order) => (kpiFilter ? kpiFilter.match(order, model.now) : true))
     .filter((order) => (etapa ? order.status === etapa.key : true));
   const chip = kpiFilter ? kpiFilter.label : etapa ? `Etapa ${etapa.label}` : null;
-  const priorityTabs = PRIORITY_TABS.filter(({ key }) => hasPriorityQueueSource(model, key));
-  const priorityTab = priorityTabs.find(({ key }) => state.bloco === key);
-  const priorities = priorityTabs.length > 0 ? buildPriorityQueue(model).items : [];
   const priorityRows = priorityTab ? priorities.filter(({ kind }) => kind === priorityTab.key) : [];
   const cardModel = {
     ...model,
@@ -199,6 +208,9 @@ export function DashboardViewB(model: DashboardViewModel) {
   } else
     list = (
       <>
+        {additionalCritical.length > 0 ? (
+          <div className="apardash-universo">A fila inclui as OS críticas do painel e as urgentes ou atrasadas na primeira página da lista.</div>
+        ) : null}
         <FilterChip label={chip} onClear={() => model.onState({ ...state, cartao: null, etapa: null })} />
         <BlockTable widths={[76, 96, null, null, 88, 104, 40]} head={["Agenda", "OS", "Cliente", "Serviço", "Prioridade", "Situação", ""]}>
           {rows.length === 0 ? (
@@ -222,6 +234,7 @@ export function DashboardViewB(model: DashboardViewModel) {
   return (
     <div data-aparencia="B" className="apardash apardash--b">
       {header}
+      {notice}
       <DashStatusStrip model={model} />
       {model.summary.status === "error" ? <SummaryFailure model={model} /> : null}
       <DashKpiGrid model={cardModel} footer={sparkFooter} />

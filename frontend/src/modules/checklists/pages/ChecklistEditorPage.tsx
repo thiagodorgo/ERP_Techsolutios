@@ -83,6 +83,7 @@ import type {
 import {
   EditorConflictBar,
   EditorConflictCompare,
+  EditorConflictDifferenceGrid,
   EditorImpactPanel,
   EditorLockKpis,
 } from "../components/ChecklistEditorLockViews";
@@ -1071,7 +1072,7 @@ export function ChecklistEditorPage({
       {/* B-SAN3-22 — a faixa que explica a trava (A e B; "não confirmado" em todas). */}
       {showLockBanner ? (
         <div
-          className={appearance === "B" && lockBlock === "runs" ? "ckb-ed-blockbar ckb-ed-blockbar--destaque" : "ckb-ed-blockbar"}
+          className={lockBlock === "runs" ? "ckb-ed-blockbar ckb-ed-blockbar--destaque" : "ckb-ed-blockbar"}
           role="status"
           id="ckb-faixa-trava"
         >
@@ -1098,7 +1099,7 @@ export function ChecklistEditorPage({
       ) : null}
 
       {/* B-SAN3-22 — aparência B: os três blocos clicáveis com números reais (resposta do dono à Q5). */}
-      {appearance === "B" && knownLock && canUpdate && tab === "estrutura" ? (
+      {appearance !== "C" && knownLock && canUpdate && tab === "estrutura" ? (
         <EditorLockKpis
           key={checklist?.id}
           lock={knownLock}
@@ -1269,22 +1270,37 @@ export function ChecklistEditorPage({
               onChangeHelp={(help) => selectedComponent && applyDraft(updateEditorComponent(draft, selectedComponent.id, { help }))}
             />
           ) : visibility.inspector ? (
-            <ChecklistFieldInspector
-              frozen={visibility.editingFrozen}
-              component={selectedComponent}
-              lock={lock}
-              showLockNote={appearance === "A"}
-              onExplain={explainLocked}
-              onChangeLabel={(label) => selectedComponent && applyDraft(updateEditorComponent(draft, selectedComponent.id, { label }))}
-              onChangeHelp={(help) => selectedComponent && applyDraft(updateEditorComponent(draft, selectedComponent.id, { help }))}
-              onToggleRequired={() =>
-                selectedComponent &&
-                applyDraft(updateEditorComponent(draft, selectedComponent.id, { required: !selectedComponent.required }))
-              }
-              onConfigChange={(change: ChecklistConfigChange) =>
-                selectedComponent && applyDraft(applyChecklistConfigChange(draft, selectedComponent.id, change))
-              }
-            />
+            <div className="ckb-ed-inspector-stack">
+              {appearance === "A" && knownLock && !conflict ? (
+                <EditorImpactPanel
+                  lock={knownLock}
+                  status={checklist.status}
+                  component={selectedComponent}
+                  frozen={visibility.editingFrozen}
+                  canInactivate={false}
+                  showFieldTexts={false}
+                  onInactivate={() => handleToggleStatus()}
+                  onChangeLabel={(label) => selectedComponent && applyDraft(updateEditorComponent(draft, selectedComponent.id, { label }))}
+                  onChangeHelp={(help) => selectedComponent && applyDraft(updateEditorComponent(draft, selectedComponent.id, { help }))}
+                />
+              ) : null}
+              <ChecklistFieldInspector
+                frozen={visibility.editingFrozen}
+                component={selectedComponent}
+                lock={lock}
+                showLockNote={appearance === "A"}
+                onExplain={explainLocked}
+                onChangeLabel={(label) => selectedComponent && applyDraft(updateEditorComponent(draft, selectedComponent.id, { label }))}
+                onChangeHelp={(help) => selectedComponent && applyDraft(updateEditorComponent(draft, selectedComponent.id, { help }))}
+                onToggleRequired={() =>
+                  selectedComponent &&
+                  applyDraft(updateEditorComponent(draft, selectedComponent.id, { required: !selectedComponent.required }))
+                }
+                onConfigChange={(change: ChecklistConfigChange) =>
+                  selectedComponent && applyDraft(applyChecklistConfigChange(draft, selectedComponent.id, change))
+                }
+              />
+            </div>
           ) : null}
 
           {showPreviewDock ? (
@@ -1362,6 +1378,7 @@ export function ChecklistEditorPage({
       {conflict && appearance === "A" ? (
         <ConcurrentEditDialog
           when={conflictWhenLine(conflict.latest.updatedAt, openedAt)}
+          comparison={<EditorConflictDifferenceGrid differences={conflictDifferences} />}
           onReload={() => void handleReloadFromConflict()}
           onOverwrite={overwrite}
         />
@@ -1742,17 +1759,19 @@ export function InactivateConfirmDialog({
  */
 export function ConcurrentEditDialog({
   when,
+  comparison,
   onReload,
   onOverwrite,
 }: {
   /** "Salvo por outra pessoa às HH:MM · você abriu às HH:MM" — omitida quando não há as duas horas. */
   readonly when?: string;
+  readonly comparison?: ReactNode;
   readonly onReload: () => void;
   readonly onOverwrite?: () => void;
 }) {
   return (
     <div className="ckb-ed-modal-overlay">
-      <div className="ckb-ed-modal" role="dialog" aria-modal="true" aria-labelledby="ckb-conflict-title">
+      <div className={comparison ? "ckb-ed-modal ckb-ed-modal--compare" : "ckb-ed-modal"} role="dialog" aria-modal="true" aria-labelledby="ckb-conflict-title">
         <div className="ckb-ed-modal-tile" aria-hidden="true">
           <AlertTriangle size={22} />
         </div>
@@ -1764,6 +1783,7 @@ export function ConcurrentEditDialog({
           descarta as suas alterações não salvas; sobrescrever mantém as suas e substitui as dela.
         </p>
         {when ? <div className="ckb-ed-modal-when">{when}</div> : null}
+        {comparison}
         <div className="ckb-ed-modal-actions">
           {/* Foco na saída CONSERVADORA: recarregar não destrói o trabalho de quem já salvou. */}
           <button type="button" className="ckb-ed-modal-btn" autoFocus onClick={onReload}>
