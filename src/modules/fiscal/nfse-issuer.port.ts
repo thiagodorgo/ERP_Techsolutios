@@ -40,6 +40,8 @@ export type NfseCancelRequest = {
   readonly target: NfseStatusTarget;
   readonly stableKey: string;
   readonly reason: string;
+  /** O transporte nacional sinaliza a abertura da conexão TLS. */
+  readonly onConnected?: () => void;
 };
 
 export type NfseCancelOutcome =

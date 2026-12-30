@@ -163,7 +163,8 @@ export class NationalNfseIssuer implements NfseIssuerPort {
     } catch {
       throw new NfseDispatchClosedError();
     }
-    return new NationalNfseAdapter(channel.client, undefined, assertChannelOpen).cancel(accessKey, channel, request.reason, signed);
+    return new NationalNfseAdapter(channel.client, undefined, assertChannelOpen)
+      .cancel(accessKey, channel, request.reason, signed, request.onConnected);
   }
 
   async lookupCancel(

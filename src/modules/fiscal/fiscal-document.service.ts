@@ -316,17 +316,20 @@ export class FiscalDocumentService {
     try {
       const context = await this.resolveProviderIssuerContext(actor.tenantId, intent.document);
       if (!this.issuer.cancel) throw new NfseDispatchClosedError();
-      externalContacted = true;
+      externalContacted = !national;
       const outcome = await this.issuer.cancel({ issuer: context,
         target: fiscalStatusTarget(intent.document),
-        stableKey: intent.action.stableKey!, reason: intent.action.reason! });
+        stableKey: intent.action.stableKey!, reason: intent.action.reason!,
+        ...(national && { onConnected: () => { externalContacted = true; } }),
+      });
+      if (!externalContacted) throw new NfseDispatchClosedError();
       const updated = await this.actions.completeAction({ tenantId: actor.tenantId, actionId: intent.action.id,
         generation: intent.action.generation, outcome: outcome.kind,
         code: outcome.kind === "rejected" ? outcome.code : undefined,
         providerEventId: outcome.kind === "accepted" ? outcome.providerEventId : undefined, now: new Date() });
       return { document: updated ?? (await this.documents.findById(actor.tenantId, documentId)) ?? intent.document, replayed: false };
     } catch (error) {
-      if (error instanceof NfseDispatchClosedError) {
+      if (national ? !externalContacted : error instanceof NfseDispatchClosedError) {
         await this.actions.undoClosedIntent(actor.tenantId, intent.action.id, intent.action.generation);
         throw new FiscalDocumentError(503, "FISCAL_ISSUER_CLOSED", "nfse_dispatch_closed", "The fiscal issuer is not available.");
       }
