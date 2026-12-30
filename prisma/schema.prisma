@@ -7646,6 +7646,7 @@ model ImpoundPaymentIntent {
   updated_by                  String?        @db.Uuid
   public_principal_id         String?        @db.Uuid
   client_action_id            String? // B-LEG-M03-05a — idempotência (tenant, ator, chave do cliente); UNIQUE parcial raw-only em SQL
+  request_digest              String? // sha256 do pedido; nulo nas linhas anteriores (o replay delas é recusado)
   created_at                  DateTime       @default(now()) @db.Timestamptz(6)
   updated_at                  DateTime       @default(now()) @updatedAt @db.Timestamptz(6)
   tenant                      Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
@@ -7955,6 +7956,7 @@ model PatioChargeOutbox {
   status          String               @default("PENDING")
   attempts        Int                  @default(0)
   next_attempt_at DateTime             @default(now()) @db.Timestamptz(6)
+  first_attempt_at DateTime?           @db.Timestamptz(6)
   lease_until     DateTime?            @db.Timestamptz(6)
   last_error_code String?
   created_at      DateTime             @default(now()) @db.Timestamptz(6)

@@ -41,6 +41,8 @@ export type CreateChargeInput = {
   readonly externalReference: string;
   readonly method: PaymentMethod;
   readonly idempotencyKey?: string;
+  /** Fim da validade da cobrança no ERP. O link do provedor não pode valer além dele. */
+  readonly expiresAt?: Date;
 };
 
 export type ChargeResult = {

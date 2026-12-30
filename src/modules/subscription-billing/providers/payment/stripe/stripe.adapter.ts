@@ -8,7 +8,7 @@ import {
   ProviderValidationError,
 } from "../../http/billing-errors.js";
 import type { BillingHttpClient, BillingHttpRequest, BillingHttpResponse } from "../../http/billing-http.client.js";
-import { SplitCapabilityError } from "../payment-errors.js";
+import { AmbiguousChargeReferenceError, CheckoutWindowTooShortError, SplitCapabilityError } from "../payment-errors.js";
 import type {
   ChargeLookup,
   ChargeResult,
@@ -138,6 +138,7 @@ type CheckoutSession = {
   created?: number;
   metadata?: Record<string, string>;
   customer?: string | null;
+  client_reference_id?: string | null;
   payment_intent?: string | StripeIntent | null;
 };
 
@@ -216,6 +217,9 @@ function safeEqualHex(left: string, right: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+const CHECKOUT_MIN_MS = 30 * 60 * 1000;
+const CHECKOUT_MAX_MS = 24 * 60 * 60 * 1000;
+
 export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentProviderPort {
   constructor(
     private readonly client: BillingHttpClient,
@@ -259,13 +263,14 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     // Depois de uma queda, a listagem encontra a mesma Session mesmo se a chave já foi removida pelo Stripe.
     if (input.recoverFromReference) {
       const candidates = await this.listChargesByExternalReference(input.externalReference);
-      if (candidates.length > 1) throw new ProviderValidationError("Ambiguous Checkout reference.");
+      if (candidates.length > 1) throw new AmbiguousChargeReferenceError();
       if (candidates[0]) {
         if (!candidates[0].chargeId.startsWith("cs_")) throw new ProviderValidationError("Existing legacy payment.");
         const existing = await this.session(candidates[0].chargeId);
         return this.checkoutResult(existing, input, reference);
       }
     }
+    const expiresAt = input.expiresAt && this.checkoutExpiry(input.expiresAt);
     const session = await this.call<CheckoutSession>({
       op: "createCharge",
       method: "POST",
@@ -284,6 +289,8 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
         "line_items[0][price_data][product_data][name]": "Pagamento",
         "line_items[0][quantity]": "1",
         customer: input.customerId,
+        ...(input.reconciliationReference ? { client_reference_id: input.reconciliationReference } : {}),
+        ...(expiresAt === undefined ? {} : { expires_at: String(expiresAt) }),
         "metadata[external_reference]": reference,
         ...(input.reconciliationReference ? { "metadata[ledger_reference]": input.externalReference } : {}),
         "payment_intent_data[metadata][external_reference]": reference,
@@ -294,10 +301,19 @@ export class StripePaymentAdapter implements PaymentProviderPort, SplitPaymentPr
     return this.checkoutResult(session, input, reference);
   }
 
+  // O Stripe aceita de 30 minutos a 24 horas. O valor nasce do vencimento gravado, para a repetição mandar o mesmo.
+  private checkoutExpiry(expiresAt: Date): number {
+    const now = this.clock().getTime();
+    const seconds = Math.floor(Math.min(expiresAt.getTime(), now + CHECKOUT_MAX_MS) / 1000);
+    if (!(seconds * 1000 >= now + CHECKOUT_MIN_MS)) throw new CheckoutWindowTooShortError();
+    return seconds;
+  }
+
   private checkoutResult(session: CheckoutSession, input: CreateChargeInput, reference: string): ChargeResult {
     if (!session.id?.startsWith("cs_") || session.amount_total !== input.amountCents || session.currency !== "brl" ||
         session.metadata?.external_reference !== reference ||
-        (input.reconciliationReference && session.metadata?.ledger_reference !== input.externalReference)) {
+        (input.reconciliationReference && (session.metadata?.ledger_reference !== input.externalReference ||
+          (session.client_reference_id != null && session.client_reference_id !== input.reconciliationReference)))) {
       throw new ProviderUnavailableError("Invalid Checkout Session.");
     }
     const status = checkoutStatus(session);

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import {
   ACCEPTED_PAYMENT_METHODS,
   HELD_REASONS,
@@ -69,6 +71,16 @@ export function parseCreateIntentBody(body: unknown, defaultMethods: readonly Pa
     methods: record.methods == null ? defaultMethods : parseMethods(record.methods),
     clientActionId: parseClientActionId(record.clientActionId),
   };
+}
+
+// A impressão do pedido já normalizado. A mesma chave só devolve a intenção original se a impressão for igual.
+export function paymentRequestDigest(processId: string, input: Pick<CreateIntentBody, "payerName" | "payerDocument" | "methods">): string {
+  return createHash("sha256").update(JSON.stringify({
+    processId: processId.toLowerCase(),
+    payerName: input.payerName,
+    payerDocument: input.payerDocument,
+    methods: [...input.methods].sort(),
+  })).digest("hex");
 }
 
 // B-LEG-M03-05a (plano §6 T-16, fluxo 017) — chave de idempotência do cliente: 1..120 caracteres,

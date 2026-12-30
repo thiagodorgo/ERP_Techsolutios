@@ -408,6 +408,7 @@ export class InMemoryImpoundPaymentRepository implements ImpoundPaymentRepositor
           ...(input.publicPrincipalId ? { publicPrincipalId: input.publicPrincipalId } : {}),
           updatedBy: input.actorId,
           clientActionId: input.clientActionId,
+          ...(input.requestDigest ? { requestDigest: input.requestDigest } : {}),
           createdAt: input.occurredAt,
           updatedAt: input.occurredAt,
         };
