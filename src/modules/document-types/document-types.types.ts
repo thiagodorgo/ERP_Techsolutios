@@ -1,8 +1,5 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
-import {
-  FINANCIAL_ENTRY_PAYMENT_METHODS,
-  type FinancialEntryPaymentMethod,
-} from "../financial-entries/financial-entry.types.js";
+import { FINANCIAL_ENTRY_INPUT_PAYMENT_METHODS } from "../financial-entries/financial-entry.types.js";
 
 export type DocumentTypeActorContext = {
   readonly tenantId: string;
@@ -12,10 +9,10 @@ export type DocumentTypeActorContext = {
 };
 
 // B-LEG-M12-03 — forma/tipo de documento financeiro do velho (tipo_docto) mapeia para UM dos 6 meios
-// fixos do ERP. A fonte única do domínio é FINANCIAL_ENTRY_PAYMENT_METHODS (financial-entry.types.ts);
+// fixos do ERP. A fonte única do domínio é FINANCIAL_ENTRY_INPUT_PAYMENT_METHODS (financial-entry.types.ts);
 // nada de meio inventado (decisão 3 = recomendação A: mapa direto + sobras na área de espera).
-export const DOCUMENT_TYPE_PAYMENT_METHODS = FINANCIAL_ENTRY_PAYMENT_METHODS;
-export type DocumentTypePaymentMethod = FinancialEntryPaymentMethod;
+export const DOCUMENT_TYPE_PAYMENT_METHODS = FINANCIAL_ENTRY_INPUT_PAYMENT_METHODS;
+export type DocumentTypePaymentMethod = (typeof DOCUMENT_TYPE_PAYMENT_METHODS)[number];
 
 export const DOCUMENT_TYPE_PAYMENT_METHOD_LABELS: Readonly<Record<DocumentTypePaymentMethod, string>> = {
   cash: "Dinheiro",

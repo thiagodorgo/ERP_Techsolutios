@@ -379,6 +379,37 @@ if (!connectionString) {
     assert.equal(second.body.data.id, first.body.data.id);
     assert.deepEqual(await counts(org.tenantId), { processes: 1, charges: 0, events: 1 });
   });
+  test("P-1246: corrigir com placa sem conteúdo recusa sem mudar a ficha ou a trilha", { timeout: CASE_TIMEOUT_MS }, async () => {
+    current = makeService();
+    const org = await seedOrg();
+    const created = await post(org, entry(org, { entry_mode: "simple_preentry", vehicle_unidentified: false }));
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const id = created.body.data.id as string;
+    const url = `${base}/impound-processes/${id}`;
+    const headers = { "content-type": "application/json", "x-tenant-id": org.tenantId, "x-user-id": org.userId, "x-role": "manager" };
+    const received = await fetch(`${url}/transitions`, { method: "POST", headers, body: JSON.stringify({ to: "RECEPTION" }) });
+    const receipt = await received.json() as Json;
+    assert.equal(received.status, 200, JSON.stringify(receipt));
+    assert.equal(receipt.data.status, "RECEPTION");
+    const before = await counts(org.tenantId);
+
+    for (const field of ["vehicle_plate", "vehiclePlate"]) {
+      const response = await fetch(url, {
+        method: "PATCH",
+        headers,
+        body: JSON.stringify({ [field]: "---", owner_name: "Alteração que não pode ser gravada" }),
+      });
+      const body = await response.json() as Json;
+      assert.deepEqual([response.status, body.error?.reason, body.error?.field], [422, "creation_requirement_missing", "vehicle_plate"]);
+    }
+    const saved = await admin.impoundProcess.findUniqueOrThrow({
+      where: { id },
+      select: { vehicle_plate: true, owner_name: true },
+    });
+    assert.deepEqual(saved, { vehicle_plate: "ABC1D23", owner_name: "Pessoa Teste" });
+    assert.deepEqual(await counts(org.tenantId), before);
+  });
+
   test("T-B-DB01/04: pré-entrada da recepção usa o tenant do ator e não grava dinheiro", { timeout: CASE_TIMEOUT_MS }, async () => {
     current = makeService();
     const org = await seedOrg();

@@ -1,0 +1,10 @@
+.access-profiles-table thead th {
+  white-space: normal;
+  letter-spacing: normal;
+}
+
+@media (max-width: 1100px) {
+  .access-profiles-table__badge {
+    display: none;
+  }
+}

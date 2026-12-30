@@ -73,7 +73,7 @@ async function makeActiveProcess(tenantId: string, t0: Date, cap: DailyCap = "SI
   const impound = getMemoryImpoundRepositoryForTests();
   const profileId = randomUUID();
   const dailyServiceCatalogId = randomUUID();
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId,
     serviceOrderId: randomUUID(),
     profileId,

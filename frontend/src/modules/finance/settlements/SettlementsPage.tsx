@@ -26,7 +26,7 @@ import { settlementPeriods, type SettlementPeriod } from "./settlement-periods";
 // Tela-modelo: `yard-stamps/YardStampsPage.tsx` (subtela própria do Financeiro, uma aparência) e a lista do Financeiro.
 // Os indicadores e o total do filtro vêm somados do servidor. O estorno segue `financial_entries:reverse`.
 
-export const SETTLEMENT_METHODS = ["pix", "transfer", "boleto", "cash", "card", "check"] as const;
+export const SETTLEMENT_METHODS = ["pix", "transfer", "boleto", "cash", "card", "check", "counter_received"] as const;
 
 const COPY = {
   received: { title: "Recebidos", subtitle: "Tudo o que os clientes já pagaram, pela data do recebimento.", party: "Cliente", day: "Recebido em", one: "recebimento", many: "recebimentos", sum: "Recebido", tab: "rec", other: "paid" },

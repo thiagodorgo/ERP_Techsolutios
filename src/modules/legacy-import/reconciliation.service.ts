@@ -3,10 +3,11 @@ import { createHash } from "node:crypto";
 
 import { canAccessScopedResource, resolveActorAccessScope, type UserAccessScopeReader } from "../core-saas/access-scope/user-access-scope.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
+import { m04RetentionReasons } from "./importers/m04.js";
 import type { CutoverIdentity, CutoverOrigins, CutoverReconciliationCounts } from "./cutover-origins.js";
-import { legacyReconciliationIntegrity, reconcileLegacySnapshot } from "./reconciliation.engine.js";
+import { legacyReconciliationIntegrity, reconcileLegacySnapshot, reconcileM04Report, type M04ReconciliationSnapshot } from "./reconciliation.engine.js";
 import { getLegacyReconciliationDimensions, type LegacyBatchReconciliationRows, type LegacyReconciliationRepository } from "./reconciliation.repository.js";
-import { LEGACY_COMBINED_RECONCILIATION_VERSIONS, provesM10Comparison, M10_PARITY_REPORT_VERSION, type LegacyReconciliationSnapshot, type LegacyReconciliationVersion } from "./reconciliation.types.js";
+import { LEGACY_COMBINED_RECONCILIATION_VERSIONS, LEGACY_RECONCILIATION_M04_VERSION, provesM10Comparison, M10_PARITY_REPORT_VERSION, type LegacyReconciliationSnapshot, type LegacyReconciliationVersion } from "./reconciliation.types.js";
 
 const LEGACY_BATCH_ISSUE_REPORT_VERSION = "legacy_import_issues@1";
 
@@ -27,6 +28,13 @@ export class LegacyReconciliationService {
       ? await this.repository.geographicComparisons?.(tenantId, snapshot.batchId, snapshot.geographicProjection)
       : snapshot.geography;
     const report = reconcileLegacySnapshot(geography === undefined ? snapshot : { ...snapshot, geography });
+    await this.repository.save(tenantId, actorUserId, report);
+    return report;
+  }
+
+  /** As duas leituras de evidência vêm do processo interno de conferência do lote. */
+  async generateM04(tenantId: string, actorUserId: string | null, batchId: string, snapshot: M04ReconciliationSnapshot) {
+    const report = { ...reconcileM04Report(snapshot), batchId };
     await this.repository.save(tenantId, actorUserId, report);
     return report;
   }
@@ -70,7 +78,8 @@ export class LegacyReconciliationService {
       const money = report.dimensions.money;
       const data = money && typeof money === "object" && !Array.isArray(money) && money.data;
       const hasM03 = data && typeof data === "object" && !Array.isArray(data) && Object.hasOwn(data, "m03");
-      return hasM03 && !canReadFinancial ? { ...report, dimensions: {} } : report;
+      const financial = hasM03 || version === LEGACY_RECONCILIATION_M04_VERSION;
+      return financial && !canReadFinancial ? { ...report, dimensions: {} } : report;
     });
     const expected = batchReports?.expectedVersions;
     const incomplete = expected !== undefined && (!Array.isArray(expected) || expected.length === 0 ||
@@ -162,10 +171,21 @@ function readReport(group: readonly LegacyReconciliationResult[]) {
   })) : undefined;
   const m10Values = m10Statuses ? Object.values(m10Statuses) : [];
   const m10Status = m10Values.includes("blocked") ? "blocked" : m10Values.includes("nothing_compared") ? "nothing_compared" : "ok";
+  const parity = group.find(({ dimension }) => dimension === "parity")?.result;
+  const data = parity && typeof parity === "object" && !Array.isArray(parity) ? parity.data : undefined;
+  const retained = data && typeof data === "object" && !Array.isArray(data) ? data.retentions : undefined;
+  const retentions = first.report_version === LEGACY_RECONCILIATION_M04_VERSION && Array.isArray(retained)
+    ? retained.flatMap((row) => {
+      if (!row || typeof row !== "object" || Array.isArray(row)) return [];
+      const { reason, count } = row;
+      return typeof reason === "string" && m04RetentionReasons(`m04_${reason}`)[0] === reason
+        && typeof count === "number" && Number.isSafeInteger(count) && count > 0 ? [{ reason, count }] : [];
+    }) : [];
   return {
     version: first.report_version,
     status: m10Statuses ? m10Status : group.every((row) => row.status === "ready" || row.status === "ok") ? "ready" : "blocked",
     ...(m10Statuses ? { dimensionStatuses: m10Statuses } : {}),
+    ...(retentions.length ? { retentions } : {}),
     integritySha256: first.integrity_sha256,
     generatedAt: group.reduce((latest, row) => row.updated_at > latest ? row.updated_at : latest, first.updated_at).toISOString(),
     dimensions: Object.fromEntries(group.map((row) => [row.dimension, row.result])),

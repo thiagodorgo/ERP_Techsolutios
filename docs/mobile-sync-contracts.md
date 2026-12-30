@@ -53,6 +53,12 @@ Blocos de controle do bootstrap:
 - Status B-098: implementado para o MVP de despesas com resposta em `data.results`.
 - Bloco B-O6R-03b: o `field_technician` ganha `expense_sync:write`; o app reenvia só `expense_report.create`, `expense_item.create` e `expense_report.submit`. `item.create` sai com `report_id` (UUID do servidor), `category_key`, `spent_at` e `amount`; `submit` com `report_id`. Lote de despesa vai em 1 ação por requisição (`batchSize: 1`); 503 `sync_busy` mantém `pending` sem consumir tentativa; conflito por ação ganha texto PT-BR no app. `expense_receipt.attach` NÃO viaja neste lote (400 `unsupported_action`): desde o `B-RDV-COMPROVANTE` ele é enfileirado no app e sobe pela rota multipart própria (seção abaixo). A classe do status HTTP decide antes do `reason`: 5xx (inclusive o 503 `sync_busy`) nunca vira conflito; 401/403 vira conflito "sessão sem permissão" (`SESSION_FORBIDDEN`); só a recusa de domínio 4xx (400, 404, 409, 422) vira conflito com texto por código.
 
+Manutenção no RDV usa `category_key: "maintenance"`, `maintenance_description` e os campos de data e valor de `expense_item.create`. Pode incluir `vehicle_id`, `odometer_km` (texto decimal de um inteiro não negativo), `vendor_name` e `notes`. O comprovante usa a ação multipart já existente e conserva sua chave na fila do aparelho.
+
+Com o módulo `vehicles` e uma viatura escolhida, o gasto gera na mesma transação uma ordem corretiva já concluída com origem no relatório de despesas. O custo de Frota vem do item do RDV, inclusive enquanto o relatório aguarda aprovação. A revisão e a conta a pagar da ordem de Frota excluem essa origem.
+
+O Financeiro consulta `GET /api/v1/expense-reports?view=field`, com `category=fuel|maintenance`, `yard_id`, `limit`, `offset` e `order=asc|desc` opcionais. O detalhe de manutenção pode consultar um gasto do mesmo alcance informando `maintenance_order_id`. Exige `expense_report:read`. A situação é a do relatório. O alcance por pátio segue o pátio da OS vinculada. Despesa sem OS fica restrita a quem alcança a organização inteira. O mesmo alcance rege downloads de comprovante por terceiros. O comprovante sai pela rota autenticada abaixo.
+
 ### POST /api/v1/expense-reports/:reportId/items/:itemId/receipt (B-RDV-COMPROVANTE)
 
 - Permissao: `expense_receipt:attach` (o `field_technician` ganha SÓ aqui); o ator anexa apenas no PRÓPRIO relatório (dono diferente responde 404, nunca 403 — não revela existência).
@@ -191,6 +197,9 @@ Request:
 Tipos implementados:
 
 - `checklist.item_answer`: payload com `run_id`, `component_id`, `value` e `metadata?`.
+  - A fila pode enviar `expected_version` com a data retornada em `updatedAt` para aquela resposta, ou `null` se ela ainda não existir. Uma versão diferente da atual retorna `checklist_answer_conflict`.
+  - Na coleta, o servidor guarda o resultado e a impressão da ação por organização, usuário e `client_action_id`. Repetir a ação devolve o resultado salvo sem escrever de novo. A mesma chave com conteúdo diferente gera conflito. Para KM e combustível, uma ação antiga sem recibo e sem versão que encontre uma leitura mais nova também gera conflito, com a leitura local e a atual para conferência.
+  - Na coleta, campos de hodômetro ou nível de combustível presentes no modelo usam seu `component_id` habitual. Se estiverem ausentes, o app usa `collection-odometer` (inteiro em km) e `collection-fuel-level` (`empty`, `quarter`, `half`, `three_quarters` ou `full`). Valor `null` limpa a leitura. A fila usa o mesmo tipo de ação e o mesmo `client_action_id` ao reenviar. A recepção pode sugerir o km da coleta concluída se a vistoria de pátio não tiver km. O nível continua na vistoria em faixas.
 - `checklist.item_note`: payload com `run_id`, `component_id`, `note`, `value?` e `metadata?`; a nota e gravada em `metadata.note` da resposta do componente, preservando o valor existente quando houver.
 - `checklist.complete`: payload com `run_id`, `has_divergence?` e `observation?`.
 

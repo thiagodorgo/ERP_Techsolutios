@@ -435,15 +435,13 @@ async function withRoot(tree: unknown, run: (mounted: Mounted) => Promise<void>)
 const withApp = (initialPath: string, run: (mounted: Mounted) => Promise<void>) =>
   withRoot(h(MemoryRouter, { initialEntries: [initialPath] }, h(App), h(LocationProbe)), run);
 
-type Appearance = "A" | "B" | "C";
-
-function Harness({ appearance }: { readonly appearance: Appearance }) {
-  const model = useChangePasswordForm(EMAIL, appearance);
-  return h(ChangePasswordView, { appearance, model });
+function Harness() {
+  const model = useChangePasswordForm(EMAIL);
+  return h(ChangePasswordView, { model });
 }
 
-const withView = (appearance: Appearance, run: (mounted: Mounted) => Promise<void>) =>
-  withRoot(h(MemoryRouter, { initialEntries: ["/change-password"] }, h(AuthProvider, null, h(Harness, { appearance })), h(LocationProbe)), run);
+const withView = (run: (mounted: Mounted) => Promise<void>) =>
+  withRoot(h(MemoryRouter, { initialEntries: ["/change-password"] }, h(AuthProvider, null, h(Harness)), h(LocationProbe)), run);
 
 function propsOf(el: MiniElement): Record<string, unknown> {
   const key = Object.keys(el).find((candidate) => candidate.startsWith("__reactProps$"));
@@ -491,10 +489,9 @@ async function click(button: MiniElement | undefined) {
   await settle();
 }
 
-/** Preenche e envia; na C, passa antes pela etapa 1 ("Continuar"). */
-async function fillAndSubmit(root: MiniNode, appearance: Appearance, values: { current: string; next: string; confirm: string }) {
+/** Preenche os três campos e envia. */
+async function fillAndSubmit(root: MiniNode, values: { current: string; next: string; confirm: string }) {
   await typeInto(byName(root, "current"), values.current);
-  if (appearance === "C") await submit(root);
   await typeInto(byName(root, "next"), values.next);
   await typeInto(byName(root, "confirm"), values.confirm);
   await submit(root);

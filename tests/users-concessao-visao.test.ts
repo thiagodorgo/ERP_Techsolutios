@@ -286,7 +286,7 @@ test("T-ULTIMO-PAPEL — alvo só com organization_view (o admin tira os outros 
   await withApi(async ({ baseUrl, seed, core }) => {
     const admin = como(seed.tenantA, seed.adminA, "tenant_admin");
     assert.equal((await requestJson(baseUrl, caminho(seed.alvo.id), { method: "PUT", headers: admin })).status, 200);
-    const patch = await requestJson(baseUrl, `/api/v1/users/${seed.alvo.id}`, { method: "PATCH", headers: admin, body: { roles: [ORG_VIEW] } });
+    const patch = await requestJson(baseUrl, `/api/v1/users/${seed.alvo.id}`, { method: "PATCH", headers: admin, body: { roles: [ORG_VIEW], expected_roles: ["support", "field_technician", ORG_VIEW] } });
 
     assert.equal(patch.status, 200, JSON.stringify(patch.body));
 
@@ -358,7 +358,7 @@ test("T-AUDITA — o evento: ator = quem concedeu, alvo, antes/depois ordenados,
 test("T-SO-ROTA-ESTREITA — nem o administrador dá a visão pela lista de perfis (PATCH e POST → 403); manter quem já tem segue valendo", async () => {
   await withApi(async ({ baseUrl, seed, core }) => {
     const admin = como(seed.tenantA, seed.adminA, "tenant_admin");
-    const patch = (roles: string[]) => requestJson(baseUrl, `/api/v1/users/${seed.alvo.id}`, { method: "PATCH", headers: admin, body: { name: "Nome novo", roles } });
+    const patch = (roles: string[]) => requestJson(baseUrl, `/api/v1/users/${seed.alvo.id}`, { method: "PATCH", headers: admin, body: { name: "Nome novo", roles, expected_roles: papeisDe(core, seed.tenantA, seed.alvo.id) } });
 
     const dar = await patch(["support", "field_technician", ORG_VIEW]);
     assert.equal(dar.status, 403, JSON.stringify(dar.body));

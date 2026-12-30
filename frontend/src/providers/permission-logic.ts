@@ -1,4 +1,3 @@
-import { isPlatformAdmin } from "../navigation/types";
 import type { UserRole } from "../modules/auth/types";
 
 // B-TELAS-PERMISSAO-POR-USUARIO-b — a decisão pura de permissão, separada do hook para ser testável sem
@@ -6,7 +5,7 @@ import type { UserRole } from "../modules/auth/types";
 // atalho, busca, abas, botões e rotas:
 //   · chave `screen:*` decide SÓ pelo conjunto efetivo vindo do menu (`allowedScreenPermissions`), já com
 //     `deny` aplicado e a derivação por módulo+ação — SEM bypass de administrador de plataforma;
-//   · chave de ação continua como sempre (pertence ao papel OU é administrador de plataforma).
+//   · chave de ação precisa estar no conjunto efetivo da sessão, como no servidor.
 
 export type PermissionDecisionInput = {
   readonly roles: readonly UserRole[];
@@ -16,7 +15,7 @@ export type PermissionDecisionInput = {
 
 export function canPermission(permission: string, input: PermissionDecisionInput): boolean {
   if (permission.startsWith("screen:")) return input.allowedScreenPermissions.has(permission);
-  return input.permissions.includes(permission) || isPlatformAdmin({ roles: [...input.roles], permissions: [...input.permissions] });
+  return input.permissions.includes(permission);
 }
 
 export function hasAnyPermission(requiredPermissions: readonly string[], input: PermissionDecisionInput): boolean {

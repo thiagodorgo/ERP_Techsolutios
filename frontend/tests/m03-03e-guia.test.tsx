@@ -438,7 +438,9 @@ test("T-E12 simular retirada: a data vai ao servidor, limpar restaura, resposta 
   const view = await mountGuia(PROJECT);
   try {
     await release(isStatement, json(200, statementBody()));
-    assert.ok(dateInput(view.container), "com a permissão o controle aparece");
+    assert.equal(dateInput(view.container), undefined, "o filtro começa fechado");
+    await click(buttonByText(view.container, "Filtrar"));
+    assert.ok(dateInput(view.container), "com a permissão o controle aparece ao abrir o filtro");
 
     await pickDate(view.container, "2026-12-20");
     await pickDate(view.container, "2026-12-25");
@@ -448,6 +450,7 @@ test("T-E12 simular retirada: a data vai ao servidor, limpar restaura, resposta 
     // A resposta da data nova chega primeiro; a da data velha chega depois e é descartada.
     await release((url) => asOfOf(url) === "2026-12-25", json(200, statementBody({
       asOfSource: "requested", projectedTotal: "150.00", projectedBalance: "143.00",
+      projectedSubtotals: [{ kind: "DAILY", kindLabel: "Diária", total: "150.00" }],
       projectedLines: [{ periodSeq: 9, refDate: "2026-12-25", quantity: "1.00", unitAmount: "50.00", totalAmount: "50.00" }],
     })));
     await release((url) => asOfOf(url) === "2026-12-20", json(200, statementBody({
@@ -457,6 +460,7 @@ test("T-E12 simular retirada: a data vai ao servidor, limpar restaura, resposta 
     let screen = text(view.container);
     assert.match(screen, /Total simulado: R\$\s*150,00/);
     assert.match(screen, /Saldo simulado: R\$\s*143,00/);
+    assert.match(screen, /Subtotal simulado · Diária: R\$\s*150,00/);
     assert.doesNotMatch(screen, /777,77/, "a resposta velha não pinta a tela");
 
     await pickDate(view.container, "2027-01-10");
@@ -614,11 +618,11 @@ test("T-45 guarda: a pasta charges não calcula dinheiro", () => {
 test("P-GUIA-VALOR-CORTADO: Unitário e Total têm largura para o dinheiro e a lista rola em vez de encolher", async () => {
   const view = await mount(h(GuiaDebitos, { statement: adaptStatement({ data: fixture() }), loading: false, error: null, denied: false, canCreate: false, onRetry: noop, onLaunch: noop }));
   try {
-    const wrap = elements(view.container, (el) => el.getAttribute("class") === "m03-guia-debitos__rolagem")[0];
+    const wrap = elements(view.container, (el) => (el.getAttribute("class") ?? "").split(/\s+/).includes("m03-guia-debitos__rolagem"))[0];
     assert.ok(wrap, "a lista fica dentro da área que rola");
     const heads = elements(wrap, (el) => el.localName === "th");
     const cols = elements(wrap, (el) => el.localName === "col");
-    for (const [index, name] of [[7, "Unitário"], [8, "Total"]] as const) {
+    for (const [index, name] of [[3, "Unitário"], [4, "Total"]] as const) {
       assert.equal(text(heads[index]!), name, "a regra de CSS conta com esta posição");
       const width = Number((propsOf(cols[index]!).style as { width?: unknown } | undefined)?.width);
       assert.ok(width >= 113, `${name}: ${width}`);
@@ -629,6 +633,7 @@ test("P-GUIA-VALOR-CORTADO: Unitário e Total têm largura para o dinheiro e a l
   const css = readFileSync(new URL("../src/styles/app.css", import.meta.url), "utf8").replace(/\r\n/g, "\n");
   assert.match(css, /\.m03-guia-debitos__rolagem \{[^}]*overflow-x: auto;/);
   assert.match(css, /\.m03-guia-debitos__rolagem > \.pat-ab-table \{\n  min-width: 1000px;/);
+  assert.match(css, /\.m03-guia-debitos__rolagem--compacta > \.pat-ab-table \{\n  min-width: 617px;/);
 });
 
 test("T-Y5-L14 conserva o estado canônico da remoção na guia", () => {

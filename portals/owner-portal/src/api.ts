@@ -108,6 +108,109 @@ function authHeader(session: string): Record<string, string> {
   return { authorization: `Bearer ${session}` };
 }
 
+export type PaymentMethod = "pix" | "credit_card";
+
+type PaymentAmounts = {
+  readonly yardAmountLabel: string;
+  readonly platformFeeLabel: string;
+  readonly providerFeeLabel: string;
+  readonly totalPayableLabel: string;
+};
+
+export type PaymentProjection = {
+  readonly asOf: string;
+  readonly items: readonly { label: string; quantity: number; subtotalLabel: string }[];
+  readonly yardAmountLabel: string;
+  readonly methods: Readonly<Record<PaymentMethod, PaymentAmounts | null>>;
+};
+
+export type PaymentIntent = PaymentAmounts & {
+  readonly method: PaymentMethod;
+  readonly status: string;
+  readonly expiresAt: string;
+  readonly pixCopyPaste?: string;
+  readonly checkoutAvailable: boolean;
+  readonly paidAmountLabel?: string;
+  readonly paidAt?: string;
+};
+
+type PaymentFailure = "missing" | "session_invalid" | "rate_limited" | "conflict" | "unavailable" | "offline" | "checkout_window_blocked" | "error";
+export type PaymentOutcome<T> = { readonly kind: "ok"; readonly data: T } | { readonly kind: PaymentFailure };
+
+const PAYMENT_FAILURES: Readonly<Partial<Record<number, PaymentFailure>>> = {
+  401: "session_invalid", 404: "missing", 409: "conflict", 422: "unavailable", 429: "rate_limited",
+};
+
+async function requestPayment<T>(
+  path: string, session: string | undefined, signal: AbortSignal, body?: object,
+  read?: (response: Response) => T,
+): Promise<PaymentOutcome<T>> {
+  try {
+    const response = await fetch(`/portal/v1/owner/${path}`, {
+      method: body ? "POST" : "GET",
+      headers: { ...(session ? authHeader(session) : {}), ...(body ? { "content-type": "application/json" } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+    });
+    if (!response.ok) return { kind: PAYMENT_FAILURES[response.status] ?? "error" };
+    if (read) return { kind: "ok", data: read(response) };
+    return { kind: "ok", data: (await response.json()).data as T };
+  } catch {
+    return { kind: navigator.onLine === false ? "offline" : "error" };
+  }
+}
+
+export function fetchPaymentProjection(session: string, signal: AbortSignal) {
+  const date = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", dateStyle: "short" }).format(new Date());
+  return requestPayment<PaymentProjection>(`payment-projection?${new URLSearchParams({ asOf: date })}`, session, signal);
+}
+
+export function fetchPaymentIntent(session: string, signal: AbortSignal) {
+  return requestPayment<PaymentIntent>("payment-intent", session, signal);
+}
+
+export function submitPaymentIntent(session: string, method: PaymentMethod, clientActionId: string, signal: AbortSignal) {
+  return requestPayment<PaymentIntent>("payment-intent", session, signal, { method, client_action_id: clientActionId });
+}
+
+export async function followPaymentCheckout(session: string, signal: AbortSignal): Promise<PaymentOutcome<void>> {
+  if (signal.aborted) return { kind: "error" };
+  const checkout = window.open("about:blank", "_blank");
+  if (!checkout) return { kind: "checkout_window_blocked" };
+  checkout.opener = null;
+  const result = await requestPayment("payment-intent/checkout-handoff", session, signal, {},
+    response => response.headers.get("X-Owner-Checkout-Passage"));
+  try {
+    if (checkout.closed || checkout.location.href !== "about:blank") return { kind: "error" };
+    if (signal.aborted || result.kind !== "ok" || !result.data) {
+      checkout.close();
+      return result.kind === "ok" ? { kind: "error" } : result;
+    }
+    const page = checkout.document;
+    const form = page.createElement("form");
+    form.method = "POST";
+    form.action = new URL("/portal/v1/owner/payment-intent/checkout", window.location.origin).href;
+    for (const [name, value] of Object.entries({ passage: result.data, session })) {
+      const input = page.createElement("input");
+      input.type = "hidden";
+      input.name = name;
+      input.value = value;
+      form.appendChild(input);
+    }
+    page.body.appendChild(form);
+    try { form.submit(); } finally { form.remove(); }
+  } catch {
+    return { kind: "error" };
+  }
+  return { kind: "ok", data: undefined };
+}
+
+export function exchangePaymentLink(code: string, signal: AbortSignal) {
+  return requestPayment<{ session: string }>("qr-session", undefined, signal, { code });
+}
+
 export async function fetchDossier(session: string): Promise<DossierOutcome> {
   try {
     const response = await fetch("/portal/v1/owner/dossier", { method: "GET", headers: authHeader(session) });

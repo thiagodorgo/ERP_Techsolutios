@@ -27,9 +27,11 @@ export function ChecklistRuntimeRenderer({
   comparison,
   comparisonLoading,
   validationErrors,
+  recipientName,
   saving,
   completed,
   readOnly,
+  viewOnly,
   onAnswerChange,
   onSave,
   onAttachmentUploaded,
@@ -46,11 +48,13 @@ export function ChecklistRuntimeRenderer({
   readonly markers: readonly ChecklistMarker[];
   readonly comparison?: ChecklistRunComparison | null;
   readonly comparisonLoading?: boolean;
+  readonly recipientName?: string | null;
   readonly validationErrors?: readonly ChecklistRuntimeValidationError[];
   readonly saving?: boolean;
   readonly completed?: boolean;
   /** Só consulta: sem botão de ação. */
   readonly readOnly?: boolean;
+  readonly viewOnly?: boolean;
   readonly onAnswerChange: (componentId: string, value: unknown) => void;
   readonly onSave: () => Promise<unknown>;
   readonly onAttachmentUploaded: (attachment: ChecklistAttachment) => void;
@@ -89,10 +93,12 @@ export function ChecklistRuntimeRenderer({
           allAttachments={attachments}
           markers={markers.filter((marker) => marker.componentId === component.id)}
           runStatus={run?.status}
+          recipientName={recipientName}
           comparison={comparison}
           comparisonLoading={comparisonLoading}
           validationError={validationErrorByComponent.get(component.id)}
-          disabled={completed}
+          disabled={readOnly || completed || viewOnly}
+          viewOnly={viewOnly}
           onChange={(value) => onAnswerChange(component.id, value)}
           onAttachmentUploaded={onAttachmentUploaded}
           onAddMarker={onAddMarker}
@@ -101,7 +107,7 @@ export function ChecklistRuntimeRenderer({
           onAcknowledgeRun={onAcknowledgeRun}
         />
       ))}
-      {readOnly ? null : (
+      {readOnly || (run?.role === "custody_exit" && run.relatedEntityType === "impound_process") ? null : (
         <div className="checklist-runtime-actions">
           <Button type="button" variant="secondary" onClick={onSave} disabled={saving || completed || !run}>
             <Save size={16} />

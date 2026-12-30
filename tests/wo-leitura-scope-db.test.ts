@@ -349,7 +349,7 @@ if (!connectionString) {
       });
 
       await t.test("D-CONCEDE · (ii) tenant_admin concede field_dispatcher via PATCH /users/:id; mesmo token de S passa a ler 200 e painel da org", async () => {
-        const patch = await http("PATCH", `/api/v1/users/${u.S}`, G, { roles: ["support", "field_technician", "field_dispatcher"] });
+        const patch = await http("PATCH", `/api/v1/users/${u.S}`, G, { roles: ["support", "field_technician", "field_dispatcher"], expected_roles: ["support", "field_technician"] });
         assert.equal(patch.s, 200, `PATCH (ii): ${patch.text}`);
         const det = await http("GET", `/api/v1/work-orders/${s.osX}`, h(u.S));
         assert.equal(det.s, 200, `D-CONCEDE (ii) det: ${det.text}`);
@@ -360,7 +360,7 @@ if (!connectionString) {
       });
 
       await t.test("D-CONCEDE · (iii) tenant_admin retira field_dispatcher via PATCH /users/:id; S volta ao 404 e a total = 0", async () => {
-        const patch = await http("PATCH", `/api/v1/users/${u.S}`, G, { roles: ["support", "field_technician"] });
+        const patch = await http("PATCH", `/api/v1/users/${u.S}`, G, { roles: ["support", "field_technician"], expected_roles: ["support", "field_technician", "field_dispatcher"] });
         assert.equal(patch.s, 200, `PATCH (iii): ${patch.text}`);
         const det = await http("GET", `/api/v1/work-orders/${s.osX}`, h(u.S));
         assert.equal(det.k, rInexS.k, `D-CONCEDE (iii) det: ${det.k}`);
@@ -390,7 +390,7 @@ if (!connectionString) {
       });
 
       await t.test("D-CONCEDE · (v) acrescentar auditor via PATCH /users/:id (200) não alarga S: segue no 404 do inexistente e painel com total = 0 (Emenda 3.2)", async () => {
-        const patch = await http("PATCH", `/api/v1/users/${u.S}`, G, { roles: ["support", "field_technician", "auditor"] });
+        const patch = await http("PATCH", `/api/v1/users/${u.S}`, G, { roles: ["support", "field_technician", "auditor"], expected_roles: ["support", "field_technician"] });
         assert.equal(patch.s, 200, `PATCH (v): ${patch.text}`);
         try {
           const det = await http("GET", `/api/v1/work-orders/${s.osX}`, h(u.S));
@@ -399,7 +399,7 @@ if (!connectionString) {
           assert.equal(painel.s, 200, `D-CONCEDE (v) painel: ${painel.text}`);
           assert.equal(painel.j?.data?.workOrders?.total, 0, "D-CONCEDE (v): auditor alargou o painel de S");
         } finally {
-          const rest = await http("PATCH", `/api/v1/users/${u.S}`, G, { roles: ["support", "field_technician"] });
+          const rest = await http("PATCH", `/api/v1/users/${u.S}`, G, { roles: ["support", "field_technician"], expected_roles: ["support", "field_technician", "auditor"] });
           assert.equal(rest.s, 200);
         }
       });

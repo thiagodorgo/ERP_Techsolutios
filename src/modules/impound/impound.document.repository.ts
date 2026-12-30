@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
+import type { ProcessDocumentPrint } from "../parties/process-document.types.js";
+import { isExitDocumentType } from "../parties/process-document.validators.js";
 import type { ChecklistRepository, RepositoryRunDetails } from "../checklists/checklist.repository.js";
 import { parseChecklistSignatureAnswer } from "../checklists/checklist.signature.js";
 import { evaluateYardExitProof, latestAcknowledgementOf, proofInputFromRunDetails, type YardExitProofRelease } from "../checklists/yard-exit-proof.js";
 import { AUCTION_RELEASE_TERM_TITLE, ImpoundDocumentError, assertSafeDocumentPayload, type ExitInspectionSnapshot } from "./impound.document.types.js";
 
 import {
-  ENTRY_INSPECTION_LOGO_RETENTION,
   EXIT_DOCUMENT_LOGO_RETENTION,
   type BranchDocumentLogoRetention,
 } from "../attachments/attachment.repository.js";
@@ -36,6 +37,7 @@ import {
   buildAuctionReleaseSnapshot,
   MEMORY_DEFAULT_COMMITMENT_DAY,
   MEMORY_DEFAULT_RELEASE_DAY,
+  readAuctionReleaseAuthorization,
 } from "./impound.document-auction-term.js";
 
 export interface ImpoundDocumentRepository {
@@ -310,6 +312,7 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     const actLogs: CreateDocumentActAuditInput[] = [];
     let commitInspection: (() => void) | undefined;
     let commitLogo: (() => boolean) | undefined;
+    let commitEntryMedia: (() => boolean) | undefined;
     const stageLogo = async (tenantId: string, branchId: string, attachmentId: string, key: BranchDocumentLogoRetention) => {
       const { getMemoryAttachmentRepositoryForTests } = await import("../attachments/attachment.service.js");
       const attachments = getMemoryAttachmentRepositoryForTests();
@@ -332,6 +335,27 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     };
     const result = await work({
       assertEntryScope,
+      readEntryDocumentImage: async (document, slot) => {
+        const [
+          { readEntryDocumentImage }, { getMemoryImpoundRepositoryForTests },
+          { getMemoryAttachmentRepositoryForTests }, { getMemoryChecklistRepositoryForTests },
+          { getMemoryImpoundChecklistLinkRepositoryForTests },
+        ] = await Promise.all([
+          import("./impound.document-entry-image.js"), import("./impound.service.js"),
+          import("../attachments/attachment.service.js"), import("../checklists/checklist.service.js"),
+          import("./impound.checklist-link.service.js"),
+        ]);
+        return readEntryDocumentImage(document, slot, {
+          attachments: getMemoryAttachmentRepositoryForTests(), inspectionPhotos: getMemoryImpoundRepositoryForTests(),
+          checklists: getMemoryChecklistRepositoryForTests(), links: getMemoryImpoundChecklistLinkRepositoryForTests(),
+        });
+      },
+      findStandaloneTransportPrint: async (tenantId, processId, printId) => {
+        const print = this.prints.find((row) => row.tenantId === tenantId && row.processId === processId &&
+          row.id === printId && row.documentType === "TRANSPORT_AUTHORIZATION" && row.partyId === null);
+        return print && this.rows.find((row) => row.id === print.versionedDocumentId &&
+          row.tenantId === tenantId && row.processId === processId);
+      },
       findLatestByDocumentId: (tenantId, processId, documentId) => this.findLatestByDocumentId(tenantId, processId, documentId),
       findByDocumentIdAndVersion: (tenantId, processId, documentId, version) => this.findByDocumentIdAndVersion(tenantId, processId, documentId, version),
       findRepairPresentationSubject: (tenantId, processId, presentationId) => this.findRepairPresentationSubject(tenantId, processId, presentationId),
@@ -358,7 +382,21 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
             : undefined;
         const snapshot = await snapshotExitInspection(processId, source, releaseProof, checklists,
           (rootId) => linked.some(({ id, role }) => id === rootId && role === "custody_exit"));
-        return { ...snapshot, issuerDisplayLabel: coreSaasService.getUserForTenant(userId, tenantId).name };
+        const [{ buildExitInspectionPrint }, { getMemoryYardRepositoryForTests }, { getMemoryBranchRepositoryForTests },
+          { getMemoryImpoundRepositoryForTests }] = await Promise.all([
+          import("./impound.document-exit-inspection-print.js"), import("../yard/yard.service.js"),
+          import("../branches/branch.service.js"), import("./impound.service.js"),
+        ]);
+        const impound = getMemoryImpoundRepositoryForTests();
+        const process = await impound.findProcessById(tenantId, processId);
+        if (!process || !source) throw new Error("Exit inspection source disappeared during issuance.");
+        const print = await buildExitInspectionPrint(process, source, {
+          yards: getMemoryYardRepositoryForTests(), branches: getMemoryBranchRepositoryForTests(), checklists,
+          readPlatform: async (tenantId, processId) => (await impound.getOperationalProfile(tenantId, processId))?.removalPlatformType,
+          retainLogo: (tenantId, branchId, attachmentId) =>
+            stageLogo(tenantId, branchId, attachmentId, EXIT_DOCUMENT_LOGO_RETENTION.EXIT_INSPECTION_TERM),
+        });
+        return { ...snapshot, issuerDisplayLabel: coreSaasService.getUserForTenant(userId, tenantId).name, documentFields: { ...snapshot.documentFields, print } };
       },
       resolveEntryInspection: async (actor, processId) => {
         await assertEntryScope(actor, processId);
@@ -383,8 +421,10 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
           yards: getMemoryYardRepositoryForTests(), branches: getMemoryBranchRepositoryForTests(),
           checklistLinks: getMemoryImpoundChecklistLinkRepositoryForTests(),
           checklists: getMemoryChecklistRepositoryForTests(), attachments,
-          retainLogo: (tenantId, branchId, attachmentId) =>
-            stageLogo(tenantId, branchId, attachmentId, ENTRY_INSPECTION_LOGO_RETENTION),
+          retainImages: async (tenantId, references) => {
+            commitEntryMedia = () => attachments.markRetainedForEntryInspection(tenantId, references);
+            return true;
+          },
         });
         commitInspection = prepared.commit;
         return { version: prepared.version, issuerDisplayLabel, print };
@@ -394,7 +434,7 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
           import("../parties/process-document.service.js"), import("./impound.service.js"),
         ]);
         const service = createMemoryProcessDocumentService();
-        const fields = documentType === "TRANSPORT_AUTHORIZATION"
+        const fields = documentType === "TRANSPORT_AUTHORIZATION" && partyId !== null
           ? await service.resolveTransportAuthorization(actor, processId, partyId)
           : await service.issue(actor, processId, documentType, {}, (tenantId, branchId, attachmentId) =>
             stageLogo(tenantId, branchId, attachmentId, EXIT_DOCUMENT_LOGO_RETENTION[documentType]));
@@ -412,7 +452,15 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
         documents.push(row);
         return row;
       },
-      createPrint: async (input) => { const row = createPrintRecord(input); prints.push(row); return row; },
+      createPrint: async (input) => {
+        const row = createPrintRecord(input);
+        const last = prints.at(-1) ?? this.prints.at(-1);
+        const record = last && row.printedAt <= last.printedAt
+          ? { ...row, printedAt: new Date(last.printedAt.getTime() + 1) }
+          : row;
+        prints.push(record);
+        return record;
+      },
       createPersonalDataAccessLog: async (input) => { logs.push(input); },
       findCommitmentWinnerParty: (tenantId, processId, soldRound) => this.findCommitmentWinnerParty(tenantId, processId, soldRound),
       createActAuditLog: async (input) => { actLogs.push(input); },
@@ -427,8 +475,11 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     });
     if (commitLogo && !commitLogo()) {
       const { ImpoundDocumentError } = await import("./impound.document.types.js");
-      const reason = commitInspection ? "inspection_logo_changed" : "exit_document_logo_changed";
-      throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", reason, "O logo da filial mudou durante a emissão.");
+      throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "exit_document_logo_changed", "O logo da filial mudou durante a emissão.");
+    }
+    if (commitEntryMedia && !commitEntryMedia()) {
+      throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "entry_term_media_changed",
+        "Uma imagem da vistoria mudou durante a emissão. Releia os dados e tente de novo.");
     }
     commitInspection?.();
     this.rows.push(...documents);
@@ -436,6 +487,32 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     this.dataAccessLogs.push(...logs);
     this.actAuditLogs.push(...actLogs);
     return result;
+  }
+
+  listExitTermPrints(tenantId: string, processId: string): readonly ProcessDocumentPrint[] {
+    const versions = new Map(this.rows
+      .filter((row) => row.tenantId === tenantId && row.processId === processId)
+      .map((row) => [row.id, row]));
+    return this.prints.flatMap((print) => {
+      const { documentType } = print;
+      if (print.tenantId !== tenantId || print.processId !== processId || !isExitDocumentType(documentType)) return [];
+      const version = versions.get(print.versionedDocumentId);
+      if (!version || version.documentType !== documentType) return [];
+      return [{
+        id: print.id,
+        tenantId,
+        processId,
+        documentType,
+        partyId: print.partyId,
+        partyRole: null,
+        partyRoleId: null,
+        withPersonalData: print.withPersonalData,
+        printedBy: print.printedBy,
+        printedAt: print.printedAt,
+        versionedDocumentId: print.versionedDocumentId,
+        term: { documentId: version.documentId, version: version.version },
+      }];
+    });
   }
 
   countDocumentVersionsForTests(): number {
@@ -488,17 +565,27 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
     this.registerAuctionReleaseActForTests(tenantId, processId, act);
   }
 
-  // B-LEG-M06-06 (G1) — espelho em memória do createAuctionReleaseTermAtPickup do Prisma: o registro da
-  // retirada cria a V1 do termo de liberação com o retrato do dia (issuedAt = instante do ato), ancora o ato
-  // para a impressão e grava a trilha de ato com ids opacos. O modo memória é o padrão de desenvolvimento:
-  // sem este passo a retirada devolve created=true e a impressão morre em pickup_not_recorded.
-  async createAuctionReleaseTermAtPickup(tenantId: string, processId: string, actorId: string, act: AuctionReleaseAct): Promise<void> {
+  buildReleasePayloadAtPickup(
+    tenantId: string,
+    processId: string,
+    act: AuctionReleaseAct,
+    authorization: { readonly partySnapshot: unknown; readonly transport: unknown },
+  ): DocumentPayload {
     const day = this.auctionTermDayData.get(`${tenantId}:${processId}`)?.release ?? MEMORY_DEFAULT_RELEASE_DAY;
-    const payload = assertSafeDocumentPayload({
+    return assertSafeDocumentPayload({
       roundNumber: act.roundNumber,
       sourceAct: { kind: "AUCTION_PICKUP", id: act.pickupId },
-      snapshot: buildAuctionReleaseSnapshot(day, act.pickedUpAt),
+      snapshot: buildAuctionReleaseSnapshot({
+        ...day,
+        ...readAuctionReleaseAuthorization(authorization.partySnapshot, authorization.transport),
+      }, act.pickedUpAt),
     });
+  }
+
+  // Recebe o retrato validado antes da transição de custódia.
+  createAuctionReleaseTermAtPickup(
+    tenantId: string, processId: string, actorId: string, act: AuctionReleaseAct, payload: DocumentPayload,
+  ): void {
     const row: ImpoundProcessDocument = {
       id: randomUUID(), tenantId, documentId: randomUUID(), processId,
       documentType: "AUCTION_RELEASE_TERM", title: AUCTION_RELEASE_TERM_TITLE, version: 1, reason: undefined,

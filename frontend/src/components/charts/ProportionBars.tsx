@@ -8,6 +8,7 @@
 export type ProportionBarItem = {
   readonly key: string;
   readonly label: string;
+  readonly hint?: string;
   /** Geometria; `null` = sem valor (barra vazia, nunca zero inventado). O tamanho usa o valor absoluto. */
   readonly value: number | null;
   /** O valor exibido, já formatado pela tela (o literal do servidor). */
@@ -38,7 +39,12 @@ export function ProportionBars({ items, ariaLabel, pressedKey = null, onSelect, 
     <>
       <span className="ui-proportion-bars__label">
         <span className="ui-proportion-bars__dot" style={{ background: item.color }} aria-hidden="true" />
-        <span className="ui-proportion-bars__text">{item.label}</span>
+        {item.hint ? (
+          <span className="ui-proportion-bars__description">
+            <span>{item.label}</span>
+            <small>{item.hint}</small>
+          </span>
+        ) : <span className="ui-proportion-bars__text">{item.label}</span>}
       </span>
       <span className="ui-proportion-bars__track" aria-hidden="true">
         <span className="ui-proportion-bars__fill" style={{ width: widthOf(item.value, peak), background: item.color }} />

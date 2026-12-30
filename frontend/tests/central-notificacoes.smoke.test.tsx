@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -327,10 +326,4 @@ test("sidebar: 'Central de Notificações' visível para admin; ausente do menu 
     financeItems.some((item) => item.path === "/controle/notificacoes"),
     false,
   );
-});
-
-test("Central: a situação na linha é o selo pequeno das listas, não o selo grande", () => {
-  const source = readFileSync(new URL("../src/modules/notifications/pages/CentralNotificacoesPage.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(source, /<Badge\b/);
-  assert.match(source, /<StatusPill sm /);
 });

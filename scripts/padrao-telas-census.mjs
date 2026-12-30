@@ -138,6 +138,10 @@ const CONTRATOS_COMPARTILHADOS = new Map([
   ["frontend/src/modules/patios/release/release.adapter.ts", new Map([
     ["../../../../../src/modules/release/release-document-requirements", "src/modules/release/release-document-requirements.ts"],
   ])],
+  // Regra pura do local do pedido, a mesma do servidor.
+  ["frontend/src/modules/patios/requests/requests.adapter.ts", new Map([
+    ["../../../../../src/modules/authority/authority-removal-text", "src/modules/authority/authority-removal-text.ts"],
+  ])],
   ["src/modules/release/release-document-requirements.ts", new Map([
     ["../jurisdiction/jurisdiction.defaults.js", "src/modules/jurisdiction/jurisdiction.defaults.ts"],
   ])],

@@ -104,6 +104,7 @@ test("T-15/T-19/T-20 createApp: recorte da fonte aprovada, ensaio sem escrita e 
   const archived: string[] = [];
   const fiscalYards: unknown[] = [];
   let allowWrites = false;
+  let replayRefusal: string | undefined;
   function markWrite(counter: keyof typeof writes) {
     writes[counter]++;
     assert.ok(allowWrites, "ensaio e recusas não escrevem");
@@ -112,6 +113,7 @@ test("T-15/T-19/T-20 createApp: recorte da fonte aprovada, ensaio sem escrita e 
     async listTenantBranches(org, ids) {
       assert.equal(org, tenantId);
       assert.deepEqual(ids, [branchId]);
+      if (replayRefusal) throw new Error(replayRefusal);
       return [{ id: branchId, kind: "FILIAL", status: "active" }];
     },
     async readLegacyImportBranchBinding() { return null; },
@@ -313,7 +315,10 @@ test("T-15/T-19/T-20 createApp: recorte da fonte aprovada, ensaio sem escrita e 
     body: { data: {
       dryRun: true, targetYardLegacyId: "7", tables: [{
         sourceTable: "patios", sourceCount: 1, wouldCreateCount: 0, holdCount: 1,
-        holds: [{ sourceTable: "patios", sourceKey: "7", field: "yard_group_id" }],
+        holds: [{
+          sourceTable: "patios", sourceKey: "7", field: "yard_group_id",
+          fields: ["yard_group_id", "financial_account_id", "city_ibge_code", "zip_code", "timezone"],
+        }],
       }],
     } },
   });
@@ -322,6 +327,18 @@ test("T-15/T-19/T-20 createApp: recorte da fonte aprovada, ensaio sem escrita e 
   assert.deepEqual(await post({ roles: ["platform_admin"] }), preview);
   assert.deepEqual(writes, { batches: 0, archive: 0, maps: 0, holds: 0, leases: 0 });
   assert.deepEqual(archived, []);
+
+  permissions = ["legacy_import:run"];
+  for (const reason of ["legacy_user_cutover_replay_divergence", "legacy_user_cutover_replay_unverifiable"]) {
+    replayRefusal = reason;
+    for (const dryRun of [true, false]) {
+      const refused = await post({ dryRun });
+      assert.equal(refused.status, 409, reason);
+      assert.equal(refused.body.error.reason, reason);
+    }
+  }
+  replayRefusal = undefined;
+  assert.deepEqual(writes, { batches: 0, archive: 0, maps: 0, holds: 0, leases: 0 });
 
   allowWrites = true;
   permissions = ["legacy_import:run"];

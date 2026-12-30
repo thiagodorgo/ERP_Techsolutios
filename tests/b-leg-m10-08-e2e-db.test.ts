@@ -8,7 +8,7 @@ import { requestJson } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 import {
-  COMPLETO, desmontarMundoTriagem, linhasDa, montarMundoTriagem, noConsole,
+  aceitarRevisado, COMPLETO, desmontarMundoTriagem, linhasDa, montarMundoTriagem, noConsole,
   noPortal, novaCredencial, pedir, pessoa,
 } from "./helpers/triagem-mundo.js";
 import { JPEG_BYTES } from "./helpers/upload-fixtures.js";
@@ -42,7 +42,7 @@ test("M10-08 08c DB: chamado a custódia fecha uma única cadeia após queda e r
   assert.equal((await pedir(m, credential, { ...COMPLETO, plate })).status, 200);
   const requests = await linhasDa(m, credential);
   assert.equal(requests.length, 1);
-  assert.equal((await noConsole(m, m.gestor, "POST", `/${requests[0].id}/receive`)).status, 200);
+  assert.equal((await aceitarRevisado(m, m.gestor, requests[0].id)).status, 200);
   const [received] = await linhasDa(m, credential);
   const orderId = received.work_order_id;
   assert.ok(orderId);

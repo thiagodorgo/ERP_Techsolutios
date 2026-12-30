@@ -167,6 +167,9 @@ if (!connectionString) {
   // ── Preparo ──────────────────────────────────────────────────────────────────────────────────────────────────────────
   async function inYard(model: DailyModel = "ROLLING_24H"): Promise<string> {
     const process = await admin.impoundProcess.create({ data: {
+      owner_name: "Pessoa proprietária",
+      vehicle_model: "Modelo sintético",
+      vehicle_color: "Prata",
       tenant_id: own.id, profile_id: own.profiles[model]!, yard_id: own.yards[0]!, origin_authority: "Autoridade", vehicle_plate: `R${randomUUID().replaceAll("-", "").slice(0, 6).toUpperCase()}`,
       status: "ACTIVE_CUSTODY", entered_at: ENTRY, frozen_at: FREEZE, regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 10, regime_notice_edict_day: 30,
       regime_auction_eligible_day: 60, regime_auction_edict_business_days: 15, regime_daily_model: model, regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],

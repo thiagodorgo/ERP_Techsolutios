@@ -8,7 +8,7 @@ import { readRouteParam } from "../core-saas/routes/http.js";
 import { toFinancialAccountBalanceDto, toFinancialEntryDto, toFinancialEntryListDto, toFinancialStatementDto } from "./financial-entry.dto.js";
 import { FinancialEntryError, type FinancialEntry } from "./financial-entry.types.js";
 import type { FinancialEntryService } from "./financial-entry.service.js";
-import { parseOptionalUndoReason } from "./financial-entry.validators.js";
+import { parseAbatementReason, parseOptionalAbatementAmount, parseOptionalUndoReason } from "./financial-entry.validators.js";
 
 export type FinancialEntryServiceResolver = () => Promise<FinancialEntryService>;
 
@@ -105,7 +105,13 @@ export class FinancialEntryController {
       }
       throw error;
     }
-    await this.audit(request, "financial_entry.title_settled", item);
+    // Q12 M04-03 (P-DESCONTO-AUDITORIA-SEM-VALOR) — a baixa com abatimento audita o VALOR abatido e o
+    // MOTIVO (sem dado pessoal; o ator já vive no contexto da trilha). Sem abatimento, o metadado continua
+    // só a "forma" do lançamento ({direction, payment_method}). Os valores são re-lidos do corpo validado
+    // pelo serviço acima (idempotente: a baixa só chega aqui depois de o serviço aceitar o corpo).
+    const abatementAmount = parseOptionalAbatementAmount(body.abatement_amount ?? body.abatementAmount);
+    const abatementReason = abatementAmount > 0 ? parseAbatementReason(body.abatement_reason ?? body.abatementReason, true) : undefined;
+    await recordRequestAuditBestEffort(request, buildTitleSettlementAudit(item, abatementAmount, abatementReason));
     return { status: 201, data: toFinancialEntryDto(item) };
   }
 
@@ -163,5 +169,24 @@ export function buildReconcileAudit(item: FinancialEntry, delegated: boolean) {
     metadata: item.reconciled
       ? { reconciled: item.reconciled, divergence_type: item.divergenceType ?? null }
       : { reconciled: item.reconciled, divergence_type: item.divergenceType ?? null, delegated },
+  };
+}
+
+/**
+ * Entrada de auditoria da baixa de título (pura, testável sem banco). Q12 M04-03
+ * (P-DESCONTO-AUDITORIA-SEM-VALOR): quando há abatimento, o metadado carrega o VALOR abatido e o
+ * MOTIVO — sem dado pessoal (nada de tenant_id, ator/e-mail ou texto do lançamento além do motivo).
+ * Sem abatimento, o metadado continua só a "forma" ({direction, payment_method}), como antes.
+ */
+export function buildTitleSettlementAudit(item: FinancialEntry, abatementAmount: number, abatementReason: string | undefined) {
+  return {
+    action: "financial_entry.title_settled",
+    resourceType: "financial_entry",
+    resourceId: item.id,
+    outcome: "success" as const,
+    severity: "info" as const,
+    metadata: abatementAmount > 0
+      ? { direction: item.direction, payment_method: item.paymentMethod, abatement_amount: abatementAmount, abatement_reason: abatementReason ?? null }
+      : { direction: item.direction, payment_method: item.paymentMethod },
   };
 }

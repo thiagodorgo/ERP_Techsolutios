@@ -6,8 +6,7 @@ import { useNavigate } from "react-router-dom";
 import { DenseExpandableRow } from "../../../components/dense-list";
 import { Modal } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
-import { defaultAppearanceFor, type Appearance } from "../../appearance/appearance.storage";
-import { useScreenAppearance } from "../../appearance/useScreenAppearance";
+import { SingleDesignNotice } from "../../appearance";
 import { listTenantChecklists } from "../../checklists/checklist.service";
 import type { ChecklistApiContext, TenantChecklist } from "../../checklists/types";
 import {
@@ -35,6 +34,8 @@ import {
 import { adjustWorkOrderChecklists } from "../work-orders.service";
 import { getWorkOrderChecklistRoleLabel, getWorkOrderChecklistSourceLabel } from "../work-orders.adapter";
 import type { WorkOrderChecklistLink, WorkOrderDetail, WorkOrderEvent, WorkOrdersApiContext } from "../work-orders.types";
+import { kpiRowClass } from "../../../components/patterns/kpiRow";
+import { useNarrowScreen } from "../../registry/price-tables/useNarrowScreen";
 import { formatClockTime } from "../../../components/patterns/StaleDataBanner";
 import { StatePanel, StatePanelAction } from "../../../components/patterns/StatePanel";
 
@@ -51,23 +52,6 @@ import { StatePanel, StatePanelAction } from "../../../components/patterns/State
 // depois do 200, incluir a nova.
 
 export const OS_VISTORIAS_APPEARANCE_KEY = "os-vistorias";
-
-/**
- * O único lugar do front que lê a aparência das vistorias da OS (o guard de aparência exige UM contêiner). A página, a
- * janela da OS (pela `WorkOrderDetailView`) e a aba Informações gerais leem por aqui.
- *
- * LEITURA do dev, declarada (§A6): sem os provedores de sessão e de organização (render isolado da View nos testes de SSR,
- * que já existiam antes deste bloco), `useScreenAppearance` lança; aqui isso vira o padrão da tela (A). Com os provedores
- * — sempre, no app — a leitura é a de toda tela com aparência. A presença dos provedores não muda entre renders da mesma
- * árvore, então a ordem dos hooks é estável.
- */
-export function useWorkOrderChecklistsAppearance(): Appearance {
-  try {
-    return useScreenAppearance(OS_VISTORIAS_APPEARANCE_KEY).appearance;
-  } catch {
-    return defaultAppearanceFor(OS_VISTORIAS_APPEARANCE_KEY);
-  }
-}
 
 /** Data e hora no formato da ficha da OS (o mesmo `fmtDate` de Informações gerais, sem o import circular). */
 function fmtDate(iso?: string | null): string {
@@ -138,7 +122,7 @@ export function WorkOrderChecklistsPanel({
   readonly timeline: readonly WorkOrderEvent[];
   readonly context: WorkOrdersApiContext;
   readonly permissions: readonly string[];
-  readonly appearance: Appearance;
+  readonly appearance: "A" | "B";
   readonly lastUpdatedAt?: string | null;
   /** Depois de gravar (ou de uma recusa que pede recarga): a página recarrega a OS e a linha do tempo. */
   readonly onChanged?: () => void;
@@ -148,6 +132,7 @@ export function WorkOrderChecklistsPanel({
   useEffect(() => setSavedWorkOrder(null), [incomingWorkOrder]);
   const workOrder = savedWorkOrder ?? incomingWorkOrder;
 
+  const compactIndicators = useNarrowScreen("(max-width: 1024px)");
   const access = checklistPanelAccess(permissions, workOrder.status);
   const [forcedReadOnly, setForcedReadOnly] = useState<"terminal" | "forbidden_on_save" | null>(null);
   const [offlineSince, setOfflineSince] = useState<string | null>(null);
@@ -419,52 +404,6 @@ export function WorkOrderChecklistsPanel({
     </div>
   );
 
-  if (appearance === "C") {
-    return (
-      <div data-aparencia="C" style={{ display: "flex", flexDirection: "column", gap: 14, minWidth: 0 }}>
-        <PanelHeading sub="Em três passos: o que o guincheiro faz na coleta, na entrega e o que chega ao app." />
-        {banners}
-        {loadingBlocks ? <SkeletonBlocks count={3} columns={3} /> : (
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 10 }}>
-            <StepButton
-              n={1}
-              title="Coleta"
-              line={collectionView ? collectionView.name : "Escolher o modelo"}
-              hint={collectionView ? (collectionView.requirements ? requirementsSentence(collectionView.requirements) : "o que o modelo pede não está disponível") : "sem ela, não há vistoria na retirada"}
-              tone={collectionView ? "done" : "warn"}
-              pressed={target === "coleta"}
-              onClick={() => toggleTarget("coleta")}
-            />
-            <StepButton
-              n={2}
-              title="Entrega (opcional)"
-              line={deliveryView ? deliveryView.name : "Não pedida"}
-              hint={deliveryView ? (deliveryView.requirements ? requirementsSentence(deliveryView.requirements) : "o que o modelo pede não está disponível") : "escolha se o veículo for entregue a alguém"}
-              tone={deliveryView ? "done" : "idle"}
-              pressed={target === "entrega"}
-              onClick={() => toggleTarget("entrega")}
-            />
-            <StepButton
-              n={3}
-              title="Conferir o envio"
-              line={appCountSentence(linesThatGoToApp(live))}
-              hint={dispatched ? "OS já enviada: novidade vale no próximo envio" : "o guincheiro recebe ao ser enviado"}
-              tone="idle"
-              pressed={target === "conferir"}
-              onClick={() => toggleTarget("conferir")}
-            />
-          </div>
-        )}
-        <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 250px", gap: 14, alignItems: "start" }}>
-          <div style={card}>{listArea}</div>
-          {loadingBlocks ? <div /> : <AppPreview workOrder={workOrder} collection={collectionView} delivery={deliveryView} dispatched={dispatched} />}
-        </div>
-        {dialogNode}
-        {toastNode}
-      </div>
-    );
-  }
-
   if (appearance === "B") {
     return (
       <div data-aparencia="B" style={{ display: "flex", flexDirection: "column", gap: 14, minWidth: 0 }}>
@@ -492,7 +431,7 @@ export function WorkOrderChecklistsPanel({
   }
 
   return (
-    <div data-aparencia="A" style={card}>
+    <div className="vistorias-os" data-aparencia="A" style={card}>
       <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, padding: "16px 18px 12px" }}>
         <div>
           <div style={sectionTitle}>Vistorias desta OS</div>
@@ -500,13 +439,16 @@ export function WorkOrderChecklistsPanel({
         </div>
         <ManageTemplatesLink show={canEdit} />
       </div>
-      <div style={{ padding: "0 18px" }}>{banners}</div>
+      <div style={{ padding: "0 18px" }}>
+        <SingleDesignNotice screenKey={OS_VISTORIAS_APPEARANCE_KEY} />
+        {banners}
+      </div>
       {loadingBlocks ? (
         <div style={{ padding: "0 18px 14px" }}>
           <SkeletonBlocks count={4} columns={4} />
         </div>
       ) : (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10, padding: "0 18px 14px" }}>
+        <div className={`${kpiRowClass(templates.status === "ready" && !compactIndicators ? 4 : 2)} vistorias-os__indicadores`}>
           <KpiBlock
             icon={<Car size={16} />}
             color="var(--tela-info)"
@@ -540,6 +482,22 @@ export function WorkOrderChecklistsPanel({
         </div>
       )}
       {listArea}
+      {loadingBlocks ? null : (
+        <div className="os-vistorias-envio">
+          <KpiBlock
+            icon={<Smartphone size={16} />}
+            color="var(--tela-info)"
+            bg="var(--tela-info-fundo)"
+            value={appCountSentence(linesThatGoToApp(live))}
+            label="Conferir o envio"
+            hint={dispatched ? "As alterações chegam no próximo envio" : "O guincheiro recebe no envio da OS"}
+            text
+            pressed={target === "conferir"}
+            onClick={() => toggleTarget("conferir")}
+          />
+          <AppPreview workOrder={workOrder} collection={collectionView} delivery={deliveryView} dispatched={dispatched} />
+        </div>
+      )}
       {dialogNode}
       {toastNode}
     </div>
@@ -666,7 +624,7 @@ function KpiBlock({
         {value}
       </div>
       <div className="pat-kpi__label">{label}</div>
-      <div className="pat-kpi__hint" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={hint}>
+      <div className="pat-kpi__hint" title={hint}>
         {hint}
       </div>
     </button>
@@ -674,7 +632,7 @@ function KpiBlock({
 }
 
 const pressedRing: CSSProperties = { borderColor: "var(--tela-info)", boxShadow: "0 0 0 3px var(--tela-info-fundo-2)" };
-const kpiTextValue: CSSProperties = { fontSize: 15, letterSpacing: 0, lineHeight: 1.25, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
+const kpiTextValue: CSSProperties = { fontSize: 15, letterSpacing: 0, lineHeight: 1.25, overflowWrap: "anywhere" };
 
 function MiniKpi({ icon, bg, color, value, label, pressed, onClick }: { readonly icon: ReactNode; readonly bg: string; readonly color: string; readonly value: number; readonly label: string; readonly pressed: boolean; readonly onClick: () => void }) {
   return (
@@ -776,51 +734,6 @@ function SlotButton({ phase, view, dispatched, pressed, onClick }: { readonly ph
   );
 }
 
-function StepButton({ n, title, line, hint, tone, pressed, onClick }: { readonly n: number; readonly title: string; readonly line: string; readonly hint: string; readonly tone: "done" | "warn" | "idle"; readonly pressed: boolean; readonly onClick: () => void }) {
-  const ball: CSSProperties =
-    tone === "done"
-      ? { background: "var(--tela-acao)", borderColor: "var(--tela-acao)", color: "var(--tela-sobre-cor)" }
-      : tone === "warn"
-        ? { borderColor: "var(--tela-aviso-marca)", color: "var(--tela-aviso)", background: "var(--tela-aviso-fundo)" }
-        : { borderColor: "var(--tela-fio-forte)", color: "var(--tela-texto-3)", background: "var(--surface-panel)" };
-  return (
-    <button
-      type="button"
-      data-passo={n}
-      aria-pressed={pressed}
-      aria-label={`Passo ${n}, ${title}: ${line} — filtrar os modelos`}
-      onClick={onClick}
-      style={{
-        display: "flex",
-        alignItems: "flex-start",
-        gap: 10,
-        textAlign: "left",
-        background: "var(--surface-panel)",
-        border: `1px solid ${pressed ? "var(--tela-info)" : "var(--tela-fio)"}`,
-        boxShadow: pressed ? "0 0 0 3px var(--tela-info-fundo-2)" : undefined,
-        borderRadius: 12,
-        padding: "11px 12px",
-        cursor: "pointer",
-        minWidth: 0,
-        font: "inherit",
-      }}
-    >
-      <span style={{ width: 24, height: 24, borderRadius: "50%", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 12, fontWeight: 800, flexShrink: 0, border: "2px solid", ...ball }}>
-        {tone === "done" ? <Check size={13} aria-hidden="true" /> : n}
-      </span>
-      <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
-        <b style={{ fontSize: 12.5, fontWeight: 800, color: "var(--text-strong)" }}>{title}</b>
-        <span style={{ fontSize: 12, fontWeight: 600, color: "var(--tela-texto)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={line}>
-          {line}
-        </span>
-        <small style={{ fontSize: 11, color: "var(--tela-texto-4)", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={hint}>
-          {hint}
-        </small>
-      </span>
-    </button>
-  );
-}
-
 /** Quantas vistorias viram execução no envio (a primária é a coleta; das outras, só as de entrega). */
 export function linesThatGoToApp(live: readonly WorkOrderChecklistLink[]): number {
   if (live.length === 0) return 0;
@@ -879,7 +792,7 @@ function AppPreview({ workOrder, collection, delivery, dispatched }: { readonly 
 }
 
 const previewItem: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 10, padding: "9px 10px", display: "flex", flexDirection: "column", gap: 4 };
-const previewOff: CSSProperties = { background: "var(--tela-neutro-fundo)", borderStyle: "dashed" };
+const previewOff: CSSProperties = { background: "var(--tela-neutro-fundo)", border: "1px dashed var(--tela-fio)" };
 const previewTitle: CSSProperties = { fontSize: 11.5, fontWeight: 800, color: "var(--text-strong)" };
 const previewText: CSSProperties = { fontSize: 11, color: "var(--tela-texto-2)", lineHeight: 1.4 };
 const previewSeal: CSSProperties = { display: "inline-flex", alignItems: "center", fontSize: 10.5, fontWeight: 700, padding: "2px 8px", borderRadius: 99, width: "fit-content" };
@@ -980,7 +893,7 @@ function TemplatesArea({
 }
 
 type TemplateTableProps = {
-  readonly appearance: Appearance;
+  readonly appearance: "A" | "B";
   readonly templates: readonly TenantChecklist[];
   readonly total: number;
   readonly drafts: number;
@@ -1000,12 +913,12 @@ type TemplateTableProps = {
   readonly onRetire: (line: WorkOrderChecklistLink) => void;
 };
 
-const COLUMNS: Readonly<Record<Appearance, readonly { readonly label: string; readonly width: string }[]>> = {
+const COLUMNS: Readonly<Record<"A" | "B", readonly { readonly label: string; readonly width: string }[]>> = {
   A: [
-    { label: "MODELO", width: "38%" },
-    { label: "PEDE", width: "30%" },
-    { label: "VERSÃO", width: "8%" },
-    { label: "NESTA OS", width: "20%" },
+    { label: "Modelo", width: "36%" },
+    { label: "Pede", width: "30%" },
+    { label: "Versão", width: "10%" },
+    { label: "Nesta OS", width: "20%" },
   ],
   B: [
     { label: "MODELO", width: "30%" },
@@ -1013,11 +926,6 @@ const COLUMNS: Readonly<Record<Appearance, readonly { readonly label: string; re
     { label: "CAMPOS", width: "16%" },
     { label: "VERSÃO", width: "8%" },
     { label: "NESTA OS", width: "18%" },
-  ],
-  C: [
-    { label: "MODELO", width: "42%" },
-    { label: "PEDE", width: "32%" },
-    { label: "NESTA OS", width: "26%" },
   ],
 };
 
@@ -1138,19 +1046,13 @@ function TemplateRow({ template, colSpan, ...props }: TemplateTableProps & { rea
           { key: "versao", content: `v${template.version}` },
           { key: "nesta", content: <span style={usage.style}>{usage.text}</span>, title: usage.text },
         ]
-      : appearance === "B"
-        ? [
+      : [
             { key: "nome", content: name, title: fullTitle },
             { key: "pede", content: <RequirementIcons req={req} />, title: requirementsSentence(req) },
             { key: "campos", content: `${req.fields} · ${req.requiredFields} obrigatórios` },
             { key: "versao", content: `v${template.version}` },
             { key: "nesta", content: <span style={usage.style}>{usage.text}</span>, title: usage.text },
-          ]
-        : [
-            { key: "nome", content: name, title: fullTitle },
-            { key: "pede", content: <RequirementIcons req={req} />, title: requirementsSentence(req) },
-            { key: "nesta", content: <span style={usage.style}>{usage.text}</span>, title: usage.text },
-          ];
+        ];
 
   return (
     <DenseExpandableRow
@@ -1170,7 +1072,6 @@ function TemplateDetail({
   uses,
   req,
   onOpenTemplate,
-  appearance,
   rowError,
   nextDispatchOf,
   dispatched,
@@ -1245,7 +1146,7 @@ function TemplateDetail({
 
   return (
     <div className="pat-ab-detail-content">
-      <div className="pat-ab-detail-grid" style={appearance === "C" ? { gridTemplateColumns: "repeat(2, minmax(0, 1fr))" } : undefined}>
+      <div className="pat-ab-detail-grid">
         <div className="pat-ab-detail-col">
           <DetailField label="Tipo" value={TEMPLATE_TYPE_LABELS[template.type]} />
           <DetailField label="Versão" value={`v${template.version}${template.publishedAt ? `, publicada em ${fmtDate(template.publishedAt).slice(0, 10)}` : ""}`} />
@@ -1255,7 +1156,7 @@ function TemplateDetail({
           <DetailField label="O app vai pedir" value={requirementsSentence(req)} />
           {template.description ? <div className="pat-ab-detail-field" style={{ color: "var(--tela-texto-3)" }}>{template.description}</div> : null}
         </div>
-        <div className="pat-ab-detail-col" style={appearance === "C" ? { gridColumn: "1 / -1", flexDirection: "row", flexWrap: "wrap", gap: "6px 18px" } : undefined}>
+        <div className="pat-ab-detail-col">
           <DetailField label="Nesta OS" value={usage} />
           <DetailField label="Origem" value={origin} />
           {comparison ? <DetailField label="Comparação" value="ligada: o mesmo modelo na coleta e na entrega" /> : null}

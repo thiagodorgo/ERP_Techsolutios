@@ -547,8 +547,8 @@ test("T-8B · saída agendada impede desativação, rebaixamento e redução de 
   const path = "/api/v1/users/" + own.userId;
   const patches = [
     { path, method: "PATCH", body: { status: "inactive" } },
-    { path, method: "PATCH", body: { roles: ["operator"] } },
-    { path: path + "/access-scope", method: "PUT", body: { scopes: [{ scope_type: "YARD", resource_id: yard.id }] } },
+    { path, method: "PATCH", body: { roles: ["operator"], expected_roles: ["tenant_admin"] } },
+    { path: path + "/access-scope", method: "PUT", body: { expected_scopes: [], scopes: [{ scope_type: "YARD", resource_id: yard.id }] } },
   ];
   // A conta desse primeiro membro é só operadora; os dois administradores da fixture determinam a cobertura.
   await h.admin.userRoleAssignment.deleteMany({ where: { tenant_id: tenantId, user_id: fixture.entrant.userId } });

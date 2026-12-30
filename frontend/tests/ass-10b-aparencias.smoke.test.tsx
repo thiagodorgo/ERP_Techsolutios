@@ -254,8 +254,10 @@ test("T-UI-1 (b) B: o texto de cada bloco é o literal formatado do campo que o 
   };
   const { container, unmount } = await mount(React.createElement(VIEWS.B as never, props(model) as never));
   try {
+    // O fechamento e a ponte também filtram por custo e margem. Aqui medimos os blocos originais da Analítica.
+    const analyticBlocks = elements(container, (el) => ["cb-kpis", "cb-mini-grid", "cb-ana"].includes(el.getAttribute("class") ?? ""));
     for (const [alvo, expected] of Object.entries(TABLE_B)) {
-      const blocks = elements(container, (el) => el.getAttribute("data-alvo") === alvo);
+      const blocks = analyticBlocks.flatMap((section) => elements(section, (el) => el.getAttribute("data-alvo") === alvo));
       assert.ok(blocks.length > 0, `bloco ${alvo} ausente na B`);
       for (const block of blocks) for (const literal of expected) assert.ok(plain(text(block)).includes(plain(literal)), `bloco ${alvo}: falta ${plain(literal)} em "${plain(text(block))}"`);
     }
@@ -268,7 +270,9 @@ test("T-UI-1 (b) B: o texto de cada bloco é o literal formatado do campo que o 
       assert.ok(aria.includes(plain(formatBRL(line.subscriptionAmount))), `ponto ${line.tenantId}: assinatura literal em "${aria}"`);
     }
     // os 6 meses em barras, cada mês um botão; o dólar do mês com a versão
-    assert.equal(elements(container, (el) => el.hasAttribute("data-mes") && el.getAttribute("role") === "button").length, 6, "6 meses no gráfico de barras");
+    const analytics = analyticBlocks.find((section) => section.getAttribute("class") === "cb-ana");
+    assert.ok(analytics);
+    assert.equal(elements(analytics, (el) => el.hasAttribute("data-mes") && el.getAttribute("role") === "button").length, 6, "6 meses no gráfico de barras");
     assert.match(plain(text(container)), /Dólar de outubro: 5,412300 \(versão 2\)/);
   } finally {
     await unmount();
@@ -302,8 +306,7 @@ test("T-UI-1 (b′) B: dispersão, situação, faixa e indicador pequeno filtram
 // ---- C · Fechamento e grupos (F6 do Dev-B) ---------------------------------------------------------------------------
 const hasClass = (el: MiniDomElement, name: string) => (el.getAttribute("class") ?? "").split(/\s+/).includes(name);
 
-test("T-UI-1 (b) C: o texto de cada bloco é o literal formatado do campo que o §6.3 aponta", async () => {
-  assert.ok(LETTERS.includes("C"), "a aparência C existe");
+test("T-UI-1 (b) B: fechamento, ponte e grupos — o texto de cada bloco é o literal formatado do campo que o §6.3 aponta", async () => {
   const model = fixtureModel();
   const g = model.global!;
   const min = model.minMarginLine!;
@@ -329,16 +332,20 @@ test("T-UI-1 (b) C: o texto de cada bloco é o literal formatado do campo que o 
     "grp:g1": [formatBRL(groupLine("g1").margin), formatPct(groupLine("g1").marginPct)],
     "grp:sem": [formatBRL(groupLine(null).margin)],
   };
-  const { container, unmount } = await mount(React.createElement(VIEWS.C as never, props(model) as never));
+  const { container, unmount } = await mount(React.createElement(VIEWS.B as never, props(model) as never));
   try {
     for (const [alvo, expected] of Object.entries(BRIDGE)) {
       const step = elements(container, (el) => hasClass(el, "ui-step-bridge__step") && el.getAttribute("data-alvo") === alvo)[0];
-      assert.ok(step, `degrau ${alvo} ausente na ponte da C`);
+      assert.ok(step, `degrau ${alvo} ausente na ponte da B`);
       for (const literal of expected) assert.ok(plain(text(step)).includes(plain(literal)), `degrau ${alvo}: falta ${plain(literal)} em "${plain(text(step))}"`);
     }
+    const bridge = elements(container, (el) => hasClass(el, "cb-mini-grid--3"))[0]!;
+    const closingCard = elements(container, (el) => el.getAttribute("aria-label") === "Fechamento de outubro")[0]!;
+    const groups = elements(container, (el) => el.getAttribute("aria-label") === "Grupos econômicos")[0]!;
     for (const [alvo, expected] of Object.entries(BLOCKS)) {
-      const blocks = elements(container, (el) => hasClass(el, "cb-alvo") && el.getAttribute("data-alvo") === alvo);
-      assert.ok(blocks.length > 0, `bloco ${alvo} ausente na C`);
+      const scope = alvo.startsWith("grp:") ? groups : ["est", "alerta", "semass"].includes(alvo) ? closingCard : bridge;
+      const blocks = elements(scope, (el) => hasClass(el, "cb-alvo") && el.getAttribute("data-alvo") === alvo);
+      assert.ok(blocks.length > 0, `bloco ${alvo} ausente na B`);
       for (const block of blocks) for (const literal of expected) assert.ok(plain(text(block)).includes(plain(literal)), `bloco ${alvo}: falta ${plain(literal)} em "${plain(text(block))}"`);
     }
     // a lista de fechamento traz o arquivo, o rateio e o dólar do mês, do modelo
@@ -352,7 +359,8 @@ test("T-UI-1 (b) C: o texto de cada bloco é o literal formatado do campo que o 
     assert.match(closing, /Dólar do mês digitado/);
     assert.match(closing, /5,412300 · versão 2 · 05\/11(?!\/)/);
     // a margem mês a mês: os 6 meses, e o mês da tela mostra o literal da margem global e o dólar dele
-    const months = elements(container, (el) => el.hasAttribute("data-mes") && el.localName === "button");
+    const marginCard = elements(container, (el) => el.getAttribute("aria-label") === "Margem mês a mês")[0]!;
+    const months = elements(marginCard, (el) => el.hasAttribute("data-mes") && el.localName === "button");
     assert.equal(months.length, 6, "6 meses na margem mês a mês");
     const october = months.find((el) => el.getAttribute("data-mes") === "2026-10")!;
     assert.ok(plain(text(october)).includes(plain(formatBRL(g.margin))), `outubro: ${plain(text(october))}`);
@@ -365,20 +373,20 @@ test("T-UI-1 (b) C: o texto de cada bloco é o literal formatado do campo que o 
   }
 });
 
-test("T-UI-1 (b′) C: degrau, item do fechamento e grupo filtram; a ação ao lado abre a janela; sem permissão, não há escrita", async () => {
-  assert.ok(LETTERS.includes("C"), "a aparência C existe");
+test("T-UI-1 (b′) B: degrau, item do fechamento e grupo filtram; a ação ao lado abre a janela; sem permissão, não há escrita", async () => {
   const targets: string[] = [];
   const actions: string[] = [];
   const model = fixtureModel({ ...state.INITIAL_UI, modo: "group", aberta: "g:g1" });
   const handlers = { onTarget: (key: string) => targets.push(key), onAction: (action: { kind: string }) => actions.push(action.kind) };
-  const full = await mount(React.createElement(VIEWS.C as never, props(model, handlers as never) as never));
+  const full = await mount(React.createElement(VIEWS.B as never, props(model, handlers as never) as never));
   try {
     const group = elements(full.container, (el) => el.localName === "button" && (el.parentNode as MiniDomElement).getAttribute?.("data-alvo") === "grp:g1")[0]!;
     assert.equal(group.getAttribute("aria-pressed"), "true", "o grupo aberto na lista publica aria-pressed no painel");
     await click(group);
     const step = elements(full.container, (el) => hasClass(el, "ui-step-bridge__step") && el.getAttribute("data-alvo") === "plat")[0]!;
     await click(step);
-    const alert = elements(full.container, (el) => el.localName === "button" && (el.parentNode as MiniDomElement).getAttribute?.("data-alvo") === "alerta")[0]!;
+    const closing = elements(full.container, (el) => el.getAttribute("aria-label") === "Fechamento de outubro")[0]!;
+    const alert = elements(closing, (el) => el.localName === "button" && (el.parentNode as MiniDomElement).getAttribute?.("data-alvo") === "alerta")[0]!;
     await click(alert);
     const file = elements(full.container, (el) => el.getAttribute("data-fechamento") === "arquivo" && el.localName === "button")[0]!;
     await click(file);
@@ -392,7 +400,7 @@ test("T-UI-1 (b′) C: degrau, item do fechamento e grupo filtram; a ação ao l
   } finally {
     await full.unmount();
   }
-  const readOnly = await mount(React.createElement(VIEWS.C as never, props(model, { access: NO_WRITE_ACCESS }) as never));
+  const readOnly = await mount(React.createElement(VIEWS.B as never, props(model, { access: NO_WRITE_ACCESS }) as never));
   try {
     const html = text(readOnly.container);
     assert.doesNotMatch(html, /Novo grupo|Rodar de novo|Corrigir|Importar arquivo de custo/, "sem permissão, nenhum botão de escrita");
@@ -404,20 +412,54 @@ test("T-UI-1 (b′) C: degrau, item do fechamento e grupo filtram; a ação ao l
   }
 });
 
-test("T-UI-2 C: a lista da C abre por grupo (como na referência); A e B abrem por organização", async () => {
-  assert.ok(LETTERS.includes("C"), "a aparência C existe");
-  const { initialUiFor } = await import("../src/modules/platform/cloud-billing/pages/PlatformCloudBillingPage");
-  assert.deepEqual(initialUiFor("A"), state.INITIAL_UI);
-  assert.deepEqual(initialUiFor("B"), state.INITIAL_UI);
-  assert.deepEqual(initialUiFor("C"), { ...state.INITIAL_UI, modo: "group" });
-  const { container, unmount } = await mount(React.createElement(VIEWS.C as never, props(fixtureModel(initialUiFor("C"))) as never));
+test("T-UI-2 B: lista por grupo e início por organização", async () => {
+  const organized = await mount(React.createElement(VIEWS.B as never, props(fixtureModel(state.INITIAL_UI)) as never));
+  try {
+    const tab = elements(organized.container, (el) => el.getAttribute("role") === "tab" && el.getAttribute("aria-selected") === "true")[0];
+    assert.ok(tab);
+    assert.match(text(tab), /Por organização/);
+  } finally {
+    await organized.unmount();
+  }
+  const grouped = state.setListMode(state.INITIAL_UI, "group");
+  const { container, unmount } = await mount(React.createElement(VIEWS.B as never, props(fixtureModel(grouped)) as never));
   try {
     const keys = rowKeys(container);
-    assert.ok(keys.length > 0 && keys.every((key) => (key ?? "").startsWith("g:")), `a C abre com as linhas por grupo: ${JSON.stringify(keys)}`);
+    assert.ok(keys.length > 0 && keys.every((key) => (key ?? "").startsWith("g:")), `a B mostra as linhas por grupo: ${JSON.stringify(keys)}`);
     const tab = elements(container, (el) => el.getAttribute("role") === "tab" && el.getAttribute("aria-selected") === "true")[0];
     assert.ok(tab, "uma aba escolhida");
     assert.match(text(tab), /Por grupo/);
   } finally {
     await unmount();
   }
+});
+
+test("CA-14 D4 Custo da nuvem: a visão analítica reúne fechamento, margem mensal, grupos e maiores custos", async () => {
+  const model = fixtureModel({ ...state.INITIAL_UI, modo: "group", aberta: "g:g1" });
+  const actions: string[] = [];
+  const values = props(model, { onAction: (action) => actions.push(action.kind) });
+  const page = await mount(React.createElement(VIEWS.B as never, values as never));
+  try {
+    const control = elements(page.container, (el) => el.getAttribute("data-fechamento") === "dolar" && el.localName === "button")[0];
+    assert.ok(control, "a própria lista analítica deve oferecer a ação do dólar no fechamento");
+    await click(control);
+    assert.deepEqual(actions, ["fx"]);
+    for (const label of ["Da assinatura à margem", "Margem mês a mês", "Maior custo por organização", "O que pede atenção", "Grupos"]) {
+      assert.ok(text(page.container).includes(label), label);
+    }
+  } finally {
+    await page.unmount();
+  }
+
+  const readOnly = await mount(React.createElement(VIEWS.B as never, props(model, { access: NO_WRITE_ACCESS }) as never));
+  try {
+    assert.doesNotMatch(text(readOnly.container), /Novo grupo|Rodar de novo|Corrigir|Importar arquivo de custo/);
+  } finally {
+    await readOnly.unmount();
+  }
+});
+
+test("F7: Custo da nuvem usa os painéis compartilhados sem a variante C", () => {
+  assert.equal(existsSync(path.join(VIEWS_DIR, "CloudBillingViewC.tsx")), false);
+  assert.equal(existsSync(path.join(VIEWS_DIR, "CloudBillingClosingPanels.tsx")), true);
 });

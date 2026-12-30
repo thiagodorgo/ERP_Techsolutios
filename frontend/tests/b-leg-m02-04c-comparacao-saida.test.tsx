@@ -20,7 +20,10 @@ after(() => {
 
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
+const { MemoryRouter, useLocation } = await import("react-router-dom");
 const { YardExitComparisonPanel } = await import("../src/modules/patios/processes/components/YardExitComparisonPanel");
+const { releaseRequiresExitInspection } = await import("../src/modules/patios/processes/useYardExitComparison");
+type ReleaseView = import("../src/modules/patios/release/release.types").ReleaseView;
 
 const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
 const settle = async () => {
@@ -34,26 +37,50 @@ const COMPARISON = {
   exitProofStatus: "acknowledgement_pending",
 };
 const photo = (id: string, label: string) => ({ id, label, stage: null, status: "available", takenAt: null });
+let exitPhotoUnavailable = false;
 let comparisonStatus = 200;
 let comparisonBody: unknown = COMPARISON;
 let urls: string[] = [];
-globalThis.fetch = (async (input: RequestInfo | URL) => {
+const EXIT_RUN = {
+  id: "exit-web", phase: "exit", role: "custody_exit", status: "in_progress", templateId: "template-exit",
+  startedAt: "2026-12-29T12:00:00Z", relatedEntityType: "impound_process", relatedEntityId: "proc-1",
+  reopenedFromRunId: null, supersededByRunId: null, currentRunId: null,
+};
+let loseExitResponse = false;
+let storedExit: typeof EXIT_RUN | null = null;
+globalThis.fetch = (async (input: RequestInfo | URL, options?: RequestInit) => {
   const url = String(input);
   urls.push(url);
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   if (url.includes("yard-checklist-comparison")) return json(comparisonStatus === 200 ? { data: comparisonBody } : { error: { message: "interno" } }, comparisonStatus);
+  if (url.endsWith("/impound-processes/proc-1/checklist-runs")) return json({ items: storedExit ? [storedExit] : [] });
+  if (url.endsWith("/impound-processes/proc-1/yard-exit-checklist") && options?.method === "POST") {
+    if (loseExitResponse) {
+      if (storedExit) return json({ error: { reason: "yard_checklist_already_active" } }, 409);
+      storedExit = EXIT_RUN;
+      throw new TypeError("Resposta perdida depois da gravação");
+    }
+    return json({ data: EXIT_RUN }, 201);
+  }
   if (url.includes("/download")) return new Response("x", { status: 200, headers: { "Content-Type": "image/png" } });
   if (url.includes("run-e/overview")) return json({ data: { runId: "run-e", photos: [photo("f1", "Frente")] } });
-  return json({ data: { runId: "run-s", photos: [photo("f2", "Traseira"), photo("f3", "Painel")] } });
+  return json({ data: { runId: "run-s", photos: [photo("f2", "Traseira"), { ...photo("f3", "Painel"), status: exitPhotoUnavailable ? "missing" : "available" }] } });
 }) as typeof fetch;
 
 const KEYS = ["impound:read", "checklist_runs:read"];
+
+function CurrentLocation() {
+  return React.createElement("output", null, useLocation().pathname);
+}
 
 async function mount(permissions: string[] = KEYS, runs?: readonly unknown[]) {
   urls = [];
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
-  await act(async () => root.render(React.createElement(YardExitComparisonPanel, { processId: "proc-1", context: { permissions, tenantId: "org-1" }, ...(runs ? { runs: runs as never } : {}) })));
+  await act(async () => root.render(React.createElement(MemoryRouter, {}, [
+    React.createElement(YardExitComparisonPanel, { key: "vista", processId: "proc-1", context: { permissions, tenantId: "org-1" }, ...(runs ? { runs: runs as never } : {}) }),
+    React.createElement(CurrentLocation, { key: "rota" }),
+  ])));
   await settle();
   return { container, unmount: async () => { await act(async () => root.unmount()); dom.doc.body.removeChild(container); } };
 }
@@ -64,6 +91,15 @@ const click = async (node: MiniDomElement) => {
 };
 const button = (root: MiniDomElement, name: RegExp) => elements(root, (el) => el.localName === "button" && name.test(`${propsOf(el)["aria-label"] ?? ""} ${text(el)}`))[0]!;
 const captions = (root: MiniDomElement) => elements(root, (el) => el.localName === "figcaption").map(text);
+
+test("a comparação só trata a vistoria como exigida quando a conferência da liberação é obrigatória", () => {
+  const view = (required: boolean) => ({
+    checks: [{ code: "YARD_EXIT_INSPECTION", required, satisfied: false }],
+  }) as ReleaseView;
+  assert.equal(releaseRequiresExitInspection(view(false)), false);
+  assert.equal(releaseRequiresExitInspection(view(true)), true);
+  assert.equal(releaseRequiresExitInspection(null), false);
+});
 
 test("a situação de cada lado vem da lista de vistorias e a versão substituída é dita como substituída", async () => {
   comparisonStatus = 200;
@@ -98,6 +134,21 @@ test("mostra as diferenças em português, a prova e as fotos das duas vistorias
   await view.unmount();
 });
 
+
+test("esclarece quando a prova está completa, mas há imagem indisponível na galeria", async () => {
+  comparisonStatus = 200;
+  comparisonBody = { ...COMPARISON, exitProofStatus: "satisfied" };
+  exitPhotoUnavailable = true;
+  const view = await mount();
+  try {
+    assert.match(text(button(view.container, /Prova de retirada/)), /Completa/);
+    assert.match(text(view.container), /A prova de retirada está completa\. Há imagens indisponíveis na galeria/);
+  } finally {
+    exitPhotoUnavailable = false;
+    await view.unmount();
+  }
+});
+
 test("indicador filtra a faixa e sai com um clique; a prova abre quem retira", async () => {
   comparisonStatus = 200;
   comparisonBody = COMPARISON;
@@ -110,6 +161,35 @@ test("indicador filtra a faixa e sai com um clique; a prova abre quem retira", a
   await click(button(view.container, /Prova de retirada/));
   assert.match(text(view.container), /Pessoa de Exemplo/);
   await view.unmount();
+});
+
+test("a ciência registrada mostra data, nome e observação sem expor o identificador do usuário", async () => {
+  comparisonStatus = 200;
+  comparisonBody = {
+    ...COMPARISON,
+    acknowledgementStatus: "acknowledged",
+    exitProofStatus: "satisfied",
+    acknowledgement: {
+      acknowledgedAt: "2026-12-29T14:00:00.000Z",
+      acknowledgedBy: "u-xyz",
+      acknowledgedByName: "Operador de Exemplo",
+      message: "Diferenças informadas na retirada",
+      observation: "Pneu traseiro avariado",
+    },
+  };
+  const view = await mount();
+  try {
+    assert.doesNotMatch(text(view.container), /Pneu traseiro avariado/);
+    await click(button(view.container, /Prova de retirada/));
+    const details = text(view.container);
+    assert.match(details, /Última ciência registrada\s*29\/12\/2026/);
+    assert.match(details, /Operador de Exemplo/);
+    assert.match(details, /Diferenças informadas na retirada/);
+    assert.match(details, /Pneu traseiro avariado/);
+    assert.doesNotMatch(details, /u-xyz/);
+  } finally {
+    await view.unmount();
+  }
 });
 
 test("sem permissão nada é pedido; 403, erro, vazio e sem saída têm estados próprios", async () => {
@@ -138,4 +218,45 @@ test("sem permissão nada é pedido; 403, erro, vazio e sem saída têm estados 
   assert.match(text(noExit.container), /vistoria de saída ainda não foi feita/);
   assert.deepEqual(captions(noExit.container), ["Entrada: Frente"]);
   await noExit.unmount();
+});
+
+test("T-04W-1 o dossiê inicia a saída no processo só com a chave estreita", async () => {
+  comparisonStatus = 200;
+  comparisonBody = { ...COMPARISON, state: "missing_exit", exitRunId: null, exitProofStatus: "missing_exit", differences: [] };
+  const readonly = await mount();
+  try {
+    assert.doesNotMatch(text(readonly.container), /Iniciar vistoria de saída/);
+    assert.ok(urls.every((url) => !url.endsWith("/yard-exit-checklist")));
+  } finally {
+    await readonly.unmount();
+  }
+  const operator = await mount([...KEYS, "impound:yard_exit_checklist_execute"]);
+  try {
+    await click(button(operator.container, /Iniciar vistoria de saída/));
+    assert.deepEqual(urls.filter((url) => url.endsWith("/yard-exit-checklist")), ["/api/v1/impound-processes/proc-1/yard-exit-checklist"]);
+    assert.match(text(operator.container), /\/patios\/processos\/proc-1\/vistoria-saida\/exit-web/);
+  } finally {
+    await operator.unmount();
+  }
+});
+
+test("T-04W-1 Tente novamente abre a saída gravada quando a resposta se perdeu", async () => {
+  comparisonStatus = 200;
+  comparisonBody = { ...COMPARISON, state: "missing_exit", exitRunId: null, exitProofStatus: "missing_exit", differences: [] };
+  loseExitResponse = true;
+  const operator = await mount([...KEYS, "impound:yard_exit_checklist_execute"]);
+  try {
+    await click(button(operator.container, /Iniciar vistoria de saída/));
+    assert.ok(storedExit, "a primeira solicitação gravou a vistoria");
+    assert.doesNotMatch(text(operator.container), /vistoria-saida\/exit-web/);
+    const retry = button(operator.container, /^ Tente novamente$/);
+    assert.ok(retry, "Tente novamente deve ser uma ação clicável");
+    await click(retry);
+    assert.match(text(operator.container), /\/patios\/processos\/proc-1\/vistoria-saida\/exit-web/);
+    assert.equal(urls.filter((url) => url.endsWith("/yard-exit-checklist")).length, 1);
+  } finally {
+    loseExitResponse = false;
+    storedExit = null;
+    await operator.unmount();
+  }
 });

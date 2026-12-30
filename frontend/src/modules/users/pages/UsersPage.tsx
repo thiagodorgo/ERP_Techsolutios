@@ -1,15 +1,17 @@
-import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronUp, Eye, Mail, Monitor, Pencil, Plus, RotateCcw, ScrollText, Search, Truck } from "lucide-react";
+import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronUp, Eye, Mail, Monitor, Pencil, Plus, RotateCcw, ScrollText, SlidersHorizontal, Truck } from "lucide-react";
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
-import { DENSE_LIST_FETCH_LIMIT } from "../../../components/dense-list";
+import { usePaletteSource } from "../../../components/command-palette";
+import { DENSE_LIST_FETCH_LIMIT, DenseTable, type DenseColumn } from "../../../components/dense-list";
 import { InitialsAvatar, PageHeader, StatusPill, TablePager } from "../../../components/patterns";
 import { Button, Modal } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
-import { useScreenAppearance } from "../../appearance/useScreenAppearance";
+import { SingleDesignNotice } from "../../appearance";
+import type { Appearance } from "../../appearance/appearance.storage";
 import { useNavigationMenu } from "../../navigation/useNavigationMenu";
 import { readWholeCompanyAccess } from "../../fleet/guincheiros/guincheiros.service";
 import { StaleDataBanner } from "../../../components/patterns/StaleDataBanner";
@@ -43,7 +45,7 @@ import {
   UsersKpiSkeleton,
   UsersMatrixC,
 } from "../components/UsersAccessPanels";
-import { getUserStatusLabel, hasOrganizationView, interpretCreationInvitation, interpretUserSubmitError, profileRoles, userRoleLabel, userSituation } from "../users.adapter";
+import { getUserStatusLabel, hasOrganizationView, interpretCreationInvitation, interpretUserSubmitError, matchesSecondFactorFilter, profileRoles, userRoleLabel, userSituation } from "../users.adapter";
 import {
   attentionSignals,
   buildRoleModuleMatrix,
@@ -64,7 +66,7 @@ import {
   type RoleModuleMatrix,
   type UserAccessRow,
 } from "../users.appearance";
-import { updateUser } from "../users.service";
+import { getUserDetails, updateUser } from "../users.service";
 import type { InvitationStatus, RoleDefinition, User, UsersFilters, UserSituation } from "../users.types";
 import { useRoleDefinitions } from "../useRoleDefinitions";
 import { useUsers } from "../useUsers";
@@ -123,15 +125,14 @@ function ProfileCell({ row }: { readonly row: UserAccessRow }) {
   );
 }
 
-function LastAccessCell({ row, now }: { readonly row: UserAccessRow; readonly now: Date }) {
+function LastAccessCell({ row, now, compact = false }: { readonly row: UserAccessRow; readonly now: Date; readonly compact?: boolean }) {
   if (row.lastAccessAt) {
     const text = formatLastAccess(row.lastAccessAt, now);
     const color = row.recency === "inativo" ? RECENCY_META.inativo.color : RECENCY_META[row.recency].color;
     return (
       <span className="users-last" title={`${text.full} · ${text.sub}`}>
         <i style={{ background: color }} aria-hidden="true" />
-        <b>{text.main}</b>
-        <small>{text.sub}</small>
+        {compact ? <span>{text.main}</span> : <><b>{text.main}</b><small>{text.sub}</small></>}
       </span>
     );
   }
@@ -236,16 +237,21 @@ export function initialUsersSearch(search: string): string {
 const requiredTowDriverRequests = Object.values(USER_AS_TOW_DRIVER_REQUESTS).filter((request) => request.required);
 
 export function UsersPage() {
+  const { activeContext } = useTenantContext();
+  const { session } = useAuth();
+  return <UsersContent key={`${session?.user.id ?? ""}:${activeContext?.tenantId ?? ""}:${activeContext?.branchId ?? ""}`} appearance="B" />;
+}
+
+function UsersContent({ appearance }: { readonly appearance: Appearance }) {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can, permissions } = usePermissions();
-  const { items: loadedItems, pagination, loading, error, forbidden, stale, lastUpdatedAt, refresh, viewer } = useUsers(STABLE_FILTERS);
+  const { items: loadedItems, pagination, loading, error, forbidden, stale, readyForContext, lastUpdatedAt, refresh, viewer } = useUsers(STABLE_FILTERS);
   // B-USERS-CONCESSAO-PAINEL — a resposta do servidor à concessão atualiza a linha na hora; a próxima carga substitui a
   // correção local (o servidor é a verdade).
   const [savedUsers, setSavedUsers] = useState<Readonly<Record<string, User>>>({});
   useEffect(() => setSavedUsers({}), [loadedItems]);
   const items = useMemo(() => loadedItems.map((user) => savedUsers[user.id] ?? user), [loadedItems, savedUsers]);
-  const { appearance } = useScreenAppearance("usuarios");
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
@@ -266,8 +272,11 @@ export function UsersPage() {
   const sessionsQuery = useSessions({ enabled: canSeeSessions });
   const rolesQuery = useRoleDefinitions(canSeeRoles);
 
-  const [search, setSearch] = useState(() => initialUsersSearch(typeof window === "undefined" ? "" : window.location?.search ?? ""));
+  const [searchParams, setSearchParams] = useSearchParams();
+  const search = initialUsersSearch(searchParams.toString());
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [roleFilter, setRoleFilter] = useState("all");
+  const [withoutSecondFactor, setWithoutSecondFactor] = useState(false);
   const [alvo, setAlvo] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [page, setPage] = useState(0);
@@ -275,6 +284,8 @@ export function UsersPage() {
 
   const [editing, setEditing] = useState<User | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [scopeModal, setScopeModal] = useState(false);
+  const [userToRead, setUserToRead] = useState<User | null>(null);
   const [pendingToggle, setPendingToggle] = useState<User | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -350,12 +361,44 @@ export function UsersPage() {
   function openCreate() {
     setNotice(null);
     setEditing(null);
+    setScopeModal(false);
     setModalOpen(true);
   }
 
-  function openEdit(user: User) {
+  function openEdit(user: User, scopeOnly = false) {
+    setActionError(null);
+    if (!scopeOnly) {
+      setUserToRead(user);
+      return;
+    }
     setEditing(user);
+    setScopeModal(true);
     setModalOpen(true);
+  }
+
+  useEffect(() => {
+    if (!userToRead || !canManage || forbidden) return;
+    const controller = new AbortController();
+    void getUserDetails(context, userToRead.id, { signal: controller.signal }).then((user) => {
+      if (controller.signal.aborted) return;
+      setUserToRead(null);
+      if (user) {
+        setEditing({ ...user, manageable: userToRead.manageable, canAdjustScope: userToRead.canAdjustScope });
+        setScopeModal(false);
+        setModalOpen(true);
+      } else {
+        setActionError("Não foi possível abrir o cadastro para edição.");
+      }
+    }, () => {
+      if (controller.signal.aborted) return;
+      setUserToRead(null);
+      setActionError("Não foi possível abrir o cadastro para edição.");
+    });
+    return () => controller.abort();
+  }, [canManage, context, forbidden, userToRead]);
+
+  function mayAdjustScope(user: User) {
+    return canManage && user.canAdjustScope === true;
   }
 
   function closeModal() {
@@ -419,13 +462,27 @@ export function UsersPage() {
   }, [items]);
 
   const activeFilter = useMemo(() => resolveUserFilter(alvo, now, matrix ?? undefined), [alvo, now, matrix]);
-  const filtered = useMemo(() => {
-    return rows
-      .filter((row) => (activeFilter ? activeFilter.test(row) : true))
-      .filter((row) => roleFilter === "all" || row.user.roles.includes(roleFilter))
-      .filter((row) => matchesUserSearch(row, search))
-      .sort((a, b) => a.user.name.localeCompare(b.user.name, "pt-BR"));
-  }, [activeFilter, roleFilter, rows, search]);
+  const hasSecondFactorStatus = canManage && items.some(({ secondFactorConfigured }) => secondFactorConfigured !== undefined);
+  const filterWithoutSecondFactor = hasSecondFactorStatus && withoutSecondFactor;
+  const scopedRows = useMemo(() => rows
+    .filter((row) => !activeFilter || activeFilter.test(row))
+    .filter((row) => roleFilter === "all" || row.user.roles.includes(roleFilter))
+    .filter((row) => matchesSecondFactorFilter(row.user, filterWithoutSecondFactor))
+    .sort((a, b) => a.user.name.localeCompare(b.user.name, "pt-BR")), [activeFilter, filterWithoutSecondFactor, roleFilter, rows]);
+  const filtered = useMemo(() => scopedRows.filter((row) => matchesUserSearch(row, search)), [scopedRows, search]);
+
+  const paletteSource = useCallback((query: string) =>
+    scopedRows.filter((row) => matchesUserSearch(row, query)).map(({ user }, index) => ({
+      id: user.id,
+      label: user.name,
+      open: () => {
+        setSearchParams((params) => { const next = new URLSearchParams(params); next.set("q", query); return next; });
+        setPage(Math.floor(index / pageSize));
+        setExpandedId(user.id);
+      },
+    })), [scopedRows, pageSize, setSearchParams]);
+  const canSearchUsers = can("users.read") || can("users:read");
+  usePaletteSource(activeContext && canSearchUsers && readyForContext && !forbidden && !error ? paletteSource : null);
 
   const toggleAlvo = (key: string | null) => {
     setAlvo((current) => (key === null || current === key ? null : key));
@@ -435,7 +492,8 @@ export function UsersPage() {
   const chips: ActiveFilterChip[] = [];
   if (activeFilter) chips.push({ id: "alvo", label: activeFilter.label, onClear: () => toggleAlvo(null) });
   if (roleFilter !== "all") chips.push({ id: "perfil", label: `Perfil: ${userRoleLabel(roleFilter)}`, onClear: () => { setRoleFilter("all"); setPage(0); } });
-  if (search.trim()) chips.push({ id: "busca", label: `Busca: “${search.trim()}”`, onClear: () => { setSearch(""); setPage(0); } });
+  if (filterWithoutSecondFactor) chips.push({ id: "segundo-fator", label: "Sem segundo fator", onClear: () => { setWithoutSecondFactor(false); setPage(0); } });
+  if (search.trim()) chips.push({ id: "busca", label: `Busca: “${search.trim()}”`, onClear: () => { setSearchParams((params) => { const next = new URLSearchParams(params); next.delete("q"); return next; }); setPage(0); } });
   const hasFilters = chips.length > 0;
 
   // Paginação client-side (TablePager padronizado) nas aparências A e B; a C agrupa pelo último acesso.
@@ -460,233 +518,234 @@ export function UsersPage() {
         : ["USUÁRIO", "PERFIL DE ACESSO", "ÚLTIMO ACESSO", "SINAL DE ATENÇÃO", "SITUAÇÃO"];
   const colSpan = columns.length + 1;
 
+  function userCell(row: UserAccessRow) {
+    const pending = personal.pending.get(row.user.id);
+    const remaining = pending ? remainingLabel(pending, now) : null;
+    return (
+      <span className="users-row-name">
+        <InitialsAvatar name={row.user.name} size={26} />
+        <span className="pat-cell-main" style={appearance === "A" ? { fontWeight: "normal" } : undefined}>{row.user.name}</span>
+        {pending && remaining ? (
+          <span className="users-signal" style={{ background: "var(--ps-aviso-fundo)", color: "var(--ps-aviso)" }} title={`Dados pessoais: faltam ${missingLabel(pending)}`}>
+            {remaining}
+          </span>
+        ) : null}
+        {row.user.email ? <span className="pat-cell-sub">{row.user.email}</span> : null}
+      </span>
+    );
+  }
+
+  function situationCell(row: UserAccessRow) {
+    const situation = userSituation(row.user);
+    const tone = STATUS_TONE[situation] ?? STATUS_TONE.inactive;
+    return <StatusPill label={getUserStatusLabel(situation)} bg={tone.bg} fg={tone.fg} dot={tone.dot} sm />;
+  }
+
   function cells(row: UserAccessRow) {
-    const tone = STATUS_TONE[userSituation(row.user)] ?? STATUS_TONE.inactive;
-    const userCell = (
-      <td key="usuario" title={`${row.user.name}${row.user.email ? ` — ${row.user.email}` : ""}`}>
-        <span className="users-row-name">
-          <InitialsAvatar name={row.user.name} size={26} />
-          <span className="pat-cell-main">{row.user.name}</span>
-          {(() => {
-            const pending = personal.pending.get(row.user.id);
-            const remaining = pending ? remainingLabel(pending, now) : null;
-            return pending && remaining ? (
-              <span className="users-signal" style={{ background: "var(--ps-aviso-fundo)", color: "var(--ps-aviso)" }} title={`Dados pessoais: faltam ${missingLabel(pending)}`}>
-                {remaining}
-              </span>
-            ) : null;
-          })()}
-          {row.user.email ? <span className="pat-cell-sub">{row.user.email}</span> : null}
-        </span>
-      </td>
-    );
-    const profile = (
-      <td key="perfil">
-        <ProfileCell row={row} />
-      </td>
-    );
-    const situation = (
-      <td key="situacao">
-        <StatusPill label={getUserStatusLabel(userSituation(row.user))} bg={tone.bg} fg={tone.fg} dot={tone.dot} sm />
-      </td>
-    );
-    const last = (
-      <td key="ultimo">
-        <LastAccessCell row={row} now={now} />
-      </td>
-    );
-    if (appearance === "A") return [userCell, profile, situation, last];
+    const name = userCell(row);
+    const profile = <ProfileCell row={row} />;
+    const situation = situationCell(row);
+    const last = <LastAccessCell row={row} now={now} />;
+    const signal = attentionSignals(row, now)[0];
+    if (appearance === "A") return [name, profile, situation, last];
     if (appearance === "B") {
       const count = row.sessions?.length ?? null;
       return [
-        userCell,
+        name,
         profile,
-        situation,
+        <div className="users-row-situation">
+          {situation}
+          {signal ? <span className="users-signal" style={{ background: signal.bg, color: signal.fg }} title={signal.label}>{signal.label}</span> : null}
+        </div>,
         last,
-        <td key="ses">
-          <span className="users-ses-n" style={{ color: count === null ? "var(--tela-fio-forte)" : count ? (row.user.status === "inactive" ? "var(--tela-perigo)" : "var(--text-strong)") : "var(--tela-texto-4)" }} title={count === null ? sessionsNote : undefined}>
+        <span className="users-ses-n" style={{ color: count === null ? "var(--tela-fio-forte)" : count ? (row.user.status === "inactive" ? "var(--tela-perigo)" : "var(--text-strong)") : "var(--tela-texto-4)" }} title={count === null ? sessionsNote : undefined}>
             {count === null ? "—" : count}
-          </span>
-        </td>,
+        </span>,
       ];
     }
-    const signal = attentionSignals(row, now)[0];
     return [
-      userCell,
+      name,
       profile,
       last,
-      <td key="sinal">
-        {signal ? (
+      signal ? (
           <span className="users-signal" style={{ background: signal.bg, color: signal.fg }} title={signal.label}>
             {signal.label}
           </span>
         ) : (
           <span style={{ color: "var(--tela-texto-4)" }}>—</span>
-        )}
-      </td>,
+      ),
       situation,
     ];
   }
 
+  const denseColumns: readonly DenseColumn<UserAccessRow>[] = [
+    { key: "usuario", header: "Usuário", width: "36%", render: userCell },
+    { key: "perfil", header: "Perfil de acesso", width: "25%", render: (row) => <ProfileCell row={row} /> },
+    { key: "situacao", header: "Situação", width: "15%", render: situationCell },
+    { key: "ultimo", header: "Último acesso", render: (row) => <LastAccessCell row={row} now={now} compact /> },
+  ];
+
   function detail(row: UserAccessRow) {
     const { user } = row;
+    const showPermits = appearance !== "A" && matrixState !== "forbidden";
     const departmentText = (user.teams ?? []).filter((team) => isAdministrativeTeam(team)).map((team) => team.name).join(", ") || "Sem departamento";
     const teamText = (user.teams ?? []).filter((team) => !isAdministrativeTeam(team)).map((team) => team.name).join(", ") || "Sem equipe";
     const signals = attentionSignals(row, now);
     const situation = userSituation(user);
     const tone = STATUS_TONE[situation] ?? STATUS_TONE.inactive;
     return (
-      <tr className="pat-ab-detail-row">
-        <td colSpan={colSpan} className="pat-ab-detail-cell">
-          <div className="pat-ab-detail-content">
-            {appearance === "C" ? (
-              <div className="users-signals" aria-label="Sinais de atenção">
-                {signals.length ? (
-                  signals.map((signal) => (
-                    <span key={signal.label} className="users-signal" style={{ background: signal.bg, color: signal.fg }}>
-                      <AlertTriangle size={12} aria-hidden="true" />
-                      {signal.label}
-                    </span>
-                  ))
-                ) : (
-                  <span className="users-signal" style={{ background: "var(--tela-ok-fundo-2)", color: "var(--tela-ok)" }}>
-                    <CheckCircle2 size={12} aria-hidden="true" />
-                    Sem sinal de atenção
-                  </span>
-                )}
-              </div>
+      <div className="pat-ab-detail-content">
+        {appearance === "C" ? (
+          <div className="users-signals" aria-label="Sinais de atenção">
+            {signals.length ? (
+              signals.map((signal) => (
+                <span key={signal.label} className="users-signal" style={{ background: signal.bg, color: signal.fg }}>
+                  <AlertTriangle size={12} aria-hidden="true" />
+                  {signal.label}
+                </span>
+              ))
+            ) : (
+              <span className="users-signal" style={{ background: "var(--tela-ok-fundo-2)", color: "var(--tela-ok)" }}>
+                <CheckCircle2 size={12} aria-hidden="true" />
+                Sem sinal de atenção
+              </span>
+            )}
+          </div>
+        ) : null}
+        <div className="pat-ab-detail-grid">
+          <div className="pat-ab-detail-col">
+            <span className="pat-ab-detail-label">Identificação</span>
+            <DetailField label="Nome">{user.name}</DetailField>
+            <DetailField label="E-mail">{user.email || "Não informado"}</DetailField>
+            <DetailField label="Departamento">{departmentText}</DetailField>
+            <DetailField label="Equipes">{teamText}</DetailField>
+            <DetailField label="Criado em">{row.createdAt ? `${formatSpDateTime(row.createdAt).slice(0, 10)} · ${relativeDays(row.createdAt, now)}` : "—"}</DetailField>
+          </div>
+          <div className="pat-ab-detail-col">
+            <span className="pat-ab-detail-label">Acesso</span>
+            <DetailField label="Perfis">{profileRoles(user.roles).map(userRoleLabel).join(", ") || "Sem perfil"}</DetailField>
+            {hasOrganizationView(user.roles) ? <DetailField label="Visão da organização">Ligada, só leitura</DetailField> : null}
+            {personal.status === "error" ? (
+              <DetailField label="Dados pessoais">Não foi possível conferir as pendências.</DetailField>
+            ) : personal.pending.get(user.id) ? (
+              <DetailField label="Dados pessoais">
+                Faltam: {missingLabel(personal.pending.get(user.id)!)}. {deadlineSentence(personal.pending.get(user.id)!, now)}
+              </DetailField>
             ) : null}
-            <div className="pat-ab-detail-grid">
-              <div className="pat-ab-detail-col">
-                <span className="pat-ab-detail-label">Identificação</span>
-                <DetailField label="Nome">{user.name}</DetailField>
-                <DetailField label="E-mail">{user.email || "Não informado"}</DetailField>
-                <DetailField label="Departamento">{departmentText}</DetailField>
-                <DetailField label="Equipes">{teamText}</DetailField>
-                <DetailField label="Criado em">{row.createdAt ? `${formatSpDateTime(row.createdAt).slice(0, 10)} · ${relativeDays(row.createdAt, now)}` : "—"}</DetailField>
-              </div>
-              <div className="pat-ab-detail-col">
-                <span className="pat-ab-detail-label">Acesso</span>
-                <DetailField label="Perfis">{profileRoles(user.roles).map(userRoleLabel).join(", ") || "Sem perfil"}</DetailField>
-                {hasOrganizationView(user.roles) ? <DetailField label="Visão da organização">Ligada, só leitura</DetailField> : null}
-                {personal.status === "error" ? (
-                  <DetailField label="Dados pessoais">Não foi possível conferir as pendências.</DetailField>
-                ) : personal.pending.get(user.id) ? (
-                  <DetailField label="Dados pessoais">
-                    Faltam: {missingLabel(personal.pending.get(user.id)!)}. {deadlineSentence(personal.pending.get(user.id)!, now)}
-                  </DetailField>
-                ) : null}
-                <DetailField label="Situação">
-                  <StatusPill label={getUserStatusLabel(situation)} bg={tone.bg} fg={tone.fg} dot={tone.dot} sm />
-                </DetailField>
-                <DetailField label="Último acesso">
-                  {row.lastAccessAt
-                    ? `${formatLastAccess(row.lastAccessAt, now).full} · ${formatLastAccess(row.lastAccessAt, now).sub}`
-                    : row.recency === "nunca"
-                      ? `Nunca acessou · cadastrado ${row.createdAt ? relativeDays(row.createdAt, now) : ""}`.trim()
-                      : accessNote.charAt(0).toUpperCase() + accessNote.slice(1)}
-                </DetailField>
-                {user.status === "inactive" && row.sessions && row.sessions.length > 0 ? (
-                  <DetailField label="Atenção">
-                    <b style={{ color: "var(--tela-perigo)" }}>inativo com sessão ainda aberta</b>
-                  </DetailField>
-                ) : null}
-              </div>
-              <div className="pat-ab-detail-col">
-                {appearance === "C" ? (
-                  <>
-                    <span className="pat-ab-detail-label">O que este acesso permite</span>
-                    <PermitsColumn user={user} matrix={matrix} definitions={rolesData.roles} state={matrixState} />
-                  </>
-                ) : (
-                  <>
-                    <span className="pat-ab-detail-label">Sessões abertas</span>
-                    <SessionsList row={row} now={now} />
-                  </>
-                )}
-              </div>
-            </div>
-            {appearance === "C" ? (
-              <div className="pat-ab-detail-grid">
-                <div className="pat-ab-detail-col">
-                  <span className="pat-ab-detail-label">Sessões abertas</span>
-                  <SessionsList row={row} now={now} />
-                </div>
-              </div>
+            <DetailField label="Situação">
+              <StatusPill label={getUserStatusLabel(situation)} bg={tone.bg} fg={tone.fg} dot={tone.dot} sm />
+            </DetailField>
+            <DetailField label="Último acesso">
+              {row.lastAccessAt
+                ? `${formatLastAccess(row.lastAccessAt, now).full} · ${formatLastAccess(row.lastAccessAt, now).sub}`
+                : row.recency === "nunca"
+                  ? `Nunca acessou · cadastrado ${row.createdAt ? relativeDays(row.createdAt, now) : ""}`.trim()
+                  : accessNote.charAt(0).toUpperCase() + accessNote.slice(1)}
+            </DetailField>
+            {user.status === "inactive" && row.sessions && row.sessions.length > 0 ? (
+              <DetailField label="Atenção">
+                <b style={{ color: "var(--tela-perigo)" }}>inativo com sessão ainda aberta</b>
+              </DetailField>
             ) : null}
-            <div className="pat-ab-detail-actions users-detail-actions">
-              {isTenantAdmin && activeContext?.tenantId ? (
-                <button type="button" className="pat-btn" onClick={() => setScreenTarget({ id: user.id, tenantId: activeContext.tenantId })}>Acessos por tela</button>
-              ) : null}
-              {isTenantAdmin && activeContext?.tenantId && user.manageable === true ? (
-                <button type="button" className="pat-btn" onClick={() => setExtrasTarget({ id: user.id, tenantId: activeContext.tenantId })}>
-                  Permissões extras
-                </button>
-              ) : null}
-              {isTenantAdmin && activeContext && user.manageable !== false && rolesData.source === "api" ? (
-                <button type="button" className="pat-btn" onClick={() => setWorkOrderTargetId({ id: user.id, tenantId: activeContext.tenantId })}>Inserir chamado</button>
-              ) : null}
-              {canManage && personal.pending.get(user.id)?.editavelSemLogin === true ? (
-                <button type="button" className="pat-btn" onClick={() => setCompleting({ tenantId: activeContext?.tenantId, user })}>
-                  Completar dados
-                </button>
-              ) : null}
-              {canManage && user.manageable !== false ? (
-                <button type="button" className="pat-btn" onClick={() => openEdit(user)}>
-                  <Pencil size={14} aria-hidden="true" />
-                  Editar usuário
-                </button>
-              ) : null}
-              {canManage && user.manageable !== false && (situation === "invited" || situation === "expired") ? (
-                <button type="button" className="pat-btn" onClick={() => setResendTarget({ tenantId: activeContext?.tenantId, user })}>
-                  <Mail size={14} aria-hidden="true" />
-                  Reenviar convite
-                </button>
-              ) : null}
-              {canManage && user.manageable !== false ? (
-                <button type="button" className="pat-btn" disabled={busyId === user.id} onClick={() => setPendingToggle(user)}>
-                  {user.status === "active" ? <Ban size={14} aria-hidden="true" /> : <RotateCcw size={14} aria-hidden="true" />}
-                  {user.status === "active" ? "Desativar acesso" : "Reativar acesso"}
-                </button>
-              ) : null}
-              {canGrantLateEntry && activeContext && user.manageable !== false && session?.user.id.toLowerCase() !== user.id.toLowerCase() ? (
-                <button type="button" className="pat-btn" onClick={() => { setNotice(null); setLateEntryTargetId({ id: user.id, tenantId: activeContext.tenantId }); }}>Liberar lançamento</button>
-              ) : null}
-              {canUseAsTowDriver && activeContext ? (
-                <>
-                  <button type="button" className="pat-btn" disabled={user.status !== "active"} onClick={() => setTowTargetId({ id: user.id, context })}>
-                    <Truck size={14} aria-hidden="true" />
-                    Usar como guincheiro
-                  </button>
-                  {user.status !== "active" ? <span className="pat-ab-detail-note">Só um usuário ativo pode ser guincheiro.</span> : null}
-                </>
-              ) : null}
-              {towDriverUnavailable ? (
-                <>
-                  <span className="pat-ab-detail-note" role="status">Usar como guincheiro indisponível.</span>
-                  <Button type="button" variant="ghost" onClick={() => {
-                    if (towDriverScope.status === "unavailable") towDriverScope.retry();
-                    if (towDriverPatios.status === "unavailable") towDriverPatios.retry();
-                  }}>Tentar de novo</Button>
-                </>
-              ) : null}
-              {canGrantView ? (
-                <button type="button" className="pat-btn" aria-label={`Visão da organização de ${user.name}`} onClick={() => setViewTargetId(user.id)}>
-                  <Eye size={14} aria-hidden="true" />
-                  Visão da organização
-                </button>
-              ) : null}
-              {canSeeAudit ? (
-                <Link className="pat-btn" to={`/audit?actorId=${user.id}`}>
-                  <ScrollText size={14} aria-hidden="true" />
-                  Ver auditoria deste usuário
-                </Link>
-              ) : null}
-              {!canManage && !canGrantView && !canSeeAudit && !canGrantLateEntry && !canUseAsTowDriver && !towDriverUnavailable ? <span className="pat-ab-detail-note">Seu perfil só consulta os usuários.</span> : null}
+          </div>
+          <div className="pat-ab-detail-col">
+            {showPermits ? (
+              <>
+                <span className="pat-ab-detail-label">O que este acesso permite</span>
+                <PermitsColumn user={user} matrix={matrix} definitions={rolesData.roles} state={matrixState} />
+              </>
+            ) : (
+              <>
+                <span className="pat-ab-detail-label">Sessões abertas</span>
+                <SessionsList row={row} now={now} />
+              </>
+            )}
+          </div>
+        </div>
+        {showPermits ? (
+          <div className="pat-ab-detail-grid">
+            <div className="pat-ab-detail-col">
+              <span className="pat-ab-detail-label">Sessões abertas</span>
+              <SessionsList row={row} now={now} />
             </div>
           </div>
-        </td>
-      </tr>
+        ) : null}
+        <div className={appearance === "A" ? "pat-ab-detail-actions" : "pat-ab-detail-actions users-detail-actions"}>
+          {isTenantAdmin && activeContext?.tenantId ? (
+            <button type="button" className="pat-btn" onClick={() => setScreenTarget({ id: user.id, tenantId: activeContext.tenantId })}>Acessos por tela</button>
+          ) : null}
+          {isTenantAdmin && activeContext?.tenantId && user.manageable === true ? (
+            <button type="button" className="pat-btn" onClick={() => setExtrasTarget({ id: user.id, tenantId: activeContext.tenantId })}>
+              Permissões extras
+            </button>
+          ) : null}
+          {isTenantAdmin && activeContext && user.manageable !== false && rolesData.source === "api" ? (
+            <button type="button" className="pat-btn" onClick={() => setWorkOrderTargetId({ id: user.id, tenantId: activeContext.tenantId })}>Inserir chamado</button>
+          ) : null}
+          {canManage && personal.pending.get(user.id)?.editavelSemLogin === true ? (
+            <button type="button" className="pat-btn" onClick={() => setCompleting({ tenantId: activeContext?.tenantId, user })}>
+              Completar dados
+            </button>
+          ) : null}
+          {canManage && user.manageable !== false ? (
+            <button type="button" className="pat-btn" disabled={userToRead?.id === user.id} onClick={() => openEdit(user)}>
+              <Pencil size={14} aria-hidden="true" />
+              Editar usuário
+            </button>
+          ) : null}
+          {mayAdjustScope(user) ? (
+            <button type="button" className="pat-btn" onClick={() => openEdit(user, true)}>
+              Onde a pessoa trabalha
+            </button>
+          ) : null}
+          {canManage && user.manageable === true && (situation === "invited" || situation === "expired") ? (
+            <button type="button" className="pat-btn" onClick={() => setResendTarget({ tenantId: activeContext?.tenantId, user })}>
+              <Mail size={14} aria-hidden="true" />
+              Reenviar convite
+            </button>
+          ) : null}
+          {canManage && user.manageable !== false ? (
+            <button type="button" className="pat-btn" disabled={busyId === user.id} onClick={() => setPendingToggle(user)}>
+              {user.status === "active" ? <Ban size={14} aria-hidden="true" /> : <RotateCcw size={14} aria-hidden="true" />}
+              {user.status === "active" ? "Desativar acesso" : "Reativar acesso"}
+            </button>
+          ) : null}
+          {canGrantLateEntry && activeContext && user.manageable !== false && session?.user.id.toLowerCase() !== user.id.toLowerCase() ? (
+            <button type="button" className="pat-btn" onClick={() => { setNotice(null); setLateEntryTargetId({ id: user.id, tenantId: activeContext.tenantId }); }}>Liberar lançamento</button>
+          ) : null}
+          {canUseAsTowDriver && activeContext ? (
+            <>
+              <button type="button" className="pat-btn" disabled={user.status !== "active"} onClick={() => setTowTargetId({ id: user.id, context })}>
+                <Truck size={14} aria-hidden="true" />
+                Usar como guincheiro
+              </button>
+              {user.status !== "active" ? <span className="pat-ab-detail-note">Só um usuário ativo pode ser guincheiro.</span> : null}
+            </>
+          ) : null}
+          {towDriverUnavailable ? (
+            <>
+              <span className="pat-ab-detail-note" role="status">Usar como guincheiro indisponível.</span>
+              <Button type="button" variant="ghost" onClick={() => {
+                if (towDriverScope.status === "unavailable") towDriverScope.retry();
+                if (towDriverPatios.status === "unavailable") towDriverPatios.retry();
+              }}>Tentar de novo</Button>
+            </>
+          ) : null}
+          {canGrantView ? (
+            <button type="button" className="pat-btn" aria-label={`Visão da organização de ${user.name}`} onClick={() => setViewTargetId(user.id)}>
+              <Eye size={14} aria-hidden="true" />
+              Visão da organização
+            </button>
+          ) : null}
+          {canSeeAudit ? (
+            <Link className="pat-btn" to={`/audit?actorId=${user.id}`}>
+              <ScrollText size={14} aria-hidden="true" />
+              Ver auditoria deste usuário
+            </Link>
+          ) : null}
+          {!canManage && !canGrantView && !canSeeAudit && !canGrantLateEntry && !canUseAsTowDriver && !towDriverUnavailable ? <span className="pat-ab-detail-note">Seu perfil só consulta os usuários.</span> : null}
+        </div>
+      </div>
     );
   }
 
@@ -710,14 +769,14 @@ export function UsersPage() {
             }
           }}
         >
-          {cells(row)}
+          {cells(row).map((cell, index) => <td key={columns[index]}>{cell}</td>)}
           <td>
             <span className="pat-chevron-icon users-chevron">
               {expanded ? <ChevronUp size={15} aria-hidden="true" /> : <ChevronDown size={15} aria-hidden="true" />}
             </span>
           </td>
         </tr>
-        {expanded ? detail(row) : null}
+        {expanded ? <tr className="pat-ab-detail-row"><td colSpan={colSpan} className="pat-ab-detail-cell">{detail(row)}</td></tr> : null}
       </Fragment>
     );
   }
@@ -777,35 +836,12 @@ export function UsersPage() {
         subtitle={header.subtitle}
         actions={
           <>
-            <div className="pat-header-search">
-              <Search size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
-              <input
-                value={search}
-                onChange={(event) => {
-                  setSearch(event.target.value);
-                  setPage(0);
-                }}
-                placeholder="Buscar por nome ou e-mail…"
-                aria-label="Buscar por nome ou e-mail"
-              />
-            </div>
-            <select
-              className="pat-select"
-              value={roleFilter}
-              onChange={(event) => {
-                setRoleFilter(event.target.value);
-                setPage(0);
-              }}
-              aria-label="Filtrar por perfil de acesso"
-            >
-              <option value="all">Todos os perfis</option>
-              {roleOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-            {canManage ? (
+            {!forbidden ? (
+              <button type="button" className="pat-btn" aria-expanded={filtersOpen} aria-controls="users-filters" onClick={() => setFiltersOpen((open) => !open)}>
+                <SlidersHorizontal size={15} aria-hidden="true" /> Filtrar
+              </button>
+            ) : null}
+            {canManage && !forbidden && (viewer?.assignableRoles.length ?? 0) > 0 ? (
               <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
                 <Plus size={15} aria-hidden="true" />
                 Novo usuário
@@ -814,6 +850,7 @@ export function UsersPage() {
           </>
         }
       />
+      <SingleDesignNotice screenKey="usuarios" />
 
       {/* VOLTA A2 — §7: há dado na tela e a atualização em segundo plano falhou → a lista fica e a faixa diz a hora da
           última carga boa (componente da tela-modelo de OS). "Tentar novamente" refaz em segundo plano: se falhar de
@@ -871,6 +908,9 @@ export function UsersPage() {
           <>
             <UsersKpisB {...panelProps} />
             <UsersAnalyticsB {...panelProps} />
+            {model.total > 0 && matrixState !== "forbidden"
+              ? <UsersMatrixC model={model} matrix={matrix ?? new Map()} state={matrixState} alvo={alvo} onAlvo={toggleAlvo} />
+              : null}
           </>
         )
       ) : null}
@@ -882,14 +922,60 @@ export function UsersPage() {
         </>
       ) : null}
 
+      {filtersOpen && !forbidden ? (
+        <div className="pat-filter-card" id="users-filters">
+          <label className="ui-field">
+            <span>Perfil de acesso</span>
+            <select className="pat-select" value={roleFilter} onChange={(event) => { setRoleFilter(event.target.value); setPage(0); }}>
+              <option value="all">Todos os perfis</option>
+              {roleOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          </label>
+          {hasSecondFactorStatus ? (
+            <label className="ui-field">
+              <span>Segundo fator</span>
+              <select className="pat-select" value={withoutSecondFactor ? "sem" : "todos"}
+                onChange={(event) => { setWithoutSecondFactor(event.target.value === "sem"); setPage(0); }}>
+                <option value="todos">Todos</option>
+                <option value="sem">Sem segundo fator</option>
+              </select>
+            </label>
+          ) : null}
+        </div>
+      ) : null}
+
       {/* Lista padronizada: linha de 1 altura sem botão; o clique abre um único detalhe logo abaixo. */}
-      <div className="pat-table users-table">
+      <div className={appearance === "A" ? "pat-table" : "pat-table users-table"}>
         <div className="pat-table__topbar">
           <span className="users-table__title">{appearance === "C" ? "Usuários pelo último acesso" : "Usuários da organização"}</span>
           <span className="pat-table__count">{countLabel}</span>
         </div>
+        {!forbidden ? (
+          <div className="pat-table__topbar">
+            <div className="pat-os-tabs" role="group" aria-label="Situação dos usuários">
+              {([{ key: null, label: "Todos" }, { key: "ativos", label: "Ativos" }, { key: "inativos", label: "Inativos" },
+                { key: "admins", label: "Com acesso total" },
+                ...(model.invites ? [{ key: "convites", label: "Convites" }] : [])]).map(({ key, label }) => (
+                <button className={`pat-os-tab${alvo === key ? " pat-os-tab--active" : ""}`} key={label} type="button" aria-pressed={alvo === key}
+                  onClick={() => toggleAlvo(key)}>{label}</button>
+              ))}
+            </div>
+          </div>
+        ) : null}
         <UsersFilterChips chips={chips} />
-        <table className={`pat-ab-table users-table--${appearance.toLowerCase()}`}>
+        {appearance === "A" && !loading && total > 0 ? (
+          <DenseTable
+            rows={pageRows}
+            columns={denseColumns}
+            keyForRow={(row) => row.user.id}
+            sort={null}
+            onSort={() => {}}
+            onRowClick={(row) => setExpandedId((current) => current === row.user.id ? null : row.user.id)}
+            expandedKey={expandedId}
+            renderDetail={detail}
+            cellTitle={(row, key) => key === "usuario" ? row.user.name : undefined}
+          />
+        ) : <table className={`pat-ab-table users-table--${appearance.toLowerCase()}`}>
           <thead>
             <tr>
               {columns.map((column) => (
@@ -899,7 +985,7 @@ export function UsersPage() {
             </tr>
           </thead>
           <tbody>{body}</tbody>
-        </table>
+        </table>}
 
         {appearance !== "C" && !loading && !error && total > 0 ? (
           <TablePager
@@ -917,15 +1003,19 @@ export function UsersPage() {
         ) : null}
       </div>
 
-      {modalOpen ? (
+      {modalOpen && canManage && !forbidden && (!scopeModal || (editing && items.some((user) => user.id === editing.id && mayAdjustScope(user)))) ? (
         <UserFormModal
-          key={editing?.id ?? "new"}
+          key={`${editing?.id ?? "new"}:${scopeModal}`}
+          canAdjustScope={editing ? mayAdjustScope(editing) : false}
+          initialScopeOpen={scopeModal}
           user={editing}
           context={context}
           assignableRoles={viewer?.assignableRoles}
           wholeCompany={viewer?.wholeCompany}
+          assignableScopeIds={viewer?.assignableScopeIds}
           onClose={closeModal}
           onSaved={(saved, temporaryPassword, invitationStatus) => {
+            if (scopeModal) setNotice("Locais de trabalho atualizados.");
             closeModal();
             // B-SENHA-CONVITE (F4): a provisória só aparece com o envio desligado; nos demais resultados, o do convite.
             if (saved && invitationStatus && invitationStatus !== "disabled") setInvited({ tenantId: activeContext?.tenantId, user: saved, status: invitationStatus, resending: false });

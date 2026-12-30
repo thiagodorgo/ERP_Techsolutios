@@ -3,6 +3,7 @@ import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { useDenseListPalette } from "../../../components/dense-list/useDenseListPalette";
 import type { DenseColumn } from "../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../components/dense-list";
 import { DetailProp, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
@@ -128,7 +129,7 @@ function EstoquePageForContext() {
   const items = itemsKept.rows;
   const movements = movementsKept.rows;
   const { items: workOrders } = useWorkOrders(STABLE_WORK_ORDER_FILTERS);
-  const { items: vehicles } = useVehicles(STABLE_VEHICLE_FILTERS);
+  const { items: vehicles } = useVehicles(STABLE_VEHICLE_FILTERS, can("vehicles:read"));
 
   const canCreateItem = can("inventory_items:create");
   const canUpdateItem = can("inventory_items:update");
@@ -570,6 +571,13 @@ function CycleCountsTab({
   }, []);
 
   const dense = useDenseList<CycleCount>({ items: cycleCounts, columns, filter: denseFilter, defaultSort: { key: "createdAt", dir: "desc" } });
+
+  useDenseListPalette(
+    !refused && !unavailable,
+    dense,
+    (session) => `${getCycleCountClassLabel(session.abcClass)} · ${getCycleCountStatusLabel(session.status)} · ${formatMovementDateTime(session.createdAt)}`,
+    (session) => setExpandedId(session.id),
+  );
 
   const hasExtraFilters = ccStatus !== "all" || ccClass !== "all";
 

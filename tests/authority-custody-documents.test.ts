@@ -36,11 +36,12 @@ function buildHarness(tenantId: string, attachments = new InMemoryAttachmentRepo
   const grants = new Set<string>();
   const accessLog = new InMemoryPortalAccessLogRepository();
   const service = new AuthorityCustodyDocumentService({
+    currentProcessAccess: async () => true,
     tenantId,
     credentials: {
       findById: async (requestedTenant, credentialId) => {
         const status = credentials.get(`${requestedTenant}:${credentialId}`);
-        return status ? { status, authorityName: "Autoridade de teste" } : undefined;
+        return status ? { status, authorityUnitId: null, authorityName: "Autoridade de teste" } : undefined;
       },
     },
     scope: {

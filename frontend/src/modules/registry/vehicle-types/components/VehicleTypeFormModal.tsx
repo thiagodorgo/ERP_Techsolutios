@@ -3,7 +3,8 @@ import { useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
-import { VEHICLE_CATEGORY_OPTIONS, validateVehicleType } from "../vehicle-types.adapter";
+import { RefusedFormDraft } from "../../RefusedFormDraft";
+import { getVehicleCategoryLabel, getVehicleTypeStatusLabel, VEHICLE_CATEGORY_OPTIONS, validateVehicleType } from "../vehicle-types.adapter";
 import { createVehicleType, updateVehicleType } from "../vehicle-types.service";
 import type { VehicleTypeCreatePayload, VehicleTypeField, VehicleTypeItem, VehicleTypesApiContext } from "../vehicle-types.types";
 
@@ -15,7 +16,7 @@ const FIELD_ID: Record<string, string> = {
 
 const gridStyle: CSSProperties = {
   display: "grid",
-  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+  gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 12rem), 1fr))",
   gap: "var(--space-12)",
 };
 
@@ -24,11 +25,13 @@ const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end"
 
 export function VehicleTypeFormModal({
   vehicleType,
+  accessRefused = false,
   context,
   onClose,
   onSaved,
 }: {
   readonly vehicleType: VehicleTypeItem | null;
+  readonly accessRefused?: boolean;
   readonly context: VehicleTypesApiContext;
   readonly onClose: () => void;
   readonly onSaved: (saved?: VehicleTypeItem) => void;
@@ -52,6 +55,7 @@ export function VehicleTypeFormModal({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (accessRefused || saving) return;
     setServerError(null);
 
     const payload = buildPayload();
@@ -66,7 +70,17 @@ export function VehicleTypeFormModal({
     setSaving(true);
     try {
       if (isEdit && vehicleType) {
-        const updated = await updateVehicleType(context, vehicleType.id, { ...payload, isActive });
+        const patch = {
+          ...(name !== vehicleType.name ? { name: payload.name } : {}),
+          ...(category !== vehicleType.category ? { category: payload.category } : {}),
+          ...(description !== (vehicleType.description ?? "") ? { description: description.trim() } : {}),
+          ...(isActive !== vehicleType.isActive ? { isActive } : {}),
+        };
+        if (Object.values(patch).every((value) => value === undefined)) {
+          onClose();
+          return;
+        }
+        const updated = await updateVehicleType(context, vehicleType.id, patch);
         onSaved(updated ?? undefined);
       } else {
         const created = await createVehicleType(context, payload);
@@ -84,8 +98,17 @@ export function VehicleTypeFormModal({
     }
   }
 
+  if (accessRefused) {
+    return <RefusedFormDraft onClose={onClose} fields={[
+      { id: FIELD_ID.name, label: "Nome", value: name, changed: name !== (vehicleType?.name ?? "") },
+      { id: FIELD_ID.category, label: "Categoria", value: VEHICLE_CATEGORY_OPTIONS.find((option) => option.value === category)?.label ?? "", changed: category !== (vehicleType?.category ?? "") },
+      { id: FIELD_ID.description, label: "Descrição", value: description, changed: description !== (vehicleType?.description ?? "") },
+      { id: "vehicle-type-field-status", label: "Situação", value: getVehicleTypeStatusLabel(isActive), changed: isActive !== (vehicleType?.isActive ?? true) },
+    ]} />;
+  }
+
   return (
-    <Modal title={isEdit ? "Editar tipo de veículo" : "Novo tipo de veículo"} open onClose={onClose}>
+    <Modal title={isEdit ? "Editar tipo de veículo" : "Novo tipo de veículo"} open onClose={onClose} size="lg">
       <form onSubmit={handleSubmit} noValidate>
         {serverError ? (
           <Alert title="Não foi possível salvar" tone="danger">
@@ -94,7 +117,7 @@ export function VehicleTypeFormModal({
         ) : null}
 
         <div style={gridStyle}>
-          <div style={fullWidth}>
+          <div>
             <Field
               id={FIELD_ID.name}
               label="Nome"
@@ -108,7 +131,7 @@ export function VehicleTypeFormModal({
             />
           </div>
 
-          <div style={fullWidth}>
+          <div>
             <Select
               id={FIELD_ID.category}
               label="Categoria *"
@@ -135,6 +158,12 @@ export function VehicleTypeFormModal({
             ) : null}
           </div>
 
+          {isEdit ? (
+            <div>
+              <Checkbox label="Tipo de veículo ativo" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
+            </div>
+          ) : null}
+
           <label className="ui-field" style={fullWidth}>
             <span>Descrição</span>
             <textarea
@@ -155,11 +184,7 @@ export function VehicleTypeFormModal({
             ) : null}
           </label>
 
-          {isEdit ? (
-            <div style={fullWidth}>
-              <Checkbox label="Tipo de veículo ativo" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
-            </div>
-          ) : null}
+
         </div>
 
         <footer style={footerStyle}>

@@ -104,6 +104,10 @@ if (!connectionString) {
 
   async function seedProcess(org: Org, enteredAt: Date, over: { status?: string; frozenAt?: Date; voidedAt?: Date } = {}): Promise<string> {
     const row = await admin.impoundProcess.create({ data: {
+      owner_name: "Pessoa proprietária",
+      vehicle_plate: "ABC1D23",
+      vehicle_model: "Modelo sintético",
+      vehicle_color: "Prata",
       tenant_id: org.tenantId, yard_id: org.yardId, profile_id: org.profileId,
       regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 10, regime_notice_edict_day: 30, regime_auction_eligible_day: 60,
       regime_auction_edict_business_days: 15, regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],

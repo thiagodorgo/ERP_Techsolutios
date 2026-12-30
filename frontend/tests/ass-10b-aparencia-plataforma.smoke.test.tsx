@@ -30,7 +30,7 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Route, Routes } = await import("react-router-dom");
 const { PlatformLayout } = await import("../src/layouts/PlatformLayout");
-const { APPEARANCE_SCREENS, useScreenAppearance } = await import("../src/modules/appearance");
+const { APPEARANCE_SCREENS, SingleDesignNotice } = await import("../src/modules/appearance");
 const { AppearanceChoices } = await import("./helpers/appearance-choices");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
@@ -86,7 +86,7 @@ test("T-APAR-1 (a) o menu do shell da organização não lista \"Cloud Billing\"
     const html = text(container);
     assert.doesNotMatch(html, /Custo da nuvem/);
     const tenantScreens = APPEARANCE_SCREENS.filter((screen) => (screen.scope ?? "tenant") === "tenant");
-    assert.ok(tenantScreens.length >= 5, `telas de organização no registro: ${tenantScreens.length}`);
+    assert.doesNotMatch(html, /Cobrança/);
     assert.equal(radios(container).length, 3 * tenantScreens.length, "3 opções por tela de organização, nenhuma de plataforma");
   } finally {
     await unmount();
@@ -94,30 +94,30 @@ test("T-APAR-1 (a) o menu do shell da organização não lista \"Cloud Billing\"
   for (const layout of ["layouts/AppShell.tsx", "layouts/PlatformLayout.tsx"]) assert.doesNotMatch(readFileSync(resolve(SRC, layout), "utf8"), /AppearanceMenu/, `${layout}: o menu antigo saiu`);
 });
 
-test("T-APAR-1 (c) a escolha grava sem organização ativa, na chave da plataforma, e o hook lê dali", async () => {
+test("T-APAR-1 (c) o aviso migra a preferência da plataforma sem organização ativa", async () => {
   seedPlatformSession();
-  assert.equal(dom.storage.has("erp-techsolutions.active-context"), false, "sem organização ativa");
-  const { container, unmount } = await mount(providers(h("div", { role: "menu" }, h(AppearanceChoices, { onChosen: () => undefined, scope: "platform" }))));
+  assert.equal(dom.storage.has("erp-techsolutions.active-context"), false);
+  const key = `techsol.aparencia.plataforma.${USER_ID}`;
+  dom.storage.set(key, JSON.stringify({ "platform-cloud-billing": "C", "platform-billing": "C" }));
+  const { container, unmount } = await mount(providers(h("div", null,
+    h(AppearanceChoices, { onChosen: () => undefined, scope: "platform" }),
+    h(SingleDesignNotice, { screenKey: "platform-cloud-billing" }),
+    h(SingleDesignNotice, { screenKey: "platform-billing" }),
+  )));
   try {
-    const optionB = radios(container).find((el) => text(el).includes("B · Analítica"));
-    assert.ok(optionB, "a opção B existe");
-    await act(async () => {
-      (propsOf(optionB).onClick as () => void)();
-    });
+    assert.equal(radios(container).length, 0);
+    const notices = () => elements(container, (el) => el.hasAttribute("data-aviso-desenho-unico"));
+    assert.deepEqual(notices().map((el) => el.getAttribute("data-aviso-desenho-unico")), ["platform-cloud-billing", "platform-billing"]);
+    const dismiss = (el: MiniDomElement) => elements(el, (item) => item.localName === "button" && text(item).trim() === "Entendi")[0];
+    for (const notice of notices()) {
+      const button = dismiss(notice);
+      assert.ok(button);
+      await act(async () => { (propsOf(button).onClick as () => void)(); });
+    }
+    assert.equal(notices().length, 0);
+    assert.deepEqual(JSON.parse(dom.storage.get(key) ?? "null"), { "platform-cloud-billing": "B", "platform-billing": "A" });
+    assert.deepEqual([...dom.storage.keys()].filter((name) => name.startsWith("techsol.aparencia.") && name !== key), []);
   } finally {
     await unmount();
   }
-  const key = `techsol.aparencia.plataforma.${USER_ID}`;
-  assert.deepEqual(JSON.parse(dom.storage.get(key) ?? "null"), { "platform-cloud-billing": "B" });
-  assert.deepEqual([...dom.storage.keys()].filter((name) => name.startsWith("techsol.aparencia.") && name !== key), [], "nada na chave de organização");
-
-  const seen: string[] = [];
-  function Probe({ screen }: { readonly screen: string }) {
-    seen.push(`${screen}=${useScreenAppearance(screen).appearance}`);
-    return null;
-  }
-  const probe = await mount(providers(h("div", null, h(Probe, { screen: "platform-cloud-billing" }), h(Probe, { screen: "patios" }))));
-  await probe.unmount();
-  assert.ok(seen.includes("platform-cloud-billing=B"), `o hook lê a chave da plataforma: ${seen.join(", ")}`);
-  assert.ok(seen.includes("patios=B"), "tela de organização sem organização ativa fica no padrão dela (Pátios = B)");
 });

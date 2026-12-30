@@ -69,6 +69,12 @@ if (!baseUrl) {
         "impound_processes", "user_permission_grants", "user_role_assignments", "user_access_scopes", "yards", "branches", "jurisdiction_profiles", "audit_logs", "users", "impound_process_documents", "service_catalog", "price_tables", "tariffs",
       ]) await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
       await tx.$executeRawUnsafe("DELETE FROM branches WHERE tenant_id = $1::uuid", tenantId);
+      // Neste teardown o Postgres não executa a cascata das FKs. Limpa o vínculo antes do papel.
+      const roles = await tx.role.findMany({ where: { tenant_id: tenantId }, select: { id: true } });
+      const roleIds = roles.map(({ id }) => id);
+      await tx.rolePermission.deleteMany({ where: { role_id: { in: roleIds } } });
+      await tx.role.deleteMany({ where: { tenant_id: tenantId } });
+      assert.equal(await tx.rolePermission.count({ where: { role_id: { in: roleIds } } }), 0);
       await tx.$executeRawUnsafe("DELETE FROM tenants WHERE id = $1::uuid", tenantId);
     }, { timeout: 60_000 });
   }

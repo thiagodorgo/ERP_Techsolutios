@@ -5,9 +5,10 @@ import { useMemo, useRef, useState } from "react";
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 
 import type { DenseColumn } from "../../../../components/dense-list";
+import { useDenseListPalette } from "../../../../components/dense-list/useDenseListPalette";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -168,6 +169,7 @@ export function ViaturasPage() {
   );
 
   const dense = useDenseList<Vehicle>({ items: baseItems, columns, filter: filterVehicles, defaultSort: { key: "plate", dir: "asc" } });
+  useDenseListPalette(canRead && !failed, dense, vehicle => vehicle.plate, vehicle => setExpandedId(vehicle.id));
 
   function yardKey(vehicle: Vehicle): string {
     if (!vehicle.baseYardId) return NO_YARD;
@@ -209,7 +211,6 @@ export function ViaturasPage() {
       actions={
         canRead ? (
           <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por placa, modelo ou tipo…" />
             {canCreate ? (
               <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
                 <Plus size={15} aria-hidden /> Nova viatura
@@ -282,6 +283,7 @@ export function ViaturasPage() {
         </Card>
       ) : null}
 
+      <FilterChip label={dense.search || null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
       <FilterChip label={filterLabel} onClear={() => applyFilter(null)} />
 
       <Card

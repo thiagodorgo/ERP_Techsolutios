@@ -47,7 +47,7 @@ export function DispatchDetailPanel({
           <div className="pat-ab-detail-col">
             <DetailProp label="OS">{item.workOrderCode ?? item.workOrderId}</DetailProp>
             <DetailProp label="Atendimento">{item.workOrderTitle ?? "Título não carregado"}</DetailProp>
-            <DetailProp label="Operador">{item.operatorUserId}</DetailProp>
+            <DetailProp label="Operador">{(detail ?? item).operatorName ?? "Nome indisponível"}</DetailProp>
             <DetailProp label="Situação">{getDispatchStatusLabel(item.status)}</DetailProp>
             <DetailProp label="Prioridade">{getDispatchPriorityLabel(item.priority)}</DetailProp>
             <DetailProp label="Observação">{item.observation ?? "Sem observação"}</DetailProp>
@@ -88,12 +88,12 @@ export function DispatchDetailPanel({
               </button>
             ) : null}
             {canStatus ? (
-              <button type="button" className="pat-btn" aria-expanded={panel === "status"} onClick={() => toggle("status")}>
+              <button type="button" className="pat-btn" aria-haspopup="dialog" aria-expanded={panel === "status"} onClick={() => toggle("status")}>
                 <Route size={14} aria-hidden="true" /> Alterar situação
               </button>
             ) : null}
             {canReassign ? (
-              <button type="button" className="pat-btn" aria-expanded={panel === "reassign"} onClick={() => toggle("reassign")}>
+              <button type="button" className="pat-btn" aria-haspopup="dialog" aria-expanded={panel === "reassign"} onClick={() => toggle("reassign")}>
                 <UserRound size={14} aria-hidden="true" /> Reatribuir
               </button>
             ) : null}

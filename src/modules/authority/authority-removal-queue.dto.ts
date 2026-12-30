@@ -1,4 +1,5 @@
 import { maskName } from "../parties/party.dto.js";
+import { hasRemovalLocation, isRemovalTextBlank } from "./authority-removal-text.js";
 import type { AuthorityRemovalStatus, JoinedRemovalEntry } from "./authority-removal.types.js";
 import type {
   AuthorityRemovalContent,
@@ -64,17 +65,15 @@ export type RemovalCompleteness = {
   readonly hasLocation: boolean;
 };
 
-const isBlank = (value: string | null): boolean => value === null || value.trim() === "";
-
 /** O que falta ao pedido, calculado na hora e nunca gravado. A fila, o detalhe e o aceite usam esta função. */
 export function pendingFieldsOf(removal: RemovalCompleteness): readonly RemovalPendingField[] {
   // Pedido que já tem OS nasceu antes da triagem: é aceito como está.
   if (removal.status !== "OPEN" || removal.workOrderId !== null) return [];
   const pending: RemovalPendingField[] = [];
-  if (isBlank(removal.ownerName)) pending.push("owner_name"); // TRI:m-03a
-  if (isBlank(removal.plate)) pending.push("plate"); // TRI:m-03b
-  if (isBlank(removal.vehicleModel)) pending.push("vehicle_model"); // TRI:m-03c
-  if (isBlank(removal.vehicleColor)) pending.push("vehicle_color"); // TRI:m-03d
+  if (isRemovalTextBlank(removal.ownerName)) pending.push("owner_name"); // TRI:m-03a
+  if (isRemovalTextBlank(removal.plate)) pending.push("plate"); // TRI:m-03b
+  if (isRemovalTextBlank(removal.vehicleModel)) pending.push("vehicle_model"); // TRI:m-03c
+  if (isRemovalTextBlank(removal.vehicleColor)) pending.push("vehicle_color"); // TRI:m-03d
   if (!removal.yardReady) pending.push("yard"); // TRI:m-03e
   if (!removal.serviceReady) pending.push("service"); // TRI:m-03f
   if (!removal.hasLocation) pending.push("location");
@@ -113,7 +112,7 @@ function toCallItem(row: AuthorityRemovalQueueRow, actor: AuthorityRemovalQueueA
       vehicleColor: row.vehicle_color,
       yardReady: row.yard_ready,
       serviceReady: row.service_ready,
-      hasLocation: !isBlank(row.address) || !isBlank(row.location_note) || (row.latitude !== null && row.longitude !== null),
+      hasLocation: hasRemovalLocation(row.address, row.location_note, row.latitude, row.longitude),
     }),
     hasNewInfo: row.new_info_at !== null,
     joinedCount: row.joined_count,

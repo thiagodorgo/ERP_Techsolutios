@@ -143,10 +143,10 @@ test("gate: a ordem das pré-condições espelha guardReleaseGate (reconciliaç�
   );
 });
 
-test("GateLiberacaoChecklist: botão 'Consumar liberação' nasce DESABILITADO com pendência; checklist visual mostra o que falta", () => {
+test("GateLiberacaoChecklist: botão 'Concluir liberação' nasce DESABILITADO com pendência; checklist visual mostra o que falta", () => {
   const pending = deriveReleaseGate(buildRelease({ ...readyRelease(), recipientName: null }), [buildCheck()], settledStatement());
   const html = renderToString(<GateLiberacaoChecklist preconditions={pending} canConsume busy={false} error={null} onConsume={() => {}} />);
-  assert.match(html, /Consumar liberação/);
+  assert.match(html, /Concluir liberação/);
   assert.match(html, /disabled/);
   assert.match(html, /Pendente/); // pelo menos uma pré-condição pendente (quem retira)
   assert.match(html, /Quem retira identificado/);
@@ -286,7 +286,7 @@ test("estados: acesso-negado (sem permissão) esconde os botões de escrita; err
   // Gate sem impound:transition → somente leitura (sem botão de consumir).
   const gateDenied = renderToString(<GateLiberacaoChecklist preconditions={deriveReleaseGate(readyRelease(), [buildCheck()], settledStatement())} canConsume={false} busy={false} error={null} onConsume={() => {}} />);
   assert.match(gateDenied, /Somente leitura/);
-  assert.doesNotMatch(gateDenied, /Consumar liberação/);
+  assert.doesNotMatch(gateDenied, /Concluir liberação/);
 
   // Quitação sem charging:settle → sem botão de quitar.
   const settleDenied = renderToString(<QuitacaoPanel statement={buildStatement()} settleResult={null} canSettle={false} busy={false} onSettle={() => {}} />);
@@ -299,7 +299,7 @@ test("estados: acesso-negado (sem permissão) esconde os botões de escrita; err
 
   // Error → Alert de falha.
   const gateError = renderToString(<GateLiberacaoChecklist preconditions={deriveReleaseGate(readyRelease(), [buildCheck()], settledStatement())} canConsume busy={false} error="Falhou" onConsume={() => {}} />);
-  assert.match(gateError, /Não foi possível consumar a liberação/);
+  assert.match(gateError, /Não foi possível concluir a liberação/);
 });
 
 test("Quem retira e como sai: sem a forma de saída o cartão não diz Completo", () => {
@@ -316,9 +316,9 @@ test("valor que o perfil não vê: nem pendente, nem habilita a conclusão", () 
   assert.equal(isConsumeEnabled(gate), false);
   const html = renderToString(<GateLiberacaoChecklist preconditions={gate} canConsume busy error={null} onConsume={() => {}} />);
   assert.match(html, /Valor não disponível para o seu perfil/);
-  assert.doesNotMatch(html, /Pendente|pendentes|Consumando|Todas as pré-condições/);
+  assert.doesNotMatch(html, /Pendente|pendentes|Concluindo|Todas as pré-condições/);
   const consuming = renderToString(<GateLiberacaoChecklist preconditions={gate} canConsume busy consuming error={null} onConsume={() => {}} />);
-  assert.match(consuming, /Consumando…/);
+  assert.match(consuming, /Concluindo…/);
 });
 
 // ── §2.8 + white-label ───────────────────────────────────────────────────────────────────────────────────────

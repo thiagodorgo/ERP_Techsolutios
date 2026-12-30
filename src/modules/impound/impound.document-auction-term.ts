@@ -94,6 +94,57 @@ export function buildAuctionCommitmentSnapshot(day: AuctionCommitmentDayData, si
   return snapshot;
 }
 
+/** String não vazia de um valor JSON desconhecido; o resto vira ausência legítima (null). */
+export function jsonStr(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  return text === "" ? null : text;
+}
+
+/** Slot do retirante do party_snapshot CONGELADO da autorização de retirada; nunca o cadastro vivo. */
+function readCollectorSnapshot(
+  partySnapshot: unknown,
+): { displayName?: unknown; documentType?: unknown; documentKey?: unknown; contacts?: unknown } | null {
+  if (partySnapshot === null || typeof partySnapshot !== "object" || Array.isArray(partySnapshot)) return null;
+  const value = (partySnapshot as Record<string, unknown>).collector;
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  return value as { displayName?: unknown; documentType?: unknown; documentKey?: unknown; contacts?: unknown };
+}
+
+/** Primeiro telefone vigente do retrato congelado da pessoa (contacts já filtrado por isCurrent no ato). */
+function firstContactPhone(collector: { contacts?: unknown } | null): string | null {
+  const contacts = collector?.contacts;
+  if (!Array.isArray(contacts)) return null;
+  for (const contact of contacts) {
+    if (contact === null || typeof contact !== "object") continue;
+    const phone = jsonStr((contact as Record<string, unknown>).phone);
+    if (phone !== null) return phone;
+  }
+  return null;
+}
+
+/** Identidade e transporte congelados pela autorização vinculada ao ato de retirada. */
+export function readAuctionReleaseAuthorization(
+  partySnapshot: unknown,
+  transportSnapshot: unknown,
+): Pick<AuctionReleaseDayData, "retriever" | "transport"> {
+  const collector = readCollectorSnapshot(partySnapshot);
+  const transport = (transportSnapshot ?? {}) as Record<string, unknown>;
+  return {
+    retriever: {
+      name: jsonStr(collector?.displayName),
+      document: jsonStr(collector?.documentKey),
+      foreign: collector?.documentType === "FOREIGN",
+      phone: firstContactPhone(collector),
+    },
+    transport: {
+      modality: jsonStr(transport.modality),
+      plate: jsonStr(transport.plate),
+      carrierName: jsonStr(transport.carrierName),
+    },
+  };
+}
+
 /** Retrato do TERMO DE LIBERAÇÃO. `releasedAt` é o instante do ato de retirada (nunca o relógio da reimpressão). */
 export function buildAuctionReleaseSnapshot(day: AuctionReleaseDayData, releasedAt: Date): DocumentPayload {
   const missing: string[] = [];

@@ -277,6 +277,31 @@ if (!databaseUrl) {
     }]);
   });
 
+  test("Consumo soma uma manutenção do RDV antes e depois de aprovar o relatório", async () => {
+    const { tenantId, vehicle, seedActor } = await seedTenant();
+    const actor = await seedActor("Leitor do gasto em campo", FROTA);
+    await concederOrganizacao(admin, tenantId, actor.userId);
+    const date = new Date("2026-12-01T15:00:00.000Z");
+    const report = await admin.expenseReport.create({ data: {
+      tenant_id: tenantId, employee_user_id: actor.userId, created_by: actor.userId,
+      origin: "mobile", period_start: date, period_end: date, cost_center: "Operação",
+    } });
+    const item = await admin.expenseItem.create({ data: {
+      tenant_id: tenantId, report_id: report.id, category_key: "maintenance", spent_at: date,
+      amount: 124.25, vehicle_id: vehicle.id, maintenance_description: "Conserto de pneu",
+    } });
+    const order = await admin.maintenanceOrder.create({ data: {
+      tenant_id: tenantId, vehicle_id: vehicle.id, expense_item_id: item.id,
+      type: "corretiva", status: "concluida", workshop_status: "done", completed_at: date,
+      cost: 124.25, description: "Conserto de pneu", supplier: "Oficina não informada",
+    } });
+    await admin.expenseItem.update({ where: { id: item.id }, data: { fleet_effect_kind: "maintenance_order", fleet_effect_id: order.id } });
+    const read = async () => (await json(200, call(actor, "/fuel-logs/fleet-consumption?from=2026-12-01&through=2026-12-01"))).data;
+    assert.equal((await read()).costCents, 12425);
+    await admin.expenseReport.update({ where: { id: report.id }, data: { status: "approved_manager" } });
+    assert.equal((await read()).costCents, 12425);
+  });
+
   test("[F3-PATIO-db] títulos automáticos preservam o pátio do lançamento", async (t) => {
     t.mock.timers.enable({ apis: ["Date"], now: new Date() });
     const { tenantId, vehicle, seedActor, branchId } = await seedTenant();

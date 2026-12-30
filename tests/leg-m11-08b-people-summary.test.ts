@@ -174,7 +174,7 @@ test("T-S7 filtros de pessoas validados", async () => withFixture(async (fixture
   const unsupported: Array<[string, string]> = [
     ["screen=people&source_table=perfil&situation=ativo", PEOPLE],
     ["screen=people&source_table=perfil&profile_company=1&profile_level=2", PEOPLE],
-    ["screen=yard&source_table=config&q=abc", "legacy_archive:read,legacy_archive:read_yard"],
+    ["screen=yard&source_table=config&situation=ativo", "legacy_archive:read,legacy_archive:read_yard"],
   ];
   for (const [query, permissions] of unsupported) {
     const response = await fixture.get(`records?${query}`, permissions);
@@ -184,6 +184,10 @@ test("T-S7 filtros de pessoas validados", async () => withFixture(async (fixture
   const ok = await fixture.get("records?screen=people&source_table=perfil&q=sint", PEOPLE);
   assert.equal(ok.status, 200, "busca em perfil é aceita");
   assert.equal(ok.body.meta.total, 1);
+  const archive = await fixture.get("records?screen=yard&source_table=config&q=abc", "legacy_archive:read,legacy_archive:read_yard");
+  assert.equal(archive.status, 200, "a busca de texto fora de Pessoas chega à lista do Acervo");
+  assert.equal(fixture.repository.lastListInput?.q, "abc");
+  assert.equal(fixture.repository.lastListInput?.peopleFilter, undefined);
 }));
 
 test("T-S8 contagem por fonte respeita read_financial", async () => withFixture(async (fixture) => {

@@ -7,6 +7,7 @@ import { PATIOSUL_LOGO_ALT, PATIOSUL_LOGO_LOGIN, PATIOSUL_LOGO_LOGIN_ESCURO, PAT
 import { PasswordInput } from "../components/ui";
 import { isMockMode, readFrontendEnv } from "../config/env";
 import {
+  OWN_PASSWORD_CHANGED_NOTICE,
   PASSWORD_CHANGE_MESSAGES,
   PASSWORD_CHANGED_NOTICE,
   PASSWORD_CREATED_NOTICE,
@@ -19,12 +20,21 @@ import {
 } from "../modules/auth/auth.adapter";
 import { confirmForcedEnrollment, startForcedEnrollment, storeCompletedSecondFactorSession, takeSecondFactorChallenge, verifySecondFactor } from "../modules/auth/auth.service";
 import type { AuthSession, SecondFactorChallenge, SecondFactorEnrollment } from "../modules/auth/types";
+import { platformStartPageGroups, resolveStartRoute } from "../modules/account/start-page";
 import { isPlatformAdmin } from "../navigation/types";
 import { useAuth } from "../providers/AuthProvider";
 import type { LoginNotice } from "./ChangePasswordPage";
 import { SecondFactorEnrollmentStep } from "./login/SecondFactorEnrollmentStep";
 import { SecondFactorPasswordStep } from "./login/SecondFactorPasswordStep";
 import { SecondFactorStep } from "./login/SecondFactorStep";
+
+async function signedInDestination(session: AuthSession): Promise<string> {
+  if (!isPlatformAdmin(session.user)) return "/select-context";
+  const destinations = platformStartPageGroups(session.user).flatMap((group) => group.items.map((item) => item.path));
+  const fallback = destinations.includes("/platform/tenants") ? "/platform/tenants" : destinations[0] ?? "/platform/tenants";
+  if (!session.tenant?.id) return fallback;
+  return resolveStartRoute({ token: session.accessToken, tenantId: session.tenant.id }, session.user, fallback, "platform");
+}
 
 // Login web · alvo: docs/claude-code-handoff/Login.dc.html (card único centrado).
 
@@ -39,7 +49,7 @@ function isPasswordChangeSession(session: AuthSession | null): boolean {
 /** O aviso que a troca de senha deixa no estado da navegação (nunca na URL). */
 function readLoginNotice(state: unknown): LoginNotice | null {
   const notice = state && typeof state === "object" ? (state as { aviso?: unknown }).aviso : undefined;
-  return notice === "senha-alterada" || notice === "senha-criada" || notice === "sessao-expirada" ? notice : null;
+  return notice === "senha-alterada" || notice === "senha-propria-alterada" || notice === "senha-criada" || notice === "sessao-expirada" ? notice : null;
 }
 
 export function LoginPage() {
@@ -83,7 +93,7 @@ export function LoginPage() {
         navigate("/change-password", { replace: true });
         return;
       }
-      navigate(isPlatformAdmin(session.user) ? "/platform/tenants" : "/select-context");
+      navigate(await signedInDestination(session));
     } catch (currentError) {
       if (currentError instanceof SecondFactorChallengeError) {
         setChallenge(currentError.challenge);
@@ -148,7 +158,7 @@ export function LoginPage() {
     setError("");
     try {
       const session = await verifySecondFactor(challenge.challengeToken, code);
-      window.location.assign(isPlatformAdmin(session.user) ? "/platform/tenants" : "/select-context");
+      window.location.assign(await signedInDestination(session));
     } catch (currentError) {
       setError(currentError instanceof Error ? currentError.message : "Não foi possível confirmar agora. Tente de novo.");
     } finally {
@@ -240,7 +250,7 @@ export function LoginPage() {
               onFinish={() => {
                 if (!completedSession) return;
                 storeCompletedSecondFactorSession(completedSession);
-                window.location.assign(isPlatformAdmin(completedSession.user) ? "/platform/tenants" : "/select-context");
+                void signedInDestination(completedSession).then((path) => window.location.assign(path));
               }}
             />
           ) : challenge?.purpose === "enroll" && challenge.origin === "tenant_switch" ? (
@@ -258,10 +268,10 @@ export function LoginPage() {
           ) : null}
 
           {/* B-USERS-ACESSO-SEG (T1) — os avisos da troca de senha, agora nas faixas da marca. */}
-          {!recovering && notice === "senha-alterada" ? (
+          {!recovering && (notice === "senha-alterada" || notice === "senha-propria-alterada") ? (
             <div role="status" data-aviso="senha-alterada" className="ps-login__faixa ps-login__faixa--ok">
               <CircleCheck size={16} aria-hidden="true" />
-              <p>{PASSWORD_CHANGED_NOTICE}</p>
+              <p>{notice === "senha-propria-alterada" ? OWN_PASSWORD_CHANGED_NOTICE : PASSWORD_CHANGED_NOTICE}</p>
             </div>
           ) : null}
           {!recovering && notice === "senha-criada" ? (

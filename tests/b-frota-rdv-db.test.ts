@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import type { PrismaClient } from "@prisma/client";
 
 import { toExpenseReportDto } from "../src/modules/expense-management/expense-management.dto.js";
+import { ExpenseReceiptService } from "../src/modules/expense-management/expense-receipt.service.js";
 import type { ExpenseReport, FuelExpenseRow, ListResult } from "../src/modules/expense-management/expense-management.types.js";
 
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
@@ -165,7 +167,34 @@ if (!connectionString) {
       const other = await h.sync(t.tech, [h.itemAction(randomUUID(), standalone, { ...fuel, odometerKm: "2100" })]);
       assert.equal(other[0]?.status, "processed");
 
+      const maintenance = { categoryKey: "maintenance", amount: 234, maintenanceDescription: "Troca de pneu", odometerKm: "2000" };
+      const [linkedMaintenance, standaloneMaintenance] = await h.sync(t.tech, [
+        h.itemAction(randomUUID(), linkedReport, maintenance),
+        h.itemAction(randomUUID(), standalone, maintenance),
+      ]);
+      assert.equal(linkedMaintenance?.status, "processed");
+      assert.equal(standaloneMaintenance?.status, "processed");
+
       const finance = { ...t.tech2, permissions: ["expense_report:read"] };
+      const field: ListResult<FuelExpenseRow> = await h.service.listFuelExpenses(finance, { view: "field" });
+      assert.deepEqual(new Set(field.items.map(({ id }) => id)), new Set([linked[0]?.resultRef, linkedMaintenance?.resultRef]));
+      assert.equal(field.total, 2);
+      const author = await h.admin.user.findUniqueOrThrow({ where: { id: t.tech.userId }, select: { name: true } });
+      assert.deepEqual(field.items.map(({ employeeName }) => employeeName), [author.name, author.name]);
+      assert.equal((await h.service.listFuelExpenses(finance, { view: "field", category: "maintenance" })).items[0]?.amount, 234);
+      const receiptService = new ExpenseReceiptService(h.repository);
+      const linkedItemId = linkedMaintenance!.resultRef!;
+      const standaloneItemId = standaloneMaintenance!.resultRef!;
+      for (const itemId of [linkedItemId, standaloneItemId]) {
+        await h.repository.createExpenseReceipt({
+          tenantId: t.tenantId, itemId, actorUserId: t.tech.userId, mimeType: "image/jpeg",
+          localHash: "a".repeat(64), uploadStatus: "uploaded", fileKey: `local:exemplo/${itemId}.jpg`,
+        });
+      }
+      const document = await receiptService.getReceipt(finance, { reportId: linkedReport, itemId: linkedItemId });
+      assert.match(document.downloadUrl, /\/receipt\/file$/);
+      await assert.rejects(() => receiptService.getReceipt(finance, { reportId: standalone, itemId: standaloneItemId }),
+        (error: unknown) => (error as { statusCode?: number }).statusCode === 404);
       const expected = [{ id: linked[0]?.resultRef, reportId: linkedReport, yardId: yard.id, amount: 125 }];
       for (const query of [{}, { yard_id: yard.id }]) {
         const result: ListResult<FuelExpenseRow> = await h.service.listFuelExpenses(finance, query);
@@ -318,6 +347,96 @@ if (!connectionString) {
     assert.deepEqual(await h.footprint(t.tenantId), before, "erro de destino: zero estado parcial");
   });
 
+  test("Manutenção do RDV grava uma ordem concluída e reverte os dois registros se o sync falhar", async () => {
+    const t = await h.seedTenant("maintenance-field", ["vehicles"]);
+    const other = await h.seedTenant("maintenance-other", ["vehicles"]);
+    const reportId = await h.createReport(t, t.tech);
+    const payload = { categoryKey: "maintenance", amount: 125.25, vehicleId: t.vehicleId,
+      odometerKm: "900", maintenanceDescription: "Conserto de pneu", notes: "Atendimento em campo" };
+    const action = h.itemAction(randomUUID(), reportId, payload);
+    const [[first], [second]] = await Promise.all([h.sync(t.tech, [action]), h.sync(t.tech, [action])]);
+    assert.equal(first?.status, "processed");
+    assert.equal(second?.status, "processed");
+    assert.equal(first?.resultRef, second?.resultRef);
+    assert.equal(Number(first?.replayed) + Number(second?.replayed), 1);
+    const item = await h.admin.expenseItem.findFirstOrThrow({ where: { tenant_id: t.tenantId, id: first?.resultRef } });
+    const orders = () => h.admin.maintenanceOrder.findMany({ where: { tenant_id: t.tenantId } });
+    const [order] = await orders();
+    assert.equal((await orders()).length, 1);
+    assert.equal(item.fleet_effect_id, order?.id);
+    assert.equal(item.fleet_effect_kind, "maintenance_order");
+    assert.equal(order?.expense_item_id, item.id);
+    assert.equal(order?.status, "concluida");
+    assert.equal(order?.type, "corretiva");
+    assert.equal(order?.supplier, "Oficina não informada");
+    assert.equal(order?.odometer, 900);
+    assert.equal(order?.cost?.toNumber(), 125.25);
+    assert.equal(order?.completed_at?.toISOString(), item.spent_at.toISOString());
+    await assert.rejects(() => h.admin.expenseItem.update({
+      where: { id: item.id }, data: { fleet_effect_kind: null },
+    }), /expense_items_fleet_effect_pair_check/);
+
+    const [changed] = await h.sync(t.tech, [{ ...action, payload: { ...action.payload, maintenanceDescription: "Troca de pneu" } }]);
+    assert.equal(changed?.errorCode, "payload_mismatch");
+    assert.equal((await h.sync(t.tech2, [action]))[0]?.errorCode, "action_owned_by_other_actor");
+    await h.admin.tenant.update({ where: { id: t.tenantId }, data: { modules: [] } });
+    assert.equal((await h.sync(t.tech, [action]))[0]?.replayed, true);
+    const withoutFleet = h.itemAction(randomUUID(), reportId, payload);
+    const [expenseOnly] = await h.sync(t.tech, [withoutFleet]);
+    assert.equal(expenseOnly?.status, "processed");
+    await h.admin.tenant.update({ where: { id: t.tenantId }, data: { modules: ["vehicles"] } });
+    assert.equal((await h.sync(t.tech, [withoutFleet]))[0]?.replayed, true);
+    assert.equal((await orders()).length, 1);
+
+    const before = await h.footprint(t.tenantId);
+    const sendChange = (changes: Partial<typeof payload>, service = h.service) =>
+      h.sync(t.tech, [h.itemAction(randomUUID(), reportId, { ...payload, ...changes })], service);
+    for (const service of [h.service, h.adminService]) {
+      await assert.rejects(() => sendChange({ vehicleId: other.vehicleId }, service), (error: unknown) => isDomainError(error, 404, "not_found"));
+    }
+    await assert.rejects(() => sendChange({ odometerKm: "899" }), (error: unknown) => isDomainError(error, 422, "odometer_regressive"));
+    await assert.rejects(() => sendChange({}, h.faultyService("completeMobileActionReceipt")), /falha injetada/);
+    assert.deepEqual(await h.footprint(t.tenantId), before);
+    assert.equal((await orders()).length, 1);
+    assert.equal(await h.admin.financialTitle.count({
+      where: { tenant_id: t.tenantId, source_type: "maintenance_order", source_id: order?.id },
+    }), 0);
+  });
+
+  test("J1-2A · PostgreSQL preserva item, total e custo em centavos inteiros", async () => {
+    const t = await h.seedTenant("maintenance-cents", ["vehicles"]);
+    const admin: PrismaClient = h.admin;
+    const reportId = await h.createReport(t, t.tech);
+    const payload = { categoryKey: "maintenance", maintenanceDescription: "Reparo", vehicleId: t.vehicleId };
+    const body = { ...payload, spentAt: "2026-12-18T10:00:00.000Z" };
+    const original = await h.footprint(t.tenantId);
+    const error = { statusCode: 400, reason: "fractional_cent", message: /centavos inteiros/ };
+
+    await assert.rejects(() => h.sync(t.tech, [h.itemAction(randomUUID(), reportId, { ...payload, amount: 12.345 })]), error);
+    await assert.rejects(() => h.service.addItem(t.tech, reportId, { ...body, amount: "12.345" }), error);
+    assert.deepEqual(await h.footprint(t.tenantId), original);
+    assert.equal(await admin.maintenanceOrder.count({ where: { tenant_id: t.tenantId } }), 0);
+    const unchanged = await admin.expenseReport.findUniqueOrThrow({
+      where: { tenant_id_id: { tenant_id: t.tenantId, id: reportId } },
+    });
+    assert.equal(unchanged.total_amount.toString(), "0");
+
+    await h.service.addItem(t.tech, reportId, { ...body, amount: 0.1 });
+    const [synced] = await h.sync(t.tech, [h.itemAction(randomUUID(), reportId, { ...payload, amount: 0.2 })]);
+    assert.equal(synced?.status, "processed");
+    const report = await admin.expenseReport.findUniqueOrThrow({
+      where: { tenant_id_id: { tenant_id: t.tenantId, id: reportId } },
+      include: { items: { orderBy: { amount: "asc" } } },
+    });
+    const orders = await admin.maintenanceOrder.findMany({
+      where: { tenant_id: t.tenantId }, orderBy: { cost: "asc" },
+    });
+    assert.deepEqual(report.items.map((item) => item.amount.toString()), ["0.1", "0.2"]);
+    assert.equal(report.total_amount.toString(), "0.3");
+    assert.deepEqual(orders.map((order) => order.cost?.toString()), ["0.1", "0.2"]);
+    assert.deepEqual(orders.map((order) => order.expense_item_id), report.items.map((item) => item.id));
+  });
+
   // A-970-02 (EMENDA A-970-02 do plano) — o abastecimento do RDV passa pelo serviço de Frota e herda a RN-ABA-05.
   test("[CA-02] odômetro regressivo pelo RDV é recusado como na Frota (RN-ABA-05, A-970-02)", async () => {
     const t = await h.seedTenant("t02-odo", ["vehicles"]);
@@ -361,7 +480,7 @@ async function bootstrap(connection: string) {
     import("../src/modules/expense-management/expense-management-prisma.repository.js"),
     import("../src/modules/expense-management/expense-management.service.js"),
   ]);
-  const RlsRepository = prismaRepositoryModule.RlsPrismaExpenseManagementRepository as any;
+  const RlsRepository = prismaRepositoryModule.RlsPrismaExpenseManagementRepository;
   const Service = serviceModule.ExpenseManagementService as any;
 
   // Fábrica do repositório (sessão em UTC), nunca o adaptador construído à mão (catraca G3).
@@ -375,7 +494,7 @@ async function bootstrap(connection: string) {
   const tenantIds: string[] = [];
 
   class FaultyRepository extends RlsRepository {
-    constructor(client: unknown, private readonly failOn: string) {
+    constructor(client: PrismaClient, private readonly failOn: string) {
       super(client);
     }
 
@@ -488,7 +607,7 @@ async function bootstrap(connection: string) {
       try {
         for (const tenantId of tenantIds) {
           for (const table of [
-            "damage_attachments", "expense_receipts", "expense_events", "mobile_action_receipts", "expense_items", "expense_reports",
+            "damage_attachments", "expense_receipts", "expense_events", "mobile_action_receipts", "maintenance_orders", "expense_items", "expense_reports",
             "fuel_logs", "damages", "impound_processes", "user_access_scopes", "work_orders", "jurisdiction_profiles", "yards", "yard_groups", "branches",
             "vehicles", "expense_policies", "users",
           ]) {

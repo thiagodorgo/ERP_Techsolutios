@@ -609,15 +609,23 @@ test("T-04 · tenant, modelo, papel e entidade forjados no payload não são aut
   });
 });
 
-test("M02-04 T-09/T-11 · fila móvel cria a saída e repete o mesmo vínculo após reiniciar", async () => {
+test("M02-04 T-09/T-11 · fila móvel só cria a saída com a permissão da saída e repete o mesmo vínculo após reiniciar", async () => {
   await withYardApi(async (ctx) => {
     const { seed } = ctx;
     const processId = seed.processos.TRUCK;
     ctx.repo.registerYardTemplateForTests(seed.tenantA.id, "TRUCK", "custody_exit", seed.modelos.TRUCK);
-    const headers = cabecalhos(seed.tenantA.id, seed.guincheiroA.id, "field_technician");
+    const guincheiro = cabecalhos(seed.tenantA.id, seed.guincheiroA.id, "field_technician");
     const clientActionId = `yard-${randomUUID()}`;
     const action = acaoYard(clientActionId, processId, "exit");
 
+    // J2-1: a chave de criar vistoria de pátio abre a entrada, nunca a saída.
+    const denied = await syncUma(ctx, guincheiro, action);
+    assert.equal(denied.onde, "rejected", JSON.stringify(denied.recibo));
+    assert.equal(denied.recibo.error.reason, "permission_required");
+    assert.deepEqual(await ctx.repo.listChecklistRunsForProcess(seed.tenantA.id, processId), []);
+
+    // Quem acumula o perfil do pátio tem a permissão da saída.
+    const headers = cabecalhos(seed.tenantA.id, seed.guincheiroA.id, "field_technician,legacy_yard_operator");
     const created = await syncUma(ctx, headers, action);
     assert.equal(created.onde, "accepted", JSON.stringify(created.recibo));
     const runId = created.recibo.server_run_id;

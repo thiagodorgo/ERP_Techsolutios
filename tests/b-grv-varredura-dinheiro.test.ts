@@ -670,6 +670,10 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
     assert.equal(esperado.alcancaveis.includes("GET /api/v1/zz-grv-varredura-controle"), false);
 
     // Registro do que já se sabe: não cresce calado, cada motivo diz o que é, e entrada sem achado é registro morto.
+    for (const [tipo, quantidade] of [["contagem", 8], ["tabela-de-precos", 2]] as const) {
+      const chaves = esperado.quarentena.filter((entrada) => entrada.tipo === tipo).flatMap((entrada) => entrada.chaves);
+      assert.equal(chaves.length, quantidade, `o número de chaves de ${tipo} na quarentena mudou`);
+    }
     const vazamentos = esperado.quarentena.filter((e) => e.tipo !== "contagem" && e.tipo !== "tabela-de-precos");
     assert.equal(
       vazamentos.reduce((n, e) => n + e.chaves.length, 0), VAZAMENTOS_ABERTOS,

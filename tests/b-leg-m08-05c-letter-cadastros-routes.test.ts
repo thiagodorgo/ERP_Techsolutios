@@ -7,6 +7,7 @@ import test from "node:test";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 import { app } from "../src/app.js";
+import { signAccessToken } from "../src/modules/auth/index.js";
 import { AttachmentService } from "../src/modules/attachments/attachment.service.js";
 import { resetAttachmentRuntimeForTests } from "../src/modules/attachments/attachment.service.js";
 import { InMemoryAttachmentRepository } from "../src/modules/attachments/attachment.repository.js";
@@ -31,6 +32,11 @@ function headers(role: string): Record<string, string> {
 
 function actorHeaders(role: string, tenantId: string, userId: string, json = true): Record<string, string> {
   return { ...(json ? { "content-type": "application/json" } : {}), "x-tenant-id": tenantId, "x-user-id": userId, "x-roles": role };
+}
+
+async function attachmentHeaders(role: "operator" | "manager" | "tenant_admin", tenantId: string, userId: string) {
+  const token = await signAccessToken({ user_id: userId, tenant_id: tenantId, email: `${role}@example.test`, roles: [role] });
+  return { authorization: `Bearer ${token}` };
 }
 
 async function withServer(run: (baseUrl: string) => Promise<void>): Promise<void> {
@@ -125,6 +131,11 @@ test("T-05C-15 matriz 403 das rotas 05C e dos anexos: papel sem a permissão →
     const manager = actorHeaders("manager", tenantId, userId);
     const tenantAdmin = actorHeaders("tenant_admin", tenantId, userId);
     const support = actorHeaders("support", tenantId, userId);
+    const [operatorSession, managerSession, adminSession] = await Promise.all([
+      attachmentHeaders("operator", tenantId, userId),
+      attachmentHeaders("manager", tenantId, userId),
+      attachmentHeaders("tenant_admin", tenantId, userId),
+    ]);
     const branchId = randomUUID();
     const { id: authorityUnitId } = await getMemoryAuthorityUnitRepository().create({
       tenantId, kind: "ORGAO", name: "Unidade da matriz", parentUnitId: null, defaultYardId: null, createdBy: userId,
@@ -162,12 +173,12 @@ test("T-05C-15 matriz 403 das rotas 05C e dos anexos: papel sem a permissão →
       form.set("file", new Blob([new Uint8Array(PNG_BYTES)], { type: "image/png" }), "assinatura.png");
       return form;
     };
-    assert.equal((await fetch(`${baseUrl}/api/v1/attachments`, { method: "POST", headers: actorHeaders("manager", tenantId, userId, false), body: signatureForm() })).status, 403);
-    const signatureUpload = await fetch(`${baseUrl}/api/v1/attachments`, { method: "POST", headers: actorHeaders("tenant_admin", tenantId, userId, false), body: signatureForm() });
+    assert.equal((await fetch(`${baseUrl}/api/v1/attachments`, { method: "POST", headers: managerSession, body: signatureForm() })).status, 403);
+    const signatureUpload = await fetch(`${baseUrl}/api/v1/attachments`, { method: "POST", headers: adminSession, body: signatureForm() });
     assert.equal(signatureUpload.status, 201);
     const signatureAttachmentId = (await signatureUpload.json() as { data: { id: string } }).data.id;
-    assert.equal((await fetch(`${baseUrl}/api/v1/attachments/${signatureAttachmentId}/download`, { headers: operator })).status, 403);
-    assert.equal((await fetch(`${baseUrl}/api/v1/attachments/${signatureAttachmentId}/download`, { headers: manager })).status, 200);
+    assert.equal((await fetch(`${baseUrl}/api/v1/attachments/${signatureAttachmentId}/download`, { headers: operatorSession })).status, 403);
+    assert.equal((await fetch(`${baseUrl}/api/v1/attachments/${signatureAttachmentId}/download`, { headers: managerSession })).status, 200);
     assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/signatories/${signatoryId}`, { method: "DELETE", headers: manager })).status, 403);
     assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/signatories/${signatoryId}`, { method: "DELETE", headers: tenantAdmin })).status, 200);
 
@@ -187,12 +198,12 @@ test("T-05C-15 matriz 403 das rotas 05C e dos anexos: papel sem a permissão →
       form.set("file", new Blob([new Uint8Array(PNG_BYTES)], { type: "image/png" }), "selo.png");
       return form;
     };
-    assert.equal((await fetch(`${baseUrl}/api/v1/attachments`, { method: "POST", headers: actorHeaders("operator", tenantId, userId, false), body: sealForm() })).status, 403);
-    const sealUpload = await fetch(`${baseUrl}/api/v1/attachments`, { method: "POST", headers: actorHeaders("manager", tenantId, userId, false), body: sealForm() });
+    assert.equal((await fetch(`${baseUrl}/api/v1/attachments`, { method: "POST", headers: operatorSession, body: sealForm() })).status, 403);
+    const sealUpload = await fetch(`${baseUrl}/api/v1/attachments`, { method: "POST", headers: managerSession, body: sealForm() });
     assert.equal(sealUpload.status, 201);
     const sealAttachmentId = (await sealUpload.json() as { data: { id: string } }).data.id;
-    assert.equal((await fetch(`${baseUrl}/api/v1/attachments/${sealAttachmentId}/download`, { headers: operator })).status, 403);
-    assert.equal((await fetch(`${baseUrl}/api/v1/attachments/${sealAttachmentId}/download`, { headers: manager })).status, 200);
+    assert.equal((await fetch(`${baseUrl}/api/v1/attachments/${sealAttachmentId}/download`, { headers: operatorSession })).status, 403);
+    assert.equal((await fetch(`${baseUrl}/api/v1/attachments/${sealAttachmentId}/download`, { headers: managerSession })).status, 200);
     assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/authority-seals/${sealId}`, { method: "DELETE", headers: operator })).status, 403);
     assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/authority-seals/${sealId}`, { method: "DELETE", headers: manager })).status, 200);
   });
@@ -309,14 +320,16 @@ test("signatário: rota e download de artefato de outro tenant → 404", async (
   await withServer(async (baseUrl) => {
     const h = headers("tenant_admin");
     assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/signatories/${randomUUID()}`, { method: "PATCH", headers: h, body: JSON.stringify({ status: "ACTIVE" }) })).status, 404);
-    assert.equal((await fetch(`${baseUrl}/api/v1/attachments/${randomUUID()}/download`, { headers: h })).status, 404);
+    const session = await attachmentHeaders("tenant_admin", h["x-tenant-id"]!, h["x-user-id"]!);
+    assert.equal((await fetch(`${baseUrl}/api/v1/attachments/${randomUUID()}/download`, { headers: session })).status, 404);
   });
 });
 test("selo: download de artefato de outro órgão/org → 404", async () => {
   await withServer(async (baseUrl) => {
     const h = headers("tenant_admin");
     assert.equal((await fetch(`${baseUrl}/api/v1/letter-cadastros/authority-seals/${randomUUID()}`, { method: "PATCH", headers: h, body: JSON.stringify({ status: "ACTIVE" }) })).status, 404);
-    assert.equal((await fetch(`${baseUrl}/api/v1/attachments/${randomUUID()}/download`, { headers: h })).status, 404);
+    const session = await attachmentHeaders("tenant_admin", h["x-tenant-id"]!, h["x-user-id"]!);
+    assert.equal((await fetch(`${baseUrl}/api/v1/attachments/${randomUUID()}/download`, { headers: session })).status, 404);
   });
 });
 test("PATCH /branches/:id aceita letterhead_geometry válida e recusa inválida; novo default 70×70/120×70", async () => {

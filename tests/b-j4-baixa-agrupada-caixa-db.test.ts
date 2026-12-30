@@ -220,6 +220,51 @@ if (!connectionString) {
   }
   const blockedOn = (fragment: string, label: string) => waitForOwnBlockedStatement(admin, { applicationName: APP, fragment, label });
 
+  test("T-DESC-DB-01 · a baixa audita o abatimento aceito e recusa excesso sem alteração", async () => {
+    const org = await organization();
+    const yardId = await org.yard();
+    const actor = await org.user([yardId]);
+    const accountId = await org.account([yardId]);
+    const titleId = await org.title(yardId, 100);
+    const path = `/financial-titles/${titleId}/pay`;
+    const payment = {
+      ...part(95, accountId),
+      yard_id: yardId,
+      abatement_reason: "  Desconto de conferência  ",
+    };
+
+    const rejected = await call(actor, "POST", path, {
+      ...payment, abatement_amount: 6, client_action_id: randomUUID(),
+    });
+    assert.deepEqual(reason(rejected), [422, "abatement_must_settle"], JSON.stringify(rejected.body));
+    const unchanged = await admin.financialTitle.findUniqueOrThrow({ where: { id: titleId } });
+    assert.deepEqual([unchanged.status, Number(unchanged.paid_amount), Number(unchanged.abatement_amount)], ["open", 0, 0]);
+    assert.equal(await admin.financialEntry.count({ where: { tenant_id: actor.tenantId, title_id: titleId } }), 0);
+    assert.equal(await admin.financialTitleAbatement.count({ where: { tenant_id: actor.tenantId, title_id: titleId } }), 0);
+
+    const accepted = await call(actor, "POST", path, {
+      ...payment, abatement_amount: 5, client_action_id: randomUUID(),
+    });
+    assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
+    const entryId = accepted.body.data.id as string;
+    const [abatement, audits] = await Promise.all([
+      admin.financialTitleAbatement.findFirstOrThrow({ where: {
+        tenant_id: actor.tenantId, title_id: titleId, settlement_entry_id: entryId,
+      } }),
+      admin.auditLog.findMany({ where: {
+        tenant_id: actor.tenantId, actor_user_id: actor.userId, action: "financial_entry.title_settled",
+      } }),
+    ]);
+    assert.deepEqual([Number(abatement.amount), abatement.reason], [5, "Desconto de conferência"]);
+    assert.equal(audits.length, 1);
+    assert.equal(audits[0]?.entity_id, entryId);
+    const metadata = audits[0]?.metadata as Record<string, unknown> | undefined;
+    assert.deepEqual(
+      { amount: metadata?.abatement_amount, reason: metadata?.abatement_reason },
+      { amount: 5, reason: "Desconto de conferência" },
+    );
+  });
+
   test("T-LEITURA-DB-01 prévia e consultas HTTP conferem dinheiro, pátio, cheque e estornos", async () => {
     const o = await organization();
     const yardId = await o.yard();

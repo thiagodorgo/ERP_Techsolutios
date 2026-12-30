@@ -176,7 +176,7 @@ async function openDossie(permissions: readonly string[]) {
 }
 
 test("T-UI05/06: quem pode ler vê o repasse antigo do processo; quem não pode nem pergunta", async () => {
-  const allowed = await openDossie(["impound:read", ...service.LEGACY_PAYOUT_PERMISSIONS]);
+  const allowed = await openDossie(["impound:read", "screen:patios.processDetail", ...service.LEGACY_PAYOUT_PERMISSIONS]);
   assert.ok(allowed.asked.some((url) => url.startsWith(`/legacy-archive/payouts?processId=${ID}&`)), allowed.asked.join(" "));
   assert.match(allowed.shown(), /Repasse do sistema antigo/);
   assert.match(allowed.shown(), /Cobrança 901 \/ 902/);
@@ -185,14 +185,33 @@ test("T-UI05/06: quem pode ler vê o repasse antigo do processo; quem não pode 
   assert.doesNotMatch(allowed.shown(), /Guia de débitos/);
   assert.equal(allowed.asked.filter((url) => url.includes("/charges/")).length, 0, allowed.asked.join(" "));
   await allowed.close();
-  const charging = await openDossie(["impound:read", "charging:read", "screen:impound_charges", ...service.LEGACY_PAYOUT_PERMISSIONS]);
+  const charging = await openDossie(["impound:read", "screen:patios.processDetail", "charging:read", "screen:impound_charges", ...service.LEGACY_PAYOUT_PERMISSIONS]);
   assert.ok(charging.asked.some((url) => url.includes("/charges/statement")), charging.asked.join(" "));
   assert.match(charging.shown(), /Guia de débitos|Nenhum encargo|carregar a guia/);
   assert.match(charging.shown(), /Repasse do sistema antigo/);
   await charging.close();
-  const denied = await openDossie(["impound:read", "legacy_archive:read"]);
+  const denied = await openDossie(["impound:read", ...service.LEGACY_PAYOUT_PERMISSIONS]);
   assert.equal(denied.asked.filter((url) => url.startsWith("/legacy-archive/payouts")).length, 0);
   assert.doesNotMatch(denied.shown(), /Repasse do sistema antigo/);
   assert.equal(denied.hasTab, false, "sem cobrança e sem repasse antigo a aba não existe");
   await denied.close();
+});
+
+test("o período do repasse antigo começa recolhido e abre pelo comando Filtrar", async () => {
+  const view = await content();
+  const dialog = elements(view.container, (item) => item.localName === "dialog")[0];
+  try {
+    assert.ok(dialog);
+    assert.equal(dialog.getAttribute("open"), null);
+    let opened = 0;
+    Object.assign(dialog, { showModal: () => { opened += 1; } });
+    const filter = view.button(/^\s*Filtrar\s*$/);
+    assert.ok(filter);
+    assert.equal(filter.getAttribute("aria-controls"), dialog.getAttribute("id"));
+    await view.click(filter);
+    assert.equal(opened, 1);
+    assert.equal(elements(dialog, (item) => propsOf(item).type === "date").length, 2);
+  } finally {
+    await view.close();
+  }
 });

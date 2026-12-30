@@ -16,6 +16,7 @@ export type VehicleMarginSettlementRow = Readonly<{
   paidAt: Date;
   amountCents: number;
   yardId: string | null;
+  yardName?: string;
   paymentMethod: string;
 }>;
 
@@ -23,6 +24,7 @@ export type VehicleMarginReportRow = Readonly<{
   /** "YYYY-MM" da competência do recebimento por fora (mês do paid_at). */
   month: string;
   yardId: string | null;
+  yardName?: string;
   count: number;
   receivedCents: number;
   /** Margem estimada com o percentual vigente na data do pagamento; null = sem percentual (estimativa vazia). */
@@ -33,7 +35,22 @@ export type VehicleMarginReportRow = Readonly<{
   charged: false;
 }>;
 
+export type VehicleDirectMarginReportRow = Readonly<{
+  receiptRef: string;
+  month: string;
+  yardId: string;
+  yardName: string;
+  serviceCents: number;
+  processingFeeCents: number | null;
+  ratePercent: string;
+  originalMarginCents: number;
+  adjustmentCents: number;
+  receivedMarginCents: number;
+  state: "reconciling" | "received" | "disputed";
+}>;
+
 export type VehicleMarginReport = Readonly<{
+  directRows?: readonly VehicleDirectMarginReportRow[];
   rows: readonly VehicleMarginReportRow[];
   totalCount: number;
   totalReceivedCents: number;
@@ -51,13 +68,13 @@ export function buildVehicleMarginReport(
   rows: readonly VehicleMarginSettlementRow[],
   rateAt: (paidAt: Date) => VehicleMarginReportRate,
 ): VehicleMarginReport {
-  const groups = new Map<string, { yardId: string | null; count: number; receivedCents: number; estimatedMarginCents: number; rateId: string | null; rateVersion: number | null; hasRateForAll: boolean }>();
+  const groups = new Map<string, { yardId: string | null; yardName?: string; count: number; receivedCents: number; estimatedMarginCents: number; uniqueRate?: VehicleMarginReportRate | null; hasRateForAll: boolean }>();
   for (const row of rows) {
     const month = monthOf(row.paidAt);
     const key = `${month}\u0000${row.yardId ?? ""}`;
     let group = groups.get(key);
     if (!group) {
-      group = { yardId: row.yardId, count: 0, receivedCents: 0, estimatedMarginCents: 0, rateId: null, rateVersion: null, hasRateForAll: true };
+      group = { yardId: row.yardId, ...(row.yardName ? { yardName: row.yardName } : {}), count: 0, receivedCents: 0, estimatedMarginCents: 0, hasRateForAll: true };
       groups.set(key, group);
     }
     group.count += 1;
@@ -67,13 +84,11 @@ export function buildVehicleMarginReport(
       group.hasRateForAll = false;
     } else {
       group.estimatedMarginCents += calculatePlatformMarginCents(row.amountCents, rate.ratePercent);
-      if (group.rateId === null) {
-        group.rateId = rate.rateId;
-        group.rateVersion = rate.version;
-      } else if (group.rateId !== rate.rateId) {
-        // O mês atravessou mais de uma regra vigente: a estimativa deixa de apontar uma regra única.
-        group.rateId = null;
-        group.rateVersion = null;
+      if (group.uniqueRate === undefined) {
+        group.uniqueRate = rate;
+      } else if (group.uniqueRate?.rateId !== rate.rateId) {
+        // O grupo com mais de uma taxa mantém a soma sem indicar uma versão única.
+        group.uniqueRate = null;
       }
     }
   }
@@ -86,11 +101,12 @@ export function buildVehicleMarginReport(
     return {
       month,
       yardId: group.yardId,
+      ...(group.yardName ? { yardName: group.yardName } : {}),
       count: group.count,
       receivedCents: group.receivedCents,
       estimatedMarginCents,
-      rateId: estimatedMarginCents === null ? null : group.rateId,
-      rateVersion: estimatedMarginCents === null ? null : group.rateVersion,
+      rateId: estimatedMarginCents === null ? null : group.uniqueRate?.rateId ?? null,
+      rateVersion: estimatedMarginCents === null ? null : group.uniqueRate?.version ?? null,
       charged: false,
     };
   });
@@ -117,7 +133,10 @@ export function restrictVehicleMarginReportToYards(
   const totalEstimatedMarginCents = everyRowHasRate
     ? rows.reduce((sum, row) => sum + (row.estimatedMarginCents ?? 0), 0)
     : null;
-  return { rows, totalCount, totalReceivedCents, totalEstimatedMarginCents };
+  return {
+    rows, totalCount, totalReceivedCents, totalEstimatedMarginCents,
+    ...(report.directRows ? { directRows: report.directRows.filter(row => allowedYardIds.has(row.yardId)) } : {}),
+  };
 }
 
 // CA-5 — a organização inteira (todos os pátios) só para quem enxerga todos os pátios (`organizationWide`). Quem não vê
@@ -125,6 +144,7 @@ export function restrictVehicleMarginReportToYards(
 export type VehicleMarginReportRowWithoutValues = Readonly<{
   month: string;
   yardId: string | null;
+  yardName?: string;
   count: number;
   charged: false;
 }>;
@@ -137,6 +157,6 @@ export type VehicleMarginReportWithoutValues = Readonly<{
 export function redactVehicleMarginReportValues(report: VehicleMarginReport): VehicleMarginReportWithoutValues {
   return {
     totalCount: report.totalCount,
-    rows: report.rows.map(({ month, yardId, count, charged }) => ({ month, yardId, count, charged })),
+    rows: report.rows.map(({ month, yardId, yardName, count, charged }) => ({ month, yardId, ...(yardName ? { yardName } : {}), count, charged })),
   };
 }

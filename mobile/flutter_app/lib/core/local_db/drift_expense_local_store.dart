@@ -177,7 +177,10 @@ class DriftExpenseLocalStore
               Variable<String>(item.vehicleId),
               Variable<String>(item.fuelLiters),
               Variable<String>(item.odometerKm),
-              Variable<String>(item.damageDescription),
+              // A projeção local tem um só campo de descrição específica.
+              Variable<String>(
+                item.maintenanceDescription ?? item.damageDescription,
+              ),
             ],
           );
 
@@ -266,7 +269,12 @@ class DriftExpenseLocalStore
       vehicleId: row.readNullable<String>('vehicle_id'),
       fuelLiters: row.readNullable<String>('fuel_liters'),
       odometerKm: row.readNullable<String>('odometer_km'),
-      damageDescription: row.readNullable<String>('damage_description'),
+      damageDescription: row.read<String>('category_id') == 'damage'
+          ? row.readNullable<String>('damage_description')
+          : null,
+      maintenanceDescription: row.read<String>('category_id') == 'maintenance'
+          ? row.readNullable<String>('damage_description')
+          : null,
       receipts: receipts,
     );
   }

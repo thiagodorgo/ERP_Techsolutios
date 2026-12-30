@@ -5,7 +5,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { FilterChip } from "../../../components/patterns";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../providers/PermissionProvider";
-import { useScreenAppearance } from "../../appearance";
+import { SingleDesignNotice } from "../../appearance";
 import { RevokeDispatchPrompt } from "../components/RevokeDispatchPrompt";
 import { WorkOrderBilling } from "../components/WorkOrderBilling";
 import { WorkOrderDetailWindow } from "../components/WorkOrderDetailWindow";
@@ -22,24 +22,14 @@ import { useBillingPending, useYardPendingCount } from "../useWorkOrderYardOptio
 import type { WorkOrderListItem } from "../work-orders.types";
 import { BillingPendingBlock, filterWorkOrderList, readTab, targetDef, YardPendingBlock } from "./views/work-orders.shared";
 import type { WorkOrdersListState, WorkOrdersViewModel } from "./views/work-orders.view-model";
-import { WorkOrdersViewA } from "./views/WorkOrdersViewA";
 import { WorkOrdersViewB } from "./views/WorkOrdersViewB";
-import { WorkOrdersViewC } from "./views/WorkOrdersViewC";
 
-// "Ordens de Serviço" (lista). B-APAR-OS — esta página é o CONTÊINER das 3 aparências aprovadas pelo dono
-// (`screen-refs/ordens-de-servico-3opcoes.reference.html`: A · Padrão fiel, B · Analítica, C · Fila por agenda;
-// D-APARENCIA-POR-USUARIO, padrão A por D-APARENCIA-RESPOSTAS (b)), no padrão do `FinanceiroPage`: lê a aparência PESSOAL
-// (`useScreenAppearance("ordens-de-servico")`), chama a lista UMA vez (`useWorkOrders`, com a auto-atualização de hoje —
-// trocar de aparência NÃO repete a chamada), guarda o estado navegável na querystring (`?aba=`, `?alvo=`, `?q=`, `?os=`;
-// é o que deixa o "Ver fila" do Dashboard abrir a lista já recortada), monta UM modelo e entrega a uma view PURA. Os
-// handlers de linha (dar andamento, revogar envio), o prompt de motivo, o cartão de filtros, o CSV e a janela fixa do
-// detalhe (B e C) moram aqui. Nenhum número é fabricado (D-007): contagem sobre a lista carregada diz o universo quando o
-// servidor tem mais OS; técnico sem nome na lista é "Atribuído" (P-WO-LIST-TECH-NAME).
+// A lista mantém os recortes na URL para links do Dashboard e de outros cadastros.
+// Os filtros, as ações, o resumo e a janela compartilham a mesma leitura de OS.
 
 export function WorkOrdersPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { appearance } = useScreenAppearance("ordens-de-servico");
   const { permissions } = usePermissions();
 
   const [listFilters, setListFilters] = useState<WorkOrdersListFilterState>(EMPTY_LIST_FILTERS);
@@ -146,7 +136,6 @@ export function WorkOrdersPage() {
     serverTotal: pagination.total,
   });
   const updateListFilters = (next: WorkOrdersListFilterState) => setListFilters(next);
-  const openWindow = appearance !== "A";
 
   const headerActions =
     showListActions || canCreate ? (
@@ -216,10 +205,8 @@ export function WorkOrdersPage() {
     setSearchParams(params, { replace: true });
   };
 
-  const openDetail = (id: string) => {
-    if (openWindow) writeState({ ...state, openId: id });
-    else navigate(`/work-orders/${id}`);
-  };
+  const openDetail = (id: string) => writeState({ ...state, openId: id });
+  const openPage = (id: string) => navigate(`/work-orders/${id}`);
 
   // Busca da barra lateral com a tela aberta: acha a OS por código, cliente ou placa e abre o detalhe dela.
   const paletteSource = useCallback(
@@ -252,6 +239,7 @@ export function WorkOrdersPage() {
     headerActions,
     filterCard: (
       <>
+        {showListActions ? <SingleDesignNotice screenKey="ordens-de-servico" /> : null}
         {yardPendingBlock || billingPendingBlock ? (
           <div className="pat-kpi-row pat-kpi-row--4">
             {yardPendingBlock}
@@ -268,9 +256,10 @@ export function WorkOrdersPage() {
     onState,
     onToggleRow: (id) => setExpandedId((current) => (current === id ? null : id)),
     onOpenDetail: openDetail,
+    onOpenPage: openPage,
     billing: readBilling ? (order) => <WorkOrderBilling context={context} order={order} /> : null,
     onOpenFinance: (id) => navigate(`/work-orders/${id}?aba=financeiro`),
-    onLink: (id) => (openWindow ? writeState({ ...state, openId: id }) : navigate(`/work-orders/${id}?aba=informacoes-gerais`)),
+    onLink: openDetail,
     onAssign: (id) => navigate(`/operations/dispatches?workOrderId=${id}`),
     onAdvance: (order) => void handleAdvance(order),
     onRevoke: (order) => void handleRevokeClick(order),
@@ -289,9 +278,9 @@ export function WorkOrdersPage() {
 
   return (
     <>
-      {appearance === "B" ? <WorkOrdersViewB {...model} /> : appearance === "C" ? <WorkOrdersViewC {...model} /> : <WorkOrdersViewA {...model} />}
+      <WorkOrdersViewB {...model} />
 
-      {openWindow && state.openId ? <WorkOrderDetailWindow key={state.openId} workOrderId={state.openId} onClose={closeWindow} onChanged={() => void refresh(true)} onOpenPage={(id) => navigate(`/work-orders/${id}`)} /> : null}
+      {showListActions && state.openId ? <WorkOrderDetailWindow key={state.openId} workOrderId={state.openId} onClose={closeWindow} onChanged={() => void refresh(true)} onOpenPage={openPage} /> : null}
 
       {revoke ? (
         <RevokeDispatchPrompt

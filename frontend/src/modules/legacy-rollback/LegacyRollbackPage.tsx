@@ -10,7 +10,6 @@ import {
 import { Skeleton } from "../../components/ui";
 import type { RollbackRow, RollbackView } from "./legacy-rollback.service";
 import { useCurrentRollback } from "./useCurrentRollback";
-import "./legacy-rollback.css";
 
 const tabs = [
   { key: "all", label: "Todos" },

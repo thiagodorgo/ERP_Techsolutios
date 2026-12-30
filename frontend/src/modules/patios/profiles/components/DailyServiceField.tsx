@@ -1,11 +1,9 @@
-import type { CSSProperties } from "react";
 
 import { Button, Select } from "../../../../components/ui";
 import { ASK_REGISTRY_KEEPER } from "../daily-service";
 import type { DailyRegistryLink } from "../useDailyRegistryLinks";
 import type { DailyServicesState } from "../useDailyServices";
 
-const line: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--space-4) var(--space-10)", marginTop: "var(--space-4)", fontSize: "var(--text-sm)" };
 
 /** O campo "Serviço de diária", igual nas duas janelas. Sem serviço para escolher, diz o que falta e leva até lá. */
 export function DailyServiceField({
@@ -41,13 +39,13 @@ export function DailyServiceField({
       <div id={`${id}-ajuda`}>
         {error ? <small className="form-error" role="alert">{error}</small> : null}
         {!loading && options === null ? (
-          <div style={line}>
+          <div className="perfil-diaria__linha">
             <span>Não foi possível consultar os serviços de diária.</span>
             <Button type="button" size="sm" variant="secondary" onClick={reload}>Buscar de novo</Button>
           </div>
         ) : null}
         {nothing ? (
-          <div style={line}>
+          <div className="perfil-diaria__linha">
             <span>Falta um serviço ativo com tarifa por diária em tabela publicada.{links.length ? "" : ` ${ASK_REGISTRY_KEEPER}`}</span>
             {/* Em outra aba: o que já foi preenchido aqui não se perde. */}
             {links.map((link) => <a key={link.to} className="pat-link" href={link.to} target="_blank" rel="noopener noreferrer">{link.label}</a>)}

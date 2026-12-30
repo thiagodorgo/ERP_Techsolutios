@@ -5,8 +5,11 @@ import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-acc
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
 import { PrismaLegacyImportIssueRepository } from "./legacy-import-issues-prisma.repository.js";
+import type { LegacyImportRunDependencies } from "./legacy-import-run.runtime.js";
 import { LegacyImportIssuesService } from "./legacy-import-issues.service.js";
 import {
+  isLegacyImportUserCompletion,
+  parseLegacyImportUserCompletion,
   parseLegacyImportIssueFilters,
   parseLegacyImportIssueResolution,
   parseLegacyImportYardCompletion,
@@ -36,6 +39,9 @@ export class LegacyImportIssuesController {
 
   async completeYard(request: Request) {
     const [service, actor] = await this.resolve(request);
+    if (isLegacyImportUserCompletion(request.body)) {
+      return { data: await service.completeUser(actor, readRouteParam(request.params.issueId), parseLegacyImportUserCompletion(request.body)) };
+    }
     return {
       data: await service.completeYard(
         actor,
@@ -50,10 +56,10 @@ export class LegacyImportIssuesController {
   }
 }
 
-async function createDefaultLegacyImportIssuesService(): Promise<LegacyImportIssuesService> {
+export async function createDefaultLegacyImportIssuesService(run?: LegacyImportRunDependencies): Promise<LegacyImportIssuesService> {
   const { prisma } = await import("../../database/prisma.js");
   return new LegacyImportIssuesService(
-    new PrismaLegacyImportIssueRepository(prisma),
+    new PrismaLegacyImportIssueRepository(prisma, run?.approvedSource, run?.readCutoverDate),
     new RlsUserAccessScopeRepository(prisma), // segrecorte:F13 wire
     new RlsYardBranchReader(prisma),
   );

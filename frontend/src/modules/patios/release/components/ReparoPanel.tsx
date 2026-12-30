@@ -8,8 +8,7 @@ import type { ForRepairInput, ReleaseDto } from "../release.types";
 
 // Saída para reparo (CTB art. 271 §2º / Res. 1025 art. 23 §1º). 3 modos: preparar (monta o dossiê FOR_REPAIR),
 // efetivar (dispara a saída ACTIVE_CUSTODY→RELEASED_FOR_REPAIR) e retornar (RELEASED_FOR_REPAIR→ACTIVE_CUSTODY).
-// D-Ω5P-REL-07: a diária SEGUE correndo durante o reparo (o veículo continua sob custódia jurídica). O selo
-// repairOverdue (âmbar) sinaliza o estouro do prazo — a coerção é Fase 4 (NÃO muda o estado aqui).
+// D-M02-1: a saída suspende as diárias. O aviso destaca prazos de reapresentação vencidos.
 const warnBox: CSSProperties = { fontSize: 12, color: "var(--tela-aviso)", background: "var(--tela-aviso-fundo)", border: "1px solid var(--tela-aviso-borda)", borderRadius: 6, padding: "8px 10px", margin: "0 0 12px" };
 const infoRow: CSSProperties = { display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: "var(--tela-texto-2)", marginBottom: 10 };
 
@@ -49,7 +48,7 @@ export function ReparoPanel({
         <p role="status" style={warnBox}>{blockedReason}</p>
       ) : null}
 
-      <p style={warnBox}>A diária segue correndo durante o reparo: o veículo permanece sob custódia jurídica, apenas fisicamente fora do pátio.</p>
+      <p style={warnBox}>As diárias ficam suspensas enquanto o veículo estiver fora do pátio para reparo.</p>
 
       {release?.repairDeadline ? (
         <div style={infoRow}>
@@ -67,7 +66,7 @@ export function ReparoPanel({
               <input id="release-repair-deadline" className="ui-input" type="date" value={deadline} onChange={(event) => setDeadline(event.target.value)} />
             </label>
             <div style={{ display: "flex", justifyContent: "flex-end" }}>
-              <Button type="button" onClick={() => onPrepare({ repairDeadline: toDeadlineIso(deadline) })} disabled={busy || Boolean(blockedReason) || !deadline} aria-label="Preparar saída para reparo">
+              <Button type="button" onClick={() => onPrepare({ repairDeadline: deadline })} disabled={busy || Boolean(blockedReason) || !deadline} aria-label="Preparar saída para reparo">
                 <Hammer size={15} aria-hidden /> {busy ? "Preparando…" : "Preparar saída para reparo"}
               </Button>
             </div>
@@ -98,7 +97,7 @@ export function ReparoPanel({
         canTransition ? (
           <div>
             <p style={{ fontSize: 13, color: "var(--tela-texto-2)", margin: "0 0 10px" }}>
-              Registre o retorno do veículo ao pátio. A restituição definitiva segue pelo caminho padrão (reapresentação em custódia ativa).
+              Registre a volta física do veículo para retomar a custódia no pátio.
             </p>
             <div style={{ display: "flex", justifyContent: "flex-end" }}>
               <Button type="button" onClick={onReturn} disabled={busy} aria-label="Registrar retorno do reparo">
@@ -112,15 +111,6 @@ export function ReparoPanel({
       ) : null}
     </Card>
   );
-}
-
-// Prazo digitado (YYYY-MM-DD) → ISO no fim do dia selecionado (evita "no passado" por meia-noite; o backend
-// re-valida ≤60d / não-passado e é a autoridade).
-function toDeadlineIso(date: string): string | undefined {
-  if (!date) return undefined;
-  const parsed = new Date(`${date}T23:59:59`);
-  if (Number.isNaN(parsed.getTime())) return undefined;
-  return parsed.toISOString();
 }
 
 export default ReparoPanel;

@@ -286,3 +286,93 @@ DROP TABLE "legacy_cutover_notices";
 
 -- DropTable
 DROP TABLE "vehicle_margin_ledger_entries";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_margin_ledger_entries" DROP CONSTRAINT "vehicle_margin_ledger_receipt_fkey";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_connect_accounts" DROP CONSTRAINT "vehicle_connect_accounts_tenant_id_fkey";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_connect_binding_versions" DROP CONSTRAINT "vehicle_connect_binding_versions_tenant_id_fkey";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_connect_binding_versions" DROP CONSTRAINT "vehicle_connect_binding_versions_account_fkey";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_direct_charge_attempts" DROP CONSTRAINT "vehicle_direct_charge_attempts_tenant_id_fkey";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_direct_charge_attempts" DROP CONSTRAINT "vehicle_direct_charge_attempts_intent_fkey";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_direct_charge_attempts" DROP CONSTRAINT "vehicle_direct_charge_attempts_yard_fkey";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_direct_charge_attempts" DROP CONSTRAINT "vehicle_direct_charge_attempts_binding_fkey";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_direct_charge_attempts" DROP CONSTRAINT "vehicle_direct_charge_attempts_rate_fkey";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_direct_charge_outbox" DROP CONSTRAINT "vehicle_direct_charge_outbox_tenant_id_fkey";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_direct_charge_outbox" DROP CONSTRAINT "vehicle_direct_charge_outbox_attempt_fkey";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_connect_notice_inbox" DROP CONSTRAINT "vehicle_connect_notice_inbox_tenant_id_fkey";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_connect_notice_inbox" DROP CONSTRAINT "vehicle_connect_notice_inbox_account_fkey";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_connect_notice_cursors" DROP CONSTRAINT "vehicle_connect_notice_cursors_tenant_id_fkey";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_connect_notice_cursors" DROP CONSTRAINT "vehicle_connect_notice_cursor_account_fkey";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_margin_fee_evidence" DROP CONSTRAINT "vehicle_margin_fee_evidence_tenant_id_fkey";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_margin_fee_evidence" DROP CONSTRAINT "vehicle_margin_fee_evidence_attempt_fkey";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_margin_dispute_events" DROP CONSTRAINT "vehicle_margin_dispute_events_tenant_id_fkey";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_margin_dispute_events" DROP CONSTRAINT "vehicle_margin_dispute_origin_fkey";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_margin_return_requests" DROP CONSTRAINT "vehicle_margin_return_requests_tenant_id_fkey";
+
+-- DropForeignKey
+ALTER TABLE "vehicle_margin_return_requests" DROP CONSTRAINT "vehicle_margin_return_receipt_fkey";
+
+-- DropTable
+DROP TABLE "vehicle_connect_accounts";
+
+-- DropTable
+DROP TABLE "vehicle_connect_binding_versions";
+
+-- DropTable
+DROP TABLE "vehicle_direct_charge_attempts";
+
+-- DropTable
+DROP TABLE "vehicle_direct_charge_outbox";
+
+-- DropTable
+DROP TABLE "vehicle_connect_notice_inbox";
+
+-- DropTable
+DROP TABLE "vehicle_connect_notice_cursors";
+
+-- DropTable
+DROP TABLE "vehicle_margin_fee_evidence";
+
+-- DropTable
+DROP TABLE "vehicle_margin_dispute_events";
+
+-- DropTable
+DROP TABLE "vehicle_margin_return_requests";

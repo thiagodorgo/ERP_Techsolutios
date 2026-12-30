@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after } from "node:test";
 
+import type { InventoryUowContext } from "../src/modules/inventory/inventory-uow.js";
+
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import {
   assertApplicationNamePropagated,
@@ -78,12 +80,19 @@ if (!connectionString) {
     const tenants: string[] = [];
 
     const repoOf = (client: any) => new inv.RlsPrismaInventoryRepository(client);
-    const cycleServiceOf = (client: any) =>
-      new ccService.CycleCountService(
-        new cc.RlsPrismaCycleCountRepository(client),
-        repoOf(client),
-        (uow ? new uow.PrismaInventoryUnitOfWork(client) : undefined) as any,
-      );
+    const cycleServiceOf = (client: any, afterUnitCommit?: () => Promise<void>) => {
+      const transaction = uow && new uow.PrismaInventoryUnitOfWork(client);
+      const observed = transaction && afterUnitCommit
+        ? {
+            async run<T>(tenantId: string, work: (ctx: InventoryUowContext) => Promise<T>): Promise<T> {
+              const result = await transaction.run(tenantId, work);
+              await afterUnitCommit?.();
+              return result;
+            },
+          }
+        : transaction;
+      return new ccService.CycleCountService(new cc.RlsPrismaCycleCountRepository(client), repoOf(client), observed!);
+    };
 
     return {
       admin,
@@ -1104,17 +1113,32 @@ if (!connectionString) {
       { item: x!, system: 10, counted: 7 },
       { item: y!, system: 10, counted: 7 },
     ]);
-    // B-LEG-M12-03V — mesmo rendezvous do B8(ii): padrão idêntico de janela de relógio no MESMO arquivo.
     const hook = unitRendezvous(x!);
-    const a = captureSettled(h.cycleA.close(actorOf(t), session.id, { beforeUnitCommit: hook.beforeUnitCommit } as any));
-    await hook.holdsLock;
-    const b = captureSettled(h.cycleB.recordEntry(actorOf(t), session.id, session.entries[1]!, { counted_quantity: 5 }));
+    let finishRecount!: () => void;
+    const recounted = new Promise<void>((resolve) => { finishRecount = resolve; });
+    // O lock de X prova a espera; o commit dele, sozinho, não ordena a recontagem e o fechamento de Y.
+    let firstUnitStamped = false;
+    const closer = h.cycleServiceOf(h.roleA.client, async () => {
+      if (firstUnitStamped) await recounted;
+    });
+    const a = captureSettled(closer.close(actorOf(t), session.id, {
+      beforeUnitCommit: (unit) => {
+        if (unit.itemId === x) firstUnitStamped = true;
+        return hook.beforeUnitCommit(unit);
+      },
+    }));
+    await Promise.race([hook.holdsLock, a.then((result) => {
+      throw new Error(`B16 encerrou antes de travar a primeira unidade: ${describe(result)}`);
+    })]);
+    const b = captureSettled(h.cycleB.recordEntry(actorOf(t), session.id, session.entries[1]!, { counted_quantity: 5 }))
+      .finally(finishRecount);
     let blocked: string[] = [];
     try {
       await waitForOwnBlockedStatement(h.admin as any, { applicationName: appB, fragment: "cycle_counts", label: "B16" });
       blocked = await blockedQueries(h, appB);
     } finally {
       hook.release();
+      await Promise.all([a, b]);
     }
     const [ra, rb] = await Promise.all([a, b]);
     assertNoDeadlockOrTimeout([ra, rb], "B16");

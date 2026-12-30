@@ -143,7 +143,7 @@ if (!connectionString) {
       tenantId: ctx.tenantId,
       userId: ctx.userId,
       roles: ["manager"],
-      permissions: ["impound:yard_checklist_create", "checklist_runs:create"],
+      permissions: ["impound:yard_checklist_create", "impound:yard_exit_checklist_execute", "checklist_runs:create"],
     };
 
     await assert.rejects(

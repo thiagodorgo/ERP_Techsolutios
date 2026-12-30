@@ -2,7 +2,7 @@ import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 
 import { Button } from "../ui";
 
-// Controles de paginação client-side: tamanho de página + "X–Y de N" + anterior/próxima.
+// Tamanho de página, intervalo exibido e navegação anterior/próxima.
 export function DenseListPagination({
   page,
   pageSize,

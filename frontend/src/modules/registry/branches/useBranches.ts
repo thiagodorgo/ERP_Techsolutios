@@ -6,11 +6,9 @@ import { listBranchesFromApi } from "./branches.service";
 import type { BranchKind, BranchesData, BranchesFilters } from "./branches.types";
 import { BRANCH_KINDS } from "./branches.types";
 
-// Hook de listagem de Filiais. Carrega a janela (limit) uma vez; busca/situação/
-// ordenação/paginação são client-side na dense-list (mesmo padrão dos Cadastros irmãos).
-// F3 — `filters.kind` pede ao servidor só um tipo (Filial, Setor ou UOP). Quando o tipo muda, a lista do tipo
-// anterior NÃO fica na tela: `items` só devolve linhas do tipo pedido agora.
-type LoadedData = { readonly forKind: BranchKind | undefined; readonly data: BranchesData };
+// A lista de Filiais usa a janela do servidor para o tipo, a situação e a busca atuais.
+// Ordenação e paginação usam essa janela na DenseTable.
+type LoadedData = { readonly filters: BranchesFilters; readonly data: BranchesData };
 
 const EMPTY_DATA: BranchesData = { items: [], pagination: { limit: 20, offset: 0, total: 0 }, source: "api" };
 
@@ -33,7 +31,7 @@ function useBranchesApiContext() {
 export function useBranches(filters: BranchesFilters, options: { readonly enabled?: boolean } = {}) {
   const enabled = options.enabled ?? true;
   const { context, activeContext } = useBranchesApiContext();
-  const [loaded, setLoaded] = useState<LoadedData>({ forKind: filters.kind, data: EMPTY_DATA });
+  const [loaded, setLoaded] = useState<LoadedData>({ filters, data: EMPTY_DATA });
   const [loading, setLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -54,7 +52,7 @@ export function useBranches(filters: BranchesFilters, options: { readonly enable
     if (requestId !== latestRequest.current) return;
     // A recusa vale até uma leitura boa: a queda que vier depois dela não devolve a lista à tela.
     setLoaded((previous) => ({
-      forKind: filters.kind,
+      filters,
       data: nextData.source === "fallback" && previous.data.refused ? { ...nextData, refused: true } : nextData,
     }));
     if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");
@@ -66,14 +64,15 @@ export function useBranches(filters: BranchesFilters, options: { readonly enable
     void refresh();
   }, [refresh]);
 
-  const data = loaded.forKind === filters.kind ? loaded.data : EMPTY_DATA;
+  const currentFilters = loaded.filters === filters;
+  const data = currentFilters ? loaded.data : EMPTY_DATA;
 
   return {
     items: data.items,
     pagination: data.pagination,
     source: data.source,
     refused: loaded.data.refused === true,
-    loading,
+    loading: loading || (enabled && !currentFilters),
     isRefreshing,
     error,
     refresh,

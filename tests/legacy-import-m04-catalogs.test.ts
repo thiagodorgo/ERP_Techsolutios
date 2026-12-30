@@ -75,7 +75,7 @@ function classificationExecutor() {
       return (value as { in: string[] }).in.includes(String(item[key]));
     }
     if (key === "reason" && typeof value === "object") {
-      return String(item.reason).startsWith((value as { startsWith: string }).startsWith);
+      return String(item.reason).startsWith((value as { startsWith: string }).startsWith.replace("\\_", "_"));
     }
     if (key === "name" && typeof value === "object") {
       return String(item.name).toLowerCase() === (value as { equals: string }).equals.toLowerCase();
@@ -85,6 +85,7 @@ function classificationExecutor() {
   const delegate = (store: Row[], prefix: string) => ({
     findMany: async ({ where }: Query) => store.filter((item) => matches(item, where)),
     findFirst: async ({ where }: Query) => store.find((item) => matches(item, where)) ?? null,
+    count: async ({ where }: Query) => store.filter((item) => matches(item, where)).length,
     create: async ({ data }: { data: Row }) => {
       const item = { id: prefix + store.length, is_active: true, created_at: new Date(0), updated_at: new Date(0), ...data };
       store.push(item);
@@ -158,7 +159,10 @@ function classificationExecutor() {
     };
     return { batch: (await repository.findBatch(tenantId, batchId))!, lease: { batchId, ownerToken: "owner", generation: 1n } };
   };
-  repository.finishBatchAndReleaseLease = async (_, id) => (await repository.findBatch(tenantId, id))!;
+  repository.finishBatchAndReleaseLease = async (_, id, data) => {
+    batch = { ...batch, state: data.state, checkpoint: data.checkpoint };
+    return (await repository.findBatch(tenantId, id))!;
+  };
   repository.failBatchAndReleaseLease = async (_, id) => (await repository.findBatch(tenantId, id))!;
   const runner = new LegacyImportBatchRunner(repository);
   async function run(importBatchId: string, name = "Oficina", additional?: Record<string, M04SourceRow[]>) {
@@ -188,12 +192,18 @@ function classificationExecutor() {
       },
     });
   }
-  return { run, centers, categories, accounts, customers, suppliers, records, issues, maps, tenantId, get calls() { return calls; } };
+  async function runBlocked(...args: Parameters<typeof run>) {
+    await assert.rejects(run(...args), /legacy_import_blocking_issues_open/);
+    const result = (await repository.findBatch(tenantId, args[0]))!;
+    assert.equal(result.state, "failed");
+    return result;
+  }
+  return { run, runBlocked, centers, categories, accounts, customers, suppliers, records, issues, maps, tenantId, get calls() { return calls; } };
 }
 
 test("T-10/T-15/T-20 · três classificações no recorte local e replay por chave exata", async () => {
   const memory = classificationExecutor();
-  const first = await memory.run("first");
+  const first = await memory.runBlocked("first");
   assert.equal(memory.calls, 1);
   assert.equal(first.rows_held, 3n);
   assert.equal(first.rows_written, 3n);
@@ -213,7 +223,7 @@ test("T-10/T-15/T-20 · três classificações no recorte local e replay por cha
     ["origem_conta", "001", "FinancialCategory", memory.categories[2]?.id],
   ]);
   const before = structuredClone(memory.maps);
-  const second = await memory.run("second");
+  const second = await memory.runBlocked("second");
   assert.equal(memory.calls, 2);
   assert.equal(m04CheckpointOf(second.checkpoint)?.replayed, 3);
   assert.deepEqual(memory.maps, before);
@@ -250,7 +260,7 @@ test("T-10/T-17 · banco comprovado, papel explícito e documentos inválidos ou
     ],
     auto_socorro: [provider("active", "S"), provider("inactive", "N")],
   };
-  await memory.run("first", undefined, sources);
+  await memory.runBlocked("first", undefined, sources);
   assert.deepEqual(memory.accounts.map(({ tenant_id, name, bank_name, agency, account_number }) =>
     [tenant_id, name, bank_name, agency, account_number]), [[memory.tenantId, "Conta sintética", "Banco sintético", "0010", "0200-1"]]);
   assert.deepEqual(memory.customers.map(({ name, document }) => [name, document]), [["Pessoa customer", "12345678909"]]);
@@ -264,7 +274,7 @@ test("T-10/T-17 · banco comprovado, papel explícito e documentos inválidos ou
   assert.equal(JSON.stringify(memory.records).includes("synthetic-gateway-path"), false);
   const maps = structuredClone(memory.maps);
   const issues = structuredClone(memory.issues);
-  const second = await memory.run("second", undefined, sources);
+  const second = await memory.runBlocked("second", undefined, sources);
   // Seis destinos reaproveitados e uma revisão estrutural reaproveitada que continua em espera.
   assert.equal(m04CheckpointOf(second.checkpoint)?.replayed, 7);
   assert.equal(second.rows_held, 10n);
@@ -275,7 +285,7 @@ test("T-10/T-17 · banco comprovado, papel explícito e documentos inválidos ou
 
 test("T-14 · conteúdo divergente na mesma origem recusa a unidade antes de gravar", async () => {
   const memory = classificationExecutor();
-  await memory.run("first");
+  await memory.runBlocked("first");
   const before = structuredClone([memory.records, memory.maps, memory.centers, memory.categories, memory.issues]);
   await assert.rejects(memory.run("second", "Outra oficina"), /legacy_m04_source_conflict/);
   assert.deepEqual([memory.records, memory.maps, memory.centers, memory.categories, memory.issues], before);

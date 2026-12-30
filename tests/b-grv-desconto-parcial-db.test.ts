@@ -118,8 +118,8 @@ if (!connectionString) {
   // Congelado em 22/06 10:00, liberação aberta e aprovada, com as diárias lançadas até o congelamento.
   async function openRelease(entry: string): Promise<string> {
     const processId = await one(
-      `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at, origin_authority)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, true, 'Aguardando vistoria', 'ACTIVE_CUSTODY', $4, $5, 'Órgão') RETURNING id`,
+      `INSERT INTO impound_processes (owner_name, vehicle_plate, vehicle_model, vehicle_color, tenant_id, profile_id, yard_id, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at, origin_authority)
+       VALUES ('Pessoa proprietária', 'ABC1D23', 'Modelo sintético', 'Prata', $1::uuid, $2::uuid, $3::uuid, true, 'Aguardando vistoria', 'ACTIVE_CUSTODY', $4, $5, 'Órgão') RETURNING id`,
       tenantId, profileId, yardId, new Date(entry), at("2026-06-22T10:00"));
     await admin.$executeRawUnsafe(
       `INSERT INTO process_charges (tenant_id, process_id, kind, quantity, unit_amount, total_amount, currency) VALUES ($1::uuid, $2::uuid, 'REMOVAL', 1, 200, 200, 'BRL')`, tenantId, processId);
@@ -196,6 +196,30 @@ if (!connectionString) {
         assert.equal((await release.consume(operator, processId)).release.status, "COMPLETED");
       });
     }
+  });
+
+  test("T-G02-db: a diária recusa desconto novo acima do líquido, e o histórico cobra o valor da guia", async () => {
+    const processId = await openRelease(E14);
+    const daily = await lastDaily(processId, "2026-06-14");
+    assert.ok(daily);
+    const original = await picture(processId);
+    await assert.rejects(adjust(processId, "2026-06-14", "-50.01"), {
+      statusCode: 422, reason: "charge_discount_exceeds_net", message: /R\$ 50,00/,
+    });
+    assert.deepEqual(await picture(processId), original);
+    assert.equal((await charge.getSettlementPreview(operator, processId)).amount, "600.00");
+
+    await admin.processCharge.create({ data: {
+      tenant_id: tenantId, process_id: processId, kind: "ADJUSTMENT", description: "Desconto antigo",
+      adjustment_of_charge_id: daily.id, unit_amount: 60, total_amount: -60,
+    } });
+    const statement = await charge.getStatement(operator, processId);
+    assert.deepEqual([statement.total, statement.balance], ["540.00", "550.00"]);
+    // Desconto antigo já lançado não trava a cobrança: a guia, a prévia e o recibo dizem o mesmo valor.
+    assert.equal((await charge.getSettlementPreview(operator, processId)).amount, "550.00");
+    const paid = await pay(processId, "550.00");
+    assert.ok(paid.kind === "settlement");
+    assert.equal(paid.receipt.amount, "550.00");
   });
 
   test("desconto: o ajuste mantido e um so, com trilha", async () => {

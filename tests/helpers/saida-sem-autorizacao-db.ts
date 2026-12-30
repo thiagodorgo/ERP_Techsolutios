@@ -927,6 +927,22 @@ export function registerExitTests(group: "fluxos" | "disputas") {
     });
 
     // ── T-02 ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+    test("T-G01-db: a saída com documento aceita a diária de valor zero", async () => {
+      const processId = await vehicle({ removal: null });
+      await run(
+        `INSERT INTO process_charges (tenant_id, process_id, kind, period_seq, ref_date, quantity, unit_amount, total_amount, currency)
+         VALUES ($1::uuid, $2::uuid, 'DAILY', 1, CURRENT_DATE, 1, 0, 0, 'BRL')`, a.tenantId, processId);
+      assert.equal(await dueCents(processId), 0);
+      await ok("saída documentada sem débito", exit(people.supervisor, processId, {
+        ...(await release(processId)), confirmed_debt_amount: "0.00",
+      }), 201);
+      const row = await act(processId);
+      assert.deepEqual(
+        [Number(row.debt_open_amount), row.debt_snapshot.debtsSettled, row.debt_snapshot.openCount],
+        [0, true, 0],
+      );
+    });
+
     test("quem autoriza precisa do documento, e as travas de hoje continuam (documento)", async () => {
       const processId = await vehicle();
       const other = await vehicle();

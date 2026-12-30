@@ -1,4 +1,4 @@
-import { CELL, FinancePrintPortal, HEAD, MONEY, TABLE } from "../accounts/AccountStatementPrint";
+import { FinancePrintPortal } from "../accounts/FinancePrintPortal";
 import { formatBRL } from "../titles/financial-titles.adapter";
 import type { Projection, ProjectionDay } from "./projected-cash-flow.service";
 
@@ -25,24 +25,24 @@ export function ProjectedCashFlowPrintPortal({ onDone, organizationName, scope, 
         <h1 style={{ fontSize: 16, margin: "0 0 4px" }}>Fluxo de caixa projetado</h1>
         <p style={{ fontSize: 11, margin: "0 0 4px" }}>{scope}</p>
         <p style={{ fontSize: 11, margin: "0 0 10px" }}>{`Saldo confirmado hoje: ${balanceText(projection.openingBalance)}`}</p>
-        <table style={TABLE}>
+        <table className="financeiro-impresso__tabela">
           <thead>
             <tr>
-              <th style={{ ...CELL, ...HEAD }}>Dia</th>
+              <th className="financeiro-impresso__celula financeiro-impresso__cabecalho">Dia</th>
               {["A receber", "A pagar", "Saldo projetado", "Já entrou", "Já saiu"].map((label) => (
-                <th key={label} style={{ ...MONEY, ...HEAD }}>{label}</th>
+                <th key={label} className="financeiro-impresso__celula financeiro-impresso__valor financeiro-impresso__cabecalho">{label}</th>
               ))}
             </tr>
           </thead>
           <tbody>
             {days.map((day) => (
               <tr key={day.date}>
-                <td style={CELL}>{civil(day.date)}</td>
-                <td style={MONEY}>{formatBRL(day.forecastIn)}</td>
-                <td style={MONEY}>{formatBRL(day.forecastOut)}</td>
-                <td style={MONEY}>{day.projectedBalance === null ? "—" : formatBRL(day.projectedBalance)}</td>
-                <td style={MONEY}>{formatBRL(day.confirmedIn)}</td>
-                <td style={MONEY}>{formatBRL(day.confirmedOut)}</td>
+                <td className="financeiro-impresso__celula">{civil(day.date)}</td>
+                <td className="financeiro-impresso__celula financeiro-impresso__valor">{formatBRL(day.forecastIn)}</td>
+                <td className="financeiro-impresso__celula financeiro-impresso__valor">{formatBRL(day.forecastOut)}</td>
+                <td className="financeiro-impresso__celula financeiro-impresso__valor">{day.projectedBalance === null ? "—" : formatBRL(day.projectedBalance)}</td>
+                <td className="financeiro-impresso__celula financeiro-impresso__valor">{formatBRL(day.confirmedIn)}</td>
+                <td className="financeiro-impresso__celula financeiro-impresso__valor">{formatBRL(day.confirmedOut)}</td>
               </tr>
             ))}
           </tbody>

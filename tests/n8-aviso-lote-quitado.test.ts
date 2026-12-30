@@ -27,7 +27,7 @@ async function setup(options: { senders?: string[]; partial?: boolean; failDeliv
   const profileId = randomUUID();
   const process = await impound.openFromRemovalAtomic({
     tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade",
-    vehiclePlate: "ABC1D23", unidentifiedReason: "Vistoria pendente", completedAt: payAt, actorId: undefined,
+    vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata", ownerName: "Pessoa proprietária", unidentifiedReason: "Vistoria pendente", completedAt: payAt, actorId: undefined,
   });
   impound.seedProcessForTests({ ...process, status: "ACTIVE_CUSTODY", enteredAt: payAt });
   const charges = getMemoryChargeRepositoryForTests();

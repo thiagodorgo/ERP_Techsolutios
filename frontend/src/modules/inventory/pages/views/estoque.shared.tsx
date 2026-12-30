@@ -3,10 +3,11 @@ import { useCallback, useState, type CSSProperties, type ReactNode } from "react
 import { Link, useSearchParams } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
+import { useDenseListPalette } from "../../../../components/dense-list/useDenseListPalette";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, SearchBar, Select, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Select, Skeleton } from "../../../../components/ui";
 import {
   STOCK_MOVEMENT_TYPE_OPTIONS,
   formatMovementDateTime,
@@ -274,15 +275,16 @@ const CARTAO_LABEL: Readonly<Record<EstoqueFiltroCartao, string>> = { ativos: "I
 
 /** O filtro ligado por um cartão ou por uma linha do ranking, com o mesmo chip, acima da lista. */
 export function EstoqueFiltro({ model }: { readonly model: EstoqueViewModel }) {
-  if (model.filtroCartao) return <FilterChip label={CARTAO_LABEL[model.filtroCartao]} onClear={() => model.onFiltroCartao?.(null)} />;
-  return <FilterChip label={chipFiltroRanking(model.ranking, model.q)} onClear={() => model.onSearch("")} />;
+  const busca = chipFiltroRanking(model.ranking, model.q) ?? (model.q ? `Busca: ${model.q}` : null);
+  return (
+    <>
+      {model.filtroCartao ? <FilterChip label={CARTAO_LABEL[model.filtroCartao]} onClear={() => model.onFiltroCartao?.(null)} /> : null}
+      <FilterChip label={busca} onClear={() => model.onSearch("")} />
+    </>
+  );
 }
 
 // ── Cabeçalho / abas / estados / KPIs ─────────────────────────────────────────────────────────────────────────
-
-function placeholderBusca(aba: EstoqueAba): string {
-  return aba === "itens" ? "Buscar por SKU ou nome…" : aba === "movimentacoes" ? "Buscar por item, OS ou motivo…" : "Buscar por situação ou classe…";
-}
 
 /** Sem `model` (acesso não permitido), só o título: nenhuma busca nem ação. */
 export function EstoqueCabecalho({ model }: { readonly model?: EstoqueViewModel }) {
@@ -294,7 +296,6 @@ export function EstoqueCabecalho({ model }: { readonly model?: EstoqueViewModel 
       actions={
         model ? (
           <>
-            <SearchBar value={model.q} onChange={model.onSearch} placeholder={placeholderBusca(model.aba)} />
             {model.podeCriar ? (
               <button type="button" className="pat-btn" onClick={model.onNovoItem}>
                 <Plus size={15} aria-hidden /> Novo item
@@ -381,7 +382,7 @@ export function EstoqueKpis({ model }: { readonly model: EstoqueViewModel }) {
     { filtro: "repor", icon: ShoppingCart, iconBg: "var(--ps-perigo-fundo)", iconColor: "var(--ps-perigo)", valor: kpis.repor, hint: "no ponto de pedido" },
   ] as const;
   return (
-    <div className="pat-kpi-row pat-kpi-row--4 pat-kpi-row--patios" aria-busy={model.carregando || undefined}>
+    <div className="pat-kpi-row pat-kpi-row--4" aria-busy={model.carregando || undefined}>
       {cartoes.map((cartao) => {
         const pressed = model.filtroCartao === cartao.filtro;
         return (
@@ -568,11 +569,17 @@ export function EstoqueItens({ model }: { readonly model: EstoqueViewModel }) {
 
   const denseFilter = useCallback(
     (rows: readonly EstoqueItemRow[], base: { search: string; isActive: InventoryStatusFilter }) =>
-      filtrarItens(rows, model.q || base.search, base.isActive, model.abaixoMinOnly, model.needsReorderOnly, filtroCartao),
-    [model.q, model.abaixoMinOnly, model.needsReorderOnly, filtroCartao],
+      filtrarItens(rows, base.search, base.isActive, model.abaixoMinOnly, model.needsReorderOnly, filtroCartao),
+    [model.abaixoMinOnly, model.needsReorderOnly, filtroCartao],
   );
 
   const dense = useDenseList<EstoqueItemRow>({ items: model.itens, columns, filter: denseFilter, defaultSort: { key: "sku", dir: "asc" } });
+  useDenseListPalette(
+    !model.itensSemDado,
+    dense,
+    (item) => `${item.sku} · ${item.name}`,
+    (item) => model.onAbrirItem?.(item.id),
+  );
   const itensTotal = model.itensTotal ?? model.itens.length;
 
   return (
@@ -810,8 +817,8 @@ export function EstoqueMovimentos({ model }: { readonly model: EstoqueViewModel 
     [itemFilter],
   );
   const denseFilter = useCallback(
-    (rows: readonly EstoqueMovementRow[], base: { search: string; isActive: InventoryStatusFilter }) => filtrar(rows, model.q || base.search, typeFilter),
-    [filtrar, typeFilter, model.q],
+    (rows: readonly EstoqueMovementRow[], base: { search: string; isActive: InventoryStatusFilter }) => filtrar(rows, base.search, typeFilter),
+    [filtrar, typeFilter],
   );
 
   const dense = useDenseList<EstoqueMovementRow>({ items: model.movimentos, columns: COLUNAS_DO_ESTOQUE, filter: denseFilter, defaultSort: { key: "createdAt", dir: "desc" } });
@@ -819,6 +826,13 @@ export function EstoqueMovimentos({ model }: { readonly model: EstoqueViewModel 
   const carregando = model.movimentosCarregando ?? false;
   const hasExtraFilters = Boolean(typeFilter) || Boolean(itemFilter);
   const [aberta, setAberta] = useState<string | null>(null);
+
+  useDenseListPalette(
+    !model.movimentosSemDado && !model.movimentosRecusados,
+    dense,
+    (movement) => `${movement.itemLabel} · ${getMovementTypeLabel(movement.type)} · ${formatMovementDateTime(movement.createdAt)}`,
+    (movement) => setAberta(movement.id),
+  );
 
   if (model.movimentosRecusados) {
     return <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem permissão para consultar as movimentações de estoque. Fale com um administrador se precisar deste acesso." />;

@@ -1,13 +1,14 @@
 import { ClipboardCheck, Coins, Plus, Receipt, Users } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
-import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
+import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, sortItems, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Alert, Button, Card, Input, SearchBar, Select, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Input, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -33,15 +34,6 @@ import { useCommissionsSummary } from "../useCommissionsSummary";
 //   commissions:read      → extrato de todos os operadores (tabela densa + filtro por operador)
 //   commissions:read_own  → apenas o próprio extrato (card focado), sem a tabela de operadores.
 
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", justifyContent: "space-between" };
-const filterFieldStyle: CSSProperties = { minWidth: 220 };
-const periodRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-6)", flexWrap: "wrap" };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const ownCardBodyStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-12)" };
-const ownMetricsStyle: CSSProperties = { display: "flex", gap: "var(--space-16)", flexWrap: "wrap" };
-const ownMetricStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-2)" };
-const ownMetricValueStyle: CSSProperties = { fontSize: "var(--text-2xl, 22px)", fontWeight: 800, fontVariantNumeric: "tabular-nums" };
 
 // O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
 const PRESSED_BORDER = "var(--color-status-info)";
@@ -72,6 +64,13 @@ function makeSummaryFilter(resolveName: (id: string) => string | undefined) {
 }
 
 export function RemuneracoesPage() {
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
+  const owner = [session?.user.id, activeContext?.tenantId, activeContext?.branchId].join(":");
+  return <RemuneracoesPageContent key={owner} />;
+}
+
+function RemuneracoesPageContent() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
@@ -173,7 +172,7 @@ export function RemuneracoesPage() {
   }
 
   const periodControls = (
-    <div style={periodRowStyle}>
+    <div className="remuneracoes__periodo">
       <div style={{ minWidth: 150 }}>
         <Input label="De" type="date" value={from} onChange={(event) => setParam("from", event.target.value)} aria-label="Início do período" />
       </div>
@@ -214,16 +213,16 @@ export function RemuneracoesPage() {
           ) : unavailable ? (
             errorPanel
           ) : (
-            <div style={ownCardBodyStyle}>
-              <span style={mutedStyle}>{formatPeriodLabel(summary.from || from, summary.to || to)}</span>
-              <div style={ownMetricsStyle}>
-                <div style={ownMetricStyle}>
-                  <span style={countStyle}>Total no período</span>
-                  <strong style={ownMetricValueStyle}>{formatBRL(summary.total)}</strong>
+            <div className="remuneracoes__resumo-proprio">
+              <span className="remuneracoes__texto-secundario">{formatPeriodLabel(summary.from || from, summary.to || to)}</span>
+              <div className="remuneracoes__totais-proprios">
+                <div className="remuneracoes__total-proprio">
+                  <span className="remuneracoes__contagem">Total no período</span>
+                  <strong className="remuneracoes__valor">{formatBRL(summary.total)}</strong>
                 </div>
-                <div style={ownMetricStyle}>
-                  <span style={countStyle}>Comissões</span>
-                  <strong style={ownMetricValueStyle}>{formatCommissionCount(ownCount)}</strong>
+                <div className="remuneracoes__total-proprio">
+                  <span className="remuneracoes__contagem">Comissões</span>
+                  <strong className="remuneracoes__valor">{formatCommissionCount(ownCount)}</strong>
                 </div>
               </div>
               <div>
@@ -428,6 +427,19 @@ function RemuneracoesAllView({
     defaultSort: { key: "total", dir: "desc" },
   });
 
+  const paletteSource = (search: string) =>
+    sortItems(summaryFilter(listItems, { search }), columns, dense.sort)
+      .slice(0, dense.pageSize)
+      .map((item) => ({
+        id: item.payeeId,
+        label: displayName(item.payeeId),
+        open: () => {
+          dense.setSearch(search);
+          setExpandedId(item.payeeId);
+        },
+      }));
+  usePaletteSource(unavailable ? null : paletteSource);
+
   // Totais renderizam mesmo vazio (a partir do extrato completo, não da página atual).
   const operatorCount = summary.items.length;
   const commissionCount = useMemo(() => summary.items.reduce((sum, item) => sum + item.count, 0), [summary.items]);
@@ -505,11 +517,11 @@ function RemuneracoesAllView({
         </Card>
       ) : null}
 
+      <FilterChip label={dense.search ? `Busca: ${dense.search}` : null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
       <FilterChip label={filterText} onClear={() => applyFilter(null)} />
 
-      <div style={filterRowStyle}>
-        <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar operador…" />
-        <div style={filterFieldStyle}>
+      <div className="remuneracoes__filtros">
+        <div className="remuneracoes__filtro">
           <Select label="Operador" value={payeeId} onChange={(event) => onSelectPayee(event.target.value)}>
             <option value="">Todos os operadores</option>
             {users.map((user) => (
@@ -524,7 +536,7 @@ function RemuneracoesAllView({
       <Card
         title="Extrato por operador"
         action={
-          <span style={countStyle}>
+          <span className="remuneracoes__contagem">
             {dense.total} operador(es)
           </span>
         }

@@ -22,7 +22,8 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
 import { Skeleton } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
-import { useScreenAppearance } from "../../appearance/useScreenAppearance";
+import { SingleDesignNotice } from "../../appearance";
+import type { Appearance } from "../../appearance/appearance.storage";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
@@ -83,6 +84,7 @@ import type {
 import {
   EditorConflictBar,
   EditorConflictCompare,
+  EditorConflictDifferenceGrid,
   EditorImpactPanel,
   EditorLockKpis,
 } from "../components/ChecklistEditorLockViews";
@@ -129,13 +131,10 @@ import type { TenantChecklist, TenantChecklistComponentCatalogItem, TenantCheckl
 // B-SAN3-22 (fatia web) — a trava do modelo saiu do navegador para o servidor: salvar, publicar e
 // inativar/reativar levam o `updatedAt` da última leitura (409 se alguém gravou depois), e o servidor diz
 // em TODA resposta de modelo quantas vistorias em andamento o usam (`activeRuns`; ausente = travado). Com
-// vistoria em andamento só os textos mudam. Os dois estados ("campos travados" e "conflito ao salvar") saem
-// nas 3 aparências aprovadas (`useScreenAppearance("checklist-editor")`; referência
-// `screen-refs/checklist-editor-estados-3opcoes.reference.html`): A · Padrão fiel, B · Analítica,
-// C · Painel de impacto.
+// vistoria em andamento só os textos mudam. O desenho conserva as ações do editor e incorpora os indicadores
+// de uso e a comparação de versões.
 
-/** Chave da tela no registro de aparências (o menu do usuário oferece a escolha). */
-export const CHECKLIST_EDITOR_APPEARANCE_KEY = "checklist-editor";
+const CHECKLIST_EDITOR_APPEARANCE_KEY = "checklist-editor";
 
 export { CHECKLIST_LIST_PATH };
 
@@ -218,6 +217,7 @@ export function ChecklistEditorPage({
   initialConflict,
   initialLockBlock,
   initialApplicability,
+  initialReviewAppearance,
 }: {
   readonly initialChecklist?: TenantChecklist;
   /**
@@ -227,6 +227,8 @@ export function ChecklistEditorPage({
   readonly initialConflict?: { readonly latest: TenantChecklist; readonly draft?: ChecklistEditorDraft; readonly openedAt?: string };
   /** Costura de teste: regras e pátios já lidos (SSR não roda efeitos). */
   readonly initialApplicability?: Partial<ApplicabilityState>;
+  /** Permite confrontar os desenhos anteriores quando a revisão injeta um checklist estático. */
+  readonly initialReviewAppearance?: Appearance;
   /** Costura de teste: o bloco da aparência B já aberto. */
   readonly initialLockBlock?: EditorLockBlock;
   readonly initialComponents?: readonly TenantChecklistComponentCatalogItem[];
@@ -256,7 +258,7 @@ export function ChecklistEditorPage({
   const { toast, showToast } = useChecklistToast();
   const applicability = useApplicabilityRules(apiContext, checklistId, initialApplicability);
 
-  const { appearance } = useScreenAppearance(CHECKLIST_EDITOR_APPEARANCE_KEY);
+  const appearance = initialChecklist && initialReviewAppearance ? initialReviewAppearance : "A";
 
   const [checklist, setChecklist] = useState<TenantChecklist | null>(initialChecklist ?? null);
   const [draft, setDraft] = useState<ChecklistEditorDraft | null>(
@@ -1036,6 +1038,7 @@ export function ChecklistEditorPage({
         </div>
       </div>
 
+      <SingleDesignNotice screenKey={CHECKLIST_EDITOR_APPEARANCE_KEY} />
       {loadError ? <StaleDataBanner lastUpdatedAt={openedAt} onRetry={() => void loadEditor()} /> : null}
 
       {/* Bloqueio de publicação (protótipo): faixa âmbar logo abaixo do header, com a MESMA
@@ -1071,7 +1074,7 @@ export function ChecklistEditorPage({
       {/* B-SAN3-22 — a faixa que explica a trava (A e B; "não confirmado" em todas). */}
       {showLockBanner ? (
         <div
-          className={appearance === "B" && lockBlock === "runs" ? "ckb-ed-blockbar ckb-ed-blockbar--destaque" : "ckb-ed-blockbar"}
+          className={lockBlock === "runs" ? "ckb-ed-blockbar ckb-ed-blockbar--destaque" : "ckb-ed-blockbar"}
           role="status"
           id="ckb-faixa-trava"
         >
@@ -1098,7 +1101,7 @@ export function ChecklistEditorPage({
       ) : null}
 
       {/* B-SAN3-22 — aparência B: os três blocos clicáveis com números reais (resposta do dono à Q5). */}
-      {appearance === "B" && knownLock && canUpdate && tab === "estrutura" ? (
+      {appearance !== "C" && knownLock && canUpdate && tab === "estrutura" ? (
         <EditorLockKpis
           key={checklist?.id}
           lock={knownLock}
@@ -1269,22 +1272,37 @@ export function ChecklistEditorPage({
               onChangeHelp={(help) => selectedComponent && applyDraft(updateEditorComponent(draft, selectedComponent.id, { help }))}
             />
           ) : visibility.inspector ? (
-            <ChecklistFieldInspector
-              frozen={visibility.editingFrozen}
-              component={selectedComponent}
-              lock={lock}
-              showLockNote={appearance === "A"}
-              onExplain={explainLocked}
-              onChangeLabel={(label) => selectedComponent && applyDraft(updateEditorComponent(draft, selectedComponent.id, { label }))}
-              onChangeHelp={(help) => selectedComponent && applyDraft(updateEditorComponent(draft, selectedComponent.id, { help }))}
-              onToggleRequired={() =>
-                selectedComponent &&
-                applyDraft(updateEditorComponent(draft, selectedComponent.id, { required: !selectedComponent.required }))
-              }
-              onConfigChange={(change: ChecklistConfigChange) =>
-                selectedComponent && applyDraft(applyChecklistConfigChange(draft, selectedComponent.id, change))
-              }
-            />
+            <div className="ckb-ed-inspector-stack">
+              {appearance === "A" && knownLock && !conflict ? (
+                <EditorImpactPanel
+                  lock={knownLock}
+                  status={checklist.status}
+                  component={selectedComponent}
+                  frozen={visibility.editingFrozen}
+                  canInactivate={false}
+                  showFieldTexts={false}
+                  onInactivate={() => handleToggleStatus()}
+                  onChangeLabel={(label) => selectedComponent && applyDraft(updateEditorComponent(draft, selectedComponent.id, { label }))}
+                  onChangeHelp={(help) => selectedComponent && applyDraft(updateEditorComponent(draft, selectedComponent.id, { help }))}
+                />
+              ) : null}
+              <ChecklistFieldInspector
+                frozen={visibility.editingFrozen}
+                component={selectedComponent}
+                lock={lock}
+                showLockNote={appearance === "A"}
+                onExplain={explainLocked}
+                onChangeLabel={(label) => selectedComponent && applyDraft(updateEditorComponent(draft, selectedComponent.id, { label }))}
+                onChangeHelp={(help) => selectedComponent && applyDraft(updateEditorComponent(draft, selectedComponent.id, { help }))}
+                onToggleRequired={() =>
+                  selectedComponent &&
+                  applyDraft(updateEditorComponent(draft, selectedComponent.id, { required: !selectedComponent.required }))
+                }
+                onConfigChange={(change: ChecklistConfigChange) =>
+                  selectedComponent && applyDraft(applyChecklistConfigChange(draft, selectedComponent.id, change))
+                }
+              />
+            </div>
           ) : null}
 
           {showPreviewDock ? (
@@ -1362,6 +1380,7 @@ export function ChecklistEditorPage({
       {conflict && appearance === "A" ? (
         <ConcurrentEditDialog
           when={conflictWhenLine(conflict.latest.updatedAt, openedAt)}
+          comparison={<EditorConflictDifferenceGrid differences={conflictDifferences} />}
           onReload={() => void handleReloadFromConflict()}
           onOverwrite={overwrite}
         />
@@ -1742,17 +1761,19 @@ export function InactivateConfirmDialog({
  */
 export function ConcurrentEditDialog({
   when,
+  comparison,
   onReload,
   onOverwrite,
 }: {
   /** "Salvo por outra pessoa às HH:MM · você abriu às HH:MM" — omitida quando não há as duas horas. */
   readonly when?: string;
+  readonly comparison?: ReactNode;
   readonly onReload: () => void;
   readonly onOverwrite?: () => void;
 }) {
   return (
     <div className="ckb-ed-modal-overlay">
-      <div className="ckb-ed-modal" role="dialog" aria-modal="true" aria-labelledby="ckb-conflict-title">
+      <div className={comparison ? "ckb-ed-modal ckb-ed-modal--compare" : "ckb-ed-modal"} role="dialog" aria-modal="true" aria-labelledby="ckb-conflict-title">
         <div className="ckb-ed-modal-tile" aria-hidden="true">
           <AlertTriangle size={22} />
         </div>
@@ -1764,6 +1785,7 @@ export function ConcurrentEditDialog({
           descarta as suas alterações não salvas; sobrescrever mantém as suas e substitui as dela.
         </p>
         {when ? <div className="ckb-ed-modal-when">{when}</div> : null}
+        {comparison}
         <div className="ckb-ed-modal-actions">
           {/* Foco na saída CONSERVADORA: recarregar não destrói o trabalho de quem já salvou. */}
           <button type="button" className="ckb-ed-modal-btn" autoFocus onClick={onReload}>

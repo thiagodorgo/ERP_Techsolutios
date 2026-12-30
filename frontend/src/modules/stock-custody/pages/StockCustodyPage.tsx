@@ -1,5 +1,5 @@
-import { CarFront, Clock, HandCoins, Hourglass, Printer, RefreshCw, Search } from "lucide-react";
-import React, { useEffect, useMemo, useState } from "react";
+import { CarFront, Clock, HandCoins, Hourglass, Printer, RefreshCw } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useOutletContext, useSearchParams } from "react-router-dom";
 
 import { ColumnBars, type ColumnBarTone } from "../../../components/charts/DayBars";
@@ -11,6 +11,8 @@ import { STOCK_CUSTODY_NAVIGATION, isReportNavigationVisible, type ReportNavigat
 import { formatMoney } from "../../patios/charges/charges.adapter";
 import { formatDate } from "../../process-reports/components/ProcessReportPrint";
 import { FiltersButton, ProcessReportStyles } from "../../process-reports/pages/ProcessMovementsPage";
+import { useReportSessionKey } from "../../report-common/useReportSessionKey";
+import { useReportPaletteSource } from "../../report-common/useReportPaletteSource";
 import { StockCustodyPrintPortal } from "../components/StockCustodyPrint";
 import { filtersFromSearch, normalizePlate, searchFromFilters, STOCK_PRINT_MAX } from "../stock-custody.service";
 import type { StockAgingBin, StockAgingTotal, StockFilters, StockItem, StockOption, StockOrder, StockReport, StockStatus } from "../stock-custody.types";
@@ -20,11 +22,12 @@ type FilterPatch = Partial<Omit<StockFilters, "limit" | "offset">>;
 
 export function StockCustodyPage() {
   const navigation = useOutletContext<ReportNavigationOutletContext | null>();
+  const sessionKey = useReportSessionKey();
   if (navigation?.navigationLoading) return null;
   if (!isReportNavigationVisible(navigation?.reportSession, STOCK_CUSTODY_NAVIGATION)) {
     return <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar o estoque em custódia." />;
   }
-  return <StockCustodyReport />;
+  return <StockCustodyReport key={sessionKey} />;
 }
 
 function StockCustodyReport() {
@@ -35,7 +38,25 @@ function StockCustodyReport() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const compact = useNarrowScreen();
   const model = useStockCustody(filters, permissions.includes("vehicle_types:read"));
-  const go = (next: StockFilters) => { setExpandedId(null); setParams(searchFromFilters(next), { replace: true }); };
+  const go = useCallback((next: StockFilters) => {
+    setExpandedId(null);
+    setParams(searchFromFilters(next), { replace: true });
+  }, [setParams]);
+  const { searchVehicles } = model;
+  const searchFromSidebar = useCallback(async (term: string) => {
+    const plate = normalizePlate(term);
+    if (plate.length < 2) return [];
+    const items = await searchVehicles(plate);
+    return items.map((row) => ({
+      id: row.processId,
+      label: [row.plate ?? "Veículo sem placa", row.brand, row.model, row.yardName].filter(Boolean).join(" · "),
+      open: () => {
+        go({ ...filters, plate, offset: 0 });
+        setExpandedId(row.processId);
+      },
+    }));
+  }, [filters, go, searchVehicles]);
+  useReportPaletteSource(model.status === "forbidden" ? null : searchFromSidebar);
   const patch = (change: FilterPatch) => go({ ...filters, ...change, offset: 0 });
   return (
     <>
@@ -106,7 +127,7 @@ export function StockCustodyContent(props: StockCustodyContentProps) {
   return (
     <section className="page-stack process-reports-page" data-screen="stock-custody">
       <ProcessReportStyles />
-      <PageHeader kicker="RELATÓRIOS" title="Estoque em custódia" subtitle="Veículos parados nos pátios, com os dias de permanência e o saldo devedor de cada um." actions={actions} />
+      <PageHeader kicker="RELATÓRIOS" title="Estoque em custódia" subtitle="Veículos parados nos pátios, com os dias de permanência e o saldo devedor de cada um." actions={status === "forbidden" ? undefined : actions} />
       {status === "forbidden" ? (
         <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar o estoque em custódia." />
       ) : (
@@ -210,6 +231,7 @@ function StockFilterCard({ filters, yards, vehicleTypes, onFilters }: StockCusto
       <div className="pat-filter-grid">
         {yards.length > 0 ? <FilterSelect id="estoque-patio" label="Pátio" all="Todos os seus pátios" value={filters.yardId} options={yards} onChange={(yardId) => onFilters({ yardId })} /> : null}
         {vehicleTypes.length > 0 ? <FilterSelect id="estoque-tipo" label="Tipo de veículo" all="Todos os tipos" value={filters.vehicleTypeId} options={vehicleTypes} onChange={(vehicleTypeId) => onFilters({ vehicleTypeId })} /> : null}
+        <PlateFilter value={filters.plate ?? ""} onChange={(plate) => onFilters({ plate: plate || undefined })} />
         <button type="button" className="pat-btn" style={{ justifySelf: "start" }} disabled={clean} onClick={() => onFilters({ yardId: undefined, vehicleTypeId: undefined, daysMin: undefined, daysMax: undefined, plate: undefined })}>Limpar filtros</button>
       </div>
     </div>
@@ -259,13 +281,17 @@ function StockList(props: StockCustodyContentProps & { readonly money: boolean; 
           <RecorteTab label="No estoque" active={!outside} onClick={() => props.onFilters({ recorte: "estoque" })} />
           <RecorteTab label="Fora do estoque" active={outside} onClick={toOutside} />
         </div>
-        <PlateSearch value={filters.plate ?? ""} onChange={(plate) => props.onFilters({ plate: plate || undefined })} />
         {list && !outside ? <ListTotals list={list} /> : null}
       </div>
       {outside ? <p style={{ margin: "0 0 10px", fontSize: 12, color: "var(--text-secondary)" }}>Veículos no pátio que não entram na conta do estoque, como os que estão em leilão ou com restrição. Eles aparecem com os dias e sem saldo.</p> : null}
       {status === "loading" ? <div className="pat-skel"><Skeleton lines={8} /></div> : null}
       {status === "error" ? <StatePanel embedded tone="error" title="Não foi possível carregar o estoque" detail="Tente novamente para consultar os dados do servidor." actions={<StatePanelAction label="Tentar novamente" onClick={props.onRetry} />} /> : null}
-      {status === "empty" ? <StatePanel embedded tone="empty" title={outside ? "Nenhum veículo fora do estoque com estes filtros" : "Nenhum veículo em custódia com estes filtros"} detail="Ajuste os filtros ou a busca para consultar outros veículos." /> : null}
+      {status === "empty" ? <StatePanel
+        embedded tone="empty"
+        title={filters.offset > 0 ? "Nenhum veículo nesta página" : outside ? "Nenhum veículo fora do estoque com estes filtros" : "Nenhum veículo em custódia com estes filtros"}
+        detail="Ajuste os filtros para consultar outros veículos."
+        actions={filters.offset > 0 ? <StatePanelAction label="Voltar à primeira página" onClick={() => props.onPage(0)} /> : undefined}
+      /> : null}
       {status === "ready" && list ? (
         <>
           <div className={props.compact ? undefined : "process-report-table"}>
@@ -286,24 +312,15 @@ function RecorteTab({ label, active, onClick }: { readonly label: string; readon
   return <button type="button" role="tab" aria-selected={active} className={active ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"} onClick={onClick}>{label}</button>;
 }
 
-/** A busca vai ao servidor; espera a digitação parar para não pedir uma consulta por tecla. */
-function PlateSearch({ value, onChange }: { readonly value: string; readonly onChange: (plate: string) => void }) {
+function PlateFilter({ value, onChange }: { readonly value: string; readonly onChange: (plate: string) => void }) {
   const [draft, setDraft] = useState(value);
-  useEffect(() => { setDraft((current) => (normalizePlate(current) === value ? current : value)); }, [value]);
-  useEffect(() => {
-    const plate = normalizePlate(draft);
-    if (plate === value) return undefined;
-    const timer = window.setTimeout(() => onChange(plate), 350);
-    return () => window.clearTimeout(timer);
-    // Só a digitação dispara a busca; `value` que muda por fora já acertou o rascunho acima.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft]);
+  useEffect(() => { setDraft(value); }, [value]);
   return (
-    <label className="pat-os-search">
-      <Search size={14} aria-hidden="true" />
-      <span className="sr-only">Buscar pela placa</span>
-      <input type="search" value={draft} placeholder="Buscar pela placa" onChange={(event) => setDraft(event.currentTarget.value)} />
-    </label>
+    <form className="pat-filter-field" onSubmit={(event) => { event.preventDefault(); onChange(draft); }}>
+      <label htmlFor="estoque-placa">Placa</label>
+      <input id="estoque-placa" value={draft} onChange={(event) => setDraft(normalizePlate(event.currentTarget.value))} />
+      <button type="submit" className="pat-btn" disabled={draft === value}>Aplicar placa</button>
+    </form>
   );
 }
 

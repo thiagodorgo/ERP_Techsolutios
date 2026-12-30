@@ -24,6 +24,12 @@ export class FiscalController {
     } };
   }
 
+  async initializeCteSequence(request: Request) {
+    const [service, actor] = await this.context(request);
+    const sequence = await service.initializeCteSequence(actor, request.body ?? {});
+    return { status: sequence.replayed ? 200 : 201, data: sequence };
+  }
+
   async createService(request: Request) {
     const [service, actor] = await this.context(request);
     const created = await service.createServiceClassification(actor, request.body ?? {});

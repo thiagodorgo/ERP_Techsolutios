@@ -24,7 +24,7 @@ const criteria = {
 const input: LegacyYardCreationInput = {
   patios: [
     { ...patio, pa_id: "007", pa_apagado: "N" },
-    { ...patio, pa_id: "008", pa_endereco: " " },
+    { ...patio, pa_id: "008", pa_descricao: " ", pa_endereco: " " },
     { ...patio, pa_id: "009", pa_apagado: "S" },
     { ...patio, pa_id: "010", pa_empresa: "20" },
     { ...patio, pa_id: "011", pa_empresa: "30" },
@@ -48,15 +48,16 @@ test("T-19 parcial: ensaio de pátios reproduz o projetor em lote misto sem repo
     sourceCount: decisions.length,
     wouldCreateCount: creations.length,
     holdCount: holds.length,
-    holds: holds.map(({ sourceTable, sourceKey, field }) => ({ sourceTable, sourceKey, field })),
+    holds: [
+      { sourceTable: "patios", sourceKey: "008", field: "name", fields: ["name", "address"] },
+      { sourceTable: "patios", sourceKey: "010", field: "branch_id", fields: ["branch_id"] },
+      { sourceTable: "patios", sourceKey: "011", field: "zip_code", fields: ["zip_code"] },
+    ],
   });
+  assert.deepEqual(preview.holds.map(({ sourceTable, sourceKey, field }) => ({ sourceTable, sourceKey, field })),
+    holds.map(({ sourceTable, sourceKey, field }) => ({ sourceTable, sourceKey, field })));
   assert.equal(preview.sourceCount, input.patios.length);
   assert.equal(preview.sourceCount, preview.wouldCreateCount + preview.holdCount);
-  assert.deepEqual(preview.holds, [
-    { sourceTable: "patios", sourceKey: "008", field: "address" },
-    { sourceTable: "patios", sourceKey: "010", field: "branch_id" },
-    { sourceTable: "patios", sourceKey: "011", field: "zip_code" },
-  ]);
 });
 
 test("T-19 parcial: recorte vazio produz contagens zeradas para pátios", () => {

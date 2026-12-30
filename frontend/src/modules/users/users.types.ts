@@ -19,6 +19,8 @@ export type User = {
   readonly createdAt: string;
   // B-USUARIOS-POR-PATIO — quem age pode MEXER nesta pessoa (alcance permite; não fala de cargo). Só a lista traz.
   readonly manageable?: boolean;
+  readonly canAdjustScope?: boolean;
+  readonly secondFactorConfigured?: boolean;
   // B-USUARIO-CONVITE-EMAIL F5 — só a lista traz; ausente ou malformado conta como falso.
   readonly invitationPending?: boolean;
   readonly invitationExpired?: boolean;
@@ -46,9 +48,12 @@ export type UsersData = {
   readonly viewer?: UsersViewer;
 };
 
+export type AssignableScopeIds = Readonly<Record<"BRANCH" | "YARD" | "TEAM" | "AUTHORITY", readonly string[]>>;
+
 export type UsersViewer = {
   readonly wholeCompany: boolean;
   readonly assignableRoles: string[];
+  readonly assignableScopeIds?: AssignableScopeIds;
 };
 
 export type UsersStatusFilter = "all" | "active" | "inactive";
@@ -94,6 +99,7 @@ export type UserCreatePayload = {
 export type UserUpdatePayload = {
   readonly name?: string;
   readonly roles?: string[];
+  readonly expected_roles?: readonly string[];
   readonly status?: UserWritableStatus;
 };
 
@@ -188,9 +194,24 @@ export type SecondFactorResetResult = {
 export type RoleDefinition = {
   readonly role: string;
   readonly permissions: readonly string[];
+  readonly userCount?: number;
+  readonly adjustedUserCount?: number;
+};
+
+export type LegacyProfileUsage = {
+  readonly label: string;
+  readonly roles: readonly string[];
+  readonly status: "mapped" | "unmatched" | "pending";
+  readonly accounts: number;
+};
+
+export type RoleUsage = {
+  readonly adjustedUsers?: number;
+  readonly legacyProfiles?: readonly LegacyProfileUsage[];
 };
 
 export type RoleDefinitionsData = {
   readonly roles: readonly RoleDefinition[];
+  readonly usage?: RoleUsage;
   readonly source: "api" | "mock" | "fallback" | "forbidden";
 };

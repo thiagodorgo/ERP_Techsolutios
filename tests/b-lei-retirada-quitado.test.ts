@@ -55,7 +55,7 @@ async function openWorld(entry: string, removal = true, model: Model = "ROLLING_
   };
   const profileId = randomUUID();
   const impound = getMemoryImpoundRepositoryForTests();
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade solicitante",
     unidentifiedReason: "Placa adulterada", completedAt: at(entry), actorId: undefined,
   });
@@ -282,7 +282,7 @@ test("T-07 a retirada à mão marca o lote e mantém as recusas", async () => {
   const tenantId = randomUUID();
   const actorId = randomUUID();
   const impound = getMemoryImpoundRepositoryForTests();
-  const process = await impound.openFromRemovalAtomic({ tenantId, serviceOrderId: randomUUID(), profileId: randomUUID(), originAuthority: "Autoridade", unidentifiedReason: "Sem id", completedAt: at("2026-12-01T09:00"), actorId: undefined });
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata", tenantId, serviceOrderId: randomUUID(), profileId: randomUUID(), originAuthority: "Autoridade", unidentifiedReason: "Sem id", completedAt: at("2026-12-01T09:00"), actorId: undefined });
   for (const [from, to] of [["IN_REMOVAL", "RECEPTION"], ["RECEPTION", "ACTIVE_CUSTODY"]] as const) {
     await impound.applyTransition({ tenantId, processId: process.id, expectedFrom: from, to, setEnteredAt: to === "RECEPTION", setFrozenAt: false, event: { type: "STATUS_CHANGE", payload: { from, to, reason: null }, occurredAt: at("2026-12-01T09:00"), actorId: undefined } });
   }

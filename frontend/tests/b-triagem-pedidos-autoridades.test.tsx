@@ -26,7 +26,7 @@ const { actionMessage, adaptDetail, formOf, missingIn, triagePatch } = await imp
 const { indicatorCounts, matchesFilters, queryFor, NO_YARD } = await import("../src/modules/patios/requests/requests.logic");
 const { ApiError } = await import("../src/services/api/client");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
-const { TenantProvider } = await import("../src/providers/TenantProvider");
+const { TenantProvider, useTenantContext } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
 const { setStoredSessionPermissions } = await import("./helpers/session-permissions");
 const { mockSession } = await import("../src/mocks/auth/context");
@@ -122,7 +122,16 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   return json(599, { error: { code: "SEM_ROTA", reason: "sem_rota", message: url } });
 }) as typeof fetch;
 
-async function mountPage(permissions: string[]) {
+function ChangeOrganization() {
+  const { activeContext, setActiveContext } = useTenantContext();
+  return h("button", {
+    onClick: () => {
+      if (activeContext) setActiveContext({ ...activeContext, tenantId: "outra-organizacao" });
+    },
+  }, "Trocar organização de teste");
+}
+
+async function mountPage(permissions: string[], withOrganizationSwitch = false) {
   dom.storage.clear();
   dom.intervals.length = 0;
   calls.length = 0;
@@ -135,7 +144,7 @@ async function mountPage(permissions: string[]) {
   dom.doc.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
   await act(async () => {
-    root.render(h(MemoryRouter, { initialEntries: ["/patios/pedidos"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(PedidosAutoridadePage)))) as never) as never);
+    root.render(h(MemoryRouter, { initialEntries: ["/patios/pedidos"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, withOrganizationSwitch ? h(ChangeOrganization) : null, h(PedidosAutoridadePage)))) as never) as never);
   });
   await settle();
   return {
@@ -183,7 +192,7 @@ test("detalhe: o que falta fica destacado, só a contagem do outro pátio aparec
   const { container, unmount } = await mountPage(READ_AND_RECEIVE);
   await fire(rows(container)[0]!, "onClick");
   assert.match(text(container), /Há informação de outro pátio \(1\)/);
-  assert.match(text(container), /Falta para aceitar: Pátio, Serviço, Proprietário, Cor\./);
+  assert.match(text(container), /Falta para aceitar: Pátio, Serviço, Proprietário, Cor, Local\./);
   assert.equal(propsOf(button(container, /Aceitar pedido/)).disabled, true);
   assert.equal(button(container, /Recusar|Cancelar pedido/), undefined);
 
@@ -192,10 +201,15 @@ test("detalhe: o que falta fica destacado, só a contagem do outro pátio aparec
   await fire(button(container, /^Salvar$/), "onClick");
   assert.match(text(container), /o que você digitou foi mantido/);
   assert.equal(propsOf(control(container, /^Proprietário/)).value, "Maria Sintética");
-
+  assert.equal(propsOf(button(container, /^Salvar$/)).disabled, true);
+  await fire(button(container, /^Descartar rascunho$/), "onClick");
+  await fire(control(container, /^Proprietário/), "onChange", "Maria Sintética");
   await fire(control(container, /^Cor/), "onChange", "Prata");
   await fire(control(container, /^Pátio/), "onChange", YARD);
   await fire(control(container, /^Serviço/), "onChange", SERVICE);
+  await fire(control(container, /^Endereço da remoção/), "onChange", "\u200B");
+  assert.equal(propsOf(button(container, /Aceitar pedido/)).disabled, true);
+  await fire(control(container, /^Endereço da remoção/), "onChange", "Praça São João");
   assert.equal(propsOf(button(container, /Aceitar pedido/)).disabled, false);
   loseReceiveResponse = true;
   await fire(button(container, /Aceitar pedido/), "onClick");
@@ -206,7 +220,7 @@ test("detalhe: o que falta fica destacado, só a contagem do outro pátio aparec
   const patches = calls.filter((call) => call.method === "PATCH");
   assert.equal(patches.length, 2, "o reenvio não repete a triagem já gravada");
   const patch = patches.at(-1)!;
-  assert.deepEqual(patch.body, { expectedUpdatedAt: detailVersion, yardId: YARD, serviceCatalogId: SERVICE, ownerName: "Maria Sintética", vehicleColor: "Prata" });
+  assert.deepEqual(patch.body, { expectedUpdatedAt: detailVersion, yardId: YARD, serviceCatalogId: SERVICE, ownerName: "Maria Sintética", vehicleColor: "Prata", address: "Praça São João" });
   const attempts = calls.filter((call) => call.method === "POST" && call.url.endsWith("/receive"));
   const clientActionId = attempts[0]?.body?.client_action_id;
   assert.equal(typeof clientActionId, "string", "o primeiro aceite envia uma chave");
@@ -216,6 +230,60 @@ test("detalhe: o que falta fica destacado, só a contagem do outro pátio aparec
     { expectedUpdatedAt: detailVersion, client_action_id: clientActionId },
   ], "o reenvio mantém a chave e a versão vista");
   assert.match(confirmation, /Pedido aceito/);
+});
+
+test("reabrir filtros avançados mantém a situação disponível na lista", async () => {
+  const { container, unmount } = await mountPage(READ_AND_RECEIVE);
+  const byId = (id: string) => elements(container, (el) => el.getAttribute("id") === id)[0];
+  try {
+    assert.ok(byId("pedidos-situacao"));
+    assert.equal(byId("pedidos-de"), undefined, "período fica recolhido ao abrir a página");
+    await fire(button(container, /^Filtrar$/), "onClick");
+    assert.ok(byId("pedidos-de"), "período aparece ao abrir os filtros");
+    await fire(button(container, /^Filtrar$/), "onClick");
+    assert.equal(byId("pedidos-de"), undefined);
+    assert.ok(byId("pedidos-situacao"));
+  } finally {
+    await unmount();
+  }
+});
+
+test("reabrir não reaproveita um rascunho como se fosse da versão nova", async () => {
+  const originalVersion = detailVersion;
+  const { container, unmount } = await mountPage(READ_AND_RECEIVE);
+  try {
+    await fire(rows(container)[0]!, "onClick");
+    await fire(control(container, /^Proprietário/), "onChange", "Pessoa do rascunho");
+    await fire(rows(container)[0]!, "onClick");
+    detailVersion = "2026-12-20T14:00:00.000Z";
+    await fire(rows(container)[0]!, "onClick");
+    assert.match(text(container), /O pedido mudou enquanto você editava/);
+    assert.equal(propsOf(button(container, /^Salvar$/)).disabled, true);
+    assert.equal(propsOf(button(container, /^Aceitar pedido$/)).disabled, true);
+    assert.equal(propsOf(control(container, /^Proprietário/)).value, "Pessoa do rascunho");
+    await fire(button(container, /^Descartar rascunho$/), "onClick");
+    assert.equal(propsOf(control(container, /^Proprietário/)).value, "");
+    assert.ok(!calls.some((call) => call.method === "PATCH" || call.method === "POST"));
+  } finally {
+    detailVersion = originalVersion;
+    await unmount();
+  }
+});
+
+test("a falha ao carregar outra organização não mantém a lista nem o rascunho anterior", async () => {
+  const { container, unmount } = await mountPage(READ_AND_RECEIVE, true);
+  try {
+    await fire(rows(container)[0]!, "onClick");
+    await fire(control(container, /^Proprietário/), "onChange", "Rascunho da organização de teste");
+    listStatus = 500;
+    await fire(button(container, /^Trocar organização de teste$/), "onClick");
+    assert.match(text(container), /Não foi possível carregar os pedidos/);
+    assert.equal(rows(container).length, 0);
+    assert.equal(button(container, /^Aceitar pedido$/), undefined);
+  } finally {
+    listStatus = 200;
+    await unmount();
+  }
 });
 
 test("juntar manda a versão vista do pedido e a do pedido de destino", async () => {
@@ -296,7 +364,9 @@ test("regras: consulta por indicador, números só com a fila inteira, filtros, 
   const base = formOf(detail, { yards: [], services: [] });
   assert.equal(triagePatch(base, base, detail.updatedAt), null);
   assert.deepEqual(triagePatch(base, { ...base, plate: "" }, "v"), { expectedUpdatedAt: "v", plate: null });
-  assert.deepEqual(missingIn(base), ["yard", "service", "owner_name", "vehicle_color"]);
+  assert.deepEqual(missingIn(base, detail), ["yard", "service", "owner_name", "vehicle_color", "location"]);
+  assert.deepEqual(missingIn(base, { ...detail, latitude: 0, longitude: 0 }), ["yard", "service", "owner_name", "vehicle_color"]);
+  assert.deepEqual(missingIn(base, { ...detail, locationNote: "Praça São João" }), ["yard", "service", "owner_name", "vehicle_color"]);
   assert.equal(formOf({ ...detail, yardId: YARD }, { yards: [], services: [] }).yardId, "", "pátio que deixou de valer fica para escolher de novo");
 
   const candidates = [one({ id: CALL }), one({ id: OTHER, plate: "XYZ9K88" }), one({ id: "3", plate: "ABC1D23" })];
@@ -305,5 +375,21 @@ test("regras: consulta por indicador, números só com a fila inteira, filtros, 
   for (const reason of ["request_changed", "call_already_received", "call_has_work_order", "open_request_same_plate", "triage_incomplete", "merge_plate_mismatch", "yard_not_found", "service_not_found", "plate_invalid"]) {
     const message = actionMessage(new ApiError(409, "x", "CODE", reason));
     assert.doesNotMatch(message, /_|recusou/, reason);
+  }
+});
+
+test("a situação fica na fila e pátio e período abrem pelo comando Filtrar", async () => {
+  const { container, unmount } = await mountPage(READ_AND_RECEIVE);
+  const field = (id: string) => elements(container, (item) => item.getAttribute("id") === id);
+  try {
+    assert.equal(field("pedidos-situacao").length, 1);
+    assert.equal(field("pedidos-patio").length, 0);
+    await fire(button(container, /^Filtrar$/), "onClick");
+    assert.equal(field("pedidos-patio").length, 1);
+    assert.equal(field("pedidos-de").length, 1);
+    await fire(button(container, /^Filtrar$/), "onClick");
+    assert.equal(field("pedidos-de").length, 0);
+  } finally {
+    await unmount();
   }
 });

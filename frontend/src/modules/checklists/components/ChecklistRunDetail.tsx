@@ -4,7 +4,7 @@ import { DetailProp } from "../../../components/patterns";
 import { PhotoStrip, type PhotoStripItem } from "../../../components/photo-strip";
 import { Button, Skeleton } from "../../../components/ui";
 import { downloadChecklistAttachment } from "../checklist-attachments.service";
-import { isCollectionTemplateType } from "../checklist-collection";
+import { formatCollectionFuel, formatCollectionOdometer } from "../collection-instruments";
 import type { OverviewItem, OverviewPhoto, RunOverview } from "../checklist-overview";
 import type { ChecklistApiContext } from "../types";
 import { useEvidenceSources } from "./ChecklistEvidencePhotos";
@@ -43,19 +43,17 @@ export function ChecklistRunDetail({
   context,
   item,
   state,
-  canRun,
+  startedLabel,
+  canReadRun,
   canSeeWorkOrder,
-  canReadCollection = false,
   onRetry,
 }: {
   readonly context: ChecklistApiContext;
   readonly item: OverviewItem;
   readonly state: RunDetailState | undefined;
-  /** Quem pode abrir a execução (a rota exige a mesma permissão de iniciar). */
-  readonly canRun: boolean;
+  readonly startedLabel?: string;
+  readonly canReadRun: boolean;
   readonly canSeeWorkOrder: boolean;
-  /** O detalhe de coleta e entrega também abre em consulta para quem pode ler. */
-  readonly canReadCollection?: boolean;
   readonly onRetry: () => void;
 }) {
   const navigate = useNavigate();
@@ -85,9 +83,14 @@ export function ChecklistRunDetail({
           {data.vehicle?.plate ? <DetailProp label="Placa">{data.vehicle.plate}</DetailProp> : null}
           <DetailProp label="Modelo">{data.vehicle?.model ?? "—"}</DetailProp>
           <DetailProp label="Cor">{data.vehicle?.color ?? "—"}</DetailProp>
+          {data.collectionInstruments ? <>
+            <DetailProp label="Hodômetro">{formatCollectionOdometer(data.collectionInstruments.odometerKm)}</DetailProp>
+            <DetailProp label="Combustível">{formatCollectionFuel(data.collectionInstruments.fuelLevel)}</DetailProp>
+          </> : null}
           <div className="ckl-run-detail__narrow">
             <DetailProp label="Técnico">{item.technicianName ?? "—"}</DetailProp>
             <DetailProp label="Pátio">{item.yardName ?? "—"}</DetailProp>
+            {startedLabel ? <DetailProp label="Início">{startedLabel}</DetailProp> : null}
           </div>
         </div>
         <div className="pat-ab-detail-col">
@@ -108,7 +111,7 @@ export function ChecklistRunDetail({
         </div>
       </div>
       <div className="pat-ab-detail-actions">
-        {(data.canOpen && canRun) || (canReadCollection && isCollectionTemplateType(item.type)) ? (
+        {data.canOpen && canReadRun ? (
           <button type="button" className="pat-btn pat-btn--primary" onClick={() => navigate(checklistRunViewPath(data.runId))}>
             Abrir
           </button>

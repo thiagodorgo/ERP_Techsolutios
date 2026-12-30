@@ -16,7 +16,7 @@ export type CashFlowPoint = {
 };
 
 // B-LEG-M13-08 (08a) — liquidado por MEIO DE PAGAMENTO (competência corrente), já somado no servidor. `paymentMethod` é um
-// dos seis meios do allowlist ou SETTLED_PAYMENT_METHOD_OTHER ("Outro", dado legado). `net` = inflow − outflow.
+// dos meios reconhecidos pelo financeiro ou SETTLED_PAYMENT_METHOD_OTHER ("Outro", dado legado). `net` = inflow − outflow.
 export type PaymentMethodSettlement = {
   readonly paymentMethod: string;
   readonly inflow: number;

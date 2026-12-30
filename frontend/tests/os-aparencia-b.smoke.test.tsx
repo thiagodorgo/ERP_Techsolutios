@@ -19,12 +19,12 @@ const render = (overrides = {}) => renderToString(<WorkOrdersViewB {...buildOsMo
 const filterButtons = (html: string) => pressedButtons(html).filter((button) => / — filtrar a lista$/.test(button.label));
 const labelOf = (html: string, prefix: string) => filterButtons(html).find((button) => button.label.startsWith(prefix))?.label ?? "";
 
-test("[B1] estrutura: raiz data-aparencia=B, cabeçalho OPERAÇÃO · VISÃO ANALÍTICA, 5 indicadores, colunas com PRIORIDADE e SLA", () => {
+test("[B1] estrutura: raiz data-aparencia=B, cabeçalho OPERAÇÃO · VISÃO ANALÍTICA, 5 indicadores, colunas com Prioridade e Prazo", () => {
   const html = render();
   assert.match(html, /data-aparencia="B"/);
   assert.match(html, /pat-page-header__kicker">OPERAÇÃO · VISÃO ANALÍTICA</);
   assert.deepEqual(kpiValues(html), ["17", "7", "6", "3", "5"], "abertas · em andamento · atrasadas · SLA vencido · concluídas");
-  assert.deepEqual(headers(html), ["CÓDIGO", "CLIENTE / SERVIÇO", "PRIORIDADE", "SLA", "AGENDA", "SITUAÇÃO"]);
+  assert.deepEqual(headers(html), ["Código", "Cliente / serviço", "Prioridade", "Prazo", "Agenda", "Situação"]);
   assert.match(html, />7 vencem em 1 h</);
   assert.match(visibleText(html), /Situação das OS[\s\S]*Agenda das OS na fila[\s\S]*Prioridade das OS abertas/);
 });

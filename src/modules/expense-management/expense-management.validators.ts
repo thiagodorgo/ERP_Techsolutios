@@ -1,3 +1,5 @@
+import { Prisma } from "@prisma/client";
+
 import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import {
   EXPENSE_POLICY_STATUSES,
@@ -82,6 +84,28 @@ export function parseNonNegativeNumber(value: unknown, field: string, fallback?:
   }
 
   return parsed;
+}
+
+export function parseExpenseItemAmount(value: unknown): number {
+  const amount = parseNonNegativeNumber(value, "amount");
+  const exact = new Prisma.Decimal(typeof value === "string" && value.trim() ? value.trim() : amount);
+  return expenseAmountInWholeCents(exact, "amount");
+}
+
+export function expenseAmountInWholeCents(value: Prisma.Decimal, field: "amount" | "totalAmount"): number {
+  const label = field === "amount" ? "O valor do item" : "O total do relatório";
+  if (value.decimalPlaces() > 2) {
+    throw new ExpenseManagementError(400, "EXPENSE_INVALID", "fractional_cent", `${label} deve ter centavos inteiros.`, field);
+  }
+  const amount = value.toNumber();
+  if (value.gte("100000000000000") || !value.equals(amount)) {
+    throw new ExpenseManagementError(400, "EXPENSE_INVALID", "amount_out_of_range", `${label} excede o limite de precisão.`, field);
+  }
+  return amount;
+}
+
+export function sumExpenseItemAmounts(items: readonly { readonly amount: number }[]): Prisma.Decimal {
+  return items.reduce((sum, item) => sum.plus(item.amount), new Prisma.Decimal(0));
 }
 
 export function parseLimit(value: unknown): number {

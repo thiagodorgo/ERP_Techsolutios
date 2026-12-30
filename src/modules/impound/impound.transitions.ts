@@ -673,8 +673,7 @@ const GUARDS: Readonly<Record<string, GuardSpec>> = {
   [edgeKey("RELEASE_IN_PROGRESS", "RELEASED")]: { kind: "enabled", guard: guardReleaseGate },
   // B-LEG-M09-05 — revogação PRÉ-SAÍDA: volta à custódia sem descongelar (o período futuro é da fatia 05b).
   [edgeKey("RELEASE_IN_PROGRESS", "ACTIVE_CUSTODY")]: { kind: "enabled", setFrozenAt: false, guard: guardReleaseRevert },
-  // Ω5P PR-10b — SAÍDA p/ reparo (art. 271 §2º). setFrozenAt=false EXPLÍCITO (D-Ω5P-REL-07: NÃO congela; a diária
-  // segue correndo — o veículo continua sob custódia jurídica, só fisicamente fora). Efeito: vacate + STATUS_CHANGE.
+  // A saída para reparo abre um intervalo de suspensão de diárias no repositório de liberação (D-M02-1).
   [edgeKey("ACTIVE_CUSTODY", "RELEASED_FOR_REPAIR")]: { kind: "enabled", setFrozenAt: false, guard: guardReleaseForRepairStart },
   // Ω5P PR-10b — RETORNO do reparo. setFrozenAt=false (não congela; a realocação de vaga é endpoint EXISTENTE, não
   // desta transição). A aresta direta RELEASED_FOR_REPAIR→RELEASED fica DEFERIDA (D-Ω5P-REL-08): a restituição

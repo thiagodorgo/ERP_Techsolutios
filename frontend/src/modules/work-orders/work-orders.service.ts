@@ -45,7 +45,9 @@ import type {
 
 const EMPTY_PAGINATION: WorkOrdersPagination = { limit: 20, offset: 0, total: 0 };
 
-export async function listWorkOrdersFromApi(context: WorkOrdersApiContext, params: Partial<WorkOrdersFilters> = {}): Promise<WorkOrdersData> {
+type WorkOrderListParams = Partial<WorkOrdersFilters> & { readonly dispatchSearch?: string; readonly limit?: number };
+
+export async function listWorkOrdersFromApi(context: WorkOrdersApiContext, params: WorkOrderListParams = {}): Promise<WorkOrdersData> {
   if (isMockMode()) return getMockWorkOrdersData("mock");
 
   try {
@@ -408,11 +410,13 @@ function readAuditString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value : undefined;
 }
 
-function buildQuery(params: Partial<WorkOrdersFilters>): string {
+function buildQuery(params: WorkOrderListParams): string {
   const query = new URLSearchParams();
   if (params.status && params.status !== "all") query.set("status", params.status);
   if (params.priority && params.priority !== "all") query.set("priority", params.priority);
   if (params.search) query.set("search", params.search);
+  if (params.dispatchSearch) query.set("dispatchSearch", params.dispatchSearch);
+  if (params.limit) query.set("limit", String(params.limit));
   if (params.assignedOperatorId) query.set("assignedOperatorId", params.assignedOperatorId);
   if (params.from) query.set("from", params.from);
   if (params.to) query.set("to", params.to);

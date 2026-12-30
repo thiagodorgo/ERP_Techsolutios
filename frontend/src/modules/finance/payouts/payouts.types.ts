@@ -26,7 +26,7 @@ export type PayoutRow = {
   readonly holdReason: PayoutHoldReason | null;
 };
 
-export type PayoutList = { readonly items: readonly PayoutRow[]; readonly page: number; readonly pageSize: number; readonly total: number };
+export type PayoutList = { readonly items: readonly PayoutRow[]; readonly page: number; readonly pageSize: number; readonly total: number; readonly totalAmount?: string };
 
 export type PayoutTotal = { readonly amount: string; readonly count: number };
 
@@ -59,6 +59,7 @@ export type PayoutCalculation = {
   readonly invoiceTax: string;
   readonly municipalTax: string;
   readonly distributableBase: string;
+  readonly yardPercentage: string | null;
   readonly organizationNet: string;
 };
 

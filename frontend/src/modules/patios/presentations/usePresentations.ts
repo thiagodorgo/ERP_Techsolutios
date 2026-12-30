@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { saoPauloDay, saoPauloDayBoundary } from "../../../lib/sao-paulo-day";
 import { isMockMode } from "../../../config/env";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
@@ -40,6 +41,21 @@ export function usePresentations(target: PresentationTarget | null, page: number
       setStatus((previous) => previous === "forbidden" ? previous : "error");
     }
   }, [activeContext, context, page, pageSize, target]);
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    void refresh();
+    return () => { requestId.current += 1; };
+  }, [refresh]);
+
+  // A lista e os totais mudam juntos quando vira o dia em São Paulo. A hora informada pelo servidor
+  // define o intervalo até a próxima leitura, sem depender do relógio de quem está usando a tela.
+  useEffect(() => {
+    const day = saoPauloDay(list.serverNow ?? undefined);
+    const endOfDay = saoPauloDayBoundary(day, "end");
+    if (!endOfDay || !list.serverNow) return;
+    const inMs = Date.parse(endOfDay) + 1 - Date.parse(list.serverNow);
+    const timer = setTimeout(() => void refresh(), inMs);
+    return () => clearTimeout(timer);
+  }, [list, refresh]);
+
   return { list, counts, status, stale, lastUpdatedAt, refresh, context };
 }

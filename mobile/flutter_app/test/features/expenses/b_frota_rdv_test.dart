@@ -21,11 +21,175 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_repository.dart';
+import 'package:erp_techsolutions_mobile/features/expenses/domain/expense_models.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'manutenção preserva comprovante, descrição e observação no envio offline',
+    () async {
+      final db = AppDatabase.openInMemory();
+      addTearDown(db.close);
+      final blobs = InMemoryEvidenceBlobStore();
+      final store = DriftExpenseLocalStore(db);
+      final queue = PersistentSyncQueueRepository(DriftSyncActionStore(db));
+      LocalExpenseRepository open() => LocalExpenseRepository(
+        session: devBootstrapSession,
+        syncQueue: queue,
+        actionFactory: SyncActionFactory(),
+        localStore: store,
+        blobStore: blobs,
+      );
+      final first = open();
+      final report = (await first.createReport(
+        title: 'Despesas',
+        advanceAmount: 0,
+      )).report;
+      final picked = (await _FakePicker().pickImage(
+        EvidenceCaptureSource.camera,
+      ))!;
+      await first.saveMaintenanceReceipt(report.localId, picked);
+
+      final reopened = open();
+      final receipt = await reopened.loadMaintenanceReceipt(report.localId);
+      expect(receipt?.bytes, picked.bytes);
+      expect(await reopened.loadDamageEvidence(report.localId), isEmpty);
+      await expectLater(
+        reopened.addItem(
+          reportId: report.localId,
+          categoryId: 'maintenance',
+          amount: 12.345,
+          city: 'Campinas',
+          vendorName: '',
+          maintenanceDescription: 'Conserto de pneu',
+          maintenanceReceipt: receipt,
+        ),
+        throwsA(
+          predicate<Object>(
+            (error) => error.toString().contains('centavos inteiros'),
+          ),
+        ),
+      );
+      expect(reopened.findReport(report.localId)?.items, isEmpty);
+      expect(
+        (await queue.actionsForTenant(
+          report.tenantId,
+        )).map((action) => action.type),
+        [ExpenseSyncActionTypes.reportCreate],
+      );
+      expect(
+        (await reopened.loadMaintenanceReceipt(report.localId))?.bytes,
+        picked.bytes,
+      );
+      final added = await reopened.addItem(
+        reportId: report.localId,
+        categoryId: 'maintenance',
+        amount: 124.25,
+        city: 'Campinas',
+        vendorName: '',
+        odometerKm: '58421',
+        maintenanceDescription: 'Conserto de pneu',
+        notes: 'Serviço feito no local.',
+        maintenanceReceipt: receipt,
+      );
+
+      expect(await open().loadMaintenanceReceipt(report.localId), isNull);
+      final saved = (await store.loadReports())
+          .singleWhere((entry) => entry.localId == report.localId)
+          .items
+          .single;
+      expect(saved.maintenanceDescription, 'Conserto de pneu');
+      expect(saved.odometerKm, '58421');
+      expect(saved.receipts.single.sha256Hash, picked.sha256);
+      final actions = await PersistentSyncQueueRepository(
+        DriftSyncActionStore(db),
+      ).actionsForTenant(report.tenantId);
+      final create = actions.singleWhere(
+        (action) => action.type == ExpenseSyncActionTypes.itemCreate,
+      );
+      final upload = actions.singleWhere(
+        (action) => action.type == ExpenseSyncActionTypes.receiptAttach,
+      );
+      expect(create.clientActionId, added.action.clientActionId);
+      expect(create.payload['maintenance_description'], 'Conserto de pneu');
+      expect(create.payload['notes'], 'Serviço feito no local.');
+      expect(upload.payload['item_local_id'], saved.localId);
+    },
+  );
+
+  test(
+    'o total legado passa pela validação antes de gravar e enfileirar',
+    () async {
+      final store = InMemoryExpenseLocalStore();
+      final queue = PersistentSyncQueueRepository(InMemorySyncActionStore());
+      LocalExpenseRepository open() => LocalExpenseRepository(
+        session: devBootstrapSession,
+        syncQueue: queue,
+        actionFactory: SyncActionFactory(),
+        localStore: store,
+      );
+      final report = (await open().createReport(
+        title: 'Despesas legadas',
+        advanceAmount: 0,
+      )).report;
+
+      final legacyItem = ExpenseItem(
+        localId: 'item-legado-fracionario',
+        tenantId: report.tenantId,
+        categoryId: 'meal',
+        amount: 0.005001,
+        date: DateTime.utc(2026, 12, 18),
+      );
+      final fractionalReport = report.copyWith(items: [legacyItem]);
+      await store.saveReports([fractionalReport]);
+      Future<ExpenseMutationResult> add() => open().addItem(
+        reportId: report.localId,
+        categoryId: 'meal',
+        amount: 0.20,
+        city: 'Campinas',
+        vendorName: '',
+      );
+
+      await expectLater(
+        add(),
+        throwsA(
+          isA<ExpenseAmountException>().having(
+            (error) => error.message,
+            'message',
+            'O total do relatório deve ter centavos inteiros.',
+          ),
+        ),
+      );
+      expect((await store.loadReports()).single.items, [legacyItem]);
+      expect(
+        (await queue.actionsForTenant(
+          report.tenantId,
+        )).map((action) => action.type),
+        [ExpenseSyncActionTypes.reportCreate],
+      );
+
+      final complementaryItem = ExpenseItem(
+        localId: 'item-legado-complementar',
+        tenantId: report.tenantId,
+        categoryId: 'meal',
+        amount: 0.194999,
+        date: DateTime.utc(2026, 12, 19),
+      );
+      await store.saveReports([
+        report.copyWith(items: [legacyItem, complementaryItem]),
+      ]);
+      final accepted = await add();
+      expect(accepted.report.items.map((item) => item.amount), [
+        0.005001,
+        0.194999,
+        0.20,
+      ]);
+      expect(accepted.action.payload['amount'], 0.20);
+    },
+  );
+
   testWidgets('reabrir o formulário recupera as duas evidências do dano', (
     tester,
   ) async {
@@ -172,7 +336,7 @@ void main() {
   );
 
   testWidgets(
-    '[CA-01] catálogo RDV tem nove categorias, acentos e dano exige foto e comprovante',
+    '[CA-01] catálogo RDV inclui manutenção, acentos e dano exige foto e comprovante',
     (tester) async {
       appRouter.go('/expenses/PC-local-1/items/new');
       await tester.pumpWidget(
@@ -194,6 +358,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Alimentação'), findsOneWidget);
       expect(find.text('Pedágio'), findsOneWidget);
+      expect(find.text('Manutenção'), findsOneWidget);
       await tester.tap(find.text('Dano').last);
       await tester.pumpAndSettle();
 

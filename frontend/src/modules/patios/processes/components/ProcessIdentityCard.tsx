@@ -2,6 +2,7 @@ import { MapPin } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { Link } from "react-router-dom";
 
+import { DetailProp } from "../../../../components/patterns";
 import { Card } from "../../../../components/ui";
 import { formatDateTime } from "../processes.adapter";
 import type { ProcessDetail, ProcessOwnerAddress } from "../processes.types";
@@ -9,8 +10,7 @@ import type { ProcessDetail, ProcessOwnerAddress } from "../processes.types";
 // Ω-VID PR-07 — Identificação/origem + Local de guarda extraídos da ProcessoDossiePage para reuso na aba "Visão
 // Geral" do VehicleDossieModal (mesmo conteúdo, sem duplicar). §allowlist: currentProcessId/tenant_id NUNCA
 // renderizados; só placa/marca/modelo/cor/ano/chassi/RENAVAM, órgão/agente, nº do procedimento e datas.
-const infoGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 };
-const labelStyle: CSSProperties = { fontSize: 11, color: "var(--tela-texto-3)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".03em" };
+const infoGrid: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 180px), 1fr))", gap: 12 };
 const valueStyle: CSSProperties = { fontSize: 14, color: "var(--text-strong)" };
 const spotRow: CSSProperties = { display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" };
 
@@ -98,12 +98,7 @@ export function ProcessIdentityCard({
 }
 
 function Info({ label, value }: { readonly label: string; readonly value: ReactNode }) {
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-      <span style={labelStyle}>{label}</span>
-      <span style={valueStyle}>{value}</span>
-    </div>
-  );
+  return <DetailProp label={label}>{value}</DetailProp>;
 }
 
 function formatOwnerAddress(address: ProcessOwnerAddress | null | undefined): string {

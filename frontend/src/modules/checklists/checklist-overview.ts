@@ -1,5 +1,6 @@
 import { isMockMode } from "../../config/env";
 import { apiRequest } from "../../services/api/client";
+import type { CollectionInstruments } from "./collection-instruments";
 import type { ChecklistApiContext } from "./types";
 
 // Painel da aba Vistorias (contrato `contrato-painel-vistorias-2912`): uma leitura para os blocos, gráficos e lista, e o
@@ -40,6 +41,7 @@ export type OverviewPhoto = {
 };
 
 export type RunOverview = {
+  readonly collectionInstruments?: CollectionInstruments;
   readonly runId: string;
   readonly vehicle: { readonly plate: string | null; readonly model: string | null; readonly color: string | null } | null;
   readonly answered: number;

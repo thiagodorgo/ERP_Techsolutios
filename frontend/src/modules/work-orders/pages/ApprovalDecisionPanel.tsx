@@ -48,6 +48,7 @@ export function ApprovalDecisionPanel({ approval, canDecide, decision, children 
   const { sending, error } = decision.stateOf(approval.id);
   const shownError = reasonMissing ? "Informe o motivo da reprovação." : error;
 
+  // Somente work_orders:approve autoriza o chamador a oferecer os dois POSTs de decisão.
   if (approval.status !== "pending_approval" || !canDecide) {
     return (
       <>

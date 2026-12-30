@@ -552,6 +552,10 @@ export class WorkOrderService {
   }
 
   async list(actor: WorkOrderActorContext, query: RawRecord): Promise<ListWorkOrdersResult> {
+    const dispatchSearch = parseOptionalSearch(query.dispatchSearch);
+    if (dispatchSearch && !actor.permissions.includes("field_dispatch:create")) {
+      throw new WorkOrderError(403, "WORK_ORDER_FORBIDDEN", "dispatch_search_forbidden", "Dispatch search requires permission to create dispatches.");
+    }
     const input: ListWorkOrdersInput = {
       tenantId: actor.tenantId,
       status: query.status ? parseWorkOrderStatus(query.status) : undefined,
@@ -562,6 +566,7 @@ export class WorkOrderService {
       from: parseOptionalDate(query.from, "from"),
       to: parseOptionalDate(query.to, "to"),
       search: parseOptionalSearch(query.search),
+      ...(dispatchSearch ? { dispatchSearch } : {}),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     };

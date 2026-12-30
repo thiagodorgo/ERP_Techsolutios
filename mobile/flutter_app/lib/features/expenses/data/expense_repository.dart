@@ -13,7 +13,17 @@ import '../../../core/sync/sync_models.dart';
 import '../../../core/sync/sync_providers.dart';
 import '../../../core/sync/sync_queue_repository.dart';
 import '../domain/expense_models.dart';
+import '../services/expense_totals_calculator.dart';
 import 'expense_local_store.dart';
+
+class ExpenseAmountException implements Exception {
+  const ExpenseAmountException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
 
 class ExpenseMutationResult {
   const ExpenseMutationResult({required this.report, required this.action});
@@ -65,19 +75,40 @@ class LocalExpenseRepository extends ChangeNotifier {
     String reportId,
   ) => _damageDrafts.loadDamageEvidence(damageDraftScope(reportId));
 
+  ExpenseDraftScope _maintenanceDraftScope(String reportId) =>
+      damageDraftScope('$reportId/maintenance');
+
+  Future<EvidencePickerResult?> loadMaintenanceReceipt(String reportId) async {
+    final draft = await _damageDrafts.loadDamageEvidence(
+      _maintenanceDraftScope(reportId),
+    );
+    return draft[DamageEvidenceSlot.receipt];
+  }
+
+  Future<void> saveMaintenanceReceipt(
+    String reportId,
+    EvidencePickerResult evidence,
+  ) => _saveEvidence(
+    _maintenanceDraftScope(reportId),
+    DamageEvidenceSlot.receipt,
+    evidence,
+  );
+
   Future<void> saveDamageEvidence(
     String reportId,
+    DamageEvidenceSlot slot,
+    EvidencePickerResult evidence,
+  ) => _saveEvidence(damageDraftScope(reportId), slot, evidence);
+
+  Future<void> _saveEvidence(
+    ExpenseDraftScope scope,
     DamageEvidenceSlot slot,
     EvidencePickerResult evidence,
   ) async {
     if (evidence.bytes?.isNotEmpty != true || evidence.sha256 == null) {
       throw StateError('invalid_damage_evidence');
     }
-    await _damageDrafts.saveDamageEvidence(
-      damageDraftScope(reportId),
-      slot,
-      evidence,
-    );
+    await _damageDrafts.saveDamageEvidence(scope, slot, evidence);
   }
 
   Future<void> load({bool seedIfEmpty = false}) async {
@@ -188,6 +219,9 @@ class LocalExpenseRepository extends ChangeNotifier {
     String? fuelLiters,
     String? odometerKm,
     String? damageDescription,
+    String? maintenanceDescription,
+    String? notes,
+    EvidencePickerResult? maintenanceReceipt,
     bool attachReceiptPlaceholder = false,
     Map<DamageEvidenceSlot, EvidencePickerResult> damageEvidence = const {},
   }) async {
@@ -197,25 +231,55 @@ class LocalExpenseRepository extends ChangeNotifier {
       throw ArgumentError.value(reportId, 'reportId', 'Report not found');
     }
 
+    final cents = expenseCents(amount);
+    if (cents == null) {
+      throw const ExpenseAmountException(
+        'Informe um valor em centavos inteiros dentro do limite do relatório.',
+      );
+    }
+    final currentTotal = expenseItemsTotalCents(report.items);
+    if (currentTotal == null) {
+      throw const ExpenseAmountException(
+        'O total do relatório deve ter centavos inteiros.',
+      );
+    }
+    final nextTotal = currentTotal + cents;
+    if (expenseCents(nextTotal / 100) != nextTotal) {
+      throw const ExpenseAmountException(
+        'O total do relatório excede o limite de precisão.',
+      );
+    }
+
     final itemLocalId = 'item-local-${_itemSequence++}';
     final spentAt = DateTime.now().toUtc();
-    final damageReceipts = <Receipt>[];
-    if (damageEvidence.isNotEmpty) {
+    final isMaintenance = categoryId == 'maintenance';
+    if (isMaintenance &&
+        (maintenanceReceipt == null ||
+            _trimmedOrNull(maintenanceDescription) == null)) {
+      throw StateError('invalid_maintenance_draft');
+    }
+    final evidenceToPersist = isMaintenance
+        ? {DamageEvidenceSlot.receipt: maintenanceReceipt!}
+        : damageEvidence;
+    final receipts = <Receipt>[];
+    if (evidenceToPersist.isNotEmpty) {
       final blobStore = _blobStore;
-      if (categoryId != 'damage' ||
+      if ((!isMaintenance &&
+              (categoryId != 'damage' ||
+                  !DamageEvidenceSlot.values.every(
+                    damageEvidence.containsKey,
+                  ))) ||
           report.employeeId != _session.user.userId ||
-          blobStore == null ||
-          !DamageEvidenceSlot.values.every(damageEvidence.containsKey)) {
-        throw StateError('invalid_damage_draft');
+          blobStore == null) {
+        throw StateError('invalid_expense_evidence_draft');
       }
-      for (final slot in DamageEvidenceSlot.values) {
-        final evidence = damageEvidence[slot]!;
+      for (final evidence in evidenceToPersist.values) {
         final bytes = evidence.bytes!;
         final reference = await blobStore.save(
           bytes,
           contentType: evidence.mimeType,
         );
-        damageReceipts.add(
+        receipts.add(
           Receipt(
             localId: 'receipt-local-${_receiptSequence++}',
             tenantId: report.tenantId,
@@ -248,8 +312,9 @@ class LocalExpenseRepository extends ChangeNotifier {
       fuelLiters: _trimmedOrNull(fuelLiters),
       odometerKm: _trimmedOrNull(odometerKm),
       damageDescription: _trimmedOrNull(damageDescription),
-      receipts: damageReceipts.isNotEmpty
-          ? damageReceipts
+      maintenanceDescription: _trimmedOrNull(maintenanceDescription),
+      receipts: receipts.isNotEmpty
+          ? receipts
           : attachReceiptPlaceholder
           ? [
               Receipt(
@@ -273,7 +338,7 @@ class LocalExpenseRepository extends ChangeNotifier {
     final action = _actionFactory.create(
       tenantId: report.tenantId,
       type: ExpenseSyncActionTypes.itemCreate,
-      userId: damageReceipts.isEmpty ? null : report.employeeId,
+      userId: receipts.isEmpty ? null : report.employeeId,
       payload: {
         'local_id': itemLocalId,
         'report_local_id': report.localId,
@@ -288,21 +353,27 @@ class LocalExpenseRepository extends ChangeNotifier {
         if (item.odometerKm != null) 'odometer_km': item.odometerKm,
         if (item.damageDescription != null)
           'damage_description': item.damageDescription,
+        if (item.maintenanceDescription != null)
+          'maintenance_description': item.maintenanceDescription,
+        if (_trimmedOrNull(notes) case final String value) 'notes': value,
         'receipt_placeholder': attachReceiptPlaceholder,
       },
     );
-    if (damageReceipts.isNotEmpty) {
+    if (receipts.isNotEmpty) {
       try {
-        final persisted = await _commitDamage(
+        final persisted = await _commitEvidence(
           updated,
           item,
           action,
-          damageEvidence,
+          evidenceToPersist,
+          isMaintenance
+              ? _maintenanceDraftScope(report.localId)
+              : damageDraftScope(report.localId),
         );
         return ExpenseMutationResult(report: persisted, action: action);
       } catch (_) {
         if (_localStore is DriftExpenseLocalStore) {
-          await _discardDamageCopies(damageReceipts);
+          await _discardEvidenceCopies(receipts);
         }
         rethrow;
       }
@@ -312,7 +383,7 @@ class LocalExpenseRepository extends ChangeNotifier {
     return ExpenseMutationResult(report: updated, action: action);
   }
 
-  Future<void> _discardDamageCopies(List<Receipt> receipts) async {
+  Future<void> _discardEvidenceCopies(List<Receipt> receipts) async {
     for (final receipt in receipts) {
       try {
         await _blobStore!.delete(receipt.localReference!);
@@ -322,11 +393,12 @@ class LocalExpenseRepository extends ChangeNotifier {
     }
   }
 
-  Future<ExpenseReport> _commitDamage(
+  Future<ExpenseReport> _commitEvidence(
     ExpenseReport report,
     ExpenseItem item,
     SyncAction create,
     Map<DamageEvidenceSlot, EvidencePickerResult> expected,
+    ExpenseDraftScope draftScope,
   ) async {
     final scope = damageDraftScope(report.localId);
     final actions = [
@@ -350,11 +422,11 @@ class LocalExpenseRepository extends ChangeNotifier {
     late ExpenseReport persisted;
     late List<ExpenseReport> savedReports;
     Future<void> write() async {
-      final current = await _damageDrafts.loadDamageEvidence(scope);
-      if (!DamageEvidenceSlot.values.every(
-        (slot) =>
-            current[slot]?.sha256 == expected[slot]!.sha256 &&
-            current[slot]?.fileName == expected[slot]!.fileName,
+      final current = await _damageDrafts.loadDamageEvidence(draftScope);
+      if (!expected.entries.every(
+        (entry) =>
+            current[entry.key]?.sha256 == entry.value.sha256 &&
+            current[entry.key]?.fileName == entry.value.fileName,
       )) {
         throw StateError('damage_draft_changed');
       }
@@ -378,7 +450,7 @@ class LocalExpenseRepository extends ChangeNotifier {
           if (identical(candidate, existing)) persisted else candidate,
       ];
       await _localStore.saveReports(savedReports);
-      await _damageDrafts.clearDamageEvidence(scope);
+      await _damageDrafts.clearDamageEvidence(draftScope);
     }
 
     final store = _localStore;

@@ -115,3 +115,12 @@ test("T-N9-impressão: o ajuste negativo mantém o sinal e fecha o total impress
   assert.throws(() => adaptSettlementReceipt({ data: { ...snapshot, paidAmount: "-89.99" } }));
   assert.throws(() => adaptSettlementReceipt({ data: { ...snapshot, lines: [{ ...snapshot.lines[0], amount: "-1.00" }] } }));
 });
+
+test("o recibo distingue o proprietário do pagador", () => {
+  const receipt = adaptSettlementReceipt({
+    data: { ...base, ownerName: "PESSOA PROPRIETÁRIA", partyName: "PESSOA PAGADORA" },
+  });
+  const html = renderToStaticMarkup(createElement(ReciboFolha, { receipt, logoUrl: null }));
+  assert.match(html, /Proprietário:<\/[^>]+><[^>]+>PESSOA PROPRIETÁRIA/);
+  assert.match(html, /Recebemos de PESSOA PAGADORA/);
+});

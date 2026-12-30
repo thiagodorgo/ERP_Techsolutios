@@ -111,6 +111,17 @@ function actor(overrides: Partial<WorkOrderActorContext> = {}): WorkOrderActorCo
   return { tenantId: ORG, userId: randomUUID(), role: "manager", roles: ["manager"], permissions, ...overrides } as WorkOrderActorContext;
 }
 
+test("T04C-ROTA-UNICA o painel geral permite consultar a saída sem oferecer o executor genérico", async () => {
+  const w = world();
+  const record = w.details.get(w.runs.custody)!;
+  w.details.set(w.runs.custody, { ...record, run: { ...record.run, role: "custody_exit" } });
+  const service = w.serviceFor();
+  assert.equal((await service.readRunOverview(actor(), w.runs.oldOpen)).canOpen, true);
+  const exit = await service.readRunOverview(actor(), w.runs.custody);
+  assert.equal(exit.runId, w.runs.custody);
+  assert.equal(exit.canOpen, false);
+});
+
 const idsOf = (page: { items: readonly { runId: string }[] }) => page.items.map((item) => item.runId);
 const sameSet = (actual: readonly string[], expected: readonly string[], message?: string) => assert.deepEqual([...actual].sort(), [...expected].sort(), message);
 
@@ -172,6 +183,19 @@ test("PV-04 quem é de um pátio vê as OS e a custódia dele, e da avulsa só a
   assert.deepEqual(await notFound(today), [404, "checklist_run_not_found", "Checklist run not found."]);
   for (const runId of [custody, standalone, w.runs.cancelled, randomUUID()]) assert.deepEqual(await notFound(runId), await notFound(today));
   assert.equal((await service.readRunOverview(actor(), oldOpen)).runId, oldOpen);
+});
+
+test("CA-04W-2 Operador abre a vistoria de custódia visível com a chave de leitura", async () => {
+  const w = world();
+  const service = w.serviceFor({ scopes: [{ scope_type: "YARD", yard_id: YARD_2 }] });
+  const operator = actor({
+    role: "legacy_yard_operator",
+    roles: ["legacy_yard_operator"],
+    permissions: ["impound:read", "checklist_runs:read", "impound:yard_exit_checklist_execute"],
+  });
+  const detail = await service.readRunOverview(operator, w.runs.custody);
+  assert.equal(detail.runId, w.runs.custody);
+  assert.equal(detail.canOpen, true);
 });
 
 test("PV-05 técnico de campo só vê as próprias", async () => {

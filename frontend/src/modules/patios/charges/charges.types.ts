@@ -42,6 +42,7 @@ export type ChargeLine = {
   readonly currency: string;
   readonly tariffId: string | null; // ref. interna — NÃO renderizar cru
   readonly adjustmentOfChargeId: string | null; // ref. interna — NÃO renderizar cru
+  readonly paymentNotRequired?: boolean;
   readonly settledAt: string | null; // carimbo da liberação (PR-10) — null nesta fatia
   readonly createdAt?: string | null; // B-LEG-M03-03e-a — data do lançamento (coluna DATA das linhas que não são diária)
 };
@@ -92,6 +93,7 @@ export type ChargeStatementView = {
   readonly balance: string | null;
   readonly asOfSource: "now" | "frozen" | "requested";
   readonly projectedLines: ProjectedDailyLine[] | null;
+  readonly projectedSubtotals?: readonly Pick<ChargeSubtotal, "kind" | "kindLabel" | "total">[] | null;
   readonly projectedTotal: string | null;
   readonly projectedBalance: string | null;
   readonly projectionBlocked: string | null;

@@ -99,6 +99,149 @@ if (!connectionString) {
     }
   });
 
+  test("Leituras da coleta respeitam as restrições e a versão anterior", async () => {
+    const ctx = await bootstrap(connectionString);
+    const seed = await seedScenario(ctx);
+    try {
+      const run = await createRun(ctx, seed, { role: "collection" });
+      const delivery = await createRun(ctx, seed, { role: "delivery" });
+      const write = (runId: string, collectionInstruments: { collectionOdometerKm?: number | null; collectionFuelLevel?: "quarter" }) =>
+        ctx.repo.updateRun({ tenantId: seed.tenantId, runId, answers: [], collectionInstruments });
+      await assert.rejects(() => write(delivery.id, { collectionOdometerKm: 10 }), /checklist_runs_collection_instruments_role_check/);
+      await assert.rejects(() => write(run.id, { collectionOdometerKm: -1 }));
+      await assert.rejects(() => rawExecute(ctx, seed.tenantId,
+        "UPDATE checklist_runs SET collection_fuel_level = $1 WHERE tenant_id = $2::uuid AND id = $3::uuid",
+        ["12 litros", seed.tenantId, run.id]));
+      assert.equal((await ctx.repo.getRun(seed.tenantId, run.id))?.run.collectionOdometerKm, undefined);
+      const saved = await write(run.id, { collectionOdometerKm: 58421, collectionFuelLevel: "quarter" });
+      assert.equal(saved?.run.collectionOdometerKm, 58421);
+      assert.equal(saved?.run.collectionFuelLevel, "quarter");
+      const apply = (actionId: string, collectionOdometerKm: number, collectionFuelLevel: "quarter" | "full") =>
+        ctx.repo.updateRun({
+          tenantId: seed.tenantId, runId: run.id, answers: [],
+          collectionReceipt: {
+            userId: seed.userId, actionId, fingerprint: JSON.stringify([collectionOdometerKm, collectionFuelLevel]),
+            capturedAt: new Date().toISOString(),
+          },
+          collectionInstruments: { collectionOdometerKm, collectionFuelLevel },
+        });
+      const first = await apply("A", 58420, "full");
+      await apply("B", 58421, "quarter");
+      const replay = await apply("A", 58420, "full");
+      assert.equal(replay?.replayed, true);
+      assert.equal(replay?.run.collectionOdometerKm, first?.run.collectionOdometerKm);
+      assert.equal(replay?.run.collectionFuelLevel, "full");
+      await assert.rejects(() => apply("A", 58423, "full"), { reason: "checklist_collection_action_conflict" });
+      const otherRun = await createRun(ctx, seed);
+      await assert.rejects(() => ctx.repo.updateRun({
+        tenantId: seed.tenantId, runId: otherRun.id,
+        answers: [{ componentId: seed.observationId, value: "Leitura de outro formulário", metadata: {} }],
+        collectionReceipt: {
+          userId: seed.userId, actionId: "A", fingerprint: "outro formulário",
+          capturedAt: new Date().toISOString(), checkOnly: true,
+        },
+      }), { reason: "checklist_collection_action_conflict" });
+      assert.deepEqual((await ctx.repo.getRun(seed.tenantId, otherRun.id))?.answers, []);
+      const current = await ctx.repo.getRun(seed.tenantId, run.id);
+      assert.equal(current?.run.collectionOdometerKm, 58421);
+      assert.equal(current?.run.collectionFuelLevel, "quarter");
+
+      const actionId = randomUUID();
+      const send = (value: unknown) => ctx.repo.updateRun({
+        tenantId: seed.tenantId,
+        runId: run.id,
+        answers: [],
+        answerChannel: "sync",
+        collectionReadingIds: new Set(["collection-odometer"]),
+        collectionReceipt: {
+          userId: seed.userId, actionId, fingerprint: JSON.stringify(value), capturedAt: new Date().toISOString(),
+        },
+        supplementalAnswers: [{
+          componentId: "collection-odometer", value, metadata: {}, expectedVersion: current?.run.updatedAt.toISOString(),
+        }],
+      });
+      await assert.rejects(() => send("inválido"), { reason: "checklist_instrument_invalid" });
+      const results = await Promise.allSettled([send(58423), send(58424)]);
+      const accepted = results.find((result) => result.status === "fulfilled");
+      const conflict = results.find((result) => result.status === "rejected");
+      assert.ok(accepted?.value);
+      assert.equal(conflict?.reason.reason, "checklist_collection_action_conflict");
+      assert.equal((await ctx.repo.getRun(seed.tenantId, run.id))?.run.collectionOdometerKm, accepted.value.run.collectionOdometerKm);
+      await write(run.id, { collectionOdometerKm: 58421 });
+      await ctx.repo.completeRun(seed.tenantId, run.id, seed.userId, "completed", { meterCompletion: false });
+      await assert.rejects(() => write(run.id, { collectionOdometerKm: 58422 }), { statusCode: 409 });
+      const reopened = await ctx.repo.reopenRun({
+        tenantId: seed.tenantId, runId: run.id, actorUserId: seed.userId, reason: "Conferir a quilometragem.",
+      });
+      assert.ok(reopened);
+      assert.equal(reopened.run.collectionOdometerKm, 58421);
+      assert.equal(reopened.run.collectionFuelLevel, "quarter");
+      await write(reopened.run.id, { collectionOdometerKm: null });
+      assert.equal((await ctx.repo.getRun(seed.tenantId, run.id))?.run.collectionOdometerKm, 58421);
+      assert.equal((await ctx.repo.getRun(seed.tenantId, reopened.run.id))?.run.collectionOdometerKm, undefined);
+    } finally {
+      await teardown(ctx, seed.tenantId);
+    }
+  });
+
+  test("J1-1B · o recibo Prisma do ator precede o atalho da resposta após reinício", async () => {
+    const ctx = await bootstrap(connectionString);
+    const seed = await seedScenario(ctx);
+    try {
+      const { withTenantRls } = await import("../src/database/rls.js");
+      const { ChecklistService } = await import("../src/modules/checklists/checklist.service.js");
+      const { resetMobileChecklistSyncRuntimeForTests, syncMobileChecklistActions } =
+        await import("../src/modules/mobile/mobile-checklist-sync.js");
+      const { ImpoundService } = await import("../src/modules/impound/impound.service.js");
+      const { InMemoryImpoundRepository } = await import("../src/modules/impound/impound.repository.js");
+      const second = await withTenantRls(ctx.client, seed.tenantId, (tx) => tx.user.create({
+        data: { tenant_id: seed.tenantId, name: "Segundo ator da vistoria", email: `chk-segundo-${uniqueSuffix()}@example.com` },
+      }));
+      const actor = {
+        tenantId: seed.tenantId, userId: seed.userId, roles: ["tenant_admin"] as const,
+        permissions: ["checklist_runs:update", "checklist_runs:execute_collection_exception"] as const,
+        explicitPermissions: true,
+      };
+      const scope = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" as const }] };
+      const service = new ChecklistService(ctx.repo, undefined, undefined, undefined, scope,
+        new ImpoundService(new InMemoryImpoundRepository(), undefined, scope));
+      const source = await createRun(ctx, seed, {
+        role: "collection", collectionJustification: "Vistoria realizada sem sinal no local.",
+      });
+      const draft = await ctx.repo.createTemplate({
+        tenantId: seed.tenantId, actorUserId: seed.userId, name: "Vistoria genérica", type: "custom", schema: {},
+        components: [{ componentKey: "obs", type: "observation", label: "Observação", required: false,
+          config: {}, validationRules: {}, visibilityRules: {} }],
+      });
+      const template = await ctx.repo.publishTemplate(seed.tenantId, draft.id, seed.userId, undefined, regraSemEfeito());
+      assert.ok(template);
+      const target = await createRun(ctx, { ...seed, templateId: template.id }, { role: "generic" });
+      const action = {
+        client_action_id: randomUUID(), type: "checklist.item_answer", local_created_at: new Date().toISOString(),
+        payload: { run_id: source.id, component_id: "collection-odometer", value: 58_421 },
+      };
+      const otherForm = {
+        ...action, payload: { run_id: target.id, component_id: template.components[0]!.id, value: 58_424 },
+      };
+      const send = (entry: typeof action, userId: string) =>
+        syncMobileChecklistActions({ ...actor, userId }, { actions: [entry] }, async () => service);
+
+      assert.equal((await send(action, seed.userId)).accepted.length, 1);
+      assert.equal((await send(otherForm, second.id)).accepted.length, 1);
+      const before = await ctx.repo.getRun(seed.tenantId, target.id);
+      resetMobileChecklistSyncRuntimeForTests();
+
+      const result = await send(otherForm, seed.userId);
+      assert.equal(result.already_applied.length, 0);
+      assert.equal(result.conflicts[0]?.error?.reason, "checklist_collection_action_conflict");
+      assert.deepEqual(await ctx.repo.getRun(seed.tenantId, target.id), before);
+      assert.equal(before?.answers[0]?.value, 58_424);
+      assert.equal((await send(otherForm, second.id)).already_applied.length, 1);
+    } finally {
+      await teardown(ctx, seed.tenantId);
+    }
+  });
+
   test("(2)(3) reabrir cria NOVA versão vinculada, copia o trabalho e a original fica intacta; 2ª reabertura é barrada", async () => {
     const ctx = await bootstrap(connectionString);
     const seed = await seedScenario(ctx);
@@ -565,6 +708,7 @@ async function teardown(
       await tx.checklistApplicabilityRule.deleteMany({ where: { tenant_id: tenantId } });
       await tx.checklistTemplate.deleteMany({ where: { tenant_id: tenantId } });
       await tx.auditLog.deleteMany({ where: { tenant_id: tenantId } });
+      await tx.mobileActionReceipt.deleteMany({ where: { tenant_id: tenantId } });
       await tx.user.deleteMany({ where: { tenant_id: tenantId } });
     });
     await ctx.client.tenant.deleteMany({ where: { id: tenantId } });

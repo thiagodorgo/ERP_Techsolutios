@@ -139,12 +139,11 @@ test("caso 2: mudar só o modelo manda só o modelo; sem mudar, ele não viaja",
 
   root = await mountBranch(branchPayload());
   await submit(root);
-  const untouched = calls[0]!.body;
-  assert.equal("termTemplate" in untouched, false, "sem mudança, o modelo da filial não viaja");
+  assert.equal(calls.filter(({ body }) => body).length, 0, "sem mudança, nada é enviado");
   root = await mountBranch(branchPayload());
   await change(need(root), "PRF");
   await submit(root);
-  assert.deepEqual(calls[0]!.body, { ...untouched, termTemplate: "PRF" }, "a única diferença no pedido da filial é o modelo");
+  assert.deepEqual(calls[0]!.body, { termTemplate: "PRF" }, "a filial manda só o modelo");
 });
 
 test("caso 3: a filial com o termo da PRF abre com essa opção marcada", async () => {

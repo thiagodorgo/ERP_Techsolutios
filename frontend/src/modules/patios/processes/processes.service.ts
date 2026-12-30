@@ -455,7 +455,7 @@ export async function getYardChecklistComparison(
   return adaptYardChecklistComparison(response);
 }
 
-/** O POST existente pode reabrir uma saída concluída. Só inicie após uma leitura conclusiva sem saída. */
+/** Reutiliza a saída vigente. O POST exclusivo de saída barra uma nova criação se já houver vistoria vinculada. */
 export async function createYardExitChecklistRun(
   context: ProcessesApiContext,
   processId: string,
@@ -474,7 +474,7 @@ export async function createYardExitChecklistRun(
       status?: unknown;
       relatedEntityId?: unknown;
       relatedEntityType?: unknown;
-    } }>(path, { ...options, method: "POST", body: { phase: "exit" }, expectedStatus: 201, retryOnUnauthorized: false });
+    } }>(`/impound-processes/${encodeURIComponent(processId)}/yard-exit-checklist`, { ...options, method: "POST", expectedStatus: 201, retryOnUnauthorized: false });
     const run = data?.data;
     if (typeof run?.id !== "string" || !run.id.trim() || run.phase !== "exit" || run.status !== "in_progress" ||
         run.relatedEntityType !== "impound_process" ||
@@ -540,6 +540,15 @@ export async function correctInspection(context: ProcessesApiContext, processId:
   return adaptInspectionCorrectionResponse(response);
 }
 
+function serializeEvaluationChanges(changes: Readonly<Record<string, string>>) {
+  return Object.fromEntries(Object.entries(changes).map(([field, value]): [string, string | number | boolean | null] => {
+    if (value === "") return [field, null];
+    if (field === "door_count" || field === "manufacture_year") return [field, Number(value)];
+    if (field === "has_key") return [field, value === "true"];
+    return [field, value];
+  }));
+}
+
 // B-LEG-M02-13b — Ficha de Avaliação de uma vistoria CONCLUÍDA: correção por versão nova, só com os campos mexidos.
 export async function correctEvaluationSheet(
   context: ProcessesApiContext,
@@ -550,7 +559,7 @@ export async function correctEvaluationSheet(
   await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/inspection/versions`, {
     ...context,
     method: "POST",
-    body: { ...input.changes, reason: input.reason, expected_version: input.expectedVersion },
+    body: { ...serializeEvaluationChanges(input.changes), reason: input.reason, expected_version: input.expectedVersion },
   });
 }
 

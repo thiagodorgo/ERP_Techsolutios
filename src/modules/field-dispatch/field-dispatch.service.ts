@@ -32,6 +32,7 @@ import {
 } from "../notifications/notification.service.js";
 import {
   InMemoryFieldDispatchRepository,
+  summarizeFieldDispatches,
   type FieldDispatchRepository,
 } from "./field-dispatch.repository.js";
 import type { ChecklistRunRole } from "../checklists/checklist.types.js";
@@ -69,6 +70,8 @@ import {
   parseInitialFieldDispatchStatus,
   parseLimit,
   parseOffset,
+  parseOptionalDispatchGroup,
+  parseOptionalDispatchPriority,
   parseOptionalIdempotencyKey,
   parseOptionalSearch,
   parseOptionalUuid,
@@ -284,6 +287,10 @@ export class FieldDispatchService {
       workOrderId: parseOptionalUuid(query.workOrderId, "workOrderId"),
       operatorUserId: parseOptionalUuid(query.operatorUserId, "operatorUserId"),
       search: parseOptionalSearch(query.search),
+      group: parseOptionalDispatchGroup(query.group),
+      priority: parseOptionalDispatchPriority(query.priority),
+      includeSummary: query.includeSummary === "true",
+      readWorkOrderFields: actor.permissions.includes("work_orders:read"),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     };
@@ -298,7 +305,10 @@ export class FieldDispatchService {
     // forma de UUID não chega a consultar o banco (`operator_user_id` é `@db.Uuid`): o repositório Prisma devolve a
     // página vazia, como `assignedToActorUuidOperatorIds` faz na lista de OS (o precedente que o plano cita).
     if (input.operatorUserId && input.operatorUserId !== actor.userId) {
-      return { items: [], total: 0, limit: input.limit, offset: input.offset };
+      return {
+        items: [], total: 0, limit: input.limit, offset: input.offset,
+        summary: input.includeSummary ? summarizeFieldDispatches(new Map(), 0) : undefined,
+      };
     }
     return this.repository.list({ ...input, operatorUserId: actor.userId, workOrderAssignedOperatorIn: assignedToActorOperatorIds(readScope) });
   }

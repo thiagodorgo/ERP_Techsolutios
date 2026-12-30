@@ -4,7 +4,8 @@ import test from "node:test";
 import React from "react";
 import { renderToString } from "react-dom/server";
 
-import { CommandPaletteView } from "../src/components/command-palette/CommandPalette";
+import type { PaletteItem, PaletteSource } from "../src/components/command-palette/sources";
+import { elements, installMiniDom, propsOf, text } from "./helpers/mini-dom";
 import {
   buildCommandDestinations,
   filterDestinations,
@@ -13,6 +14,21 @@ import {
   resolvePaletteKey,
   type CommandDestination,
 } from "../src/components/command-palette/logic";
+
+const dom = installMiniDom();
+Object.assign(globalThis, {
+  requestAnimationFrame: () => 1,
+  cancelAnimationFrame: () => undefined,
+});
+const { act } = React;
+const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router-dom");
+const { CommandPalette, CommandPaletteView } = await import("../src/components/command-palette/CommandPalette");
+const { usePaletteSource } = await import("../src/components/command-palette/sources");
+const { useReportPaletteSource } = await import("../src/modules/report-common/useReportPaletteSource");
+const { AuthProvider } = await import("../src/providers/AuthProvider");
+const { PermissionSnapshotProvider } = await import("../src/providers/PermissionProvider");
+const { TenantProvider, useTenantContext } = await import("../src/providers/TenantProvider");
 
 // Papel amplo (gestor vê os 5 grupos da sidebar); a paleta filtra ainda por permissão
 // real. Concede só um subconjunto para provar que oculta o que o papel NÃO pode acessar.
@@ -63,8 +79,8 @@ test("paleta: filtro por texto casa rótulo sem acento-sensível", () => {
 // ── 4. Enter navega ao destino selecionado ──
 test("paleta: Enter resolve navegação para a rota do item ativo", () => {
   const results: CommandDestination[] = [
-    { label: "Dashboard", path: "/dashboard" },
-    { label: "Ordens de Serviço", path: "/work-orders" },
+    { label: "Dashboard", path: "/dashboard", group: "" },
+    { label: "Ordens de Serviço", path: "/work-orders", group: "" },
   ];
   assert.deepEqual(resolvePaletteKey("Enter", results, 1), { type: "navigate", path: "/work-orders" });
   // Lista vazia → Enter não navega.
@@ -79,9 +95,9 @@ test("paleta: Esc resolve fechamento", () => {
 // ── Setas movem a seleção de forma circular ──
 test("paleta: setas movem a seleção com rolagem circular", () => {
   const results: CommandDestination[] = [
-    { label: "A", path: "/a" },
-    { label: "B", path: "/b" },
-    { label: "C", path: "/c" },
+    { label: "A", path: "/a", group: "" },
+    { label: "B", path: "/b", group: "" },
+    { label: "C", path: "/c", group: "" },
   ];
   assert.deepEqual(resolvePaletteKey("ArrowDown", results, 0), { type: "move", index: 1 });
   assert.deepEqual(resolvePaletteKey("ArrowUp", results, 0), { type: "move", index: 2 });
@@ -172,4 +188,139 @@ test("paleta descarta registros de uma página que saiu durante a consulta", asy
   unregister();
   finish([{ id: "registro", label: "Veículo de teste", open: () => {} }]);
   assert.deepEqual(await pending, []);
+});
+
+const item = (label: string): PaletteItem => ({ id: label, label, open: () => undefined });
+const stock: PaletteSource = () => [item("Estoque atual")];
+const staticDestinations: readonly CommandDestination[] = [{ label: "Registro de atividades", path: "/atividades", group: "" }];
+const navigation = { allowedScreenPermissions: [], loading: false, error: null, refetch: async () => undefined };
+
+function RegisteredScreen({ source }: { source: PaletteSource | null }) {
+  usePaletteSource(source);
+  return null;
+}
+
+function OrganizationScreen() {
+  const { activeContext } = useTenantContext();
+  const name = activeContext?.tenantName;
+  const source = React.useCallback(() => name ? [item(`Registro da ${name}`)] : [], [name]);
+  usePaletteSource(source);
+  return null;
+}
+
+async function mountPalette(t: import("node:test").TestContext) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  dom.storage.clear();
+  const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
+  const root = createRoot(container as unknown as Element);
+  t.after(async () => {
+    await act(async () => root.unmount());
+    dom.doc.body.removeChild(container);
+  });
+  const render = (screen: React.ReactNode) => act(async () => {
+    root.render(
+      <MemoryRouter>
+        <AuthProvider>
+          <TenantProvider>
+            <PermissionSnapshotProvider navigation={navigation}>
+              <CommandPalette open onClose={() => undefined} destinations={staticDestinations} />
+              {screen}
+            </PermissionSnapshotProvider>
+          </TenantProvider>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+  });
+  return {
+    render,
+    type: (value: string) => act(async () => {
+      const [field] = elements(container, (el) => el.getAttribute("role") === "combobox");
+      assert.ok(field, "paleta aberta");
+      (propsOf(field).onChange as (event: { target: { value: string } }) => void)({ target: { value } });
+    }),
+    runSearch: () => act(async () => t.mock.timers.tick(200)),
+    options: () => elements(container, (el) => el.getAttribute("role") === "option").map(text),
+    alerts: () => elements(container, (el) => el.getAttribute("role") === "alert").map(text),
+  };
+}
+
+test("J1-04 · 403 com a paleta aberta retira só os resultados da fonte recusada", async (t) => {
+  const palette = await mountPalette(t);
+  function ReportScreen({ response }: { response: Response }) {
+    const source = React.useCallback(() => [item("Registro de contas")], []);
+    useReportPaletteSource(response.status === 403 ? null : source);
+    return null;
+  }
+  const screen = (status: number) => <>
+    <ReportScreen response={new Response(null, { status })} />
+    <RegisteredScreen source={stock} />
+  </>;
+  await palette.render(screen(200));
+  await palette.type("registro");
+  await palette.runSearch();
+  assert.deepEqual(palette.options(), ["Registro de contas", "Estoque atual", "Registro de atividades"]);
+
+  await palette.render(screen(403));
+  assert.deepEqual(palette.options(), ["Estoque atual", "Registro de atividades"]);
+});
+
+test("J1-04 · troca de organização retira o resultado anterior sem mudar a consulta", async (t) => {
+  const palette = await mountPalette(t);
+  const contextKey = "erp-techsolutions.active-context";
+  const organization = (tenantName: string) => JSON.stringify({ tenantId: tenantName, tenantName, role: "Administrador" });
+  dom.storage.set(contextKey, organization("Serra"));
+  await palette.render(<OrganizationScreen />);
+  await palette.type("registro");
+  await palette.runSearch();
+  assert.deepEqual(palette.options(), ["Registro da Serra", "Registro de atividades"]);
+
+  await act(async () => {
+    const value = organization("Vale");
+    dom.storage.set(contextKey, value);
+    const event = { type: "storage", key: contextKey, newValue: value };
+    dom.win.dispatchEvent(event);
+  });
+  assert.deepEqual(palette.options(), ["Registro de atividades"]);
+  await palette.runSearch();
+  assert.deepEqual(palette.options(), ["Registro da Vale", "Registro de atividades"]);
+});
+
+test("J1-04 · ao sair da tela a paleta aberta retira os resultados sem redigitar", async (t) => {
+  const palette = await mountPalette(t);
+  await palette.render(<RegisteredScreen source={stock} />);
+  await palette.type("registro");
+  await palette.runSearch();
+  assert.deepEqual(palette.options(), ["Estoque atual", "Registro de atividades"]);
+
+  await palette.render(null);
+  assert.deepEqual(palette.options(), ["Registro de atividades"]);
+});
+
+test("J1-04 · resposta atrasada de registro removido não volta com o mesmo callback", async (t) => {
+  const palette = await mountPalette(t);
+  let resolveOld!: (items: readonly PaletteItem[]) => void;
+  const old = new Promise<readonly PaletteItem[]>((resolve) => { resolveOld = resolve; });
+  const source = t.mock.fn<PaletteSource>(() => old);
+  await palette.render(<RegisteredScreen source={source} />);
+  await palette.type("registro");
+  await palette.runSearch();
+  assert.equal(source.mock.callCount(), 1);
+
+  await palette.render(null);
+  source.mock.mockImplementation(() => [item("Registro atual")]);
+  await palette.render(<RegisteredScreen source={source} />);
+  await act(async () => resolveOld([item("Registro atrasado")]));
+  assert.deepEqual(palette.options(), ["Registro de atividades"]);
+  await palette.runSearch();
+  assert.deepEqual(palette.options(), ["Registro atual", "Registro de atividades"]);
+});
+
+test("paleta: falha de uma consulta avisa e mantém resultados de fontes que responderam", async (t) => {
+  const palette = await mountPalette(t);
+  const fail: PaletteSource = async () => { throw new Error("Falha de consulta"); };
+  await palette.render(<><RegisteredScreen source={stock} /><RegisteredScreen source={fail} /></>);
+  await palette.type("registro");
+  await palette.runSearch();
+  assert.deepEqual(palette.options(), ["Estoque atual", "Registro de atividades"]);
+  assert.deepEqual(palette.alerts(), ["Não foi possível buscar os registros da tela."]);
 });

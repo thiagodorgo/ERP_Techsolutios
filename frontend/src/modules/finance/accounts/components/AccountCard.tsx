@@ -32,7 +32,7 @@ export function AccountCard({
       type="button"
       className="pat-kpi pat-kpi--clickable"
       aria-pressed={selected}
-      aria-label={`${account.name}: ${saldo ? `saldo ${saldo}` : "saldo indisponível"} — ver o extrato da conta`}
+      aria-label={`${account.name}: ${saldo ? `saldo ${saldo}` : "saldo indisponível"}${account.active ? "" : " · conta desativada"} — ver o extrato da conta`}
       onClick={onSelect}
       style={selected ? { borderColor: "var(--tela-info-borda-2)" } : undefined}
     >
@@ -45,7 +45,7 @@ export function AccountCard({
         {saldo ?? "Saldo indisponível"}
       </div>
       <div className="pat-kpi__label" title={account.name}>
-        {account.name}
+        {account.name}{account.active ? null : <span className="pat-cell-muted"> · Inativa</span>}
       </div>
       <div className="pat-kpi__hint">{conciliacao ? `${getAccountKindLabel(account.kind)} · ${conciliacao}` : getAccountKindLabel(account.kind)}</div>
     </button>

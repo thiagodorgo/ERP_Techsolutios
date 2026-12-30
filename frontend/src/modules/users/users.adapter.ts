@@ -259,6 +259,7 @@ export function adaptUsersResponse(response: unknown, source: UsersData["source"
     : readArray(dataRecord?.items) ?? readArray(payload?.items) ?? readArray(payload?.data) ?? [];
   const items = itemsSource.map((item) => adaptUser(item)).filter((item): item is User => Boolean(item));
   const viewerRaw = readRecord(payload?.viewer) ?? readRecord(dataRecord?.viewer);
+  const scopeIds = readRecord(viewerRaw?.assignableScopeIds);
 
   return {
     items,
@@ -266,7 +267,16 @@ export function adaptUsersResponse(response: unknown, source: UsersData["source"
     source,
     fallbackReason,
     ...(viewerRaw
-      ? { viewer: { wholeCompany: viewerRaw.wholeCompany === true, assignableRoles: adaptStringList(viewerRaw.assignableRoles) } }
+      ? { viewer: {
+        wholeCompany: viewerRaw.wholeCompany === true,
+        assignableRoles: adaptStringList(viewerRaw.assignableRoles),
+        ...(scopeIds ? { assignableScopeIds: {
+          BRANCH: adaptStringList(scopeIds.BRANCH),
+          YARD: adaptStringList(scopeIds.YARD),
+          TEAM: adaptStringList(scopeIds.TEAM),
+          AUTHORITY: adaptStringList(scopeIds.AUTHORITY),
+        } } : {}),
+      } }
       : {}),
   };
 }
@@ -313,7 +323,13 @@ function adaptUser(input: unknown): User | null {
     invitationPending: item.invitationPending === true,
     invitationExpired: item.invitationExpired === true,
     ...(typeof item.manageable === "boolean" ? { manageable: item.manageable } : {}),
+    ...(typeof item.canAdjustScope === "boolean" ? { canAdjustScope: item.canAdjustScope } : {}),
+    ...(typeof item.secondFactorConfigured === "boolean" ? { secondFactorConfigured: item.secondFactorConfigured } : {}),
   };
+}
+
+export function matchesSecondFactorFilter(user: User, withoutSecondFactor: boolean): boolean {
+  return !withoutSecondFactor || user.secondFactorConfigured === false;
 }
 
 // Papéis podem vir como strings ("tenant_admin") ou objetos ({key|name|role|id}). Normaliza para chaves.
@@ -583,7 +599,7 @@ export function adaptSecondFactorResetResponse(response: unknown): SecondFactorR
 // `auth.routes.ts` — a MESMA lista fechada de reasons do reset de senha). Frases fixas, nenhuma ecoa
 // o servidor; nenhuma revela a outra organização.
 export const SECOND_FACTOR_RESET_REASON_MESSAGE: Record<string, string> = {
-  identity_linked_elsewhere: "Este técnico tem conta ligada a outra organização. Só ele pode trocar o 2º fator.",
+  identity_linked_elsewhere: "O 2º fator de uma conta ligada a outra organização não pode ser redefinido aqui.",
   user_inactive: "Este usuário está inativo neste pátio. Reative o acesso antes de redefinir o 2º fator.",
   cannot_reset_self: "Para redefinir o seu próprio 2º fator, peça a outro administrador.",
   target_not_manageable: "O 2º fator deste usuário não pode ser redefinido por este pátio.",

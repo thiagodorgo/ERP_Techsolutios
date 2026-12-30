@@ -4,7 +4,7 @@ import test, { after } from "node:test";
 
 import { closeServer, getBaseUrl } from "./helpers/auth-identity-fixture.js";
 import {
-  COMPLETO, desmontarMundoTriagem, linha, montarMundoTriagem, noConsole, novaCredencial, novaPlaca, type MundoTriagem,
+  aceitarRevisado, juntarRevisados, COMPLETO, desmontarMundoTriagem, linha, montarMundoTriagem, noConsole, novaCredencial, novaPlaca, type MundoTriagem,
 } from "./helpers/triagem-mundo.js";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -70,7 +70,7 @@ if (!databaseUrl) {
   }
 
   async function unir(m: MundoTriagem, origem: string, destino: string) {
-    const r = await noConsole(m, m.gestor, "POST", `/${origem}/merge`, { targetCallId: destino });
+    const r = await juntarRevisados(m, m.gestor, origem, destino);
     assert.equal(r.status, 200, JSON.stringify(r.body));
   }
 
@@ -118,7 +118,7 @@ if (!databaseUrl) {
       assert.equal(detalhe.status, 200, JSON.stringify(detalhe.body));
       for (const ref of Object.values(refs)) assert.ok(!JSON.stringify(detalhe.body).includes(ref));
 
-      const aceite = await noConsole(m, m.gestor, "POST", `/${linhaB!.id}/receive`);
+      const aceite = await aceitarRevisado(m, m.gestor, linhaB!.id);
       assert.equal(aceite.status, 200, JSON.stringify(aceite.body));
       const os = (await linha(m, linhaB!.id)).work_order_id;
       assert.ok(os);

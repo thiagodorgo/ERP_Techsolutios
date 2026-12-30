@@ -53,15 +53,15 @@ export type ExitDocumentLoad =
   | { readonly status: "error"; readonly message: string };
 
 /** Emissões existentes são selecionadas pelo histórico. A prévia só é carregada com a lista vazia. */
-async function loadExitDocument(context: ExitDocumentsApiContext, processId: string, documentType: ExitDocumentType, versioned: boolean) {
+async function loadExitDocument(context: ExitDocumentsApiContext, processId: string, documentType: ExitDocumentType, versioned: boolean, printId?: string) {
   const issues = versioned ? await listIssuedExitDocuments(context, processId, documentType) : [];
   if (issues.length > 0) return { payload: null, issues };
-  const payload = await getExitDocument(context, processId, documentType);
+  const payload = await getExitDocument(context, processId, documentType, printId);
   return payload ? { payload, issues } : null;
 }
 
 /** A carga de um documento de saída (o que a folha imprime). */
-export function useExitDocumentLoad(context: ExitDocumentsApiContext | undefined, processId: string, documentType: ExitDocumentType, versioned: boolean) {
+export function useExitDocumentLoad(context: ExitDocumentsApiContext | undefined, processId: string, documentType: ExitDocumentType, versioned: boolean, printId?: string) {
   const [load, setLoad] = useState<ExitDocumentLoad>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
 
@@ -72,7 +72,7 @@ export function useExitDocumentLoad(context: ExitDocumentsApiContext | undefined
     }
     let cancelled = false;
     setLoad({ status: "loading" });
-    loadExitDocument(context, processId, documentType, versioned)
+    loadExitDocument(context, processId, documentType, versioned, printId)
       .then((loaded) => {
         if (cancelled) return;
         setLoad(loaded ? { status: "ready", ...loaded } : { status: "error", message: "O documento não está disponível neste ambiente." });
@@ -90,7 +90,7 @@ export function useExitDocumentLoad(context: ExitDocumentsApiContext | undefined
     return () => {
       cancelled = true;
     };
-  }, [context, processId, documentType, versioned, attempt]);
+  }, [context, processId, documentType, versioned, printId, attempt]);
 
   const retry = useCallback(() => setAttempt((current) => current + 1), []);
   return { load, retry };
@@ -100,19 +100,19 @@ type ExitDocumentSnapshotLoad =
   | { readonly status: "idle" | "loading" | "forbidden" | "error" }
   | { readonly status: "ready"; readonly payload: ExitDocumentPayload };
 
-/** Carrega apenas o retrato selecionado. Metadados de transporte bastam para a reimpressão por ID. */
+/** Carrega apenas a versão selecionada. No transporte, os dados vêm diretamente do registro 201. */
 export function useExitDocumentSnapshot(
-  context: ExitDocumentsApiContext | undefined, processId: string, documentType: ExitDocumentType, documentId: string | null,
+  context: ExitDocumentsApiContext | undefined, processId: string, documentType: ExitDocumentType, documentId: string | null, version?: number,
 ): { readonly load: ExitDocumentSnapshotLoad; readonly retry: () => void } {
   const [attempt, setAttempt] = useState(0);
   const request = useMemo(() => context && documentId && (documentType === "DRIVER_TERM" || documentType === "REPAIR_SHOP_TERM")
-    ? { context, processId, documentType, documentId, attempt }
-    : null, [context, processId, documentType, documentId, attempt]);
+    ? { context, processId, documentType, documentId, version, attempt }
+    : null, [context, processId, documentType, documentId, version, attempt]);
   const [result, setResult] = useState<{ readonly request: typeof request; readonly load: ExitDocumentSnapshotLoad }>();
   useEffect(() => {
     if (!request) return;
     let cancelled = false;
-    getIssuedExitDocument(request.context, request.processId, request.documentType, request.documentId)
+    getIssuedExitDocument(request.context, request.processId, request.documentType, request.documentId, request.version)
       .then((payload) => {
         if (!cancelled) setResult({ request, load: { status: "ready", payload } });
       })

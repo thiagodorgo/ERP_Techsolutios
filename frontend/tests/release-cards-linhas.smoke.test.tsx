@@ -264,12 +264,12 @@ test("T-32 linha do checklist abre o detalhe e o filtro não libera a conclusão
 
   await click(card(view.container, "Pendências"), "Pendências");
   assert.deepEqual(rows(view.container).map((row) => row.getAttribute("data-row-key")), ["authority_missing"]);
-  assert.equal(disabled(button(view.container, "Consumar liberação")), true, "filtrar não muda o que a conclusão exige");
+  assert.equal(disabled(button(view.container, "Concluir liberação")), true, "filtrar não muda o que a conclusão exige");
   await fillApproval(view.container);
   await click(button(view.container, "Registrar autorização da autoridade"), "Registrar autorização");
   assert.match(text(view.container), /Nenhuma pendência/);
-  assert.equal(disabled(button(view.container, "Consumar liberação")), false);
-  await click(button(view.container, "Consumar liberação"), "Consumar liberação");
+  assert.equal(disabled(button(view.container, "Concluir liberação")), false);
+  await click(button(view.container, "Concluir liberação"), "Concluir liberação");
   assert.ok(server.calls.includes(`POST ${BASE}/consume`));
   await view.unmount();
 });

@@ -20,13 +20,22 @@ export type CustomersPagination = {
   readonly total: number;
 };
 
-export type CustomersSource = "api" | "mock" | "fallback";
+export type CustomersSource = "api" | "mock" | "fallback" | "denied";
+
+export type CustomerListSummary = {
+  readonly active: number;
+  readonly inactive: number;
+  readonly noDocument: number;
+  readonly noPhone: number;
+  readonly locations: readonly { city: string | null; state: string | null; count: number }[];
+};
 
 export type CustomersData = {
   readonly items: Customer[];
   readonly pagination: CustomersPagination;
   readonly source: CustomersSource;
   readonly fallbackReason?: string;
+  readonly summary?: CustomerListSummary;
 };
 
 export type CustomersStatusFilter = "all" | "active" | "inactive";
@@ -34,8 +43,16 @@ export type CustomersStatusFilter = "all" | "active" | "inactive";
 export type CustomersFilters = {
   readonly search: string;
   readonly isActive: CustomersStatusFilter;
-  // Janela de busca (parâmetro `limit` do backend); ordenação/paginação são client-side.
   readonly limit?: number;
+  readonly offset?: number;
+  readonly customerId?: string;
+  readonly city?: string | null;
+  readonly state?: string | null;
+  readonly withoutDocument?: boolean;
+  readonly withoutPhone?: boolean;
+  readonly sort?: string;
+  readonly direction?: "asc" | "desc";
+  readonly includeSummary?: boolean;
 };
 
 export type CustomersApiContext = {

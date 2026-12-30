@@ -478,7 +478,7 @@ test("T-10 · entrada não consome limite ou aparece em portas de saída", async
     assert.equal(await ctx.receiptForReview(f.tenant, f.session.id, f.org.userId, receipt.id, saved.id), false);
     assert.equal(await ctx.receiptAvailable(f.tenant, f.session.id, f.org.userId, receipt.id), false);
   });
-  await assert.rejects(new RlsPrismaAttachmentRepository(h.client).deleteAttachment(f.tenant, receipt.id), {
+  await assert.rejects(new RlsPrismaAttachmentRepository(h.client).requestPurge(f.tenant, receipt.id), {
     reason: "attachment_retained_by_cash_out",
   });
   const rows = data(await f.detail(), 200).receipts;

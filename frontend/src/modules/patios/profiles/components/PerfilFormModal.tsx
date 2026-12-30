@@ -1,5 +1,5 @@
 import { Plus, Trash2 } from "lucide-react";
-import type { CSSProperties, FormEvent } from "react";
+import type { FormEvent } from "react";
 import { useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
@@ -39,13 +39,7 @@ const DAILY_CAP_OPTIONS: readonly { value: DailyCap; label: string }[] = [
   { value: "UNLIMITED", label: "180 diárias (contrato particular)" },
 ];
 
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "var(--space-12)", alignItems: "start" };
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 // O rodapé fica pregado no pé da janela: o botão de salvar aparece sem rolar.
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)", position: "sticky", bottom: 0, background: "var(--surface-panel)", padding: "var(--space-8) 0", zIndex: 1 };
-const fieldsetStyle: CSSProperties = { border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-6)", padding: "var(--space-8) var(--space-12)", margin: "var(--space-12) 0 0", minWidth: 0 };
-const yardListStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", columnGap: "var(--space-12)", maxHeight: 176, overflowY: "auto" };
-const yardOptionStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", minHeight: 44, fontSize: "var(--text-sm)" };
 const SCOPE_REQUIRED = "Marque ao menos um pátio ou “Vale para todos os pátios”.";
 const YARD_REFUSALS: Readonly<Record<string, string>> = {
   jurisdiction_scope_required: SCOPE_REQUIRED,
@@ -55,8 +49,6 @@ const SAVE_REFUSALS: Readonly<Record<string, string>> = {
   org_scope_forbidden: "Só quem tem acesso à organização inteira cria ou altera convênios.",
   scope_reader_unavailable: "Não foi possível conferir o seu acesso agora. Tente de novo.",
 };
-const reqRowStyle: CSSProperties = { display: "grid", gridTemplateColumns: "minmax(0, 1fr) 140px auto auto", gap: 8, alignItems: "center", marginBottom: 8 };
-const sectionTitleStyle: CSSProperties = { fontSize: "var(--text-sm)", fontWeight: 800, color: "var(--text-strong)", margin: "var(--space-16) 0 var(--space-8)" };
 
 export function PerfilFormModal({
   profile,
@@ -258,8 +250,8 @@ export function PerfilFormModal({
           </Alert>
         ) : null}
 
-        <div style={gridStyle}>
-          <div style={fullWidth}>
+        <div className="perfil-formulario__campos">
+          <div className="perfil-formulario__campo-largo">
             <Input
               id="perfil-field-name"
               label="Nome *"
@@ -315,18 +307,18 @@ export function PerfilFormModal({
           />
         </div>
 
-        <fieldset style={fieldsetStyle} aria-invalid={yardsError ? true : undefined} aria-describedby={yardsError ? "perfil-yards-error" : undefined}>
-          <legend style={sectionTitleStyle}>A que pátios se aplica *</legend>
-          <label style={yardOptionStyle}>
+        <fieldset className="perfil-formulario__secao" aria-invalid={yardsError ? true : undefined} aria-describedby={yardsError ? "perfil-yards-error" : undefined}>
+          <legend className="perfil-formulario__titulo">A que pátios se aplica *</legend>
+          <label className="perfil-formulario__patio">
             <input id="perfil-field-all-yards" type="checkbox" checked={allYards} onChange={(event) => { setYardsError(null); setAllYards(event.target.checked); }} />
             <span>Vale para todos os pátios</span>
           </label>
           {yardOptions.yards.length > 8 ? (
             <Input id="perfil-field-yard-search" label="Buscar pátio" placeholder="Digite para filtrar" value={yardSearch} disabled={allYards} onChange={(event) => setYardSearch(event.target.value)} />
           ) : null}
-          <div style={yardListStyle} role="group" aria-label="Pátios">
+          <div className="perfil-formulario__patios" role="group" aria-label="Pátios">
             {visibleYards.map((yard) => (
-              <label key={yard.id} style={yardOptionStyle}>
+              <label key={yard.id} className="perfil-formulario__patio">
                 <input id={`perfil-field-yard-${yard.id}`} type="checkbox" checked={yardIds.includes(yard.id)} disabled={allYards} onChange={() => toggleYard(yard.id)} />
                 <span>{yard.name}</span>
               </label>
@@ -334,7 +326,7 @@ export function PerfilFormModal({
           </div>
           {yardOptions.loading ? <small role="status">Carregando pátios…</small> : null}
           {yardOptions.error ? (
-            <div style={yardOptionStyle}>
+            <div className="perfil-formulario__patio">
               <small className="form-error">{yardOptions.error}</small>
               <Button type="button" size="sm" variant="secondary" onClick={yardOptions.retry}>Tentar novamente</Button>
             </div>
@@ -343,15 +335,15 @@ export function PerfilFormModal({
           {yardsError ? <small id="perfil-yards-error" className="form-error" role="alert">{yardsError}</small> : null}
         </fieldset>
 
-        <p style={sectionTitleStyle}>Prazos legais (dias)</p>
-        <div style={gridStyle}>
+        <p className="perfil-formulario__titulo">Prazos legais (dias)</p>
+        <div className="perfil-formulario__campos">
           <NumberField id="perfil-field-owner-notif" label="Notificação ao proprietário" value={ownerNotifDays} onChange={setOwnerNotifDays} helper="Res. 1025 art. 15" />
           <NumberField id="perfil-field-notice-edict" label="Edital complementar" value={noticeEdictDay} onChange={setNoticeEdictDay} helper="Res. 1025 art. 26" />
           <NumberField id="perfil-field-auction-eligible" label="Elegível a leilão" value={auctionEligibleDay} onChange={setAuctionEligibleDay} helper="CTB art. 328 / Res. 1025 art. 25" />
           <NumberField id="perfil-field-auction-edict" label="Edital do leilão (dias úteis)" value={auctionEdictBusinessDays} onChange={setAuctionEdictBusinessDays} helper="Lei 14.133/2021" />
         </div>
 
-        <p style={sectionTitleStyle}>Exigências de liberação</p>
+        <p className="perfil-formulario__titulo">Exigências de liberação</p>
         <div style={{ marginBottom: "var(--space-12)" }}>
           <Checkbox
             label="Exigir os itens da entrada antes de ativar a custódia"
@@ -373,7 +365,7 @@ export function PerfilFormModal({
           </p>
         ) : (
           requirements.map((requirement, index) => (
-            <div key={index} style={reqRowStyle}>
+            <div key={index} className="perfil-formulario__exigencia">
               <input
                 className="ui-input"
                 aria-label={`Descrição da exigência ${index + 1}`}
@@ -398,7 +390,7 @@ export function PerfilFormModal({
           ))
         )}
 
-        <label className="ui-field" style={{ ...fullWidth, marginTop: "var(--space-12)" }}>
+        <label className="ui-field perfil-formulario__campo-largo perfil-formulario__observacao">
           <span>Observações</span>
           <textarea
             id="perfil-field-notes"
@@ -417,7 +409,7 @@ export function PerfilFormModal({
           </div>
         ) : null}
 
-        <footer style={footerStyle}>
+        <footer className="perfil-formulario__rodape">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

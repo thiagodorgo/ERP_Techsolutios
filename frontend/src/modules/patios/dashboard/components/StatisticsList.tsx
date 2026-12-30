@@ -1,5 +1,5 @@
 import { Download } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 
 import { DenseTable } from "../../../../components/dense-list/DenseTable";
@@ -66,14 +66,11 @@ export const STATISTICS_COLUMNS: readonly DenseColumn<StatisticRow>[] = [
 ];
 
 // Abaixo da largura mínima a tabela rola na horizontal; o detalhe acompanha a parte visível.
-const tableScrollStyle: CSSProperties = { overflowX: "auto", containerType: "inline-size" };
-const tableWidthStyle: CSSProperties = { minWidth: 1060 };
-const detailStyle: CSSProperties = { position: "sticky", left: 20, width: "calc(100cqw - 40px)", boxSizing: "border-box" };
 
 /** O resumo do processo, sem dado pessoal, endereço nem número do processo (§2.8). */
 export function renderStatisticsDetail(row: StatisticRow): ReactNode {
   return (
-    <div className="pat-ab-detail-content" style={detailStyle} data-detalhe-de={row.processId}>
+    <div className="pat-ab-detail-content patio-lista__detalhe-fixo" data-detalhe-de={row.processId}>
       <div className="pat-ab-detail-grid">
         <div className="pat-ab-detail-col">
           <DetailProp label="Placa">{cellText(row, "plate")}</DetailProp>
@@ -144,7 +141,7 @@ export function StatisticsList({ rows, expandedProcessId, onRowSelect, onExport,
         <StatePanel tone="empty" embedded title="Nenhum veículo no período" detail="Nenhum veículo entrou neste período. Ajuste o período ou o indicador." />
       ) : (
         <>
-          <div style={tableScrollStyle}><div style={tableWidthStyle}>
+          <div className="painel-patios__rolagem"><div className="painel-patios__tabela">
           <DenseTable
             columns={STATISTICS_COLUMNS}
             rows={pageRows}

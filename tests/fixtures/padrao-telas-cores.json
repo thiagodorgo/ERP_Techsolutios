@@ -1,7 +1,7 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
   "versao": 3,
-  "arquivosTotal": 1425,
+  "arquivosTotal": 1448,
   "cores": {
     "frontend/src/components/patterns/KpiStatCard.tsx": {
       "#334155": 1,
@@ -135,9 +135,8 @@
       "#770088": 1,
       "#771122": 1
     },
-    "frontend/src/modules/patios/processes/components/documents/ExitDocumentPrint.tsx": {
-      "rgba(15,23,42,.5)": 1,
-      "rgba(15,23,42,.25)": 1
+    "frontend/src/modules/patios/processes/components/documents/EntryInspectionSheet.tsx": {
+      "#282828": 1
     },
     "frontend/src/modules/patios/processes/processes.service.ts": {
       "#772222": 1
@@ -212,12 +211,6 @@
     },
     "frontend/src/modules/work-orders/pages/WorkOrderDetailPage.tsx": {
       "#fecaca": 1
-    },
-    "frontend/src/pages/ChangePasswordPage.tsx": {
-      "#552277": 1
-    },
-    "frontend/src/pages/DashboardPage.tsx": {
-      "#449933": 1
     },
     "frontend/src/pages/change-password/ChangePasswordViewA.tsx": {
       "#b91c1c": 1

@@ -22,6 +22,7 @@ export type UpdateUserPersistenceInput = {
   readonly tenantId: string;
   readonly name?: string;
   readonly roles?: readonly Role[];
+  readonly expectedRoles?: readonly string[] | null;
   readonly status?: UserStatus;
   readonly actor?: AuthenticatedActor;
   readonly actorUserId?: string;

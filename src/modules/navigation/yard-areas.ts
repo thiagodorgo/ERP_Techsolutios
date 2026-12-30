@@ -513,11 +513,12 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "vistoria-do-processo", class: "SEPARA", owner: null,
-    reach: ["checklist_runs:read", "impound:read", "impound:update", "impound:yard_checklist_create"],
+    reach: ["checklist_runs:read", "impound:read", "impound:update", "impound:yard_checklist_create", "impound:yard_exit_checklist_execute"],
     evidence: "tests/b-leg-m02-03-yard-mobile-db.test.ts",
   }, [
     "GET /impound-processes/:processId/checklist-runs",
     "POST /impound-processes/:processId/checklist-runs",
+    "POST /impound-processes/:processId/yard-exit-checklist",
     "POST /impound-processes/:processId/link-checklist-run",
     "GET /impound-processes/:processId/yard-checklist-comparison",
     "GET /mobile/yard-processes",
@@ -867,6 +868,13 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "notas-fiscais", class: "SEPARA", owner: null,
+    reach: ["fiscal_documents:read"],
+    evidence: "tests/b-leg-m07-03-cte-db.test.ts",
+  }, [
+    "GET /impound-processes/:processId/cte",
+  ]),
+  ...area({
+    area: "notas-fiscais", class: "SEPARA", owner: null,
     reach: ["fiscal_documents:read", "fiscal_documents:issue", "screen:patios:processo:nfse"],
     evidence: "tests/n9-notamao2-db.test.ts",
   }, [
@@ -889,6 +897,12 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: "tests/n9-f19-emissao-db.test.ts",
   }, [
     "GET /impound-processes/:processId/charges/:chargeId/nfse/eligibility",
+  ]),
+  ...area({
+    area: "regras-fiscais", class: "DA_ORGANIZACAO", owner: null,
+    reach: ["fiscal_config:manage"], evidence: null,
+  }, [
+    "POST /fiscal/cte-sequences",
   ]),
   ...area({
     area: "regras-fiscais", class: "SEPARA", owner: null,
@@ -1975,6 +1989,7 @@ export const YARD_AREAS: readonly YardArea[] = [
       "checklist_runs:acknowledge", "checklist_runs:complete", "checklist_runs:create", "checklist_runs:execute_collection_exception",
       "checklist_runs:read",
       "checklist_runs:reopen", "checklist_runs:update", "impound:yard_checklist_create",
+      "impound:yard_exit_checklist_execute",
     ],
     evidence: null,
   }, [

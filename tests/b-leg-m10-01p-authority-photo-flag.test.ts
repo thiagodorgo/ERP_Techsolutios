@@ -126,6 +126,7 @@ async function buildPortalHarness(options: PortalHarnessOptions) {
   );
   const accessLog = new InMemoryPortalAccessLogRepository();
   const service = new AuthorityRepairPhotoService({
+    currentProcessAccess: async () => true,
     tenantId: options.tenantId,
     credentials,
     approvals: {
@@ -222,6 +223,7 @@ test("T-P6 — ACTIVE com false: upload 403 (corpo exato), 0 foto, multipart nã
     authorization: `Bearer ${session}`, processId: process.id, presentationId: presentation.id, ip: "127.0.0.1",
   });
   assert.equal(listed.kind, "ok", "listar não é vedado pela flag");
+  if (listed.kind === "ok") assert.equal(listed.uploadAvailability, "forbidden");
   assert.deepEqual((listed as { photos: readonly unknown[] }).photos ?? [], []);
 
   const rows = accessLog.readForTests().filter((row) => row.action === "REPAIR_PHOTO_UPLOADED");

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "../../providers/AuthProvider";
 import { useTenantContext } from "../../providers/TenantProvider";
@@ -8,6 +8,7 @@ import { buildStockReportPath, collectStockForPrint, fetchStockReport, fetchYard
 import type { StockFilters, StockOption, StockReport, StockStatus } from "./stock-custody.types";
 
 type Loaded = { readonly key: string; readonly summaryKey: string; readonly list: StockReport; readonly summary: StockReport; readonly at: string };
+const IDLE = { busy: false, error: null };
 
 /**
  * Lista e indicadores do estoque. A resposta só vale para os filtros (e a organização) que a pediram: ao trocar o filtro a
@@ -20,7 +21,7 @@ export function useStockCustody(filters: StockFilters, canReadVehicleTypes: bool
   const sequence = useRef(0);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [failure, setFailure] = useState<{ readonly key: string; readonly forbidden: boolean } | null>(null);
-  const [printState, setPrintState] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+  const [printState, setPrintState] = useState<{ busy: boolean; error: string | null }>(IDLE);
   const [printData, setPrintData] = useState<StockPrintData | null>(null);
   const [yards, setYards] = useState<readonly StockOption[]>([]);
   const [vehicleTypes, setVehicleTypes] = useState<readonly StockOption[]>([]);
@@ -33,6 +34,10 @@ export function useStockCustody(filters: StockFilters, canReadVehicleTypes: bool
   const scope = `${tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
   const key = `${scope}|${buildStockReportPath(filters)}`;
   const summaryKey = `${scope}|${buildStockReportPath(summaryFilters(filters))}`;
+  const searchVehicles = useCallback(async (plate: string) => {
+    const report = await fetchStockReport({ ...filters, plate, limit: 8, offset: 0 }, context);
+    return report.items;
+  }, [context, filters]);
 
   const refresh = useCallback(async () => {
     const current = ++sequence.current;
@@ -43,7 +48,9 @@ export function useStockCustody(filters: StockFilters, canReadVehicleTypes: bool
       setFailure(null);
     } catch (cause) {
       if (current !== sequence.current) return;
-      setFailure({ key, forbidden: cause instanceof ApiError && cause.status === 403 });
+      const forbidden = cause instanceof ApiError && (cause.status === 401 || cause.status === 403);
+      if (forbidden) setLoaded(null);
+      setFailure({ key, forbidden });
     }
     // `key` resume os filtros e a organização.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -60,12 +67,25 @@ export function useStockCustody(filters: StockFilters, canReadVehicleTypes: bool
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scope, canReadVehicleTypes]);
 
+  const printPath = buildStockReportPath({ ...filters, offset: 0 });
+  const currentPrint = useRef<symbol | null>(null);
+  useLayoutEffect(() => {
+    currentPrint.current = Symbol(printPath);
+    setPrintData(null);
+    setPrintState(IDLE);
+    return () => { currentPrint.current = null; };
+  }, [printPath]);
+
   const print = useCallback(async () => {
+    const requested = currentPrint.current;
     setPrintState({ busy: true, error: null });
     try {
-      setPrintData(await collectStockForPrint(filters, (page) => fetchStockReport(page, context)));
-      setPrintState({ busy: false, error: null });
+      const data = await collectStockForPrint(filters, (page) => fetchStockReport(page, context));
+      if (requested !== currentPrint.current) return;
+      setPrintData(data);
+      setPrintState(IDLE);
     } catch (cause) {
+      if (requested !== currentPrint.current) return;
       const message = cause instanceof StockChangedError || cause instanceof StockPrintLimitError
         ? cause.message
         : "Não foi possível preparar a impressão. Tente de novo.";
@@ -79,5 +99,5 @@ export function useStockCustody(filters: StockFilters, canReadVehicleTypes: bool
   const list = loaded?.key === key ? loaded.list : null;
   const status: StockStatus = failed?.forbidden ? "forbidden" : list ? (list.items.length === 0 ? "empty" : "ready") : failed ? "error" : "loading";
   const summary = status !== "forbidden" && loaded?.summaryKey === summaryKey ? loaded.summary : null;
-  return { status, list, summary, stale: Boolean(list && failed && !failed.forbidden), updatedAt: loaded?.at ?? null, refresh, yards, vehicleTypes, print, printState, printData, clearPrint };
+  return { status, list, summary, stale: Boolean(list && failed && !failed.forbidden), updatedAt: loaded?.at ?? null, refresh, searchVehicles, yards, vehicleTypes, print, printState, printData: status === "forbidden" ? null : printData, clearPrint };
 }

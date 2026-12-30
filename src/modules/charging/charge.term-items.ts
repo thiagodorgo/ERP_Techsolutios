@@ -18,7 +18,7 @@ import { maskRawPanInFreeText } from "./card-number-mask.js";
 import { RlsPrismaChargeRepository } from "./charge-prisma.repository.js";
 import { getMemoryChargeCommentListForTerm, PrismaCommentRepository } from "./charge.comments.js";
 import { formatHundredths, termHundredths, toHundredths } from "./charge.item-terms.js";
-import { dailyNetCents, isRemovalExitAdjustment } from "./charge.repository.js";
+import { chargePayableCents, dailyNetCents, isRemovalExitAdjustment } from "./charge.repository.js";
 import { ChargeService, createMemoryChargeService } from "./charge.service.js";
 import { ChargeError, type ChargeKind, type ProcessCharge } from "./charge.types.js";
 import { moneyToCents } from "./charge.validators.js";
@@ -140,12 +140,18 @@ export function buildChargeTermItems(input: ChargeTermItemsInput): ChargeTermIte
   // R-T1 — linhas que contam: tudo que não é ajuste; o ajuste dobra na linha que aponta; estorno total fica fora.
   const rows: Row[] = [];
   const dailyGroups = new Map<string, Row>();
+  let unappliedDiscountCents = 0;
   for (const line of lines) {
     if (line.kind === "ADJUSTMENT") continue;
     const kind = line.kind;
     const adjustments = lines.filter((other) => other.kind === "ADJUSTMENT" && other.adjustmentOfChargeId === line.id);
     const exitAdjustments = adjustments.filter(isRemovalExitAdjustment);
-    const netCents = dailyNetCents(line.id, lines)
+    const ledgerNetCents = dailyNetCents(line.id, lines);
+    // O termo novo limita o abatimento antes de agrupar diárias e conserva o valor dos pagamentos anteriores.
+    const baseCents = line.settledAt === undefined && ledgerNetCents < 0
+      ? chargePayableCents(line, lines) : ledgerNetCents;
+    unappliedDiscountCents += baseCents - ledgerNetCents;
+    const netCents = baseCents
       + (kind === "REMOVAL" ? exitAdjustments.reduce((sum, adjustment) => sum + moneyToCents(adjustment.totalAmount), 0) : 0);
     if (adjustments.length > 0 && netCents === 0) continue;
     const quantityHundredths = toHundredths(line.quantity);
@@ -229,10 +235,10 @@ export function buildChargeTermItems(input: ChargeTermItemsInput): ChargeTermIte
   // Comentário antigo pode ter número de cartão gravado (append-only, não é regravado): a leitura mascara.
   const observation = maskRawPanInFreeText(observationParts.join(" / "), input.processIdentifiers) ?? "";
 
-  // R-T8 — a soma dos itens é o total do livro (todas as linhas); se não fechar, nada sai.
+  // R-T8 — cada ajuste precisa fechar com o livro. Só o excedente histórico identificado fica fora dos itens.
   const ledgerTotalCents = lines.reduce((acc, line) => acc + moneyToCents(line.totalAmount), 0);
   const rowsTotalCents = rows.reduce((acc, row) => acc + row.netCents, 0);
-  if (rowsTotalCents !== ledgerTotalCents) {
+  if (rowsTotalCents !== ledgerTotalCents + unappliedDiscountCents) {
     throw new ChargeError(409, "CHARGE_CONFLICT", "term_items_unbalanced", "The charged items of the release term do not add up to the ledger total.");
   }
 
@@ -253,7 +259,7 @@ export function buildChargeTermItems(input: ChargeTermItemsInput): ChargeTermIte
     };
   });
 
-  return { items, showMaxQuantity, showPeriod, total: formatHundredths(ledgerTotalCents), currency, observation };
+  return { items, showMaxQuantity, showPeriod, total: formatHundredths(rowsTotalCents), currency, observation };
 }
 
 // ── O leitor ──────────────────────────────────────────────────────────────────────────────────────────────────

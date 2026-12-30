@@ -54,7 +54,7 @@ import {
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import { buildAccrualParams, computeDuePeriods, effectiveAsOf, endOfLocalDay, localDateStr, summarizeAccrual, type DuePeriod } from "./charge.accrual.js";
 import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
-import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
+import { centsToMoney, moneyToCents, moneyToExactCents, toMoneyString } from "./charge.validators.js";
 import { assertMemoryFiscalRito } from "../fiscal/fiscal-reversal.guard.js";
 import { checkLegacyPaidOn, decideLegacyChargeBasis, type LegacyChargeBasis, type LegacyPaidStopCandidate } from "../release/release-legacy-billed-period.js";
 
@@ -222,12 +222,34 @@ export function sumMoneyStrings(values: readonly string[]): string {
   return centsToMoney(cents);
 }
 
+export function assertTransportDiscountWithinNet(
+  input: CreateManualChargeInput,
+  lines: readonly Pick<ProcessCharge, "id" | "kind" | "totalAmount" | "currency" | "adjustmentOfChargeId">[],
+): void {
+  const transport = lines.find((line) => line.id === input.adjustmentOfChargeId && line.kind === "REMOVAL");
+  if (!transport) return;
+  if (transport.currency !== input.currency) {
+    throw new ChargeError(422, "CHARGE_INVALID", "transport_discount_currency_mismatch",
+      "O desconto precisa usar a mesma moeda da cobrança do transporte.");
+  }
+  const net = lines.reduce((cents, line) => (
+    line.kind === "ADJUSTMENT" && line.adjustmentOfChargeId === transport.id && line.currency === transport.currency
+      ? cents + moneyToExactCents(line.totalAmount)
+      : cents
+  ), moneyToExactCents(transport.totalAmount));
+  if (net + moneyToExactCents(input.totalAmount) < 0n) {
+    throw new ChargeError(422, "CHARGE_INVALID", "transport_discount_exceeds_net",
+      "O desconto excede o valor líquido do transporte.");
+  }
+}
+
 // M1 (invariante financeiro) — LÍQUIDO em centavos de UMA DAILY = total_da_DAILY + Σ(total dos ADJUSTMENTs que a
 // apontam). A reconciliação é consistente ⟺ líquido == 0 (centavo EXATO) para toda DAILY sobre-acumulada; o estorno
 // a postar é o RESÍDUO −líquido (o que falta p/ zerar), nunca "pula-se-existe-negativo". Fecha o furo do −0,01.
-export function dailyNetCents(dailyChargeId: string, lines: readonly ProcessCharge[]): number {
+export function dailyNetCents(dailyChargeId: string, lines: readonly ProcessCharge[], currency?: string): number {
   let cents = 0;
   for (const line of lines) {
+    if (currency !== undefined && line.currency !== currency) continue;
     if (line.id === dailyChargeId) cents += moneyToCents(line.totalAmount);
     else if (line.kind === "ADJUSTMENT" && line.clientActionId === undefined && line.adjustmentOfChargeId === dailyChargeId) cents += moneyToCents(line.totalAmount);
   }
@@ -279,6 +301,37 @@ export function isWaivedDaily(line: ProcessCharge, lines: readonly ProcessCharge
 // Quem ocupa vaga na fila das diárias devidas: a não zerada sempre; a estornada pelo sistema nunca (contada, empurraria uma
 // diária boa para "a mais"); a dispensada por pessoa só quando o dia dela está entre os devidos (`dueDates`, as datas de
 // computeDuePeriods no mesmo instante da conta).
+export function isFreeDaily(line: ProcessCharge, book: readonly ProcessCharge[]): boolean {
+  return line.kind === "DAILY" && moneyToCents(line.totalAmount) === 0
+    && dailyNetCents(line.id, book) === 0 && !hasSystemDailyReversal(line, book);
+}
+
+function hasSystemDailyReversal(line: ProcessCharge, book: readonly ProcessCharge[]): boolean {
+  return book.some((adjustment) => adjustment.kind === "ADJUSTMENT" && adjustment.clientActionId === undefined
+    && adjustment.adjustmentOfChargeId === line.id && isSystemDailyReversalText(adjustment.description));
+}
+
+export function assertManualAdjustment(input: CreateManualChargeInput, book: readonly ProcessCharge[]): void {
+  const target = book.find((line) => line.id === input.adjustmentOfChargeId);
+  if (!target) return;
+  const delta = moneyToCents(input.totalAmount);
+  if (delta > 0 && target.kind === "DAILY" && hasSystemDailyReversal(target, book)) { // NO_INCREASE_ON_REVERSED_DAILY
+    throw new ChargeError(409, "CHARGE_CONFLICT", "daily_system_reversed", "Esta diária foi estornada. Escolha uma diária que ainda esteja valendo.");
+  }
+  if (delta >= 0) return;
+  if (target.currency !== input.currency) {
+    throw new ChargeError(422, "CHARGE_INVALID", "charge_discount_currency_mismatch",
+      "O desconto precisa usar a mesma moeda do encargo.");
+  }
+  const maximum = chargePayableCents(target, book);
+  if (-delta > maximum) {
+    throw discountLimitError(target.currency, maximum);
+  }
+  if (target.kind === "DAILY" && -delta === maximum && !input.description?.trim()) { // DAILY_WAIVER_REQUIRES_DESCRIPTION
+    throw new ChargeError(422, "CHARGE_INVALID", "daily_waiver_description_required", "Informe a descrição da dispensa de diária.");
+  }
+}
+
 export function countsInDailyQueue(line: ProcessCharge, lines: readonly ProcessCharge[], dueDates: ReadonlySet<string>): boolean {
   if (line.kind !== "DAILY") return false;
   if (!isFullyReversedDaily(line, lines)) return true;
@@ -377,6 +430,51 @@ export function isRemovalExitAdjustment(line: ProcessCharge): boolean {
   return line.kind === "ADJUSTMENT" && line.clientActionId !== undefined;
 }
 
+function discountLimitError(currency: string, maximum: number, historical = false): ChargeError {
+  const value = new Intl.NumberFormat("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(maximum / 100);
+  const symbol = currency === "BRL" ? "R$" : currency;
+  const limit = `O desconto máximo para este encargo é ${symbol} ${value}.`;
+  return new ChargeError(422, "CHARGE_INVALID", "charge_discount_exceeds_net",
+    historical ? `Há um desconto anterior acima do limite. ${limit}` : limit);
+}
+
+export function assertSettlementDiscounts(book: readonly ProcessCharge[]): void {
+  for (const charge of book) {
+    if (!isExigibleCharge(charge) || charge.settledAt) continue;
+    if (dailyNetCents(charge.id, book, charge.currency) >= 0) continue;
+    const withoutDiscounts = book.filter((line) => !(line.kind === "ADJUSTMENT" && line.clientActionId === undefined
+      && line.adjustmentOfChargeId === charge.id && moneyToCents(line.totalAmount) < 0
+      && !isSystemDailyReversalText(line.description)));
+    if (withoutDiscounts.length === book.length) continue;
+    throw discountLimitError(charge.currency, chargePayableCents(charge, withoutDiscounts), true);
+  }
+}
+
+export function isExigibleCharge(line: ProcessCharge): boolean {
+  return line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line);
+}
+
+/** Um ajuste antigo continua assinado no livro. O excedente não abate o saldo de outro encargo. */
+export function chargePayableCents(line: ProcessCharge, book: readonly ProcessCharge[]): number {
+  return Math.max(0, dailyNetCents(line.id, book, line.currency));
+}
+
+export function summarizeOpenCharges(book: readonly ProcessCharge[], excludedIds?: ReadonlySet<string>) {
+  let exigibleCount = 0;
+  const openCharges: { charge: ProcessCharge; amountCents: number }[] = [];
+  let dueCents = 0;
+  for (const line of book) {
+    if (!isExigibleCharge(line)) continue;
+    exigibleCount++;
+    if (line.settledAt !== undefined || excludedIds?.has(line.id)) continue;
+    const cents = chargePayableCents(line, book);
+    if (cents === 0) continue;
+    openCharges.push({ charge: line, amountCents: cents });
+    dueCents += cents;
+  }
+  return { exigibleCount, openCount: openCharges.length, dueCents, openCharges };
+}
+
 // B-PAGOU-PARA-DIARIA (F2) — o que o processo deve FORA as diárias, em centavos. Cada linha exigível é avaliada sozinha, com a
 // própria quitação: o reajuste da remoção na saída nunca se soma ao reboque (P-03c). `checkedAt` é a hora da conferência
 // (régua do `settledAt`): paga depois dela ainda estava em aberto. A data do pagamento é informada por quem quita: registrada
@@ -427,7 +525,7 @@ export function dailyCoverageByRefDate(lines: readonly ProcessCharge[]): Map<str
     if (netCents < 0 && netCents !== moneyToCents(line.totalAmount) + personAdjustmentCents(line, lines)) {
       throw new ChargeError(409, "CHARGE_CONFLICT", "daily_net_negative", "A daily charge has a negative net amount.");
     }
-    if (netCents === 0 && !isWaivedDaily(line, lines)) continue; // WAIVED_COVERS_ITS_DAY
+    if (netCents === 0 && hasSystemDailyReversal(line, lines)) continue; // FREE_AND_WAIVED_COVER_THE_DAY
     coverage.set(line.refDate, (coverage.get(line.refDate) ?? 0) + 1);
   }
   return coverage;
@@ -594,7 +692,16 @@ export class InMemoryChargeRepository implements ChargeRepository {
     if (!process) {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
-    if (input.kind === "ADJUSTMENT" && moneyToCents(input.totalAmount) !== 0) await assertMemoryFiscalRito(input.tenantId, input.processId); // D7_MEMORY_NEGATIVE_ADJUSTMENT
+    if (input.kind === "ADJUSTMENT") {
+      const amountCents = moneyToExactCents(input.totalAmount);
+      if (amountCents !== 0n) {
+        await assertMemoryFiscalRito(input.tenantId, input.processId); // D7_MEMORY_NEGATIVE_ADJUSTMENT
+        // A leitura e o append compartilham a trava do processo.
+        const lines = this.charges.filter((line) => line.tenantId === input.tenantId && line.processId === input.processId);
+        if (amountCents < 0n) assertTransportDiscountWithinNet(input, lines);
+        assertManualAdjustment(input, lines);
+      }
+    }
     const now = new Date();
     const charge: ProcessCharge = {
       id: randomUUID(),
@@ -618,7 +725,13 @@ export class InMemoryChargeRepository implements ChargeRepository {
       const lines = this.charges.filter((c) => c.tenantId === charge.tenantId && c.processId === charge.processId);
       const clash = lines.find((c) => c.kind === "REMOVAL");
       if (clash) {
-        throw removalAlreadyChargedError(moneyToCents(clash.totalAmount) !== 0 && dailyNetCents(clash.id, lines) === 0);
+        const originalCents = moneyToExactCents(clash.totalAmount);
+        const netCents = lines.reduce((cents, line) => (
+          line.kind === "ADJUSTMENT" && line.clientActionId === undefined && line.adjustmentOfChargeId === clash.id
+            ? cents + moneyToExactCents(line.totalAmount)
+            : cents
+        ), originalCents);
+        throw removalAlreadyChargedError(originalCents !== 0n && netCents === 0n);
       }
     }
     this.claimManualAction(input, charge.id);
@@ -1762,7 +1875,7 @@ async function loadMemoryReceiptSources(
   const { getMemoryProcessPartyRoleRepositoryForTests } = await import("../parties/process-party.service.js");
   const roles = getMemoryProcessPartyRoleRepositoryForTests();
   const payerRole = (await roles.findActiveByRole(tenantId, processId, "PAYER"))[0];
-  const ownerRole = payerRole ? undefined : (await roles.findActiveByRole(tenantId, processId, "OWNER"))[0];
+  const ownerRole = (await roles.findActiveByRole(tenantId, processId, "OWNER"))[0];
   const chosen = payerRole ?? ownerRole;
   return {
     process: {
@@ -1795,6 +1908,7 @@ async function loadMemoryReceiptSources(
           cnpj: branch.cnpj,
         }
       : null,
+    ...(ownerRole ? { ownerName: ownerRole.snapshot.displayName } : {}),
     payer: chosen ? { role: chosen.role === "PAYER" ? "PAYER" : "OWNER", snapshot: chosen.snapshot } : null,
     catalogQuantityCaps: {},
   };

@@ -8,7 +8,7 @@ import {
   type PortalOutcome,
 } from "../portal-shared/index.js";
 import { resolveAuthoritySession } from "./authority-portal.session.js";
-import type { AuthorityPortalQueueCredentialReader } from "./authority-portal-queue.repository.js";
+import type { AuthorityPortalQueueCredentialReader, PortalProcessScope } from "./authority-portal-queue.repository.js";
 
 // B-LEG-M13-05 — contexto de leitura COMPARTILHADO do portal da autoridade (a fatia 05a reaproveita o
 // isolamento das filas B-LEG-M09-02 §5.2, sem duplicar a fronteira): sessão JWE authority a CADA requisição;
@@ -47,6 +47,30 @@ export type AuthorityPortalReadContextDeps = {
   readonly sessionSecret: string;
   readonly now?: () => number;
 };
+
+export type AuthorityCurrentProcessAccess = (
+  processId: string,
+  authorityUnitId: string | null | undefined,
+) => Promise<boolean>;
+
+export function resolveAuthorityUnitIds(
+  units: AuthorityPortalReadContextDeps["units"],
+  tenantId: string,
+  authorityUnitId: string | null | undefined,
+): Promise<readonly string[]> {
+  return authorityUnitId ? units.descendantUnitIds(tenantId, authorityUnitId) : Promise.resolve([]);
+}
+
+export function createAuthorityCurrentProcessAccess(
+  tenantId: string,
+  units: AuthorityPortalReadContextDeps["units"],
+  queue: { hasProcessInScope(input: PortalProcessScope): Promise<boolean> },
+): AuthorityCurrentProcessAccess {
+  return async (processId, authorityUnitId) => {
+    const unitIds = await resolveAuthorityUnitIds(units, tenantId, authorityUnitId);
+    return unitIds.length > 0 && queue.hasProcessInScope({ tenantId, unitIds, processId });
+  };
+}
 
 export class AuthorityPortalReadContextResolver {
   private readonly clock: () => number;
@@ -89,9 +113,7 @@ export class AuthorityPortalReadContextResolver {
     }
     // Escopo: SEM unidade ⇒ VAZIO (fail-closed — nunca a organização inteira). Raiz inexistente (ex.: unidade
     // de outro tenant — RLS/FK a tornam invisível) ⇒ descendantUnitIds devolve vazio pelo mesmo motivo.
-    const unitIds = credential.authorityUnitId
-      ? await this.deps.units.descendantUnitIds(this.deps.tenantId, credential.authorityUnitId)
-      : [];
+    const unitIds = await resolveAuthorityUnitIds(this.deps.units, this.deps.tenantId, credential.authorityUnitId);
     return { credentialId: session.credentialId, ip, ua, credKey, unitIds, canUploadPhotos: credential.canUploadPhotos === true };
   }
 

@@ -1,5 +1,4 @@
 import { AlertTriangle, CheckCircle2, ClipboardCheck, Hourglass } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -40,10 +39,6 @@ const FILTER_LABEL: Readonly<Record<LegacyCheckStatus, string>> = {
   promoted: "Do arquivo antigo",
 };
 
-const toolbar: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "var(--space-12)" };
-const muted: CSSProperties = { margin: 0, color: "var(--text-secondary)", fontSize: "var(--text-sm)", lineHeight: 1.45 };
-const detailTitle: CSSProperties = { margin: 0, fontSize: "var(--text-md)", color: "var(--text-strong)" };
-const historyList: CSSProperties = { margin: 0, padding: 0, listStyle: "none", display: "grid", gap: "var(--space-4)", fontSize: "var(--text-sm)", color: "var(--text-primary)" };
 
 /** Quem confere: as duas chaves do servidor (libera e recebe), que recusa sempre o administrador de plataforma. A tela só esconde. */
 export function useCanCheckLegacyBilling(): boolean {
@@ -181,8 +176,8 @@ function ConferenciaPeriodoFila() {
 
   return (
     <div className="page-stack" data-screen="conferencia-periodo">
-      <div style={toolbar}>
-        <p style={{ ...muted, flex: "1 1 320px" }}>Compare o recibo antigo com o ERP e registre até que dia já foi pago. Sem isso, o veículo que veio do sistema antigo não sai do pátio.</p>
+      <div className="conferencia-periodo__barra">
+        <p className="quitacao-nota" style={{ flex: "1 1 320px" }}>Compare o recibo antigo com o ERP e registre até que dia já foi pago. Sem isso, o veículo que veio do sistema antigo não sai do pátio.</p>
         <SearchBar
           value={search}
           onChange={(value) => {
@@ -253,7 +248,7 @@ function ConferenciaPeriodoFila() {
         </div>
       ) : null}
 
-      <Card title="Veículos do sistema antigo" action={rows === "ready" ? <span style={muted}>{plural(data.total, "veículo", "veículos")}</span> : undefined}>
+      <Card title="Veículos do sistema antigo" action={rows === "ready" ? <span className="quitacao-nota">{plural(data.total, "veículo", "veículos")}</span> : undefined}>
         {rows === "loading" ? <Skeleton lines={6} /> : null}
         {rows === "error" ? (
           <StatePanel
@@ -360,11 +355,11 @@ function ConferenciaDetalhe({
         <>
           <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
             <div className="pat-ab-detail-col">
-              <h3 style={detailTitle}>O que o sistema antigo cobrou</h3>
+              <h3 className="conferencia-periodo__subtitulo">O que o sistema antigo cobrou</h3>
               <DetailProp label="Data do pagamento">{describePaidOn(review, "Não consta")}</DetailProp>
               {review.evidence ? (
                 <>
-                  <p style={muted}>{describeEvidence(review.evidence)}</p>
+                  <p className="quitacao-nota">{describeEvidence(review.evidence)}</p>
                   {review.evidence.items.map((item, index) => (
                     <DetailProp key={index} label={item.description}>
                       {item.amount === null ? "sem valor comprovado" : formatMoney(item.amount)}
@@ -372,20 +367,20 @@ function ConferenciaDetalhe({
                   ))}
                 </>
               ) : (
-                <p style={muted}>Os itens do sistema antigo ainda não foram carregados. Confira no recibo antigo.</p>
+                <p className="quitacao-nota">Os itens do sistema antigo ainda não foram carregados. Confira no recibo antigo.</p>
               )}
             </div>
             <div className="pat-ab-detail-col">
-              <h3 style={detailTitle}>O que o ERP vai cobrar</h3>
+              <h3 className="conferencia-periodo__subtitulo">O que o ERP vai cobrar</h3>
               {promoted ? (
-                <p style={muted}>As diárias seguem como estão. Este veículo veio do arquivo antigo e a conferência dele ainda não está liberada.</p>
+                <p className="quitacao-nota">As diárias seguem como estão. Este veículo veio do arquivo antigo e a conferência dele ainda não está liberada.</p>
               ) : row.status === "confirmed" ? (
                 <div style={{ fontSize: "var(--text-sm)" }}>
                   {/* A parada é a do registro atual, não a de uma resposta em edição. */}
                   <EffectSummary effect={review.effect && { ...review.effect, ...review.currentPaidStop }} paidOn={review.paidOn} />
                 </div>
               ) : (
-                <p style={muted}>As diárias estão paradas até a conferência. Nenhum dia se perde: o que faltar é lançado depois.</p>
+                <p className="quitacao-nota">As diárias estão paradas até a conferência. Nenhum dia se perde: o que faltar é lançado depois.</p>
               )}
               {review.charges.map((charge) => (
                 <DetailProp key={charge.id} label={charge.description}>
@@ -397,8 +392,8 @@ function ConferenciaDetalhe({
           </div>
           {review.history.length > 0 ? (
             <div className="pat-ab-detail-col">
-              <h3 style={detailTitle}>Registros</h3>
-              <ul style={historyList}>
+              <h3 className="conferencia-periodo__subtitulo">Registros</h3>
+              <ul className="conferencia-periodo__historico">
                 {review.history.map((record) => (
                   <li key={record.id}>
                     <strong>{describeRecord(record)}</strong>
@@ -413,9 +408,9 @@ function ConferenciaDetalhe({
       ) : null}
       <div className="pat-ab-detail-actions">
         {promoted ? (
-          <span style={muted}>Ainda não dá para registrar a conferência deste veículo. A saída continua bloqueada.</span>
+          <span className="quitacao-nota">Ainda não dá para registrar a conferência deste veículo. A saída continua bloqueada.</span>
         ) : review?.blockedReason ? (
-          <span style={muted}>{legacyBillingErrorMessage(review.blockedReason, 409)}</span>
+          <span className="quitacao-nota">{legacyBillingErrorMessage(review.blockedReason, 409)}</span>
         ) : (
           <button type="button" className="pat-btn pat-btn--primary" onClick={onCheck}>
             {review?.current ? "Corrigir conferência" : "Registrar conferência"}

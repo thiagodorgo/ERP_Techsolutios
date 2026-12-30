@@ -116,7 +116,7 @@ test("T-16b consumar a liberacao fica fechado nos mesmos estados, com a conferen
   for (const [answer, reason] of CLOSED) {
     const server = serve(answer, RELEASE);
     const view = await mount("RELEASE_IN_PROGRESS");
-    const consume = button(view.host, "Consumar liberação");
+    const consume = button(view.host, "Concluir liberação");
     assert.equal(propsOf(consume).disabled, true, String(answer));
     const row = elements(view.host, (el) => el.getAttribute("data-row-key") === "legacy_billed_period")[0];
     assert.ok(row && text(row).includes("Conferência do sistema antigo") && text(row).includes("Pendente"), String(answer));
@@ -127,7 +127,7 @@ test("T-16b consumar a liberacao fica fechado nos mesmos estados, com a conferen
   for (const answer of ["not_applicable", "confirmed"]) {
     serve(answer, RELEASE);
     const view = await mount("RELEASE_IN_PROGRESS");
-    assert.equal(propsOf(button(view.host, "Consumar liberação")).disabled, false, answer);
+    assert.equal(propsOf(button(view.host, "Concluir liberação")).disabled, false, answer);
     assert.equal(text(view.host).includes("Conferência do sistema antigo"), false);
     await view.unmount();
   }

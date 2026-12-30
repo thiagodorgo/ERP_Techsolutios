@@ -69,6 +69,12 @@ const FIELD_OF_BODY: Record<string, string> = {
   tires_state: "tiresState",
   internal_objects: "internalObjects",
   missing_equipment: "missingEquipment",
+  door_count: "doorCount",
+  manufacture_year: "manufactureYear",
+  plate_condition: "plateCondition",
+  fuel_type: "fuelType",
+  fuel_quantity: "fuelQuantity",
+  has_key: "hasKey",
   odometer_km: "odometerKm",
   observations: "observations",
   signer_name: "signerName",
@@ -119,7 +125,12 @@ function createServer(initial?: { inspection?: Json; photos?: string[]; status?:
       for (const [key, value] of Object.entries(changes)) {
         assert.ok(FIELD_OF_BODY[key], `campo fora do contrato do rascunho: ${key}`);
         if (value === null) continue; // o servidor real lê `null` como "não mexer"; só o texto vazio limpa
-        server.inspection[FIELD_OF_BODY[key]!] = value === "" ? null : key === "odometer_km" ? Number(value).toFixed(1) : value;
+        server.inspection[FIELD_OF_BODY[key]!] =
+          value === "" ? null
+          : key === "door_count" || key === "manufacture_year" ? Number(value)
+          : key === "has_key" ? value === "true"
+          : key === "odometer_km" || key === "fuel_quantity" ? Number(String(value).replace(",", ".")).toFixed(1)
+          : value;
       }
       revision += 1;
       return json(200, { data: { ...server.inspection, draftRevision: server.revision() } });
@@ -1047,5 +1058,46 @@ test("T-REC-04h trocar de veículo: a vistoria de A não aparece no dossiê de B
         await page.unmount();
       }
     });
+  }
+});
+
+test("T-FICHA-REC-01 a recepção grava os seis campos com a revisão vigente e oculta o grupo sem a chave", async () => {
+  const server = createServer({ inspection: { ...COMPLETE_DRAFT, fuelType: "Diesel antigo" } });
+  const ordinary = await openDialog();
+  try {
+    assert.doesNotMatch(visible(ordinary.container), /Quantidade de portas/);
+  } finally {
+    await ordinary.unmount();
+  }
+  const view = await openDialog({ context: { ...CONTEXT, permissions: [...PERMISSIONS, "screen:patios:processo:ficha-avaliacao"] } });
+  try {
+    const edits = {
+      door_count: "4", manufacture_year: "2020", plate_condition: "A",
+      fuel_type: "Diesel", fuel_quantity: "12,5", has_key: "false",
+    };
+    assert.equal(valueOf(view.container, "fuel_type"), "Diesel antigo");
+    for (const [key, value] of Object.entries(edits)) await type(view.container, key, value);
+    const revision = server.revision();
+    await blur(view.container, "fuel_quantity");
+    assert.deepEqual(server.puts(), [{ ...edits, expected_draft_revision: revision }]);
+    await fill(view.container, "fuel_type", "");
+    assert.equal(server.inspection?.fuelType, null);
+    const before = server.puts().length;
+    await fill(view.container, "door_count", "100");
+    assert.equal(server.puts().length, before);
+    assert.match(visible(view.container), /Portas: informe um número inteiro de 0 a 99/);
+
+    server.otherSaves({ doorCount: 3, manufactureYear: 2019 });
+    await fill(view.container, "door_count", "2");
+    assert.equal(valueOf(view.container, "door_count"), "2");
+    assert.equal(valueOf(view.container, "manufacture_year"), "2019");
+    assert.match(visible(view.container), /Gravado por outra pessoa: 3/);
+    assert.equal(server.inspection?.doorCount, 3);
+    const conflictRevision = server.revision();
+    await press(view.container, "Salvar de novo");
+    assert.deepEqual(server.puts().at(-1), { door_count: "2", expected_draft_revision: conflictRevision });
+    assert.equal(server.inspection?.doorCount, 2);
+  } finally {
+    await view.unmount();
   }
 });

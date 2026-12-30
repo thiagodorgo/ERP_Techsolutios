@@ -483,6 +483,10 @@ async function prepareV1(ctx: UploadApiContext): Promise<UploadTarget> {
 async function prepareV2(ctx: UploadApiContext): Promise<UploadTarget> {
   const damageId = await createDamage(ctx);
   const listPath = `/api/v1/attachments?entity_type=damage&entity_id=${damageId}`;
+  const { tenantA, adminA } = ctx.seed;
+  const { signAccessToken } = await import("../src/modules/auth/services/jwt.service.js");
+  const token = await signAccessToken({ user_id: adminA.id, tenant_id: tenantA.id, email: adminA.email, roles: ["tenant_admin"] });
+  const attachmentSession = { authorization: `Bearer ${token}` };
   return {
     async upload(bytes, declaredMimeType, fileName, options) {
       const form = new FormData();
@@ -490,11 +494,11 @@ async function prepareV2(ctx: UploadApiContext): Promise<UploadTarget> {
       form.set("entity_id", damageId);
       if (options?.clientActionId) form.set("client_action_id", options.clientActionId);
       form.set("file", new Blob([bytes], { type: declaredMimeType }), fileName);
-      return postForm(ctx, "/api/v1/attachments", form);
+      return postForm(ctx, "/api/v1/attachments", form, attachmentSession);
     },
     uploadUnsynced: unsupportedUnsynced,
     async count() {
-      const list = await requestJson(ctx.baseUrl, listPath, { headers: headers(ctx) });
+      const list = await requestJson(ctx.baseUrl, listPath, { headers: attachmentSession });
       return (list.body?.items ?? []).length as number;
     },
     storedMimeType: (body) => body?.data?.contentType ?? body?.data?.mimeType,
@@ -574,8 +578,8 @@ function unsupportedUnsynced(): Promise<{ status: number; body: any }> {
   throw new Error("uploadUnsynced só existe para V1 (o recibo de sync é exclusivo dessa via).");
 }
 
-async function postForm(ctx: UploadApiContext, routePath: string, form: FormData) {
-  const response = await fetch(`${ctx.baseUrl}${routePath}`, { method: "POST", headers: headers(ctx), body: form });
+async function postForm(ctx: UploadApiContext, routePath: string, form: FormData, requestHeaders = headers(ctx)) {
+  const response = await fetch(`${ctx.baseUrl}${routePath}`, { method: "POST", headers: requestHeaders, body: form });
   const text = await response.text();
   return { status: response.status, body: text ? JSON.parse(text) : null };
 }

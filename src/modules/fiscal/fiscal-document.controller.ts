@@ -161,6 +161,11 @@ export class FiscalDocumentController {
     };
   }
 
+  async listCteForProcess(request: Request) {
+    const [service, actor] = await this.context(request);
+    return { status: 200, data: await service.listCteForProcess(actor, String(request.params.processId)) };
+  }
+
   async listForProcess(request: Request) {
     const [service, actor] = await this.context(request);
     const rows = await service.listForProcess(actor, String(request.params.processId));

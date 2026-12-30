@@ -256,6 +256,21 @@ export class PrismaPresentationRepository implements PresentationRepository {
     };
   }
 
+  async historyWithAuthors(tenantId: string, processId: string, presentationId: string): Promise<PresentationHistory | undefined> {
+    const history = await this.history(tenantId, processId, presentationId);
+    if (!history) return undefined;
+    const authorIds = new Set(history.versions.flatMap(({ recordedBy }) => recordedBy ? [recordedBy] : []));
+    for (const id of [history.presentation.presentedBy, history.presentation.voidedBy, history.notification?.issuedBy]) {
+      if (id) authorIds.add(id);
+    }
+    if (authorIds.size === 0) return history;
+    const authors = await this.client.user.findMany({
+      where: { tenant_id: tenantId, id: { in: [...authorIds] } },
+      select: { id: true, name: true },
+    });
+    return { ...history, authorNames: new Map(authors.map(({ id, name }) => [id, name])) };
+  }
+
   private async listVersions(presentation: ImpoundPresentation): Promise<ImpoundPresentationVersion[]> {
     const rows = await this.client.$queryRaw<VersionRow[]>`
       SELECT id, version, kind, snapshot, previous_version_id, reason, recorded_by, recorded_at
@@ -311,6 +326,7 @@ export class PrismaPresentationRepository implements PresentationRepository {
   async complete(input: CompletePresentationInput): Promise<ImpoundPresentation> {
     if (!await lockProcessTx(this.client, input.tenantId, input.processId)) throw notFound();
     const current = await this.requireOpen(input.tenantId, input.processId, input.presentationId);
+    if (current.version !== input.expectedVersion) throw versionConflict();
     await requireStoredPresentationProofTx(this.client, input.tenantId, input.proofId, {
       entityType: PRESENTATION_PROOF_ENTITY, entityId: input.presentationId,
     });
@@ -320,7 +336,8 @@ export class PrismaPresentationRepository implements PresentationRepository {
           presented_reason = ${input.reason}, closure_proof_id = ${input.proofId}::uuid,
           updated_at = now(), updated_by = ${input.actorId}::uuid
       WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
-        AND id = ${input.presentationId}::uuid AND presented_at IS NULL AND voided_at IS NULL
+        AND id = ${input.presentationId}::uuid AND version = ${input.expectedVersion}
+        AND presented_at IS NULL AND voided_at IS NULL
     `;
     if (count !== 1) throw closed();
     await new PrismaImpoundRepository(this.client).appendEvent({
@@ -411,6 +428,7 @@ export class PrismaPresentationRepository implements PresentationRepository {
   async void(input: VoidPresentationInput): Promise<ImpoundPresentation> {
     if (!await lockProcessTx(this.client, input.tenantId, input.processId)) throw notFound();
     const current = await this.requireOpen(input.tenantId, input.processId, input.presentationId);
+    if (current.version !== input.expectedVersion) throw versionConflict();
     await requireStoredPresentationProofTx(this.client, input.tenantId, input.proofId, {
       entityType: PRESENTATION_PROOF_ENTITY, entityId: input.presentationId,
     });
@@ -420,7 +438,8 @@ export class PrismaPresentationRepository implements PresentationRepository {
           void_reason = ${input.reason}, closure_proof_id = ${input.proofId}::uuid,
           updated_at = now(), updated_by = ${input.actorId}::uuid
       WHERE tenant_id = ${input.tenantId}::uuid AND process_id = ${input.processId}::uuid
-        AND id = ${input.presentationId}::uuid AND presented_at IS NULL AND voided_at IS NULL
+        AND id = ${input.presentationId}::uuid AND version = ${input.expectedVersion}
+        AND presented_at IS NULL AND voided_at IS NULL
     `;
     if (count !== 1) throw closed();
     await new PrismaImpoundRepository(this.client).appendEvent({
@@ -463,7 +482,7 @@ export class RlsPrismaPresentationRepository implements PresentationRepository {
     return withTenantRls(this.prisma, tenantId, tx => new PrismaPresentationRepository(tx).findProofSubject(tenantId, presentationId));
   }
   history(tenantId: string, processId: string, presentationId: string) {
-    return withTenantRls(this.prisma, tenantId, (tx) => new PrismaPresentationRepository(tx).history(tenantId, processId, presentationId));
+    return withTenantRls(this.prisma, tenantId, (tx) => new PrismaPresentationRepository(tx).historyWithAuthors(tenantId, processId, presentationId));
   }
   list(input: PresentationListQuery) { return withTenantRls(this.prisma, input.tenantId, (tx) => new PrismaPresentationRepository(tx).list(input)); }
   findById(tenantId: string, processId: string, presentationId: string) { return withTenantRls(this.prisma, tenantId, (tx) => new PrismaPresentationRepository(tx).findById(tenantId, processId, presentationId)); }

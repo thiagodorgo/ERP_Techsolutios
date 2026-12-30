@@ -7,7 +7,7 @@ import { CategoryDonut } from "../../../../components/charts/CategoryDonut";
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
+import { DetailProp, FilterChip, KpiStatCard, kpiRowClass, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
 import { Alert, Button, Card, Chip, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -55,7 +55,6 @@ const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--te
 const filterFieldStyle: CSSProperties = { minWidth: 260 };
 const amountCellStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 4, fontVariantNumeric: "tabular-nums", fontWeight: 700 };
 // Quatro cartões por linha enquanto o valor em dinheiro couber inteiro; no painel estreito, dois.
-const kpiRowStyle: CSSProperties = { gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))" };
 const chartRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
 const chartStyle: CSSProperties = { flex: "1 1 300px", minWidth: 0 };
 // Painel estreito: só a tabela rola para o lado, sem apagar a coluna de texto (mesmo padrão de Processos e Reboques).
@@ -372,7 +371,7 @@ export function ExtratoProfissionalPage() {
   const windowNote = truncated ? `nos primeiros ${items.length} de ${pagination.total}` : null;
 
   return (
-    <section className="page-stack work-orders-page">
+    <section className="page-stack work-orders-page extrato-profissional">
       <PageHeader
         kicker="Frota"
         title="Extrato do Profissional"
@@ -434,7 +433,7 @@ export function ExtratoProfissionalPage() {
         />
       ) : (
         <>
-          <div className="pat-kpi-row pat-kpi-row--4" style={kpiRowStyle} aria-busy={loading || undefined}>
+          <div className={kpiRowClass(narrow ? 2 : 4)} aria-busy={loading || undefined}>
             {kpiCards.map((card, index) => {
               // "Lançamentos" ligado é a tela sem filtro: publica o estado, sem o selo.
               const marked = card.pressed && index < kpiCards.length - 1;

@@ -1,18 +1,18 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { listCustomersFromApi } from "./customers.service";
 import type { CustomersData, CustomersFilters } from "./customers.types";
 
-export function useCustomers(filters: CustomersFilters) {
+const EMPTY: CustomersData = { items: [], pagination: { limit: 20, offset: 0, total: 0 }, source: "api" };
+
+export function useCustomers(filters: CustomersFilters, enabled = true) {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const [data, setData] = useState<CustomersData>({ items: [], pagination: { limit: 20, offset: 0, total: 0 }, source: "api" });
-  const [loading, setLoading] = useState(false);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
+  const [response, setResponse] = useState<{ key: string; data: CustomersData } | null>(null);
+  const [pending, setPending] = useState<{ key: string; background: boolean } | null>(null);
+  const request = useRef(0);
   const context = useMemo(
     () => ({
       token: session?.accessToken,
@@ -23,33 +23,30 @@ export function useCustomers(filters: CustomersFilters) {
     }),
     [activeContext, session?.accessToken],
   );
-
-  // WS-UI-REFRESH — refresh(background): em segundo plano NÃO mostra o skeleton (mantém o dado atual
-  // visível, sem flicker no auto-refresh); só a 1ª carga / refresh explícito usa `loading`.
+  const key = JSON.stringify([session?.sessionId, session?.user.id, context.tenantId, context.branchId, context.role, context.permissions, filters]);
+  const canLoad = enabled && Boolean(activeContext);
   const refresh = useCallback(async (background = false) => {
-    if (!activeContext) return;
-
-    if (background) setIsRefreshing(true);
-    else setLoading(true);
-    setError(null);
-    const nextData = await listCustomersFromApi(context, filters);
-    setData(nextData);
-    if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");
-    setLoading(false);
-    setIsRefreshing(false);
-  }, [activeContext, context, filters]);
+    if (!canLoad) return;
+    const current = ++request.current;
+    setPending({ key, background });
+    const data = await listCustomersFromApi(context, filters);
+    if (request.current !== current) return;
+    setResponse({ key, data });
+    setPending(null);
+  }, [canLoad, context, filters, key]);
 
   useEffect(() => {
     void refresh();
+    return () => { request.current += 1; };
   }, [refresh]);
 
+  const matching = canLoad && response?.key === key;
+  const data = matching ? response.data : EMPTY;
   return {
-    items: data.items,
-    pagination: data.pagination,
-    source: data.source,
-    loading,
-    isRefreshing,
-    error,
+    ...data,
+    loading: canLoad && (!matching || (pending?.key === key && !pending.background)),
+    isRefreshing: pending?.key === key && pending.background,
+    error: data.fallbackReason ?? null,
     refresh,
   };
 }

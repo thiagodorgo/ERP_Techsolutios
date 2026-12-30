@@ -5,6 +5,23 @@ import type { FinancialReport, FinancialRow, FinancialView } from "./financial-r
 type PrintColumn = { readonly label: string; readonly value: (row: FinancialRow, money: Money) => string; readonly align?: "right" | "center" };
 type Money = (value: string | null, currency: string | null) => string;
 
+/** Formata o decimal do servidor inteiro, inclusive quando o total não informa uma moeda única. */
+export function formatReportMoney(value: string | null | undefined, currency: string | null): string {
+  const decimal = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(value?.trim() ?? "");
+  if (!decimal) return "—";
+  const [, sign, whole, fraction = ""] = decimal;
+  const units = BigInt(whole);
+  const signed = sign ? (units === 0n ? -0 : -units) : units;
+  const formatter = new Intl.NumberFormat("pt-BR", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+    ...(currency && /^[A-Z]{3}$/.test(currency) ? { style: "currency", currency } : {}),
+  });
+  return formatter.formatToParts(signed)
+    .map((part) => part.type === "fraction" ? fraction.padEnd(2, "0") : part.value)
+    .join("");
+}
+
 const civil = (value: string | null): string => (value ? value.slice(0, 10).split("-").reverse().join("/") : "");
 
 const DOCUMENT: PrintColumn = { label: "Documento", value: (row) => row.document ?? "" };

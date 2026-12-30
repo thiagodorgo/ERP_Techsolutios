@@ -288,6 +288,10 @@ export class BranchService {
 
   /** A cerca da escrita para a rota genérica de anexos, que também troca e apaga o logotipo da filial. */
   async assertLogoWritable(actor: BranchActorContext, branchId: string): Promise<void> {
+    await this.assertWritable(actor, branchId);
+  }
+
+  async assertWritable(actor: BranchActorContext, branchId: string): Promise<void> {
     await this.getForWrite(actor, branchId);
   }
 

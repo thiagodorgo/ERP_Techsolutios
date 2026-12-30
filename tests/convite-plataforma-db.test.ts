@@ -21,7 +21,7 @@ let ownPassword: { userId: string; email: string };
 let platformHeaders: Record<string, string>;
 let tenantHeaders: Record<string, string>;
 let actorId: string;
-let sent = 0;
+const deliveredTokens: string[] = [];
 
 const path = (org: string, user: string) => `/api/v1/platform/tenants/${org}/admin-user/${user}/invite`;
 const send = (org: string, user: string, headers = platformHeaders) => requestJson(base, path(org, user), { method: "POST", headers, body: {} });
@@ -66,7 +66,11 @@ before(async () => {
   platformHeaders = { authorization: `Bearer ${platformToken}` };
   tenantHeaders = { authorization: `Bearer ${tenantToken}` };
 
-  const delivery = { isAvailable: () => true, deliverInvitation: async () => { sent++; }, deliverPasswordRecovery: async () => undefined };
+  const delivery = {
+    isAvailable: () => true,
+    deliverInvitation: async ({ token }: { token: string }) => { deliveredTokens.push(token); },
+    deliverPasswordRecovery: async () => undefined,
+  };
   const security = new AccountSecurityService(new PrismaAccountSecurityRepository(h.client), delivery, "segredo-de-teste-com-mais-de-32-caracteres");
   const client = h.client;
   const core = new PrismaCoreSaasService(new PrismaCoreSaasStore(client, new TenantRepository(client), new UserRepository(client), new RoleRepository(client), new UserRoleRepository(client), new AuditLogRepository(client)), client);
@@ -96,16 +100,23 @@ test("-db: reenvio pela plataforma revoga anterior na organizacao do alvo e audi
   assert.equal(afterRows.length, 2);
   assert.ok(afterRows.find((row) => row.id === before[0]!.id)?.revoked_at);
   assert.equal(afterRows.filter((row) => !row.revoked_at && !row.used_at).length, 1);
-  assert.equal(sent, 2);
+  assert.equal(deliveredTokens.length, 2);
   const audit = await h.admin.auditLog.findMany({ where: { tenant_id: tenant, actor_user_id: actorId, action: "auth.invitation.issued" } });
   assert.equal(audit.length, 2);
-  assert.equal(JSON.stringify(audit).includes(pending.email), false);
-  for (const row of afterRows) assert.equal(JSON.stringify(audit).includes(row.token_hash), false);
+  const auditText = JSON.stringify(audit);
+  const responseText = JSON.stringify([first.body, second.body]);
+  assert.equal(auditText.includes(pending.email), false);
+  for (const row of afterRows) assert.equal(auditText.includes(row.token_hash), false);
+  for (const token of deliveredTokens) {
+    assert.ok(token.length > 0, "o convite envia um token");
+    assert.equal(auditText.includes(token), false, "a auditoria não guarda o token entregue");
+    assert.equal(responseText.includes(token), false, "a resposta não devolve o token entregue");
+  }
 });
 
 test("-db: organizacao errada, papel incorreto e senha propria nao gravam", async () => {
   const count = await invitationCount();
-  const beforeSent = sent;
+  const beforeSent = deliveredTokens.length;
   const crossed = await send(other, pending.userId);
   assert.equal(crossed.status, 404, JSON.stringify(crossed.body));
   const notAdmin = await send(tenant, operator.userId);
@@ -114,16 +125,16 @@ test("-db: organizacao errada, papel incorreto e senha propria nao gravam", asyn
   assert.equal(alreadySet.status, 409, JSON.stringify(alreadySet.body));
   assert.equal(alreadySet.body.error.reason, "invitation_not_pending");
   assert.equal(await invitationCount(), count);
-  assert.equal(sent, beforeSent);
+  assert.equal(deliveredTokens.length, beforeSent);
 });
 
 test("-db: plataforma sem permissao e organizacao comum recebem 403 sem gravar", async () => {
   const count = await invitationCount();
-  const beforeSent = sent;
+  const beforeSent = deliveredTokens.length;
   const restricted = await send(tenant, pending.userId, { "x-user-id": actorId, "x-role": "platform_admin", "x-permissions": "platform:tenants:read" });
   assert.equal(restricted.status, 403, JSON.stringify(restricted.body));
   const tenantActor = await send(tenant, pending.userId, tenantHeaders);
   assert.equal(tenantActor.status, 403, JSON.stringify(tenantActor.body));
   assert.equal(await invitationCount(), count);
-  assert.equal(sent, beforeSent);
+  assert.equal(deliveredTokens.length, beforeSent);
 });

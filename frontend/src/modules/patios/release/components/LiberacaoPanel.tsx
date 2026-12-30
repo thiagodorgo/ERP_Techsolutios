@@ -628,7 +628,7 @@ function ProcessReleasePanel({
         ) : null}
 
         {stage === "standard" ? (
-          <p style={subtitle}>Monte o dossiê (quem retira e requisitos), registre a quitação e a autorização da saída; então consuma a liberação.</p>
+          <p style={subtitle}>Confira quem retira, os requisitos, a quitação e a autorização da saída antes de concluir.</p>
         ) : null}
 
         {stage === "completed" ? (
@@ -643,6 +643,7 @@ function ProcessReleasePanel({
               context={context}
               vehicle={[process.vehiclePlate ?? "Sem placa", process.vehicleBrand, process.vehicleModel].filter(Boolean).join(" · ")}
               canRevoke={canRevokeExit}
+              isApprovalAuthor={Boolean(session && release?.authorityApprovedAt && release.authorityApprovedBy === session.user.id)}
               returnProcessId={returnProcessId}
               onChanged={() => {
                 // Revogada, a saída perde o comprovante: a liberação é relida junto com a ficha.
@@ -654,7 +655,7 @@ function ProcessReleasePanel({
         ) : null}
 
         {stage === "for_repair_out" ? (
-          <p style={subtitle}>Veículo em reparo fora do pátio (custódia jurídica ativa). Registre o retorno quando reapresentado.</p>
+          <p style={subtitle}>Veículo fora do pátio para reparo. Acompanhe o prazo de reapresentação.</p>
         ) : null}
 
         {stage === "unavailable" ? (

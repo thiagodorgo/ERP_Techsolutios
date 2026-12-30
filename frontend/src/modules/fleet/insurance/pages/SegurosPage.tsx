@@ -6,9 +6,10 @@ import { Link, useSearchParams } from "react-router-dom";
 import { CategoryDonut } from "../../../../components/charts/CategoryDonut";
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
+import { useDenseListPalette } from "../../../../components/dense-list/useDenseListPalette";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, SearchBar, Select, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -361,8 +362,14 @@ export function SegurosPage() {
   );
 
   // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
-  const tight = useNarrowScreen("(max-width: 800px)");
+  const tight = useNarrowScreen("(max-width: 1024px)");
   const dense = useDenseList<InsurancePolicy>({ items, columns, filter: denseFilter, defaultSort: { key: "vigencia", dir: "asc" } });
+  useDenseListPalette(
+    canRead,
+    dense,
+    policy => [policy.seguradora, policy.numeroApolice].filter(Boolean).join(" · ") || "Seguro",
+    policy => setExpandedId(policy.id),
+  );
 
   const scoped = useMemo(() => scopedFilter(items, { search: dense.search, isActive: dense.status }), [scopedFilter, items, dense.search, dense.status]);
   const totals = useMemo(() => computeInsuranceTotals(scoped, now), [scoped, now]);
@@ -445,7 +452,6 @@ export function SegurosPage() {
       actions={
         canRead ? (
           <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por seguradora, nº da apólice, viatura ou cobertura…" />
             {canCreate ? (
               <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
                 <Plus size={15} aria-hidden /> Nova apólice
@@ -535,6 +541,7 @@ export function SegurosPage() {
         </div>
       ) : null}
 
+      <FilterChip label={dense.search || null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
       <FilterChip label={filterLabel} onClear={() => applyFilter({})} />
 
       <Card
@@ -627,7 +634,7 @@ export function SegurosPage() {
             <DenseTable
               rows={dense.visibleItems}
               keyForRow={(policy) => policy.id}
-              columns={tight ? columns.filter((column) => !["vehicle", "valor"].includes(column.key)) : columns}
+              columns={tight ? columns.filter((column) => !["numeroApolice", "vehicle", "valor"].includes(column.key)) : columns}
               sort={dense.sort}
               onSort={dense.toggleSort}
               cellTitle={cellTitle}

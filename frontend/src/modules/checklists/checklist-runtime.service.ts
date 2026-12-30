@@ -70,9 +70,9 @@ export function updateChecklistRun(
   return updateChecklistRunFromApi(context, runId, input);
 }
 
-export function completeChecklistRun(context: ChecklistApiContext, runId: string): Promise<ChecklistRunDetails> {
+export function completeChecklistRun(context: ChecklistApiContext, runId: string, yardExit?: { readonly observation?: string }): Promise<ChecklistRunDetails> {
   if (isMockMode()) return completeMockChecklistRun(runId);
-  return completeChecklistRunFromApi(context, runId);
+  return completeChecklistRunFromApi(context, runId, yardExit);
 }
 
 export function addMarker(context: ChecklistApiContext, runId: string, input: CreateChecklistMarkerInput): Promise<ChecklistMarker> {

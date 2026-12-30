@@ -147,7 +147,7 @@ async function settledVehicle(tenantId: string): Promise<Settled> {
   const impound = getMemoryImpoundRepositoryForTests();
   const t0 = new Date(Date.now() - 3_600_000);
   const profileId = randomUUID();
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade solicitante",
     unidentifiedReason: "Aguardando vistoria de recepção", completedAt: t0, actorId: undefined,
   });

@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-leg-m03-07-public-payment-db.test.ts",
+  "destination": "postgres",
+  "reason": "Exercita cotação, repetição idempotente e confirmação da rota com dados de duas organizações."
+}

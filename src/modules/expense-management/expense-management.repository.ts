@@ -1,6 +1,7 @@
 import { resolveUsersReach, type UsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import { createHash, randomUUID } from "node:crypto";
-import { ExpenseManagementError, expenseReportBalance } from "./expense-management.types.js";
+import { ExpenseManagementError, expenseReportBalance, FIELD_EXPENSE_ORIGINS } from "./expense-management.types.js";
+import { expenseAmountInWholeCents, sumExpenseItemAmounts } from "./expense-management.validators.js";
 
 import {
   SyncActionAlreadyClaimedError,
@@ -176,10 +177,20 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
 
   async listFuelExpenses(input: ListFuelExpensesInput): Promise<ListResult<FuelExpenseRow>> {
     // O repositório em memória não guarda vínculo de OS com pátio.
-    const items = input.yardId ? [] : [...this.items.values()]
-      .filter((item) => item.tenantId === input.tenantId && item.categoryKey === "fuel")
-      .sort((left, right) => right.spentAt.getTime() - left.spentAt.getTime() || left.id.localeCompare(right.id))
-      .map(({ id, reportId, spentAt, amount, currency }) => ({ id, reportId, spentAt, amount, currency, yardId: null }));
+    const categories: readonly string[] = input.fieldCategories ?? ["fuel"];
+    const dateDirection = input.fieldDateOrder === "asc" ? 1 : -1;
+    const items: FuelExpenseRow[] = input.yardId ? [] : [...this.items.values()]
+      .filter((item) => item.tenantId === input.tenantId && categories.includes(item.categoryKey)
+        && (!input.fieldItemId || input.fieldItemId === item.id)
+        && (!input.fieldMaintenanceOrderId || (item.fleetEffectKind === "maintenance_order" && item.fleetEffectId === input.fieldMaintenanceOrderId))
+        && (!input.fieldCategories || FIELD_EXPENSE_ORIGINS.includes(this.reports.get(item.reportId)?.origin ?? "")))
+      .sort((left, right) => dateDirection * (left.spentAt.getTime() - right.spentAt.getTime()) || left.id.localeCompare(right.id))
+      .map(({ id, reportId, spentAt, amount, currency, categoryKey }) => ({
+        id, reportId, spentAt, amount, currency, yardId: null,
+        category: categoryKey === "maintenance" ? "maintenance" : "fuel",
+        plate: null, employeeName: null, reportStatus: this.reports.get(reportId)?.status ?? "draft",
+        hasReceipt: [...this.expenseReceipts.values()].some((receipt) => receipt.itemId === id && receipt.uploadStatus === "uploaded" && Boolean(receipt.fileKey)),
+      }));
     return paginate(items, input.limit, input.offset);
   }
 
@@ -271,12 +282,15 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
       fuelLiters: input.fuelLiters,
       odometerKm: input.odometerKm,
       damageDescription: input.damageDescription,
+      maintenanceDescription: input.maintenanceDescription,
       createdAt: now,
       updatedAt: now,
     };
 
+    const items = [...report.items, item];
+    const total = expenseAmountInWholeCents(sumExpenseItemAmounts(items), "totalAmount");
+    const updated = this.recalculate({ ...report, items, updatedAt: now }, total);
     this.items.set(item.id, item);
-    const updated = this.recalculate({ ...report, items: [...report.items, item], updatedAt: now });
     this.reports.set(updated.id, { ...updated, items: [] });
 
     return item;
@@ -498,8 +512,7 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
     return this.recalculate({ ...report, items });
   }
 
-  private recalculate(report: ExpenseReport): ExpenseReport {
-    const totalAmount = report.items.reduce((sum, item) => sum + item.amount, 0);
+  private recalculate(report: ExpenseReport, totalAmount = sumExpenseItemAmounts(report.items).toNumber()): ExpenseReport {
     return {
       ...report,
       totalAmount,

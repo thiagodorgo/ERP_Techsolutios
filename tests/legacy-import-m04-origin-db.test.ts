@@ -96,7 +96,8 @@ test("T-61 · de-para exato, revisão imutável, replay de par e retenção de i
     record_class: "historical", period_state: "historical", payload_schema_version: candidate.payloadSchemaVersion,
     integrity_sha256: candidate.integritySha256, payload: { fn_nome: "Outra imagem" },
   } });
-  const retained = await runner.run(conflict);
+  await assert.rejects(runner.run(conflict), /legacy_import_blocking_issues_open/);
+  const retained = await admin.legacyImportBatch.findFirstOrThrow({ where: { ...where, source_snapshot: conflict.sourceSnapshot } });
   assert.equal(m04CheckpointOf(retained.checkpoint)?.retained, 1);
   assert.equal(retained.rows_held, 2n);
   assert.deepEqual(await readMaps(), revisedMaps);
@@ -156,9 +157,10 @@ test("T-61 · de-para exato, revisão imutável, replay de par e retenção de i
             : { ct_banco: "1", ct_cliente_forn: "1" };
           rows.contas = [{ sourceKey: key, row: { ...row, ct_emissao: "2026-01-01" } }];
           const request = input(`${key}-${snapshot}`, "prova");
-          const result = await new LegacyImportBatchRunner(target).run({
+          await assert.rejects(new LegacyImportBatchRunner(target).run({
             ...request, m04Projection: { inventory, rows, manifest: Object.fromEntries(sources.map((table) => [table, rows[table]!.length])) },
-          });
+          }), /legacy_import_blocking_issues_open/);
+          const result = await admin.legacyImportBatch.findFirstOrThrow({ where: { ...where, source_snapshot: request.sourceSnapshot } });
           return m04CheckpointOf(result.checkpoint)!;
         };
         const evidence = async () => {

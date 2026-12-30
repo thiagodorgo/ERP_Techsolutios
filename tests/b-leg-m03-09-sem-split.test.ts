@@ -238,6 +238,27 @@ test("nenhum codigo de producao chama operacao de split no MVP", () => {
   ].sort());
 });
 
+test("T-8 · a porta direta de veículos só envia titular, cobrança e margem autorizados", () => {
+  const direct = path.join(ROOT, "src/modules/impound-payments/vehicle-direct-charge.service.ts");
+  const source = ts.createSourceFile(direct, readFileSync(direct, "utf8"), ts.ScriptTarget.Latest, true);
+  const fees: string[] = [];
+  const accounts: string[] = [];
+  const forbidden: string[] = [];
+  const scan = (node: ts.Node): void => {
+    if (ts.isPropertyAssignment(node)) {
+      const key = node.name.getText(source).replace(/^['"]|['"]$/g, "");
+      if (key === "application_fee_amount") fees.push(node.initializer.getText(source));
+      if (key === "stripeAccount") accounts.push(node.initializer.getText(source));
+      if (key === "transfer_data" || key === "transfer_group" || key === "on_behalf_of") forbidden.push(key);
+    }
+    ts.forEachChild(node, scan);
+  };
+  scan(source);
+  assert.deepEqual(fees, ["attempt.marginCents"]);
+  assert.deepEqual(accounts, ["attempt.accountId", "attempt.accountId"]);
+  assert.deepEqual(forbidden, []);
+});
+
 test("evento pago confirmado sem aplicador fica pendente e nunca aplicado", async () => {
   const input: TrustedImpoundPayment = {
     tenantId: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
@@ -259,7 +280,7 @@ test("evento pago confirmado sem aplicador fica pendente e nunca aplicado", asyn
 
 test("contrato declara conta unica sem split e PAN mascarado por decisao do dono", () => {
   const contract = readFileSync(path.join(ROOT, "API_CONTRACTS.md"), "utf8");
-  const clause = "  - **Repasse no MVP — conta Stripe única, sem split (B-LEG-M03-09b).** A cobrança on-line do pátio entra numa única conta Stripe da organização, sem Stripe Connect e sem divisão no provedor. A parte do pátio, a da gestora e a margem ficam só no livro interno de cada intenção, como registro para conferência; receber no Stripe não é repasse feito. Nenhum estado, campo ou resposta declara dinheiro repassado ou dividido enquanto o repasse externo não existir (bloco futuro).";
+  const clause = "  - **Repasse no MVP — conta Stripe única, sem split (B-LEG-M03-09b).** A cobrança on-line do pátio entra numa única conta Stripe da organização, sem Stripe Connect e sem divisão no provedor. O livro da cobrança sem divisão registra o valor do serviço e a tarifa do provedor, com margem zero. O rateio interno usa o valor do serviço. Receber no Stripe não confirma o repasse. Se uma guia pendente antiga contém margem, a fila comum bloqueia o envio e preserva o livro original. A nova emissão após vencimento usa a regra vigente na data da nova guia.";
   assert.ok(contract.includes(clause), "clausula exata de repasse sem split ausente");
   assert.ok(contract.includes("Decisão do dono (21/12, Q-893-PAN-TEXTO): mascarar e aceitar."));
   assert.ok(!contract.includes("decisão pendente entre *mascarar e aceitar*"));

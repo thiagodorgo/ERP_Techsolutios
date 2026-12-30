@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import test from "node:test";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement } from "./helpers/mini-dom";
@@ -35,6 +36,8 @@ type Reply = { status: number; body: unknown };
 const refusal: Reply = { status: 403, body: { error: { code: "FORBIDDEN", reason: "screen_permission_required", message: "A classified screen permission is required for this operation." } } };
 let answer: (method: string, path: string) => Reply = () => ({ status: 200, body: { data: [], items: [], total: 0 } });
 globalThis.fetch = (async (input: unknown, init?: { method?: string }) => {
+  const menu = fixtureMenuResponse(input, init?.method);
+  if (menu) return menu;
   const { status, body } = answer(init?.method ?? "GET", String(input).replace(/^.*\/api\/v1/, ""));
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }) as typeof fetch;
@@ -61,7 +64,7 @@ async function withShell(path: string, run: (banner: () => string, root: MiniDom
   setPage(path);
   dom.storage.clear();
   const permissions = ["impound:read"];
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["tenant_admin"], permissions } } as typeof mockSession);
+  setStoredAuthSession({ ...mockSession, tenant: { id: "org-exemplo", name: "Organização Exemplo" }, user: { ...mockSession.user, roles: ["tenant_admin"], permissions } } as typeof mockSession);
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-exemplo", tenantName: "Organização Exemplo", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "tenant_admin", permissions, enabledModules: [], scope: "tenant" }));
   const container = dom.doc.createElement("div");
   dom.doc.body.appendChild(container);

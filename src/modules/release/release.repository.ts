@@ -3,13 +3,13 @@ import { randomUUID } from "node:crypto";
 
 import { isActiveRenajud } from "../impound/impound-renajud.js";
 import type { ImpoundRepository, InMemoryImpoundRepository } from "../impound/impound.repository.js";
-import type { ImpoundStatus } from "../impound/impound.types.js";
+import { REPAIR_DAILY_SUSPENSION, type ImpoundStatus } from "../impound/impound.types.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import {
   CUSTODY_DOCUMENT_TYPES,
 } from "../attachments/attachment.types.js";
 import type { CustodyDocumentMutation } from "../attachments/attachment.repository.js";
-import type { Attachment } from "../attachments/attachment.types.js";
+import type { Attachment, CustodyDocumentType } from "../attachments/attachment.types.js";
 import { selectStoredCustodyDocuments } from "./custody-document-proof.js";
 import { approvalProcessNotFound, documentRequired, releaseDocumentTypeFor, secondPersonRequired } from "./release-approval.js";
 import { custodyDocumentRequirementRule } from "./release-document-requirements.js";
@@ -68,7 +68,8 @@ import {
 
 // Deps compostas (release DEPENDE de impound+yard; jamais o contrário). Só os métodos usados — sem acoplar o resto.
 export type ReleaseImpoundDep = Pick<ImpoundRepository, "findProcessById" | "applyTransition" | "appendEvent" | "reenterProcessAtomic">
-  & Partial<Pick<ImpoundRepository, "listLegalRestrictions">>
+  & Partial<Pick<ImpoundRepository, "listLegalRestrictions" | "listEvents">>
+  & Pick<InMemoryImpoundRepository, "openDailySuspension" | "closeDailySuspension">
   & Partial<Pick<InMemoryImpoundRepository, "assertNoOpenYardTransfer">>;
 // B-LEG-M01-06a (E3 espelho): findYardById entra no dep para RE-LER o fuso do pátio na rechecagem do consume.
 // Aditivo ao Pick — todo chamador passa o repo de pátios em memória completo (que implementa findYardById).
@@ -131,7 +132,7 @@ export interface ReleaseRepository {
   // Ω5P PR-10b — SAÍDA p/ reparo (art. 271 §2º). Cria o dossiê FOR_REPAIR (IN_PROGRESS) SEM transicionar (montar).
   startForRepairDossier(input: StartForRepairInput): Promise<ReleaseView>;
   // Ω5P PR-10b — SAÍDA atômica: lock + re-verifica (aprovação+recipient+deadline) + status=RELEASED_FOR_REPAIR
-  // (frozen_at INTACTO — D-Ω5P-REL-07) + STATUS_CHANGE + vacate. Dossiê permanece AUTHORIZED (ativo até o retorno).
+  // Abre o intervalo sem diárias (D-M02-1), registra a saída e libera a vaga. Dossiê permanece AUTHORIZED.
   exitForRepairAtomic(input: ExitForRepairInput): Promise<ReleaseView>;
   // Ω5P PR-10b — RETORNO atômico: lock + status=ACTIVE_CUSTODY (não congela) + STATUS_CHANGE + dossiê→RETURNED.
   returnFromRepairAtomic(input: ReturnFromRepairInput): Promise<ReleaseView>;
@@ -176,6 +177,14 @@ export function resolveCarrierFromRows(rows: readonly CarrierRow[], now: Date, t
   }
   const authorized = !isAuthorizationExpired(selected.authorizedUntil, now, timezone);
   return { registered: true, authorized, denial: authorized ? null : "authorization_expired", vehicleId: selected.id, authorizedUntil: selected.authorizedUntil };
+}
+
+// Começo da ausência que não foi registrada na saída: a saída ou, se veio depois, a última diária já lançada, para nada
+// do que já foi cobrado mudar.
+export function untrackedRepairAbsenceStart(exitAt: Date | undefined, lastDailyAt: Date | undefined, returnedAt: Date): Date | undefined {
+  if (!exitAt) return undefined;
+  const startedAt = lastDailyAt && lastDailyAt > exitAt ? lastDailyAt : exitAt;
+  return startedAt < returnedAt ? startedAt : undefined;
 }
 
 export function assertCarrierAuthorized(carrier: CarrierResolution): void {
@@ -556,7 +565,9 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       ...this.checks[index],
       satisfied: input.satisfied,
       note: input.note ?? this.checks[index].note,
-      attachmentId: input.attachmentId ?? this.checks[index].attachmentId,
+      ...(input.attachmentId !== undefined
+        ? { attachmentId: input.attachmentId, attachmentAutomatic: false }
+        : {}),
       checkedBy: input.actorId,
       checkedAt: input.satisfied ? input.occurredAt : undefined,
       updatedAt: new Date(),
@@ -636,6 +647,23 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       if (undo.tenantId === tenantId && undo.documentId) inUse.add(undo.documentId); // HISTORY_KEEPS_ITS_DOCUMENT
     }
     return inUse;
+  }
+
+  hasRetainedRequirementAttachment(
+    attachment: Attachment,
+    recalculateType?: CustodyDocumentType,
+  ): boolean {
+    const { id, tenantId, entityId } = attachment;
+    const rule = recalculateType && custodyDocumentRequirementRule(recalculateType);
+    const active = rule && rule.mode !== "none" && this.releases.find(
+      (release) => release.tenantId === tenantId && release.processId === entityId && ACTIVE_STATUSES.has(release.status),
+    );
+    return this.checks.some((check) =>
+      check.tenantId === tenantId && check.attachmentId === id &&
+      !(rule && rule.mode !== "none" && active && check.releaseId === active.id &&
+        check.code === rule.requirementCode && check.attachmentAutomatic === true &&
+        (rule.mode === "satisfies" || !check.satisfied)),
+    );
   }
 
   /** O que não serve a outra saída: só o documento de uma autorização de pé. */
@@ -795,8 +823,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
   }
 
   // Ω5P PR-10b — SAÍDA p/ reparo (I5 parcial, art. 271 §2º). RE-VERIFICA (aprovação+recipient+deadline) sob "lock"
-  // single-thread + transiciona ACTIVE_CUSTODY→RELEASED_FOR_REPAIR SEM congelar (setFrozenAt=false — D-Ω5P-REL-07:
-  // a diária SEGUE correndo) + STATUS_CHANGE + vacate. NÃO exige débitos/reconciliação/checklist (diferidos ao §1º).
+  // Transiciona ACTIVE_CUSTODY→RELEASED_FOR_REPAIR e suspende as diárias. A saída não exige quitação.
   async exitForRepairAtomic(input: ExitForRepairInput): Promise<ReleaseView> {
     const index = this.releases.findIndex((item) => item.tenantId === input.tenantId && item.id === input.releaseId);
     if (index < 0) {
@@ -835,7 +862,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
       assertCarrierAuthorized(carrier);
     }
     await this.assertNoActiveAuctionLot(input.tenantId, input.processId);
-    // Transição SEM congelamento (setFrozenAt=false). O dossiê permanece AUTHORIZED (ativo até o retorno).
+    // O dossiê permanece AUTHORIZED. O intervalo de reparo é independente do congelamento da restituição padrão.
     await this.impound.applyTransition({
       tenantId: input.tenantId,
       processId: input.processId,
@@ -850,6 +877,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
         actorId: input.actorId,
       },
     });
+    await this.impound.openDailySuspension(input.tenantId, input.processId, input.occurredAt, REPAIR_DAILY_SUSPENSION);
     const updated: ImpoundRelease = { ...release, updatedBy: input.actorId ?? release.updatedBy, updatedAt: new Date() };
     this.releases[index] = updated;
     await this.vacateProcessSpot(input.tenantId, input.processId, input.actorId);
@@ -880,10 +908,26 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
         actorId: input.actorId,
       },
     });
+    const closed = await this.impound.closeDailySuspension(input.tenantId, input.processId, input.occurredAt, { reason: REPAIR_DAILY_SUSPENSION });
+    if (!closed) await this.recordUntrackedRepairAbsence(input);
     const returned: ImpoundRelease = { ...release, status: "RETURNED", updatedBy: input.actorId ?? release.updatedBy, updatedAt: new Date() };
     this.releases[index] = returned;
     await this.closePresentationForReturn?.({ tenantId: input.tenantId, releaseId: input.releaseId, presentedAt: input.occurredAt, actorId: input.actorId });
     return { release: returned, checks: this.checksFor(input.tenantId, release.id) };
+  }
+
+  // Espelha o Prisma: a saída sem intervalo registrado ganha o seu na volta.
+  private async recordUntrackedRepairAbsence(input: ReturnFromRepairInput): Promise<void> {
+    const { tenantId, processId } = input;
+    const exit = (await this.impound.listEvents?.(tenantId, processId) ?? [])
+      .filter(({ type, payload }) => type === "STATUS_CHANGE" && (payload as { to?: unknown }).to === "RELEASED_FOR_REPAIR").at(-1);
+    const { getMemoryChargeRepositoryForTests } = await import("../charging/charge.service.js");
+    const lastDaily = (await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId }))
+      .filter(({ kind }) => kind === "DAILY").sort((a, b) => +a.createdAt - +b.createdAt).at(-1);
+    const startedAt = untrackedRepairAbsenceStart(exit?.occurredAt, lastDaily?.createdAt, input.occurredAt);
+    if (!startedAt) return;
+    await this.impound.openDailySuspension(tenantId, processId, startedAt, REPAIR_DAILY_SUSPENSION);
+    await this.impound.closeDailySuspension(tenantId, processId, input.occurredAt, { reason: REPAIR_DAILY_SUSPENSION });
   }
 
   async revertReleaseAtomic(input: RevertReleaseInput): Promise<ReleaseView> {
@@ -1166,6 +1210,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     if (index < 0) return;
     const current = this.checks[index];
     if (rule.mode === "evidence" && current.satisfied) return;
+    if (current.attachmentId && current.attachmentAutomatic !== true) return;
     const activeDocument = mutation.activeDocument;
     this.checks[index] = {
       ...current,
@@ -1177,6 +1222,7 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
           }
         : {}),
       attachmentId: activeDocument?.id,
+      attachmentAutomatic: activeDocument ? true : undefined,
       updatedAt: new Date(),
     };
   }

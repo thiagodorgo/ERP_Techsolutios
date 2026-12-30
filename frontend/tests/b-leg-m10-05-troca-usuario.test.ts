@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
 import { propsOf } from "./helpers/mini-dom";
-import { act, all, assertSemErroNoConsole, calls, h, montar, recusa, servidor, settle, type Call } from "./helpers/pagina-viva";
+import { act, assertSemErroNoConsole, calls, h, montar, recusa, servidor, settle, type Call } from "./helpers/pagina-viva";
 
 // B-LEG-M10-05 — a sessão é a mesma em todas as abas: outra pessoa da MESMA organização entra e a tela aberta não pode
 // continuar com o que era de quem saiu. Renovar o acesso da mesma pessoa não recomeça nada (o texto digitado fica).
@@ -72,21 +72,20 @@ test("T-05-U3 Liberações: entra outra pessoa e a leitura nova falha; nada de q
     if (falha) return recusa(500);
     if (call.path === "/yards") return pagina([{ id: "yard-1", name: "Pátio Central", active: true }], 1, call);
     if (call.path === "/impound-processes") {
-      return call.query.get("status") === "RELEASE_IN_PROGRESS" ? pagina(call.query.get("offset") === "0" || !call.query.get("offset") ? [processo("abc1d23"), processo("xyz9k87")] : [], 137, call) : pagina([], 0, call);
+      const resposta = pagina([processo("abc1d23"), processo("xyz9k87")], 137, call);
+      return { body: { ...resposta.body, queueTotals: [{ status: "RELEASE_IN_PROGRESS", total: 137, withRestriction: 0, byYard: [{ yardId: "yard-1", count: 137 }], byAuthority: [{ originAuthority: "Departamento de Trânsito", count: 137 }] }] } };
     }
     return null;
   });
   const tela = await montar({
-    page: () => h(RecordBoundary, null, h(LiberacoesPage)), route: "/patios/liberacoes",
+    page: () => h(RecordBoundary, null, h(LiberacoesPage)), route: "/patios/liberacoes", url: "/patios/liberacoes?q=ABC1",
     permissions: ["impound:read", "impound:release"],
   });
-  const comTexto = () => all(tela.main(), (el) => el.localName === "input" && propsOf(el).value === "ABC1");
   assert.match(tela.text(), /ABC1D23/, "a fila de quem saiu estava na tela");
   assert.match(tela.text(), /137/, "e o total também");
   await tela.press(tela.kpi("Liberação em andamento"), "filtro pelo cartão");
   assert.ok(tela.byLabel("Limpar filtro"), "o filtro de quem saiu estava ligado");
-  await tela.change(all(tela.main(), (el) => /Buscar por placa/.test(String(propsOf(el).placeholder ?? "")))[0], { value: "ABC1" });
-  assert.equal(comTexto().length, 1, "e a busca também");
+  assert.ok(tela.byLabel("Limpar busca"), "e a busca também");
 
   falha = true;
   const antes = calls.length;
@@ -95,7 +94,7 @@ test("T-05-U3 Liberações: entra outra pessoa e a leitura nova falha; nada de q
   assert.doesNotMatch(tela.text(), /ABC1D23|XYZ9K87|137/, "nem linha nem número de quem saiu");
   assert.equal(tela.rows().length, 0);
   assert.equal(tela.byLabel("Limpar filtro"), undefined, "nem o filtro");
-  assert.equal(comTexto().length, 0, "nem a busca");
+  assert.equal(tela.byLabel("Limpar busca"), undefined, "nem a busca");
   assert.equal(tela.address(), "/patios/liberacoes", "nem no endereço");
   assert.ok(calls.slice(antes).every((call) => !call.url.includes("ABC1")), "nem no pedido");
   assert.match(tela.text(), /Não foi possível carregar as liberações/, "a falha é dita");

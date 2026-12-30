@@ -33,6 +33,9 @@ const { renderToStaticMarkup } = await import("react-dom/server");
 const { createRoot } = await import("react-dom/client");
 const { LegacyArchiveDetail } = await import("../src/modules/legacy-archive/components/LegacyArchiveDetail");
 const { LegacyHoldsTable } = await import("../src/modules/legacy-archive/components/LegacyHoldsTable");
+const { MemoryRouter } = await import("react-router-dom");
+const { LegacyArchivePage } = await import("../src/modules/legacy-archive/pages/LegacyArchivePage");
+const { findPaletteItems } = await import("../src/components/command-palette/sources");
 const { LegacyHoldsPage } = await import("../src/modules/legacy-archive/pages/LegacyHoldsPage");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
@@ -61,7 +64,7 @@ function issue(over: Partial<LegacyImportIssue> = {}): LegacyImportIssue {
 
 function holdsHtml(expandedId: string | null, canResolve: boolean, issues: readonly LegacyImportIssue[] = [issue()]): string {
   return renderToStaticMarkup(
-    <LegacyHoldsTable issues={issues} expandedId={expandedId} onToggle={() => undefined} canResolve={() => canResolve} onDecide={() => undefined} />,
+    <LegacyHoldsTable issues={issues} expandedId={expandedId} onToggle={() => undefined} canResolve={() => canResolve} canComplete={() => false} onDecide={() => undefined} onComplete={() => undefined} />,
   );
 }
 
@@ -230,6 +233,18 @@ function summaryFor(issueCode: string | null) {
   return { total, byCode, unidentifiedVehicles: 4, lastLoad: summaryMode === "sem-carga" ? null : LAST_LOAD };
 }
 
+let newlyImportedLog: LegacyArchiveRecord | null = null;
+const archiveLogs: readonly LegacyArchiveRecord[] = Array.from({ length: 26 }, (_, index) => ({
+  id: "acesso-" + index,
+  sourceTable: "log",
+  recordClass: "historical",
+  periodState: "closed",
+  businessDate: "2026-11-01T12:00:00.000Z",
+  payloadSchemaVersion: "log@1",
+  payload: { lg_hist: index === 25 ? "Conferência da segunda página" : "Consulta de rotina" },
+  importedAt: "2026-11-01T12:00:00.000Z",
+}));
+
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input);
   calls.push({ method: init?.method ?? "GET", url });
@@ -240,6 +255,20 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     // O servidor só inclui `summary` para ator de alcance organizacional (service.listWithSummary); sem ele, a chave
     // nem vem na resposta — é o caso "sem-resumo".
     return json(200, summaryMode === "sem-resumo" ? { data: rows } : { data: rows, summary: summaryFor(issueCode) });
+  }
+  if (url.includes("/legacy-archive/records?")) {
+    const params = new URL(url, "http://servidor").searchParams;
+    assert.equal(params.get("screen"), "access_log");
+    assert.equal(params.get("source_table"), "log");
+    const term = params.get("q");
+    const records = newlyImportedLog ? [newlyImportedLog, ...archiveLogs] : archiveLogs;
+    const matches = records.filter((record) => !term || String(record.payload.lg_hist).includes(term));
+    const offset = Number(params.get("cursor") ?? 0);
+    const limit = Number(params.get("limit"));
+    return json(200, {
+      data: matches.slice(offset, offset + limit),
+      meta: { total: matches.length, next_cursor: matches.length > offset + limit ? String(offset + limit) : null },
+    });
   }
   if (url.includes("/legacy-archive/records/")) {
     const recordId = decodeURIComponent(url.split("/legacy-archive/records/")[1]!.split("?")[0]!);
@@ -268,7 +297,7 @@ const FULL_PERMISSIONS = ["legacy_import:read", "legacy_import:read_holds", "leg
 
 type Mounted = { readonly container: MiniDomElement; readonly html: () => string; readonly unmount: () => Promise<void> };
 
-async function mountPage(permissions: readonly string[] = FULL_PERMISSIONS, backendRoles = ["tenant_admin"]): Promise<Mounted> {
+async function mountPage(permissions: readonly string[] = FULL_PERMISSIONS, backendRoles = ["tenant_admin"], page: React.ReactNode = h(LegacyHoldsPage)): Promise<Mounted> {
   dom.storage.clear();
   dom.intervals.length = 0;
   calls.length = 0;
@@ -291,7 +320,7 @@ async function mountPage(permissions: readonly string[] = FULL_PERMISSIONS, back
   dom.doc.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
   await act(async () => {
-    root.render(h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(LegacyHoldsPage)))) as never);
+    root.render(h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, page))) as never);
   });
   await settle();
   return {
@@ -318,6 +347,68 @@ async function click(root: MiniDomElement, tag: string, needle: string): Promise
   });
   await settle();
   return target;
+}
+
+test("Acervo: a busca lateral encontra acesso da segunda página e aplica o termo à lista e ao total", async () => {
+  const app = await mountPage([...FULL_PERMISSIONS, "legacy_archive:read_access_log"], ["tenant_admin"],
+    <MemoryRouter><LegacyArchivePage fixedScreen="access_log" /></MemoryRouter>);
+  try {
+    assert.match(app.html(), /1–25 de 26/);
+    assert.doesNotMatch(app.html(), /data-row-key="acesso-25"/);
+    const term = "Conferência da segunda página";
+    const results = await findPaletteItems(term);
+    assert.deepEqual(results.map(({ id }) => id), ["acesso-25"]);
+    await act(async () => results[0]!.open());
+    await settle();
+    const rows = elements(app.container, (el) => el.hasAttribute("data-row-key"));
+    assert.deepEqual(rows.map((row) => row.getAttribute("data-row-key")), ["acesso-25"]);
+    assert.equal(rows[0]?.getAttribute("aria-expanded"), "true");
+    assert.match(app.html(), /1–1 de 1/);
+    const queries = calls.filter(({ url }) => url.includes("/legacy-archive/records?"))
+      .map(({ url }) => new URL(url, "http://servidor").searchParams);
+    assert.deepEqual(queries.map((params) => params.get("q")), [null, term, term]);
+    assert.ok(queries.every((params) => !params.has("cursor")));
+    await click(app.container, "button", "Limpar busca");
+    assert.match(app.html(), /1–25 de 26/);
+  } finally {
+    await app.unmount();
+  }
+});
+
+test("Acervo: repetir o termo abre o registro recém-importado na primeira página filtrada", async () => {
+  const app = await mountPage([...FULL_PERMISSIONS, "legacy_archive:read_access_log"], ["tenant_admin"],
+    <MemoryRouter><LegacyArchivePage fixedScreen="access_log" /></MemoryRouter>);
+  try {
+    const term = "Conferência da segunda página";
+    const initial = (await findPaletteItems(term)).find(({ id }) => id === "acesso-25");
+    assert.ok(initial);
+    await act(async () => initial.open());
+    await settle();
+    assert.match(app.html(), /1–1 de 1/);
+
+    newlyImportedLog = { ...archiveLogs[25]!, id: "acesso-importado", businessDate: "2026-11-02T12:00:00.000Z" };
+    const result = (await findPaletteItems(term)).find(({ id }) => id === "acesso-importado");
+    assert.ok(result, "a busca do servidor já encontrou o registro importado");
+    await act(async () => result.open());
+    await settle();
+
+    const opened = elements(app.container, (row) => row.getAttribute("aria-expanded") === "true" && row.hasAttribute("data-row-key"));
+    assert.deepEqual(opened.map((row) => row.getAttribute("data-row-key")), ["acesso-importado"]);
+    assert.match(app.html(), /1–2 de 2/);
+  } finally {
+    newlyImportedLog = null;
+    await app.unmount();
+  }
+});
+
+/** Os motivos e os números da última carga ficam no painel que o botão "Filtrar" abre. */
+const reasonSelect = (root: MiniDomElement) =>
+  elements(root, (el) => el.localName === "label" && text(el).trim().startsWith("Motivo")).flatMap((label) => elements(label, (el) => el.localName === "select"))[0];
+async function pickReason(root: MiniDomElement, value: string) {
+  const select = reasonSelect(root);
+  assert.ok(select, "o filtro de motivo não está na tela");
+  await act(async () => (propsOf(select).onChange as (event: unknown) => void)({ target: { value } }));
+  await settle();
 }
 
 test("M05-05 F4: acoes E02 seguem a permissao de conciliacao da sessao", async () => {
@@ -348,36 +439,36 @@ test("area de espera: contagem por motivo e rotulo de excluido", async () => {
   summaryMode = "completo";
   const page = await mountPage();
   try {
+    await click(page.container, "button", "Filtrar");
     const html = page.html();
-    // (1) contagem por motivo: os cartões mostram os totais do summary (7/2/1/1), nunca a contagem das linhas (1/1/1/1).
+    // (1) contagem por motivo: as opções mostram os totais do summary (7/2/1/1), nunca a contagem das linhas (1/1/1/1).
     assert.match(html, /Data impossível/);
     assert.match(html, /Valor sem explicação/);
     assert.match(html, /Pessoa sem nome/);
-    assert.ok(html.includes(">7<"), `a contagem 7 do summary não apareceu nos cartões: ${html.slice(0, 400)}`);
-    assert.ok(html.includes(">2<"), "a contagem 2 do summary não apareceu nos cartões");
+    assert.ok(text(reasonSelect(page.container)!).includes("Data impossível (7)"), "a contagem 7 do summary não apareceu nas opções");
+    assert.ok(text(reasonSelect(page.container)!).includes("(2)"), "a contagem 2 do summary não apareceu nas opções");
     // (2) motivo em português e motivo desconhecido sem código: o código sem rótulo cai em "Outra ocorrência".
     assert.match(html, /Outra ocorrência/);
-    assert.doesNotMatch(html, /CODIGO_NOVO_SEM_ROTULO/);
-    assert.doesNotMatch(html, /MONEY_UNEXPLAINED|DATE_IMPOSSIBLE|PESSOA_SEM_NOME/);
+    assert.doesNotMatch(text(page.container), /CODIGO_NOVO_SEM_ROTULO/);
+    assert.doesNotMatch(text(page.container), /MONEY_UNEXPLAINED|DATE_IMPOSSIBLE|PESSOA_SEM_NOME/);
     assert.doesNotMatch(html, /motivo_livre_nao_catalogado|data_saida_invalida/);
     // (3) números da última carga, todos do summary.
     assert.match(html, /1234/);
     assert.match(html, /3707/);
     assert.match(html, /346/);
 
-    // (4) bloco filtra NO SERVIDOR: o clique no cartão refaz a lista com issue_code na query.
-    await click(page.container, "button", "Data impossível");
+    // (4) o motivo filtra NO SERVIDOR: a escolha refaz a lista com issue_code na query.
+    await pickReason(page.container, "DATE_IMPOSSIBLE");
     const filtered = calls.filter((call) => call.url.includes("issue_code=DATE_IMPOSSIBLE"));
-    assert.ok(filtered.length > 0, `o clique no cartão não filtrou no servidor: ${calls.map((call) => call.url).join(" | ")}`);
+    assert.ok(filtered.length > 0, `a escolha do motivo não filtrou no servidor: ${calls.map((call) => call.url).join(" | ")}`);
     const filteredHtml = page.html();
     const filteredRows = elements(page.container, (el) => el.localName === "tr" && el.hasAttribute("aria-expanded"));
     assert.equal(filteredRows.length, 1, `a lista filtrada não ficou só com o motivo escolhido: ${filteredRows.length} linhas`);
-    assert.doesNotMatch(filteredHtml, /Valor sem explicação/); // o cartão e a linha de outro motivo saíram
-    const pressed = byText(page.container, "button", "Data impossível").filter((el) => el.getAttribute("aria-pressed") === "true");
-    assert.equal(pressed.length, 1, "o cartão ativo não marca aria-pressed");
+    assert.doesNotMatch(filteredHtml, /Valor sem explicação/); // a opção e a linha de outro motivo saíram
+    assert.equal(byText(page.container, "button", "Filtrar (1)").length, 1, "o botão não mostra que há filtro ativo");
 
-    // (5) o segundo clique no cartão ativo limpa o filtro e a lista volta.
-    await click(page.container, "button", "Data impossível");
+    // (5) "Todos" limpa o filtro e a lista volta.
+    await pickReason(page.container, "");
     const urls = calls.map((call) => call.url);
     assert.ok(urls[urls.length - 1]!.includes("/legacy-import/issues"), "a limpeza do filtro não voltou ao servidor");
     assert.ok(!urls[urls.length - 1]!.includes("issue_code="), "a limpeza do filtro ainda levou issue_code");
@@ -427,10 +518,7 @@ test("T-15: sem o summary do servidor, a tela não inventa cartões nem números
     // A lista continua honesta (as linhas existem), mas nenhum total aparece: o ator com recorte não recebe summary.
     assert.match(html, /Valor sem explicação/);
     assert.doesNotMatch(html, /1234|3707|346/);
-    // Os cartões de situação (contados da lista inteira) também têm aria-pressed: aqui só valem os de motivo.
-    const cardButtons = elements(page.container, (el) => el.getAttribute("aria-label") === "Pendências por motivo")
-      .flatMap((group) => elements(group, (el) => el.localName === "button" && el.hasAttribute("aria-pressed")));
-    assert.equal(cardButtons.length, 0, "sem summary não há cartões de motivo");
+    assert.equal(byText(page.container, "button", "Filtrar").length, 0, "sem summary não há filtro de motivo");
   } finally {
     await page.unmount();
   }
@@ -440,14 +528,12 @@ test("T-15: lastLoad nulo aparece indisponível, sem número fabricado", async (
   summaryMode = "sem-carga";
   const page = await mountPage();
   try {
+    await click(page.container, "button", "Filtrar");
     const html = page.html();
-    // Os cartões de motivo seguem (byCode existe), mas os números da última carga não: lastLoad null = indisponível.
-    // Os cartões de situação (contados da lista inteira) também têm aria-pressed: aqui só valem os de motivo.
-    const cardButtons = elements(page.container, (el) => el.getAttribute("aria-label") === "Pendências por motivo")
-      .flatMap((group) => elements(group, (el) => el.localName === "button" && el.hasAttribute("aria-pressed")));
-    assert.equal(cardButtons.length, 4, `os cartões de motivo não renderizam com o byCode: ${cardButtons.length}`);
+    // Os motivos seguem (byCode existe), mas os números da última carga não: lastLoad null = indisponível.
+    assert.equal(elements(reasonSelect(page.container)!, (el) => el.localName === "option").length, 5, "quatro motivos e a opção Todos");
     assert.doesNotMatch(html, /1234|3707|346/);
-    assert.match(html, /[Ii]ndisponível|—/);
+    assert.match(html, /Em processo<\/dt><dd[^>]*>—/);
   } finally {
     await page.unmount();
   }

@@ -190,6 +190,20 @@ test("T-F2c-05: a soma dos itens é o total do servidor; livro que não fecha é
   assert.equal(returned, undefined);
 });
 
+test("T-G02-termo: desconto histórico de uma diária não reduz a outra no termo novo", () => {
+  const first = line({ kind: "DAILY", serviceCatalogId: CAT_DAILY, unitAmount: "50.00" });
+  const second = line({ kind: "DAILY", serviceCatalogId: CAT_DAILY, unitAmount: "50.00" });
+  const discount = line({ kind: "ADJUSTMENT", adjustmentOfChargeId: first.id, unitAmount: "60.00", totalAmount: "-60.00" });
+  const term = buildChargeTermItems(input([first, second, discount]));
+  assert.equal(term.total, "50.00");
+  assert.deepEqual(term.items.map(({ quantity, total }) => [quantity, total]), [["1.00", "50.00"]]);
+  assert.equal(discount.totalAmount, "-60.00");
+
+  const settled = { ...first, settledAt: at(40) };
+  const historical = buildChargeTermItems(input([settled, second, discount]));
+  assert.equal(historical.total, "40.00", "o desconto que compôs pagamento anterior permanece no retrato");
+});
+
 test("T-F2c-06: observação dos itens, unida por ' / ', na ordem das linhas e depois por data", () => {
   const lines = baseLedger();
   const [removal, day1, , day3, km] = lines as [ProcessCharge, ProcessCharge, ProcessCharge, ProcessCharge, ProcessCharge, ProcessCharge];

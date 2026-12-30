@@ -76,6 +76,9 @@ if (!connectionString) {
       await client.query("INSERT INTO users(tenant_id,id) VALUES ($1,$2)", [tenantId, authorId]);
       await client.query("INSERT INTO process_charge_comments(tenant_id,process_id,author_user_id,body) VALUES ($1,$2,$3,'original')", [tenantId, processId, authorId]);
       await assert.rejects(client.query("UPDATE process_charge_comments SET body = 'edited'"), { code: "23514" });
+      await client.query("ROLLBACK");
+      const rolledBack = await client.query<{ fn: string | null }>("SELECT to_regprocedure($1)::text AS fn", [`${schema}.block_process_charge_comment_mutation()`]);
+      assert.deepEqual(rolledBack.rows, [{ fn: null }]);
     } finally {
       await client.query("ROLLBACK");
       await client.end();

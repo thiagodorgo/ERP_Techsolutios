@@ -1,3 +1,4 @@
+import { summarizeOpenCharges } from "../charging/charge.repository.js";
 import { parseCsv } from "../../infra/csv.js";
 import { formatCents, parseCents } from "../reports/billing/billing.money.js";
 import { randomUUID } from "node:crypto";
@@ -1317,7 +1318,7 @@ export class AuctionService {
       if (error instanceof AuctionError && error.reason === "process_not_found") throw auctionLotNotFound();
       throw error;
     });
-    if (lot.withdrawnAt) {
+    if (lot.withdrawnAt || lot.closedAt) {
       throw new AuctionError(409, "AUCTION_CONFLICT", "lot_already_withdrawn", "This lot was already withdrawn.");
     }
     // Venda efetiva: SOLD sem NO_PAYMENT superador → 409
@@ -1835,6 +1836,14 @@ export type AuctionEventBalancePagePort = (
   actor: AuctionActorContext, processIds: readonly string[], asOf: string, now: Date,
 ) => Promise<ReadonlyMap<string, Awaited<ReturnType<AuctionEventBalanceSnapshotPort>> | "as_of_in_past">>;
 
+function eventDateInPast(): AuctionError {
+  return new AuctionError(409, "AUCTION_CONFLICT", AUCTION_ELIGIBILITY_REASONS.eventDateInPast, "Auction event date is in the past.");
+}
+
+function candidateAuctionDateIsPast(auctionOn: string, now: Date, candidate?: AuctionEligibilityCandidateData): boolean {
+  return auctionDateIsPast(auctionOn, now, candidate?.timezone ?? "America/Sao_Paulo");
+}
+
 export class AuctionEventService {
   constructor(
     private readonly repository: AuctionEventRepository,
@@ -1973,9 +1982,6 @@ export class AuctionEventService {
     }
     const now = new Date();
     const auctionOn = event.auctionOn.toISOString().slice(0, 10);
-    if (auctionDateIsPast(auctionOn, now, "America/Sao_Paulo")) {
-      throw new AuctionError(409, "AUCTION_CONFLICT", AUCTION_ELIGIBILITY_REASONS.eventDateInPast, "Auction event date is in the past.");
-    }
     return { mode, scope, event, now, auctionOn, candidatesPort: this.eligibilityCandidates, balancePort: this.balanceSnapshot };
   }
 
@@ -1986,6 +1992,13 @@ export class AuctionEventService {
     projections?: Awaited<ReturnType<AuctionEventBalancePagePort>>,
   ) {
     const { mode, event, now, auctionOn, balancePort } = context;
+    if (candidateAuctionDateIsPast(auctionOn, now, c)) {
+      const canProject = actor.permissions.includes("charging:project");
+      return {
+        reasons: [AUCTION_ELIGIBILITY_REASONS.eventDateInPast], eligible_from: undefined,
+        ...(canProject ? {} : { balance_restricted: true as const }),
+      };
+    }
     const activeEventId = c.eventLots
       ? c.eventLots.activeEventId
       : (await this.repository.findActiveLotForProcess(actor.tenantId, c.processId))?.eventId;
@@ -2050,13 +2063,19 @@ export class AuctionEventService {
       ?? [await candidatesPort(actor.tenantId, scope, selection)];
     const items: EligibleProcessItem[] = [];
     let total = 0;
+    let hasCandidate = false;
+    let hasCurrentYardDate = false;
 
     // A situação inclui a regra tarifária. Conte apenas as linhas que passam por ela, página a página.
     for await (const page of pages) {
       const visible = page.filter((candidate) => canAccessAuctionLotProcess(scope, candidate) // segrecorte:F05b:listEligible predicate
         && (query.plate === undefined || candidate.plate?.toUpperCase() === query.plate.toUpperCase())
         && (query.process_id === undefined || candidate.processId === query.process_id));
-      const projections = await this.balancePage?.(actor, visible.map((candidate) => candidate.processId), context.auctionOn, now);
+      const current = visible.filter((candidate) => !candidateAuctionDateIsPast(context.auctionOn, now, candidate));
+      hasCandidate ||= visible.length > 0;
+      hasCurrentYardDate ||= current.length > 0;
+      const projections = current.length === 0 ? undefined
+        : await this.balancePage?.(actor, current.map((candidate) => candidate.processId), context.auctionOn, now);
       for (const c of visible) {
         const { reasons, eligible_from, ...balanceFields } = await this.readEligibleCandidate(actor, c, context, projections);
         const eligible = reasons.length === 0;
@@ -2079,6 +2098,9 @@ export class AuctionEventService {
         });
       }
     }
+    if (hasCandidate ? !hasCurrentYardDate : candidateAuctionDateIsPast(context.auctionOn, now)) {
+      throw eventDateInPast();
+    }
     return { items, total, offset, limit };
   }
 
@@ -2099,6 +2121,9 @@ export class AuctionEventService {
       return candidate;
     });
 
+    if (selected.every((candidate) => candidateAuctionDateIsPast(context.auctionOn, context.now, candidate))) {
+      throw eventDateInPast();
+    }
     const rejected: AuctionLotRejection[] = [];
     let totalCents = 0n;
     let complete = true;
@@ -2149,9 +2174,6 @@ export class AuctionEventService {
     }
     const auctionOnStr = event.auctionOn.toISOString().slice(0, 10);
     const now = new Date();
-    if (auctionDateIsPast(auctionOnStr, now, "America/Sao_Paulo")) {
-      throw new AuctionError(409, "AUCTION_CONFLICT", AUCTION_ELIGIBILITY_REASONS.eventDateInPast, "Auction event date is in the past.");
-    }
     const processIds = readLotSelection(body);
 
     if (!this.eligibilityCandidates) {
@@ -2171,9 +2193,16 @@ export class AuctionEventService {
       }
     }
 
+    if (processIds.every((pid) => candidateAuctionDateIsPast(auctionOnStr, now, candidatesById.get(pid)))) {
+      throw eventDateInPast();
+    }
     const newProcessIds: string[] = [];
     const rejected: AuctionLotRejection[] = [];
     for (const pid of processIds) {
+      if (candidateAuctionDateIsPast(auctionOnStr, now, candidatesById.get(pid))) {
+        rejected.push({ process_id: pid, reasons: [AUCTION_ELIGIBILITY_REASONS.eventDateInPast] });
+        continue;
+      }
       const activeLot = await this.repository.findActiveLotForProcess(actor.tenantId, pid);
       if (activeLot?.eventId === event.id) continue;
       const candidate = candidatesById.get(pid);
@@ -2226,8 +2255,8 @@ export class AuctionEventService {
 
 const memoryDebtsSettled: AuctionDebtsSettledPort = async (tenantId, processId) => {
   const charges = await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId });
-  const exigible = charges.filter((charge) => charge.kind !== "ADJUSTMENT");
-  return exigible.length > 0 && exigible.every((charge) => charge.settledAt !== undefined);
+  const { exigibleCount, openCount } = summarizeOpenCharges(charges);
+  return exigibleCount > 0 && openCount === 0;
 };
 
 const memoryEventRepository = new InMemoryAuctionEventRepository(

@@ -16,6 +16,7 @@ import { LegacyImportInProgressError, LegacyImportLeaseLostError } from "./legac
 import type { LegacyImportRunInput } from "./legacy-import-run-input.js";
 import type { LegacyImportRunOperation } from "./legacy-import-run.routes.js";
 import { LegacyImportService } from "./legacy-import.service.js";
+import { canCompleteLegacyCriteria } from "./legacy-import-yard-completion-prisma.js";
 import { LegacyImportError, type LegacyImportRepository } from "./legacy-import.types.js";
 import { projectLegacyImportYardInput } from "./legacy-import-yard-input.js";
 import { legacyImportYardRelation } from "./legacy-import-yard-selection.js";
@@ -46,7 +47,7 @@ export function createLegacyImportRunOperation(dependencies?: LegacyImportRunDep
     }
 
     // A carga grava na organização inteira: a recusa vem antes de ler a fonte e é a mesma da trava de área.
-    await requireWholeCompany(actor, dependencies?.resolveReach);
+    const scope = await requireWholeCompany(actor, dependencies?.resolveReach);
 
     if (!dependencies?.approvedSource) throw sourceUnavailable();
 
@@ -66,8 +67,12 @@ export function createLegacyImportRunOperation(dependencies?: LegacyImportRunDep
 
       const service = new LegacyImportService(runner);
       const batch = await service.run(actor, input, { tables: request.tables });
+      const canComplete = actor.permissions.includes("legacy_import:read")
+        && actor.permissions.includes("legacy_import:read_holds")
+        && hasCompletableType(batch, actor, scope);
       response.json({ data: {
         dryRun: false,
+        ...(canComplete && { completionPath: "/legacy-import/holds?completar=" + encodeURIComponent(batch.id) }),
         targetYardLegacyId: request.targetYardLegacyId,
         batchId: batch.id,
         state: batch.state,
@@ -82,7 +87,21 @@ export function createLegacyImportRunOperation(dependencies?: LegacyImportRunDep
   };
 }
 
-async function requireWholeCompany(actor: AuthenticatedActor, resolveReach: LegacyImportRunDependencies["resolveReach"]): Promise<void> {
+function hasCompletableType(batch: LegacyImportBatch, actor: AuthenticatedActor, scope: Pick<EffectiveUserAccessScope, "organizationWide">) {
+  const checkpoint = batch.checkpoint;
+  if (!checkpoint || typeof checkpoint !== "object" || Array.isArray(checkpoint)) return false;
+  const counts = checkpoint.countsByType;
+  if (!Array.isArray(counts)) return false;
+  return counts.some((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+    if (typeof entry.holdCount !== "number" || entry.holdCount <= 0) return false;
+    if (entry.sourceTable === "patios") return canCompleteLegacyCriteria(actor, scope, "yard");
+    if (entry.sourceTable === "usuarios") return canCompleteLegacyCriteria(actor, scope, "user");
+    return false;
+  });
+}
+
+async function requireWholeCompany(actor: AuthenticatedActor, resolveReach: LegacyImportRunDependencies["resolveReach"]) {
   let organizationWide: boolean;
   try {
     // Sob demanda: a leitura do alcance abre repositórios de pessoa, e a carga não os alcança ao importar.
@@ -94,9 +113,10 @@ async function requireWholeCompany(actor: AuthenticatedActor, resolveReach: Lega
   if (!organizationWide) {
     throw new CoreSaasError(403, "FORBIDDEN", "area_needs_whole_company", "Esta área ainda não separa por pátio. Só quem vê a empresa inteira entra.");
   }
+  return { organizationWide };
 }
 
-async function readApprovedInput(
+export async function readApprovedInput(
   source: LegacyImportApprovedSource,
   actor: AuthenticatedActor,
   request: LegacyImportRunInput,
@@ -158,6 +178,12 @@ function publicRunError(error: unknown): CoreSaasError {
   if (error instanceof CoreSaasError) return error;
   if (error instanceof Error && error.message === "cutover_in_progress") {
     return conflict("cutover_in_progress", "Carga suspensa durante a virada.");
+  }
+  if (error instanceof Error && error.message === "legacy_user_cutover_replay_divergence") {
+    return conflict(error.message, "A ficha mudou desde a decisão da carga. Confira o lote antes de retomar.");
+  }
+  if (error instanceof Error && error.message === "legacy_user_cutover_replay_unverifiable") {
+    return conflict(error.message, "O lote tem registro anterior sem recibo verificável. Confira o lote antes de retomar.");
   }
   if (error instanceof LegacyImportCountMismatchError) {
     const table = legacyImportYardRelation(error.sourceTable) ? error.sourceTable : null;

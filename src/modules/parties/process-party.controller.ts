@@ -29,8 +29,8 @@ export class ProcessPartyController {
 
   async register(req: Request) {
     const s = await this.resolve(), a = this.actor(req);
-    const entry = await s.register(a, readRouteParam(req.params.processId), req.body ?? {});
-    return { status: 201, data: toProcessPartyDto(entry, a.permissions.includes("parties:read_personal")) };
+    const data = await s.registerResponse(a, readRouteParam(req.params.processId), req.body ?? {});
+    return { status: 201, data };
   }
 
   async end(req: Request) {

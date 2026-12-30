@@ -72,6 +72,7 @@ export function ExitQueueViewB(props: ExitQueueViewProps) {
   return (
     <div data-aparencia="B">
       <ExitQueueHeader queue={queue} actions={denied ? null : headerActions} />
+      {!denied ? props.advancedFilters : null}
       <SingleDesignNotice screenKey={isOther ? "outros-destinos" : "ordens-judiciais"} />
       {denied ? (
         <ExitForbidden queue={queue} />

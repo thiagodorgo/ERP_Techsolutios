@@ -10,6 +10,7 @@ import {
 import {
   assertNonEmptyString,
   optionalString,
+  parseExpenseItemAmount,
   parseNonNegativeNumber,
   parseOptionalUuid,
   parseRequiredDate,
@@ -189,13 +190,24 @@ export function parseCreateItemCommand(tenantId: string, reportId: string, body:
   const categoryKey = assertNonEmptyString(body.categoryKey ?? body.category_key, "categoryKey", 80);
   const vehicleId = parseOptionalUuid(body.vehicleId ?? body.vehicle_id, "vehicleId");
   const fuelLiters = parseOptionalDecimalString(body.fuelLiters ?? body.fuel_liters, "fuelLiters");
-  const odometerKm = parseOptionalDecimalString(body.odometerKm ?? body.odometer_km, "odometerKm");
+  const odometerInput = body.odometerKm ?? body.odometer_km;
+  const odometerKm = categoryKey === "maintenance"
+    ? parseMaintenanceOdometer(odometerInput)
+    : parseOptionalDecimalString(odometerInput, "odometerKm");
   const damageDescription = optionalString(body.damageDescription ?? body.damage_description, 1000);
-  if (categoryKey !== "fuel" && (fuelLiters !== undefined || odometerKm !== undefined)) {
-    throw new ExpenseManagementError(400, "EXPENSE_INVALID", "fleet_fields_not_allowed", "Fuel fields are only accepted for fuel expenses.");
+  const maintenanceInput = body.maintenanceDescription ?? body.maintenance_description;
+  const maintenanceDescription = categoryKey === "maintenance"
+    ? assertNonEmptyString(maintenanceInput, "maintenanceDescription", 1000)
+    : undefined;
+  if ((categoryKey !== "fuel" && fuelLiters !== undefined) ||
+      (categoryKey !== "fuel" && categoryKey !== "maintenance" && odometerKm !== undefined)) {
+    throw new ExpenseManagementError(400, "EXPENSE_INVALID", "fleet_fields_not_allowed", "Os campos de abastecimento ou de quilometragem não pertencem a este tipo de gasto.");
   }
-  if (categoryKey !== "fuel" && categoryKey !== "damage" && vehicleId !== undefined) {
-    throw new ExpenseManagementError(400, "EXPENSE_INVALID", "fleet_fields_not_allowed", "vehicleId is only accepted for fuel or damage expenses.");
+  if (categoryKey !== "fuel" && categoryKey !== "damage" && categoryKey !== "maintenance" && vehicleId !== undefined) {
+    throw new ExpenseManagementError(400, "EXPENSE_INVALID", "fleet_fields_not_allowed", "A viatura só se aplica a abastecimento, dano ou manutenção.");
+  }
+  if (categoryKey !== "maintenance" && maintenanceInput != null) {
+    throw new ExpenseManagementError(400, "EXPENSE_INVALID", "fleet_fields_not_allowed", "A descrição do serviço só se aplica à manutenção.");
   }
   if (categoryKey !== "damage" && damageDescription !== undefined) {
     throw new ExpenseManagementError(400, "EXPENSE_INVALID", "fleet_fields_not_allowed", "damageDescription is only accepted for damage expenses.");
@@ -208,7 +220,7 @@ export function parseCreateItemCommand(tenantId: string, reportId: string, body:
     spentAt: parseRequiredDate(body.spentAt ?? body.spent_at, "spentAt"),
     city: optionalString(body.city, 120),
     vendorName: optionalString(body.vendorName ?? body.vendor_name, 160),
-    amount: parseNonNegativeNumber(body.amount, "amount"),
+    amount: parseExpenseItemAmount(body.amount),
     currency: optionalString(body.currency, 8) ?? "BRL",
     km: body.km === undefined ? undefined : parseNonNegativeNumber(body.km, "km"),
     notes: optionalString(body.notes, 500),
@@ -217,7 +229,16 @@ export function parseCreateItemCommand(tenantId: string, reportId: string, body:
     fuelLiters,
     odometerKm,
     damageDescription,
+    maintenanceDescription,
   };
+}
+
+function parseMaintenanceOdometer(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string" || !/^\d+$/.test(value) || Number(value) > 2_147_483_647) {
+    throw new ExpenseManagementError(400, "EXPENSE_INVALID", "invalid_odometer", "Informe o odômetro em quilômetros inteiros.");
+  }
+  return String(Number(value));
 }
 
 function parseOptionalDecimalString(value: unknown, field: string): string | undefined {
@@ -325,6 +346,7 @@ export function normalizeSyncCommand(command: ExpenseSyncCommand): Record<string
       fuelLiters: input.fuelLiters,
       odometerKm: input.odometerKm,
       damageDescription: input.damageDescription,
+      maintenanceDescription: input.maintenanceDescription,
     };
   }
 

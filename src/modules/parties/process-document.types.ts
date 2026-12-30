@@ -131,6 +131,7 @@ export type ExitDocumentPayload = {
 
 // Registro de impressão — SEM dado pessoal (§2.8): só ids, o código do papel, quem imprimiu e quando.
 export type ProcessDocumentPrint = {
+  readonly versionedDocumentId?: string | null;
   readonly id: string;
   readonly tenantId: string;
   readonly processId: string;
@@ -142,6 +143,7 @@ export type ProcessDocumentPrint = {
   readonly withPersonalData: boolean;
   readonly printedBy: string;
   readonly printedAt: Date;
+  readonly term?: { readonly documentId: string; readonly version: number };
 };
 
 export type RegisterProcessDocumentPrintInput = {

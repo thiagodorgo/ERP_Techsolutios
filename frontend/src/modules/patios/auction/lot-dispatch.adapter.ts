@@ -1,4 +1,4 @@
-import type { AuctioneerOption, LotDispatch, LotDispatchActions, LotDispatchStatus } from "./lot-dispatch.types";
+import type { AuctioneerOption, LotDispatch, LotDispatchActions, LotDispatchAttempt, LotDispatchStatus } from "./lot-dispatch.types";
 
 type RawRecord = Record<string, unknown>;
 
@@ -13,6 +13,29 @@ const list = (response: unknown, key: string): readonly unknown[] => {
   return items;
 };
 
+function adaptAttempts(value: unknown): readonly LotDispatchAttempt[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry): LotDispatchAttempt[] => {
+    const attempt = record(entry);
+    const number = attempt.attemptNo;
+    if (typeof number !== "number" || !Number.isInteger(number) || number < 1) return [];
+    return [{
+      number,
+      status: text(attempt.status),
+      date: text(attempt.completedAt) ?? text(attempt.startedAt) ?? text(attempt.createdAt),
+    }];
+  });
+}
+
+export function lotDispatchAttemptLabel(status: string | null): string {
+  switch (status) {
+    case "PENDING": return "Aguardando conclusão";
+    case "SENT": return "E-mail enviado";
+    case "FAILED": return "Falha no envio";
+    default: return "Situação indisponível";
+  }
+}
+
 export function adaptLotDispatchList(response: unknown): readonly LotDispatch[] {
   return list(response, "items").flatMap((entry): LotDispatch[] => {
     const raw = record(entry);
@@ -20,7 +43,7 @@ export function adaptLotDispatchList(response: unknown): readonly LotDispatch[] 
     if (!id) return [];
     const status = STATUSES.find((known) => known === raw.status) ?? "UNKNOWN";
     const attempts = Array.isArray(raw.attempts) ? raw.attempts.map(record) : [];
-    const lastSent = attempts.reverse().find((attempt) => attempt.status === "SENT" && text(attempt.completedAt));
+    const lastSent = [...attempts].reverse().find((attempt) => attempt.status === "SENT" && text(attempt.completedAt));
     const missingPhotos = raw.lotsWithoutPhotos;
     const lotNumbers = Array.isArray(missingPhotos) && missingPhotos.every((lot) => typeof lot === "string" && /^\d{1,20}$/.test(lot))
       ? missingPhotos : null;
@@ -42,6 +65,7 @@ export function adaptLotDispatchList(response: unknown): readonly LotDispatch[] 
           && vehicles.every((vehicle, index) => vehicle.lotNumber === lotNumbers[index])
           ? vehicles.map((vehicle, index) => ({ lotNumber: lotNumbers[index], plate: text(vehicle.plate), model: text(vehicle.model) }))
           : null,
+        attempts: adaptAttempts(raw.attempts),
         prepareError: text(raw.prepareError),
       },
     ];

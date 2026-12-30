@@ -5,9 +5,10 @@ import { Link, useSearchParams } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
+import { useDenseListPalette } from "../../../../components/dense-list/useDenseListPalette";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, SearchBar, Select, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -370,6 +371,7 @@ export function MultasPage() {
   );
 
   const dense = useDenseList<Fine>({ items, columns, filter: denseFilter, defaultSort: { key: "dataInfracao", dir: "desc" } });
+  useDenseListPalette(canRead, dense, fine => fine.numeroAuto, fine => setExpandedId(fine.id));
 
   const scoped = useMemo(() => scopedFilter(items, { search: dense.search, isActive: dense.status }), [scopedFilter, items, dense.search, dense.status]);
   const totals = useMemo(() => computeFinesTotals(scoped, now), [scoped, now]);
@@ -440,7 +442,6 @@ export function MultasPage() {
       actions={
         canRead ? (
           <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nº do auto, órgão, viatura ou condutor…" />
             {can("financial_titles:create") ? <ReviewOldExpenses source="fines" operations={finesReviewOperations} context={context} onLaunched={() => void refresh()} /> : null}
             {canCreate ? (
               <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
@@ -530,6 +531,7 @@ export function MultasPage() {
         </div>
       ) : null}
 
+      <FilterChip label={dense.search || null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
       <FilterChip label={filterLabel} onClear={() => applyFilter({})} />
 
       <Card

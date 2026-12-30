@@ -179,6 +179,15 @@ export function adaptStatement(response: unknown): ChargeStatementView | null {
   if (subtotals.some((entry) => entry === null)) return null;
   const projected = record.projectedLines == null ? null : (readArray(record.projectedLines) ?? []).map((item) => adaptProjectedLine(item, currency));
   if (projected?.some((line) => line === null)) return null;
+  const projectedSubtotals = readArray(record.projectedSubtotals)?.map((value) => {
+    const entry = readRecord(value);
+    const kind = readString(entry, ["kind"]);
+    const total = readMoney(entry, ["total"]);
+    return kind === "DAILY" && total !== undefined
+      ? { kind: "DAILY" as const, kindLabel: readString(entry, ["kindLabel"]) ?? getKindLabel(kind), total }
+      : null;
+  });
+  if (projectedSubtotals?.some((entry) => entry === null)) return null;
   const projectedTotal = readMoney(record, ["projectedTotal"]);
   const projectedBalance = readMoney(record, ["projectedBalance"]);
   if (projected && (projectedTotal === undefined || projectedBalance === undefined)) return null;
@@ -198,6 +207,7 @@ export function adaptStatement(response: unknown): ChargeStatementView | null {
     balance: readMoney(record, ["balance"]) ?? null,
     asOfSource: readString(record, ["asOfSource"]) === "frozen" ? "frozen" : readString(record, ["asOfSource"]) === "requested" ? "requested" : "now",
     projectedLines: projected as ProjectedDailyLine[] | null,
+    projectedSubtotals: projectedSubtotals?.filter((entry) => entry !== null) ?? null,
     projectedTotal: projectedTotal ?? null,
     projectedBalance: projectedBalance ?? null,
     projectionBlocked: readString(record, ["projectionBlocked"]) ?? null,
@@ -240,6 +250,7 @@ function adaptLine(input: unknown, fallbackCurrency: string): ChargeLine | null 
     currency: readString(item, ["currency"]) ?? fallbackCurrency,
     tariffId: readString(item, ["tariffId", "tariff_id"]) ?? null,
     adjustmentOfChargeId: readString(item, ["adjustmentOfChargeId", "adjustment_of_charge_id"]) ?? null,
+    paymentNotRequired: readBoolean(item, ["paymentNotRequired"]) === true,
     settledAt: readString(item, ["settledAt", "settled_at"]) ?? null,
     createdAt: readString(item, ["createdAt", "created_at"]) ?? null,
   };

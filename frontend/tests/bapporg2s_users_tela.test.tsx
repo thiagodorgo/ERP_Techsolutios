@@ -73,7 +73,11 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 
 function serve(...list: Route[]) {
   calls = [];
-  routes = list;
+  routes = [...list, on("GET", "/api/v1/yards", {
+    body: { data: { items: [{ id: "patio-y", name: "Pátio Y", isActive: true }], pagination: { limit: 20, offset: 0, total: 1 } } },
+  }), (call) => call.method === "GET" && /\/api\/v1\/users(\?|$)/.test(call.url)
+    ? { body: { data: { items: [] }, viewer: { wholeCompany: true, assignableRoles: ["field_technician"] } } }
+    : undefined];
 }
 const on = (method: string, pathPart: string, reply: Reply): Route => (call) => (call.method === method && call.url.includes(pathPart) ? reply : undefined);
 const writes = () => calls.filter((call) => call.method !== "GET");
@@ -147,11 +151,16 @@ const roleCheckbox = (root: MiniDomElement) => elements(root, (el) => el.localNa
 // CPF sintético válido: obrigatório no cadastro novo e no "dar acesso" (D-DONO-2312).
 const CPF = "11144477735";
 
+async function selectYard(root: MiniDomElement, id: string) {
+  await act(async () => (propsOf(input(root, `${id}-yard-patio-y`)).onChange as () => void)());
+}
+
 async function fillCreateForm(root: MiniDomElement, name: string, email: string) {
   await type(input(root, "user-field-name"), name);
   await type(input(root, "user-field-email"), email);
   await type(input(root, "user-field-cpf"), CPF);
   await act(async () => (propsOf(roleCheckbox(root)).onChange as () => void)());
+  await selectYard(root, "user-field-scope");
 }
 
 // =====================================================================================================================
@@ -194,7 +203,7 @@ test("W1: outros 409 da criação NÃO oferecem dar acesso; mudar o e-mail desar
 // =====================================================================================================================
 // W2 — o diálogo de dar acesso e a chamada
 // =====================================================================================================================
-test("W2: o diálogo envia só { email, name } para /users/access-grants e mostra o carregando", async () => {
+test("W2: o diálogo envia os dados e o pátio escolhido para /users/access-grants e mostra o carregando", async () => {
   let release!: () => void;
   const hold = new Promise<void>((resolve) => (release = resolve));
   serve(on("POST", "/api/v1/users/access-grants", { status: 201, body: { data: { id: "u-y", name: "Carlos (Pátio Y)", email: "carlos@grupo.example", roles: ["field_technician"], status: "active", createdAt: "2026-11-21T12:00:00.000Z" } }, hold }));
@@ -206,6 +215,7 @@ test("W2: o diálogo envia só { email, name } para /users/access-grants e mostr
   assert.equal(propsOf(input(view.container, "access-grant-email")).readOnly, true, "W2: o e-mail é o da tentativa, só leitura");
   await type(input(view.container, "access-grant-name"), "Carlos (Pátio Y)");
   await type(input(view.container, "access-grant-cpf"), CPF);
+  await selectYard(view.container, "access-grant-scope");
   let submitting: Promise<void> = Promise.resolve();
   await act(async () => {
     submitting = (propsOf(elements(view.container, (el) => el.localName === "form")[0]).onSubmit as (event: unknown) => Promise<void>)({ preventDefault() {} });
@@ -219,7 +229,7 @@ test("W2: o diálogo envia só { email, name } para /users/access-grants e mostr
 
   assert.equal(writes().length, 1);
   assert.equal(writes()[0].url, "/api/v1/users/access-grants");
-  assert.deepEqual(JSON.parse(writes()[0].rawBody ?? "null"), { email: "carlos@grupo.example", name: "Carlos (Pátio Y)", cpf: CPF, scopes: [] }, "W2-corpo: sem perfil, sem organização, sem senha e sem alcance marcado");
+  assert.deepEqual(JSON.parse(writes()[0].rawBody ?? "null"), { email: "carlos@grupo.example", name: "Carlos (Pátio Y)", cpf: CPF, scopes: [{ scope_type: "YARD", resource_id: "patio-y" }] }, "W2-corpo: pátio escolhido, sem enviar perfil, organização ou senha");
   assert.equal(granted.length, 1);
   assert.equal(granted[0]?.name, "Carlos (Pátio Y)");
   await view.unmount();
@@ -241,6 +251,7 @@ test("W3: cada recusa da concessão tem a frase fixa; nome vazio não chama o se
     serve(on("POST", "/api/v1/users/access-grants", reply));
     const view = await mount(React.createElement(AccessGrantDialog, { email: "carlos@grupo.example", initialName: "Carlos", context: CONTEXT, onClose: () => {}, onGranted: () => assert.fail("não concedeu") }));
     await type(input(view.container, "access-grant-cpf"), CPF);
+    await selectYard(view.container, "access-grant-scope");
     await submit(view.container);
     const alert = elements(view.container, (el) => el.getAttribute("role") === "alert")[0];
     assert.ok(alert, `W3-erro ${reply.reason}`);
@@ -471,9 +482,8 @@ test("W-BTN: no modo de edição o botão aparece e abre o fluxo; no modo de cri
 // A página: a criação abre o diálogo da provisória e a recusa leva ao "Dar acesso" (montagem real da UsersPage)
 // =====================================================================================================================
 async function mountUsersPage(): Promise<Mounted> {
-  // Os provedores sobem com a sessão de demonstração (como em `users.smoke.test.tsx`); a lista em modo de demonstração
-  // vem vazia (D-007) e as escritas vão ao `fetch` de mentira.
-  process.env.VITE_USE_MOCKS = "true";
+  // O fetch de teste retorna a autorização e o catálogo necessários para criar.
+  process.env.VITE_USE_MOCKS = "false";
   dom.storage.clear();
   const { mockSessionForEmail } = await import("../src/mocks/auth/context");
   const { setStoredSessionPermissions } = await import("./helpers/session-permissions");
@@ -525,6 +535,7 @@ test("página: a recusa email_in_group leva ao diálogo de dar acesso, que chama
   await click(button(view.container, /^Dar acesso a este login neste pátio$/));
   assert.match(text(view.container), /O login que já existe no grupo passa a ter acesso a este pátio/);
   await type(input(view.container, "access-grant-cpf"), CPF);
+  await selectYard(view.container, "access-grant-scope");
   await submit(view.container);
 
   const posted = writes().map((call) => call.url);

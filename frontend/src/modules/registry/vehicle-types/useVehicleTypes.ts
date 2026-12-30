@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { createLatestRequestGate } from "../../../hooks/latestRequestGate";
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { listVehicleTypesFromApi } from "./vehicle-types.service";
@@ -13,6 +14,7 @@ export function useVehicleTypes(filters: VehicleTypesFilters) {
   const [data, setData] = useState<VehicleTypesData>({ items: [], pagination: { limit: 20, offset: 0, total: 0 }, source: "api" });
   const [loading, setLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const gate = useRef(createLatestRequestGate()).current;
   const [error, setError] = useState<string | null>(null);
 
   const context = useMemo(
@@ -31,20 +33,23 @@ export function useVehicleTypes(filters: VehicleTypesFilters) {
   const refresh = useCallback(async (background = false) => {
     if (!activeContext) return;
 
+    const ticket = gate.begin();
     if (background) setIsRefreshing(true);
     else setLoading(true);
     setError(null);
     const nextData = await listVehicleTypesFromApi(context, filters);
+    if (!gate.isLatest(ticket)) return;
     // A recusa vale até uma leitura boa: a queda que vier depois dela não devolve a lista à tela.
     setData((previous) => (nextData.source === "fallback" && previous.refused ? { ...nextData, refused: true } : nextData));
     if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");
     setLoading(false);
     setIsRefreshing(false);
-  }, [activeContext, context, filters]);
+  }, [activeContext, context, filters, gate]);
 
   useEffect(() => {
     void refresh();
-  }, [refresh]);
+    return () => gate.invalidate();
+  }, [gate, refresh]);
 
   return {
     items: data.items,

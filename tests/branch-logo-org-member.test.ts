@@ -86,6 +86,14 @@ function headers(f: Fixture, tenantIndex: number, role: Role): Record<string, st
   return { "x-tenant-id": tenant.id, "x-user-id": f.users.get(`${tenant.id}:${role}`)!.id, "x-role": role };
 }
 
+async function attachmentSession(f: Fixture, tenantIndex: number, role: Role): Promise<Record<string, string>> {
+  const { signAccessToken } = await import("../src/modules/auth/index.js");
+  const tenant = f.tenants[tenantIndex]!;
+  const user = f.users.get(`${tenant.id}:${role}`)!;
+  const token = await signAccessToken({ user_id: user.id, tenant_id: tenant.id, email: user.email, roles: [role] });
+  return { authorization: `Bearer ${token}` };
+}
+
 async function image(f: Fixture, path: string, h?: Record<string, string>) {
   const response = await fetch(`${f.baseUrl}/api/v1${path}`, { headers: h });
   return { status: response.status, type: response.headers.get("content-type") ?? "", bytes: Buffer.from(await response.arrayBuffer()) };
@@ -124,8 +132,9 @@ test("T-logo-02: outra organização recebe a mesma resposta da filial inexisten
 test("T-logo-03: abrir a imagem não abre o cadastro nem os anexos genéricos", async () => {
   await withFixture(async (f) => {
     const h = headers(f, 0, "legacy_release_operator");
+    const session = await attachmentSession(f, 0, "legacy_release_operator");
     for (const path of ["/branches", `/branches/${f.branches[0]}`, `/attachments?entity_type=branch&entity_id=${f.branches[0]}`, `/attachments/${f.logoAttachmentIds[0]}/download`]) {
-      const got = await image(f, path, h);
+      const got = await image(f, path, path.startsWith("/attachments") ? session : h);
       assert.equal(got.status, 403, path);
       assert.equal(got.bytes.includes(f.logoBytes[0]!), false, path);
       assert.equal(got.bytes.toString("utf8").includes(f.logoAttachmentIds[0]!), false, path);
@@ -266,7 +275,8 @@ test("T-logo-09: operador de liberação recebe o SVG guardado após a troca do 
     const current = await service.uploadLogo(actor, branchId, { entityType: "", entityId: "", file: uploadFile(PNG_BYTES, "atual.png", "image/png") });
     const h = headers(f, 0, "legacy_release_operator");
     const path = `/branches/${branchId}/logo`;
-    assert.equal((await image(f, `/attachments/${old.attachment.id}/download`, h)).status, 403);
+    const session = await attachmentSession(f, 0, "legacy_release_operator");
+    assert.equal((await image(f, `/attachments/${old.attachment.id}/download`, session)).status, 403);
     const historical = await image(f, `${path}?attachmentId=${old.attachment.id}`, h);
     assert.equal(historical.status, 200);
     assert.match(historical.type, /^image\/svg\+xml(?:;|$)/);

@@ -4,30 +4,19 @@ import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
-import { useScreenAppearance, type Appearance } from "../../appearance";
+import { SingleDesignNotice } from "../../appearance";
 import { copyFeedbackText, type CopyFeedback, type CopyTarget, type MySubscriptionLoadState, type MySubscriptionViewModel } from "./components/my-subscription.shared";
-import { MySubscriptionViewA } from "./components/MySubscriptionViewA";
 import { MySubscriptionViewB } from "./components/MySubscriptionViewB";
-import { MySubscriptionViewC } from "./components/MySubscriptionViewC";
 import { buildMySubscriptionScreen } from "./my-subscription.state";
 import type { MySubscriptionBlock } from "./my-subscription.types";
 import { useAdditionalServices } from "./useAdditionalServices";
 import { useMySubscription } from "./useMySubscription";
 
-// B-ASS-11 (F3) — a tela "Minha assinatura" em `/administrator/subscription` (rota guardada por `billing:read`; o servidor
-// é a autoridade e recusa com 403 o papel sem a permissão e o ator de plataforma). É o CONTÊINER das 3 aparências
-// (`useScreenAppearance("minha-assinatura")`, D-APARENCIA-POR-USUARIO), no molde de `ChequesPage`: lê a assinatura, monta o
-// modelo único e o entrega a uma vista PURA. Um bloco aberto por vez; na aparência C, com fatura em aberto, o "Como pagar"
-// já abre. O nome da organização vem da sessão (nunca do payload nem de literal). Estados §7: carregando, erro, acesso não
-// permitido, sem assinatura e dados desatualizados.
-
-type OpenChoice = { readonly appearance: Appearance; readonly open: MySubscriptionBlock | null };
-
+// A assinatura da organização usa o desenho analítico aprovado.
 export function MySubscriptionPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can, hasAny } = usePermissions();
-  const { appearance } = useScreenAppearance("minha-assinatura");
   const canRead = can("billing:read");
   const subscription = useMySubscription({ enabled: canRead });
   const additional = useAdditionalServices({ enabled: canRead });
@@ -43,18 +32,12 @@ export function MySubscriptionPage() {
   const loaded = subscription.data;
   const screen = loaded?.kind === "ready" ? buildMySubscriptionScreen(loaded.subscription, subscription.todayKey, organizationName) : null;
 
-  const [choice, setChoice] = useState<OpenChoice | null>(null);
+  const [open, setOpen] = useState<MySubscriptionBlock | null>(null);
   const [copy, setCopy] = useState<CopyFeedback | null>(null);
-  const defaultOpen: MySubscriptionBlock | null = appearance === "C" && screen?.invoice ? "pagar" : null;
-  const open = choice && choice.appearance === appearance ? choice.open : defaultOpen;
-
-  const choose = useCallback(
-    (next: MySubscriptionBlock | null) => {
-      setCopy(null);
-      setChoice({ appearance, open: next });
-    },
-    [appearance],
-  );
+  const choose = (next: MySubscriptionBlock | null) => {
+    setCopy(null);
+    setOpen(next);
+  };
 
   const invoice = screen?.invoice ?? null;
   const onCopy = useCallback(
@@ -97,7 +80,7 @@ export function MySubscriptionPage() {
     services: additional.model,
   };
 
-  return <>{appearance === "B" ? <MySubscriptionViewB {...model} /> : appearance === "C" ? <MySubscriptionViewC {...model} /> : <MySubscriptionViewA {...model} />}</>;
+  return <MySubscriptionViewB {...model} notice={<SingleDesignNotice screenKey="minha-assinatura" />} />;
 }
 
 export default MySubscriptionPage;

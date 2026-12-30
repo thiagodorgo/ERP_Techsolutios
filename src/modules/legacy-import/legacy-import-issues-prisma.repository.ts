@@ -4,6 +4,7 @@ import { acquireScopedTransactionLock } from "../../database/financial-period-lo
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { creationRequirementMissing } from "../creation-requirements/creation-requirements.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
+import { projectYardCreationPreview } from "./importers/yard-creation.js";
 import { projectYardCompletion } from "./importers/yard-completion.js";
 import { persistLegacyYardCreation } from "./importers/yard-persistence.js";
 import { projectYardHoldSource, type YardHoldArchiveSource } from "./importers/yard-hold-source.js";
@@ -19,14 +20,27 @@ import {
   assertLegacyImportIssuePayoutGate,
   LegacyImportIssueRepositoryError,
 } from "./legacy-import-issues.repository.js";
-import { LegacyImportIssueError } from "./legacy-import-issues.service.js";
+import type { LegacyImportApprovedSource } from "./legacy-import-approved-source.port.js";
+import { completeLegacyUserHold, readLegacyUserCompletionFields } from "./legacy-import-user-completion.js";
+import { legacyIssueKeyRef, LegacyImportIssueError } from "./legacy-import-issues.service.js";
 import { completeLegacyYardInTransaction } from "./legacy-import-yard-completion-prisma.js";
 import { hasValidActivePayoutProfileInTransaction } from "./legacy-import-payout-gate.js";
-import type { LegacyImportIssueCode } from "./legacy-import-issues.types.js";
+import type { LegacyImportIssueDto, LegacyImportIssueCode } from "./legacy-import-issues.types.js";
 import { isLegacyUserAuthorityReviewReason, legacyUserPermissionReview, legacyUserReviewState } from "./legacy-user-reconciliation.js";
 
 export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepository {
-  constructor(private readonly client: PrismaClient) {}
+  readonly completeUser?: LegacyImportIssueRepository["completeUser"];
+
+  constructor(
+    private readonly client: PrismaClient,
+    private readonly source?: LegacyImportApprovedSource,
+    private readonly readCutoverDate?: () => string | undefined,
+  ) {
+    if (source) {
+      this.completeUser = (actor, issueId, answers, scope) =>
+        completeLegacyUserHold(client, source, actor, issueId, answers, scope.access, readCutoverDate);
+    }
+  }
 
   list(tenantId: string, filters: LegacyImportIssueListFilters, scope?: LegacyImportIssueScope) {
     return withTenantRls(this.client, tenantId, (tx) => listIssues(tx, tenantId, filters, scope));
@@ -43,7 +57,7 @@ export class PrismaLegacyImportIssueRepository implements LegacyImportIssueRepos
     return this.client.$transaction(async (tx) => {
       await setTenantRlsContext(tx, tenantId);
       // segrecorte:F13:list-with-summary predicate
-      const data = await listIssues(tx, tenantId, filters, scope);
+      const data = await listIssues(tx, tenantId, filters, scope, this.source, this.readCutoverDate);
       const summary = await summarize(tx, tenantId, filters, scope);
       return { data, summary };
     }, { isolationLevel: "RepeatableRead", timeout: 60000 });
@@ -249,6 +263,8 @@ async function listIssues(
   tenantId: string,
   filters: LegacyImportIssueListFilters,
   scope?: LegacyImportIssueScope,
+  source?: LegacyImportApprovedSource,
+  readCutoverDate?: () => string | undefined,
 ) {
   // segrecorte:F13:list predicate
   const issues = scope && !scope.access.organizationWide
@@ -268,7 +284,56 @@ async function listIssues(
     WHERE i.tenant_id = ${tenantId}::uuid AND i.id = ANY(${issues.map((i) => i.id)}::uuid[])
     GROUP BY i.id HAVING count(*) = 1`;
   const byIssue = new Map(matches.map((row) => [row.issue_id, row.record_id]));
-  return issues.map((issue) => ({ ...issue, archiveRecordId: byIssue.get(issue.id) ?? null }));
+  const completionByIssue = scope?.includeCompletion
+    ? await readYardCompletionFields(tx, tenantId, issues)
+    : new Map<string, NonNullable<LegacyImportIssueDto["completion"]>>();
+  if (scope?.userCompletionActor && source) {
+    const users = await readLegacyUserCompletionFields(tx, source, scope.userCompletionActor, issues, readCutoverDate);
+    for (const [id, completion] of users) completionByIssue.set(id, completion);
+  }
+  return issues.map((issue) => ({
+    ...issue, archiveRecordId: byIssue.get(issue.id) ?? null, completion: completionByIssue.get(issue.id),
+  }));
+}
+
+async function readYardCompletionFields(tx: Prisma.TransactionClient, tenantId: string, issues: readonly LegacyImportIssue[]) {
+  const eligible = issues.filter((issue) =>
+    issue.source_table === "patios" && issue.issue_code === "hold_missing_criteria" &&
+    issue.state === "open" && issue.severity === "review",
+  );
+  const completions = new Map<string, NonNullable<LegacyImportIssueDto["completion"]>>();
+  if (!eligible.length) return completions;
+  const originals = await tx.$queryRaw<(YardHoldArchiveSource & { issue_id: string; branch_id: string | null })[]>`
+    SELECT i.id AS issue_id, r.branch_id, r.source_system, r.source_key, r.payload, b.target_yard_legacy_id
+    FROM legacy_import_issues i
+    JOIN legacy_import_batches b ON b.tenant_id = i.tenant_id AND b.id = i.import_batch_id
+    JOIN historical_records r ON r.tenant_id = i.tenant_id AND r.source_table = i.source_table
+      AND encode(sha256(convert_to(r.source_system || chr(10) || r.source_table || chr(10) || r.source_key, 'UTF8')), 'hex') = i.source_key_ref
+    WHERE i.tenant_id = ${tenantId}::uuid AND i.id = ANY(${eligible.map(({ id }) => id)}::uuid[])
+  `;
+  const origins = new Map<string, typeof originals>();
+  for (const original of originals) {
+    const candidates = origins.get(original.issue_id) ?? [];
+    candidates.push(original);
+    origins.set(original.issue_id, candidates);
+  }
+  for (const [id, candidates] of origins) {
+    const [original] = candidates;
+    if (candidates.length !== 1 || !original?.branch_id) continue;
+    const row = projectYardHoldSource(original);
+    if (!row) continue;
+    const company = String(row.pa_empresa ?? "").trim();
+    const { holds } = projectYardCreationPreview({
+      patios: [row], validatedBranchByCompany: new Map([[company, original.branch_id]]), criteriaByCompany: new Map(),
+    });
+    const label = typeof row.pa_descricao === "string" ? row.pa_descricao.trim() : "";
+    const yardName = label || "Pátio sem nome";
+    completions.set(id, {
+      kind: "yard", label: yardName, yardName, fields: holds[0]?.fields ?? [],
+      yardRef: legacyIssueKeyRef(original.source_system, "patios", original.source_key),
+    });
+  }
+  return completions;
 }
 
 function queryScopedIssues<T>(

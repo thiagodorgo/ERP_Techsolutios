@@ -7,7 +7,7 @@ import test from "node:test";
 
 import { closeServer, getBaseUrl } from "./helpers/auth-identity-fixture.js";
 import {
-  desmontarMundoTriagem, montarMundoTriagem, noConsole, novaCredencial, novaUnidade, pessoa, type MundoTriagem,
+  juntarRevisados, desmontarMundoTriagem, montarMundoTriagem, noConsole, novaCredencial, novaUnidade, pessoa, type MundoTriagem,
 } from "./helpers/triagem-mundo.js";
 import { novaPessoa } from "./helpers/work-order-yard.js";
 
@@ -116,17 +116,21 @@ if (!databaseUrl) {
 
     const author = await novaCredencial(m, m.unidade);
     const colleague = await novaCredencial(m, m.unidade);
-    const otherUnit = await novaCredencial(m, await novaUnidade(m.h.admin, m.org, m.p1));
+    const otherUnitId = await novaUnidade(m.h.admin, m.org, m.p1);
+    const otherUnit = await novaCredencial(m, otherUnitId);
     const foreignTenant = { ...m, org: m.outraOrg };
-    const foreign = await novaCredencial(foreignTenant, await novaUnidade(m.h.admin, m.outraOrg, m.fora));
-    const removal = (credential: string, yard: string | null, tenant = m.org) =>
-      m.h.admin.authorityRemovalRequest.create({ data: { tenant_id: tenant, credential_id: credential, yard_id: yard } });
+    const foreignUnitId = await novaUnidade(m.h.admin, m.outraOrg, m.fora);
+    const foreign = await novaCredencial(foreignTenant, foreignUnitId);
+    const removal = (credential: string, yard: string | null, tenant = m.org, unit = m.unidade) =>
+      m.h.admin.authorityRemovalRequest.create({
+        data: { tenant_id: tenant, credential_id: credential, yard_id: yard, authority_unit_id: unit },
+      });
     const principal = await removal(author, m.p1);
     const colleagueRow = await removal(colleague, m.p1);
     const offYardRow = await removal(author, m.p2);
     const noYardRow = await removal(author, null);
     const unrelated = await removal(author, m.p1);
-    const foreignRow = await removal(foreign, m.fora, m.outraOrg);
+    const foreignRow = await removal(foreign, m.fora, m.outraOrg, foreignUnitId);
     const mainPhoto = await seedPhoto(m, root, principal, "image/jpeg");
     const colleaguePhoto = await seedPhoto(m, root, colleagueRow);
     const offYardPhoto = await seedPhoto(m, root, offYardRow);
@@ -138,7 +142,7 @@ if (!databaseUrl) {
     const photos = [mainPhoto, colleaguePhoto, offYardPhoto, noYardPhoto, unrelatedPhoto, foreignPhoto, pending, deleted];
 
     for (const origin of [colleagueRow, offYardRow, noYardRow]) {
-      const merged = await noConsole(m, m.gestor, "POST", `/${origin.id}/merge`, { targetCallId: principal.id });
+      const merged = await juntarRevisados(m, m.gestor, origin.id, principal.id);
       assert.equal(merged.status, 200, JSON.stringify(merged.body));
     }
     assert.equal(await m.h.admin.authorityRemovalRequest.count({
@@ -186,6 +190,21 @@ if (!databaseUrl) {
         assert.deepEqual(await response.json(), notFound);
       }
     }
+
+    const authorWeb = webHeaders[0]!;
+    const moveAuthor = (authority_unit_id: string) => m.h.admin.authorityCredential.update({
+      where: { id: author },
+      data: { authority_unit_id },
+    });
+    await moveAuthor(otherUnitId);
+    for (const photo of [undefined, mainPhoto.id]) {
+      const denied = await fromWeb(principal.photo_target_ref, authorWeb, photo);
+      assert.equal(denied.status, 404);
+      assert.deepEqual(await denied.json(), { error: { code: "NOT_FOUND" } });
+    }
+    await moveAuthor(m.unidade);
+    await expectList(await fromWeb(principal.photo_target_ref, authorWeb), mainPhoto);
+    await expectFile(await fromWeb(principal.photo_target_ref, authorWeb, mainPhoto.id), mainPhoto);
 
     const triageA = await pessoa(m, "operator", { patios: [m.p1] });
     const triageB = await pessoa(m, "operator", { patios: [m.p2] });

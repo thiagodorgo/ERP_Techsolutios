@@ -175,11 +175,14 @@ export class YardService {
   }
 
   async update(actor: YardActorContext, yardId: string, body: RawRecord): Promise<Yard> {
-    const current = await this.get(actor, yardId);
-    // B-PATIO-FILIAL-OBRIGATORIA — sem o campo, a filial fica; com `null`/vazio, 422; a filial NOVA passa pelo
-    // escopo do ator (CA-05) e pela mesma validação da criação.
-    const scope = await this.resolveScope(actor);
-    const branchId = hasOwnBranch(body) ? await this.requireFilial(actor, scope, body.branch_id ?? body.branchId, current.branchId) : undefined;
+    const editsBranch = hasOwnBranch(body);
+    let scopePromise: Promise<EffectiveUserAccessScope> | undefined;
+    const readScope = () => scopePromise ??= editsBranch ? this.resolveReadScope(actor) : this.resolveScope(actor);
+    const current = await this.getScopedYard(actor, yardId, readScope);
+    const scope = await readScope();
+    const branchId = editsBranch
+      ? await this.requireFilial(actor, scope, body.branch_id ?? body.branchId, current)
+      : undefined;
     // B-CADASTROS-COMPLETOS (F3) — mover pátio de grupo só com empresa inteira; grupo nunca sai (`null` → 422).
     const yardGroupId = hasOwnYardGroup(body)
       ? await this.requireYardGroupChange(actor, scope, body.yard_group_id ?? body.yardGroupId, current.yardGroupId)
@@ -200,6 +203,7 @@ export class YardService {
       tenantId: actor.tenantId,
       yardId: parseRequiredUuid(yardId, "yardId"),
       branchId,
+      ...(branchId === undefined ? {} : { expectedBranchId: current.branchId }),
       yardGroupId,
       name: body.name === undefined ? undefined : parseOptionalName(body.name),
       address: body.address === undefined ? undefined : parseOptionalAddress(body.address),
@@ -377,11 +381,14 @@ export class YardService {
   // B-PATIO-FILIAL-OBRIGATORIA — ordem: obrigatoriedade → formato → escopo (404) → existência na organização (422)
   // → tipo → situação. O escopo vem antes da existência para o ator restrito não descobrir filial alheia pelo código.
   // `current` (filial atual, na edição) dispensa tipo e situação: filial que ficou inativa não trava a edição (P-1).
-  private async requireFilial(actor: YardActorContext, scope: EffectiveUserAccessScope, raw: unknown, current?: string): Promise<string> {
+  private async requireFilial(actor: YardActorContext, scope: EffectiveUserAccessScope, raw: unknown, current?: Pick<Yard, "branchId">): Promise<string> {
     if (raw === undefined || raw === null || raw === "") throw branchRequired();
     const branchId = parseRequiredUuid(raw, "branchId");
     if (!scope.organizationWide && !scope.branchIds.has(branchId)) throw yardNotFound();
-    if (branchId === current) return branchId;
+    if (current && branchId !== current.branchId && !canAccessScopedResource(scope, { branchId: current.branchId })) {
+      throw yardNotFound();
+    }
+    if (branchId === current?.branchId) return branchId;
     const branch = await this.repository.findBranchForYard(actor.tenantId, branchId);
     if (!branch) throw invalidBranchReference();
     if (branch.kind !== "FILIAL") throw branchNotFilial();

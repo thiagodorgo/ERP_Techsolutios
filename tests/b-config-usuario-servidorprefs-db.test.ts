@@ -196,6 +196,14 @@ if (!url) {
     assert.deepEqual(gravou.json.data.listColumns, { "patios-processos": ["seal", "chassis"], "patios-saidas-judicial": ["courtCase", "term", "exitAt", "days"] });
     assert.equal((await call(xR, "GET", "/me/preferences")).json.data.listColumns["patios-processos"].length, 2);
     assert.deepEqual((await stored(xR.id))?.account?.listColumns?.["patios-saidas-judicial"], ["courtCase", "term", "exitAt", "days"], "as outras chaves da conta sobrevivem à gravação parcial");
+    const outraLista = await call(xR, "PATCH", "/me/preferences", { listColumns: { "acervo-legado": ["nome"] } });
+    assert.equal(outraLista.status, 200);
+    assert.deepEqual(outraLista.json.data.listColumns, {
+      "patios-processos": ["seal", "chassis"],
+      "patios-saidas-judicial": ["courtCase", "term", "exitAt", "days"],
+      "acervo-legado": ["nome"],
+    }, "alterar uma lista mantém as outras");
+    assert.deepEqual((await stored(xR.id))?.account?.listColumns, outraLista.json.data.listColumns);
 
     for (const corpo of [
       { listColumns: { "lista-fantasma": [] } },

@@ -34,7 +34,10 @@ async function montar(cenario: { permissions?: readonly string[]; mode?: Mode; i
     if (!String(input).includes("/legacy-import/issues")) return json({ items: [] });
     if (server.mode === "fail") return json({ error: { message: "falhou" } }, 500);
     if (server.mode === "denied") return json({ error: { message: "sem acesso" } }, 403);
-    return json({ data: cenario.issues ?? ISSUES });
+    const query = new URL(String(input), "http://servidor").searchParams;
+    const all = cenario.issues ?? ISSUES;
+    const selected = query.get("situation") === "blocking" ? all.slice(0, 1) : all;
+    return json({ data: selected, view: { total: selected.length, open: 2, blocking: 1, review: 1, decided: 1 } });
   }) as unknown as typeof fetch;
 
   const React = (await import("react")).default;

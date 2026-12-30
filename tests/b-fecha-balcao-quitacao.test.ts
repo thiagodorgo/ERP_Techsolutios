@@ -95,7 +95,17 @@ class World {
       ...(description === undefined ? {} : { description }),
     });
   }
-  waive(date: string, description?: string) { return this.adjust(date, 5_000, description); }
+  async waive(date: string, description?: string): Promise<void> {
+    if (description !== undefined) return this.adjust(date, 5_000, description);
+    // As dispensas sem descrição destes casos são registros históricos.
+    const daily = await this.daily(date);
+    const book = this.repo as unknown as { charges: ProcessCharge[] };
+    book.charges.push({
+      id: randomUUID(), tenantId: this.tenantId, processId: this.processId, kind: "ADJUSTMENT",
+      quantity: "1.00", unitAmount: "50.00", totalAmount: "-50.00", currency: daily.currency,
+      adjustmentOfChargeId: daily.id, createdAt: PAY, updatedAt: PAY,
+    });
+  }
   legacy(through: string | null, status: "confirmed" | "divergent" = "confirmed"): void {
     this.repo.setLegacyConferenceForTests(this.tenantId, this.processId, {
       legacyMapped: true,
@@ -124,7 +134,7 @@ async function open(entry: Date, input: OpenInput = {}, service?: ChargeService)
   resetTariffRuntimeForTests();
   const w = new World(service ?? fixedService());
   const impound = getMemoryImpoundRepositoryForTests();
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId: w.tenantId, serviceOrderId: randomUUID(), profileId: w.profileId, originAuthority: "Autoridade solicitante",
     unidentifiedReason: "Aguardando vistoria de recepção", completedAt: entry, actorId: undefined,
   });
@@ -310,7 +320,7 @@ test("dispensa: tabela de casos da emenda 2", async (t) => {
     },
     {
       label: "dispensa em duas partes que somam o dia inteiro vale como dispensa", cents: 65_000, dates: [...dec(12, 14), ...dec(16, 21)], dailies: 9,
-      build: frozenThen(E12, {}, discount("2026-12-15"), (w) => w.adjust("2026-12-15", 3_000)),
+      build: frozenThen(E12, {}, discount("2026-12-15"), (w) => w.adjust("2026-12-15", 3_000, "Complemento da dispensa")),
     },
   ];
   for (const item of cases) await t.test(item.label, () => check(item));
