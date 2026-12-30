@@ -198,9 +198,7 @@ export function SessoesPage() {
         </Alert>
       ) : null}
       {actionError ? (
-        <Alert title="Ação não concluída" tone="danger">
-          {actionError}
-        </Alert>
+        <StatePanel embedded tone="error" title="Ação não concluída" detail={actionError} />
       ) : null}
 
       <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>

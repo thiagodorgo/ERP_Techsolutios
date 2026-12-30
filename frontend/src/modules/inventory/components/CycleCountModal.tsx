@@ -1,5 +1,5 @@
 import { Info } from "lucide-react";
-import type { CSSProperties, FormEvent } from "react";
+import type { FormEvent } from "react";
 import { useState } from "react";
 
 import { Alert, Button, Modal, Select } from "../../../components/ui";
@@ -10,19 +10,6 @@ import type { InventoryAbcClass, InventoryApiContext } from "../inventory.types"
 
 // F7b — "Nova contagem": escolhe a classe (A/B/C/Todas) e abre a sessão,
 // que fotografa o saldo do sistema dos itens da classe (R7.6).
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-const noteStyle: CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  gap: "var(--space-8)",
-  marginTop: "var(--space-12)",
-  padding: "var(--space-10)",
-  borderRadius: "var(--radius-6)",
-  background: "var(--surface-panel-muted)",
-  border: "1px solid var(--border-subtle)",
-  color: "var(--text-secondary)",
-  fontSize: "var(--text-sm)",
-};
 
 const CLASS_OPTIONS: readonly { value: "" | InventoryAbcClass; label: string }[] = [
   { value: "", label: "Todas as classes" },
@@ -84,12 +71,12 @@ export function CycleCountModal({
           ))}
         </Select>
 
-        <p style={noteStyle}>
+        <p className="pat-damages-note">
           <Info size={16} aria-hidden /> A sessão fotografa o saldo do sistema dos itens da classe escolhida. Você informa o contado e, ao fechar,
           as variâncias viram movimentos de ajuste.
         </p>
 
-        <footer style={footerStyle}>
+        <footer className="pat-form-footer">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

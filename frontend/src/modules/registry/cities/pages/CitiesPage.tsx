@@ -1,5 +1,5 @@
 import { CheckCircle2, Map as MapIcon, MapPin, Pencil, Plus, WifiOff } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
@@ -33,7 +33,6 @@ type Filter = CardFilter | `uf:${string}`;
 const NO_UF = "Sem UF";
 
 const ufOf = (city: CityItem) => city.uf ?? NO_UF;
-const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
 
 // A dense-list exige o vocabulário {search, isActive}; a tela de cidades não tem situação
 // (todas as linhas listadas são atendidas), então o filtro de tipo é fixo em "all".
@@ -167,7 +166,7 @@ function CitiesView() {
       sortable: true,
       tabular: true,
       sortValue: (city) => city.uf ?? "",
-      render: (city) => (city.uf ? city.uf : <span style={mutedStyle}>—</span>),
+      render: (city) => (city.uf ? city.uf : <span className="pat-cell-muted">—</span>),
     },
     {
       key: "code",
@@ -254,7 +253,7 @@ function CitiesView() {
 
       {rows.length > 0 ? (
         <div ref={chartRef} tabIndex={-1} data-testid="cidades-por-uf">
-        <Card title="Atendidas por UF" action={windowNote ? <span style={mutedStyle}>{windowNote}</span> : undefined}>
+        <Card title="Atendidas por UF" action={windowNote ? <span className="pat-cell-muted">{windowNote}</span> : undefined}>
           <ProportionBars
             ariaLabel="Atendidas por UF"
             pressedKey={filter?.startsWith("uf:") ? filter.slice(3) : null}
@@ -273,7 +272,7 @@ function CitiesView() {
       ) : unavailable && !loading ? (
         <StatePanel tone="error" title="Não foi possível carregar as cidades" detail={error ?? "Tente de novo em instantes."} actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />} />
       ) : (
-        <Card title="Cidades atendidas" action={<span style={mutedStyle}>{dense.total} registro(s){windowNote ? ` · ${windowNote} de ${total}` : ""}</span>}>
+        <Card title="Cidades atendidas" action={<span className="pat-cell-muted">{dense.total} registro(s){windowNote ? ` · ${windowNote} de ${total}` : ""}</span>}>
           {loading && rows.length === 0 ? <Skeleton lines={5} /> : null}
 
           {!loading && dense.total === 0 ? (

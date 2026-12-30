@@ -1,5 +1,4 @@
 import { Ban, Droplets, Fuel, Gauge, Pencil, Plus, Receipt, RotateCcw, SlidersHorizontal } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
@@ -56,13 +55,6 @@ const UNKNOWN_VEHICLE = "nao-identificada";
 // O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
 const PRESSED_BORDER = "var(--color-status-info)";
 const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
-const chartRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
-const chartStyle: CSSProperties = { flex: "1 1 320px", minWidth: 0 };
-
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
-const filterFieldStyle: CSSProperties = { minWidth: 180 };
 
 // A mesma condição com que `computeFuelTotals` põe o lançamento na média de consumo.
 function hasEfficiency(log: FuelLog): boolean {
@@ -247,11 +239,11 @@ export function AbastecimentoPage() {
       sortValue: (log) => vehicleById.get(log.vehicleId)?.plate ?? "",
       render: (log) => {
         const vehicle = vehicleById.get(log.vehicleId);
-        if (!vehicle) return <span style={mutedStyle}>—</span>;
+        if (!vehicle) return <span className="pat-vehicle-types-muted">—</span>;
         return (
           <span>
             <strong>{vehicle.plate}</strong>
-            {vehicle.model ? <span style={mutedStyle}> {vehicle.model}</span> : null}
+            {vehicle.model ? <span className="pat-vehicle-types-muted"> {vehicle.model}</span> : null}
           </span>
         );
       },
@@ -479,15 +471,13 @@ export function AbastecimentoPage() {
       ) : null}
 
       {actionError ? (
-        <Alert title="Ação não concluída" tone="danger">
-          {actionError}
-        </Alert>
+        <StatePanel embedded tone="error" title="Ação não concluída" detail={actionError} />
       ) : null}
 
       <div id="fuel-advanced-filters" hidden={!filtersOpen}>
         <Card title="Filtros de abastecimento" action={advancedFilterCount ? <Button variant="secondary" size="sm" onClick={clearAdvancedFilters}>Limpar filtros</Button> : undefined}>
-          <div style={filterRowStyle}>
-            <div style={filterFieldStyle}>
+          <div className="pat-fuel-filter-row">
+            <div className="pat-fuel-filter-field">
               <Select label="Viatura" value={vehicleFilter} onChange={(event) => setExtraParam("vehicle", event.target.value)}>
                 <option value="">Todas as viaturas</option>
                 {vehicles.map((vehicle) => (
@@ -498,10 +488,10 @@ export function AbastecimentoPage() {
                 ))}
               </Select>
             </div>
-            <div style={filterFieldStyle}>
+            <div className="pat-fuel-filter-field">
               <Input label="De" type="date" value={fromFilter} max={toFilter || undefined} onChange={(event) => setExtraParam("from", event.target.value)} />
             </div>
-            <div style={filterFieldStyle}>
+            <div className="pat-fuel-filter-field">
               <Input label="Até" type="date" value={toFilter} min={fromFilter || undefined} onChange={(event) => setExtraParam("to", event.target.value)} />
             </div>
           </div>
@@ -531,8 +521,8 @@ export function AbastecimentoPage() {
       </div>
 
       {totalsBase.length > 0 ? (
-        <div style={chartRowStyle}>
-          <div style={chartStyle}>
+        <div className="pat-fuel-chart-row">
+          <div className="pat-fuel-chart">
             <Card title="Valor por viatura">
               <ProportionBars
                 ariaLabel="Valor por viatura"
@@ -548,7 +538,7 @@ export function AbastecimentoPage() {
               />
             </Card>
           </div>
-          <div style={chartStyle}>
+          <div className="pat-fuel-chart">
             <Card title="Litros por combustível">
               <ProportionBars
                 ariaLabel="Litros por combustível"
@@ -584,7 +574,7 @@ export function AbastecimentoPage() {
       <Card
         title="Abastecimentos"
         action={
-          <span style={countStyle}>
+          <span className="pat-vehicles-count">
             {dense.total} {dense.total === 1 ? "registro" : "registros"}
             {truncated ? ` · nos primeiros ${items.length} de ${total}` : ""}
           </span>

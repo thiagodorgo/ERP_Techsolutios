@@ -102,9 +102,7 @@ const TAG_UNDER_CONTROL: KpiStatTag = { label: "sob controle", ...OK };
 const NEUTRAL = { iconColor: "var(--text-muted)", iconBg: MUTED.bg };
 
 const card: CSSProperties = { background: "var(--surface-panel)", border: "1px solid var(--border-subtle)", borderRadius: 14, overflow: "hidden", minWidth: 0 };
-const cardHead: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "14px 18px", borderBottom: "1px solid var(--border-subtle)" };
-const cardTitle: CSSProperties = { margin: 0, fontSize: 14, fontWeight: 800 };
-const cardSubtitle: CSSProperties = { fontSize: 11.5, color: "var(--text-secondary)", marginTop: 2 };
+
 const colLabel: CSSProperties = { fontSize: 10.5, fontWeight: 700, color: "var(--text-secondary)", letterSpacing: ".06em" };
 const smallBtn: CSSProperties = { padding: "5px 10px", fontSize: 11.5, borderRadius: 7 };
 const ellipsis: CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
@@ -221,10 +219,10 @@ export function DispatchConsoleView({ tenantName, summary, workOrders, locations
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 14, alignItems: "flex-start" }}>
         <section aria-label="Fila de despacho" data-block="queue" data-state={blockState(workOrders)} style={{ ...card, flex: "999 1 645px", minWidth: 0 }}>
-          <div style={cardHead}>
+          <div className="pat-dispatch-card-head">
             <div>
-              <h2 style={cardTitle}>Fila de despacho</h2>
-              <div style={cardSubtitle}>priorize por prioridade e prazo{updatedSuffix(workOrders)}</div>
+              <h2 className="pat-dispatch-card-title">Fila de despacho</h2>
+              <div className="pat-dispatch-card-subtitle">priorize por prioridade e prazo{updatedSuffix(workOrders)}</div>
             </div>
           </div>
           {workOrders.stale ? (
@@ -244,10 +242,10 @@ export function DispatchConsoleView({ tenantName, summary, workOrders, locations
         </section>
 
         <section aria-label="Técnicos" data-block="technicians" data-state={blockState(locations)} style={{ ...card, flex: "1 1 340px", display: "flex", flexDirection: "column" }}>
-          <div style={cardHead}>
+          <div className="pat-dispatch-card-head">
             <div>
-              <h2 style={cardTitle}>Técnicos</h2>
-              <div style={cardSubtitle}>posição e disponibilidade{updatedSuffix(locations)}</div>
+              <h2 className="pat-dispatch-card-title">Técnicos</h2>
+              <div className="pat-dispatch-card-subtitle">posição e disponibilidade{updatedSuffix(locations)}</div>
             </div>
             {canMap ? (
               <button type="button" className="pat-link" onClick={() => onNavigate("/operations/map")}>
@@ -513,11 +511,11 @@ function QueueBody({
   const loaded = block.data?.items.length ?? rows.length;
   const visible = rows.slice(0, QUEUE_VISIBLE);
   const columns: readonly DenseColumn<ConsoleQueueRow>[] = [
-    { key: "code", header: "OS", width: "100px", render: (row) => row.code },
+    { key: "code", header: "OS", width: "15%", render: (row) => row.code },
     { key: "service", header: "Serviço", render: (row) => row.service },
-    { key: "priority", header: "Prioridade", width: "100px", render: (row) => <span style={{ color: PRIORITY_TONE[row.priority].fg }}>{WORK_ORDER_PRIORITY_LABEL[row.priority]}</span> },
-    { key: "sla", header: "Prazo", width: "142px", render: (row) => <span title={row.slaLabel} style={{ color: SLA_COLOR[row.slaTone] }}>{row.slaLabel.replace(/^Agendado para /, "")}</span> },
-    { key: "status", header: "Situação", width: "130px", render: (row) => <StatusPill label={WORK_ORDER_STATUS_LABEL[row.status]} {...STATUS_TONE[row.status]} sm /> },
+    { key: "priority", header: "Prioridade", width: "18%", render: (row) => <span style={{ color: PRIORITY_TONE[row.priority].fg }}>{WORK_ORDER_PRIORITY_LABEL[row.priority]}</span> },
+    { key: "sla", header: "Prazo", width: "22%", render: (row) => <span title={row.slaLabel} style={{ color: SLA_COLOR[row.slaTone] }}>{row.slaLabel.replace(/^Agendado para /, "")}</span> },
+    { key: "status", header: "Situação", width: "22%", render: (row) => <StatusPill label={WORK_ORDER_STATUS_LABEL[row.status]} {...STATUS_TONE[row.status]} sm /> },
   ];
   return (
     <>

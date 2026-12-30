@@ -1,5 +1,5 @@
 import { ArrowLeft } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
@@ -22,9 +22,6 @@ import { AGE_COLOR, formatApprovalDate, formatPendingAge } from "./ApprovalsPage
 // de custo, alçada/threshold, trilha de 3 passos e "Solicitar revisão" (todos fabricados).
 // Nomes e número do registro aparecem quando a leitura os fornece.
 // B-PADRAO-ONDAS-WEB 3C — o endereço de um registro só: não há lista nem soma, então não há cartão nem gráfico.
-
-const columnsStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
-const stackStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-12)" };
 
 function Shell({ subtitle, children }: { readonly subtitle?: ReactNode; readonly children: ReactNode }) {
   return (
@@ -74,7 +71,7 @@ export function ApprovalDetailView({
   const age = formatPendingAge(approval.requestedAt, now);
 
   return (
-    <div style={columnsStyle}>
+    <div className="pat-fuel-chart-row">
       <div style={{ flex: "2 1 420px", minWidth: 0 }}>
         <Card title="Aprovação operacional" action={<StatusPill sm label={status.label} bg={status.bg} fg={status.fg} />}>
           <div className="pat-ab-detail-content">
@@ -102,7 +99,7 @@ export function ApprovalDetailView({
       </div>
       <div style={{ flex: "1 1 280px", minWidth: 0 }}>
         <Card title="Decisão">
-          <div style={stackStyle} aria-live="polite">
+          <div className="pat-work-orders-stack" aria-live="polite">
             {approval.status === "pending_approval" ? (
               <ApprovalDecisionPanel approval={approval} canDecide={canDecide} decision={decision} />
             ) : (

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type CSSProperties } from "react";
+import { useEffect, useRef } from "react";
 
 import { Alert, Checkbox } from "../../../../components/ui";
 import { branchReceitaSummary, formatReceitaDate, receitaStatusLabel } from "../branches.adapter";
@@ -18,15 +18,6 @@ export const RECEITA_FIELDS = [
 ] as const satisfies readonly (readonly [keyof BranchReceitaFields, string])[];
 
 export type ReceitaField = keyof BranchReceitaFields;
-
-const comparisonGrid: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) 4rem",
-  gap: "var(--space-4) var(--space-12)",
-  alignItems: "center",
-  overflowWrap: "anywhere",
-  fontSize: "var(--text-sm)",
-};
 
 export function BranchReceitaComparison({
   branch, lookup, selected, onSelect, applySituation, onSelectSituation,
@@ -49,8 +40,8 @@ export function BranchReceitaComparison({
       {lookup.nearLimit ? (
         <Alert title="Limite mensal próximo" tone="warning">Restam poucas consultas neste mês.</Alert>
       ) : null}
-      <div role="table" aria-label="Dados consultados" style={{ display: "grid", rowGap: "var(--space-6)" }}>
-        <div role="row" style={comparisonGrid}>
+      <div role="table" aria-label="Dados consultados" className="pat-branches-receita-comparison">
+        <div role="row" className="pat-branches-comparison-grid">
           <strong role="columnheader">Campo</strong>
           <strong role="columnheader">Cadastro</strong>
           <strong role="columnheader">Receita</strong>
@@ -59,7 +50,7 @@ export function BranchReceitaComparison({
         {RECEITA_FIELDS.map(([field, label]) => {
           const value = lookup.fields[field];
           return (
-            <div role="row" key={field} style={comparisonGrid}>
+            <div role="row" key={field} className="pat-branches-comparison-grid">
               <span role="rowheader">{label}</span>
               <span role="cell">{branch?.[field] ?? "—"}</span>
               <span role="cell">{value ?? "Não informado"}</span>
@@ -72,13 +63,13 @@ export function BranchReceitaComparison({
             </div>
           );
         })}
-        <div role="row" style={comparisonGrid}>
+        <div role="row" className="pat-branches-comparison-grid">
           <span role="rowheader">Atividade principal (CNAE)</span>
           <span role="cell">—</span>
           <span role="cell">{[lookup.primaryCnae.code, lookup.primaryCnae.description].filter(Boolean).join(" · ") || "Não informada"}</span>
           <span role="cell">—</span>
         </div>
-        <div role="row" style={comparisonGrid}>
+        <div role="row" className="pat-branches-comparison-grid">
           <span role="rowheader">Situação na Receita</span>
           <span role="cell">{branchReceitaSummary(branch)}</span>
           <span role="cell">{receitaStatusLabel(lookup.situation.status)} desde {formatReceitaDate(lookup.situation.statusDate)}</span>

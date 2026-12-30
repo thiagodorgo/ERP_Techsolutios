@@ -1,5 +1,5 @@
 import { CheckCircle2, CircleOff, FileText, Palette, Pencil, Plus } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useCallback, useMemo, useState } from "react";
 
 import { usePaletteSource } from "../../../../components/command-palette/sources";
@@ -35,17 +35,6 @@ const CARD_FILTERS: Record<CardFilter, { readonly label: string; readonly test: 
   inactive: { label: "Inativas", test: (tag) => !tag.isActive },
   noColor: { label: "Sem cor", test: (tag) => !tag.color },
   noDescription: { label: "Sem descrição", test: (tag) => !tag.description },
-};
-
-const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
-const etiquetaCellStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-8)" };
-const swatchStyle: CSSProperties = {
-  width: 12,
-  height: 12,
-  borderRadius: "50%",
-  flexShrink: 0,
-  border: "1px solid var(--border-subtle)",
-  display: "inline-block",
 };
 
 export function TagsPage() {
@@ -113,8 +102,8 @@ export function TagsPage() {
       sortable: true,
       sortValue: (tag) => tag.name,
       render: (tag) => (
-        <span style={etiquetaCellStyle}>
-          {tag.color ? <span aria-hidden style={{ ...swatchStyle, background: tag.color }} /> : null}
+        <span className="pat-tag-label">
+          {tag.color ? <span aria-hidden className="pat-tag-swatch" style={{ backgroundColor: tag.color }} /> : null}
           <strong title={tag.name}>{tag.name}</strong>
         </span>
       ),
@@ -126,7 +115,7 @@ export function TagsPage() {
       sortable: true,
       tabular: true,
       sortValue: (tag) => tag.color ?? "",
-      render: (tag) => (tag.color ? formatTagColor(tag.color) : <span style={mutedStyle}>—</span>),
+      render: (tag) => (tag.color ? formatTagColor(tag.color) : <span className="pat-cell-muted">—</span>),
     },
     {
       key: "description",
@@ -134,7 +123,7 @@ export function TagsPage() {
       width: "44%",
       sortable: true,
       sortValue: (tag) => tag.description ?? "",
-      render: (tag) => (tag.description ? <span title={tag.description}>{tag.description}</span> : <span style={mutedStyle}>—</span>),
+      render: (tag) => (tag.description ? <span title={tag.description}>{tag.description}</span> : <span className="pat-cell-muted">—</span>),
     },
     {
       key: "status",
@@ -208,7 +197,7 @@ export function TagsPage() {
       {unavailable && !loading ? (
         <StatePanel tone="error" title="Não foi possível carregar as etiquetas" detail={error ?? "Tente de novo em instantes."} actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />} />
       ) : (
-        <Card title="Etiquetas cadastradas" action={<span style={mutedStyle}>{dense.total} registro(s){windowNote ? ` · ${windowNote} de ${total}` : ""}</span>}>
+        <Card title="Etiquetas cadastradas" action={<span className="pat-cell-muted">{dense.total} registro(s){windowNote ? ` · ${windowNote} de ${total}` : ""}</span>}>
           <div className="pat-os-tabs" role="tablist" aria-label="Filtrar etiquetas por situação">
             {ACTIVE_TABS.map((tab) => (
               <button
@@ -293,8 +282,8 @@ function TagDetail({ tag, onEdit }: { readonly tag: TagItem; readonly onEdit?: (
           </DetailProp>
           <DetailProp label="Cor">
             {tag.color ? (
-              <span style={etiquetaCellStyle}>
-                <span aria-hidden style={{ ...swatchStyle, background: tag.color }} />
+              <span className="pat-tag-label">
+                <span aria-hidden className="pat-tag-swatch" style={{ backgroundColor: tag.color }} />
                 {formatTagColor(tag.color)}
               </span>
             ) : (

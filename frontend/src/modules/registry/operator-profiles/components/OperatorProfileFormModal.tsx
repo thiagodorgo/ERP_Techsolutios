@@ -1,4 +1,4 @@
-import type { CSSProperties, FormEvent } from "react";
+import type { FormEvent } from "react";
 import { useState } from "react";
 
 import { Alert, Button, Checkbox, Input, Modal } from "../../../../components/ui";
@@ -16,15 +16,6 @@ const FIELD_ID: Record<string, string> = {
   phone: "operator-profile-field-phone",
   notes: "operator-profile-field-notes",
 };
-
-const gridStyle: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-  gap: "var(--space-12)",
-};
-
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
 // Recorta uma data ISO ("2026-07-01T00:00:00.000Z") para o formato de <input type="date"> ("2026-07-01").
 function toDateInput(value: string | null | undefined): string {
@@ -121,8 +112,8 @@ export function OperatorProfileFormModal({
           </Alert>
         ) : null}
 
-        <div style={gridStyle}>
-          <div style={fullWidth}>
+        <div className="pat-form-pair">
+          <div className="pat-form-span">
             <Field
               id={FIELD_ID.userId}
               label="Usuário"
@@ -137,7 +128,7 @@ export function OperatorProfileFormModal({
             />
           </div>
 
-          <div style={fullWidth}>
+          <div className="pat-form-span">
             <Field id={FIELD_ID.fullName} label="Nome" value={fullName} onChange={setFullName} error={fieldErrors.fullName} maxLength={160} autoComplete="off" helper="Opcional. Nome do profissional." />
           </div>
 
@@ -146,7 +137,7 @@ export function OperatorProfileFormModal({
           <Field id={FIELD_ID.cnhExpiresAt} label="Validade da CNH" type="date" value={cnhExpiresAt} onChange={setCnhExpiresAt} error={fieldErrors.cnhExpiresAt} />
           <Field id={FIELD_ID.phone} label="Telefone" value={phone} onChange={setPhone} error={fieldErrors.phone} maxLength={20} inputMode="tel" autoComplete="off" />
 
-          <div style={fullWidth}>
+          <div className="pat-form-span">
             <Checkbox
               label="Operador consentiu com o rastreamento de localização"
               checked={trackingConsent}
@@ -160,7 +151,7 @@ export function OperatorProfileFormModal({
             </small>
           </div>
 
-          <label className="ui-field" style={fullWidth}>
+          <label className="ui-field pat-form-span">
             <span>Observações</span>
             <textarea
               id={FIELD_ID.notes}
@@ -181,13 +172,13 @@ export function OperatorProfileFormModal({
           </label>
 
           {isEdit ? (
-            <div style={fullWidth}>
+            <div className="pat-form-span">
               <Checkbox label="Profissional ativo" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
             </div>
           ) : null}
         </div>
 
-        <footer style={footerStyle}>
+        <footer className="pat-form-footer">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>

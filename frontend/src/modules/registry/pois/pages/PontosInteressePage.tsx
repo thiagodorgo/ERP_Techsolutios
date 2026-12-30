@@ -1,5 +1,5 @@
 import { CheckCircle2, CircleOff, MapPinOff, Pencil, Plus, Tag } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useCallback, useMemo, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
@@ -42,8 +42,6 @@ type Filter = CardFilter | `category:${string}`;
 const NO_CATEGORY = "Sem categoria";
 
 const categoryOf = (poi: PoiItem) => poi.category ?? NO_CATEGORY;
-const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
-const coordStyle: CSSProperties = { fontVariantNumeric: "tabular-nums" };
 
 export function PontosInteressePage() {
   const { session } = useAuth();
@@ -120,7 +118,7 @@ export function PontosInteressePage() {
       width: "14%",
       sortable: true,
       sortValue: (poi) => poi.category ?? "",
-      render: (poi) => poi.category ?? <span style={mutedStyle}>—</span>,
+      render: (poi) => poi.category ?? <span className="pat-cell-muted">—</span>,
     },
     {
       key: "coordinate",
@@ -129,7 +127,7 @@ export function PontosInteressePage() {
       tabular: true,
       sortable: true,
       sortValue: (poi) => poi.latitude,
-      render: (poi) => <span style={coordStyle}>{formatCoordinate(poi.latitude, poi.longitude)}</span>,
+      render: (poi) => <span className="pat-tabular">{formatCoordinate(poi.latitude, poi.longitude)}</span>,
     },
     {
       key: "address",
@@ -137,7 +135,7 @@ export function PontosInteressePage() {
       width: "27%",
       sortable: true,
       sortValue: (poi) => poi.address ?? "",
-      render: (poi) => (poi.address ? <span title={poi.address}>{poi.address}</span> : <span style={mutedStyle}>—</span>),
+      render: (poi) => (poi.address ? <span title={poi.address}>{poi.address}</span> : <span className="pat-cell-muted">—</span>),
     },
     {
       key: "status",
@@ -213,7 +211,7 @@ export function PontosInteressePage() {
       </div>
 
       {rows.length > 0 ? (
-        <Card title="Pontos por categoria" action={windowNote ? <span style={mutedStyle}>{windowNote}</span> : undefined}>
+        <Card title="Pontos por categoria" action={windowNote ? <span className="pat-cell-muted">{windowNote}</span> : undefined}>
           <ProportionBars
             ariaLabel="Pontos por categoria"
             pressedKey={filter?.startsWith("category:") ? filter.slice(9) : null}
@@ -229,7 +227,7 @@ export function PontosInteressePage() {
       {unavailable && !loading ? (
         <StatePanel tone="error" title="Não foi possível carregar os pontos de interesse" detail={error ?? "Tente de novo em instantes."} actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />} />
       ) : (
-        <Card title="Pontos de interesse cadastrados" action={<span style={mutedStyle}>{dense.total} registro(s){windowNote ? ` · ${windowNote} de ${total}` : ""}</span>}>
+        <Card title="Pontos de interesse cadastrados" action={<span className="pat-cell-muted">{dense.total} registro(s){windowNote ? ` · ${windowNote} de ${total}` : ""}</span>}>
           <div className="pat-os-tabs" role="tablist" aria-label="Filtrar pontos por situação">
             {ACTIVE_TABS.map((tab) => (
               <button
@@ -314,7 +312,7 @@ function PoiDetail({ poi, onEdit }: { readonly poi: PoiItem; readonly onEdit?: (
           </DetailProp>
           <DetailProp label="Categoria">{poi.category ?? "Sem categoria"}</DetailProp>
           <DetailProp label="Coordenada">
-            <span style={coordStyle}>{formatCoordinate(poi.latitude, poi.longitude)}</span>
+            <span className="pat-tabular">{formatCoordinate(poi.latitude, poi.longitude)}</span>
           </DetailProp>
         </div>
         <div className="pat-ab-detail-col">

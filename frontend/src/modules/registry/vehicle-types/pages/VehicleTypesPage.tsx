@@ -1,5 +1,4 @@
 import { CheckCircle2, CircleOff, Pencil, Plus, Truck } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
@@ -37,10 +36,6 @@ const ACTIVE_TABS: readonly { value: VehicleTypeActiveFilter; label: string }[] 
   { value: "active", label: "Ativos" },
   { value: "inactive", label: "Inativos" },
 ];
-
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
-const descriptionCellStyle: CSSProperties = { maxWidth: 320, display: "inline-block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", verticalAlign: "bottom" };
 
 // Trocar de organização (ou de filial) remonta a página: filtro, detalhe e janela da anterior não aparecem na nova.
 export function VehicleTypesPage() {
@@ -163,11 +158,11 @@ function VehicleTypesContent() {
       sortValue: (vehicleType) => vehicleType.description ?? "",
       render: (vehicleType) =>
         vehicleType.description ? (
-          <span style={descriptionCellStyle} title={vehicleType.description}>
+          <span className="pat-vehicle-types-description-cell" title={vehicleType.description}>
             {truncateText(vehicleType.description)}
           </span>
         ) : (
-          <span style={mutedStyle}>—</span>
+          <span className="pat-vehicle-types-muted">—</span>
         ),
     },
     {
@@ -285,7 +280,7 @@ function VehicleTypesContent() {
       </div>
 
       {byCategory.length > 0 ? (
-        <Card title="Tipos por categoria" action={windowNote ? <span style={countStyle}>{windowNote}</span> : undefined}>
+        <Card title="Tipos por categoria" action={windowNote ? <span className="pat-vehicles-count">{windowNote}</span> : undefined}>
           <ProportionBars
             ariaLabel="Tipos por categoria"
             pressedKey={categoryFilter}
@@ -320,7 +315,7 @@ function VehicleTypesContent() {
       <Card
         title="Tipos de veículo cadastrados"
         action={
-          <span style={countStyle}>
+          <span className="pat-vehicles-count">
             {noData ? "—" : `${dense.total} registro(s)`}
             {windowNote ? ` · ${windowNote}` : ""}
           </span>

@@ -106,6 +106,13 @@ test("processos renderiza cabeçalho, subtítulo, filtros e estado vazio honesto
   assert.doesNotMatch(html, /ABC-?1234|proc-1/);
 });
 
+test("a lista de Processos usa o painel de estado vazio de custódia", async () => {
+  const html = await renderProcessos(["impound:read"]);
+  assert.match(html, /data-state="empty"[\s\S]*?Nenhum processo de custódia/);
+  assert.match(html, /Os processos nascem da solicitação de remoção da autoridade/);
+  assert.doesNotMatch(html, /<tr[^>]*aria-expanded="(?:true|false)"/);
+});
+
 test("processos mostra 'Novo processo' com impound:create", async () => {
   const html = await renderProcessos(["impound:read", "impound:create"]);
   assert.match(html, /Novo processo/);

@@ -1,5 +1,4 @@
 import { AlarmClock, Ban, ChevronDown, ListChecks, Pencil, Plus, Receipt, RotateCcw } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
@@ -8,7 +7,7 @@ import type { DenseColumn } from "../../../../components/dense-list";
 import { useDenseListPalette } from "../../../../components/dense-list/useDenseListPalette";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, Select, Skeleton } from "../../../../components/ui";
+import { Button, Card, Chip, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -67,45 +66,6 @@ const MAX_BARS = 8;
 // O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
 const PRESSED_BORDER = "var(--color-status-info)";
 const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
-
-const chartRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
-const chartStyle: CSSProperties = { flex: "1 1 300px", minWidth: 0 };
-const tabsRowStyle: CSSProperties = { marginBottom: "var(--space-10)" };
-const wrapTabsStyle: CSSProperties = { flexWrap: "wrap" };
-const filterGroupStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", marginLeft: "auto" };
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", justifyContent: "space-between", marginBottom: "var(--space-10)" };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const descriptionStyle: CSSProperties = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" };
-const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const tabularStyle: CSSProperties = { fontVariantNumeric: "tabular-nums" };
-const deadlineWrapStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-2)" };
-const menuWrapStyle: CSSProperties = { position: "relative", display: "inline-block" };
-const menuOverlayStyle: CSSProperties = { position: "fixed", inset: 0, zIndex: 40, background: "transparent", border: "none", cursor: "default" };
-const menuPanelStyle: CSSProperties = {
-  position: "absolute",
-  top: "calc(100% + 4px)",
-  right: 0,
-  zIndex: 41,
-  minWidth: 200,
-  display: "flex",
-  flexDirection: "column",
-  gap: "var(--space-4)",
-  padding: "var(--space-6)",
-  background: "var(--surface-panel)",
-  border: "1px solid var(--border-subtle)",
-  borderRadius: "var(--radius-6)",
-  boxShadow: "var(--shadow-overlay)",
-};
-const menuItemStyle: CSSProperties = {
-  textAlign: "left",
-  padding: "var(--space-6) var(--space-8)",
-  borderRadius: "var(--radius-4)",
-  border: "none",
-  background: "transparent",
-  color: "var(--text-primary)",
-  font: "inherit",
-  cursor: "pointer",
-};
 
 // O mesmo órgão digitado com caixa ou espaço diferentes é um grupo só.
 function agencyKey(fine: Fine): string {
@@ -470,9 +430,7 @@ export function MultasPage() {
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
       {actionError ? (
-        <Alert title="Ação não concluída" tone="danger">
-          {actionError}
-        </Alert>
+        <StatePanel embedded tone="error" title="Ação não concluída" detail={actionError} />
       ) : null}
 
       <div className="pat-kpi-row pat-kpi-row--3" aria-busy={loading || undefined}>
@@ -498,9 +456,9 @@ export function MultasPage() {
       </div>
 
       {scoped.length > 0 ? (
-        <div style={chartRowStyle}>
-          <div style={chartStyle}>
-            <Card title="Multas por situação" action={windowNote ? <span style={countStyle}>{windowNote}</span> : undefined}>
+        <div className="pat-fuel-chart-row">
+          <div className="pat-maintenance-chart">
+            <Card title="Multas por situação" action={windowNote ? <span className="pat-vehicles-count">{windowNote}</span> : undefined}>
               <ProportionBars
                 ariaLabel="Multas por situação"
                 pressedKey={statusFilter ?? null}
@@ -515,10 +473,10 @@ export function MultasPage() {
               />
             </Card>
           </div>
-          <div style={chartStyle}>
+          <div className="pat-maintenance-chart">
             <Card
               title="Valor por órgão autuador"
-              action={<span style={countStyle}>{[byAgency.length > MAX_BARS ? `${MAX_BARS} de ${byAgency.length}` : null, windowNote].filter(Boolean).join(" · ")}</span>}
+              action={<span className="pat-vehicles-count">{[byAgency.length > MAX_BARS ? `${MAX_BARS} de ${byAgency.length}` : null, windowNote].filter(Boolean).join(" · ")}</span>}
             >
               <ProportionBars
                 ariaLabel="Valor por órgão autuador"
@@ -537,14 +495,14 @@ export function MultasPage() {
       <Card
         title="Multas"
         action={
-          <span style={countStyle}>
+          <span className="pat-vehicles-count">
             {dense.total} registro(s)
             {windowNote ? ` · ${windowNote}` : ""}
           </span>
         }
       >
-        <div style={tabsRowStyle}>
-          <div className="pat-os-tabs" role="tablist" aria-label="Filtrar multas por situação" style={wrapTabsStyle}>
+        <div className="pat-fines-tabs-row">
+          <div className="pat-os-tabs pat-fines-style-f3cc7a95" role="tablist" aria-label="Filtrar multas por situação" >
             {[{ value: undefined, label: "Todas" }, ...FINE_STATUS_OPTIONS].map((option) => (
               <button
                 key={option.label}
@@ -559,8 +517,8 @@ export function MultasPage() {
             ))}
           </div>
         </div>
-        <div style={filterRowStyle}>
-          <div style={filterGroupStyle}>
+        <div className="pat-maintenance-filter-row">
+          <div className="pat-fines-filter-group">
             <Select
               label="Registro"
               value={dense.status}
@@ -761,7 +719,7 @@ function FineDetail({
         </div>
       </div>
       <DetailProp label="Descrição">
-        <span style={descriptionStyle}>{fine.descricao || "—"}</span>
+        <span className="pat-service-catalog-description">{fine.descricao || "—"}</span>
       </DetailProp>
       {canUpdate ? (
         <div className="pat-ab-detail-actions">
@@ -790,14 +748,14 @@ function FineDetail({
 // Sempre mostra a data + rótulo acessível — nunca cor sozinha.
 function DeadlineCell({ iso, status, now }: { readonly iso: string | null; readonly status: Fine["status"]; readonly now: Date }) {
   const info = formatDeadline(iso, status, now);
-  if (!info.hasDate) return <span style={mutedStyle}>—</span>;
+  if (!info.hasDate) return <span className="pat-maintenance-muted">—</span>;
   // Situação final: prazo é histórico e o rótulo repete a própria data — mostra só a data (sem linha redundante).
   const showLabelLine = info.label !== info.date;
   return (
-    <div style={deadlineWrapStyle}>
-      <span style={tabularStyle}>{info.date}</span>
+    <div className="pat-fines-deadline-wrap">
+      <span className="pat-tabular">{info.date}</span>
       {info.tone === "default" ? (
-        showLabelLine ? <span style={mutedStyle}>{info.label}</span> : null
+        showLabelLine ? <span className="pat-maintenance-muted">{info.label}</span> : null
       ) : (
         <span>
           <Chip tone={info.tone}>{info.label}</Chip>
@@ -839,7 +797,7 @@ function StatusTransitionMenu({
   if (transitions.length === 0) return null;
 
   return (
-    <span ref={wrapRef} style={menuWrapStyle}>
+    <span ref={wrapRef} className="pat-maintenance-menu-wrap">
       <Button
         type="button"
         size="sm"
@@ -853,10 +811,10 @@ function StatusTransitionMenu({
       </Button>
       {open ? (
         <>
-          <button type="button" aria-hidden tabIndex={-1} style={menuOverlayStyle} onClick={() => setOpen(false)} />
+          <button type="button" aria-hidden tabIndex={-1} className="pat-maintenance-menu-overlay" onClick={() => setOpen(false)} />
           <div
             role="menu"
-            style={menuPanelStyle}
+            className="pat-fines-menu-panel"
             aria-label={`Próxima situação da multa ${fine.numeroAuto}`}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
@@ -871,8 +829,8 @@ function StatusTransitionMenu({
                 ref={index === 0 ? firstItemRef : undefined}
                 type="button"
                 role="menuitem"
-                className="ui-menu-item"
-                style={menuItemStyle}
+                className="ui-menu-item pat-fines-style-cad05242"
+
                 onClick={() => {
                   setOpen(false);
                   onPick(transition);

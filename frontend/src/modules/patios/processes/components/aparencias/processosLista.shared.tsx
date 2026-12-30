@@ -4,9 +4,9 @@ import type { ReactNode } from "react";
 
 import type { DenseColumn, DenseListSort } from "../../../../../components/dense-list";
 import { DenseTable } from "../../../../../components/dense-list";
-import { StaleDataBanner, StatePanel } from "../../../../../components/patterns";
+import { StaleDataBanner, StatePanel, StatePanelAction } from "../../../../../components/patterns";
 import type { KpiStatTag } from "../../../../../components/patterns";
-import { Button, Card, EmptyState, Skeleton } from "../../../../../components/ui";
+import { Button, Card, Skeleton } from "../../../../../components/ui";
 import { indicatorFilters } from "../../processes.list";
 import type { ProcessIndicatorKey } from "../../processes.list";
 import type { ProcessesFilters, ProcessListItem } from "../../processes.types";
@@ -65,10 +65,10 @@ export type ProcessosViewProps = {
 export { formatCount };
 
 /** Estados §7 que ficam acima da lista: erro com "tentar de novo" e dados desatualizados. */
-export function ProcessosBanners({ error, stale, lastUpdatedAt, denied, onRetry }: Pick<ProcessosViewProps, "error" | "stale" | "lastUpdatedAt" | "denied" | "onRetry">) {
+export function ProcessosBanners({ error, stale, lastUpdatedAt, denied, items, onRetry }: Pick<ProcessosViewProps, "error" | "stale" | "lastUpdatedAt" | "denied" | "items" | "onRetry">) {
   if (denied) return null;
   if (stale) return <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={onRetry} />;
-  if (!error) return null;
+  if (!error || items.length === 0) return null;
   return (
     <div role="alert" className="pat-banner pat-banner--warning">
       <AlertTriangle size={14} aria-hidden="true" />
@@ -85,7 +85,7 @@ export function ProcessosBanners({ error, stale, lastUpdatedAt, denied, onRetry 
  * linha única que abre o detalhe embaixo, com o paginador do servidor.
  */
 export function ProcessListCard(props: ProcessosViewProps & { readonly table?: ReactNode }) {
-  const { listToolbar, extraChips, items, total, loading, error, denied, emptyTitle = "Nenhum processo de custódia", emptyDetail, columns, sort, onSort, expandedKey, onToggleRow, renderDetail, pager, focus, onClearFocus, table } = props;
+  const { listToolbar, extraChips, items, total, loading, error, denied, emptyTitle = "Nenhum processo de custódia", emptyDetail, columns, sort, onSort, expandedKey, onToggleRow, renderDetail, pager, focus, onClearFocus, onRetry, table } = props;
   return (
     <Card title="Processos" action={<span style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 }}>{total} registro(s)</span>}>
       {listToolbar}
@@ -95,7 +95,16 @@ export function ProcessListCard(props: ProcessosViewProps & { readonly table?: R
       ) : (
         <>
           {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
-          {!loading && !error && total === 0 ? <EmptyState title={emptyTitle} detail={emptyDetail} /> : null}
+          {!loading && error && items.length === 0 ? (
+            <StatePanel
+              embedded
+              tone="error"
+              title="Não foi possível carregar os processos."
+              detail="Verifique a conexão e tente novamente."
+              actions={<StatePanelAction label="Tentar novamente" onClick={onRetry} />}
+            />
+          ) : null}
+          {!loading && !error && total === 0 ? <StatePanel embedded tone="empty" title={emptyTitle} detail={emptyDetail} /> : null}
           {items.length > 0 ? (
             <>
               <div className={columns.length <= 5 ? "processos-table-scroll processos-table-scroll--compact" : "processos-table-scroll"}>{table ?? (

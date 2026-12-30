@@ -39,51 +39,6 @@
       "estado-antigo",
       "componente-local"
     ],
-    "/approvals": [
-      "estilo-local"
-    ],
-    "/approvals/:approvalId": [
-      "estilo-local"
-    ],
-    "/cadastros/clientes": [
-      "estilo-local"
-    ],
-    "/cadastros/viaturas": [
-      "estilo-local"
-    ],
-    "/cadastros/reboques": [
-      "estado-antigo",
-      "estilo-local"
-    ],
-    "/cadastros/guincheiros": [
-      "estado-antigo",
-      "estilo-local"
-    ],
-    "/cadastros/equipes": [
-      "estilo-local"
-    ],
-    "/cadastros/servicos": [
-      "estilo-local"
-    ],
-    "/cadastros/tabelas-valores": [
-      "estilo-local"
-    ],
-    "/cadastros/tarifas": [
-      "estilo-local"
-    ],
-    "/cadastros/filiais": [
-      "estilo-local"
-    ],
-    "/cadastros/credenciais-autoridade": [
-      "estado-antigo",
-      "estilo-local"
-    ],
-    "/cadastros/fornecedores": [
-      "estilo-local"
-    ],
-    "/cadastros/tags": [
-      "estilo-local"
-    ],
     "/cadastros/classificacoes-financeiras": [
       "estado-antigo",
       "estilo-local"
@@ -112,32 +67,9 @@
     "/relatorios/edital-notificacao": [
       "estilo-local"
     ],
-    "/cadastros/orgaos-unidades": [
-      "estado-antigo",
-      "estilo-local"
-    ],
-    "/patios/unidades-autoridade": [
-      "estado-antigo",
-      "estilo-local"
-    ],
-    "/cadastros/tipos-veiculo": [
-      "estilo-local"
-    ],
-    "/cadastros/cidades": [
-      "estilo-local"
-    ],
-    "/cadastros/pontos-interesse": [
-      "estilo-local"
-    ],
-    "/cadastros/profissionais": [
-      "estilo-local"
-    ],
     "/patios/patios": [
       "sem-acesso",
       "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe",
       "estilo-local"
     ],
     "/patios/patios/:yardId": [
@@ -146,7 +78,6 @@
       "estilo-local"
     ],
     "/patios/processos": [
-      "erro",
       "estado-antigo",
       "estilo-local"
     ],
@@ -163,12 +94,6 @@
     ],
     "/patios/caixa": [
       "estado-antigo",
-      "estilo-local"
-    ],
-    "/patios/outros-destinos": [
-      "estilo-local"
-    ],
-    "/patios/ordens-judiciais": [
       "estilo-local"
     ],
     "/patios/pedidos": [
@@ -190,12 +115,8 @@
       "acoes-na-linha",
       "estilo-local"
     ],
-    "/patios/tarifas": [
-      "estilo-local"
-    ],
     "/fleet/fuel": [
-      "acoes-na-linha",
-      "estilo-local"
+      "acoes-na-linha"
     ],
     "/fleet/maintenance": [
       "estado-antigo",
@@ -210,15 +131,6 @@
       "estilo-local"
     ],
     "/fleet/insurance": [
-      "estilo-local"
-    ],
-    "/fleet/damages": [
-      "estilo-local"
-    ],
-    "/fleet/statement": [
-      "estilo-local"
-    ],
-    "/fleet/statement/:operatorProfileId": [
       "estilo-local"
     ],
     "/inventory": [
@@ -252,9 +164,6 @@
       "estado-antigo",
       "estilo-local"
     ],
-    "/controle/usuarios/sessoes": [
-      "estilo-local"
-    ],
     "/telemetria/quilometragem": [
       "estilo-local"
     ],
@@ -262,9 +171,6 @@
       "estilo-local"
     ],
     "/telemetria/recusas": [
-      "estilo-local"
-    ],
-    "/telemetria/dispositivos": [
       "estilo-local"
     ],
     "/telemetria/rastreamento": [
@@ -364,20 +270,6 @@
     ]
   },
   "estiloLocal": {
-    "/approvals": 3,
-    "/approvals/:approvalId": 5,
-    "/cadastros/clientes": 3,
-    "/cadastros/viaturas": 5,
-    "/cadastros/reboques": 1,
-    "/cadastros/guincheiros": 1,
-    "/cadastros/equipes": 11,
-    "/cadastros/servicos": 6,
-    "/cadastros/tabelas-valores": 9,
-    "/cadastros/tarifas": 10,
-    "/cadastros/filiais": 17,
-    "/cadastros/credenciais-autoridade": 3,
-    "/cadastros/fornecedores": 7,
-    "/cadastros/tags": 9,
     "/cadastros/classificacoes-financeiras": 4,
     "/relatorios/entradas-saidas": 3,
     "/relatorios/remocoes": 3,
@@ -387,53 +279,38 @@
     "/relatorios/recebimentos": 8,
     "/relatorios/autoridade-mensal": 8,
     "/relatorios/edital-notificacao": 3,
-    "/cadastros/orgaos-unidades": 13,
-    "/patios/unidades-autoridade": 13,
-    "/cadastros/tipos-veiculo": 6,
-    "/cadastros/cidades": 1,
-    "/cadastros/pontos-interesse": 5,
-    "/cadastros/profissionais": 10,
-    "/patios/patios": 6,
-    "/patios/patios/:yardId": 226,
-    "/patios/processos": 8,
+    "/patios/patios": 4,
+    "/patios/patios/:yardId": 223,
+    "/patios/processos": 1,
     "/patios/conferencia-vistorias": 11,
     "/patios/processos/:processId": 218,
     "/patios/caixa": 5,
-    "/patios/outros-destinos": 7,
-    "/patios/ordens-judiciais": 7,
     "/patios/pedidos": 3,
     "/patios/notificacoes": 11,
     "/patios/apresentacoes": 19,
     "/patios/leiloes": 2,
-    "/patios/tarifas": 9,
-    "/fleet/fuel": 13,
-    "/fleet/maintenance": 61,
-    "/fleet/fines": 32,
-    "/fleet/insurance": 26,
-    "/fleet/damages": 40,
-    "/fleet/statement": 13,
-    "/fleet/statement/:operatorProfileId": 13,
-    "/inventory": 53,
-    "/inventory/:id": 38,
+    "/fleet/maintenance": 23,
+    "/fleet/fines": 8,
+    "/fleet/insurance": 8,
+    "/inventory": 15,
+    "/inventory/:id": 11,
     "/users": 31,
     "/audit": 4,
     "/controle/usuarios/logs": 4,
-    "/controle/usuarios/sessoes": 5,
     "/telemetria/quilometragem": 1,
     "/telemetria/acessos": 1,
     "/telemetria/recusas": 1,
-    "/telemetria/dispositivos": 3,
     "/telemetria/rastreamento": 7,
-    "/dispatch/console": 9,
-    "/finance": 11,
+    "/dispatch/console": 6,
+    "/finance": 4,
     "/finance/cheques": 3,
     "/finance/fechamento": 1,
     "/finance/repasses": 8,
-    "/operations/quotes": 42,
+    "/operations/quotes": 27,
     "/administrator/settings": 8,
-    "/work-orders": 133,
-    "/work-orders/new": 16,
-    "/work-orders/:workOrderId": 131,
+    "/work-orders": 118,
+    "/work-orders/new": 1,
+    "/work-orders/:workOrderId": 116,
     "/notifications": 7,
     "/controle/notificacoes": 10
   },

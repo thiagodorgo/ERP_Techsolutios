@@ -126,7 +126,10 @@ test("Editar relê do servidor e descarta a resposta atrasada", async () => {
 
 test("falha ao carregar fornecedores aparece na tela", async () => {
   const tela = await montar({ wholeCompany: true, suppliersFail: true });
-  assert.match(tela.html(), /Não foi possível carregar fornecedores ou pátios/);
+  assert.match(tela.html(), /data-state="error"[\s\S]*Não foi possível carregar fornecedores ou pátios/);
+  assert.match(tela.html(), /Os nomes podem aparecer em branco/);
+  assert.match(tela.html(), /Ana Guincheira/);
+  assert.doesNotMatch(tela.html(), /Nenhum guincheiro cadastrado/);
   await tela.fechar();
 });
 

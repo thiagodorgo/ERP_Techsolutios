@@ -1,5 +1,6 @@
+import { StatePanel } from "../../../../components/patterns";
 import { Printer } from "lucide-react";
-import type { CSSProperties, FormEvent } from "react";
+import type { FormEvent } from "react";
 import { useState } from "react";
 
 import { Alert, Button, Chip, Input, Modal, Select } from "../../../../components/ui";
@@ -39,22 +40,6 @@ const FIELD_ID: Record<string, string> = {
   prazoPagamento: "fine-field-prazo-pagamento",
 };
 
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-const footerSplitStyle: CSSProperties = { ...footerStyle, justifyContent: "space-between" };
-const readOnlyRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)" };
-const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const sectionStyle: CSSProperties = {
-  marginTop: "var(--space-16)",
-  paddingTop: "var(--space-12)",
-  borderTop: "1px solid var(--border-subtle)",
-  display: "flex",
-  flexDirection: "column",
-  gap: "var(--space-10)",
-};
-const sectionTitleStyle: CSSProperties = { fontSize: "var(--text-sm)", fontWeight: 700, margin: 0 };
-const dispositionRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
 
 // ISO/date -> valor de <input type="date"> (YYYY-MM-DD).
 function toDateInputValue(iso: string | null | undefined): string {
@@ -227,22 +212,20 @@ export function FineFormModal({
     <Modal title={isEdit ? "Editar multa" : "Nova multa"} open onClose={onClose}>
       <form onSubmit={handleSubmit} noValidate>
         {serverError ? (
-          <Alert title="Não foi possível salvar" tone="danger">
-            {serverError}
-          </Alert>
+          <StatePanel embedded tone="error" title="Não foi possível salvar" detail={serverError} />
         ) : null}
 
         {isEdit && fine ? (
-          <div style={{ ...fullWidth, marginBottom: "var(--space-12)" }}>
-            <span style={mutedStyle}>Situação atual</span>
-            <div style={readOnlyRowStyle}>
+          <div className="pat-fines-style-03af0656">
+            <span className="pat-maintenance-muted">Situação atual</span>
+            <div className="pat-maintenance-read-only-row">
               <Chip tone={getFineStatusTone(fine.status)}>{getFineStatusLabel(fine.status)}</Chip>
-              <span style={mutedStyle}>A situação avança pelas ações da linha (Avançar situação).</span>
+              <span className="pat-maintenance-muted">A situação avança pelas ações da linha (Avançar situação).</span>
             </div>
           </div>
         ) : null}
 
-        <div style={gridStyle}>
+        <div className="pat-form-pair">
           <div>
             <Select
               id={FIELD_ID.vehicleId}
@@ -289,7 +272,7 @@ export function FineFormModal({
                 {fieldErrors.driverId}
               </small>
             ) : (
-              <small style={mutedStyle}>Opcional — quem conduzia a viatura.</small>
+              <small className="pat-maintenance-muted">Opcional — quem conduzia a viatura.</small>
             )}
           </div>
 
@@ -370,13 +353,13 @@ export function FineFormModal({
             helper="Data-limite para pagar (opcional)."
           />
 
-          <div style={fullWidth}>
+          <div className="pat-fines-style-ce2a0497">
             <label className="ui-field">
               <span>Descrição</span>
               <textarea
                 id={FIELD_ID.descricao}
-                className="ui-input"
-                style={{ minHeight: 84, padding: "var(--space-10)", resize: "vertical" }}
+                className="ui-input pat-fines-style-63f1cdf4"
+
                 rows={3}
                 value={descricao}
                 maxLength={2000}
@@ -395,10 +378,10 @@ export function FineFormModal({
         </div>
 
         {/* Ω4C PR-07 — seção titulada "Disposição": condutor responsável (extrato) × contas a pagar (empresa). */}
-        <section style={sectionStyle} aria-label="Disposição da multa">
-          <h4 style={sectionTitleStyle}>Disposição</h4>
+        <section className="pat-fines-section" aria-label="Disposição da multa">
+          <h4 className="pat-fines-section-title">Disposição</h4>
 
-          <div style={gridStyle}>
+          <div className="pat-form-pair">
             <div>
               <Select
                 id={FIELD_ID.responsibleOperatorProfileId}
@@ -422,7 +405,7 @@ export function FineFormModal({
                   {fieldErrors.responsibleOperatorProfileId}
                 </small>
               ) : (
-                <small style={mutedStyle}>Ao escolher, a multa é lançada como desconto no extrato do profissional.</small>
+                <small className="pat-maintenance-muted">Ao escolher, a multa é lançada como desconto no extrato do profissional.</small>
               )}
             </div>
 
@@ -458,13 +441,13 @@ export function FineFormModal({
           )}
         </section>
 
-        <footer style={isEdit ? footerSplitStyle : footerStyle}>
+        <footer className={isEdit ? "pat-fines-form-footer pat-fines-form-footer--split" : "pat-fines-form-footer"}>
           {isEdit && fine ? (
             <Button type="button" variant="secondary" onClick={() => setPrintOpen(true)} aria-label={`Imprimir multa ${fine.numeroAuto}`}>
               <Printer size={16} aria-hidden /> Imprimir multa
             </Button>
           ) : null}
-          <div style={{ display: "flex", gap: "var(--space-8)" }}>
+          <div className="pat-fines-style-d9076083">
             <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
               Cancelar
             </Button>
@@ -502,8 +485,8 @@ function FineEditDisposition({
 
   return (
     <>
-      <div style={dispositionRowStyle}>
-        <span style={mutedStyle}>Disposição atual</span>
+      <div className="pat-teams-filter-row">
+        <span className="pat-maintenance-muted">Disposição atual</span>
         <Chip tone={getFineDispositionTone(view)}>{getFineDispositionLabel(view)}</Chip>
       </div>
 

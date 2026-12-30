@@ -1,4 +1,4 @@
-import { Plus, Search } from "lucide-react";
+import { StatePanel, StatePanelAction } from "../../../../../components/patterns";
 import type { ReactNode } from "react";
 import { useMemo, useState } from "react";
 
@@ -142,39 +142,6 @@ export type PatiosViewProps = {
   readonly apiContext: YardsApiContext;
 };
 
-/** Ações do cabeçalho padronizado (busca + "Novo pátio"), iguais nas 3 aparências. */
-export function PatiosHeaderActions({
-  search,
-  onSearch,
-  canCreate,
-  onCreate,
-}: {
-  readonly search: string;
-  readonly onSearch: (value: string) => void;
-  readonly canCreate: boolean;
-  readonly onCreate: () => void;
-}) {
-  return (
-    <>
-      <div className="pat-header-search">
-        <Search size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
-        <input
-          type="search"
-          value={search}
-          onChange={(event) => onSearch(event.target.value)}
-          placeholder="Buscar por nome ou endereço…"
-          aria-label="Buscar por nome ou endereço"
-        />
-      </div>
-      {canCreate ? (
-        <button type="button" className="pat-btn pat-btn--primary" onClick={onCreate}>
-          <Plus size={15} aria-hidden="true" /> Novo pátio
-        </button>
-      ) : null}
-    </>
-  );
-}
-
 /** Ocupação em linha (barra + %), ou a capacidade prevista quando não há vaga cadastrada/resumo. */
 export function OccupancyInline({ row, compact = false }: { readonly row: YardRow; readonly compact?: boolean }) {
   if (row.pct === null || !row.occupancy) {
@@ -219,15 +186,13 @@ export function ActiveFilterChip({ label, onClear }: { readonly label: string | 
  */
 export function FiscalFilterError({ onRetry }: { readonly onRetry?: () => void }) {
   return (
-    <div className="pat-table__empty" role="alert">
-      <div className="pat-table__empty-title">Não foi possível consultar os pátios sem dado fiscal</div>
-      <div className="pat-table__empty-detail">
-        Verifique a conexão e tente novamente —{" "}
-        <button type="button" className="pat-link" onClick={() => onRetry?.()}>
-          Tentar de novo
-        </button>
-      </div>
-    </div>
+    <StatePanel
+      embedded
+      tone="error"
+      title="Não foi possível consultar os pátios sem dado fiscal"
+      detail="Verifique a conexão e tente novamente."
+      actions={<StatePanelAction label="Tentar de novo" onClick={() => onRetry?.()} />}
+    />
   );
 }
 
@@ -259,6 +224,10 @@ function normalize(value: string): string {
     .trim();
 }
 
+export function yardMatchesSearch(yard: YardItem, term: string): boolean {
+  return normalize(`${yard.name} ${yard.address}`).includes(normalize(term));
+}
+
 function compareRows(a: YardRow, b: YardRow, key: YardRowSortKey): number {
   if (key === "occupancy") return (a.pct ?? -1) - (b.pct ?? -1);
   if (key === "active") return Number(b.yard.active) - Number(a.yard.active);
@@ -268,31 +237,23 @@ function compareRows(a: YardRow, b: YardRow, key: YardRowSortKey): number {
 }
 
 /**
- * Estado de lista das aparências B e C: busca (nome/endereço), ordenação, página e UMA linha aberta por vez
+ * Estado da lista de pátios: ordenação, página e UMA linha aberta por vez
  * (D-PADRAO-BLOCOS-CLICAVEIS). `rows` já chega filtrado pela aba e pelo bloco clicável de cada aparência.
  */
 export function useYardRowList(rows: readonly YardRow[]) {
-  const [search, setSearchState] = useState("");
   const [sort, setSort] = useState<YardRowSort>({ key: "name", dir: "asc" });
   const [page, setPage] = useState(1);
   const [pageSize, setPageSizeState] = useState(DEFAULT_PAGE_SIZE);
   const [openId, setOpenId] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
-    const query = normalize(search);
-    const matched = query ? rows.filter((row) => normalize(`${row.yard.name} ${row.yard.address}`).includes(query)) : [...rows];
     const factor = sort.dir === "asc" ? 1 : -1;
-    return matched.sort((a, b) => compareRows(a, b, sort.key) * factor || a.yard.name.localeCompare(b.yard.name, "pt-BR"));
-  }, [rows, search, sort]);
+    return [...rows].sort((a, b) => compareRows(a, b, sort.key) * factor || a.yard.name.localeCompare(b.yard.name, "pt-BR"));
+  }, [rows, sort]);
 
   const pageResult = useMemo(() => paginate(filtered, page, pageSize), [filtered, page, pageSize]);
 
   return {
-    search,
-    setSearch: (value: string) => {
-      setSearchState(value);
-      setPage(1);
-    },
     sort,
     toggleSort: (key: YardRowSortKey) => {
       setSort((current) => ({ key, dir: current.key === key && current.dir === "asc" ? "desc" : "asc" }));

@@ -1,5 +1,4 @@
 import { Archive, CheckCircle2, FilePen, Layers, Pencil, Plus, Send } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation } from "react-router-dom";
 
@@ -63,15 +62,10 @@ const CATEGORY_TABS: readonly { value: string; label: string }[] = [
   { value: "TRUCK", label: "Caminhão / Pesado" },
 ];
 
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
-const filterLabelStyle: CSSProperties = { fontSize: "var(--text-xs)", color: "var(--text-secondary)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".04em" };
-const dividerStyle: CSSProperties = { width: 1, alignSelf: "stretch", background: "var(--border-subtle)", margin: "0 var(--space-4)" };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 // O cartão ligado fica marcado à vista (a biblioteca só publica `aria-pressed`).
 const PRESSED_BORDER = "var(--color-status-info)";
 const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
-const detailGridStyle: CSSProperties = { gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 210px), 1fr))" };
-const touchTarget: CSSProperties = { minHeight: 44 };
+
 // Na tela estreita a lista fica com nome, vigência, status e situação; o resto está no detalhe.
 const SECONDARY_COLUMNS = new Set(["currency", "version", "scope", "vehicleCategory"]);
 
@@ -189,7 +183,7 @@ export function TabelasValoresPage() {
     {
       key: "validity",
       header: "Vigência",
-      width: 170,
+      width: narrow ? "32%" : 170,
       sortable: true,
       tabular: true,
       sortValue: (table) => table.validFrom ?? "",
@@ -198,7 +192,7 @@ export function TabelasValoresPage() {
     {
       key: "status",
       header: "Status",
-      width: 112,
+      width: narrow ? "22%" : 112,
       sortable: true,
       sortValue: (table) => getPriceTableStatusLabel(table.status),
       render: (table) => <Chip tone={getPriceTableStatusTone(table.status)}>{getPriceTableStatusLabel(table.status)}</Chip>,
@@ -221,7 +215,7 @@ export function TabelasValoresPage() {
     {
       key: "isActive",
       header: "Ativa",
-      width: 90,
+      width: narrow ? "17%" : 90,
       sortable: true,
       sortValue: (table) => getPriceTableActiveLabel(table.isActive),
       render: (table) => <Chip tone={getPriceTableActiveTone(table.isActive)}>{getPriceTableActiveLabel(table.isActive)}</Chip>,
@@ -329,7 +323,7 @@ export function TabelasValoresPage() {
       <Card
         title="Tabelas cadastradas"
         action={
-          <span style={countStyle}>
+          <span className="pat-vehicles-count">
             {dense.total} registro(s)
             {truncated ? ` · janela: primeiros ${items.length} de ${total}` : ""}
           </span>
@@ -338,8 +332,8 @@ export function TabelasValoresPage() {
         <FilterChip label={publishFilter === "all" ? null : PUBLISH_FILTER_LABEL[publishFilter]} onClear={() => applyPublishFilter("all")} />
       <FilterChip label={dense.search.trim() ? `Busca: ${dense.search.trim()}` : null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
 
-        <div style={filterRowStyle}>
-          <span style={filterLabelStyle}>Situação</span>
+        <div className="pat-teams-filter-row">
+          <span className="pat-operator-profiles-filter-label">Situação</span>
           {ACTIVE_TABS.map((tab) => (
             <Button
               key={tab.value}
@@ -352,8 +346,8 @@ export function TabelasValoresPage() {
               {tab.label}
             </Button>
           ))}
-          <span style={dividerStyle} aria-hidden />
-          <span style={filterLabelStyle}>Escopo</span>
+          <span className="pat-price-tables-divider" aria-hidden />
+          <span className="pat-operator-profiles-filter-label">Escopo</span>
           {SCOPE_TABS.map((tab) => (
             <Button
               key={tab.value}
@@ -366,8 +360,8 @@ export function TabelasValoresPage() {
               {tab.label}
             </Button>
           ))}
-          <span style={dividerStyle} aria-hidden />
-          <span style={filterLabelStyle}>Categoria</span>
+          <span className="pat-price-tables-divider" aria-hidden />
+          <span className="pat-operator-profiles-filter-label">Categoria</span>
           {CATEGORY_TABS.map((tab) => (
             <Button
               key={tab.value}
@@ -471,7 +465,7 @@ function PriceTableDetail({
 }) {
   return (
     <div className="pat-ab-detail-content">
-      <div className="pat-ab-detail-grid" style={detailGridStyle}>
+      <div className="pat-ab-detail-grid pat-price-tables-detail-grid">
         <div className="pat-ab-detail-col">
           <DetailProp label="Nome">{table.name}</DetailProp>
           <DetailProp label="Descrição">{table.description ?? "Sem descrição"}</DetailProp>
@@ -491,7 +485,7 @@ function PriceTableDetail({
       </div>
       {canUpdate ? (
         <div className="pat-ab-detail-actions">
-          <Button type="button" size="sm" variant="secondary" style={touchTarget} aria-label={`Editar ${table.name}`} onClick={onEdit}>
+          <Button type="button" size="sm" variant="secondary" className="pat-price-tables-touch-target" aria-label={`Editar ${table.name}`} onClick={onEdit}>
             <Pencil size={14} aria-hidden /> Editar
           </Button>
           {getPriceTableStatusActions(table.status).map((action) => (
@@ -500,7 +494,7 @@ function PriceTableDetail({
               type="button"
               size="sm"
               variant="ghost"
-              style={touchTarget}
+              className="pat-price-tables-touch-target"
               disabled={busy}
               aria-label={`${action.label} ${table.name}`}
               onClick={() => onChangeStatus(action.target)}

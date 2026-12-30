@@ -5,7 +5,7 @@ import { usePaletteSource } from "../../../../components/command-palette/sources
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DENSE_LIST_FETCH_LIMIT, DenseListPagination, DenseTable, useDenseList } from "../../../../components/dense-list";
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
+import { Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { isMockMode } from "../../../../config/env";
 import { createLatestRequestGate } from "../../../../hooks/latestRequestGate";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -275,9 +275,7 @@ export function GuincheirosPage() {
         }
       />
       {stale ? (
-        <div aria-label="Dados desatualizados">
-          <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} />
-        </div>
+        <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} />
       ) : null}
       <div className="pat-kpi-row pat-kpi-row--4" role="group" aria-label="Cadastro" aria-busy={loading || undefined}>
         <KpiStatCard icon={List} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={error && !items.length ? "—" : counts.all} label="Todos" hint="guincheiros cadastrados" pressed={!anyFilter} onClick={() => selectSummary("all")} />
@@ -287,18 +285,10 @@ export function GuincheirosPage() {
       </div>
       <Card title="Guincheiros cadastrados" action={<span>{dense.truncated ? `mostrando os primeiros ${items.length} de ${dense.sourceTotal} — refine a busca` : `${dense.total} registro(s)`}</span>}>
         {listError ? (
-          <div role="alert">
-            <Alert title="Não foi possível carregar fornecedores ou pátios" tone="danger">
-              Os nomes podem aparecer em branco. Atualize a página para tentar de novo.
-            </Alert>
-          </div>
+          <StatePanel embedded tone="error" title="Não foi possível carregar fornecedores ou pátios" detail="Os nomes podem aparecer em branco. Atualize a página para tentar de novo." />
         ) : null}
         {editError ? (
-          <div role="alert">
-            <Alert title="Não foi possível abrir a edição" tone="danger">
-              {editError}
-            </Alert>
-          </div>
+          <StatePanel embedded tone="error" title="Não foi possível abrir a edição" detail={editError} />
         ) : null}
         <FilterChip label={foundItem?.fullName ?? null} onClear={() => { setFoundId(null); setExpandedId(null); }} />
         <FilterChip label={activeFilterLabel} onClear={() => selectSummary("all")} />

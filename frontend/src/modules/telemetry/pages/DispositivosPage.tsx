@@ -1,5 +1,4 @@
 import { Download, Smartphone, SmartphoneNfc, TabletSmartphone } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ProportionBars } from "../../../components/charts/ProportionBars";
@@ -16,9 +15,6 @@ import type { TelemetryDeviceView, TelemetryPeriod } from "../telemetry.types";
 import { useTelemetryDevices } from "../useTelemetryDevices";
 import { useNarrowScreen } from "../../registry/price-tables/useNarrowScreen";
 
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
-const noteStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", marginTop: "var(--space-6)" };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 // O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
 const PRESSED_BORDER = "var(--color-status-info)";
 const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
@@ -92,10 +88,10 @@ export function DispositivosPage() {
 
       {loaded.forbidden ? null : (
         <Card title="Filtros">
-          <div style={filterRowStyle}>
+          <div className="pat-fuel-filter-row">
             <TelemetryPeriodFilter period={period} onChange={setPeriod} />
           </div>
-          <p style={noteStyle}>{TELEMETRY_PERIOD_NOTE}</p>
+          <p className="pat-telemetry-note">{TELEMETRY_PERIOD_NOTE}</p>
         </Card>
       )}
 
@@ -216,7 +212,7 @@ function DeviceResult({ period, onLoaded }: { readonly period: TelemetryPeriod; 
         title="Dispositivos"
         action={
           noData ? null : (
-            <span style={countStyle}>
+            <span className="pat-vehicles-count">
               {dense.total} dispositivo(s){isRefreshing ? " · atualizando…" : ""}
             </span>
           )

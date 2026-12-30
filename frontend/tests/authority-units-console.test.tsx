@@ -178,6 +178,7 @@ test("T-02B-03 — cadastrar: a recusa vira frase e mantém o formulário; dois 
   onWrite = () => refusal(422, "yard_not_available");
   await submit();
   says("Este pátio não está mais disponível. Escolha outro."); silent("technical message");
+  assert.ok(all((el) => el.getAttribute("data-state") === "error").length, "a recusa usa o estado de erro padrão");
   assert.equal(propsOf(byId("unit-name")).value, "Delegacia Nova");
   writes = [];
   onWrite = (_method, _path, sent) => {

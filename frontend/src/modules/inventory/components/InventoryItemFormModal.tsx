@@ -36,11 +36,8 @@ const FIELD_ID: Record<string, string> = {
 
 type ItemTab = "editar" | "resumo" | "movimentacao";
 
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)", flexWrap: "wrap" };
-const tabBarStyle: CSSProperties = { display: "flex", gap: 2, background: "var(--surface-panel-muted)", borderRadius: 10, padding: 4, marginBottom: "var(--space-16)", width: "fit-content" };
-const statusRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", marginBottom: "var(--space-12)" };
+
 const noteStyle: CSSProperties = {
   ...fullWidth,
   display: "flex",
@@ -188,11 +185,11 @@ export function InventoryItemFormModal({
     <Modal title={title} open onClose={onClose}>
       {isEdit && item ? (
         <>
-          <div style={statusRowStyle}>
+          <div className="pat-inventory-status-row">
             <Chip tone={item.isActive ? "success" : "default"}>{item.isActive ? "Ativo" : "Inativo"}</Chip>
             <span style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontFamily: "'JetBrains Mono', monospace" }}>{item.sku}</span>
           </div>
-          <div style={tabBarStyle} role="tablist" aria-label="Seções do item">
+          <div className="pat-inventory-tab-bar" role="tablist" aria-label="Seções do item">
             <button type="button" role="tab" aria-selected={tab === "editar"} style={tabButtonStyle(tab === "editar")} onClick={() => setTab("editar")}>
               Editar
             </button>
@@ -226,7 +223,7 @@ export function InventoryItemFormModal({
             </Alert>
           ) : null}
 
-          <div style={gridStyle}>
+          <div className="pat-form-pair">
             <Field
               id={FIELD_ID.sku}
               label="Código (SKU)"
@@ -372,7 +369,7 @@ export function InventoryItemFormModal({
             </p>
           </div>
 
-          <footer style={footerStyle}>
+          <footer className="pat-inventory-footer">
             <Button type="button" variant="ghost" onClick={onClose} disabled={saving || togglingActive}>
               Cancelar
             </Button>
