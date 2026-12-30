@@ -308,7 +308,7 @@ export function eventColumns(model: LeiloesViewModel): DenseColumn<AuctionEventL
     {
       key: "auctionOn",
       header: "Data do leilão",
-      width: 136,
+      width: "var(--leiloes-col-data, 170px)",
       sortable: true,
       tabular: true,
       sortValue: (item) => item.auctionOn,
@@ -322,10 +322,10 @@ export function eventColumns(model: LeiloesViewModel): DenseColumn<AuctionEventL
         );
       },
     },
-    { key: "classificacao", header: "Classificação", width: 124, render: (item) => <ClassificationChip item={item} /> },
-    { key: "situacao", header: "Situação", width: 152, render: (item) => <SituationChip item={item} today={today} /> },
-    { key: "filial", header: "Filial", width: 108, render: (item) => item.branchName ?? <span style={{ color: NEUTRAL_FG }}>—</span> },
-    { key: "veiculos", header: "Veículos", width: 72, align: "right", tabular: true, render: (item) => formatCountDash(item.lotCount) },
+    { key: "classificacao", header: "Classificação", width: "var(--leiloes-col-classe, 124px)", render: (item) => <ClassificationChip item={item} /> },
+    { key: "situacao", header: "Situação", width: "var(--leiloes-col-situacao, 176px)", render: (item) => <SituationChip item={item} today={today} /> },
+    { key: "filial", header: "Filial", width: "var(--leiloes-col-filial, 108px)", render: (item) => item.branchName ?? <span style={{ color: NEUTRAL_FG }}>—</span> },
+    { key: "veiculos", header: "Veículos", width: "var(--leiloes-col-total, 72px)", align: "right", tabular: true, render: (item) => formatCountDash(item.lotCount) },
   ];
 }
 
@@ -352,7 +352,7 @@ export function EventDetail({ model, item }: { readonly model: LeiloesViewModel;
   // Com o lote lido só em parte, contar as linhas daria menos: vale a contagem da lista.
   const vehicleCount = detail && !detail.loading && detail.lots.length > 0 && detail.lots.length >= detail.lotsTotal ? detail.lots.filter(isActiveEventLot).length : item.lotCount;
   return (
-    <div className="pat-ab-detail-content">
+    <div className="pat-ab-detail-content leiloes-event-detail">
       <div className="pat-ab-detail-grid">
         <div className="pat-ab-detail-col">
           <div className="dcol-tit">
@@ -368,7 +368,7 @@ export function EventDetail({ model, item }: { readonly model: LeiloesViewModel;
             </Field>
           ) : null}
         </div>
-        <div className="pat-ab-detail-col">
+        <div className="pat-ab-detail-col leiloes-event-dates">
           <div className="dcol-tit">
             <Clock size={14} aria-hidden="true" /> Datas
           </div>
@@ -377,7 +377,7 @@ export function EventDetail({ model, item }: { readonly model: LeiloesViewModel;
           <Field label="Cadastrado em">{formatDateTimeBr(item.createdAt)}</Field>
           <Field label="Última alteração">{formatDateTimeBr(item.updatedAt)} (versão {item.version})</Field>
         </div>
-        <div className="pat-ab-detail-col">
+        <div className="pat-ab-detail-col leiloes-event-history">
           <div className="dcol-tit">
             <History size={14} aria-hidden="true" /> Histórico de alterações
           </div>
@@ -576,6 +576,7 @@ export function EventsTable({ model, rows }: { readonly model: LeiloesViewModel;
         onSort={() => undefined}
         onRowClick={(item) => model.onToggleRow(item.id)}
         expandedKey={model.openId}
+        detailColumnWidth="var(--leiloes-col-detalhe, 40px)"
         renderDetail={(item) => <EventDetail model={model} item={item} />}
         cellTitle={(item, key) => (key === "nome" ? item.name : undefined)}
       />

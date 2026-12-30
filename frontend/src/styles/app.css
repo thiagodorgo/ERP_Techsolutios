@@ -9652,13 +9652,27 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .leiloes-bi__vazio { margin: 0; font-size: var(--text-xs); color: var(--text-muted); }
 .leiloes-bi__nota { margin: var(--space-8) 0 0; font-size: var(--text-xs); color: var(--text-muted); }
 .leiloes-data-relativa { margin-left: var(--space-6); color: var(--text-secondary); font-size: var(--text-xs); }
+.leiloes-event-dates .pat-ab-detail-val { overflow-wrap: normal; }
 @media (max-width: 1100px) {
   .leiloes-bi { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .leiloes-bi__card--funil { grid-column: 1 / -1; }
+  .leiloes-event-table {
+    --leiloes-col-data: 98px;
+    --leiloes-col-classe: 105px;
+    --leiloes-col-situacao: 165px;
+    --leiloes-col-filial: 0px;
+    --leiloes-col-total: 54px;
+    --leiloes-col-detalhe: 30px;
+  }
+  .leiloes-event-table > .pat-ab-table > thead > tr > th,
+  .leiloes-event-table > .pat-ab-table > tbody > .pat-ab-row > td { padding-inline: var(--space-8); }
   .leiloes-data-relativa,
   .leiloes-event-table > .pat-ab-table > colgroup > col:nth-child(6),
   .leiloes-event-table > .pat-ab-table > thead > tr > th:nth-child(6),
   .leiloes-event-table > .pat-ab-table > tbody > .pat-ab-row > td:nth-child(6) { display: none; }
+  .leiloes-event-detail > .pat-ab-detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .leiloes-event-history { grid-column: 1 / -1; }
+  .leiloes-event-dates .pat-ab-detail-field { flex-wrap: wrap; }
 }
 @media (max-width: 780px) { .leiloes-bi { grid-template-columns: minmax(0, 1fr); } }
 
