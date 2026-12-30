@@ -335,6 +335,7 @@ test("T-04c-06 imprime Diárias do mês com tipo, valor unitário congelado, dia
     assert.ok(doc);
     assert.deepEqual(all(all(doc, "thead")[0]!, "th").map(plain), ["Entrada", "Saída", "Placa", "Marca", "Modelo", "Tipo Veículo", "Val.Unit.", "Dias", "Val.Total"]);
     for (const value of ["Automóvel", "150,00", "200,00", "987.654,32"]) assert.ok(plain(doc).includes(value), value);
+    assert.deepEqual(all(all(doc, "tbody")[0]!, "td").slice(0, 2).map(plain), ["30/11/2026", "05/12/2026"]);
     assert.doesNotMatch(plain(doc), /999,00/);
     assert.equal(prints, 1);
   } finally {

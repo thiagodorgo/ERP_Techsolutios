@@ -7,12 +7,11 @@ import { formatClockTime, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, 
 import { Skeleton } from "../../components/ui";
 import { usePermissions } from "../../providers/PermissionProvider";
 import { CELL, FinancePrintPortal, HEAD, TABLE } from "../finance/accounts/AccountStatementPrint";
-import { formatDay } from "../process-reports/components/ProcessReportPrint";
 import { ActionAlerts, ActiveFilterChips, ExportButton, FiltersButton, PrintButton, ProcessReportStyles } from "../process-reports/pages/ProcessMovementsPage";
 import { canExportProcessReport } from "../process-reports/process-reports.service";
 import { useOnline } from "../report-common/useOnline";
 import { FilterSelect, useNarrowScreen } from "../stock-custody/pages/StockCustodyPage";
-import { BillingDetail, BillingMonths, formatMoney, integer, nameOf, vehicleName, vehicles, yardsLabel } from "./BillingReportPage";
+import { BillingDetail, BillingMonths, formatInstantDay, formatMoney, integer, nameOf, vehicleName, vehicles, yardsLabel } from "./BillingReportPage";
 import { BillingViewTabs } from "./BillingServices";
 import { businessToday, dailiesFiltersFromSearch, searchForDailies, searchForServices, searchFromFilters } from "./billing-report.service";
 import type { BillingFilters, BillingItem, BillingReport, BillingScopes, BillingStatus } from "./billing-report.types";
@@ -194,8 +193,8 @@ function DailiesPrint({ report, filters, scopes, onDone }: {
             const rates = [...new Set(row.lines.flatMap((line) => line.days && line.unitAmount ? [line.unitAmount] : []))];
             return (
               <tr key={row.key}>
-                <td style={CELL}>{row.enteredAt ? formatDay(row.enteredAt) : "—"}</td>
-                <td style={CELL}>{row.exitedAt ? formatDay(row.exitedAt) : "—"}</td>
+                <td style={CELL}>{formatInstantDay(row.enteredAt)}</td>
+                <td style={CELL}>{formatInstantDay(row.exitedAt)}</td>
                 <td style={CELL}>{row.plate ?? "—"}</td>
                 <td style={CELL}>{row.brand ?? "—"}</td>
                 <td style={CELL}>{row.model ?? "—"}</td>
