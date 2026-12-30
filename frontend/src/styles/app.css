@@ -13161,3 +13161,20 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .cte-transport-fields legend {
   margin-bottom: var(--space-8);
 }
+
+/* Conferência do sistema antigo: só a tabela do lote rola. */
+.conferencia-lote-acoes,
+.conferencia-lote-rodape {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-10);
+}
+.conferencia-lote-tabela {
+  max-block-size: min(40dvh, 28rem);
+  overflow: auto;
+}
+.conferencia-lote-rodape {
+  padding-block-start: var(--space-12);
+  border-block-start: 1px solid var(--border-subtle);
+}

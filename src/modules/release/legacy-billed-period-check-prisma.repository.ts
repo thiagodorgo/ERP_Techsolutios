@@ -1,4 +1,4 @@
-import { decideBatchItem, type LegacyBatchEvidence } from "./legacy-billed-period-evidence.js";
+import { classifyLegacyEvidence, decideBatchItem, type LegacyBatchEvidence } from "./legacy-billed-period-evidence.js";
 import { projectReviewEvidence } from "./legacy-billed-period-evidence.js";
 import { randomUUID } from "node:crypto";
 
@@ -28,6 +28,7 @@ import {
   settledDays,
   standingDailies,
   standingOtherCharges,
+  type LegacyCheckBatchCandidate,
   type LegacyCheckBlock,
   type LegacyCheckQueue,
   type LegacyCheckQueueRow,
@@ -71,6 +72,8 @@ export type RegisterLegacyCheckInput = LegacyCheckBody & {
 };
 
 export type LegacyCheckQueueFilter = {
+  readonly batchPreview?: boolean;
+  readonly batchOnly?: boolean;
   readonly status?: LegacyCheckQueueStatus;
   readonly yardId?: string;
   readonly q?: string;
@@ -545,10 +548,17 @@ async function readQueueTx(tx: Prisma.TransactionClient, actor: ChargeActorConte
   );
   const base = queueBaseSql(actor.tenantId, scope);
   const term = filter.q ? `%${filter.q.replace(/[\\%_]/g, (char) => `\\${char}`)}%` : null;
+  const searchScope = Prisma.sql`
+    (${filter.yardId ?? null}::uuid IS NULL OR q.yard_id = ${filter.yardId ?? null}::uuid)
+    AND (${term}::text IS NULL OR q.vehicle_plate ILIKE ${term}::text OR q.vehicle ILIKE ${term}::text)`;
+  const candidates = filter.batchPreview
+    ? await readBatchCandidates(tx, actor, scope.organizationWide, base, searchScope)
+    : undefined;
+  const candidateIds = filter.batchOnly ? [...(candidates?.keys() ?? [])] : [];
   const where = Prisma.sql`
     (${filter.status ?? null}::text IS NULL OR q.conference = ${filter.status ?? null}::text)
-    AND (${filter.yardId ?? null}::uuid IS NULL OR q.yard_id = ${filter.yardId ?? null}::uuid)
-    AND (${term}::text IS NULL OR q.vehicle_plate ILIKE ${term}::text OR q.vehicle ILIKE ${term}::text)`;
+    AND (${searchScope})
+    AND (${!filter.batchOnly} OR q.id = ANY(${candidateIds}::uuid[]))`;
   type QueueGroup = { conference: LegacyCheckQueueStatus; yard_id: string | null; yard_name: string | null; n: number };
   type QueueResult = (QueueSqlRow | { id: null }) & { total: number; summary: QueueGroup[] };
 
@@ -577,6 +587,11 @@ async function readQueueTx(tx: Prisma.TransactionClient, actor: ChargeActorConte
   const counts: Record<LegacyCheckQueueStatus, number> = { pending: 0, divergent: 0, confirmed: 0, promoted: 0 };
   for (const group of groups) counts[group.conference] += group.n;
   return {
+    ...(candidates === undefined ? {} : { batchCount: candidates.size }),
+    ...(filter.batchOnly ? { batchCandidates: rows.flatMap(({ id }) => {
+      const candidate = candidates?.get(id);
+      return candidate ? [candidate] : [];
+    }) } : {}),
     rows: rows.map((row): LegacyCheckQueueRow => ({
       processId: row.id,
       plate: row.vehicle_plate,
@@ -603,26 +618,78 @@ async function readQueueTx(tx: Prisma.TransactionClient, actor: ChargeActorConte
 // derruba os outros. A classificação é pura em `classifyLegacyEvidence`; aqui só se monta a evidência na hora (sob a
 // trava) e se chama o registro individual para gravar.
 
+type BatchEvidenceRecord = {
+  readonly integrity_sha256: string | null;
+  readonly payload: unknown;
+  readonly payload_schema_version: string;
+};
+
+async function readBatchCandidates(
+  tx: Prisma.TransactionClient,
+  actor: ChargeActorContext,
+  organizationWide: boolean,
+  base: Prisma.Sql,
+  searchScope: Prisma.Sql,
+): Promise<ReadonlyMap<string, LegacyCheckBatchCandidate>> {
+  const rows = await tx.$queryRaw<(BatchEvidenceRecord & { id: string })[]>`
+    SELECT q.id, evidence.integrity_sha256, evidence.payload, evidence.payload_schema_version
+    FROM (${base}) q
+    JOIN LATERAL (
+      SELECT min(m.source_key) AS source_key
+      FROM legacy_record_maps m
+      WHERE m.tenant_id = q.tenant_id AND m.source_system = 'patio_legacy' AND m.source_table = 'veiculos'
+        AND m.target_model = 'ImpoundProcess' AND m.target_id = q.id
+      HAVING count(*) = 1
+    ) map ON true
+    JOIN historical_records evidence ON evidence.tenant_id = q.tenant_id AND evidence.source_system = 'patio_legacy'
+      AND evidence.source_table = 'conferencia_evidencia' AND evidence.source_key = map.source_key
+    WHERE q.conference = 'pending' AND q.checked_at IS NULL AND q.entered_at IS NOT NULL AND (${searchScope})
+      AND NOT EXISTS (
+        SELECT 1 FROM impound_releases r
+        WHERE r.tenant_id = q.tenant_id AND r.process_id = q.id
+          AND r.status = ANY(${ACTIVE_RELEASE_STATUSES}::text[]) AND r.kind <> 'FOR_REPAIR'
+      )
+  `;
+  const candidates = new Map<string, LegacyCheckBatchCandidate>();
+  const canPostNewItems = organizationWide && actor.permissions.includes("charging:create");
+  for (const row of rows) {
+    const evidence = projectBatchEvidence(row);
+    if (!evidence.hash || !/^[a-f0-9]{64}$/.test(evidence.hash)) continue;
+    const verdict = classifyLegacyEvidence(evidence);
+    if (verdict === "individual" || (postsTypedCharges(verdict, evidence) && !canPostNewItems)) continue;
+    candidates.set(row.id, { processId: row.id, evidenceHash: evidence.hash, verdict, billedThrough: evidence.billedThrough });
+  }
+  return candidates;
+}
+
+const EMPTY_BATCH_EVIDENCE: LegacyBatchEvidence = {
+  loadComplete: false, hash: null, signals: [], frozenUnpaid: false, openCharge: false,
+  items: [], receivedInFull: false, billedThrough: null,
+};
+
 async function buildBatchEvidence(
   tx: Prisma.TransactionClient,
   tenantId: string,
   processId: string,
   enteredAt: Date | null,
 ): Promise<LegacyBatchEvidence> {
-  const empty: LegacyBatchEvidence = { loadComplete: false, hash: null, signals: [], frozenUnpaid: false, openCharge: false, items: [], receivedInFull: false, billedThrough: null };
-  if (enteredAt === null) return empty;
+  if (enteredAt === null) return EMPTY_BATCH_EVIDENCE;
   const maps = await tx.legacyRecordMap.findMany({
     where: { tenant_id: tenantId, source_system: "patio_legacy", source_table: "veiculos", target_model: "ImpoundProcess", target_id: processId },
     select: { source_key: true },
   });
-  if (maps.length !== 1) return empty;
+  if (maps.length !== 1) return EMPTY_BATCH_EVIDENCE;
   const record = await tx.historicalRecord.findFirst({
     where: { tenant_id: tenantId, source_system: "patio_legacy", source_table: "conferencia_evidencia", source_key: maps[0]!.source_key },
     select: { payload: true, integrity_sha256: true, payload_schema_version: true },
   });
-  if (!record || record.payload_schema_version !== "conferencia_evidencia@1") return empty;
+  return projectBatchEvidence(record);
+}
+
+function projectBatchEvidence(record: BatchEvidenceRecord | null): LegacyBatchEvidence {
+  if (!record || record.payload_schema_version !== "conferencia_evidencia@1") return EMPTY_BATCH_EVIDENCE;
   const projected = projectReviewEvidence(record.integrity_sha256, record.payload);
-  if (!projected) return empty;
+  if (!projected) return EMPTY_BATCH_EVIDENCE;
   // G1 (dinheiro): "cobrado e recebido" exige provar a diária única travada conciliada com os dias e o título
   // quitado com valor recebido igual à soma (plano l.334-340: quantidade==dias, total==quantidade×unitário no
   // centavo, data final==pagamento, conta a receber quitada não cancelada). O resumo `conferencia_evidencia@1`
@@ -640,6 +707,10 @@ async function buildBatchEvidence(
     receivedInFull,
     billedThrough: null,
   };
+}
+
+function postsTypedCharges(verdict: LegacyCheckBatchCandidate["verdict"], evidence: LegacyBatchEvidence): boolean {
+  return verdict === "nothing_billed" && evidence.items.length > 0;
 }
 
 function toBatchTypedItems(items: readonly LegacyBatchEvidence["items"][number][]): LegacyTypedChargeItem[] {
@@ -695,8 +766,7 @@ async function registerBatchItemInTx(
   // G2 (permissão): "nada cobrado" com itens em aberto lança cobrança digitada — exige `charging:create` E organização
   // inteira, como no ato individual (service.canPostNewItems). Confere ANTES de qualquer escrita: sem a permissão o
   // item não grava nada.
-  const postsTypedCharges = decision.verdict === "nothing_billed" && evidence.items.length > 0; // LEGACY_BATCH_CREATE
-  if (postsTypedCharges && !input.canPostNewItems) {
+  if (postsTypedCharges(decision.verdict, evidence) && !input.canPostNewItems) { // LEGACY_BATCH_CREATE
     return {
       processId: item.processId,
       accepted: false,
@@ -741,7 +811,10 @@ export class RlsPrismaLegacyCheckRepository implements LegacyCheckRepository {
   }
 
   queue(actor: ChargeActorContext, filter: LegacyCheckQueueFilter, now: Date = new Date()): Promise<LegacyCheckQueue> {
-    return withTenantRls(this.client, actor.tenantId, (tx) => readQueueTx(tx, actor, filter, now));
+    return withTenantRls(
+      this.client, actor.tenantId, (tx) => readQueueTx(tx, actor, filter, now),
+      filter.batchPreview ? { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead } : undefined,
+    );
   }
 }
 

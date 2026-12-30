@@ -134,6 +134,7 @@ let onReview: Handler;
 let onPost: Handler;
 let onGate: Handler;
 let onRelease: Handler;
+let onBatch: Handler;
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const refuse = (status: number, reason: string) => json(status, { error: { code: "ERR", reason, message: reason } });
 const offline: Handler = () => {
@@ -148,12 +149,14 @@ function resetNetwork() {
   onQueue = () => json(200, QUEUE);
   onReview = (call) => json(200, review(throughOf(call)));
   onPost = () => json(201, CREATED);
+  onBatch = () => refuse(500, "unexpected_batch_request");
   onRelease = () => refuse(404, "release_not_found");
   onGate = () => json(200, { data: { applies: true, status: "pending", checkedAt: null, legacyBilledThrough: null } });
 }
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const call: Call = { method: init?.method ?? "GET", url: String(input), body: init?.body ? (JSON.parse(String(init.body)) as Json) : null, signal: init?.signal ?? undefined };
   calls.push(call);
+  if (call.url.endsWith("/legacy-billed-periods/batch")) return onBatch(call);
   if (call.url.includes("/legacy-billed-periods/queue")) return onQueue(call);
   if (call.url.includes("/legacy-billed-period/review")) return onReview(call);
   if (call.url.includes("/release/legacy-billed-period")) return call.method === "POST" ? onPost(call) : onGate(call);
@@ -248,6 +251,8 @@ test("aba e botao so com as duas chaves", async () => {
     resetNetwork();
     const page = await mountPage(BOTH.filter((key) => key !== missing));
     assert.doesNotMatch(text(page.container), /sistema antigo/i, `sem ${missing}, a aba não aparece`);
+    assert.equal(button(page.container, "Batem exatamente"), undefined);
+    assert.equal(button(page.container, "Conferir em lote"), undefined);
     assert.equal(legacyCalls().length, 0, `sem ${missing}, nenhuma chamada`);
     await page.unmount();
 
@@ -278,6 +283,7 @@ test("aba e botao so com as duas chaves", async () => {
 
   // Perfil de pátio que o servidor não deixa ler a liberação pelo dossiê: o aviso e o botão continuam lá.
   resetNetwork();
+  onBatch = () => refuse(500, "unexpected_batch_request");
   onRelease = () => refuse(403, "screen_permission_required");
   const process = { id: PID, status: "ACTIVE_CUSTODY", vehiclePlate: "TST1A11", vehicleBrand: null, vehicleModel: null, enteredAt: null };
   const panel = await mount(h(LiberacaoPanel, { process: process as never, statement: null, context: {}, onDone: () => undefined }), BOTH);
@@ -945,4 +951,82 @@ test("serviço parecido: mudar a descrição desfaz a resposta daquele item, e '
   await submit(page.container);
   assert.equal(sentItems(1).length, 1);
   await page.unmount();
+});
+
+test("J1-01: aba filtra, abre o lote e relê a fila e o total após a confirmação", async () => {
+  resetNetwork();
+  const hash = "a".repeat(64);
+  let saved = false;
+  let readsAfterSave = 0;
+  onQueue = (call) => {
+    const params = new URL(call.url, "http://x").searchParams;
+    assert.equal(params.get("batch_preview"), "1");
+    const exact = params.get("batch_only") === "1";
+    if (saved) readsAfterSave += 1;
+    return json(200, {
+      data: exact ? (saved ? [] : [QUEUE.data[0]]) : QUEUE.data,
+      meta: {
+        ...QUEUE.meta, total: exact ? (saved ? 0 : 27) : QUEUE.meta.total,
+        batchCount: saved ? 0 : 27,
+        ...(exact ? { batchCandidates: saved ? [] : [{ processId: PID, evidenceHash: hash, verdict: "nothing_billed", billedThrough: null }] } : {}),
+      },
+    });
+  };
+  onBatch = (call) => {
+    assert.equal(call.method, "POST");
+    assert.deepEqual(call.body, { items: [{ process_id: PID, evidence_hash: hash }], acknowledged_count: 1 });
+    saved = true;
+    return json(200, { data: {
+      acceptedCount: 1, refusedCount: 0,
+      results: [{ processId: PID, accepted: true, verdict: "nothing_billed", status: "confirmed" }],
+    } });
+  };
+  const page = await mountPage();
+  try {
+    const card = button(page.container, "Batem exatamente");
+    assert.ok(card, "falta o cartão Batem exatamente na aba de conferência");
+    assert.match(text(card), /27/);
+    await press(card, "Batem exatamente");
+    assert.equal(button(page.container, "Batem exatamente").getAttribute("aria-pressed"), "true");
+    assert.match(text(page.container), /TST1A11/);
+    assert.doesNotMatch(text(page.container), /TST2B22/);
+    await press(button(page.container, "Conferir em lote"), "Conferir em lote");
+    assert.ok(dialog(page.container), "a aba abriu a janela do lote");
+    assert.match(text(dialog(page.container)), /TST1A11/);
+    assert.ok(isDisabled(primary(page.container)));
+    await change(input(page.container, "conferi-a-lista"), "", "Conferi a lista");
+    assert.equal(text(primary(page.container)), "Confirmar 1 veículo");
+    await submit(page.container);
+    assert.match(text(dialog(page.container)), /1 veículo conferido/);
+    assert.ok(readsAfterSave > 0);
+    await press(button(page.container, "Concluir"), "Concluir");
+    assert.match(text(button(page.container, "Batem exatamente")), /^0/);
+    assert.match(text(page.container), /Nenhum veículo bate exatamente neste filtro/);
+    assert.equal(button(page.container, "Conferir em lote"), undefined);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("J1-01: erro na lista do lote permite tentar novamente e vazio tem mensagem própria", async () => {
+  resetNetwork();
+  let failed = true;
+  onQueue = (call) => {
+    const exact = new URL(call.url, "http://x").searchParams.get("batch_only") === "1";
+    if (exact && failed) return refuse(502, "temporary");
+    return json(200, exact
+      ? { data: [], meta: { ...QUEUE.meta, total: 0, batchCount: 0, batchCandidates: [] } }
+      : { ...QUEUE, meta: { ...QUEUE.meta, batchCount: 1 } });
+  };
+  const page = await mountPage();
+  try {
+    await press(button(page.container, "Batem exatamente"), "Batem exatamente");
+    assert.match(text(page.container), /Não foi possível carregar os veículos para o lote/);
+    assert.equal(button(page.container, "Conferir em lote"), undefined);
+    failed = false;
+    await press(button(page.container, "Tentar novamente"), "Tentar novamente");
+    assert.match(text(page.container), /Nenhum veículo bate exatamente neste filtro/);
+  } finally {
+    await page.unmount();
+  }
 });
