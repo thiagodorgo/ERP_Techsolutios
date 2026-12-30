@@ -1,5 +1,5 @@
 import { ClipboardCheck, Coins, Plus, Receipt, Users } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
@@ -34,15 +34,6 @@ import { useCommissionsSummary } from "../useCommissionsSummary";
 //   commissions:read      → extrato de todos os operadores (tabela densa + filtro por operador)
 //   commissions:read_own  → apenas o próprio extrato (card focado), sem a tabela de operadores.
 
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", justifyContent: "space-between" };
-const filterFieldStyle: CSSProperties = { minWidth: 220 };
-const periodRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-6)", flexWrap: "wrap" };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const ownCardBodyStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-12)" };
-const ownMetricsStyle: CSSProperties = { display: "flex", gap: "var(--space-16)", flexWrap: "wrap" };
-const ownMetricStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-2)" };
-const ownMetricValueStyle: CSSProperties = { fontSize: "var(--text-2xl, 22px)", fontWeight: 800, fontVariantNumeric: "tabular-nums" };
 
 // O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
 const PRESSED_BORDER = "var(--color-status-info)";
@@ -181,7 +172,7 @@ function RemuneracoesPageContent() {
   }
 
   const periodControls = (
-    <div style={periodRowStyle}>
+    <div className="remuneracoes__periodo">
       <div style={{ minWidth: 150 }}>
         <Input label="De" type="date" value={from} onChange={(event) => setParam("from", event.target.value)} aria-label="Início do período" />
       </div>
@@ -222,16 +213,16 @@ function RemuneracoesPageContent() {
           ) : unavailable ? (
             errorPanel
           ) : (
-            <div style={ownCardBodyStyle}>
-              <span style={mutedStyle}>{formatPeriodLabel(summary.from || from, summary.to || to)}</span>
-              <div style={ownMetricsStyle}>
-                <div style={ownMetricStyle}>
-                  <span style={countStyle}>Total no período</span>
-                  <strong style={ownMetricValueStyle}>{formatBRL(summary.total)}</strong>
+            <div className="remuneracoes__resumo-proprio">
+              <span className="remuneracoes__texto-secundario">{formatPeriodLabel(summary.from || from, summary.to || to)}</span>
+              <div className="remuneracoes__totais-proprios">
+                <div className="remuneracoes__total-proprio">
+                  <span className="remuneracoes__contagem">Total no período</span>
+                  <strong className="remuneracoes__valor">{formatBRL(summary.total)}</strong>
                 </div>
-                <div style={ownMetricStyle}>
-                  <span style={countStyle}>Comissões</span>
-                  <strong style={ownMetricValueStyle}>{formatCommissionCount(ownCount)}</strong>
+                <div className="remuneracoes__total-proprio">
+                  <span className="remuneracoes__contagem">Comissões</span>
+                  <strong className="remuneracoes__valor">{formatCommissionCount(ownCount)}</strong>
                 </div>
               </div>
               <div>
@@ -529,8 +520,8 @@ function RemuneracoesAllView({
       <FilterChip label={dense.search ? `Busca: ${dense.search}` : null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
       <FilterChip label={filterText} onClear={() => applyFilter(null)} />
 
-      <div style={filterRowStyle}>
-        <div style={filterFieldStyle}>
+      <div className="remuneracoes__filtros">
+        <div className="remuneracoes__filtro">
           <Select label="Operador" value={payeeId} onChange={(event) => onSelectPayee(event.target.value)}>
             <option value="">Todos os operadores</option>
             {users.map((user) => (
@@ -545,7 +536,7 @@ function RemuneracoesAllView({
       <Card
         title="Extrato por operador"
         action={
-          <span style={countStyle}>
+          <span className="remuneracoes__contagem">
             {dense.total} operador(es)
           </span>
         }

@@ -1,5 +1,4 @@
 import { CheckCircle2, Clock, ExternalLink, FileDown, Filter, Printer, Receipt, Settings, Users } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -39,18 +38,9 @@ const COLUMN_LABELS: Record<ColumnKey, string> = {
   extrato: "Extrato",
 };
 
-const toolbarStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap", justifyContent: "space-between" };
-const actionsStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
-const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const columnsPanelStyle: CSSProperties = { display: "flex", gap: "var(--space-12)", flexWrap: "wrap", padding: "var(--space-10)", border: "1px solid var(--border)", borderRadius: "var(--radius-md, 10px)", marginBottom: "var(--space-10)" };
-const checkboxCellStyle: CSSProperties = { display: "inline-flex", alignItems: "center", justifyContent: "center", minWidth: 44, minHeight: 40, cursor: "pointer" };
-const dotBaseStyle: CSSProperties = { display: "inline-block", width: 10, height: 10, borderRadius: "50%", verticalAlign: "middle" };
-const scrollAreaStyle: CSSProperties = { maxHeight: "calc(100vh - 320px)", overflowY: "auto", marginTop: "var(--space-8)" };
 // O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
 const PRESSED_BORDER = "var(--color-status-info)";
 const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
-const modalFieldStyle: CSSProperties = { marginBottom: "var(--space-12)" };
-const modalFooterStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
 type LoadState = {
   readonly items: CommissionCalculation[];
@@ -77,7 +67,7 @@ function StatusDot({ settled }: { readonly settled: boolean }) {
       role="img"
       aria-label={label}
       title={label}
-      style={{ ...dotBaseStyle, background: settled ? "var(--color-status-success)" : "var(--color-status-danger)" }}
+      className="remuneracao-conferencia__indicador" style={{ background: settled ? "var(--color-status-success)" : "var(--color-status-danger)" }}
     />
   );
 }
@@ -267,7 +257,7 @@ export function ConferenciaRemuneracoesView({
     <Card
       title={`Conferência — ${professional.name}`}
       action={
-        <div style={actionsStyle}>
+        <div className="remuneracao-conferencia__acoes">
           <Button type="button" size="sm" variant="ghost" onClick={onReopenFilter} aria-label="Trocar filtro de período e profissional">
             <Filter size={14} aria-hidden /> Trocar filtro
           </Button>
@@ -277,12 +267,12 @@ export function ConferenciaRemuneracoesView({
         </div>
       }
     >
-      <p style={mutedStyle}>Remunerações do profissional no período {periodLabel}.</p>
+      <p className="remuneracoes__texto-secundario">Remunerações do profissional no período {periodLabel}.</p>
 
       {feedback ? (
         <div role="status" style={{ margin: "var(--space-10) 0" }}>
           <Chip tone={feedback.ok ? "success" : "danger"}>{feedback.ok ? "Liquidação concluída" : "Não concluído"}</Chip>{" "}
-          <span style={mutedStyle}>{feedback.message}</span>
+          <span className="remuneracoes__texto-secundario">{feedback.message}</span>
         </div>
       ) : null}
 
@@ -312,8 +302,8 @@ export function ConferenciaRemuneracoesView({
       <FilterChip label={listFilter === null ? null : listFilter === "settled" ? "Liquidado" : "Total a pagar"} onClear={() => applyFilter(null)} />
 
       {/* Barra de ações: seletor de colunas · CSV · imprimir · engrenagem (liquidar em lote) */}
-      <div style={toolbarStyle}>
-        <div style={actionsStyle}>
+      <div className="remuneracao-conferencia__barra">
+        <div className="remuneracao-conferencia__acoes">
           <Button type="button" size="sm" variant="secondary" onClick={() => setColumnsPanelOpen((open) => !open)} aria-expanded={columnsPanelOpen} aria-label="Selecionar colunas visíveis">
             Colunas
           </Button>
@@ -324,9 +314,9 @@ export function ConferenciaRemuneracoesView({
             <Printer size={14} aria-hidden /> Imprimir
           </Button>
         </div>
-        <div style={actionsStyle}>
+        <div className="remuneracao-conferencia__acoes">
           {selected.size > 0 ? (
-            <span style={mutedStyle}>
+            <span className="remuneracoes__texto-secundario">
               {formatCommissionCount(selected.size)} selecionada(s) · {formatBRL(selectedTotal)}
             </span>
           ) : null}
@@ -346,7 +336,7 @@ export function ConferenciaRemuneracoesView({
       </div>
 
       {columnsPanelOpen ? (
-        <div style={columnsPanelStyle} role="group" aria-label="Colunas visíveis">
+        <div className="remuneracao-conferencia__colunas" role="group" aria-label="Colunas visíveis">
           {(Object.keys(COLUMN_LABELS) as ColumnKey[]).map((key) => (
             <Checkbox key={key} label={COLUMN_LABELS[key]} checked={columns[key]} onChange={() => toggleColumn(key)} />
           ))}
@@ -384,10 +374,10 @@ export function ConferenciaRemuneracoesView({
       ) : null}
 
       {!state.loading && !state.error && visibleItems.length > 0 ? (
-        <div style={scrollAreaStyle}>
-          <label style={{ ...checkboxCellStyle, gap: "var(--space-8)" }}>
+        <div className="remuneracao-conferencia__rolagem">
+          <label className="remuneracao-conferencia__selecao" style={{ gap: "var(--space-8)" }}>
             <input type="checkbox" checked={allSelected} onChange={toggleAll} aria-label="Selecionar todas as remunerações" />
-            <span style={mutedStyle}>Selecionar todas as da lista</span>
+            <span className="remuneracoes__texto-secundario">Selecionar todas as da lista</span>
           </label>
           <DenseTable
             rows={visibleItems}
@@ -429,18 +419,18 @@ export function ConferenciaRemuneracoesView({
               </div>
             )}
           />
-          {activeColumns.length === 0 ? <p style={mutedStyle}>Nenhuma coluna adicional visível.</p> : null}
+          {activeColumns.length === 0 ? <p className="remuneracoes__texto-secundario">Nenhuma coluna adicional visível.</p> : null}
         </div>
       ) : null}
 
       {settleOpen ? (
         <Modal title="Liquidar remunerações" open onClose={() => setSettleOpen(false)}>
-          <p style={mutedStyle}>
+          <p className="remuneracoes__texto-secundario">
             {formatCommissionCount(selected.size)} remuneração(ões) selecionada(s) · total {formatBRL(selectedTotal)}. Cada
             uma gera um crédito no extrato do profissional.
           </p>
           <div style={{ marginTop: "var(--space-14)" }}>
-            <div style={modalFieldStyle}>
+            <div className="remuneracao-conferencia__campo">
               <Input
                 label="Data da liquidação"
                 type="date"
@@ -449,7 +439,7 @@ export function ConferenciaRemuneracoesView({
                 aria-label="Data da liquidação"
               />
             </div>
-            <div style={modalFieldStyle}>
+            <div className="remuneracao-conferencia__campo">
               <Input
                 label="Descrição (opcional)"
                 type="text"
@@ -460,7 +450,7 @@ export function ConferenciaRemuneracoesView({
               />
             </div>
           </div>
-          <footer style={modalFooterStyle}>
+          <footer className="remuneracoes__rodape">
             <Button type="button" variant="ghost" onClick={() => setSettleOpen(false)} disabled={settling}>
               Voltar
             </Button>
@@ -487,7 +477,7 @@ export function ConferenciaRemuneracoesView({
 // Célula "Origem" — delega ao descritor puro: OS (work_order) com id → link; demais → rótulo PT-BR; sem tipo → "—".
 function OriginCell({ sourceType, sourceId }: { readonly sourceType: string | null; readonly sourceId: string | null }) {
   const origin = describeCommissionOrigin(sourceType, sourceId);
-  if (origin.kind === "none") return <span style={mutedStyle}>—</span>;
+  if (origin.kind === "none") return <span className="remuneracoes__texto-secundario">—</span>;
   if (origin.kind === "link") {
     return (
       <Link to={origin.href} aria-label={`Abrir ordem de serviço ${sourceId}`}>

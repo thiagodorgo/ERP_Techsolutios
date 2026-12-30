@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { CSSProperties, FormEvent, ReactNode } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { Alert, Button, Input, Modal, Select, Skeleton } from "../../../../components/ui";
@@ -8,12 +8,6 @@ import { listYardsFromApi } from "../../../patios/yards/yards.service";
 import { createCommissionPolicy } from "../commissions.service";
 import type { CommissionsApiContext } from "../commissions.types";
 
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "var(--space-8) var(--space-16)", alignItems: "start" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-const errorStyle: CSSProperties = { display: "block", marginTop: 4, fontSize: 12, color: "var(--color-status-danger)" };
-const scopeStyle: CSSProperties = { border: 0, padding: 0, margin: 0, display: "flex", gap: "var(--space-16)", flexWrap: "wrap" };
-const legendStyle: CSSProperties = { fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--text-secondary)", padding: 0 };
-const radioStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-4)", minHeight: 32 };
 
 type Field = "name" | "scope" | "yardId" | "vertical" | "effectiveFrom" | "effectiveTo";
 
@@ -103,20 +97,20 @@ export function PolicyFormModal({
             {refusal}
           </Alert>
         ) : null}
-        <div style={gridStyle}>
+        <div className="remuneracao-politica__campos">
           <FieldBox error={errors.name}>
             <Input label="Nome *" value={name} maxLength={120} onChange={(event) => setName(event.target.value)} autoFocus aria-invalid={Boolean(errors.name)} />
           </FieldBox>
           <FieldBox error={errors.scope}>
-            <fieldset style={scopeStyle} aria-invalid={Boolean(errors.scope)}>
-              <legend style={legendStyle}>Vale para *</legend>
+            <fieldset className="remuneracao-politica__alcance" aria-invalid={Boolean(errors.scope)}>
+              <legend className="remuneracao-politica__legenda">Vale para *</legend>
               {(
                 [
                   ["tenant", "Empresa inteira"],
                   ["yard", "Um pátio"],
                 ] as const
               ).map(([value, label]) => (
-                <label key={value} style={radioStyle}>
+                <label key={value} className="remuneracao-politica__opcao">
                   <input type="radio" name="policy-scope" value={value} checked={scope === value} onChange={() => setScope(value)} />
                   {label}
                 </label>
@@ -162,7 +156,7 @@ export function PolicyFormModal({
             <Input label="Fim da vigência" type="date" value={effectiveTo} onChange={(event) => setEffectiveTo(event.target.value)} aria-invalid={Boolean(errors.effectiveTo)} />
           </FieldBox>
         </div>
-        <div style={footerStyle}>
+        <div className="remuneracoes__rodape">
           <Button type="button" variant="secondary" onClick={onClose}>
             Cancelar
           </Button>
@@ -180,7 +174,7 @@ function FieldBox({ error, children }: { readonly error?: string; readonly child
     <div style={{ minWidth: 0 }}>
       {children}
       {error ? (
-        <span role="alert" style={errorStyle}>
+        <span role="alert" className="remuneracao-politica__erro">
           {error}
         </span>
       ) : null}

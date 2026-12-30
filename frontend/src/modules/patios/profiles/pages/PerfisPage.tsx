@@ -1,5 +1,4 @@
 import { BadgeCheck, Building2, FileText, Pencil, Plus, ScrollText } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
@@ -47,16 +46,11 @@ const ACTIVE_TABS: readonly { value: ProfilesFilters["isActive"]; label: string 
 type ListFilter = { readonly kind: "scope"; readonly key: ProfileScope } | { readonly kind: "model" | "cap"; readonly key: string };
 
 // Na janela estreita entram menos colunas (o resto está no detalhe), sem rolagem lateral.
-const tableScrollStyle: CSSProperties = { containerType: "inline-size" };
 const NARROW_COLUMNS = new Set(["name", "scope", "active"]);
-const detailStyle: CSSProperties = { position: "sticky", left: 20, width: "calc(100cqw - 40px)", boxSizing: "border-box" };
 
 // O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
 const PRESSED_BORDER = "var(--color-status-info)";
 const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
-const chartRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
-const chartStyle: CSSProperties = { flex: "1 1 320px", minWidth: 0 };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 
 function capLabel(profile: ProfileItem): string {
   return profile.dailyCapLabel || getDailyCapLabel(profile.dailyCap);
@@ -362,9 +356,9 @@ export function PerfisPage() {
       </div>
 
       {base.length > 0 ? (
-        <div style={chartRowStyle}>
+        <div className="patio-lista__graficos">
           {([["model", "Perfis por modelo de diária", byModel], ["cap", "Perfis por teto de estada", byCap]] as const).map(([kind, title, groups]) => (
-            <div key={kind} style={chartStyle}>
+            <div key={kind} className="patio-lista__grafico">
               <Card title={title}>
                 <ProportionBars
                   ariaLabel={title}
@@ -384,7 +378,7 @@ export function PerfisPage() {
       <Card
         title="Perfis cadastrados"
         action={
-          <span style={countStyle}>
+          <span className="patio-lista__contagem">
             {dense.total} registro(s)
             {truncated ? ` · nos primeiros ${items.length} de ${total}` : ""}
           </span>
@@ -428,7 +422,7 @@ export function PerfisPage() {
 
         {dense.total > 0 ? (
           <>
-            <div style={tableScrollStyle}>
+            <div className="patio-lista__quadro">
             <DenseTable
               rows={dense.visibleItems}
               keyForRow={(profile) => profile.id}
@@ -439,7 +433,7 @@ export function PerfisPage() {
               onRowClick={(profile) => setExpandedId((current) => (current === profile.id ? null : profile.id))}
               expandedKey={expandedId}
               renderDetail={(profile) => (
-                <div className="pat-ab-detail-content" style={detailStyle}>
+                <div className="pat-ab-detail-content patio-lista__detalhe-fixo">
                   <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
                     <div className="pat-ab-detail-col">
                       <DetailProp label="Nome">{profile.name}</DetailProp>

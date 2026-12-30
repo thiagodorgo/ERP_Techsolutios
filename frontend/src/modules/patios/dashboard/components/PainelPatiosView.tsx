@@ -1,6 +1,5 @@
 import { AlertTriangle, CarFront, Coins, FileStack, Gavel, LogOut, RefreshCw, ShieldAlert, Siren, Unlock, Wallet, Warehouse } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
@@ -82,10 +81,6 @@ const INDICATOR_LOOK: Record<StatisticIndicatorKey, { readonly icon: LucideIcon;
 // E3.2 — a dica do card "Pendências Financeiras" (a união decidida pelo dono, D-DONO-0612-M13-06).
 const FINANCIAL_PENDING_HINT = "Veículos com financiamento ou gravame, ou com débito em aberto, no fim do período.";
 
-const statsStackStyle: CSSProperties = { display: "grid", gap: "var(--space-12, 12px)" };
-const periodFormStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-10, 10px)", flexWrap: "wrap" };
-const periodFieldStyle: CSSProperties = { minWidth: 150 };
-const statsNoteStyle: CSSProperties = { margin: 0, fontSize: 12, color: "var(--text-secondary)" };
 // Legenda por token: as linhas do `MonthSeriesChart` têm cor própria, fixa no componente da biblioteca (fora do escopo).
 const COLOR_ENTRIES = "var(--color-status-info)";
 const COLOR_RELEASES = "var(--color-chart-outflow)";
@@ -100,9 +95,6 @@ function indicatorAriaLabel(indicator: StatisticIndicator): string {
   return `${indicator.label}: ${indicator.count.toLocaleString("pt-BR")}${percent}.${hint} Filtrar a lista.`;
 }
 
-const tablesGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 440px), 1fr))", gap: "var(--space-16)" };
-const overdueStyle: CSSProperties = { color: "var(--color-status-danger)", fontWeight: 700 };
-const cardActionLinkStyle: CSSProperties = { fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--color-status-info)", textDecoration: "none" };
 
 export function PainelPatiosView({
   summary,
@@ -215,8 +207,8 @@ export function PainelPatiosView({
             ))}
           </div>
 
-          <div style={tablesGridStyle}>
-            <Card title="Ocupação por pátio" action={<Link to="/patios/patios" style={cardActionLinkStyle}>Ver pátios</Link>}>
+          <div className="painel-patios__resumos">
+            <Card title="Ocupação por pátio" action={<Link to="/patios/patios" className="painel-patios__atalho">Ver pátios</Link>}>
               {summary.occupancy.length === 0 ? (
                 <StatePanel tone="empty" embedded title="Nenhum pátio cadastrado" detail="Cadastre pátios e vagas para acompanhar a ocupação aqui." />
               ) : (
@@ -231,7 +223,7 @@ export function PainelPatiosView({
               )}
             </Card>
 
-            <Card title="Processos por fase" action={<Link to="/patios/processos" style={cardActionLinkStyle}>Ver processos</Link>}>
+            <Card title="Processos por fase" action={<Link to="/patios/processos" className="painel-patios__atalho">Ver processos</Link>}>
               {summary.totalProcesses === 0 ? (
                 <StatePanel tone="empty" embedded title="Nenhum processo em custódia" detail="Ainda não há processos de custódia registrados nesta organização." />
               ) : (
@@ -244,7 +236,7 @@ export function PainelPatiosView({
             </Card>
 
             {summary.auctionRevenue ? (
-              <Card title="Arrecadação de leilão por beneficiário" action={<Link to="/patios/leiloes" style={cardActionLinkStyle}>Ver leilões</Link>}>
+              <Card title="Arrecadação de leilão por beneficiário" action={<Link to="/patios/leiloes" className="painel-patios__atalho">Ver leilões</Link>}>
                 {beneficiaryRows.length === 0 ? (
                   <StatePanel tone="empty" embedded title="Sem arrecadação registrada" detail="Nenhuma liquidação de leilão foi registrada ainda." />
                 ) : (
@@ -258,7 +250,7 @@ export function PainelPatiosView({
             ) : null}
           </div>
 
-          <Card title="Próximos prazos" action={<Link to="/patios/processos" style={cardActionLinkStyle}>Ver processos</Link>}>
+          <Card title="Próximos prazos" action={<Link to="/patios/processos" className="painel-patios__atalho">Ver processos</Link>}>
             {sortedAlerts.length === 0 ? (
               <StatePanel tone="empty" embedded title="Nenhum prazo pendente" detail="Não há notificações ou editais com prazo em aberto no momento." />
             ) : (
@@ -335,7 +327,7 @@ function deadlineColumns(now: Date): readonly DenseColumn<DeadlineAlert>[] {
       render: (alert) => (
         <span>
           {getNotificationKindLabel(alert.kind)}
-          {isDeadlineOverdue(alert, now) ? <span style={overdueStyle}> · vencido</span> : null}
+          {isDeadlineOverdue(alert, now) ? <span className="painel-patios__prazo-vencido"> · vencido</span> : null}
         </span>
       ),
     },
@@ -414,7 +406,7 @@ function StatisticsSection({
   }
 
   return (
-    <section style={statsStackStyle} aria-labelledby="painel-patios-estatisticas">
+    <section className="painel-patios__estatisticas" aria-labelledby="painel-patios-estatisticas">
       <div className="pat-card">
         <div className="pat-card__head">
           <div>
@@ -424,16 +416,16 @@ function StatisticsSection({
             <div className="pat-card__subtitle">Veículos que entraram no período: saídas, restrições e pendências.</div>
           </div>
           <form
-            style={periodFormStyle}
+            className="painel-patios__periodo"
             onSubmit={(event) => {
               event.preventDefault();
               onPeriodSubmit();
             }}
           >
-            <div style={periodFieldStyle}>
+            <div className="painel-patios__data">
               <Input label="De" type="date" value={period.startDate} max={today} onChange={(event) => onPeriodChange({ ...period, startDate: event.target.value })} aria-label="Início do período" />
             </div>
-            <div style={periodFieldStyle}>
+            <div className="painel-patios__data">
               <Input label="Até" type="date" value={period.endDate} max={today} onChange={(event) => onPeriodChange({ ...period, endDate: event.target.value })} aria-label="Fim do período" />
             </div>
             <button type="submit" className="ui-button ui-button--secondary ui-button--sm" disabled={statisticsLoading}>
@@ -442,7 +434,7 @@ function StatisticsSection({
           </form>
         </div>
         {periodError ? (
-          <p role="alert" style={{ ...statsNoteStyle, color: "var(--color-status-danger)" }}>
+          <p role="alert" className="painel-patios__nota painel-patios__nota--erro">
             {periodError}
           </p>
         ) : null}
@@ -490,7 +482,7 @@ function StatisticsSection({
               );
             })}
           </div>
-          <p style={statsNoteStyle}>
+          <p className="painel-patios__nota">
             Percentuais sobre os veículos apreendidos no período. Renajud, Furto/Roubo e Pendências Financeiras mostram a situação no fim do período.{" "}
             <b>Pendências Financeiras:</b> {FINANCIAL_PENDING_HINT}
           </p>
@@ -582,10 +574,10 @@ function LegacyDashboardSection({
     { key: "retired", label: "Retirados", hint: "saída física registrada · clique para abrir a lista", value: cards.retired, icon: LogOut, token: "--color-status-success" },
   ];
   return (
-    <section style={statsStackStyle} aria-labelledby="painel-patios-legado">
+    <section className="painel-patios__estatisticas" aria-labelledby="painel-patios-legado">
       <div>
         <h2 className="pat-card__title" id="painel-patios-legado">Movimento do pátio</h2>
-        <p style={statsNoteStyle}>Indicadores equivalentes ao painel anterior, calculados pelo servidor no seu alcance de pátio e unidade.</p>
+        <p className="painel-patios__nota">Indicadores equivalentes ao painel anterior, calculados pelo servidor no seu alcance de pátio e unidade.</p>
       </div>
       <div className="pat-kpi-row pat-kpi-row--4">
         {cardItems.map((item) => {

@@ -1,5 +1,4 @@
 import { AlertTriangle, ListChecks, Unlock, Wrench } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
@@ -30,8 +29,6 @@ import { useReleaseQueue, useReleaseQueueSlice, type ReleaseQueueSlice } from ".
 // RELEASE_IN_PROGRESS + RELEASED_FOR_REPAIR, e ACTIVE_CUSTODY quando "incluir elegíveis"), com o total dele. SEM
 // endpoint novo (GET /impound-processes?status=). Governado por impound:read (esconde-fino no registry);
 // o detalhe de cada linha leva ao dossiê, onde vive o painel de liberação. White-label; D-007: mock → vazio honesto.
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 
 // Filtro ligado por um cartão ou por uma barra de gráfico: um de cada vez, com o mesmo chip.
 type QueueFilter = { readonly kind: "in_progress" | "repair" | "restriction" } | { readonly kind: "yard" | "authority"; readonly key: string };
@@ -42,8 +39,6 @@ const NO_AUTHORITY = "sem-autoridade";
 // O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
 const PRESSED_BORDER = "var(--color-status-info)";
 const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
-const chartRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
-const chartStyle: CSSProperties = { flex: "1 1 320px", minWidth: 0 };
 
 const yardKey = (process: ProcessListItem) => process.yardId || NO_YARD;
 const authorityKey = (process: ProcessListItem) => process.originAuthority || NO_AUTHORITY;
@@ -261,7 +256,7 @@ function LiberacoesPageContent() {
         <>
       {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /> : null}
 
-      <div style={filterRowStyle}>
+      <div className="liberacoes__filtros">
         <Checkbox label="Incluir processos elegíveis (custódia ativa)" checked={includeEligible} onChange={(event) => setIncludeEligible(event.target.checked)} />
       </div>
 
@@ -300,9 +295,9 @@ function LiberacoesPageContent() {
       ) : null}
 
       {base.length > 0 ? (
-        <div style={chartRowStyle}>
+        <div className="patio-lista__graficos">
           {([["yard", "Processos por pátio", yardGroups], ["authority", "Processos por autoridade solicitante", authorityGroups]] as const).map(([kind, title, groups]) => (
-            <div key={kind} style={chartStyle}>
+            <div key={kind} className="patio-lista__grafico">
               <Card title={`${title}${groups.length > CHART_LIMIT ? ` · ${CHART_LIMIT} maiores` : ""}${truncated && !counted ? ` · nos primeiros ${items.length}` : ""}`}>
                 <ProportionBars
                   ariaLabel={title}
@@ -322,7 +317,7 @@ function LiberacoesPageContent() {
       <Card
         title="Liberações"
         action={
-          <span style={countStyle}>
+          <span className="patio-lista__contagem">
             {dense.total} registro(s)
             {!truncated ? "" : listTotal !== null ? (dense.total < listTotal ? ` · os primeiros ${dense.total} de ${listTotal}` : "") : ` · nos primeiros ${items.length} de ${queueTotal}`}
           </span>
