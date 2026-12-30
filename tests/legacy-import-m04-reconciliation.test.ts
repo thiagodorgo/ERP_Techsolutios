@@ -97,7 +97,7 @@ function m04CensusFixture() {
 }
 
 test("dinheiro M04: por grupo, importado mais histórico e espera fecha com o extrator", () => {
-  const { inventory } = m04CensusFixture();
+  const { inventory, entries, source } = m04CensusFixture();
   const rows = { contas: [
     { sourceKey: "importado", row: { ct_valor: "31,28" } },
     { sourceKey: "historico", row: { ct_valor: "20,11" } },
@@ -128,6 +128,17 @@ test("dinheiro M04: por grupo, importado mais histórico e espera fecha com o ex
   const missingWait = report("3128", archive.filter(({ sourceKey }) => sourceKey !== "espera"));
   assert.equal(missingWait.totals[0]?.differenceCents, "-1509");
   assert.equal(missingWait.unexplained, 1);
+  const closedWait = report("3128", archive.map((row) =>
+    row.sourceKey === "espera" ? { ...row, openRetentionReasons: [] } : row));
+  assert.equal(closedWait.totals[0]?.heldCents, "0");
+  assert.equal(closedWait.totals[0]?.differenceCents, "-1509");
+
+  const snapshot = { inventory, entries, source, target: source, money: { source: [base], target: [base] } };
+  assert.equal(reconcileM04Report({ ...snapshot, allocation: actual }).status, "ready");
+  const mismatch = reconcileM04Report({ ...snapshot, allocation: closedWait });
+  assert.equal(mismatch.money.status, "blocked");
+  assert.ok(mismatch.money.blockers.includes("M04_MONEY_ALLOCATION_UNEXPLAINED"));
+  assert.equal(mismatch.status, "blocked");
 });
 
 test("a evidência do lote confronta o extrator com o acervo e mantém a retenção bloqueante", () => {
