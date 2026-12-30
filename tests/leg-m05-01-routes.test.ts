@@ -597,3 +597,44 @@ test("T-7 HTTP · grava e ativa percentual com contrato e lê configuração sem
     await h.close();
   }
 });
+
+test("T-F3-DB-01 em memória: leitura não autoriza criar ou ativar regra de repasse", async () => {
+  const h = await setup();
+  try {
+    const root = `/payouts/yards/${h.yard.id}`;
+    const effectiveFrom = "2024-01-01T00:00:00.000Z";
+    const recipient = await h.request("finance", `${root}/recipients`, "POST", {
+      displayName: "Recebedor sintético", paymentAccountRef: "conta-sintetica", effectiveFrom,
+    });
+    assert.equal(recipient.status, 201, JSON.stringify(recipient.body));
+    const confirmed = await h.request("finance", `${root}/recipients/${recipient.body.id}/confirm-account`, "POST", {});
+    assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+
+    const input = { scope: "YARD", recipientId: recipient.body.id, percentage: "12.5", effectiveFrom, reason: "Regra sintética" };
+    const initialDraft = await h.request("finance", `${root}/rules`, "POST", { ...input, percentage: "10" });
+    assert.equal(initialDraft.status, 201, JSON.stringify(initialDraft.body));
+    const initial = await h.request("finance", `${root}/rules/${initialDraft.body.id}/activate`, "POST", { reason: input.reason, expectedActiveRuleId: null });
+    assert.equal(initial.status, 200, JSON.stringify(initial.body));
+
+    const draft = await h.request("finance", `${root}/rules`, "POST", input);
+    assert.equal(draft.status, 201, JSON.stringify(draft.body));
+    const activationPath = `${root}/rules/${draft.body.id}/activate`;
+    const activation = { expectedActiveRuleId: initial.body.id, reason: input.reason };
+
+    const rule = await h.request("manager", `${root}/rules?scope=YARD`);
+    assert.equal(rule.status, 200, JSON.stringify(rule.body));
+    assert.equal(rule.body.id, initial.body.id);
+
+    const creationDenied = await h.request("manager", `${root}/rules`, "POST", input);
+    assert.deepEqual([creationDenied.status, creationDenied.body.error?.reason], [403, "permission_required"]);
+    const activationDenied = await h.request("manager", activationPath, "POST", activation);
+    assert.deepEqual([activationDenied.status, activationDenied.body.error?.reason], [403, "permission_required"]);
+    assert.deepEqual(await h.request("manager", `${root}/rules?scope=YARD`), rule);
+
+    const activated = await h.request("finance", activationPath, "POST", activation);
+    assert.equal(activated.status, 200, JSON.stringify(activated.body));
+    assert.deepEqual([activated.body.status, activated.body.version, activated.body.percentage], ["ACTIVE", 2, "12.500000"]);
+  } finally {
+    await h.close();
+  }
+});
