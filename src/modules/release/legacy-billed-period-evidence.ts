@@ -2,7 +2,10 @@ import { buildAccrualParams, computeDuePeriods, endOfLocalDay, localDateStr } fr
 import type { AccrualContext } from "../charging/charge.types.js";
 import { parseDay, parseOtherCharges, type LegacyOtherChargesAnswer } from "./legacy-billed-period-check.validators.js";
 import type { LegacyReceipt } from "./legacy-receipt-proof.js";
+import { readBatchSettledAmount } from "./legacy-settled-amount.js";
 import { ReleaseError } from "./release.types.js";
+
+export { hasNothingBilledProof, readBatchSettledAmount, readConferenceEvidenceAmount } from "./legacy-settled-amount.js";
 
 type EvidenceForSuggestion = {
   readonly signals: readonly string[];
@@ -90,27 +93,6 @@ export function verifiedBatchThrough(
     { ...context, legacyBilledThrough: null, legacyPaidStopAt: undefined }, asOf,
   ));
   return periods.length === dailyCount && periods.at(-1)?.refDate === through ? through : null;
-}
-
-export function readBatchSettledAmount(raw: unknown): string | undefined {
-  if (raw === null || typeof raw !== "object") return;
-  const proof = (raw as Record<string, unknown>).batchReceipt;
-  if (proof === null || typeof proof !== "object") return;
-  const { settledAmount } = proof as Record<string, unknown>;
-  if (typeof settledAmount === "string" && /^(?:0|[1-9]\d{0,11})\.\d{2}$/.test(settledAmount)) {
-    return settledAmount;
-  }
-}
-
-/** Zero só vem de um recibo conciliado ou da prova de que nada foi cobrado. */
-export function readConferenceEvidenceAmount(raw: unknown): string | undefined {
-  const receipt = readBatchSettledAmount(raw);
-  if (receipt !== undefined) return receipt;
-  if (hasNothingBilledProof(raw)) return "0.00";
-}
-
-export function hasNothingBilledProof(raw: unknown): boolean {
-  return raw !== null && typeof raw === "object" && (raw as Record<string, unknown>).batchNothingBilled === true;
 }
 
 export function hashEvidence(current: LegacyBatchEvidence | null | undefined): string | null {
