@@ -1,9 +1,9 @@
 import { Check, CheckCircle2, FilePlus2, PackageCheck, Pencil, PencilLine, Send, ShieldX, X, XCircle } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 
 import { DenseListPagination, DenseTable, useDenseList, type DenseColumn, type DenseListSort } from "../../../../components/dense-list";
 
-import { Alert, Button, Card, Chip, EmptyState, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, EmptyState, Input, Modal, Skeleton } from "../../../../components/ui";
 import { KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -17,7 +17,9 @@ import { PurchaseReceiptModal } from "./PurchaseReceiptModal";
 
 const STATUS_LABEL: Readonly<Record<string, string>> = { draft: "Rascunho", submitted: "Aguardando aprovação", approved: "Aprovado", rejected: "Rejeitado", ordered: "Pedido feito", received: "Recebido", canceled: "Cancelado", cancelled: "Cancelado" };
 
-type OrderAction = "edit" | "submit" | "approve" | "reject" | "order" | "receive";
+type OrderAction = "edit" | "submit" | "approve" | "reject" | "order" | "receive" | "cancel";
+
+const CANCELABLE_ORDER = ["draft", "approved", "ordered", "rejected"];
 
 const columns: DenseColumn<PurchaseOrderRow>[] = [
   { key: "title", header: "Pedido", width: "30%", sortable: true, sortValue: (order) => order.title, render: (order) => <strong title={order.title}>{order.title}</strong> },
@@ -49,8 +51,16 @@ export function PurchaseOrdersContent({ items, permissions, busyId, onAction, ex
     <div className="pat-ab-detail-field"><span className="pat-ab-detail-label">Total</span><span className="pat-ab-detail-val">{orderTotalLabel(order.items)}</span></div>
     <div className="pat-ab-detail-actions">
       {canUpdate && order.status === "draft" ? <><Button size="sm" variant="secondary" onClick={() => onAction?.(order.id, "edit")} disabled={busyId === order.id}><Pencil size={14} aria-hidden /> Editar</Button><Button size="sm" onClick={() => onAction?.(order.id, "submit")} disabled={busyId === order.id}><FilePlus2 size={14} aria-hidden /> Enviar</Button></> : null}
-      {canApprove && order.status === "submitted" ? <><Button size="sm" onClick={() => onAction?.(order.id, "approve")} disabled={busyId === order.id}><Check size={14} aria-hidden /> Aprovar</Button><Button size="sm" variant="danger" onClick={() => onAction?.(order.id, "reject")} disabled={busyId === order.id}><X size={14} aria-hidden /> Rejeitar</Button></> : null}
+      {canApprove && order.status === "submitted" && order.canDecide === true ? (
+        <>
+          <Button size="sm" onClick={() => onAction?.(order.id, "approve")} disabled={busyId === order.id}><Check size={14} aria-hidden /> Aprovar</Button>
+          <Button size="sm" variant="danger" onClick={() => onAction?.(order.id, "reject")} disabled={busyId === order.id}><X size={14} aria-hidden /> Rejeitar</Button>
+        </>
+      ) : null}
       {canUpdate && order.status === "approved" ? <Button size="sm" onClick={() => onAction?.(order.id, "order")} disabled={busyId === order.id}>Marcar como pedido</Button> : null}
+      {canUpdate && CANCELABLE_ORDER.includes(order.status) ? (
+        <Button size="sm" variant="secondary" disabled={busyId === order.id} onClick={() => onAction?.(order.id, "cancel")}>Cancelar pedido</Button>
+      ) : null}
       {canReceive && canReceiveOrder(order) ? <Button size="sm" onClick={() => onAction?.(order.id, "receive")} disabled={busyId === order.id}><PackageCheck size={14} aria-hidden /> Receber</Button> : null}
     </div>
     </div>;
@@ -85,11 +95,18 @@ function PurchaseOrdersScreen() {
   const [detailAttempt, setDetailAttempt] = useState(0);
   const [detailError, setDetailError] = useState(false);
   const [receiving, setReceiving] = useState<PurchaseOrderRow | null>(null);
+  const [rejectingId, setRejectingId] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+  const [rejectError, setRejectError] = useState<string | null>(null);
+  const [cancelingId, setCancelingId] = useState<string | null>(null);
+  const [cancelError, setCancelError] = useState<string | null>(null);
   const [draft, setDraft] = useState<{ current: PurchaseOrderRow | null } | null>(null);
   const [receiptNotice, setReceiptNotice] = useState<string | null>(null);
   const [tab, setTab] = useState<"orders" | "quotes">("orders");
   const canReadQuotes = permissions.includes("purchase_quotes:read");
   const canReceive = permissions.includes(PURCHASE_ORDER_PERMISSIONS.receive);
+  const canApprove = permissions.includes(PURCHASE_ORDER_PERMISSIONS.approve);
+  const canUpdate = permissions.includes(PURCHASE_ORDER_PERMISSIONS.update);
   const canCreate = permissions.includes(PURCHASE_ORDER_PERMISSIONS.create) && permissions.includes("suppliers:read") && permissions.includes("yard:read");
   const createAction = canCreate ? <Button onClick={() => setDraft({ current: null })}><FilePlus2 size={18} aria-hidden /> Novo pedido</Button> : undefined;
   useEffect(() => {
@@ -113,19 +130,50 @@ function PurchaseOrdersScreen() {
       if (canReceive && detail?.id === id && canReceiveOrder(detail)) setReceiving(detail);
       return;
     }
+    if (action === "cancel") {
+      if (canUpdate && detail?.id === id && CANCELABLE_ORDER.includes(detail.status)) {
+        setCancelingId(id);
+        setCancelError(null);
+      }
+      return;
+    }
+    if (action === "approve" || action === "reject") {
+      if (!canApprove || detail?.id !== id || detail.canDecide !== true) return;
+      if (action === "reject") {
+        setRejectingId(id);
+        setRejectReason("");
+        setRejectError(null);
+        return;
+      }
+    }
+    await applyOrderAction(id, action);
+  }
+
+  async function applyOrderAction(id: string, action: "approve" | "reject" | "submit" | "order" | "cancel", reason?: string) {
     setBusyId(id);
     setError(null);
     try {
-      if (action === "approve" || action === "reject") await decidePurchaseOrder(context, id, action, action === "reject" ? "Recusado pela análise" : undefined);
-      else await changePurchaseOrder(context, id, action === "submit" ? "submitted" : "ordered");
+      if (action === "approve" || action === "reject") await decidePurchaseOrder(context, id, action, reason);
+      else await changePurchaseOrder(context, id, { submit: "submitted", order: "ordered", cancel: "canceled" }[action]);
+      if (action === "reject") setRejectingId(null);
+      if (action === "cancel") setCancelingId(null);
       setDetail(null);
       setDetailAttempt((attempt) => attempt + 1);
       await refresh();
     } catch {
-      setError("Não foi possível concluir a ação no pedido.");
+      if (action === "reject") setRejectError("Não foi possível rejeitar o pedido. Confira a situação e tente novamente.");
+      else if (action === "cancel") setCancelError("Não foi possível cancelar o pedido. Consulte a situação novamente.");
+      else setError("Não foi possível concluir a ação no pedido.");
     } finally {
       setBusyId(null);
     }
+  }
+
+  function confirmRejection(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canApprove || !rejectingId || busyId || !rejectReason.trim() || detail?.id !== rejectingId || detail.canDecide !== true) return;
+    setRejectError(null);
+    void applyOrderAction(rejectingId, "reject", rejectReason.trim());
   }
   const filtered = useMemo(() => items.filter((order) => !filter || order.status === filter), [filter, items]);
   const dense = useDenseList({ items: filtered, columns, defaultSort: { key: "title", dir: "asc" }, filter: (source, values) => { const query = values.search.toLocaleLowerCase("pt-BR").trim(); return source.filter((order) => `${order.title} ${order.supplierName ?? ""}`.toLocaleLowerCase("pt-BR").includes(query)); } });
@@ -157,6 +205,29 @@ function PurchaseOrdersScreen() {
         void refresh();
       }} /> : null}
     {receiptNotice ? <div role="status"><Alert title="Recebimento registrado">{receiptNotice}</Alert></div> : null}
+    {cancelingId && canUpdate && detail?.id === cancelingId && CANCELABLE_ORDER.includes(detail.status) ? (
+      <Modal title="Cancelar pedido" open size="lg" onClose={() => { if (busyId !== cancelingId) setCancelingId(null); }}>
+        <p>Cancelar o pedido «{detail.title}»?</p>
+        {cancelError ? <div role="alert"><Alert title="Cancelamento não registrado" tone="danger">{cancelError}</Alert></div> : null}
+        <div className="pat-ab-detail-actions">
+          <Button variant="secondary" disabled={busyId === cancelingId} onClick={() => setCancelingId(null)}>Voltar</Button>
+          <Button variant="danger" disabled={busyId === cancelingId} onClick={() => { setCancelError(null); void applyOrderAction(cancelingId, "cancel"); }}>Confirmar cancelamento</Button>
+        </div>
+      </Modal>
+    ) : null}
+    {rejectingId && canApprove && detail?.id === rejectingId && detail.canDecide ? (
+      <Modal title="Rejeitar pedido" open size="lg" onClose={() => { if (busyId !== rejectingId) setRejectingId(null); }}>
+        <form onSubmit={confirmRejection}>
+          {rejectError ? <div role="alert"><Alert title="Recusa não registrada" tone="danger">{rejectError}</Alert></div> : null}
+          <Input id="purchase-order-rejection-reason" label="Motivo da recusa" value={rejectReason} required
+            disabled={busyId === rejectingId} onChange={(event) => setRejectReason(event.target.value)} />
+          <div className="pat-ab-detail-actions">
+            <Button type="button" variant="secondary" disabled={busyId === rejectingId} onClick={() => setRejectingId(null)}>Fechar</Button>
+            <Button type="submit" variant="danger" disabled={busyId === rejectingId || !rejectReason.trim()}>Confirmar recusa</Button>
+          </div>
+        </form>
+      </Modal>
+    ) : null}
     {receiving && canReceive ? <PurchaseReceiptModal key={receiving.id} order={receiving} context={context} onClose={() => setReceiving(null)} onSaved={(receipt) => {
       const amountVisible = receipt.titleAmount !== null && permissions.includes("financial_titles:read");
       setReceiptNotice(receipt.titleId ? (amountVisible ? `Conta a pagar de ${moneyLabel(receipt.titleAmount)} gerada.` : "Conta a pagar gerada.") : "As quantidades recebidas foram registradas.");

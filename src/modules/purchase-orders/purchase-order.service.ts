@@ -4,7 +4,7 @@ import { getMemoryUserAccessScopeStoreForTests } from "../core-saas/services/use
 import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import { resolveCostsVisibleForActor } from "../inventory/inventory.service.js";
 import type { ApprovalService } from "../work-orders/approval.service.js";
-import type { ApprovalActorContext, ApprovalAuditContext } from "../work-orders/approval.types.js";
+import { ApprovalError, type ApprovalActorContext, type ApprovalAuditContext } from "../work-orders/approval.types.js";
 import { keepHiddenUnitValues, type HiddenValueRefusals } from "./purchase-hidden-value.js";
 import { InMemoryPurchaseOrderRepository, type PurchaseOrderRepository, type PurchaseOrderStore } from "./purchase-order.repository.js";
 import { PurchaseOrderError, purchaseOrderNotFound, purchaseOrderReferenceNotFound, type ListPurchaseOrdersResult, type PurchaseOrder, type PurchaseOrderActorContext, type PurchaseOrderReceipt, type PurchaseOrderStatus, type UpdatePurchaseOrderDraftInput } from "./purchase-order.types.js";
@@ -45,6 +45,19 @@ export class PurchaseOrderService {
       return { ...order, items: order.items.map((item) => ({ ...item, remaining_quantity: balances.get(item.id) })) };
     });
   }
+  async mayDecide(actor: PurchaseOrderActorContext, order: PurchaseOrder): Promise<boolean | undefined> {
+    if (!actor.permissions.includes("purchase_orders:approve")) return undefined;
+    if (order.status !== "submitted" || !order.approval_id || actor.userId === order.requested_by) return false;
+    if (!actor.roles.includes("finance") && !actor.roles.includes("tenant_admin")) return false;
+    try {
+      const approval = await (await this.deps.resolveApprovals()).get(actor, order.approval_id);
+      return approval.status === "pending_approval" && actor.userId !== approval.requestedByUserId;
+    } catch (error) {
+      if (error instanceof ApprovalError && error.statusCode === 404) return false;
+      throw error;
+    }
+  }
+
   async update(actor: PurchaseOrderActorContext, orderId: string, body: RawRecord): Promise<PurchaseOrder> {
     const id = parseRequiredUuid(orderId, "purchaseOrderId");
     if (hasField(body, "status", "status")) {

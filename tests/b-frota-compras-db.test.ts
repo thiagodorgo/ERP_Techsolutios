@@ -308,6 +308,9 @@ if (!connectionString) {
     assert.equal(before[0].status, "submitted");
     assert.equal(before[1].requested_by_user_id, sender.userId);
     assert.equal(before[1].status, "pending_approval");
+    assert.equal(await w.orders.mayDecide(creator, submitted), false);
+    assert.equal(await w.orders.mayDecide(sender, submitted), false);
+    assert.equal(await w.orders.mayDecide(approver, submitted), true);
     const denied = { statusCode: 403, code: "APPROVAL_SELF_DECISION", reason: "self_decision" };
     for (const decide of [
       () => w.orders.approve(creator, draft.id, {}),
@@ -333,7 +336,9 @@ if (!connectionString) {
       assert.equal(metadata.outcome, "denied");
       return metadata.decision;
     }).sort(), ["approved", "approved", "rejected", "rejected"]);
-    assert.equal((await w.orders.approve(approver, draft.id, {})).status, "approved");
+    const approved = await w.orders.approve(approver, draft.id, {});
+    assert.equal(approved.status, "approved");
+    assert.equal(await w.orders.mayDecide(approver, approved), false);
     assert.equal((await snapshot())[1].decided_by_user_id, approver.userId);
   });
 

@@ -14,7 +14,11 @@ export class PurchaseOrderController {
   constructor(private readonly resolveService: PurchaseOrderServiceResolver) {}
   async list(request: Request) { const [service, actor, costsVisible] = await this.withActor(request); return { body: toPurchaseOrderListDto(await service.list(actor, request.query as RawRecord), costsVisible) }; }
   async create(request: Request) { const [service, actor, costsVisible] = await this.withActor(request); const order = await service.create(actor, (request.body ?? {}) as RawRecord); await audit(request, "purchase_order.created", order); return { status: 201, data: toPurchaseOrderDto(order, costsVisible) }; }
-  async get(request: Request) { const [service, actor, costsVisible] = await this.withActor(request); return { data: toPurchaseOrderDto(await service.get(actor, readRouteParam(request.params.purchaseOrderId)), costsVisible) }; }
+  async get(request: Request) {
+    const [service, actor, costsVisible] = await this.withActor(request);
+    const order = await service.get(actor, readRouteParam(request.params.purchaseOrderId));
+    return { data: toPurchaseOrderDto(order, costsVisible, await service.mayDecide(actor, order)) };
+  }
   async update(request: Request) { const [service, actor, costsVisible] = await this.withActor(request); const order = await service.update(actor, readRouteParam(request.params.purchaseOrderId), (request.body ?? {}) as RawRecord); await audit(request, `purchase_order.${order.status}`, order); return { data: toPurchaseOrderDto(order, costsVisible) }; }
   async approve(request: Request) { const [service, actor, costsVisible] = await this.withActor(request); const order = await service.approve(actor, readRouteParam(request.params.purchaseOrderId), (request.body ?? {}) as RawRecord, auditContextOf(request)); await audit(request, "purchase_order.approved", order); return { data: toPurchaseOrderDto(order, costsVisible) }; }
   async reject(request: Request) { const [service, actor, costsVisible] = await this.withActor(request); const order = await service.reject(actor, readRouteParam(request.params.purchaseOrderId), (request.body ?? {}) as RawRecord, auditContextOf(request)); await audit(request, "purchase_order.rejected", order); return { data: toPurchaseOrderDto(order, costsVisible) }; }

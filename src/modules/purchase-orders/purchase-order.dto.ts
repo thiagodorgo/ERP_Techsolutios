@@ -1,11 +1,12 @@
 import type { ListPurchaseOrdersResult, PurchaseOrder, PurchaseOrderReceipt } from "./purchase-order.types.js";
 // Valor de compra é custo do estoque: só para quem vê a empresa inteira (mesma regra de `resolveCostsVisibleForActor`).
 // Quem não vê recebe `null` (nunca zero) e `costsVisible: false`.
-export function toPurchaseOrderDto(order: PurchaseOrder, costsVisible: boolean) {
+export function toPurchaseOrderDto(order: PurchaseOrder, costsVisible: boolean, canDecide?: boolean) {
   return {
     costsVisible, id: order.id, supplierId: order.supplier_id, supplierName: order.supplier_name,
     vehicleId: order.vehicle_id, yardId: order.yard_id, title: order.title, notes: order.notes,
     status: order.status, approvalId: order.approval_id, requestedBy: order.requested_by,
+    ...(canDecide !== undefined ? { canDecide } : {}),
     submittedAt: order.submitted_at?.toISOString() ?? null, decidedAt: order.decided_at?.toISOString() ?? null,
     orderedAt: order.ordered_at?.toISOString() ?? null, canceledAt: order.canceled_at?.toISOString() ?? null,
     createdAt: order.created_at.toISOString(), updatedAt: order.updated_at.toISOString(),

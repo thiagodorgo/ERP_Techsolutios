@@ -10,7 +10,12 @@ export type PurchaseOrderItem = {
   readonly remainingQuantity?: string;
 };
 
-export type PurchaseOrderRow = DraftPurchase & { status: string; createdAt: string; items: readonly PurchaseOrderItem[] };
+export type PurchaseOrderRow = DraftPurchase & {
+  readonly status: string;
+  readonly createdAt: string;
+  readonly items: readonly PurchaseOrderItem[];
+  readonly canDecide?: boolean;
+};
 export type PurchaseOrderContext = { token?: string; tenantId?: string; branchId?: string; role?: string; permissions?: string[] };
 
 type ReceiptPayload = {

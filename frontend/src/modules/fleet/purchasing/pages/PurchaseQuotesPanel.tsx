@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, Input, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Input, Modal, Skeleton } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import type { PurchaseOrderContext } from "../purchase-orders.service";
 import { decidePurchaseQuote, getPurchaseQuote, issueQuoteLink, listPurchaseQuotes, revokeQuoteLink, savePurchaseQuote, setPurchaseQuoteStatus, type PurchaseQuoteRow, type QuoteLinkStatus } from "../purchase-quotes.service";
@@ -127,6 +127,8 @@ export function QuoteDetail({ context, quote, canShare, canDraft = false, canApp
   const [canIssue, setCanIssue] = useState(false);
   const [details, setDetails] = useState<PurchaseQuoteRow | null>(null);
   const [rejectReason, setRejectReason] = useState<string | null>(null);
+  const [voidOpen, setVoidOpen] = useState(false);
+  const canVoid = canDraft && details !== null && ["draft", "approved", "rejected"].includes(details.status);
   const alive = useRef(true);
 
   const reread = useCallback(async () => {
@@ -168,6 +170,7 @@ export function QuoteDetail({ context, quote, canShare, canDraft = false, canApp
           if (alive.current) onChanged?.();
         })}>Enviar para aprovação</Button>
       </> : null}
+      {canVoid ? <Button size="sm" variant="secondary" disabled={busy || stale} onClick={() => setVoidOpen(true)}>Anular cotação</Button> : null}
       {canApprove && details?.canDecide === true ? <>
         <Button size="sm" disabled={busy || stale || rejectReason !== null} onClick={() => decide("approve")}>Aprovar</Button>
         <Button size="sm" variant="danger" disabled={busy || stale || rejectReason !== null} onClick={() => setRejectReason("")}>Rejeitar</Button>
@@ -188,5 +191,18 @@ export function QuoteDetail({ context, quote, canShare, canDraft = false, canApp
         {link?.status === "active" ? <Button size="sm" variant="danger" disabled={busy || stale} onClick={() => void act(async () => { await revokeQuoteLink(context, quote.id); if (alive.current) setIssued(null); })}><Link2Off size={14} aria-hidden /> Revogar link</Button> : null}
       </div>
     </> : null}
+    {voidOpen && canVoid ? (
+      <Modal title="Anular cotação" open size="lg" onClose={() => { if (!busy) setVoidOpen(false); }}>
+        <p>Anular a cotação «{quote.title}»?</p>
+        {error ? <div role="alert"><Alert title="Anulação não registrada" tone="danger">{error}</Alert></div> : null}
+        <div className="pat-ab-detail-actions">
+          <Button variant="secondary" disabled={busy} onClick={() => setVoidOpen(false)}>Voltar</Button>
+          <Button variant="danger" disabled={busy || stale} onClick={() => void act(async () => {
+            await setPurchaseQuoteStatus(context, quote.id, "void");
+            if (alive.current) { setVoidOpen(false); setIssued(null); onChanged?.(); }
+          })}>Confirmar anulação</Button>
+        </div>
+      </Modal>
+    ) : null}
   </div>;
 }

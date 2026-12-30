@@ -140,10 +140,79 @@ test("[CA-04] cotação só oferece decisão quando o detalhe confirma alçada e
   try {
     await press(button(screen.container, "Cotações"));
     await press(rows(screen.container)[0]);
-    assert.equal(button(screen.container, "Aprovar"), undefined);
+    assert.equal(Boolean(button(screen.container, "Aprovar")), false, "quem enviou a cotação não vê a ação de aprovar");
     await press(rows(screen.container)[1]);
     await press(button(screen.container, "Aprovar"));
     assert.deepEqual(calls.filter((call) => call.method === "POST").map((call) => call.path), [`/purchase-quotes/${second.id}/approve`]);
+  } finally {
+    await screen.unmount();
+  }
+});
+
+test("[CA-04] decisão do pedido aparece apenas quando o servidor confirma a alçada", async () => {
+  const first = { id: uuid(91), title: "Pedido que eu criei", supplierName: "Distribuidora A", status: "submitted", createdAt: "2026-12-28T17:00:00Z", items: [] };
+  const second = { id: uuid(92), title: "Pedido de outra pessoa", supplierName: "Distribuidora B", status: "submitted", createdAt: "2026-12-28T17:00:00Z", items: [] };
+  const screen = await mount(PurchaseOrdersPage, {
+    url: "/fleet/purchase-orders",
+    permissions: ["screen:fleet.purchase-orders", "purchase_orders:read", "purchase_orders:approve"],
+    respond: (call) => {
+      if (call.path === "/purchase-orders") return json(200, { items: [first, second] });
+      if (call.path === `/purchase-orders/${first.id}`) return json(200, { data: { ...first, canDecide: false } });
+      if (call.path === `/purchase-orders/${second.id}`) return json(200, { data: { ...second, canDecide: true } });
+      if (call.path === `/purchase-orders/${second.id}/reject`) return json(200, { data: { ...second, status: "rejected" } });
+      return undefined;
+    },
+  });
+  try {
+    await press(rows(screen.container).find((row) => row.getAttribute("data-row-key") === first.id));
+    assert.equal(Boolean(button(screen.container, "Aprovar")), false, "quem criou o pedido não vê a ação de aprovar");
+    assert.equal(Boolean(button(screen.container, "Rejeitar")), false, "quem criou o pedido não vê a ação de rejeitar");
+    await press(rows(screen.container).find((row) => row.getAttribute("data-row-key") === second.id));
+    await press(button(screen.container, "Rejeitar"));
+    await change(byId(dialog(screen.container)!, "purchase-order-rejection-reason"), { value: "Peça incompatível" });
+    await submit(dialog(screen.container)!);
+    const decision = calls.find((call) => call.method === "POST");
+    assert.equal(decision?.path, `/purchase-orders/${second.id}/reject`);
+    assert.equal(decision?.body.reason, "Peça incompatível");
+  } finally {
+    await screen.unmount();
+  }
+});
+
+test("[CA-05] decisão do pedido aparece para cancelar estados elegíveis e a cotação pode ser anulada", async () => {
+  const order = { id: uuid(101), title: "Pedido aprovado", supplierName: "Distribuidora A", status: "approved", createdAt: "2026-12-28T17:00:00Z", items: [] };
+  const quote = { id: uuid(102), title: "Cotação aprovada", supplierName: "Distribuidora A", status: "approved", total: "30.00", items: [] };
+  const screen = await mount(PurchaseOrdersPage, {
+    url: "/fleet/purchase-orders",
+    permissions: ["screen:fleet.purchase-orders", "purchase_orders:read", "purchase_orders:update", "purchase_quotes:read", "purchase_quotes:create"],
+    respond: (call) => {
+      if (call.path === "/purchase-orders") return json(200, { items: [order] });
+      if (call.path === "/purchase-quotes") return json(200, { items: [quote] });
+      if (call.path === `/purchase-orders/${order.id}`) {
+        if (call.method === "PATCH") order.status = call.body.status;
+        return json(200, { data: order });
+      }
+      if (call.path === `/purchase-quotes/${quote.id}`) {
+        if (call.method === "PATCH") quote.status = call.body.status;
+        return json(200, { data: quote });
+      }
+      return undefined;
+    },
+  });
+  try {
+    await press(rows(screen.container)[0]);
+    await press(button(screen.container, "Cancelar pedido"));
+    await press(button(dialog(screen.container)!, "Confirmar cancelamento"));
+    assert.match(plain(screen.container), /Cancelado/);
+    await press(button(screen.container, "Cotações"));
+    await press(rows(screen.container)[0]);
+    await press(button(screen.container, "Anular cotação"));
+    await press(button(dialog(screen.container)!, "Confirmar anulação"));
+    assert.match(plain(screen.container), /Anulada/);
+    assert.deepEqual(calls.filter((call) => call.method === "PATCH").map(({ path, body }) => ({ path, body })), [
+      { path: `/purchase-orders/${order.id}`, body: { status: "canceled" } },
+      { path: `/purchase-quotes/${quote.id}`, body: { status: "void" } },
+    ]);
   } finally {
     await screen.unmount();
   }
