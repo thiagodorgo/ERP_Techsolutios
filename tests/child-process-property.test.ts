@@ -12,6 +12,8 @@ const TESTS_ROOT = path.join(ROOT, "tests");
 const EXPECTED_CREATORS = new Map<string, { readonly count: number; readonly classification: string }>([
   ["tests/helpers/child-server.ts", { count: 2, classification: "helper gerenciado: spawn do servidor + taskkill da árvore" }],
   ["tests/avreal-privacy.test.ts", { count: 1, classification: "one-shot: cliente do scanner encerra por process.exit(0)" }],
+  ["tests/legacy-rollback-script.test.ts", { count: 1, classification: "one-shot: CLI dispara a requisição do ensaio e encerra; servidor HTTP no processo pai" }],
+  ["tests/owner-portal-photo-worker.test.ts", { count: 3, classification: "worker de imagem por IPC: falha de execução, processamento único e desligamento quando perde o canal" }],
   ["tests/expense-sync-atomic-db.test.ts", { count: 1, classification: "one-shot: comando de reinício com timeout e close" }],
   ["tests/persistent-rbac-middleware.test.ts", { count: 2, classification: "one-shot com timeout: runtime memory aguarda close natural e só mata a árvore ao estourar" }],
   ["tests/helpers/o6r07c-census.ts", { count: 1, classification: "one-shot: execFile com timeout nativo" }],

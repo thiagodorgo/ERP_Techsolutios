@@ -129,6 +129,9 @@ function fonte(arquivo, texto) {
 // O frontend usa estes contratos de domínio diretamente. O censo visita os
 // destinos e continua reprovando qualquer ligação externa que não esteja declarada.
 const CONTRATOS_COMPARTILHADOS = new Map([
+  ["frontend/src/modules/checklists/checklist-collection.ts", new Map([
+    ["../../../../src/modules/checklists/checklist.types", "src/modules/checklists/checklist.types.ts"],
+  ])],
   ["frontend/src/modules/navigation/report-navigation.access.ts", new Map([
     ["../../../../src/modules/reports/billing/billing.access", "src/modules/reports/billing/billing.access.ts"],
   ])],
