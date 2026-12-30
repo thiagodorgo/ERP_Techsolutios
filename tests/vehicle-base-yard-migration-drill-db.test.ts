@@ -9,6 +9,8 @@ import path from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import pg from "pg";
+
 import { createPrismaClient } from "../src/database/pg-connection.js";
 
 // -----------------------------------------------------------------------------------------------
@@ -22,6 +24,8 @@ const connectionString = process.env.DATABASE_URL;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MIGRATION_NAME = "20261225230000_add_vehicle_base_yard";
 const MIGRATION = `prisma/migrations/${MIGRATION_NAME}/migration.sql`;
+// Migração posterior cujos gatilhos em `vehicles` leem a coluna: na volta sai antes dela; na nova ida entra depois.
+const HISTORY = "prisma/migrations/20270118100000_vehicle_base_yard_history/migration.sql";
 const COLUMN = "base_yard_id";
 const FK = "vehicles_tenant_id_base_yard_id_fkey";
 const INDEX = "vehicles_tenant_id_base_yard_id_idx";
@@ -53,6 +57,17 @@ function downStatements(): string[] {
     `ALTER TABLE "vehicles" DROP CONSTRAINT "${FK}"`,
     `ALTER TABLE "vehicles" DROP COLUMN "${COLUMN}"`,
   ];
+}
+
+function historySql(): string {
+  return readFileSync(path.join(ROOT, HISTORY), "utf8").replace(/\r\n/g, "\n");
+}
+
+/** A volta do histórico, lida do rodapé da própria migração: 2 gatilhos, função e tabela. */
+function historyDownStatements(): string[] {
+  const statements = [...historySql().matchAll(/^--   (DROP .+);$/gm)].map((match) => match[1]!);
+  assert.equal(statements.length, 4, "a volta do histórico tem 4 sentenças");
+  return statements;
 }
 
 test("B-CADASTROS-COMPLETOS T-38 G1: migração aditiva, transacional e sem DROP/RENAME/TRUNCATE", () => {
@@ -103,6 +118,20 @@ if (!connectionString) {
       timeout: 900_000,
     });
     return createPrismaClient(target.toString());
+  }
+
+  /** O arquivo inteiro do histórico, com a própria transação; o corpo da função tem `;`, então vai pela conexão direta. */
+  async function reapplyHistory(db: ReturnType<typeof createPrismaClient>): Promise<void> {
+    const [current] = (await db.$queryRawUnsafe(`SELECT current_database()::text AS name`)) as Array<{ name: string }>;
+    const target = new URL(connectionString!);
+    target.pathname = `/${current!.name}`;
+    const client = new pg.Client({ connectionString: target.toString() });
+    await client.connect();
+    try {
+      await client.query(historySql());
+    } finally {
+      await client.end();
+    }
   }
 
   test("B-CADASTROS-COMPLETOS T-38 D1: coluna base_yard_id, FK composta tenant-first e índice existem no catálogo", async () => {
@@ -201,10 +230,15 @@ if (!connectionString) {
         return row!;
       };
       assert.deepEqual(await objects(), { c: 1, f: 1, i: 1 });
-      for (const statement of downStatements()) await db.$executeRawUnsafe(statement);
+      for (const statement of [...historyDownStatements(), ...downStatements()]) await db.$executeRawUnsafe(statement);
       assert.deepEqual(await objects(), { c: 0, f: 0, i: 0 });
       for (const statement of upStatements()) await db.$executeRawUnsafe(statement);
       assert.deepEqual(await objects(), { c: 1, f: 1, i: 1 });
+      await reapplyHistory(db);
+      const [triggers] = (await db.$queryRawUnsafe(
+        `SELECT count(*)::int AS n FROM pg_trigger WHERE tgrelid = 'public.vehicles'::regclass AND tgname LIKE 'vehicles_record_%base_yard%'`,
+      )) as Array<{ n: number }>;
+      assert.equal(triggers!.n, 2, "os gatilhos do histórico voltam sobre a coluna nova");
     } finally {
       await db.$disconnect();
     }

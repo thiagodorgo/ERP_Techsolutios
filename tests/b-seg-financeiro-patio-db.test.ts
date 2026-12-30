@@ -1071,7 +1071,7 @@ if (!connectionString) {
   async function otherInvoice(w: World): Promise<string> {
     const tenant_id = w.tenantId;
     const card = await admin.fleetCard.create({ data: {
-      tenant_id, label: `Sonda ${randomUUID()}`, label_key: randomUUID(), operator_name: "Operadora", closing_day: 10, due_day: 20,
+      tenant_id, label: `Sonda ${randomUUID().replace(/\d/g, "x")}`, label_key: randomUUID(), operator_name: "Operadora", closing_day: 10, due_day: 20,
     } });
     const vehicle = await admin.vehicle.create({ data: { tenant_id, plate: randomUUID().slice(0, 7).toUpperCase(), model: "Sonda" } });
     const log = await admin.fuelLog.create({ data: {

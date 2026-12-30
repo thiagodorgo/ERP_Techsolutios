@@ -123,6 +123,10 @@ if (!connectionString) {
 
   const recusa = ({ status, corpo }: { status: number; corpo: Json }) => [status, corpo.error?.code, corpo.error?.reason, corpo.error?.message];
 
+  /** Conta a pagar da frota está em área FECHADA (`yard-areas.ts`): quem é de um pátio recebe esta recusa antes de o recurso ser lido. */
+  const areaFechada = (resposta: { status: number; corpo: Json }) =>
+    assert.deepEqual(recusa(resposta).slice(0, 3), [403, "FORBIDDEN", "area_needs_whole_company"]);
+
   const ids = (corpo: Json): string[] => (corpo.items as Json[]).map((item) => item.id as string).sort();
 
   test("T-09a: sem pátio de base não nasce, e nada é gravado", async () => {
@@ -362,7 +366,11 @@ if (!connectionString) {
     assert.equal((await chamar(deA, "GET", `/maintenance-orders/${propria.corpo.data.id}`)).status, 200);
 
     for (const metodo of ["GET", "DELETE", "POST"]) {
-      assert.equal((await chamar(deA, metodo, `/maintenance-orders/${alheia}/payable`, metodo === "POST" ? { amount: 10, due_date: "2026-12-30" } : undefined)).status, 404);
+      const pedir = (quem: typeof deA, id: string) => chamar(quem, metodo, `/maintenance-orders/${id}/payable`, metodo === "POST" ? { amount: 10, due_date: "2026-12-30" } : undefined);
+      const fora = await pedir(deA, alheia);
+      areaFechada(fora);
+      assert.deepEqual(recusa(fora), recusa(await pedir(deA, inexistente)));
+      assert.equal((await pedir(amplo, inexistente)).status, 404);
     }
   });
 
@@ -398,9 +406,12 @@ if (!connectionString) {
       ["GET", "", undefined], ["PATCH", "", { orgao: "Mudado por A" }],
       ["GET", "/payable", undefined], ["POST", "/payable", pagar], ["DELETE", "/payable", undefined],
     ] as const) {
-      const nada = recusa(await chamar(deA, metodo, `/fines/${inexistente}${sufixo}`, corpo));
+      const nada = recusa(await chamar(amplo, metodo, `/fines/${inexistente}${sufixo}`, corpo));
       assert.equal(nada[0], 404, `${metodo} ${sufixo}`);
-      assert.deepEqual(recusa(await chamar(deA, metodo, `/fines/${alheia}${sufixo}`, corpo)), nada);
+      const inexistenteParaA = await chamar(deA, metodo, `/fines/${inexistente}${sufixo}`, corpo);
+      if (sufixo) areaFechada(inexistenteParaA);
+      else assert.deepEqual(recusa(inexistenteParaA), nada);
+      assert.deepEqual(recusa(await chamar(deA, metodo, `/fines/${alheia}${sufixo}`, corpo)), recusa(inexistenteParaA));
       assert.deepEqual(recusa(await chamar(amplo, metodo, `/fines/${deOutraOrg.id}${sufixo}`, corpo)), nada);
     }
     assert.deepEqual([await linhaDe(alheia), await linhaDe(deOutraOrg.id)], antes);
