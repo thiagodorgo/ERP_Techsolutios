@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { usePaletteSource } from "../../../../../components/command-palette/sources";
-import { FilterChip, KpiStatCard, PageHeader, StatePanel, StatePanelAction, StatusPill, TablePager } from "../../../../../components/patterns";
+import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill, TablePager } from "../../../../../components/patterns";
 import { DenseExpandableRow } from "../../../../../components/dense-list/DenseExpandableRow";
 import { Select } from "../../../../../components/ui";
 import { SingleDesignNotice } from "../../../../appearance";
@@ -93,7 +93,7 @@ function applyTarget(rows: readonly YardRow[], target: Target | null): YardRow[]
   return [...rows];
 }
 
-export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, missingFiscalError = false, onRetryMissingFiscal, missingOnly, onToggleMissingOnly, completing = null, serverTotal, partialWindow, loading, error, onRetry, summary, summaryDenied, canCreate, canUpdate, onCreate, onEdit, apiContext }: PatiosViewProps) {
+export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, missingFiscalError = false, onRetryMissingFiscal, missingOnly, onToggleMissingOnly, completing = null, serverTotal, partialWindow, loading, error, stale = false, lastUpdatedAt = null, onRetry, summary, summaryDenied, canCreate, canUpdate, onCreate, onEdit, apiContext }: PatiosViewProps) {
   const navigate = useNavigate();
   const rows = useMemo(() => buildYardRows(completing?.items ?? (missingOnly ? missingFiscalItems : items), summary), [completing, items, missingFiscalItems, missingOnly, summary]);
   const totals = useMemo(() => networkTotals(summary), [summary]);
@@ -178,6 +178,7 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
       />
 
       <SingleDesignNotice screenKey="patios" />
+      {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={onRetry} /> : null}
 
       {error && (loading || list.total > 0) ? (
         <div role="alert" className="pat-banner pat-banner--warning">

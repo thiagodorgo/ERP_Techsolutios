@@ -54,6 +54,7 @@ export async function listYardsFromApi(context: YardsApiContext, params: Partial
       items: [],
       pagination: { ...EMPTY_PAGINATION },
       source: "fallback",
+      failureKind: error instanceof ApiError && error.status === 403 ? "forbidden" : "unavailable",
       fallbackReason: error instanceof ApiError && error.status === 403 ? "Falta acesso ao catálogo de pátios." : "Não foi possível consultar os Pátios.",
     };
   }

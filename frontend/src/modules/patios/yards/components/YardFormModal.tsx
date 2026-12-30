@@ -59,6 +59,8 @@ const FIELD_ID: Record<string, string> = {
   policeStationId: "yard-field-police-station",
   financialAccountId: "yard-field-financial-account",
 };
+// As ações (e a pergunta da conta dividida) ficam sempre à vista: só os campos rolam.
+
 
 function textOrEmpty(value: string | null | undefined): string {
   return value ?? "";
