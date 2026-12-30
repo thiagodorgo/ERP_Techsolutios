@@ -325,6 +325,7 @@ void main() {
       await tab.authenticate('credencial');
       final effects = <String>{};
       tab.respond = (request) {
+        if (request.method == 'GET') return {'items': []};
         final added = effects.add(request.data['client_action_id'] as String);
         return {'received': true, 'already_applied': !added};
       };
@@ -349,7 +350,8 @@ void main() {
     expect(tab.state.failure, AuthoritySendFailure.rejected);
     final rejectedKey = tab.keys.single;
 
-    tab.respond = (_) => received;
+    tab.respond = (request) =>
+        request.method == 'GET' ? {'items': []} : received;
     final next = await tab.controller.submit(draft);
     expect(tab.keys, [rejectedKey, next]);
     expect(next, isNot(rejectedKey));

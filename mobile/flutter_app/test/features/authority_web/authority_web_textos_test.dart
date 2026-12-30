@@ -140,7 +140,8 @@ void main() {
       find.ancestor(
         of: primary,
         matching: find.byWidgetPredicate(
-          (widget) => widget is CustomPaint &&
+          (widget) =>
+              widget is CustomPaint &&
               widget.foregroundPainter is PsFocusRingPainter,
         ),
       ),
@@ -175,7 +176,10 @@ void main() {
           expect(nav.center.dx, closeTo(size.width / 2, 1));
           expect(nav.width, lessThanOrEqualTo(440));
           expect(nav.bottom, closeTo(size.height, 1));
-          expect(MediaQuery.textScalerOf(tester.element(navigation)).scale(10), 20);
+          expect(
+            MediaQuery.textScalerOf(tester.element(navigation)).scale(10),
+            20,
+          );
           expect(tester.takeException(), isNull, reason: '$mode $path');
         }
       }

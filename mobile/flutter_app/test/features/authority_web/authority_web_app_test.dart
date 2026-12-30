@@ -283,7 +283,10 @@ void main() {
     expect(find.byType(PsSkeleton), findsOneWidget);
     loading.complete();
     await page.settle();
-    expect(find.text('Não foi possível atualizar os seus pedidos'), findsOneWidget);
+    expect(
+      find.text('Não foi possível atualizar os seus pedidos'),
+      findsOneWidget,
+    );
     expect(find.text('Você ainda não pediu remoção'), findsNothing);
     await tester.tap(find.text('Tentar de novo'));
     await page.settle();

@@ -3,7 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/ui/ps_componentes.dart';
 import '../../../shared/ui/ps_fotos.dart';
+import '../../authority_web/authority_web_auth_notifier.dart';
+import '../data/authority_repository.dart';
+import '../domain/authority_session.dart';
 import '../state/authority_auth_notifier.dart';
+import 'authority_layout.dart';
 
 /// As fotos que ESTA credencial mandou num pedido (dono, 27/12: veem a triagem,
 /// o guincheiro que vai buscar e a autoridade que enviou).
@@ -23,10 +27,12 @@ class _AuthorityRemovalPhotosState
   bool _shown = false;
 
   /// De quem são as fotos abertas.
-  String? _owner;
+  AuthoritySession? _owner;
 
   Future<void> _openPhoto(PsPhoto photo) async =>
       _gallery.currentState?.open(photo);
+
+  void _toggle() => setState(() => _shown = !_shown);
 
   @override
   Widget build(BuildContext context) {
@@ -34,30 +40,48 @@ class _AuthorityRemovalPhotosState
       authorityAuthStateProvider.select((v) => v.asData?.value.session),
     );
     if (session == null) return const SizedBox.shrink();
-    if (_owner != session.credentialKey) {
-      _owner = session.credentialKey;
+    if (!identical(_owner, session)) {
+      _owner = session;
       _shown = false;
     }
     final repository = ref.read(authorityRepositoryProvider);
+    final auth = ref.read(authorityAuthStateProvider.notifier);
+    Future<T> readPhoto<T>(Future<T> Function() read) async {
+      try {
+        return await read();
+      } on AuthorityPhotoSessionEnded {
+        if (auth is AuthorityWebAuthNotifier) {
+          await auth.expireSession(expected: session);
+        }
+        rethrow;
+      }
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SizedBox(height: 8),
-        PsSecondaryButton(
-          label: _shown ? 'Esconder fotos' : 'Ver fotos',
-          icon: Icons.photo_library_outlined,
-          onPressed: () => setState(() => _shown = !_shown),
+        AuthorityKeyboardAction(
+          onPressed: _toggle,
+          child: PsSecondaryButton(
+            label: _shown ? 'Esconder fotos' : 'Ver fotos',
+            icon: Icons.photo_library_outlined,
+            onPressed: _toggle,
+          ),
         ),
         if (_shown) ...[
           const SizedBox(height: 8),
           PsPhotoGallery(
             key: _gallery,
-            load: () =>
-                repository.photoRefs(session.token, widget.photoTargetRef),
-            fetch: (photoRef) => repository.photoBytes(
-              session.token,
-              widget.photoTargetRef,
-              photoRef,
+            load: () => readPhoto(
+              () => repository.photoRefs(session.token, widget.photoTargetRef),
+            ),
+            fetch: (photoRef) => readPhoto(
+              () => repository.photoBytes(
+                session.token,
+                widget.photoTargetRef,
+                photoRef,
+              ),
             ),
             emptyMessage: 'Este pedido não tem fotos no pátio.',
             deniedMessage:

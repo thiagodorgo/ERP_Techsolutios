@@ -24,6 +24,16 @@ AuthoritySendError mapAuthorityRemovalError(DioException error) {
   });
 }
 
+/// A galeria nativa mantém o aviso de acesso negado; a web encerra a sessão.
+class AuthorityPhotoSessionEnded extends PsPhotoError {
+  const AuthorityPhotoSessionEnded() : super(PsPhotoFailure.denied);
+}
+
+PsPhotoError _photoError(DioException error) =>
+    error.response?.statusCode == 401
+    ? const AuthorityPhotoSessionEnded()
+    : psPhotoErrorFrom(error);
+
 /// Cliente HTTP da superfície móvel da autoridade: JSON comum, SEM
 /// `Authorization`. O token da sessão viaja SÓ no header `x-authority-session`.
 Dio createAuthorityErpHttpClient() {
@@ -240,7 +250,7 @@ class AuthorityRepository {
           if (item['photo_ref'] case final String ref) ref,
       ];
     } on DioException catch (error) {
-      throw psPhotoErrorFrom(error);
+      throw _photoError(error);
     }
   }
 
@@ -263,7 +273,7 @@ class AuthorityRepository {
       }
       return Uint8List.fromList(bytes);
     } on DioException catch (error) {
-      throw psPhotoErrorFrom(error);
+      throw _photoError(error);
     }
   }
 
