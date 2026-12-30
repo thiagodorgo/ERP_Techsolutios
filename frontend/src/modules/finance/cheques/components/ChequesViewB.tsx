@@ -9,7 +9,7 @@ import { formatMoney } from "../cheque-cash-impact";
 import { CHEQUE_STATUSES, type Cheque, type ChequeStatus } from "../cheques.types";
 import { EMPTY_FILTER, type ChequeListFilter } from "../useCheques";
 import { CountSkeleton, daysUntilDue, formatDay, type ChequesViewModel } from "./cheques.shared";
-import { ChequeListPanel, ChequesBlocking, ChequesHeader, ChequesStates } from "./ChequesViewA";
+import { ChequeListPanel, ChequesBlocking, ChequesHeader, ChequesStates } from "./ChequeListPanel";
 
 // B-SAN3-24 (24a) — APARÊNCIA B "Visão analítica" (referência aprovada `screen-refs/cheques-3opcoes.reference.html`,
 // opção B). Mesma camada de dados e mesmas ações da A. Cartões: pendentes por direção (valores do `/financial-summary`),
@@ -259,8 +259,6 @@ export function ChequesViewB(model: ChequesViewModel) {
           <ChequeListPanel
             model={listModel}
             title="Lista de cheques"
-            withDirection
-            showDirectionTabs
             localFilter={chosenLabel ? { label: chosenLabel, clear: () => chooseDate(null) } : undefined}
           />
         </>

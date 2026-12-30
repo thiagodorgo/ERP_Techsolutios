@@ -3,13 +3,10 @@ import { AlertTriangle, Building2, Clock, DollarSign, Layers, TrendingUp, type L
 import { formatCount, formatBRL, formatRate } from "../cloud-billing.money";
 import { monthName, reasonLabel } from "../cloud-billing.labels";
 import type { CloudBillingView } from "../cloud-billing.state";
-import { buildKpis, Card, ChartLegend, CloudBillingBanners, CloudBillingHeader, CostShareBars, KpiBlock, ListPanel, SixMonthsChart, TopCostBars, type CloudBillingAction, type CloudBillingViewProps, type KpiKey } from "./cloudBilling.shared";
+import type { CloudBillingAction, CloudBillingViewProps } from "./cloudBilling.shared";
 
-// B-ASS-10b (T5) — aparência A · Fiel à referência (o padrão-ouro `Cloud Billing.reference.html`): 8 indicadores em 4 × 2;
-// "Assinaturas × custo · 6 meses", "Para onde vai o custo" e "Maior custo por organização"; o painel "O que pede atenção"
-// (regras do mês, sem IA) ao lado da lista. Os blocos filtram a lista; a linha abre o detalhe logo abaixo.
-
-const KPI_ORDER: readonly KpiKey[] = ["custo", "plat", "nr", "res", "sub", "margem", "alerta", "semass"];
+// B-ASS-10b (T5) / B-CONFIGURACOES-USUARIO (F7) — "O que pede atenção" (regras do mês, sem IA): cada item filtra a lista
+// ou abre a ação. O desenho da tela é o `CloudBillingViewB`.
 
 type AttentionItem = {
   readonly key: string;
@@ -106,47 +103,5 @@ export function AttentionPanel({ model, onTarget, onAction }: Pick<CloudBillingV
         <div className="cb-att__empty">Nada pede atenção neste mês.</div>
       )}
     </aside>
-  );
-}
-
-export function CloudBillingViewA(props: CloudBillingViewProps) {
-  const { model, access, onTarget, onMonth, onAction, onRetrySeries } = props;
-  const kpis = buildKpis(model);
-  return (
-    <div className="cb-view" data-aparencia="A">
-      <CloudBillingHeader model={model} access={access} onMonth={onMonth} onAction={onAction} />
-      <CloudBillingBanners model={model} access={access} onAction={onAction} />
-      <div className="cb-kpis">
-        {KPI_ORDER.map((key) => (
-          <KpiBlock key={key} kpi={kpis[key]} pressed={model.ui.alvo === key} onTarget={onTarget} />
-        ))}
-      </div>
-      <div className="cb-charts-a">
-        <Card
-          title="Assinaturas × custo · 6 meses"
-          hint="clique no mês para trocar o mês da tela · faixa verde = margem"
-          legend={
-            <ChartLegend
-              items={[
-                { label: "Assinaturas", color: "var(--tela-info)" },
-                { label: "Custo total", color: "var(--tela-perigo-vivo)" },
-              ]}
-            />
-          }
-        >
-          <SixMonthsChart model={model} mode="lines" onMonth={onMonth} onRetrySeries={onRetrySeries} />
-        </Card>
-        <Card title="Para onde vai o custo" hint="as 5 parcelas fecham o custo total">
-          <CostShareBars model={model} onTarget={onTarget} />
-        </Card>
-        <Card title="Maior custo por organização" hint="cor = situação da margem">
-          <TopCostBars model={model} onTarget={onTarget} />
-        </Card>
-      </div>
-      <div className="cb-base-a">
-        <AttentionPanel model={model} onTarget={onTarget} onAction={onAction} />
-        <ListPanel {...props} showGroupColumn={false} pctBar={false} />
-      </div>
-    </div>
   );
 }

@@ -31,8 +31,6 @@ const { BaixaForm } = await import("../src/modules/finance/entries/components/Ba
 const { LancamentoAvulsoForm } = await import("../src/modules/finance/entries/components/LancamentoAvulsoForm");
 const { emptyFinancialSummary } = await import("../src/modules/finance/dashboard/financial-summary.types");
 const { AGGREGATE_KEYS, FinanceiroViewA } = await import("../src/modules/finance/pages/views/FinanceiroViewA");
-const { FinanceiroViewB } = await import("../src/modules/finance/pages/views/FinanceiroViewB");
-const { FinanceiroViewC } = await import("../src/modules/finance/pages/views/FinanceiroViewC");
 
 type MiniDomElement = import("./helpers/mini-dom").MiniDomElement;
 type ActFn = (callback: () => Promise<void> | void) => Promise<void>;
@@ -488,16 +486,16 @@ function financeModel(over: Record<string, unknown> = {}) {
   };
 }
 
-test("T-28 aparências A, B e C exibem/escondem Lançamento avulso pelo gate e chamam onNewEntry", async () => {
+test("T-28 a tela exibe/esconde Lançamento avulso pelo gate e chama onNewEntry", async () => {
   const base = financeModel();
-  for (const View of [FinanceiroViewA, FinanceiroViewB, FinanceiroViewC]) {
+  for (const View of [FinanceiroViewA]) {
     const shown = renderToStaticMarkup(React.createElement(View, { ...base }));
     assert.match(shown, /Lançamento avulso/, `${View.name} com createEntry=true exibe a ação`);
     const hidden = renderToStaticMarkup(React.createElement(View, { ...base, access: { ...base.access, createEntry: false } }));
     assert.doesNotMatch(hidden, /Lançamento avulso/, `${View.name} sem createEntry esconde a ação`);
   }
 
-  for (const View of [FinanceiroViewA, FinanceiroViewB, FinanceiroViewC]) {
+  for (const View of [FinanceiroViewA]) {
     let entryClicks = 0;
     let accountClicks = 0;
     const m = await mount(

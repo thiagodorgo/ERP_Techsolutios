@@ -133,7 +133,7 @@ const SUM_OF_LINES = shownMoney("100.00");
 const SUB_MINUS_COST = shownMoney("150.00");
 
 test("T-DIN-1 com o servidor incoerente, as aparências mostram R$ 999,99 e R$ 1,23 e nunca a conta da tela (R$ 100,00, R$ 150,00)", () => {
-  assert.ok(LETTERS.includes("A"));
+  assert.ok(LETTERS.includes("B"));
   const model = incoherentModel();
   for (const [letter, View] of Object.entries(VIEW_COMPONENTS)) {
     const props: CloudBillingViewProps = { model, access: { importCosts: true, readImports: true, runAllocation: true, manageBilling: true, createAdmin: true }, onTarget: noop, onToggleRow: noop, onClearTarget: noop, onMode: noop, onSearch: noop, onMonth: noop, onAction: noop, onRetrySeries: noop };
@@ -163,7 +163,7 @@ function noCostModel(status: string, ui: typeof INITIAL_UI) {
 const ZERO = shownMoney("0.00");
 
 test("T-DIN-3 P13: com o custo do mês nos 4 estados sem custo, nenhuma aparência mostra R$ 0,00 em custo nem em margem", () => {
-  assert.ok(LETTERS.includes("A"));
+  assert.ok(LETTERS.includes("B"));
   const uis = [INITIAL_UI, { ...INITIAL_UI, aberta: "t:ta" }, { ...INITIAL_UI, modo: "group" as const, aberta: "g:g1" }, { ...INITIAL_UI, modo: "global" as const }];
   for (const status of ["no_run", "no_import", "fx_missing", "currency_unknown"]) {
     for (const ui of uis) {

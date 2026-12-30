@@ -19,9 +19,9 @@ import { useChequeActions, type StateAction } from "./useChequeActions";
 import { EMPTY_FILTER, useChequeAccountCounts, useCheques, useChequeCounts, type ChequeListFilter } from "./useCheques";
 
 // B-SAN3-24 (24a) — a tela de Cheques em `/finance/cheques` (referência aprovada `screen-refs/cheques-3opcoes`). É o
-// CONTÊINER das 3 aparências (`useScreenAppearance("cheques")`, D-APARENCIA-POR-USUARIO), no molde da tela-modelo
-// `FinanceiroPage`: chama cada rota, guarda o filtro e entrega dados e ações a uma view PURA. As 3 aparências usam a MESMA
-// camada de dados, a MESMA função de ações (`chequeActionsFor`) e a MESMA confirmação (`ChequeClearConfirm`, com o texto
+// CONTÊINER do desenho único (B-CONFIGURACOES-USUARIO, F7: `ChequesViewB`), no molde da tela-modelo
+// `FinanceiroPage`: chama cada rota, guarda o filtro e entrega dados e ações a uma view PURA, com a MESMA
+// função de ações (`chequeActionsFor`) e uma só confirmação (`ChequeClearConfirm`, com o texto
 // de `cashImpactFor`). Depois de toda escrita a tela relê a lista, as contagens e o resumo. Estados §7: carregando,
 // vazio, erro, acesso não permitido (rota guardada por `cheques:read`; 403 do servidor) e dados desatualizados.
 

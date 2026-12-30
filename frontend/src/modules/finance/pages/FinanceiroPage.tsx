@@ -56,12 +56,10 @@ const SITUATION_QUERIES: Readonly<Record<string, EntriesAggregateQuery>> = {
 
 // B-SAN3-12b — o Financeiro em `/finance`: BAIXA do título, CONTAS com extrato e saldo, e CONCILIAÇÃO (plano B-SAN3-12,
 // referência aprovada `screen-refs/financeiro-baixa-conta-conciliacao-3opcoes.reference.html`). Esta página é o
-// CONTÊINER das aparências (D-APARENCIA-POR-USUARIO; `useScreenAppearance("financeiro")`): chama UMA vez cada rota
+// CONTÊINER do desenho único (B-CONFIGURACOES-USUARIO, F7: `FinanceiroViewA`): chama UMA vez cada rota
 // (resumo, contas e saldos, títulos a receber e a pagar, extrato, agregados, política — F14), guarda o estado navegável
-// na querystring (`?aba=…&conta=…&filtro=…`) e entrega dados e ações a uma view PURA. Neste bloco existe só a A ("Abas
-// do Financeiro"); a B e a C chegam no B-SAN3-12c sobre esta mesma camada — até lá toda escolha cai na A, e a tela não
-// entra no menu de aparência (`appearance.registry.ts` só lista tela com as 3 prontas). O painel de resumo que vivia
-// aqui foi absorvido pela A (indicadores e fluxo de 6 meses). Estados §7: carregando, vazio, erro, acesso não permitido
+// na querystring (`?aba=…&conta=…&filtro=…`) e entrega dados e ações a uma view PURA. O painel de resumo que vivia
+// aqui foi absorvido por ela (indicadores e fluxo de 6 meses). Estados §7: carregando, vazio, erro, acesso não permitido
 // (rota guardada por `financial_entries:read`; abas guardadas pela leitura de títulos/contas) e dados desatualizados.
 
 /** Falha ao estornar ou excluir: na conta desativada o servidor pede o motivo, e o detalhe abre o campo dele. */

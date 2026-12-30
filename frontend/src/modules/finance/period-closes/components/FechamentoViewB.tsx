@@ -7,7 +7,7 @@ import { PERIOD_STATUS_LABELS, PERIOD_STATUS_TONES } from "../period-actions";
 import { SingleDesignNotice } from "../../../appearance";
 import { closedDays, closeTimeText, daysOpen, daysToClose, endedAndNotClosed, medianDays, SLOW_CLOSE_DAYS } from "../period-rows";
 import { BlockSkeleton, FechamentoBlocking, FechamentoHeader, FechamentoStates, FilterBlocks, focusedMonth, formatBRL, isBlocking, type FechamentoViewModel } from "./fechamento.shared";
-import { PeriodListPanel } from "./FechamentoViewA";
+import { PeriodListPanel } from "./PeriodListPanel";
 
 // B-SAN3-24 (24b) — APARÊNCIA B "Visão analítica" (referência aprovada
 // `screen-refs/fechamento-periodo-3opcoes.reference.html`, opção B). Mesma camada de dados e mesmas ações da A. Blocos

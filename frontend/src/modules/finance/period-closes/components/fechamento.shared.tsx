@@ -349,9 +349,9 @@ export function PeriodsTable({
  * Os blocos por situação. J-547 C3-11: o bloco da biblioteca (`financeiro-bc__block`, 36 px com borda, foco e
  * pressionado do sistema), como a `conc-chip` da referência. J-547 C3-07: esqueleto enquanto a lista carrega.
  */
-export function FilterBlocks({ model, framed = false }: { readonly model: FechamentoViewModel; readonly framed?: boolean }) {
+export function FilterBlocks({ model }: { readonly model: FechamentoViewModel }) {
   return (
-    <div className="financeiro-bc__blocks" role="group" aria-label="Situação da competência" style={framed ? undefined : { padding: 0, borderBottom: 0 }}>
+    <div className="financeiro-bc__blocks" role="group" aria-label="Situação da competência" style={{ padding: 0, borderBottom: 0 }}>
       {(Object.keys(FILTER_LABELS) as BlockFilter[]).map((filter) => {
         const pressed = model.filter === filter;
         const count = model.list.loading ? null : countRows(model.list, filter);

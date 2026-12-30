@@ -49,7 +49,7 @@ function model(data: CloudBillingData, series = fixtureSeries(), ui = INITIAL_UI
 }
 
 function screen(data: CloudBillingData, appearance: string, options: { readonly loading?: boolean; readonly series?: ReturnType<typeof fixtureSeries>; readonly access?: typeof FULL; readonly ui?: typeof INITIAL_UI } = {}): string {
-  return renderToString(<PlatformCloudBillingScreen data={data} loading={options.loading ?? false} month={MONTH} model={model(data, options.series, options.ui)} access={options.access ?? FULL} appearance={appearance} handlers={handlers} onRetry={noop} />);
+  return renderToString(<PlatformCloudBillingScreen data={data} loading={options.loading ?? false} month={MONTH} model={model(data, options.series, options.ui)} access={options.access ?? FULL} handlers={handlers} onRetry={noop} />);
 }
 
 /** O detalhe aberto de uma linha (`data-detalhe`), só o texto visível dele. */
@@ -81,7 +81,7 @@ function emptyMonth(): CloudBillingData {
 }
 
 test("T-UI-3 os estados que tomam a tela: carregando, vazio, erro, acesso negado e os 3 erros 500 — nenhum R$", () => {
-  assert.ok(LETTERS.includes("A"));
+  assert.ok(LETTERS.includes("B"));
   const empty = emptyCloudBilling(MONTH, periodForMonth(MONTH), "api");
   for (const appearance of LETTERS) {
     const cases: { readonly html: string; readonly expect: RegExp; readonly name: string }[] = [
@@ -163,10 +163,10 @@ test("T-UI-3 (F11) sem dólar e sem assinatura não é vazio: o aviso e o custo 
     assert.doesNotMatch(html, /Nenhum custo nem assinatura/, `${appearance}: não é o vazio`);
     assert.match(html, /Falta o dólar de outubro de 2026/, `${appearance}: o aviso`);
     assert.match(html, /US\$ 1\.528,65/, `${appearance}: o importado em dólar`);
-    // F6 (Dev-B): a margem mês a mês da C escreve, em cada coluna, a margem em reais DAQUELE mês (os meses anteriores têm
+    // F6 (Dev-B): a margem mês a mês escreve, em cada coluna, a margem em reais DAQUELE mês (os meses anteriores têm
     // dólar). O "nenhum real" vale para o mês da tela: as colunas dos outros meses saem da conta, e só elas.
-    const ownMonth = appearance === "C" ? visible(raw.replace(new RegExp(`<button[^>]*data-mes="(?!${MONTH}")[^"]*"[\\s\\S]*?</button>`, "g"), " ")) : html;
-    if (appearance === "C") assert.match(html, /R\$ ?\d/, "C: controle — as colunas dos outros meses mostram o real delas");
+    const ownMonth = visible(raw.replace(new RegExp(`<button[^>]*data-mes="(?!${MONTH}")[^"]*"[\\s\\S]*?</button>`, "g"), " "));
+    assert.match(html, /R\$ ?\d/, "controle — as colunas dos outros meses mostram o real delas");
     assert.doesNotMatch(ownMonth, /R\$ ?\d/, `${appearance}: nenhum valor em reais`);
   }
   // o controle: sem o original (o servidor manda tudo nulo fora de ok, legacy_unscoped e fx_missing), é o vazio
@@ -389,7 +389,7 @@ test("T-UI-4 nenhuma aparência tem andaime, termo técnico ou acento faltando",
 });
 
 test("T-UI-4 a tela de acesso negado também não fala técnico", () => {
-  const html = visible(renderToString(<PlatformCloudBillingScreen data={{ ...emptyCloudBilling(MONTH, periodForMonth(MONTH), "fallback"), forbidden: true }} loading={false} month={MONTH} model={model(fixtureData())} access={NO_WRITE_ACCESS} appearance="A" handlers={handlers} onRetry={noop} />));
+  const html = visible(renderToString(<PlatformCloudBillingScreen data={{ ...emptyCloudBilling(MONTH, periodForMonth(MONTH), "fallback"), forbidden: true }} loading={false} month={MONTH} model={model(fixtureData())} access={NO_WRITE_ACCESS} handlers={handlers} onRetry={noop} />));
   assert.doesNotMatch(html, /Tenant|permission|platform:|403/);
 });
 
@@ -424,10 +424,10 @@ test("T-UI-3 (B-ASS-12, Emenda 1.3) rastreamento sem preço: 'Rastreamento sem p
 
 // B-ASS-12 (Emenda 1.4, J-573 C2-05): a coluna "Situação" da LISTA, renderizada, diz "Sem preço" na linha do rastreamento
 // sem preço. O T-UI-3 acima prova o rótulo curto só pela função `shortAlertLabel`; este prova o que a lista mostra.
-test("T-UI-3 (B-ASS-12, Emenda 1.4) a coluna Situação da lista diz 'Sem preço' na linha do rastreamento sem preço, nas 3 aparências", () => {
+test("T-UI-3 (B-ASS-12, Emenda 1.4) a coluna Situação da lista diz 'Sem preço' na linha do rastreamento sem preço", () => {
   const lines = (tenantPayload().lines as Record<string, unknown>[]).map((line) => (line.tenantId === "t3" ? { ...line, subscriptionSkipReason: "addon_without_price" } : line));
   const data = fixtureData({ tenant: tenantPayload(MONTH, COST_OK, lines) });
-  assert.equal(LETTERS.length, 3, "as 3 aparências existem");
+  assert.deepEqual(LETTERS, ["B"], "o desenho único existe");
   for (const appearance of LETTERS) {
     const html = screen(data, appearance);
     const at = html.indexOf("<b>Vale Taubaté</b>");

@@ -339,13 +339,11 @@
       "estilo-local"
     ],
     "/administrator/subscription": [
-      "header-proprio",
       "sem-acesso",
       "desatualizado",
       "vazio",
       "erro",
-      "estado-antigo",
-      "componente-local"
+      "estado-antigo"
     ],
     "/legacy-archive": [
       "estado-antigo",

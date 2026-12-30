@@ -551,7 +551,7 @@ const LEGEND = (
       Concluídas
     </span>
     <span className="pat-dash-legend__item">
-      <span className="pat-dash-legend__swatch" style={{ background: "var(--tela-fio)" }} />
+      <span className="pat-dash-legend__swatch" style={{ background: "var(--tela-trilho)" }} />
       Canceladas
     </span>
   </div>

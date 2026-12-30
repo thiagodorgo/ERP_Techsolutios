@@ -32,7 +32,7 @@ const { mapAllocationRun } = await import("../src/modules/platform/cloud-billing
 const { cloudBillingActions } = await import("../src/modules/platform/cloud-billing/useCloudBillingActions");
 const { NO_WRITE_ACCESS } = await import("../src/modules/platform/cloud-billing/cloud-billing.access");
 const { CloudBillingDialogs } = await import("../src/modules/platform/cloud-billing/components/CloudBillingDialogs");
-const { CloudBillingViewA } = await import("../src/modules/platform/cloud-billing/views/CloudBillingViewA");
+const { CloudBillingViewB } = await import("../src/modules/platform/cloud-billing/views/CloudBillingViewB");
 const state = await import("../src/modules/platform/cloud-billing/cloud-billing.state");
 const fixture = await import("./helpers/cloud-billing.fixture");
 
@@ -165,7 +165,7 @@ test("T-ACT-3 (tela) o rateio pending ou processing aparece como 'em processamen
   for (const status of ["pending", "processing"]) {
     const model = fixture.fixtureModel(state.INITIAL_UI, { runs: [{ ...RUN, status }] });
     assert.equal(model.pendingRun?.status, status);
-    const html = renderToString(React.createElement(CloudBillingViewA, { model, access: FULL, onTarget: () => undefined, onToggleRow: () => undefined, onClearTarget: () => undefined, onMode: () => undefined, onSearch: () => undefined, onMonth: () => undefined, onAction: () => undefined, onRetrySeries: () => undefined }));
+    const html = renderToString(React.createElement(CloudBillingViewB, { model, access: FULL, onTarget: () => undefined, onToggleRow: () => undefined, onClearTarget: () => undefined, onMode: () => undefined, onSearch: () => undefined, onMonth: () => undefined, onAction: () => undefined, onRetrySeries: () => undefined }));
     assert.match(html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "), /em processamento desde \d{2}\/\d{2} \d{2}:\d{2}/, status);
   }
 });
@@ -188,7 +188,7 @@ test("T-ACT-1 sai o corpo fixo do rateio; o rateio usa o mês da tela, inclusive
 
 test("T-ACT-1 (A5) sem a permissão de cada botão, o botão não está no HTML e a ação chamada direto faz zero requisição", async () => {
   const render = (access: Access, ui = state.INITIAL_UI) =>
-    renderToString(React.createElement(CloudBillingViewA, { model: fixture.fixtureModel(ui), access, onTarget: () => undefined, onToggleRow: () => undefined, onClearTarget: () => undefined, onMode: () => undefined, onSearch: () => undefined, onMonth: () => undefined, onAction: () => undefined, onRetrySeries: () => undefined })).replace(/<[^>]+>/g, " ");
+    renderToString(React.createElement(CloudBillingViewB, { model: fixture.fixtureModel(ui), access, onTarget: () => undefined, onToggleRow: () => undefined, onClearTarget: () => undefined, onMode: () => undefined, onSearch: () => undefined, onMonth: () => undefined, onAction: () => undefined, onRetrySeries: () => undefined })).replace(/<[^>]+>/g, " ");
   const tenantOpen = { ...state.INITIAL_UI, aberta: "t:t2" };
   const groupOpen = { ...state.INITIAL_UI, modo: "group" as const, aberta: "g:g1" };
   // controle: com tudo, os botões aparecem

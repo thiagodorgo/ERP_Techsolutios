@@ -1,5 +1,5 @@
 import { capitalize, monthLabel, monthName } from "../billing-ops.labels";
-import { BillingRoutineCard, OrgMonths } from "./BillingOpsViewC";
+import { BillingRoutineCard, OrgMonths } from "./BillingRoutineCard";
 import { KPI_KEYS } from "../billing-ops.state";
 import {
   BillingOpsBanners,

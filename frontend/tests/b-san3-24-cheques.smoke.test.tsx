@@ -9,9 +9,7 @@ import { cashImpactFor } from "../src/modules/finance/cheques/cheque-cash-impact
 import type { Cheque } from "../src/modules/finance/cheques/cheques.types";
 import { ChequeClearConfirm } from "../src/modules/finance/cheques/components/ChequeClearConfirm";
 import type { ChequesViewModel } from "../src/modules/finance/cheques/components/cheques.shared";
-import { ChequesViewA } from "../src/modules/finance/cheques/components/ChequesViewA";
 import { ChequesViewB } from "../src/modules/finance/cheques/components/ChequesViewB";
-import { ChequesViewC } from "../src/modules/finance/cheques/components/ChequesViewC";
 import { EMPTY_FILTER } from "../src/modules/finance/cheques/useCheques";
 
 // B-SAN3-24 (24a, A6c — R-CAIXA na tela) — a confirmação renderizada (SSR, padrão de `finance-baixa.smoke.test.tsx`):
@@ -115,16 +113,14 @@ function model(over: Partial<ChequesViewModel> = {}): ChequesViewModel {
 }
 
 const VIEWS = [
-  ["A", ChequesViewA],
   ["B", ChequesViewB],
-  ["C", ChequesViewC],
 ] as const;
 
 function render(View: (props: ChequesViewModel) => React.ReactElement, m: ChequesViewModel): string {
   return renderToStaticMarkup(<MemoryRouter>{React.createElement(View, m)}</MemoryRouter>);
 }
 
-test("as 3 aparências: a mesma raiz marcada, as mesmas linhas e o mesmo botão de registrar a partir do mesmo modelo", () => {
+test("o desenho único: a raiz marcada, as mesmas linhas e o mesmo botão de registrar a partir do mesmo modelo", () => {
   for (const [letter, View] of VIEWS) {
     const html = render(View, model());
     assert.match(html, new RegExp(`data-aparencia="${letter}"`), letter);
@@ -135,7 +131,7 @@ test("as 3 aparências: a mesma raiz marcada, as mesmas linhas e o mesmo botão 
   }
 });
 
-test("estados §7 nas 3 aparências: vazio, erro e acesso não permitido", () => {
+test("estados §7: vazio, erro e acesso não permitido", () => {
   const empty = { items: [], total: 0, pendingTotals: null, complete: true, loading: false, failed: false, forbidden: false, stale: false, lastUpdatedAt: null };
   for (const [letter, View] of VIEWS) {
     assert.match(render(View, model({ list: empty, pending: { ...empty, total: null } })), /Nenhum cheque registrado ainda\./, letter);

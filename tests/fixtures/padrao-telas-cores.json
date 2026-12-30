@@ -1,7 +1,7 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
   "versao": 3,
-  "arquivosTotal": 1419,
+  "arquivosTotal": 1411,
   "cores": {
     "frontend/src/components/patterns/KpiStatCard.tsx": {
       "#334155": 1,
@@ -212,12 +212,6 @@
     },
     "frontend/src/modules/work-orders/pages/WorkOrderDetailPage.tsx": {
       "#fecaca": 1
-    },
-    "frontend/src/pages/ChangePasswordPage.tsx": {
-      "#552277": 1
-    },
-    "frontend/src/pages/DashboardPage.tsx": {
-      "#449933": 1
     },
     "frontend/src/pages/change-password/ChangePasswordViewA.tsx": {
       "#b91c1c": 1

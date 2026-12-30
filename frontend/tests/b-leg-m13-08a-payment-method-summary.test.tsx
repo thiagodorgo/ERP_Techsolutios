@@ -13,8 +13,6 @@ import { entriesFiltersFor, isFinanceTarget, sixMonthCompetencias, targetLabel, 
 import { paymentMethodLabel } from "../src/modules/finance/entries/useFinanceActions";
 import type { FinanceiroViewModel } from "../src/modules/finance/pages/views/FinanceiroViewA";
 import { AGGREGATE_KEYS, FinanceiroViewA } from "../src/modules/finance/pages/views/FinanceiroViewA";
-import { FinanceiroViewB } from "../src/modules/finance/pages/views/FinanceiroViewB";
-import { FinanceiroViewC } from "../src/modules/finance/pages/views/FinanceiroViewC";
 import { PaymentMethodSettlementBlocks } from "../src/modules/finance/pages/views/financeiro.shared";
 
 // B-LEG-M13-08 fatia 08a (T-08A-03 + errata E4-A) — nas TRÊS aparências, os blocos de MEIO DE PAGAMENTO são clicáveis
@@ -99,8 +97,6 @@ const pmSlice = (html: string) => {
 
 for (const [name, View] of [
   ["A", FinanceiroViewA],
-  ["B", FinanceiroViewB],
-  ["C", FinanceiroViewC],
 ] as const) {
   test(`T-08A-03 (${name}): os blocos de meio são botões clicáveis com rótulo PT-BR e líquido do servidor`, () => {
     const html = renderToStaticMarkup(<View {...model()} />);
@@ -113,7 +109,7 @@ for (const [name, View] of [
   });
 
   test(`T-08A-03 (${name}): o bloco do meio ativo fica pressed quando o alvo é meio:<token>`, () => {
-    const html = renderToStaticMarkup(<View {...model({}, SETTLED, { tab: "ext", target: "meio:pix", accountId: name === "B" ? "acc-1" : null })} />);
+    const html = renderToStaticMarkup(<View {...model({}, SETTLED, { tab: "ext", target: "meio:pix", accountId: null })} />);
     const pm = pmSlice(html);
     assert.match(pm, /aria-pressed="true"/, "há um bloco pressionado");
     // o chip/rótulo do filtro aparece com o nome do meio
@@ -133,10 +129,10 @@ function pmSliceSafe(html: string): string {
   return start === -1 ? "" : html.slice(start, start + 2000);
 }
 
-for (const [name, View] of [["A", FinanceiroViewA], ["B", FinanceiroViewB], ["C", FinanceiroViewC]] as const) {
+for (const [name, View] of [["A", FinanceiroViewA]] as const) {
   test(`T-08A-03 (${name}): Outro usa o mesmo botão e estado ativo dos demais meios (P-R1850-1)`, () => {
     const settled: PaymentMethodSettlement[] = [...SETTLED, { paymentMethod: SETTLED_PAYMENT_METHOD_OTHER, inflow: 12, outflow: 0, net: 12, entryCount: 1 }];
-    const html = renderToStaticMarkup(<View {...model({}, settled, { tab: "ext", target: "meio:other", accountId: name === "B" ? "acc-1" : null })} />);
+    const html = renderToStaticMarkup(<View {...model({}, settled, { tab: "ext", target: "meio:other", accountId: null })} />);
     assert.match(html, /<button[^>]*aria-pressed="true"[^>]*aria-label="Outro:/);
     assert.match(html, /Filtro:\s*Outro/);
   });
