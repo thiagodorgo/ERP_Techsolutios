@@ -74,7 +74,10 @@
     }
     .method:enabled:hover, .method[aria-pressed="true"] { border-color: var(--brand); }
     .method:disabled { cursor: default; }
-    .method-total { font-variant-numeric: tabular-nums; }
+    .method:focus-visible { outline-offset: -4px; }
+    .method-total { font-variant-numeric: tabular-nums; font-weight: 650; }
+    .payment-dialog h3 { font-size: 16px; margin: 0 0 4px; }
+    .payment-dialog .payment-amounts div { padding-block: 4px; }
     .payment-dialog footer { display: flex; justify-content: flex-end; margin-top: 12px; }
     .payment-dialog footer button { width: auto; padding-inline: 16px; }
     .pix-code { width: 100%; margin-block: 8px; }
@@ -174,7 +177,6 @@
           <div><dt id="method-fee-label"></dt><dd id="method-fee"></dd></div>
           <div class="payment-total"><dt>Total a pagar</dt><dd id="method-total"></dd></div>
         </dl>
-        <p class="screen-lead" id="method-instruction"></p>
       </section>
     </div>
     <footer>
@@ -308,9 +310,6 @@
         document.querySelector("#method-fee-label").textContent = "Tarifa · " + label;
         document.querySelector("#method-fee").textContent = formatMoney(quote.providerFeeCents, quote.currency);
         document.querySelector("#method-total").textContent = total;
-        document.querySelector("#method-instruction").textContent = button.dataset.method === "pix"
-          ? "O código Pix fica disponível após a criação da cobrança."
-          : "A página de pagamento abre após a confirmação da forma escolhida.";
         methodPreview.hidden = false;
       });
     }
