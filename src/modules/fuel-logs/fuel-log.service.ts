@@ -1116,7 +1116,19 @@ function bodyHasField(body: RawRecord, ...keys: string[]): boolean {
   return keys.some((key) => Object.prototype.hasOwnProperty.call(body, key) && body[key] !== undefined);
 }
 
-const memoryRepository = new InMemoryFuelLogRepository();
+const memoryRepository = new InMemoryFuelLogRepository({
+  // Ω4C busca lateral — em memória, os nomes da lista (placa/modelo, fornecedor) vêm dos singletons dos módulos.
+  vehicleName: async (tenantId, vehicleId) => {
+    const { getMemoryVehicleRepositoryForTests } = await import("../vehicles/vehicle.service.js");
+    const vehicle = await getMemoryVehicleRepositoryForTests().findById(tenantId, vehicleId);
+    return vehicle ? `${vehicle.plate} ${vehicle.model}`.trim() : undefined;
+  },
+  supplierName: async (tenantId, supplierId) => {
+    const { getMemorySupplierRepositoryForTests } = await import("../suppliers/supplier.service.js");
+    const supplier = await getMemorySupplierRepositoryForTests().findById(tenantId, supplierId);
+    return supplier?.name;
+  },
+});
 registerMemoryFuelOwnerReader(async (tenantId, sourceId) => {
   const fuel = await memoryRepository.findById(tenantId, sourceId);
   return !!fuel && fuel.isActive && fuel.paymentMode !== undefined && fuel.paymentMode !== "not_informed";

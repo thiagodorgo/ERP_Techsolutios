@@ -29,8 +29,21 @@ export interface FuelLogRepository {
   reset?(): void;
 }
 
+/**
+ * Ω4C busca lateral — nomes que não moram na tabela `fuel_logs` mas entram na busca da lista
+ * (placa/modelo da viatura, nome do fornecedor). Só o serviço sabe resolver isso (em memória,
+ * pelos singletons dos módulos vehicles/suppliers); sem resolver, a busca segue com os campos
+ * próprios do registro (station/notes/tipo).
+ */
+export type FuelLogSearchNameResolver = {
+  readonly vehicleName?: (tenantId: string, vehicleId: string) => Promise<string | undefined>;
+  readonly supplierName?: (tenantId: string, supplierId: string) => Promise<string | undefined>;
+};
+
 export class InMemoryFuelLogRepository implements FuelLogRepository {
   private readonly fuelLogs = new Map<string, FuelLog>();
+
+  constructor(private readonly searchNames: FuelLogSearchNameResolver = {}) {}
 
   async create(input: CreateFuelLogInput): Promise<FuelLog> {
     const now = new Date();
@@ -50,7 +63,7 @@ export class InMemoryFuelLogRepository implements FuelLogRepository {
   }
 
   async list(input: ListFuelLogsInput): Promise<ListFuelLogsResult> {
-    const filtered = this.filteredFuelLogs(input).sort((left, right) => {
+    const filtered = (await this.filteredFuelLogs(input)).sort((left, right) => {
       const byFueledAt = right.fueledAt.getTime() - left.fueledAt.getTime();
       return byFueledAt || right.createdAt.getTime() - left.createdAt.getTime();
     });
@@ -64,7 +77,7 @@ export class InMemoryFuelLogRepository implements FuelLogRepository {
   }
 
   async summarize(input: FuelLogFilters): Promise<FuelLogSummary> {
-    return summarizeFuelLogs(this.filteredFuelLogs(input).map((log) => ({
+    return summarizeFuelLogs((await this.filteredFuelLogs(input)).map((log) => ({
       ...log,
       // The database stores both numeric columns with six decimal places.
       totalValue: new Prisma.Decimal(log.totalValue).toDecimalPlaces(6),
@@ -72,8 +85,8 @@ export class InMemoryFuelLogRepository implements FuelLogRepository {
     })));
   }
 
-  private filteredFuelLogs(input: FuelLogFilters): FuelLog[] {
-    return [...this.fuelLogs.values()]
+  private async filteredFuelLogs(input: FuelLogFilters): Promise<FuelLog[]> {
+    const rows = [...this.fuelLogs.values()]
       .filter((fuelLog) => fuelLog.tenantId === input.tenantId)
       .filter((fuelLog) => input.clientActionId === undefined || fuelLog.clientActionId === input.clientActionId)
       .filter((fuelLog) => input.vehicleId === undefined || fuelLog.vehicleId === input.vehicleId)
@@ -81,8 +94,15 @@ export class InMemoryFuelLogRepository implements FuelLogRepository {
       .filter((fuelLog) => input.paymentMode === undefined || (fuelLog.paymentMode ?? "not_informed") === input.paymentMode)
       .filter((fuelLog) => input.isActive === undefined || fuelLog.isActive === input.isActive)
       .filter((fuelLog) => input.from === undefined || fuelLog.fueledAt.getTime() >= input.from.getTime())
-      .filter((fuelLog) => input.to === undefined || fuelLog.fueledAt.getTime() <= input.to.getTime())
-      .filter((fuelLog) => matchesSearch(fuelLog, input.search));
+      .filter((fuelLog) => input.to === undefined || fuelLog.fueledAt.getTime() <= input.to.getTime());
+
+    if (!input.search) return rows;
+
+    const matches: FuelLog[] = [];
+    for (const fuelLog of rows) {
+      if (await matchesSearch(fuelLog, input.search, this.searchNames)) matches.push(fuelLog);
+    }
+    return matches;
   }
 
   async findById(tenantId: string, fuelLogId: string): Promise<FuelLog | undefined> {
@@ -212,11 +232,23 @@ function totalsByGroup<K extends string | null, T>(
     .map(([key, total]) => ({ ...identify(key), ...toTotals(total) }));
 }
 
-function matchesSearch(fuelLog: FuelLog, search: string | undefined): boolean {
+async function matchesSearch(
+  fuelLog: FuelLog,
+  search: string | undefined,
+  names?: FuelLogSearchNameResolver,
+): Promise<boolean> {
   if (!search) return true;
   const normalized = search.toLowerCase();
 
-  return [fuelLog.station, fuelLog.notes]
+  const fields: (string | undefined)[] = [fuelLog.station, fuelLog.notes, fuelLog.fuelType];
+  if (names?.vehicleName) {
+    fields.push(await names.vehicleName(fuelLog.tenantId, fuelLog.vehicleId));
+  }
+  if (fuelLog.supplierId && names?.supplierName) {
+    fields.push(await names.supplierName(fuelLog.tenantId, fuelLog.supplierId));
+  }
+
+  return fields
     .filter(Boolean)
     .some((value) => String(value).toLowerCase().includes(normalized));
 }

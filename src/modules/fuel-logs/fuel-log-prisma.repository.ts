@@ -223,6 +223,19 @@ function buildWhere(input: FuelLogFilters): Prisma.FuelLogWhereInput {
           OR: [
             { station: { contains: input.search, mode: "insensitive" } },
             { notes: { contains: input.search, mode: "insensitive" } },
+            // Ω4C busca lateral — mesmos campos da lista: placa/modelo (viatura), nome do fornecedor e tipo.
+            { fuel_type: { contains: input.search, mode: "insensitive" } },
+            {
+              vehicle: {
+                is: {
+                  OR: [
+                    { plate: { contains: input.search, mode: "insensitive" } },
+                    { model: { contains: input.search, mode: "insensitive" } },
+                  ],
+                },
+              },
+            },
+            { supplier: { is: { name: { contains: input.search, mode: "insensitive" } } } },
           ],
         }
       : {}),
