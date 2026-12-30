@@ -85,7 +85,11 @@ const SCREENS: Record<string, Screen> = {
     path: "/cadastros/filiais",
     load: async () => (await import("../src/modules/registry/branches/pages/FiliaisPage")).FiliaisPage as () => unknown,
     list: /\/api\/v1\/branches\?/,
-    body: plain(branches),
+    body: (url, empty) => {
+      const search = url.searchParams.get("search")?.toLowerCase() ?? "";
+      const kind = url.searchParams.get("kind") ?? "FILIAL";
+      return listOf(empty || kind !== "FILIAL" ? [] : branches.filter((item) => `${item.name} ${item.code}`.toLowerCase().includes(search)));
+    },
     permissions: ["branches:read", "branches:create", "branches:update"],
     firstRow: "fi-1", rows: 3, newButton: "Nova filial", editButton: "Editar dados da empresa",
     writeKeys: ["branches:create", "branches:update"],
@@ -141,6 +145,7 @@ async function montar(screen: Screen, cenario: { permissions?: readonly string[]
       if (server.mode === "fail") return json({ error: { message: "falhou" } }, 500);
       return json(screen.body(url, cenario.empty === true));
     }
+    if (url.pathname.endsWith("/me")) return json({ data: { accessScope: { organizationWide: true } } });
     if (url.pathname.endsWith("/users/options")) return json({ data: [{ id: "u-1", name: "Usuário Um", active: true, hasTeam: false }] });
     return json({ data: {} });
   }) as unknown as typeof fetch;

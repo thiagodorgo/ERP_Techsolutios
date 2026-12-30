@@ -130,6 +130,7 @@ function installFetch(state: FetchState) {
       const total = (kind ? state.totalOverride[kind] : undefined) ?? filtered.length;
       return json(200, { data: toBranchListDto({ items: filtered.slice(0, limit), total, limit, offset: 0 }) });
     }
+    if (method === "GET" && path === "/me") return json(200, { data: { accessScope: { organizationWide: true } } });
     if (method === "POST" && path === "/branches") {
       if (state.postReason) return apiError(422, state.postReason);
       const body = JSON.parse(String(init?.body ?? "{}")) as Partial<Branch>;
@@ -166,7 +167,7 @@ const h = React.createElement;
 const all = (root: MiniDomNode, match: (el: MiniDomElement) => boolean) => elements(root, match);
 const byAriaPrefix = (root: MiniDomNode, prefix: string) => all(root, (el) => (el.getAttribute("aria-label") ?? "").startsWith(prefix))[0];
 const byTab = (root: MiniDomNode, name: string) =>
-  all(root, (el) => el.getAttribute("role") === "tab" && el.textContent.startsWith(`${name} · `))[0];
+  all(root, (el) => el.localName === "button" && el.hasAttribute("aria-pressed") && el.textContent.startsWith(`${name} · `))[0];
 const rows = (root: MiniDomNode) => all(root, (el) => el.localName === "tr" && (el.getAttribute("class") ?? "").split(/\s+/).includes("pat-ab-row"));
 const detailRows = (root: MiniDomNode) => all(root, (el) => el.localName === "tr" && (el.getAttribute("class") ?? "").split(/\s+/).includes("pat-ab-detail-row"));
 const rowForKey = (root: MiniDomNode, key: string) => rows(root).find((row) => row.getAttribute("data-row-key") === key);
@@ -263,7 +264,7 @@ test("T-06 · CA-06: página Filiais carrega por tipo e troca para Setores", asy
     assert.match(text(blocoFiliais), /3/, "Filiais mostra o total do servidor");
     assert.match(text(blocoSetores), / · 7$/, "Setores mostra o total do servidor (7), não as 2 linhas carregadas");
     assert.match(text(blocoUops), /1/, "UOPs mostra o total do servidor");
-    assert.equal(propsOf(blocoFiliais)["aria-selected"], true, "Filiais é a aba ativa");
+    assert.equal(propsOf(blocoFiliais)["aria-pressed"], true, "Filiais é a aba ativa");
 
     // Cadastro incompleto e logo só fazem sentido em Filiais.
     assert.ok(byAriaPrefix(page.container, "Sem logo:"), "bloco 'Sem logo' existe em Filiais");
@@ -278,7 +279,7 @@ test("T-06 · CA-06: página Filiais carrega por tipo e troca para Setores", asy
     assert.match(text(rowForKey(page.container, "set-2")!), /Filial Belo Horizonte/, "idem para o segundo setor");
     assert.equal(byAriaPrefix(page.container, "Sem logo:"), undefined, "bloco 'Sem logo' some fora de Filiais");
     assert.equal(byAriaPrefix(page.container, "Cadastro incompleto:"), undefined, "bloco de cadastro incompleto some fora de Filiais");
-    assert.equal(propsOf(byTab(page.container, "Setores")!)["aria-selected"], true, "Setores passa a ser a aba ativa");
+    assert.equal(propsOf(byTab(page.container, "Setores")!)["aria-pressed"], true, "Setores passa a ser a aba ativa");
 
     // O filtro de tipo aparece acima da lista e sai com um clique.
     await press(byAriaPrefix(page.container, "Limpar filtro"), "chip do tipo");

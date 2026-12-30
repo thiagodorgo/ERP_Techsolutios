@@ -542,24 +542,6 @@ function FiliaisContent() {
   return (
     <section className="page-stack work-orders-page filiais-page">
       {header}
-      <style>{`
-        .filiais-page .branch-form .ui-field small {
-          font-weight: 400;
-        }
-        .ps-shell:has(.filiais-page) .command-palette__option[aria-selected="true"] {
-          background: var(--tela-info);
-          color: var(--text-inverse);
-        }
-        @media (max-width: 980px) {
-          .filiais-page .pat-ab-table thead th,
-          .filiais-page .pat-ab-row > td {
-            padding-inline: var(--space-8);
-          }
-          .filiais-page .pat-ab-detail-field {
-            flex-wrap: wrap;
-          }
-        }
-      `}</style>
 
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
@@ -688,7 +670,7 @@ function FiliaisContent() {
               return (
                 <button key={kind} type="button" className={kindView === kind ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
                   aria-pressed={kindView === kind} onClick={() => selectKind(kind)}>
-                  {label} ({count ?? "—"})
+                  {`${label} · ${count ?? "—"}`}
                 </button>
               );
             })}
