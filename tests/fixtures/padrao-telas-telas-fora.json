@@ -63,9 +63,6 @@
       "estado-antigo",
       "componente-local"
     ],
-    "/approvals": [
-      "estilo-local"
-    ],
     "/approvals/:approvalId": [
       "estilo-local"
     ],
@@ -345,7 +342,6 @@
     "/platform/tenants": 7,
     "/platform/tenants/:tenantId": 9,
     "/platform/billing": 1,
-    "/approvals": 3,
     "/approvals/:approvalId": 5,
     "/cadastros/equipes": 3,
     "/cadastros/servicos": 1,

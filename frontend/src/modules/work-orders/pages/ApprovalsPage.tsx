@@ -1,5 +1,4 @@
 import { ClipboardCheck, Clock, TriangleAlert } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -25,9 +24,6 @@ import { ApprovalDecisionPanel, useApprovalDecision, type ApprovalDecision } fro
 const SUBTITLE = "aprovações operacionais aguardando decisão";
 const PRESSED_BORDER = "var(--color-status-info)";
 const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
-const chartRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
-const chartStyle: CSSProperties = { flex: "1 1 320px", minWidth: 0 };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 
 export const APPROVAL_STATUS_PILL: Record<OperationalApprovalStatus, { label: string; bg: string; fg: string }> = {
   pending_approval: { label: "Aguardando decisão", bg: "var(--ps-aviso-fundo)", fg: "var(--ps-aviso)" },
@@ -285,8 +281,8 @@ export function ApprovalsQueueContent({
       </div>
 
       {items.length > 0 ? (
-        <div style={chartRowStyle}>
-          <div style={chartStyle}>
+        <div className="pat-fuel-chart-row">
+          <div className="pat-fuel-chart">
             <Card title="Aprovações por tipo">
               <ProportionBars
                 ariaLabel="Aprovações por tipo"
@@ -296,7 +292,7 @@ export function ApprovalsQueueContent({
               />
             </Card>
           </div>
-          <div style={chartStyle}>
+          <div className="pat-fuel-chart">
             <Card title="Aprovações por tempo de espera">
               <ProportionBars
                 ariaLabel="Aprovações por tempo de espera"
@@ -314,7 +310,7 @@ export function ApprovalsQueueContent({
 
       <FilterChip label={filter ? filterText(filter) : null} onClear={() => applyFilter(null)} />
 
-      <Card title="Aprovações pendentes" action={<span style={countStyle}>{noData ? "" : `${dense.total} ${dense.total === 1 ? "registro" : "registros"}`}</span>}>
+      <Card title="Aprovações pendentes" action={<span className="pat-vehicles-count">{noData ? "" : `${dense.total} ${dense.total === 1 ? "registro" : "registros"}`}</span>}>
         {loading && received.length === 0 ? <Skeleton lines={6} /> : null}
 
         {!loading && loadError ? (
