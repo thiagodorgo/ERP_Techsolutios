@@ -61,6 +61,8 @@ O Financeiro consulta `GET /api/v1/expense-reports?view=field`, com `category=fu
 
 O aplicativo lê a situação dos próprios relatórios em `GET /api/v1/expense-reports?view=own&report_ids=...`, depois de cada envio da fila e ao abrir Despesas, com `expense_report:read_own`. O devolvido reabre com o motivo e é reenviado por um novo `expense_report.submit` no mesmo `report_id`. O `expense_item.create` recusado com `status_not_editable` e o comprovante recusado com `report_not_editable` voltam à fila com o mesmo `client_action_id`. Um reenvio que ainda não saiu do aparelho vence a situação lida. Sem sinal, a tela mostra a última situação e a hora dela.
 
+No relatório devolvido, o autor corrige um gasto retirando-o, com motivo, e lançando de novo. A retirada é a ação `expense_item.withdraw` (`report_id`, `item_id`, `reason`), que funciona sem sinal e guarda a mesma chave até ter resposta. Ela sai antes e sozinha; o gasto novo espera a retirada ter resposta, e o reenvio espera a retirada ser aceita. Recusada, o gasto volta ao total no aparelho e o reenvio espera a pessoa escolher em Sincronização: `Versão do gestor` mantém o gasto, `Enviar de novo` tenta outra vez. O aparelho nunca apaga o gasto nem o comprovante. Só se retira gasto que já chegou ao servidor.
+
 ### POST /api/v1/expense-reports/:reportId/items/:itemId/receipt (B-RDV-COMPROVANTE)
 
 - Permissao: `expense_receipt:attach` (o `field_technician` ganha SÓ aqui); o ator anexa apenas no PRÓPRIO relatório (dono diferente responde 404, nunca 403 — não revela existência).
