@@ -29,7 +29,18 @@ const passwords = {
   limite: [{ must_change_password: false, locked_until: now }],
 };
 
-function admin() {
+type Account = {
+  id: string;
+  status: string;
+  role_assignments: { role_id: string }[];
+  access_scopes: { scope_type: string }[];
+  auth_identity_links: { attached_via: string }[];
+  local_auth_credentials: { must_change_password: boolean; locked_until: Date | null }[];
+  user_invitations: { id: string; expires_at: Date; used_at: Date | null; revoked_at: Date | null }[];
+  mfa_enrollments: { status: string; locked_until: Date | null }[];
+};
+
+function admin(): Account {
   return {
     id: "admin",
     status: "active",
@@ -38,11 +49,9 @@ function admin() {
     auth_identity_links: [],
     local_auth_credentials: passwords.propria,
     user_invitations: invitations.ausente,
-    mfa_enrollments: [] as { status: string; locked_until: Date | null }[],
+    mfa_enrollments: [],
   };
 }
-
-type Account = ReturnType<typeof admin>;
 
 function transaction(accounts: Account[]): Prisma.TransactionClient {
   return {
