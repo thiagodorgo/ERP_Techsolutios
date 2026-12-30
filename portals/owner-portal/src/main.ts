@@ -532,7 +532,10 @@ function showPaymentIntent(session: string, intent: PaymentIntent, dossier?: Own
   if (state === "confirmed") {
     status = paymentStatus("Pagamento confirmado", "Consulte a situação da liberação do veículo no portal.");
     const rows: [string, string][] = [["Forma de pagamento", PAYMENT_METHOD_NAMES[intent.method]]];
-    if (intent.paidAmountLabel) rows.unshift(["Valor pago", intent.paidAmountLabel]);
+    if (intent.paidAmountLabel) rows.unshift(
+      ["Valor pago", intent.paidAmountLabel], ["Valor devido ao pátio", intent.yardAmountLabel],
+      ["Taxa da plataforma", intent.platformFeeLabel], ["Tarifa", intent.providerFeeLabel],
+    );
     if (intent.paidAt) rows.push(["Data e hora", formatDate(intent.paidAt)]);
     if (dossier && Object.values(dossier.vehicle).some(Boolean)) rows.push(["Veículo", vehicleDescriptor(dossier.vehicle)]);
     status.firstElementChild?.after(paymentAmounts(rows));

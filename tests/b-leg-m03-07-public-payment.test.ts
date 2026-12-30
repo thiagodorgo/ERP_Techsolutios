@@ -10,6 +10,7 @@ import {
   InMemoryPortalAccessLogRepository, OWNER_ANTI_ABUSE_DEFAULTS, signOwnerPaymentLink, signOwnerSession,
 } from "../src/modules/portal-shared/index.js";
 import { InMemoryImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment.repository.js";
+import { decideOnlineSettlement } from "../src/modules/impound-payments/impound-payment.online-settlement.js";
 import { ImpoundPaymentService } from "../src/modules/impound-payments/impound-payment.service.js";
 import type { ImpoundLedgerInputsPort } from "../src/modules/impound-payments/impound-payment.types.js";
 import type { ProviderTariff } from "../src/modules/subscription-billing/providers/provider-tariff.repository.js";
@@ -52,6 +53,57 @@ test("07a: rotas desligadas são inexistentes e não resolvem serviços", async 
     server.closeAllConnections();
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
   }
+});
+
+test("G1 · a confirmação mostra o total cobrado, com o valor do serviço e a tarifa separados", async () => {
+  const settledAt = new Date("2026-12-28T15:00:00Z");
+  const tenantId = randomUUID();
+  const processId = randomUUID();
+  const amounts = { yardAmountCents: 10_000, platformFeeCents: 0, providerFeeCents: 100, totalPayableCents: 10_100, currency: "BRL" };
+  const confirmation = async (grossCents: number) => {
+    // A regra real de aplicação decide o que fica gravado na intenção: só o valor do serviço.
+    const decision = decideOnlineSettlement({
+      ledger: { amountCents: amounts.totalPayableCents, serviceDueCents: amounts.yardAmountCents },
+      grossCents, dueCents: amounts.yardAmountCents, occurredAt: settledAt,
+      resolved: { kind: "open", postingDate: "2026-12-28", competencia: "2026-12" },
+      status: "pending", yardAccountAvailable: true, settlementAllowed: true,
+      otherBalances: { paidCents: 0, appliedCents: 0, heldCents: 0, refundedCents: 0 },
+    });
+    assert.equal(decision.status, "settled");
+    const intent = {
+      id: randomUUID(), publicPrincipalId: "pagador", methods: ["pix"], status: decision.status, paidCents: decision.paidCents,
+      appliedCents: decision.appliedCents, currency: "BRL", settledAt, expiresAt: new Date("2026-12-28T16:00:00Z"),
+    };
+    const repository = {
+      withProcessLock: async (_tenant: string, _process: string, work: (scope: unknown) => Promise<unknown>) => work({
+        findPublicPayer: async () => ({ id: "pagador" }), listByProcess: async () => [intent], readPublicAmounts: async () => amounts,
+      }),
+    };
+    const payments = new ImpoundPaymentService(repository as never, undefined, { isEnabled: async () => true }, () => settledAt);
+    const sessionSecret = randomUUID();
+    const app = express();
+    app.use(createOwnerPortalRouter(async () => { throw new Error("Rota inesperada"); }, {
+      tenantId, sessionSecret, logSecret: randomUUID(), supportsPublicPix: true,
+      resolvePayments: async () => payments, resolveAudit: async () => new InMemoryPortalAccessLogRepository(),
+    }));
+    const server = app.listen(0, "127.0.0.1");
+    try {
+      await new Promise<void>(resolve => server.once("listening", resolve));
+      const address = server.address();
+      assert.ok(address && typeof address !== "string");
+      const response = await fetch(`http://127.0.0.1:${address.port}/payment-intent`, {
+        headers: { authorization: `Bearer ${await signOwnerSession({ processId }, { secret: sessionSecret })}` },
+      });
+      assert.equal(response.status, 200);
+      const { data } = await response.json();
+      return [data.status, data.paidAmountLabel, data.yardAmountLabel, data.providerFeeLabel].map(value => String(value).replace(/\s/g, " "));
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    }
+  };
+  assert.deepEqual(await confirmation(10_100), ["settled", "R$ 101,00", "R$ 100,00", "R$ 1,00"]);
+  assert.deepEqual(await confirmation(10_600), ["settled", "R$ 106,00", "R$ 100,00", "R$ 1,00"], "pago a mais também aparece inteiro");
 });
 
 test("GATE-01: em producao flag sozinha ou com aceite invalido nao monta rotas", async () => {

@@ -58,7 +58,10 @@ function toPublicView(view: PublicView) {
     ...toAmountLabels(view),
     ...(view.pixCopyPaste ? { pixCopyPaste: view.pixCopyPaste } : {}),
     checkoutAvailable: view.checkoutAvailable,
-    ...(view.paidCents !== undefined ? { paidAmountLabel: formatMoneyLabel(view.paidCents, view.currency) } : {}),
+    // `paidCents` guarda só o valor do serviço. O que a pessoa pagou inclui a taxa e a tarifa cobradas junto.
+    ...(view.paidCents !== undefined ? {
+      paidAmountLabel: formatMoneyLabel(view.paidCents + view.totalPayableCents - view.yardAmountCents, view.currency),
+    } : {}),
     ...(view.paidAt ? { paidAt: view.paidAt } : {}),
   };
 }

@@ -139,6 +139,8 @@ a tarifa daquela forma e o total fornecido pelo servidor. O portal exibe esses v
 centavos convertidos para moeda de apresentação, com a tarifa identificada pela forma
 selecionada. A confirmação depende de valor aplicado na intenção. `paidAmountLabel` e
 `paidAt` são incluídos somente quando há confirmação e a informação consta na origem.
+`paidAmountLabel` é o total pago pela pessoa, com a taxa e a tarifa. O valor do serviço continua
+em `yardAmountLabel`.
 A tarifa e a taxa seguem as fontes vigentes. Para cartão, o servidor precisa de
 região e número de parcelas verificados. Sem essas dimensões ou sem cotação válida, o
 portal apresenta a opção sem total disponível. A montagem padrão aguarda código Pix
