@@ -15,6 +15,7 @@ import type { PayoutObligationPaymentConfirmation } from "../src/modules/payouts
 import { parseReconciliationWriteBody } from "../src/modules/payouts/payout.validators.js";
 import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
+import { seedPaymentProviderConnection } from "./helpers/referenced-payment-intent-seed.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 
@@ -372,8 +373,10 @@ test("T-24 · 3 tenants sob NOSUPERUSER NOBYPASSRLS não leem nem escrevem cruza
       regime_auction_eligible_day: 60, regime_auction_edict_business_days: 15,
       regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
     } });
+    const connectionId = await withTenantRls(admin, tenantId, tx => seedPaymentProviderConnection(tx, tenantId, "stripe"));
     const intent = await admin.impoundPaymentIntent.create({ data: {
-      tenant_id: tenantId, process_id: process.id, amount: 100, methods: ["pix"], created_at: at,
+      tenant_id: tenantId, process_id: process.id, payment_connection_id: connectionId,
+      amount: 100, methods: ["pix"], created_at: at,
       payer_name: "Pagador sintético", payer_document: "00000000000", provider: "stripe",
       expires_at: new Date("2030-01-01T00:00:00Z"), settled_charge_ids: [],
     } });
@@ -406,6 +409,13 @@ test("T-24 · 3 tenants sob NOSUPERUSER NOBYPASSRLS não leem nem escrevem cruza
   const orgC = await seed("T24C303");
 
   try {
+    // M-RLS: o papel de teste não é dono da tabela. A leitura sozinha não detecta a retirada de FORCE.
+    const [policy] = await role.client.$queryRaw<Array<{ relrowsecurity: boolean; relforcerowsecurity: boolean }>>`
+      SELECT relrowsecurity, relforcerowsecurity FROM pg_class
+      WHERE oid = 'public.payout_charges'::regclass
+    `;
+    assert.deepEqual(policy, { relrowsecurity: true, relforcerowsecurity: true }, "payout_charges exige ENABLE e FORCE");
+
     // LEITURA — sem o GUC de tenant, a policy casa com NULL e o papel enxerga zero linhas; com o
     // GUC da organização, enxerga apenas as linhas dela.
     assert.equal(await role.client.payoutCharge.count(), 0, "sem contexto de tenant, NOSUPERUSER NOBYPASSRLS não enxerga cobrança alguma");
