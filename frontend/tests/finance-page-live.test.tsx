@@ -2181,7 +2181,8 @@ test("[M13-01 01c] o relatório leva a busca aplicada e o recorte da lista nas t
       assert.equal(opened.pathname, "/relatorios/financeiro", appearance);
       assert.ok([...opened.searchParams.values()].includes("Alfa"), `${appearance}: ${lastLocation}`);
       // Só a visão C recorta a lista (vencidos, hoje e 7 dias) sem indicador escolhido.
-      const limit = daysFromToday(7);
+      // O dia é o de São Paulo: das 21h à meia-noite o relógio UTC do CI já está no dia seguinte.
+      const limit = new Date(Date.now() + 7 * 86_400_000).toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
       assert.equal(opened.search.includes(limit), appearance === "C", `${appearance}: ${lastLocation}`);
     } finally {
       await probe.unmount();

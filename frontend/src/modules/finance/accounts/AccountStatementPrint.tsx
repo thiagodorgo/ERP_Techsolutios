@@ -1,9 +1,9 @@
-import { useEffect, type CSSProperties, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { type CSSProperties } from "react";
 
 import { saoPauloDay } from "../../../lib/sao-paulo-day";
 import { paymentMethodLabel } from "../entries/useFinanceActions";
 import { formatBRL } from "../titles/financial-titles.adapter";
+import { FinancePrintPortal } from "./FinancePrintPortal";
 import type { AccountStatement } from "./account-statement.service";
 import { entryText } from "./account-statement.text";
 
@@ -21,9 +21,6 @@ export const TABLE: CSSProperties = { width: "100%", borderCollapse: "collapse",
 export const CELL: CSSProperties = { border: "1px solid currentColor", padding: "3px 5px", textAlign: "left", verticalAlign: "top" };
 export const MONEY: CSSProperties = { ...CELL, width: "13%", textAlign: "right", whiteSpace: "nowrap" };
 export const HEAD: CSSProperties = { fontWeight: 700 };
-const PAGE_STYLE =
-  "@page { size: A4 portrait; margin: 12mm; } .account-statement-print tr { break-inside: avoid; } " +
-  "@media print { html, body.dossie-printing { background: white !important; } }";
 
 const civil = (iso: string) => (saoPauloDay(iso) ?? "").split("-").reverse().join("/");
 
@@ -75,28 +72,4 @@ export function AccountStatementPrintPortal({ onDone, ...doc }: StatementDocumen
   );
 }
 
-/** Imprime só a folha recebida: o resto do sistema fica escondido enquanto a janela de impressão está aberta. */
-export function FinancePrintPortal({ name, onDone, children }: { readonly name: string; readonly onDone: () => void; readonly children: ReactNode }) {
-  useEffect(() => {
-    const body = document.body;
-    const done = () => {
-      body.classList.remove("dossie-printing");
-      onDone();
-    };
-    body.classList.add("dossie-printing");
-    window.addEventListener("afterprint", done, { once: true });
-    const frame = window.requestAnimationFrame(() => window.print());
-    return () => {
-      window.cancelAnimationFrame(frame);
-      window.removeEventListener("afterprint", done);
-      body.classList.remove("dossie-printing");
-    };
-  }, [onDone]);
-  return createPortal(
-    <div className="dossie-print account-statement-print" data-print={name}>
-      <style>{PAGE_STYLE}</style>
-      <div className="dossie-print__doc">{children}</div>
-    </div>,
-    document.body,
-  );
-}
+export { FinancePrintPortal };

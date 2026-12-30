@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 
 import { compareYardEntryExit } from "../src/modules/checklists/yard-checklist-comparison.js";
-import { assertYardExitAcknowledgement, createMemoryChecklistService } from "../src/modules/checklists/checklist.service.js";
+import { assertYardExitAcknowledgement, createMemoryChecklistService, getMemoryChecklistRepositoryForTests, resetChecklistRuntimeForTests } from "../src/modules/checklists/checklist.service.js";
 import { YARD_CHECKLIST_TEMPLATE_DEFINITIONS } from "../src/modules/checklists/yard-checklist.catalog.js";
 import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
@@ -232,6 +232,47 @@ test("T-05 requisito YARD_EXIT_INSPECTION é derivado e não aceita satisfação
     () => service.setRequirement(actor, process.id, { code: "YARD_EXIT_INSPECTION", satisfied: false }),
     (error: any) => error?.statusCode === 422 && error?.reason === "requirement_automatic",
   );
+});
+
+test("T-06 comparação devolve a ciência do retirante gravada na saída (B-LEG-M02-04 04c)", async () => {
+  resetImpoundChecklistLinkRuntimeForTests();
+  resetChecklistRuntimeForTests();
+  const actor = yardActor();
+  const checklists = createMemoryChecklistService();
+  const links = getMemoryImpoundChecklistLinkRepositoryForTests();
+  const yard = createMemoryImpoundChecklistLinkService();
+
+  const draft = await checklists.createTemplate(actor, {
+    name: "Vistoria CAR",
+    type: "custom",
+    schema: { vehicleInspectionType: "CAR" },
+    components: [{ componentKey: "estado", type: "single_choice", label: "Estado", required: false, config: { options: ["S", "N", "A"] }, validationRules: {}, visibilityRules: {} }],
+  });
+  const template = await checklists.publishTemplate(actor, draft.id, undefined, regraSemEfeito());
+  const processId = randomUUID();
+  links.registerYardProcessForTests(actor.tenantId, processId, "CAR", { hasServiceOrder: false });
+  links.registerYardTemplateForTests(actor.tenantId, "CAR", "custody_yard", template.id);
+  links.registerYardTemplateForTests(actor.tenantId, "CAR", "custody_exit", template.id);
+  await yard.createYardChecklistRun(actor, processId, { phase: "entry" });
+  const exit = await yard.createYardChecklistRun(actor, processId, { phase: "exit" });
+
+  // Sem ciência gravada, a leitura deve devolver `acknowledgement: null` (o read é só exposição do que já está salvo).
+  const without = await yard.getYardChecklistComparison(actor, processId);
+  assert.equal(without.acknowledgement, null);
+
+  // A via real exige liberação ativa (`YARD_EXIT_NO_ACTIVE_RELEASE`); aqui gravamos a ciência direto na memória
+  // para testar a LEITURA do dado já persistido que a tela precisa (mensagem/observação/ator/instante).
+  await getMemoryChecklistRepositoryForTests().createAcknowledgement(actor.tenantId, exit.id, actor.userId, {
+    message: "Ciente",
+    observation: "Avaria mostrada ao retirante",
+    metadata: {},
+  });
+
+  const resolved = await yard.getYardChecklistComparison(actor, processId);
+  assert.equal(resolved.acknowledgement?.acknowledgedBy, actor.userId);
+  assert.equal(resolved.acknowledgement?.message, "Ciente");
+  assert.equal(resolved.acknowledgement?.observation, "Avaria mostrada ao retirante");
+  assert.ok(resolved.acknowledgement?.acknowledgedAt);
 });
 
 test("T-10 matriz real separa executar reabrir e liberar", () => {

@@ -13,7 +13,7 @@ import { fiscalMembershipDay, listFiscalConfigurationInTransaction } from "./fis
 import { PrismaFiscalLinkSession } from "./fiscal-charge-link-prisma.js";
 import { PrismaCteTransportRouteRepository } from "./cte-transport-route.repository.js";
 import type { HistoricalCharge } from "./fiscal-charge-link.js";
-import { findIssueReplay, mostRecentRecipient, resolveNewIssue, type ScopedNfseIssue } from "./fiscal-nfse-issue.js";
+import { assertIssueMunicipality, findIssueReplay, mostRecentRecipient, resolveNewIssue, type ScopedNfseIssue } from "./fiscal-nfse-issue.js";
 import { assertNfseSummaryYard, resolveNfseChargeClassifications, resolveNfseReadContext, type NfseReadInput, type NfseReadDocument, type NfseSummaryDocument, type NfseSummaryInput, type NfseSummarySource } from "./nfse-read.repository.js";
 import { loadNfseHistoryEvents } from "./nfse-read-history.js";
 import { FISCAL_DAILY_TIME_ZONE, type FiscalDailyTotal } from "./fiscal-document-daily.js";
@@ -548,7 +548,9 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
           repository: new PrismaCteTransportRouteRepository(tx),
           scope: { tenantId, processId: scoped.processId },
         });
-        if (!write || !resolved) return undefined;
+        if (!resolved) return undefined;
+        await assertIssueMunicipality(scoped.nationalMunicipality, resolved);
+        if (!write) return undefined;
 
         const documents = await tx.fiscalDocument.findMany({
           where: { tenant_id: tenantId, charge_id: scoped.chargeId, document_type: FISCAL_DOCUMENT_TYPE },

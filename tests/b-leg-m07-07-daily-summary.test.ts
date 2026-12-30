@@ -29,6 +29,34 @@ function service(yardIds: readonly string[] | null) {
   );
 }
 
+test("T-04f rascunhos e notas com envio incerto entram em Todos e Em Processamento", async () => {
+  const fiscal = service([yardId]);
+  seed({ amount: "2.00", at: null, status: "DRAFT" });
+  seed({ amount: "3.00", at: null, status: "UNKNOWN" });
+  seed({ amount: "5.00", at: null, status: "PROCESSING" });
+  seed({ amount: "7.00", at: null, status: "CONFIRMED" });
+
+  const all = await fiscal.listFiscalDocuments(actor, {});
+  assert.equal(all.pagination.totalItems, 4);
+  assert.equal(all.totalAmountCents, 1700);
+  assert.equal(all.summary.byStatus.PROCESSING, 3);
+  assert.equal(all.summary.byStatus.DRAFT, 0);
+  assert.equal(all.summary.byStatus.UNKNOWN, 0);
+  assert.deepEqual(all.items.map((note) => note.status).sort(),
+    ["CONFIRMED", "PROCESSING", "PROCESSING", "PROCESSING"]);
+
+  const filters = { status: "PROCESSING" };
+  const filtered = await fiscal.listFiscalDocuments(actor, filters);
+  const report = await fiscal.reportFiscalDocuments(actor, filters);
+  assert.deepEqual(filtered.items.map((note) => note.id).sort(),
+    all.items.filter((note) => note.status === "PROCESSING").map((note) => note.id).sort());
+  assert.equal(filtered.pagination.totalItems, 3);
+  assert.equal(filtered.totalAmountCents, 1000);
+  assert.deepEqual(filtered.filteredSummary.byStatus.PROCESSING, { count: 3, totalAmount: "10.00" });
+  assert.deepEqual(report.items.map((note) => note.id), filtered.items.map((note) => note.id));
+  assert.equal(report.totalAmountCents, filtered.totalAmountCents);
+});
+
 test("T-09 emissões por dia: dia civil de São Paulo, zero contado e período anterior do mesmo tamanho", async () => {
   const daily = service([yardId]);
   seed({ amount: "10.10", at: "2026-12-01T03:00:00.000Z" });

@@ -12,6 +12,11 @@ import { computePayloadDigest, type FiscalLedgerCharge, type ReserveFiscalDocume
 import { FISCAL_DOCUMENT_TYPE, FiscalDocumentError, type FiscalDocument, type FiscalRecipientRole } from "./fiscal-document.types.js";
 import { buildRecipientFromRole } from "./fiscal-document.validators.js";
 import type { FiscalActor, FiscalConfiguration, FiscalServiceClassification } from "./fiscal.types.js";
+import { NATIONAL_ERROR_CODE_UNAVAILABLE_MUNICIPALITY } from "./providers/national/national-nfse.contract.js";
+import {
+  checkNationalNfseMunicipality,
+  type NationalNfseMunicipalityParametersPort,
+} from "./providers/national/national-nfse.municipality.js";
 
 export type NfseIssueAttempt = {
   clientActionId: string;
@@ -19,11 +24,19 @@ export type NfseIssueAttempt = {
   reissue: boolean;
 };
 
+export type NationalMunicipalityEvidence = {
+  /** Consulta a evidência local e vigente. A reserva não pode esperar pela rede do emissor. */
+  readonly port: NationalNfseMunicipalityParametersPort;
+  readonly requiredParameterNames: readonly string[];
+};
+
 export type ScopedNfseIssue = {
   actor: FiscalActor;
   processId: string;
   chargeId: string;
   attempt?: NfseIssueAttempt;
+  /** undefined preserva o canal fechado. null indica canal solicitado sem fonte aprovada. */
+  nationalMunicipality?: NationalMunicipalityEvidence | null;
   assertYard: (yardId: string | null) => Promise<void>;
   findRecipient: (role: FiscalRecipientRole) => Promise<ProcessPartyRole | undefined>;
   resolveSettings: (yardId: string, now: Date, configuration?: FiscalConfiguration) => Promise<Pick<ReserveFiscalDocumentInput, "taxRule" | "issuerSetting">>;
@@ -166,4 +179,24 @@ export async function resolveNewIssue(
     ...settings,
     now,
   };
+}
+
+export async function assertIssueMunicipality(
+  evidence: ScopedNfseIssue["nationalMunicipality"],
+  { classification, issuerSetting }: Pick<ReserveFiscalDocumentInput, "classification" | "issuerSetting">,
+): Promise<void> {
+  if (evidence === undefined) return;
+  const { nationalServiceCode: nationalTaxCode } = classification;
+  const { issuerMunicipalityCode: municipalityCode } = issuerSetting;
+  if (evidence && /^[0-9]{7}$/.test(municipalityCode) && nationalTaxCode && /^[0-9]{6}$/.test(nationalTaxCode)) {
+    const result = await checkNationalNfseMunicipality(evidence.port, {
+      municipalityCode, nationalTaxCode, requiredParameterNames: evidence.requiredParameterNames,
+    });
+    if (result.kind === "eligible") return;
+  }
+
+  throw new FiscalDocumentError(
+    422, "FISCAL_SETTING_PENDING", NATIONAL_ERROR_CODE_UNAVAILABLE_MUNICIPALITY,
+    "A adesão e os parâmetros do município para este serviço precisam ser confirmados antes de reservar a DPS.",
+  );
 }

@@ -69,6 +69,11 @@ import {
 
 type PrismaExecutor = PrismaClient | Prisma.TransactionClient;
 
+// P-VARREDURA-COMISSAO-500 (B-COMISSAO-500) — as três listas de candidatos da reconciliação (nascer/liberar/
+// conferir) percorrem TODAS as linhas do tenant por cursor ESTÁVEL (ordem determinística + tupla-chave), em
+// páginas desta ordem. Um teto fixo (LIMIT 500 sem página) deixava a comissão do 501.º candidato para trás.
+const COMMISSION_CANDIDATE_PAGE = 500;
+
 export class PrismaCommissionRepository implements CommissionRepository, CommissionUnit {
   constructor(private readonly client: PrismaExecutor) {}
 
@@ -523,42 +528,52 @@ export class PrismaCommissionRepository implements CommissionRepository, Commiss
     policyEffectiveFrom: Date,
   ): Promise<EngineWorkOrderCandidate[]> {
     // Candidatas do passo 1 (plano §3.4): OS concluída, ou cancelada com "manter cobrança", desde o início da
-    // política, sem o evento-base de chave canônica; até 500 por volta, da mais antiga para a mais nova. O instante
-    // da OS é a conclusão; na cancelada, o cancelamento (`updated_at` só se a coluna vier nula, linha antiga).
+    // política, sem o evento-base de chave canônica; percorre TODAS por cursor estável (occurred_at, id), da mais
+    // antiga para a mais nova. O instante da OS é a conclusão; na cancelada, o cancelamento (`updated_at` só se a
+    // coluna vier nula, linha antiga).
     // B-COMISSAO:tenant-explicito — M23: a linha `WHERE wo.tenant_id = ${tenantId}::uuid` (predicado explícito da
     //   organização, Emenda 1 §E1.7, além do `withTenantRls`); a subconsulta do evento também casa por `tenant_id`.
     // B-COMISSAO:base-do-banco — M6: o evento que exclui a OS é só o do espaço reservado, pela chave canônica
     //   `engine:wo:<id>:v1` (Emenda 1 §E1.3); evento à mão, de outra chave, nunca conta como o evento do motor.
-    const rows = await this.client.$queryRaw<
-      Array<{
-        id: string;
-        code: string;
-        status: string;
-        occurred_at: Date;
-        financial_cancellation_decision: string | null;
-      }>
-    >`
-      SELECT wo.id, wo.code, wo.status, wo.financial_cancellation_decision,
-             COALESCE(CASE WHEN wo.status = 'cancelled' THEN wo.cancelled_at ELSE wo.completed_at END, wo.updated_at) AS occurred_at
-      FROM work_orders wo
-      WHERE wo.tenant_id = ${tenantId}::uuid
-        AND (wo.status = 'completed' OR (wo.status = 'cancelled' AND wo.financial_cancellation_decision = 'keep'))
-        AND COALESCE(CASE WHEN wo.status = 'cancelled' THEN wo.cancelled_at ELSE wo.completed_at END, wo.updated_at) >= ${policyEffectiveFrom}
-        AND NOT EXISTS (
-          SELECT 1 FROM commission_basis_events evt
-          WHERE evt.tenant_id = wo.tenant_id
-            AND evt.idempotency_key = 'engine:wo:' || wo.id::text || ':v1'
-        )
-      ORDER BY occurred_at ASC, wo.id ASC
-      LIMIT 500
-    `;
-    return rows.map((r) => ({
-      id: r.id,
-      code: r.code,
-      status: r.status,
-      completedAt: r.occurred_at,
-      financialDecision: r.financial_cancellation_decision,
-    }));
+    const out: EngineWorkOrderCandidate[] = [];
+    let after: { at: Date; id: string } | undefined;
+    for (;;) {
+      const rows = await this.client.$queryRaw<
+        Array<{
+          id: string;
+          code: string;
+          status: string;
+          occurred_at: Date;
+          financial_cancellation_decision: string | null;
+        }>
+      >`
+        SELECT wo.id, wo.code, wo.status, wo.financial_cancellation_decision,
+               COALESCE(CASE WHEN wo.status = 'cancelled' THEN wo.cancelled_at ELSE wo.completed_at END, wo.updated_at) AS occurred_at
+        FROM work_orders wo
+        WHERE wo.tenant_id = ${tenantId}::uuid
+          AND (wo.status = 'completed' OR (wo.status = 'cancelled' AND wo.financial_cancellation_decision = 'keep'))
+          AND COALESCE(CASE WHEN wo.status = 'cancelled' THEN wo.cancelled_at ELSE wo.completed_at END, wo.updated_at) >= ${policyEffectiveFrom}
+          AND NOT EXISTS (
+            SELECT 1 FROM commission_basis_events evt
+            WHERE evt.tenant_id = wo.tenant_id
+              AND evt.idempotency_key = 'engine:wo:' || wo.id::text || ':v1'
+          )
+          ${
+            after === undefined
+              ? Prisma.empty
+              : Prisma.sql`AND (COALESCE(CASE WHEN wo.status = 'cancelled' THEN wo.cancelled_at ELSE wo.completed_at END, wo.updated_at), wo.id) > (${after.at}::timestamptz, ${after.id}::uuid)`
+          }
+        ORDER BY occurred_at ASC, wo.id ASC
+        LIMIT ${COMMISSION_CANDIDATE_PAGE}
+      `;
+      for (const r of rows) {
+        out.push({ id: r.id, code: r.code, status: r.status, completedAt: r.occurred_at, financialDecision: r.financial_cancellation_decision });
+      }
+      if (rows.length < COMMISSION_CANDIDATE_PAGE) break;
+      const last = rows[rows.length - 1]!;
+      after = { at: last.occurred_at, id: last.id };
+    }
+    return out;
   }
 
   async readReconcileScope(tenantId: string): Promise<EngineReconcileScope> {
@@ -573,57 +588,78 @@ export class PrismaCommissionRepository implements CommissionRepository, Commiss
   }
 
   private async listEngineReleaseCandidates(tenantId: string): Promise<EngineReleaseCandidate[]> {
-    const rows = await this.client.$queryRaw<Array<{ calculation_id: string; work_order_id: string }>>`
-      SELECT c.id AS calculation_id, e.source_id AS work_order_id
-      FROM commission_calculations c
-      JOIN commission_basis_events e ON e.tenant_id = c.tenant_id AND e.id = c.basis_event_id
-      WHERE c.tenant_id = ${tenantId}::uuid
-        AND c.idempotency_key LIKE 'engine:calc:%'
-        AND c.status = 'calculated'
-        AND c.settled_at IS NULL
-        AND e.source_type = 'work_order'
-      ORDER BY c.created_at ASC, c.id ASC
-      LIMIT 500
-    `;
-    return rows.map((r) => ({ calculationId: r.calculation_id, workOrderId: r.work_order_id }));
+    const out: EngineReleaseCandidate[] = [];
+    let after: { at: Date; id: string } | undefined;
+    for (;;) {
+      const rows = await this.client.$queryRaw<Array<{ calculation_id: string; work_order_id: string; created_at: Date }>>`
+        SELECT c.id AS calculation_id, e.source_id AS work_order_id, c.created_at AS created_at
+        FROM commission_calculations c
+        JOIN commission_basis_events e ON e.tenant_id = c.tenant_id AND e.id = c.basis_event_id
+        WHERE c.tenant_id = ${tenantId}::uuid
+          AND c.idempotency_key LIKE 'engine:calc:%'
+          AND c.status = 'calculated'
+          AND c.settled_at IS NULL
+          AND e.source_type = 'work_order'
+          ${after === undefined ? Prisma.empty : Prisma.sql`AND (c.created_at, c.id) > (${after.at}::timestamptz, ${after.id}::uuid)`}
+        ORDER BY c.created_at ASC, c.id ASC
+        LIMIT ${COMMISSION_CANDIDATE_PAGE}
+      `;
+      for (const r of rows) out.push({ calculationId: r.calculation_id, workOrderId: r.work_order_id });
+      if (rows.length < COMMISSION_CANDIDATE_PAGE) break;
+      const last = rows[rows.length - 1]!;
+      after = { at: last.created_at, id: last.calculation_id };
+    }
+    return out;
   }
 
   private async listEngineRecalcCandidates(tenantId: string): Promise<EngineRecalcCandidate[]> {
     // B-COMISSAO:pago-congela
-    const rows = await this.client.$queryRaw<
-      Array<{
-        calculation_id: string;
-        basis_event_id: string;
-        policy_id: string;
-        work_order_id: string;
-        event_idempotency_key: string;
-        status: string;
-        settled_at: Date | null;
-        calculation_snapshot: unknown;
-      }>
-    >`
-      SELECT c.id AS calculation_id, c.basis_event_id, c.policy_id, e.source_id AS work_order_id,
-             e.idempotency_key AS event_idempotency_key, c.status, c.settled_at, c.calculation_snapshot
-      FROM commission_calculations c
-      JOIN commission_basis_events e ON e.tenant_id = c.tenant_id AND e.id = c.basis_event_id
-      WHERE c.tenant_id = ${tenantId}::uuid
-        AND c.idempotency_key LIKE 'engine:calc:%'
-        AND c.status IN ('calculated', 'approved')
-        AND c.settled_at IS NULL
-        AND e.source_type = 'work_order'
-      ORDER BY c.created_at ASC, c.id ASC
-      LIMIT 500
-    `;
-    return rows.map((r) => ({
-      calculationId: r.calculation_id,
-      basisEventId: r.basis_event_id,
-      policyId: r.policy_id,
-      workOrderId: r.work_order_id,
-      eventIdempotencyKey: r.event_idempotency_key,
-      status: r.status as CommissionCalculationStatus,
-      settledAt: r.settled_at,
-      snapshot: isRecord(r.calculation_snapshot) ? r.calculation_snapshot : {},
-    }));
+    const out: EngineRecalcCandidate[] = [];
+    let after: { at: Date; id: string } | undefined;
+    for (;;) {
+      const rows = await this.client.$queryRaw<
+        Array<{
+          calculation_id: string;
+          basis_event_id: string;
+          policy_id: string;
+          work_order_id: string;
+          event_idempotency_key: string;
+          status: string;
+          settled_at: Date | null;
+          calculation_snapshot: unknown;
+          created_at: Date;
+        }>
+      >`
+        SELECT c.id AS calculation_id, c.basis_event_id, c.policy_id, e.source_id AS work_order_id,
+               e.idempotency_key AS event_idempotency_key, c.status, c.settled_at, c.calculation_snapshot, c.created_at AS created_at
+        FROM commission_calculations c
+        JOIN commission_basis_events e ON e.tenant_id = c.tenant_id AND e.id = c.basis_event_id
+        WHERE c.tenant_id = ${tenantId}::uuid
+          AND c.idempotency_key LIKE 'engine:calc:%'
+          AND c.status IN ('calculated', 'approved')
+          AND c.settled_at IS NULL
+          AND e.source_type = 'work_order'
+          ${after === undefined ? Prisma.empty : Prisma.sql`AND (c.created_at, c.id) > (${after.at}::timestamptz, ${after.id}::uuid)`}
+        ORDER BY c.created_at ASC, c.id ASC
+        LIMIT ${COMMISSION_CANDIDATE_PAGE}
+      `;
+      for (const r of rows) {
+        out.push({
+          calculationId: r.calculation_id,
+          basisEventId: r.basis_event_id,
+          policyId: r.policy_id,
+          workOrderId: r.work_order_id,
+          eventIdempotencyKey: r.event_idempotency_key,
+          status: r.status as CommissionCalculationStatus,
+          settledAt: r.settled_at,
+          snapshot: isRecord(r.calculation_snapshot) ? r.calculation_snapshot : {},
+        });
+      }
+      if (rows.length < COMMISSION_CANDIDATE_PAGE) break;
+      const last = rows[rows.length - 1]!;
+      after = { at: last.created_at, id: last.calculation_id };
+    }
+    return out;
   }
 
   async lockAndReadWorkOrderForCommission(
