@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import type { ChecklistRun } from "../src/modules/checklists/checklist.types.js";
 
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
@@ -820,7 +821,7 @@ test("T-12D-ENTRADA-MIDIA-ANTIGA: reimpressão busca a assinatura congelada da v
   const processId = randomUUID();
   const date = new Date("2026-12-20T14:00:00Z");
   const signature = Buffer.from("assinatura da emissão intermediária");
-  const storageKey = `\${tenantId}/custody_yard/assinatura-v2.png`;
+  const storageKey = `${tenantId}/custody_yard/assinatura-v2.png`;
   t.mock.method(LocalChecklistStorageProvider.prototype, "getObject", async ({ storageKey: key }) => {
     assert.equal(key, storageKey);
     return { body: signature };
@@ -828,7 +829,7 @@ test("T-12D-ENTRADA-MIDIA-ANTIGA: reimpressão busca a assinatura congelada da v
 
   const baseRun = { tenantId, templateId: "modelo", templateVersion: 1,
     role: "custody_yard", status: "completed", startedAt: date, completedAt: date, createdAt: date, updatedAt: date } as const;
-  const findRun = new Map([
+  const findRun = new Map<string, ChecklistRun>([
     ["v1", { ...baseRun, id: "v1" }],
     ["v2", { ...baseRun, id: "v2", reopenedFromRunId: "v1" }],
     ["v3", { ...baseRun, id: "v3", reopenedFromRunId: "v2" }],
