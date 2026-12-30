@@ -183,6 +183,7 @@ function mirrorProblem(mirror: M03MirrorRow, settlements: ReadonlyMap<string, M0
 export const M03_BILL_COLUMNS = [
   "ct_id", "ct_receber_pagar", "ct_docto", "ct_cliente_forn", "ct_banco", "ct_emissao", "ct_vencto", "ct_valor",
   "ct_pagto", "ct_valorpago", "ct_taxa", "ct_quitado", "ct_baixado_por",
+  "ct_canc", "ct_apagado", "ct_status_nome",
 ] as const;
 type Bill = { readonly archiveKey: string; readonly row: Readonly<Record<string, unknown>>; readonly proof?: M04SourceProof };
 

@@ -34,6 +34,7 @@ import {
   type LegacyM04AccountRowProjection,
   type LegacyM04Effect,
   type LegacyM04Origin,
+  m04RetentionReasons,
   m04HoldDraft,
   projectLegacyM04AccountRow,
   readLegacyM04Columns,
@@ -253,7 +254,8 @@ export type M04SourceProof = {
   /** Origem da contraparte devedora confirmada para ambas as metades pelo extrator. */
   readonly pairParty?: M04Origin;
   readonly revisionProof?: { readonly id: string; readonly predecessorId?: string; readonly previousCents: string };
-  readonly settlementProof?: { readonly author: M04Origin; readonly paymentMethod: NonNullable<M04ResolvedMoney["settlement"]>["paymentMethod"] };
+  /** Baixa comprovada. Sem `author`, o sistema antigo não registrou quem baixou. */
+  readonly settlementProof?: { readonly author?: M04Origin; readonly paymentMethod: NonNullable<M04ResolvedMoney["settlement"]>["paymentMethod"] };
 };
 
 export type M04AccountPartyDecision =
@@ -378,13 +380,18 @@ export type M04AccountCandidateDecision =
   | { readonly kind: "history"; readonly sourceKey: string }
   | { readonly kind: "hold"; readonly sourceKey: string; readonly motive: M04AccountCandidateHoldMotive; readonly unprovenKey?: true };
 
+/** Texto que o sistema antigo grava na conta criada para testar o pagamento. */
+const TEST_PAYMENT_STATUS = "pagamento pendente de teste";
+const accountMark = (value: unknown): string => value == null ? "" : String(value).trim().toLowerCase();
+
 /**
  * Porta de decisão de contas: só é candidato a obrigação quem tem estado aberto comprovado pelo mapa do
  * extrator, conta competente com vínculo do produtor M04-05 e valor exato em centavos do contrato integrado
  * (inteiro `bigint`, nunca `number`). Encerrado na primeira carga permanece histórico. Reapresentação de
  * encerrado como aberto sem o rito de revisão §12 aprovado fica em espera — o mecanismo financeiro do rito
  * (outro administrador aprova, sem autoaprovação) ainda não existe na ref (P-M0408-RITO12-FINANCEIRO).
- * O estado nunca é inferido por nome ou valor.
+ * O estado aberto nunca é inferido por nome ou valor. O que o dono decidiu (30/12) vale sem prova do extrator: a marca de
+ * cancelada ou apagada, e a conta sem banco já quitada ou de teste, vão só para o histórico.
  */
 export function decideM04AccountCandidate(
   plan: ReturnType<typeof compileLegacyM04ColumnPlan>,
@@ -398,14 +405,21 @@ export function decideM04AccountCandidate(
     unprovenKey === true
       ? { kind: "hold", sourceKey: origin.sourceKey, motive, unprovenKey }
       : { kind: "hold", sourceKey: origin.sourceKey, motive };
-  const stateProof = proof?.accountState;
-  if (!stateProof) return hold("status_desconhecido");
-  const classification = classifyLegacyM04Row({ table: origin.table, state: stateProof.state, isTest: stateProof.isTest });
-  if (classification === "hold") return hold(stateProof.isTest ? "linha_de_teste" : "status_desconhecido");
   const ctId = row.ct_id;
   if (!origin.sourceKey.trim() || (typeof ctId !== "string" && !Number.isSafeInteger(ctId)) || String(ctId) !== origin.sourceKey) {
     return hold("par_incompleto", true);
   }
+  // D-DONO-3012-CARGA-FINANCEIRA-ESPERA, nesta ordem. 1: a marca de cancelada ou apagada é a prova.
+  if (accountMark(row.ct_canc) === "s" || accountMark(row.ct_apagado) === "s") return { kind: "history", sourceKey: origin.sourceKey };
+  // 2: sem banco não há saldo a mexer. A quitada e a aberta que era teste de pagamento só ficam guardadas.
+  if (!accountMark(row.ct_banco)) {
+    const kept = accountMark(row.ct_quitado) === "s" || accountMark(row.ct_status_nome) === TEST_PAYMENT_STATUS;
+    return kept ? { kind: "history", sourceKey: origin.sourceKey } : hold("par_incompleto");
+  }
+  const stateProof = proof?.accountState;
+  if (!stateProof) return hold("status_desconhecido");
+  const classification = classifyLegacyM04Row({ table: origin.table, state: stateProof.state, isTest: stateProof.isTest });
+  if (classification === "hold") return hold(stateProof.isTest ? "linha_de_teste" : "status_desconhecido");
   if (classification === "history") return { kind: "history", sourceKey: origin.sourceKey };
   if (priorArchive?.recordClass === "historical") return hold("encerrado_reaparece_aberto");
   const projection = projectLegacyM04AccountRow(plan, row);
@@ -418,8 +432,7 @@ export function decideM04AccountCandidate(
   if (!amount || amount.kind !== "ready" || amount.cents <= 0n || amount.cents > BigInt(MAX_AMOUNT_CENTAVOS)) {
     return hold("valor_invalido");
   }
-  const bankRef = typeof row.ct_banco === "string" ? row.ct_banco.trim() : "";
-  if (!bankRef) return hold("par_incompleto");
+  const bankRef = String(row.ct_banco).trim();
   const producer = proof?.accountProducer;
   if (!producer || producer.table !== "bancos" || producer.sourceKey !== bankRef) return hold("conta_bancaria_a_confirmar");
   return {
@@ -870,6 +883,70 @@ export function reconcileM04MoneyAllocation(
   })) };
 }
 
+type M04DestinationTotal = { readonly count: number; readonly cents: string; readonly withoutValue: number };
+export type M04AccountDestinations = {
+  readonly totals: Readonly<Record<"source" | "obligation" | "history" | "review", M04DestinationTotal>>;
+  /** Contas para conferir à mão: só a chave do sistema antigo, o valor e o motivo. Nenhum dado de pessoa. */
+  readonly review: readonly { readonly sourceKey: string; readonly cents: string | null; readonly motives: readonly string[] }[];
+  readonly balanced: boolean;
+};
+
+/**
+ * Destino único de cada linha de `contas`: obrigação, histórico ou lista de conferência. Antes de gravar vale o plano da
+ * carga; com o acervo relido, vale o que o banco segurou. A origem é somada à parte, e a falta de uma linha não fecha.
+ */
+export function reconcileM04AccountDestinations(
+  { rows, prepared }: Pick<M04ArchiveProjectionInput, "rows"> & { readonly prepared: Pick<M04ArchivePlan, "units"> },
+  archive?: readonly M04StoredBatchEvidence[],
+): M04AccountDestinations {
+  const empty = () => ({ count: 0, cents: 0n, withoutValue: 0 });
+  const totals = { source: empty(), obligation: empty(), history: empty(), review: empty() };
+  const add = (destination: keyof typeof totals, value: unknown): bigint | null => {
+    let cents: bigint | null = null;
+    try {
+      cents = legacyM04MoneyToCents(retainedM04Text(value));
+    } catch { /* Valor ilegível não soma: é contado à parte, nos dois lados. */ }
+    const total = totals[destination];
+    total.count += 1;
+    if (cents === null) total.withoutValue += 1;
+    else total.cents += cents;
+    return cents;
+  };
+  const source = rows.contas ?? [];
+  for (const { row } of source) add("source", row.ct_valor);
+
+  const stored = archive && new Map(archive.map((row) => [m04OriginKey(row), row]));
+  const seen = new Set<string>();
+  const review: { sourceKey: string; cents: string | null; motives: string[] }[] = [];
+  for (const { origin, record, issues, money } of prepared.units.flat()) {
+    if (origin.table !== "contas") continue;
+    const saved = stored?.get(m04OriginKey(origin));
+    if (stored && !saved) continue;
+    seen.add(origin.sourceKey);
+    const planned = [...issues.flatMap(({ reason }) => m04RetentionReasons(reason)), ...(money?.kind === "hold" ? [money.motive] : [])];
+    const waiting = (saved?.openRetentionReasons ?? saved?.retentionReasons ?? []).filter((reason) => reason !== "credencial_de_gateway");
+    const value = (saved ? saved.payload : record.payload)?.ct_valor;
+    if (money && money.kind !== "hold" && !planned.length && !waiting.length) {
+      add(money.kind === "ready" ? "obligation" : "history", value);
+      continue;
+    }
+    const cents = add("review", value);
+    review.push({ sourceKey: origin.sourceKey, cents: cents === null ? null : cents.toString(), motives: [...new Set(waiting.length ? waiting : planned)].sort() });
+  }
+  const { source: read, obligation, history, review: listed } = totals;
+  const balanced = seen.size === read.count
+    && source.every(({ sourceKey }) => typeof sourceKey !== "string" || !sourceKey.trim() || seen.has(sourceKey))
+    && obligation.count + history.count + listed.count === read.count
+    && obligation.cents + history.cents + listed.cents === read.cents
+    && obligation.withoutValue + history.withoutValue + listed.withoutValue === read.withoutValue;
+  const text = ({ count, cents, withoutValue }: typeof read) => ({ count, cents: cents.toString(), withoutValue });
+  return {
+    totals: { source: text(read), obligation: text(obligation), history: text(history), review: text(listed) },
+    review: review.sort((a, b) => a.sourceKey.localeCompare(b.sourceKey, "pt-BR", { numeric: true })),
+    balanced,
+  };
+}
+
 const M04_ACCOUNT_LEDGER_FIELDS: Readonly<Partial<Record<string, (row: M04StoredLedgerFields) => string | null | undefined>>> = {
   ct_emissao: ({ title }) => title?.issuedOn,
   ct_vencto: ({ title }) => title?.dueOn,
@@ -1072,7 +1149,11 @@ export function prepareM04Archive(
       };
       entries.set(m04OriginKey(origin), {
         entry: {
-          origin, record, issues: [...issues, ...pairIssues], missingReferences, money, yardSourceKey: sourceProof.yardSourceKey,
+          origin, record,
+          // A conta que vai só para o histórico não deixa pendência de valor nem de vínculo: ela tem um destino só.
+          issues: projectMoney && money?.kind === "history"
+            ? issues.filter(({ reason }) => reason !== "m04_valor_invalido" && reason !== "m04_par_incompleto") : [...issues, ...pairIssues],
+          missingReferences, money, yardSourceKey: sourceProof.yardSourceKey,
           ...(!unknownColumn && table === "financeiras" && institutions && { institution: institutions.get(source.sourceKey) }),
           ...(!unknownColumn && classifications?.has(m04OriginKey(origin)) && { classification: classifications.get(m04OriginKey(origin)) }),
           ...(!unknownColumn && accountsAndParties && { accountParty: planM04AccountParty(origin, source.row, sourceProof, documents) }),
@@ -1175,6 +1256,9 @@ export function prepareM04Archive(
   // Verificação fail-closed ANTES de escrever: origem repetida ou faltando (lidas ≠ total do manifesto) recusa
   // o lote inteiro.
   assertM04UnitPartition(units, Object.values(input.manifest).reduce((total, count) => total + count, 0));
+  if (input.financialMoney && !reconcileM04AccountDestinations({ rows: input.rows, prepared: { units } }).balanced) {
+    throw new Error("legacy_m04_account_destination_unbalanced");
+  }
   const archiveIdentity = digestM04([sourceSystem, units.map((unit) => unit.map(({ record, yardSourceKey, issues, missingReferences }) =>
     [record.sourceKey, yardSourceKey ?? null, issues, missingReferences]))]);
   const institutionIdentity = institutions
@@ -1395,7 +1479,8 @@ export type M04ResolvedMoney = {
   readonly settlement?: {
     readonly cents: bigint;
     readonly paidOn: string;
-    readonly historicalAuthorId: string;
+    /** Ausente quando o sistema antigo não registrou quem baixou: o pagamento fica sem autor. */
+    readonly historicalAuthorId?: string;
     readonly paymentMethod: "cash" | "pix" | "boleto" | "card" | "transfer";
   };
 };
@@ -1449,7 +1534,7 @@ export async function applyLegacyM04Finance(
     }
     if (entry) {
       if (!settlement || current !== cents || paid < settlement.cents || Math.round(entry.amount * 100) !== Number(settlement.cents)
-        || entry.accountId !== account.id || entry.createdBy !== settlement.historicalAuthorId
+        || entry.accountId !== account.id || (entry.createdBy ?? undefined) !== settlement.historicalAuthorId
         || entry.paymentMethod !== settlement.paymentMethod || entry.occurredAt.toISOString().slice(0, 10) !== settlement.paidOn) {
         return { kind: "hold", motive: "caixa_ja_efetivado" } as const;
       }
@@ -1557,7 +1642,7 @@ export type M04PreparedMoney =
       readonly projection: M04MoneyProjection;
       readonly revision?: NonNullable<M04SourceProof["revisionProof"]>;
       readonly confirmedPair?: readonly [M04Origin, M04Origin];
-      readonly settlement?: Omit<NonNullable<M04ResolvedMoney["settlement"]>, "historicalAuthorId"> & { readonly author: M04Origin };
+      readonly settlement?: Omit<NonNullable<M04ResolvedMoney["settlement"]>, "historicalAuthorId"> & { readonly author?: M04Origin };
     };
 
 function prepareM04PairMoney(
@@ -1582,8 +1667,8 @@ function prepareM04PairMoney(
   let settlement;
   if (candidate.entry) {
     const paidOn = m04FinancialDay(candidate.entry.occurredAt);
-    if (!paidOn || a?.author.table !== "usuarios" || !a.author.sourceKey.trim()
-      || b?.author.table !== a.author.table || b.author.sourceKey !== a.author.sourceKey
+    if (!paidOn || a?.author?.table !== "usuarios" || !a.author.sourceKey.trim()
+      || b?.author?.table !== a.author.table || b.author.sourceKey !== a.author.sourceKey
       || b.paymentMethod !== a.paymentMethod || first.row.cc_tipo_docto !== second.row.cc_tipo_docto) return undefined;
     settlement = { ...a, paidOn, cents: candidate.entry.cents };
   } else if (a || b) {
@@ -1635,8 +1720,9 @@ export function prepareM04Money(
   if (!paidOn || paid === null || paid <= 0n) return { kind: "hold", motive: "valor_invalido" };
   if (paid > projection.cents) return { kind: "hold", motive: "sobrepagamento" };
   const proofOfPayment = proof.settlementProof;
-  if (!proofOfPayment || !values.ct_baixado_por || proofOfPayment.author.sourceKey !== values.ct_baixado_por) {
-    return { kind: "hold", motive: "autor_baixa_ausente" };
-  }
+  // 4: sem autor na conta, entra paga e sem autor. Autor escrito precisa de prova, e a prova não inventa um.
+  const author = values.ct_baixado_por?.trim() ? values.ct_baixado_por : undefined;
+  if (!proofOfPayment && !author) return { kind: "hold", motive: "forma_pagamento_a_confirmar" };
+  if (!proofOfPayment || proofOfPayment.author?.sourceKey !== author) return { kind: "hold", motive: "autor_baixa_ausente" };
   return { kind: "ready", projection, settlement: { paidOn, cents: paid, ...proofOfPayment } };
 }

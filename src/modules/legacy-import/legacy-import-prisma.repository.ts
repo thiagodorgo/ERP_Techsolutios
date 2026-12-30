@@ -10,7 +10,7 @@ import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-p
 import { runLedgerWrite } from "../financial-entries/ledger-conflict-retry.js";
 import { compareM04Origin, legacyM04OriginActionId, legacyM04PairOrigin, legacyM04RowOrigin, m04HoldDraft, m04RetentionReasons } from "./importers/m04.js";
 import { LEGACY_M04_SOURCE_TABLES } from "./importers/m04.js";
-import { m04MoneyStatus, m04PrivateSourceTable, reconcileM04MoneyAllocation } from "./importers/m04.import.js";
+import { m04MoneyStatus, m04PrivateSourceTable, reconcileM04AccountDestinations, reconcileM04MoneyAllocation } from "./importers/m04.import.js";
 import { PrismaFinancialInstitutionRepository } from "../financial-institutions/financial-institution-prisma.repository.js";
 import { documentForms } from "../customers/customer.validators.js";
 import { acquireScopedTransactionLock } from "../../database/financial-period-lock.js";
@@ -318,11 +318,11 @@ async function commitM04MoneyRow(
   let settlement;
   if (money.settlement) {
     const { author, ...facts } = money.settlement;
-    const authors = await mapsFor(author.table, author.sourceKey, "User");
+    const authors = author ? await mapsFor(author.table, author.sourceKey, "User") : [];
     const historicalAuthorId = unique(authors);
-    if (!historicalAuthorId || !await tx.user.findFirst({
+    if (author && (!historicalAuthorId || !await tx.user.findFirst({
       where: { tenant_id: tenantId, id: historicalAuthorId }, select: { id: true },
-    })) return { kind: "hold", motive: authors.length > 1 ? "autor_baixa_ambiguo" : "autor_baixa_ausente" };
+    }))) return { kind: "hold", motive: authors.length > 1 ? "autor_baixa_ambiguo" : "autor_baixa_ausente" };
     settlement = { ...facts, historicalAuthorId };
   }
 
@@ -823,7 +823,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         // A evidência já inclui as esperas reaproveitadas por origem exata, inclusive em lote incompleto.
         const report = reconcileM04Report({
           ...snapshot, incompleteBatch: state !== "done",
-          allocation: reconcileM04MoneyAllocation(projection, evidence, money),
+          allocation: reconcileM04MoneyAllocation(projection, evidence, money), ...(projection.financialMoney && { accounts: reconcileM04AccountDestinations(projection, evidence) }),
         });
         const previous = batch.checkpoint;
         const hadIncompleteReport = previous !== null && typeof previous === "object" && !Array.isArray(previous)

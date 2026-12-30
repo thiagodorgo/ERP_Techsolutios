@@ -89,6 +89,7 @@ async function createMoneyFixture(t: TestContext) {
     ...(["receive", "pay", "overpay", "report-receive", "report-pay"].includes(origin.sourceKey) && {
       settlementProof: { author: { table: "usuarios", sourceKey: "autor-7" }, paymentMethod: "pix" },
     }),
+    ...(origin.sourceKey === "sem-autor" && { settlementProof: { paymentMethod: "pix" } }),
   });
   const repository = new PrismaLegacyImportRepository(role.client, undefined, undefined, undefined, undefined, undefined, prove);
   const seedBatch = await repository.createBatch(tenantId, inputBase);
@@ -1025,4 +1026,49 @@ test("G1: a carga publica baixa líquida zero após estorno pelo serviço do raz
   assert.deepEqual(settlement && [
     settlement.sourceCount, settlement.targetCount, settlement.sourceCents, settlement.targetCents, settlement.differenceCents,
   ], [1, 0, "10000", "0", "-10000"]);
+});
+
+test("D-DONO-3012: cada conta tem um destino, a paga sem autor entra sem autor e a lista sai no relatório", async (t) => {
+  const { admin, role, tenantId, where, operator, replayOperator, input, rows, row, changeRow, loadBlocked, snapshot } = await createMoneyFixture(t);
+  const paid = { ct_quitado: "S" };
+  const contas = [
+    row("open", "R", false), changeRow("sem-autor", { ...paid, ct_baixado_por: null }, true),
+    changeRow("apagada", { ct_apagado: "S", ct_valor: "7,01" }), changeRow("cancelada", { ...paid, ct_canc: "S", ct_banco: null }, true),
+    changeRow("sem-banco-paga", { ...paid, ct_banco: null }, true),
+    changeRow("sem-banco-teste", { ct_banco: null, ct_status_nome: "Pagamento Pendente de teste" }),
+    changeRow("sem-banco-aberta", { ct_banco: null, ct_valor: "3,33" }),
+    changeRow("overpay", { ct_valorpago: "125,13" }, true),
+    // Só o banco sabe que falta o cadastro da pessoa: a conta sai da obrigação prevista e entra na lista.
+    changeRow("pessoa-ausente", { ct_cliente_forn: "não carregada" }),
+  ];
+  const load = (userId: string, sourceSnapshot: string) => loadBlocked(userId, { ...input, sourceSnapshot, m04Projection: {
+    ...input.m04Projection, reconciliation: true, rows: { ...rows, contas }, manifest: { ...input.m04Projection.manifest, contas: contas.length },
+  } });
+  const first = await load(operator.id, "destinos");
+  const [, titles, entries] = await snapshot();
+  assert.deepEqual(titles.map(({ status }) => status).sort(), ["open", "paid"]);
+  assert.deepEqual(entries.map(({ amount, created_by, updated_by }) => [amount.toFixed(2), created_by, updated_by]), [["125.12", null, null]]);
+  const report = async (batchId: string) => {
+    const saved = await new PrismaLegacyReconciliationRepository(role.client).list(tenantId, batchId);
+    return (saved.find(({ dimension }) => dimension === "money")?.result as { data: { accounts: unknown; allocation: { unexplained: number } } }).data;
+  };
+  const { accounts, allocation } = await report(first.id);
+  assert.equal(allocation.unexplained, 0);
+  assert.deepEqual(accounts, {
+    balanced: true,
+    totals: {
+      source: { count: 9, cents: "88618", withoutValue: 0 }, obligation: { count: 2, cents: "25024", withoutValue: 0 },
+      history: { count: 4, cents: "38237", withoutValue: 0 }, review: { count: 3, cents: "25357", withoutValue: 0 },
+    },
+    review: [
+      { sourceKey: "overpay", cents: "12512", motives: ["sobrepagamento"] },
+      { sourceKey: "pessoa-ausente", cents: "12512", motives: ["par_incompleto"] },
+      { sourceKey: "sem-banco-aberta", cents: "333", motives: ["par_incompleto"] },
+    ],
+  });
+  assert.equal(await admin.legacyImportIssue.count({ where: { ...where, state: "open" } }), 3, "o histórico não deixa pendência");
+  const before = await snapshot();
+  const second = await load(replayOperator.id, "destinos-de-novo");
+  assert.deepEqual(await snapshot(), before, "carregar de novo não duplica nem altera dinheiro");
+  assert.deepEqual((await report(second.id)).accounts, accounts);
 });

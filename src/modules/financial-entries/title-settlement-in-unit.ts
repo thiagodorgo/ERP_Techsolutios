@@ -28,7 +28,8 @@ export async function assertTitlePaymentPeriodInUnit(ctx: FinancialUowContext, c
 
 export type TitlePaymentInUnitInput = {
   readonly tenantId: string;
-  readonly userId: string;
+  /** Ausente só na carga do sistema antigo, quando a baixa não tem autor registrado. */
+  readonly userId?: string;
   readonly title: FinancialTitle;
   readonly account: Pick<FinancialAccountRef, "id" | "currency">;
   readonly yardId?: string;
@@ -106,7 +107,7 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
         settlementEntryId: entry.id,
         amount: input.abatementAmount ?? 0,
         reason: input.abatementReason ?? "",
-        createdBy: input.userId,
+        createdBy: abatementAuthor(input),
       });
     }
     return entry;
@@ -145,10 +146,16 @@ export async function applyTitlePaymentInUnit(ctx: FinancialUowContext, input: T
       settlementEntryId: entry.id,
       amount: input.abatementAmount ?? 0,
       reason: input.abatementReason ?? "",
-      createdBy: input.userId,
+      createdBy: abatementAuthor(input),
     });
   }
   return entry;
+}
+
+/** Abatimento é decisão de alguém: só a baixa trazida do sistema antigo pode ficar sem autor, e ela não abate nada. */
+function abatementAuthor({ userId }: TitlePaymentInUnitInput): string {
+  if (!userId) throw new Error("financial_abatement_author_required");
+  return userId;
 }
 
 export async function createAbatementInUnit(ctx: FinancialUowContext, input: CreateFinancialAbatementInput): Promise<void> {
