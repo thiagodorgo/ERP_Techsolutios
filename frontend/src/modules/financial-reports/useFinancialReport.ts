@@ -159,11 +159,11 @@ export function useFinancialReport(filters: FinancialFilters, online: boolean) {
     let alive = true;
     setOptions(NO_OPTIONS);
     const only = <T,>(work: Promise<T>, fallback: T) => work.catch(() => fallback);
-    const classify = (type: "costCenter" | "origin") => loadNamedOptions(context, (offset) =>
-      buildClassificationListPath(type, { search: "", status: "active", limit: 100, offset }));
+    const classify = (type: "costCenter" | "origin") => loadNamedOptions((offset) =>
+      apiRequest<NamedPage>(buildClassificationListPath(type, { search: "", status: "active", limit: 100, offset }), context));
     void Promise.all([
       fetchFinancialScopes(),
-      only(loadNamedOptions(context, (offset) => `/financial-accounts?limit=100&offset=${offset}`), []),
+      only(loadNamedOptions((offset) => apiRequest<NamedPage>(`/financial-accounts?limit=100&offset=${offset}`, context)), []),
       only(listHistoryCategories(context).then((data) => data.items.map((item) => ({ id: item.id, name: item.name }))), []),
       only(classify("costCenter"), []),
       only(classify("origin"), []),
@@ -179,7 +179,7 @@ export function useFinancialReport(filters: FinancialFilters, online: boolean) {
   useEffect(() => {
     let alive = true;
     setTypes(null);
-    loadNamedOptions(context, (offset) => `/document-types?limit=100&offset=${offset}`).then(
+    loadNamedOptions((offset) => apiRequest<NamedPage>(`/document-types?limit=100&offset=${offset}`, context)).then(
       (items) => { if (alive) setTypes({ scope, items, failed: false }); },
       (cause) => {
         // Sem a permissão do cadastro o filtro só não aparece; não é falha a tentar de novo.
@@ -276,10 +276,12 @@ function refusalMessage(cause: unknown): string | null {
   return null;
 }
 
-async function loadNamedOptions(context: Parameters<typeof apiRequest>[1], pagePath: (offset: number) => string): Promise<ScopeOption[]> {
+type NamedPage = { data?: unknown; items?: unknown; pagination?: { total?: unknown } };
+
+async function loadNamedOptions(loadPage: (offset: number) => Promise<NamedPage>): Promise<ScopeOption[]> {
   const all: ScopeOption[] = [];
   for (let offset = 0; ;) {
-    const page = await apiRequest<{ data?: unknown; items?: unknown; pagination?: { total?: unknown } }>(pagePath(offset), context);
+    const page = await loadPage(offset);
     const body = (page.data ?? page) as { items?: unknown; pagination?: { total?: unknown } };
     const size = Array.isArray(body.items) ? body.items.length : 0;
     all.push(...namedItems(page));

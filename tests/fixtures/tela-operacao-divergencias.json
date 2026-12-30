@@ -3150,12 +3150,6 @@
           "arquivo": "frontend/src/modules/finance/payable-source/payable-source.service.ts"
         },
         {
-          "tela": "fleet.purchase-orders",
-          "metodo": "POST",
-          "molde": "/api/v1/purchase-orders/:p/:p",
-          "arquivo": "frontend/src/modules/fleet/purchasing/purchase-orders.service.ts"
-        },
-        {
           "tela": "patios.notifications",
           "metodo": "PATCH",
           "molde": "/api/v1/letter-cadastros/authority-seals",
