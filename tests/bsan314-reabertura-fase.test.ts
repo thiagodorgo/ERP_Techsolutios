@@ -14,11 +14,21 @@ import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
-async function montar() {
+async function montar(assigned?: { workOrderId: string; userId: string }) {
   const { ChecklistService, InMemoryChecklistRepository } = await import("../src/modules/checklists/index.js");
   const actor = { tenantId: randomUUID(), userId: randomUUID(), permissions: ["checklist_runs:execute_collection_exception"] };
   // A OS existe e está no alcance: o que se mede aqui é a fase na reabertura, não o recorte da OS (F21 tem suíte própria).
-  const workOrders = { getForMutation: async (_actor: unknown, id: string) => ({ id }), yardReadScopeFor: async () => undefined };
+  const { WorkOrderError } = await import("../src/modules/work-orders/work-order.types.js");
+  const workOrders = {
+    getForMutation: async (_actor: unknown, id: string) => ({ id }),
+    yardReadScopeFor: async () => undefined,
+    getForAssignedRead: async (candidate: { userId: string }, id: string) => {
+      if (assigned?.userId !== candidate.userId || assigned.workOrderId !== id) {
+        throw new WorkOrderError(404, "WORK_ORDER_NOT_FOUND", "not_found", "Ordem não encontrada.");
+      }
+      return { id };
+    },
+  };
   const repository = new InMemoryChecklistRepository();
   const service = new ChecklistService(repository, async () => workOrders as never);
   const template = await service.createTemplate(actor, {
@@ -164,4 +174,37 @@ test("T-05 repetir o início justificado mantém uma vistoria por organização,
   assert.deepEqual((await service.listRuns(actor)).map((run) => run.id), [first.id]);
   const anotherManager = await service.createRun({ ...actor, userId: randomUUID() }, request);
   assert.notEqual(anotherManager.id, first.id);
+});
+
+test("T-03 fase específica prevalece e apenas o tipo congelado identifica uma fase genérica", async () => {
+  const { isCollectionExceptionRun } = await import("../src/modules/checklists/checklist.types.js");
+  assert.equal(isCollectionExceptionRun({ role: "collection", executionTemplateType: "custom" }), true);
+  assert.equal(isCollectionExceptionRun({ role: "delivery", executionTemplateType: "custom" }), true);
+  assert.equal(isCollectionExceptionRun({ role: "custody_yard", executionTemplateType: "towing_collection" }), false);
+  assert.equal(isCollectionExceptionRun({ role: "custody_exit", executionTemplateType: "towing_delivery" }), false);
+  assert.equal(isCollectionExceptionRun({ role: "generic", executionTemplateType: "towing_delivery" }), true);
+  assert.equal(isCollectionExceptionRun({ role: "generic", executionTemplateType: "custom" }), false);
+  assert.equal(isCollectionExceptionRun({ role: "generic" }), false);
+  assert.equal(isCollectionExceptionRun({}), false);
+});
+
+test("T-04 gestão com papel de técnico só usa o fluxo de campo se estiver atribuída à OS", async () => {
+  const assigned = { userId: randomUUID(), workOrderId: randomUUID() };
+  const { service, actor, templateId } = await montar(assigned);
+  const run = await service.provisionDispatchRun(actor, {
+    checklistId: templateId, clientRunKey: "despacho-atribuido", relatedEntityType: "work_order",
+    relatedEntityId: assigned.workOrderId, role: "generic",
+  });
+  const profile = {
+    roles: ["manager", "field_technician"] as const,
+    permissions: ["checklist_runs:complete", "checklist_runs:execute_collection_exception"] as const,
+  };
+  await assert.rejects(service.completeRun({ ...actor, ...profile }, run.id, { hasDivergence: false }), {
+    statusCode: 409, reason: "collection_justification_required",
+  });
+  const result = await service.completeRun({ tenantId: actor.tenantId, userId: assigned.userId, ...profile }, run.id, {
+    hasDivergence: false,
+  });
+  assert.equal(result.run.status, "completed");
+  assert.equal(result.run.collectionJustification, undefined);
 });
