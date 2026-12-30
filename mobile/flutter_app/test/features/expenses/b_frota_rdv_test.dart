@@ -21,6 +21,7 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_repository.dart';
+import 'package:erp_techsolutions_mobile/features/expenses/domain/expense_models.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -115,6 +116,77 @@ void main() {
       expect(create.payload['maintenance_description'], 'Conserto de pneu');
       expect(create.payload['notes'], 'Serviço feito no local.');
       expect(upload.payload['item_local_id'], saved.localId);
+    },
+  );
+
+  test(
+    'o total legado passa pela validação antes de gravar e enfileirar',
+    () async {
+      final store = InMemoryExpenseLocalStore();
+      final queue = PersistentSyncQueueRepository(InMemorySyncActionStore());
+      LocalExpenseRepository open() => LocalExpenseRepository(
+        session: devBootstrapSession,
+        syncQueue: queue,
+        actionFactory: SyncActionFactory(),
+        localStore: store,
+      );
+      final report = (await open().createReport(
+        title: 'Despesas legadas',
+        advanceAmount: 0,
+      )).report;
+
+      final legacyItem = ExpenseItem(
+        localId: 'item-legado-fracionario',
+        tenantId: report.tenantId,
+        categoryId: 'meal',
+        amount: 0.005001,
+        date: DateTime.utc(2026, 12, 18),
+      );
+      final fractionalReport = report.copyWith(items: [legacyItem]);
+      await store.saveReports([fractionalReport]);
+      Future<ExpenseMutationResult> add() => open().addItem(
+        reportId: report.localId,
+        categoryId: 'meal',
+        amount: 0.20,
+        city: 'Campinas',
+        vendorName: '',
+      );
+
+      await expectLater(
+        add(),
+        throwsA(
+          isA<ExpenseAmountException>().having(
+            (error) => error.message,
+            'message',
+            'O total do relatório deve ter centavos inteiros.',
+          ),
+        ),
+      );
+      expect((await store.loadReports()).single.items, [legacyItem]);
+      expect(
+        (await queue.actionsForTenant(
+          report.tenantId,
+        )).map((action) => action.type),
+        [ExpenseSyncActionTypes.reportCreate],
+      );
+
+      final complementaryItem = ExpenseItem(
+        localId: 'item-legado-complementar',
+        tenantId: report.tenantId,
+        categoryId: 'meal',
+        amount: 0.194999,
+        date: DateTime.utc(2026, 12, 19),
+      );
+      await store.saveReports([
+        report.copyWith(items: [legacyItem, complementaryItem]),
+      ]);
+      final accepted = await add();
+      expect(accepted.report.items.map((item) => item.amount), [
+        0.005001,
+        0.194999,
+        0.20,
+      ]);
+      expect(accepted.action.payload['amount'], 0.20);
     },
   );
 

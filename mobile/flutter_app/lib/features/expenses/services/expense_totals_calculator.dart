@@ -3,24 +3,40 @@ import '../domain/expense_models.dart';
 // Corresponde ao limite de NUMERIC(20, 6) no servidor.
 const expenseAmountLimitInCents = 10000000000000000;
 
+// A coluna antiga admite seis casas decimais. Some suas unidades antes de
+// conferir os centavos, pois dois itens legados podem se complementar.
+final _decimalAmount = RegExp(r'^(\d+)(?:\.(\d{1,6}))?$');
+final _unitsPerCent = BigInt.from(10000);
+
+BigInt? _expenseUnits(double amount) {
+  if (amount == 0) return BigInt.zero;
+  final match = _decimalAmount.firstMatch(amount.toString());
+  if (match == null) return null;
+  final fraction = (match.group(2) ?? '').padRight(6, '0');
+  return BigInt.parse('${match.group(1)}$fraction');
+}
+
+int? _wholeCents(BigInt units) {
+  if (units.remainder(_unitsPerCent) != BigInt.zero) return null;
+  final cents = units ~/ _unitsPerCent;
+  return cents.isValidInt ? cents.toInt() : null;
+}
+
 int? expenseCents(double amount) {
-  if (!amount.isFinite ||
-      amount < 0 ||
-      amount >= expenseAmountLimitInCents / 100) {
-    return null;
-  }
-  final cents = (amount * 100).round();
-  return cents / 100 == amount ? cents : null;
+  final units = _expenseUnits(amount);
+  if (units == null) return null;
+  final cents = _wholeCents(units);
+  return cents != null && cents < expenseAmountLimitInCents ? cents : null;
 }
 
 int? expenseItemsTotalCents(Iterable<ExpenseItem> items) {
-  var total = 0;
+  var total = BigInt.zero;
   for (final item in items) {
-    final cents = expenseCents(item.amount);
-    if (cents == null) return null;
-    total += cents;
+    final units = _expenseUnits(item.amount);
+    if (units == null) return null;
+    total += units;
   }
-  return total;
+  return _wholeCents(total);
 }
 
 enum ExpenseSettlementKind { receivable, refundable, zero }

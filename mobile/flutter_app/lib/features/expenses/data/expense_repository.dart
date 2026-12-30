@@ -238,10 +238,15 @@ class LocalExpenseRepository extends ChangeNotifier {
       );
     }
     final currentTotal = expenseItemsTotalCents(report.items);
-    if (currentTotal != null &&
-        currentTotal + cents >= expenseAmountLimitInCents) {
+    if (currentTotal == null) {
       throw const ExpenseAmountException(
-        'O total do relatório excede o limite permitido.',
+        'O total do relatório deve ter centavos inteiros.',
+      );
+    }
+    final nextTotal = currentTotal + cents;
+    if (expenseCents(nextTotal / 100) != nextTotal) {
+      throw const ExpenseAmountException(
+        'O total do relatório excede o limite de precisão.',
       );
     }
 
