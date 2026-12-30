@@ -2167,6 +2167,14 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /expense-reports/:reportId/manager-approval",
   ]),
   ...area({
+    area: "avaliacao-financeira-de-despesas", class: "SEPARA", owner: null,
+    reach: ["expense_report:approve_finance", "expense_report:read", "expense_report:reject", "expense_report:return"], evidence: "tests/b-frota-interligada-f1-db.test.ts",
+  }, [
+    "POST /expense-reports/:reportId/finance-approval",
+    "POST /expense-reports/:reportId/rejection",
+    "POST /expense-reports/:reportId/return",
+  ]),
+  ...area({
     area: "outras-pessoas", class: "ABERTA", owner: "B-SEG-USUARIO-ALVO (B)",
     reach: [
       "late_entry:grant", "operator_profiles:create", "operator_profiles:read", "operator_profiles:update",

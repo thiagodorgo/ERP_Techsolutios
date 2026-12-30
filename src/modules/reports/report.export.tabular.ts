@@ -9,8 +9,9 @@ export function buildTabularExport(
   rows: readonly (readonly string[])[],
   totalsRow: readonly string[] | null,
   fileNamePrefix: string,
+  summaryRows: readonly (readonly string[])[] = [],
 ): ReportExportFile {
-  const sheetRows = totalsRow ? [...rows, totalsRow] : [...rows];
+  const sheetRows = totalsRow ? [...rows, ...summaryRows, totalsRow] : [...rows, ...summaryRows];
   if (format === "csv") {
     const csv = [columns, ...sheetRows].map((line) => line.map(csvCell).join(";")).join("\r\n");
     return {

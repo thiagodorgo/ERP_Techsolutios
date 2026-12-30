@@ -36,6 +36,7 @@ export const REPORT_IN_YARD_STATUSES = statusesForQueue("in_yard");
 
 export type ProcessMovementDateType = "auto" | "entry" | "exit" | "payment";
 export type ProcessGroup = "entered" | "exited" | "still_in_yard" | "auction_exit";
+export type ProcessExportLayout = "processes";
 export type ProcessReportSortField = "entered_at" | "released_at" | "vehicle_plate" | "status";
 export type ProcessReportSortDir = "asc" | "desc";
 
@@ -78,6 +79,8 @@ export type ProcessMovementFilters = RemovalsFilters & {
   readonly plate?: string;
   readonly sortBy: ProcessReportSortField;
   readonly sortDir: ProcessReportSortDir;
+  /** Só na exportação: "processes" é a planilha de Processos, com as 14 colunas do sistema antigo. */
+  readonly layout?: ProcessExportLayout;
 };
 
 export type ProcessMovementQuery = ProcessReportBase & ProcessMovementFilters & {
@@ -110,6 +113,15 @@ export type ProcessMovementRow = {
   readonly profileName: string | null;
   readonly originAuthority: string;
   readonly entryCount: number;
+};
+
+/** O que a planilha de Processos acrescenta à linha da movimentação. */
+export type ProcessSheetFacts = {
+  readonly sealNumber: string | null;
+  readonly chassis: string | null;
+  readonly entryPhotos: number;
+  readonly exitPhotos: number;
+  readonly fiscalNumbers: readonly string[];
 };
 
 export type RemovalRow = {

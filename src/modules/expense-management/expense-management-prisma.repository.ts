@@ -5,7 +5,9 @@ import { withTenantRls } from "../../database/rls.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
 import { canAccessScopedResource } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveUsersReach, type UsersReach } from "../core-saas/access-scope/user-target-reach.js";
-import { financialYardSlice } from "../financial-entries/financial-yard-scope.js";
+import { financialYardSlice, NO_FINANCIAL_REACH, UUID_RE } from "../financial-entries/financial-yard-scope.js";
+import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
+import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import { PrismaFuelLogRepository } from "../fuel-logs/fuel-log-prisma.repository.js";
 import { FuelLogService } from "../fuel-logs/fuel-log.service.js";
 import { FuelLogError } from "../fuel-logs/fuel-log.types.js";
@@ -39,16 +41,23 @@ import type {
   ExpenseReport,
   FindExpenseEventInput,
   ListExpenseReportsInput,
+  ListOwnReportSituationsInput,
+  OwnReportSituation,
   ListFuelExpensesInput,
-  FuelExpenseRow,
+  ExpenseReimbursement,
+  ExpenseReportDecision,
+  ExpenseReviewContext,
   ListResult,
   MobileActionReceipt,
   UpdateExpenseReportInput,
 } from "./expense-management.types.js";
-import { ExpenseManagementError, expenseReportBalance, FIELD_EXPENSE_ORIGINS } from "./expense-management.types.js";
+import { ExpenseManagementError, expenseReportBalance, fieldExpenseCategory, FIELD_EXPENSE_ORIGINS, FIELD_EXPENSE_REVIEW_STATUSES } from "./expense-management.types.js";
+import { findExpenseReimbursementInUnit, launchExpenseReimbursementInUnit } from "./expense-reimbursement.js";
 import { expenseAmountInWholeCents, sumExpenseItemAmounts } from "./expense-management.validators.js";
-import { expensePolicyNotFound, expensePolicySuperseded, hashExpensePayload } from "./expense-management.repository.js";
+import { DECIDED_REPORT_STATUS, expensePolicyNotFound, expensePolicySuperseded, hashExpensePayload } from "./expense-management.repository.js";
 import type {
+  FieldExpenseList,
+  RecordExpenseDecisionInput,
   ExpenseManagementRepository,
   ExpenseSyncTransactionRepository,
 } from "./expense-management.repository.js";
@@ -139,22 +148,56 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
     return { items: items.map(mapReportRecord), total, limit: input.limit, offset: input.offset };
   }
 
-  async listFuelExpenses(input: ListFuelExpensesInput): Promise<ListResult<FuelExpenseRow>> {
+  async listOwnReportSituations(input: ListOwnReportSituationsInput): Promise<ListResult<OwnReportSituation>> {
+    const where: Prisma.ExpenseReportWhereInput = {
+      tenant_id: input.tenantId,
+      employee_user_id: input.employeeUserId,
+      ...(input.reportIds ? { id: { in: [...input.reportIds] } } : {}),
+    };
+    const [records, total] = await Promise.all([
+      this.client.expenseReport.findMany({
+        where,
+        orderBy: [{ created_at: "desc" }, { id: "desc" }],
+        take: input.limit,
+        skip: input.offset,
+        select: {
+          id: true, status: true, submitted_at: true, updated_at: true,
+          approval_steps: {
+            where: { tenant_id: input.tenantId },
+            orderBy: [{ created_at: "desc" }, { id: "desc" }],
+            take: 1,
+            select: { decision: true, reason: true, decided_at: true },
+          },
+        },
+      }),
+      this.client.expenseReport.count({ where }),
+    ]);
+    const items = records.map(({ id, status, submitted_at, updated_at, approval_steps: [step] }) => ({
+      id, status: status as ExpenseReport["status"], submittedAt: submitted_at ?? undefined, updatedAt: updated_at,
+      lastDecision: step && { decision: step.decision, reason: step.reason ?? undefined, decidedAt: step.decided_at ?? undefined },
+    }));
+
+    return { items, total, limit: input.limit, offset: input.offset };
+  }
+
+  async listFuelExpenses(input: ListFuelExpensesInput): Promise<FieldExpenseList> {
     const { tenantId, userId, yardId, limit, offset } = input;
     const scope = await readEffectiveReachInTx(this.client, { tenantId, userId });
     const { yardIds } = financialYardSlice(scope);
     const visibleYards = yardId === undefined ? yardIds : yardIds?.filter((id) => id === yardId) ?? [yardId];
-    const where: Prisma.ExpenseItemWhereInput = {
+    const reviewed = (status: string | undefined): Prisma.ExpenseItemWhereInput => ({
       tenant_id: tenantId,
       id: input.fieldItemId,
       ...(input.fieldMaintenanceOrderId ? { fleet_effect_kind: "maintenance_order", fleet_effect_id: input.fieldMaintenanceOrderId } : {}),
       category_key: input.fieldCategories ? { in: [...input.fieldCategories] } : "fuel",
       report: {
+        status,
         ...(input.fieldCategories ? { origin: { in: [...FIELD_EXPENSE_ORIGINS] } } : {}),
         ...(visibleYards === undefined ? {} : { work_order: { yard_id: { in: [...visibleYards] } } }),
       },
-    };
-    const [rows, total] = await Promise.all([
+    });
+    const where = reviewed(input.fieldReportStatus);
+    const [rows, total, counts] = await Promise.all([
       this.client.expenseItem.findMany({
         where,
         orderBy: [{ spent_at: input.fieldDateOrder ?? "desc" }, { id: "asc" }],
@@ -169,6 +212,7 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
         },
       }),
       this.client.expenseItem.count({ where }),
+      input.fieldCategories ? Promise.all(FIELD_EXPENSE_REVIEW_STATUSES.map((status) => this.client.expenseItem.count({ where: reviewed(status) }))) : undefined,
     ]);
     const eventHash = (row: typeof rows[number]) => hashExpensePayload({ itemId: row.id, amount: row.amount.toNumber() });
     const actors = input.fieldCategories && rows.length > 0 ? await this.client.expenseEvent.findMany({
@@ -186,13 +230,14 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
       items: rows.map((row) => ({
         id: row.id, reportId: row.report_id, spentAt: row.spent_at,
         amount: row.amount.toNumber(), currency: row.currency, yardId: row.report.work_order?.yard_id ?? null,
-        category: row.category_key === "maintenance" ? "maintenance" : "fuel",
+        category: fieldExpenseCategory(row.category_key),
         plate: row.vehicle?.plate ?? null,
         employeeName: nameByEvent.get(`${row.report_id}/${eventHash(row)}`) ?? null,
         reportStatus: row.report.status,
         hasReceipt: row.receipts.length > 0,
       })),
       total, limit, offset,
+      ...(counts ? { summary: { submitted: counts[0], approved_manager: counts[1], approved_finance: counts[2], returned: counts[3], rejected: counts[4] } } : {}),
     };
   }
 
@@ -399,6 +444,66 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
     return mapReportRecord(updated);
   }
 
+  async readReviewContext(input: { readonly tenantId: string; readonly actorUserId: string; readonly reportId: string; readonly lockActor: boolean }): Promise<ExpenseReviewContext | undefined> {
+    const { tenantId, actorUserId, reportId, lockActor } = input;
+    if (!anyUuidPattern.test(reportId)) return undefined;
+    const yardScope = !UUID_RE.test(actorUserId) ? NO_FINANCIAL_REACH
+      : lockActor ? await this.financeUnit(tenantId).lockActorYardScope(actorUserId)
+      : await readEffectiveReachInTx(this.client, { tenantId, userId: actorUserId });
+    const [report, tenant] = await Promise.all([
+      this.client.expenseReport.findFirst({
+        where: { tenant_id: tenantId, id: reportId },
+        select: { employee: { select: { name: true } }, work_order: { select: { yard_id: true } } },
+      }),
+      this.client.tenant.findUnique({ where: { id: tenantId }, select: { modules: true } }),
+    ]);
+    if (!report) return undefined;
+    return {
+      employeeName: report.employee.name, yardId: report.work_order?.yard_id ?? undefined, yardScope,
+      financeEnabled: normalizeModuleKeys(tenant?.modules ?? []).includes("finance"),
+    };
+  }
+
+  async recordReportDecision(input: RecordExpenseDecisionInput): Promise<ExpenseReport> {
+    const { report, decision } = input;
+    const updated = await this.client.expenseReport.update({
+      where: { tenant_id_id: { tenant_id: report.tenantId, id: report.id } },
+      data: { status: DECIDED_REPORT_STATUS[decision], reimbursement_amount: report.reimbursementAmount },
+      include: reportInclude,
+    });
+    await this.client.expenseApprovalStep.create({
+      data: {
+        tenant_id: report.tenantId, report_id: report.id, step_type: input.stepType, actor_user_id: input.actorUserId,
+        decision, reason: input.reason ?? null, decided_at: input.decidedAt,
+      },
+    });
+    return mapReportRecord(updated);
+  }
+
+  async findLastReportDecision(input: { readonly tenantId: string; readonly reportId: string }): Promise<ExpenseReportDecision | undefined> {
+    const step = await this.client.expenseApprovalStep.findFirst({
+      where: { tenant_id: input.tenantId, report_id: input.reportId },
+      orderBy: [{ created_at: "desc" }, { id: "desc" }],
+      select: { decision: true, reason: true, decided_at: true, actor_user: { select: { name: true } } },
+    });
+    return step
+      ? { decision: step.decision, reason: step.reason ?? undefined, actorName: step.actor_user?.name, decidedAt: step.decided_at ?? undefined }
+      : undefined;
+  }
+
+  launchReimbursement(...[report, context, input]: Parameters<ExpenseSyncTransactionRepository["launchReimbursement"]>): Promise<ExpenseReimbursement> {
+    return launchExpenseReimbursementInUnit(this.financeUnit(report.tenantId), report, context, input);
+  }
+
+  findReimbursement(input: { readonly tenantId: string; readonly reportId: string }): Promise<ExpenseReimbursement | undefined> {
+    return findExpenseReimbursementInUnit(this.financeUnit(input.tenantId), input.tenantId, input.reportId);
+  }
+
+  /** Só existe dentro de `withSyncTransaction`: aqui o executor é sempre o `tx` da organização. */
+  private financeUnit(tenantId: string) {
+    return createFinancialUowContextForTx(this.client as Prisma.TransactionClient, tenantId);
+  }
+
   async findMobileActionReceipt(input: { readonly tenantId: string; readonly clientActionId: string }): Promise<MobileActionReceipt | undefined> {
     const receipt = await this.client.mobileActionReceipt.findUnique({
       where: {
@@ -568,6 +673,10 @@ export class RlsPrismaExpenseManagementRepository implements ExpenseManagementRe
 
   listReports(input: ListExpenseReportsInput) {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaExpenseManagementRepository(tx).listReports(input));
+  }
+
+  listOwnReportSituations(input: ListOwnReportSituationsInput) {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaExpenseManagementRepository(tx).listOwnReportSituations(input));
   }
 
   listFuelExpenses(input: ListFuelExpensesInput) {

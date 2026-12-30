@@ -25,7 +25,7 @@ class ExpenseSubmitScreen extends ConsumerWidget {
 
         if (report == null) {
           return ErpScaffold(
-            title: 'Submissao',
+            title: 'Submissão',
             body: SingleChildScrollView(
               padding: const EdgeInsets.all(16),
               child: Column(
@@ -116,11 +116,7 @@ class ExpenseSubmitScreen extends ConsumerWidget {
     final limitViolations = violations
         .where((v) => v.code == 'category_limit_exceeded')
         .toList();
-    final alreadySubmitted =
-        report.status == ExpenseReportStatus.submitted ||
-        report.status == ExpenseReportStatus.underReview ||
-        report.status == ExpenseReportStatus.approvedManager ||
-        report.status == ExpenseReportStatus.approvedFinance;
+    final closed = !report.status.isEditable;
 
     return [
       _CheckItem(
@@ -151,8 +147,8 @@ class ExpenseSubmitScreen extends ConsumerWidget {
       ),
       _CheckItem(
         label: 'Status válido para envio',
-        ok: !alreadySubmitted,
-        detail: alreadySubmitted ? 'Relatório já submetido' : null,
+        ok: !closed,
+        detail: closed ? 'Relatório já submetido' : null,
       ),
     ];
   }
@@ -240,7 +236,7 @@ class _ItemSummary extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        '${item.categoryId}'
+                        '${expenseCategoryLabel(item.categoryId)}'
                         '${item.vendorName != null ? ' · ${item.vendorName}' : ''}',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),

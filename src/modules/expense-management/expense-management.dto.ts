@@ -1,10 +1,13 @@
+import { civilDueDate } from "../financial-titles/financial-title.validators.js";
 import { expenseReportBalance } from "./expense-management.types.js";
 import type {
   ExpenseCategory,
   ExpenseItem,
   ExpensePolicy,
   ExpenseReport,
+  ExpenseReportReview,
   ListResult,
+  OwnReportSituation,
   SyncExpenseActionsResult,
 } from "./expense-management.types.js";
 
@@ -57,6 +60,31 @@ export function toExpenseReportDto(report: ExpenseReport) {
     createdAt: report.createdAt.toISOString(),
     updatedAt: report.updatedAt.toISOString(),
     items: report.items.map(toExpenseItemDto),
+  };
+}
+
+export function toOwnReportSituationDto({ id, status, submittedAt, updatedAt, lastDecision }: OwnReportSituation) {
+  return {
+    id,
+    status,
+    submittedAt: submittedAt?.toISOString() ?? null,
+    updatedAt: updatedAt.toISOString(),
+    lastDecision: lastDecision ? {
+      decision: lastDecision.decision, reason: lastDecision.reason ?? null, decidedAt: lastDecision.decidedAt?.toISOString() ?? null,
+    } : null,
+  };
+}
+
+export function toExpenseReviewDto({ report, employeeName, lastDecision, reimbursement, actions }: ExpenseReportReview) {
+  return {
+    ...toExpenseReportDto(report),
+    employeeName,
+    lastDecision: lastDecision ? {
+      decision: lastDecision.decision, reason: lastDecision.reason ?? null, actorName: lastDecision.actorName ?? null,
+      decidedAt: lastDecision.decidedAt?.toISOString() ?? null,
+    } : null,
+    reimbursement: reimbursement ? { ...reimbursement, dueDate: civilDueDate(reimbursement.dueDate) } : null,
+    actions,
   };
 }
 

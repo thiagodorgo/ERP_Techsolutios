@@ -139,8 +139,9 @@ class DriftExpenseLocalStore
         await _db.customInsert(
           'INSERT INTO expense_reports '
           '(local_id,server_id,tenant_id,employee_id,title,policy_version,status,'
-          'advance_amount,advance_tenant_id,created_at,updated_at) '
-          'VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+          'advance_amount,advance_tenant_id,created_at,updated_at,'
+          'review_reason,status_checked_at) '
+          'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
           variables: <Variable>[
             Variable<String>(report.localId),
             Variable<String>(report.serverId),
@@ -153,6 +154,8 @@ class DriftExpenseLocalStore
             Variable<String>(report.advance?.tenantId),
             Variable<int>(report.createdAt?.millisecondsSinceEpoch),
             Variable<int>(report.updatedAt?.millisecondsSinceEpoch),
+            Variable<String>(report.reviewReason),
+            Variable<int>(report.statusCheckedAt?.millisecondsSinceEpoch),
           ],
         );
 
@@ -232,6 +235,7 @@ class DriftExpenseLocalStore
     final advanceTenantId = row.readNullable<String>('advance_tenant_id');
     final createdAtMs = row.readNullable<int>('created_at');
     final updatedAtMs = row.readNullable<int>('updated_at');
+    final checkedAtMs = row.readNullable<int>('status_checked_at');
     return ExpenseReport(
       localId: row.read<String>('local_id'),
       serverId: row.readNullable<String>('server_id'),
@@ -249,6 +253,10 @@ class DriftExpenseLocalStore
           : null,
       updatedAt: updatedAtMs != null
           ? DateTime.fromMillisecondsSinceEpoch(updatedAtMs, isUtc: true)
+          : null,
+      reviewReason: row.readNullable<String>('review_reason'),
+      statusCheckedAt: checkedAtMs != null
+          ? DateTime.fromMillisecondsSinceEpoch(checkedAtMs, isUtc: true)
           : null,
     );
   }
