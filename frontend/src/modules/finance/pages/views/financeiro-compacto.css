@@ -32,7 +32,7 @@
   }
 
   .financeiro-painel-a .pat-kpi__value {
-    font-size: var(--text-base);
+    font-size: var(--text-md);
     white-space: normal;
     overflow-wrap: anywhere;
   }

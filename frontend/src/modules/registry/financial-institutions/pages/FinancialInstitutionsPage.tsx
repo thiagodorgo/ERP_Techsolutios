@@ -1,4 +1,4 @@
-import { Car, CheckCircle2, Landmark, Lock, Pencil, Plus, Tags } from "lucide-react";
+import { CheckCircle2, Landmark, Lock, Pencil, Plus, Tags } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
@@ -151,23 +151,25 @@ function FinancialInstitutionsContent() {
       {error && lastUpdatedAt ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /> : null}
       {actionError ? <Alert title="Ação não concluída" tone="danger">{actionError}</Alert> : null}
 
-      <div className="pat-kpi-row pat-kpi-row--5" aria-busy={loading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
         <KpiStatCard icon={CheckCircle2} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={shown(counts.active)} label="Ativas" hint="aparecem na escolha do dossiê" pressed={filter === "active"} onClick={() => toggleFilter("active")} />
         <KpiStatCard icon={Landmark} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={shown(counts.inactive)} label="Inativas" hint="guardadas, fora da escolha" pressed={filter === "inactive"} onClick={() => toggleFilter("inactive")} />
         <KpiStatCard icon={Tags} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={shown(counts.aliases)} label="Com outros nomes" hint="nomes fundidos da migração" pressed={filter === "aliases"} onClick={() => toggleFilter("aliases")} />
         <KpiStatCard icon={Lock} iconBg="var(--ps-superficie-2)" iconColor="var(--text-secondary)" value={shown(counts.global)} label="Comuns a todas" hint="catálogo da plataforma" pressed={filter === "global"} onClick={() => toggleFilter("global")} />
-        <KpiStatCard icon={Car} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={shown(counts.financed)} label="Veículos financiados em pátio" hint={noData ? "sem dado agora" : `em ${financed.length} financeiras`} pressed={filter === "financed"} onClick={() => toggleFilter("financed")} />
       </div>
 
-      {!noData ? <Card title="Veículos financiados em pátio, por financeira">
+      {!noData ? <Card title="Veículos financiados em pátio, por financeira" action={
+        <Button type="button" variant="secondary" size="sm" aria-pressed={filter === "financed"} onClick={() => toggleFilter("financed")}>
+          {counts.financed} {counts.financed === 1 ? "veículo financiado" : "veículos financiados"}
+        </Button>
+      }>
         {financed.length > 0 ? <><ProportionBars ariaLabel="Veículos financiados por financeira" pressedKey={institutionId} onSelect={selectInstitution} items={financed.map((item) => ({ key: item.id, label: item.name, value: item.processCount, displayValue: String(item.processCount), color: "var(--color-status-info)" }))} /><p className="pat-cell-muted">Clique numa barra para filtrar a lista.</p></> : <p className="pat-cell-muted">Nenhum veículo financiado em pátio. O gráfico aparece quando um processo em pátio estiver ligado a uma financeira.</p>}
-        <Alert title="Nomes parecidos" tone="info">Ao cadastrar, a tela avisa quando o nome lembra um que já existe (pelo nome ou pelos outros nomes), para não nascer duplicata.</Alert>
       </Card> : null}
 
       <FilterChip label={filter ? labels[filter] : null} onClear={() => setFilter(null)} />
       <FilterChip label={chosen ? chosen.name : null} onClear={() => setInstitutionId(null)} />
 
-      <Card title="Financeiras cadastradas" action={<span>{noData ? "—" : `${dense.total} registro(s)`}</span>}>
+      <Card title="Financeiras cadastradas" action={<span>{noData ? "—" : `${dense.total} ${dense.total === 1 ? "registro" : "registros"}`}</span>}>
           <div className="pat-os-tabs" role="tablist" aria-label="Filtrar financeiras por situação">
             {(["all", "active", "inactive"] as const).map((value) => <button key={value} type="button" role="tab" aria-selected={status === value} className={status === value ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"} onClick={() => { setStatus(value); setExpandedId(null); }}>{value === "all" ? "Todas" : value === "active" ? "Ativas" : "Inativas"}</button>)}
           </div>
