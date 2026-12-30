@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  confirmCteTransport,
   cteCancellationUncertain,
+  loadCteTransportConfirmation,
   listCteForProcess,
   requestCteCancellation,
 } from "../src/modules/finance/fiscal-documents/cte-process.service";
@@ -66,4 +68,20 @@ test("a resposta sem confirmação nem pendência deixa o resultado em dúvida",
     requestCteCancellation({}, row.id, "Cancelamento de teste", "acao-01"),
     cteCancellationUncertain,
   );
+});
+
+test("T-16 confirmação envia somente os municípios e a versão que o usuário revisou", async (t) => {
+  const origin = { city: "Recife", uf: "PE", ibge: "2611606" };
+  const destination = { city: "Olinda", uf: "PE", ibge: "2609600" };
+  const fetch = t.mock.method(globalThis, "fetch", async (input, init) => {
+    assert.ok(String(input).endsWith("/impound-processes/proc/cte/transport-confirmation"));
+    if (init?.method === "PUT") {
+      assert.deepEqual(JSON.parse(String(init.body)), { expectedVersion: 0, origin, destination });
+      return json({ data: { version: 1, origin, destination, confirmedByUserId: "private" } });
+    }
+    return json({ data: null });
+  });
+  assert.equal(await loadCteTransportConfirmation({}, "proc"), null);
+  assert.deepEqual(await confirmCteTransport({}, "proc", { version: 0, origin, destination }), { version: 1, origin, destination });
+  assert.equal(fetch.mock.callCount(), 2);
 });

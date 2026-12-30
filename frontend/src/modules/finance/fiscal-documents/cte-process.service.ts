@@ -3,6 +3,48 @@ import { ApiError, apiRequest } from "../../../services/api/client";
 import { isUnknownActionOutcome } from "./fiscal-documents.labels";
 import type { FiscalApiContext } from "./fiscal-documents.types";
 
+export type CteMunicipality = { readonly city: string; readonly uf: string; readonly ibge: string };
+export type CteTransportConfirmation = {
+  readonly version: number;
+  readonly origin: CteMunicipality;
+  readonly destination: CteMunicipality;
+};
+
+function readMunicipality(data: unknown): CteMunicipality {
+  if (typeof data !== "object" || data === null) throw new Error("Município inválido.");
+  const { city, uf, ibge } = data as Record<string, unknown>;
+  if (typeof city !== "string" || typeof uf !== "string" || typeof ibge !== "string") {
+    throw new Error("Município inválido.");
+  }
+  return { city, uf, ibge };
+}
+
+function readConfirmation(data: unknown): CteTransportConfirmation {
+  if (typeof data !== "object" || data === null) throw new Error("Confirmação de trajeto inválida.");
+  const { version, origin, destination } = data as Record<string, unknown>;
+  if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1) {
+    throw new Error("Confirmação de trajeto inválida.");
+  }
+  return { version, origin: readMunicipality(origin), destination: readMunicipality(destination) };
+}
+
+function confirmationPath(processId: string) {
+  return `/impound-processes/${encodeURIComponent(processId)}/cte/transport-confirmation`;
+}
+
+export async function loadCteTransportConfirmation(context: FiscalApiContext, processId: string) {
+  const { data: result } = await apiRequest<{ data: unknown }>(confirmationPath(processId), context);
+  return result === null ? null : readConfirmation(result);
+}
+
+export async function confirmCteTransport(context: FiscalApiContext, processId: string, confirmation: CteTransportConfirmation) {
+  const { version, origin, destination } = confirmation;
+  const { data: result } = await apiRequest<{ data: unknown }>(confirmationPath(processId), {
+    ...context, method: "PUT", body: { expectedVersion: version, origin, destination },
+  });
+  return readConfirmation(result);
+}
+
 const statuses = ["DRAFT", "PROCESSING", "UNKNOWN", "CONFIRMED", "REJECTED", "CANCELLED"] as const;
 type CteStatus = (typeof statuses)[number];
 

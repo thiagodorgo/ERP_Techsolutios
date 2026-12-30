@@ -374,7 +374,8 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
       ) : (
         <VehicleLookupSummary key={JSON.stringify([context.tenantId, process.id])} context={context} processId={process.id} />
       ),
-      cte: <CteProcessPanel processId={process.id} yardId={process.yardId} />,
+      cte: <CteProcessPanel processId={process.id} yardId={process.yardId}
+        originCity={process.removalOriginCity} destinationCity={process.removalDestinationCity} />,
       identity: (
         <>
           <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} spotUnread={spotUnread} vehicleTypeName={vehicleType?.name ?? null} canOpenServiceOrder={canOpenServiceOrder} removalParties={removalPartyNames(process, parties)} />
