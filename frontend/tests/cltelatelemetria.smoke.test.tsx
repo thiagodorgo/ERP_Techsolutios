@@ -142,7 +142,7 @@ async function montar(qual: Qual, cenario: {
     await act(async () => { root.unmount(); });
     doc.body.removeChild(container);
   };
-  return { all, byClass, botao, rows, card, cardValue, bar, state, clicar, tecla, limpar, atualizarEmSegundoPlano, html: () => serialize(container), texto: () => container.textContent, fechar, pedidos, estado };
+  return { all, byClass, botao, rows, card, cardValue, bar, state, clicar, tecla, escolher, limpar, atualizarEmSegundoPlano, html: () => serialize(container), texto: () => container.textContent, fechar, pedidos, estado };
 }
 
 const TOTAL = { quilometragem: 4, dispositivos: 4, rastreamento: 4 } as const;
