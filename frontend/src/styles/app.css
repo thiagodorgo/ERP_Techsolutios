@@ -10704,3 +10704,7 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .vistoria-saida-impresso__assinaturas img, .vistoria-saida-impresso__logo { max-width: 100%; max-height: 72px; object-fit: contain; }
 .vistoria-saida-impresso__pagina { display: block; width: min(100%, 595px); margin-inline: auto; background: var(--surface-panel); }
 .vistoria-saida-impresso__observacao { color: inherit; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 8px; }
+@media screen {
+  .vistoria-saida-impresso--a4 { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .vistoria-saida-impresso__pagina { max-height: calc(100dvh - 220px); }
+}
