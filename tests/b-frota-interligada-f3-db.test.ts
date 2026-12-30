@@ -206,8 +206,15 @@ if (!databaseUrl) {
     assert.deepEqual(list.items.map((row: { id: string }) => row.id).sort(), [a, c].sort());
     assert.equal(list.pagination.total, 2);
     assert.equal(ok(await call(org, "GET", "/fuel-logs")).pagination.total, 3);
-    const summary = JSON.stringify(ok(await call(north, "GET", "/fuel-logs/summary")));
-    assert.ok(!summary.includes(theirs) && !summary.includes("1000"), summary);
+    // Em centavos: R$ 10,00 da própria viatura e R$ 5,00 da sem base; os R$ 1.000,00 da alheia não entram em soma nenhuma.
+    const summary = ok(await call(north, "GET", "/fuel-logs/summary")).data;
+    assert.deepEqual(
+      summary.byVehicle.map((row: { vehicleId: string; totalValueCents: number }) => [row.vehicleId, row.totalValueCents]).sort(),
+      [[mine, 1000], [loose, 500]].sort(),
+    );
+    for (const { totalValueCents } of [summary, ...summary.byMonth, ...summary.byStation, ...summary.byPaymentMode]) assert.equal(totalValueCents, 1500);
+    assert.ok(!JSON.stringify(summary).includes(theirs), "a viatura de fora não aparece");
+    assert.equal(ok(await call(org, "GET", "/fuel-logs/summary")).data.totalValueCents, 101_500);
 
     const unknown = randomUUID();
     assert.deepEqual(refusal(await call(north, "GET", `/fuel-logs/${b}`)), refusal(await call(north, "GET", `/fuel-logs/${unknown}`)));
@@ -270,7 +277,7 @@ if (!databaseUrl) {
       payment_mode: "fleet_card", fleet_card_id: card.id, total_value: value,
     })), 201).data.id as string;
     const first = await buy(a, 10.1);
-    await buy(a, 20.2);
+    await buy(a, 20.2, "2026-07-10T13:00:00Z");
     await buy(b, 1000);
     await buy(loose, 500);
     await buy(a, 7, "2026-07-11T12:00:00Z");
