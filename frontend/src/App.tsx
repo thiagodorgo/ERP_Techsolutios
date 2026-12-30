@@ -688,7 +688,9 @@ export function App() {
               element={
                 <GovernedMenuRouteGuard path="/patios/unidades-autoridade">
                   <PermissionGuard permissions={["authority_units:read"]}>
-                    <AuthorityUnitYardsPage />
+                    <PermissionGuard permissions={["screen:patios.authorityUnitYards"]}>
+                      <AuthorityUnitYardsPage />
+                    </PermissionGuard>
                   </PermissionGuard>
                 </GovernedMenuRouteGuard>
               }

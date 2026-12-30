@@ -51,7 +51,7 @@ if (!connectionString) {
     const rbacRole = await insert("INSERT INTO roles (tenant_id,key,name,scope) VALUES ($1::uuid,'tenant_admin','Admin F10c','TENANT')", tenant);
     // Mesmas chaves, sem ser o administrador: o administrador SEM acesso gravado vale como empresa inteira (T-24 do bloco).
     const plainRole = await insert("INSERT INTO roles (tenant_id,key,name,scope) VALUES ($1::uuid,'unidades_f10c','Unidades F10c','TENANT')", tenant);
-    for (const permission of ["authority_units:read", "authority_units:create", "authority_units:update"]) {
+    for (const permission of ["authority_units:read", "authority_units:create", "authority_units:update", "screen:registry.authorityUnits"]) {
       await q("INSERT INTO permissions (key,description) VALUES ($1,$1) ON CONFLICT (key) DO NOTHING", permission);
       for (const roleId of [rbacRole, plainRole]) await q("INSERT INTO role_permissions (role_id,permission_id) SELECT $1::uuid,id FROM permissions WHERE key=$2", roleId, permission);
     }
