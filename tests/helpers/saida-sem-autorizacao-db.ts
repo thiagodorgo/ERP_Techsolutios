@@ -1696,11 +1696,17 @@ export function registerExitTests(group: "fluxos" | "disputas") {
 
         const file = await vehicle();
         const fileBody = await release(file);
-        noServerError(`documento ${round}`, await whileLocked(file, both(round, [
+        const [removed, departed] = both(round, await whileLocked(file, both(round, [
           () => call(people.supervisor, "DELETE", `/attachments/${String(fileBody.document_id)}`), () => exit(people.supervisor, file, fileBody),
         ])));
-        const [{ deleted_at }] = await query(`SELECT deleted_at FROM attachments WHERE id = $1::uuid`, fileBody.document_id);
-        assert.notEqual(await left(file), deleted_at !== null, "ou saiu, ou apagou");
+        noServerError(`documento ${round}`, [removed!, departed!]);
+        // A exclusão marca o anexo (ele some na hora); a varredura apaga os bytes e grava `deleted_at` depois.
+        const [{ apagado }] = await query(
+          `SELECT purge_requested_at IS NOT NULL OR deleted_at IS NOT NULL AS apagado FROM attachments WHERE id = $1::uuid`, fileBody.document_id);
+        const saiu = await left(file);
+        const respostas = JSON.stringify([removed, departed].map((reply) => reason(reply!)));
+        assert.notEqual(saiu, apagado, `ou saiu, ou apagou ${respostas}`);
+        assert.deepEqual([removed!.status < 300, departed!.status < 300], [apagado, saiu], `a resposta diz o que o banco gravou ${respostas}`);
       }
       assert.equal(await deadlocks(), before, "sem impasse");
     });
