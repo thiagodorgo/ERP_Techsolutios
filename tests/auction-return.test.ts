@@ -253,7 +253,9 @@ test("retorno: sobrenome e meio do CPF escondidos em toda resposta; valor some p
   await s.call(s.people.bia, REVIEW, `/entries/${id}/confirm`, {});
   for (const permissions of [REVIEW, LAUNCH]) {
     const { text } = await s.call(s.people.bia, permissions, "");
-    assert.doesNotMatch(text, /Souza|Lima|982|52998224725/);
+    // Identificador e horário sorteados podem conter "982"; saem antes de procurar o meio do CPF.
+    const visible = text.replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, "").replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, "");
+    assert.doesNotMatch(visible, /Souza|Lima|982|52998224725/);
     assert.equal(text.includes("1500.00"), permissions === REVIEW);
   }
   assert.equal((await s.call(s.people.ana, LAUNCH, "/entries", s.launchBody(itemId, { ...winner, winner_document_number: "52998224724" }))).reason, "winner_document_invalid");
