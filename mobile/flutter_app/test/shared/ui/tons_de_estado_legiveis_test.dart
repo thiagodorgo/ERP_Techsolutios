@@ -20,6 +20,7 @@ import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_re
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/tow_intake_draft.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_conflict_resolution_service.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/ui/detalhe_os_view.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/field_dispatch_decision_screen.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/tow_intake_form.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_detail_screen.dart';
@@ -87,6 +88,7 @@ WorkOrder _ordem() => WorkOrder(
   priority: WorkOrderPriority.normal,
   syncStatus: SyncStatus.conflict,
   createdAt: _dia,
+  scheduledAt: _dia,
 );
 
 InMemoryChecklistLocalStore _vistoriasIguais() => InMemoryChecklistLocalStore(
@@ -198,6 +200,31 @@ void main() {
           matching: find.byType(Card),
         );
         expect(ilegiveis(tester, cartao), isEmpty);
+      });
+
+      testWidgets('detalhe da OS', (tester) async {
+        await _abrir(
+          tester,
+          tema,
+          Scaffold(
+            body: DetalheOsView(
+              props: DetalheOsViewProps(
+                wo: _ordem(),
+                now: _dia,
+                slaDueAt: _dia.add(const Duration(hours: 1)),
+                onBack: () {},
+                onMap: () {},
+                acao: DetalheOsAcao.iniciar,
+                historico: const [],
+                localizacao: const SizedBox.shrink(),
+                gpsEntrega: true,
+              ),
+            ),
+          ),
+        );
+        await _captura(tester, 'detalhe-os-$nome');
+        expect(find.byKey(const Key('detalhe-os-janela')), findsOneWidget);
+        expect(ilegiveis(tester, find.byType(DetalheOsView)), isEmpty);
       });
 
       testWidgets('cartão de conflito da OS', (tester) async {

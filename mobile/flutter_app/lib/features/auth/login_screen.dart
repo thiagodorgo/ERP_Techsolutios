@@ -695,15 +695,24 @@ class _ChoiceRow extends StatelessWidget {
                         style: TextStyle(
                           fontSize: PsLetra.rotulo,
                           fontWeight: FontWeight.w700,
-                          color: context.psCores.texto,
+                          color: choosing
+                              ? context.psCores.textoSobreEstado(
+                                  context.psCores.texto,
+                                )
+                              : context.psCores.texto,
                         ),
                       ),
                     ),
                     if (choosing)
-                      const SizedBox(
+                      SizedBox(
                         width: 20,
                         height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: context.psCores.textoSobreEstado(
+                            context.psCores.link,
+                          ),
+                        ),
                       )
                     else
                       Icon(
