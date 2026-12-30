@@ -1,4 +1,4 @@
-import { AlertTriangle, CalendarClock, Camera, ChevronDown, FileText, Link2 } from "lucide-react";
+import { AlertTriangle, CalendarClock, Camera, Car, ChevronDown, FileText, Gauge, History, Link2, Lock, Warehouse, type LucideIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 
@@ -26,7 +26,7 @@ import {
 export type DossieSectionId = "restricoes" | "perfil" | "ident" | "custodia" | "vistoria" | "docs" | "liberacao" | "linha";
 
 /** Linha de seção: a mesma marcação do `DenseExpandableRow`, mas o detalhe já aberto fica montado (o rascunho não se perde). */
-function SectionRow({ id, label, summary, open, visited, onToggle, children }: { readonly id: DossieSectionId; readonly label: string; readonly summary: string; readonly open: boolean; readonly visited: boolean; readonly onToggle: () => void; readonly children: ReactNode }) {
+function SectionRow({ id, icon: Icon, label, summary, open, visited, onToggle, children }: { readonly id: DossieSectionId; readonly icon: LucideIcon; readonly label: string; readonly summary: string; readonly open: boolean; readonly visited: boolean; readonly onToggle: () => void; readonly children: ReactNode }) {
   const opener = useRef<HTMLTableRowElement>(null);
   const onKeyDown = (event: Pick<KeyboardEvent<HTMLTableRowElement>, "key" | "preventDefault">) => {
     if (event.key === "Enter" || event.key === " " || (event.key === "Escape" && open)) {
@@ -44,7 +44,8 @@ function SectionRow({ id, label, summary, open, visited, onToggle, children }: {
   return (
     <>
       <tr ref={opener} className="pat-ab-row" tabIndex={0} aria-expanded={open} data-row-key={id} onClick={onToggle} onKeyDown={onKeyDown}>
-        <td>
+        <td className="ficha-secoes__nome" title={label}>
+          <Icon size={15} aria-hidden="true" />
           {label}
         </td>
         <td title={summary}>{summary}</td>
@@ -85,22 +86,25 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
   const only = (id: DossieSectionId) => show([id]);
   const isOnly = (id: DossieSectionId) => open.size === 1 && open.has(id);
 
-  const rows: readonly { readonly id: DossieSectionId; readonly label: string; readonly summary: string; readonly content: ReactNode }[] = [
+  const rows: readonly { readonly id: DossieSectionId; readonly icon: LucideIcon; readonly label: string; readonly summary: string; readonly content: ReactNode }[] = [
     {
       id: "restricoes",
+      icon: AlertTriangle,
       label: "Restrições legais",
       summary: active.length > 0 ? `${active.length} ${active.length === 1 ? "ativa" : "ativas"}: ${active.map((item) => item.typeLabel).join(", ")}` : NO_RESTRICTION_TEXT,
       content: <LegalRestrictionsCard process={process} now={now} action={restrictionsAction} />,
     },
     {
       id: "perfil",
+      icon: Gauge,
       label: "Perfil operacional",
       summary: process.operationalProfile?.removalPlatformType ?? "Km, plataforma e valor declarado",
       content: <OperationalProfileCard profile={process.operationalProfile} />,
     },
-    { id: "ident", label: "Identificação", summary: [process.vehicleBrand, process.vehicleModel, process.vehicleColor].filter(Boolean).join(" · ") || "Dados do veículo", content: sections.identity },
+    { id: "ident", icon: Car, label: "Identificação", summary: [process.vehicleBrand, process.vehicleModel, process.vehicleColor].filter(Boolean).join(" · ") || "Dados do veículo", content: sections.identity },
     {
       id: "custodia",
+      icon: Warehouse,
       label: "Custódia e vaga",
       summary: days === null ? "Sem data de entrada" : `${days} dia(s) no pátio`,
       content: (
@@ -113,6 +117,7 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
     },
     {
       id: "vistoria",
+      icon: Camera,
       label: "Vistoria e fotos",
       summary: `Fotos obrigatórias: ${photosStatus(inspection)}`,
       content: (
@@ -122,9 +127,10 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
         </>
       ),
     },
-    { id: "docs", label: "Documentos", summary: `${formatCount(documentsCount)} ofício(s) recebido(s)`, content: sections.documents },
+    { id: "docs", icon: FileText, label: "Documentos", summary: `${formatCount(documentsCount)} ofício(s) recebido(s)`, content: sections.documents },
     {
       id: "liberacao",
+      icon: Lock,
       label: sections.debts ? "Débitos e liberação" : "Liberação",
       summary: sections.debts ? "Guia de débitos, liberação e leilão" : "Liberação e leilão",
       content: (
@@ -136,7 +142,7 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
         </>
       ),
     },
-    { id: "linha", label: "Linha do tempo", summary: `${process.custodySeqHead} evento(s) encadeado(s)`, content: sections.timeline },
+    { id: "linha", icon: History, label: "Linha do tempo", summary: `${process.custodySeqHead} evento(s) encadeado(s)`, content: sections.timeline },
   ];
 
   // Sem liberação aberta (404 do servidor): o quadro diz isso e não lista nada.
@@ -155,7 +161,7 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
     <div data-aparencia="C" className="page-stack">
       {header}
       {banners}
-      <div className="pat-kpi-row pat-kpi-row--5" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 110px), 1fr))" }}>
+      <div className="pat-kpi-row pat-kpi-row--5">
         <KpiStatCard icon={AlertTriangle} iconColor="var(--color-status-escalated)" iconBg="var(--surface-panel-muted)" value={active.length} label="Restrições ativas" hint="registradas no sistema" onClick={() => only("restricoes")} pressed={isOnly("restricoes")} />
         <KpiStatCard icon={CalendarClock} iconColor="var(--color-status-info)" iconBg="var(--surface-panel-muted)" value={days === null ? "—" : days} label="Dias no pátio" hint="desde a entrada" onClick={() => only("custodia")} pressed={isOnly("custodia")} />
         <KpiStatCard
@@ -172,38 +178,29 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
         <KpiStatCard icon={Link2} iconColor="var(--color-status-audit)" iconBg="var(--surface-panel-muted)" value={process.custodySeqHead} label="Eventos encadeados" hint="registro de custódia" onClick={() => only("linha")} pressed={isOnly("linha")} />
       </div>
 
-      <div className="page-stack">
-        <Card
-          title="Seções da ficha"
-          action={
-            <Button type="button" size="sm" variant="secondary" onClick={() => show(open.size === rows.length ? [] : rows.map((row) => row.id))}>
+      <div className="dossie-ficha__mesa">
+        <section className="ui-card ficha-secoes" aria-label="Seções da ficha">
+          <div className="ficha-secoes__barra">
+            <Button type="button" size="sm" variant="ghost" onClick={() => show(open.size === rows.length ? [] : rows.map((row) => row.id))}>
               {open.size === rows.length ? "Fechar todas" : "Abrir todas"}
             </Button>
-          }
-        >
+          </div>
           <table className="pat-ab-table">
             <colgroup>
-              <col style={{ width: "32%" }} />
+              <col style={{ width: "34%" }} />
               <col />
               <col style={{ width: 40 }} />
             </colgroup>
-            <thead>
-              <tr>
-                <th scope="col">Seção</th>
-                <th scope="col">Resumo</th>
-                <th scope="col" aria-label="Abrir seção" />
-              </tr>
-            </thead>
             <tbody>
               {rows.map((row) => (
-                <SectionRow key={row.id} id={row.id} label={row.label} summary={row.summary} open={open.has(row.id)} visited={visited.has(row.id)} onToggle={() => toggle(row.id)}>
+                <SectionRow key={row.id} id={row.id} icon={row.icon} label={row.label} summary={row.summary} open={open.has(row.id)} visited={visited.has(row.id)} onToggle={() => toggle(row.id)}>
                   {row.content}
                 </SectionRow>
               ))}
             </tbody>
           </table>
-        </Card>
-        <aside aria-label="Liberação e integridade" className="page-stack" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 250px), 1fr))" }}>
+        </section>
+        <aside aria-label="Liberação e integridade" className="page-stack">
           {releaseBox}
           {sections.integrity}
         </aside>

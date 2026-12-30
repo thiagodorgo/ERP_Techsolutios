@@ -75,7 +75,6 @@ export function InspectionPhotosPanel({
   const [stage, setStage] = useState<InspectionPhotoStage>(() => readPreference(preferenceKey).stage);
   const [filter, setFilter] = useState<PhotoFilter>(() => readPreference(preferenceKey).filter);
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [comparing, setComparing] = useState(false);
   const [gallery, setGallery] = useState<{ openedPhotoId: string; index: number } | null>(null);
   const [selectedPhotoId, setSelectedPhotoId] = useState<string | null>(null);
   const [history, setHistory] = useState<InspectionPhotoHistoryItem[]>([]);
@@ -359,9 +358,6 @@ export function InspectionPhotosPanel({
         </Alert>
       ) : null}
 
-      {filter === "all" && data.gallery.length > 0 ? (
-        <InspectionPhotoStrip photos={data.gallery} context={context} label={`Fotos: ${FALLBACK_STAGE_LABELS[stage]}`} />
-      ) : null}
       <div className="inspection-photos__layout">
         <div className="inspection-photos__list">
           {visibleRows.length === 0 ? <EmptyState title="Nenhum item neste filtro" detail="Retire o filtro para consultar todas as posições desta etapa." /> : visibleRows.map((row) => {
@@ -466,24 +462,28 @@ export function InspectionPhotosPanel({
           {data.totalEntryMissing > 0 ? <Button type="button" size="sm" variant="secondary" onClick={goToFirstMissing}>Ir para a primeira pendência</Button> : null}
         </aside>
       </div>
+      {filter === "all" && data.gallery.length > 0 ? (
+        <InspectionPhotoStrip photos={data.gallery} context={context} label={`Fotos: ${FALLBACK_STAGE_LABELS[stage]}`} />
+      ) : null}
       {data.comparisons.length > 0 ? (
-        <div className="page-stack">
-          <div>
-            <Button type="button" size="sm" variant="secondary" aria-expanded={comparing} onClick={() => setComparing((open) => !open)}>
-              {comparing ? "Fechar comparação" : "Comparar fotos de entrada e saída"}
-            </Button>
+        <section className="page-stack" aria-label="Comparação de entrada e saída">
+          <h4>Entrada × saída</h4>
+          <div className="inspection-photos__comparisons" tabIndex={0}>
+            {data.comparisons.map((item) => (
+              <div className="inspection-photos__comparison" key={item.key}>
+                <strong>{item.label}</strong>
+                {([["Entrada", item.entry], ["Saída", item.exit]] as const).map(([when, photo]) => (
+                  <div key={when}>
+                    <span>{when}</span>
+                    {photo
+                      ? <PhotoThumb path={photo.fileUrl} label={`${item.label}, ${when.toLowerCase()}`} side={item.side} context={context} />
+                      : <VehiclePositionEmpty side={item.side} label={`${item.label}, ${when.toLowerCase()}`} showLabel={false} size="sm" />}
+                  </div>
+                ))}
+              </div>
+            ))}
           </div>
-          {comparing ? (
-            <InspectionPhotoStrip
-              label="Comparação de entrada e saída"
-              context={context}
-              photos={(["Entrada", "Saída"] as const).flatMap((stageLabel) => data.comparisons.map((item) => {
-                const photo = stageLabel === "Entrada" ? item.entry : item.exit;
-                return { id: `${stageLabel}-${item.key}`, fileUrl: photo?.fileUrl ?? null, label: item.label, stageLabel };
-              }))}
-            />
-          ) : null}
-        </div>
+        </section>
       ) : null}
 
       <Modal
