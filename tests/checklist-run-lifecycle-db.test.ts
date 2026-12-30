@@ -174,11 +174,11 @@ if (!connectionString) {
         tenantId: seed.tenantId, runId: run.id, actorUserId: seed.userId, reason: "Conferir a quilometragem.",
       });
       assert.ok(reopened);
-      assert.equal(reopened.run.run.collectionOdometerKm, 58421);
-      assert.equal(reopened.run.run.collectionFuelLevel, "quarter");
-      await write(reopened.run.run.id, { collectionOdometerKm: null });
+      assert.equal(reopened.run.collectionOdometerKm, 58421);
+      assert.equal(reopened.run.collectionFuelLevel, "quarter");
+      await write(reopened.run.id, { collectionOdometerKm: null });
       assert.equal((await ctx.repo.getRun(seed.tenantId, run.id))?.run.collectionOdometerKm, 58421);
-      assert.equal((await ctx.repo.getRun(seed.tenantId, reopened.run.run.id))?.run.collectionOdometerKm, undefined);
+      assert.equal((await ctx.repo.getRun(seed.tenantId, reopened.run.id))?.run.collectionOdometerKm, undefined);
     } finally {
       await teardown(ctx, seed.tenantId);
     }

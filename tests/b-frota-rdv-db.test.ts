@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import type { PrismaClient } from "@prisma/client";
 
 import { toExpenseReportDto } from "../src/modules/expense-management/expense-management.dto.js";
 import { ExpenseReceiptService } from "../src/modules/expense-management/expense-receipt.service.js";
@@ -175,7 +176,7 @@ if (!connectionString) {
       assert.equal(standaloneMaintenance?.status, "processed");
 
       const finance = { ...t.tech2, permissions: ["expense_report:read"] };
-      const field = await h.service.listFuelExpenses(finance, { view: "field" });
+      const field: ListResult<FuelExpenseRow> = await h.service.listFuelExpenses(finance, { view: "field" });
       assert.deepEqual(new Set(field.items.map(({ id }) => id)), new Set([linked[0]?.resultRef, linkedMaintenance?.resultRef]));
       assert.equal(field.total, 2);
       const author = await h.admin.user.findUniqueOrThrow({ where: { id: t.tech.userId }, select: { name: true } });
@@ -380,6 +381,7 @@ if (!connectionString) {
 
   test("J1-2A · PostgreSQL preserva item, total e custo em centavos inteiros", async () => {
     const t = await h.seedTenant("maintenance-cents", ["vehicles"]);
+    const admin: PrismaClient = h.admin;
     const reportId = await h.createReport(t, t.tech);
     const payload = { categoryKey: "maintenance", maintenanceDescription: "Reparo", vehicleId: t.vehicleId };
     const body = { ...payload, spentAt: "2026-12-18T10:00:00.000Z" };
@@ -389,8 +391,8 @@ if (!connectionString) {
     await assert.rejects(() => h.sync(t.tech, [h.itemAction(randomUUID(), reportId, { ...payload, amount: 12.345 })]), error);
     await assert.rejects(() => h.service.addItem(t.tech, reportId, { ...body, amount: "12.345" }), error);
     assert.deepEqual(await h.footprint(t.tenantId), original);
-    assert.equal(await h.admin.maintenanceOrder.count({ where: { tenant_id: t.tenantId } }), 0);
-    const unchanged = await h.admin.expenseReport.findUniqueOrThrow({
+    assert.equal(await admin.maintenanceOrder.count({ where: { tenant_id: t.tenantId } }), 0);
+    const unchanged = await admin.expenseReport.findUniqueOrThrow({
       where: { tenant_id_id: { tenant_id: t.tenantId, id: reportId } },
     });
     assert.equal(unchanged.total_amount.toString(), "0");
@@ -398,11 +400,11 @@ if (!connectionString) {
     await h.service.addItem(t.tech, reportId, { ...body, amount: 0.1 });
     const [synced] = await h.sync(t.tech, [h.itemAction(randomUUID(), reportId, { ...payload, amount: 0.2 })]);
     assert.equal(synced?.status, "processed");
-    const report = await h.admin.expenseReport.findUniqueOrThrow({
+    const report = await admin.expenseReport.findUniqueOrThrow({
       where: { tenant_id_id: { tenant_id: t.tenantId, id: reportId } },
       include: { items: { orderBy: { amount: "asc" } } },
     });
-    const orders = await h.admin.maintenanceOrder.findMany({
+    const orders = await admin.maintenanceOrder.findMany({
       where: { tenant_id: t.tenantId }, orderBy: { cost: "asc" },
     });
     assert.deepEqual(report.items.map((item) => item.amount.toString()), ["0.1", "0.2"]);
@@ -454,7 +456,7 @@ async function bootstrap(connection: string) {
     import("../src/modules/expense-management/expense-management-prisma.repository.js"),
     import("../src/modules/expense-management/expense-management.service.js"),
   ]);
-  const RlsRepository = prismaRepositoryModule.RlsPrismaExpenseManagementRepository as any;
+  const RlsRepository = prismaRepositoryModule.RlsPrismaExpenseManagementRepository;
   const Service = serviceModule.ExpenseManagementService as any;
 
   // Fábrica do repositório (sessão em UTC), nunca o adaptador construído à mão (catraca G3).
@@ -468,7 +470,7 @@ async function bootstrap(connection: string) {
   const tenantIds: string[] = [];
 
   class FaultyRepository extends RlsRepository {
-    constructor(client: unknown, private readonly failOn: string) {
+    constructor(client: PrismaClient, private readonly failOn: string) {
       super(client);
     }
 
