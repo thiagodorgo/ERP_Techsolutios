@@ -107,7 +107,7 @@ function OtherScreenList(props: OtherScreenProps) {
   const failed = data.source === "forbidden" || data.source === "fallback";
 
   return (
-    <div className="page-stack">
+    <div className="page-stack acervo-lista">
       <div className="work-orders-actions">
         <Select aria-label="Tipo de registro" value={sourceTable} onChange={(event) => props.onSource(event.target.value)}>
           {sources.map((source) => (
