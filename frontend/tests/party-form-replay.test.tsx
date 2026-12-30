@@ -6,7 +6,8 @@ import { elements, installMiniDom, propsOf, type MiniDomElement } from "./helper
 process.env.VITE_USE_MOCKS = "false";
 process.env.VITE_API_BASE_URL = "/api/v1";
 const dom = installMiniDom();
-const { act } = await import("react");
+const React = await import("react");
+const { act } = React;
 const { createRoot } = await import("react-dom/client");
 const { PartyFormModal } = await import("../src/modules/registry/parties/components/PartyFormModal");
 
@@ -33,7 +34,12 @@ test("T-FPARTESB-CHAVE-TELA: perde a resposta, repete a chave e gera outra na no
   };
   async function open(key: string) {
     await act(async () => {
-      root.render(<PartyFormModal key={key} context={{ tenantId: "org-exemplo" }} onClose={() => {}} onSaved={() => saved++} />);
+      root.render(React.createElement(PartyFormModal, {
+        key,
+        context: { tenantId: "org-exemplo" },
+        onClose: () => {},
+        onSaved: () => { saved += 1; },
+      }));
     });
     for (const [element, value] of [
       [find((el) => el.getAttribute("id") === "party-name"), "Pessoa de teste"],
