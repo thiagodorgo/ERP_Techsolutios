@@ -403,6 +403,62 @@ void main() {
     expect(loaded.items.single.isWithdrawn, isFalse);
   });
 
+  test('banco 31 de verdade ganha a retirada sem perder relatório nem gasto', () async {
+    // O esquema é o que a versão 31 publicada cria, tirado dela em execução.
+    final schema = File('test/fixtures/banco_aparelho_v31.sql')
+        .readAsStringSync()
+        .split(RegExp(r';\r?\n(?:\r?\n|$)'))
+        .where((sql) => sql.trim().isNotEmpty);
+    // O segundo caso é o aparelho de teste que já tinha uma das colunas na 31.
+    for (final partial in [false, true]) {
+      final db = AppDatabase(
+        NativeDatabase.memory(
+          setup: (raw) {
+            for (final sql in schema) {
+              raw.execute(sql);
+            }
+            if (partial) {
+              raw.execute(
+                'ALTER TABLE expense_items ADD COLUMN withdrawn_at INTEGER',
+              );
+            }
+            raw.execute(
+              "INSERT INTO expense_reports (local_id, server_id, tenant_id, employee_id, title, policy_version, status, review_reason, status_checked_at) "
+              "VALUES ('PC-1', '$_server', '$_tenant', 'u-1', 'Viagem', 'v1', 'returned', 'Valor errado', 1767117900000)",
+            );
+            raw.execute(
+              "INSERT INTO expense_items (local_id, server_id, tenant_id, report_local_id, category_id, amount, city, vendor_name, date) "
+              "VALUES ('IT-1', 'srv-item', '$_tenant', 'PC-1', 'meal', 50.0, 'Campinas', 'Restaurante', 1767117900000)",
+            );
+            raw.execute('PRAGMA user_version = 31');
+          },
+        ),
+      );
+      final store = DriftExpenseLocalStore(db);
+      final report = (await store.loadReports()).single;
+      expect(
+        (report.serverId, report.status, report.reviewReason),
+        (_server, ExpenseReportStatus.returned, 'Valor errado'),
+      );
+      final item = report.items.single;
+      expect((item.serverId, item.amount), ('srv-item', 50.0));
+      expect(item.isWithdrawn, isFalse);
+
+      await store.saveReports([
+        report.copyWith(
+          items: [
+            item.copyWith(withdrawnAt: _checked, withdrawalReason: 'Errado'),
+          ],
+        ),
+      ]);
+      final again = (await store.loadReports()).single.items.single;
+      expect((again.isWithdrawn, again.withdrawalReason), (true, 'Errado'));
+      final version = await db.customSelect('PRAGMA user_version').getSingle();
+      expect(version.read<int>('user_version'), 32);
+      await db.close();
+    }
+  });
+
   double total(_Scene s) =>
       const ExpenseTotalsCalculator().calculate(s.report).total;
 
@@ -594,6 +650,8 @@ void main() {
     expect(find.text('Adicionar item'), findsOneWidget);
     expect(find.text('Corrigir e reenviar'), findsOneWidget);
     expect(find.text('Alimentação · Restaurante'), findsOneWidget);
+    expect(find.text('A receber'), findsOneWidget);
+    expect(find.textContaining('A receber R'), findsNothing);
 
     await tester.tap(find.text('Retirar gasto'));
     await tester.pumpAndSettle();
@@ -604,6 +662,20 @@ void main() {
     await tester.tap(confirm);
     await tester.pumpAndSettle();
     expect(find.text('Sem itens'), findsOneWidget);
+    expect(find.text('Sem diferença'), findsOneWidget);
+    expect(find.text('Adicionar item'), findsOneWidget);
+    expect(
+      tester
+          .widget<OutlinedButton>(
+            find.ancestor(
+              of: find.text('Corrigir e reenviar'),
+              matching: find.bySubtype<OutlinedButton>(),
+            ),
+          )
+          .onPressed,
+      isNull,
+    );
+    expect(find.text('Adicione um gasto para poder reenviar.'), findsOneWidget);
     expect(find.text('Retirados, fora do total'), findsOneWidget);
     expect(find.textContaining('Valor digitado errado'), findsOneWidget);
     expect(find.text('Retirar gasto'), findsNothing);

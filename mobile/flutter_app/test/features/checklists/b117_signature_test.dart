@@ -451,7 +451,7 @@ void main() {
     final revision = await migrated
         .customSelect('PRAGMA user_version')
         .getSingle();
-    expect(revision.read<int>('user_version'), 31);
+    expect(revision.read<int>('user_version'), 32);
     final draft = LocalFormDraft(
       migrated,
       _session,

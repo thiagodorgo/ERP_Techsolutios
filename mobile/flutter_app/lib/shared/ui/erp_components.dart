@@ -416,7 +416,13 @@ class ExpenseReportCard extends StatelessWidget {
         leading: const Icon(Icons.receipt_long_outlined),
         title: Text(report.title),
         subtitle: Text(
-          'Total ${formatCurrency(totals.total)} · ${settlementLabel(totals)}',
+          [
+            'Total ${formatCurrency(totals.total)}',
+            if (totals.kind == ExpenseSettlementKind.zero)
+              settlementLabel(totals)
+            else
+              '${settlementLabel(totals)} ${formatCurrency(totals.difference)}',
+          ].join(' · '),
         ),
         trailing: OperationalStatusChip(
           label: report.status.label,
@@ -468,13 +474,12 @@ String formatCurrency(double value) {
   return 'R\$ ${value.toStringAsFixed(2).replaceAll('.', ',')}';
 }
 
+/// Só o rótulo: quem o usa mostra o valor ao lado.
 String settlementLabel(ExpenseTotals totals) {
   return switch (totals.kind) {
-    ExpenseSettlementKind.receivable =>
-      'A receber ${formatCurrency(totals.difference)}',
-    ExpenseSettlementKind.refundable =>
-      'A devolver ${formatCurrency(totals.difference)}',
-    ExpenseSettlementKind.zero => 'Sem diferenca',
+    ExpenseSettlementKind.receivable => 'A receber',
+    ExpenseSettlementKind.refundable => 'A devolver',
+    ExpenseSettlementKind.zero => 'Sem diferença',
   };
 }
 

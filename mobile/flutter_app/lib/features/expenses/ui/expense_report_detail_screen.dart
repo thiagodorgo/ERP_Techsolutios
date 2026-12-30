@@ -75,13 +75,6 @@ class ExpenseReportDetailScreen extends ConsumerWidget {
                     title: 'Sem itens',
                     message:
                         'Adicione uma despesa para calcular totais e política.',
-                    action: report.status.isEditable
-                        ? FilledButton(
-                            onPressed: () =>
-                                context.go('/expenses/$reportId/items/new'),
-                            child: const Text('Adicionar item'),
-                          )
-                        : null,
                   ),
                 for (final item in report.activeItems)
                   _ExpenseItemCard(
@@ -107,9 +100,19 @@ class ExpenseReportDetailScreen extends ConsumerWidget {
                     icon: const Icon(Icons.add),
                     label: const Text('Adicionar item'),
                   ),
+                  if (report.activeItems.isEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      report.status == ExpenseReportStatus.returned
+                          ? 'Adicione um gasto para poder reenviar.'
+                          : 'Adicione um gasto para poder enviar.',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
                   const SizedBox(height: 8),
                   OutlinedButton.icon(
-                    onPressed: canSubmit
+                    onPressed: canSubmit && report.activeItems.isNotEmpty
                         ? () => context.go('/expenses/$reportId/submit')
                         : null,
                     icon: const Icon(Icons.send_outlined),

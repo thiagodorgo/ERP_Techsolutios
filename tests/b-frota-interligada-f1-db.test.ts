@@ -720,6 +720,7 @@ if (!databaseUrl) {
     ]);
     const chief = await seedActor("Avaliador", [
       "expense_report:read", "expense_report:approve_manager", "expense_report:approve_finance", "expense_report:return", ...FROTA, ...FINANCEIRO,
+      "damages:update", "screen:fleet.damages", "maintenance_orders:update", "screen:fleet.maintenance",
     ]);
     await concederOrganizacao(admin, tenantId, chief.userId);
     const { data: created } = await json(201, call(author, "/expense-reports", "POST", {

@@ -19,7 +19,7 @@ class AppDatabase extends GeneratedDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 31;
+  int get schemaVersion => 32;
 
   @override
   Iterable<TableInfo<Table, dynamic>> get allTables => const [];
@@ -397,26 +397,48 @@ class AppDatabase extends GeneratedDatabase {
           () => m.database.customStatement(_kLocalFormDrafts),
         );
       }
-      // Relatório de despesas: motivo e hora da última situação lida no servidor, e o gasto retirado.
+      // Situação do relatório de despesas lida no servidor: motivo e hora da última leitura.
       if (from < 31) {
         await m.database.transaction(() async {
-          for (final (table, name, type) in const [
-            ('expense_reports', 'review_reason', 'TEXT'),
-            ('expense_reports', 'status_checked_at', 'INTEGER'),
-            ('expense_items', 'withdrawn_at', 'INTEGER'),
-            ('expense_items', 'withdrawal_reason', 'TEXT'),
+          final columns = {
+            for (final row
+                in await m.database
+                    .customSelect('PRAGMA table_info(expense_reports)')
+                    .get())
+              row.read<String>('name'),
+          };
+          // PRAGMA de tabela ausente devolve vazio: sem tabela, nada a completar.
+          if (columns.isEmpty) return;
+          for (final (name, type) in const [
+            ('review_reason', 'TEXT'),
+            ('status_checked_at', 'INTEGER'),
           ]) {
-            final columns = {
-              for (final row
-                  in await m.database
-                      .customSelect('PRAGMA table_info($table)')
-                      .get())
-                row.read<String>('name'),
-            };
-            // PRAGMA de tabela ausente devolve vazio: sem tabela, nada a completar.
-            if (columns.isEmpty || columns.contains(name)) continue;
+            if (columns.contains(name)) continue;
             await m.database.customStatement(
-              'ALTER TABLE $table ADD COLUMN $name $type',
+              'ALTER TABLE expense_reports ADD COLUMN $name $type',
+            );
+          }
+        });
+      }
+      // Gasto retirado do relatório devolvido: a hora e o motivo, sem apagar a linha.
+      if (from < 32) {
+        await m.database.transaction(() async {
+          final columns = {
+            for (final row
+                in await m.database
+                    .customSelect('PRAGMA table_info(expense_items)')
+                    .get())
+              row.read<String>('name'),
+          };
+          // PRAGMA de tabela ausente devolve vazio: sem tabela, nada a completar.
+          if (columns.isEmpty) return;
+          for (final (name, type) in const [
+            ('withdrawn_at', 'INTEGER'),
+            ('withdrawal_reason', 'TEXT'),
+          ]) {
+            if (columns.contains(name)) continue;
+            await m.database.customStatement(
+              'ALTER TABLE expense_items ADD COLUMN $name $type',
             );
           }
         });
