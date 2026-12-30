@@ -315,6 +315,30 @@ test("notificações: Abrir, Marcar como lida, Arquivar e Cancelar ficam no deta
   await soLe.fechar();
 });
 
+test("Central: a situação na linha usa o selo compacto das listas", async () => {
+  const cancelada = agendada("s-3", "Agendada cancelada", "cancelled", "fine");
+  const tela = await montar("central", {
+    responder: (url) => url.startsWith("/api/v1/notifications/scheduled/central")
+      ? { data: [...agendadas, cancelada] }
+      : dados(url),
+  });
+  try {
+    for (const [titulo, situacao] of [
+      ["Agendada pendente", "Pendente"],
+      ["Agendada disparada", "Disparada"],
+      ["Agendada cancelada", "Cancelada"],
+    ]) {
+      const linha = tela.row(titulo);
+      assert.ok(linha, `a lista deve conter "${titulo}"`);
+      const selos = elements(linha, (el) => (el.getAttribute("class") ?? "").split(" ").includes("pat-pill"));
+      assert.deepEqual(selos.map((selo) => selo.textContent), [situacao], titulo);
+      assert.ok(selos[0]?.getAttribute("class")?.split(" ").includes("pat-pill--sm"), `selo compacto: ${titulo}`);
+    }
+  } finally {
+    await tela.fechar();
+  }
+});
+
 test("central: Excluir só no detalhe da pendente, com confirmação; cadastrar segue a permissão", async () => {
   const tela = await montar("central");
   assert.equal(tela.botao("Cadastrar notificação") !== undefined, true);

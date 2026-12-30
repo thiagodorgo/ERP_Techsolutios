@@ -11,7 +11,7 @@ const { attachAuthenticatedActor } = await import("../src/modules/auth/middlewar
 const { signAccessToken } = await import("../src/modules/auth/services/jwt.service.js");
 const { AccountSecurityService } = await import("../src/modules/auth/services/account-security.service.js");
 const { EmailAccountSecurityDelivery } = await import("../src/modules/auth/services/email-account-security-delivery.js");
-const { createLogger } = await import("../src/infra/logging/logger.js");
+const { createHttpLogger, createLogger } = await import("../src/infra/logging/logger.js");
 const { CoreSaasError } = await import("../src/modules/core-saas/types/core-saas.types.js");
 const { createPlatformRouter } = await import("../src/modules/platform/platform.routes.js");
 const TENANT = "10000000-0000-4000-8000-000000000001";
@@ -45,6 +45,7 @@ async function fixture(fail = false) {
   } };
   const app = express();
   app.use(express.json());
+  app.use(createHttpLogger({}, { level: "info", destination }));
   app.use("/api/v1/platform", attachAuthenticatedActor(), createPlatformRouter(core as never, undefined, undefined, undefined, async () => security));
   const server = await new Promise<ReturnType<typeof app.listen>>((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
   const token = await signAccessToken({ user_id: ACTOR, tenant_id: "platform", email: "platform@example.test", roles: ["platform_admin"] });
@@ -91,6 +92,7 @@ test("falha de envio: 503 não é armazenado e log real não contém segredos", 
     assert.equal(response.status, 503);
     assert.equal(response.headers.get("cache-control"), "no-store");
     assert.match(h.logs(), /email_delivery_failed/);
+    assert.match(h.logs(), /"method":"POST".*"path":"[^"]+\/invite"/, "a chamada também deve passar pelo logger HTTP");
     noSecrets(h.logs(), h.messages);
   } finally { await h.close(); }
 });

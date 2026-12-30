@@ -107,6 +107,7 @@ if (!url) {
     const service = new BranchService(new CountingRepository(role!.client), async () => attachmentService);
     const actor = { tenantId: ORGS[0], userId: ids.users[0], roles: ["legacy_release_operator"], permissions: [] } as never;
     const own = await service.getLogoDownloadByYard(actor, ids.yards[0]!);
+    assert.deepEqual(calls, [[actor.tenantId, ids.yards[0]]], "o controle positivo passa pelo leitor com o tenant do ator");
     assert.deepEqual(await bodyBytes(own.body), ids.bytes[0]);
     for (const index of [1, 2]) {
       const before = calls.length;

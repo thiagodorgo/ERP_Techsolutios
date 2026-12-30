@@ -277,7 +277,9 @@ if (!connectionString) {
     await limparCadastro();
     await cadastrar(org, "2099-12-31T00:00:00.000Z");
     const ctx = await semear({ org, phone: null, street: null });
-    const [telefone, rua] = ["(81) 91234-5678", "Rua das Acácias Sentinela"];
+    const numeroLocal = "91234-5678";
+    const telefone = `(81) ${numeroLocal}`;
+    const rua = "Rua das Acácias Sentinela";
     for (const [caminho, corpo] of [
       ["recipient", { recipient_phone: telefone, recipient_street: rua, release_date_informed: "2026-01-02" }],
       ["transport", { transport_mode: "THIRD_PARTY", carrier_plate: PLACA }],
@@ -291,10 +293,10 @@ if (!connectionString) {
     const eventos = await admin.$queryRaw`SELECT payload FROM custody_events WHERE process_id = ${ctx.processId}::uuid`;
     const outbox = await admin.impoundOutboxEvent.findMany({ where: { process_id: ctx.processId } });
     assert.ok(outbox.length > 0);
-    // UUID e resumo SHA-256 são aleatórios e podem conter "91234" por acaso; saem do texto antes da busca.
     const registro = JSON.stringify([auditoria, eventos, outbox])
       .replace(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|\b[0-9a-f]{64}\b/gi, "<id>");
-    for (const sentinela of [PLACA, telefone, "91234", rua, "2026-01-02", "Quem Retira"]) {
+    const telefones = [telefone, telefone.replace(/\D/g, ""), numeroLocal, numeroLocal.replace("-", "")];
+    for (const sentinela of [PLACA, ...telefones, rua, "2026-01-02", "Quem Retira"]) {
       assert.equal(registro.includes(sentinela), false, sentinela);
     }
   });

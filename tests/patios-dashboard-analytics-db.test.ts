@@ -281,7 +281,12 @@ async function teardown(client: BootstrapClient, tenantId: string): Promise<void
       await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = '${tenantId}'::uuid`);
       await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
     });
-    await client.tenant.deleteMany({ where: { id: tenantId } });
+    await client.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM tenants WHERE id = ${tenantId}::uuid FOR UPDATE`;
+      await tx.auditLog.deleteMany({ where: { tenant_id: tenantId } });
+      await tx.user.deleteMany({ where: { tenant_id: tenantId } });
+      await tx.tenant.deleteMany({ where: { id: tenantId } });
+    });
   } finally {
     await client.$disconnect();
   }
@@ -554,15 +559,14 @@ if (!connectionString) {
     const a = await seedTenant(client, `vx-export-${uniq()}`);
     try {
       const ids = await seedVolta848Fixture(client, a);
-      await client.user.create({
+      const exportUserId = (await client.user.create({
         data: {
-          id: "00000000-0000-4000-8000-000000000001",
           tenant_id: a.tenantId,
           name: "Export Actor",
           email: `export-${uniq()}@example.test`,
           status: "active",
         },
-      });
+      })).id;
       const cases = [
         { rows: [yardScopeRow(a.yardIds[0])], permissions: ["impound:read", "reports:export"], expected: ids.y1 },
         { rows: [branchScopeRow(a.branchIds[0])], permissions: ["impound:read", "reports:export"], expected: ids.y1 },
@@ -578,7 +582,7 @@ if (!connectionString) {
         );
         const service = await scopedPatiosDashboard(dashboard, item.rows);
         for (const format of ["csv", "xlsx"] as const) {
-          const file = await service.exportStatistics(actorFor(a, item.permissions), {
+          const file = await service.exportStatistics({ ...actorFor(a, item.permissions), userId: exportUserId }, {
             period: { startDate: "2026-11-01", endDate: "2026-11-30" },
             format,
           });
@@ -592,8 +596,6 @@ if (!connectionString) {
           }
         }
       }
-      await client.auditLog.deleteMany({ where: { tenant_id: a.tenantId } });
-      await client.user.deleteMany({ where: { id: "00000000-0000-4000-8000-000000000001" } });
     } finally {
       await teardown(client, a.tenantId);
     }
@@ -927,8 +929,6 @@ if (!connectionString) {
         }
       }
 
-      await client.auditLog.deleteMany({ where: { tenant_id: a.tenantId } });
-      await client.user.deleteMany({ where: { id: exportUserId } });
     } finally {
       await role.drop();
       await teardown(client, a.tenantId);

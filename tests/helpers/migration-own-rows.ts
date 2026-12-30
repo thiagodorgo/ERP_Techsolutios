@@ -84,9 +84,10 @@ export async function reapplyOwnRows(
             }>
           ).map((row) => ({ kind: row.kind, id: row.id, roleId: row.role_id, permissionKey: row.permission_key }));
 
-        // Papel apagado por outra suíte no meio da medição quebraria a chave estrangeira das concessões: a escrita em `roles`
-        // espera esta transação. LOCK não abre o instantâneo do REPEATABLE READ, então a fotografia nasce depois da trava.
-        await tx.$executeRawUnsafe(`LOCK TABLE roles IN SHARE MODE`);
+        // A fotografia nasce depois da trava. Outra suíte pode atualizar a permissão ou criar a mesma concessão
+        // sem escrever em roles; nesse caso só travar roles não impede o 40001 do ON CONFLICT do replay.
+        // A ordem é a do provisionamento do catálogo. O modo já permite as escritas deste próprio ensaio.
+        await tx.$executeRaw`LOCK TABLE permissions, roles, role_permissions IN SHARE ROW EXCLUSIVE MODE`;
         for (const statement of input.arrange ?? []) await tx.$executeRawUnsafe(statement);
 
         const before = await read();

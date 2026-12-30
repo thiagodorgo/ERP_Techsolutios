@@ -216,7 +216,9 @@ if (!connectionString) {
     const paths = fieldPaths(response.body).filter((field) => /amount|price|total|currency|value|daily|debt|balance|billing|(?:^|\W)valor/i.test(field));
     // `declaredVehicleValue` é o valor declarado do veículo (cadastro), não cobrança.
     assert.deepEqual(paths.filter((field) => !field.endsWith("declaredVehicleValue")), [], `${label}: nenhum campo de valor`);
-    for (const price of [REMOVAL_PRICE, DAILY_PRICE]) assert.ok(!response.text.includes(price), `${label}: ${price} não aparece`);
+    // Um instante JSON como "2026-12-30T12:08:41.870Z" pode conter o texto do preço.
+    const withoutTimestamps = response.text.replace(/"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z"/g, '""');
+    for (const price of [REMOVAL_PRICE, DAILY_PRICE]) assert.ok(!withoutTimestamps.includes(price), `${label}: ${price} não aparece`);
   }
 
   test("preparo: papel sem superusuário e sem bypass, app no modo prisma, e os cinco perfis com a chave de abrir no estado que o deploy deixa", { timeout: CASE_TIMEOUT_MS }, async () => {
