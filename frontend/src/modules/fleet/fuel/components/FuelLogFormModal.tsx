@@ -642,7 +642,7 @@ export function FuelLogFormModal({
             helper="Opcional: nome/rede do posto."
           />
 
-          <label className="ui-field" style={{ gridColumn: "span 3" }}>
+          <label className="ui-field" style={fullWidth}>
             <span>Observações</span>
             <textarea
               id={FIELD_ID.notes}

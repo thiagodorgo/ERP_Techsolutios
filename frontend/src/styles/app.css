@@ -577,6 +577,29 @@ button.fleet-cost-bars__row:focus-visible { background: var(--surface-panel-mute
   min-width: 0;
 }
 
+.fleet-purchase-order-properties {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-12) var(--space-16);
+}
+
+.fleet-purchase-order-properties .pat-ab-detail-field {
+  display: grid;
+  gap: var(--space-4);
+}
+
+@media (max-width: 1024px) {
+  .fleet-purchase-order-properties {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .fleet-purchase-order-properties {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .fleet-purchase-items {
   width: 100%;
   border-collapse: collapse;

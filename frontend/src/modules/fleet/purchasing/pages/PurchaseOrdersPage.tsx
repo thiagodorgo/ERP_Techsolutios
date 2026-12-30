@@ -65,7 +65,7 @@ export function PurchaseOrdersContent({ items, permissions, busyId, onAction, ex
   return <DenseTable rows={items} keyForRow={(order) => order.id} columns={columns} sort={sort} onSort={onSort ?? (() => undefined)} onRowClick={(order) => onToggle?.(order.id)} expandedKey={expandedId} renderDetail={(listed) => {
     const order = detail?.id === listed.id ? detail : listed;
     return <div className="pat-ab-detail-content">
-    <div className="form-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 145px), 1fr))" }}>
+    <div className="fleet-purchase-order-properties">
       <DetailProp label="Fornecedor">{order.supplierName ?? "—"}</DetailProp>
       <DetailProp label="Pátio">{order.yardName ?? "—"}</DetailProp>
       <DetailProp label="Quem pediu">{order.requesterName ?? "—"}</DetailProp>
