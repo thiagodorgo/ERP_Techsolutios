@@ -48,8 +48,9 @@ antigo ainda estiver gravando depois do congelamento ou se faltar uma das duas p
 
 - Os dados reais, o extrato real e os exemplares aprovados dos impressos.
 - Os dois ensaios com esses dados. Nenhum foi feito ainda.
-- Quem é o responsável técnico que confirma a reabertura do sistema antigo. O ensaio já testa as duas voltas; na volta
-  de verdade, sem esse registro, o ato é recusado.
+- Quem é o responsável técnico que confirma a reabertura do sistema antigo. Na volta de verdade, sem esse
+  registro, o ato é recusado.
+- A volta depois de abrir ainda para na conferência do dinheiro. Esse conserto é da equipe e vem antes da virada.
 - A virada em si e os cinco dias úteis de acompanhamento.
 - A aplicação na produção. As ferramentas deste roteiro recusam produção e banco de outra máquina.
 
@@ -65,7 +66,7 @@ Nada disto está ligado. É uma proposta e espera o seu aceite.
 6. **Carga.** Entra pela importação que já existe, com o ERP fechado para escrita e nenhum envio para fora.
 7. **Conferência.** Quantidades e dinheiro lado a lado. Diferença sem o seu aceite por escrito segura a abertura.
 8. **Seu segundo "pode".** Depois do voto da junta, a equipe abre no horário marcado e testa o básico com você.
-9. **Se algo der errado.** Antes de abrir, volta-se ao sistema antigo. Depois de abrir, a volta exige os carimbos da Plataforma, do gestor do grupo e, com dinheiro, do Financeiro.
+9. **Se algo der errado.** Antes de abrir, volta-se ao sistema antigo. Depois de abrir, a volta exige os carimbos da Plataforma, do gestor do grupo e, com dinheiro, do Financeiro. **Hoje essa segunda volta ainda não chega ao fim, porque falta reler parte do dinheiro. Sem esse conserto, não se abre.**
 10. **Depois.** A liberação é retirada no mesmo dia, e os cinco dias de acompanhamento são medidos numa cópia, nunca na produção.
 
 Os comandos exatos estão em [README.md](../../scripts/legacy-import/README.md), na parte "Ferramentas do ensaio, da conferência e do acompanhamento".
