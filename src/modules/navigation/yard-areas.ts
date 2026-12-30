@@ -867,6 +867,13 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "notas-fiscais", class: "SEPARA", owner: null,
+    reach: ["fiscal_documents:read"],
+    evidence: "tests/b-leg-m07-03-cte-db.test.ts",
+  }, [
+    "GET /impound-processes/:processId/cte",
+  ]),
+  ...area({
+    area: "notas-fiscais", class: "SEPARA", owner: null,
     reach: ["fiscal_documents:read", "fiscal_documents:issue", "screen:patios:processo:nfse"],
     evidence: "tests/n9-notamao2-db.test.ts",
   }, [
@@ -889,6 +896,12 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: "tests/n9-f19-emissao-db.test.ts",
   }, [
     "GET /impound-processes/:processId/charges/:chargeId/nfse/eligibility",
+  ]),
+  ...area({
+    area: "regras-fiscais", class: "DA_ORGANIZACAO", owner: null,
+    reach: ["fiscal_config:manage"], evidence: null,
+  }, [
+    "POST /fiscal/cte-sequences",
   ]),
   ...area({
     area: "regras-fiscais", class: "SEPARA", owner: null,

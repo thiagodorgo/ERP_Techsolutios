@@ -145,8 +145,6 @@ export function EnviarLoteModal({ resend, event, dispatch, auctioneerName, busy,
               <li>Um link para confirmar que recebeu</li>
               {resend ? <li>Os links do envio anterior deixam de valer</li> : null}
             </ul>
-          </div>
-          <div className="leiloes-envio__quadro">
             <strong>Quem mais recebe</strong>
             <ul>
               <li>Uma cópia vai para quem pode enviar os lotes desta filial</li>

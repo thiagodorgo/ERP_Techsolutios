@@ -24,6 +24,7 @@ import { ExitDocumentsPanel } from "../components/ExitDocumentsPanel";
 import { EvaluationSheet } from "../components/EvaluationSheet";
 import { ManualNotesPanel } from "../../../finance/fiscal-documents/components/ManualNotesPanel";
 import { canListFiscalDocuments } from "../../../finance/fiscal-documents/fiscal-documents.labels";
+import { CteProcessPanel } from "../../../finance/fiscal-documents/components/CteProcessPanel";
 import { NfseProcessPanel, NfseReleaseTrigger } from "../../../finance/fiscal-documents/components/NfseProcessPanel";
 import { LiquidacaoPanel } from "../../settlement/components/LiquidacaoPanel";
 import { NotificationsDossierSection } from "../../notifications/components/NotificationDispatchPanel";
@@ -340,6 +341,7 @@ function ProcessoDossiePageContent() {
       ) : (
         <VehicleLookupSummary key={JSON.stringify([context.tenantId, process.id])} context={context} processId={process.id} />
       ),
+      cte: <CteProcessPanel processId={process.id} yardId={process.yardId} />,
       identity: (
         <>
           <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} spotUnread={spotUnread} vehicleTypeName={vehicleType?.name ?? null} canOpenServiceOrder={canOpenServiceOrder} removalParties={removalPartyNames(process, parties)} />

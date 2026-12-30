@@ -22,6 +22,7 @@ import { todayBusinessDate } from "../subscription-billing/economic-groups/membe
 import { canActivateMunicipalClassification, canWriteFiscalClassification, canWriteMunicipalEvidence, FiscalChargeLinkService } from "./fiscal-charge-link.js";
 import { MemoryFiscalLinkStore } from "./fiscal-charge-link-memory.js";
 import { PrismaFiscalLinkStore } from "./fiscal-charge-link-prisma.js";
+import { PrismaCteSequenceRepository } from "./fiscal-sequence.repository.js";
 import type { NfseIssuerContext } from "./nfse-issuer.port.js";
 
 type Raw = Record<string, unknown>;
@@ -176,10 +177,22 @@ export class FiscalService {
     accessScopes?: UserAccessScopeReader,
     private readonly yardBranches?: YardBranchReader,
     private readonly chargeLinks?: FiscalChargeLinkService,
+    private readonly cteSequences?: Pick<PrismaCteSequenceRepository, "initialize">,
   ) {
     // Só o repositório em memória (sem banco nem concessões) nasce com o leitor explícito de organização inteira,
     // na convenção da F02; o Prisma de produção recebe os leitores reais em buildPrismaFiscalService.
     this.accessScopes = accessScopes ?? (repository instanceof InMemoryFiscalRepository ? memoryOrganizationScopes : undefined);
+  }
+
+  async initializeCteSequence(actor: FiscalActor, body: unknown) {
+    if (!actor.permissions.includes("fiscal_config:manage")) {
+      throw new FiscalError(403, "FORBIDDEN", "fiscal_config_forbidden", "É necessária permissão para gerir a configuração fiscal.");
+    }
+    if (!this.cteSequences) {
+      await this.orgAuthorizer.assertOrganizationWide(actor);
+      throw new FiscalError(503, "FISCAL_SEQUENCE_UNAVAILABLE", "cte_sequence_unavailable", "A numeração de CT-e está indisponível.");
+    }
+    return this.cteSequences.initialize(actor, body, (tx) => this.orgAuthorizer.assertOrganizationWide(actor, tx));
   }
 
   list(actor: FiscalActor) {
@@ -468,6 +481,7 @@ export function buildPrismaFiscalService(client: PrismaClient): FiscalService {
     scopeReader,
     new RlsYardBranchReader(client),
     new FiscalChargeLinkService(new PrismaFiscalLinkStore(client), systemFiscalClock),
+    new PrismaCteSequenceRepository(client),
   );
 }
 

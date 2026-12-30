@@ -10191,6 +10191,47 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .rp-janela [aria-invalid="true"] { border-color: var(--border-critical); }
 .rp-janela__rodape { position: sticky; bottom: 0; display: flex; justify-content: flex-end; gap: var(--space-8); padding-top: var(--space-8); background: var(--surface-panel); }
 .rp-janela__rodape .ui-button { min-height: 44px; }
+
+.cte-process-panel { min-width: 0; }
+.cte-process-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin-bottom: var(--space-8);
+  color: var(--tela-texto-2);
+  font-size: var(--text-sm);
+}
+.cte-process-toolbar .ui-input { width: auto; }
+.cte-process-properties {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-8) var(--space-16);
+}
+.cte-process-properties .pat-ab-detail-field,
+.cte-cancel-summary .pat-ab-detail-field {
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.cte-process-properties .pat-ab-detail-label,
+.cte-cancel-summary .pat-ab-detail-label {
+  text-transform: none;
+  letter-spacing: normal;
+}
+.cte-process-access-key { grid-column: 1 / -1; }
+.ui-button.cte-cancel-action {
+  color: var(--color-status-danger);
+  border-color: var(--color-status-danger);
+}
+.ui-field > .cte-cancel-help {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-8);
+  color: var(--tela-texto-2);
+  font-weight: 400;
+}
+@media (max-width: 560px) {
+  .cte-process-properties { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 1100px) { .rp-cartoes--4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 720px) { .rp-cartoes, .rp-janela__campos { grid-template-columns: minmax(0, 1fr); } }
 

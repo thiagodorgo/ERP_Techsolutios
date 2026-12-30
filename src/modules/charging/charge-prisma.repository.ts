@@ -23,7 +23,7 @@ import { PrismaYardRepository } from "../yard/yard-prisma.repository.js";
 import { resolveTariff, type TariffResolver } from "../tariffs/tariff-resolution.js";
 import { assertSettlementBeforeAuctionList } from "./charge.settlement-cutoff.js";
 import { buildAccrualParams, computeDuePeriods, effectiveAsOf, summarizeAccrual, type AccrualSuspension, type DuePeriod } from "./charge.accrual.js";
-import { centsToMoney, moneyToCents, toMoneyString } from "./charge.validators.js";
+import { centsToMoney, moneyToCents, moneyToExactCents, toMoneyString } from "./charge.validators.js";
 import { applyItemTerms, capBaseFor } from "./charge.item-terms.js";
 import { assertChargeProcessInScopeInTx, chargeProcessNotFoundError } from "./charge.process-access.js";
 import { assertFiscalRitoInTx } from "../fiscal/fiscal-reversal.guard.js";
@@ -34,6 +34,7 @@ import { readLegacyAuctionFacts, readLegacyChargeBasisTx, readLegacyRemovalState
 import { validateEntryComposition } from "./charge.entry.js";
 import {
   assertSystemDailyReversalText,
+  assertTransportDiscountWithinNet,
   buildChargeEventPayload,
   buildSettlementEventPayload,
   buildSettlementReversalEventPayload,
@@ -381,7 +382,15 @@ export class PrismaChargeRepository implements ChargeRepository {
       throw new ChargeError(404, "CHARGE_PROCESS_NOT_FOUND", "process_not_found", "Custody process was not found.");
     }
     if (input.scopeActor) await assertChargeProcessInScopeInTx(this.client as Prisma.TransactionClient, input.scopeActor, locked); // recorte-patio-03r tx-manual
-    if (input.kind === "ADJUSTMENT" && moneyToCents(input.totalAmount) !== 0) await assertFiscalRitoInTx(this.client, input.tenantId, input.processId); // D7_MANUAL_NEGATIVE_ADJUSTMENT
+    if (input.kind === "ADJUSTMENT") {
+      const amountCents = moneyToExactCents(input.totalAmount);
+      if (amountCents !== 0n) await assertFiscalRitoInTx(this.client, input.tenantId, input.processId); // D7_MANUAL_NEGATIVE_ADJUSTMENT
+      if (amountCents < 0n) {
+        // A leitura e o append compartilham a trava do processo.
+        const lines = await this.listCharges(input);
+        assertTransportDiscountWithinNet(input, lines);
+      }
+    }
     // REMOVAL: pré-checa sob o lock (evita o 23505 do partial-unique poluir a tx do append).
     if (input.kind === "REMOVAL") {
       const clash = await this.client.$queryRaw<Array<{ reversed: boolean }>>`
@@ -1631,7 +1640,7 @@ function mapCharge(record: ChargeRecord): ProcessCharge {
     description: record.description ?? undefined,
     quantity: toMoneyString(Number(record.quantity)),
     unitAmount: toMoneyString(Number(record.unit_amount)),
-    totalAmount: toMoneyString(Number(record.total_amount)),
+    totalAmount: record.total_amount.toFixed(2),
     currency: record.currency,
     tariffId: record.tariff_id ?? undefined,
     serviceCatalogId: record.service_catalog_id ?? undefined,

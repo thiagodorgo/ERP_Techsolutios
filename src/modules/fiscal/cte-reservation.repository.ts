@@ -6,6 +6,7 @@ import { PrismaCteTransportRouteRepository } from "./cte-transport-route.reposit
 import { resolveLatestCteTransportRoute } from "./cte-transport-route.js";
 import { FiscalDocumentError } from "./fiscal-document.types.js";
 import { buildRecipientFromRole } from "./fiscal-document.validators.js";
+import { CTE_DISPATCH_LEASE_MS, type CteDispatchClaim, type CteDispatchRepository } from "./cte-dispatch.jobs.js";
 import { reserveCteNumberInTx, type CteSequenceKey } from "./fiscal-sequence.repository.js";
 
 type ReservationIdentity = {
@@ -69,7 +70,7 @@ export async function readSettledCteLedgerInTx(
   };
 }
 
-export class PrismaCteReservationRepository {
+export class PrismaCteReservationRepository implements CteDispatchRepository {
   constructor(private readonly client: PrismaClient) {}
 
   // The emission composition supplies eligibility, scope and approved evidence inside this transaction.
@@ -147,6 +148,76 @@ export class PrismaCteReservationRepository {
       throw failure(409, "cte_reservation_conflict", "Já existe documento fiscal ativo no processo ou no encargo.");
     });
   }
+
+  claimPending(tenantId: string, now: Date, leaseUntil: Date): Promise<CteDispatchClaim | null> {
+    return this.claimDispatch(tenantId, now, leaseUntil, false);
+  }
+
+  claimStalled(tenantId: string, now: Date, leaseUntil: Date): Promise<CteDispatchClaim | null> {
+    return this.claimDispatch(tenantId, now, leaseUntil, true);
+  }
+
+  private claimDispatch(tenantId: string, now: Date, leaseUntil: Date, stalled: boolean) {
+    const reclaimable = { OR: [{ dispatch_lease_until: null }, { dispatch_lease_until: { lte: now } }] };
+    const condition: Prisma.FiscalCteDocumentWhereInput = stalled
+      ? { status: { in: ["PROCESSING", "UNKNOWN"] }, dispatch_state: { in: ["SENT", "UNKNOWN"] }, ...reclaimable }
+      : { status: "DRAFT", OR: [{ dispatch_state: "PENDING" }, { dispatch_state: "LEASED", ...reclaimable }] };
+
+    return withTenantRls(this.client, tenantId, async (tx) => {
+      const candidate = await tx.fiscalCteDocument.findFirst({
+        where: { tenant_id: tenantId, ...condition },
+        orderBy: [{ updated_at: "asc" }, { id: "asc" }],
+        select: { id: true, process_id: true, dispatch_generation: true },
+      });
+      if (!candidate) return null;
+      const generation = candidate.dispatch_generation + 1;
+      const { count } = await tx.fiscalCteDocument.updateMany({
+        where: { tenant_id: tenantId, id: candidate.id, dispatch_generation: candidate.dispatch_generation, ...condition },
+        data: {
+          dispatch_generation: generation, dispatch_lease_until: leaseUntil, updated_at: now,
+          ...(stalled ? {} : { dispatch_state: "LEASED" }),
+        },
+      });
+      if (count === 0) return null;
+      return { tenantId, processId: candidate.process_id, documentId: candidate.id, generation };
+    }, { isolationLevel: "ReadCommitted" });
+  }
+
+  markSent(claim: CteDispatchClaim): Promise<boolean> {
+    return this.updateDispatch(claim, ["LEASED", "SENT", "UNKNOWN"], {
+      status: "PROCESSING", dispatch_state: "SENT", dispatch_lease_until: new Date(Date.now() + CTE_DISPATCH_LEASE_MS),
+    });
+  }
+
+  markUnknown(claim: CteDispatchClaim): Promise<boolean> {
+    return this.updateDispatch(claim, ["SENT", "UNKNOWN"], { status: "UNKNOWN", dispatch_state: "UNKNOWN" });
+  }
+
+  markAccepted(claim: CteDispatchClaim, externalId: string): Promise<boolean> {
+    return this.updateDispatch(claim, ["SENT", "UNKNOWN"], {
+      status: "PROCESSING", dispatch_state: "DONE", dispatch_lease_until: null, external_id: externalId,
+    });
+  }
+
+  async markRejected(claim: CteDispatchClaim, failureCode: string): Promise<boolean> {
+    const result = await this.recordDefinitiveRejection({ ...claim, failureCode });
+    return result.rejected;
+  }
+
+  private async updateDispatch(
+    claim: CteDispatchClaim, states: string[], data: Prisma.FiscalCteDocumentUpdateManyMutationInput,
+  ): Promise<boolean> {
+    const { tenantId, processId, documentId, generation } = claim;
+    const { count } = await withTenantRls(this.client, tenantId, (tx) => tx.fiscalCteDocument.updateMany({
+      where: {
+        tenant_id: tenantId, process_id: processId, id: documentId, dispatch_generation: generation,
+        status: { in: ["DRAFT", "PROCESSING", "UNKNOWN"] }, dispatch_state: { in: states },
+      },
+      data: { ...data, updated_at: new Date() },
+    }));
+    return count === 1;
+  }
+
 
   recordDefinitiveRejection(input: {
     tenantId: string;

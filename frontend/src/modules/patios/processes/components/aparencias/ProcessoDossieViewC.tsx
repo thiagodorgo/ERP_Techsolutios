@@ -173,6 +173,7 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
       </div>
 
       {sections.vehicleLookup}
+      {sections.cte}
       <div className="page-stack dossie-sections">
         <Card
           title="Seções da ficha"
