@@ -24,6 +24,19 @@ import {
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 const INTERNAL_SESSION_FIELDS = ["credential_id", "credentialid", "process_id", "processid", "tenant_id", "tenantid", "hash", "failed_login_count", "locked_until"];
 
+test("T-R1-01: placa isolada e documento sem dígito não emitem sessão", async () => {
+  const { service, accessLog } = buildHarness();
+  await withApp(service, async baseUrl => {
+    const plateOnly = { plate: "AAA0A00", challengeId: "sintetico", solution: "0" };
+    const absent = await postRaw(baseUrl, "/portal/v1/owner/lookup", plateOnly);
+    const invalid = await postRaw(baseUrl, "/portal/v1/owner/lookup", { ...plateOnly, ownerDocument: "inválido" });
+    assert.equal(absent.status, 400);
+    assert.equal(invalid.status, 400);
+    assert.equal(absent.text, invalid.text);
+    assert.equal(accessLog.readForTests().length, 0);
+  });
+});
+
 function assertOpaqueSession(value: unknown): asserts value is string {
   assert.ok(typeof value === "string", "a sessão pública deve ser uma string opaca");
   const segments = value.split(".");
@@ -317,4 +330,23 @@ test("HIGH-1: InMemoryChallengeStore aplica cap FIFO + sweep de expirados (store
   issueChallenge(sweeping, 2, 120_000, Date.now()); // dispara evict → varre os 3 expirados
   assert.ok(sweeping.size() <= 3, `store deve respeitar o teto após sweep, tem ${sweeping.size()}`);
   assert.ok(sweeping.size() >= 1, "o desafio novo (vivo) permanece");
+});
+
+test("T-R1-06: corpo da intenção aceita só forma e chave de repetição", async () => {
+  const { OwnerPortalBadRequestError, parseOwnerPaymentAction } =
+    await import("../src/modules/owner-portal/owner-portal.validators.js");
+  for (const method of ["pix", "credit_card"] as const) {
+    const body = { method, client_action_id: " action-1 " };
+    assert.deepEqual(parseOwnerPaymentAction(body), { method, clientActionId: "action-1" });
+    for (const field of ["amount", "payerDocument", "tenant_id", "processId", "currency"]) {
+      assert.throws(() => parseOwnerPaymentAction({ ...body, [field]: "fixture" }), OwnerPortalBadRequestError);
+    }
+  }
+  for (const body of [
+    null, [], {}, { method: "pix" }, { method: "pix", client_action_id: 3 },
+    { method: "pix", client_action_id: " " }, { method: "pix", client_action_id: "a".repeat(121) },
+    { method: "unknown", client_action_id: "action-1" },
+  ]) {
+    assert.throws(() => parseOwnerPaymentAction(body), OwnerPortalBadRequestError);
+  }
 });

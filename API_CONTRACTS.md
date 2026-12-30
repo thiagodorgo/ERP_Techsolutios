@@ -131,6 +131,47 @@ Exige sessão da organização, papel `tenant_admin`, permissão `authority_cred
 e alcance de toda a organização. A resposta 201 da emissão inclui a chave de acesso uma única
 vez e usa `Cache-Control: no-store`. A listagem e o cancelamento devolvem apenas os dados de gestão.
 
+#### Pagamento no portal do proprietário (B-LEG-M03-07, contrato de integração)
+
+A publicação aguarda o aceite de B-O6R-10 no GitHub e a ordem do dono. As rotas compostas
+sob `/portal/v1/owner` só são montadas com `OWNER_PORTAL_PAYMENT_ENABLED=true` no servidor.
+Em produção, a partida também confere `OWNER_PORTAL_PAYMENT_PUBLICATION_ACCEPTANCE`.
+O valor é um registro JSON com bloco `B-O6R-10`, situação `approved`, identificador decimal positivo
+da execução em `githubRunId`, conclusão `success` em `githubConclusion` e o código da ordem do dono em
+`ownerDecision` (prefixo `D-`). A configuração é a fonte desse registro. A partida confere os campos
+localmente. Com aceite ausente ou inválido, o servidor registra somente o motivo e responde como rota
+inexistente, antes de resolver banco ou provedor.
+
+| Método e caminho | Entrada | Resposta |
+|---|---|---|
+| GET `/payment-projection` | Sessão de portal e data `asOf` em AAAA-MM-DD | Cotação vigente com `asOf`, `items`, `yardAmountLabel` e `methods`. Forma sem cotação tem valor `null`. Outra data recebe 422 enquanto a projeção datada aguarda a porta pública de cálculo. |
+| POST `/payment-intent` | Sessão de portal e somente `method` e `client_action_id` | Intenção pública. Repetição equivalente devolve a mesma intenção. A chave reutilizada com dados divergentes retorna 409. |
+| GET `/payment-intent` | Sessão de portal | Intenção pública vigente, com situação, validade e forma de pagamento. |
+| POST `/payment-intent/requery` | Sessão de portal e corpo vazio | Planejada. Aguarda a porta transacional de reconsulta e aplicação prevista em M25. |
+| POST `/payment-intent/checkout-handoff` | Sessão de portal e corpo vazio | 204 com identificador opaco no cabeçalho `X-Owner-Checkout-Passage`, e cookie individual de 60 segundos, `HttpOnly`, `Secure`, `SameSite=Strict`, restrito ao caminho de checkout. A passagem fica vinculada à sessão e à intenção de cartão. |
+| POST `/payment-intent/checkout` | Formulário da nova aba com `passage` e a mesma `session`, no corpo, e cookie da passagem | 303 de uso único e expiração do cookie. Sessão diferente ou passagem vencida ou usada recebe 404. |
+| POST `/qr-session` | Somente `code` opaco válido | Sessão restrita à leitura ou ao encaminhamento da mesma intenção, organização, processo e forma. Reabrir o mesmo QR válido retoma o pagamento. |
+
+A reconsulta pública exige a mesma unidade de aplicação e confirmação da cobrança. A rota só entrega confirmação após verificar a intenção aplicada no servidor.
+
+O portal usa uma aba separada para o checkout. A aba da consulta preserva a sessão em memória e faz até doze leituras da intenção quando a pessoa volta a acompanhá-la.
+
+A autorização da intenção usa o vínculo ativo do pagador no processo da sessão. A
+projeção separa, para cada forma cotada, o valor devido ao pátio, a taxa da plataforma,
+a tarifa daquela forma e o total fornecido pelo servidor. O portal exibe esses valores em
+centavos convertidos para moeda de apresentação, com a tarifa identificada pela forma
+selecionada. A confirmação depende de valor aplicado na intenção. `paidAmountLabel` e
+`paidAt` são incluídos somente quando há confirmação e a informação consta na origem.
+`paidAmountLabel` é o total pago pela pessoa, com a taxa e a tarifa. O valor do serviço continua
+em `yardAmountLabel`.
+A tarifa e a taxa seguem as fontes vigentes. Para cartão, o servidor precisa de
+região e número de parcelas verificados. Sem essas dimensões ou sem cotação válida, o
+portal apresenta a opção sem total disponível. A montagem padrão aguarda código Pix
+público no adaptador Stripe do pátio para oferecer novas intenções Pix. O material Pix
+recebido só aparece enquanto a intenção estiver apta para pagamento. O checkout retorna apenas sua
+disponibilidade no JSON. O endereço de pagamento viaja no redirecionamento 303.
+
+
 ### 2.1-bis Ingestão do Traccar — rota de SERVIÇO, **não é API de cliente** (B-TRC-01)
 
 **Contrato:** `traccar_position_ingest@2026-10-11.b-trc-01`. **App Express SEPARADO**

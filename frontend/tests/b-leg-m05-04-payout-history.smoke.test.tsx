@@ -210,7 +210,7 @@ test("o período do repasse antigo começa recolhido e abre pelo comando Filtrar
     assert.equal(filter.getAttribute("aria-controls"), dialog.getAttribute("id"));
     await view.click(filter);
     assert.equal(opened, 1);
-    assert.equal(elements(dialog, (item) => item.getAttribute("type") === "date").length, 2);
+    assert.equal(elements(dialog, (item) => propsOf(item).type === "date").length, 2);
   } finally {
     await view.close();
   }
