@@ -9,7 +9,7 @@ const M03_CENTS_COLUMNS: Readonly<Record<string, readonly string[]>> = { conta_c
 /** Contas a pagar e a receber no acervo privado do M04: o valor fica como veio da origem, em reais. */
 export const LEGACY_M04_BILLS_TABLE = "m04fin__contas";
 /** Lista fechada: só valor que a carga guardou célula a célula pode ser relido. */
-const REREADABLE_COLUMNS = { ...LEGACY_M10_MONEY_COLUMNS, ...M03_CENTS_COLUMNS, [LEGACY_M04_BILLS_TABLE]: ["ct_valor"] };
+const REREADABLE_COLUMNS: Readonly<Record<string, readonly string[]>> = { ...LEGACY_M10_MONEY_COLUMNS, ...M03_CENTS_COLUMNS, [LEGACY_M04_BILLS_TABLE]: ["ct_valor"] };
 
 type Report = Pick<LegacyReconciliationReport, "counts" | "money" | "fiscal" | "media" | "parity" | "geography">;
 type ParityCell = { readonly table: string; readonly column: string; readonly key: string | undefined };
