@@ -306,6 +306,48 @@ test("G1 · recusa de toda a devolução pelo provedor continua terminal", async
   assert.equal(results[0]?.status, "FAILED");
 });
 
+test("G1 · falha local após confirmação agenda reconsulta e preserva um lançamento", async () => {
+  const { dispatcher, port, store, results } = fixture(refund, true, 7);
+  let sends = 0;
+  let postedCents = 0;
+  port.getRefundStatus = async () => sends ? recovered : [];
+  port.getSplitStatus = async (id) => ({ chargeId: id, status: "paid", parts: [funding, credit] });
+  port.refundSplit = async () => { sends++; return recovered; };
+  const finish = store.finish;
+  let rollback = true;
+  store.finish = async (lease, command, result, now) => {
+    if (result.status === "SENT") {
+      if (rollback) {
+        rollback = false;
+        throw new Error("competência indisponível no fechamento");
+      }
+      postedCents += result.evidence.reduce((sum, part) => sum + part.amountCents, 0);
+    }
+    return finish(lease, command, result, now);
+  };
+  assert.equal(await dispatcher.dispatchOne("org"), "PENDING");
+  const [review] = results;
+  assert.equal(review?.status === "PENDING" && review.reason, "payout_dispatch_needs_review");
+  assert.deepEqual([sends, postedCents], [1, 0]);
+  assert.equal(await dispatcher.dispatchOne("org"), "SENT");
+  assert.equal(await dispatcher.dispatchOne("org"), "EMPTY");
+  assert.deepEqual([sends, postedCents], [1, 90]);
+});
+
+test("G1 · resposta perdida do COMMIT não reabre devolução contabilizada", async () => {
+  const { dispatcher, port, store, results } = fixture(refund, true);
+  port.getRefundStatus = async () => recovered;
+  const finish = store.finish;
+  store.finish = async (lease, command, result, now) => {
+    if (results.length) return false;
+    await finish(lease, command, result, now);
+    throw new Error("resposta do COMMIT perdida");
+  };
+  assert.equal(await dispatcher.dispatchOne("org"), "LEASE_LOST");
+  assert.equal(await dispatcher.dispatchOne("org"), "EMPTY");
+  assert.deepEqual(results.map(({ status }) => status), ["SENT"]);
+});
+
 test("G1 · recusa de uma parte e débito confirmado de outra exigem conferência", async () => {
   const { dispatcher, port } = fixture(refund, true, 7);
   const [yard, manager] = recovered;

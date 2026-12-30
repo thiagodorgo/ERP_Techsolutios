@@ -115,7 +115,21 @@ export class PayoutOutboxDispatcher {
       operationFingerprint: observation.operationFingerprint,
       retryAt: new Date(now.getTime() + (retryAfterMs ?? backoffMsForAttempt(lease.attempt))),
     };
-    return await this.deps.store.finish(lease, command, result, now) ? result.status : "LEASE_LOST";
+    try {
+      return await this.deps.store.finish(lease, command, result, now) ? result.status : "LEASE_LOST";
+    } catch (error) {
+      if (result.status !== "SENT") throw error;
+      // O provedor confirmou a operação. Se o COMMIT local falhou, apenas reagendamos a observação.
+      // Se o COMMIT aconteceu apesar do erro de resposta, a concessão já não permite alterar a saída.
+      const failedAt = clock();
+      const retry: PayoutDispatchResult = {
+        status: "PENDING",
+        reason: lease.attempt >= OUTBOX_MAX_ATTEMPTS ? PAYOUT_DISPATCH_NEEDS_REVIEW : "dispatch_completion_unavailable",
+        operationFingerprint: payoutSendMayHaveStarted(lease.operationFingerprint) ? undefined : PAYOUT_SEND_OUTCOME_UNKNOWN,
+        retryAt: new Date(failedAt.getTime() + backoffMsForAttempt(lease.attempt)),
+      };
+      return await this.deps.store.finish(lease, command, retry, failedAt) ? "PENDING" : "LEASE_LOST";
+    }
   }
 
   private async release(
