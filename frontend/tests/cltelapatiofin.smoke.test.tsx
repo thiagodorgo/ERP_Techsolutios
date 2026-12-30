@@ -78,6 +78,26 @@ const CALCULATIONS = [
   { id: "c2", payeeId: "u-1", amount: 100, status: "calculated", sourceType: "work_order", sourceId: "os-2", settledAt: AT, createdAt: AT },
 ];
 
+// Responde como o servidor: um pedido só, com o recorte da fila, os filtros e os totais por situação da fila inteira.
+const filaDoServidor: Reply = ({ url }) => {
+  const query = new URL(url, "http://local").searchParams;
+  const statuses = ["RELEASE_IN_PROGRESS", "RELEASED_FOR_REPAIR", ...(query.get("include_eligible") === "true" ? ["ACTIVE_CUSTODY"] : [])];
+  const fila = PROCESSES.filter((item) => query.get("release_queue") !== "true" || statuses.includes(item.status));
+  const data = fila.filter((item) => (!query.get("status") || item.status === query.get("status"))
+    && (!query.get("yard_id") || item.yardId === query.get("yard_id"))
+    && (!query.get("authority") || item.originAuthority === query.get("authority"))
+    && (!query.get("restriction_type") || item.restrictionAlerts.length > 0));
+  const contar = (rows: typeof fila, field: "yardId" | "originAuthority") =>
+    [...new Set(rows.map((item) => item[field]))].map((key) => ({ [field]: key, count: rows.filter((item) => item[field] === key).length }));
+  return {
+    data, pagination: { limit: 100, offset: 0, total: data.length },
+    ...(query.get("queue_totals") === "true" ? { queueTotals: statuses.map((status) => {
+      const rows = fila.filter((item) => item.status === status);
+      return { status, total: rows.length, withRestriction: rows.filter((item) => item.restrictionAlerts.length > 0).length, byYard: contar(rows, "yardId"), byAuthority: contar(rows, "originAuthority") };
+    }) } : {}),
+  };
+};
+
 type Cenario = { readonly tela: Tela; readonly permissions?: readonly string[]; readonly mode?: Mode; readonly main?: Reply; readonly write?: Reply; readonly url?: string };
 
 const ALL: Record<Tela, readonly string[]> = {
@@ -88,7 +108,7 @@ const ALL: Record<Tela, readonly string[]> = {
 };
 const DEFAULT: Record<Tela, Reply> = {
   perfis: () => ({ data: PROFILES, pagination: { limit: 100, offset: 0, total: PROFILES.length } }),
-  liberacoes: () => ({ data: PROCESSES, pagination: { limit: 100, offset: 0, total: PROCESSES.length } }),
+  liberacoes: filaDoServidor,
   painel: ({ url }) => ({ data: url.includes("startDate") ? { ...SUMMARY, statistics: statistics(url) } : SUMMARY }),
   remuneracoes: () => ({ data: PAYEES }),
 };
@@ -399,17 +419,17 @@ test("liberações: cabeçalho, detalhe com o dossiê, cartões, gráficos e ord
 });
 
 test("liberações: os cinco estados", async () => {
-  await cincoEstados("liberacoes", () => ({ data: [], pagination: { limit: 100, offset: 0, total: 0 } }), ["reports:export"], /AAA1A11|REM-i1/);
-  // B-LEG-M10-05 (05d) — a tela pede cada situação ao servidor; só a cortada leva o total dele. "Na fila" soma o
-  // total da cortada (900) com a lida inteira (1); o aviso fica só no cartão que o servidor não contou.
-  const cortada = await montar({ tela: "liberacoes", main: ({ url }) => {
-    const data = PROCESSES.filter((item) => url.includes(`status=${item.status}&`) && !url.includes("offset="));
-    return { data, pagination: { limit: 100, offset: 0, total: url.includes("status=RELEASE_IN_PROGRESS&") ? 900 : data.length } };
-  } });
-  assert.deepEqual(["Na fila", "Liberação em andamento", "Liberado para reparo"].map(cortada.cardValue), ["901", "900", "1"]);
-  assert.deepEqual(cortada.byClass("pat-kpi__hint").map((el) => el.textContent), ["restituições e reparos", "restituição definitiva", "saída para reparo", "nos primeiros 3"]);
-  assert.match(cortada.html(), /nos primeiros 3 de 901/);
-  await cortada.fechar();
+  await cincoEstados("liberacoes", () => ({ data: [], pagination: { limit: 100, offset: 0, total: 0 }, queueTotals: [] }), ["reports:export"], /AAA1A11|REM-i1/);
+  // A página traz 3 linhas de uma fila de 901: os cartões e a contagem são do servidor, não das linhas lidas.
+  const totais = (status: string, total: number) => ({ status, total, withRestriction: 0, byYard: [{ yardId: "y1", count: total }], byAuthority: [{ originAuthority: "Autoridade Municipal", count: total }] });
+  const longa = await montar({ tela: "liberacoes", main: (call) => ({
+    ...(filaDoServidor(call) as object), pagination: { limit: 100, offset: 0, total: 901 }, queueTotals: [totais("RELEASE_IN_PROGRESS", 900), totais("RELEASED_FOR_REPAIR", 1)],
+  }) });
+  assert.deepEqual(["Na fila", "Liberação em andamento", "Liberado para reparo", "Com restrição ativa"].map(longa.cardValue), ["901", "900", "1", "0"]);
+  assert.deepEqual(longa.byClass("pat-kpi__hint").map((el) => el.textContent), ["restituições e reparos", "restituição definitiva", "saída para reparo", "restrição registrada no processo"]);
+  assert.match(longa.html(), /901 registros/);
+  assert.doesNotMatch(longa.html(), /nos primeiros/);
+  await longa.fechar();
 });
 
 // =============================== Painel gerencial ===============================
