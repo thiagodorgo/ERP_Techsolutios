@@ -2479,7 +2479,7 @@ A tela canônica é `/finance/documentos-fiscais`; `/finance/invoices` redirecio
 
 | Método | Caminho | Permissão RBAC | Descrição |
 |---|---|---|---|
-| POST | `/fiscal/documents/:documentId/refresh` | `fiscal_documents:refresh` + escopo pessoal do pátio | Consulta o emissor novamente; `200`. |
+| POST | `/fiscal/documents/:documentId/refresh` | `fiscal_documents:refresh` + escopo pessoal do pátio | Consulta o emissor novamente e responde `200`. Para nota municipal em `CANCELLING`, a confirmação de emissão conserva o estado. Só a resposta explícita de cancelamento muda para `CANCELLED` e libera o encargo. |
 | POST | `/fiscal/documents/:documentId/cancel` | `fiscal_documents:cancel` + escopo pessoal do pátio | Solicita cancelamento com `{ client_action_id, reason }`. NFS-e retorna `202`. CT-e confirmado exige motivo de 15 a 255 caracteres e retorna `200` quando cancelado, `202` durante confirmação, `422` por estado, motivo ou recusa do emissor, `409` por conflito de chave ou intenção em aberto e `503` quando o emissor está fechado. O DTO do CT-e inclui `cancelledAt`, `cancelPending` e `replayed`. |
 | POST | `/fiscal/documents/:documentId/archive` | `fiscal_documents:archive_rejected` + escopo pessoal do pátio | Arquiva rejeitada com `{ client_action_id }`; `200`. |
 
@@ -2539,7 +2539,7 @@ Caminhos sob `/api/v1`. O processo precisa pertencer à organização autenticad
 | Método | Caminho | Permissão | Resposta |
 |---|---|---|---|
 | POST | `/impound-processes/:processId/manual-fiscal-documents` | fiscal_documents:issue + screen:patios:processo:nfse | 201 com a nota e replayed. |
-| GET | `/impound-processes/:processId/manual-fiscal-documents` | fiscal_documents:read | 200 com a lista do processo e a justificativa de cada lançamento em justification, inclusive das notas anuladas. |
+| GET | `/impound-processes/:processId/manual-fiscal-documents` | fiscal_documents:read | 200 com a lista do processo, justificativa em `justification`, observação em `notes` e motivo da anulação em `voidReason`. Observação e motivo são nulos quando ausentes. O retorno também inclui notas anuladas. |
 | POST | `/impound-processes/:processId/manual-fiscal-documents/:documentId/void` | fiscal_documents:issue + screen:patios:processo:nfse | 200 com a nota anulada e replayed. |
 | POST | `/impound-processes/:processId/manual-fiscal-documents/:documentId/files` | fiscal_documents:issue + screen:patios:processo:nfse | 201 com os dados públicos do arquivo. Envie um arquivo no campo `file` de um multipart. |
 | GET | `/impound-processes/:processId/manual-fiscal-documents/:documentId/files` | fiscal_documents:read | 200 com a lista de arquivos, inclusive de nota anulada. |

@@ -445,6 +445,8 @@ export class FiscalDocumentService {
       throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_INVALID_STATE", "refresh_invalid_state", "A confirmed fiscal document can only be refreshed to cancelled.");
     }
     if (document.status === "CANCELLING") {
+      // A confirmação descreve a nota. Só a confirmação explícita do cancelamento libera o encargo.
+      if (providerStatus.kind === "confirmed") return document;
       return applyFiscalCancellationStatus(document, providerStatus, now);
     }
     switch (providerStatus.kind) {

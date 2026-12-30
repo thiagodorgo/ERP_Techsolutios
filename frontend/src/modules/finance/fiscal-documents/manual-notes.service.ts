@@ -41,6 +41,8 @@ export function adaptManualNote(raw: unknown): ManualNote {
     voidedAt: optional(item.voidedAt),
     createdAt: text(item.createdAt),
     justification: optional(item.justification),
+    notes: optional(item.notes),
+    voidReason: optional(item.voidReason),
   };
 }
 
