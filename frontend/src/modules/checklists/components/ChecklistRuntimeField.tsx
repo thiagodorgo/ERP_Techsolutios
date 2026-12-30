@@ -64,6 +64,8 @@ export function ChecklistRuntimeField({
   readonly onReportDivergence: (componentId: string, observation: string, attachment: ChecklistAttachment) => Promise<void>;
   readonly onAcknowledgeRun: (message: string, observation?: string) => Promise<void>;
 }) {
+  if (yardExit && component.type === "comparison") return null;
+
   const title = `${component.label}${component.required ? " *" : ""}`;
 
   return (

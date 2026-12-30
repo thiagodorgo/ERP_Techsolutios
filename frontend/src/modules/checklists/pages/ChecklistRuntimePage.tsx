@@ -237,6 +237,7 @@ export function ChecklistRuntimePage() {
     return component.config.signatureRole === "responsible" && answer && typeof answer === "object" &&
       "status" in answer && answer.status === "refused";
   }) === true;
+  const observationRequired = yardProof?.state === "comparable" && yardProof.differences.length > 0;
   const changedExitAnswers = yardExit ? Object.entries(answers)
     .filter(([componentId, value]) => !Object.is(savedAnswers.current[componentId], value))
     .map(([componentId, value]) => ({ componentId, value: value ?? null, metadata: {} })) : [];
@@ -260,7 +261,19 @@ export function ChecklistRuntimePage() {
       const details = await updateChecklistRun(context, run.id, {
         answers: submitted,
       });
-      if (yardExit) savedAnswers.current = { ...answers };
+      if (yardExit && shownScope.current !== scope) return false;
+      if (yardExit && run.relatedEntityId) {
+        savedAnswers.current = { ...answers };
+        try {
+          const next = await getYardChecklistComparison(context, run.relatedEntityId);
+          if (shownScope.current !== scope) return false;
+          setYardProof(next.exitRunId === run.id && next.recipientVersion === yardProof?.recipientVersion &&
+            next.recipientPartyId === yardProof?.recipientPartyId ? next : null);
+        } catch {
+          if (shownScope.current !== scope) return false;
+          setYardProof(null);
+        }
+      }
       setRun(yardExit ? { ...run, ...details.run } : details.run);
       setAttachments(details.attachments);
       setMarkers(details.markers);
@@ -291,6 +304,10 @@ export function ChecklistRuntimePage() {
       return;
     }
 
+    if (yardExit && observationRequired && !exitObservation.trim()) {
+      setError("Explique o que mudou entre a entrada e a saída.");
+      return;
+    }
     setCompleting(true);
     setError(null);
     setMessage(null);
@@ -298,6 +315,7 @@ export function ChecklistRuntimePage() {
     try {
       if (!yardExit && !(await handleSave())) return;
       const details = await completeChecklistRun(context, run.id, yardExit ? { observation: exitObservation.trim() || undefined } : undefined);
+      if (yardExit && shownScope.current !== scope) return;
       setRun(yardExit ? { ...run, ...details.run } : details.run);
       setAttachments(details.attachments);
       setMarkers(details.markers);
@@ -349,6 +367,10 @@ export function ChecklistRuntimePage() {
   async function handleAcknowledgeRun(message: string, observation?: string) {
     if (!context || !run) return;
 
+    if (yardExit && observationRequired && !observation?.trim()) {
+      setError("Explique o que mudou entre a entrada e a saída.");
+      return;
+    }
     const witnesses = [firstWitness.trim(), secondWitness.trim()];
     if (yardExit && (!canAcknowledge || !pendingExitAcknowledgement || !recipientStamp ||
       (hasRefused && (!refusalReason.trim() || witnesses.some((name) => !name) || new Set(witnesses).size !== 2)))) {
@@ -359,7 +381,11 @@ export function ChecklistRuntimePage() {
       message,
       observation,
       ...(yardExit ? { metadata: { ...recipientStamp, ...(hasRefused ? { refused: true, refusalReason: refusalReason.trim(), witnesses } : {}) } } : {}),
-    }).catch((cause: unknown) => rethrowWriteFailure(cause));
+    }).catch((cause: unknown) => {
+      if (yardExit && shownScope.current !== scope) throw cause;
+      return rethrowWriteFailure(cause);
+    });
+    if (yardExit && shownScope.current !== scope) return;
     setRun(yardExit ? { ...run, ...details.run } : details.run);
     setAttachments(details.attachments);
     setMarkers(details.markers);
@@ -579,13 +605,20 @@ export function ChecklistRuntimePage() {
 
       </div>
 
+      {yardExit && !yardProof ? (
+        <StatePanel tone="error" title="Confirme a vistoria e quem retira o veículo" detail="Atualize a vistoria para consultar a versão vigente."
+          actions={<StatePanelAction label="Atualizar vistoria" onClick={() => setAttempt((current) => current + 1)} />} />
+      ) : null}
       {yardExit && yardProof && !lock && (pendingExitAcknowledgement ? canAcknowledge : canComplete) ? (
         <Card title={pendingExitAcknowledgement ? "Ciência de quem retira" : "Conclusão da vistoria de saída"}>
           <div className="page-stack">
             {yardProof.recipientName ? <p>Quem retira: {yardProof.recipientName}</p> : null}
+            {yardProof.state === "comparable" ? (
+              <p>Itens diferentes entre entrada e saída: {yardProof.differences.length}.</p>
+            ) : null}
             <label className="ui-field">
               <span>Observação sobre as diferenças</span>
-              <textarea className="ui-input" value={exitObservation} onChange={(event) => setExitObservation(event.target.value)} />
+              <textarea className="ui-input" required={observationRequired} value={exitObservation} onChange={(event) => setExitObservation(event.target.value)} />
             </label>
             {pendingExitAcknowledgement && hasRefused ? (
               <>
