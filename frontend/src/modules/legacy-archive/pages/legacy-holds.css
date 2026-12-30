@@ -43,7 +43,8 @@
   gap: var(--space-12);
 }
 
-.legacy-criteria-fields label {
+.legacy-criteria-fields label,
+.legacy-criteria-account {
   display: grid;
   gap: var(--space-4);
   min-width: 0;

@@ -187,3 +187,24 @@ export async function completeLegacyHold(
     ...context, method: "POST", body,
   });
 }
+
+export type LegacyYardLoadPreview = {
+  readonly tables: readonly { readonly sourceTable: string; readonly sourceCount: number; readonly holdCount: number }[];
+};
+export type LegacyYardLoad = {
+  readonly rowsRead: string;
+  readonly rowsWritten: string;
+  readonly rowsHeld: string;
+  /** Caminho da janela de completar cadastro; só vem para quem pode completar e quando ficou pendência. */
+  readonly completionPath?: string;
+};
+
+/** Confere (`dryRun`, sem gravar) ou puxa um pátio do sistema antigo. */
+export function runLegacyYardLoad(context: LegacyArchiveApiContext, yardCode: string, dryRun: true): Promise<LegacyYardLoadPreview>;
+export function runLegacyYardLoad(context: LegacyArchiveApiContext, yardCode: string, dryRun: false): Promise<LegacyYardLoad>;
+export async function runLegacyYardLoad(context: LegacyArchiveApiContext, yardCode: string, dryRun: boolean): Promise<LegacyYardLoadPreview | LegacyYardLoad> {
+  const payload = await apiRequest<{ data: LegacyYardLoadPreview | LegacyYardLoad }>("/legacy-import/run", {
+    ...context, method: "POST", body: { targetYardLegacyId: yardCode, dryRun },
+  });
+  return payload.data;
+}

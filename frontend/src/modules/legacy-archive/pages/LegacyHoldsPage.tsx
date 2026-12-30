@@ -11,6 +11,7 @@ import { usePermissions } from "../../../providers/PermissionProvider";
 import { ReactivationDialog } from "../components/ReactivationDialog";
 import { LegacyArchiveDetail } from "../components/LegacyArchiveDetail";
 import { LegacyCriteriaWindowModal, groupCompletableLegacyHolds } from "../components/LegacyCriteriaWindowModal";
+import { LegacyPullYardModal } from "../components/LegacyPullYardModal";
 import { LegacyHoldsTable, type LegacyHoldDecision } from "../components/LegacyHoldsTable";
 import { legacyHoldIssueLabel, legacyHoldReasonLabel, legacyHoldRefusal, legacyHoldSourceLabel } from "../legacy-archive.labels";
 import { getLegacyArchiveRecord, resolveLegacyImportIssue, type LegacyArchiveRecordLookup } from "../legacy-archive.service";
@@ -53,10 +54,12 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
   const roles = backendRoles ? resolveFrontendRoles(backendRoles) : session?.user.roles;
   const canResolveHolds = ["legacy_import:read", "legacy_import:read_holds", "legacy_import:hold_resolve"]
     .every((permission) => permissions.includes(permission));
-  const canCompleteHolds = canResolveHolds && (
+  // Puxar o pátio e completar cadastro pedem o mesmo papel e a mesma chave da rota da carga; o servidor decide de novo.
+  const canRunLoad = Boolean(
     (backendRoles?.includes("tenant_admin") && permissions.includes("legacy_import:run")) ||
-    (backendRoles?.includes("platform_admin") && permissions.includes("platform:legacy-import:run"))
+    (backendRoles?.includes("platform_admin") && permissions.includes("platform:legacy-import:run")),
   );
+  const canCompleteHolds = canResolveHolds && canRunLoad;
   const canReconcile = permissions.includes("payouts:reconcile") && !roles?.includes("Super Admin");
   const canResolve = (issue: LegacyImportIssue) =>
     canResolveHolds && (issue.issueCode !== "M05_E02" || canReconcile);
@@ -66,6 +69,8 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
   const canSeeAudit = permissions.includes("audit.read") || permissions.includes("audit:read");
   const inRouter = useInRouterContext();
   const [accountsOpen, setAccountsOpen] = useState(false);
+  const [pullOpen, setPullOpen] = useState(false);
+  const [, setLoadRound] = useState(0);
   const [filterOpen, setFilterOpen] = useState(false);
   const [activeIssueCode, setActiveIssueCode] = useState<string | null>(null);
   const [filter, setFilter] = useState<CardFilter | null>(null);
@@ -156,6 +161,20 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
     setCompletion({ issues: batch ? pending : [first], batch, owner: context });
   }, [completable, completionBatchId, context]);
 
+  // O filtro anterior esconderia as pendências da carga nova. A mesma carga retomada reabre a janela depois da releitura.
+  const onLoaded = (completionPath: string | undefined) => {
+    setActiveIssueCode(null);
+    setFilter(null);
+    setSource("all");
+    const sameBatch = completionBatchId !== undefined && completionPath?.endsWith("=" + completionBatchId) === true;
+    if (completionPath && !sameBatch) return;
+    void refresh().then(() => {
+      if (!sameBatch) return;
+      automaticWindow.current = undefined;
+      setLoadRound((round) => round + 1);
+    });
+  };
+
   return (
     <section className="page-stack legacy-holds-page" data-aparencia="A">
       <PageHeader kicker="ADMINISTRAÇÃO" title="Área de espera" subtitle="Confira as pendências da migração e complete os cadastros que podem entrar."
@@ -167,6 +186,7 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
               </button>
             ) : null}
             {canSeeAccounts ? <button type="button" className="pat-btn" onClick={() => setAccountsOpen(true)}>Contas antigas</button> : null}
+            {canRunLoad && inRouter ? <button type="button" className="pat-btn" onClick={() => setPullOpen(true)}>Puxar pátio</button> : null}
             {canCompleteBatch ? (
               <button type="button" className="pat-btn pat-btn--primary" onClick={() => setCompletion({ issues: completable, batch: true, owner: context })}>
                 Completar em lote
@@ -308,6 +328,10 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
             </div>
           </div>
         </Modal>
+      ) : null}
+
+      {pullOpen && canRunLoad ? (
+        <LegacyPullYardModal context={context} onClose={() => setPullOpen(false)} onLoaded={onLoaded} />
       ) : null}
 
       {accountsOpen && canSeeAccounts && session ? (

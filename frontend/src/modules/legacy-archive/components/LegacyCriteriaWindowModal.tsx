@@ -3,11 +3,11 @@ import { useEffect, useState, type FormEvent } from "react";
 import { DenseTable, type DenseColumn } from "../../../components/dense-list";
 import { Alert, Button, Modal, Skeleton } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
-import { listFinancialAccounts } from "../../finance/accounts/financial-accounts.service";
 import { listYardGroups } from "../../patios/yards/yards.service";
 import { legacyCriteriaLabel } from "../legacy-archive.labels";
 import { completeLegacyHold } from "../legacy-archive.service";
 import type { LegacyArchiveApiContext, LegacyImportIssue } from "../legacy-archive.types";
+import { FinancialAccountChoice } from "./FinancialAccountChoice";
 
 export function groupCompletableLegacyHolds(issues: readonly LegacyImportIssue[]) {
   const groups = new Map<string, LegacyImportIssue[]>();
@@ -28,14 +28,12 @@ export function groupCompletableLegacyHolds(issues: readonly LegacyImportIssue[]
 }
 
 type Option = { readonly id: string; readonly name: string };
-type Options = { readonly groups: readonly Option[]; readonly accounts: readonly Option[] };
 type EntryResult = { readonly ok: boolean; readonly message: string; readonly needsSharedConfirmation?: boolean };
 const userFieldsByReason: Readonly<Record<string, string>> = {
   name_missing: "name", email_invalid: "email", email_duplicated: "email",
   email_conflicts_with_current_user: "email", operational_scope_unresolved: "yardLegacyIds",
   permission_mapping_unresolved: "legacyProfileKey",
 };
-const emptyOptions: Options = { groups: [], accounts: [] };
 
 export function LegacyCriteriaWindowModal({ context, issues, batch, onClose, onSaved }: {
   readonly context: LegacyArchiveApiContext;
@@ -55,9 +53,8 @@ export function LegacyCriteriaWindowModal({ context, issues, batch, onClose, onS
   const [extraFields, setExtraFields] = useState<readonly string[]>([]);
   const fields = [...new Set([...initialFields, ...extraFields])];
   const needsGroups = fields.includes("yard_group_id");
-  const needsAccounts = fields.includes("financial_account_id");
-  const [options, setOptions] = useState<Options>(emptyOptions);
-  const [loading, setLoading] = useState(needsGroups || needsAccounts);
+  const [yardGroups, setYardGroups] = useState<readonly Option[]>([]);
+  const [loading, setLoading] = useState(needsGroups);
   const [optionError, setOptionError] = useState(false);
   const [optionsAttempt, setOptionsAttempt] = useState(0);
   const [picked, setPicked] = useState(new Set(group.map(({ id }) => id)));
@@ -66,7 +63,7 @@ export function LegacyCriteriaWindowModal({ context, issues, batch, onClose, onS
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!needsGroups && !needsAccounts) {
+    if (!needsGroups) {
       setLoading(false);
       setOptionError(false);
       return;
@@ -74,20 +71,15 @@ export function LegacyCriteriaWindowModal({ context, issues, batch, onClose, onS
     let active = true;
     setLoading(true);
     setOptionError(false);
-    Promise.all([
-      needsGroups ? listYardGroups(context) : Promise.resolve([]),
-      needsAccounts ? listFinancialAccounts(context) : Promise.resolve(null),
-    ]).then(([yardGroups, finance]) => {
-      if (!active) return;
-      if (finance && finance.source !== "api") throw new Error("account_list_unavailable");
-      setOptions({ groups: yardGroups.filter(({ active }) => active), accounts: finance?.items.filter(({ active }) => active) ?? [] });
+    listYardGroups(context).then((found) => {
+      if (active) setYardGroups(found.filter(({ active }) => active));
     }).catch(() => {
       if (active) setOptionError(true);
     }).finally(() => {
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [context, needsGroups, needsAccounts, optionsAttempt]);
+  }, [context, needsGroups, optionsAttempt]);
 
   const pending = group.filter(({ id }) => !results.get(id)?.ok);
   const selected = pending.filter(({ id }) => picked.has(id));
@@ -185,11 +177,14 @@ export function LegacyCriteriaWindowModal({ context, issues, batch, onClose, onS
           <div className="legacy-criteria-fields">
             {fields.map((field) => {
               const criteria = group[0]?.completion;
-              const choices = field === "yard_group_id" ? options.groups
-                : field === "financial_account_id" ? options.accounts
-                  : field === "legacyProfileKey" ? criteria?.profileOptions : null;
+              const choices = field === "yard_group_id" ? yardGroups
+                : field === "legacyProfileKey" ? criteria?.profileOptions : null;
               const setAnswer = (value: string) => setAnswers((current) => ({ ...current, [field]: value }));
               const yardOptions = field === "yardLegacyIds" ? criteria?.yardOptions : undefined;
+              if (field === "financial_account_id") {
+                return <FinancialAccountChoice key={field + groupIndex} context={context} label={legacyCriteriaLabel(field)}
+                  value={answers[field] ?? ""} disabled={busy} onChange={setAnswer} />;
+              }
               return (
                 <label key={field}>
                   {legacyCriteriaLabel(field)}
