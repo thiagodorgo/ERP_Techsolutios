@@ -1,5 +1,6 @@
 import { Search, AlertTriangle, ArrowDownRight, ArrowUpRight, Banknote, CheckCircle2, Clock, Play, Plus, SkipForward, Wallet } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 
 import { TrendChart } from "../../../../components/charts";
 import { DenseTable } from "../../../../components/dense-list";
@@ -594,7 +595,7 @@ export function FinanceiroViewA({
           <div className="pat-os-toolbar">
             <label className="pat-os-search" style={{ width: 360, maxWidth: "100%" }}>
               <Search size={14} aria-hidden="true" />
-              <span className="sr-only">Buscar nos títulos carregados</span>
+              <span className="sr-only">Filtrar os títulos carregados</span>
               <input
                 type="search"
                 name="busca-titulos"
@@ -1092,6 +1093,7 @@ export function EntriesTable({
   readonly onToggle: (key: string) => void;
   readonly renderDetail: (entry: FinancialEntry) => ReactNode;
 }) {
+  const narrow = useNarrowScreen();
   const columns: DenseColumn<FinancialEntry>[] = [
     { key: "date", header: "DATA", width: "11%", render: (e) => formatDueDate(saoPauloDay(e.occurredAt)) },
     {
@@ -1106,21 +1108,21 @@ export function EntriesTable({
         </>
       ),
     },
-    { key: "account", header: "CONTA", width: "16%", render: (e) => accountName(e.accountId) ?? <span className="pat-cell-muted">conta não listada</span> },
+    { key: "account", header: "CONTA", width: narrow ? "21%" : "16%", render: (e) => accountName(e.accountId) ?? <span className="pat-cell-muted">conta não listada</span> },
     { key: "method", header: "MEIO", width: "11%", render: (e) => paymentMethodLabel(e.paymentMethod) },
     {
       key: "amount",
       header: "VALOR",
-      width: "13%",
+      width: narrow ? "22%" : "13%",
       align: "right",
       tabular: true,
       render: (e) => <b style={{ color: e.direction === "in" ? "var(--tela-ok-marca)" : "var(--tela-perigo)" }}>{`${e.direction === "in" ? "+" : "−"}${formatBRL(e.amount)}`}</b>,
     },
-    { key: "conc", header: "CONCILIAÇÃO", width: "17%", render: (e) => reconciliationPill(e) },
+    { key: "conc", header: "CONCILIAÇÃO", width: narrow ? "23%" : "17%", render: (e) => reconciliationPill(e) },
   ];
   return (
     <DenseTable
-      columns={columns}
+      columns={narrow ? columns.filter(({ key }) => key !== "method") : columns}
       rows={rows}
       keyForRow={(e) => e.id}
       sort={null}

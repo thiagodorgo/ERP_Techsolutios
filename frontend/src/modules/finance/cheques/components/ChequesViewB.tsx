@@ -8,7 +8,7 @@ import { CHEQUE_STATUS_LABELS, CHEQUE_STATUS_TONES } from "../cheque-actions";
 import { formatMoney } from "../cheque-cash-impact";
 import { CHEQUE_STATUSES, type Cheque, type ChequeStatus } from "../cheques.types";
 import { EMPTY_FILTER, type ChequeListFilter } from "../useCheques";
-import { CountSkeleton, daysUntilDue, type ChequesViewModel } from "./cheques.shared";
+import { CountSkeleton, daysUntilDue, formatDay, type ChequesViewModel } from "./cheques.shared";
 import { ChequeListPanel, ChequesBlocking, ChequesHeader, ChequesStates } from "./ChequesViewA";
 
 // B-SAN3-24 (24a) — APARÊNCIA B "Visão analítica" (referência aprovada `screen-refs/cheques-3opcoes.reference.html`,
@@ -90,14 +90,18 @@ export function ChequesViewB(model: ChequesViewModel) {
   };
   const { pending: agenda } = model;
   const today = new Date();
-  const todayKey = saoPauloDay(today);
-  const days = Array.from({ length: 15 }, (_, index) => saoPauloDay(new Date(today.getTime() + (index - 2) * 86_400_000)));
+  const todayKey = saoPauloDay(today.toISOString());
+  const days = todayKey === null ? [] : Array.from({ length: 15 }, (_, index) => {
+    const day = new Date(`${todayKey}T00:00:00Z`);
+    day.setUTCDate(day.getUTCDate() + index - 2);
+    return day.toISOString().slice(0, 10);
+  });
   const directory = agenda?.items ?? [];
   const agendaPartial = agenda?.total != null && agenda.total > directory.length;
   const activeDay = dateFilter && "day" in dateFilter ? dateFilter.day : null;
   const activeDeadline = dateFilter && "deadline" in dateFilter ? dateFilter.deadline : null;
   const chosenLabel = activeDay
-    ? `Bom para ${activeDay.slice(8, 10)}/${activeDay.slice(5, 7)}`
+    ? `Bom para ${formatDay(activeDay)}`
     : DEADLINES.find(({ id }) => id === activeDeadline)?.label;
   const localRows = dateFilter && agenda ? directory.filter((cheque) =>
     (!filter.direction || cheque.direction === filter.direction) &&
@@ -227,7 +231,7 @@ export function ChequesViewB(model: ChequesViewModel) {
                   <div className="cheques-agenda__dias" role="group" aria-label="Cheques registrados por dia do bom para">
                     {days.map((day) => {
                       const count = agenda?.loading ? null : directory.filter((cheque) => cheque.dueDate === day).length;
-                      const label = `${day.slice(8, 10)}/${day.slice(5, 7)}`;
+                      const label = formatDay(day);
                       return (
                         <RowButton key={day} pressed={activeDay === day} label={`${label}: ${count ?? "carregando"} cheques — filtrar a lista`} onClick={() => chooseDate(activeDay === day ? null : { day })}>
                           <span>{day === todayKey ? "Hoje" : label}</span>

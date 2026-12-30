@@ -312,10 +312,10 @@ function FiscalSearch({ model }: { readonly model: FiscalDocumentsViewModel }) {
     const timer = window.setTimeout(() => sendRef.current(), 400);
     return () => window.clearTimeout(timer);
   }, [text]);
-  const label = model.searchesNames ? "Buscar por número ou nome" : "Buscar por número";
+  const label = model.searchesNames ? "Filtrar por número ou nome" : "Filtrar por número";
   return (
     <form
-      role="search"
+      aria-label="Filtrar documentos fiscais"
       onSubmit={(event) => {
         event.preventDefault();
         send();
@@ -456,7 +456,7 @@ const SORT_FIELD: Readonly<Record<string, string>> = { number: "number", issued:
 export function FiscalTable({ model, withProgress = false }: { readonly model: FiscalDocumentsViewModel; readonly withProgress?: boolean }) {
   const [openKey, setOpenKey] = useState<string | null>(null);
   // Janela estreita: só o que identifica a nota; o resto está no detalhe.
-  const narrow = useNarrowScreen("(max-width: 900px)");
+  const narrow = useNarrowScreen();
   const rows = model.list.data?.items ?? [];
   const toggle = (document: FiscalDocument) => {
     setOpenKey((current) => (current === document.id ? null : document.id));
