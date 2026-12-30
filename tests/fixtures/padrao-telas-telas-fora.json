@@ -56,21 +56,8 @@
       "vazio",
       "erro"
     ],
-    "/dashboard": [
-      "sem-acesso",
-      "vazio",
-      "erro",
-      "estado-antigo",
-      "componente-local"
-    ],
     "/cadastros/classificacoes-financeiras": [
       "estado-antigo",
-      "estilo-local"
-    ],
-    "/relatorios/entradas-saidas": [
-      "estilo-local"
-    ],
-    "/relatorios/remocoes": [
       "estilo-local"
     ],
     "/relatorios/estoque": [
@@ -85,117 +72,34 @@
     "/relatorios/autoridade-mensal": [
       "estilo-local"
     ],
-    "/relatorios/edital-notificacao": [
-      "estilo-local"
-    ],
-    "/patios/patios": [
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "lista-sem-detalhe",
-      "estilo-local"
-    ],
     "/patios/patios/:yardId": [
-      "estado-antigo",
-      "componente-local",
-      "estilo-local"
+      "estado-antigo"
     ],
     "/patios/processos": [
-      "erro",
-      "estado-antigo",
-      "estilo-local"
-    ],
-    "/patios/conferencia-vistorias": [
-      "estilo-local"
-    ],
-    "/patios/processos/qr/:code": [
-      "desatualizado"
+      "estado-antigo"
     ],
     "/patios/processos/:processId": [
-      "estado-antigo",
-      "componente-local",
-      "estilo-local"
+      "estado-antigo"
     ],
     "/patios/caixa": [
-      "estado-antigo",
-      "estilo-local"
-    ],
-    "/patios/pedidos": [
-      "estilo-local"
+      "estado-antigo"
     ],
     "/patios/notificacoes": [
-      "sem-acesso",
-      "vazio",
-      "erro",
-      "estado-antigo",
-      "componente-local",
-      "estilo-local"
+      "estado-antigo"
     ],
     "/patios/apresentacoes": [
-      "estado-antigo",
-      "estilo-local"
+      "estado-antigo"
     ],
     "/patios/leiloes": [
-      "acoes-na-linha",
-      "estilo-local"
-    ],
-    "/fleet/fuel": [
       "acoes-na-linha"
     ],
-    "/fleet/maintenance": [
-      "estado-antigo",
-      "acoes-na-linha",
-      "estilo-local"
-    ],
-    "/fleet/fines": [
-      "acoes-na-linha",
-      "estilo-local"
-    ],
-    "/fleet/insurance": [
-      "estilo-local"
-    ],
-    "/inventory": [
-      "estado-antigo",
-      "estilo-local"
-    ],
     "/inventory/:id": [
-      "estado-antigo",
-      "estilo-local"
-    ],
-    "/users": [
-      "sem-acesso",
-      "vazio",
-      "erro",
-      "estado-antigo",
-      "estilo-local"
-    ],
-    "/audit": [
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "estado-antigo",
-      "estilo-local"
-    ],
-    "/controle/usuarios/logs": [
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "estado-antigo",
-      "estilo-local"
-    ],
-    "/dispatch/console": [
-      "estilo-local"
+      "estado-antigo"
     ],
     "/finance": [
       "componente-local",
       "acoes-na-linha",
       "estilo-local"
-    ],
-    "/group": [
-      "kpi-popup"
     ],
     "/finance/cheques": [
       "vazio",
@@ -213,10 +117,6 @@
     "/operations/quotes": [
       "estilo-local"
     ],
-    "/administrator/settings": [
-      "estado-antigo",
-      "estilo-local"
-    ],
     "/administrator/subscription": [
       "sem-acesso",
       "desatualizado",
@@ -224,42 +124,10 @@
       "erro",
       "estado-antigo"
     ],
-    "/legacy-archive": [
-      "estado-antigo",
-      "componente-local"
-    ],
-    "/legacy-archive/access-log": [
-      "estado-antigo",
-      "componente-local"
-    ],
-    "/legacy-archive/media": [
-      "estado-antigo",
-      "componente-local"
-    ],
-    "/legacy-import/holds": [
-      "estado-antigo"
-    ],
-    "/legacy-import/batches/:batchId/reconciliation": [
-      "desatualizado"
-    ],
     "/work-orders": [
-      "estado-antigo",
-      "componente-local",
-      "estilo-local"
-    ],
-    "/work-orders/new": [
-      "header-ausente",
-      "header-proprio",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
-      "carregando",
       "estilo-local"
     ],
     "/work-orders/:workOrderId": [
-      "header-ausente",
-      "estado-antigo",
       "estilo-local"
     ],
     "/logistics": [
@@ -272,45 +140,21 @@
     ]
   },
   "estiloLocal": {
-    "/platform/tenants": 7,
-    "/platform/tenants/:tenantId": 9,
+    "/platform/tenants": 2,
+    "/platform/tenants/:tenantId": 4,
     "/platform/billing": 1,
     "/cadastros/classificacoes-financeiras": 4,
-    "/relatorios/entradas-saidas": 3,
-    "/relatorios/remocoes": 3,
-    "/relatorios/estoque": 8,
-    "/relatorios/faturamento": 9,
-    "/relatorios/financeiro": 8,
-    "/relatorios/autoridade-mensal": 8,
-    "/relatorios/edital-notificacao": 3,
-    "/patios/patios": 4,
-    "/patios/patios/:yardId": 224,
-    "/patios/processos": 5,
-    "/patios/conferencia-vistorias": 11,
-    "/patios/processos/:processId": 219,
-    "/patios/caixa": 5,
-    "/patios/pedidos": 3,
-    "/patios/notificacoes": 11,
-    "/patios/apresentacoes": 18,
-    "/patios/leiloes": 2,
-    "/fleet/maintenance": 23,
-    "/fleet/fines": 8,
-    "/fleet/insurance": 8,
-    "/inventory": 15,
-    "/inventory/:id": 11,
-    "/users": 36,
-    "/audit": 4,
-    "/controle/usuarios/logs": 4,
-    "/dispatch/console": 6,
-    "/finance": 11,
+    "/relatorios/estoque": 5,
+    "/relatorios/faturamento": 6,
+    "/relatorios/financeiro": 5,
+    "/relatorios/autoridade-mensal": 5,
+    "/finance": 4,
     "/finance/cheques": 3,
     "/finance/fechamento": 1,
-    "/finance/repasses": 8,
-    "/operations/quotes": 42,
-    "/administrator/settings": 8,
-    "/work-orders": 133,
-    "/work-orders/new": 16,
-    "/work-orders/:workOrderId": 131
+    "/finance/repasses": 5,
+    "/operations/quotes": 26,
+    "/work-orders": 21,
+    "/work-orders/:workOrderId": 21
   },
   "biblioteca": []
 }

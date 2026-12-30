@@ -1,7 +1,7 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
   "versao": 3,
-  "arquivosTotal": 1448,
+  "arquivosTotal": 1465,
   "cores": {
     "frontend/src/components/patterns/KpiStatCard.tsx": {
       "#334155": 1,
@@ -123,9 +123,6 @@
       "rgba(15,23,42,.5)": 1,
       "rgba(15,23,42,.25)": 1
     },
-    "frontend/src/modules/patios/presentations/components/RepairTermPrint.tsx": {
-      "rgba(15,23,42,.5)": 1
-    },
     "frontend/src/modules/patios/processes/components/DossiePrintDocument.tsx": {
       "#0f172a": 2,
       "#475569": 1
@@ -172,9 +169,6 @@
     },
     "frontend/src/modules/registry/branches/components/BranchLetterhead.tsx": {
       "#282828": 1
-    },
-    "frontend/src/modules/registry/branches/pages/FiliaisPage.tsx": {
-      "#771133": 1
     },
     "frontend/src/modules/registry/tags/components/TagFormModal.tsx": {
       "#3b82f6": 2
