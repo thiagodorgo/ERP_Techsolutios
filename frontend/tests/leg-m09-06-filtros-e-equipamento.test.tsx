@@ -668,8 +668,8 @@ const entryServer = (path: string, method: string) => {
   ]);
   return undefined;
 };
-async function opening(draft: Record<string, unknown>) {
-  const permissions = ["impound:create", ...PARTY];
+async function opening(draft: Record<string, unknown>, extra?: Options["extra"]) {
+  const permissions = ["impound:create", ...PARTY, ...(extra ? ["authority_credentials:manage"] : [])];
   // O rascunho entra antes de a janela montar; `mount` limpa o armazenamento.
   let written = false;
   const Page = () => {
@@ -680,7 +680,7 @@ async function opening(draft: Record<string, unknown>) {
     const [context] = React.useState({ tenantId: "org-1", permissions });
     return h(NovoProcessoModal, { context, userId: "u", onClose: () => {}, onCreated: () => {} } as never);
   };
-  const page = await mount(Page, { permissions, extra: entryServer });
+  const page = await mount(Page, { permissions, extra: (path, method, url) => extra?.(path, method, url) ?? entryServer(path, method) });
   const send = async () => {
     await page.submit();
     await page.submit();
@@ -714,6 +714,54 @@ test("M09-06 Novo processo: rascunho com guincheiro de outro pátio não o envia
   try { assert.deepEqual(await wrong.send(), [YARD_2, SUP, undefined]); } finally { await wrong.unmount(); }
   const right = await opening({ supplierId: SUP, towDriverId: DRV });
   try { assert.deepEqual(await right.send(), [YARD, SUP, DRV]); } finally { await right.unmount(); }
+});
+
+test("T-B01 — o submit de Novo processo envia uma vez os nove campos e preserva a chave ao repetir", async () => {
+  const credential = uuid(29);
+  const actionId = "m09-06-entrada-123456";
+  let count = 0;
+  const page = await opening({
+    actionId,
+    supplierId: SUP,
+    towDriverId: DRV,
+    uopId: UOP,
+    authorityCredentialId: credential,
+    removalCalledTime: "08:25",
+    removalArrivalTime: "08:52",
+    removalDistanceKm: "14,5",
+    removalOriginCity: "São Paulo",
+    removalDestinationCity: "Osasco",
+  }, (path, method) => {
+    if (path === "/authority-credentials") return json({ data: [{ id: credential, authorityName: "Órgão", authorityUnitName: "Unidade", username: "agente", status: "ACTIVE", accessStatus: "PASSWORD_SET" }] });
+    if (path === "/impound-processes" && method === "POST" && ++count === 1) return json({ error: { code: "unavailable" } }, 503);
+    return undefined;
+  });
+  const expected = {
+    supplier_id: SUP,
+    tow_driver_id: DRV,
+    uop_id: UOP,
+    authority_credential_id: credential,
+    removal_called_time: "08:25",
+    removal_arrival_time: "08:52",
+    removal_distance_km: "14.5",
+    removal_origin_city: "São Paulo",
+    removal_destination_city: "Osasco",
+    client_action_id: actionId,
+  };
+  const posted = () => page.calls.filter(({ method, url }) => method === "POST" && url.pathname === "/impound-processes");
+  const relevant = (body: Record<string, unknown> | undefined) => Object.fromEntries(
+    Object.keys(expected).map((key) => [key, body?.[key]]),
+  );
+  try {
+    await page.send();
+    assert.equal(posted().length, 1);
+    assert.deepEqual(relevant(posted()[0]?.body), expected);
+    await page.submit();
+    assert.equal(posted().length, 2);
+    assert.deepEqual(relevant(posted()[1]?.body), expected);
+  } finally {
+    await page.unmount();
+  }
 });
 
 const vehicleRow = (id: string, plate: string) => ({ id, plate, kind: "RAMPA", supplierId: "sup-1", yardId: "yard-1", isActive: true, brand: `Marca ${plate}`, model: "Modelo", trailerPlate: null, transporterPartyId: null, authorizedUntil: null, authorizationStatus: "NONE" });
