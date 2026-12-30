@@ -296,20 +296,36 @@ for (const attempt of [1, 8]) {
   });
 }
 
-test("G1 · recusa de toda a devolução fica aberta para revisão, sem reenvio e sem prender o saldo", async () => {
+test("G1 · recusa de toda a devolução encerra após duas consultas, sem reenvio e sem prender o saldo", async () => {
   const { dispatcher, port, results } = fixture(refund, true, 7);
-  port.getRefundStatus = async () => recovered.map(({ role, recipientRef, amountCents, holdReductionCents }) => ({
+  const refused: readonly RecoveryPart[] = recovered.map(({ role, recipientRef, amountCents, holdReductionCents }) => ({
     role, recipientRef, amountCents, holdReductionCents, status: "FAILED",
   }));
+  port.getRefundStatus = async () => refused;
+  const orphan = fixture(refund, true, 7);
+  orphan.port.getRefundStatus = async () => refused;
+  assert.equal(await orphan.dispatcher.dispatchOne("org"), "PENDING");
+  const claim = orphan.store.claim;
+  let reclaimed = true;
+  orphan.store.claim = async (...args) => {
+    const current = await claim(...args);
+    if (current) current.reclaimed = reclaimed;
+    return current;
+  };
+  assert.equal(await orphan.dispatcher.dispatchOne("org"), "PENDING");
+  reclaimed = false;
+  assert.equal(await orphan.dispatcher.dispatchOne("org"), "FAILED");
+  const interrupted = fixture(refund, true, 7);
+  for (const response of [refused, [], refused, [refused[0]!], refused, recovered]) {
+    interrupted.port.getRefundStatus = async () => response;
+    assert.equal(await interrupted.dispatcher.dispatchOne("org"), response === recovered ? "SENT" : "PENDING");
+  }
   let sends = 0;
   port.refundSplit = async () => { sends++; return recovered; };
   assert.equal(await dispatcher.dispatchOne("org"), "PENDING");
-  assert.equal(await dispatcher.dispatchOne("org"), "PENDING");
-  assert.deepEqual(results.map(({ status }) => status), ["PENDING", "PENDING"]);
-  assert.equal(results[0]?.status === "PENDING" && results[0].operationFingerprint, "outcome_unknown");
+  assert.equal(await dispatcher.dispatchOne("org"), "FAILED");
+  assert.deepEqual(results.map(({ status }) => status), ["PENDING", "FAILED"]);
   assert.equal(sends, 0);
-  port.getRefundStatus = async () => recovered;
-  assert.equal(await dispatcher.dispatchOne("org"), "SENT");
 });
 
 test("G1 · falha local após confirmação agenda reconsulta e preserva um lançamento", async () => {
