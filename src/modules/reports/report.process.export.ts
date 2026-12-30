@@ -1,6 +1,7 @@
+import { deriveBusinessDate } from "../../config/business-time.js";
 import { maskName } from "../parties/party.dto.js";
 import { buildTabularExport } from "./report.export.tabular.js";
-import type { ProcessMovementRow, RemovalRow } from "./report.process.types.js";
+import type { ProcessMovementRow, ProcessSheetFacts, RemovalRow } from "./report.process.types.js";
 import type { ReportExportFile, ReportExportFormat } from "./report.types.js";
 
 // B-LEG-M13-02 — colunas na ordem do velho. REMOVAL_HEADERS reusa as 5 primeiras colunas da
@@ -8,6 +9,10 @@ import type { ReportExportFile, ReportExportFormat } from "./report.types.js";
 // uma ocorrencia do par "DRV", "Proprietario" no vetor de cabecalhos da movimentacao.
 export const MOVEMENT_HEADERS = ["Placa", "Marca", "Modelo", "DRV", "Proprietário", "Status", "Pátio", "Entrada", "Saída"] as const;
 export const REMOVAL_HEADERS: readonly string[] = [...MOVEMENT_HEADERS.slice(0, 5), "Condutor/Responsável", "UOP", ...MOVEMENT_HEADERS.slice(6)];
+
+// B-LEG-M09-06 — planilha de Processos: as 14 colunas do sistema antigo, com os títulos e na ordem dele.
+export const PROCESS_SHEET_HEADERS = ["Placa", "Lacre", "Fabricante", "Modelo", "Docto.Remoção", "Tipo", "Fotos Entrada", "Fotos Saída", "Pátio", "Status", "N.Chassi", "Entrada", "Saída", "DF-e"] as const;
+const NO_TYPE = "Sem tipo informado";
 
 function dateCell(value: Date | null): string { return value ? value.toISOString().slice(0, 10) : ""; }
 
@@ -32,6 +37,26 @@ export function buildProcessMovementsExport(format: ReportExportFormat, rows: re
     dateCell(row.releasedAt),
   ]);
   return buildTabularExport(format, [...MOVEMENT_HEADERS], lines, movementTotal(rows), "process-movements");
+}
+
+/** Nenhuma coluna traz nome de pessoa. A nota só sai para quem lê documentos fiscais. As datas são o dia civil no Brasil. */
+export function buildProcessSheetExport(format: ReportExportFormat, rows: readonly ProcessMovementRow[], facts: ReadonlyMap<string, ProcessSheetFacts>, showFiscal: boolean): ReportExportFile {
+  const day = (value: Date | null) => value ? deriveBusinessDate(value) : "";
+  const quantities = new Map<string, number>();
+  const lines = rows.map((row) => {
+    const extra = facts.get(row.id);
+    const type = row.vehicleTypeName ?? NO_TYPE;
+    quantities.set(type, (quantities.get(type) ?? 0) + 1);
+    return [
+      row.plate ?? "", extra?.sealNumber ?? "", row.brand ?? "", row.model ?? "", row.drv ?? "", type,
+      String(extra?.entryPhotos ?? 0), String(extra?.exitPhotos ?? 0), row.yardName ?? "", row.statusLabel, extra?.chassis ?? "",
+      day(row.enteredAt), day(row.releasedAt), showFiscal ? (extra?.fiscalNumbers ?? []).join(", ") : "",
+    ];
+  });
+  const pad = (...cells: string[]) => [...cells, ...Array<string>(PROCESS_SHEET_HEADERS.length - cells.length).fill("")];
+  const byType = [...quantities].sort(([a, qa], [b, qb]) => qb - qa || a.localeCompare(b, "pt-BR"));
+  const summary = [pad("Totais por Tipo de Veículo", "Quant."), ...byType.map(([name, quantity]) => pad(name, String(quantity)))];
+  return buildTabularExport(format, PROCESS_SHEET_HEADERS, lines, pad("Total de Veículos", String(rows.length)), "processos", summary);
 }
 
 export function buildRemovalsExport(format: ReportExportFormat, rows: readonly RemovalRow[], personal: boolean): ReportExportFile {
