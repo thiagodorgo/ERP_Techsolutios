@@ -7131,6 +7131,7 @@ model AuthorityRemovalRequest {
   status        String              @default("OPEN") // OPEN | RECEIVED | DISPATCHED | CANCELLED (app-validado + CHECK)
   received_at   DateTime?           @db.Timestamptz(6) // B-LEG-M09-04b — timestamp do recebimento (estado RECEIVED)
   received_by   String?             @db.Uuid // B-LEG-M09-04b — ator que recebeu (FK composta users(tenant_id,id))
+  receive_client_action_id String?   @db.VarChar(128) // Chave opcional do aceite, separada do envio pela autoridade.
   yard_id       String?             @db.Uuid // B-LEG-M09-04b — pátio escolhido na abertura (E4-1); NULL = sem pátio
   session_ref   String? // ref OPACA da sessão (HMAC truncado; NUNCA a JWE crua)
   authority_arrival_confirmed_at DateTime? @db.Timestamptz(6) // B-LEG-M10-02a — chegada confirmada pela autoridade; separada da do motorista
