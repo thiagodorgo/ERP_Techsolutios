@@ -30,3 +30,17 @@ test("a publicação exige dois ensaios distintos e compatíveis do arquivo M09 
     { ...result, output: diagnostic(first, { ...second, executionRef: "dado-bruto" }) },
   ]) assert.deepEqual(runner.m09RehearsalReceipts(invalid), []);
 });
+
+test("A-05/A-11/J1-03: o log de falha do ensaio M09 não publica recibos brutos", () => {
+  const output = [
+    "not ok 1 - ensaio sintético",
+    diagnostic({ ...first, rawSource: "marcador-sintético-privado" }, { ...second, status: "blocked" }),
+    "# fail 1",
+  ].join("\n");
+  const failure = { file, ok: false, output };
+  const log = runner.formatPostgresFailure(failure);
+  assert.match(log, /postgres-suite-failure.*leg-m09-07-rehearsal-db/);
+  assert.doesNotMatch(log, /m09_rehearsal@1|rawSource|marcador-sintético-privado/);
+  assert.equal(runner.formatPostgresFailure({ ...failure, file: "tests/other-db.test.ts", output: "not ok 1" }),
+    "[postgres-suite-failure] tests/other-db.test.ts\nnot ok 1");
+});

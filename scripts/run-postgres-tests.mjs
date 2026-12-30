@@ -77,6 +77,13 @@ export function missingExecutedFiles(selected, results) {
   return selected.filter((file) => !executed.has(file));
 }
 
+export function formatPostgresFailure(failure) {
+  const detail = failure.file === m09RehearsalFile
+    ? "O ensaio M09 não produziu um par de recibos aprovados. Consulte o placar da suíte."
+    : failure.output;
+  return `[postgres-suite-failure] ${failure.file}\n${detail}`;
+}
+
 export async function runPostgresSuites(destination = "postgres", part = null) {
   if (!['postgres', 'postgres-serial'].includes(destination)) throw new Error(`destino inválido: ${destination}`);
   const concurrency = destination === "postgres-serial" ? 1 : Number(process.env.POSTGRES_TEST_CONCURRENCY ?? 4);
@@ -104,10 +111,7 @@ export async function runPostgresSuites(destination = "postgres", part = null) {
       const item = results[index];
       if (item.ok && item.file === m09RehearsalFile) {
         const receipts = m09RehearsalReceipts(item);
-        if (receipts.length === 0) {
-          item.ok = false;
-          item.output = "Recibos dos dois ensaios M09 ausentes ou incompatíveis.";
-        }
+        if (receipts.length === 0) item.ok = false;
         for (const receipt of receipts) console.log("# " + JSON.stringify(receipt));
       }
       console.log(`[postgres-suite] ${item.ok ? "ok" : "not ok"} ${item.file} ${item.summary ? JSON.stringify(item.summary) : item.error}`);
@@ -119,7 +123,7 @@ export async function runPostgresSuites(destination = "postgres", part = null) {
     ...results.filter(({ ok }) => !ok),
     ...missing.map((file) => ({ file, ok: false, output: "arquivo selecionado não foi executado" })),
   ];
-  for (const failure of failures) console.error(`[postgres-suite-failure] ${failure.file}\n${failure.output}`);
+  for (const failure of failures) console.error(formatPostgresFailure(failure));
   const totals = results.reduce(
     (sum, item) => {
       for (const key of ["tests", "pass", "fail", "skipped", "cancelled", "todo"]) sum[key] += item.summary?.[key] ?? 0;
