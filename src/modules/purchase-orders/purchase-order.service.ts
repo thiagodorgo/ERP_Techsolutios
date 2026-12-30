@@ -7,7 +7,7 @@ import type { ApprovalService } from "../work-orders/approval.service.js";
 import { ApprovalError, type ApprovalActorContext, type ApprovalAuditContext } from "../work-orders/approval.types.js";
 import { keepHiddenUnitValues, type HiddenValueRefusals } from "./purchase-hidden-value.js";
 import { InMemoryPurchaseOrderRepository, type PurchaseOrderRepository, type PurchaseOrderStore } from "./purchase-order.repository.js";
-import { PurchaseOrderError, purchaseOrderNotFound, purchaseOrderReferenceNotFound, type ListPurchaseOrdersResult, type PurchaseOrder, type PurchaseOrderActorContext, type PurchaseOrderReceipt, type PurchaseOrderStatus, type UpdatePurchaseOrderDraftInput } from "./purchase-order.types.js";
+import { PURCHASE_ORDER_PERMISSIONS, PurchaseOrderError, purchaseOrderNotFound, purchaseOrderReferenceNotFound, type ListPurchaseOrdersResult, type PurchaseOrder, type PurchaseOrderActorContext, type PurchaseOrderReceipt, type PurchaseOrderStatus, type UpdatePurchaseOrderDraftInput } from "./purchase-order.types.js";
 import { hasField, parseItems, parseItemsWithHiddenValue, parseLimit, parseOffset, parseOptionalNotes, parseOptionalStatus, parseOptionalUuid, parseReceivePurchaseOrderInput, parseRequiredUuid, parseTitle, readField } from "./purchase-order.validators.js";
 
 type RawRecord = Record<string, unknown>;
@@ -26,6 +26,7 @@ export class PurchaseOrderService {
       const result = await store.list({ tenantId: actor.tenantId, yardIds: scope.organizationWide ? undefined : [...scope.yardIds], status: parseOptionalStatus(query.status), supplierId: parseOptionalUuid(readField(query, "supplier_id", "supplierId"), "supplier_id") ?? undefined, limit: parseLimit(query.limit), offset: parseOffset(query.offset) });
       const items: PurchaseOrder[] = [];
       for (const order of result.items) items.push(await syncDecision(store, order));
+      if (!mayReadReceiptBalance(actor)) return { ...result, items };
       const balances = await store.readReceiptBalances(actor.tenantId, items.filter((order) => order.status === "received"));
       return { ...result, items: items.map((order) => order.status === "received" ? withReceiptBalances(order, balances) : order) };
     });
@@ -45,7 +46,7 @@ export class PurchaseOrderService {
       const order = await syncDecision(store, await findScoped(store, actor, scope, id));
       const details = await store.readDetails?.(order);
       const fullOrder = { ...order, ...details };
-      if (!["approved", "ordered", "received"].includes(order.status)) return fullOrder;
+      if (!mayReadReceiptBalance(actor) || !["approved", "ordered", "received"].includes(order.status)) return fullOrder;
       return withReceiptBalances(fullOrder, await store.readReceiptBalances(actor.tenantId, [order]));
     });
   }
@@ -123,6 +124,10 @@ export class PurchaseOrderService {
 }
 
 async function findScoped(store: PurchaseOrderStore, actor: PurchaseOrderActorContext, scope: EffectiveUserAccessScope, id: string) { const order = await store.findById(actor.tenantId, id); if (!order || !canAccessScopedResource(scope, { yardId: order.yard_id })) throw purchaseOrderNotFound(); return order; }
+/** O saldo a receber só vai para quem pode receber o pedido. */
+function mayReadReceiptBalance(actor: PurchaseOrderActorContext): boolean {
+  return actor.permissions.includes(PURCHASE_ORDER_PERMISSIONS.receive);
+}
 function withReceiptBalances(order: PurchaseOrder, balances: ReadonlyMap<string, string>): PurchaseOrder {
   return { ...order, items: order.items.map((item) => ({ ...item, remaining_quantity: balances.get(item.id) })) };
 }

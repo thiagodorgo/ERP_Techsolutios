@@ -112,7 +112,7 @@ test("T-CV-prod-db a confirmação do dossiê grava uma versão reutilizável se
         RETURNING id
       `;
       await tx.userAccessScope.create({
-        data: { tenant_id: tenant.id, user_id: user.id, scope_type: "YARD", yard_id: yard.id },
+        data: { tenant_id: tenant.id, user_id: user.id, scope_type: "YARD", yard_id: yard.id, created_by: user.id, updated_by: user.id },
       });
       const actor = {
         tenantId: tenant.id, userId: user.id, roles: ["finance"],

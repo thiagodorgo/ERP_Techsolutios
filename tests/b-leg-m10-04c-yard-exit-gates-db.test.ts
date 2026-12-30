@@ -567,7 +567,17 @@ if (!connectionString) {
     // O mesmo ator que recebeu 403 tem sessão e alcance válidos para a rota de leitura.
     const listed = await call(own.withoutRelease, "GET", `${documents}/prints`);
     assert.equal(listed.status, 200, "controle de sessão e alcance com impound:read");
-    assert.deepEqual(listed.body, { data: [printed.body.data], meta: { limit: 20, nextBefore: null } });
+    // O vagão de documentos de saída do trem versiona o termo: a lista acrescenta term (documento e
+    // versão) por item e snapshotPrintIds no meta. O termo é conferido contra o documento versionado
+    // no banco (impound_process_documents), não copiado da própria resposta.
+    const termDoc = await admin.impoundProcessDocument.findFirstOrThrow({
+      where: { tenant_id: own.tenantId, process_id: processId, document_type: "TRANSPORT_AUTHORIZATION" },
+      orderBy: { version: "desc" },
+    });
+    assert.deepEqual(listed.body, {
+      data: [{ ...printed.body.data, term: { documentId: termDoc.id, version: termDoc.version } }],
+      meta: { limit: 20, nextBefore: null, snapshotPrintIds: [printed.body.data.id] },
+    });
     const done = await ok(consume());
     assert.equal(done.id, started.id);
     assert.equal(done.status, "COMPLETED");

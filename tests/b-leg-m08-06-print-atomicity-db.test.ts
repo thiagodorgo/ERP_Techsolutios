@@ -247,6 +247,8 @@ if (!adminUrl) {
         await admin.$executeRawUnsafe("DELETE FROM audit_logs WHERE tenant_id = $1::uuid", tenantId);
         await admin.$executeRawUnsafe("DELETE FROM cloud_usage_events WHERE tenant_id = $1::uuid", tenantId);
         await admin.processPartyRole.deleteMany({ where: { tenant_id: tenantId } });
+        // impound_process_documents (atos versionados do trem) referenciam o processo: saem antes dele.
+        await admin.impoundProcessDocument.deleteMany({ where: { tenant_id: tenantId } });
         await admin.impoundProcess.deleteMany({ where: { tenant_id: tenantId } });
         await admin.$executeRawUnsafe("DELETE FROM user_access_scopes WHERE tenant_id = $1::uuid", tenantId);
         await admin.$executeRawUnsafe("DELETE FROM yards WHERE tenant_id = $1::uuid", tenantId);

@@ -36,14 +36,15 @@ test("T-8-db · fila tem uma tentativa por operação e limite exato de soma", a
         indexdef: "CREATE UNIQUE INDEX vehicle_direct_charge_outbox_pkey ON public.vehicle_direct_charge_outbox USING btree (tenant_id, attempt_id)",
       },
     ]);
+    // CHECK de coluna que cita mais de uma coluna recebe do PostgreSQL o nome <tabela>_check.
     const sums = await db.$queryRaw<{ name: string; expr: string }[]>`
       SELECT c.conname AS name, regexp_replace(pg_get_expr(c.conbin, c.conrelid), '[()[:space:]]', '', 'g') AS expr
       FROM pg_constraint c
       WHERE c.conrelid = 'public.vehicle_direct_charge_attempts'::regclass
-        AND c.conname = 'vehicle_direct_charge_attempts_amount_cents_check'
+        AND c.conname = 'vehicle_direct_charge_attempts_check'
     `;
     assert.deepEqual(sums, [{
-      name: "vehicle_direct_charge_attempts_amount_cents_check",
+      name: "vehicle_direct_charge_attempts_check",
       expr: "amount_cents=service_cents+margin_cents+fee_cents",
     }]);
   } finally {
