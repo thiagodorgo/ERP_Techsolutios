@@ -355,11 +355,11 @@ export function BaixaForm({
           </div>
         </div>
       ) : null}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 210px), 1fr))", gap: 12 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 210px), 1fr))", alignItems: "start", gap: 12 }}>
         <label className="ui-field">
           <span>Valor (R$)</span>
           <input className="ui-input" name="valor" inputMode="decimal" value={amountText} disabled={locked} onChange={(event) => { setAmountTyped(true); setAmountText(event.target.value); }} />
-          <small style={{ color: "var(--tela-texto-3)" }}>{withAbatement && !amountTyped ? "Ajustado: o saldo em aberto menos o abatimento." : "Padrão: o saldo em aberto. Para receber só uma parte, informe um valor menor."}</small>
+          <small style={{ color: "var(--tela-texto-3)", fontWeight: "normal" }}>{withAbatement && !amountTyped ? "Ajustado: o saldo em aberto menos o abatimento." : "Padrão: o saldo em aberto. Para receber só uma parte, informe um valor menor."}</small>
         </label>
         <label className="ui-field">
           <span>{receivable ? "Data do recebimento" : "Data do pagamento"}</span>
@@ -447,12 +447,11 @@ export function BaixaForm({
           </button>
         </div>
       ) : null}
-      <div className="pat-banner" role="note" style={{ alignItems: "flex-start", background: "var(--tela-info-fundo)", borderColor: "var(--tela-info-borda)", color: "var(--tela-info-texto)" }}>
+      <div role="note" style={{ display: "flex", alignItems: "flex-start", gap: "var(--space-8)", fontSize: "var(--text-xs)", color: "var(--tela-info-texto)" }}>
         <Banknote size={16} aria-hidden="true" />
-        <div>
-          <b>{receivable ? "Recebeu em cheque?" : "Vai pagar com cheque?"}</b> Cheque não é baixado aqui. Registre o cheque em Cheques, vinculado a este título: o título baixa sozinho
-          quando o cheque compensar, e o mesmo dinheiro não entra duas vezes.
-        </div>
+        <span>
+          <b>{receivable ? "Recebeu em cheque?" : "Vai pagar com cheque?"}</b> Cheque não é baixado aqui. Vincule o cheque ao título em Cheques. A compensação baixa o título uma vez.
+        </span>
       </div>
       {phase === "rereading" ? (
         <div className="ui-alert" role="status">
