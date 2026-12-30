@@ -216,8 +216,12 @@ test("M09-06 Entradas e saídas: sem a lista de setores e pátios a tela segue e
 test("M09-06 Processos: a UOP segue o pátio, vai ao servidor, fica no endereço e cai quando o pátio muda", async () => {
   const page = await mount(ProcessosPage, { permissions: ["impound:read", "yard:read"] });
   try {
-    assert.equal(page.select("UOP"), undefined, "os filtros avançados começam fechados");
+    // O painel fica montado e fechado (o botão aponta para ele por aria-controls); fechado é `hidden`.
+    const panel = () => elements(page.container, (el) => el.getAttribute("id") === "processos-filtros")[0]!;
+    assert.equal(elements(panel(), (el) => el === page.select("UOP")).length, 1, "a UOP mora no painel de filtros");
+    assert.equal(propsOf(panel()).hidden, true, "os filtros avançados começam fechados");
     await page.click("Filtrar");
+    assert.equal(propsOf(panel()).hidden, false, "Filtrar abre o painel");
     assert.ok("disabled" in propsOf(page.select("UOP") as MiniDomElement) && propsOf(page.select("UOP") as MiniDomElement).disabled, "sem pátio não há UOP para escolher");
     await page.choose("Pátio", YARD);
     assert.deepEqual(page.options("UOP"), ["Todas as UOPs", "Posto da Serra"]);
