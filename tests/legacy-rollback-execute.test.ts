@@ -164,47 +164,6 @@ test("DTO da volta: motivo sanitizado, idempotência e denylist", () => {
   assertNoForbiddenRollbackField({ reasonCode: "a", reasonNote: "b" }, ["reasonCode", "reasonNote"]);
   assert.throws(() => assertNoForbiddenRollbackField({ token: "t" }, ["token"]));
 });
-test("F1 · autorização, confirmação técnica e conclusão são atos separados", async () => {
-  const { advanceBeforeOpenReopening } = await import("../src/modules/legacy-import/rollback.service.js");
-  const events = [...approvedLedger, { eventType: "PREOPEN_EXECUTED", metadata: {} }];
-  let authorized = false;
-  let technicalConfirmed = false;
-  const calls: string[] = [];
-  const ports = {
-    readCurrentCutover: async () => ({ mode: "FROZEN_FOR_ROLLBACK", phase: "BEFORE_OPEN", batchId: scope.importBatchId }),
-    readEvents: async () => events,
-    revalidateGroupManager: async () => { calls.push("group"); return authorized; },
-    verifyTechnicalConfirmation: async (ref: string) => {
-      calls.push(ref);
-      return technicalConfirmed && ref === "technical_receipt";
-    },
-    append: async (eventType: string, metadata: Record<string, unknown>) => {
-      events.push({ eventType, metadata });
-    },
-  };
-  const confirmation = { eventType: "LEGACY_REOPEN_CONFIRMED", confirmationRef: "technical_receipt" } as const;
-  const authorize = { eventType: "LEGACY_REOPEN_AUTHORIZED" } as const;
-  const finalize = { eventType: "FINALIZED" } as const;
-
-  await assert.rejects(() => advanceBeforeOpenReopening(ports, scope, confirmation), /legacy_rollback_invalid_transition/);
-  assert.deepEqual(calls, []);
-  await assert.rejects(() => advanceBeforeOpenReopening(ports, scope, authorize), /legacy_rollback_not_approved/);
-  assert.equal(events.at(-1)?.eventType, "PREOPEN_EXECUTED");
-
-  authorized = true;
-  assert.equal((await advanceBeforeOpenReopening(ports, scope, authorize)).status, "LEGACY_REOPEN_AUTHORIZED");
-  await assert.rejects(() => advanceBeforeOpenReopening(ports, scope, finalize), /legacy_rollback_invalid_transition/);
-  await assert.rejects(() => advanceBeforeOpenReopening(ports, scope, confirmation), /legacy_rollback_not_approved/);
-  assert.equal(events.at(-1)?.eventType, "LEGACY_REOPEN_AUTHORIZED");
-
-  technicalConfirmed = true;
-  await advanceBeforeOpenReopening(ports, scope, confirmation);
-  assert.deepEqual(events.at(-1), { eventType: "LEGACY_REOPEN_CONFIRMED", metadata: { confirmationRef: "technical_receipt" } });
-  await advanceBeforeOpenReopening(ports, scope, finalize);
-  assert.deepEqual(events.slice(-4).map(({ eventType }) => eventType), [
-    "PREOPEN_EXECUTED", "LEGACY_REOPEN_AUTHORIZED", "LEGACY_REOPEN_CONFIRMED", "FINALIZED",
-  ]);
-});
 test("T5 · leitura da volta usa a sessão e só descreve indisponibilidade ao operador autorizado", async (t) => {
   const [{ createLegacyRollbackRouter }, { attachAuthenticatedActor }, { signAccessToken }] = await Promise.all([
     import("../src/modules/legacy-import/rollback.routes.js"),
@@ -258,4 +217,46 @@ test("T5 · leitura da volta usa a sessão e só descreve indisponibilidade ao o
   const { data: operatorView } = await operator.json();
   assert.equal(operatorView.operationsUnavailableForOperator, true);
   assert.deepEqual(reads, [[scope.tenantId, users.viewer], [scope.tenantId, users.operator]]);
+});
+
+test("F1 · autorização, confirmação técnica e conclusão são atos separados", async () => {
+  const { advanceBeforeOpenReopening } = await import("../src/modules/legacy-import/rollback.service.js");
+  const events = [...approvedLedger, { eventType: "PREOPEN_EXECUTED", metadata: {} }];
+  let authorized = false;
+  let technicalConfirmed = false;
+  const calls: string[] = [];
+  const ports = {
+    readCurrentCutover: async () => ({ mode: "FROZEN_FOR_ROLLBACK", phase: "BEFORE_OPEN", batchId: scope.importBatchId }),
+    readEvents: async () => events,
+    revalidateGroupManager: async () => { calls.push("group"); return authorized; },
+    verifyTechnicalConfirmation: async (ref: string) => {
+      calls.push(ref);
+      return technicalConfirmed && ref === "technical_receipt";
+    },
+    append: async (eventType: string, metadata: Record<string, unknown>) => {
+      events.push({ eventType, metadata });
+    },
+  };
+  const confirmation = { eventType: "LEGACY_REOPEN_CONFIRMED", confirmationRef: "technical_receipt" } as const;
+  const authorize = { eventType: "LEGACY_REOPEN_AUTHORIZED" } as const;
+  const finalize = { eventType: "FINALIZED" } as const;
+
+  await assert.rejects(() => advanceBeforeOpenReopening(ports, scope, confirmation), /legacy_rollback_invalid_transition/);
+  assert.deepEqual(calls, []);
+  await assert.rejects(() => advanceBeforeOpenReopening(ports, scope, authorize), /legacy_rollback_not_approved/);
+  assert.equal(events.at(-1)?.eventType, "PREOPEN_EXECUTED");
+
+  authorized = true;
+  assert.equal((await advanceBeforeOpenReopening(ports, scope, authorize)).status, "LEGACY_REOPEN_AUTHORIZED");
+  await assert.rejects(() => advanceBeforeOpenReopening(ports, scope, finalize), /legacy_rollback_invalid_transition/);
+  await assert.rejects(() => advanceBeforeOpenReopening(ports, scope, confirmation), /legacy_rollback_not_approved/);
+  assert.equal(events.at(-1)?.eventType, "LEGACY_REOPEN_AUTHORIZED");
+
+  technicalConfirmed = true;
+  await advanceBeforeOpenReopening(ports, scope, confirmation);
+  assert.deepEqual(events.at(-1), { eventType: "LEGACY_REOPEN_CONFIRMED", metadata: { confirmationRef: "technical_receipt" } });
+  await advanceBeforeOpenReopening(ports, scope, finalize);
+  assert.deepEqual(events.slice(-4).map(({ eventType }) => eventType), [
+    "PREOPEN_EXECUTED", "LEGACY_REOPEN_AUTHORIZED", "LEGACY_REOPEN_CONFIRMED", "FINALIZED",
+  ]);
 });
