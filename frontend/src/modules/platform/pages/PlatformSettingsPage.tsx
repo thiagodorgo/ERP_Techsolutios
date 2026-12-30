@@ -8,7 +8,7 @@ export function PlatformSettingsPage() {
       <PageHeader kicker="Plataforma" title="Configurações da Plataforma" subtitle="governança global do serviço" />
       <StatePanel
         tone="empty"
-        title="Configurações globais ainda indisponíveis"
+        title="Configurações globais ainda sem fonte"
         detail="A plataforma ainda não permite configurar a autenticação adicional, os prazos de retenção e os modos de operação por esta tela."
       />
     </section>

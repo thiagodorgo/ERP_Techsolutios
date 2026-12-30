@@ -175,7 +175,7 @@ function TenantModulesScreen({ tenantId }: { readonly tenantId: string }) {
 
       {modules.length === 0 ? <StatePanel tone="empty" title="Nenhum módulo" detail="Ainda não há módulos para mostrar nesta organização." /> : null}
 
-      {modules.length > 0 ? Object.entries(groupedModules).map(([category, items]) => (
+      {modules.length > 0 ? Object.entries(groupedModules).filter(([, items]) => items.length > 0).map(([category, items]) => (
         <Card key={category} title={category}>
           <div className="platform-module-grid">
             {items.map((module) => (
