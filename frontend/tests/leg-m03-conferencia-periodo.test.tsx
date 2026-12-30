@@ -890,6 +890,10 @@ test("serviço parecido: mudar a descrição desfaz a resposta daquele item, e '
   const { page, lines, fields, boxes, mark } = await asked();
   await mark(0);
   await mark(1);
+  const review = button(page.container, "Revisar dados da conferência");
+  assert.equal(propsOf(review!)["aria-expanded"], false);
+  await press(review, "Revisar dados da conferência");
+  assert.ok(button(page.container, "Ocultar dados da conferência"));
   await change(fields(1)[0], "Vistoria de saída", "descrição");
   assert.deepEqual(boxes().map((box) => propsOf(box).checked), [true, false]);
   await press(button(page.container, "É o mesmo serviço: tirar Vistoria de saída"), "É o mesmo: tirar");

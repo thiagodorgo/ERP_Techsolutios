@@ -1,6 +1,6 @@
 import { Plus, Trash2 } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { DetailProp } from "../../../components/patterns";
@@ -348,6 +348,9 @@ function JanelaDoVeiculo({
   const [prefill, setPrefill] = useState<Prefill>(EMPTY_PREFILL);
   // Os serviços do catálogo sobre os quais o servidor perguntou. Vale para todas as cobranças digitadas, numa pergunta só.
   const [asked, setAsked] = useState<CatalogServices | null>(null);
+  const [reviewInputs, setReviewInputs] = useState(false);
+  const reviewInputsId = useId();
+  const mixedQuestion = Boolean(asked && items.length > 0);
   const [readVersion, setReadVersion] = useState(0);
   const busy = useRef(false);
   const lastSent = useRef<LegacyCheckBody | null>(null);
@@ -562,7 +565,8 @@ function JanelaDoVeiculo({
         // Lista diferente da que a pessoa leu: nenhuma resposta antiga continua marcada.
         if (!asked || !sameServices(asked, mixed.catalogServices)) setItems((current) => current.map((item) => ({ ...item, confirmed: undefined })));
         setAsked(mixed.catalogServices);
-        setNotice({ tone: "warning", title: "Falta confirmar as cobranças digitadas", text: "Nada foi gravado. Responda abaixo das cobranças se cada uma é de outro serviço." });
+        setReviewInputs(false);
+        setNotice({ tone: "warning", title: "Falta confirmar as cobranças digitadas", text: "Compare as cobranças abaixo antes de confirmar." });
         busy.current = false;
         setPhase("editing");
         return;
@@ -681,7 +685,13 @@ function JanelaDoVeiculo({
             </p>
           ) : null}
 
-          <div style={twoColumns}>
+          {mixedQuestion ? (
+            <button type="button" className="pat-btn" aria-expanded={reviewInputs} aria-controls={reviewInputsId}
+              onClick={() => setReviewInputs((current) => !current)}>
+              {reviewInputs ? "Ocultar dados da conferência" : "Revisar dados da conferência"}
+            </button>
+          ) : null}
+          <div id={reviewInputsId} style={mixedQuestion && !reviewInputs ? { display: "none" } : twoColumns}>
             <div style={column}>
               <fieldset style={question} disabled={locked}>
                 <legend style={questionTitle}>1. O que o recibo antigo mostra?</legend>
@@ -838,25 +848,6 @@ function JanelaDoVeiculo({
                           ) : null}
                         </div>
                       ) : null}
-                      {asked && items.length > 0 ? (
-                        <div style={{ ...factBox, borderColor: "var(--color-status-warning)", display: "grid", gap: "var(--space-8)" }} role="group" aria-label="Confirmar os serviços" data-confirmar-servico="">
-                          <p style={plain}>
-                            Já há serviço do catálogo nesta conferência: <strong>{asked.map((service) => service.name).join(", ")}</strong>. Compare as cobranças digitadas com o catálogo e entre si. Marque as de serviços diferentes e retire as repetidas.
-                          </p>
-                          {items.map((item) => (
-                            <div key={item.key} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "var(--space-8)" }} data-item-a-confirmar="">
-                              <Checkbox
-                                label={`${item.description.trim() || "Cobrança sem descrição"}${item.amountText ? ` (R$ ${item.amountText})` : ""}: é outro serviço`}
-                                checked={item.confirmed !== undefined}
-                                onChange={(event) => patchItem(item.key, { confirmed: event.target.checked ? asked : undefined })}
-                              />
-                              <button type="button" className="pat-btn" aria-label={`É o mesmo serviço: tirar ${item.description.trim()}`} onClick={() => removeItem(item.key)}>
-                                É o mesmo: tirar
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      ) : null}
                       {canCreateCharge ? (
                         <>
                           <button type="button" className="pat-btn" style={{ justifySelf: "start" }} onClick={addItem}>
@@ -892,6 +883,26 @@ function JanelaDoVeiculo({
               </label>
             </div>
           </div>
+
+          {asked && items.length > 0 ? (
+            <div style={{ ...factBox, borderColor: "var(--color-status-warning)", display: "grid", gap: "var(--space-8)" }} role="group" aria-label="Confirmar os serviços" data-confirmar-servico="">
+              <p style={plain}>
+                Já há serviço do catálogo nesta conferência: <strong>{asked.map((service) => service.name).join(", ")}</strong>. Compare as cobranças digitadas com o catálogo e entre si. Marque as de serviços diferentes e retire as repetidas.
+              </p>
+              {items.map((item) => (
+                <div key={item.key} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "var(--space-8)" }} data-item-a-confirmar="">
+                  <Checkbox
+                    label={`${item.description.trim() || "Cobrança sem descrição"}${item.amountText ? ` (R$ ${item.amountText})` : ""}: é outro serviço`}
+                    checked={item.confirmed !== undefined}
+                    onChange={(event) => patchItem(item.key, { confirmed: event.target.checked ? asked : undefined })}
+                  />
+                  <button type="button" className="pat-btn" aria-label={`É o mesmo serviço: tirar ${item.description.trim()}`} onClick={() => removeItem(item.key)}>
+                    É o mesmo: tirar
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
 
           <div style={footer}>
             <div style={footerText} aria-live="polite">

@@ -9344,6 +9344,26 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
   white-space: normal;
   text-overflow: clip;
 }
+.m03-guia-debitos .pat-kpi-row--6 .pat-kpi {
+  padding-inline: var(--space-8);
+}
+.m03-guia-debitos .pat-kpi-row--6 .pat-kpi__value {
+  font-size: var(--text-md);
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+.m03-guia-debitos .pat-ab-detail-col {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.m03-guia-debitos .pat-ab-detail-field {
+  flex-wrap: wrap;
+}
+.m03-guia-debitos .pat-ab-detail-label {
+  max-width: 100%;
+  white-space: normal;
+}
 /* fim B-LEG-M03-03e */
 
 /* P-FICHA-PROCESSO-ESTOURA-LARGURA-390 — ficha do processo em tela estreita: uma coluna, nada passa da borda */
