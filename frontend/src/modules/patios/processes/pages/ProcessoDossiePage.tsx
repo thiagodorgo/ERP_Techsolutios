@@ -505,11 +505,13 @@ function ProcessoDossiePageContent() {
             returnProcessId={deriveReturnProcess(events, process.id)}
             fiscalTrigger={process.status === "RELEASED" ? <NfseReleaseTrigger processId={process.id} yardId={process.yardId} lines={statement?.lines ?? null} /> : null}
           />
-          {/* B-NFSE-TELA (F3) — as notas fiscais de serviço do processo, logo depois da Liberação (referência
-              `nfse-3opcoes.reference.html`); o painel usa o desenho da ficha. */}
+          <ExitDocumentsPanel processId={process.id} processStatus={process.status} context={context} />
+        </>
+      ),
+      fiscal: (
+        <>
           <NfseProcessPanel processId={process.id} yardId={process.yardId} released={process.status === "RELEASED"} lines={statement?.lines ?? null} appearance="C" />
           <ManualNotesPanel key={process.id} processId={process.id} />
-          <ExitDocumentsPanel processId={process.id} processStatus={process.status} context={context} />
         </>
       ),
       // Ω5P PR-15a/15b — Leilão administrativo (FSM de leilão, gate I8, sigilo art. 28) e a liquidação em cascata §6º

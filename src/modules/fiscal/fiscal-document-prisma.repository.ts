@@ -1063,7 +1063,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
       });
       if (!process) return undefined;
 
-      const [ledger, release, rows] = await Promise.all([
+      const [ledger, release, rows, releasePending] = await Promise.all([
         tx.processCharge.findMany({
           where: { tenant_id: tenantId, process_id: processId },
           orderBy: [{ kind: "asc" }, { period_seq: "asc" }, { created_at: "asc" }, { id: "asc" }],
@@ -1091,6 +1091,9 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
             },
           },
         }),
+        process.status === "RELEASED" ? readNfseReleasePending(tx, {
+          tenantId, yardIds: [yardId], processIds: [processId],
+        }, input.now) : null,
       ]);
       const charges: FiscalLedgerCharge[] = ledger.map((charge) => ({
         id: charge.id, kind: charge.kind, totalAmount: canonicalLedgerAmount(charge.total_amount),
@@ -1115,6 +1118,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         status: process.status, releasedAt: completed?.released_at ?? null,
         settledTotal: completed?.settled_total?.toFixed(2) ?? null,
         charges, documents,
+        pendingChargeIds: new Set(releasePending?.pending.map(({ chargeId }) => chargeId)),
       }, new PrismaFiscalLinkSession(tx, actor));
     }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }

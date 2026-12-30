@@ -166,6 +166,8 @@ if (!databaseUrl) {
       assert.deepEqual([data.settledTotal, data.withNoteTotal, data.withoutNoteTotal, data.reconciled], ["848.02", "848.02", "86.42", false]);
       assert.equal(data.counts.to_issue, 1);
       assert.equal(data.counts.none, 1);
+      assert.deepEqual(data.lines.map(({ description, releasePending }: { description: string; releasePending: boolean }) =>
+        [description, releasePending]).sort(), [["Estadia", true], ["Serviço em aberto", false]]);
       assert.deepEqual(data.emission, { enabled: false, reason: "provider_not_configured" });
 
       assert.equal((await read(withoutPermission)).status, 403);

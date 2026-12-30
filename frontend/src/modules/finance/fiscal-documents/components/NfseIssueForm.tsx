@@ -84,6 +84,7 @@ export function NfseIssueResults({
 export function NfseIssueForm({
   rows,
   initialSelected,
+  suggestedRecipient,
   mode,
   busy,
   outcomes,
@@ -98,6 +99,7 @@ export function NfseIssueForm({
 }: {
   readonly rows: readonly NfseRow[];
   readonly initialSelected: readonly string[];
+  readonly suggestedRecipient?: "OWNER" | "DRIVER";
   readonly mode: "single" | "steps" | "inline";
   readonly busy: boolean;
   readonly outcomes: readonly NfseIssueOutcome[] | null;
@@ -120,8 +122,10 @@ export function NfseIssueForm({
   const left = chosen.length - ready.length;
   const canSend = role !== null && ready.length > 0 && !busy;
 
+  const recipientHelpStyle = { fontSize: 11.5, color: "var(--color-status-draft)", margin: "6px 0 0" };
+
   const roleField = (
-    <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
+    <fieldset style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <legend style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>Emitir a nota para</legend>
       <div role="radiogroup" aria-label="Emitir a nota para" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         {FISCAL_RECIPIENT_ROLES.map((value) => (
@@ -131,12 +135,15 @@ export function NfseIssueForm({
           </label>
         ))}
       </div>
-      <p style={{ fontSize: 11.5, color: "var(--color-status-draft)", margin: "6px 0 0" }}>Não precisa ser quem retirou o veículo. O sistema confere se o cadastro tem o que a prefeitura exige.</p>
+      {suggestedRecipient ? (
+        <p data-tomador-sugerido="" style={recipientHelpStyle}>Sugestão do recibo: {RECIPIENT_LABEL[suggestedRecipient]}.</p>
+      ) : null}
+      <p style={recipientHelpStyle}>Não precisa ser quem retirou o veículo. O sistema confere se o cadastro tem o que a prefeitura exige.</p>
     </fieldset>
   );
 
   const servicesField = (
-    <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
+    <fieldset style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <legend style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>Serviços</legend>
       <ul style={{ listStyle: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 4 }}>
         {rows.map((row) => (
@@ -238,11 +245,19 @@ export function NfseIssueForm({
   }
 
   return (
-    <div data-emissao={mode === "inline" ? "na-ficha" : "janela"} style={{ padding: "4px 2px", display: "flex", flexDirection: "column", gap: 14 }}>
+    <div data-emissao={mode === "inline" ? "na-ficha" : "janela"} style={{
+      padding: "var(--space-4) var(--space-2)",
+      display: "grid",
+      gridTemplateColumns: mode === "single" ? "minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr)" : "minmax(0, 1fr)",
+      gap: "var(--space-12)",
+    }}>
       {roleField}
       {servicesField}
-      {results}
-      {footer(outcomes && mode === "single" ? null : sendButton)}
+      {mode === "single" && !outcomes ? review : null}
+      <div style={{ gridColumn: "1 / -1" }}>
+        {results}
+        {footer(outcomes && mode === "single" ? null : sendButton)}
+      </div>
     </div>
   );
 }

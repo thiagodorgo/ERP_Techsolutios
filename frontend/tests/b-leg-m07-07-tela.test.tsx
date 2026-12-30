@@ -29,6 +29,7 @@ const { fiscalReportCsvRows } = await import("../src/modules/finance/fiscal-docu
 const { adaptFiscalReport } = await import("../src/modules/finance/fiscal-documents/fiscal-documents.adapter");
 const { mostraAvisoForaDasConfirmadas } = await import("../src/modules/finance/fiscal-documents/components/fiscal-documents.shared");
 const { buildSidebarNav, computeHiddenNavPaths } = await import("../src/layouts/appSidebarNav");
+const { findPaletteItems } = await import("../src/components/command-palette/sources");
 const { buildCommandDestinations } = await import("../src/components/command-palette/logic");
 
 const h = React.createElement;
@@ -203,19 +204,21 @@ async function printed() {
   await settle();
 }
 
-test("T-V1 12 por página, colunas do sistema anterior e total do servidor para o filtro inteiro, nas 3 aparências", async () => {
+test("T-V1 12 por página e totais completos na apresentação única, inclusive com preferências gravadas", async () => {
   docs = Array.from({ length: 13 }, (_, index) => doc(String(index + 1), { cents: 1010 }));
   const view = await mount();
   try {
     for (const appearance of ["A", "B", "C"] as const) {
       await act(async () => void writeScreenAppearance(appearanceStorageKey("org-1", "pessoa-1"), "documentos-fiscais", appearance));
       await settle();
+      const views = elements(view.container, (node) => node.hasAttribute("data-aparencia"));
+      assert.deepEqual(views.map((node) => node.getAttribute("data-aparencia")), ["A"]);
       assert.equal(rows(view.container).length, 12, appearance);
       const pager = elements(view.container, (el) => el.getAttribute("aria-label") === "Paginação da lista")[0]!;
       assert.deepEqual(elements(pager, (el) => el.localName === "option").map((el) => text(el).trim()), ["12"]);
       assert.match(text(pager), /1–12 de 13 notas/);
       assert.equal(total(view.container), "R$ 131,30", `${appearance}: 13 notas, não as 12 da página`);
-      assert.deepEqual(elements(view.container, (el) => el.localName === "th").map((el) => text(el).trim()), ["NÚMERO", "EMISSÃO", "PLACA", "NOME", "PÁTIO", "VALOR", "SITUAÇÃO", ""]);
+      assert.deepEqual(elements(view.container, (el) => el.localName === "th").map((el) => text(el).trim()), ["Número", "Emissão", "Placa", "Nome", "Pátio", "Valor", "Situação", ""]);
       assert.match(text(view.container), /Emissões por dia/);
       assert.doesNotMatch(text(view.container), /Sem confirmação|Na fila de envio/, "situação que o servidor conta em outra não vira bloco zerado");
     }
@@ -304,9 +307,9 @@ test("T-V1 o filtro mora no endereço: recarregar mantém, valor desconhecido n�
     await click(byLabel(view.container, /^Limpar o filtro/));
     assert.deepEqual(Object.fromEntries(view.search()), { ordem: "maior-valor" });
     assert.equal(rows(view.container).length, 2);
-    await click(byLabel(view.container, /^Ordenar por EMISSÃO/));
+    await click(byLabel(view.container, /^Ordenar por Emissão/));
     assert.equal(at("").at(-1)!.searchParams.has("sort"), false, "emissão mais nova é a ordem padrão");
-    await click(byLabel(view.container, /^Ordenar por EMISSÃO/));
+    await click(byLabel(view.container, /^Ordenar por Emissão/));
     assert.equal(at("").at(-1)!.searchParams.get("sort"), "issued_at:asc");
     await view.go("?situacao=INEXISTENTE&patio=x&de=2026-02-30&ate=ontem&pagina=-1&ordem=x");
     assert.deepEqual(Object.fromEntries(at("").at(-1)!.searchParams), { page: "1", pageSize: "12" });
@@ -315,16 +318,57 @@ test("T-V1 o filtro mora no endereço: recarregar mantém, valor desconhecido n�
   }
 });
 
-test("T-V1 busca vai ao servidor; período pela metade avisa e não filtra", async () => {
+test("T-V1 busca na barra lateral consulta o servidor e abre a nota certa", async () => {
   docs = [doc("71"), doc("82")];
   const view = await mount();
   try {
-    assert.ok(byLabel(view.container, /^Buscar por número$/), "sem ler dado pessoal, a busca não promete o nome");
-    await type(byLabel(view.container, /^Buscar por número$/), " 82 ");
+    assert.equal(elements(view.container, (el) => el.getAttribute("role") === "search").length, 0);
+    const [match, ...other] = await findPaletteItems("82");
+    assert.deepEqual(other, []);
+    assert.match(match?.label ?? "", /82/);
     assert.equal(at("").at(-1)!.searchParams.get("q"), "82");
+    await act(async () => match!.open());
+    await settle();
     assert.equal(rows(view.container).length, 1);
+    assert.equal(rows(view.container)[0]?.getAttribute("aria-expanded"), "true");
+    assert.equal(view.search().get("busca"), "82");
     await click(byLabel(view.container, /^Limpar o filtro/));
-    assert.equal(propsOf(byLabel(view.container, /^Buscar por número$/)!).value, "", "o campo acompanha o filtro");
+    assert.equal(rows(view.container).length, 2);
+  } finally {
+    await view.unmount();
+  }
+  assert.deepEqual(await findPaletteItems("82"), []);
+});
+
+test("T-V1 busca lateral descarta resultado e seleção da organização anterior", async () => {
+  docs = [doc("82")];
+  const view = await mount();
+  try {
+    const [oldResult] = await findPaletteItems("82");
+    let resolveSearch: ((response: Response) => void) | undefined;
+    override = (url) => url.pathname === "/fiscal/documents" && url.searchParams.get("q") === "82"
+      ? new Promise<Response>((resolve) => { resolveSearch = resolve; })
+      : null;
+    const pending = findPaletteItems("82");
+    await settle();
+    assert.ok(resolveSearch, "a busca pendente foi realmente enviada");
+    await view.toOrganization("org-2");
+    resolveSearch(answer(new URL("http://x/fiscal/documents?page=1&pageSize=12&q=82")));
+    assert.deepEqual(await pending, []);
+    const before = calls.length;
+    await act(async () => oldResult!.open());
+    assert.equal(calls.length, before);
+    assert.equal(view.search().get("busca"), null);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("T-V1 período pela metade avisa e não filtra", async () => {
+  docs = [doc("71"), doc("82")];
+  const view = await mount();
+  try {
+    await click(button(view.container, /^Filtrar$/));
     await type(byLabel(view.container, /^Início do período$/), daysAgo(3));
     assert.match(text(view.container), /Preencha as duas datas/);
     assert.equal(at("").at(-1)!.searchParams.has("issued_from"), false);
@@ -675,4 +719,31 @@ test("regras puras: endereço ida e volta, dias do gráfico e fórmula na planil
   assert.deepEqual(chartPeriod({ from: "2026-09-01", to: "2026-12-01" }, "2026-12-28"), { from: "2026-09-01", to: "2026-12-01" });
   assert.equal(chartPeriod({ from: "2026-09-01", to: "2026-12-02" }, "2026-12-28"), null);
   assert.deepEqual(fiscalReportCsvRows({ organizationName: "", title: "R", scope: [], columns: ["=A", "-1", "+1", "@x", "ok"], rows: [], totals: [] })[3], ["'=A", "'-1", "'+1", "'@x", "ok"]);
+});
+
+test("P2 filtros avançados começam fechados e abrir ou fechar preserva o recorte", async () => {
+  docs = [doc("1"), doc("2")];
+  const view = await mount();
+  const advanced = () => elements(view.container, (el) => el.getAttribute("id") === "filtros-avancados-fiscais");
+  const toggle = () => button(view.container, /^Filtrar$/);
+  try {
+    assert.equal(toggle()?.getAttribute("aria-expanded"), "false");
+    assert.equal(advanced().length, 0);
+    assert.ok(button(view.container, /^Arquivadas$/));
+    await click(toggle());
+    assert.equal(toggle()?.getAttribute("aria-expanded"), "true");
+    assert.equal(advanced().length, 1);
+    assert.ok(byLabel(advanced()[0]!, /^Início do período$/));
+    assert.ok(byLabel(advanced()[0]!, /^Fim do período$/));
+    assert.doesNotMatch(text(advanced()[0]!), /Todos os pátios/);
+    await click(toggle());
+    assert.equal(advanced().length, 0);
+    assert.equal(rows(view.container).length, 2);
+    const releasedLink = () => elements(view.container, (el) => el.getAttribute("href") === "/patios/processos?aba=liberados");
+    assert.equal(releasedLink().length, 0);
+    await view.toPermissions([...READ, "impound:read"]);
+    assert.equal(releasedLink().length, 1);
+  } finally {
+    await view.unmount();
+  }
 });

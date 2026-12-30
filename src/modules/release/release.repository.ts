@@ -1185,6 +1185,12 @@ export class InMemoryReleaseRepository implements ReleaseRepository {
     this.authorityDecisionsByRelease.set(`${tenantId}:${releaseId}`, decisionId);
   }
 
+  hasAuthorityRevocation(tenantId: string, releaseId: string): boolean {
+    return this.reversals.some((reversal) =>
+      reversal.tenantId === tenantId && reversal.releaseId === releaseId && reversal.decision === "REVOKED",
+    );
+  }
+
   readReversalsForTests(): readonly ReleaseAuthorityReversal[] {
     return [...this.reversals];
   }

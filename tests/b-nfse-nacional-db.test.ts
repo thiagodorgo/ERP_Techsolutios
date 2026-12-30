@@ -32,6 +32,9 @@ import { sweepTenant } from "./helpers/sweep-tenant.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 import { startNfseNationalFake } from "./helpers/fake-providers/nfse-national.js";
 
+import { EVENTO_ACCESS_KEY, eventoIssuer } from "./fixtures/national-nfse-eventos-v102.js";
+import { assertCancellationConnection, cancellationConnections } from "./helpers/national-nfse-cancel-connection.js";
+
 const connectionString = process.env.DATABASE_URL;
 
 const now = new Date("2026-12-27T12:00:00Z");
@@ -1122,27 +1125,81 @@ test("T-NAC-08 servidor [CA-02/CA-03/CA-08] recupera DPS, consulta, imprime, can
     ]);
   } finally {
     try {
-      for (const tenant of tenants) {
-        // As duas FKs RESTRICT exigem soltar a referência da nota antes da varredura da semente.
-        await withTenantRls(db, tenant, (tx) => tx.fiscalDocument.updateMany({
-          where: { tenant_id: tenant, cancel_action_id: { not: null } },
-          data: { cancel_action_id: null },
-        }));
-        // A imutabilidade das evidências fiscais vale durante a prova. Só a limpeza da semente usa o administrador.
-        await db.$transaction(async (tx) => {
-          await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
-          await tx.$executeRaw`DELETE FROM fiscal_document_events WHERE tenant_id = ${tenant}::uuid`;
-          await tx.$executeRaw`DELETE FROM fiscal_charge_uses WHERE tenant_id = ${tenant}::uuid`;
-          await tx.$executeRaw`DELETE FROM fiscal_open_occupancy WHERE tenant_id = ${tenant}::uuid`;
-          await tx.$executeRaw`DELETE FROM fiscal_documents WHERE tenant_id = ${tenant}::uuid`;
-          await tx.$executeRaw`DELETE FROM fiscal_tax_rules WHERE tenant_id = ${tenant}::uuid`;
-          // A ocupação já saiu acima: a classificação sai aqui também, senão o gatilho dela procura uma linha que não existe.
-          await tx.$executeRaw`DELETE FROM fiscal_service_classifications WHERE tenant_id = ${tenant}::uuid`;
-        });
-        await sweepTenant(db, tenant, []);
-      }
+      await cleanNationalCancellationFixtures(db, tenants);
     } finally {
       await db.$disconnect();
     }
   }
 });
+
+async function cleanNationalCancellationFixtures(db: ReturnType<typeof createPrismaClient>, tenants: string[]) {
+  for (const tenant of tenants) {
+    // As duas FKs RESTRICT exigem soltar a referência da nota antes da varredura da semente.
+    await withTenantRls(db, tenant, (tx) => tx.fiscalDocument.updateMany({
+      where: { tenant_id: tenant, cancel_action_id: { not: null } },
+      data: { cancel_action_id: null },
+    }));
+    // A imutabilidade das evidências fiscais vale durante a prova. Só a limpeza da semente usa o administrador.
+    await db.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+      await tx.$executeRaw`DELETE FROM fiscal_document_events WHERE tenant_id = ${tenant}::uuid`;
+      await tx.$executeRaw`DELETE FROM fiscal_charge_uses WHERE tenant_id = ${tenant}::uuid`;
+      await tx.$executeRaw`DELETE FROM fiscal_open_occupancy WHERE tenant_id = ${tenant}::uuid`;
+      await tx.$executeRaw`DELETE FROM fiscal_documents WHERE tenant_id = ${tenant}::uuid`;
+      await tx.$executeRaw`DELETE FROM fiscal_tax_rules WHERE tenant_id = ${tenant}::uuid`;
+      // A ocupação já saiu acima: a classificação sai aqui também, senão o gatilho dela procura uma linha que não existe.
+      await tx.$executeRaw`DELETE FROM fiscal_service_classifications WHERE tenant_id = ${tenant}::uuid`;
+    });
+    await sweepTenant(db, tenant, []);
+  }
+}
+
+for (const { name, scenario } of cancellationConnections) {
+  test("G-01 [CA-Y5-NAC-3/5] PostgreSQL | " + name, {
+    skip: !connectionString && "Roda no job backend-postgres.",
+  }, async (t) => {
+    assert.ok(connectionString);
+    const db = createPrismaClient(connectionString);
+    const tenants: string[] = [];
+    try {
+      const [input] = await seed(db, tenants, 1);
+      assert.ok(input);
+      const { tenantId } = input;
+      const repository = new PrismaFiscalDocumentRepository(db);
+      const actions = new PrismaFiscalDocumentActionRepository(db);
+      const { document } = await repository.reserve({
+        ...input,
+        classification: { ...input.classification, municipalServiceCode: "0604" },
+      });
+      assert.ok(document.dpsId);
+      const lease = await repository.leaseNextPending(tenantId, now, 30_000, "NATIONAL");
+      assert.equal(lease?.id, document.id);
+      assert.ok(lease?.dispatchGeneration);
+      assert.equal(await repository.markSent(tenantId, document.id, now, 30_000, lease.dispatchGeneration), true);
+      const confirmed = await repository.markNationalConfirmed(tenantId, document.id, {
+        expectedGeneration: lease.dispatchGeneration, expectedDpsId: document.dpsId,
+        accessKey: EVENTO_ACCESS_KEY, number: "42", at: now,
+        xml: '<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.02"><infNFSe>Nota sintética</infNFSe></NFSe>',
+      });
+      assert.ok(confirmed);
+      const fiscal = {
+        async resolveDocumentIssuer() {
+          return { tenantId, issuerSettingId: input.issuerSetting.id, document: eventoIssuer.documentKey,
+            municipalityCode: "3550308", credentialSecretRef: "fake-ref" };
+        },
+      } as FiscalService;
+      await assertCancellationConnection(t, scenario, confirmed, repository, (issuer) =>
+        new FiscalDocumentService(repository, fiscal, getMemoryProcessPartyRoleRepositoryForTests(),
+          { assertAccess: async () => {} }, issuer, actions),
+      () => withTenantRls(db, tenantId, (tx) => tx.fiscalDocumentAction.count({
+        where: { tenant_id: tenantId, document_id: document.id, action: "cancel" },
+      })));
+    } finally {
+      try {
+        await cleanNationalCancellationFixtures(db, tenants);
+      } finally {
+        await db.$disconnect();
+      }
+    }
+  });
+}

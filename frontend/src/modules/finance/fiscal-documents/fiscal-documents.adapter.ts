@@ -221,6 +221,8 @@ export function adaptIssuedDocument(body: unknown): { readonly id: string; reado
 export type NfseProcessTotals = {
   readonly withNote: number;
   readonly withNoteTotal: string;
+  readonly suggestedRecipient?: "OWNER" | "DRIVER";
+  readonly releasePendingChargeIds?: readonly string[];
   /** `null` quando o servidor não fecha "com nota + sem nota = quitado": a tela então não afirma o quitado. */
   readonly settledTotal: string | null;
 };
@@ -228,8 +230,19 @@ export type NfseProcessTotals = {
 export function adaptNfseProcessTotals(body: unknown): NfseProcessTotals {
   const data = record(unwrap(body), "notas do processo");
   if (!Array.isArray(data.lines)) throw new FiscalContractError("notas do processo inválidas");
+  const recipients = Array.isArray(data.recipients)
+    ? data.recipients.map((recipient) => record(recipient, "tomador da nota"))
+    : [];
+  const isPresent = (role: FiscalRecipientRole) =>
+    recipients.some((recipient) => recipient.role === role && recipient.present === true);
+  const suggestedRecipient = isPresent("OWNER") ? "OWNER" : isPresent("DRIVER") ? "DRIVER" : undefined;
+  const lines = data.lines.map((line) => record(line, "linha da nota"));
+  const releasePendingChargeIds = lines.filter((line) => line.releasePending === true)
+    .map((line) => str(line.chargeId, "encargo a emitir"));
   return {
-    withNote: data.lines.filter((line) => record(line, "linha da nota").situation !== "none").length,
+    withNote: lines.filter((line) => line.situation !== "none").length,
+    ...(suggestedRecipient ? { suggestedRecipient } : {}),
+    ...(releasePendingChargeIds.length ? { releasePendingChargeIds } : {}),
     withNoteTotal: str(data.withNoteTotal, "total com nota"),
     settledTotal: data.reconciled === true ? str(data.settledTotal, "total quitado") : null,
   };

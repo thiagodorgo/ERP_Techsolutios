@@ -24,6 +24,7 @@ export type NfseReadSource = {
   readonly settledTotal: string | null;
   readonly charges: readonly FiscalLedgerCharge[];
   readonly documents: readonly NfseReadDocument[];
+  readonly pendingChargeIds: ReadonlySet<string>;
 };
 
 export type NfseReadInput = Pick<ScopedNfseIssue, "actor" | "processId" | "findRecipient" | "resolveSettings"> & {

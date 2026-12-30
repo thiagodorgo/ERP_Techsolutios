@@ -4,6 +4,9 @@ import { projectNfseReleasePending } from "./nfse-release-pending.js";
 // e exclusividade (tenant_id, charge_id, document_type). A chamada externa NUNCA acontece aqui.
 import { createHash, randomUUID } from "node:crypto";
 import { getMemoryReleaseRepositoryForTests } from "../release/release.service.js";
+import type { ImpoundRelease } from "../release/release.types.js";
+import type { CustodyEvent } from "../impound/impound.types.js";
+import type { ChargeKind } from "../charging/charge.types.js";
 import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
 import { assertNfseSummaryYard, resolveNfseChargeClassifications, resolveNfseReadContext, type NfseReadInput, type NfseReadDocument, type NfseSummaryInput, type NfseSummarySource } from "./nfse-read.repository.js";
 import type { NfseHistoryEvent } from "./nfse-read-history.js";
@@ -579,6 +582,34 @@ export function nationalDps(setting: TenantFiscalSetting, series: string, sequen
   }
 }
 
+function projectMemoryReleasePending(input: {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly yardId: string;
+  readonly status: string;
+  readonly release: ImpoundRelease | undefined;
+  readonly events: readonly CustodyEvent[];
+  readonly charges: readonly FiscalLedgerCharge[];
+  readonly documentedChargeIds: ReadonlySet<string>;
+}, now: Date) {
+  const { tenantId, processId, yardId, status, release, events, charges, documentedChargeIds } = input;
+  const currentRelease = release && !getMemoryReleaseRepositoryForTests().hasAuthorityRevocation(tenantId, release.id)
+    ? release : null;
+  const event = events.filter((item) => item.type === "RELEASE").at(-1);
+  const payload = event?.payload;
+  return projectNfseReleasePending([{
+    processId, yardId, status,
+    release: currentRelease ? { ...currentRelease, releasedAt: currentRelease.releasedAt ?? null } : null,
+    releaseEvent: event ? {
+      releaseId: payload && typeof payload === "object" && "releaseId" in payload ? payload.releaseId : undefined,
+    } : null,
+    charges: charges.filter((charge) => !documentedChargeIds.has(charge.id)).map((charge) => ({
+      id: charge.id, kind: charge.kind as ChargeKind,
+      amountCents: parseCanonicalAmountCents(charge.totalAmount), settled: charge.settledAt !== null,
+    })),
+  }], now);
+}
+
 export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepository {
   private readonly sequences = new Map<string, bigint>();
   private readonly rows: FiscalDocument[] = [];
@@ -992,9 +1023,10 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
       const process = await this.ledger.loadProcess(tenantId, processId);
       if (!process || process.yardId !== yardId) return undefined;
 
-      const [ledger, release] = await Promise.all([
+      const [ledger, release, events] = await Promise.all([
         getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId }),
         getMemoryReleaseRepositoryForTests().findLatestReleaseByProcess(tenantId, processId),
+        getMemoryImpoundRepositoryForTests().listEvents(tenantId, processId),
       ]);
       const completed = release?.status === "COMPLETED" ? release : undefined;
       const documents: NfseReadDocument[] = this.rows
@@ -1008,9 +1040,13 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
             : null,
         }));
       const charges = ledger.map(toFiscalLedgerCharge);
+      const { pending } = projectMemoryReleasePending({
+        tenantId, processId, yardId, status: process.status, release, events, charges,
+        documentedChargeIds: new Set(documents.map(({ chargeId }) => chargeId)),
+      }, input.now);
       return resolveNfseReadContext(input, {
         status: process.status, releasedAt: completed?.releasedAt ?? null, settledTotal: completed?.settledTotal ?? null,
-        charges, documents,
+        charges, documents, pendingChargeIds: new Set(pending.map(({ chargeId }) => chargeId)),
       }, session);
     });
   }
@@ -1059,18 +1095,11 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
         ]);
         const rows = ledger.map(toFiscalLedgerCharge);
         const classifications = await classify(yard, rows);
-        const event = events.filter((item) => item.type === "RELEASE").at(-1);
         const documented = new Set(documentsByProcess.get(id)?.map((doc) => doc.chargeId));
-        const { pending } = projectNfseReleasePending([{
-          processId: id, yardId: yard.id, status: "RELEASED",
-          release: release ? { ...release, releasedAt: release.releasedAt ?? null } : null,
-          releaseEvent: event ? { releaseId: event.payload && typeof event.payload === "object" && "releaseId" in event.payload
-            ? event.payload.releaseId : undefined } : null,
-          charges: rows.filter((row) => !documented.has(row.id)).map((row) => ({
-            id: row.id, kind: row.kind as import("../charging/charge.types.js").ChargeKind, amountCents: parseCanonicalAmountCents(row.totalAmount),
-            settled: row.settledAt !== null,
-          })),
-        }], now);
+        const { pending } = projectMemoryReleasePending({
+          tenantId, processId: id, yardId: yard.id, status: "RELEASED", release, events,
+          charges: rows, documentedChargeIds: documented,
+        }, now);
         return {
           pending,
           processId: id,

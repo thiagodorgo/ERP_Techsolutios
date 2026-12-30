@@ -139,12 +139,15 @@ export class NationalNfseAdapter {
     issuer: NationalCancellationIssuer,
     reason: string,
     signedXml: string,
+    onConnected?: () => void,
   ): Promise<NfseCancelOutcome> {
     try {
       const body = encodeNationalCancellation(accessKey, issuer, reason, signedXml);
-      const result = await this.client.cancel?.(accessKey, body);
+      await this.assertChannelOpen?.();
+      const result = await this.client.cancel?.(accessKey, body, this.assertChannelOpen, onConnected);
       return decodeNationalCancellation(result, 201, accessKey, issuer, reason);
-    } catch {
+    } catch (error) {
+      if (error instanceof NfseDispatchClosedError) throw error;
       return { kind: "unknown" };
     }
   }

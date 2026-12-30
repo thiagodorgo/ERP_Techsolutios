@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 import { FiscalDailyChart } from "./FiscalDailyChart";
 import { FiscalBlocking, FiscalHeader, FiscalKpis, FiscalListPanel, FiscalStates, isBlocking, type FiscalDocumentsViewModel } from "./fiscal-documents.shared";
 
@@ -7,9 +9,10 @@ import { FiscalBlocking, FiscalHeader, FiscalKpis, FiscalListPanel, FiscalStates
 // detalhe embaixo. A emissão é na ficha do processo (painel "Notas fiscais de serviço").
 
 export function FiscalDocumentsViewA(model: FiscalDocumentsViewModel) {
+  const [filtersOpen, setFiltersOpen] = useState(false);
   return (
     <div data-aparencia="A" style={{ color: "var(--text-strong)" }}>
-      <FiscalHeader model={model} />
+      <FiscalHeader model={model} filtersOpen={filtersOpen} onToggleFilters={() => setFiltersOpen((open) => !open)} />
       <FiscalStates model={model} />
       {isBlocking(model) ? (
         <FiscalBlocking model={model} />
@@ -17,7 +20,7 @@ export function FiscalDocumentsViewA(model: FiscalDocumentsViewModel) {
         <>
           <FiscalKpis model={model} />
           <FiscalDailyChart model={model} />
-          <FiscalListPanel model={model} />
+          <FiscalListPanel model={model} filtersOpen={filtersOpen} />
         </>
       )}
     </div>

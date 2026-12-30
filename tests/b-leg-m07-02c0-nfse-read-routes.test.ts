@@ -143,7 +143,10 @@ test("T-21–26 · GET da ficha fiscal concilia a guia e usa a fonte fiscal", as
     assert.equal(serviceLine.situation, "to_issue");
     assert.equal(serviceLine.fiscalServiceLabel, "Estadia");
     assert.equal(serviceLine.document, null);
-    assert.equal(data.lines.find((line: { chargeId: string }) => line.chargeId === example.transport.id).notEligibleReason, "cte");
+    assert.equal(serviceLine.releasePending, true, "a fila da ficha usa a restituição comprovada");
+    const transportLine = data.lines.find((line: { chargeId: string }) => line.chargeId === example.transport.id);
+    assert.equal(transportLine.notEligibleReason, "cte");
+    assert.equal(transportLine.releasePending, false);
     assert.deepEqual(data.recipients, [
       { role: "OWNER", present: true, foreign: false, missing: [] },
       { role: "ATTORNEY", present: true, foreign: false, missing: ["postalCode", "ibgeCode"] },
@@ -154,6 +157,46 @@ test("T-21–26 · GET da ficha fiscal concilia a guia e usa a fonte fiscal", as
 
     const whole = (await request(exact.processId)).body.data;
     assert.deepEqual([whole.withNoteTotal, whole.withoutNoteTotal, whole.settledTotal, whole.reconciled], ["50.10", "49.90", "100.00", true]);
+    await t.test("uma revogação após saída exclui o encargo da fila na ficha", async () => {
+      assert.equal(whole.lines.find((line: { chargeId: string }) => line.chargeId === exact.service.id).releasePending, true);
+      async function pendingReads() {
+        const headers = { "x-tenant-id": tenantId, "x-user-id": userId, "x-role": "manager" };
+        const summaryUrl = new URL("../impound-nfse/summary", baseUrl + "/");
+        const listUrl = baseUrl + "?queue=released&nfse_situation=to_issue";
+        const [summary, list] = await Promise.all([
+          fetch(summaryUrl, { headers, signal: AbortSignal.timeout(15000) }),
+          fetch(listUrl, { headers, signal: AbortSignal.timeout(15000) }),
+        ]);
+        assert.equal(summary.status, 200);
+        assert.equal(list.status, 200);
+        return {
+          kpis: (await summary.json()).data.kpis.toIssue as { notes: number; processes: number },
+          ids: (await list.json()).items.map(({ id }: { id: string }) => id) as string[],
+        };
+      }
+      const before = await pendingReads();
+      assert.ok(before.ids.includes(exact.processId), "a restituição entra na lista antes da revogação");
+      const releases = getMemoryReleaseRepositoryForTests();
+      const consumed = await releases.findLatestReleaseByProcess(tenantId, exact.processId);
+      assert.ok(consumed?.releasedAt);
+      // O dublê do reingresso usa a data de saída já gravada no ato de restituição.
+      impound.seedReleaseForTests(exact.processId, consumed.releasedAt);
+      releases.seedAuthorityDecisionForTests(tenantId, consumed.id, randomUUID());
+      const revocation = await release.revert(
+        { ...actor, userId: randomUUID(), permissions: [...actor.permissions, "release:revert", "impound:create"] },
+        exact.processId,
+        { reason: "Revogação de exemplo", reference: "Ofício de exemplo", client_action_id: randomUUID() },
+      );
+      assert.ok(revocation.returnProcessId);
+      assert.equal((await impound.findProcessById(tenantId, exact.processId))?.status, "RELEASED");
+      const reread = await request(exact.processId);
+      assert.equal(reread.status, 200);
+      const line = reread.body.data.lines.find((item: { chargeId: string }) => item.chargeId === exact.service.id);
+      assert.equal(line.releasePending, false);
+      const after = await pendingReads();
+      assert.deepEqual(after.kpis, { notes: before.kpis.notes - 1, processes: before.kpis.processes - 1 });
+      assert.deepEqual(after.ids, before.ids.filter((id) => id !== exact.processId));
+    });
     const open = (await request(unpaid.processId)).body.data;
     assert.deepEqual([open.settledTotal, open.reconciled, open.withNoteTotal, open.withoutNoteTotal], [null, false, "0.00", "3.00"]);
     assert.equal(open.lines.find((line: { chargeId: string }) => line.chargeId === unpaid.service.id).notEligibleReason, "not_settled");
@@ -201,6 +244,7 @@ test("T-21–26 · GET da ficha fiscal concilia a guia e usa a fonte fiscal", as
     });
     const projected = (await request(example.processId)).body.data.lines.find((line: { chargeId: string }) => line.chargeId === example.service.id);
     assert.equal(projected.situation, "rejected");
+    assert.equal(projected.releasePending, false, "documento explícito conserva seu próprio estado");
     assert.deepEqual(Object.keys(projected.document).sort(), [
       "id", "recipientRole", "number", "competence", "readyAt", "sentAt", "confirmedAt",
       "daysInProcessing", "rejectionReason", "cancellationRequestedAt",

@@ -1,6 +1,6 @@
 import type { Express } from "express";
 
-import { createApp } from "./app.js";
+import { createApp, type CreateAppOptions } from "./app.js";
 import { env } from "./config/env.js";
 import { createPortalApp } from "./portal-app.js";
 import type { ICoreSaasService } from "./modules/core-saas/services/core-saas-service.interface.js";
@@ -36,6 +36,7 @@ const AUTHORITY_LOCK_THRESHOLD = 5;
 const AUTHORITY_LOCK_DURATION_MS = 15 * 60 * 1000;
 
 export type ComposeRuntimeAppsDeps = {
+  readonly resolveFiscalDocumentService?: CreateAppOptions["resolveFiscalDocumentService"];
   readonly sessionSecret?: string;
   readonly tenantId?: string;
   readonly logSecret?: string;
@@ -137,6 +138,7 @@ export function composeRuntimeApps(
   };
   const app = createApp(coreSaasRuntime, {
     getAuthorityMobileAuthService,
+    resolveFiscalDocumentService: deps.resolveFiscalDocumentService,
     legacyImportRun: legacyImportRun || undefined,
   });
   const portalApp = createPortalApp({

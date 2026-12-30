@@ -137,7 +137,7 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
         </>
       ),
     },
-    { id: "linha", label: "Linha do tempo", summary: `${process.custodySeqHead} evento(s) encadeado(s)`, content: sections.timeline },
+    { id: "linha", label: "Linha do tempo", summary: `${process.custodySeqHead} ${process.custodySeqHead === 1 ? "evento encadeado" : "eventos encadeados"}`, content: sections.timeline },
   ];
 
   // Sem liberação aberta (404 do servidor): o quadro diz isso e não lista nada.
@@ -214,6 +214,11 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
           <KpiStatCard icon={Link2} iconColor="var(--color-status-audit)" iconBg="var(--surface-panel-muted)" value={process.custodySeqHead} label="Eventos encadeados" hint="registro de custódia" onClick={() => only("linha")} pressed={isOnly("linha")} />
         </div>
       </details>
+      {sections.fiscal && visited.has("liberacao") ? (
+        <div hidden={!open.has("liberacao")}>
+          <div className="page-stack">{sections.fiscal}</div>
+        </div>
+      ) : null}
     </div>
   );
 }

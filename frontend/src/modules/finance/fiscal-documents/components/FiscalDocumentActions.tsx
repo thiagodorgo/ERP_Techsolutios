@@ -254,11 +254,13 @@ function CancelDialog({ host, document, onClose }: { readonly host: FiscalAction
           event.preventDefault();
           if (!final) void submit();
         }}
-        style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1.4fr)", gap: 24, padding: "4px 2px" }}
+        style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr)) minmax(0, 2fr)", gap: "var(--space-24)", padding: "var(--space-4) var(--space-2)" }}
       >
         <div className="pat-ab-detail-col">
           <Fact label="Número">{document.number ? `nº ${document.number}` : "ainda sem número"}</Fact>
           <Fact label="Valor">{formatBrl(document.totalAmount)}</Fact>
+        </div>
+        <div className="pat-ab-detail-col">
           <Fact label="Quem recebe a nota">{document.recipientRole ? RECIPIENT_LABEL[document.recipientRole] : "—"}</Fact>
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -288,21 +290,21 @@ function CancelDialog({ host, document, onClose }: { readonly host: FiscalAction
               <span>{result.text}</span>
             </div>
           ) : null}
-          <div className="pat-ab-detail-actions" style={{ justifyContent: "flex-end" }}>
-            <button type="button" className="pat-btn" onClick={onClose}>
-              {final ? "Fechar" : "Voltar"}
+        </div>
+        <div className="pat-ab-detail-actions" style={{ gridColumn: "1 / -1", justifyContent: "flex-end" }}>
+          <button type="button" className="pat-btn" onClick={onClose}>
+            {final ? "Fechar" : "Voltar"}
+          </button>
+          {result && !final ? (
+            <button type="button" className="pat-btn" disabled={busy} onClick={() => void recheck()}>
+              Conferir de novo
             </button>
-            {result && !final ? (
-              <button type="button" className="pat-btn" disabled={busy} onClick={() => void recheck()}>
-                Conferir de novo
-              </button>
-            ) : null}
-            {final ? null : (
-              <button type="submit" className="pat-btn pat-btn--perigo" disabled={busy}>
-                {busy ? "Enviando…" : result ? "Tentar de novo" : "Cancelar nota"}
-              </button>
-            )}
-          </div>
+          ) : null}
+          {final ? null : (
+            <button type="submit" className="pat-btn pat-btn--perigo" disabled={busy}>
+              {busy ? "Enviando…" : result ? "Tentar de novo" : "Cancelar nota"}
+            </button>
+          )}
         </div>
       </form>
     </Modal>
@@ -362,11 +364,13 @@ function ArchiveDialog({ host, document, onClose }: { readonly host: FiscalActio
 
   const final = result?.final === true;
   return (
-    <Modal title="Arquivar nota" open onClose={onClose}>
+    <Modal title="Arquivar nota" open onClose={onClose} size="lg">
       <div data-janela="arquivar" style={{ display: "flex", flexDirection: "column", gap: 12, padding: "4px 0" }}>
-        <p style={{ fontSize: 13, margin: 0 }}>
-          {`Nota ${document.number ? `nº ${document.number}` : "rejeitada"} · ${formatBrl(document.totalAmount)}. A nota sai da lista. O histórico continua guardado.`}
-        </p>
+        <div className="pat-ab-detail-grid" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
+          <Fact label="Nota">{document.number ? `nº ${document.number}` : "Rejeitada"}</Fact>
+          <Fact label="Valor">{formatBrl(document.totalAmount)}</Fact>
+          <p style={{ fontSize: "var(--text-xs)", margin: 0 }}>A nota sai da lista. O histórico continua guardado.</p>
+        </div>
         {result ? (
           <div className="pat-banner pat-banner--warning" role="status">
             <span>{result.text}</span>
