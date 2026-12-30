@@ -524,6 +524,7 @@ export type GuardLegacyImportBatchCreation = (
 export type GuardLegacyLoad = (tx: Prisma.TransactionClient, tenantId: string, batchId?: string) => Promise<void>;
 
 export class PrismaLegacyImportRepository implements LegacyImportRepository {
+  readonly previewYards?: LegacyImportRepository["previewYards"];
   readonly projectYards?: LegacyImportRepository["projectYards"];
   readonly projectM02Media?: LegacyImportRepository["projectM02Media"];
 
@@ -538,7 +539,18 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     private readonly guardBatchCreation?: GuardLegacyImportBatchCreation,
     m02MediaWriter?: typeof applyLegacyM02Media,
     private readonly guardLoad?: GuardLegacyLoad,
+    yardReader?: (
+      tx: Prisma.TransactionClient,
+      tenantId: string,
+      input: Parameters<NonNullable<LegacyImportRepository["previewYards"]>>[1],
+    ) => ReturnType<NonNullable<LegacyImportRepository["previewYards"]>>,
   ) {
+    if (yardReader) {
+      this.previewYards = (tenantId, input) => withTenantRls(
+        this.client, tenantId, (tx) => yardReader(tx, tenantId, input),
+        { isolationLevel: "RepeatableRead", timeout: 60_000 },
+      );
+    }
     if (m02MediaWriter) {
       this.projectM02Media = (tenantId, input, lease) => m02MediaWriter(this.m02Client(tenantId, lease), tenantId, input);
     }

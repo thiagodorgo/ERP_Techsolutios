@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { withTenantRls } from "../../database/rls.js";
 import { toPersistedScopeRow } from "../core-saas/access-scope/user-access-scope.js";
-import type { LegacyCutoverUserOutcome } from "./legacy-import.types.js";
+import type { LegacyCutoverUserInput, LegacyCutoverUserOutcome } from "./legacy-import.types.js";
 import { assertLegacyArchiveProjection, LEGACY_ARCHIVE_SOURCE_SYSTEM, payloadSchemaVersion } from "../legacy-archive/legacy-archive.types.js";
 import { normalizeLegacySourceKey } from "./dictionaries/index.js";
 import {
@@ -66,28 +66,36 @@ export function legacyUserReconciliationListQuery(tenantId: string) {
 export class PrismaLegacyUserReconciliationRepository {
   constructor(private readonly client: PrismaClient) {}
 
-  previewCutoverUsers(tenantId: string, decisions: readonly LegacyUserDecision[], batchId?: string) {
+  previewCutoverUsers(tenantId: string, rows: readonly Omit<LegacyCutoverUserInput, "importBatchId">[], batchId?: string) {
     return withTenantRls(this.client, tenantId, async (tx) => {
+      const preview = new CutoverUserPreview(batchId !== undefined);
       const outcomes: LegacyCutoverUserOutcome[] = [];
-      for (const origin of decisions) {
-        const existing = await readExistingReconciliation(tx, tenantId, origin.sourceKey);
-        const review = await reconcileUserReview(tx, tenantId, origin, existing, origin.isAuthority || origin.status === "authority_review");
-        if (review.blocking) {
-          outcomes.push({ kind: "held", reason: review.blocking.reason });
-          continue;
+      for (const row of rows) {
+        const input = { ...row, importBatchId: batchId ?? "" };
+        assertLegacyArchiveProjection("usuarios", row.decision.historicalPayload);
+        const decision = await decideCutoverUserRow(tx, tenantId, input, row, preview);
+        if (decision.kind === "apply") {
+          const { outcome, review, saved, receiptId, fingerprint } = decision;
+          if (!saved || (isLinkedOutcome(outcome) && decision.existingUserId === null)) {
+            preview.historicalUsers.set(row.decision.sourceKey, row.decision.historicalPayload);
+          }
+          if (outcome.kind === "create_user") {
+            preview.usersBySource.set(row.decision.sourceKey, outcome.userId);
+            preview.usersByEmail.set(row.decision.normalizedEmail!, outcome.userId);
+          }
+          if (outcome.kind === "authority_review" && review.needsIssue) {
+            preview.addReview(tenantId, input, input.importBatchId, outcome.reason);
+          }
+          if (!saved) {
+            preview.receipts.set(receiptId, { fingerprint, outcome: summarizeReceiptOutcome(outcome), result: null });
+          }
         }
-        const receipt = batchId ? await readCutoverReceipt(tx, tenantId, batchId, origin.sourceKey) : null;
-        const saved = receipt?.saved;
-        if (saved && (saved.outcome.kind !== "authority_review" || !(review.approved && origin.status === "awaiting_invitation"))) {
-          outcomes.push(summarizeCutoverOutcome(saved.outcome));
-          continue;
-        }
-        const { outcome } = await evaluateCutoverOutcome(tx, tenantId, origin, existing, review, true);
-        outcomes.push(summarizeCutoverOutcome(outcome));
+        outcomes.push(decision.kind === "return" ? decision.outcome : summarizeCutoverOutcome(summarizeReceiptOutcome(decision.outcome)));
       }
       return outcomes;
     }, { isolationLevel: "RepeatableRead", timeout: 60_000 });
   }
+
 
   persist(tenantId: string, input: PersistLegacyUserDecisionInput): Promise<LegacyUserReconciliation | CutoverUserResult | null>;
   persist(tenantId: string, input: PersistLegacyUserDecisionInput, access: CutoverAccess): Promise<LegacyCutoverUserOutcome>;
@@ -98,12 +106,12 @@ export class PrismaLegacyUserReconciliationRepository {
       // Serializa origens e aliases da mesma organização, inclusive quando ainda não há linha para travar.
       await acquireScopedTransactionLock(tx, `legacy_user_review:${tenantId}`, "exclusive");
       const cutover = await isCutoverBatch(tx, tenantId, input.importBatchId);
-      const existing = await readExistingReconciliation(tx, tenantId, input.decision.sourceKey);
       if (cutover) {
-        const { result, outcome } = await persistCutoverUser(tx, tenantId, input, existing, access);
+        const { result, outcome } = await persistCutoverUser(tx, tenantId, input, access);
         return access ? outcome : result;
       }
       if (access) throw new Error("legacy_user_cutover_batch_required");
+      const existing = await readExistingReconciliation(tx, tenantId, input.decision.sourceKey);
       const review = await reconcileUserReview(tx, tenantId, input.decision, existing, input.decision.status === "authority_review", input);
       if (review.blocking) {
         if (existing?.status === "authority_review" && existing.import_batch_id === review.blocking.import_batch_id) return existing;
@@ -170,41 +178,99 @@ export class PrismaLegacyUserReconciliationRepository {
   }
 }
 
+type CutoverReviewRow = {
+  id: string;
+  import_batch_id: string;
+  reason: string;
+  source_key_ref: string;
+  state: string;
+  decisions: unknown[];
+};
+
+type CutoverReceipt = z.infer<typeof cutoverReceipt>;
+
+class CutoverUserPreview {
+  readonly receipts = new Map<string, CutoverReceipt>();
+  readonly usersByEmail = new Map<string, string>();
+  readonly usersBySource = new Map<string, string>();
+  readonly historicalUsers = new Map<string, LegacyUserDecision["historicalPayload"]>();
+  readonly reviews = new Map<string, CutoverReviewRow>();
+  readonly reviewStates = new Map<string, string>();
+
+  constructor(readonly hasBatch: boolean) {}
+
+  addReview(tenantId: string, input: PersistLegacyUserDecisionInput, batchId: string, reason: string) {
+    const ref = cutoverHoldKey(tenantId, input).source_key_ref;
+    const id = batchId + ":" + ref;
+    this.reviews.set(id, {
+      id, import_batch_id: batchId, reason, source_key_ref: ref, state: "open", decisions: [],
+    });
+  }
+}
+
+function isLinkedOutcome(outcome: { kind: string }) {
+  return outcome.kind === "existing_user" || outcome.kind === "create_user";
+}
+
+function summarizeReceiptOutcome(outcome: ReturnType<typeof decideCutoverUser>): CutoverReceipt["outcome"] {
+  return { kind: outcome.kind, reason: "reason" in outcome ? outcome.reason : undefined };
+}
+
+async function decideCutoverUserRow(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  input: PersistLegacyUserDecisionInput,
+  access?: Pick<CutoverAccess, "yardIds">,
+  preview?: CutoverUserPreview,
+) {
+  const origin = input.decision;
+  const fingerprint = cutoverDecisionFingerprint(input, access);
+  const { receiptId, saved } = await readCutoverReceipt(tx, tenantId, input.importBatchId, origin.sourceKey, preview);
+  if (saved && saved.fingerprint !== fingerprint) throw new Error("legacy_user_cutover_replay_divergence");
+
+  const reconciliation = await readExistingReconciliation(tx, tenantId, origin.sourceKey);
+  const review = await reconcileUserReview(
+    tx, tenantId, origin, reconciliation, origin.isAuthority || origin.status === "authority_review",
+    preview ? undefined : input, preview, input,
+  );
+  if (review.blocking) {
+    const outcome: LegacyCutoverUserOutcome = { kind: "held", reason: review.blocking.reason };
+    return { kind: "return", result: review.blocking, outcome } as const;
+  }
+  const completesReview = review.approved && origin.status === "awaiting_invitation";
+  if (saved && (saved.outcome.kind !== "authority_review" || !completesReview)) {
+    return { kind: "return", result: saved.result, outcome: summarizeCutoverOutcome(saved.outcome) } as const;
+  }
+
+  // Acervo e mapas podem pertencer a outro lote. Só a origem já gravada neste lote
+  // sem seu recibo caracteriza uma repetição que não pode ser confirmada.
+  if (!saved && (!preview || preview.hasBatch)) {
+    const previousHold = await tx.legacyImportIssue.findFirst({ where: cutoverHoldKey(tenantId, input), select: { id: true } });
+    const previousMap = await tx.legacyRecordMap.findFirst({
+      where: { ...cutoverUserOrigin(tenantId, origin.sourceKey), import_batch_id: input.importBatchId },
+      select: { target_id: true },
+    });
+    if (reconciliation?.import_batch_id === input.importBatchId || previousHold || previousMap) {
+      throw new Error("legacy_user_cutover_replay_unverifiable");
+    }
+  }
+
+  const { outcome, existingUserId } = await evaluateCutoverOutcome(tx, tenantId, origin, reconciliation, review, access !== undefined, preview);
+  return { kind: "apply", outcome, existingUserId, review, saved, receiptId, fingerprint } as const;
+}
+
 async function persistCutoverUser(
   tx: Prisma.TransactionClient,
   tenantId: string,
   input: PersistLegacyUserDecisionInput,
-  reconciliation: LegacyUserReconciliation | null,
   access?: CutoverAccess,
 ): Promise<{ result: CutoverUserResult | null; outcome: LegacyCutoverUserOutcome }> {
-  const origin = input.decision;
+  const decision = await decideCutoverUserRow(tx, tenantId, input, access);
+  if (decision.kind === "return") return { result: decision.result, outcome: decision.outcome };
+  const { outcome, existingUserId, review, saved, fingerprint, receiptId } = decision;
   const key = cutoverHoldKey(tenantId, input);
-  const fingerprint = cutoverDecisionFingerprint(input, access);
-  const { receiptId, saved } = await readCutoverReceipt(tx, tenantId, input.importBatchId, origin.sourceKey);
-  if (saved && saved.fingerprint !== fingerprint) throw new Error("legacy_user_cutover_replay_divergence");
-
-  const review = await reconcileUserReview(tx, tenantId, origin, reconciliation, origin.isAuthority || origin.status === "authority_review", input);
-  if (review.blocking) return { result: review.blocking, outcome: { kind: "held", reason: review.blocking.reason } };
-  const completesReview = review.approved && origin.status === "awaiting_invitation";
-  if (saved && (saved.outcome.kind !== "authority_review" || !completesReview)) {
-    return { result: saved.result, outcome: summarizeCutoverOutcome(saved.outcome) };
-  }
-
-  const mapOrigin = cutoverUserOrigin(tenantId, origin.sourceKey);
-  // Registros anteriores ao recibo não têm evidência suficiente para confirmar um replay.
-  // Acervo e mapas são partilhados entre lotes, portanto só o lote gravado é considerado aqui.
-  const previousHold = await tx.legacyImportIssue.findFirst({ where: key, select: { id: true } });
-  const previousMap = await tx.legacyRecordMap.findFirst({
-    where: { ...mapOrigin, import_batch_id: input.importBatchId },
-    select: { target_id: true },
-  });
-  if (!saved && (reconciliation?.import_batch_id === input.importBatchId || previousHold || previousMap)) {
-    throw new Error("legacy_user_cutover_replay_unverifiable");
-  }
-
-  const { outcome, existingUserId } = await evaluateCutoverOutcome(tx, tenantId, origin, reconciliation, review, access !== undefined);
   let result: CutoverUserResult | null = null;
-  const linked = outcome.kind === "existing_user" || outcome.kind === "create_user";
+  const linked = isLinkedOutcome(outcome);
   if (!saved || (linked && existingUserId === null)) await preserveHistoricalUser(tx, tenantId, input, linked);
   if (outcome.kind === "existing_user" || outcome.kind === "create_user") {
     const userId = outcome.kind === "create_user"
@@ -241,7 +307,7 @@ async function persistCutoverUser(
       metadata: { fingerprint, outcome, result },
     },
   });
-  return { result, outcome: summarizeCutoverOutcome({ ...outcome, reason: "reason" in outcome ? outcome.reason : undefined }) };
+  return { result, outcome: summarizeCutoverOutcome(summarizeReceiptOutcome(outcome)) };
 }
 
 function cutoverUserOrigin(tenantId: string, sourceKey: string) {
@@ -257,12 +323,14 @@ function readExistingReconciliation(tx: Prisma.TransactionClient, tenantId: stri
   return tx.legacyUserReconciliation.findFirst({ where: cutoverUserOrigin(tenantId, sourceKey) });
 }
 
-async function readCutoverReceipt(tx: Prisma.TransactionClient, tenantId: string, batchId: string, sourceKey: string) {
+async function readCutoverReceipt(tx: Prisma.TransactionClient, tenantId: string, batchId: string, sourceKey: string, preview?: CutoverUserPreview) {
   const sourceRef = legacyIssueKeyRef(LEGACY_ARCHIVE_SOURCE_SYSTEM, "usuarios", sourceKey);
   const receiptHash = legacyIssueKeyRef(tenantId, batchId, sourceRef);
   // UUID determinístico da decisão por organização, lote e origem. A PK impede duas gravações
   // concorrentes de confirmar desfechos diferentes para a mesma linha.
   const receiptId = `${receiptHash.slice(0, 8)}-${receiptHash.slice(8, 12)}-8${receiptHash.slice(13, 16)}-8${receiptHash.slice(17, 20)}-${receiptHash.slice(20, 32)}`;
+  const projected = preview?.receipts.get(receiptId);
+  if (projected || preview?.hasBatch === false) return { receiptId, saved: projected ?? null };
   const receipt = await tx.auditLog.findFirst({
     where: { tenant_id: tenantId, id: receiptId, action: CUTOVER_DECISION_ACTION },
     select: { metadata: true },
@@ -278,6 +346,7 @@ async function evaluateCutoverOutcome(
   reconciliation: LegacyUserReconciliation | null,
   review: Awaited<ReturnType<typeof reconcileUserReview>>,
   enforceCriteria: boolean,
+  preview?: CutoverUserPreview,
 ) {
   const mapOrigin = cutoverUserOrigin(tenantId, origin.sourceKey);
   const completesReview = review.approved && origin.status === "awaiting_invitation";
@@ -288,19 +357,21 @@ async function evaluateCutoverOutcome(
     orderBy: [{ created_at: "asc" }, { id: "asc" }],
     select: { target_id: true },
   }) : null;
-  const existingUserId = reconciledUserId ?? mapping?.target_id ?? (await tx.user.findUnique({
+  const existingUserId = reconciledUserId ?? mapping?.target_id ?? preview?.usersBySource.get(origin.sourceKey) ?? (await tx.user.findUnique({
     where: { tenant_id_id: { tenant_id: tenantId, id: targetUserId } },
     select: { id: true },
   }))?.id ?? null;
-  const emailOwner = existingUserId === null && (!origin.isAuthority || completesReview) &&
-    origin.status === "awaiting_invitation" ? await findEmailOwner(tx, tenantId, origin.normalizedEmail!) : null;
+  const emailOwnerId = existingUserId === null && (!origin.isAuthority || completesReview) &&
+    origin.status === "awaiting_invitation"
+    ? preview?.usersByEmail.get(origin.normalizedEmail!) ?? (await findEmailOwner(tx, tenantId, origin.normalizedEmail!))?.id ?? null
+    : null;
 
   const missingCriteria = origin.status === "identity_pending" || origin.status === "scope_pending" ||
     origin.status === "permission_pending";
   const decision = enforceCriteria && missingCriteria
     ? { kind: "hold", reason: origin.reason } as const
     : decideCutoverUser({
-      origin, targetUserId, existingUserId, emailOwnerId: emailOwner?.id ?? null,
+      origin, targetUserId, existingUserId, emailOwnerId,
       previousHoldReason: null,
       hasIndividualReview: completesReview,
     });
@@ -324,7 +395,7 @@ function summarizeCutoverOutcome(outcome: z.infer<typeof cutoverReceipt>["outcom
   }
 }
 
-function cutoverDecisionFingerprint(input: PersistLegacyUserDecisionInput, access?: CutoverAccess): string {
+function cutoverDecisionFingerprint(input: PersistLegacyUserDecisionInput, access?: Pick<CutoverAccess, "yardIds">): string {
   const { decision: origin } = input;
   return legacyIssueKeyRef("user_cutover_decision_v1", origin.sourceKey, JSON.stringify({
     status: origin.status,
@@ -539,18 +610,13 @@ async function reconcileUserReview(
   existing: LegacyUserReconciliation | null,
   requiresReview: boolean,
   writeInput?: PersistLegacyUserDecisionInput,
+  preview?: CutoverUserPreview,
+  previewInput?: PersistLegacyUserDecisionInput,
 ) {
   const { sourceKey, normalizedEmail, historicalPayload } = origin;
   const sourceRef = legacyIssueKeyRef(LEGACY_ARCHIVE_SOURCE_SYSTEM, "usuarios", sourceKey);
   const userCode = String(historicalPayload.us_cod ?? "").trim() || null;
-  const reviews = await tx.$queryRaw<Array<{
-    id: string;
-    import_batch_id: string;
-    reason: string;
-    source_key_ref: string;
-    state: string;
-    decisions: unknown[];
-  }>>`
+  const storedReviews = await tx.$queryRaw<CutoverReviewRow[]>`
     WITH origin_maps AS (
       SELECT m.source_key, m.target_id, u.document_key
       FROM legacy_record_maps m
@@ -593,6 +659,18 @@ async function reconcileUserReview(
     ORDER BY i.created_at, i.id
     ${writeInput ? Prisma.sql`FOR UPDATE OF i` : Prisma.empty}
   `;
+  const projectedRefs = new Set([sourceRef]);
+  for (const [key, payload] of preview?.historicalUsers ?? []) {
+    const email = String(payload.us_email ?? "").trim().toLowerCase();
+    const code = String(payload.us_cod ?? "").trim();
+    if ((normalizedEmail !== null && email === normalizedEmail) || (userCode !== null && code === userCode)) {
+      projectedRefs.add(legacyIssueKeyRef(LEGACY_ARCHIVE_SOURCE_SYSTEM, "usuarios", key));
+    }
+  }
+  const reviews = [
+    ...storedReviews,
+    ...[...(preview?.reviews.values() ?? [])].filter((row) => projectedRefs.has(row.source_key_ref)),
+  ].map((row) => ({ ...row, state: preview?.reviewStates.get(row.id) ?? row.state }));
   const ownReviews = reviews.filter((row) => row.source_key_ref === sourceRef);
   const pending = ownReviews.find((row) => row.state === "open") ?? ownReviews[0];
   const legacyReview = existing?.status === "authority_review" ? existing : null;
@@ -629,6 +707,13 @@ async function reconcileUserReview(
           updated_by: writeInput.actorUserId ?? null,
         },
       });
+    }
+  }
+  if (preview) {
+    if (state.queue === "create" && legacyReview && previewInput) {
+      preview.addReview(tenantId, previewInput, legacyReview.import_batch_id, legacyReview.reason);
+    } else if (pending && (state.queue === "reopen" || state.queue === "close")) {
+      preview.reviewStates.set(pending.id, state.queue === "reopen" ? "open" : "resolved");
     }
   }
   const alias = reviews.find((row) => row.source_key_ref !== sourceRef);

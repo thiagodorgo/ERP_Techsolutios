@@ -1532,9 +1532,12 @@ async function previewYardRun(
   users: ReturnType<typeof prepareLegacyUserSelection> | undefined,
   archivePlan: ReturnType<typeof prepareYardArchive>,
 ) {
-  const yardPreview = yards && projectYardCreationPreview(yards);
-  const projectedYards = new Map<string, string | null>();
-  if (yards && yardPreview && users) {
+  const checkedYards = yards && await repository.previewYards?.(input.tenantId, {
+    ...yards, sourceSystem: input.sourceSystem, actorUserId: input.actorUserId,
+  });
+  const yardPreview = checkedYards?.summary ?? (yards && projectYardCreationPreview(yards));
+  const projectedYards = new Map(checkedYards?.destinations);
+  if (!checkedYards && yards && yardPreview && users) {
     const held = new Set(yardPreview.holds.map(({ sourceKey }) => sourceKey));
     for (const row of yards.patios) {
       const sourceKey = String(row.pa_id).trim();
@@ -1566,7 +1569,9 @@ async function previewLegacyUsers(
   const sourceTable = "usuarios";
   const decisions = await projectLegacyUserDecisions(repository, input, users, projectedYards);
   const outcomes: readonly LegacyCutoverUserOutcome[] = repository.previewCutoverUsers
-    ? await repository.previewCutoverUsers(input.tenantId, decisions.map(({ decision }) => decision), input.existingBatchId)
+    ? await repository.previewCutoverUsers(input.tenantId, decisions.map((row) => ({
+      ...row, businessTimeZone: input.userProjection!.businessTimeZone, actorUserId: input.actorUserId,
+    })), input.existingBatchId)
     : decisions.map(({ decision }) => {
       const outcome = decideCutoverUser({
         origin: decision, targetUserId: decision.sourceKey, existingUserId: null,

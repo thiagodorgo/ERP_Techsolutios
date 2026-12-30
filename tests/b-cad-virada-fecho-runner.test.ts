@@ -102,9 +102,9 @@ test("T-19: ensaio usa a leitura de destinos atual e contabiliza a pendencia sem
   const { repository, runner, writes } = harness();
   const reads: string[][] = [];
   Object.assign(repository, {
-    async previewCutoverUsers(tenant: string, decisions: readonly { sourceKey: string }[]) {
+    async previewCutoverUsers(tenant: string, rows: readonly { decision: { sourceKey: string } }[]) {
       assert.equal(tenant, tenantId);
-      reads.push(decisions.map(({ sourceKey }) => sourceKey));
+      reads.push(rows.map(({ decision }) => decision.sourceKey));
       return [
         { kind: "held", reason: "email_conflicts_with_current_user" },
         { kind: "held", reason: "email_invalid" },
