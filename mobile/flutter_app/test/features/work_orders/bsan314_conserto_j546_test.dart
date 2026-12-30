@@ -848,6 +848,8 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Abrir mapa'), findsNothing);
+      expect(find.text('Aceitar captura manual'), findsNothing);
+      expect(find.text('Tentar novamente'), findsNothing);
     });
   });
 

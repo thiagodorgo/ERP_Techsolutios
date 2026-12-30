@@ -138,15 +138,6 @@ class _OperationalLocationCardState
   int? _statusReloadKey;
   Future<DeviceLocationStatus>? _statusFuture;
 
-  Future<void> _acceptConsent() async {
-    await ref.read(locationConsentStoreProvider).acceptManualCapture();
-    if (mounted) {
-      setState(() {
-        _reloadKey++;
-      });
-    }
-  }
-
   Future<void> _openSettings(DeviceLocationStatusReader reader) async {
     await reader.openAppSettings();
     if (mounted) {
@@ -215,7 +206,6 @@ class _OperationalLocationCardState
                     final status = statusSnapshot.data;
                     return _LocationPrivacyStatus(
                       status: status,
-                      onAcceptConsent: _acceptConsent,
                       onRetry: () => setState(() => _reloadKey++),
                       onOpenSettings: statusReader == null
                           ? null
@@ -314,13 +304,11 @@ Future<DeviceLocationStatus> _deviceLocationStatus(
 class _LocationPrivacyStatus extends StatelessWidget {
   const _LocationPrivacyStatus({
     required this.status,
-    required this.onAcceptConsent,
     required this.onRetry,
     this.onOpenSettings,
   });
 
   final DeviceLocationStatus? status;
-  final VoidCallback onAcceptConsent;
   final VoidCallback onRetry;
   final VoidCallback? onOpenSettings;
 
@@ -330,6 +318,9 @@ class _LocationPrivacyStatus extends StatelessWidget {
     if (current == null) {
       return const Text('Verificando status de localização...');
     }
+    if (!current.consentAccepted) {
+      return const Text('Confira o aviso de localização ao entrar no app.');
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -338,11 +329,9 @@ class _LocationPrivacyStatus extends StatelessWidget {
           spacing: 8,
           runSpacing: 8,
           children: [
-            OperationalStatusChip(
-              label: current.consentAccepted
-                  ? 'Consentimento ativo'
-                  : 'Consentimento pendente',
-              status: current.consentAccepted ? 'success' : 'warning',
+            const OperationalStatusChip(
+              label: 'Consentimento ativo',
+              status: 'success',
             ),
             OperationalStatusChip(
               label: 'Permissão: ${current.permissionLabel}',
@@ -366,12 +355,6 @@ class _LocationPrivacyStatus extends StatelessWidget {
           spacing: 8,
           runSpacing: 8,
           children: [
-            if (!current.consentAccepted)
-              OutlinedButton.icon(
-                onPressed: onAcceptConsent,
-                icon: const Icon(Icons.privacy_tip_outlined),
-                label: const Text('Aceitar captura manual'),
-              ),
             OutlinedButton.icon(
               onPressed: onRetry,
               icon: const Icon(Icons.refresh_outlined),
