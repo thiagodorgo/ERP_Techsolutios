@@ -68,6 +68,7 @@ export type ListFinesInput = {
 };
 
 export type ListFinesResult = {
+  readonly summary?: import("./fine.summary.js").FineSummary;
   readonly items: readonly Fine[];
   readonly total: number;
   readonly limit: number;

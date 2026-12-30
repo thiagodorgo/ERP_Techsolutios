@@ -1350,6 +1350,10 @@ Fontes: `customers/`, `vehicles/`, `suppliers/`, `service-catalog/`, `price-tabl
 
 ### 3.9 Frota
 
+A lista de multas devolve também `summary={count,totalValor,dueSoonCount,byStatus,byAgency}` sobre o conjunto filtrado antes de `limit`/`offset`. `totalValor` e os valores por órgão são textos decimais de duas casas, somados no servidor. A tela envia busca, viatura e ativo/inativo para esse recorte; os controles locais da janela não recalculam o resumo. A leitura Prisma mantém itens e resumo na mesma visão transacional.
+
+`GET /fines` aceita `search` também por placa da viatura, modelo, nome do condutor (`User`) e nome do profissional responsável. A organização do ator restringe cada relação e a consulta de nomes; o mesmo predicado é aplicado a itens e `pagination.total` antes de `limit`/`offset`. A busca da barra lateral usa esse contrato e mantém `q` no endereço ao abrir a linha. Nenhuma permissão nova.
+
 Conferência de despesas antigas de frota (B-FROTA-INTERLIGADA).
 
 | Rotas | Permissões comuns a GET e POST |
@@ -3281,7 +3285,7 @@ As respostas são allowlists: nunca incluem `tenant_id`, chave/caminho de storag
 | GET | `/api/v1/reports/payment-receipts/export` | Permissões da lista, mais `reports:export` e sessão ativa | CSV ou XLSX, ou 202 com job. |
 | GET | `/api/v1/reports/payment-receipts/exports/:exportJobId` | Permissões de exportação | Consulta ou baixa do job do solicitante. |
 
-`from` e `to` são obrigatórios (`AAAA-MM-DD`, inclusivos, até 366 dias) e valem para a **emissão da cobrança**, no fuso do pátio. Filtros opcionais: `yard_id`, `branch_id`, `recipient_id`, `method=pix|credit_card|debit_card|boleto` e `status=TO_PAY|SENT|RECEIVED|RETAINED|RELEASED|REFUNDED|PLATFORM_MARGIN`. Parâmetro desconhecido, inclusive de organização, retorna 400. O alcance por pátio vem do ator; pátio fora dele devolve lista vazia.
+`from` e `to` são obrigatórios (`AAAA-MM-DD`, inclusivos, até 366 dias) e valem para a **emissão da cobrança**, no fuso do pátio. Filtros opcionais: `yard_id`, `branch_id`, `recipient_id`, `method=pix|credit_card|debit_card|boleto|unknown` e `status=TO_PAY|SENT|RECEIVED|RETAINED|RELEASED|REFUNDED|PLATFORM_MARGIN`. Parâmetro desconhecido, inclusive de organização, retorna 400. O alcance por pátio vem do ator; pátio fora dele devolve lista vazia. `search` aceita placa parcial (1 a 10 letras/dígitos, ignora espaços e hífen). `method=unknown` seleciona somente forma nula, sem inventar a forma dos pagamentos mistos. Placa e forma são aplicadas na fonte comum de lista, totais, valores não distribuídos e exportação.
 
 Cada item é uma parte gravada no livro de repasses, sem recalcular regra, imposto ou tarifa. `RECEIVED` exige o crédito confirmado daquele destinatário. Valor retido é devido, nunca recebido. A margem da plataforma não tem confirmação individual no livro e por isso tem situação própria. Só pagamento quitado tem partes; cobrança cancelada ou pagamento devolvido por inteiro não entra, e o valor pago em parte aparece só em `heldPayments`. Nos totais, `amount = received + toPay + retained + refunded + platformMargin`; `gross`, `gatewayFee`, `invoiceTax` e `municipalTax` somam uma vez por pagamento.
 
@@ -3876,3 +3880,7 @@ A prévia do arquivo não grava. A confirmação envia os bytes originais para o
 O registro manual em lote usa o `POST /auction-events/:eventId/results` já existente, com `client_action_id` por seleção e `results` em snake_case. A tela prepara até 20 arremates dos lotes carregados e autorizados, sem gravação até a confirmação. O recibo `207` mostra confirmados, repetições e recusas por linha. Uma falha de conexão não dispara reenvio automático; a mesma seleção conserva sua chave, e qualquer alteração da seleção gera chave nova. Resultados que envolvem retorno à custódia continuam fora desse formulário.
 
 Na importação interrompida, HTTP 500 com `data.status=INTERRUPTED` e recibo íntegro conserva na tela os resultados já registrados e as linhas a conferir, com aviso explícito. A tela não reenvia automaticamente. Recibos incompletos, outros estados e recusas de acesso continuam sendo erros; o comportamento HTTP dos demais consumidores não muda.
+
+
+### Histórico nominal de Serviços no faturamento
+A visão por serviço inclui itens pré-virada somente com vínculo nominal único ao catálogo da organização, seleção comprovada, quantidade e valor congelados consistentes e data de pagamento válida anterior à virada. A lista, os totais anteriores à paginação, a série e a exportação usam a mesma leitura. Origem ambígua, incompleta ou promovida sem prova de parcela financeira distinta permanece fora da soma e aparece na contagem de conferência do recorte. Essa contagem também inclui origens sem UUID atribuível, sem imputá-las ao serviço escolhido. Outro UUID comprovado fica fora do recorte escolhido. Não se cria estorno histórico; estornos continuam vindos do livro vivo.

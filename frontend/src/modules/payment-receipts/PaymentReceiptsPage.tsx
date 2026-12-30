@@ -1,8 +1,9 @@
 import { Banknote, HandCoins, Lock, RefreshCw, Send } from "lucide-react";
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { ProportionBars } from "../../components/charts/ProportionBars";
+import { usePaletteSource } from "../../components/command-palette/sources";
 import { DenseTable, type DenseColumn } from "../../components/dense-list";
 import { DetailProp, formatClockTime, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../components/patterns";
 import { Chip, Skeleton } from "../../components/ui";
@@ -17,7 +18,7 @@ import type { ReportPeriod } from "../process-reports/process-reports.types";
 import { useReportSessionKey } from "../report-common/useReportSessionKey";
 import { FilterSelect, useNarrowScreen } from "../stock-custody/pages/StockCustodyPage";
 import { HOLD_LABEL, methodLabel, PART_LABEL, recipientLabel, STATUS_COLOR, STATUS_LABEL, STATUS_SHORT, STATUS_TONE } from "./payment-receipts.labels";
-import { defaultPeriod, filtersFromSearch, isFilterableMethod, MAX_PERIOD_DAYS, periodFits, searchFromFilters } from "./payment-receipts.service";
+import { defaultPeriod, fetchReceipts, filtersFromSearch, normalizeReceiptPlate, isFilterableMethod, MAX_PERIOD_DAYS, periodFits, searchFromFilters } from "./payment-receipts.service";
 import { RECEIPT_METHODS, RECEIPT_STATUSES, type ReceiptFilters, type ReceiptItem, type ReceiptMethod, type ReceiptReport, type ReceiptStatus } from "./payment-receipts.types";
 import { usePaymentReceipts } from "./usePaymentReceipts";
 
@@ -51,7 +52,16 @@ function PaymentReceiptsScreen({ permissions }: { readonly permissions: readonly
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const model = usePaymentReceipts(filters);
-  const go = (next: ReceiptFilters) => { setExpandedId(null); setParams(searchFromFilters(next, today), { replace: true }); };
+  const go = useCallback((next: ReceiptFilters) => { setExpandedId(null); setParams(searchFromFilters(next, today), { replace: true }); }, [setParams, today]);
+  const searchPlate = useCallback(async (query: string) => {
+    const search = normalizeReceiptPlate(query);
+    if (search.length < 2) return [];
+    const next = { ...filters, search, offset: 0 };
+    const report = await fetchReceipts(next, model.context);
+    if (report.total === 0) return [];
+    return [{ id: `recebimentos-placa-${search}`, label: `Recebimentos · ${search} · ${plural(report.total, "parte", "partes")} · ${formatMoney(report.totals.amount, report.currency)}`, open: () => go(next) }];
+  }, [filters, model.context, go]);
+  usePaletteSource(model.status === "forbidden" ? null : searchPlate);
   const view: ViewProps = {
     ...model, filters, today, expandedId,
     onFilters: (change) => go({ ...filters, ...change, offset: 0 }),
@@ -131,7 +141,7 @@ function Charts({ filters, statusReport, methodReport, onFilters }: ViewProps & 
     key, label, color, value: Number(group.amount), displayValue: formatMoney(group.amount, currency),
     ariaLabel: `${label}: ${formatMoney(group.amount, currency)} em ${plural(group.count, "parte", "partes")}. Filtrar a lista`,
   });
-  const unknown = methodReport.totals.byMethod.filter((item) => !isFilterableMethod(item.key));
+  const unknown = methodReport.totals.byMethod.filter((item) => item.key !== null && !isFilterableMethod(item.key));
   return (
     <div className="recebimentos-graficos">
       <article className="pat-an-card">
@@ -145,7 +155,7 @@ function Charts({ filters, statusReport, methodReport, onFilters }: ViewProps & 
         <div className="pat-an-card__title"><span>Por forma de pagamento</span><small>valor das partes · clique para filtrar</small></div>
         <ProportionBars
           ariaLabel="Filtrar por forma de pagamento" pressedKey={filters.method ?? null} onSelect={(key) => onFilters({ method: key === filters.method ? undefined : (key as ReceiptMethod) })}
-          items={methodReport.totals.byMethod.flatMap((item) => (isFilterableMethod(item.key) ? [bar(item.key, methodLabel(item.key), "var(--color-core-primary)", item, methodReport.currency)] : []))}
+          items={methodReport.totals.byMethod.flatMap((item) => (item.key === null || isFilterableMethod(item.key) ? [bar(item.key ?? "unknown", methodLabel(item.key ?? "unknown"), "var(--color-core-primary)", item, methodReport.currency)] : []))}
         />
         {unknown.map((item) => <p key={item.key ?? "sem-forma"} className="recebimentos-atualizado">Sem forma identificada: {formatMoney(item.amount, methodReport.currency)} em {plural(item.count, "parte", "partes")}.</p>)}
       </article>
@@ -168,13 +178,14 @@ function ReceiptFilterCard({ filters, scopes, today, onFilters }: ViewProps) {
   return (
     <div className="pat-filter-card" id="rel-filtros" role="group" aria-label="Filtros dos recebimentos">
       <div className="pat-filter-grid">
+        <div className="pat-filter-field"><label htmlFor="rec-placa">Placa</label><input id="rec-placa" type="search" value={filters.search ?? ""} maxLength={10} onChange={(event) => onFilters({ search: normalizeReceiptPlate(event.target.value) || undefined })} /></div>
         <div className="pat-filter-field"><label htmlFor="rec-de">Emissão da cobrança, de</label><input id="rec-de" type="date" value={filters.from} max={filters.to} aria-describedby={refused ? "rec-periodo" : undefined} onChange={(event) => range(event.target.value, filters.to)} /></div>
         <div className="pat-filter-field"><label htmlFor="rec-ate">Até</label><input id="rec-ate" type="date" value={filters.to} min={filters.from} aria-describedby={refused ? "rec-periodo" : undefined} onChange={(event) => range(filters.from, event.target.value)} /></div>
         <FilterSelect id="rec-situacao" label="Situação" all="Todas as situações" value={filters.status} options={STATUS_OPTIONS} onChange={(status) => onFilters({ status: status as ReceiptStatus | undefined })} />
         <FilterSelect id="rec-forma" label="Forma de pagamento" all="Todas as formas" value={filters.method} options={METHOD_OPTIONS} onChange={(method) => onFilters({ method: method as ReceiptMethod | undefined })} />
         {scopes.yards.length > 0 ? <FilterSelect id="rec-patio" label="Pátio" all="Todos os seus pátios" value={filters.yardId} options={scopes.yards} onChange={(yardId) => onFilters({ yardId })} /> : null}
         {scopes.branches.length > 0 ? <FilterSelect id="rec-filial" label="Filial" all="Todas as filiais" value={filters.branchId} options={scopes.branches} onChange={(branchId) => onFilters({ branchId })} /> : null}
-        <button type="button" className="pat-btn recebimentos-limpar" disabled={clean} onClick={() => { setRefused(false); onFilters({ ...defaultPeriod(today), status: undefined, method: undefined, yardId: undefined, branchId: undefined, recipientId: undefined }); }}>Limpar filtros</button>
+        <button type="button" className="pat-btn recebimentos-limpar" disabled={clean} onClick={() => { setRefused(false); onFilters({ ...defaultPeriod(today), status: undefined, method: undefined, yardId: undefined, branchId: undefined, recipientId: undefined, search: undefined }); }}>Limpar filtros</button>
       </div>
       {refused ? <p id="rec-periodo" role="alert" className="recebimentos-atualizado">Escolha um período de até {MAX_PERIOD_DAYS} dias. A lista continua no período anterior.</p> : null}
     </div>
@@ -186,6 +197,7 @@ function activeChips({ filters, scopes, list, today, onFilters }: ViewProps) {
   const chip = (key: string, label: string | false | undefined, clear: FilterPatch) => (label ? [{ key, label, clear: () => onFilters(clear) }] : []);
   return [
     ...chip("periodo", (filters.from !== standard.from || filters.to !== standard.to) && `${formatDay(filters.from)} a ${formatDay(filters.to)}`, standard),
+    ...chip("placa", filters.search && `Placa: ${filters.search}`, { search: undefined }),
     ...chip("situacao", filters.status && `Situação: ${STATUS_LABEL[filters.status]}`, { status: undefined }),
     ...chip("forma", filters.method && `Forma: ${methodLabel(filters.method)}`, { method: undefined }),
     ...chip("destinatario", filters.recipientId && `Destinatário: ${list?.items.find((row) => row.recipientId === filters.recipientId)?.recipientName ?? "escolhido"}`, { recipientId: undefined }),

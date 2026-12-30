@@ -308,3 +308,24 @@ test("T-RC-13 · trocar a regra e o imposto depois não muda o que já foi repar
   });
   assert.deepEqual(await read(org), before);
 });
+
+
+test("T-RC-PLACA-DB busca por placa e sem forma conserva total e arquivo do mesmo conjunto", async () => {
+  const org = await seedOrganization();
+  const yard = await org.yard("Pátio do relatório");
+  const identified = await seedCharge(org, yard.id, "ABC1D23");
+  const unknown = await seedCharge(org, yard.id, "XYZ9K88", { methods: ["pix", "credit_card"] });
+  for (const charge of [identified, unknown]) await charge.settle(paidAt);
+  const report = await read(org, { search: "xyz9", method: "unknown" });
+  assert.equal(report.total, 2);
+  assert.equal(report.totals.amount, "100.00");
+  assert.ok(report.items.every((item) => item.vehiclePlate === "XYZ9K88" && item.paymentMethod === null));
+  const filtered = { ...JUNE, search: "xyz9", method: "unknown" as const };
+  const file = await serviceOf().requestExport(actorOf(org), filtered, "csv");
+  assert.equal(file.status, 200);
+  assert.equal(file.file!.rowCount, report.total);
+  const body = file.file!.body.toString();
+  assert.match(body, /XYZ9K88/);
+  assert.doesNotMatch(body, /ABC1D23/);
+  assert.deepEqual((await read(org, { search: "ABC", method: "unknown" })).items, []);
+});

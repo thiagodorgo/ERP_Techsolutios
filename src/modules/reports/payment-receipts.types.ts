@@ -1,7 +1,7 @@
 // B-LEG-M13-05c — recebimentos e repasses por destinatário. O relatório só LÊ o livro de repasses: cada linha é uma parte
 // congelada quando a cobrança nasceu (ou o valor retido dela). Nada aqui recalcula percentual, imposto ou tarifa.
 
-export const PAYMENT_RECEIPT_METHODS = ["pix", "credit_card", "debit_card", "boleto"] as const;
+export const PAYMENT_RECEIPT_METHODS = ["pix", "credit_card", "debit_card", "boleto", "unknown"] as const;
 export type PaymentReceiptMethod = (typeof PAYMENT_RECEIPT_METHODS)[number];
 
 /**
@@ -22,6 +22,8 @@ export type PaymentReceiptFilters = {
   readonly branchId?: string;
   readonly yardId?: string;
   readonly recipientId?: string;
+  /** Placa parcial normalizada; a busca é aplicada antes de totais e paginação. */
+  readonly search?: string;
   readonly method?: PaymentReceiptMethod;
   readonly status?: PaymentReceiptStatus;
 };

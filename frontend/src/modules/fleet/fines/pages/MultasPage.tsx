@@ -4,7 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
-import { useDenseListPalette } from "../../../../components/dense-list/useDenseListPalette";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { Button, Card, Chip, Select, Skeleton } from "../../../../components/ui";
@@ -23,7 +23,6 @@ import { ReviewOldExpenses } from "../../shared/ReviewOldExpenses";
 import { finesReviewOperations } from "../../shared/old-expenses-review.service";
 import { FineFormModal } from "../components/FineFormModal";
 import {
-  computeFinesTotals,
   filterFines,
   formatDeadline,
   formatFineDate,
@@ -41,13 +40,14 @@ import {
   FINE_STATUS_OPTIONS,
 } from "../fines.adapter";
 import type { FineTransition } from "../fines.adapter";
-import { updateFine } from "../fines.service";
+import { formatMoney } from "../../../../lib/format-money";
+import { listFinesFromApi, updateFine } from "../fines.service";
 import type { Fine, FinesFilters, FinesStatusFilter } from "../fines.types";
 import { useFines } from "../useFines";
 import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 
 // F3 Multas — lista densa ligada ao endpoint real /api/v1/fines.
-// Janela carregada uma vez (limit); situação/viatura/"A vencer"/busca/ordenação/paginação são client-side.
+// A busca por placa/condutor vai ao servidor; os controles locais refinam a janela retornada e avisam o corte.
 const STABLE_FILTERS: FinesFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
 const STABLE_VEHICLE_FILTERS: VehiclesFilters = { search: "", isActive: "all", limit: DENSE_LIST_FETCH_LIMIT };
 
@@ -88,12 +88,16 @@ export function MultasPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can, roles } = usePermissions();
-  const { items: fetched, pagination, source, refused, loading, error, refresh } = useFines(STABLE_FILTERS);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const serverSearch = searchParams.get("q")?.trim() ?? "";
+  const activeFilter = searchParams.get("status");
+  const vehicleId = searchParams.get("vehicle") || undefined;
+  const apiFilters = useMemo(() => ({ ...STABLE_FILTERS, search: serverSearch, vehicleId, isActive: (activeFilter === "active" || activeFilter === "inactive" ? activeFilter : "all") as FinesStatusFilter }), [serverSearch, vehicleId, activeFilter]);
+  const { items: fetched, pagination, summary, source, refused, loading, error, refresh } = useFines(apiFilters);
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
   const { items: vehicles } = useVehicles(STABLE_VEHICLE_FILTERS);
 
-  const [searchParams, setSearchParams] = useSearchParams();
   const [drivers, setDrivers] = useState<TenantUser[]>([]);
   const [operatorProfiles, setOperatorProfiles] = useState<OperatorProfileItem[]>([]);
   const [editing, setEditing] = useState<Fine | null>(null);
@@ -104,7 +108,7 @@ export function MultasPage() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   // Se uma atualização falha, a tela mantém a última leitura boa DESTA organização (a falha devolve lista vazia).
-  const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
+  const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}|${serverSearch}`;
   const { rows: items, total, kept, unavailable, applySaved } = useKeptList({ items: fetched, total: pagination.total, failed: source === "fallback", scope });
   // Sem dado (erro ou primeira carga) o cartão mostra "—", nunca um zero fingido.
   const noData = unavailable || (loading && items.length === 0);
@@ -318,7 +322,7 @@ export function MultasPage() {
   // do cartão é o das linhas que aparecem ao clicar nele.
   const scopedFilter = useCallback(
     (rows: readonly Fine[], base: { search: string; isActive: FinesStatusFilter }) =>
-      filterFines(rows, { ...base, vehicleId: vehicleFilter || undefined, now, resolveVehicleName, resolveDriverName }),
+      filterFines(rows, { ...base, search: "", vehicleId: vehicleFilter || undefined, now, resolveVehicleName, resolveDriverName }),
     [vehicleFilter, now, resolveVehicleName, resolveDriverName],
   );
 
@@ -331,22 +335,22 @@ export function MultasPage() {
   );
 
   const dense = useDenseList<Fine>({ items, columns, filter: denseFilter, defaultSort: { key: "dataInfracao", dir: "desc" } });
-  useDenseListPalette(canRead, dense, fine => fine.numeroAuto, fine => setExpandedId(fine.id));
+  const searchFines = useCallback(async (query: string) => {
+    const search = query.trim();
+    if (search.length < 2) return [];
+    const result = await listFinesFromApi(context, { ...STABLE_FILTERS, search, limit: 8 });
+    if (result.source === "fallback") throw new Error("Não foi possível consultar as multas.");
+    if (result.pagination.total === 0) return [];
+    return result.items.map((fine) => ({
+      id: fine.id, label: `Multas · ${fine.numeroAuto}`,
+      open: () => { dense.setSearch(search); setExpandedId(fine.id); },
+    }));
+  }, [context, dense.setSearch]);
+  usePaletteSource(canRead ? searchFines : null);
 
-  const scoped = useMemo(() => scopedFilter(items, { search: dense.search, isActive: dense.status }), [scopedFilter, items, dense.search, dense.status]);
-  const totals = useMemo(() => computeFinesTotals(scoped, now), [scoped, now]);
-
-  const byStatus = FINE_STATUS_OPTIONS.map((option) => ({ ...option, count: scoped.filter((fine) => fine.status === option.value).length })).filter(
-    (option) => option.count > 0,
-  );
-  // A mesma soma do cartão "Valor total", aplicada a cada órgão.
-  const byAgency = useMemo(() => {
-    const groups = new Map<string, Fine[]>();
-    for (const fine of scoped) groups.set(agencyKey(fine), [...(groups.get(agencyKey(fine)) ?? []), fine]);
-    return [...groups]
-      .map(([key, fines]) => ({ key, label: fines[0].orgao.trim() || "Órgão não informado", value: computeFinesTotals(fines, now).totalValor }))
-      .sort((a, b) => b.value - a.value);
-  }, [scoped, now]);
+  const totals = summary;
+  const byStatus = FINE_STATUS_OPTIONS.map(option => ({...option, count: summary?.byStatus.find(g=>g.status===option.value)?.count ?? 0})).filter(g=>g.count>0);
+  const byAgency = (summary?.byAgency ?? []).map(g=>({...g,value:Number(g.amount)}));
 
   const anyFilter = Boolean(statusFilter) || dueSoonActive || withValueActive || Boolean(agencyFilter);
   const narrowed = anyFilter || Boolean(vehicleFilter) || dense.hasActiveFilters;
@@ -365,7 +369,7 @@ export function MultasPage() {
     {
       label: "Total de multas",
       hint: "todas as situações",
-      value: totals.count.toLocaleString("pt-BR"),
+      value: totals?.count.toLocaleString("pt-BR") ?? "—",
       icon: ListChecks,
       iconBg: "var(--surface-panel-muted)",
       iconColor: "var(--color-status-info)",
@@ -375,7 +379,7 @@ export function MultasPage() {
     {
       label: "Valor total",
       hint: "soma das multas listadas",
-      value: formatValor(totals.totalValor),
+      value: formatMoney(totals?.totalValor),
       icon: Receipt,
       iconBg: "var(--ps-ok-fundo)",
       iconColor: "var(--ps-ok)",
@@ -385,7 +389,7 @@ export function MultasPage() {
     {
       label: DUE_SOON_LABEL,
       hint: "recurso ou pagamento, já vencidos incluídos",
-      value: totals.dueSoonCount.toLocaleString("pt-BR"),
+      value: totals?.dueSoonCount.toLocaleString("pt-BR") ?? "—",
       icon: AlarmClock,
       iconBg: "var(--ps-aviso-fundo)",
       iconColor: "var(--ps-aviso)",
@@ -445,7 +449,7 @@ export function MultasPage() {
               iconColor={card.iconColor}
               value={noData ? "—" : card.value}
               label={card.label}
-              hint={noData ? "sem dado agora" : truncated ? `nos primeiros ${items.length}` : card.hint}
+              hint={noData ? "sem dado agora" : card.hint}
               pressed={card.pressed}
               border={marked ? PRESSED_BORDER : undefined}
               tag={marked ? PRESSED_TAG : undefined}
@@ -455,7 +459,7 @@ export function MultasPage() {
         })}
       </div>
 
-      {scoped.length > 0 ? (
+      {summary && summary.count > 0 ? (
         <div className="pat-fuel-chart-row">
           <div className="pat-maintenance-chart">
             <Card title="Multas por situação" action={windowNote ? <span className="pat-vehicles-count">{windowNote}</span> : undefined}>
@@ -482,7 +486,7 @@ export function MultasPage() {
                 ariaLabel="Valor por órgão autuador"
                 pressedKey={agencyFilter || null}
                 onSelect={(key) => applyFilter(agencyFilter === key ? {} : { orgao: key })}
-                items={byAgency.slice(0, MAX_BARS).map((agency) => ({ ...agency, displayValue: formatValor(agency.value), color: "var(--color-status-info)" }))}
+                items={byAgency.slice(0, MAX_BARS).map((agency) => ({ ...agency, displayValue: formatMoney(agency.amount), color: "var(--color-status-info)" }))}
               />
             </Card>
           </div>
