@@ -21,6 +21,10 @@ const decision = "Conferi os dados da conta";
 const production = { kind: "payment", environment: "production" } as const;
 const liveKey = () => ["sk", "live", randomBytes(16).toString("hex")].join("_");
 const refused = (status: number, error: string) => ({ status, body: { error } });
+const confirmerConflict = (reason: string) => ({
+  status: 409, body: { error: { code: "CONFLICT", reason, message: "Conflict." } },
+});
+
 type Row = Record<string, any>;
 
 test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente", { timeout: 900_000 }, async t => {
@@ -641,7 +645,7 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
     const person = await org.person("confirmador", "operator");
     const collection = "/api/v1/provider-change-confirmers";
     const designate = (userId: string) => org.call(org.manager, "", { userId, reason }, {}, collection);
-    assert.deepEqual(await designate(org.manager.id), refused(409, "self_designation"));
+    assert.deepEqual(await designate(org.manager.id), confirmerConflict("self_designation"));
     await assert.rejects(db.query(
       `INSERT INTO provider_change_confirmers (tenant_id, user_id, designated_basis, designated_by, designated_group_id, reason)
        VALUES ($1::uuid, $2::uuid, 'group_manager', $2::uuid, $3::uuid, $4)`,
@@ -664,7 +668,7 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
     assert.deepEqual(await other.call(other.admin, "", undefined, {}, collection), { status: 200, body: [] });
     const revoke = () => org.call(org.manager, `/${id}/revoke`, { reason: decision }, {}, collection);
     assert.equal((await revoke()).status, 200);
-    assert.deepEqual(await revoke(), refused(409, "confirmer_not_live"));
+    assert.deepEqual(await revoke(), confirmerConflict("confirmer_not_live"));
     const renewed = await designate(person.id);
     assert.equal(renewed.status, 201);
     assert.notEqual(renewed.body.id, id);
@@ -674,6 +678,33 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
     assert.equal(saved.length, 2);
     assert.equal(saved.find(row => row.id === id)?.revoke_reason, decision);
     assert.equal(saved.find(row => row.id === renewed.body.id)?.revoked_at, null);
+  });
+
+  await t.test("T-CDA-11: o banco recusa designador, grupo ou revogação incoerentes", async () => {
+    const org = await organization();
+    const person = await org.person("confirmador", "operator");
+    const insert = (basis: string, designator: string | null, group: string | null) => db.query(
+      `INSERT INTO provider_change_confirmers (tenant_id, user_id, designated_basis, designated_by, designated_group_id, reason)
+       VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5::uuid, $6)`,
+      [org.tenant_id, person.id, basis, designator, group, reason],
+    );
+    for (const rejected of [
+      ["group_manager", null, org.groupId],
+      ["group_manager", org.manager.id, null],
+      ["platform", org.manager.id, null],
+    ] as const) {
+      await assert.rejects(insert(...rejected), { code: "23514", constraint: "provider_change_confirmers_designator_ck" });
+    }
+
+    const { status, body } = await org.call(org.manager, "", { userId: person.id, reason }, {}, "/api/v1/provider-change-confirmers");
+    assert.equal(status, 201);
+    // O motivo atende ao CHECK de comprimento. A inconsistência está só na revogação.
+    await assert.rejects(db.query(
+      "UPDATE provider_change_confirmers SET revoked_at = clock_timestamp(), revoke_reason = $3 WHERE tenant_id = $1::uuid AND id = $2::uuid",
+      [org.tenant_id, body.id, decision],
+    ), { code: "23514", constraint: "provider_change_confirmers_revocation_ck" });
+    const saved = await owner.providerChangeConfirmer.findUniqueOrThrow({ where: { id: body.id } });
+    assert.deepEqual([saved.revoked_at, saved.revoked_basis, saved.revoked_by, saved.revoke_reason], [null, null, null, null]);
   });
 
   await t.test("T-CDB-02/03/04: console registra a trilha e o gestor revoga a designacao da plataforma", async () => {
@@ -701,7 +732,7 @@ test("F3b pedidos de mudança da conta de pagamento em banco migrado sem semente
     assert.deepEqual(events.map(event => [event.action, event.actor_user_id, event.tenant_id, event.metadata]),
       [["provider_change_confirmer.designated", platformActor.id, org.tenant_id, {}]]);
     assert.deepEqual((await org.audits("provider_change_confirmer.designated")).map(event => [event.actor_user_id, event.metadata]),
-      [[null, { confirmerId: id, confirmerUserId: confirmer.id, designatedBasis: "platform", origin: "platform" }]]);
+      [[null, { confirmerId: id, confirmerUserId: confirmer.id, designatedBasis: "platform", origin: "platform", actorType: "system" }]]);
     const local = "/api/v1/provider-change-confirmers";
     assert.equal((await org.call(org.manager, "/" + id + "/revoke", { reason: decision }, {}, local)).status, 200);
 

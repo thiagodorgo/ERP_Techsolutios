@@ -4,6 +4,7 @@ import { handleAsyncRoute, readRouteParam } from "../core-saas/routes/http.js";
 import { requirePlatformPermission, resolvePlatformWriteContext } from "../platform/platform-permissions.js";
 import { rejectWrite } from "./credential-write.js";
 import { confirmerRepository } from "./provider-change-confirmers-prisma.repository.js";
+import { sendConfirmerRefusal } from "./provider-change-confirmers.routes.js";
 import type { ConfirmerAuthority } from "./provider-change-confirmers.repository.js";
 import { confirmerId, ProviderChangeConfirmersService } from "./provider-change-confirmers.service.js";
 
@@ -12,7 +13,7 @@ async function execute(
   work: (service: ProviderChangeConfirmersService, actor: ConfirmerAuthority) => Promise<unknown>,
 ) {
   if (request.actor?.authType !== "jwt") {
-    response.status(403).json({ error: "platform_actor_required" });
+    sendConfirmerRefusal(response, 403, "platform_actor_required");
     return;
   }
   const actor: ConfirmerAuthority = { basis: "platform", userId: request.actor.userId };
@@ -28,7 +29,11 @@ async function execute(
   } catch (error) {
     if (error instanceof Error && "status" in error && typeof error.status === "number" &&
         [403, 404, 409, 422].includes(error.status) && /^[a-z_]+$/.test(error.message)) {
-      response.status(error.status).json({ error: error.message });
+      if (error.status === 403 || error.status === 409) {
+        sendConfirmerRefusal(response, error.status, error.message);
+      } else {
+        response.status(error.status).json({ error: error.message });
+      }
       return;
     }
     throw error;

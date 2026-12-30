@@ -1,6 +1,13 @@
-import type { Router } from "express";
-import { handleAsyncRoute, readRouteParam } from "../core-saas/routes/http.js";
+import type { Response, Router } from "express";
+import { handleAsyncRoute, readRouteParam, sendRouteError } from "../core-saas/routes/http.js";
+import { CoreSaasError } from "../core-saas/types/core-saas.types.js";
 import type { ProviderRouteExecutor } from "./provider.routes.js";
+
+export function sendConfirmerRefusal(response: Response, status: 403 | 409, reason: string): void {
+  const forbidden = status === 403;
+  sendRouteError(response, new CoreSaasError(status, forbidden ? "FORBIDDEN" : "CONFLICT", reason,
+    forbidden ? "Forbidden." : "Conflict."));
+}
 
 export function registerProviderChangeConfirmerRoutes(router: Router, execute: ProviderRouteExecutor) {
   router.get("/provider-change-confirmers", handleAsyncRoute(async (req, res) => {

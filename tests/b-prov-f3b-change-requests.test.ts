@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
 import { once } from "node:events";
 import { mock, test, type TestContext } from "node:test";
 import { Prisma } from "@prisma/client";
@@ -973,16 +974,21 @@ test("F3b um pendente por alvo; a rota direta segue recusando a mudança protegi
 });
 
 
+const confirmerRefusal = (status: 403 | 409, reason: string) => ({
+  status,
+  body: { error: { code: status === 403 ? "FORBIDDEN" : "CONFLICT", reason, message: status === 403 ? "Forbidden." : "Conflict." } },
+});
+
 test("T-CDA-02/07: a rota permite designar e revogar ao gestor reconhecido, com trilha restrita", async t => {
   const f = await fixture(t);
   const path = "provider-change-confirmers";
   const payload = { userId: operator, reason };
   for (const userId of [admin, auditor, delegate, mixedRoles]) {
-    assert.deepEqual(outcome(await f.call(userId, path, payload)), refused(403, "group_manager_required"));
+    assert.deepEqual(outcome(await f.call(userId, path, payload)), confirmerRefusal(403, "group_manager_required"));
   }
-  assert.deepEqual(outcome(await f.call(manager, path, payload, { "x-legacy": "1" })), refused(403, "forbidden"));
+  assert.deepEqual(outcome(await f.call(manager, path, payload, { "x-legacy": "1" })), confirmerRefusal(403, "group_manager_required"));
   assert.deepEqual(f.state.audits, []);
-  assert.deepEqual(outcome(await f.call(manager, path, { ...payload, userId: manager })), refused(409, "self_designation"));
+  assert.deepEqual(outcome(await f.call(manager, path, { ...payload, userId: manager })), confirmerRefusal(409, "self_designation"));
   assert.deepEqual(outcome(await f.call(manager, path, { ...payload, userId: foreignAdmin })), refused(404, "user_not_found"));
 
   const created = await f.call(manager, path, payload);
@@ -993,15 +999,15 @@ test("T-CDA-02/07: a rota permite designar e revogar ao gestor reconhecido, com 
   assert.equal(created.body.revokedAt, null);
   assert.equal(created.cache, "no-store");
   assert.ok(!("designatedGroupId" in created.body));
-  assert.deepEqual(outcome(await f.call(manager, path, payload)), refused(409, "already_designated"));
+  assert.deepEqual(outcome(await f.call(manager, path, payload)), confirmerRefusal(409, "already_designated"));
   assert.deepEqual((await f.call(auditor, path)).body, [created.body]);
 
   const revoke = path + "/" + created.body.id + "/revoke";
-  assert.deepEqual(outcome(await f.call(admin, revoke, { reason: decision })), refused(403, "group_manager_required"));
+  assert.deepEqual(outcome(await f.call(admin, revoke, { reason: decision })), confirmerRefusal(403, "group_manager_required"));
   const revoked = await f.call(manager, revoke, { reason: decision });
   assert.equal(revoked.status, 200);
   assert.equal(revoked.body.revokedBy, manager);
-  assert.deepEqual(outcome(await f.call(manager, revoke, { reason: decision })), refused(409, "confirmer_not_live"));
+  assert.deepEqual(outcome(await f.call(manager, revoke, { reason: decision })), confirmerRefusal(409, "confirmer_not_live"));
   assert.deepEqual((await f.call(auditor, path + "?status=revoked")).body, [revoked.body]);
   assert.deepEqual(f.state.audits.map(audit => audit.metadata), [
     { confirmerId: created.body.id, confirmerUserId: operator, designatedBasis: "group_manager" },
@@ -1040,6 +1046,7 @@ test("T-CDA-02/T-CDB-01: a plataforma designa com autoridade da plataforma e o g
     tenant_id: org, actor_user_id: platformActor, action: "provider_change_confirmer.designated",
     entity: "provider_change_confirmer", entity_id: created.body.id, metadata: {},
   }]);
+  assert.deepEqual(outcome(await f.call(platformActor, collection, payload)), confirmerRefusal(409, "already_designated"));
   assert.deepEqual((await f.call(platformActor, collection)).body, [created.body]);
   const unknown = "platform/tenants/" + uuid(404) + "/provider-change-confirmers";
   assert.deepEqual(outcome(await f.call(platformActor, unknown, payload)), refused(404, "organization_not_found"));
@@ -1054,4 +1061,30 @@ test("T-CDA-02/T-CDB-01: a plataforma designa com autoridade da plataforma e o g
   assert.equal(revoked.status, 200);
   assert.equal(revoked.body.revokedBasis, "group_manager");
   assert.equal(f.state.platformAudits.length, 1);
+});
+
+test("T-CDB-02: a trilha organizacional da plataforma identifica o ator como sistema", async t => {
+  const f = await fixture(t);
+  const collection = "platform/tenants/" + org + "/provider-change-confirmers";
+  const created = await f.call(platformActor, collection, { userId: operator, reason });
+  assert.equal(created.status, 201);
+  const revoke = collection + "/" + created.body.id + "/revoke";
+  assert.equal((await f.call(platformActor, revoke, { reason: decision })).status, 200);
+  assert.deepEqual(f.state.audits.map(audit => [audit.actor_user_id, audit.metadata]), [
+    [null, { confirmerId: created.body.id, confirmerUserId: operator, designatedBasis: "platform", origin: "platform", actorType: "system" }],
+    [null, { confirmerId: created.body.id, confirmerUserId: operator, revokedBasis: "platform", origin: "platform", actorType: "system" }],
+  ]);
+});
+
+test("T-CDA-10: só o repositório de confirmadores grava no modelo em src", () => {
+  const prismaWrite = /\bproviderChangeConfirmer\s*\.\s*(?:create(?:Many(?:AndReturn)?)?|update(?:Many(?:AndReturn)?)?|upsert|delete(?:Many)?)\s*\(/;
+  const sqlWrite = /\b(?:insert\s+into|update|delete\s+from|merge\s+into|truncate(?:\s+table)?)\s+(?:(?:"?\w+"?)\s*\.\s*)?"?provider_change_confirmers"?(?![\w])/i;
+  const writers = readdirSync("src", { recursive: true, encoding: "utf8" })
+    .filter(file => /\.[cm]?[jt]s$/.test(file))
+    .map(file => file.replaceAll("\\", "/"))
+    .filter(file => {
+      const source = readFileSync("src/" + file, "utf8");
+      return prismaWrite.test(source) || sqlWrite.test(source);
+    });
+  assert.deepEqual(writers, ["modules/provider-connections/provider-change-confirmers-prisma.repository.ts"]);
 });

@@ -58,7 +58,7 @@ export function confirmerRepository(tx: Prisma.TransactionClient, tenantId: stri
             confirmerId: row.id, confirmerUserId: row.user_id,
             ...(action === "designated" ? { designatedBasis: authority.basis } : { revokedBasis: authority.basis }),
           }) as Prisma.InputJsonObject,
-          ...(authority.basis === "platform" ? { origin: "platform" } : {}),
+          ...(authority.basis === "platform" ? { origin: "platform", actorType: "system" } : {}),
         },
       } });
       if (authority.basis === "platform") {

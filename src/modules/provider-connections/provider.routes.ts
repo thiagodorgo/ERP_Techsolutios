@@ -4,13 +4,17 @@ import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute, readRouteParam } from "../core-saas/routes/http.js";
 import { registerProviderAssignmentRoutes } from "./provider-assignments.routes.js";
-import { registerProviderChangeConfirmerRoutes } from "./provider-change-confirmers.routes.js";
+import { registerProviderChangeConfirmerRoutes, sendConfirmerRefusal } from "./provider-change-confirmers.routes.js";
 import { registerProviderChangeRequestRoutes } from "./provider-change-requests.routes.js";
 import { ProviderStore } from "./provider-store.js";
 
-async function execute(request: Request, response: Response, status: number | (() => number), work: (store: ProviderStore) => Promise<unknown>) {
+async function execute(request: Request, response: Response, status: number | (() => number), work: (store: ProviderStore) => Promise<unknown>, confirmerRoute = false) {
   if (request.actor?.authType !== "jwt" || !request.tenantContext?.tenantId) {
-    response.status(403).json({ error: "forbidden" });
+    if (confirmerRoute) {
+      sendConfirmerRefusal(response, 403, request.method === "POST" ? "group_manager_required" : "permission_required");
+    } else {
+      response.status(403).json({ error: "forbidden" });
+    }
     return;
   }
   const actor = requireTenantContext(request);
@@ -21,7 +25,11 @@ async function execute(request: Request, response: Response, status: number | ((
   } catch (error) {
     if (error instanceof Error && "status" in error && typeof error.status === "number"
         && [403, 404, 409, 422, 503].includes(error.status) && /^[a-z_]+$/.test(error.message)) {
-      response.status(error.status).json({ error: error.message });
+      if (confirmerRoute && (error.status === 403 || error.status === 409)) {
+        sendConfirmerRefusal(response, error.status, error.message);
+      } else {
+        response.status(error.status).json({ error: error.message });
+      }
       return;
     }
     response.status(500).json({ error: "provider_storage_error" });
@@ -37,7 +45,7 @@ export function createProviderRouter() {
   router.use("/provider-change-requests", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); }, tenantContextMiddleware, createPersistentRbacContextMiddleware());
   registerProviderAssignmentRoutes(router, execute);
   router.use("/provider-change-confirmers", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); }, tenantContextMiddleware, createPersistentRbacContextMiddleware());
-  registerProviderChangeConfirmerRoutes(router, execute);
+  registerProviderChangeConfirmerRoutes(router, (req, res, status, work) => execute(req, res, status, work, true));
   registerProviderChangeRequestRoutes(router, execute);
   router.get("/provider-connections", handleAsyncRoute(async (req, res) => {
     await execute(req, res, 200, store => store.list());

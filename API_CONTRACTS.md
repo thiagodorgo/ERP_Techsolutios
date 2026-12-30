@@ -3389,11 +3389,12 @@ A organização vem da sessão autenticada. O cadastro é da organização. As a
 #### Designações de confirmadores
 
 - GET `/api/v1/provider-change-confirmers` aceita a autoridade de leitura do módulo e o filtro `status` (`live` por padrão, `revoked` ou `all`). Retorna as designações da organização da sessão.
+- Nas rotas de confirmadores, as recusas 403 e 409 trazem o motivo em `error.reason`. Escritas na organização sem gestor do grupo reconhecido, inclusive com autenticação legada, retornam 403 `group_manager_required`.
 - POST `/api/v1/provider-change-confirmers` exige gestor do grupo reconhecido no servidor. Recebe `{ userId, reason }` e retorna 201. O motivo tem 10 a 500 caracteres. Usuário desconhecido ou fora da organização recebe 404 `user_not_found`. Usuário inativo recebe 422 `user_inactive`. Autodesignação ou designação repetida recebe 409 `self_designation` ou `already_designated`.
 - POST `/api/v1/provider-change-confirmers/:confirmerId/revoke` exige a mesma autoridade e recebe `{ reason }`. Retorna 200. Designação desconhecida ou fora da organização recebe 404 `confirmer_not_found`. Designação revogada recebe 409 `confirmer_not_live`.
 - A resposta de uma designação contém `id`, `userId`, `designatedBasis`, `designatedBy`, `designatedAt`, `reason`, `revokedAt`, `revokedBasis`, `revokedBy` e `revokeReason`. Todas as respostas usam `Cache-Control: no-store`. A trilha é gravada na transação da designação ou revogação. Durante esta fase, a confirmação de pedidos continua pela via do gestor.
 
-- No console, GET e POST `/api/v1/platform/tenants/:tenantId/provider-change-confirmers` usam o mesmo contrato de lista e designação. POST no sufixo `/:confirmerId/revoke` revoga. A lista exige `platform:tenants:read`. Designar e revogar exigem `platform:users:create_admin`. Organização desconhecida é 404 `organization_not_found`. Em designação pela plataforma, `designatedBasis` é `platform` e `designatedBy` é nulo. A identidade do operador do console fica na trilha da plataforma.
+- No console, GET e POST `/api/v1/platform/tenants/:tenantId/provider-change-confirmers` usam o mesmo contrato de lista e designação. POST no sufixo `/:confirmerId/revoke` revoga. A lista exige `platform:tenants:read`. Designar e revogar exigem `platform:users:create_admin`. Organização desconhecida é 404 `organization_not_found`. Em designação pela plataforma, `designatedBasis` é `platform` e `designatedBy` é nulo. A trilha da organização registra `actorType: "system"` e `origin: "platform"`. A identidade do operador do console fica na trilha da plataforma.
 
 #### Pedido de mudança da conta de pagamento de produção
 
