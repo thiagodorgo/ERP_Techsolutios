@@ -1217,3 +1217,21 @@ test("T-CDC-12/16/20: aviso exige designação, gerir e todos os pátios, e excl
   assert.equal((await f.list(admin)).body[0].confirmationAvailability, "no_confirmer");
   assert.equal(f.state.requests[0].status, "pending");
 });
+
+test("T-CDC-09: designado com recorte recebe e confirma apenas a troca do seu pátio", async t => {
+  const f = await fixture(t);
+  assignLive(f);
+  const designation = designateForCdc(f);
+  const created = await f.create(admin, changes.end);
+  assert.equal(created.status, 201);
+  assert.deepEqual(f.state.notices.map(n => [n.recipient_user_id, n.type]), [[delegate, "provider_change.requested"]]);
+  assert.deepEqual((f.state.audits[0].metadata as Row).confirmationRecipientUserIds, [delegate]);
+  const list = await f.list(delegate);
+  assert.equal(list.body[0].canConfirm, true);
+  assert.equal(list.body[0].confirmationAvailability, "ready");
+  assert.deepEqual(outcome(await f.confirm(delegate, created.body.id, created.body.stateHash)), {
+    status: 200, body: { id: created.body.id, status: "applied" },
+  });
+  assertApplied(f, "end");
+  assert.equal(f.state.requests[0].confirmer_designation_id, designation.id);
+});
