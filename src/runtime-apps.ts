@@ -150,11 +150,12 @@ export function composeRuntimeApps(
   // já é guardada pela rota (`platform:legacy-import:run` / `legacy_import:read`).
   const resolveLegacyRollbackService = env.CORE_SAAS_PERSISTENCE === "prisma"
     ? async () => {
-      const [{ prisma }, { createPrismaLegacyRollbackService }] = await Promise.all([
+      const [{ prisma }, { createPrismaLegacyRollbackService }, { resolvePrismaAfterOpenFacts }] = await Promise.all([
         import("./database/prisma.js"),
         import("./modules/legacy-import/rollback-prisma.repository.js"),
+        import("./modules/legacy-import/rollback-fact-sources.js"),
       ]);
-      return createPrismaLegacyRollbackService(prisma);
+      return createPrismaLegacyRollbackService(prisma, undefined, undefined, resolvePrismaAfterOpenFacts);
     }
     : undefined;
   const app = createApp(coreSaasRuntime, {
