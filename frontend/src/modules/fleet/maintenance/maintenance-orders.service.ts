@@ -47,7 +47,7 @@ export async function listMaintenanceOrdersFromApi(
 }
 
 export async function getMaintenanceOrder(context: MaintenanceOrdersApiContext, id: string): Promise<MaintenanceOrder | null> {
-  const response = await apiRequest<unknown>(`/maintenance-orders/${id}`, context);
+  const response = await apiRequest<unknown>(`/maintenance-orders/${encodeURIComponent(id)}`, context);
   return adaptMaintenanceOrderResponse(response);
 }
 

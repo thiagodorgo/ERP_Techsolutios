@@ -4,6 +4,7 @@ import type { DraftPurchase, PurchaseDraftPayload } from "./purchase-draft.types
 export type PurchaseOrderItem = {
   readonly id: string;
   readonly description: string;
+  readonly partNumber?: string | null;
   readonly quantity: string;
   readonly unitValue: string | null;
   readonly inventoryItemId?: string | null;
@@ -11,7 +12,7 @@ export type PurchaseOrderItem = {
   readonly unit?: string;
 };
 
-export type PurchaseOrderRow = DraftPurchase & {
+export type PurchaseOrderRow = Omit<DraftPurchase, "items"> & {
   readonly status: string;
   readonly createdAt: string;
   readonly items: readonly PurchaseOrderItem[];

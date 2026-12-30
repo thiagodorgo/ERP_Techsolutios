@@ -37,7 +37,7 @@ export function WorkOrderTabsShell({
   children: ReactNode;
 }) {
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "216px 1fr", gap: 20, alignItems: "start" }}>
+    <div style={{ display: "grid", gridTemplateColumns: "min(216px, 32%) minmax(0, 1fr)", gap: 20, alignItems: "start" }}>
       <nav aria-label="Seções da ordem de serviço" style={{ background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14, padding: 8, position: "sticky", top: 16 }}>
         {tabs.map((tab) => (
           <button
@@ -52,7 +52,7 @@ export function WorkOrderTabsShell({
         ))}
       </nav>
 
-      <div>
+      <div className="work-order-tabs-content">
         {accessAllowed ? (
           children
         ) : (

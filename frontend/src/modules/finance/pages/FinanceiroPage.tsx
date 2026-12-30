@@ -108,6 +108,10 @@ function FinanceiroTabs() {
   const { appearance: preferredAppearance } = useScreenAppearance("financeiro");
   const [expensesOpen, setExpensesOpen] = useState(false);
   const canOpenExpenses = can("expense_policy:read") || can("expense_report:read") || can("expense_report:read_own") || can("expense_report:create");
+  const expenseParams = new URLSearchParams(location.search);
+  const linkedReport = expenseParams.get("expenseReport");
+  const linkedExpense = expenseParams.get("expenseItem");
+  const openLinkedExpense = Boolean(linkedReport && linkedExpense && (can("expense_report:read") || can("expense_report:read_own")));
   const state = readFinanceState(location.search);
 
   const canReadTitle = (direction: FinancialTitle["direction"]) =>
@@ -618,8 +622,17 @@ function FinanceiroTabs() {
         />
       ) : null}
 
-      {expensesOpen && canOpenExpenses ? (
-        <ExpenseManagementModal key={accounts.context.tenantId} context={accounts.context} onClose={() => setExpensesOpen(false)} />
+      {canOpenExpenses && (expensesOpen || openLinkedExpense) ? (
+        <ExpenseManagementModal key={`${accounts.context.tenantId}|${linkedReport}|${linkedExpense}`} context={accounts.context}
+          item={openLinkedExpense && linkedReport && linkedExpense ? { reportId: linkedReport, id: linkedExpense } : undefined}
+          onClose={() => {
+            setExpensesOpen(false);
+            if (openLinkedExpense) {
+              expenseParams.delete("expenseReport");
+              expenseParams.delete("expenseItem");
+              navigate({ search: expenseParams.toString() }, { replace: true });
+            }
+          }} />
       ) : null}
       {payTitle && !payInitialAccountId ? (
         <Modal title={receivable ? "Registrar recebimento" : "Registrar pagamento"} size="lg" open onClose={closePay}>

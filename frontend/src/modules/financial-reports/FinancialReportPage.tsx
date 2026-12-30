@@ -65,7 +65,7 @@ function FinancialReportScreen() {
       onRetry={() => void model.refresh()} onExport={(format) => void model.runExport(format)} onPrint={() => void model.runPrint("print", partyName)} onView={() => void model.runPrint("view", partyName)}
       partyName={partyName} onPartyName={(id, name) => setChosen({ id, name })}
     />
-    <FleetConsumptionPanel from={filters.from} to={filters.to} />
+    <FleetConsumptionPanel from={filters.from} to={filters.to} onYard={(id) => go({ ...filters, yardId: id === filters.yardId ? undefined : id, offset: 0 })} />
     {model.print ? (model.printMode === "view"
       ? <FinancialSheetDialog {...model.print} onPrint={model.printShown} onClose={onPrinted} />
       : <FinancialReportPrintPortal {...model.print} onDone={onPrinted} />) : null}

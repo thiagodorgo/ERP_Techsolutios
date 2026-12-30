@@ -135,6 +135,14 @@ export function AbastecimentoPage() {
   const vehicleFilter = searchParams.get("vehicle") ?? "";
   const fromFilter = searchParams.get("from") ?? "";
   const toFilter = searchParams.get("to") ?? "";
+  const recordFilter = searchParams.get("record") ?? "";
+  const unpricedOnly = searchParams.get("pricing") === "unpriced";
+  const pricingScope = JSON.stringify([scope, fromFilter, toFilter]);
+  const [unpriced, setUnpriced] = useState<{ scope: string; ids: readonly string[] }>();
+  const onUnpriced = useCallback((ids: readonly string[]) => {
+    setUnpriced((previous) => previous?.scope === pricingScope && previous.ids === ids ? previous : { scope: pricingScope, ids });
+  }, [pricingScope]);
+  const unpricedSet = useMemo(() => new Set(unpriced?.scope === pricingScope ? unpriced.ids : []), [unpriced, pricingScope]);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const advancedFilterCount = [vehicleFilter, fromFilter, toFilter].filter(Boolean).length;
   function clearAdvancedFilters() {
@@ -166,6 +174,11 @@ export function AbastecimentoPage() {
     }),
     [activeContext, session?.accessToken],
   );
+  const linked = useServerRead(`${scope}|linked|${recordFilter}`, async () => {
+    const row = await getFuelLog(context, recordFilter);
+    if (!row) throw new Error("Abastecimento indisponível");
+    return row;
+  }, Boolean(recordFilter && canRead && can("screen:fleet.fuel") && context.tenantId));
   const editRead = useServerRead(`${scope}|${editing?.id ?? ""}|${editRevision}`, async () => {
     const detail = editing ? await getFuelLog(context, editing.id) : null;
     if (!detail) throw new Error("Abastecimento indisponível");
@@ -297,7 +310,8 @@ export function AbastecimentoPage() {
   // O filtro de cartão ou de barra só recorta a lista carregada: não vai à consulta nem ao endereço.
   const listItems = useMemo(
     () =>
-      items.filter((log) => {
+      (recordFilter ? linked.data ? [linked.data] : [] : items).filter((log) => {
+        if (unpricedOnly && !unpricedSet.has(log.id)) return false;
         if (!listFilter) return true;
         if (listFilter.kind === "record") return log.id === listFilter.key;
         if (listFilter.kind === "liters") return log.liters > 0;
@@ -306,7 +320,7 @@ export function AbastecimentoPage() {
         if (listFilter.kind === "fuel") return log.fuelType === listFilter.key;
         return listFilter.kind === "vehicle" && (vehicleById.has(log.vehicleId) ? log.vehicleId : UNKNOWN_VEHICLE) === listFilter.key;
       }),
-    [items, listFilter, vehicleById],
+    [items, listFilter, linked.data, recordFilter, unpricedOnly, unpricedSet, vehicleById],
   );
 
   // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
@@ -424,7 +438,7 @@ export function AbastecimentoPage() {
     );
   }
 
-  const narrowed = Boolean(listFilter || dense.hasActiveFilters || vehicleFilter || fromFilter || toFilter);
+  const narrowed = Boolean(listFilter || dense.hasActiveFilters || vehicleFilter || fromFilter || toFilter || recordFilter || unpricedOnly);
 
   return (
     <section className="page-stack work-orders-page">
@@ -527,7 +541,16 @@ export function AbastecimentoPage() {
         </div>
       ) : null}
 
-      <FleetConsumptionPanel from={fromFilter || undefined} to={toFilter || undefined} />
+      <FleetConsumptionPanel from={fromFilter || undefined} to={toFilter || undefined}
+        showUnpriced={unpricedOnly} onUnpriced={onUnpriced}
+        onVehicle={(id) => setExtraParam("vehicle", id === vehicleFilter ? "" : id)}
+        onFuel={() => { setExtraParam("vehicle", ""); applyFilter(null); }} />
+      <FilterChip label={unpricedOnly ? "Sem preço" : recordFilter ? "Lançamento vinculado" : null}
+        onClear={() => {
+          const next = new URLSearchParams(searchParams);
+          for (const key of ["pricing", "record", "page"]) next.delete(key);
+          setSearchParams(next, { replace: true });
+        }} />
 
       <FilterChip label={listFilter ? filterText(listFilter) : null} onClear={() => applyFilter(null)} />
 
@@ -535,7 +558,7 @@ export function AbastecimentoPage() {
         title="Abastecimentos"
         action={
           <span style={countStyle}>
-            {dense.total} registro(s)
+            {dense.total} {dense.total === 1 ? "registro" : "registros"}
             {truncated ? ` · nos primeiros ${items.length} de ${total}` : ""}
           </span>
         }
@@ -558,7 +581,10 @@ export function AbastecimentoPage() {
           ))}
         </div>
 
-        {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
+        {recordFilter && linked.status === "loading" ? <Skeleton lines={3} /> : null}
+        {recordFilter && linked.status === "error" ? <StatePanel embedded tone="error" title="Não foi possível consultar o lançamento" detail="Confira o lançamento ou tente de novo."
+          actions={<StatePanelAction label="Tentar novamente" onClick={() => void linked.refresh()} />} /> : null}
+        {loading && items.length === 0 && !recordFilter ? <Skeleton lines={5} /> : null}
 
         {!loading && loadError ? (
           <StatePanel

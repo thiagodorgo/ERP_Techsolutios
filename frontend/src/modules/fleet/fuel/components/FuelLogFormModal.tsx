@@ -358,7 +358,7 @@ export function FuelLogFormModal({
 
   return (
     <Modal title={isEdit ? "Editar abastecimento" : "Novo lançamento"} open size="lg" onClose={handleClose}>
-      <form onSubmit={handleSubmit} noValidate>
+      <form className="fleet-fuel-form" onSubmit={handleSubmit} noValidate>
         {serverError ? (
           <Alert title="Não foi possível salvar" tone="danger">
             {serverError}

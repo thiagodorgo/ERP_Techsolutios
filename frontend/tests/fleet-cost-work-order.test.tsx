@@ -28,7 +28,11 @@ test("[CA-F6-CUSTO-OS] leitor de OS vê o total da sua ordem e o detalhe exige a
     ), {
       url: `/work-orders/${order.id}`, permissions,
       respond: (call) => call.path === path
-        ? json(200, { data: { costCents: 19050, unpricedFuelCount: 3 } })
+        ? json(200, { data: {
+          costCents: 19050, unpricedFuelCount: 3,
+          byType: [{ id: "fuel_log", label: "Abastecimento", costCents: 19050 }],
+          lines: [{ sourceType: "fuel_log", sourceId: uuid(52), label: "Abastecimento vinculado", amountCents: 19050 }],
+        } })
         : undefined,
     });
     try {
@@ -36,6 +40,7 @@ test("[CA-F6-CUSTO-OS] leitor de OS vê o total da sua ordem e o detalhe exige a
       assert.equal(calls.find((call) => call.path === path)?.method, "GET");
       assert.match(plain(screen.container), /190,50/);
       assert.equal(/3 abastecimentos sem preço/u.test(plain(screen.container)), fleetAccess);
+      assert.equal(/Abastecimento vinculado/u.test(plain(screen.container)), fleetAccess);
     } finally {
       await screen.unmount();
     }

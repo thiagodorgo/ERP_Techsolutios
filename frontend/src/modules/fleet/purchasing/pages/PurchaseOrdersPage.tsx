@@ -40,10 +40,10 @@ type OrderAction = "edit" | "submit" | "approve" | "reject" | "order" | "receive
 const CANCELABLE_ORDER = ["draft", "approved", "ordered", "rejected"];
 
 const columns: DenseColumn<PurchaseOrderRow>[] = [
-  { key: "title", header: "Pedido", width: "30%", sortable: true, sortValue: (order) => order.title, render: (order) => <span title={order.title}>{order.title}</span> },
+  { key: "title", header: "Pedido", width: "26%", sortable: true, sortValue: (order) => order.title, render: (order) => <span title={order.title}>{order.title}</span> },
   { key: "supplier", header: "Fornecedor", width: "22%", sortable: true, sortValue: (order) => order.supplierName ?? "", render: (order) => <span title={order.supplierName ?? undefined}>{order.supplierName ?? "Fornecedor não informado"}</span> },
   { key: "count", header: "Itens", width: "8%", align: "right", render: (order) => order.items.length },
-  { key: "total", header: "Total", width: "14%", align: "right", render: (order) => orderTotalLabel(order.items) },
+  { key: "total", header: "Total", width: "18%", align: "right", tabular: true, render: (order) => orderTotalLabel(order.items) },
   { key: "status", header: "Situação", width: "26%", sortable: true, sortValue: (order) => STATUS_LABEL[displayStatus(order)] ?? "", render: (order) => <Chip>{STATUS_LABEL[displayStatus(order)] ?? "Em andamento"}</Chip> },
 ];
 

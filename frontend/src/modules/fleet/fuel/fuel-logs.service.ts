@@ -33,7 +33,7 @@ export async function listFuelLogsFromApi(context: FuelLogsApiContext, params: P
 }
 
 export async function getFuelLog(context: FuelLogsApiContext, id: string): Promise<FuelLog | null> {
-  const response = await apiRequest<unknown>(`/fuel-logs/${id}`, context);
+  const response = await apiRequest<unknown>(`/fuel-logs/${encodeURIComponent(id)}`, context);
   return adaptFuelLogResponse(response);
 }
 
