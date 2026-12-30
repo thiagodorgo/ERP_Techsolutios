@@ -92,6 +92,7 @@ export type JobWorkerBootstrapResult = {
   readonly reason?: "disabled" | "persistence_not_prisma";
   readonly worker?: JobWorker;
   readonly heartbeat?: WorkerHeartbeatWriter;
+  readonly fiscalDocumentService?: FiscalDocumentService;
 };
 
 const noopLogger: JobWorkerBootstrapLogger = {
@@ -251,7 +252,7 @@ async function prepareAuctionLotOutbox(
 
 async function composeNationalNfseWorkerRuntime(
   resolveChannel: NonNullable<JobWorkerBootstrapOptions["resolveNationalNfseChannel"]>,
-): Promise<NationalNfseWorkerRuntime | undefined> {
+): Promise<(NationalNfseWorkerRuntime & { readonly fiscalDocuments: FiscalDocumentService }) | undefined> {
   let channel: NationalNfseWorkerChannel | undefined;
   try {
     channel = await resolveChannel();
@@ -272,7 +273,16 @@ async function composeNationalNfseWorkerRuntime(
     resolveDps: (document) => issuer.resolveDps(document),
     resolveAction: (context) => issuer.resolveAction(context),
     assertChannelOpen: () => assertNationalNfseChannelOpen(channelEnabled),
-  }), municipalityEvidence);
+  }), {
+    requiredParameterNames: municipalityEvidence.requiredParameterNames,
+    port: {
+      async lookup(request) {
+        if (!(await readNationalNfseChannel(channelEnabled))) return null;
+        const evidence = await municipalityEvidence.port.lookup(request);
+        return await readNationalNfseChannel(channelEnabled) ? evidence : null;
+      },
+    },
+  });
   return { channelEnabled, listActiveOrganizations: () => channel.listActiveOrganizations(), fiscalDocuments };
 }
 
@@ -306,9 +316,10 @@ export async function startJobWorkerIfEnabled(
   const modules = options.modules ?? (await loadJobWorkerModules());
   const nationalNfseEnabled = options.nationalNfseEnabled ?? env.NFSE_NATIONAL_ENABLED;
   const resolveChannel = options.resolveNationalNfseChannel;
-  const runtime = nationalNfseEnabled
-    ? options.nationalNfseRuntime ?? (resolveChannel ? await composeNationalNfseWorkerRuntime(resolveChannel) : undefined)
+  const composedRuntime = nationalNfseEnabled && !options.nationalNfseRuntime && resolveChannel
+    ? await composeNationalNfseWorkerRuntime(resolveChannel)
     : undefined;
+  const runtime = nationalNfseEnabled ? options.nationalNfseRuntime ?? composedRuntime : undefined;
   const channel = runtime && {
     channelEnabled: () => runtime.channelEnabled(),
     listActiveOrganizations: () => runtime.listActiveOrganizations(),
@@ -405,5 +416,9 @@ export async function startJobWorkerIfEnabled(
   await nationalNfse?.enqueueInitialTicks();
   logger.info({ pollIntervalMs: 1000 }, "In-process job worker started (JOBS_WORKER_ENABLED).");
 
-  return { started: true, worker, ...(heartbeat ? { heartbeat } : {}) };
+  return {
+    started: true, worker,
+    ...(heartbeat ? { heartbeat } : {}),
+    ...(composedRuntime ? { fiscalDocumentService: composedRuntime.fiscalDocuments } : {}),
+  };
 }

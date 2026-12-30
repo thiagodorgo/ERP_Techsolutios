@@ -104,7 +104,7 @@ function setup() {
   };
 }
 
-test("T-NAC-05 · o bootstrap monta o serviço nacional só com canal apto", async () => {
+test("T-NAC-05 · o bootstrap compartilha o serviço fiscal só com canal apto", async (t) => {
   let available = false;
   let resolutions = 0;
   const issuerCalls: string[] = [];
@@ -112,7 +112,7 @@ test("T-NAC-05 · o bootstrap monta o serviço nacional só com canal apto", asy
     channelEnabled: () => available,
     listActiveOrganizations: async () => {
       issuerCalls.push("organizações");
-      return [];
+      return ["organização-dublê"];
     },
     issuer: {
       resolveDps: async () => {
@@ -141,8 +141,8 @@ test("T-NAC-05 · o bootstrap monta o serviço nacional só com canal apto", asy
       },
       ...overrides,
     };
-    await startJobWorkerIfEnabled(options);
-    return harness;
+    const worker = await startJobWorkerIfEnabled(options);
+    return { ...harness, worker };
   }
 
   assert.deepEqual((await bootstrap({ nationalNfseEnabled: false })).redis.jobs, []);
@@ -152,24 +152,40 @@ test("T-NAC-05 · o bootstrap monta o serviço nacional só com canal apto", asy
 
   const closed = await bootstrap();
   assert.deepEqual(closed.redis.jobs, []);
+  assert.equal(closed.worker.fiscalDocumentService, undefined);
   assert.equal(closed.starts[0]?.registry?.get(NATIONAL_NFSE_CANCEL_JOB_NAME), undefined);
   assert.equal(resolutions, 1);
 
   available = true;
   const open = await bootstrap();
+  const service = open.worker.fiscalDocumentService;
+  assert.ok(service, "o serviço nacional também precisa chegar às rotas fiscais");
+  const reconciliations: string[] = [];
+  t.mock.method(service, "refreshNextDue", async (tenantId: string, selection?: { providerCode?: string }) => {
+    reconciliations.push(`${tenantId}:${selection?.providerCode}`);
+    return { outcome: "idle" };
+  });
   assert.deepEqual(open.redis.jobs.map((job) => job.name), [
     NATIONAL_NFSE_REFRESH_JOB_NAME, NATIONAL_NFSE_DISPATCH_JOB_NAME, NATIONAL_NFSE_CANCEL_JOB_NAME,
   ]);
   assert.equal(resolutions, 2);
   assert.deepEqual(issuerCalls, []);
+  const refresh = open.redis.jobs.find((job) => job.name === NATIONAL_NFSE_REFRESH_JOB_NAME);
+  assert.ok(refresh);
+  const handler = open.starts[0]?.registry?.get(refresh.name);
+  assert.ok(handler);
+  await handler(refresh.payload, refresh);
+  assert.deepEqual(reconciliations, ["organização-dublê:NATIONAL"]);
+  assert.deepEqual(issuerCalls, ["organizações"]);
+  const scheduled = open.redis.jobs.length;
   available = false;
   for (const job of [...open.redis.jobs]) {
     const handler = open.starts[0]?.registry?.get(job.name);
     assert.ok(handler);
     await handler(job.payload, job);
   }
-  assert.deepEqual(issuerCalls, []);
-  assert.equal(open.redis.jobs.length, 3, "nenhum ciclo é enfileirado depois de fechar o canal");
+  assert.deepEqual(issuerCalls, ["organizações"]);
+  assert.equal(open.redis.jobs.length, scheduled, "nenhum ciclo é enfileirado depois de fechar o canal");
 });
 
 test("T-NAC-05 · runtime nacional aplica o recorte nos quatro caminhos e fecha sem canal", async () => {
