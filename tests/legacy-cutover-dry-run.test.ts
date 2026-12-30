@@ -140,3 +140,26 @@ test("T-2912-05 medição de outra execução não habilita a abertura", async (
   assert.equal(matching.report.gates.gate_14.passed, true);
   assert.equal(matching.report.status, "blocked");
 });
+
+test("opening requires an explicit financial clearance for the locked scope", async () => {
+  const source = { readUnderLock: async () => observation() };
+  const request = { ...input, stage: "opening" as const };
+  const reason = "financial_gate_blocked";
+  const absent = await runCutoverDryRun(source, request);
+  assert.ok(absent.report.blockers.includes(reason));
+  for (const result of [undefined, { overall: "unknown", blockers: [] },
+    { overall: "ready", blockers: ["pending"] }, { overall: "blocked", blockers: [] },
+    { overall: "ready", blockers: [] }]) {
+    let called = false;
+    const { report } = await runCutoverDryRun(source, request, undefined, async scope => {
+      called = true;
+      assert.equal(scope.tenantId, input.tenantId);
+      assert.deepEqual(scope.identity, identity);
+      assert.equal(scope.unitOfWork, unitOfWork);
+      return result;
+    });
+    assert.ok(called);
+    assert.equal(report.blockers.includes(reason), result?.overall !== "ready" || !!result.blockers.length);
+    assert.equal(report.status, "blocked");
+  }
+});
