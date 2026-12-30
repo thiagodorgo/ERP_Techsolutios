@@ -1,4 +1,4 @@
-import { fork } from "node:child_process";
+import { fork, type ForkOptions, type SpawnOptions } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
@@ -48,12 +48,13 @@ function runUntilClose(
 ): Promise<PhotoPipelineResult> {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
-    const child = startChild(workerPath, [], {
+    const childOptions = {
       env: workerEnvironment(),
       serialization: "advanced",
       windowsHide: true,
       stdio: ["ignore", "ignore", "ignore", "ipc"],
-    });
+    } satisfies ForkOptions & Pick<SpawnOptions, "windowsHide">;
+    const child = startChild(workerPath, [], childOptions);
 
     let result: PhotoPipelineResult | undefined;
     let failed = false;
