@@ -45,7 +45,10 @@ export interface CutoverNoticeMailboxStore {
   /** Política corrente da organização sob a trava indicada. undefined = nunca entrou em corte. */
   readMode(tenantId: string, lock: "shared" | "exclusive"): Promise<string | undefined>;
   find(tenantId: string, origin: string, externalId: string): Promise<StoredCutoverNotice | undefined>;
-  insert(notice: CutoverNotice): Promise<StoredCutoverNotice>;
+  insert(notice: CutoverNotice): Promise<{
+    readonly kind: "stored" | "duplicate";
+    readonly notice: StoredCutoverNotice;
+  }>;
   listPending(tenantId: string): Promise<readonly StoredCutoverNotice[]>;
   /** Marca consumidos somente os ainda pendentes; devolve os ids efetivamente marcados. */
   markConsumed(tenantId: string, ids: readonly string[]): Promise<readonly string[]>;
@@ -81,7 +84,9 @@ export async function receiveCutoverNotice(
   const existing = await store.find(notice.tenantId, notice.origin, notice.externalId);
   if (existing) return { status: "duplicate", existing };
   const stored = await store.insert({ ...notice, receivedAt: now });
-  return { status: "stored", notice: stored };
+  return stored.kind === "duplicate"
+    ? { status: "duplicate", existing: stored.notice }
+    : { status: "stored", notice: stored.notice };
 }
 
 /**
@@ -91,12 +96,14 @@ export async function receiveCutoverNotice(
 export async function consumePendingCutoverNotices(
   store: CutoverNoticeMailboxStore,
   tenantId: string,
+  apply: (notice: StoredCutoverNotice) => Promise<void>,
 ): Promise<CutoverNoticeConsumeResult> {
   const mode = await store.readMode(tenantId, "exclusive");
   if (mode !== "OPEN") return { status: "blocked", mode };
   const pending = await store.listPending(tenantId);
   if (pending.length === 0) return { status: "consumed", notices: [] };
+  for (const notice of pending) await apply(notice);
   const marked = await store.markConsumed(tenantId, pending.map((entry) => entry.id));
-  const consumedSet = new Set(marked);
-  return { status: "consumed", notices: pending.filter((entry) => consumedSet.has(entry.id)) };
+  if (marked.length !== pending.length) throw new Error("cutover_notice_mark_conflict");
+  return { status: "consumed", notices: pending };
 }

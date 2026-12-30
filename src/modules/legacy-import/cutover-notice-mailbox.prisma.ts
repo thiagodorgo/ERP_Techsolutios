@@ -67,7 +67,7 @@ function noticeStore(tx: Prisma.TransactionClient): CutoverNoticeMailboxStore {
       const id = randomUUID();
       // A unicidade (tenant_id, origin, external_id) segura a corrida; o
       // chamador já validou e consultou antes (ACK durável precede efeito).
-      await tx.$executeRaw`
+      const inserted = await tx.$executeRaw`
         INSERT INTO public.legacy_cutover_notices
           (tenant_id, id, origin, external_id, kind, envelope_ref, received_at)
         VALUES (${notice.tenantId}::uuid, ${id}::uuid, ${notice.origin}, ${notice.externalId},
@@ -76,7 +76,7 @@ function noticeStore(tx: Prisma.TransactionClient): CutoverNoticeMailboxStore {
       `;
       const stored = await this.find(notice.tenantId, notice.origin, notice.externalId);
       if (!stored) throw new Error("cutover_notice_persist_failed");
-      return stored;
+      return { kind: inserted === 1 ? "stored" : "duplicate", notice: stored };
     },
     async listPending(tenantId) {
       const rows = await tx.$queryRaw<NoticeRow[]>`
@@ -109,9 +109,13 @@ export function createPrismaCutoverNoticeMailbox(client: PrismaClient) {
         receiveCutoverNotice(noticeStore(tx), notice, now),
       { isolationLevel: "ReadCommitted" });
     },
-    async consume(tenantId: string) {
+    /** Aplique apenas efeitos internos usando o executor recebido. */
+    async consume(
+      tenantId: string,
+      apply: (tx: Prisma.TransactionClient, notice: StoredCutoverNotice) => Promise<void>,
+    ) {
       return withTenantRls(client, tenantId, (tx) =>
-        consumePendingCutoverNotices(noticeStore(tx), tenantId),
+        consumePendingCutoverNotices(noticeStore(tx), tenantId, (notice) => apply(tx, notice)),
       { isolationLevel: "ReadCommitted" });
     },
   };
