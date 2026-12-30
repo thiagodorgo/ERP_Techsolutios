@@ -205,13 +205,14 @@ function installFetch(server: Server) {
   transportRejections = [];
   networkGate = null;
   const standaloneSnapshot = payloadFor("transport-authorization", server);
+  let standaloneSeq = 0;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const menuResponse = fixtureMenuResponse(input, init?.method);
     if (menuResponse) return menuResponse;
     const method = init?.method ?? "GET";
     const raw = String(input).replace(/^.*\/api\/v1/, "");
     const { pathname: path, search } = new URL(`http://x${raw}`);
-    timeline.push(`${method} ${path}${path.endsWith("/logo") ? search : ""}`);
+    timeline.push(`${method} ${path}${path.endsWith("/logo") || new URLSearchParams(search).has("print_id") ? search : ""}`);
     if (networkGate) await networkGate;
     if (method === "GET" && /^\/branches\/[^/]+\/logo$/.test(path)) {
       if ((server.logo ?? 200) !== 200) return apiError(server.logo!, "logo_error");
@@ -264,7 +265,7 @@ function installFetch(server: Server) {
       if (reply === 201) {
         const body = JSON.parse(String(init?.body ?? "{}")) as { print_id?: string };
         server.standalonePrints?.push(body);
-        return json(201, { data: record(printMatch[1]) });
+        return json(201, { data: record(printMatch[1], "avulsa-" + ++standaloneSeq) });
       }
       return apiError(reply, reply === 409 ? "status_not_allowed" : "document_validation_error");
     }
@@ -956,7 +957,8 @@ test("CA-2812-M02-12D release sem chave de tela registra e imprime pela via lega
   seed(["impound:read", "release:process", "parties:screen_authorized_transporters"]);
   decodeGate = null;
   const saved = issuedDocument("TRANSPORT_AUTHORIZATION", "doc-guardado", "ANT1G00", "2026-12-10T15:00:00.000Z");
-  installFetch({ document: [200], print: [201], list: [200], issued: [saved], issue: [403] });
+  const standalonePrints: Record<string, unknown>[] = [];
+  installFetch({ document: [200], print: [201], list: [200], issued: [saved], issue: [403], standalonePrints });
   const view = await mount(panelView());
   try {
     await openPanel(view);
@@ -972,8 +974,11 @@ test("CA-2812-M02-12D release sem chave de tela registra e imprime pela via lega
     assert.deepEqual(timeline.filter((entry) => entry.includes("/transport-authorization") || entry.includes(DOCUMENTS)), [
       `GET ${BASE}/transport-authorization`,
       `POST ${BASE}/transport-authorization/prints`,
+      `GET ${BASE}/transport-authorization?print_id=avulsa-1`,
       `POST ${BASE}/transport-authorization/prints`,
+      `GET ${BASE}/transport-authorization?print_id=avulsa-2`,
     ]);
+    assert.deepEqual(standalonePrints, [{}, { print_id: "avulsa-1" }]);
     assert.equal(byAria(view.container, "Emitir de novo autorização de transporte"), undefined);
     assert.equal(timeline.some((entry) => entry.startsWith("GET /parties/")), false);
     assert.equal(all(view.container, (el) => el.localName === "select").length, 0);
