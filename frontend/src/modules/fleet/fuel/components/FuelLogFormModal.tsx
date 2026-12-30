@@ -131,6 +131,8 @@ export function FuelLogFormModal({
   // A chave deste lançamento: a nova tentativa (e a página recarregada) manda a mesma, e o servidor não grava duas vezes.
   const [actionKeys] = useState(() => createFuelLogClientActionKeySource());
   const actionIdRef = useRef<string | undefined>(undefined);
+  const mounted = useRef(true);
+  const inFlight = useRef(false);
   if (!log && actionIdRef.current === undefined) actionIdRef.current = actionKeys.take();
   const isEdit = Boolean(log);
   const [vehicleId, setVehicleId] = useState(log?.vehicleId ?? "");
@@ -164,6 +166,11 @@ export function FuelLogFormModal({
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<FuelLogField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   useEffect(() => {
     if (isEdit || !canReadUsers) return;
@@ -242,6 +249,7 @@ export function FuelLogFormModal({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (inFlight.current) return;
     setServerError(null);
 
     const draft = buildDraft();
@@ -285,6 +293,7 @@ export function FuelLogFormModal({
         : undefined),
     };
 
+    inFlight.current = true;
     setSaving(true);
     try {
       let saved: FuelLog | null;
@@ -304,6 +313,7 @@ export function FuelLogFormModal({
           ...(payload.paymentDueDate ? { paymentDueDate: payload.paymentDueDate } : {}),
         };
         const updated = Object.keys(patch).length ? await updateFuelLog(context, log.id, patch) : log;
+        if (!mounted.current) return;
         const reread = await getFuelLog(context, log.id).catch(() => null);
         lookupFailed = reread === null;
         saved = reread ?? updated;
@@ -321,9 +331,11 @@ export function FuelLogFormModal({
         // O servidor confirmou: o próximo formulário é outro lançamento, com outra chave.
         actionKeys.release();
       }
+      if (!mounted.current) return;
       const notice = saved && canReadPayable && saved.stationType === "external" ? await payableNotice(context, saved) : undefined;
-      onSaved(saved ?? undefined, lookupFailed ? "Abastecimento salvo. Não foi possível conferir o registro agora." : notice);
+      if (mounted.current) onSaved(saved ?? undefined, lookupFailed ? "Abastecimento salvo. Não foi possível conferir o registro agora." : notice);
     } catch (error) {
+      if (!mounted.current) return;
       const feedback = interpretFuelLogSubmitError(error);
       if (feedback.field) {
         setFieldErrors((prev) => ({ ...prev, [feedback.field as FuelLogField]: feedback.message }));
@@ -331,14 +343,16 @@ export function FuelLogFormModal({
       }
       setServerError(feedback.message);
     } finally {
-      setSaving(false);
+      inFlight.current = false;
+      if (mounted.current) setSaving(false);
     }
   }
 
   // Fechar é descartar o lançamento: o próximo formulário aberto ganha outra chave. Com o envio em andamento não há
   // descarte: a chave só sai quando o servidor confirmar.
   function handleClose() {
-    if (!log && !saving) actionKeys.release();
+    if (inFlight.current) return;
+    if (!log) actionKeys.release();
     onClose();
   }
 
