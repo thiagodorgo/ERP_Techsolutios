@@ -48,9 +48,16 @@ class _ExpenseItemReceiptsScreenState
       session != null &&
       report.tenantId == session.activeTenant.tenantId &&
       report.employeeId == session.user.userId &&
-      (report.status == ExpenseReportStatus.draft ||
-          report.status == ExpenseReportStatus.returned) &&
+      _editavel(report.status) &&
       const PermissionResolver().has(session.permissions, 'expense_receipt:attach');
+
+  bool _editavel(ExpenseReportStatus status) => switch (status) {
+    ExpenseReportStatus.draft ||
+    ExpenseReportStatus.syncPending ||
+    ExpenseReportStatus.readyToSubmit ||
+    ExpenseReportStatus.returned => true,
+    _ => false,
+  };
 
   bool _reviewStillAllowed(
     LocalExpenseRepository repository,

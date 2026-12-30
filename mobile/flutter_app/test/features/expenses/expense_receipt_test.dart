@@ -304,7 +304,7 @@ void main() {
         tenantId: 'tenant-demo',
         employeeId: 'employee-1',
         policyVersion: 'v1',
-        status: ExpenseReportStatus.draft,
+        status: ExpenseReportStatus.syncPending,
         items: [
           ExpenseItem(
             localId: 'item-i1',

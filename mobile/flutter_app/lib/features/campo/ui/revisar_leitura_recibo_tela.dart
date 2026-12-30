@@ -187,6 +187,8 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
     final c = context.psCores;
     final lendo = w.leitura == LeituraRecibo.lendo;
     final semEstab = w.leitura == LeituraRecibo.semEstabelecimento;
+    final mostraLeitura = !_naoLeu &&
+        (w.leitura == LeituraRecibo.lida || semEstab);
 
     final recibo = Semantics(
       label:
@@ -258,7 +260,7 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
           ),
         _campo(
           id: 'valor',
-          rotulo: _naoLeu ? 'Valor' : 'Valor detectado',
+          rotulo: mostraLeitura ? 'Valor detectado' : 'Valor',
           controller: _valor,
           lido: w.valor,
           dica: 'R\$ 0,00',
@@ -266,7 +268,7 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
         ),
         _campo(
           id: 'data',
-          rotulo: _naoLeu ? 'Data' : 'Data detectada',
+          rotulo: mostraLeitura ? 'Data detectada' : 'Data',
           controller: _data,
           lido: w.data,
           dica: 'dd/mm/aaaa',
