@@ -73,6 +73,7 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Route, Routes, useLocation } = await import("react-router-dom");
 const { AccountSettingsPage } = await import("../src/modules/account/pages/AccountSettingsPage");
+const { NotificationsPage } = await import("../src/modules/notifications/pages/NotificationsPage");
 const { ChangePasswordPage } = await import("../src/pages/ChangePasswordPage");
 const { resolveStartRoute, startPageGroups } = await import("../src/modules/account/start-page");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
@@ -194,6 +195,7 @@ test("Segurança: senha errada não repete o pedido; chave e códigos ficam só 
     await submit(view.container);
     assert.deepEqual(called("/auth/mfa/enroll")[1].body, { currentPassword: "certa" });
     assert.match(text(dialog(view.container)), /ABCD EFGH IJKL MNOP/);
+    assert.equal(elements(dialog(view.container), (el) => el.localName === "svg" && el.getAttribute("aria-label") === "QR code para cadastrar esta conta no aplicativo de códigos").length, 1);
 
     await type(inputs(dialog(view.container))[0], "123456");
     await submit(view.container);
@@ -320,4 +322,23 @@ test("Ajuda: perguntas só para quem pode ler, e o bloco some sem pergunta", asy
   view = await openSection("Ajuda");
   assert.equal(calls.filter((call) => call.path.startsWith("/faq")).length, 0);
   await view.unmount();
+});
+
+test("T-F6-AVISOS: a central inclui todas e oferece filtro para as silenciadas", async () => {
+  seed(["notifications:read"]);
+  const view = await mount(h(NotificationsPage), "/notifications");
+  const listing = () => calls.filter(({ path }) => path.startsWith("/notifications?")).at(-1)?.path ?? "";
+  try {
+    assert.match(listing(), /[?&]muted=include(?:&|$)/);
+    const select = elements(view.container, (el) => el.localName === "select" && el.getAttribute("id") === "inbox-muted")[0];
+    assert.ok(select, "o filtro de silenciadas precisa estar disponível na central");
+    await type(select, "only");
+    await settle();
+    assert.match(listing(), /[?&]muted=only(?:&|$)/);
+    await type(select, "all");
+    await settle();
+    assert.match(listing(), /[?&]muted=include(?:&|$)/);
+  } finally {
+    await view.unmount();
+  }
 });

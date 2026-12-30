@@ -149,7 +149,7 @@ export function NotificationsPage() {
   }
 
   const setParam = useCallback(
-    (key: "status" | "categoria", value: string) => {
+    (key: "status" | "categoria" | "muted", value: string) => {
       const next = new URLSearchParams(searchParams);
       if (value && value !== "all") next.set(key, value);
       else next.delete(key);
@@ -377,10 +377,12 @@ export function NotificationsPage() {
                 Gerar alertas
               </button>
             ) : null}
-            <button type="button" className="pat-btn" onClick={handleMarkAllRead} disabled={loadedUnread === 0 || Boolean(actionLoading)}>
-              <CheckCheck size={15} aria-hidden />
-              Marcar todas como lidas
-            </button>
+            {!mutedOnly ? (
+              <button type="button" className="pat-btn" onClick={handleMarkAllRead} disabled={loadedUnread === 0 || Boolean(actionLoading)} title="Avisos silenciados continuam como estão">
+                <CheckCheck size={15} aria-hidden />
+                Marcar todas como lidas
+              </button>
+            ) : null}
             {canCreate ? (
               <button type="button" className="pat-btn pat-btn--primary" onClick={() => setDialogOpen(true)}>
                 <Plus size={15} aria-hidden />
@@ -492,6 +494,17 @@ export function NotificationsPage() {
               {SITUATIONS.map((item) => (
                 <option key={item.id} value={item.id}>{item.label}</option>
               ))}
+            </select>
+          </label>
+          <label className="notificacoes-situacao">
+            <span>Exibir avisos</span>
+            <select id="inbox-muted" value={mutedOnly ? "only" : "all"} onChange={(event) => {
+              setExpanded(null);
+              setCardFilter(null);
+              setParam("muted", event.target.value);
+            }}>
+              <option value="all">Todos</option>
+              <option value="only">Silenciadas</option>
             </select>
           </label>
           {noData ? null : (

@@ -144,15 +144,15 @@ export async function revokeOtherAccountSessions(context: AccountContext): Promi
 
 // Ativação do segundo fator: senha ou código errados voltam como 401 e não podem ser repetidos sozinhos (cada repetição
 // contaria para o bloqueio). A leitura antes renova a sessão vencida; o pedido usa o token guardado, o mais novo.
-export async function startSecondFactor(context: AccountContext, currentPassword: string): Promise<{ readonly secret: string }> {
+export async function startSecondFactor(context: AccountContext, currentPassword: string): Promise<{ readonly secret: string; readonly otpauthUri?: string }> {
   await getAccountSecurity(context);
-  const data = await apiData<{ secret: string }>("/auth/mfa/enroll", {
+  const data = await apiData<{ secret: string; otpauth_uri?: string }>("/auth/mfa/enroll", {
     tenantId: context.tenantId,
     method: "POST",
     body: { currentPassword },
     retryOnUnauthorized: false,
   });
-  return { secret: data.secret };
+  return { secret: data.secret, otpauthUri: data.otpauth_uri };
 }
 
 export async function confirmSecondFactor(context: AccountContext, code: string): Promise<readonly string[]> {

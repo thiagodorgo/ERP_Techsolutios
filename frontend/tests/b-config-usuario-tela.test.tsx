@@ -135,6 +135,7 @@ test("B-CONFIG-USUARIO T-11: engrenagem nos dois shells, só as seções que fun
       assert.equal(elements(view.container, (el) => el.getAttribute("aria-label") === "Aparência das telas").length, 0, "o menu antigo saiu");
       const card = elements(view.container, (el) => (el.getAttribute("class") ?? "") === "ps-sb__info")[0];
       assert.match(text(card), /^Nina/, "o apelido aparece no cartão");
+      assert.equal(elements(card, (el) => el.localName === "b")[0].getAttribute("title"), "Nina");
       assert.match(text(view.container), /Marina Exemplo/, "o nome verdadeiro continua no perfil");
       assert.equal(/Pátio Norte e Pátio Centro/.test(text(view.container)), scope === "tenant", "pátios só na organização");
     } finally {
