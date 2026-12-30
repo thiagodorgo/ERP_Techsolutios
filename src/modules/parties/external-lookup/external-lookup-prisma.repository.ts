@@ -13,6 +13,15 @@ import { PrismaImpoundRepository } from "../../impound/impound-prisma.repository
 
 const VEHICLE_CONTEXT_SELECT = { id: true, vehicle_plate: true, yard_id: true, profile_id: true, status: true } as const;
 
+// §3.3 — as escritas guardadas (reserve/record*) SERIALIZAM no lock da linha (ordem processo → reserva →
+// pessoas; quem chega depois ESPERA e re-lê em READ COMMITTED para achar o guard de transição única). Bloquear
+// atrás da trava é o comportamento de PROJETO, não um erro; o default de 5 s da transação interativa do Prisma
+// (client.js: transactionOptions.timeout ?? 5e3) é acidental aqui e derruba a corrida quando a máquina do CI
+// está lenta (K-4e `rejected` em vez de `fulfilled`, D-DONO-0312-TESTE-INSTAVEL-MORRE). Um orçamento de parede
+// generoso deixa a serialização decidir; deadlock (40P01) continua caindo na hora, pelo deadlock_timeout do
+// Postgres, independente deste número. Não há lock_timeout local: estourar a trava NÃO é o desfecho esperado.
+const GUARDED_WRITE_TRANSACTION: { readonly maxWait: number; readonly timeout: number } = { maxWait: 60_000, timeout: 120_000 };
+
 export class PrismaExternalLookupRepository implements ExternalLookupRepository, ExternalVehicleLookupRepository {
   constructor(private readonly client: PrismaClient) {}
 
@@ -84,7 +93,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
         RETURNING id::text
       `;
       return { id: reservation!.id, remaining: dailyLimit - used - 1, usageDate };
-    }); } catch (error) {
+    }, GUARDED_WRITE_TRANSACTION); } catch (error) {
       if (clientActionId && error instanceof Error && error.message.includes("external_lookup_reservations_client_action_key")) {
         throw new ExternalLookupError(409, "EXTERNAL_LOOKUP_DUPLICATE_ACTION", "duplicate_client_action_id", "The action was already used.");
       }
@@ -264,7 +273,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
         },
       });
       return { id: call.id, status: input.result.status, source: call.source, occurredAt: call.occurred_at, partyId, partyCreated, contactsAdded: input.result.status === "FOUND" ? contactsAdded : null, application, ...(ownerSuggestion ? { ownerSuggestion } : {}) };
-    });
+    }, GUARDED_WRITE_TRANSACTION);
   }
 
   recordUnappliedResult(input: RecordLookupInput): Promise<ExternalLookupOutcome> {
@@ -277,7 +286,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
       const application = input.result.status === "FOUND" ? "NOT_APPLIED" : null;
       const call = await tx.externalLookupCall.create({ data: { tenant_id:input.tenantId,user_id:input.userId,process_id:input.processId,source:input.source,status:input.result.status,unit_cost:input.unitCost,currency:input.currency,result_opaque:input.result.opaqueResult as Prisma.InputJsonObject,reservation_id:input.reservation.id,application,contacts_added:null } });
       return { id:call.id,status:input.result.status,source:call.source,occurredAt:call.occurred_at,partyCreated:false,contactsAdded:null,application };
-    });
+    }, GUARDED_WRITE_TRANSACTION);
   }
 
   recordFailure(input: Omit<RecordLookupInput, "result">, reason: string): Promise<ExternalLookupOutcome> {
@@ -302,7 +311,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
       const lookupKind = (input as Record<string, unknown>).lookupKind as "OWNER" | "VEHICLE" | undefined ?? "OWNER";
       const call = await tx.externalLookupCall.create({ data: { tenant_id: input.tenantId, user_id: input.userId, process_id: input.processId, lookup_kind: lookupKind, source: input.source, status: "FAILED", unit_cost: "0", currency: input.currency, failure_reason: reason, reservation_id: input.reservation.id } });
       return { id: call.id, status: "FAILED", source: call.source, occurredAt: call.occurred_at, partyCreated: false, contactsAdded: null, application: null };
-    });
+    }, GUARDED_WRITE_TRANSACTION);
   }
 
   // ---- ExternalVehicleLookupRepository ----
@@ -420,7 +429,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
         currency: call.currency,
         performedBy: { userId: input.userId, name: "" },
       };
-    });
+    }, GUARDED_WRITE_TRANSACTION);
   }
 
   recordUnappliedVehicleResult(input: RecordVehicleLookupInput): Promise<AccountedVehicleCall> {
@@ -476,7 +485,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
         currency: call.currency,
         performedBy: { userId: input.userId, name: "" },
       };
-    });
+    }, GUARDED_WRITE_TRANSACTION);
   }
 
   listVehicleCallsByProcess(tenantId: string, processId: string, page: ExternalLookupPage): Promise<AccountedVehicleCallPage> {
