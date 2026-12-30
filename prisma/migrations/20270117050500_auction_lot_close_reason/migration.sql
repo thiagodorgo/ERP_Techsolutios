@@ -26,7 +26,7 @@ WITH deserted AS (
   JOIN custody_events AS action
     ON action.tenant_id = lot.tenant_id AND action.process_id = lot.process_id
     AND action.type = 'AUCTION_CLOSED' AND action.payload->>'attemptId' = attempt.id::text
-    AND action.payload->>'outcome' = 'DESERTED' AND action.occurred_at >= lot.created_at
+    AND action.payload->>'outcome' = 'DESERTED' AND action.occurred_at > lot.created_at
   WHERE lot.status = 'PLANNED' AND lot.withdrawn_at IS NULL AND attempt.outcome = 'DESERTED'
     AND process.status IN ('ACTIVE_CUSTODY', 'AUCTION_ELIGIBLE', 'DIRECT_RECYCLING')
     AND NOT EXISTS (

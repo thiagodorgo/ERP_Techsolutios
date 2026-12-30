@@ -2,6 +2,7 @@ import "dotenv/config";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
@@ -44,6 +45,68 @@ if (!connectionString) {
       const body = (await response.json()) as { error?: { reason?: string } };
       assert.deepEqual({ http: response.status, reason: body.error?.reason }, { http: 404, reason: "process_not_found" });
     });
+  });
+
+  test("T-10-db · migração fecha apenas lote de deserto comprovado depois da inclusão", async () => {
+    const migration = readFileSync(new URL("../prisma/migrations/20270117050500_auction_lot_close_reason/migration.sql", import.meta.url), "utf8");
+    const statements = migration.split("\n").filter((line) => !line.startsWith("--")).join("\n")
+      .split(";").map((statement) => statement.trim()).filter((statement) => statement && statement !== "BEGIN" && statement !== "COMMIT");
+    const rollback = new Error("descartar o ambiente temporário da migração");
+    await assert.rejects(client.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL search_path TO pg_temp, pg_catalog`;
+      await tx.$executeRaw`CREATE TEMP TABLE auction_lots (
+        id uuid PRIMARY KEY, tenant_id uuid NOT NULL, process_id uuid NOT NULL, event_id uuid NOT NULL,
+        status text NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
+        withdrawn_at timestamptz, sample text NOT NULL
+      )`;
+      await tx.$executeRaw`CREATE TEMP TABLE impound_processes (id uuid PRIMARY KEY, tenant_id uuid NOT NULL, status text NOT NULL)`;
+      await tx.$executeRaw`CREATE TEMP TABLE auction_edicts (tenant_id uuid NOT NULL, process_id uuid NOT NULL, event_id uuid, round_number integer NOT NULL)`;
+      await tx.$executeRaw`CREATE TEMP TABLE auction_attempts (tenant_id uuid NOT NULL, process_id uuid NOT NULL, round_number integer NOT NULL, id uuid PRIMARY KEY, outcome text NOT NULL)`;
+      await tx.$executeRaw`CREATE TEMP TABLE custody_events (tenant_id uuid NOT NULL, process_id uuid NOT NULL, type text NOT NULL, payload jsonb NOT NULL, occurred_at timestamptz NOT NULL)`;
+      const firstTenant = randomUUID();
+      const secondTenant = randomUUID();
+      const closedAt = new Date("2026-01-10T00:00:00.000Z");
+      const oldDate = new Date("2026-01-01T00:00:00.000Z");
+      const newDate = new Date("2026-01-12T00:00:00.000Z");
+      for (const sample of ["deserto", "novo lote", "outro evento", "retirado", "vendido"]) {
+        const tenantId = sample === "vendido" ? secondTenant : firstTenant;
+        const processId = randomUUID();
+        const eventId = randomUUID();
+        const edictEventId = sample === "outro evento" ? randomUUID() : eventId;
+        const attemptId = randomUUID();
+        const createdAt = sample === "novo lote" ? newDate : oldDate;
+        const withdrawnAt = sample === "retirado" ? closedAt : null;
+        await tx.$executeRaw`INSERT INTO auction_lots VALUES
+          (${randomUUID()}::uuid, ${tenantId}::uuid, ${processId}::uuid, ${eventId}::uuid, 'PLANNED', ${createdAt}, ${createdAt}, ${withdrawnAt}::timestamptz, ${sample})`;
+        await tx.$executeRaw`INSERT INTO impound_processes VALUES (${processId}::uuid, ${tenantId}::uuid, 'ACTIVE_CUSTODY')`;
+        await tx.$executeRaw`INSERT INTO auction_edicts VALUES (${tenantId}::uuid, ${processId}::uuid, ${edictEventId}::uuid, 1)`;
+        await tx.$executeRaw`INSERT INTO auction_attempts VALUES (${tenantId}::uuid, ${processId}::uuid, 1, ${attemptId}::uuid, 'DESERTED')`;
+        await tx.$executeRaw`INSERT INTO custody_events VALUES
+          (${tenantId}::uuid, ${processId}::uuid, 'AUCTION_CLOSED', jsonb_build_object('attemptId', ${attemptId}::text, 'outcome', 'DESERTED'), ${closedAt})`;
+        if (sample === "vendido") {
+          await tx.$executeRaw`INSERT INTO auction_edicts VALUES (${tenantId}::uuid, ${processId}::uuid, ${eventId}::uuid, 2)`;
+          await tx.$executeRaw`INSERT INTO auction_attempts VALUES (${tenantId}::uuid, ${processId}::uuid, 2, ${randomUUID()}::uuid, 'SOLD')`;
+        }
+      }
+      const plan = [
+        { sample: "deserto", status: "CANCELLED", close_reason: "DESERTED", closed_at: closedAt },
+        ...["novo lote", "outro evento", "retirado", "vendido"].map((sample) => ({
+          sample, status: "PLANNED", close_reason: null, closed_at: null,
+        })),
+      ];
+      const apply = async () => {
+        for (const statement of statements) await tx.$executeRawUnsafe(statement);
+        const rows = await tx.$queryRaw`SELECT sample, status, close_reason, closed_at FROM auction_lots ORDER BY sample COLLATE "C"`;
+        assert.deepEqual(rows, plan);
+      };
+      await tx.$executeRaw`SAVEPOINT before_lot_migration`;
+      await apply();
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT before_lot_migration`;
+      const changed = await tx.$queryRaw`SELECT count(*)::int AS closed FROM auction_lots WHERE status = 'CANCELLED'`;
+      assert.deepEqual(changed, [{ closed: 0 }]);
+      await apply();
+      throw rollback;
+    }, { timeout: 30_000 }), (error) => error === rollback);
   });
 
   test("LD1/LD5/LD6-db · atômico Prisma fecha período, encadeia eventos e aplica guardas sob a trava", async () => {
