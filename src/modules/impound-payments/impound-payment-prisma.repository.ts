@@ -123,6 +123,7 @@ export class PrismaImpoundPaymentRepository {
           public_principal_id: input.publicPrincipalId ?? null,
           updated_by: input.actorId ?? null,
           client_action_id: input.clientActionId ?? null,
+          request_digest: input.requestDigest ?? null,
           created_at: input.occurredAt,
           updated_at: input.occurredAt,
         },
@@ -531,6 +532,7 @@ type IntentRecord = {
   readonly public_principal_id: string | null;
   readonly updated_by: string | null;
   readonly client_action_id: string | null;
+  readonly request_digest: string | null;
   readonly created_at: Date;
   readonly updated_at: Date;
 };
@@ -568,6 +570,7 @@ export function mapIntent(row: IntentRecord): ImpoundPaymentIntent {
     ...(row.public_principal_id ? { publicPrincipalId: row.public_principal_id } : {}),
     updatedBy: row.updated_by ?? undefined,
     clientActionId: row.client_action_id ?? undefined,
+    ...(row.request_digest ? { requestDigest: row.request_digest } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

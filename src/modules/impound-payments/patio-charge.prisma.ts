@@ -63,9 +63,14 @@ export class PrismaPatioChargeRepository implements PatioChargeRepository {
         payer_document: string;
         status: string;
         expires_at: Date;
+        external_charge_id: string | null;
+        first_attempt_at: Date;
       }>>`
         SELECT l.intent_id, l.provider, l.amount_cents, l.external_reference, l.tariff_payment_method, l.charge_business_at,
                l.platform_margin_cents, i.payer_name, i.payer_document, i.status, i.expires_at,
+               COALESCE(i.external_charge_id, l.provider_charge_id) AS external_charge_id,
+               (SELECT COALESCE(o.first_attempt_at, o.created_at) FROM patio_charge_outbox o
+                WHERE o.tenant_id = l.tenant_id AND o.id = ${row.id}::uuid) AS first_attempt_at,
                l.platform_margin_cents > 0 AND NOT EXISTS (
                  SELECT 1 FROM impound_payment_ledger_parts p
                  WHERE p.tenant_id = l.tenant_id AND p.ledger_id = l.id
@@ -92,6 +97,9 @@ export class PrismaPatioChargeRepository implements PatioChargeRepository {
         externalReference: found.external_reference,
         payerName: found.payer_name,
         payerDocument: found.payer_document,
+        ...(found.external_charge_id ? { externalChargeId: found.external_charge_id } : {}),
+        firstAttemptAt: found.first_attempt_at,
+        expiresAt: found.expires_at,
       };
     });
   }
@@ -132,6 +140,17 @@ export class PrismaPatioChargeRepository implements PatioChargeRepository {
       `;
       if (ledgerCount !== 1 || intentCount !== 1) throw new Error("Patio charge persistence failed.");
       return true;
+    });
+  }
+
+  markAlreadyCharged(row: PatioChargeOutboxRow, lease: PatioChargeLease): Promise<boolean> {
+    return withTenantRls(this.client, row.tenantId, async (tx) => {
+      const updated = await tx.$executeRaw`
+        UPDATE patio_charge_outbox
+        SET status = 'DONE', lease_until = NULL, last_error_code = NULL, updated_at = now()
+        WHERE id = ${row.id}::uuid AND tenant_id = ${row.tenantId}::uuid AND status = 'LEASED' AND attempts = ${lease.attempt}
+      `;
+      return updated > 0;
     });
   }
 
@@ -220,7 +239,8 @@ export class PrismaPatioChargeRepository implements PatioChargeRepository {
     `;
     const rows = (await tx.$queryRaw<ClaimRow[]>`
       UPDATE patio_charge_outbox
-      SET status = 'LEASED', attempts = attempts + 1, lease_until = ${leaseUntil}, updated_at = now()
+      SET status = 'LEASED', attempts = attempts + 1, lease_until = ${leaseUntil}, updated_at = now(),
+          first_attempt_at = COALESCE(first_attempt_at, CASE WHEN attempts > 0 THEN created_at ELSE ${now}::timestamptz END)
       WHERE id = (
         SELECT id FROM patio_charge_outbox
         WHERE tenant_id = ${tenantId}::uuid AND kind = 'patio_charge_create' AND attempts < 8

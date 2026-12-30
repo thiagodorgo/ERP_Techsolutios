@@ -102,6 +102,7 @@ async function setup(dueCents = 600, captureAt = paidAt, confirmedAt = registere
   const resolveReference = w.intents.resolveImpoundPaymentReference.bind(w.intents);
   const impoundPayments = composePatioSettlement({
     runner, resolveReference, findIntent: w.intents.findById.bind(w.intents), now: () => registeredAt,
+    async projectConfirmedStripe05bFee() {}, payoutAllocation: "outside_provider",
   });
   const events = new InMemoryWebhookEventRepository();
   const statements = new InMemoryStatementRepository(() => registeredAt);

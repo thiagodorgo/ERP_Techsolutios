@@ -43,7 +43,8 @@ if (!connectionString) {
   test("B-LEG-M03-05b-1-R2 · livro na rota durável, um meio só (Postgres, papel sem bypass)", async (t) => {
     const { createPrismaClient } = await import("../src/database/pg-connection.js");
     const admin = createPrismaClient(connectionString);
-    const role = await createEphemeralRole(admin, connectionString);
+    // Conexões para os 20 pedidos simultâneos do CA-04 esperarem pela trava do processo, e não pela fila de conexões.
+    const role = await createEphemeralRole(admin, connectionString, url => createPrismaClient(url, { max: 24 }));
     const tenants: string[] = [];
     const tariffIds: string[] = [];
     const marca = randomUUID().slice(0, 8);
@@ -151,7 +152,7 @@ if (!connectionString) {
         return yard!.id;
       };
       // Processo em liberação STANDARD com uma remoção de R$ 100,00: devido 10_000 centavos (CA-05B-1).
-      const newProcess = async (tenant: Tenant, yardId: string) => {
+      const newProcess = async (tenant: Tenant, yardId: string | null) => {
         const [proc] = await admin.$queryRawUnsafe<Array<{ id: string }>>(
           `INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at, custody_seq_head, custody_hash_head, yard_id)
            VALUES ($1::uuid, $2::uuid, 'Autoridade', true, 'Placa ilegível', 'RELEASE_IN_PROGRESS', now() - interval '3 days', now(), 0, NULL, $3::uuid) RETURNING id`,
@@ -230,12 +231,13 @@ if (!connectionString) {
       };
       const providerCalls: string[] = [];
       let providerConfirms = false;
+      let connectionOwner: string | undefined;
       let checkoutCancelled = false;
       const scoped = await paymentService.buildPrismaImpoundPaymentService(role.client as never, {
         connections: {
           resolve: async (tenantId: string) => ({
             ok: true as const,
-            account: { scope: "organization" as const, connectionId: connections.get(tenantId)!, ownerTenantId: tenantId },
+            account: { scope: "organization" as const, connectionId: connections.get(connectionOwner ?? tenantId)!, ownerTenantId: connectionOwner ?? tenantId },
             provider: "stripe",
             methods: types.PAYMENT_METHODS,
           }),
@@ -902,6 +904,168 @@ if (!connectionString) {
         assert.equal(control.status, 202, control.text);
         const after = await counts(t1.id);
         assert.equal(after.impound_payment_ledgers, before.t1.impound_payment_ledgers + 1, "o controle grava o livro");
+      });
+
+      // ------------------------------------------------------------------ B-GRV-PAGAMENTOS-PLATAFORMA (CA-02, 03, 04, 08 e 10)
+      await t.test("CA-03 · falha depois de cada uma das 5 escritas desfaz tudo, com as 6 contagens iguais às de antes", async () => {
+        const tenant = await newTenant("ca03");
+        const yardId = await newYard(tenant.id, await newBranch(tenant.id, "CA03"), "CA03");
+        const processId = await newProcess(tenant, yardId);
+        const actor = await newActor(tenant, "gestor-ca03", "manager", { scope: "YARD", yardId });
+        const six = async () => ({
+          ...await counts(tenant.id),
+          payout_charges: await admin.payoutCharge.count({ where: { tenant_id: tenant.id } }),
+        });
+        const before = await six();
+        assert.deepEqual(Object.values(before), [0, 0, 0, 0, 0, 0]);
+        const fault = `ca03_falha_${marca}`;
+        await admin.$executeRawUnsafe(
+          `CREATE FUNCTION ${fault}() RETURNS trigger LANGUAGE plpgsql AS $fn$ BEGIN RAISE EXCEPTION 'CA03-FALHA-INJETADA'; END $fn$`,
+        );
+        try {
+          for (const table of LEDGER_TABLES) {
+            await admin.$executeRawUnsafe(
+              `CREATE TRIGGER ${fault} AFTER INSERT ON ${table} FOR EACH ROW
+                 WHEN (NEW.tenant_id = '${tenant.id}'::uuid) EXECUTE FUNCTION ${fault}()`,
+            );
+            try {
+              const failed = await post(actor.token, processId, PIX);
+              assert.equal(failed.status, 500, `${table}: ${failed.text}`);
+              assert.doesNotMatch(failed.text, /CA03-FALHA-INJETADA|impound_payment|patio_charge/);
+              assert.deepEqual(await six(), before, `nada sobra depois da falha em ${table}`);
+            } finally {
+              await admin.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${fault} ON ${table}`);
+            }
+          }
+        } finally {
+          await admin.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${fault}()`);
+        }
+        const ok = await post(actor.token, processId, PIX);
+        assert.equal(ok.status, 202, ok.text);
+        assert.deepEqual(await six(), {
+          impound_payment_intents: 1, impound_payment_refs: 1, impound_payment_ledgers: 1,
+          impound_payment_ledger_parts: 2, patio_charge_outbox: 1, payout_charges: 0,
+        });
+      });
+
+      await t.test("CA-04 · 20 pedidos iguais ao mesmo tempo geram uma cobrança; a mesma chave com outro pedido responde 409 sem escrita", async () => {
+        const tenant = await newTenant("ca04");
+        const yardId = await newYard(tenant.id, await newBranch(tenant.id, "CA04"), "CA04");
+        const processId = await newProcess(tenant, yardId);
+        const actor = await newActor(tenant, "gestor-ca04", "manager", { scope: "YARD", yardId });
+        const context = { tenantId: tenant.id, userId: actor.userId, roles: ["manager"], permissions: [] } as never;
+        const request = { ...PIX, clientActionId: "mesmo-pedido" };
+        const created = await Promise.all(Array.from({ length: 20 }, () => scoped.create(context, processId, request)));
+        assert.equal(new Set(created.map(({ id }) => id)).size, 1, "os 20 devolvem a mesma cobrança");
+        const one = {
+          impound_payment_intents: 1, impound_payment_refs: 1, impound_payment_ledgers: 1,
+          impound_payment_ledger_parts: 2, patio_charge_outbox: 1,
+        };
+        assert.deepEqual(await counts(tenant.id), one);
+
+        const divergent = await post(actor.token, processId, { ...request, payerName: "Outra Pessoa" });
+        assert.equal(divergent.status, 409, divergent.text);
+        assert.equal(divergent.body.error?.reason, "client_action_id_payload_mismatch");
+        assert.deepEqual(await counts(tenant.id), one);
+
+        // Cobrança anterior ao resumo não prova que o pedido é o mesmo.
+        await admin.$executeRawUnsafe("UPDATE impound_payment_intents SET request_digest = NULL WHERE tenant_id = $1::uuid", tenant.id);
+        const old = await post(actor.token, processId, request);
+        assert.equal(old.status, 409, old.text);
+        assert.equal(old.body.error?.reason, "client_action_id_payload_mismatch");
+        assert.deepEqual(await counts(tenant.id), one);
+      });
+
+      await t.test("CA-02 · o pátio do livro é o do processo, nunca o do ator; processo sem pátio responde 422 sem escrita", async () => {
+        const tenant = await newTenant("ca02");
+        const branchId = await newBranch(tenant.id, "CA02");
+        const first = await newYard(tenant.id, branchId, "CA02-1");
+        const second = await newYard(tenant.id, branchId, "CA02-2");
+        const actor = await newActor(tenant, "gestor-ca02", "manager", { scope: "YARD", yardId: first });
+        await admin.userAccessScope.create({ data: {
+          tenant_id: tenant.id, user_id: actor.userId, scope_type: "YARD", yard_id: second,
+          created_by: tenant.ownerId, updated_by: tenant.ownerId,
+        } });
+        const organization = await newActor(tenant, "gestor-ca02-org", "manager", { scope: "ORGANIZATION" });
+
+        const noYard = await newProcess(tenant, null);
+        const before = await counts(tenant.id);
+        portCalls.length = 0;
+        const refused = await post(organization.token, noYard, PIX);
+        assert.equal(refused.status, 422, refused.text);
+        assert.equal(refused.body.error?.reason, "process_yard_missing");
+        assert.equal(portCalls.length, 0);
+        assert.deepEqual(await counts(tenant.id), before);
+
+        const created = await post(actor.token, await newProcess(tenant, second), PIX);
+        assert.equal(created.status, 202, created.text);
+        const ledger = await admin.impoundPaymentLedger.findFirstOrThrow({ where: { tenant_id: tenant.id, intent_id: created.body.intent!.id! } });
+        assert.equal(ledger.yard_id, second);
+      });
+
+      await t.test("CA-10 · conta de outra organização responde 422, sem escrita", async () => {
+        const other = await newTenant("ca10-outra");
+        const processId = await newProcess(t1, yardA);
+        const actor = await newActor(t1, "gestor-ca10", "manager", { scope: "YARD", yardId: yardA });
+        const before = await counts(t1.id);
+        connectionOwner = other.id;
+        try {
+          const refused = await post(actor.token, processId, PIX);
+          assert.equal(refused.status, 422, refused.text);
+          assert.equal(refused.body.error?.reason, "payment_connection_not_owned");
+        } finally {
+          connectionOwner = undefined;
+        }
+        assert.deepEqual(await counts(t1.id), before);
+        const control = await post(actor.token, processId, PIX);
+        assert.equal(control.status, 202, control.text);
+      });
+
+      await t.test("CA-08 · papel sem bypass não lê nem escreve intenção, livro, partes ou fila de outra organização; o corpo não escolhe valor, conta nem recebedor", async () => {
+        const { withTenantRls } = await import("../src/database/rls.js");
+        const victim = await newTenant("ca08-dona");
+        const victimYard = await newYard(victim.id, await newBranch(victim.id, "CA08"), "CA08");
+        const victimProcess = await newProcess(victim, victimYard);
+        const owner = await newActor(victim, "gestor-ca08", "manager", { scope: "YARD", yardId: victimYard });
+        const created = await post(owner.token, victimProcess, PIX);
+        assert.equal(created.status, 202, created.text);
+        const intruder = await newTenant("ca08-outra");
+        // `impound_payment_refs` é o índice global do aviso do provedor, sem recorte por organização.
+        const tables = LEDGER_TABLES.filter(table => table !== "impound_payment_refs");
+        const before = await counts(victim.id);
+
+        for (const table of tables) {
+          const visible = (tenantId: string) => withTenantRls(role.client, tenantId, async tx => {
+            const [row] = await tx.$queryRawUnsafe<Array<{ n: number }>>(`SELECT count(*)::int AS n FROM ${table} WHERE tenant_id = $1::uuid`, victim.id);
+            return row!.n;
+          });
+          assert.ok(await visible(victim.id) > 0, `${table}: a dona lê`);
+          assert.equal(await visible(intruder.id), 0, `${table}: a outra organização não lê`);
+          const [unbound] = await role.client.$queryRawUnsafe<Array<{ n: number }>>(`SELECT count(*)::int AS n FROM ${table} WHERE tenant_id = $1::uuid`, victim.id);
+          assert.equal(unbound!.n, 0, `${table}: sem organização não lê`);
+          for (const write of [
+            `UPDATE ${table} SET tenant_id = tenant_id WHERE tenant_id = $1::uuid`,
+            `DELETE FROM ${table} WHERE tenant_id = $1::uuid`,
+          ]) {
+            assert.equal(await withTenantRls(role.client, intruder.id, tx => tx.$executeRawUnsafe(write, victim.id)), 0, `${table}: ${write.slice(0, 6)}`);
+          }
+          await assert.rejects(
+            withTenantRls(role.client, intruder.id, tx => tx.$executeRawUnsafe(`INSERT INTO ${table} (tenant_id) VALUES ($1::uuid)`, victim.id)),
+            /row-level security/i,
+            `${table}: inserir em nome da dona`,
+          );
+        }
+
+        const freshProcess = await newProcess(victim, victimYard);
+        for (const extra of [
+          { recipientRef: "acct_estrangeira" }, { amountCents: 1 }, { accountId: randomUUID() }, { tenantId: intruder.id }, { yardId: randomUUID() },
+        ]) {
+          const refused = await post(owner.token, freshProcess, { ...PIX, ...extra });
+          assert.equal(refused.status, 400, refused.text);
+          assert.equal(refused.body.error?.reason, "unknown_field");
+        }
+        assert.deepEqual(await counts(victim.id), before);
+        assert.deepEqual(await counts(intruder.id), Object.fromEntries(LEDGER_TABLES.map(table => [table, 0])));
       });
     } finally {
       if (server) await new Promise<void>((resolve) => server!.close(() => resolve()));

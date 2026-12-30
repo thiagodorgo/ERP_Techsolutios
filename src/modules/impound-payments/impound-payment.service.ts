@@ -48,7 +48,7 @@ import {
   type PublicPaymentMethod,
   type PublicPaymentSession,
 } from "./impound-payment.types.js";
-import { assertIntentAccount, parseClientActionId, parseCreateIntentBody, parsePayerDocument, parsePayerName, parseHeldAction, parseHeldPagination, parseRequiredUuid } from "./impound-payment.validators.js";
+import { assertIntentAccount, parseClientActionId, parseCreateIntentBody, parsePayerDocument, parsePayerName, paymentRequestDigest, parseHeldAction, parseHeldPagination, parseRequiredUuid } from "./impound-payment.validators.js";
 
 // B-PATIO-REC-01 (plano v3 §5.2; emenda §3.1, §10.1) — a criação da intenção e as leituras. SEM REDE: a cobrança no
 // provedor nasce no REC-02a, pelo despachante da fila; aqui só se grava a intenção, a referência e a linha da fila.
@@ -129,6 +129,10 @@ type PreparedReissue = {
   readonly alreadyCancelled: boolean;
 };
 
+function processYardMissing() {
+  return new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "process_yard_missing", "O processo precisa ter um pátio para receber pagamentos on-line.");
+}
+
 function cancellationUnconfirmed() {
   return new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "cancellation_unconfirmed", "Cancellation was not confirmed.");
 }
@@ -169,6 +173,7 @@ export class ImpoundPaymentService {
     const process = await this.assertProcessInScope(processes, actor, normalizedId); // segrecorte:F01:create predicate
     const initialYard = process && typeof process === "object" && "yardId" in process ? process.yardId : undefined;
     const resolvedYardId = typeof initialYard === "string" ? initialYard : undefined;
+    if (process && typeof process === "object" && "yardId" in process && !resolvedYardId) throw processYardMissing();
 
     const { resolution, intentAccount } = await this.resolveAccount(tenantId, resolvedYardId);
     return this.createIntent(tenantId, normalizedId, { actorId: actor.userId, body, reissue, resolution, intentAccount, resolvedYardId }, async intent => intent);
@@ -306,6 +311,12 @@ export class ImpoundPaymentService {
       // UNIQUE parcial `impound_payment_intents_actor_action_client_key` é o backstop sob corrida cross-process.
       if (internal && internalInput?.clientActionId) {
         const existing = await scope.findByClientAction(tenantId, internal.actorId, internalInput.clientActionId);
+        if (existing && existing.id !== previousId && existing.processId.toLowerCase() === normalizedId.toLowerCase()) {
+          // Impressão nula é linha antiga: sem prova de que o pedido é o mesmo, recusa.
+          if (existing.requestDigest !== paymentRequestDigest(normalizedId, internalInput)) {
+            throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "client_action_id_payload_mismatch", "This client_action_id was already used with different data.");
+          }
+        }
         if (existing) {
           if (existing.processId.toLowerCase() === normalizedId.toLowerCase() && existing.id !== previousId) {
             return { value: await present(existing, scope) };
@@ -328,6 +339,10 @@ export class ImpoundPaymentService {
       }
 
       const { state, due } = await this.loadChargeableDue(scope);
+      // O pátio é o do processo travado, nunca o do ator. Sem ele não há conta, tarifa nem dono do valor.
+      if (!state.yardId) {
+        throw processYardMissing();
+      }
       const { resolution, intentAccount } = internal ?? await this.resolveAccount(tenantId, state.yardId);
       const stripe = resolution.provider === "stripe";
       if (publicAction && !stripe) throw ledgerUnavailable("provider_not_found");
@@ -404,6 +419,7 @@ export class ImpoundPaymentService {
           providerSource: resolution.source,
           account: intentAccount,
           expiresAt: new Date(now.getTime() + ONLINE_PAYMENT_TTL_MS),
+          requestDigest: paymentRequestDigest(normalizedId, input),
           ...actor,
           occurredAt: now,
         });
@@ -768,6 +784,9 @@ function ledgerUnavailable(reason: string): ImpoundPaymentError {
 // O que a montagem do livro lança (tarifa, conta do livro, validação das partes) vira 422 com o código de origem; o resto
 // sobe como está (falha inesperada não vira recusa de negócio).
 function ledgerBuildError(error: unknown): unknown {
+  if (error instanceof ProviderTariffError && error.code === "gross_up_identity_broken") {
+    return new ImpoundPaymentError(500, "INTERNAL_SERVER_ERROR", error.code, "Unexpected error.");
+  }
   if (error instanceof ProviderTariffError || error instanceof ImpoundPaymentLedgerError) {
     return ledgerUnavailable(error.reason);
   }

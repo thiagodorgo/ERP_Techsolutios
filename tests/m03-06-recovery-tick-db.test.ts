@@ -263,7 +263,7 @@ async function exercisePostgresTick(t: TestContext, partial: boolean) {
     resolveImpoundPaymentReference: resolveReference,
     impoundPayments: composePatioSettlement({
       runner: new PrismaSettlementUnitRunner(db), resolveReference, findIntent: impound.findById.bind(impound),
-      now: () => now, persistStripeFee: true,
+      now: () => now, persistStripeFee: true, payoutAllocation: "outside_provider",
     }),
     now: () => now,
   };

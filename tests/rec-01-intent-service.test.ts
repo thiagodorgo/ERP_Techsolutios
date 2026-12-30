@@ -464,7 +464,7 @@ test("T-ISO-1 · R-ISO: o serviço lança TenantRowsLeakError quando o repositó
     findByClientAction: async () => undefined,
     withProcessLock: async (_tenantId, _processId, work) =>
       work({
-        loadReleaseState: async () => IN_RELEASE,
+        loadReleaseState: async () => ({ ...IN_RELEASE, yardId: randomUUID() }),
         findYardAccount: async () => undefined,
         settleableDue: async () => ({ dueCents: 35_000, overAccruedUnreconciled: false, currency: "BRL" }),
         listByProcess: async () => [rowOfB],

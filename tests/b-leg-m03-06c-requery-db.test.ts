@@ -204,6 +204,7 @@ test("G2 DB · retorno de moeda divergente preserva recibos e posição financei
     const before = await snapshot();
     const settlement = (currency: "BRL" | "USD") => composePatioSettlement({
       ...deps,
+      async projectConfirmedStripe05bFee() {},
       async readPayoutConfirmation() {
         return {
           payment: {
@@ -325,6 +326,7 @@ test("T-2 DB · recorte, rollback antes do commit e recuperação da projeção 
   let projections = 0;
   const settlementDeps = {
     runner, resolveReference, findIntent: repository.findById.bind(repository), now: () => registeredAt,
+    payoutAllocation: "outside_provider" as const,
     async projectConfirmedStripe05bFee() {
       projections++;
       if (failProjection) throw new Error("projection unavailable");
@@ -420,6 +422,7 @@ for (const alreadyPaidOnLegacy of [false, true]) test("T-06 F1 DB · webhook ass
   }
   const impoundPayments = composePatioSettlement({
     runner: w.runner, resolveReference, findIntent: repo.findById.bind(repo), now: () => registeredAt,
+    async projectConfirmedStripe05bFee() {},
     async readPayoutConfirmation(notice) {
       return {
         payment: {

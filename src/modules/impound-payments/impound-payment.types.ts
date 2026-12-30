@@ -175,6 +175,7 @@ export type ImpoundPaymentIntent = {
   readonly publicPrincipalId?: string;
   readonly updatedBy?: string;
   readonly clientActionId?: string;
+  readonly requestDigest?: string;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 };
@@ -250,6 +251,7 @@ export type NewIntentInput = {
   readonly providerSource?: PaymentProviderSource;
   readonly account: IntentAccount;
   readonly expiresAt: Date;
+  readonly requestDigest?: string;
   readonly occurredAt: Date;
 } & (
   | { readonly actorId?: string; readonly publicPrincipalId?: never; readonly clientActionId?: string }

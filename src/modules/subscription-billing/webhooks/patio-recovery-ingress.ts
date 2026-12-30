@@ -96,6 +96,11 @@ export function createPatioRecoveryIngress(deps: RecoveryIngressDeps) {
       signatureOk: false,
     }, deps.now?.() ?? new Date());
 
+    // O aviso assinado pode ter chegado antes, ainda sem vínculo: o mesmo evt_ sobre a mesma cobrança não é conflito.
+    if (event.externalReference === null && event.provenance === "webhook" &&
+        (event.externalResourceId === fact.providerIntentId || event.externalResourceId === fact.providerChargeId)) {
+      return { kind: "replay", externalEventId: event.externalEventId };
+    }
     if (!stripeRecoveryReplayMatches(event, externalReference, fact.chargeId) ||
         (event.externalResourceId?.startsWith("pi_") && event.externalResourceId !== fact.providerIntentId)) {
       return { kind: "conflict" };

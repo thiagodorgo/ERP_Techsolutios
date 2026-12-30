@@ -154,6 +154,7 @@ async function fixture(t: TestContext, options: {
     },
     now: () => registeredAt,
     persistStripeFee: true,
+    payoutAllocation: "outside_provider",
   });
 
   const transport = stripeTransport(t, mark);
