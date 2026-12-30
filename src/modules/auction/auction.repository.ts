@@ -2371,6 +2371,8 @@ export class InMemoryAuctionRepository implements AuctionRepository {
   }
 
   async recordAuctionPickupAtomic(input: RecordAuctionPickupInput): Promise<RecordAuctionPickupResult> {
+    const { getMemoryImpoundDocumentRepositoryForTests } = await import("../impound/impound.document.service.js");
+    const documents = getMemoryImpoundDocumentRepositoryForTests();
     const deps = this.requirePickupDeps();
     const process = await this.lockedPickupProcess(input.tenantId, input.processId, input.scope);
     const existing = this.pickups.find((row) => row.tenantId === input.tenantId && row.processId === input.processId);
@@ -2394,6 +2396,14 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       recordedBy: input.actorId,
       termTemplateVersion: AUCTION_PICKUP_TERM_TEMPLATE_VERSION,
     };
+    const act = {
+      pickupId: pickup.id,
+      authorizationId: authorization.id,
+      collectorPartyId: pickup.pickedUpByPartyId,
+      roundNumber: authorization.soldRound,
+      pickedUpAt: pickup.pickedUpAt,
+    };
+    const releasePayload = documents.buildReleasePayloadAtPickup(input.tenantId, input.processId, act, authorization);
     const work = async (): Promise<RecordAuctionPickupResult> => {
       await this.impound.applyTransition({
         tenantId: input.tenantId, processId: input.processId, expectedFrom: decision.from, to: decision.to,
@@ -2402,19 +2412,8 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       });
       await deps.vacateSpots(input.tenantId, input.processId, input.actorId);
       this.pickups.push(pickup);
-      // B-LEG-M06-06 (G1) — o modo memória espelha o Prisma (createAuctionReleaseTermAtPickup na transação da
-      // retirada): registrar a retirada faz nascer a V1 do termo de liberação com o retrato do dia, ancora o
-      // ato para a impressão e grava a trilha. Sem isto a impressão devolve pickup_not_recorded em memória.
-      const { getMemoryImpoundDocumentRepositoryForTests } = await import("../impound/impound.document.service.js");
-      const documents = getMemoryImpoundDocumentRepositoryForTests();
       documents.registerProcessForTests(input.tenantId, input.processId, { yardId: process.yardId ?? null });
-      await documents.createAuctionReleaseTermAtPickup(input.tenantId, input.processId, input.actorId, {
-        pickupId: pickup.id,
-        authorizationId: authorization.id,
-        collectorPartyId: pickup.pickedUpByPartyId,
-        roundNumber: authorization.soldRound,
-        pickedUpAt: pickup.pickedUpAt,
-      });
+      documents.createAuctionReleaseTermAtPickup(input.tenantId, input.processId, input.actorId, act, releasePayload);
       return { pickup, created: true };
     };
     if (exceptionReason === null) return work();
