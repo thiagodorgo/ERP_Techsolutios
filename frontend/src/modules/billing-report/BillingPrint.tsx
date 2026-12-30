@@ -11,17 +11,17 @@ import { formatInstantDay, integer, nameOf } from "./BillingReportPage";
 import type { BillingFilters, BillingGroup, BillingItem, BillingReport, BillingScopes } from "./billing-report.types";
 
 const PRINT_CSS = `
-.billing-print { color: #282828; font: 10px Helvetica, Arial, sans-serif; }
+.billing-print { color: var(--impresso-texto); font: 10px Helvetica, Arial, sans-serif; }
 .billing-print header { display: grid; grid-template-columns: 70px minmax(0, 1fr) auto; gap: 8px; margin-bottom: 12px; }
 .billing-print header img { width: 70px; height: 70px; object-fit: contain; }
 .billing-print header h1 { margin: 0 0 6px; font-size: 16px; }
 .billing-print header p { margin: 2px 0; text-align: justify; }
 .billing-print header time { white-space: nowrap; }
 .billing-print table { width: 100%; border-collapse: collapse; print-color-adjust: exact; }
-.billing-print th, .billing-print td { border: 1px solid #2c3e50; padding: 3px 5px; text-align: left; vertical-align: top; }
-.billing-print thead { display: table-header-group; color: white; background: #646464; }
-.billing-print tbody tr { background: #d8d8d8; }
-.billing-print tbody tr:nth-child(even) { background: #fafafa; }
+.billing-print th, .billing-print td { border: 1px solid var(--impresso-fio); padding: 3px 5px; text-align: left; vertical-align: top; }
+.billing-print thead { display: table-header-group; color: white; background: var(--impresso-faturamento-cabecalho); }
+.billing-print tbody tr { background: var(--impresso-faturamento-linha); }
+.billing-print tbody tr:nth-child(even) { background: var(--impresso-faturamento-zebra); }
 .billing-print__amount { text-align: right !important; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .billing-print .billing-print__totals { width: auto; margin: 12px 0 0 auto; break-inside: avoid; }
 `;

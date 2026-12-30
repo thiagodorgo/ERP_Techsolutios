@@ -209,7 +209,7 @@ export function RollbackDashboard({ tenantId, view, stale, onRetry }: { tenantId
         {visible.length > pageSize && <TablePager pageSize={pageSize} pageSizeOptions={[15, 30, 50]} onPageSize={(size) => { setPageSize(size); setPage(1); }} rangeLabel={String(start + 1) + "–" + Math.min(start + pageSize, visible.length) + " de " + visible.length} canPrev={effectivePage > 1} canNext={start + pageSize < visible.length} onPrev={() => setPage(effectivePage - 1)} onNext={() => setPage(effectivePage + 1)} />}
       </section>
       {windowKind && <RollbackWindow key={windowKind} kind={windowKind} view={view} stamps={stamps} onClose={() => setWindowKind(null)} />}
-      {action && <RollbackActionWindow tenantId={tenantId} view={view} step={action.step} row={action.row}
+      {action && <RollbackActionWindow key={`${action.step}|${action.row?.key ?? ""}`} tenantId={tenantId} view={view} step={action.step} row={action.row}
         onClose={() => setAction(null)} onDone={() => { setAction(null); onRetry(); }} />}
     </div>
   );

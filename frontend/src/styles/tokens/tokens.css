@@ -40,6 +40,7 @@
   /* WS-MAPA layout redesign (junta cognicao BAIXA) — base RGB do "vidro navy" dos overlays do mapa (rails +
      4º quadrante). Token único (nunca hex solto §11/J-002); a opacidade varia por uso via rgb(var()/alpha). */
   --surface-glass-navy-rgb: 15 23 34;
+  --surface-glass-navy: rgb(var(--surface-glass-navy-rgb) / 55%);
   --surface-page: #e8edf2;
   --surface-shell: #f4f7fa;
   --surface-panel: #ffffff;
@@ -86,6 +87,9 @@
   --impresso-cabecalho: #2980b9;
   --impresso-cabecalho-texto: #ffffff;
   --impresso-zebra: #f0f0f0;
+  --impresso-faturamento-cabecalho: #646464;
+  --impresso-faturamento-linha: #d8d8d8;
+  --impresso-faturamento-zebra: #fafafa;
 }
 
 /* B-MARCA-LOGIN-SIDEBAR (fatia L) — tokens da marca Pátio Sul ERP (DESIGN_SYSTEM.md, seção "Marca Pátio Sul ERP").

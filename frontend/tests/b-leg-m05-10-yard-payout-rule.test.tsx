@@ -244,7 +244,7 @@ test("T-F3-02 a seção pede as duas chaves de leitura, e cadastrar pede também
     assert.deepEqual(payoutRuleAccess(permissions), { canReadRules: false, canManageRules: false });
   }
   const page = readFileSync(new URL("../src/modules/patios/yards/pages/PatioDetailPage.tsx", import.meta.url), "utf8");
-  assert.match(page, /<YardPriceSheetPanel[^>]*\/>\s*\{payoutAccess\.canReadRules \? \(\s*<PayoutRulePanel\s+key=\{yard\.id\}[^>]*\/>\s*\) : null\}\s*<Card title="Ocupação">/);
+  assert.match(page, /<YardPriceSheetPanel[^>]*\/>\s*\{payoutAccess\.canReadRules \? \(\s*<PayoutRulePanel\s+key=\{yard\.id\}[^>]*\/>\s*\) : null\}\s*<Card\s+title="Áreas"/);
 });
 
 test("T-F3-02 percentual: só texto decimal de 0 a 100, com vírgula ou ponto, sem conta com número quebrado", () => {

@@ -68,7 +68,7 @@ function BatchForm({ eventId, lots, access }: { readonly eventId: string; readon
       {state.kind === "forbidden" ? <StatePanel tone="forbidden" embedded title="Acesso não permitido" detail="A sua permissão para registrar resultados mudou. Recarregue a tela." /> : state.kind === "receipt" ? <>
         <p role="status">Recibo dos resultados: {state.receipt.accepted} confirmado(s), {state.receipt.rejected} recusado(s).</p>
         {state.notice ? <Alert tone="warning" title="Atualizar a lista">{state.notice}</Alert> : null}
-        <DenseTable columns={receiptColumns} rows={state.receipt.rows} keyForRow={(row) => String(row.row)} sort={null} onSort={() => undefined} />
+        <DenseTable key={state.receipt.rows.map((row) => row.row).join("|")} columns={receiptColumns} rows={state.receipt.rows} keyForRow={(row) => String(row.row)} sort={null} onSort={() => undefined} />
         <Button size="sm" variant="secondary" onClick={() => edit([])}>Nova seleção</Button>
       </> : <>
         <p className="rnota">Adicione até 20 arremates dos veículos carregados nesta lista. Nada é gravado antes da confirmação da seleção. Deserto e sem pagamento aguardam a liberação do retorno à custódia.</p>
@@ -78,7 +78,7 @@ function BatchForm({ eventId, lots, access }: { readonly eventId: string; readon
           <SaleForm key={current.id} defaultRound={1} busy={busy} error={null} onSubmit={add} submitLabel="Adicionar à seleção" />
         </> : <p className="rnota">{lines.length >= 20 ? "Seleção com 20 veículos. Confirme-a antes de preparar outra." : "Nenhum outro veículo disponível nas linhas carregadas. Use o carregamento da lista para ver os demais."}</p>}
         {lines.length > 0 ? <>
-          <DenseTable columns={columns} rows={lines} keyForRow={(row) => row.lotId} sort={null} onSort={() => undefined} expandedKey={expanded} onRowClick={(row) => setExpanded(expanded === row.lotId ? null : row.lotId)} renderDetail={(row) => <div className="pat-ab-detail-actions"><Button size="sm" variant="secondary" disabled={busy} onClick={() => { edit(lines.filter((line) => line.lotId !== row.lotId)); setExpanded(null); }}>Retirar da seleção</Button></div>} />
+          <DenseTable key={lines.map((line) => line.lotId).join("|")} columns={columns} rows={lines} keyForRow={(row) => row.lotId} sort={null} onSort={() => undefined} expandedKey={expanded} onRowClick={(row) => setExpanded(expanded === row.lotId ? null : row.lotId)} renderDetail={(row) => <div className="pat-ab-detail-actions"><Button size="sm" variant="secondary" disabled={busy} onClick={() => { edit(lines.filter((line) => line.lotId !== row.lotId)); setExpanded(null); }}>Retirar da seleção</Button></div>} />
           <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={(event) => setConfirmed(event.currentTarget.checked)} /> Conferi os {lines.length} resultado(s) da seleção.</label>
           <div className="pat-ab-detail-actions"><Button size="sm" disabled={!confirmed || busy} onClick={() => { void send(); }}>{busy ? "Registrando seleção…" : "Confirmar resultados da seleção"}</Button></div>
         </> : null}

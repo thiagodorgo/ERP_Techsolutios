@@ -232,6 +232,7 @@ function FleetCardsContent() {
       ) : null}
       {paying ? (
         <InvoicePayment
+          key={`${paying.invoice.fleetCardId}|${paying.invoice.dueDate}|${paying.invoice.yardId ?? ""}`}
           invoice={paying.invoice}
           titles={paying.titles}
           onChanged={() => {
