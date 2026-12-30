@@ -336,6 +336,13 @@ test("FP-9 · entrar, enviar duas fotos, reenviar só a segunda, abrir o pedido 
       await capture(page, size, "pedido-aberto");
     }
 
+    await go(page, "/authority");
+    await expect(button(page, new RegExp(plate))).toBeVisible();
+    for (const size of sizes) {
+      await page.setViewportSize(size);
+      await capture(page, size, "inicio");
+    }
+
     await go(page, "/authority/profile");
     await button(page, "Sair").click();
     await expect(page).toHaveURL(origin + "/#/entrar");
