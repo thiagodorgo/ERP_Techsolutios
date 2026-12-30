@@ -8,6 +8,11 @@ import type { ReportExportFile, ReportExportFormat } from "./report.types.js";
 // uma ocorrencia do par "DRV", "Proprietario" no vetor de cabecalhos da movimentacao.
 export const MOVEMENT_HEADERS = ["Placa", "Marca", "Modelo", "DRV", "Proprietário", "Status", "Pátio", "Entrada", "Saída"] as const;
 export const REMOVAL_HEADERS: readonly string[] = [...MOVEMENT_HEADERS.slice(0, 5), "Condutor/Responsável", "UOP", ...MOVEMENT_HEADERS.slice(6)];
+export const PROCESS_SHEET_HEADERS = ["Placa", "Lacre", "Fabricante", "Modelo", "Docto.Remoção", "Tipo", "Fotos Entrada", "Fotos Saída",
+  "Pátio", "Status", "N.Chassi", "Entrada", "Saída", "DF-e"] as const;
+export type ProcessSheetRow = ProcessMovementRow & {
+  readonly sealNumber: string; readonly chassis: string; readonly entryPhotos: number; readonly exitPhotos: number; readonly fiscalNumbers: string;
+};
 
 function dateCell(value: Date | null): string { return value ? value.toISOString().slice(0, 10) : ""; }
 
@@ -19,7 +24,8 @@ function removalTotal(rows: readonly RemovalRow[]): readonly string[] {
   return ["Total de Veículos", String(rows.length), "", "", "", "", "", "", "", ""];
 }
 
-export function buildProcessMovementsExport(format: ReportExportFormat, rows: readonly ProcessMovementRow[], personal: boolean): ReportExportFile {
+export function buildProcessMovementsExport(format: ReportExportFormat, rows: readonly ProcessMovementRow[], personal: boolean, profile?: "process_sheet"): ReportExportFile {
+  if (profile === "process_sheet") return buildProcessSheetExport(format, rows as readonly ProcessSheetRow[]);
   const lines = rows.map((row) => [
     row.plate ?? "",
     row.brand ?? "",
@@ -32,6 +38,26 @@ export function buildProcessMovementsExport(format: ReportExportFormat, rows: re
     dateCell(row.releasedAt),
   ]);
   return buildTabularExport(format, [...MOVEMENT_HEADERS], lines, movementTotal(rows), "process-movements");
+}
+
+function buildProcessSheetExport(format: ReportExportFormat, rows: readonly ProcessSheetRow[]): ReportExportFile {
+  const counts = new Map<string, number>();
+  const lines = rows.map((row) => {
+    if (![row.entryPhotos, row.exitPhotos].every((value) => Number.isSafeInteger(value) && value >= 0)) {
+      throw new Error("process_sheet_photo_counts_invalid");
+    }
+    const type = row.vehicleTypeName ?? "Sem tipo informado";
+    counts.set(type, (counts.get(type) ?? 0) + 1);
+    return [row.plate ?? "", row.sealNumber, row.brand ?? "", row.model ?? "", row.drv ?? "", type,
+      String(row.entryPhotos), String(row.exitPhotos), row.yardName ?? "", row.statusLabel, row.chassis,
+      dateCell(row.enteredAt), dateCell(row.releasedAt), row.fiscalNumbers];
+  });
+  const summary = (label: string, count: string) => [label, ...Array<string>(12).fill(""), count];
+  lines.push(Array<string>(14).fill(""), summary("Totais por Tipo de Veículo", "Quant."));
+  for (const [type, count] of [...counts].sort(([a], [b]) => a.localeCompare(b, "pt-BR"))) lines.push(summary(type, String(count)));
+  lines.push(summary("Total de Veículos", String(rows.length)));
+  const file = buildTabularExport(format, PROCESS_SHEET_HEADERS, lines, null, "processos");
+  return { ...file, rowCount: rows.length };
 }
 
 export function buildRemovalsExport(format: ReportExportFormat, rows: readonly RemovalRow[], personal: boolean): ReportExportFile {

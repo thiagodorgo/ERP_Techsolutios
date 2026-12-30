@@ -1,5 +1,5 @@
 import { useCompactOperationalTable } from "../../../../hooks/useCompactOperationalTable";
-import { AlertTriangle, Filter, Landmark, PackageCheck, Plus, Printer, Truck, UserRoundX, X } from "lucide-react";
+import { AlertTriangle, FileSpreadsheet, Filter, Landmark, PackageCheck, Plus, Printer, Truck, UserRoundX, X } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -71,6 +71,8 @@ import { towDriversOf, useRemovalPartyOptions, withSupplier } from "../removal-p
 import type { PartyOption } from "../removal-parties";
 import { focusFromCardKey, readProcessListUrl, writeProcessListUrl } from "../processes.url";
 import type { ProcessListUrlState } from "../processes.url";
+import { downloadProcessSheet } from "../process-sheet.service";
+import { saveReportFile } from "../../../process-reports/process-reports.service";
 
 // Ω5P PR-08a — Processos de custódia ligada a GET /api/v1/impound-processes. B-LEG-M01-02: a busca multi-campo,
 // a fila, a situação, o pátio, a paginação (offset/limit) E a ordenação por coluna vão para o SERVIDOR — o total é o
@@ -256,6 +258,29 @@ export function ProcessosPage() {
     [activeContext, session?.accessToken],
   );
   const parties = useRemovalPartyOptions(context, permissions);
+
+  const canExportSheet = can("impound:read") && can("reports:read") && can("reports:export") && canAccessProcessReport(permissions, "movements");
+  const [sheetBusy, setSheetBusy] = useState(false);
+  const [sheetError, setSheetError] = useState(false);
+  const sheetRequest = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setSheetBusy(false); setSheetError(false);
+    return () => { sheetRequest.current?.abort(); sheetRequest.current = null; };
+  }, [context, filters, canExportSheet]);
+  const exportSheet = async () => {
+    if (!canExportSheet || loading || denied || error || stale || sheetRequest.current) return;
+    const controller = new AbortController();
+    sheetRequest.current = controller;
+    setSheetBusy(true); setSheetError(false);
+    try {
+      const file = await downloadProcessSheet(filters, context, controller.signal);
+      if (!controller.signal.aborted && sheetRequest.current === controller) saveReportFile(file);
+    } catch {
+      if (!controller.signal.aborted && sheetRequest.current === controller) setSheetError(true);
+    } finally {
+      if (sheetRequest.current === controller) { sheetRequest.current = null; setSheetBusy(false); }
+    }
+  };
 
   const paletteSource = useCallback(async (search: string) => {
     const result = await listProcessesFromApi(context, { ...filters, search, offset: 0, limit: 8 });
@@ -548,6 +573,11 @@ export function ProcessosPage() {
           <Printer size={16} aria-hidden /> Imprimir ou exportar
         </Link>
       ) : null}
+      {canExportSheet ? (
+        <Button type="button" variant="secondary" disabled={loading || denied || Boolean(error) || stale || sheetBusy} onClick={() => void exportSheet()}>
+          <FileSpreadsheet size={16} aria-hidden /> {sheetBusy ? "Preparando Excel…" : "Gerar Excel"}
+        </Button>
+      ) : null}
       {canPreentry ? (
         <Button type="button" variant="secondary" onClick={() => setPreentryOpen(true)}>
           <Truck size={16} aria-hidden /> Pré-entrada
@@ -664,6 +694,7 @@ export function ProcessosPage() {
 
   const notices = (
     <>
+      {sheetError ? <Alert title="Não foi possível gerar a planilha" tone="danger">Atualize a lista e tente novamente.</Alert> : null}
       {createWarnings.length > 0 ? (
         <Alert title={createWarningText(createWarnings).title} tone="warning">
           {createWarnings.map((warning) => warning.message).join(" ")}{createWarningText(createWarnings).next}{" "}

@@ -131,6 +131,12 @@ export class ReportService {
     });
   }
 
+  recordProcessSheetExport(actor: ReportActor, format: ReportExportFormat, rowCount: number): Promise<void> {
+    return this.repository.recordExport(actor.tenantId, actor.userId, {
+      report: "process_sheet", format, record_count: rowCount,
+    });
+  }
+
   async listScopes(actor: ReportActor): Promise<ReportScopeOptions | RemovalScopeOptions> {
     const scope = await this.scope(actor);
     const options = await this.repository.listScopes(actor.tenantId, { organizationWide: scope.organizationWide, branchIds: [...scope.branchIds], yardIds: [...scope.yardIds], authorityIds: [...scope.authorityIds] });

@@ -524,6 +524,34 @@ const parties = (path: string, method: string): Response | undefined => {
 };
 const PARTY = ["suppliers:read", "tow_drivers:read"];
 
+test("T-G1P-UI Gerar Excel usa o último pedido da lista e o perfil de 14 colunas", async () => {
+  const page = await mount(ProcessosPage, {
+    permissions: ["impound:read", "yard:read", "reports:read", "reports:export", "screen:reports.processMovements", ...PARTY],
+    path: `/?patio=${YARD}&setor=${SECTOR}&uop=${UOP}&prestador=${SUP}&guincheiro=${DRV}`,
+    extra: (path, method) => path === "/reports/process-movements/export"
+      ? new Response("arquivo sintético", { headers: { "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } })
+      : parties(path, method),
+  });
+  try {
+    const selection = page.calls.filter(({ url }) => url.pathname === "/impound-processes" && url.searchParams.get("limit") !== "1").at(-1)!.url;
+    await page.click("Gerar Excel");
+    const download = page.calls.find(({ url }) => url.pathname === "/reports/process-movements/export");
+    assert.ok(download, "o arquivo vem do servidor");
+    const expected = new URLSearchParams(selection.search);
+    expected.delete("limit"); expected.delete("offset");
+    expected.set("profile", "process_sheet"); expected.set("format", "xlsx");
+    assert.deepEqual([...download.url.searchParams].sort(), [...expected].sort(), "mesma seleção, sem o período padrão do relatório");
+  } finally { await page.unmount(); }
+});
+
+test("T-G1P-UI sem exportação a entrada Gerar Excel fica oculta", async () => {
+  const page = await mount(ProcessosPage, { permissions: ["impound:read", "reports:read", "screen:reports.processMovements"] });
+  try {
+    assert.equal(page.all("button").some((button) => text(button).trim() === "Gerar Excel"), false);
+    assert.equal(page.calls.some(({ url }) => url.pathname.endsWith("/export")), false);
+  } finally { await page.unmount(); }
+});
+
 test("M09-06 Processos: prestador e guincheiro filtram, ficam no endereço e seguem para Entradas e saídas", async () => {
   const page = await mount(ProcessosPage, { permissions: ["impound:read", "yard:read", "reports:read", "screen:reports.processMovements", ...PARTY], extra: parties });
   const query = () => page.calls.filter((call) => call.url.pathname === "/impound-processes" && call.url.searchParams.get("limit") !== "1").at(-1)!.url.searchParams;
