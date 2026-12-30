@@ -23,16 +23,19 @@ export function useLegacyHolds(filter: LegacyHoldsFilter = {}) {
     [activeContext, session?.accessToken],
   );
 
-  const { batchId, issueCode } = filter;
+  const { batchId, issueCode, origin, situation } = filter;
   const [result, setResult] = useState<{
     readonly context: LegacyArchiveApiContext;
     readonly batchId?: string;
     readonly issueCode?: string;
+    readonly origin?: LegacyHoldsFilter["origin"];
+    readonly situation?: LegacyHoldsFilter["situation"];
     readonly data: LegacyHoldsData;
   } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const sequence = useRef(0);
-  const current = result?.context === context && result.batchId === batchId && result.issueCode === issueCode ? result.data : null;
+  const current = result?.context === context && result.batchId === batchId && result.issueCode === issueCode
+    && result.origin === origin && result.situation === situation ? result.data : null;
   const data = current ?? emptyLegacyHoldsData("mock");
   const loading = Boolean(context.tenantId) && (refreshing || current === null);
 
@@ -40,11 +43,11 @@ export function useLegacyHolds(filter: LegacyHoldsFilter = {}) {
     const request = ++sequence.current;
     if (!context.tenantId) return;
     if (!background) setRefreshing(true);
-    const snapshot = await listLegacyImportIssues(context, { batchId, issueCode });
+    const snapshot = await listLegacyImportIssues(context, { batchId, issueCode, origin, situation });
     if (sequence.current !== request) return;
-    setResult({ context, batchId, issueCode, data: snapshot });
+    setResult({ context, batchId, issueCode, origin, situation, data: snapshot });
     setRefreshing(false);
-  }, [batchId, context, issueCode]);
+  }, [batchId, context, issueCode, origin, situation]);
 
   useEffect(() => {
     void refresh();

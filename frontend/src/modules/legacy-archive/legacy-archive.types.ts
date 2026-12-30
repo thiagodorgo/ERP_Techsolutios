@@ -225,6 +225,8 @@ export type LegacyImportIssueSummary = {
 export type LegacyHoldsFilter = {
   readonly batchId?: string;
   readonly issueCode?: string;
+  readonly origin?: "all" | "patios" | "usuarios" | "others";
+  readonly situation?: "open" | "blocking" | "review" | "decided";
 };
 
 export type LegacyHoldsSource = "api" | "mock" | "fallback" | "forbidden";
@@ -232,6 +234,7 @@ export type LegacyHoldsSource = "api" | "mock" | "fallback" | "forbidden";
 export type LegacyHoldsData = {
   readonly issues: readonly LegacyImportIssue[];
   readonly summary: LegacyImportIssueSummary | null;
+  readonly view?: Readonly<Record<"total" | "open" | "blocking" | "review" | "decided", number>>;
   readonly source: LegacyHoldsSource;
 };
 

@@ -114,12 +114,18 @@ export async function listLegacyImportIssues(context: LegacyArchiveApiContext, f
     const query = new URLSearchParams();
     if (filter.issueCode) query.set("issue_code", filter.issueCode);
     if (filter.batchId) query.set("batch_id", filter.batchId);
+    if (filter.origin) query.set("origin", filter.origin);
+    if (filter.situation) query.set("situation", filter.situation);
     const qs = query.toString();
-    const payload = await apiRequest<{ data: readonly LegacyImportIssue[]; summary?: LegacyImportIssueSummary | null }>(
+    const payload = await apiRequest<{
+      data: readonly LegacyImportIssue[];
+      summary?: LegacyImportIssueSummary | null;
+      view?: LegacyHoldsData["view"];
+    }>(
       `/legacy-import/issues${qs ? `?${qs}` : ""}`,
       context,
     );
-    return { issues: payload.data, summary: payload.summary ?? null, source: "api" };
+    return { issues: payload.data, summary: payload.summary ?? null, view: payload.view, source: "api" };
   } catch (error) {
     if (error instanceof ApiError && error.status === 403) return emptyLegacyHoldsData("forbidden");
     return emptyLegacyHoldsData("fallback");

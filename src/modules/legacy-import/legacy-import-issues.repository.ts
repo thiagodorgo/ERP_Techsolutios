@@ -9,6 +9,8 @@ export type LegacyImportIssueListFilters = {
   readonly batchId?: string;
   readonly issueCode?: LegacyImportIssueCode;
   readonly state?: LegacyImportIssueState;
+  readonly origin?: "all" | "patios" | "usuarios" | "others";
+  readonly situation?: "open" | "blocking" | "review" | "decided";
 };
 
 export type LegacyImportIssueScope = {

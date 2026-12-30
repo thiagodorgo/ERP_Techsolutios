@@ -46,6 +46,22 @@ test("B-LEG-M14-06 HTTP: lista exige as duas chaves e não expõe payload nem ch
     const filteredBody = await filtered.json();
     assert.deepEqual(filteredBody.data, []);
     assert.deepEqual(filteredBody.summary, { total: 0, byCode: [], unidentifiedVehicles: 0, lastLoad: null });
+    const scoped = await fetch(`${base}/api/v1/legacy-import/issues?origin=others&situation=review`, { headers });
+    assert.equal(scoped.status, 200);
+    const review = await scoped.json();
+    assert.equal(review.data.length, 1);
+    assert.deepEqual(review.view, { total: 1, open: 1, blocking: 0, review: 1, decided: 0 });
+    const yards = await fetch(`${base}/api/v1/legacy-import/issues?origin=patios`, { headers });
+    const empty = await yards.json();
+    assert.deepEqual(empty.data, []);
+    assert.equal(empty.view.total, 0);
+    const blocked = await fetch(`${base}/api/v1/legacy-import/issues?origin=others&situation=blocking`, { headers });
+    const blocking = await blocked.json();
+    assert.deepEqual(blocking.data, []);
+    assert.equal(blocking.view.total, 0);
+    assert.equal(blocking.view.review, 1);
+    const invalid = await fetch(`${base}/api/v1/legacy-import/issues?origin=invalid`, { headers });
+    assert.equal(invalid.status, 400);
     const serialized = JSON.stringify(body);
     assert.doesNotMatch(serialized, /opaque-reference|sourceKeyRef/);
     for (const forbidden of ["payload", "source_key\"", "tenant_id", "base64", "storage_key"]) {

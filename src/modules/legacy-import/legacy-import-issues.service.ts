@@ -63,7 +63,8 @@ export class LegacyImportIssuesService {
     requirePermission(actor, "legacy_import:read_holds");
     const scope = await this.resolveScope(actor);
     if (!scope.access.organizationWide) {
-      return { data: (await this.repository.list(actor.tenantId, filters, scope)).map(toLegacyImportIssueDto) };
+      const issues = await this.repository.list(actor.tenantId, filters, scope);
+      return { data: holdView(issues, filters).data };
     }
     const includeYard = this.repository.completeYard && canCompleteLegacyCriteria(actor, scope.access, "yard");
     const includeUser = this.repository.completeUser && canCompleteLegacyCriteria(actor, scope.access, "user");
@@ -72,7 +73,7 @@ export class LegacyImportIssuesService {
       ...(includeYard && { includeCompletion: true }),
       ...(includeUser && { userCompletionActor: actor }),
     });
-    return { data: result.data.map(toLegacyImportIssueDto), summary: result.summary };
+    return { ...holdView(result.data, filters), summary: result.summary };
   }
 
   async summary(actor: AuthenticatedActor, filters: LegacyImportIssueListFilters) {
@@ -516,6 +517,32 @@ function parseBusinessDate(value: unknown): Date | null {
 
 function requirePermission(actor: AuthenticatedActor, permission: string): void {
   if (!actor.permissions.includes(permission as never)) throw new LegacyImportIssueError(403, "permission_required");
+}
+
+// A lista já vem recortada pela organização, pelo alcance do ator, pelo lote e pelo motivo.
+function holdView(issues: readonly LegacyImportIssue[], { origin, situation }: LegacyImportIssueListFilters) {
+  if (!origin && !situation) return { data: issues.map(toLegacyImportIssueDto) };
+  const open: LegacyImportIssue[] = [];
+  const decided: LegacyImportIssue[] = [];
+  for (const issue of issues) {
+    if (origin === "others" && ["patios", "usuarios"].includes(issue.source_table)) continue;
+    if ((origin === "patios" || origin === "usuarios") && issue.source_table !== origin) continue;
+    (issue.state === "open" ? open : decided).push(issue);
+  }
+  const groups = {
+    open,
+    blocking: open.filter(({ severity }) => severity === "blocking"),
+    review: open.filter(({ severity }) => severity === "review"),
+    decided,
+  };
+  const rows = situation ? groups[situation] : [...open, ...decided];
+  return {
+    data: rows.map(toLegacyImportIssueDto),
+    view: {
+      total: rows.length, open: open.length, blocking: groups.blocking.length,
+      review: groups.review.length, decided: decided.length,
+    },
+  };
 }
 
 function toLegacyImportIssueDto(issueRecord: LegacyImportIssue): LegacyImportIssueDto {
