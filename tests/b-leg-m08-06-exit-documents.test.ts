@@ -1094,8 +1094,12 @@ test("T-U16 — nenhuma resposta nova carrega tenant, token, path, bucket, stora
     // O registro de impressão não guarda nome, documento nem contato da pessoa (§2.8 / A10).
     const stored = await printsOf(tenantId, process.id);
     assert.equal(stored.length, 1);
+    const { getMemoryImpoundDocumentRepositoryForTests } = await import("../src/modules/impound/impound.document.service.js");
+    const [snapshot] = await getMemoryImpoundDocumentRepositoryForTests().listDocumentsForProcess(tenantId, process.id);
+    assert.ok(snapshot, "o retrato avulso ficou no armazenamento de versões");
     for (const row of stored) {
       assert.doesNotMatch(JSON.stringify(row.partyId), /Condutor/);
+      assert.equal(row.versionedDocumentId, snapshot.id);
       assert.deepEqual(Object.keys(row).sort(), [
         "documentType",
         "id",
@@ -1106,6 +1110,7 @@ test("T-U16 — nenhuma resposta nova carrega tenant, token, path, bucket, stora
         "printedBy",
         "processId",
         "tenantId",
+        "versionedDocumentId",
         "withPersonalData",
       ]);
     }
