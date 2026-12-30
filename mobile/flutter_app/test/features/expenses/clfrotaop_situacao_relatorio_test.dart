@@ -430,6 +430,7 @@ void main() {
     expect(find.text('Situação conferida em $when'), findsOneWidget);
     expect(find.text('Adicionar item'), findsOneWidget);
     expect(find.text('Corrigir e reenviar'), findsOneWidget);
+    expect(find.text('Alimentação · Restaurante'), findsOneWidget);
 
     s.serverSays(ExpenseReportStatus.approvedFinance);
     await open();

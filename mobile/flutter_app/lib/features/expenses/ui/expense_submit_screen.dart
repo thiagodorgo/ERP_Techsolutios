@@ -236,7 +236,7 @@ class _ItemSummary extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        '${item.categoryId}'
+                        '${expenseCategoryLabel(item.categoryId)}'
                         '${item.vendorName != null ? ' · ${item.vendorName}' : ''}',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),

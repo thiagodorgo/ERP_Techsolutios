@@ -377,6 +377,20 @@ class PolicyViolation extends Equatable {
   List<Object?> get props => [code, message, severity, itemLocalId];
 }
 
+/// O nome do tipo de gasto na tela, igual ao do servidor.
+String expenseCategoryLabel(String id) => switch (id) {
+  'fuel' => 'Combustível',
+  'meal' => 'Alimentação',
+  'hotel' => 'Hotel',
+  'toll' => 'Pedágio',
+  'parking' => 'Estacionamento',
+  'transport' => 'Transporte',
+  'materials' => 'Materiais emergenciais',
+  'damage' => 'Dano',
+  'maintenance' => 'Manutenção',
+  _ => 'Outros',
+};
+
 extension ExpenseReportStatusLabels on ExpenseReportStatus {
   /// Só estas situações aceitam item, comprovante e envio, aqui e no servidor.
   bool get isEditable => switch (this) {
@@ -397,7 +411,7 @@ extension ExpenseReportStatusLabels on ExpenseReportStatus {
       ExpenseReportStatus.returned => 'Devolvido',
       ExpenseReportStatus.approvedManager => 'Aprovado pelo gestor',
       ExpenseReportStatus.approvedFinance => 'Aprovado pelo financeiro',
-      ExpenseReportStatus.rejected => 'Rejeitado',
+      ExpenseReportStatus.rejected => 'Recusado',
       ExpenseReportStatus.scheduledForPayment => 'Pagamento agendado',
       ExpenseReportStatus.paid => 'Pago',
       ExpenseReportStatus.cancelled => 'Cancelado',

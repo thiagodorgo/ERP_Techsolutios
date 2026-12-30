@@ -318,7 +318,7 @@ class _ExpenseItemCard extends StatelessWidget {
                               ?.copyWith(fontWeight: FontWeight.w700),
                         ),
                         Text(
-                          '${item.categoryId}'
+                          '${expenseCategoryLabel(item.categoryId)}'
                           '${item.vendorName != null ? ' · ${item.vendorName}' : ''}',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
