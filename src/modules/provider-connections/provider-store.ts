@@ -219,10 +219,10 @@ export class ProviderStore {
     const result = await withProviderChangeTransaction(this.client, actor.tenantId, tx => work(new ProviderChangeRequestsService(
       changeRequestTransaction(tx, actor, keys), actor, keys,
       {
-        authorize: async permission => {
+        authorize: async (permission, lock = false) => {
           if (!await this.findActiveActor(tx)) rejectWrite("forbidden", 403);
           if (await recognizedGroup(tx, actor)) return "organization";
-          const authority = await new ProviderAuthorityPrismaReader(tx, actor.tenantId).authorize(actor.userId, permission);
+          const authority = await new ProviderAuthorityPrismaReader(tx, actor.tenantId).authorize(actor.userId, permission, lock);
           if (authority === null) rejectWrite("forbidden", 403);
           return authority;
         },

@@ -192,6 +192,7 @@ async function fixture(t: TestContext) {
       },
       $queryRaw: async (parts: TemplateStringsArray, ...args: unknown[]) => {
         const { text, values } = run(parts, args);
+        if (text.includes("FOR SHARE") && (text.includes("FROM user_role_assignments") || text.includes("FROM user_permission_grants"))) return [];
         if (text.includes("FROM users") && text.includes("FOR SHARE")) {
           const principal = users[values[1] as string];
           return principal && (principal.tenant ?? org) === values[0] && principal.status !== "inactive" ? [{ id: values[1] }] : [];

@@ -19,7 +19,7 @@ export async function readValidConfirmerDesignation(reader: ProviderDesignationR
 /** Autoridade relida do banco dentro da transação do pedido. Nunca vem do token nem do corpo. */
 export interface ProviderAuthorityGate {
   /** 403 sem autoridade. Papel da organização e gestor do grupo alcançam tudo; concessão individual, só o recorte. */
-  authorize(need: ProviderNeed): Promise<"organization" | "delegated">;
+  authorize(need: ProviderNeed, lock?: boolean): Promise<"organization" | "delegated">;
   /** Verdadeiro só para a marca viva de gestor do grupo econômico vigente da organização, que só a plataforma concede. */
   recognizeGroupManager(): Promise<boolean>;
 }

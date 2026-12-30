@@ -127,7 +127,7 @@ export class ProviderChangeRequestsService {
 
     const request = await this.lockRequest(requestId);
     // Releia o alcance com a linha travada, antes de consultar estado ou prazo e antes de qualquer escrita.
-    await this.assertReach(request).catch(confirmationAuthorityRefusal); // confirm
+    await this.assertReach(request, true).catch(confirmationAuthorityRefusal); // confirm
     await this.expireOverdue(request.id);
     if (request.status !== "pending") throw changeRequestError(409, "request_not_pending");
     if (request.overdue) return this.markExpired(request);
@@ -176,13 +176,13 @@ export class ProviderChangeRequestsService {
     return await isIndependentConfirmer(this.gate, request, this.actor, this.tx) ? null : "confirmer_not_independent";
   }
 
-  private async reach(need: ProviderNeed): Promise<ProviderAssignmentReach> {
-    return await this.gate.authorize(need) === "organization" ? { type: "organization" } : this.tx.readActorYardScope();
+  private async reach(need: ProviderNeed, lock = false): Promise<ProviderAssignmentReach> {
+    return await this.gate.authorize(need, lock) === "organization" ? { type: "organization" } : this.tx.readActorYardScope();
   }
 
   /** Pedido fora do alcance responde o mesmo que pedido inexistente, como na lista. */
-  private async assertReach(request: ProviderChangeRequest) {
-    if (!reachesProviderChange(await this.reach("provider_connections:manage"), request)) {
+  private async assertReach(request: ProviderChangeRequest, lock = false) {
+    if (!reachesProviderChange(await this.reach("provider_connections:manage", lock), request)) {
       throw changeRequestError(404, "change_request_not_found");
     }
   }

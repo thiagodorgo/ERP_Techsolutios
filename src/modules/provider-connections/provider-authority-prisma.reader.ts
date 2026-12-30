@@ -9,8 +9,15 @@ import type { ProviderNeed } from "./provider-authority.js";
 export class ProviderAuthorityPrismaReader {
   constructor(private readonly tx: Prisma.TransactionClient, private readonly tenantId: string) {}
 
-  async authorize(userId: string, need: ProviderNeed): Promise<"organization" | "delegated" | null> {
+  async authorize(userId: string, need: ProviderNeed, lock = false): Promise<"organization" | "delegated" | null> {
     const { tx, tenantId } = this;
+    if (lock) {
+      // Na confirmação, só depois da trava do pedido: retirada anterior à decisão continua valendo.
+      await tx.$queryRaw`SELECT id FROM user_role_assignments
+        WHERE tenant_id = ${tenantId}::uuid AND user_id = ${userId}::uuid ORDER BY id FOR SHARE`;
+      await tx.$queryRaw`SELECT id FROM user_permission_grants
+        WHERE tenant_id = ${tenantId}::uuid AND user_id = ${userId}::uuid ORDER BY id FOR SHARE`;
+    }
     // O mesmo resolvedor das rotas: concessão vigente e negação individual incluídas.
     // As consultas dos adaptadores selecionam só o necessário e nunca usam o cliente global.
     const resolver = new PersistentAuthorizationService(
@@ -92,7 +99,7 @@ export class ProviderAuthorityPrismaReader {
   }
 
   async readUserManagementReach(userId: string) {
-    const authority = await this.authorize(userId, "provider_connections:manage");
+    const authority = await this.authorize(userId, "provider_connections:manage", true);
     if (authority === null) return null;
     if (authority === "organization") return { type: "organization" } as const;
     return assignmentTransaction(this.tx, { tenantId: this.tenantId, userId, roles: [] }).readActorYardScope();
