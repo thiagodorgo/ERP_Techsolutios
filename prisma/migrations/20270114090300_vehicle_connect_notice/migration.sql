@@ -78,3 +78,16 @@ CREATE POLICY vehicle_connect_notice_cursors_tenant_isolation ON vehicle_connect
   WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 COMMIT;
+
+-- Volta: desfaz só o que esta migração criou — as três tabelas novas (índices, gatilho, políticas
+-- e RLS caem com elas) e o acréscimo em vehicle_margin_ledger_entries (índice, CHECK, FK do recibo
+-- on-line e coluna). Sem CASCADE: quem referencia estas tabelas as desfaz primeiro, pelo próprio rodapé.
+-- ROLLBACK SQL
+-- DROP TABLE IF EXISTS vehicle_connect_notice_cursors;
+-- DROP TABLE IF EXISTS vehicle_margin_fee_evidence;
+-- DROP TABLE IF EXISTS vehicle_connect_notice_inbox;
+-- DROP INDEX IF EXISTS vehicle_margin_ledger_receipt_idx;
+-- ALTER TABLE vehicle_margin_ledger_entries
+--   DROP CONSTRAINT IF EXISTS vehicle_margin_ledger_receipt_ref_check,
+--   DROP CONSTRAINT IF EXISTS vehicle_margin_ledger_receipt_fkey,
+--   DROP COLUMN IF EXISTS payment_receipt_id;

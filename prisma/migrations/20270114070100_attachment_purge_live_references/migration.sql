@@ -209,6 +209,7 @@ COMMIT;
 -- Rollback (runbook): desfaz só o que esta migração criou — gatilhos antes das funções, nunca CASCADE.
 -- Os ensaios de migração que voltam por esta tabela ou por colunas com gatilho de guarda executam
 -- este rodapé primeiro (da dependente mais nova para a mais antiga), pelo mesmo mecanismo dos demais.
+-- ROLLBACK SQL
 --   DROP TRIGGER IF EXISTS attachment_guard_receipt_id ON cash_out_requests;
 --   DROP TRIGGER IF EXISTS attachment_guard_document_id ON release_internal_approval_undos;
 --   DROP TRIGGER IF EXISTS attachment_guard_authority_document_id ON impound_releases;
