@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../campo/ui/campo_kit.dart';
+import '../../../shared/ui/campo_kit.dart';
 import '../../campo/ui/prestador_telas.dart';
 import '../data/prestador_repository.dart';
 import '../domain/prestador_models.dart';

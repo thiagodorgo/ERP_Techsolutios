@@ -1,4 +1,4 @@
-import 'package:erp_techsolutions_mobile/features/campo/ui/campo_kit.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/campo_kit.dart';
 import 'package:erp_techsolutions_mobile/features/campo/ui/checkin_chegada_tela.dart';
 import 'package:flutter_test/flutter_test.dart';
 

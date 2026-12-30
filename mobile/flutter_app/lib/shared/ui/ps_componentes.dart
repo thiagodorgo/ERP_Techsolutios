@@ -349,16 +349,17 @@ class PsSecondaryButton extends StatelessWidget {
 /// nenhuma animação (CORREÇÕES DA BASE, 24/12: no claro as barras de `fundo`
 /// quase sumiam e no alto contraste desapareciam).
 class PsSkeleton extends StatelessWidget {
-  const PsSkeleton({this.rows = 3, this.rowHeight = 64, super.key});
+  const PsSkeleton({this.rows = 3, this.rowHeight = 64, this.label = 'Carregando', super.key});
 
   final int rows;
   final double rowHeight;
+  final String label;
 
   @override
   Widget build(BuildContext context) {
     final c = context.psCores;
     return Semantics(
-      label: 'Carregando',
+      label: label,
       excludeSemantics: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -423,7 +424,7 @@ class PsEmptyState extends StatelessWidget {
 
   final IconData icon;
   final String title;
-  final String message;
+  final String? message;
   final Widget? action;
 
   @override
@@ -445,12 +446,14 @@ class PsEmptyState extends StatelessWidget {
               color: c.texto,
             ),
           ),
-          const SizedBox(height: 4),
-          Text(
-            message,
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: PsLetra.corpo, color: c.textoMudo),
-          ),
+          if (message != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              message!,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: PsLetra.corpo, color: c.textoMudo),
+            ),
+          ],
           if (action != null) ...[const SizedBox(height: 18), action!],
         ],
       ),

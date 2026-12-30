@@ -4,7 +4,7 @@ import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/network/connectivity_repository.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/theme/theme_mode_store.dart';
-import 'package:erp_techsolutions_mobile/features/campo/ui/campo_kit.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/campo_kit.dart';
 import 'package:erp_techsolutions_mobile/features/campo/ui/diagnostico_app_tela.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/sync_screen.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';

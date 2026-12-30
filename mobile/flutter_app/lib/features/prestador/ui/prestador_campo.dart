@@ -1,5 +1,5 @@
 import '../../../core/sync/sync_models.dart';
-import '../../campo/ui/campo_kit.dart';
+import '../../../shared/ui/campo_kit.dart';
 import '../../campo/ui/materiais_usados_tela.dart';
 import '../../campo/ui/prestador_telas.dart';
 import '../../work_orders/domain/work_order_models.dart';
