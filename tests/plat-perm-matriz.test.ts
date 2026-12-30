@@ -34,7 +34,10 @@ const PAGAMENTO = "POST /api/v1/platform/billing/statements/:statementId/payment
 const PLANOS = "GET /api/v1/platform/billing/plans";
 const PERMISSAO_FATIA_COMERCIAL = "platform:payout-share:manage";
 const CRIAR_GRUPO = "POST /api/v1/platform/billing/economic-groups";
-const ESCRITAS_DE_GESTOR = new Set([
+const ROTAS_COM_JWT_OBRIGATORIO = new Set([
+  "GET /api/v1/platform/tenants/:tenantId/provider-change-confirmers",
+  "POST /api/v1/platform/tenants/:tenantId/provider-change-confirmers",
+  "POST /api/v1/platform/tenants/:tenantId/provider-change-confirmers/:confirmerId/revoke",
   "POST /api/v1/platform/billing/economic-groups/:groupId/managers",
   "DELETE /api/v1/platform/billing/economic-groups/:groupId/managers/:managerId",
 ]);
@@ -122,7 +125,7 @@ test("(a) papel de plataforma sem `x-permissions` passa da permissão em toda ro
           assert.ok(passa(res), r.k);
           assert.notEqual(res.reason, "platform_admin_required", r.k);
         }
-      } else if (ESCRITAS_DE_GESTOR.has(r.k)) {
+      } else if (ROTAS_COM_JWT_OBRIGATORIO.has(r.k)) {
         assert.deepEqual([res.status, res.reason], [403, "platform_actor_required"], `${role} ${r.k}: exige sessão`);
         const autenticada = await amb.bate(r.method, r.path, await jwt([role]));
         if (!passa(autenticada)) falhas.push(`JWT ${role} ${r.k} → ${autenticada.status}/${autenticada.reason}`);
@@ -164,7 +167,7 @@ test("(c) papel de plataforma com `x-permissions` = só P passa", async () => {
         assert.equal(negadoPelaPermissao(res), true, `${role} ${r.k}: só ${P} é insuficiente`);
         const ambas = await amb.bate(r.method, r.path, legado(role, { "x-permissions": `${P},platform:users:create_admin` }));
         if (!passa(ambas)) falhas.push(`${role} ${r.k} com as duas permissões → ${ambas.status}/${ambas.reason}`);
-      } else if (ESCRITAS_DE_GESTOR.has(r.k)) {
+      } else if (ROTAS_COM_JWT_OBRIGATORIO.has(r.k)) {
         assert.deepEqual([res.status, res.reason], [403, "platform_actor_required"], `${role} ${r.k}: ${P} ainda exige sessão`);
       } else if (!passa(res)) {
         falhas.push(`${role} ${r.k} com ${P} → ${res.status}/${res.reason}`);
