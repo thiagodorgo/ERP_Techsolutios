@@ -7,7 +7,9 @@ import type { DenseColumn } from "../../../../components/dense-list";
 import { KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatusPill, TablePager } from "../../../../components/patterns";
 import { Alert, Button, Card, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
+import { useTenantContext } from "../../../../providers/TenantProvider";
 import { FocusChipBar } from "../../processes/components/aparencias/processos.shared";
 import { formatDateTime } from "../../processes/processes.adapter";
 import { RequestDetail } from "../components/RequestDetail";
@@ -84,6 +86,14 @@ const COLUMNS: readonly DenseColumn<RemovalItem>[] = [
 ];
 
 export function PedidosAutoridadePage() {
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
+  // A lista, os detalhes e os rascunhos pertencem à sessão e ao recorte em que foram lidos.
+  const scopeKey = JSON.stringify([session?.user.id, activeContext?.tenantId, activeContext?.branchId, activeContext?.role]);
+  return <PedidosAutoridadeQueue key={scopeKey} />;
+}
+
+function PedidosAutoridadeQueue() {
   const { can } = usePermissions();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [focus, setFocus] = useState<IndicatorKey | null>(null);
@@ -99,19 +109,6 @@ export function PedidosAutoridadePage() {
 
   const query = useMemo(() => queryFor(focus, status), [focus, status]);
   const { items, total, counts, loading, error, denied, stale, lastUpdatedAt, context, refresh } = useRemovalRequests(query);
-  const draftScope = JSON.stringify([context.tenantId, context.branchId, context.role]);
-  useEffect(() => {
-    setExpanded(null);
-    setEdits({});
-    setNotice(null);
-    setFocus(null);
-    setStatus("");
-    setYardId("");
-    setFrom("");
-    setTo("");
-    setFiltersOpen(false);
-  }, [draftScope]);
-
   useAutoRefresh(refresh, { enabled: context.ready });
 
   useEffect(() => {
@@ -290,16 +287,13 @@ export function PedidosAutoridadePage() {
                 expandedKey={expanded}
                 renderDetail={(item) => (
                   <RequestDetail
-                    key={`${draftScope}:${item.id}`}
+                    key={item.id}
                     item={item}
                     context={context}
                     canReceive={can("authority_removals:receive")}
                     canOpenWorkOrder={can("work_orders:read")}
-                    edits={edits[`${draftScope}:${item.id}`] ?? {}}
-                    onEdits={(update) => {
-                      const draftKey = `${draftScope}:${item.id}`;
-                      setEdits((current) => ({ ...current, [draftKey]: update(current[draftKey] ?? {}) }));
-                    }}
+                    edits={edits[item.id] ?? {}}
+                    onEdits={(update) => setEdits((current) => ({ ...current, [item.id]: update(current[item.id] ?? {}) }))}
                     onChanged={(message) => {
                       if (message) setNotice(message);
                       void refresh(true);

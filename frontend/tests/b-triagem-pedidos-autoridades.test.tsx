@@ -26,7 +26,7 @@ const { actionMessage, adaptDetail, formOf, missingIn, triagePatch } = await imp
 const { indicatorCounts, matchesFilters, queryFor, NO_YARD } = await import("../src/modules/patios/requests/requests.logic");
 const { ApiError } = await import("../src/services/api/client");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
-const { TenantProvider } = await import("../src/providers/TenantProvider");
+const { TenantProvider, useTenantContext } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
 const { setStoredSessionPermissions } = await import("./helpers/session-permissions");
 const { mockSession } = await import("../src/mocks/auth/context");
@@ -115,7 +115,16 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   return json(599, { error: { code: "SEM_ROTA", reason: "sem_rota", message: url } });
 }) as typeof fetch;
 
-async function mountPage(permissions: string[]) {
+function ChangeOrganization() {
+  const { activeContext, setActiveContext } = useTenantContext();
+  return h("button", {
+    onClick: () => {
+      if (activeContext) setActiveContext({ ...activeContext, tenantId: "outra-organizacao" });
+    },
+  }, "Trocar organização de teste");
+}
+
+async function mountPage(permissions: string[], withOrganizationSwitch = false) {
   dom.storage.clear();
   dom.intervals.length = 0;
   calls.length = 0;
@@ -128,7 +137,7 @@ async function mountPage(permissions: string[]) {
   dom.doc.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
   await act(async () => {
-    root.render(h(MemoryRouter, { initialEntries: ["/patios/pedidos"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(PedidosAutoridadePage)))) as never) as never);
+    root.render(h(MemoryRouter, { initialEntries: ["/patios/pedidos"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, withOrganizationSwitch ? h(ChangeOrganization) : null, h(PedidosAutoridadePage)))) as never) as never);
   });
   await settle();
   return {
@@ -235,6 +244,22 @@ test("reabrir não reaproveita um rascunho como se fosse da versão nova", async
     assert.ok(!calls.some((call) => call.method === "PATCH" || call.method === "POST"));
   } finally {
     detailVersion = originalVersion;
+    await unmount();
+  }
+});
+
+test("a falha ao carregar outra organização não mantém a lista nem o rascunho anterior", async () => {
+  const { container, unmount } = await mountPage(READ_AND_RECEIVE, true);
+  try {
+    await fire(rows(container)[0]!, "onClick");
+    await fire(control(container, /^Proprietário/), "onChange", "Rascunho da organização de teste");
+    listStatus = 500;
+    await fire(button(container, /^Trocar organização de teste$/), "onClick");
+    assert.match(text(container), /Não foi possível carregar os pedidos/);
+    assert.equal(rows(container).length, 0);
+    assert.equal(button(container, /^Aceitar pedido$/), undefined);
+  } finally {
+    listStatus = 200;
     await unmount();
   }
 });
