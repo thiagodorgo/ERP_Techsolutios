@@ -5,6 +5,7 @@ import type { PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import { formatCents } from "../reports/billing/billing.money.js";
 import type { PayoutLedgerReach } from "./payout-ledger.types.js";
+import { payoutProofHash } from "./payout-outbox.types.js";
 import { appendPayoutOutboxEventTx } from "./payout-outbox-prisma.repository.js";
 import type { NewObligationPaymentConfirmation, PayoutObligationReceiptDecision } from "./payout-obligation.types.js";
 import type { PayoutReconciliationTarget } from "./payout-reconciliation-prisma.repository.js";
@@ -264,7 +265,7 @@ export class PayoutReconciliationService {
       await appendPayoutOutboxEventTx(tx, {
         tenantId: actor.tenantId, aggregateType: "refund", aggregateId: caseId, eventType: "duplicate_refund_case_confirmed",
         target: "stripe", idempotencyKey: `dup-confirm:${caseId}`, occurredAt: this.clock(),
-        payload: { caseId, status: row.status, reason: input.reason, evidenceRef: input.evidenceRef },
+        payload: { caseId, status: row.status, reason: input.reason, verification_hash: payoutProofHash(input.evidenceRef) },
       });
       return { caseId, status: row.status, confirmed: true };
     });

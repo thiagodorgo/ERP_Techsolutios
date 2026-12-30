@@ -42,7 +42,7 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
         FROM candidate
         WHERE e.tenant_id = ${tenantId}::uuid AND e.id = candidate.id
         RETURNING e.id, e.aggregate_id AS "aggregateId", e.event_type AS "eventType", e.target,
-          e.attempts AS attempt, e.operation_ref AS "operationRef"
+          e.attempts AS attempt, e.operation_fingerprint AS "operationFingerprint"
       `;
       return row && { ...row, tenantId, token };
     });
@@ -160,7 +160,7 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
         UPDATE payout_outbox_events SET status = ${result.status},
           last_error = ${result.status === "SENT" ? null : result.reason},
           claim_token = NULL, lease_until = NULL,
-          operation_ref = COALESCE(${result.status === "PENDING" ? result.operationRef ?? null : null}, operation_ref),
+          operation_fingerprint = COALESCE(${result.status === "PENDING" ? result.operationFingerprint ?? null : null}, operation_fingerprint),
           next_attempt_at = ${result.status === "PENDING" ? result.retryAt : null},
           provider_evidence = ${evidence}::jsonb
         WHERE tenant_id = ${lease.tenantId}::uuid AND id = ${lease.id}::uuid AND status = 'PENDING'

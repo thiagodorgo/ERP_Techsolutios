@@ -1,3 +1,4 @@
+import { payoutProofHash } from "./payout-outbox.types.js";
 import type { PayoutCounterEntryBinding } from "./payout-refund-counters.js";
 import type {
   RecoveryPart, SplitPaymentProviderPort, SplitRole,
@@ -5,7 +6,7 @@ import type {
 import { backoffMsForAttempt, OUTBOX_MAX_ATTEMPTS } from "../subscription-billing/outbox/outbox.types.js";
 
 type PayoutDispatchProvider = Pick<SplitPaymentProviderPort,
-  "getSplitStatus" | "transferBetweenRecipients" | "getTransferStatus" | "refundSplit" | "getRefundStatus">;
+  "getSplitStatus" | "transferBetweenRecipients" | "refundSplit" | "getRefundStatus">;
 
 export type PayoutDispatchLease = {
   tenantId: string;
@@ -15,7 +16,7 @@ export type PayoutDispatchLease = {
   target: string;
   token: string;
   attempt: number;
-  operationRef: string | null;
+  operationFingerprint: string | null;
 };
 
 export type PayoutDebit = {
@@ -38,11 +39,11 @@ export type PayoutDispatchCommand =
       counterEntries?: { occurredAt: Date; bindings: readonly PayoutCounterEntryBinding[] };
     };
 
-type ConfirmedPart = { role: SplitRole; amountCents: number; reference: string; partKeys: readonly string[] };
+type ConfirmedPart = { role: SplitRole; amountCents: number; referenceHash: string; partKeys: readonly string[] };
 export type PayoutDispatchResult =
   | { status: "SENT"; evidence: readonly ConfirmedPart[] }
   | { status: "FAILED"; reason: string }
-  | { status: "PENDING"; reason: string; retryAt: Date; operationRef?: string };
+  | { status: "PENDING"; reason: string; retryAt: Date; operationFingerprint?: string };
 
 export interface PayoutDispatchStore {
   claim(tenantId: string, targets: readonly string[], now: Date): Promise<PayoutDispatchLease | undefined>;
@@ -60,7 +61,7 @@ export type PayoutDispatchDeps = {
 
 type Observation =
   | { status: "SENT"; evidence: readonly ConfirmedPart[] }
-  | { status: "FAILED" | "PENDING"; reason: string; operationRef?: string };
+  | { status: "FAILED" | "PENDING"; reason: string; operationFingerprint?: string };
 
 const validRef = (ref: string | undefined): ref is string => !!ref?.trim();
 
@@ -100,7 +101,7 @@ export class PayoutOutboxDispatcher {
     const result: PayoutDispatchResult = observation.status === "SENT" ? observation :
       observation.status === "FAILED" || (retryAfterMs === undefined && lease.attempt >= OUTBOX_MAX_ATTEMPTS)
         ? { status: "FAILED", reason: observation.reason }
-        : { status: "PENDING", reason: observation.reason, operationRef: observation.operationRef,
+        : { status: "PENDING", reason: observation.reason, operationFingerprint: observation.operationFingerprint,
             retryAt: new Date(now.getTime() + (retryAfterMs ?? backoffMsForAttempt(lease.attempt))) };
     return await this.deps.store.finish(lease, command, result, now) ? result.status : "LEASE_LOST";
   }
@@ -112,34 +113,30 @@ export class PayoutOutboxDispatcher {
     const { chargeId, parts } = await port.getSplitStatus(command.chargeRef);
     if (chargeId !== command.chargeRef) return { status: "FAILED", reason: "provider_charge_mismatch" };
 
-    // The adapter must correlate the credit either to this key or to the stored transfer reference.
+    // A reconsulta correlaciona o crédito pela chave ou pela impressão da referência recebida.
     const credited = parts.filter((part) => part.allocationRef === idempotencyKey ||
-      (lease.operationRef !== null && part.providerRef === lease.operationRef));
+      (lease.operationFingerprint !== null && validRef(part.providerRef) && payoutProofHash(part.providerRef) === lease.operationFingerprint));
     if (credited.length > 0) {
       const [part] = credited;
       if (credited.length !== 1 || part!.role !== "YARD" || part!.recipientRef !== command.toRecipientRef ||
           part!.amountCents !== command.yardCents) return { status: "FAILED", reason: "recipient_credit_mismatch" };
       if (part!.status === "CREDITED" && part!.creditedCents === command.yardCents && validRef(part!.providerRef)) {
-        return { status: "SENT", evidence: [{ role: "YARD", amountCents: command.yardCents, reference: part!.providerRef, partKeys: [idempotencyKey] }] };
+        return { status: "SENT", evidence: [{ role: "YARD", amountCents: command.yardCents, referenceHash: payoutProofHash(part!.providerRef), partKeys: [idempotencyKey] }] };
       }
       return part!.status === "PENDING"
-        ? { status: "PENDING", reason: "recipient_credit_pending", operationRef: part!.providerRef }
+        ? { status: "PENDING", reason: "recipient_credit_pending", operationFingerprint: validRef(part!.providerRef) ? payoutProofHash(part!.providerRef) : undefined }
         : { status: "FAILED", reason: "recipient_credit_unconfirmed" };
     }
 
-    if (lease.operationRef) {
-      const transfer = await port.getTransferStatus(lease.operationRef);
-      if (transfer.transferRef !== lease.operationRef || transfer.status === "FAILED") {
-        return { status: "FAILED", reason: "transfer_mismatch" };
-      }
-      return { status: "PENDING", reason: "recipient_credit_pending", operationRef: lease.operationRef };
+    if (lease.operationFingerprint) {
+      return { status: "PENDING", reason: "recipient_credit_pending", operationFingerprint: lease.operationFingerprint };
     }
 
     const funding = parts.filter((part) => part.providerRef === command.holdSplitRef && part.status === "CREDITED" &&
       part.role === "MANAGER" && part.recipientRef === command.fromRecipientRef && (part.creditedCents ?? 0) >= command.heldCents);
     if (funding.length !== 1) return { status: "FAILED", reason: "hold_funding_unconfirmed" };
     if (command.yardCents === 0) {
-      return { status: "SENT", evidence: [{ role: "MANAGER", amountCents: command.heldCents, reference: command.holdSplitRef, partKeys: [idempotencyKey] }] };
+      return { status: "SENT", evidence: [{ role: "MANAGER", amountCents: command.heldCents, referenceHash: payoutProofHash(command.holdSplitRef), partKeys: [idempotencyKey] }] };
     }
 
     const transfer = await port.transferBetweenRecipients({
@@ -151,7 +148,7 @@ export class PayoutOutboxDispatcher {
       return { status: "FAILED", reason: "recipient_credit_unconfirmed" };
     }
     // A transfer result alone does not identify the destination. The next observation must.
-    return { status: "PENDING", reason: "recipient_credit_pending", operationRef: transfer.transferRef };
+    return { status: "PENDING", reason: "recipient_credit_pending", operationFingerprint: payoutProofHash(transfer.transferRef) };
   }
 
   private async refund(
@@ -195,7 +192,7 @@ function verifiedRecovery(expected: readonly PayoutDebit[], parts: readonly Reco
       return { status: "FAILED", reason: "recipient_recovery_unconfirmed" };
     }
     references.add(part.recoveryRef);
-    evidence.push({ role: part.role, amountCents: debit.amountCents, reference: part.recoveryRef, partKeys: debit.partIds.map((id) => `payout-refund-part:${id}`) });
+    evidence.push({ role: part.role, amountCents: debit.amountCents, referenceHash: payoutProofHash(part.recoveryRef), partKeys: debit.partIds.map((id) => `payout-refund-part:${id}`) });
   }
   return pending ? { status: "PENDING", reason: "recipient_recovery_pending" } : { status: "SENT", evidence };
 }

@@ -5637,7 +5637,7 @@ model PayoutOutboxEvent {
   next_attempt_at DateTime? @db.Timestamptz(6)
   lease_until DateTime? @db.Timestamptz(6)
   claim_token String? @db.Uuid
-  operation_ref String?
+  operation_fingerprint String?
   provider_evidence Json?
 
   tenant       Tenant             @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "payout_outbox_events_tenant_id_fkey")

@@ -598,7 +598,7 @@ test("T-13 db · crédito por recebedor fecha a retenção no worker e preserva 
         transfers++;
         return { status: "PENDING", transferRef: "transfer-fixture" };
       },
-      refundSplit: unavailable, getRefundStatus: unavailable, getTransferStatus: unavailable,
+      refundSplit: unavailable, getRefundStatus: unavailable,
     }),
   });
   const snapshot = () => withTenantRls(role.client, org.tenantId, async (tx) => {
@@ -616,6 +616,14 @@ test("T-13 db · crédito por recebedor fecha a retenção no worker e preserva 
   assert.equal(await dispatcher.dispatchOne(org.tenantId), "SENT");
   assert.deepEqual(await snapshot(), ["SENT", "RELEASED", "0.00", "7.00"]);
   assert.equal(transfers, 1);
+  const [proof] = await withTenantRls(role.client, org.tenantId, (tx) => tx.$queryRaw<Array<{
+    operation_fingerprint: string; provider_evidence: unknown;
+  }>>`
+    SELECT operation_fingerprint, provider_evidence FROM payout_outbox_events
+    WHERE tenant_id = ${org.tenantId}::uuid AND id = ${request.outboxEventId}::uuid
+  `);
+  assert.match(proof!.operation_fingerprint, /^[0-9a-f]{64}$/);
+  assert.doesNotMatch(JSON.stringify(proof), /transfer-fixture|split-manager-fixture|fixture-1/);
 });
 
 test("T-16 db · operação de acerto e estorno concorrentes consomem a retenção uma vez", async () => {

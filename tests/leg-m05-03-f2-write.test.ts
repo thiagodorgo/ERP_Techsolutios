@@ -75,8 +75,9 @@ test("CA-13 · conferência manual recusa divergência do total e da prova ofici
 async function expectRefundCancelsRelease(cents: bigint) {
   const { requestPayoutRefundTx } = await import("../src/modules/payouts/payout-refund.service.js");
   const writes: string[] = [];
+  let captured: Record<string, unknown> | undefined;
   const tx = {
-    $queryRaw: async (strings: TemplateStringsArray) => {
+    $queryRaw: async (strings: TemplateStringsArray, ...params: unknown[]) => {
       const sql = strings.join("?");
       if (sql.includes("FOR UPDATE OF c")) return [{ id: "charge", intent_id: "intent", process_id: "process", provider: "stripe", payment_status: "settled" }];
       if (sql.includes("FROM payout_refunds")) return [];
@@ -87,7 +88,10 @@ async function expectRefundCancelsRelease(cents: bigint) {
       if (sql.includes("FOR UPDATE OF h")) return [{ id: "hold", charge_id: "charge", status: "DUE", remaining_cents: 9300n }];
       if (sql.includes("FROM payout_hold_releases")) return [{ event_id: "release-event", status: "PENDING" }];
       if (sql.includes("UPDATE payout_holds")) return [{ remaining_cents: 9300n - cents }];
-      if (sql.includes("INSERT INTO payout_outbox_events")) return [{ id: "refund-event" }];
+      if (sql.includes("INSERT INTO payout_outbox_events")) {
+        captured = JSON.parse(String(params[4])) as Record<string, unknown>;
+        return [{ id: "refund-event" }];
+      }
       throw new Error(sql);
     },
     $executeRaw: async (strings: TemplateStringsArray, ...params: unknown[]) => {
@@ -109,6 +113,7 @@ async function expectRefundCancelsRelease(cents: bigint) {
   });
   assert.deepEqual(result, { status: "CREATED", refundId: "refund", outboxEventId: "refund-event", totalCents: cents });
   assert.deepEqual(writes, ["cancelamento", "pedido cancelado", "parte"]);
+  assert.deepEqual(captured, { refundId: "refund", chargeId: "charge", totalCents: cents.toString(), reason: "Cancelamento integral" });
 }
 
 for (const cents of [9300n, 4000n]) {

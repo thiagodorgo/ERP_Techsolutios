@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 // B-LEG-M05-03 F2 — fila de captura do repasse. F2 só grava PENDING e cancela para CANCELLED;
 // `SENT` existe no CHECK para o drenador do M05-11 (F2 nunca escreve SENT).
 
@@ -18,3 +20,6 @@ export type PayoutOutboxEventInput = {
   readonly occurredAt: Date;
   readonly idempotencyKey: string;
 };
+export function payoutProofHash(reference: string): string {
+  return createHash("sha256").update(reference, "utf8").digest("hex");
+}

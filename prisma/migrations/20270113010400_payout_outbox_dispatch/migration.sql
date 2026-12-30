@@ -4,14 +4,14 @@ ALTER TABLE payout_outbox_events
   ADD COLUMN next_attempt_at timestamptz,
   ADD COLUMN lease_until timestamptz,
   ADD COLUMN claim_token uuid,
-  ADD COLUMN operation_ref text,
+  ADD COLUMN operation_fingerprint text,
   ADD COLUMN provider_evidence jsonb,
   ADD CONSTRAINT payout_outbox_lease_complete_check CHECK ((claim_token IS NULL) = (lease_until IS NULL));
 
 CREATE INDEX payout_outbox_dispatch_ready_idx ON payout_outbox_events (tenant_id, occurred_at, id)
   WHERE status = 'PENDING';
 CREATE UNIQUE INDEX payout_outbox_yard_credit_unique ON payout_outbox_events
-  (tenant_id, target, (provider_evidence->0->>'reference'))
+  (tenant_id, target, (provider_evidence->0->>'referenceHash'))
   WHERE status = 'SENT' AND event_type = 'hold_release' AND provider_evidence->0->>'role' = 'YARD';
 
 CREATE OR REPLACE FUNCTION payout_hold_delivered_amount(hold_tenant uuid, hold_id uuid) RETURNS numeric
@@ -33,7 +33,7 @@ BEGIN
     END IF;
     IF jsonb_array_length(NEW.provider_evidence) = 0 OR EXISTS (
       SELECT 1 FROM jsonb_array_elements(NEW.provider_evidence) AS evidence
-      WHERE NULLIF(btrim(evidence->>'reference'), '') IS NULL
+      WHERE NOT COALESCE((evidence->>'referenceHash') ~ '^[0-9a-f]{64}$', false)
     ) THEN
       RAISE EXCEPTION 'payout_outbox_evidence_required' USING ERRCODE = '23514';
     END IF;

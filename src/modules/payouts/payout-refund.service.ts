@@ -214,7 +214,7 @@ export async function createPayoutRefundTx(
   const outboxEventId = await appendPayoutOutboxEventTx(tx, {
     tenantId: input.tenantId, aggregateType: "refund", aggregateId: head.id, eventType: "refund",
     target: input.target, idempotencyKey: input.idempotencyKey ?? `refund:${head.id}`, occurredAt: input.occurredAt,
-    payload: { refundId: head.id, chargeId: input.chargeId, refundRef: input.refundRef, totalCents: totalCents.toString(), reason: input.reason },
+    payload: { refundId: head.id, chargeId: input.chargeId, totalCents: totalCents.toString(), reason: input.reason },
   });
   return { status: "CREATED", refundId: head.id, outboxEventId, totalCents };
 }

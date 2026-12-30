@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createHash } from "node:crypto";
 import {
   PayoutOutboxDispatcher, type PayoutDispatchCommand, type PayoutDispatchLease, type PayoutDispatchResult, type PayoutDispatchStore,
 } from "../src/modules/payouts/payout-outbox.dispatcher.js";
@@ -23,7 +24,7 @@ const start = new Date("2027-01-13T01:00:00Z");
 function fixture(command: PayoutDispatchCommand, enabled?: boolean) {
   let lease: PayoutDispatchLease = {
     tenantId: "org", id: "event", aggregateId: "aggregate", eventType: command.kind === "release" ? "hold_release" : "refund",
-    target: "stripe", token: "token", attempt: 0, operationRef: null,
+    target: "stripe", token: "token", attempt: 0, operationFingerprint: null,
   };
   let now = start;
   let open = false;
@@ -54,18 +55,18 @@ function fixture(command: PayoutDispatchCommand, enabled?: boolean) {
       results.push(result);
       terminal = result.status !== "PENDING";
       if (result.status === "PENDING") {
-        lease = { ...lease, operationRef: result.operationRef ?? lease.operationRef };
+        lease = { ...lease, operationFingerprint: result.operationFingerprint ?? lease.operationFingerprint };
         now = result.retryAt;
       }
       return true;
     },
   };
-  type Methods = Pick<SplitPaymentProviderPort, "getSplitStatus" | "getRefundStatus" | "refundSplit" | "getTransferStatus" | "transferBetweenRecipients">;
+  type Methods = Pick<SplitPaymentProviderPort, "getSplitStatus" | "getRefundStatus" | "refundSplit" | "transferBetweenRecipients">;
   const unavailable = () => { throw new Error("chamada inesperada"); };
   const port: Methods = {
     async getSplitStatus(id) { assert.equal(open, false); return { chargeId: id, status: "paid", parts: [funding] }; },
     async getRefundStatus() { assert.equal(open, false); return []; },
-    refundSplit: unavailable, getTransferStatus: unavailable, transferBetweenRecipients: unavailable,
+    refundSplit: unavailable, transferBetweenRecipients: unavailable,
   };
   const dispatcher = new PayoutOutboxDispatcher({
     store, enabled, targets: ["stripe"], clock: () => now,
@@ -100,7 +101,7 @@ test("T-13/M45/M46 · transferência pendente mantém o acerto; crédito exige r
   };
   assert.equal(await dispatcher.dispatchOne("org"), "PENDING");
   assert.equal(await dispatcher.dispatchOne("org"), "SENT");
-  assert.equal(results[1]?.status === "SENT" && results[1].evidence[0]?.reference, "transfer-1");
+  assert.equal(results[1]?.status === "SENT" && results[1].evidence[0]?.referenceHash, createHash("sha256").update("transfer-1").digest("hex"));
 });
 
 test("T-11 · perder a resposta obriga a reconsultar o crédito antes de transferir de novo", async () => {
@@ -161,8 +162,8 @@ test("T-11/T-25 · reconsulta de estorno completa o evento pelos comprovantes se
   };
   assert.equal(await dispatcher.dispatchOne("org"), "SENT");
   assert.deepEqual(results, [{ status: "SENT", evidence: [
-    { role: "YARD", amountCents: 50, reference: "recovery-YARD", partKeys: ["payout-refund-part:yard"] },
-    { role: "MANAGER", amountCents: 40, reference: "recovery-MANAGER", partKeys: ["payout-refund-part:manager"] },
+    { role: "YARD", amountCents: 50, referenceHash: createHash("sha256").update("recovery-YARD").digest("hex"), partKeys: ["payout-refund-part:yard"] },
+    { role: "MANAGER", amountCents: 40, referenceHash: createHash("sha256").update("recovery-MANAGER").digest("hex"), partKeys: ["payout-refund-part:manager"] },
   ] }]);
 });
 
@@ -174,7 +175,7 @@ test("T-12 · retomada usa 1, 5, 15 e 60 minutos e termina na oitava falha", asy
   for (const delay of [1, 5, 15, 60, 60, 60, 60]) {
     assert.equal(await dispatcher.dispatchOne("org"), "PENDING");
     now += delay * minute;
-    assert.deepEqual(results.at(-1), { status: "PENDING", reason: "provider_response_unavailable", operationRef: undefined, retryAt: new Date(now) });
+    assert.deepEqual(results.at(-1), { status: "PENDING", reason: "provider_response_unavailable", operationFingerprint: undefined, retryAt: new Date(now) });
   }
   assert.equal(await dispatcher.dispatchOne("org"), "FAILED");
   assert.deepEqual(results.at(-1), { status: "FAILED", reason: "provider_response_unavailable" });
@@ -186,6 +187,6 @@ test("T-11-R2 · 429 mantém a dívida pendente até a janela informada pelo pro
   port.getSplitStatus = async () => { throw { code: "provider_rate_limited", retryAfterMs: 93_000 }; };
   assert.equal(await dispatcher.dispatchOne("org"), "PENDING");
   assert.deepEqual(results[0], {
-    status: "PENDING", reason: "provider_rate_limited", operationRef: undefined, retryAt: new Date(start.getTime() + 93_000),
+    status: "PENDING", reason: "provider_rate_limited", operationFingerprint: undefined, retryAt: new Date(start.getTime() + 93_000),
   });
 });
