@@ -110,7 +110,7 @@ export function RemovalsContent(props: {
       <PageHeader kicker="RELATÓRIOS" title="Remoções e guarda" subtitle="Veículos removidos e guardados no período." actions={actions} />
       <ActionAlerts exportState={props.exportState} printState={props.printState} />
       {props.stale && !disabled ? <StaleDataBanner lastUpdatedAt={null} onRetry={props.onRetry} /> : null}
-      <div className="removals-summary"><KpiStatCard icon={Truck} iconColor="var(--color-core-primary)" iconBg="var(--surface-subtle)" value={disabled ? "—" : props.status === "loading" ? "…" : props.data.totalVehicles} label="Total de veículos" onClick={disabled ? undefined : () => props.onClearAll?.()} ariaLabel="Total de veículos: mostrar todos" /></div>
+      <div className="removals-summary"><KpiStatCard icon={Truck} iconColor="var(--color-status-info)" iconBg="var(--surface-subtle)" value={disabled ? "—" : props.status === "loading" ? "…" : props.data.totalVehicles} label="Total de veículos" onClick={disabled ? undefined : () => props.onClearAll?.()} ariaLabel="Total de veículos: mostrar todos" /></div>
       {props.accessNarrowed && !disabled ? <Alert title="Números do seu acesso">Os números contam só os pátios liberados para você, e não a organização inteira.</Alert> : null}
       {props.filtersOpen ? <ReportFilterCard id="rel-filtros-remocoes" period={props.period} dateTypes={["entry", "exit", "auto", "payment"]} onPeriod={props.onPeriod} onClearAll={props.onClearAll} canClear={chips.length > 0 || props.period.preset !== "30d"} lead={<>
         {props.scopes ? <ScopeFields scopes={props.scopes} scope={scope} onScope={props.onScope} /> : null}
@@ -119,7 +119,7 @@ export function RemovalsContent(props: {
       </>} /> : null}
       <ActiveFilterChips chips={chips} />
       {!disabled && props.byAuthority ? <Card title="Remoções por delegacia" action={ranked.length > bars.length ? <span>{bars.length} maiores de {ranked.length} delegacias{props.scopes?.authorities.length ? "; as outras estão no Filtrar" : ""}</span> : undefined}>
-        <ProportionBars kind="filter" ariaLabel="Filtrar por delegacia" pressedKey={scope.profileId} onSelect={(id) => props.onScope?.({ ...scope, profileId: scope.profileId === id ? null : id })} items={bars.map((item) => ({ key: item.id, label: item.label, value: item.total, displayValue: item.total === null ? "—" : item.total.toLocaleString("pt-BR"), color: "var(--color-core-primary)" }))} />
+        <ProportionBars kind="filter" ariaLabel="Filtrar por delegacia" pressedKey={scope.profileId} onSelect={(id) => props.onScope?.({ ...scope, profileId: scope.profileId === id ? null : id })} items={bars.map((item) => ({ key: item.id, label: item.label, value: item.total, displayValue: item.total === null ? "—" : item.total.toLocaleString("pt-BR"), color: "var(--color-status-info)" }))} />
         {props.byAuthority.unassigned > 0 ? <p style={{ margin: "var(--space-8) 0 0", fontSize: "var(--text-sm)", color: "var(--text-secondary)" }}>Sem delegacia informada: {props.byAuthority.unassigned.toLocaleString("pt-BR")}</p> : null}
       </Card> : null}
       {props.status === "loading" ? <div className="pat-skel"><Skeleton lines={8} /></div> : null}

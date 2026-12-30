@@ -94,6 +94,7 @@ export function ReboquesPage() {
 
   const [foundId, setFoundId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [authorizationOpen, setAuthorizationOpen] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ReboqueItem | null>(null);
   const [summaryFilter, setSummaryFilter] = useState<SummaryFilter>("all");
@@ -384,27 +385,27 @@ export function ReboquesPage() {
         </Card>
       ) : null}
       <Card title="Reboques cadastrados" action={<span className="fleet-list-note">{dense.total} registro(s)</span>}>
-        <details className="fleet-authorization-filters">
-          <summary>Autorização de transporte</summary>
-      <div className="pat-kpi-row pat-kpi-row--4" role="group" aria-label="Autorização de transporte (só reboques ativos)">
-        {authorizationBlocks.blocks.map((block) => {
-          const meta = AUTHORIZATION_BLOCK_META[block.filter];
-          return (
-            <KpiStatCard
-              key={block.filter}
-              icon={meta.icon}
-              iconBg={meta.bg}
-              iconColor={meta.fg}
-              value={block.value ?? "—"}
-              label={blockLabel(block.filter, block.value)}
-              hint={meta.hint}
-              pressed={authorizationFilter === block.filter}
-              onClick={() => selectAuthorization(authorizationFilter === block.filter ? null : block.filter)}
-            />
-          );
-        })}
-      </div>
-        </details>
+        <Button size="sm" variant="secondary" aria-expanded={authorizationOpen} onClick={() => setAuthorizationOpen((open) => !open)}>Autorização de transporte</Button>
+        {authorizationOpen && (
+          <div className="pat-kpi-row pat-kpi-row--4" role="group" aria-label="Autorização de transporte (só reboques ativos)">
+            {authorizationBlocks.blocks.map((block) => {
+              const meta = AUTHORIZATION_BLOCK_META[block.filter];
+              return (
+                <KpiStatCard
+                  key={block.filter}
+                  icon={meta.icon}
+                  iconBg={meta.bg}
+                  iconColor={meta.fg}
+                  value={block.value ?? "—"}
+                  label={blockLabel(block.filter, block.value)}
+                  hint={meta.hint}
+                  pressed={authorizationFilter === block.filter}
+                  onClick={() => selectAuthorization(authorizationFilter === block.filter ? null : block.filter)}
+                />
+              );
+            })}
+          </div>
+        )}
         {editError ? <div role="alert"><Alert title="Não foi possível abrir a edição" tone="danger">Tente editar o reboque novamente.</Alert></div> : null}
         <FilterChip label={foundItem?.plate ?? null} onClear={() => { setFoundId(null); setExpandedId(null); }} />
         <FilterChip label={activeFilterLabel} onClear={() => (authorizationFilter ? selectAuthorization(null) : dayFilter ? selectDay(dayFilter) : selectSummary("all"))} />

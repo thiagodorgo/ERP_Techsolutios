@@ -161,7 +161,7 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
           icon={Camera}
           iconColor={inspection?.complete ? "var(--color-status-success)" : "var(--color-status-warning)"}
           iconBg="var(--surface-panel-muted)"
-          value={photosStatus(inspection)}
+          value={<span style={{ fontSize: "var(--text-sm)" }}>{photosStatus(inspection)}</span>}
           label="Fotos obrigatórias"
           hint="situação da vistoria de recepção"
           onClick={() => only("vistoria")}

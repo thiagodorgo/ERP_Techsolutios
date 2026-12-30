@@ -10707,9 +10707,6 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .process-form-grid .ui-field small.form-error,
 .fleet-registration-form .ui-field small.form-error { color: var(--color-status-danger); }
 .fleet-registration-form .fleet-form-actions { justify-content: flex-end; }
-.fleet-authorization-filters { margin-bottom: var(--space-12); }
-.fleet-authorization-filters > summary { color: var(--text-strong); cursor: pointer; }
-.fleet-authorization-filters[open] > summary { margin-bottom: var(--space-12); }
 .fleet-list-note { color: var(--text-secondary); font-size: var(--text-xs); }
 .removals-summary { width: min(100%, 270px); }
 .dispatch-incoming { margin-top: var(--space-16); }

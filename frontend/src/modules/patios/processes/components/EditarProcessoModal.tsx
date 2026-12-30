@@ -61,6 +61,7 @@ export function EditarProcessoModal({
   });
   // Data E hora gravadas, no fuso de quem usa: quem corrige só o dia mantém a hora, e quem errou a hora a vê.
   const originalEntry = process.enteredAt ? entryDateInputValue(new Date(process.enteredAt)) : ""; // ENTRY_KEEPS_HOUR
+  const canCorrectEntryDate = context.permissions?.includes("impound:correct_entry_date") ?? false;
   const [enteredAt, setEnteredAt] = useState(originalEntry);
   const [entryDateReason, setEntryDateReason] = useState("");
   const [caseNumber, setCaseNumber] = useState(process.authorityCaseNumber ?? "");
@@ -173,8 +174,8 @@ export function EditarProcessoModal({
           <Input label="Nome do proprietário" value={ownerName} maxLength={160} aria-invalid={ownerNameError ? true : undefined} onChange={(event) => { setOwnerName(event.target.value); setOwnerNameError(null); }} />
           {ownerNameError ? <small className="form-error" role="alert">{ownerNameError}</small> : null}
           </div>
-          <Input label="Entrada no pátio" type="datetime-local" value={enteredAt} max={entryDateInputValue(new Date())} onChange={(event) => setEnteredAt(event.target.value)} helper="Corrigir a data ou a hora da entrada exige uma permissão específica do seu perfil." />
-          <Input label="Motivo da correção da data" value={entryDateReason} maxLength={500} onChange={(event) => setEntryDateReason(event.target.value)} helper="Obrigatório quando a data ou a hora da entrada for alterada." />
+          <Input label="Entrada no pátio" disabled={!canCorrectEntryDate} type="datetime-local" value={enteredAt} max={entryDateInputValue(new Date())} onChange={(event) => setEnteredAt(event.target.value)} helper="Corrigir a data ou a hora da entrada exige uma permissão específica do seu perfil." />
+          <Input label="Motivo da correção da data" disabled={!canCorrectEntryDate} value={entryDateReason} maxLength={500} onChange={(event) => setEntryDateReason(event.target.value)} helper="Obrigatório quando a data ou a hora da entrada for alterada." />
           <Input label="Nº do procedimento" value={caseNumber} maxLength={80} onChange={(event) => setCaseNumber(event.target.value)} />
           <Input label="Nº do auto/BO" value={incidentNumber} maxLength={80} onChange={(event) => setIncidentNumber(event.target.value)} />
           <Input label="Fundamento legal" value={legalBasis} maxLength={240} onChange={(event) => setLegalBasis(event.target.value)} />
