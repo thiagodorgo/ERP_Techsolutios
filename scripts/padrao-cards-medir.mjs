@@ -69,8 +69,23 @@ export const ROTAS = [
   ["3D", "patios", "/patios/patios"],
   ["3D", "patio-detalhe", "/patios/patios/yard-centro", { lista: false }],
   ["3D", "processos", "/patios/processos"],
+  ["3D", "dossie", "/patios/processos/550e8400-e29b-41d4-a716-446655440000", { lista: false, menuPath: "/patios/processos/:processId" }],
+  ["3D", "caixa", "/patios/caixa", { cartoes: false }],
   ["3D", "conferencia-vistorias", "/patios/conferencia-vistorias"],
   ["3D", "pedidos-autoridade", "/patios/pedidos"],
+  ["3H", "usuarios", "/users"],
+  ["3H", "auditoria", "/audit"],
+  ["3H", "logs-usuarios", "/controle/usuarios/logs"],
+  ["3H", "acervo", "/legacy-archive"],
+  ["3H", "acervo-acessos", "/legacy-archive/access-log", { cartoes: false }],
+  ["3H", "acervo-arquivos", "/legacy-archive/media", { cartoes: false }],
+  ["3H", "grupo", "/group", { cartoes: false }],
+  ["3H", "dashboard", "/dashboard", { lista: false, pronto: "button.pat-kpi" }],
+  ["3H", "ordens-servico", "/work-orders"],
+  ["3H", "nova-os", "/work-orders/new", { lista: false, cartoes: false }],
+  ["3H", "detalhe-os", "/work-orders/wo-1", { lista: false, cartoes: false, menuPath: "/work-orders/:workOrderId" }],
+  ["3D", "apresentacoes", "/patios/apresentacoes"],
+  ["3D", "notificacoes-patio", "/patios/notificacoes"],
   ["3D", "outros-destinos", "/patios/outros-destinos"],
   ["3D", "ordens-judiciais", "/patios/ordens-judiciais"],
   ["3D", "perfis", "/patios/perfis"],
@@ -111,7 +126,16 @@ function dubles(arquivo) {
     try {
       vm.runInContext(js.replace(/^export /, "").replace(/^const /, "var "), contexto);
     } catch {
-      // constante que depende do arnês do teste: não é dado
+      // DTO literal passado a um adaptador no teste: reutiliza a entrada da API.
+      if (ts.isVariableStatement(instrucao)) for (const decl of instrucao.declarationList.declarations) {
+        const valor = decl.initializer;
+        if (ts.isIdentifier(decl.name) && valor && ts.isCallExpression(valor) && valor.arguments[0] && ts.isObjectLiteralExpression(valor.arguments[0])) {
+          try {
+            const literal = `var ${decl.name.text} = ${valor.arguments[0].getText(fonte)};`;
+            vm.runInContext(ts.transpileModule(literal, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, contexto);
+          } catch { /* constante que depende do arnês, não um DTO literal */ }
+        }
+      }
     }
   }
   return new Proxy(contexto, {
@@ -148,6 +172,16 @@ function montarApi() {
   const yards = dubles("aparencia-patios-live.test.tsx");
   const pedidos = dubles("b-triagem-pedidos-autoridades.test.tsx");
   const vistorias = dubles("b-leg-m02-09-conferencia-vistorias-live.test.tsx");
+  const usuarios = dubles("leg-m11-06-users-live.test.tsx");
+  const dashboard = dubles("helpers/dashboard-aparencias.fixture.ts");
+  const auditoria = dubles("gondasb-auditoria.smoke.test.tsx");
+  const grupo = dubles("gondasb-grupo.smoke.test.tsx");
+  const acervo = dubles("leg-m11-08-archive-ui.test.tsx");
+  const os = dubles("work-order-hub.test.tsx");
+  const dossie = dubles("patios-dossie-modal.smoke.test.tsx");
+  const caixa = dubles("helpers/caixa-page.ts");
+  const apresentacoes = dubles("patios-apresentacoes.test.tsx");
+  const notificacoesPatio = dubles("patios-notificacoes.smoke.test.tsx");
   const nf = dubles("b-nfse-tela.test.tsx");
   const org = dubles("helpers/plat-org.fixture.ts");
   const lista = (items) => ({ items, pagination: { limit: 100, offset: 0, total: items.length } });
@@ -185,9 +219,20 @@ function montarApi() {
     const [, recurso, id] = caminho.split("/");
     switch (recurso) {
       case "impound-inspection-review": return vistorias.RESPONSE;
-      case "authority-removals": return id
+      case "authority-removals": return nome !== "pedidos-autoridade"
+        ? { data: caminho === "/authority-removals" ? chamados : {}, pagination: lista(chamados).pagination }
+        : id
         ? data(caminho.endsWith("/options") ? { yards: [], services: [] } : pedidos.DETAIL)
         : { data: [pedidos.FIRST, pedidos.SECOND], pagination: { limit: 200, offset: 0, total: 2 } };
+      case "users": return id ? data([]) : lista(usuarios.USERS_DTO);
+      case "roles": return data([]);
+      case "audit-events": return data(auditoria.EVENTS);
+      case "group-panel": return data(id === "scope" ? { ...grupo.SCOPE, organizations: [...grupo.SCOPE.organizations, { ...grupo.SCOPE.organizations[0], id: "patio-demo-b", name: "Pátio de exemplo B" }] } : { ...grupo.SUMMARY, coverage: { ...grupo.SUMMARY.coverage, included: 2 }, organizations: [...grupo.SUMMARY.organizations, { ...grupo.SUMMARY.organizations[0], id: "patio-demo-b", name: "Pátio de exemplo B" }] });
+      case "legacy-archive": return caminho.endsWith("/summary")
+        ? data(acervo.summary())
+        : { data: acervo.RECORDS.map((record) => ({ ...record, sourceTable: params.get("source_table") || record.sourceTable })), meta: { next_cursor: null, total: acervo.RECORDS.length } };
+      case "impound-presentations": return { items: [apresentacoes.ITEM], total: 1 };
+      case "impound-notifications": return id === "to-notify" ? notificacoesPatio.QUEUE : notificacoesPatio.TRAIL;
       case "teams": return lista(cad.teams);
       case "authority-units": return caminho.endsWith("/yards")
         ? data({ defaultYardId: unidades.NORTH, items: [{ id: unidades.NORTH, name: "Pátio Norte", active: true, selected: true }] })
@@ -197,7 +242,19 @@ function montarApi() {
       case "price-tables": return lista(valores.TABLES);
       case "tariffs": return lista(valores.TARIFFS);
       case "financial-institutions": return lista(cad.financeiras);
+      case "yard-cash-sessions":
+        if (caminho.endsWith("/movements")) return data(caixa.day());
+        if (caminho.endsWith("/history")) return data({ total: 0, people: [], toReview: { count: 0, short: "0.00", over: "0.00" }, items: [] });
+        if (caminho.endsWith("/pending")) return data({ total: 0, limit: 50, offset: 0, items: [] });
+        if (caminho.endsWith("/cash-out-limit")) return data({ limit_cents: 5000 });
+        return data([caixa.line()]);
       case "impound-processes": {
+        if (nome === "dossie" && id) {
+          if (caminho.endsWith("/events")) return data(dossie.EVENTS);
+          if (caminho.endsWith("/verify")) return data(dossie.VERIFY);
+          if (caminho.split("/").length === 3) return data(dossie.PROCESS);
+          return data([]);
+        }
         if (nome === "outros-destinos" || nome === "ordens-judiciais") {
           if (caminho.endsWith("/exit-aggregates")) return saidas.AGGREGATES;
           const rows = nome === "outros-destinos" ? saidas.OTHER_ROWS : saidas.JUDICIAL_ROWS;
@@ -282,13 +339,15 @@ function montarApi() {
       case "stock-movements": return lista(est.movimentos);
       case "cycle-counts": return id ? data({ ...est.contagens[0], entries: [] }) : lista(est.contagens);
       case "legacy-import": return data(espera);
-      case "authority-removals": return { data: caminho === "/authority-removals" ? chamados : {}, pagination: lista(chamados).pagination };
       case "operations":
+        if (caminho.startsWith("/operations/work-orders-timeseries")) return data({ from: dashboard.SERIES_POINTS[0].date, to: dashboard.SERIES_POINTS.at(-1).date, points: dashboard.SERIES_POINTS });
         if (caminho.startsWith("/operations/dispatches/")) return data({ ...um(desp.DISPATCHES, caminho.split("/")[3]), timeline: [] });
         if (caminho === "/operations/dispatches") return lista(desp.DISPATCHES);
         return { items: [] };
-      case "work-orders": return lista(desp.WORK_ORDERS);
-      case "dashboard": return data({ workOrders: { total: 10, byStatus: { open: 3, assigned: 7 }, overdue: 1 } });
+      case "work-orders": return id
+        ? caminho.endsWith("/timeline") ? data([]) : data(os.actionBarWorkOrder)
+        : lista(desp.WORK_ORDERS);
+      case "dashboard": return data(dashboard.SUMMARY_DTO);
       case "field-locations": return lista(locais);
       case "platform":
         if (caminho === "/platform/overview") return data(plat.OVERVIEW);
@@ -516,7 +575,13 @@ async function main(filtros) {
           await page.waitForTimeout(250);
           for (const motivo of await page.evaluate(medirGeometria, { janelaLarga: janela[0] >= 1280, colunaValor })) falha(nomeJanela(janela), motivo);
           // CAPTURAS=<pasta> grava uma imagem por rota e janela, para conferência visual.
-          if (process.env.CAPTURAS) await page.screenshot({ path: path.join(process.env.CAPTURAS, `${fatia}-${nome}-${janela[0]}x${janela[1]}.png`) });
+          if (process.env.CAPTURAS) {
+            await page.evaluate(() => {
+              window.scrollTo(0, 0);
+              for (const pane of document.querySelectorAll(".ps-conteudo__rolagem, .ps-conteudo")) pane.scrollTop = 0;
+            });
+            await page.screenshot({ path: path.join(process.env.CAPTURAS, `${fatia}-${nome}-${janela[0]}x${janela[1]}.png`) });
+          }
         }
         if (nome === "notificacoes" || nome === "central") {
           await page.getByRole("button", { name: nome === "central" ? "Cadastrar notificação" : "Nova notificação", exact: true }).click();
