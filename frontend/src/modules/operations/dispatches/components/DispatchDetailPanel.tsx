@@ -88,12 +88,12 @@ export function DispatchDetailPanel({
               </button>
             ) : null}
             {canStatus ? (
-              <button type="button" className="pat-btn" aria-expanded={panel === "status"} onClick={() => toggle("status")}>
+              <button type="button" className="pat-btn" aria-haspopup="dialog" aria-expanded={panel === "status"} onClick={() => toggle("status")}>
                 <Route size={14} aria-hidden="true" /> Alterar situação
               </button>
             ) : null}
             {canReassign ? (
-              <button type="button" className="pat-btn" aria-expanded={panel === "reassign"} onClick={() => toggle("reassign")}>
+              <button type="button" className="pat-btn" aria-haspopup="dialog" aria-expanded={panel === "reassign"} onClick={() => toggle("reassign")}>
                 <UserRound size={14} aria-hidden="true" /> Reatribuir
               </button>
             ) : null}

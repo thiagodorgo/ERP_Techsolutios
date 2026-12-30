@@ -257,7 +257,7 @@ function DispatchesScreen() {
                 {activeFilters > 0 ? <span className="pat-btn__count">{activeFilters}</span> : null}
               </button>
               {canCreate ? (
-                <button type="button" className="pat-btn pat-btn--primary" aria-expanded={showCreate} onClick={() => { setWriteError(null); setPanel(null); setShowCreate(true); }}>
+                <button type="button" className="pat-btn pat-btn--primary" aria-haspopup="dialog" aria-expanded={showCreate} onClick={() => { setWriteError(null); setPanel(null); setShowCreate(true); }}>
                   <Send size={15} aria-hidden="true" /> Novo despacho
                 </button>
               ) : null}
@@ -305,7 +305,8 @@ function DispatchesScreen() {
               selectedOperator={filterOperator?.id === filters.operatorUserId ? filterOperator : null}
               onOperator={(option) => {
                 setFilterOperator(option);
-                changeFilters({ ...filters, operatorUserId: option?.id ?? "" });
+                const operatorUserId = option?.id ?? "";
+                if (operatorUserId !== filters.operatorUserId) changeFilters({ ...filters, operatorUserId });
               }}
               canReadPriority={canReadPriority}
               onChange={changeFilters}

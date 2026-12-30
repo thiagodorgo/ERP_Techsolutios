@@ -21,11 +21,12 @@ export function DispatchActionDialog({
   closeRef.current = close;
 
   useEffect(() => {
-    const dialog = form.current?.closest?.<HTMLElement>('[role="dialog"]');
+    const dialog = form.current?.closest<HTMLElement>('[role="dialog"]');
     if (!dialog) return;
     const before = document.activeElement;
-    const focusable = () => Array.from(dialog.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)"))
-      .filter((element) => element.tabIndex >= 0);
+    type Control = HTMLButtonElement | HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+    const focusable = () => Array.from(dialog.querySelectorAll<Control>("button, input, select, textarea"))
+      .filter((element) => !element.disabled && !element.closest("fieldset[disabled]") && element.tabIndex >= 0);
     const closeButton = dialog.querySelector<HTMLElement>('header button');
     (focusable().find((element) => element !== closeButton) ?? closeButton)?.focus();
 
@@ -47,7 +48,7 @@ export function DispatchActionDialog({
     document.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("keydown", onKeyDown, true);
-      if (before instanceof HTMLElement && before.isConnected) before.focus();
+      if (before?.isConnected && "focus" in before && typeof before.focus === "function") before.focus();
     };
   }, []);
 
