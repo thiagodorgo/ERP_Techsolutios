@@ -42,8 +42,8 @@ function toAmountLabels(amounts: Amounts) {
 
 export function createOwnerPortalPayment(payments: PaymentService) {
   return {
-    async project(session: PublicPaymentSession, method: PublicPaymentMethod) {
-      const projection = await payments.projectPublicPayment(session, method);
+    async project(session: PublicPaymentSession, method: PublicPaymentMethod, asOf?: string) {
+      const projection = await payments.projectPublicPayment(session, method, asOf);
       return { method, ...toAmountLabels(projection) };
     },
     async getCurrent(session: PublicPaymentSession) { return toPublicView(await payments.readPublicPayment(session)); },
@@ -125,10 +125,13 @@ export class OwnerPortalPaymentController {
       const parsed = new Date(`${date}T00:00:00Z`);
       if (!Number.isFinite(+parsed) || parsed.toISOString().slice(0, 10) !== date) return publicError(response, 400);
       const now = new Date(this.options.now?.() ?? Date.now());
-      // A porta financeira só calcula o débito vigente. Não apresente o valor de hoje como projeção de outra data.
-      if (date !== localDateStr(now, "America/Sao_Paulo") || !this.options.resolveCharges) return publicError(response, 422);
+      // Hoje é o débito vigente. Amanhã é a projeção do motor de diárias da cobrança, nunca o valor de hoje repetido.
+      const today = localDateStr(now, "America/Sao_Paulo");
+      const tomorrow = new Date(Date.parse(`${today}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+      if ((date !== today && date !== tomorrow) || !this.options.resolveCharges) return publicError(response, 422);
+      const asOf = date === today ? undefined : date;
       const payments = createOwnerPortalPayment(await this.options.resolvePayments());
-      const quote = (method: PublicPaymentMethod) => payments.project(session, method).catch(error => {
+      const quote = (method: PublicPaymentMethod) => payments.project(session, method, asOf).catch(error => {
         if (error instanceof ImpoundPaymentError && error.statusCode === 422) return null;
         throw error;
       });
@@ -136,7 +139,7 @@ export class OwnerPortalPaymentController {
       const card = await quote("credit_card");
       if (!pix && !card) return publicError(response, 422);
       const charges = await this.options.resolveCharges();
-      const summary = await charges.getPublicItemizedSummary(session.tenantId, session.processId);
+      const summary = await charges.getPublicItemizedSummary(session.tenantId, session.processId, now, asOf);
       const due = formatMoneyLabel(summary.totalDueCents, summary.currency);
       if (summary.underReview || [pix, card].some(value => value && value.yardAmountLabel !== due)) {
         return publicError(response, 409);

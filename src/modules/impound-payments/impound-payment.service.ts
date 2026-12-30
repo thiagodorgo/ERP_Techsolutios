@@ -35,6 +35,7 @@ import {
   LIVE_INTENT_STATUSES,
   LIVE_LINK_STATUSES,
   PAYMENT_METHODS,
+  type DueProjection,
   type ImpoundPaymentActorContext,
   type ImpoundLedgerInputs,
   type ImpoundLedgerInputsPort,
@@ -204,14 +205,15 @@ export class ImpoundPaymentService {
     }, present);
   }
 
-  async projectPublicPayment(session: PublicPaymentSession, method: PublicPaymentMethod) {
+  async projectPublicPayment(session: PublicPaymentSession, method: PublicPaymentMethod, asOf?: string) {
     const { tenantId, processId } = session;
     if (!await this.gate.isEnabled(tenantId)) {
       throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "channel_disabled", "Online payment is not enabled.");
     }
     const result = await this.repository.withProcessLock(tenantId, processId, async scope => {
       if (!await scope.findPublicPayer?.()) throw notFound();
-      const { state, due } = await this.loadChargeableDue(scope);
+      const now = this.clock();
+      const { state, due } = await this.loadChargeableDue(scope, asOf === undefined ? undefined : { asOf, now });
       const { resolution } = await this.resolveAccount(tenantId, state.yardId);
       if (resolution.provider !== "stripe" || !STRIPE_INTENT_METHODS.some(value => value === method)
         || !resolution.methods.includes(method)) throw ledgerUnavailable("provider_not_found");
@@ -220,7 +222,7 @@ export class ImpoundPaymentService {
         throw ledgerUnavailable("ledger_yard_unset");
       }
       const snapshot = await this.buildLedger(scope.ledgerInputs, method, {
-        tenantId, processId, yardId: state.yardId, serviceDueCents: due.dueCents, intentId: randomUUID(), at: this.clock(),
+        tenantId, processId, yardId: state.yardId, serviceDueCents: due.dueCents, intentId: randomUUID(), at: due.projectedAt ?? now,
       });
       if (!snapshot) throw ledgerUnavailable("ledger_inputs_unset");
       const { ledger } = snapshot;
@@ -236,12 +238,12 @@ export class ImpoundPaymentService {
     return result;
   }
 
-  private async loadChargeableDue(scope: IntentWriteScope) {
+  private async loadChargeableDue(scope: IntentWriteScope, projection?: DueProjection) {
     const state = await scope.loadReleaseState();
     if (!state || state.processStatus !== "RELEASE_IN_PROGRESS" || state.activeReleaseKind !== "STANDARD") {
       throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "release_not_started", "The release of this process has not started.");
     }
-    const due = await scope.settleableDue();
+    const due = await scope.settleableDue(projection);
     if (!due) throw notFound();
     if (due.overAccruedUnreconciled) {
       throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_INVALID", "reconciliation_pending", "The stay charges must be reconciled before charging online.");
@@ -837,7 +839,7 @@ function memorySources(): MemoryImpoundPaymentSources {
       return role?.snapshot.documentKey && !others.length
         ? { id: role.id, name: role.snapshot.displayName, document: role.snapshot.documentKey } : undefined;
     },
-    settleableDue: (tenantId, processId) => charges.getSettleableDueCents(tenantId, processId),
+    settleableDue: (tenantId, processId, projection) => charges.getSettleableDueCents(tenantId, processId, projection?.now, projection?.asOf),
     findYardAccount: async (tenantId, yardId) => {
       const yard = await getMemoryYardRepositoryForTests().findYardById(tenantId, yardId);
       if (!yard?.financialAccountId) return undefined;

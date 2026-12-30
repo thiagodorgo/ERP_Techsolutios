@@ -303,7 +303,7 @@ export class RlsPrismaImpoundPaymentRepository implements ImpoundPaymentReposito
             currency: ledger.currency,
           } : undefined;
         },
-        settleableDue: () => charges.getSettleableDueCents(tenantId, processId),
+        settleableDue: (projection) => charges.getSettleableDueCents(tenantId, processId, projection?.now, projection?.asOf),
         listByProcess: () => repository.listByProcess(tenantId, processId),
         findByClientAction: (_scopeTenantId, actorId, clientActionId) => repository.findByClientAction(tenantId, actorId, clientActionId),
         insertIntent: (input) => repository.insertIntent(input),

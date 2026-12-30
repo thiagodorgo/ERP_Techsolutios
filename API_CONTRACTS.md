@@ -144,7 +144,7 @@ inexistente, antes de resolver banco ou provedor.
 
 | Método e caminho | Entrada | Resposta |
 |---|---|---|
-| GET `/payment-projection` | Sessão de portal e data `asOf` em AAAA-MM-DD | Cotação vigente com `asOf`, `items`, `yardAmountLabel` e `methods`. Forma sem cotação tem valor `null`. Outra data recebe 422 enquanto a projeção datada aguarda a porta pública de cálculo. |
+| GET `/payment-projection` | Sessão de portal e data `asOf` em AAAA-MM-DD | Cotação vigente com `asOf`, `items`, `yardAmountLabel` e `methods`. Forma sem cotação tem valor `null`. `asOf` aceita hoje e amanhã (dia de São Paulo). Amanhã soma as diárias que o motor da cobrança projeta e usa as taxas vigentes no dia cotado, sem gravar. Outra data, ou conta que o motor não consegue projetar, recebe 422. |
 | POST `/payment-intent` | Sessão de portal e somente `method` e `client_action_id` | Intenção pública. Repetição equivalente devolve a mesma intenção. A chave reutilizada com dados divergentes retorna 409. |
 | GET `/payment-intent` | Sessão de portal | Intenção pública vigente, com situação, validade e forma de pagamento. |
 | POST `/payment-intent/requery` | Sessão de portal e corpo vazio | Planejada. Aguarda a porta transacional de reconsulta e aplicação prevista em M25. |
