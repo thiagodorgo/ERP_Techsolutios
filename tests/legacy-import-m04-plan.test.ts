@@ -156,7 +156,7 @@ test("T-66: a entrada técnica M04 recusa operador ou chave ausente antes de cha
   const tenantId = "00000000-0000-4000-8000-000000000001";
   let invoked = 0;
   class RecordingRunner extends LegacyImportBatchRunner {
-    override runM04WithRetention(...args: Parameters<LegacyImportBatchRunner["runM04WithRetention"]>) {
+    override runM04WithRetention(...args: Parameters<InstanceType<typeof LegacyImportBatchRunner>["runM04WithRetention"]>) {
       invoked++;
       return super.runM04WithRetention(...args);
     }
