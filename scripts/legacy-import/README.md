@@ -44,6 +44,7 @@ Todas rodam com `node --import tsx scripts/legacy-import/<arquivo>`, só em banc
 
 | Arquivo | Uso | O que faz |
 |---|---|---|
+| `financial-evidence.ts` | `compose <entrada.json>`, `assemble <entrada.json>` ou `--record <passo> <entrada.json> <saida-nova.json>` | Monta a evidência do portão financeiro em dois passos, só com arquivos. `compose` recebe `snapshot`, `legacy` (`payments` e `stornos`) e `parityCompositions`, e diz de quais linhas do legado sai cada valor do extrato e dos complementos; o que não fecha o centavo fica em `missing`, com o motivo. Depois de conciliar esse retrato, `assemble` recebe `snapshot`, `report` (o relatório gravado) e `sections`, copia `counts.carried` e o selo, e recusa relatório de outro retrato. |
 | `financial-conference.ts` | `<evidencia.json>` ou `--record <evidencia.json> <relatorio-novo.json>` | Recusa chave repetida, roda o portão financeiro e abre uma linha por diferença, com motivo. A tela mostra só o parecer e as quantidades. |
 | `load-fingerprint.ts` | `--measure <pedido.json> <retrato-novo.json>` ou `--compare <antes.json> <depois.json>` | Conta linhas, soma centavos e resume o conteúdo de 21 tabelas da organização. Serve para provar que repetir a carga não muda nada. O pedido traz `tenantId`. |
 | `rehearsal-step.ts` | `<pedido.json>`, chamado pelo `--record-evidence` | Executa uma fase do ensaio integral e responde no formato do cronômetro. |
