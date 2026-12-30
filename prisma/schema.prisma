@@ -51,6 +51,7 @@ model Tenant {
   customers                     Customer[]
   vehicles                      Vehicle[]
   fuel_logs                     FuelLog[]
+  fleet_cards                      FleetCard[]
   maintenance_orders            MaintenanceOrder[]
   maintenance_order_items       MaintenanceOrderItem[]
   purchase_quotes               PurchaseQuote[]
@@ -2001,6 +2002,7 @@ model Vehicle {
   // B-FROTA-COMPRAS fatia (b) — cotações de compra desta viatura.
   purchase_quotes    PurchaseQuote[]
   purchase_orders    PurchaseOrder[]
+  base_yard_history  VehicleBaseYardHistory[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, plate])
@@ -2027,6 +2029,8 @@ model FuelLog {
   station_type  String         @default("external")
   payment_mode  String         @default("not_informed")
   payment_due_date DateTime?   @db.Date
+  // B-FROTA-INTERLIGADA F3 — cartão da frota; o vencimento acima é o da fatura calculada na gravação.
+  fleet_card_id String?        @db.Uuid
   // Ω4C PR-05 — fornecedor do abastecimento EXTERNO (nullable; INTERNO/legado ficam NULL).
   // FK COMPOSTA (tenant_id, supplier_id) -> suppliers RESTRICT (D-Ω4C-FUEL-SUPPLIER).
   supplier_id   String?        @db.Uuid
@@ -2049,6 +2053,7 @@ model FuelLog {
   vehicle       Vehicle        @relation(fields: [tenant_id, vehicle_id], references: [tenant_id, id], onDelete: Restrict)
   supplier      Supplier?      @relation(fields: [tenant_id, supplier_id], references: [tenant_id, id], onDelete: Restrict)
   stock_item    InventoryItem? @relation("FuelLogStockItem", fields: [tenant_id, stock_item_id], references: [tenant_id, id], onDelete: Restrict, map: "fuel_logs_stock_item_fkey")
+  fleet_card    FleetCard?     @relation(fields: [tenant_id, fleet_card_id], references: [tenant_id, id], onDelete: Restrict)
 
   @@unique([tenant_id, id])
   @@index([tenant_id, vehicle_id, fueled_at])
@@ -2056,7 +2061,46 @@ model FuelLog {
   @@index([tenant_id, created_at])
   @@index([tenant_id, supplier_id])
   @@index([tenant_id, stock_item_id])
+  @@index([tenant_id, fleet_card_id, payment_due_date])
   @@map("fuel_logs")
+}
+
+// B-FROTA-INTERLIGADA F3 — base da viatura ao longo do tempo; gravada só pelo gatilho de `vehicles` (na migração).
+model VehicleBaseYardHistory {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id    String   @db.Uuid
+  vehicle_id   String   @db.Uuid
+  base_yard_id String?  @db.Uuid
+  effective_at DateTime @db.Timestamptz(6)
+  vehicle      Vehicle  @relation(fields: [tenant_id, vehicle_id], references: [tenant_id, id], onDelete: Cascade)
+  base_yard    Yard?    @relation(fields: [tenant_id, base_yard_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@index([tenant_id, vehicle_id, effective_at])
+  @@index([tenant_id, base_yard_id])
+  @@map("vehicle_base_yard_history")
+}
+
+// B-FROTA-INTERLIGADA F3 — cartão da frota. NUNCA guarda o número: só apelido, operadora e até 4 últimos dígitos.
+model FleetCard {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String    @db.Uuid
+  label         String
+  label_key     String
+  operator_name String
+  last_digits   String?
+  closing_day   Int
+  due_day       Int
+  is_active     Boolean   @default(true)
+  created_by    String?   @db.Uuid
+  updated_by    String?   @db.Uuid
+  created_at    DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant        Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  fuel_logs     FuelLog[]
+
+  @@unique([tenant_id, id])
+  @@unique([tenant_id, label_key])
+  @@map("fleet_cards")
 }
 
 model MaintenanceOrder {
@@ -5225,6 +5269,7 @@ model Yard {
   jurisdiction_profile_yards JurisdictionProfileYard[]
   tow_drivers        TowDriver[]
   vehicles           Vehicle[]
+  vehicle_base_history VehicleBaseYardHistory[]
   // B-LEG-M09-01 — pátio padrão de uma unidade da autoridade (FK composta no filho).
   authority_unit_yards AuthorityUnitYard[]
   authority_units    AuthorityUnit[]
