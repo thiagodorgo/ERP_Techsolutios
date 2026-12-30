@@ -6,6 +6,7 @@ import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reac
 import {
   resolveReadableBranchResourceScope,
   RlsYardBranchReader,
+  yardBranchReaderInTx,
   type ReadableBranchResourceScope,
   type YardBranchReader,
 } from "../core-saas/access-scope/branch-resource-scope.js";
@@ -17,7 +18,7 @@ import {
 import { RlsUserAccessScopeRepository } from "../core-saas/repositories/user-access-scope.repository.js";
 import type { MobileTowDeps } from "../mobile/mobile-tow-access.js";
 import { InMemoryProviderVehicleRepository } from "../provider-vehicles/provider-vehicle.repository.js";
-import { RlsPrismaProviderVehicleRepository } from "../provider-vehicles/provider-vehicle-prisma.repository.js";
+import { PrismaProviderVehicleRepository } from "../provider-vehicles/provider-vehicle-prisma.repository.js";
 import { getMemorySupplierRepositoryForTests } from "../suppliers/supplier.service.js";
 import {
   InMemoryTowDriverRepository,
@@ -53,7 +54,9 @@ export type UserLookup = {
 };
 
 export type UserResolver = (tenantId: string, userId: string) => Promise<UserLookup | undefined>;
-export type VehicleSupplierResolver = (tenantId: string, vehicleId: string) => Promise<string | undefined>;
+// Só responde pelo equipamento que quem grava alcança (prestador, pátio e filial, a regra do cadastro de equipamentos): fora
+// disso é o mesmo que inexistente. Com `tx`, lê o equipamento travado (FOR SHARE) na mesma transação da gravação.
+export type VehicleSupplierResolver = (tenantId: string, vehicleId: string, actorUserId: string, tx?: Prisma.TransactionClient) => Promise<string | undefined>;
 // B-CADASTROS-COMPLETOS (F7): o pátio de lotação tem de existir na mesma organização (404 uniforme) e caber no alcance do autor.
 export type YardResolver = (tenantId: string, yardId: string, actorUserId: string, tx?: Prisma.TransactionClient) => Promise<boolean>;
 
@@ -105,13 +108,15 @@ export class TowDriverService {
     if (this.resolveYard && !(await this.resolveYard(actor.tenantId, required.yardId, actor.userId))) {
       throw new TowDriverError(404, "TOW_DRIVER_YARD_NOT_FOUND", "yard_not_found", "Yard was not found or is outside the actor's reach.");
     }
+    const usualVehicleId = parseOptionalUuid(body.usual_vehicle_id ?? body.usualVehicleId, "usualVehicleId");
+    await this.assertUsualVehicle(actor, usualVehicleId, required.supplierId, 422);
     return this.repository.create({
       tenantId: actor.tenantId,
       fullName: required.fullName,
       supplierId: required.supplierId,
       yardId: required.yardId,
       branchId: parseOptionalUuid(body.branch_id ?? body.branchId, "branchId"),
-      usualVehicleId: parseOptionalUuid(body.usual_vehicle_id ?? body.usualVehicleId, "usualVehicleId"),
+      usualVehicleId,
       isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
       createdBy: actor.userId,
       updatedBy: actor.userId,
@@ -143,7 +148,7 @@ export class TowDriverService {
         ? parseOptionalUuid(body.branch_id ?? body.branchId, "branchId")
         : undefined,
       usualVehicleId: body.usual_vehicle_id !== undefined || body.usualVehicleId !== undefined
-        ? parseOptionalUuid(body.usual_vehicle_id ?? body.usualVehicleId, "usualVehicleId")
+        ? parseOptionalUuid(body.usual_vehicle_id ?? body.usualVehicleId, "usualVehicleId") ?? null
         : undefined,
       yardId: body.yard_id !== undefined || body.yardId !== undefined
         ? parseRequiredUuid(body.yard_id ?? body.yardId, "yardId")
@@ -163,11 +168,21 @@ export class TowDriverService {
           throw new TowDriverError(404, "TOW_DRIVER_YARD_NOT_FOUND", "yard_not_found", "Yard was not found or is outside the actor's reach.");
         }
       }
+      await this.assertUsualVehicle(actor, input.usualVehicleId, input.supplierId ?? current.supplierId, 422, tx);
     });
     if (!updated) {
       throw new TowDriverError(404, "TOW_DRIVER_NOT_FOUND", "not_found", "Tow driver was not found.");
     }
     return updated;
+  }
+
+  private async assertUsualVehicle(
+    actor: TowDriverActorContext, vehicleId: string | null | undefined, supplierId: string | undefined, mismatchStatus: 400 | 422, tx?: Prisma.TransactionClient,
+  ): Promise<void> {
+    if (!vehicleId || !this.resolveVehicleSupplier) return;
+    const vehicleSupplierId = await this.resolveVehicleSupplier(actor.tenantId, vehicleId, actor.userId, tx);
+    if (!vehicleSupplierId) throw vehicleNotFound();
+    if (vehicleSupplierId !== supplierId) throw supplierMismatch(mismatchStatus);
   }
 
   async linkUserToDriver(actor: TowDriverActorContext, body: RawRecord): Promise<TowDriver> {
@@ -196,15 +211,7 @@ export class TowDriverService {
     }
 
     // If usual_vehicle_id provided, validate it belongs to the same supplier
-    if (usualVehicleId && this.resolveVehicleSupplier) {
-      const vehicleSupplierId = await this.resolveVehicleSupplier(actor.tenantId, usualVehicleId);
-      if (!vehicleSupplierId) {
-        throw new TowDriverError(404, "TOW_DRIVER_VEHICLE_NOT_FOUND", "vehicle_not_found", "Provider vehicle was not found.");
-      }
-      if (vehicleSupplierId !== supplierId) {
-        throw new TowDriverError(400, "TOW_DRIVER_SUPPLIER_MISMATCH", "supplier_mismatch", "The usual vehicle must belong to the same supplier as the tow driver.");
-      }
-    }
+    await this.assertUsualVehicle(actor, usualVehicleId, supplierId, 400);
 
     return this.repository.linkUserToDriver({
       tenantId: actor.tenantId,
@@ -259,6 +266,14 @@ export class TowDriverService {
     if (!this.yardBranches) throw scopeReaderUnavailable();
     return { scope, readable: await resolveReadableBranchResourceScope(scope, this.yardBranches, actor.tenantId) };
   }
+}
+
+function vehicleNotFound(): TowDriverError {
+  return new TowDriverError(404, "TOW_DRIVER_VEHICLE_NOT_FOUND", "vehicle_not_found", "Provider vehicle was not found.");
+}
+
+function supplierMismatch(statusCode: number): TowDriverError {
+  return new TowDriverError(statusCode, "TOW_DRIVER_SUPPLIER_MISMATCH", "supplier_mismatch", "The usual vehicle must belong to the same supplier as the tow driver.");
 }
 
 function scopeReaderUnavailable(): TowDriverError {
@@ -379,10 +394,20 @@ function buildPrismaUserResolver(client: PrismaClient): UserResolver {
   };
 }
 
-function buildPrismaVehicleSupplierResolver(client: PrismaClient): VehicleSupplierResolver {
-  const vehicles = new RlsPrismaProviderVehicleRepository(client);
-  return async (tenantId, vehicleId) =>
-    (await vehicles.findById(tenantId, vehicleId))?.supplierId;
+export function buildPrismaVehicleSupplierResolver(client: PrismaClient): VehicleSupplierResolver {
+  return async (tenantId, vehicleId, actorUserId, outer) => {
+    const actor = { tenantId, userId: actorUserId };
+    const read = async (tx: Prisma.TransactionClient) => {
+      await tx.$queryRaw`
+        SELECT id FROM provider_vehicles
+        WHERE tenant_id = ${tenantId}::uuid AND id = ${vehicleId}::uuid
+        FOR SHARE`;
+      const reach = await readEffectiveReachInTx(tx, actor);
+      const readable = await resolveReadableBranchResourceScope(reach, yardBranchReaderInTx(tx), tenantId);
+      return (await new PrismaProviderVehicleRepository(tx).findVisibleById(actor, vehicleId, reach, readable))?.supplierId;
+    };
+    return outer ? read(outer) : withTenantRls(client, tenantId, read);
+  };
 }
 
 function buildPrismaYardResolver(client: PrismaClient): YardResolver {

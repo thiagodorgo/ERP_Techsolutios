@@ -141,7 +141,8 @@ export class ImpoundController {
         metadata: { processId: process.id, yardId: process.yardId, source: "RECEPTION_WEB" },
       });
       const { custodyHashHead: _hash, custodySeqHead: _seq, financialInstitutionId: _institution,
-        financialInstitutionName: _institutionName, entryRecordOnly: _billingFlag, billingEnteredAt: _billingDate, ...data } = toImpoundProcessDto(process);
+        financialInstitutionName: _institutionName, supplierId: _supplier, towDriverId: _towDriver,
+        authorityCredentialId: _credential, entryRecordOnly: _billingFlag, billingEnteredAt: _billingDate, ...data } = toImpoundProcessDto(process);
       return { status: 201, body: { data: { ...data, preentrySource: "RECEPTION_WEB" }, replayed: false, warnings: [] } };
     }
     // Repetição do mesmo envio: nada foi gravado, então não há ato novo para auditar.

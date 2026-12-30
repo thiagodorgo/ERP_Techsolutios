@@ -91,6 +91,7 @@ export type AuthorityRemovalQueueItem = {
   readonly workOrderId: string | null;
   readonly yardId: string | null;
   readonly yardName: string | null;
+  readonly towKmToDelivery: string | null;
 };
 
 export type AuthorityRemovalContent = {

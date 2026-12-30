@@ -34,6 +34,12 @@ export interface TowDriverRepository {
 }
 
 export type TowDriverWriteCheck = (current: TowDriver, tx?: Prisma.TransactionClient) => Promise<void>;
+
+// O equipamento usual é do fornecedor: mudou o fornecedor e ninguém escolheu outro equipamento, o antigo sai na mesma gravação.
+export function usualVehiclePatch(current: TowDriver, input: UpdateTowDriverInput): string | null | undefined {
+  if (input.usualVehicleId !== undefined) return input.usualVehicleId;
+  return input.supplierId !== undefined && input.supplierId !== current.supplierId && current.usualVehicleId ? null : undefined;
+}
 export type ChildActor = { readonly tenantId: string; readonly userId: string };
 export type SupplierParentFilterResolver = (actor: ChildActor) => Promise<(supplierId: string | undefined) => boolean>;
 
@@ -141,10 +147,12 @@ export class InMemoryTowDriverRepository implements TowDriverRepository {
     if (!current) return undefined;
     await check?.(current);
 
-    const { actorReach: _reach, readable: _readable, ...rest } = input;
+    const { actorReach: _reach, readable: _readable, usualVehicleId: _usual, ...rest } = input;
+    const usualVehicleId = usualVehiclePatch(current, input);
     const updated: TowDriver = {
       ...current,
       ...definedFields(rest),
+      ...(usualVehicleId === undefined ? {} : { usualVehicleId: usualVehicleId ?? undefined }),
       updatedAt: new Date(),
     };
     this.drivers.set(updated.id, updated);

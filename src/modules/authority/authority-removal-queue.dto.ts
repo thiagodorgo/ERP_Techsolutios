@@ -33,6 +33,7 @@ export type AuthorityRemovalQueueRow = {
   readonly longitude: number | null;
   readonly vehicle_quantity: number | null;
   readonly work_order_id: string | null;
+  readonly tow_km_to_delivery?: { toString(): string } | null;
   readonly yard_id: string | null;
   readonly yard_name: string | null;
   readonly yard_ready: boolean;
@@ -89,8 +90,13 @@ function personName(actor: AuthorityRemovalQueueActor, name: string | null): str
   return seesWholeName(actor) ? name : maskName(name);
 }
 
-// Allowlist positiva: nenhum identificador de organização, credencial ou sessão atravessa.
+// A distância é a que já está gravada na ordem de serviço do pedido; sem ordem ou sem valor, fica nula (nada é calculado aqui).
 export function toAuthorityRemovalQueueItem(row: AuthorityRemovalQueueRow, actor: AuthorityRemovalQueueActor): AuthorityRemovalQueueItem {
+  return { ...toCallItem(row, actor), towKmToDelivery: row.tow_km_to_delivery?.toString() ?? null };
+}
+
+// Allowlist positiva: nenhum identificador de organização, credencial ou sessão atravessa.
+function toCallItem(row: AuthorityRemovalQueueRow, actor: AuthorityRemovalQueueActor): Omit<AuthorityRemovalQueueItem, "towKmToDelivery"> {
   return {
     id: row.id,
     plate: row.plate,
@@ -191,7 +197,7 @@ export function toAuthorityRemovalHandoff(
 ) {
   return {
     call: {
-      ...toAuthorityRemovalQueueItem(call, actor), latitude: call.latitude, longitude: call.longitude,
+      ...toCallItem(call, actor), latitude: call.latitude, longitude: call.longitude,
       locationNote: call.location_note, legalBasis: call.legal_basis,
       serviceCatalogId: call.service_catalog_id, serviceName: call.service_name,
       vehicle: { kind: call.vehicle_kind, make: call.vehicle_make, model: call.vehicle_model, note: call.vehicle_note },

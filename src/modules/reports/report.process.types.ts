@@ -47,6 +47,8 @@ export type ProcessReportBase = {
   readonly profileId?: string;
   readonly origin?: string;
   readonly vehicleTypeId?: string;
+  readonly supplierId?: string;
+  readonly towDriverId?: string;
   readonly allowedBranchIds?: readonly string[];
   readonly allowedYardIds?: readonly string[];
   readonly allowedTeamIds?: readonly string[];
@@ -69,6 +71,8 @@ export type RemovalsFilters = ProcessPeriod & {
 };
 
 export type ProcessMovementFilters = RemovalsFilters & {
+  readonly supplierId?: string;
+  readonly towDriverId?: string;
   readonly group?: ProcessGroup;
   readonly status?: string;
   readonly plate?: string;

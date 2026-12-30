@@ -41,6 +41,22 @@ export function parsePlate(value: unknown): string {
   return normalized;
 }
 
+// Ausente não mexe; vazio ou nulo limpa.
+export function parseTextChange(value: unknown, field: string, maxLength = 80): string | null | undefined {
+  if (value === undefined) return undefined;
+  return parseOptionalBounded(value, field, maxLength) ?? null;
+}
+
+export function parseTrailerPlateChange(value: unknown): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (optionalString(value) === undefined) return null;
+  const normalized = String(value).toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (!platePattern.test(normalized)) {
+    throw new ProviderVehicleError(400, "PROVIDER_VEHICLE_INVALID", "invalid_trailer_plate", "A placa do reboque deve ter 7 letras e números.");
+  }
+  return normalized;
+}
+
 export function parseKind(value: unknown): ProviderVehicleKind {
   const raw = assertNonEmptyString(value, "kind", 40);
   const normalized = raw.toUpperCase().replace(/[^A-Z0-9_]/g, "");

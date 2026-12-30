@@ -864,6 +864,9 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       profileId: input.profileId,
       branchId: input.branchId,
       uopId: input.uopId,
+      supplierId: input.supplierId,
+      towDriverId: input.towDriverId,
+      authorityCredentialId: input.authorityCredentialId,
       status: "IN_REMOVAL",
       enteredAt: undefined,
       declaredEnteredAt: input.declaredEnteredAt,
@@ -1071,6 +1074,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .filter((process) => input.profileId === undefined || process.profileId === input.profileId)
       .filter((process) => input.branchId === undefined || process.branchId === input.branchId)
       .filter((process) => input.uopId === undefined || process.uopId === input.uopId)
+      .filter((process) => input.supplierId === undefined || process.supplierId === input.supplierId)
+      .filter((process) => input.towDriverId === undefined || process.towDriverId === input.towDriverId)
       .filter((process) => input.vehicleTypeId === undefined || process.vehicleTypeId === input.vehicleTypeId)
       .filter((process) => input.financialInstitutionId === undefined || process.financialInstitutionId === input.financialInstitutionId)
       .filter((process) => input.financed === undefined || (process.financialInstitutionId !== undefined) === input.financed)
@@ -1449,6 +1454,9 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       authorityCaseNumber: apply(current.authorityCaseNumber, input.authorityCaseNumber),
       incidentReportNumber: apply(current.incidentReportNumber, input.incidentReportNumber),
       legalBasis: apply(current.legalBasis, input.legalBasis),
+      supplierId: apply(current.supplierId, input.supplierId),
+      towDriverId: apply(current.towDriverId, input.towDriverId),
+      authorityCredentialId: apply(current.authorityCredentialId, input.authorityCredentialId),
       financialInstitutionId: input.financialInstitutionId === undefined ? current.financialInstitutionId : input.financialInstitutionId ?? undefined,
       financialInstitutionName:
         input.financialInstitutionName === undefined ? current.financialInstitutionName : input.financialInstitutionName ?? undefined,

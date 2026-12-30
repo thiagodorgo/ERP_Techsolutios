@@ -44,6 +44,8 @@ export type ProcessMovementSeed = {
   readonly uopName: string | null;
   readonly profileId: string | null;
   readonly profileName: string | null;
+  readonly supplierId?: string;
+  readonly towDriverId?: string;
   readonly originAuthority: string;
   readonly vehicleTypeId: string | null;
   readonly vehicleTypeName: string | null;
@@ -135,6 +137,8 @@ function seedInCommonScope(seed: ProcessMovementSeed, input: ProcessReportBase):
   if (input.uopId !== undefined && seed.uopId !== input.uopId) return false;
   if (input.profileId !== undefined && seed.profileId !== input.profileId) return false;
   if (input.vehicleTypeId !== undefined && seed.vehicleTypeId !== input.vehicleTypeId) return false;
+  if (input.supplierId !== undefined && seed.supplierId !== input.supplierId) return false;
+  if (input.towDriverId !== undefined && seed.towDriverId !== input.towDriverId) return false;
   const origin = input.origin;
   const originFilter = {
     origin_authority: origin,
@@ -328,6 +332,8 @@ function commonFilterSql(input: ProcessReportBase & { readonly status?: string; 
   if (input.uopId !== undefined) conditions.push(Prisma.sql`ip.uop_id = ${input.uopId}::uuid`);
   if (input.profileId !== undefined) conditions.push(Prisma.sql`ip.profile_id = ${input.profileId}::uuid`);
   if (input.vehicleTypeId !== undefined) conditions.push(Prisma.sql`ip.vehicle_type_id = ${input.vehicleTypeId}::uuid`);
+  if (input.supplierId !== undefined) conditions.push(Prisma.sql`ip.supplier_id = ${input.supplierId}::uuid`);
+  if (input.towDriverId !== undefined) conditions.push(Prisma.sql`ip.tow_driver_id = ${input.towDriverId}::uuid`);
   if (input.origin !== undefined) conditions.push(Prisma.sql`ip.origin_authority = ${input.origin}`);
   if (input.status === "IN_YARD") conditions.push(Prisma.sql`ip.status = ANY(${[...REPORT_IN_YARD_STATUSES]}::text[])`);
   else if (input.status !== undefined) conditions.push(Prisma.sql`ip.status = ${input.status}`);

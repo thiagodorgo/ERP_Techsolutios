@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test, { after, before } from "node:test";
@@ -158,6 +158,36 @@ test("T-01d o mesmo pedido escrito de outro jeito (espaço, maiúscula, camelCas
   assert.deepEqual([again.status, again.body.data?.id], [200, first.body.data.id], again.text);
 });
 
+test("T-01g abertura gravada antes dos campos novos reconhece o próprio reenvio; com campo novo preenchido, é outro pedido", async () => {
+  const ctx = await scenario();
+  const body = entry(ctx, { service_order_id: undefined });
+  const first = await open(ctx, body);
+  assert.equal(first.status, 201, first.text);
+  // O resumo que a versão anterior gravou: a lista fechada dela, escrita aqui valor a valor, com `null` no que faltava.
+  const old = [
+    ["vehicle_unidentified", false], ["vehicle_plate", "ABC1D23"], ["vehicle_chassis", "9BWZZZ377VT004251"], ["vehicle_renavam", "00123456789"], ["unidentified_reason", "Sem motivo"],
+    ["vehicle_brand", "Fabricante"], ["vehicle_model", "Modelo"], ["vehicle_color", "Cor"], ["vehicle_year", 2020], ["vehicle_category", "CAR"], ["vehicle_type_id", body.vehicle_type_id],
+    ["profile_id", ctx.profileId], ["yard_id", ctx.yardId], ["branch_id", null], ["uop_id", null], ["removal_document_number", "REM-0001"], ["seal_number", "LACRE-1"], ["engine_number", "MOTOR-1"],
+    ["removal_called_time", "08:00"], ["removal_arrival_time", "09:00"], ["removal_distance_km", "10.5"], ["removal_origin_city", "Origem"], ["removal_destination_city", "Destino"],
+    ["driver_name", "Motorista"], ["owner_name", "Proprietário"], ["owner_postal_code", "01001000"], ["owner_street", "Rua Exemplo"], ["owner_number", "1"], ["owner_complement", "Fundos"],
+    ["owner_neighborhood", "Centro"], ["owner_city", "Cidade"], ["owner_state", "SP"], ["owner_ibge", "3550308"], ["origin_authority", "Autoridade Municipal"], ["origin_agent_name", "Agente"],
+    ["authority_case_number", "AUTO-1"], ["incident_report_number", "BO-1"], ["legal_basis", "CTB art. 271"], ["service_order_id", null], ["financial_institution_id", null],
+    ["entered_at", body.entered_at], ["entry_date_reason", "Conferido"],
+  ];
+  const stored = (getMemoryImpoundRepositoryForTests() as unknown as { openActions: Map<string, { openActionId: string; openRequestHash: string }> }).openActions;
+  const action = stored.get(first.body.data.id)!;
+  const charges = [{ kind: "REMOVAL", tariffId: ctx.item.tariff_id, serviceCatalogId: ctx.item.service_catalog_id, quantity: "1.00" }];
+  stored.set(first.body.data.id, { ...action, openRequestHash: createHash("sha256").update(JSON.stringify([...old, ["charge_items", charges]])).digest("hex") });
+  const again = await open(ctx, body);
+  assert.deepEqual([again.status, again.body.data?.id, again.body.replayed], [200, first.body.data.id, true], again.text);
+  for (const field of ["supplier_id", "tow_driver_id", "authority_credential_id"]) {
+    assert.equal((await open(ctx, { ...body, [field]: null })).status, 200, `${field} vazio é o mesmo pedido`);
+    const changed = await open(ctx, { ...body, [field]: randomUUID() });
+    assert.deepEqual([changed.status, changed.body.error?.reason], [409, "client_action_conflict"], field);
+  }
+  assert.deepEqual(await recorded(ctx), ONCE);
+});
+
 test("T-01e reenviar a chave de um processo anulado diz que ele foi anulado e não grava nada; com chave nova, abre outro", async () => {
   const ctx = await scenario();
   const body = entry(ctx);
@@ -186,7 +216,7 @@ test("T-03 mesma chave com outro dado é recusada, campo a campo", async () => {
   assert.equal(first.status, 201, first.text);
   const accepted: string[] = [];
   // Lista do TESTE (o pedido completo mais os vínculos), não a do código: campo tirado da impressão digital aparece aqui.
-  const fields = [...Object.keys(body).filter((field) => field !== "client_action_id"), "branch_id", "uop_id", "service_order_id", "financial_institution_id"];
+  const fields = [...Object.keys(body).filter((field) => field !== "client_action_id"), "branch_id", "uop_id", "service_order_id", "financial_institution_id", "supplier_id", "tow_driver_id", "authority_credential_id"];
   for (const field of fields) {
     const value = field === "yard_id" ? ctx.otherYardId : field in SPECIAL ? SPECIAL[field] : field.endsWith("_id") ? randomUUID() : field === "vehicle_plate" ? "ZZZ9Z99" : "Outro valor";
     const reply = await open(ctx, { ...body, [field]: value });

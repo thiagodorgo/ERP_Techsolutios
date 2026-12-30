@@ -2844,6 +2844,7 @@ model Supplier {
   // B-LEG-M09-01 — reboques/equipamentos e motoristas do prestador terceirizado (FK composta nos filhos).
   provider_vehicles ProviderVehicle[]
   tow_drivers       TowDriver[]
+  impound_processes ImpoundProcess[]
   // B-LEG-M09-03a-v — vínculos cadastrais explícitos do prestador (filial/pátio/perfil de jurisdição).
   access_scopes     SupplierAccessScope[]
   // B-FROTA-COMPRAS fatia (b) — cotações de compra do fornecedor (FK composta em purchase_quotes).
@@ -6349,6 +6350,10 @@ model ImpoundProcess {
   identity_id                        String?                       @db.Uuid
   // B-LEG-M12-07 — financeira do veículo financiado (FK composta tenant-first na migração).
   financial_institution_id String?   @db.Uuid
+  // B-LEG-M09-06 (G-CAMPOS) — quem removeu e a credencial da autoridade que pediu.
+  supplier_id             String?   @db.Uuid
+  tow_driver_id           String?   @db.Uuid
+  authority_credential_id String?   @db.Uuid
   // B-GRV-PROCESSO-ENTRADA-REENVIO — chave e impressão digital do envio que abriu o processo. As duas ou nenhuma (CHECK);
   // índice único parcial (tenant_id, open_action_id) na migração. Nunca saem em DTO.
   open_action_id         String?   @db.Uuid
@@ -6371,6 +6376,9 @@ model ImpoundProcess {
   financial_institution  FinancialInstitution? @relation(fields: [tenant_id, financial_institution_id], references: [tenant_id, id], onDelete: Restrict)
   branch                 Branch?              @relation("ImpoundProcessSector", fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict)
   uop                    Branch?              @relation("ImpoundProcessUop", fields: [tenant_id, uop_id], references: [tenant_id, id], onDelete: Restrict)
+  supplier               Supplier?            @relation(fields: [tenant_id, supplier_id], references: [tenant_id, id], onDelete: Restrict)
+  tow_driver             TowDriver?           @relation(fields: [tenant_id, tow_driver_id], references: [tenant_id, id], onDelete: Restrict)
+  authority_credential   AuthorityCredential? @relation(fields: [tenant_id, authority_credential_id], references: [tenant_id, id], onDelete: Restrict)
   events                 CustodyEvent[]
   operational_profile    ProcessOperationalProfile?
   legal_restrictions     ProcessLegalRestriction[]
@@ -6425,6 +6433,9 @@ model ImpoundProcess {
   @@index([tenant_id, status])
   @@index([tenant_id, branch_id])
   @@index([tenant_id, uop_id])
+  @@index([tenant_id, supplier_id])
+  @@index([tenant_id, tow_driver_id])
+  @@index([tenant_id, authority_credential_id])
   @@index([tenant_id, origin_process_id])
     fiscal_documents       FiscalDocument[]
     fiscal_manual_documents FiscalManualDocument[]
@@ -7011,6 +7022,7 @@ model AuthorityCredential {
   release_approvals  ImpoundRelease[]           @relation("ReleaseAuthorityApprover") // Ω5P PR-19 — proveniência do ATO (authority_credential_id)
   release_decisions  ReleaseAuthorityDecision[] // Ω5P PR-19 — decisões APPROVED|REJECTED registradas por esta credencial
   release_reversals  ReleaseAuthorityReversal[]
+  impound_processes  ImpoundProcess[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, username])
@@ -10067,6 +10079,10 @@ model ProviderVehicle {
   kind             String // PLATAFORMA_HIDRAULICA | RAMPA | LANCA | ASA_DELTA | MUNK | LANCA_CAMINHAO | PLATAFORMA_CAMINHAO | CARRO_MOTOS_SOS
   is_active        Boolean   @default(true)
   authorized_until DateTime? @db.Timestamptz(6)
+  // B-LEG-M09-06 — marca, modelo e a segunda placa (a do reboque; `plate` é a do veículo que puxa).
+  brand            String?
+  model            String?
+  trailer_plate    String? // CHECK de formato na migração
   created_by       String?   @db.Uuid
   updated_by       String?   @db.Uuid
   created_at       DateTime  @default(now()) @db.Timestamptz(6)
@@ -10116,6 +10132,7 @@ model TowDriver {
   user          User?            @relation(fields: [tenant_id, user_id], references: [tenant_id, id], onDelete: Restrict)
   usual_vehicle ProviderVehicle? @relation(fields: [tenant_id, usual_vehicle_id], references: [tenant_id, id], onDelete: Restrict)
   yard          Yard?            @relation(fields: [tenant_id, yard_id], references: [tenant_id, id], onDelete: Restrict)
+  impound_processes ImpoundProcess[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, supplier_id])

@@ -47,6 +47,8 @@ import {
   parsePlate,
   parseRenewAuthorization,
   parseRequiredUuid,
+  parseTextChange,
+  parseTrailerPlateChange,
   readOptionalBoolean,
 } from "./provider-vehicle.validators.js";
 
@@ -62,6 +64,8 @@ export type ProviderVehicleScopeReader = UserAccessScopeReader & {
 };
 
 type ProviderVehicleReach = { readonly scope: EffectiveUserAccessScope; readonly readable: ReadableBranchResourceScope };
+
+const trailerPlateOf = (body: RawRecord): unknown => (body.trailer_plate === undefined ? body.trailerPlate : body.trailer_plate);
 
 export class ProviderVehicleService {
   // `now` é injetável: a situação da validade e a renovação medem o dia de negócio com ele. `scopeReader`/`yardBranches`
@@ -147,6 +151,9 @@ export class ProviderVehicleService {
       yardId: yardId as string,
       branchId: parseOptionalUuid(body.branch_id ?? body.branchId, "branchId"),
       authorizedUntil: authorizedUntil as Date,
+      brand: parseTextChange(body.brand, "brand") ?? undefined,
+      model: parseTextChange(body.model, "model") ?? undefined,
+      trailerPlate: parseTrailerPlateChange(trailerPlateOf(body)) ?? undefined,
       isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
       createdBy: actor.userId,
       updatedBy: actor.userId,
@@ -225,6 +232,9 @@ export class ProviderVehicleService {
       transporterPartyId: parseTransporterChange(body),
       plate: body.plate !== undefined ? parsePlate(body.plate) : undefined,
       kind: body.kind !== undefined ? parseKind(body.kind) : undefined,
+      brand: parseTextChange(body.brand, "brand"),
+      model: parseTextChange(body.model, "model"),
+      trailerPlate: parseTrailerPlateChange(trailerPlateOf(body)),
       supplierId: body.supplier_id !== undefined || body.supplierId !== undefined
         ? parseOptionalUuid(body.supplier_id ?? body.supplierId, "supplierId")
         : undefined,

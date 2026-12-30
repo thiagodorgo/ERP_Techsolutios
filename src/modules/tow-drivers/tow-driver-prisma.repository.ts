@@ -10,7 +10,7 @@ import type {
   LinkUserToTowDriverInput,
 } from "./tow-driver.types.js";
 import { TowDriverError } from "./tow-driver.types.js";
-import type { ChildActor, TowDriverRepository, TowDriverWriteCheck } from "./tow-driver.repository.js";
+import { usualVehiclePatch, type ChildActor, type TowDriverRepository, type TowDriverWriteCheck } from "./tow-driver.repository.js";
 import { resolveSupplierActorAccessInTx } from "../suppliers/supplier-access-scope.repository.js";
 import { buildSupplierChildParentWhere, type SupplierActorAccess } from "../suppliers/supplier-access-scope.js";
 import { canReadBranchResource, canWriteBranchResourcesInTx, type ReadableBranchResourceScope } from "../core-saas/access-scope/branch-resource-scope.js";
@@ -229,7 +229,7 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
           full_name: input.fullName ?? undefined,
           supplier_id: nullable(input.supplierId),
           branch_id: nullable(input.branchId),
-          usual_vehicle_id: nullable(input.usualVehicleId),
+          usual_vehicle_id: usualVehiclePatch(current, input),
           yard_id: nullable(input.yardId),
           is_active: input.isActive,
           updated_by: nullable(input.updatedBy),
