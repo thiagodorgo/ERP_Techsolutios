@@ -216,6 +216,33 @@ test("T-01/T-02/T-03/T-05/T-06/T-08: a coleta genérica exige a justificativa na
       headers: manager, method: "POST", body: { reason },
     });
     assert.equal(recorded.status, 201);
+    const instruments = [
+      { componentId: "collection-odometer", value: 58_421 },
+      { componentId: "collection-fuel-level", value: "half" },
+    ].map(({ componentId, value }) => ({
+      client_action_id: randomUUID(),
+      type: "checklist.item_answer",
+      local_created_at: new Date().toISOString(),
+      payload: { run_id: run.id, component_id: componentId, value },
+    }));
+    const syncInstruments = () => requestJson(baseUrl, "/api/v1/mobile/sync/checklist-actions", {
+      headers: manager, method: "POST", body: { client_batch_id: randomUUID(), actions: instruments },
+    });
+    const instrumentResult = await syncInstruments();
+    assert.equal(instrumentResult.status, 200, JSON.stringify(instrumentResult.body));
+    assert.equal(instrumentResult.body.data.summary.accepted, 2, JSON.stringify(instrumentResult.body));
+    const withInstruments = await client.checklistRun.findUniqueOrThrow({ where: { id: run.id } });
+    assert.deepEqual(
+      [withInstruments.collection_odometer_km, withInstruments.collection_fuel_level,
+        withInstruments.collection_odometer_action_id, withInstruments.collection_fuel_action_id],
+      [58_421, "half", instruments[0]!.client_action_id, instruments[1]!.client_action_id],
+    );
+    const { resetMobileChecklistSyncRuntimeForTests } = await import("../src/modules/mobile/mobile-checklist-sync.js");
+    resetMobileChecklistSyncRuntimeForTests();
+    const instrumentReplay = await syncInstruments();
+    assert.equal(instrumentReplay.body.data.summary.already_applied, 2, JSON.stringify(instrumentReplay.body));
+    assert.deepEqual(await client.checklistRun.findUnique({ where: { id: run.id } }), withInstruments);
+
     const replayRecorded = await requestJson(baseUrl, `${path}/collection-justification`, {
       headers: manager, method: "POST", body: { reason },
     });

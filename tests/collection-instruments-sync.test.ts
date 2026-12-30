@@ -107,14 +107,23 @@ test("Coleta aceita app antigo e conserva as leituras da fila na versão corrigi
     const apply = (entry: typeof original) => syncMobileChecklistActions(actor, { actions: [entry] }, async () => service);
     assert.equal((await apply({ ...original, payload: { ...original.payload, run_id: source.id } })).accepted.length, 1);
     resetMobileChecklistSyncRuntimeForTests();
-    const changed = await apply({ ...original, payload: { run_id: target.id, component_id: template.components[0]!.id, value: 58_424 } });
+    const otherForm = { ...original, payload: { run_id: target.id, component_id: template.components[0]!.id, value: 58_424 } };
+    const changed = await apply(otherForm);
     assert.equal(changed.conflicts.length, 1, JSON.stringify(changed));
     assert.deepEqual((await repository.getRun(actor.tenantId, target.id))?.answers, []);
-    const ownKey = await syncMobileChecklistActions({ ...actor, userId: randomUUID() }, {
-      actions: [{ ...original, payload: { run_id: target.id, component_id: template.components[0]!.id, value: 58_424 } }],
-    }, async () => service);
+    const secondActor = { ...actor, userId: randomUUID() };
+    const applyAsSecond = () => syncMobileChecklistActions(secondActor, { actions: [otherForm] }, async () => service);
+    const ownKey = await applyAsSecond();
     assert.equal(ownKey.accepted.length, 1, JSON.stringify(ownKey));
-    assert.equal((await repository.getRun(actor.tenantId, target.id))?.answers[0]?.value, 58_424);
+
+    resetMobileChecklistSyncRuntimeForTests();
+    const before = await repository.getRun(actor.tenantId, target.id);
+    const afterRestart = await apply(otherForm);
+    assert.deepEqual(afterRestart.summary, { received: 1, accepted: 0, rejected: 0, conflicts: 1, already_applied: 0 });
+    assert.equal(afterRestart.conflicts[0]?.error?.reason, "checklist_collection_action_conflict");
+    assert.deepEqual(await repository.getRun(actor.tenantId, target.id), before);
+    assert.equal(before?.answers[0]?.value, 58_424);
+    assert.equal((await applyAsSecond()).already_applied.length, 1);
   });
 
   const denied = await syncMobileChecklistActions(

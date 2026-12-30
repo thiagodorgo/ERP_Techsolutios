@@ -53,6 +53,7 @@ import {
   COLLECTION_START_KEY_PREFIX,
   ChecklistTemplateInUseError,
   ChecklistTemplateStaleError,
+  collectionActionConflictError,
   InMemoryChecklistRepository,
   type AfterRunInserted,
   type ChecklistRepository,
@@ -824,6 +825,12 @@ export class ChecklistService {
     const details = await this.getRun(actor, runId);
     await this.assertCustodyRunScope(actor, details.run); // segrecorte:F12:sync predicate
     return details;
+  }
+
+  async assertNoCollectionReceipt(actor: ActorContext, actionId: string): Promise<void> {
+    if (await this.repository.hasCollectionReceipt(actor.tenantId, actor.userId, actionId)) {
+      throw collectionActionConflictError();
+    }
   }
 
   // Usado também pelo recibo de sync, cujo estado gravado pode preceder uma mudança de alcance.

@@ -11,7 +11,11 @@ ALTER TABLE "checklist_runs"
   ADD CONSTRAINT "checklist_runs_collection_instruments_role_check" CHECK (
     ("collection_odometer_km" IS NULL AND "collection_fuel_level" IS NULL
       AND "collection_odometer_action_id" IS NULL AND "collection_fuel_action_id" IS NULL)
-    OR COALESCE("role" = 'collection' OR ("role" IS NULL AND "execution_template_type" = 'towing_collection'), FALSE)
+    OR COALESCE(
+      "role" = 'collection'
+      OR (("role" IS NULL OR "role" = 'generic') AND "execution_template_type" = 'towing_collection'),
+      FALSE
+    )
   );
 
 COMMIT;

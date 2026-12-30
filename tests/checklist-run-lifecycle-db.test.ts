@@ -104,10 +104,10 @@ if (!connectionString) {
     const seed = await seedScenario(ctx);
     try {
       const run = await createRun(ctx, seed, { role: "collection" });
-      const generic = await createRun(ctx, seed, { role: "generic" });
+      const delivery = await createRun(ctx, seed, { role: "delivery" });
       const write = (runId: string, collectionInstruments: { collectionOdometerKm?: number | null; collectionFuelLevel?: "quarter" }) =>
         ctx.repo.updateRun({ tenantId: seed.tenantId, runId, answers: [], collectionInstruments });
-      await assert.rejects(() => write(generic.id, { collectionOdometerKm: 10 }));
+      await assert.rejects(() => write(delivery.id, { collectionOdometerKm: 10 }), /checklist_runs_collection_instruments_role_check/);
       await assert.rejects(() => write(run.id, { collectionOdometerKm: -1 }));
       await assert.rejects(() => rawExecute(ctx, seed.tenantId,
         "UPDATE checklist_runs SET collection_fuel_level = $1 WHERE tenant_id = $2::uuid AND id = $3::uuid",
@@ -179,6 +179,64 @@ if (!connectionString) {
       await write(reopened.run.run.id, { collectionOdometerKm: null });
       assert.equal((await ctx.repo.getRun(seed.tenantId, run.id))?.run.collectionOdometerKm, 58421);
       assert.equal((await ctx.repo.getRun(seed.tenantId, reopened.run.run.id))?.run.collectionOdometerKm, undefined);
+    } finally {
+      await teardown(ctx, seed.tenantId);
+    }
+  });
+
+  test("J1-1B · o recibo Prisma do ator precede o atalho da resposta após reinício", async () => {
+    const ctx = await bootstrap(connectionString);
+    const seed = await seedScenario(ctx);
+    try {
+      const { withTenantRls } = await import("../src/database/rls.js");
+      const { ChecklistService } = await import("../src/modules/checklists/checklist.service.js");
+      const { resetMobileChecklistSyncRuntimeForTests, syncMobileChecklistActions } =
+        await import("../src/modules/mobile/mobile-checklist-sync.js");
+      const { ImpoundService } = await import("../src/modules/impound/impound.service.js");
+      const { InMemoryImpoundRepository } = await import("../src/modules/impound/impound.repository.js");
+      const second = await withTenantRls(ctx.client, seed.tenantId, (tx) => tx.user.create({
+        data: { tenant_id: seed.tenantId, name: "Segundo ator da vistoria", email: `chk-segundo-${uniqueSuffix()}@example.com` },
+      }));
+      const actor = {
+        tenantId: seed.tenantId, userId: seed.userId, roles: ["tenant_admin"] as const,
+        permissions: ["checklist_runs:update", "checklist_runs:execute_collection_exception"] as const,
+        explicitPermissions: true,
+      };
+      const scope = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" as const }] };
+      const service = new ChecklistService(ctx.repo, undefined, undefined, undefined, scope,
+        new ImpoundService(new InMemoryImpoundRepository(), undefined, scope));
+      const source = await createRun(ctx, seed, {
+        role: "collection", collectionJustification: "Vistoria realizada sem sinal no local.",
+      });
+      const draft = await ctx.repo.createTemplate({
+        tenantId: seed.tenantId, actorUserId: seed.userId, name: "Vistoria genérica", type: "custom", schema: {},
+        components: [{ componentKey: "obs", type: "observation", label: "Observação", required: false,
+          config: {}, validationRules: {}, visibilityRules: {} }],
+      });
+      const template = await ctx.repo.publishTemplate(seed.tenantId, draft.id, seed.userId, undefined, regraSemEfeito());
+      assert.ok(template);
+      const target = await createRun(ctx, { ...seed, templateId: template.id }, { role: "generic" });
+      const action = {
+        client_action_id: randomUUID(), type: "checklist.item_answer", local_created_at: new Date().toISOString(),
+        payload: { run_id: source.id, component_id: "collection-odometer", value: 58_421 },
+      };
+      const otherForm = {
+        ...action, payload: { run_id: target.id, component_id: template.components[0]!.id, value: 58_424 },
+      };
+      const send = (entry: typeof action, userId: string) =>
+        syncMobileChecklistActions({ ...actor, userId }, { actions: [entry] }, async () => service);
+
+      assert.equal((await send(action, seed.userId)).accepted.length, 1);
+      assert.equal((await send(otherForm, second.id)).accepted.length, 1);
+      const before = await ctx.repo.getRun(seed.tenantId, target.id);
+      resetMobileChecklistSyncRuntimeForTests();
+
+      const result = await send(otherForm, seed.userId);
+      assert.equal(result.already_applied.length, 0);
+      assert.equal(result.conflicts[0]?.error?.reason, "checklist_collection_action_conflict");
+      assert.deepEqual(await ctx.repo.getRun(seed.tenantId, target.id), before);
+      assert.equal(before?.answers[0]?.value, 58_424);
+      assert.equal((await send(otherForm, second.id)).already_applied.length, 1);
     } finally {
       await teardown(ctx, seed.tenantId);
     }

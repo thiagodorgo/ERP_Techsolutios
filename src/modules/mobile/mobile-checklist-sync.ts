@@ -577,6 +577,8 @@ async function handleAnswer(
   );
 
   if (duplicate) {
+    // O metadado legado só guarda a chave. O recibo do ator pode reservá-la para outra vistoria.
+    await service.assertNoCollectionReceipt(actor, action.client_action_id);
     return alreadyAppliedResult(action, details);
   }
 

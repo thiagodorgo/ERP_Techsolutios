@@ -975,6 +975,23 @@ export class PrismaChecklistRepository implements ChecklistRepository {
     return rows[0] ? this.getRun(input.tenantId, rows[0].id) : null;
   }
 
+  private findCollectionReceipt(tenantId: string, userId: string, actionId: string) {
+    const { mobileActionReceipt } = this.client as unknown as PrismaTypes.TransactionClient;
+    return mobileActionReceipt.findFirst({
+      where: {
+        tenant_id: tenantId,
+        client_action_id: collectionReceiptKey(userId, actionId),
+        actor_user_id: userId,
+        action_type: "checklist.collection",
+      },
+      select: { result_ref: true },
+    });
+  }
+
+  async hasCollectionReceipt(tenantId: string, userId: string, actionId: string): Promise<boolean> {
+    return (await this.findCollectionReceipt(tenantId, userId, actionId)) !== null;
+  }
+
   async updateRun(data: UpdateRunData): Promise<RepositoryRunDetails | null> {
     // A linha da vistoria também protege a primeira resposta, quando ainda não há linha do componente.
     // A versão de cada componente é conferida após adquirir a trava, antes de qualquer escrita do PATCH.
@@ -1003,9 +1020,7 @@ export class PrismaChecklistRepository implements ChecklistRepository {
         skipDuplicates: true,
       })).count;
       if (!claimed) {
-        const saved = await receipts.findFirst({
-          where: { ...key, actor_user_id: receipt.userId, action_type: "checklist.collection" },
-        });
+        const saved = await this.findCollectionReceipt(data.tenantId, receipt.userId, receipt.actionId);
         if (receipt.checkOnly) {
           if (saved) throw collectionActionConflictError();
         } else {
@@ -1712,6 +1727,10 @@ export class RlsPrismaChecklistRepository implements ChecklistRepository {
     return this.withTenant(tenantId, (repository) =>
       repository.listRunsByRelatedEntity(tenantId, relatedEntityType, relatedEntityId),
     );
+  }
+
+  hasCollectionReceipt(tenantId: string, userId: string, actionId: string): Promise<boolean> {
+    return this.withTenant(tenantId, (repository) => repository.hasCollectionReceipt(tenantId, userId, actionId));
   }
 
   updateRun(data: UpdateRunData): Promise<RepositoryRunDetails | null> {

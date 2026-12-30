@@ -449,6 +449,7 @@ export interface ChecklistRepository {
     relatedEntityType: string,
     relatedEntityId: string,
   ): Promise<readonly ChecklistRun[]>;
+  hasCollectionReceipt(tenantId: string, userId: string, actionId: string): Promise<boolean>;
   updateRun(data: UpdateRunData): Promise<RepositoryRunDetails | null>;
   completeRun(
     tenantId: string,
@@ -883,6 +884,10 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
       current = successor;
     }
     return current ? this.buildRunDetails(current) : null;
+  }
+
+  async hasCollectionReceipt(tenantId: string, userId: string, actionId: string): Promise<boolean> {
+    return this.collectionReceipts.has(JSON.stringify([tenantId, collectionReceiptKey(userId, actionId)]));
   }
 
   async updateRun(data: UpdateRunData): Promise<RepositoryRunDetails | null> {

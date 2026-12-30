@@ -80,6 +80,49 @@ test("T-07: CHECK, trigger, função e grants globais da justificativa", { skip:
   }
 });
 
+test("J1-1A · o CHECK de instrumentos aceita todas as fases de coleta do servidor", { skip: !connection }, async () => {
+  const db = new Client({ connectionString: connection });
+  await db.connect();
+  try {
+    await db.query("BEGIN");
+    await db.query("SET LOCAL search_path = pg_catalog");
+    await db.query(`
+      CREATE TEMP TABLE expected_collection_instruments (
+        role text,
+        execution_template_type text,
+        collection_odometer_km integer,
+        collection_fuel_level text,
+        collection_odometer_action_id text,
+        collection_fuel_action_id text,
+        CONSTRAINT expected_collection_instruments_chk CHECK (
+          (collection_odometer_km IS NULL AND collection_fuel_level IS NULL
+            AND collection_odometer_action_id IS NULL AND collection_fuel_action_id IS NULL)
+          OR COALESCE(
+            role = 'collection'
+            OR ((role IS NULL OR role = 'generic') AND execution_template_type = 'towing_collection'),
+            FALSE
+          )
+        )
+      )
+    `);
+    const { rows } = await db.query<{ name: string; definition: string; valid: boolean }>(`
+      SELECT conname AS name, pg_get_constraintdef(oid) AS definition, convalidated AS valid
+      FROM pg_constraint
+      WHERE (conrelid = 'public.checklist_runs'::regclass AND conname = 'checklist_runs_collection_instruments_role_check')
+        OR (conrelid = 'pg_temp.expected_collection_instruments'::regclass AND conname = 'expected_collection_instruments_chk')
+      ORDER BY conname
+    `);
+    assert.deepEqual(rows.map(({ name, valid }) => [name, valid]), [
+      ["checklist_runs_collection_instruments_role_check", true],
+      ["expected_collection_instruments_chk", true],
+    ]);
+    assert.equal(normalize(rows[0]!.definition), normalize(rows[1]!.definition));
+  } finally {
+    await db.query("ROLLBACK");
+    await db.end();
+  }
+});
+
 test("T-07 · CA-07: só retira a nova chave dos papéis locais e a segunda execução é neutra", { skip: !connection }, async () => {
   const original = await readFile(new URL(
     "../prisma/migrations/20270111040000_checklist_collection_web/migration.sql", import.meta.url,
