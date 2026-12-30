@@ -828,6 +828,33 @@ for (const [name, Page, path] of [["Entradas e saídas", ProcessMovementsPage, "
   });
 }
 
+test("M09-06 Entradas e saídas: mostra o prestador da última página quando há mais de 2.000", async () => {
+  const total = 2001;
+  const page = await mount(ProcessMovementsPage, {
+    permissions: ["reports:read", "suppliers:read"],
+    extra: (path, _method, url) => {
+      if (path !== "/suppliers") return undefined;
+      const offset = Number(url.searchParams.get("offset"));
+      const limit = Number(url.searchParams.get("limit"));
+      const items = Array.from({ length: Math.max(0, Math.min(total - offset, limit)) }, (_, index) => ({
+        id: uuid(offset + index + 1),
+        name: "Prestador " + String(offset + index + 1).padStart(4, "0"),
+        isActive: true,
+      }));
+      return json({ items, pagination: { offset, limit, total } });
+    },
+  });
+  try {
+    await page.click("Filtrar");
+    const options = page.options("Prestador");
+    assert.equal(options.length, total + 1);
+    assert.equal(options.at(-1), "Prestador 2001");
+    assert.equal(page.calls.filter((call) => call.url.pathname === "/suppliers").at(-1)?.url.searchParams.get("offset"), "2000");
+  } finally {
+    await page.unmount();
+  }
+});
+
 test("M09-06 Entradas e saídas: o cabeçalho do impresso espera o nome do prestador escolhido", async () => {
   const names = held();
   const page = await mount(ProcessMovementsPage, { permissions: ["reports:read", "reports:export", "suppliers:read"], path: `/?prestador=${SUP}`, extra: (path) => (path === "/suppliers" ? names.response : undefined) });

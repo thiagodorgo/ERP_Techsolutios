@@ -28,7 +28,6 @@ export type RemovalPartyOptions = {
 type Lists = Pick<RemovalPartyOptions, "suppliers" | "towDrivers" | "credentials">;
 const NO_LISTS: Lists = { suppliers: [], towDrivers: [], credentials: [] };
 const PAGE = 100;
-const MAX_PAGES = 20;
 
 /** O cadastro inteiro, de 100 em 100: uma lista cortada esconderia um prestador que existe. */
 async function readAll<T>(
@@ -38,10 +37,13 @@ async function readAll<T>(
   options: ApiReadOptions,
 ): Promise<T[]> {
   const items: T[] = [];
-  for (let page = 0; page < MAX_PAGES; page += 1) {
+  let total = Number.POSITIVE_INFINITY;
+  while (items.length < total) {
     const data = adapt(await apiRequest<unknown>(`${path}?limit=${PAGE}&offset=${items.length}`, { ...context, ...options }));
+    if (data.items.length === 0) break;
+    // A contagem inicial limita a leitura mesmo se entrarem cadastros durante a paginação.
+    total = Math.min(total, data.pagination.total);
     items.push(...data.items);
-    if (data.items.length === 0 || items.length >= data.pagination.total) break;
   }
   return items;
 }
