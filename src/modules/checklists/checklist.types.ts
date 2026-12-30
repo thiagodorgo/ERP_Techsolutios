@@ -123,6 +123,10 @@ export type ChecklistRun = {
   // d15colsrv (F1) — tipo do MODELO congelado no ato da criação da execução. Evidência de classificação da
   // vistoria LEGADA (role = NULL). Não é exposto no DTO enxuto (allowlist de ausência como `role`).
   readonly executionTemplateType?: ChecklistType;
+  readonly collectionOdometerKm?: number | null;
+  readonly collectionFuelLevel?: import("./collection-instruments.js").CollectionFuelLevel | null;
+  readonly collectionOdometerActionId?: string;
+  readonly collectionFuelActionId?: string;
   // d15colsrv (F1) — justificativa da vistoria de coleta/entrega feita pela web. Uma por vistoria/versão,
   // imutável uma vez gravada. Autor/hora do servidor.
   readonly collectionJustification?: string;

@@ -43,6 +43,7 @@ import type {
   ChecklistTemplateComponent,
 } from "./checklist.types.js";
 import { ChecklistError, isCollectionExceptionRun } from "./checklist.types.js";
+import { collectionInstrument, isCollectionInspection, isSupplementalInstrument, parseSupplementalInstrument } from "./collection-instruments.js";
 import {
   assertChecklistRunFieldWritable,
   assertChecklistRunMutable,
@@ -957,7 +958,12 @@ export class ChecklistService {
     if (!run.collectionJustification && !run.reopenedFromRunId) throw collectionJustificationRequired();
   }
 
-  async updateRun(actor: ActorContext, runId: string, input: UpdateChecklistRunInput): Promise<RepositoryRunDetails> {
+  async updateRun(
+    actor: ActorContext,
+    runId: string,
+    input: UpdateChecklistRunInput,
+    mobileActionId?: string,
+  ): Promise<RepositoryRunDetails> {
     // CHECKLIST P1 PR-03 (D-CHK-P1-RUN-LIFECYCLE) — a vistoria concluída é a prova do estado do veículo:
     // nenhuma escrita passa. Corrigir = reabrir (nova versão). O repositório repete a trava (defesa em
     // profundidade); aqui ela vale para QUALQUER repositório, inclusive os de teste.
@@ -974,19 +980,26 @@ export class ChecklistService {
     const activeRelease = stampsRecipient
       ? (await this.assertCurrentYardExit(actor, existing))?.activeRelease
       : undefined;
-    const answers = input.answers.map((answer) => {
+    let collectionInstruments: ReturnType<typeof parseSupplementalInstrument> | undefined;
+    const answers = input.answers.flatMap((answer) => {
       const component = template?.components.find((item) => item.id === answer.componentId);
+      if (!component && template && mobileActionId && isSupplementalInstrument(answer.componentId) &&
+          isCollectionInspection(existing.run) &&
+          !template.components.some((item) => collectionInstrument(item) === answer.componentId)) {
+        collectionInstruments = { ...collectionInstruments, ...parseSupplementalInstrument(answer.componentId, answer.value, mobileActionId) };
+        return [];
+      }
       if (!component) {
         throw new ChecklistError(404, "CHECKLIST_COMPONENT_NOT_FOUND", "checklist_component_not_found", "Checklist component not found.");
       }
       assertChecklistSignatureAnswer(component, answer.value);
       if (activeRelease && parseChecklistSignatureAnswer(answer.value)?.role === "responsible") {
-        return {
+        return [{
           ...answer,
           metadata: bindToCurrentRecipient(answer.metadata, activeRelease),
-        };
+        }];
       }
-      return answer;
+      return [answer];
     });
 
     const run = await this.repository.updateRun({
@@ -994,6 +1007,7 @@ export class ChecklistService {
       runId,
       status: input.status,
       answers,
+      collectionInstruments,
     });
 
     if (!run) {

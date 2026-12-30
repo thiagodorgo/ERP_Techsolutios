@@ -123,6 +123,9 @@ export type CreateRunData = CreateChecklistRunInput & {
 };
 
 export type UpdateRunData = {
+  readonly collectionInstruments?: Partial<Pick<ChecklistRun,
+    "collectionOdometerKm" | "collectionFuelLevel" | "collectionOdometerActionId" | "collectionFuelActionId"
+  >>;
   readonly tenantId: string;
   readonly runId: string;
   readonly status?: ChecklistRunStatus;
@@ -775,6 +778,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
     const updated: ChecklistRun = {
       ...existing,
       status: data.status ?? existing.status,
+      ...data.collectionInstruments,
       updatedAt: now,
     };
 
@@ -898,6 +902,9 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
       // B-SAN3-14 (R-A3) — a versão reaberta é a MESMA vistoria (coleta ou entrega): herda a fase da anterior.
       // Sem isso, a entrega reaberta voltava sem fase e o app a leria como coleta.
       role: previous.role,
+      executionTemplateType: previous.executionTemplateType,
+      collectionOdometerKm: previous.collectionOdometerKm,
+      collectionFuelLevel: previous.collectionFuelLevel,
       status: "in_progress",
       startedBy: data.actorUserId,
       startedAt: now,

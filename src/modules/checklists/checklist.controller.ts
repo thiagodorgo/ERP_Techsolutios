@@ -1,3 +1,4 @@
+import { readCollectionInstruments } from "./collection-instruments.js";
 import type { ChecklistApplicabilityRule } from "./applicability/checklist-applicability.types.js";
 import type { Request } from "express";
 
@@ -9,6 +10,7 @@ import {
   toChecklistMarkerDto,
   toChecklistRunAnswerDto,
   toChecklistRunDetailDto,
+  toChecklistRunAnswersDto,
   toChecklistRunDto,
   toChecklistTemplateComponentDto,
   toChecklistTemplateDetailDto,
@@ -371,10 +373,12 @@ export class ChecklistController {
   async compareChecklistRun(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const comparison = await service.getComparison(actor, readRouteParam(request.params.runId));
+    const collectionInstruments = readCollectionInstruments(comparison.run, comparison.template?.components ?? [], comparison.answers);
 
     return {
       data: {
         ...comparison,
+        ...(collectionInstruments ? { collectionInstruments } : {}),
         run: toChecklistRunDetailDto(comparison.run),
         template: comparison.template ? toChecklistTemplateDto(comparison.template) : null,
         answers: comparison.answers.map(toChecklistRunAnswerDto),
@@ -437,7 +441,7 @@ function toRunDetailsDto(details: {
 }) {
   return {
     run: toChecklistRunDto(details.run),
-    answers: details.answers.map(toChecklistRunAnswerDto),
+    answers: toChecklistRunAnswersDto(details.run, details.answers),
     attachments: details.attachments.map(toChecklistAttachmentDto),
     markers: details.markers.map(toChecklistMarkerDto),
     acknowledgements: details.acknowledgements.map(toChecklistAcknowledgementDto),

@@ -1606,6 +1606,10 @@ model ChecklistRun {
   // da vistoria LEGADA (a que nasceu antes de existir fase, `role = NULL`): sem backfill, NULL em toda run
   // anterior a esta fatia (D-007 — não fabricar fase retroativa). Fase gravada (`role`) prevalece sobre o tipo.
   execution_template_type String?
+  collection_odometer_km Int?
+  collection_fuel_level String?
+  collection_odometer_action_id String?
+  collection_fuel_action_id String?
   // d15colsrv (F1) — justificativa da vistoria de coleta/entrega feita pela WEB (por que não foi feita no
   // local). Os três campos andam juntos (CHECK tudo-nulo ou tudo-preenchido) e, uma vez gravados, são imutáveis
   // (trigger). Autor vem do ator autenticado, hora do servidor/banco — nunca do DTO de escrita.

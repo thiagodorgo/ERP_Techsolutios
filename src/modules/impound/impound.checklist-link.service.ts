@@ -1,4 +1,6 @@
 import { suggestEntryInspection } from "./impound.entry-suggestion.js";
+import { isCollectionInspection, readCollectionInstruments } from "../checklists/collection-instruments.js";
+import { ChecklistError } from "../checklists/checklist.types.js";
 import { env } from "../../config/env.js";
 import { withTenantRls } from "../../database/rls.js";
 import {
@@ -582,24 +584,48 @@ export class ImpoundChecklistLinkService {
   async listChecklistRuns(actor: ImpoundActorContext, processId: string): Promise<readonly ChecklistRunSummary[]> {
     const validProcessId = parseRequiredUuid(processId, "processId");
     await this.assertYardProcessIsReachable(actor, validProcessId);
-    return this.repository.listChecklistRunsForProcess(actor.tenantId, validProcessId);
+    const runs = await this.repository.listChecklistRunsForProcess(actor.tenantId, validProcessId);
+    return Promise.all(runs.map(async (run) => {
+      if (!isCollectionInspection(run)) return run;
+      const comparison = await this.readVisibleCollection(actor, run.id);
+      return comparison ? { ...run, collectionInstruments: comparison.instruments } : run;
+    }));
+  }
+
+  private async readVisibleCollection(actor: ImpoundActorContext, runId: string) {
+    const checklists = await this.resolveChecklistService();
+    try {
+      const comparison = await checklists.getComparison(actor, runId);
+      const instruments = readCollectionInstruments(comparison.run, comparison.template?.components ?? [], comparison.answers);
+      return instruments ? { run: comparison.run, instruments } : undefined;
+    } catch (error) {
+      if (error instanceof ChecklistError && error.statusCode === 404) return undefined;
+      throw error;
+    }
   }
 
   async getEntryInspectionSuggestion(actor: ImpoundActorContext, processId: string) {
     const validProcessId = parseRequiredUuid(processId, "processId");
     await this.assertYardProcessIsReachable(actor, validProcessId);
     const linked = await this.repository.listChecklistRunsForProcess(actor.tenantId, validProcessId);
-    const root = linked.find((run) => run.role === "custody_yard");
-    const currentId = root?.currentRunId ?? root?.id;
-    if (!currentId) return null;
+    const yard = linked.find((run) => run.role === "custody_yard");
+    const yardId = yard?.currentRunId ?? yard?.id;
+    if (!yardId && !linked.some(isCollectionInspection)) return null;
     const checklists = await this.resolveChecklistService();
-    const details = await checklists.getRun(actor, currentId);
-    if (details.run.status !== "completed" && details.run.status !== "completed_with_divergence") return null;
-    const entry = await this.toComparisonRun(actor, details);
+    const currentYard = yardId ? await checklists.getRun(actor, yardId) : undefined;
+    const yardRun = isCompletedInspection(currentYard?.run.status) ? currentYard : undefined;
+    const entry = await this.toComparisonRun(actor, yardRun);
+    const fields = suggestEntryInspection(entry?.components ?? []);
+    const collection = fields.hodometro === null ? linked.find(isCollectionInspection) : undefined;
+    const reading = collection ? await this.readVisibleCollection(actor, collection.currentRunId ?? collection.id) : undefined;
+    const collectionKm = isCompletedInspection(reading?.run.status) ? reading?.instruments.odometerKm : null;
+    const origin = yardRun?.run ?? (collectionKm != null ? reading?.run : undefined);
+    if (!origin) return null;
+
     return {
-      fields: suggestEntryInspection(entry?.components ?? []),
-      completedAt: details.run.completedAt?.toISOString() ?? null,
-      completedBy: details.run.completedBy ?? null,
+      fields: collectionKm == null ? fields : { ...fields, hodometro: String(collectionKm), hodometroOrigem: "coleta" as const },
+      completedAt: origin.completedAt?.toISOString() ?? null,
+      completedBy: origin.completedBy ?? null,
     };
   }
 
@@ -747,6 +773,10 @@ export class ImpoundChecklistLinkService {
       })),
     };
   }
+}
+
+function isCompletedInspection(status: string | undefined): boolean {
+  return status === "completed" || status === "completed_with_divergence";
 }
 
 // Criado no primeiro uso: o repositório e este serviço se importam em ciclo, e a classe pode ainda não existir na carga.

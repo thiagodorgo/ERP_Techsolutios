@@ -987,6 +987,24 @@ export class PrismaChecklistRepository implements ChecklistRepository {
       }
     }
 
+    if (data.collectionInstruments) {
+      const instruments = data.collectionInstruments;
+      const result = await this.client.checklistRun.updateMany({
+        where: { tenant_id: data.tenantId, id: data.runId, status: "in_progress" },
+        data: {
+          collection_odometer_km: instruments.collectionOdometerKm,
+          collection_fuel_level: instruments.collectionFuelLevel,
+          collection_odometer_action_id: instruments.collectionOdometerActionId,
+          collection_fuel_action_id: instruments.collectionFuelActionId,
+        },
+      });
+      if (!result.count) {
+        const current = await this.getRun(data.tenantId, data.runId);
+        if (current) assertChecklistRunFieldWritable(current.run);
+        return null;
+      }
+    }
+
     if (data.status) {
       await this.client.checklistRun.update({
         where: {
@@ -1152,6 +1170,8 @@ export class PrismaChecklistRepository implements ChecklistRepository {
         // uma execução antiga pela versão contemporânea do modelo). A justificativa NÃO é copiada: a correção
         // referencia a da anterior pela cadeia (`reopened_from_run_id`) e não pede um segundo (Emenda 1 Q4).
         execution_template_type: previous.run.executionTemplateType ?? null,
+        collection_odometer_km: previous.run.collectionOdometerKm ?? null,
+        collection_fuel_level: previous.run.collectionFuelLevel ?? null,
         status: "in_progress",
         started_by: data.actorUserId,
       },
@@ -1878,6 +1898,10 @@ function mapRunRecord(record: unknown): ChecklistRun {
     role?: ChecklistRunRole | null;
     // d15colsrv (F1) — idem: opcionais na forma (nem toda leitura seleciona). Ausente ⇒ `undefined`.
     execution_template_type?: ChecklistType | null;
+    collection_odometer_km?: number | null;
+    collection_fuel_level?: ChecklistRun["collectionFuelLevel"];
+    collection_odometer_action_id?: string | null;
+    collection_fuel_action_id?: string | null;
     collection_justification?: string | null;
     collection_justified_by?: string | null;
     collection_justified_at?: Date | null;
@@ -1902,6 +1926,10 @@ function mapRunRecord(record: unknown): ChecklistRun {
     reopenReason: value.reopen_reason ?? undefined,
     role: value.role ?? undefined,
     executionTemplateType: value.execution_template_type ?? undefined,
+    collectionOdometerKm: value.collection_odometer_km ?? undefined,
+    collectionFuelLevel: value.collection_fuel_level ?? undefined,
+    collectionOdometerActionId: value.collection_odometer_action_id ?? undefined,
+    collectionFuelActionId: value.collection_fuel_action_id ?? undefined,
     collectionJustification: value.collection_justification ?? undefined,
     collectionJustifiedBy: value.collection_justified_by ?? undefined,
     collectionJustifiedAt: value.collection_justified_at ?? undefined,

@@ -99,6 +99,39 @@ if (!connectionString) {
     }
   });
 
+  test("Leituras da coleta respeitam as restrições e a versão anterior", async () => {
+    const ctx = await bootstrap(connectionString);
+    const seed = await seedScenario(ctx);
+    try {
+      const run = await createRun(ctx, seed, { role: "collection" });
+      const generic = await createRun(ctx, seed, { role: "generic" });
+      const write = (runId: string, collectionInstruments: { collectionOdometerKm?: number | null; collectionFuelLevel?: "quarter" }) =>
+        ctx.repo.updateRun({ tenantId: seed.tenantId, runId, answers: [], collectionInstruments });
+      await assert.rejects(() => write(generic.id, { collectionOdometerKm: 10 }));
+      await assert.rejects(() => write(run.id, { collectionOdometerKm: -1 }));
+      await assert.rejects(() => rawExecute(ctx, seed.tenantId,
+        "UPDATE checklist_runs SET collection_fuel_level = $1 WHERE tenant_id = $2::uuid AND id = $3::uuid",
+        ["12 litros", seed.tenantId, run.id]));
+      assert.equal((await ctx.repo.getRun(seed.tenantId, run.id))?.run.collectionOdometerKm, undefined);
+      const saved = await write(run.id, { collectionOdometerKm: 58421, collectionFuelLevel: "quarter" });
+      assert.equal(saved?.run.collectionOdometerKm, 58421);
+      assert.equal(saved?.run.collectionFuelLevel, "quarter");
+      await ctx.repo.completeRun(seed.tenantId, run.id, seed.userId, "completed", { meterCompletion: false });
+      await assert.rejects(() => write(run.id, { collectionOdometerKm: 58422 }), { statusCode: 409 });
+      const reopened = await ctx.repo.reopenRun({
+        tenantId: seed.tenantId, runId: run.id, actorUserId: seed.userId, reason: "Conferir a quilometragem.",
+      });
+      assert.ok(reopened);
+      assert.equal(reopened.run.run.collectionOdometerKm, 58421);
+      assert.equal(reopened.run.run.collectionFuelLevel, "quarter");
+      await write(reopened.run.run.id, { collectionOdometerKm: null });
+      assert.equal((await ctx.repo.getRun(seed.tenantId, run.id))?.run.collectionOdometerKm, 58421);
+      assert.equal((await ctx.repo.getRun(seed.tenantId, reopened.run.run.id))?.run.collectionOdometerKm, undefined);
+    } finally {
+      await teardown(ctx, seed.tenantId);
+    }
+  });
+
   test("(2)(3) reabrir cria NOVA versão vinculada, copia o trabalho e a original fica intacta; 2ª reabertura é barrada", async () => {
     const ctx = await bootstrap(connectionString);
     const seed = await seedScenario(ctx);

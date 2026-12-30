@@ -1,7 +1,9 @@
+import { COLLECTION_ODOMETER, isSupplementalInstrument } from "../checklists/collection-instruments.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import { publicErrorMessage } from "../../infra/logging/public-error.js";
 import {
   toChecklistRunAnswerDto,
+  toChecklistRunAnswersDto,
   toChecklistRunDto,
 } from "../checklists/checklist.dto.js";
 import {
@@ -563,6 +565,14 @@ async function handleAnswer(
   const runId = await resolveRunId(service, actor, action);
   const details = await service.getRunForReplay(actor, runId);
   const componentId = parseRequiredString(readComponentId(action), "component_id");
+  if (canonicalType === "checklist.item_answer" && isSupplementalInstrument(componentId)) {
+    const scoped = await service.assertRunMutationScope(actor, runId);
+    const previousAction = componentId === COLLECTION_ODOMETER
+      ? scoped.run.collectionOdometerActionId : scoped.run.collectionFuelActionId;
+    if (previousAction === action.client_action_id) return alreadyAppliedResult(action, scoped);
+    const answer = buildAnswerPayload(action, componentId);
+    return acceptedResult(action, await service.updateRun(actor, runId, { answers: [answer] }, action.client_action_id));
+  }
 
   const duplicate = details.answers.find(
     (answer) =>
@@ -742,7 +752,7 @@ async function handleAttachmentAttach(
     server_run_id: runId,
     server_state: {
       run: toChecklistRunDto(details.run),
-      answers: details.answers.map(toChecklistRunAnswerDto),
+      answers: toChecklistRunAnswersDto(details.run, details.answers),
     },
     attachment: {
       local_att_id: localAttId,
@@ -891,7 +901,7 @@ function acceptedResult(
     server_run_id: details.run.id,
     server_state: {
       run: toChecklistRunDto(details.run),
-      answers: details.answers.map(toChecklistRunAnswerDto),
+      answers: toChecklistRunAnswersDto(details.run, details.answers),
     },
   };
 }
@@ -908,7 +918,7 @@ function alreadyAppliedResult(
     server_run_id: details.run.id,
     server_state: {
       run: toChecklistRunDto(details.run),
-      answers: details.answers.map(toChecklistRunAnswerDto),
+      answers: toChecklistRunAnswersDto(details.run, details.answers),
     },
   };
 }
