@@ -264,6 +264,9 @@ test("T-11 excecao do cargo: as quatro condicoes, uma a uma, com todo perfil do 
     assert.throws(editar([gestor], operador, { doAtor: [] }), recusa, "poder do ator não medido");
     assert.throws(editar([gestor], ["viewer", "perfil_inventado"]), recusa, "fora do catálogo");
     assert.throws(editar([gestor], ["Viewer"]), recusa, "fora da forma exata");
+    const doisPoderes = ["users.manage", "roles.manage"];
+    assert.throws(editar([gestor], ["viewer"], { doAlvo: doisPoderes }), recusa, "um poder em comum não basta");
+    assert.doesNotThrow(editar([gestor], ["viewer"], { doAlvo: doisPoderes, doAtor: doisPoderes }), "com os dois poderes a exceção se aplica");
     for (const poder of GESTAO_DE_ACESSO) {
       const doAlvo = [poder];
       assert.doesNotThrow(editar([gestor], ["viewer"], { doAlvo, doAtor: ["users.manage", poder] }), `${poder}: o gestor também tem`);

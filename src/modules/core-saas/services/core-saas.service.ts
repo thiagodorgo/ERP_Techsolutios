@@ -45,6 +45,7 @@ import {
   TENANT_ADMIN_ROLE,
   assertOrganizationViewTargetBelowActor,
   assertRoleAssignmentWithinHierarchy,
+  assertRoleSnapshot,
   assertSelfChangeAllowed,
   assertTargetBelowActor,
   assertTenantAdminAssignmentAllowed,
@@ -386,6 +387,8 @@ export class CoreSaasRegistry {
         throw lastTenantAdminError();
       }
     }
+
+    assertRoleSnapshot(input.expectedRoles, user.roles);
 
     const updatedUser: User = {
       ...user,

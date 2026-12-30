@@ -152,6 +152,8 @@ export type UpdateYardInput = {
   readonly yardId: string;
   // B-PATIO-FILIAL-OBRIGATORIA — a filial só troca, nunca sai: sem `null`.
   readonly branchId?: string;
+  // Só grava a filial se a origem ainda for a que o serviço autorizou.
+  readonly expectedBranchId?: string;
   // B-CADASTROS-COMPLETOS (F3) — mover pátio de grupo (só empresa inteira); sem `null` (grupo nunca sai).
   readonly yardGroupId?: string;
   readonly name?: string;

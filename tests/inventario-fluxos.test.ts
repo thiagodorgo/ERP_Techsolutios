@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import * as inv from "../scripts/inventario-fluxos.mjs";
 
@@ -272,4 +273,13 @@ test("matriz: lê '**verbo** → papéis' das notas, inclusive dois verbos em ne
   assert.deepEqual(m["foo:update"], ["tenant_admin"]);
   assert.deepEqual(m["bar:inspect"], ["manager"]);
   assert.deepEqual(m["bar:allocate"], ["manager"]);
+});
+
+
+test("Inventário carrega as dependências reais do catálogo e da navegação", async () => {
+  const arquivo = (relativo: string) => fileURLToPath(new URL(relativo, import.meta.url));
+  const catalogo = await inv.carregarCatalogo(arquivo("../src/modules/core-saas/permissions/catalog.ts"));
+  const menu = await inv.carregarRegistroMenu(arquivo("../src/modules/navigation/navigation.registry.ts"));
+  assert.ok(catalogo.porPapel.tenant_admin.includes("users.read"));
+  assert.ok(menu.length > 0);
 });

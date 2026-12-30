@@ -35,7 +35,6 @@ import { enrichRole, enrichRoles } from "../src/modules/users/useAccessProfiles"
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FRONT = path.resolve(HERE, "..");
 const PAGE_FILE = path.join(FRONT, "src/modules/users/pages/AccessProfilesPage.tsx");
-const TYPES_FILE = path.join(FRONT, "src/modules/users/access-profiles.types.ts");
 const HOOK_FILE = path.join(FRONT, "src/modules/users/useAccessProfiles.ts");
 const USERS_DIR = path.join(FRONT, "src/modules/users");
 
@@ -175,13 +174,13 @@ test("T-11 (A-2): o bloco clicável filtra, publica aria-pressed e o chip acima 
   assert.equal(toggleFilter("amplo", "amplo"), "todos");
 });
 
-test("T-12 (A-3): nenhum indicador promete contagem de pessoas e o filtro em-uso não existe", () => {
-  const html = visibleText(render());
-  assert.match(html, /Perfis no catálogo/);
-  assert.doesNotMatch(html, /Perfis em uso/);
-  assert.doesNotMatch(html, /quem tem cada um/);
-  for (const file of [PAGE_FILE, TYPES_FILE]) {
-    assert.doesNotMatch(readFileSync(file, "utf8"), /"em-uso"|"sem-ninguem"/, path.basename(file));
+test("T-12 (A-3): sem contagem do servidor a lista fica disponível e os filtros de uso somem", () => {
+  for (const filter of ["todos", "em-uso", "sem-ninguem"] as const) {
+    const markup = render({ filter });
+    const html = visibleText(markup);
+    assert.match(html, /Perfis no catálogo/);
+    assert.doesNotMatch(html, /Perfis em uso|Perfis sem ninguém|Usuários por perfil|quem tem cada um/);
+    assert.equal(rowCount(markup), VISIBLE.length, "um filtro antigo não esconde perfis sem contagem");
   }
 });
 
@@ -291,6 +290,22 @@ test("T-20 (A-11, A-12, A-13): limpar a busca não recarrega, o número de telas
   const html = render();
   const actions = html.slice(html.indexOf('class="pat-page-header__actions"'));
   assert.ok(html.includes('class="pat-page-header__actions"'), "o PageHeader recebe as ações");
-  assert.match(actions.slice(0, 900), /class="pat-header-search"/);
+  assert.doesNotMatch(actions.slice(0, 900), /class="pat-header-search"|type="search"/);
+  assert.match(readFileSync(PAGE_FILE, "utf8"), /searchParams\.get\("q"\)/);
   assert.match(actions.slice(0, 900), /Exportar/);
+});
+
+test("Perfis de acesso mostra as contagens recebidas e filtra os perfis", () => {
+  const roles = enrichRoles([
+    { role: "tenant_admin", permissions: ["users.manage"], userCount: 2 },
+    { role: "viewer", permissions: [], userCount: 0 },
+  ]);
+  const state = { kind: "data", roles, stale: false, lastUpdatedAt: null } as const;
+  const pane = visibleText(render({ state }));
+  assert.match(pane, /Perfis em uso/);
+  assert.match(pane, /Perfis sem ninguém/);
+  assert.match(pane, /Usuários por perfil/);
+  assert.equal(rowCount(render({ state, filter: "em-uso" })), 1);
+  assert.equal(rowCount(render({ state, filter: "sem-ninguem" })), 1);
+  assert.doesNotMatch(visibleText(render()), /Perfis em uso|Perfis sem ninguém|Usuários por perfil/);
 });

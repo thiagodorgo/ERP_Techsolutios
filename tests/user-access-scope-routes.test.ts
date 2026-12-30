@@ -66,6 +66,16 @@ test("T-018 rota de escopo: GET/PUT sob users.manage substitui linha-por-tipo; s
     const admin = headers("tenant_admin", tenantId, ator.id);
     const url = `${baseUrl}/api/v1/users/${usuario.id}/access-scope`;
 
+    const people = await fetch(`${baseUrl}/api/v1/users`, { headers: admin });
+    assert.equal(people.status, 200);
+    const { data: listed } = (await people.json()) as { data: { id: string; canAdjustScope?: boolean }[] };
+    assert.equal(listed.find(({ id }) => id === usuario.id)?.canAdjustScope, true, "a lista publica capacidade de editar alcance");
+
+    const consultation = await fetch(`${baseUrl}/api/v1/users`, { headers: headers("manager", tenantId, ator.id) });
+    assert.equal(consultation.status, 200);
+    const { data: visible } = (await consultation.json()) as { data: { id: string; canAdjustScope?: boolean }[] };
+    assert.equal(visible.find(({ id }) => id === usuario.id)?.canAdjustScope, false, "consulta sem permissão de editar alcance");
+
     // GET inicial: sem linhas gravadas → vazio (fail-closed; a RlsUserAccessScopeRepository de produção
     // aplica o fallback legado, mas a rota nova lê o store de escopo direto).
     const vazio = await fetch(url, { headers: admin });
@@ -78,7 +88,7 @@ test("T-018 rota de escopo: GET/PUT sob users.manage substitui linha-por-tipo; s
     const put1 = await fetch(url, {
       method: "PUT",
       headers: admin,
-      body: JSON.stringify({ scopes: [{ scope_type: "YARD", resource_id: yardId }, { scope_type: "TEAM", resource_id: teamId }] }),
+      body: JSON.stringify({ expected_scopes: [], scopes: [{ scope_type: "YARD", resource_id: yardId }, { scope_type: "TEAM", resource_id: teamId }] }),
     });
     assert.equal(put1.status, 200);
     const gravado = ((await put1.json()) as { data: { scopes: Array<{ scopeType: string; resourceId: string }> } }).data.scopes;
@@ -93,7 +103,7 @@ test("T-018 rota de escopo: GET/PUT sob users.manage substitui linha-por-tipo; s
     const put2 = await fetch(url, {
       method: "PUT",
       headers: admin,
-      body: JSON.stringify({ scopes: [{ scope_type: "ORGANIZATION" }] }),
+      body: JSON.stringify({ expected_scopes: gravado, scopes: [{ scope_type: "ORGANIZATION" }] }),
     });
     assert.equal(put2.status, 200);
     const organizacao = ((await put2.json()) as { data: { scopes: Array<{ scopeType: string; resourceId: string | null }> } }).data.scopes;
@@ -231,7 +241,7 @@ test("B-FIX-761 (T-033): PUT access-scope de outra organizacao da 404 e preserva
     const put = await fetch(url, {
       method: "PUT",
       headers: admin,
-      body: JSON.stringify({ scopes: [{ scope_type: "YARD", resource_id: yardId }] }),
+      body: JSON.stringify({ expected_scopes: [], scopes: [{ scope_type: "YARD", resource_id: yardId }] }),
     });
     assert.equal(put.status, 200);
 
@@ -255,3 +265,51 @@ test("B-FIX-761 (T-033): PUT access-scope de outra organizacao da 404 e preserva
     });
   });
 });
+test("J1-1 alcance desatualizado preserva os vínculos de pátio, filial e órgão", async () => {
+  await withConcurrentUserEditor(async ({ url, admin }) => {
+    const scopeUrl = url + "/access-scope";
+    const read = async () => (await (await fetch(scopeUrl, { headers: admin })).json()).data.scopes;
+    const snapshot = await read();
+    const additions = ["YARD", "BRANCH", "AUTHORITY"].map((scopeType) => ({ scopeType, resourceId: randomUUID() }));
+    const put = (body: object) => fetch(scopeUrl, { method: "PUT", headers: admin, body: JSON.stringify(body) });
+
+    assert.equal((await put({ expected_scopes: snapshot, scopes: additions })).status, 200);
+    const stale = await put({ expected_scopes: snapshot, scopes: [] });
+    assert.equal(stale.status, 409, `depois do segundo PUT, os vínculos são ${JSON.stringify(await read())}`);
+    assert.equal((await stale.json()).error.reason, "user_access_scope_stale");
+    assert.equal((await put({ scopes: [] })).status, 428);
+    assert.deepEqual(await read(), additions.slice().sort((a, b) => a.scopeType.localeCompare(b.scopeType)));
+  });
+});
+
+test("J1-1 perfis desatualizados preservam a alteração anterior e rejeitam todo o PATCH", async () => {
+  await withConcurrentUserEditor(async ({ url, admin }) => {
+    const read = async () => (await (await fetch(url, { headers: admin })).json()).data;
+    const snapshot = await read();
+    const patch = (body: object) => fetch(url, { method: "PATCH", headers: admin, body: JSON.stringify(body) });
+
+    assert.equal((await patch({ expected_roles: snapshot.roles, roles: ["operator", "field_technician"] })).status, 200);
+    const stale = await patch({ expected_roles: snapshot.roles, roles: ["operator"], name: "Nome do rascunho" });
+    assert.equal(stale.status, 409, `depois do segundo PATCH, os perfis são ${JSON.stringify((await read()).roles)}`);
+    assert.equal((await stale.json()).error.reason, "user_roles_stale");
+    assert.equal((await patch({ roles: ["operator"] })).status, 428);
+    const confirmed = await read();
+    assert.deepEqual(confirmed.roles.slice().sort(), ["field_technician", "operator"]);
+    assert.equal(confirmed.name, snapshot.name);
+  });
+});
+
+async function withConcurrentUserEditor(run: (context: { url: string; admin: Record<string, string> }) => Promise<void>) {
+  resetUserAccessScopeRuntimeForTests();
+  const registry = new CoreSaasRegistry(new InMemoryCoreSaasStore());
+  const { id: tenantId } = registry.createTenant({ name: "Organização de teste" });
+  const admin = registry.createUser({ tenantId, name: "Administrador", email: "editor@example.invalid", roles: ["tenant_admin"] });
+  const target = registry.createUser({ tenantId, name: "Pessoa editada", email: "pessoa@example.invalid", roles: ["operator"] });
+  await getMemoryUserAccessScopeStoreForTests().replace({
+    tenantId, userId: admin.id, actorUserId: admin.id, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
+  });
+  await withServerApp(createApp(new MemoryCoreSaasAdapter(registry)), (base) => run({
+    url: `${base}/api/v1/users/${target.id}`,
+    admin: headers("tenant_admin", tenantId, admin.id),
+  }));
+}

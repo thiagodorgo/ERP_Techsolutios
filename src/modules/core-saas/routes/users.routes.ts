@@ -182,6 +182,19 @@ export function createUsersRouter(
         () => new Set(manageableIds), // falha na leitura = botão não oferecido
       );
       const users = visible.map((user) => ({ ...user, manageable: manageableByReach(user) && !protectedGroupManagers.has(user.id) }));
+      const scopeCandidates = users
+        .filter((user) => user.manageable && (wholeCompany || !isSamePerson(user.id, actor.userId)))
+        .map(({ id }) => id);
+      const scopeEditors = actor.permissions.includes("users.manage") && scopeCandidates.length > 0
+        ? await (await createDefaultUserAccessScopeStore()).scopeEditors({
+          tenantId: actor.tenantId, actorUserId: actor.userId, actorRoles: actor.roles, targetIds: scopeCandidates,
+        }).catch(() => new Set<string>())
+        : new Set<string>();
+      const secondFactorReaders = actor.permissions.includes("users.manage") ? new Set(scopeCandidates) : new Set<string>();
+      const secondFactorIds = secondFactorReaders.size > 0
+        ? await service.listUsersWithSecondFactor(actor.tenantId, [...secondFactorReaders]).catch(() => undefined)
+        : undefined;
+      const secondFactorEnabled = secondFactorIds === undefined ? undefined : new Set(secondFactorIds);
       const visibleIds = new Set(users.map((user) => user.id));
       const pendingInvitationIds = new Set(await service.listPendingInvitationUserIds(actor.tenantId));
       // B-USUARIO-CONVITE-EMAIL F5/Q6 (D-DONO-2712-CONVITE-VENCIDO-NA-LISTA) — vencido sem senha própria, em lote
@@ -207,10 +220,23 @@ export function createUsersRouter(
       response.status(200).json({
         data: users.map((user) => ({
           ...user,
+          canAdjustScope: scopeEditors.has(user.id),
+          ...(secondFactorEnabled && secondFactorReaders.has(user.id)
+            ? { secondFactorConfigured: secondFactorEnabled.has(user.id) }
+            : {}),
           invitationPending: user.status === "active" && pendingInvitationIds.has(user.id),
           invitationExpired: user.status === "active" && expiredInvitationIds.has(user.id),
         })),
-        viewer: { wholeCompany, assignableRoles: assignableRolesFor(actor.roles) },
+        viewer: {
+          wholeCompany,
+          assignableRoles: assignableRolesFor(actor.roles),
+          ...(!wholeCompany && actor.permissions.includes("users.manage") ? { assignableScopeIds: {
+            YARD: [...reach.actorScope.yardIds],
+            BRANCH: [...reach.actorScope.branchIds],
+            TEAM: [...reach.actorScope.teamIds],
+            AUTHORITY: [...reach.actorScope.authorityIds],
+          } } : {}),
+        },
         ...(publicLegacyAccounts ? { legacyAccounts: publicLegacyAccounts } : {}),
       });
     }),
@@ -328,7 +354,10 @@ export function createUsersRouter(
         // Tenant comes from the authenticated claim; any tenant in the body is ignored.
         tenantId: actor.tenantId,
         ...(typeof body.name === "string" ? { name: readString(body.name) } : {}),
-        ...("roles" in body ? { roles: readStringArray(body.roles) } : {}),
+        ...("roles" in body ? {
+          roles: readStringArray(body.roles),
+          expectedRoles: parseExpectedUserRoles(body.expected_roles),
+        } : {}),
         ...("status" in body ? { status: body.status as UserStatus } : {}),
       };
 
@@ -501,7 +530,11 @@ export function createUsersRouter(
       if (!canManageUserTarget(reach.actorScope, reach.targetScope, reach.sameUser)) {
         throw new CoreSaasError(403, "FORBIDDEN", "target_not_manageable", "The target user is outside the actor's access scope.");
       }
-      const scopes = parseUserAccessScopesPayload((request.body ?? {}) as Record<string, unknown>);
+      const body = (request.body ?? {}) as Record<string, unknown>;
+      const scopes = parseUserAccessScopesPayload(body);
+      const expectedScopes = body.expected_scopes === undefined
+        ? null
+        : parseUserAccessScopesPayload({ scopes: body.expected_scopes });
       const store = await createDefaultUserAccessScopeStore();
       // Manter o que a pessoa já tem não é dar. Aqui é só antecipação: a troca refaz a conta sob a trava.
       const held = (await store.listByUserForTenant(userId, actor.tenantId)).map(toUserAccessScopeEntry);
@@ -510,7 +543,7 @@ export function createUsersRouter(
       }
       const rows = await store.replace({
         tenantId: actor.tenantId, userId, actor: actor.authenticatedActor,
-        actorUserId: actor.userId, actorRoles: actor.roles, scopes,
+        actorUserId: actor.userId, actorRoles: actor.roles, scopes, expectedScopes,
       });
       response.status(200).json({
         data: { userId, scopes: rows.map(toUserAccessScopeEntry) },
@@ -556,4 +589,12 @@ export function createUsersRouter(
   );
 
   return router;
+}
+
+function parseExpectedUserRoles(value: unknown): readonly string[] | null {
+  if (value === undefined) return null;
+  if (!Array.isArray(value) || !value.every((role): role is string => typeof role === "string")) {
+    throw new CoreSaasError(400, "BAD_REQUEST", "user_roles_snapshot_invalid", "The roles snapshot must be an array of role keys.");
+  }
+  return value;
 }

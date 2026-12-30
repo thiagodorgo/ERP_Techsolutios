@@ -448,7 +448,7 @@ if (!connectionString) {
     const patch = await requestJson(h.baseUrl, `/api/v1/users/${org.userId}`, {
       method: "PATCH",
       headers: admin.headers,
-      body: { roles: ["operator"] },
+      body: { roles: ["operator"], expected_roles: ["operator", "auditor"] },
     });
 
     assert.equal(patch.status, 200, `a troca de papéis: ${JSON.stringify(patch.body).slice(0, 200)}`);
@@ -481,7 +481,7 @@ if (!connectionString) {
     const patch = await requestJson(h.baseUrl, `/api/v1/users/${org.userId}`, {
       method: "PATCH",
       headers: admin.headers,
-      body: { name: "Nome novo T19b", roles: ["auditor", "operator"] },
+      body: { name: "Nome novo T19b", roles: ["auditor", "operator"], expected_roles: ["operator", "auditor"] },
     });
 
     assert.equal(patch.status, 200, `renomear: ${JSON.stringify(patch.body).slice(0, 200)}`);

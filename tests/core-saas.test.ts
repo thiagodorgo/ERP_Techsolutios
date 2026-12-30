@@ -1119,7 +1119,7 @@ test("PATCH /users/:id atualiza papeis e registra auditoria user.updated", async
       {
         method: "PATCH",
         headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
-        body: { roles: ["manager"] },
+        body: { roles: ["manager"], expected_roles: seed.viewerA.roles },
       },
     );
 
@@ -1266,7 +1266,7 @@ test("PATCH /users/:id ignora tenantId do body", async () => {
       {
         method: "PATCH",
         headers: authHeaders(seed.tenantA, seed.adminA, "tenant_admin"),
-        body: { tenantId: seed.tenantB.id, roles: ["manager"] },
+        body: { tenantId: seed.tenantB.id, roles: ["manager"], expected_roles: seed.viewerA.roles },
       },
     );
 

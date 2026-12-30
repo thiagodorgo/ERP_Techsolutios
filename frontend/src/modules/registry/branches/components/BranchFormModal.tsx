@@ -1,12 +1,12 @@
 import type { ChangeEvent, CSSProperties, FormEvent } from "react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { CepAddressFields } from "../../../../components/patterns";
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { SECTOR_PARENT_MESSAGE, TERM_TEMPLATE_OPTIONS, TERM_TEMPLATE_REFUSED_MESSAGE, getBranchKindLabel, branchMissingFields, isBranchActive, maskCnpjInput, validateBranch } from "../branches.adapter";
-import { createBranch, removeBranchLogo, updateBranch, uploadBranchLogo } from "../branches.service";
-import type { BranchCreatePayload, BranchField, BranchItem, BranchKind, BranchesApiContext, TermTemplate } from "../branches.types";
+import { createBranch, getBranch, removeBranchLogo, updateBranch, uploadBranchLogo } from "../branches.service";
+import type { BranchCreatePayload, BranchField, BranchItem, BranchKind, BranchesApiContext, BranchUpdatePayload, TermTemplate } from "../branches.types";
 import { BranchLogoPreview } from "./BranchLogoPreview";
 
 const FIELD_ID: Record<string, string> = {
@@ -25,13 +25,13 @@ const SECTOR_PARENT_REASONS = new Set(["sector_parent_required", "invalid_parent
 
 const gridStyle: CSSProperties = {
   display: "grid",
-  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+  gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
   gap: "var(--space-12)",
 };
 
 const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-const sectionStyle: CSSProperties = { gridColumn: "1 / -1", fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--text-secondary)", textTransform: "uppercase", letterSpacing: ".04em", marginTop: "var(--space-8)" };
+const sectionStyle: CSSProperties = { gridColumn: "1 / -1", fontSize: "var(--text-sm)", fontWeight: 600, color: "var(--text-secondary)", marginTop: "var(--space-8)" };
 // B-LEG-M12-11b — seção "Marca" (t3-05/t3-06): caixa do logo + prévia estática de onde ele aparece.
 const notaStyle: CSSProperties = { margin: "2px 0 8px", fontSize: "var(--text-xs)", color: "var(--text-secondary)" };
 const logoBoxStyle: CSSProperties = { ...fullWidth, display: "flex", gap: "var(--space-12)", alignItems: "flex-start" };
@@ -74,12 +74,14 @@ export function BranchFormModal({
   onSaved,
   onLogoChanged,
   initialKind,
+  canCreateFilial = true,
   parentOptions = [],
   parentName,
 }: {
   readonly branch: BranchItem | null;
   /** F3 — tipo já escolhido ao abrir a criação (a página em Setores abre em Setor). */
   readonly initialKind?: BranchKind;
+  readonly canCreateFilial?: boolean;
   /** F3 — filiais ATIVAS que podem ser a mãe do setor. */
   readonly parentOptions?: readonly BranchItem[];
   /** F3 — nome da filial-mãe, na edição do setor (a mãe não muda por aqui). */
@@ -92,6 +94,8 @@ export function BranchFormModal({
 }) {
   const isEdit = Boolean(branch);
   const [kind, setKind] = useState<BranchKind>(branch?.kind ?? initialKind ?? "FILIAL");
+  const [section, setSection] = useState("Cadastro");
+  const [savedUnconfirmed, setSavedUnconfirmed] = useState(false);
   const [parentBranchId, setParentBranchId] = useState("");
   const isSector = kind === "SETOR";
   const [name, setName] = useState(branch?.name ?? "");
@@ -124,6 +128,14 @@ export function BranchFormModal({
   const [logoBusy, setLogoBusy] = useState(false);
   const [logoError, setLogoError] = useState<string | null>(null);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const firstInvalid = useRef<BranchField | null>(null);
+
+  useEffect(() => {
+    if (firstInvalid.current) {
+      focusField(firstInvalid.current);
+      firstInvalid.current = null;
+    }
+  }, [fieldErrors, section]);
 
   function companyFields() {
     return {
@@ -210,6 +222,7 @@ export function BranchFormModal({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (saving || savedUnconfirmed) return;
     setServerError(null);
 
     const payload = buildPayload();
@@ -221,7 +234,9 @@ export function BranchFormModal({
     );
     if (errors.length > 0) {
       setFieldErrors(Object.fromEntries(errors.map((error) => [error.field, error.message])) as Partial<Record<BranchField, string>>);
-      focusField(errors[0].field);
+      const first = errors[0].field;
+      firstInvalid.current = first;
+      setSection(first === "postalCode" ? "Endereço e contatos" : "Cadastro");
       return;
     }
     setFieldErrors({});
@@ -229,28 +244,51 @@ export function BranchFormModal({
     setSaving(true);
     try {
       if (isEdit && branch) {
-        const updated = await updateBranch(context, branch.id, {
-          name: payload.name,
-          status: isActive ? "active" : "inactive",
-          ...(isSector ? {} : companyFields()),
+        const status = isActive ? "active" : "inactive";
+        const companyPatch = Object.fromEntries(
+          Object.entries(companyFields()).filter(([key, value]) => {
+            const original = branch[key as keyof ReturnType<typeof companyFields>];
+            return value !== (original?.trim() || null);
+          }),
+        );
+        const patch: BranchUpdatePayload = {
+          ...(payload.name !== branch.name.trim() ? { name: payload.name } : {}),
+          ...(status !== branch.status ? { status } : {}),
+          ...(isSector ? {} : companyPatch),
           ...changedTermTemplate(),
-        });
-        onSaved(updated ?? undefined);
+        };
+        if (Object.keys(patch).length === 0) {
+          onSaved(branch);
+          return;
+        }
+        await updateBranch(context, branch.id, patch);
+        try {
+          const confirmed = await getBranch(context, branch.id);
+          if (!confirmed) throw new Error("Missing updated branch");
+          onSaved(confirmed);
+        } catch {
+          setSavedUnconfirmed(true);
+          setServerError("As alterações foram salvas. Não foi possível conferir o cadastro atualizado.");
+        }
       } else {
         const created = await createBranch(context, payload);
         onSaved(created ?? undefined);
       }
     } catch (error) {
       if (error instanceof ApiError && error.status === 422 && SECTOR_PARENT_REASONS.has(error.reason ?? "")) {
+        firstInvalid.current = "parentBranchId";
         setFieldErrors({ parentBranchId: SECTOR_PARENT_MESSAGE });
-        focusField("parentBranchId");
+        setSection("Cadastro");
       } else if (error instanceof ApiError && error.reason === "invalid_term_template") {
+        firstInvalid.current = "termTemplate";
         setFieldErrors({ termTemplate: TERM_TEMPLATE_REFUSED_MESSAGE });
-        focusField("termTemplate");
+        setSection("Cadastro");
       } else if (error instanceof ApiError && error.status === 409) {
         setServerError("Já existe uma filial com este código nesta organização. Informe outro código.");
       } else {
-        setServerError(error instanceof Error ? error.message : "Não foi possível salvar a filial.");
+        setServerError(error instanceof ApiError && error.status === 403
+          ? "Seu perfil não pode salvar este cadastro."
+          : "Não foi possível salvar o cadastro. Tente novamente.");
       }
     } finally {
       setSaving(false);
@@ -271,11 +309,21 @@ export function BranchFormModal({
           </Alert>
         ) : null}
 
-        <div style={gridStyle}>
+        {!isSector ? (
+          <div className="pat-os-tabs" role="group" aria-label="Seções do cadastro">
+            {["Cadastro", "Endereço e contatos", "Marca"].map((label) => (
+              <button key={label} type="button" className={`pat-os-tab${section === label ? " pat-os-tab--active" : ""}`}
+                aria-pressed={section === label} onClick={() => setSection(label)}>
+                {label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        <div style={isSector || section === "Cadastro" ? gridStyle : { display: "none" }}>
           {!isEdit ? (
             <div style={fullWidth}>
-              <Select label="Tipo" value={kind} onChange={(event) => setKind(event.target.value as BranchKind)}>
-                {CREATE_KINDS.map((option) => (
+              <Select label="Tipo" value={kind} onChange={(event) => { setKind(event.target.value as BranchKind); setSection("Cadastro"); }}>
+                {CREATE_KINDS.filter((option) => option !== "FILIAL" || canCreateFilial).map((option) => (
                   <option key={option} value={option}>
                     {getBranchKindLabel(option)}
                   </option>
@@ -323,10 +371,10 @@ export function BranchFormModal({
               )}
             </div>
           ) : null}
-          <div style={fullWidth}>
+          <div>
             <Field id={FIELD_ID.name} label="Nome" required value={name} onChange={setName} error={fieldErrors.name} maxLength={160} autoComplete="off" helper={isSector ? "Ex.: Guincho" : "Ex.: São Paulo — Zona Sul"} />
           </div>
-          <div style={fullWidth}>
+          <div>
             <Field
               id={FIELD_ID.code}
               label="Código"
@@ -349,8 +397,7 @@ export function BranchFormModal({
 
           {!isSector ? (
             <>
-          <span style={sectionStyle}>Dados cadastrais</span>
-          <div style={fullWidth}>
+          <div>
             <Field
               id={FIELD_ID.cnpj}
               label="CNPJ"
@@ -400,6 +447,17 @@ export function BranchFormModal({
             ) : null}
           </div>
 
+            </>
+          ) : null}
+          {isEdit ? (
+            <div style={fullWidth}>
+              <Checkbox label={isSector ? "Setor ativo" : "Filial ativa"} checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
+            </div>
+          ) : null}
+        </div>
+
+        {!isSector ? (
+          <div style={section === "Endereço e contatos" ? gridStyle : { display: "none" }}>
           <span style={sectionStyle}>Endereço</span>
           <div style={fullWidth}>
             <CepAddressFields
@@ -434,6 +492,10 @@ export function BranchFormModal({
           <Field label="E-mail do contador" value={accountantEmail} onChange={setAccountantEmail} maxLength={254} autoComplete="off" />
           <Field label="Telefone do contador" value={accountantPhone} onChange={setAccountantPhone} maxLength={30} autoComplete="off" />
 
+          </div>
+        ) : null}
+        {!isSector ? (
+          <div style={section === "Marca" ? gridStyle : { display: "none" }}>
           <span style={sectionStyle}>Marca</span>
           <div style={logoBoxStyle}>
             {branch && logoAttachmentId ? (
@@ -491,21 +553,14 @@ export function BranchFormModal({
             </div>
           </div>
 
-            </>
-          ) : null}
-
-          {isEdit ? (
-            <div style={fullWidth}>
-              <Checkbox label={isSector ? "Setor ativo" : "Filial ativa"} checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
-            </div>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
 
         <footer style={footerStyle} className="exit-process-footer">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>
-          <Button type="submit" disabled={saving}>
+          <Button type="submit" disabled={saving || savedUnconfirmed}>
             {saving ? "Salvando…" : isEdit ? "Salvar alterações" : isSector ? "Criar setor" : "Criar filial"}
           </Button>
         </footer>
@@ -547,20 +602,19 @@ function Field({
         value={value}
         maxLength={maxLength}
         autoComplete={autoComplete}
-        helper={helper}
         placeholder={placeholder}
         required={required}
         disabled={disabled}
         aria-required={required || undefined}
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? `${id}-error` : undefined}
+        aria-describedby={id ? (error ? `${id}-error` : helper ? `${id}-help` : undefined) : undefined}
         onChange={(event) => onChange(event.target.value)}
       />
       {error ? (
         <small className="form-error" id={`${id}-error`}>
           {error}
         </small>
-      ) : null}
+      ) : helper ? <small id={id ? `${id}-help` : undefined} style={notaStyle}>{helper}</small> : null}
     </div>
   );
 }
