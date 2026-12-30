@@ -109,7 +109,7 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
     });
     const seedAttachment = async (
       entityType: string,
-      entityId = randomUUID(),
+      entityId: string = randomUUID(),
       metadata: Record<string, string> = {},
     ) => {
       const storageKey = randomUUID();
