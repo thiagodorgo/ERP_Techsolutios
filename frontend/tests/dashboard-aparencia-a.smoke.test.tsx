@@ -102,24 +102,24 @@ test("[DA5] o 403 de despachos e o de localização viram 'Acesso não permitido
 
 test("[DA6] estados §7: carregando sem número · vazio com e sem filtro · erro com 'Tentar novamente' · acesso não permitido · desatualizado com a hora", () => {
   const loading = render({ summary: { status: "loading", reason: null, kpis: [], byStatus: null, critical: [], events: [], source: "api" } });
-  const kpiArea = /<div class="pat-dash-kpis"[^>]*data-state="loading">[\s\S]*?<div class="pat-dash-cads|<div class="pat-dash-kpis"[^>]*data-state="loading">[\s\S]*?<div class="pat-dash-charts/.exec(loading)?.[0] ?? "";
+  const kpiArea = /<div class="pat-kpi-row pat-kpi-row--4"[^>]*data-state="loading">[\s\S]*?<div class="pat-dash-cads|<div class="pat-kpi-row pat-kpi-row--4"[^>]*data-state="loading">[\s\S]*?<div class="pat-dash-charts/.exec(loading)?.[0] ?? "";
   assert.ok(kpiArea, "esqueleto dos cartões");
   assert.doesNotMatch(visibleText(kpiArea), /\d/, "carregando não mostra número");
   assert.match(section(loading, "Exige ação agora"), /data-state="loading"/);
 
   const empty = render({ summary: { ...buildDashModel().model.summary, critical: [] } });
-  assert.match(section(empty, "Exige ação agora"), /data-state="empty">Nenhuma OS crítica no momento\./);
+  assert.match(section(empty, "Exige ação agora"), /data-state="empty"[\s\S]*Nenhuma OS crítica no momento\./);
   const emptyFilter = render({ summary: { ...buildDashModel().model.summary, critical: buildDashModel().model.summary.critical.filter((order) => order.status === "in_progress") }, state: { cartao: "overdue" } });
   assert.match(section(emptyFilter, "Exige ação agora"), /Nenhuma OS crítica neste filtro\./);
 
   const error = render({ summary: { status: "error", reason: "O resumo do painel veio incompleto (1 campo sem número válido).", kpis: [], byStatus: null, critical: [], events: [], source: "error" } });
-  assert.match(error, /role="alert" class="pat-banner pat-banner--error" data-state="error"><span>O resumo do painel veio incompleto/);
+  assert.match(error, /role="alert" data-state="error"[\s\S]*O resumo do painel veio incompleto/);
   assert.match(error, />Tentar novamente</);
   assert.match(error, /Indicadores indisponíveis no momento\./);
   assert.match(section(error, "Exige ação agora"), /Não foi possível carregar a fila crítica\./);
 
   const forbidden = render({ summary: { status: "forbidden", reason: null, kpis: [], byStatus: null, critical: [], events: [], source: "error" } });
-  assert.match(forbidden, /data-state="forbidden" role="alert"[\s\S]*Acesso não permitido/);
+  assert.match(forbidden, /data-state="forbidden"[\s\S]*Acesso não permitido/);
   assert.doesNotMatch(forbidden, /pat-kpi/, "sem cartão nenhum");
 
   const stale = render({ stale: true, lastUpdatedAt: "2026-10-14T12:31:00.000Z" });

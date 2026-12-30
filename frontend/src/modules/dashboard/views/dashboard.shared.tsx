@@ -262,7 +262,7 @@ export function DashStatusStrip({ model }: { readonly model: DashboardViewModel 
 /** "Acesso não permitido" DENTRO de um bloco (403 de uma fonte secundária). */
 export function BlockForbidden({ children }: { readonly children: ReactNode }) {
   return (
-    <StatePanel embedded tone="forbidden" title="Acesso não permitido" detail={children} />
+    <StatePanel embedded tone="forbidden" title="Acesso não permitido." detail={children} />
   );
 }
 
@@ -322,14 +322,14 @@ export function DashKpiGrid({ model, footer }: { readonly model: DashboardViewMo
   const { summary } = model;
   if (summary.status === "loading") {
     return (
-      <div className="pat-dash-kpis" aria-live="polite" data-state="loading">
-        {kpiSkeleton(5)}
+      <div className="pat-kpi-row pat-kpi-row--4" aria-live="polite" data-state="loading">
+        {kpiSkeleton(4)}
       </div>
     );
   }
   if (failed(summary.status)) {
     return (
-      <div className="pat-dash-kpis">
+      <div className="pat-kpi-row pat-kpi-row--4">
         <div className="pat-card pat-dash-empty" style={{ gridColumn: "1 / -1" }}>
           Indicadores indisponíveis no momento.
         </div>
@@ -337,9 +337,11 @@ export function DashKpiGrid({ model, footer }: { readonly model: DashboardViewMo
     );
   }
   const cards = dashboardKpiCards(summary.kpis);
+  const completed = cards.find((card) => card.key === "completed");
   return (
-    <div className="pat-dash-kpis" aria-live="polite">
-      {cards.map((card) => {
+    <>
+    <div className="pat-kpi-row pat-kpi-row--4" aria-live="polite">
+      {cards.filter((card) => card.key !== "completed").map((card) => {
         const extra = footer?.(card.key);
         const node = (
           <KpiStatCard
@@ -367,6 +369,8 @@ export function DashKpiGrid({ model, footer }: { readonly model: DashboardViewMo
         );
       })}
     </div>
+    {completed ? <div className="pat-ab-detail-actions"><div className="apardash-kpi-spark"><button type="button" className="pat-btn" aria-pressed={model.state.cartao === completed.key} aria-label={`${completed.kpi.label}: ${completed.kpi.value} — ver detalhes`} title={completed.kpi.delta} onClick={() => model.onState(toggleCard(model, completed.key))}>{completed.kpi.label}: {completed.kpi.value}</button>{footer?.(completed.key)}</div></div> : null}
+    </>
   );
 }
 

@@ -125,3 +125,12 @@ test("[DB8] linguagem (§3, §11): nada técnico no texto visível", () => {
   assert.doesNotMatch(text, /\b(tenant|scope|rbac|permission|role|token|undefined|null|NaN)\b/i);
   assert.doesNotMatch(text, /wo-\d|\/api\//);
 });
+
+
+test("gondasb: até quatro indicadores no topo e conclusão ainda alcançável", () => {
+  const html = render();
+  assert.equal((html.match(/class="pat-kpi pat-kpi--clickable"/g) ?? []).length, 4);
+  const completed = buildDashModel({}, GESTOR).model.summary.kpis.find((kpi) => kpi.id === "completed")!;
+  assert.ok(completed);
+  assert.ok(html.includes(`aria-label="${completed.label}: ${completed.value} — ver detalhes"`), "o recorte de conclusão continua alcançável");
+});
