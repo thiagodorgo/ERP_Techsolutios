@@ -259,7 +259,7 @@ test("T-cruzado — integralDue == balance do getStatement no mesmo instante", a
   const impound = getMemoryImpoundRepositoryForTests();
   const t0 = new Date(Date.now() - 3_600_000);
   const profileId = "0d130300-0000-4000-8000-000000000c0f";
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId,
     serviceOrderId: "0d130300-0000-4000-8000-000000000c0e",
     profileId,

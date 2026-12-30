@@ -134,7 +134,7 @@ async function open(entry: Date, input: OpenInput = {}, service?: ChargeService)
   resetTariffRuntimeForTests();
   const w = new World(service ?? fixedService());
   const impound = getMemoryImpoundRepositoryForTests();
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId: w.tenantId, serviceOrderId: randomUUID(), profileId: w.profileId, originAuthority: "Autoridade solicitante",
     unidentifiedReason: "Aguardando vistoria de recepção", completedAt: entry, actorId: undefined,
   });

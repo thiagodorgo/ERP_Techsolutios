@@ -5,6 +5,8 @@ import type { FinancialAccountRef } from "../financial-entries/financial-entry.r
 import { applyTitlePaymentInUnit } from "../financial-entries/financial-entry.service.js";
 import { FinancialEntryError } from "../financial-entries/financial-entry.types.js";
 import { periodClosedError } from "../financial-titles/financial-title.repository.js";
+import { assertOpeningRequirements } from "../impound/impound.preentry.js";
+import { ImpoundError } from "../impound/impound.types.js";
 import {
   allocateOnlineIngress, onlineDate,
 } from "../impound-payments/impound-payment.online-money.js";
@@ -96,8 +98,16 @@ export async function postSettlementMoneyInUnit(
     processId,
     [...new Set(selection.lines.map((line) => line.charge.serviceCatalogId).filter((id): id is string => Boolean(id)))],
   );
-  // Pagador: snapshot ativo PAYER ?? snapshot ativo OWNER ?? nome congelado no processo (proprietário ?? condutor
-  // ?? placa ?? "Responsável não identificado"). O documento acompanha EXATAMENTE a pessoa escolhida.
+  const ownerName = sources.ownerName?.trim() || process.ownerName?.trim();
+  if (input.origin === "counter") {
+    try {
+      assertOpeningRequirements({ ...sources.process, ownerName });
+    } catch (error) {
+      if (!(error instanceof ImpoundError) || error.reason !== "creation_requirement_missing") throw error;
+      throw new ChargeError(409, "CHARGE_RECEIPT_IDENTITY_INCOMPLETE", "receipt_identity_incomplete",
+        "Complete o nome do proprietário, a placa, o modelo e a cor antes de receber.");
+    }
+  }
   const payer = resolveReceiptPayer(sources, process);
   const partyName = payer.name;
   const settlementId = randomUUID();
@@ -216,6 +226,7 @@ export async function postSettlementMoneyInUnit(
     issuedAt: issuedAt.toISOString(),
     letterhead,
     payer,
+    ...(input.origin === "counter" && ownerName ? { ownerName } : {}),
     entry: formatEntryInTimezone(sources.process.enteredAt, sources.yardTimezone ?? accrual.timezone ?? BUSINESS_TIMEZONE),
     call: {
       origin: sources.process.originAuthority,

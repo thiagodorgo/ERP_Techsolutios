@@ -2060,7 +2060,7 @@ export async function loadSettlementReceiptSourcesInTx(
   const branch = yard?.branch_id ? await new PrismaBranchRepository(tx).findById(tenantId, yard.branch_id) : undefined;
   const parties = new PrismaProcessPartyRoleRepository(tx);
   const payerRole = (await parties.findActiveByRole(tenantId, processId, "PAYER"))[0];
-  const ownerRole = payerRole ? undefined : (await parties.findActiveByRole(tenantId, processId, "OWNER"))[0];
+  const ownerRole = (await parties.findActiveByRole(tenantId, processId, "OWNER"))[0];
   const chosen = payerRole ?? ownerRole;
   const catalogs = catalogIds.length
     ? await tx.serviceCatalog.findMany({
@@ -2103,6 +2103,7 @@ export async function loadSettlementReceiptSourcesInTx(
           cnpj: branch.cnpj,
         }
       : null,
+    ...(ownerRole ? { ownerName: ownerRole.snapshot.displayName } : {}),
     payer: chosen ? { role: chosen.role === "PAYER" ? "PAYER" : "OWNER", snapshot: chosen.snapshot } : null,
     catalogQuantityCaps: Object.fromEntries(
       catalogs.map((catalog) => [catalog.id, catalog.quantity_cap === null ? null : catalog.quantity_cap.toString()]),

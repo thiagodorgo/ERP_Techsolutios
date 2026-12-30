@@ -172,8 +172,8 @@ async function seedCustodyProcess(tenantId: string, profileId: string, opts: { e
   const custodyHash = "a".repeat(64);
   const custodyPrev = "b".repeat(64);
   const [process] = await admin.$queryRaw<Array<{ id: string }>>`
-    INSERT INTO impound_processes (tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at, custody_seq_head, custody_hash_head)
-    VALUES (${tenantId}::uuid, ${profileId}::uuid, 'Autoridade', true, 'Placa adulterada', 'ACTIVE_CUSTODY', ${opts.enteredAt ?? null}, NULL, 1, ${custodyHash})
+    INSERT INTO impound_processes (owner_name, vehicle_plate, vehicle_model, vehicle_color, tenant_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, frozen_at, custody_seq_head, custody_hash_head)
+    VALUES ('Pessoa proprietária', 'ABC1D23', 'Modelo sintético', 'Prata', ${tenantId}::uuid, ${profileId}::uuid, 'Autoridade', true, 'Placa adulterada', 'ACTIVE_CUSTODY', ${opts.enteredAt ?? null}, NULL, 1, ${custodyHash})
     RETURNING id`;
   await admin.$executeRaw`
     INSERT INTO custody_events (tenant_id, process_id, seq, type, payload, occurred_at, prev_hash, hash)
@@ -260,8 +260,8 @@ async function seedApprovedReleaseWithFiscal(tenantId: string): Promise<{ revoke
     VALUES (${tenantId}::uuid, ${`WO-${suffix}`}, 'Remocao', 'completed', now(), ${catalog.id}::uuid)
     RETURNING id`;
   const [process] = await admin.$queryRaw<Array<{ id: string }>>`
-    INSERT INTO impound_processes (tenant_id, profile_id, service_order_id, origin_authority, vehicle_plate, vehicle_unidentified, unidentified_reason, status, entered_at, custody_seq_head, custody_hash_head)
-    VALUES (${tenantId}::uuid, ${profileId}::uuid, ${workOrder.id}::uuid, 'Autoridade solicitante', ${`PLA-${suffix}`}, false, NULL, 'RELEASE_IN_PROGRESS', now(), 1, ${"b".repeat(64)})
+    INSERT INTO impound_processes (owner_name, vehicle_model, vehicle_color, tenant_id, profile_id, service_order_id, origin_authority, vehicle_plate, vehicle_unidentified, unidentified_reason, status, entered_at, custody_seq_head, custody_hash_head)
+    VALUES ('Pessoa proprietária', 'Modelo sintético', 'Prata', ${tenantId}::uuid, ${profileId}::uuid, ${workOrder.id}::uuid, 'Autoridade solicitante', ${`PLA-${suffix}`}, false, NULL, 'RELEASE_IN_PROGRESS', now(), 1, ${"b".repeat(64)})
     RETURNING id`;
   await admin.$executeRaw`
     INSERT INTO custody_events (tenant_id, process_id, seq, type, payload, occurred_at, prev_hash, hash)

@@ -57,7 +57,7 @@ test("T-21–26 · GET da ficha fiscal concilia a guia e usa a fonte fiscal", as
 
   async function seed(withNote: string, withoutNote: string, complete: boolean) {
     const profileId = randomUUID();
-    const process = await impound.openFromRemovalAtomic({
+    const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
       tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade",
       unidentifiedReason: "Vistoria", completedAt: new Date(), actorId: undefined,
     });

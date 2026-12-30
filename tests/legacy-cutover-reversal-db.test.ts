@@ -166,9 +166,9 @@ async function seedCustody(admin: PrismaClient) {
   // O gatilho do processo carimba o regime do perfil, como no ingresso em custódia.
   const [process] = await admin.$queryRaw<Array<{ id: string }>>`
     INSERT INTO impound_processes
-      (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason,
+      (owner_name, vehicle_plate, vehicle_model, vehicle_color, tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason,
        status, entered_at, custody_seq_head, custody_hash_head)
-    VALUES (${tenantId}::uuid, ${profile.id}::uuid, ${yard.id}::uuid, 'Autoridade', true, 'Veículo sintético',
+    VALUES ('Pessoa proprietária', 'ABC1D23', 'Modelo sintético', 'Prata', ${tenantId}::uuid, ${profile.id}::uuid, ${yard.id}::uuid, 'Autoridade', true, 'Veículo sintético',
             'ACTIVE_CUSTODY', ${enteredAt}, 1, ${hash})
     RETURNING id
   `;

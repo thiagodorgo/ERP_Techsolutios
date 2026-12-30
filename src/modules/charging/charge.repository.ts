@@ -1787,7 +1787,7 @@ async function loadMemoryReceiptSources(
   const { getMemoryProcessPartyRoleRepositoryForTests } = await import("../parties/process-party.service.js");
   const roles = getMemoryProcessPartyRoleRepositoryForTests();
   const payerRole = (await roles.findActiveByRole(tenantId, processId, "PAYER"))[0];
-  const ownerRole = payerRole ? undefined : (await roles.findActiveByRole(tenantId, processId, "OWNER"))[0];
+  const ownerRole = (await roles.findActiveByRole(tenantId, processId, "OWNER"))[0];
   const chosen = payerRole ?? ownerRole;
   return {
     process: {
@@ -1820,6 +1820,7 @@ async function loadMemoryReceiptSources(
           cnpj: branch.cnpj,
         }
       : null,
+    ...(ownerRole ? { ownerName: ownerRole.snapshot.displayName } : {}),
     payer: chosen ? { role: chosen.role === "PAYER" ? "PAYER" : "OWNER", snapshot: chosen.snapshot } : null,
     catalogQuantityCaps: {},
   };

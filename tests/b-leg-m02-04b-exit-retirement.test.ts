@@ -693,7 +693,7 @@ async function createReleaseScenario(): Promise<ReleaseScenario> {
   const profileId = randomUUID();
   const dailyServiceCatalogId = randomUUID();
   const t0 = new Date(Date.now() - 3_600_000);
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId,
     serviceOrderId: randomUUID(),
     profileId,

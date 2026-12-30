@@ -16,8 +16,8 @@ import {
   getMemoryFinancialAccountRepositoryForTests,
   resetFinancialAccountRuntimeForTests,
 } from "../src/modules/financial-accounts/financial-account.service.js";
-import { resetFinancialEntryRuntimeForTests } from "../src/modules/financial-entries/financial-entry.service.js";
-import { resetFinancialTitleRuntimeForTests } from "../src/modules/financial-titles/financial-title.service.js";
+import { getMemoryFinancialEntryRepositoryForTests, resetFinancialEntryRuntimeForTests } from "../src/modules/financial-entries/financial-entry.service.js";
+import { getMemoryFinancialTitleRepositoryForTests, resetFinancialTitleRuntimeForTests } from "../src/modules/financial-titles/financial-title.service.js";
 import { resetFinancialUowRuntimeForTests } from "../src/modules/financial-uow/index.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import { placeProcessInTenantYard, setTenantYardAccountIfEmpty } from "./helpers/grv-patio-conta-fixture.js";
@@ -35,7 +35,14 @@ function resetAll(): void {
   resetFinancialUowRuntimeForTests();
 }
 
-async function openProcess(tenantId: string): Promise<string> {
+const COMPLETE_IDENTITY = {
+  ownerName: "Pessoa proprietária",
+  vehiclePlate: "ABC1D23",
+  vehicleModel: "Modelo sintético",
+  vehicleColor: "Prata",
+};
+
+async function openProcess(tenantId: string, vehicle: { ownerName?: string; vehiclePlate?: string; vehicleModel?: string; vehicleColor?: string } = COMPLETE_IDENTITY): Promise<string> {
   const impound = getMemoryImpoundRepositoryForTests();
   const occurredAt = new Date(Date.now() - 3_600_000);
   const profileId = randomUUID();
@@ -47,6 +54,7 @@ async function openProcess(tenantId: string): Promise<string> {
     unidentifiedReason: "Aguardando vistoria de recepção",
     completedAt: occurredAt,
     actorId: undefined,
+    ...vehicle,
   });
   await impound.applyTransition({
     tenantId,
@@ -83,6 +91,49 @@ async function seedAccount(tenantId: string): Promise<string> {
   await setTenantYardAccountIfEmpty(tenantId, account.id); // GRV-PI CA-05: só arranjo
   return account.id;
 }
+
+test("T-RECIBO-IDENTIDADE: o balcão não recebe quando falta dado obrigatório do recibo", async () => {
+  const complete = COMPLETE_IDENTITY;
+  for (const field of ["ownerName", "vehiclePlate", "vehicleModel", "vehicleColor"] as const) {
+    resetAll();
+    const tenantId = randomUUID();
+    const who = actor(tenantId);
+    const processId = await openProcess(tenantId, { ...complete, [field]: undefined });
+    const service = createMemoryChargeService();
+    const accountId = await seedAccount(tenantId);
+    const { charge } = await service.submitManual(who, processId, {
+      kind: "ADDITIONAL", description: "Serviço", unit_amount: "150.00",
+    }, false);
+
+    const payment = {
+      account_id: accountId, payment_method: "cash", amount: "150.00", client_action_id: randomUUID(),
+    };
+    await assert.rejects(
+      service.settle(who, processId, payment),
+      { statusCode: 409, reason: "receipt_identity_incomplete" },
+      field,
+    );
+    const unchanged = await getMemoryChargeRepositoryForTests().listCharges({ tenantId, processId });
+    assert.deepEqual(unchanged.map((item) => [item.id, item.settledAt]), [[charge.id, undefined]], field);
+    const entries = await getMemoryFinancialEntryRepositoryForTests().list({ tenantId, includeDeleted: false, limit: 100, offset: 0 });
+    assert.deepEqual(entries.items, [], field);
+    const titles = await getMemoryFinancialTitleRepositoryForTests().list({ tenantId, includeDeleted: false, limit: 100, offset: 0 });
+    assert.deepEqual(titles.items, [], field);
+
+    await getMemoryImpoundRepositoryForTests().updateProcess({
+      tenantId, processId, [field]: complete[field], updatedBy: who.userId,
+      event: { type: "ADJUSTMENT", payload: { fields: [field], reason: "metadata_corrected" }, occurredAt: new Date(), actorId: who.userId },
+    });
+    const paid = await service.settle(who, processId, payment);
+    assert.equal(paid.kind, "settlement");
+    assert.equal(paid.receipt.partyName, complete.ownerName);
+    assert.equal(paid.receipt.version, 2);
+    assert.equal(paid.receipt.ownerName, complete.ownerName);
+    assert.equal(paid.receipt.vehicle.plate, complete.vehiclePlate);
+    assert.equal(paid.receipt.vehicle.model, complete.vehicleModel);
+    assert.equal(paid.receipt.vehicle.color, complete.vehicleColor);
+  }
+});
 
 test("T-10: reimpressão do recibo lê o snapshot e não recalcula após reajuste", async () => {
   resetAll();

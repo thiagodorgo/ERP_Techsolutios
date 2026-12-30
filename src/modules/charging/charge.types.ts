@@ -613,6 +613,7 @@ export type ManualSettlementReceiptV2 = Omit<ManualSettlementReceiptV1, "version
   readonly lines: readonly ManualSettlementReceiptLineV2[];
   readonly letterhead: ManualSettlementReceiptLetterhead;
   readonly payer: ManualSettlementReceiptPayer;
+  readonly ownerName?: string;
   readonly entry: { readonly date: string | null; readonly time: string | null; readonly timezone: string };
   /** Só quando a entrada foi corrigida depois da saída: o recibo mostra a data nova com as diárias da antiga. */
   readonly entryNotice?: string;
@@ -651,6 +652,7 @@ export type SettlementReceiptSources = {
   readonly yardTimezone: string | null;
   /** Filial do pátio do processo; null = sem pátio ou pátio sem filial. */
   readonly branch: ManualSettlementReceiptLetterhead | null;
+  readonly ownerName?: string;
   readonly payer: { readonly role: "PAYER" | "OWNER"; readonly snapshot: { readonly displayName: string; readonly documentType: string; readonly documentKey?: string } } | null;
   /** Limite de quantidade do catálogo por service_catalog_id (null = sem limite configurado). */
   readonly catalogQuantityCaps: Readonly<Record<string, string | null>>;

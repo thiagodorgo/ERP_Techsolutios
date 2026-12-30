@@ -273,6 +273,7 @@ function toManualSettlementReceiptV2Dto(receipt: ManualSettlementReceiptV2) {
     accountId: receipt.accountId,
     currency: receipt.currency,
     partyName: receipt.payer.name, // 20 (legado)
+    ...(receipt.ownerName ? { ownerName: receipt.ownerName } : {}),
     payer: {
       name: receipt.payer.name, // 20
       documentType: receipt.payer.documentType,

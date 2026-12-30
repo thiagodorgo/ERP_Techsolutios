@@ -197,6 +197,9 @@ if (!connectionString) {
       VALUES (${tenant_id}::uuid, 'PERSON', 'Quem Retira', 'NONE', 'PROVISIONAL') RETURNING id`;
 
     const process = await admin.impoundProcess.create({ data: {
+      owner_name: "Pessoa proprietária",
+      vehicle_model: "Modelo sintético",
+      vehicle_color: "Prata",
       tenant_id, profile_id: profile.id, yard_id: yard.id, vehicle_type_id: vehicleType.id, origin_authority: "Autoridade",
       vehicle_plate: `G${tag.slice(0, 6).toUpperCase()}`, status: "ACTIVE_CUSTODY", entered_at: new Date(Date.now() - 2 * 3_600_000),
       regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 10, regime_notice_edict_day: 30, regime_auction_eligible_day: 60,

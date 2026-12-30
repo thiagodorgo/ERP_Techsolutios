@@ -392,6 +392,7 @@ export type SettlementReceipt = {
   readonly paymentMethod: string;
   readonly issuedAt: string | null;
   readonly payerName: string;
+  readonly ownerName?: string;
   readonly payerDocumentType: string | null;
   readonly payerDocument: string | null;
   readonly note: string | null;

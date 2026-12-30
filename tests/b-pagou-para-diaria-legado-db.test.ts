@@ -87,6 +87,8 @@ if (!url) {
 
   async function seed(org: Org = own, { paidOn = "2026-06-14", key = randomUUID(), importedAt }: Seed = {}): Promise<string> {
     const process = await admin.impoundProcess.create({ data: {
+      owner_name: "Pessoa proprietária",
+      vehicle_color: "Prata",
       tenant_id: org.tenantId, profile_id: org.profileId, yard_id: org.yardId, origin_authority: "Autoridade",
       vehicle_plate: randomUUID().slice(0, 7).toUpperCase(), vehicle_brand: "Marca", vehicle_model: "Modelo", status: "ACTIVE_CUSTODY", entered_at: ENTRY,
       regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 10, regime_notice_edict_day: 30, regime_auction_eligible_day: 60,

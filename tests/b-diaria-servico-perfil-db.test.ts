@@ -337,6 +337,7 @@ test("varredura e liberação juntas lançam cada dia uma vez", { timeout: 30_00
     tenant_id: tenantId, name: "Convênio", scope: "PUBLIC_AGREEMENT", daily_service_catalog_id: original,
   } });
   const process = await h.admin.impoundProcess.create({ data: {
+    owner_name: "Pessoa proprietária",
     tenant_id: tenantId, yard_id: yard.id, profile_id: profile.id, status: "ACTIVE_CUSTODY",
     origin_authority: "Autoridade de teste", entered_at: enteredAt, vehicle_plate: "VAR1A23",
     vehicle_brand: "Marca", vehicle_model: "Automóvel", vehicle_color: "Prata",
@@ -413,6 +414,7 @@ async function dbSettlementFixture(priced: boolean, overdueDays = 3) {
     release_requirements: [], daily_service_catalog_id: daily,
   } });
   const process = await h.admin.impoundProcess.create({ data: {
+    owner_name: "Pessoa proprietária",
     tenant_id: tenantId, yard_id: yard.id, profile_id: profile.id, status: "ACTIVE_CUSTODY",
     origin_authority: "Autoridade de teste", entered_at: enteredAt,
     vehicle_plate: "QUI1A23", vehicle_brand: "Marca", vehicle_model: "Modelo", vehicle_color: "Prata",

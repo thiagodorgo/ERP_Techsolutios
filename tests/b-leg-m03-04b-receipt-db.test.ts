@@ -173,6 +173,47 @@ async function bootstrap(connection: string) {
   };
 }
 
+if (connectionString) {
+  test("T-RECIBO-IDENTIDADE-db: falta de proprietário não grava baixa nem recibo", async () => {
+    const h = await bootstrap(connectionString);
+    try {
+      const { tenantId, processId, actor } = await seedCustody(h);
+      await h.withTenantRls(h.client, tenantId, (tx) => tx.impoundProcess.updateMany({
+        where: { tenant_id: tenantId, id: processId },
+        data: { owner_name: null, driver_name: "Pessoa condutora" },
+      }));
+      const accountId = await seedAccount(h, tenantId);
+      await h.charge.submitManual(actor, processId, {
+        kind: "ADDITIONAL", description: "Serviço", unit_amount: "25.00",
+      }, false);
+      const payment = {
+        account_id: accountId, payment_method: "pix", amount: "25.00", client_action_id: randomUUID(),
+      };
+      await assert.rejects(h.charge.settle(actor, processId, payment), {
+        statusCode: 409, reason: "receipt_identity_incomplete",
+      });
+      await h.withTenantRls(h.client, tenantId, async (tx) => {
+        const scope = { tenant_id: tenantId };
+        assert.equal(await tx.financialTitle.count({ where: scope }), 0);
+        assert.equal(await tx.financialEntry.count({ where: scope }), 0);
+        assert.equal(await tx.impoundManualSettlement.count({ where: scope }), 0);
+        assert.equal(await tx.processCharge.count({ where: { ...scope, process_id: processId, settled_at: { not: null } } }), 0);
+        await tx.impoundProcess.updateMany({
+          where: { ...scope, id: processId }, data: { owner_name: "Pessoa proprietária" },
+        });
+      });
+
+      const paid = await h.charge.settle(actor, processId, payment);
+      assert.equal(paid.kind, "settlement");
+      assert.equal(paid.receipt.version, 2);
+      assert.equal(paid.receipt.ownerName, "Pessoa proprietária");
+      assert.equal(paid.receipt.payer.name, "Pessoa proprietária");
+    } finally {
+      await teardown(h);
+    }
+  });
+}
+
 async function seedCustody(h: Harness): Promise<Seed> {
   const mark = `${Date.now()}-${randomUUID().slice(0, 8)}`;
   const tenant = await h.client.tenant.create({
@@ -194,10 +235,10 @@ async function seedCustody(h: Harness): Promise<Seed> {
     const [process] = await tx.$queryRaw<Array<{ id: string }>>`
       INSERT INTO impound_processes
         (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason,
-         status, entered_at, frozen_at, custody_seq_head, custody_hash_head)
+         status, entered_at, frozen_at, custody_seq_head, custody_hash_head, owner_name, vehicle_plate, vehicle_model, vehicle_color)
       VALUES
         (${tenant.id}::uuid, ${profile.id}::uuid, ${yard!.id}::uuid, 'Autoridade', true, 'Aguardando vistoria',
-         'ACTIVE_CUSTODY', ${new Date(Date.now() - 3_600_000)}, NULL, 1, ${"a".repeat(64)})
+         'ACTIVE_CUSTODY', ${new Date(Date.now() - 3_600_000)}, NULL, 1, ${"a".repeat(64)}, 'Pessoa proprietária', 'ABC1D23', 'Modelo sintético', 'Prata')
       RETURNING id`;
     assert.ok(process);
     const [user] = await tx.$queryRaw<Array<{ id: string }>>`

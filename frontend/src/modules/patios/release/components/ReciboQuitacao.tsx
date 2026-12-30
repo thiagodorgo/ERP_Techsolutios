@@ -180,8 +180,8 @@ export function ReciboFolha({ receipt, logoUrl }: { readonly receipt: Settlement
     ["Cor", vehicle.color],
     ["Chassi", vehicle.chassis],
     ["Renavam", vehicle.renavam, "3"],
-    ["Proprietário", receipt.payerName, "largo"],
-    ["CPF/CNPJ", payerDocument(receipt), "3"],
+    ["Proprietário", receipt.ownerName ?? receipt.payerName, "largo"],
+    [receipt.ownerName && receipt.ownerName !== receipt.payerName ? "CPF/CNPJ do pagador" : "CPF/CNPJ", payerDocument(receipt), "3"],
   ];
 
   return (

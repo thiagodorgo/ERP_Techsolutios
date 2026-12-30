@@ -327,7 +327,7 @@ test("A8/T-06 GET NFS-e: processo sem pátio é indistinguível do ausente para 
   await withApi(async ({ baseUrl, tenantA, issuer, manager, processA }) => {
     const { getMemoryImpoundRepositoryForTests } = await import("../src/modules/impound/impound.service.js");
     const { getMemoryFiscalDocumentRepositoryForTests } = await import("../src/modules/fiscal/fiscal-document.service.js");
-    const noYard = await getMemoryImpoundRepositoryForTests().openFromRemovalAtomic({
+    const noYard = await getMemoryImpoundRepositoryForTests().openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
       tenantId: tenantA.id,
       serviceOrderId: randomUUID(),
       profileId: randomUUID(),
@@ -552,7 +552,7 @@ async function withApi(
 // Processo do patio ate RELEASED com encargos liquidados, mais um encargo NAO liquidado (422 charge_not_settled).
 async function seedReleasedProcess(deps: Deps, tenantId: string, amounts: readonly string[]): Promise<SeededProcess> {
   const profileId = randomUUID();
-  const process = await deps.impound.openFromRemovalAtomic({
+  const process = await deps.impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId,
     serviceOrderId: randomUUID(),
     profileId,

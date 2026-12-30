@@ -67,6 +67,9 @@ test("T-11 DB: projeção, prévia e quitação aplicam 48 h inclusive no pátio
     const released = status === "RELEASED";
     const enteredAt = released ? new Date(now.getTime() - 72 * 60 * 60_000) : now;
     const process = await db.impoundProcess.create({ data: {
+      owner_name: "Pessoa proprietária",
+      vehicle_model: "Modelo sintético",
+      vehicle_color: "Prata",
       ...tenant, profile_id: profile.id, yard_id: yardId, origin_authority: "Autoridade sintética",
       vehicle_plate: `T${randomUUID().slice(0, 6).toUpperCase()}`,
       status, entered_at: enteredAt, frozen_at: status === "ACTIVE_CUSTODY" ? null : enteredAt,
