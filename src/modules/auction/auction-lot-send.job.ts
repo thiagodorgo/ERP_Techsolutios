@@ -270,7 +270,10 @@ async function writePreparedArtifact(
       // A prévia só fica visível junto com o ZIP verificado e o estado READY.
       await tx.$executeRaw`
         UPDATE auction_lot_dispatch_outboxes
-           SET payload=coalesce(payload,'{}'::jsonb) || jsonb_build_object('lots_without_photos', ${JSON.stringify(result.lotsWithoutPhotos)}::jsonb)
+           SET payload=coalesce(payload,'{}'::jsonb) || jsonb_build_object(
+             'lots_without_photos', ${JSON.stringify(result.lotsWithoutPhotos)}::jsonb,
+             'vehicles_without_photos', ${JSON.stringify(result.vehiclesWithoutPhotos)}::jsonb
+           )
          WHERE tenant_id=${tenantId}::uuid AND dispatch_id=${dispatchId}::uuid
            AND event_type='auction.lot_dispatch.created' AND idempotency_key=${`${dispatchId}:created`}
       `;

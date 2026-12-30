@@ -58,6 +58,12 @@ export type AuctionLotDispatchCreateResult = {
   readonly id: string;
 };
 
+export type AuctionLotWithoutPhoto = {
+  readonly lotNumber: string;
+  readonly plate: string | null;
+  readonly model: string | null;
+};
+
 export type AuctionLotDispatchListItem = {
   readonly id: string;
   readonly eventId: string;
@@ -67,6 +73,7 @@ export type AuctionLotDispatchListItem = {
   readonly itemCount: number;
   readonly downloadedAt: Date | null;
   readonly lotsWithoutPhotos?: readonly string[] | null;
+  readonly vehiclesWithoutPhotos?: readonly AuctionLotWithoutPhoto[] | null;
   readonly createdAt: Date;
   readonly updatedAt: Date;
   readonly prepareError?: string;

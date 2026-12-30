@@ -237,7 +237,10 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
         Array<{
           id: string; event_id: string; auctioneer_id: string; recipient_email: string; status: string;
           item_count: number; prepare_error: string | null; created_at: Date; updated_at: Date;
-          lots_without_photos: readonly string[] | null;
+          photo_preview: {
+            lots_without_photos?: AuctionLotDispatchListItem["lotsWithoutPhotos"];
+            vehicles_without_photos?: AuctionLotDispatchListItem["vehiclesWithoutPhotos"];
+          } | null;
           confirmed_at: Date | null; confirmation_expires_at: Date | null; attempts: AuctionLotDispatchListItem["attempts"];
         }>
       >`
@@ -251,10 +254,13 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
                  WHERE o.tenant_id=d.tenant_id AND o.dispatch_id=d.id
                    AND o.event_type='auction.lot_dispatch.created' AND o.status='FAILED'
                  LIMIT 1) AS prepare_error,
-               (SELECT o.payload->'lots_without_photos' FROM auction_lot_dispatch_outboxes o
+               (SELECT jsonb_build_object(
+                  'lots_without_photos', o.payload->'lots_without_photos',
+                  'vehicles_without_photos', o.payload->'vehicles_without_photos'
+                ) FROM auction_lot_dispatch_outboxes o
                  WHERE o.tenant_id=d.tenant_id AND o.dispatch_id=d.id
                    AND o.event_type='auction.lot_dispatch.created' AND o.idempotency_key=(d.id::text || ':created')
-               ) AS lots_without_photos,
+               ) AS photo_preview,
                d.confirmed_at AS confirmed_at,
                CASE WHEN d.status = 'SENT' THEN (
                  SELECT max(t.expires_at)
@@ -301,7 +307,8 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
         confirmedAt: row.confirmed_at,
         attempts: row.attempts,
         downloadedAt: downloadedByDispatch.get(row.id) ?? null,
-        lotsWithoutPhotos: row.lots_without_photos,
+        lotsWithoutPhotos: row.photo_preview?.lots_without_photos ?? null,
+        vehiclesWithoutPhotos: row.photo_preview?.vehicles_without_photos ?? null,
         ...(row.prepare_error ? { prepareError: row.prepare_error } : {}),
         createdAt: row.created_at,
         updatedAt: row.updated_at,

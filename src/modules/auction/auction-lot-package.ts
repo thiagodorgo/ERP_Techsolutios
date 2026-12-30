@@ -6,6 +6,7 @@ import { ZipArchive } from "archiver";
 
 import type { LegacyProcessPhotoGateway } from "../legacy-archive/legacy-process-photos.js";
 import { buildXlsx, csvCell } from "../reports/report.export.js";
+import type { AuctionLotWithoutPhoto } from "./auction-lot-dispatch.types.js";
 import { RESULT_COLUMNS, type AuctionResultColumnKey } from "./auction-result-columns.js";
 
 export const MAX_PHOTOS_PER_VEHICLE = 100;
@@ -46,12 +47,18 @@ export async function buildLotPackage(
   readPhoto: (ref: string) => Promise<Buffer>,
   destination: Writable,
   readLegacyPhotos?: (processId: string) => AsyncIterable<Buffer>,
-): Promise<{ sha256: string; bytes: number; entries: string[]; lotsWithoutPhotos: readonly string[] | null }> {
+): Promise<{
+  sha256: string;
+  bytes: number;
+  entries: string[];
+  lotsWithoutPhotos: readonly string[] | null;
+  vehiclesWithoutPhotos: readonly AuctionLotWithoutPhoto[] | null;
+}> {
   const archive = new ZipArchive({ zlib: { level: 0 } });
   const hash = createHash("sha256");
   let bytes = 0;
   const entries: string[] = [];
-  const lotsWithoutPhotos: string[] = [];
+  const vehiclesWithoutPhotos: AuctionLotWithoutPhoto[] = [];
   let hasUnnumberedVehicleWithoutPhoto = false;
   const meter = new Transform({
     transform(chunk: Buffer, _encoding, callback) {
@@ -97,7 +104,7 @@ export async function buildLotPackage(
 
       const photos = photoCount === 0 ? "sem foto" : String(photoCount);
       if (photoCount === 0) {
-        if (numbered) lotsWithoutPhotos.push(lotNumber);
+        if (numbered) vehiclesWithoutPhotos.push({ lotNumber, plate: field("plate") || null, model: field("model") || null });
         else hasUnnumberedVehicleWithoutPhoto = true;
       }
       const details = { ...data, photos };
@@ -130,5 +137,11 @@ export async function buildLotPackage(
     archive.destroy();
     throw error;
   }
-  return { sha256: hash.digest("hex"), bytes, entries, lotsWithoutPhotos: hasUnnumberedVehicleWithoutPhoto ? null : lotsWithoutPhotos };
+  return {
+    sha256: hash.digest("hex"),
+    bytes,
+    entries,
+    lotsWithoutPhotos: hasUnnumberedVehicleWithoutPhoto ? null : vehiclesWithoutPhotos.map(({ lotNumber }) => lotNumber),
+    vehiclesWithoutPhotos: hasUnnumberedVehicleWithoutPhoto ? null : vehiclesWithoutPhotos,
+  };
 }
