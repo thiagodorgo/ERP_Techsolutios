@@ -9,7 +9,7 @@ export function PlatformApisPage() {
       <StatePanel
         tone="empty"
         title="Gestão de credenciais ainda indisponível"
-        detail="Ainda não existe uma fonte administrativa para listar, criar ou rotacionar credenciais da plataforma. Nenhuma chave ou integração é exibida até que esse contrato seja implementado e auditado."
+        detail="A consulta, a criação e a troca de chaves de integração ainda não estão disponíveis na plataforma."
       />
     </section>
   );

@@ -8,8 +8,8 @@ export function PlatformPlansModulesPage() {
       <PageHeader kicker="Plataforma" title="Planos e Módulos" subtitle="catálogo comercial e disponibilidade de módulos" />
       <StatePanel
         tone="empty"
-        title="Catálogo comercial ainda sem fonte"
-        detail="A plataforma ainda não possui um contrato persistido para preços, planos e disponibilidade comercial de módulos. A tela não apresenta ofertas ou combinações até que esse catálogo exista no sistema."
+        title="Catálogo comercial ainda indisponível"
+        detail="A consulta de preços, planos e módulos disponíveis para contratação ainda não está disponível nesta tela."
       />
     </section>
   );

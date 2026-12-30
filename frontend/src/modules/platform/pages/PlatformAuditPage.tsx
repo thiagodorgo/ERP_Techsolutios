@@ -8,8 +8,8 @@ export function PlatformAuditPage() {
       <PageHeader kicker="Plataforma" title="Auditoria da Plataforma" subtitle="trilha global de eventos da plataforma" />
       <StatePanel
         tone="empty"
-        title="Trilha global ainda sem fonte"
-        detail="A plataforma ainda não oferece uma consulta consolidada de auditoria entre organizações. A auditoria por organização continua disponível dentro do respectivo contexto. Esta tela permanece sem indicadores ou eventos até existir uma fonte global real."
+        title="Auditoria global ainda indisponível"
+        detail="Para consultar os eventos de uma organização, abra a auditoria dentro dela. A consulta conjunta de todas as organizações ainda está indisponível."
       />
     </section>
   );
