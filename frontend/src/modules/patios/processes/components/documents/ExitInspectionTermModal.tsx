@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { Alert, Button, Modal } from "../../../../../components/ui";
 import { downloadChecklistAttachment } from "../../../../checklists/checklist-attachments.service";
@@ -67,25 +68,9 @@ function ExitInspectionTermPreview({ term, context }: { readonly term: ExitInspe
     return src ? <img src={src} alt={label} /> : <span>{src === undefined ? "Carregando…" : "Imagem indisponível"}</span>;
   };
 
-  return (
-    <div className="page-stack">
-      <style>{`
-        @media print {
-          @page { size: A4; margin: 0; }
-          body * { visibility: hidden; }
-          body:has(.vistoria-saida-impresso) { overflow: visible !important; }
-          .vistoria-saida-impresso, .vistoria-saida-impresso * { visibility: visible; }
-          .ui-overlay:has(.vistoria-saida-impresso),
-          .ui-modal:has(.vistoria-saida-impresso),
-          .ui-modal__body:has(.vistoria-saida-impresso) { position: static; display: block; overflow: visible; max-height: none; }
-          .vistoria-saida-impresso { position: absolute; inset: 0; width: 100%; }
-          .vistoria-saida-impresso figure, .vistoria-saida-impresso__assinaturas { break-inside: avoid; }
-          .vistoria-saida-impresso--a4 { position: static; padding: 0; display: block; }
-          .vistoria-saida-impresso__pagina { display: block; width: 210mm; height: 297mm; break-inside: avoid; }
-          .vistoria-saida-impresso__pagina + .vistoria-saida-impresso__pagina { break-before: page; }
-        }
-      `}</style>
-      {term.legacyLayout ? <LegacyExitInspectionSheets term={term} logoUrl={logo ? logos[logo.id] : null} sources={sources} /> : (
+  const sheet = term.legacyLayout ? (
+    <LegacyExitInspectionSheets term={term} logoUrl={logo ? logos[logo.id] : null} sources={sources} />
+  ) : (
       <article className="vistoria-saida-impresso" aria-label={term.title}>
         <header>
           {logo && logos[logo.id] ? <img className="vistoria-saida-impresso__logo" src={logos[logo.id] ?? ""} alt="Marca da organização" /> : null}
@@ -112,7 +97,25 @@ function ExitInspectionTermPreview({ term, context }: { readonly term: ExitInspe
           ))}
         </section>
       </article>
-      )}
+  );
+
+  return (
+    <div className="page-stack">
+      <style>{`
+        .vistoria-saida-print { display: none; }
+        @media print {
+          @page { size: A4; margin: 0; }
+          body:has(> .vistoria-saida-print) > :not(.vistoria-saida-print) { display: none !important; }
+          body:has(> .vistoria-saida-print) { margin: 0 !important; padding: 0 !important; overflow: visible !important; }
+          .vistoria-saida-print { display: block; }
+          .vistoria-saida-impresso figure, .vistoria-saida-impresso__assinaturas { break-inside: avoid; }
+          .vistoria-saida-impresso--a4 { padding: 0; display: block; }
+          .vistoria-saida-impresso__pagina { display: block; width: 210mm; height: 297mm; break-inside: avoid; }
+          .vistoria-saida-impresso__pagina + .vistoria-saida-impresso__pagina { break-before: page; }
+        }
+      `}</style>
+      {sheet}
+      {typeof document === "undefined" ? null : createPortal(<div className="vistoria-saida-print">{sheet}</div>, document.body)}
       <div className="pat-ab-detail-actions vistoria-saida-impresso__acoes"><Button type="button" disabled={loading === true} onClick={() => window.print()}>Imprimir</Button></div>
     </div>
   );
