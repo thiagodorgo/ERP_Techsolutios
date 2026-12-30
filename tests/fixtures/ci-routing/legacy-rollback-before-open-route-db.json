@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/legacy-rollback-before-open-route-db.test.ts",
+  "destination": "postgres",
+  "reason": "A volta antes da abertura depende das atualizações atômicas do ledger, lote e política e da chave única de ação."
+}

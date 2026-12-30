@@ -226,6 +226,7 @@ test("CA-2912-07 · captura aguarda dreno, revalida Financeiro e finaliza só su
   let drained = false;
   let finance = false;
   let correctCapture = false;
+  let reportReady = true;
   let verifiedDestination = false;
   const ports: Ports = {
     state, events,
@@ -237,10 +238,10 @@ test("CA-2912-07 · captura aguarda dreno, revalida Financeiro e finaliza só su
     async readFacts(boundary) {
       assert.equal(boundary, t0);
       observed.push("capture");
-      return [{
-        kind: "payment", sourceRef: "internal-payment", occurredAt: t0,
-        confirmed: true, cents: 500, decision: "KEEP_ERP_CONFIRMED",
-      }];
+      return [
+        { kind: "payment", sourceRef: "internal-payment", occurredAt: t0, confirmed: true, cents: 500, decision: "KEEP_ERP_CONFIRMED" },
+        { kind: "fiscal", sourceRef: "internal-invoice", occurredAt: t0, confirmed: true, cents: 0, decision: "KEEP_ERP_CONFIRMED" },
+      ];
     },
     async verifyReentry() { return verifiedDestination; },
     async readReconciliation(capture) {
@@ -248,7 +249,10 @@ test("CA-2912-07 · captura aguarda dreno, revalida Financeiro e finaliza só su
       return {
         ...scope, captureDigest: correctCapture ? capture.captureDigest : "f".repeat(64),
         reportRef: "reconciliation_1", measuredAt: new Date("2027-01-01T05:00Z"),
-        report: { batchId: scope.importBatchId, status: "ready", integritySha256: "d".repeat(64), blockers: [] },
+        report: {
+          batchId: scope.importBatchId, status: reportReady ? "ready" : "blocked",
+          integritySha256: "d".repeat(64), blockers: [],
+        },
         reactivation: { before: measurement, after: measurement },
       };
     },
@@ -268,17 +272,26 @@ test("CA-2912-07 · captura aguarda dreno, revalida Financeiro e finaliza só su
   assert.deepEqual(observed, ["group", "capture", "finance"]);
   finance = true;
   await executeAfterOpenRollback(ports, scope, capture);
-  const fact = events.at(-1)!;
-  assert.equal(fact.eventType, "REENTRY_PENDING");
-  const confirm = { eventType: "REENTRY_CONFIRMED", factRef: String(fact.metadata.factRef), destinationRef: "erp_1" } as const;
+  const [first, second] = events.filter(({ eventType }) => eventType === "REENTRY_PENDING");
+  assert.ok(first && second);
+  const confirm = { eventType: "REENTRY_CONFIRMED", factRef: String(first.metadata.factRef), destinationRef: "erp_1" } as const;
   const finalize = { eventType: "FINALIZED" } as const;
   await assert.rejects(() => executeAfterOpenRollback(ports, scope, finalize), { reason: "legacy_rollback_invalid_transition" });
   await assert.rejects(() => executeAfterOpenRollback(ports, scope, confirm), { reason: "legacy_rollback_not_approved" });
   verifiedDestination = true;
   await executeAfterOpenRollback(ports, scope, confirm);
+  correctCapture = true;
+  await assert.rejects(() => executeAfterOpenRollback(ports, scope, finalize), { reason: "legacy_rollback_invalid_transition" });
+  await executeAfterOpenRollback(ports, scope, {
+    ...confirm, factRef: String(second.metadata.factRef), destinationRef: "erp_2",
+  });
+  correctCapture = false;
   await assert.rejects(() => executeAfterOpenRollback(ports, scope, finalize), { reason: "legacy_rollback_reconciliation_pending" });
   assert.equal(events.at(-1)?.eventType, "REENTRY_CONFIRMED");
   correctCapture = true;
+  reportReady = false;
+  await assert.rejects(() => executeAfterOpenRollback(ports, scope, finalize), { reason: "legacy_rollback_reconciliation_pending" });
+  reportReady = true;
   await executeAfterOpenRollback(ports, scope, finalize);
   assert.deepEqual(events.slice(-2).map(({ eventType }) => eventType), ["RECONCILED", "FINALIZED"]);
 });

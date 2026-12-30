@@ -59,7 +59,7 @@ test("T-10B-10: dry-run lê o pacote no executor do corte e rejeita manifesto di
   };
   const request = { ...input, identity: approved };
   const source = { readUnderLock: async () => state };
-  const run = (files: Uint8Array, owner = approved) => runCutoverDryRun(source, request, {
+  const run = (files: Uint8Array, owner = approved, snapshotBytes = snapshot) => runCutoverDryRun(source, request, {
     async readOrigins(unit, tenant, expected, stage) {
       assert.equal(unit, unitOfWork);
       assert.equal(tenant, request.tenantId);
@@ -67,7 +67,7 @@ test("T-10B-10: dry-run lê o pacote no executor do corte e rejeita manifesto di
       assert.equal(stage, request.stage);
       return {
         identity: owner,
-        snapshotFiles: { identity: owner, content: { ...owner, snapshot, manifest: files } },
+        snapshotFiles: { identity: owner, content: { ...owner, snapshot: snapshotBytes, manifest: files } },
         rehearsalTimings: { identity: owner, content: { ...base.rehearsal.content, agreed_window_ms: 0 } },
       };
     },
@@ -79,6 +79,8 @@ test("T-10B-10: dry-run lê o pacote no executor do corte e rejeita manifesto di
   assert.equal(correct.report.status, "blocked");
   const wrong = await run(new Uint8Array([4, 3]));
   assert.deepEqual(wrong.report.gates.gate_02, { passed: false, reason: "final_snapshot_manifest_and_versions_invalid" });
+  const wrongSnapshot = await run(manifest, approved, new Uint8Array([2, 1]));
+  assert.deepEqual(wrongSnapshot.report.gates.gate_02, { passed: false, reason: "final_snapshot_manifest_and_versions_invalid" });
 
   const other = await run(manifest, { ...approved, batch_ref: "other-batch" });
   assert.ok(other.report.blockers.includes("cutover_origins_identity_mismatch"));

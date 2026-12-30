@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/legacy-rollback-after-open-route-db.test.ts",
+  "destination": "postgres",
+  "reason": "A rota mede atomicidade de congelamento e ledger, dreno antes da captura e repetição com efeitos preservados em PostgreSQL."
+}
