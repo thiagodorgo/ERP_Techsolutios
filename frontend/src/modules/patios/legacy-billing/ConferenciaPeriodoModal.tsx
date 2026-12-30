@@ -841,7 +841,7 @@ function JanelaDoVeiculo({
                       {asked && items.length > 0 ? (
                         <div style={{ ...factBox, borderColor: "var(--color-status-warning)", display: "grid", gap: "var(--space-8)" }} role="group" aria-label="Confirmar os serviços" data-confirmar-servico="">
                           <p style={plain}>
-                            Já há serviço do catálogo nesta conferência: <strong>{asked.map((service) => service.name).join(", ")}</strong>. Marque cada cobrança digitada que é de outro serviço. Se for o mesmo, tire a cobrança.
+                            Já há serviço do catálogo nesta conferência: <strong>{asked.map((service) => service.name).join(", ")}</strong>. Compare as cobranças digitadas com o catálogo e entre si. Marque as de serviços diferentes e retire as repetidas.
                           </p>
                           {items.map((item) => (
                             <div key={item.key} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "var(--space-8)" }} data-item-a-confirmar="">

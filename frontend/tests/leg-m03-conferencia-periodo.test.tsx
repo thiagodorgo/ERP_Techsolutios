@@ -853,6 +853,7 @@ test("serviço parecido: uma pergunta com todas as cobranças, e o reenvio leva 
   assert.equal(questions.length, 1);
   assert.equal(all(questions[0]!, (el) => el.getAttribute("data-item-a-confirmar") !== null).length, 2);
   assert.match(text(questions[0]!), /Vistoria {2}de entrada, Guincho/);
+  assert.match(text(questions[0]!), /Compare as cobranças digitadas com o catálogo e entre si/);
   await mark(0);
   assert.equal(isDisabled(primary(page.container)), true, "falta responder a segunda");
   await mark(1);

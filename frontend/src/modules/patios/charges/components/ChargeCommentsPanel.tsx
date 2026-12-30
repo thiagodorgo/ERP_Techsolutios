@@ -16,6 +16,7 @@ export function ChargeCommentsPanel({ comments, loading, error, saving, canRead,
 }) {
   const [body, setBody] = useState("");
   const [alert, setAlert] = useState(false);
+  const overLimit = [...body.trim()].length > 2000;
   return <Card title="Observações da cobrança">
     {!canRead ? <EmptyState title="Sem acesso às observações" detail="Você não tem permissão para consultar esta seção." /> : <>
       {loading && comments.length === 0 ? <Skeleton lines={3} /> : null}
@@ -26,11 +27,12 @@ export function ChargeCommentsPanel({ comments, loading, error, saving, canRead,
         {comment.alert ? <span role="status"> · Alerta</span> : null}
         <p>{comment.body}</p>
       </li>)}</ul>
-      {canCreate ? <form onSubmit={(event) => { event.preventDefault(); void onCreate(body, alert).then((ok) => { if (ok) { setBody(""); setAlert(false); } }); }}>
+      {canCreate ? <form onSubmit={(event) => { event.preventDefault(); if (overLimit) return; void onCreate(body, alert).then((ok) => { if (ok) { setBody(""); setAlert(false); } }); }}>
         <label htmlFor="charge-comment-body">Nova observação</label>
-        <textarea id="charge-comment-body" maxLength={2000} required value={body} onChange={(event) => setBody(event.currentTarget.value)} />
+        <textarea id="charge-comment-body" required aria-invalid={overLimit} value={body} onChange={(event) => setBody(event.currentTarget.value)} />
+        {overLimit ? <p role="alert">Use até 2.000 caracteres na observação.</p> : null}
         <label><input type="checkbox" checked={alert} onChange={(event) => setAlert(event.currentTarget.checked)} /> Marcar como alerta</label>
-        <Button type="submit" size="sm" disabled={saving || !body.trim()}>Registrar observação</Button>
+        <Button type="submit" size="sm" disabled={saving || overLimit || !body.trim()}>Registrar observação</Button>
       </form> : null}
     </>}
   </Card>;

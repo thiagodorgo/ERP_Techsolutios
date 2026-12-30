@@ -60,8 +60,8 @@ const PAGE_SIZES = [20, 50] as const;
 
 export function matchesFilter(line: ChargeLine, filter: GuiaFilter | null): boolean {
   if (filter === null) return true;
-  if (filter === "open") return !line.settledAt;
-  if (filter === "settled") return Boolean(line.settledAt);
+  if (filter === "open") return !line.settledAt && !line.paymentNotRequired;
+  if (filter === "settled") return Boolean(line.settledAt) && !line.paymentNotRequired;
   return line.kind === filter;
 }
 
@@ -286,7 +286,11 @@ function GuideBody({
       key: "situacao",
       header: "Situação",
       width: 94,
-      render: (line) => (line.settledAt ? <StatusPill sm label="Quitado" {...PILL_OK} /> : <StatusPill sm label="Em aberto" {...PILL_OPEN} />),
+      render: (line) => line.paymentNotRequired
+        ? <StatusPill sm label="Sem cobrança" {...PILL_SIM} />
+        : line.settledAt
+          ? <StatusPill sm label="Quitado" {...PILL_OK} />
+          : <StatusPill sm label="Em aberto" {...PILL_OPEN} />,
     },
   ];
 
@@ -547,7 +551,7 @@ function SubtotalsTable({ statement, totalLabel }: { readonly statement: ChargeS
 }
 
 // Simulação da retirada (charging:project): só o que o servidor projetou. Sem tarifa, o aviso — e nenhum valor antigo
-// aparece rotulado como simulado. Os subtotais por tipo continuam os de agora (F-5 fora desta fatia).
+// aparece rotulado como simulado.
 function ProjectionBlock({ statement }: { readonly statement: ChargeStatementView }) {
   if (!statement.projectedLines && !statement.projectionBlocked) return null;
   return (
@@ -563,6 +567,9 @@ function ProjectionBlock({ statement }: { readonly statement: ChargeStatementVie
         <>
           <p>{`Total simulado: ${formatMoney(statement.projectedTotal, statement.currency)}`}</p>
           <p>{`Saldo simulado: ${formatMoney(statement.projectedBalance, statement.currency)}`}</p>
+          {statement.projectedSubtotals?.map((subtotal) => (
+            <p key={subtotal.kind}>{`Subtotal simulado · ${subtotal.kindLabel}: ${formatMoney(subtotal.total, statement.currency)}`}</p>
+          ))}
           {statement.projectedLines && statement.projectedLines.length > 0 ? (
             <div className="ui-table-wrap">
               <table className="ui-table" aria-label="Diárias simuladas">
@@ -664,7 +671,7 @@ function ChargeLineDetail({
           <DetailField label="Lançado por" value={line.authorName ?? "não registrado"} />
           <DetailField label="Base do teto neste lançamento" value={line.capBaseQuantity ?? "não registrado"} />
           {line.description && line.description.trim() !== getLinePrimaryLabel(line) ? <DetailField label="Descrição" value={line.description.trim()} /> : null}
-          <DetailField label="Situação" value={line.settledAt ? `Quitado em ${formatDateTime(line.settledAt)}` : "Em aberto"} />
+          <DetailField label="Situação" value={line.paymentNotRequired ? "Sem cobrança" : line.settledAt ? `Quitado em ${formatDateTime(line.settledAt)}` : "Em aberto"} />
         </div>
         <ChargeLineComments chargeId={line.id} comments={comments} canComment={canComment} saving={commentSaving} onComment={onComment} />
       </div>
@@ -694,6 +701,7 @@ function ChargeLineComments({
 }) {
   const [body, setBody] = useState("");
   const [alert, setAlert] = useState(false);
+  const overLimit = [...body.trim()].length > 2000;
   const fieldId = `m03-obs-${chargeId}`;
   return (
     <div className="pat-ab-detail-col">
@@ -714,6 +722,7 @@ function ChargeLineComments({
         <form
           onSubmit={(event) => {
             event.preventDefault();
+            if (overLimit) return;
             void onComment(body, alert, chargeId).then((ok) => {
               if (ok) {
                 setBody("");
@@ -723,11 +732,12 @@ function ChargeLineComments({
           }}
         >
           <label htmlFor={fieldId}>Nova observação do encargo</label>
-          <textarea id={fieldId} maxLength={2000} required value={body} onChange={(event) => setBody(event.currentTarget.value)} />
+          <textarea id={fieldId} required aria-invalid={overLimit} value={body} onChange={(event) => setBody(event.currentTarget.value)} />
+          {overLimit ? <p role="alert">Use até 2.000 caracteres na observação.</p> : null}
           <label>
             <input type="checkbox" checked={alert} onChange={(event) => setAlert(event.currentTarget.checked)} /> Marcar como alerta
           </label>
-          <button type="submit" className="pat-btn" disabled={saving || !body.trim()}>
+          <button type="submit" className="pat-btn" disabled={saving || overLimit || !body.trim()}>
             Registrar observação
           </button>
         </form>

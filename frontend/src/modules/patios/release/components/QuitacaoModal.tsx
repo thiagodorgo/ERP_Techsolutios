@@ -139,7 +139,10 @@ export function QuitacaoModal({
   }, []);
 
   const paying = preview?.kind === "payment";
-  const dailyPending = phase.name === "done" ? remaining?.dailyPending ?? preview?.dailyPending : preview?.dailyPending;
+  const initialDailyPending = preview?.dailyPending;
+  const dailyPending = phase.name === "done" && remaining
+    ? remaining.dailyPending ?? (initialDailyPending?.code === "DAILY_POSTING_PENDING" ? null : initialDailyPending)
+    : initialDailyPending;
   const cashEnabled = preview !== null && preview.cashSessionOpen === true; // CASH_NEEDS_OPEN_SESSION
   // Dinheiro entra no caixa aberto agora: a data é a de hoje.
   const cash = form.paymentMethod === "cash";
@@ -480,7 +483,9 @@ export function QuitacaoModal({
           <Notice notice={{
             tone: "warning",
             title: "Há diárias que ainda não foram lançadas.",
-            text: `${dailyPending.message} O pagamento de agora vale para as cobranças lançadas; as diárias entram depois do cadastro e serão cobradas.`,
+            text: dailyPending.code === "DAILY_POSTING_PENDING"
+              ? dailyPending.message
+              : `${dailyPending.message} O pagamento de agora vale para as cobranças lançadas; as diárias entram depois do cadastro e serão cobradas.`,
           }} />
         ) : null}
         {body()}

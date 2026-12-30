@@ -448,6 +448,7 @@ test("T-E12 simular retirada: a data vai ao servidor, limpar restaura, resposta 
     // A resposta da data nova chega primeiro; a da data velha chega depois e é descartada.
     await release((url) => asOfOf(url) === "2026-12-25", json(200, statementBody({
       asOfSource: "requested", projectedTotal: "150.00", projectedBalance: "143.00",
+      projectedSubtotals: [{ kind: "DAILY", kindLabel: "Diária", total: "150.00" }],
       projectedLines: [{ periodSeq: 9, refDate: "2026-12-25", quantity: "1.00", unitAmount: "50.00", totalAmount: "50.00" }],
     })));
     await release((url) => asOfOf(url) === "2026-12-20", json(200, statementBody({
@@ -457,6 +458,7 @@ test("T-E12 simular retirada: a data vai ao servidor, limpar restaura, resposta 
     let screen = text(view.container);
     assert.match(screen, /Total simulado: R\$\s*150,00/);
     assert.match(screen, /Saldo simulado: R\$\s*143,00/);
+    assert.match(screen, /Subtotal simulado · Diária: R\$\s*150,00/);
     assert.doesNotMatch(screen, /777,77/, "a resposta velha não pinta a tela");
 
     await pickDate(view.container, "2027-01-10");
