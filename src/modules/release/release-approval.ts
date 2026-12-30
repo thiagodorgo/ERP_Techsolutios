@@ -45,7 +45,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function parseApproval(body: RawRecord): ReleaseApprovalRequest {
   const reference = parseAuthorityReference(body.authority_reference ?? body.authorityReference);
-  if (!reference) throw referenceRequired(); // DOCUMENT_NUMBER_REQUIRED
+  if (!reference || !/[\p{L}\p{N}]/u.test(reference)) throw referenceRequired(); // DOCUMENT_NUMBER_REQUIRED
   const documentId = body.document_id ?? body.documentId;
   if (typeof documentId !== "string" || !UUID.test(documentId.trim())) throw documentRequired();
   return {

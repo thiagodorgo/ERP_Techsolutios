@@ -643,6 +643,7 @@ function ProcessReleasePanel({
               context={context}
               vehicle={[process.vehiclePlate ?? "Sem placa", process.vehicleBrand, process.vehicleModel].filter(Boolean).join(" · ")}
               canRevoke={canRevokeExit}
+              isApprovalAuthor={Boolean(session && release?.authorityApprovedAt && release.authorityApprovedBy === session.user.id)}
               returnProcessId={returnProcessId}
               onChanged={() => {
                 // Revogada, a saída perde o comprovante: a liberação é relida junto com a ficha.

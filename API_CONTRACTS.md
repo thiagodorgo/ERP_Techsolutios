@@ -3188,7 +3188,7 @@ Nenhuma rota nova. **Quebra declarada:** autorizar sem `document_id` responde 42
 - `POST /api/v1/impound-processes/:processId/release/approve` (`release:approve`) — corpo `{ authority_reference, document_id,
   authority_note?, same_person_reason? }`. Vale para a liberação e para o preparo de reparo. Na ordem:
   - 404 `process_not_found` — inexistente, outra organização, pátio que a pessoa não alcança (o recorte por autoridade não basta);
-  - 422 `authority_reference_required` — sem o número do documento;
+  - 422 `authority_reference_required` — número do documento ausente ou sem letra ou algarismo;
   - 422 `release_document_required` — sem documento, ou documento que não serve: precisa ser do próprio processo, do tipo pedido
     (`mandado` quando a lista da liberação tem a autorização judicial; `oficio` nos demais), guardado, não apagado e que não
     sustente outra autorização de pé. A resposta não diz qual condição falhou;
