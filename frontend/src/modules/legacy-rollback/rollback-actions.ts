@@ -154,3 +154,8 @@ export function rollbackRefusal(error: unknown): string {
   }
   return "Não foi possível confirmar o passo. Tente de novo: o mesmo pedido não é registrado duas vezes.";
 }
+
+/** Só o destino pendente, e só quando o servidor liberou o ato para esta pessoa. */
+export function canConfirmDestination(view: RollbackView, row: RollbackRow): boolean {
+  return row.status === "pending" && view.actions.includes("CONFIRM_DESTINATION");
+}

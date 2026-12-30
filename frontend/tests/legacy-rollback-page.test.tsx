@@ -13,7 +13,7 @@ g.window.localStorage ??= { getItem: () => null, setItem: () => undefined, remov
 g.window.dispatchEvent ??= () => true;
 
 const { readCurrentRollback } = await import("../src/modules/legacy-rollback/legacy-rollback.service");
-const { rollbackRefusal, runRollbackStep, rollbackSteps } = await import("../src/modules/legacy-rollback/rollback-actions");
+const { canConfirmDestination, rollbackRefusal, runRollbackStep, rollbackSteps } = await import("../src/modules/legacy-rollback/rollback-actions");
 const { RollbackDashboard } = await import("../src/modules/legacy-rollback/LegacyRollbackPage");
 const { RollbackActionWindow } = await import("../src/modules/legacy-rollback/RollbackActionWindow");
 const { ApiError } = await import("../src/services/api/client");
@@ -82,6 +82,8 @@ test("T-28 · só aparecem os atos que o servidor liberou e a recusa vira texto 
   assert.ok(!freeze.includes("Executar a volta"));
 
   const view = (await load(dto))!;
+  assert.deepEqual(view.rows.map((row) => canConfirmDestination(view, row)), [false, false, false, true]);
+  assert.ok(!view.rows.some((row) => canConfirmDestination({ ...view, actions: [] }, row)));
   const error = await withResponse(409, { error: { code: "CONFLICT", reason: "legacy_rollback_finance_pending", message: "x" } }, () =>
     runRollbackStep("org", view, "FREEZE", input).then(() => null, (cause) => cause));
   assert.ok(error instanceof ApiError);

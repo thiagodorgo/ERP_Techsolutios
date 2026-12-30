@@ -9,7 +9,7 @@ import {
 } from "../../components/patterns";
 import { Skeleton } from "../../components/ui";
 import type { RollbackRow, RollbackView } from "./legacy-rollback.service";
-import { rollbackSteps, type RollbackStep } from "./rollback-actions";
+import { canConfirmDestination, rollbackSteps, type RollbackStep } from "./rollback-actions";
 import { RollbackActionWindow } from "./RollbackActionWindow";
 import { RollbackDialog } from "./RollbackDialog";
 import { useCurrentRollback } from "./useCurrentRollback";
@@ -193,7 +193,7 @@ export function RollbackDashboard({ tenantId, view, stale, onRetry }: { tenantId
                 </div>
                 {row.category !== "progress" && (
                   <div className="pat-ab-detail-actions">
-                    {row.status === "pending" && view.actions.includes("CONFIRM_DESTINATION") && (
+                    {canConfirmDestination(view, row) && (
                       <button type="button" className="pat-btn pat-btn--primary" onClick={() => setAction({ step: "CONFIRM_DESTINATION", row })}>
                         {rollbackSteps.CONFIRM_DESTINATION.label}
                       </button>
