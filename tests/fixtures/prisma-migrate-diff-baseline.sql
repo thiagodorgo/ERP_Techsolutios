@@ -220,6 +220,15 @@ ALTER INDEX "tenant_cloud_cost_allocations_tenant_idx" RENAME TO "tenant_cloud_c
 -- O índice de número de cheque é condicional à ausência de duplicatas históricas.
 -- No banco limpo do drill o índice existe, mas fica fora do schema declarativo do Prisma.
 DROP INDEX "cheques_account_number_key";
+-- A 20270117010200_charging_comment_charge_process ligou o comentário ao encargo pela FK composta
+-- (tenant_id, process_id, charge_id) e tornou (tenant_id, process_id, id) único em process_charges;
+-- o schema.prisma não modela nem a FK composta nem o único (a regra mora na migração — drift aceito
+-- do bloco de charging, que tem drill próprio), então o diff segue pedindo os dois de volta.
+-- DropForeignKey
+ALTER TABLE "process_charge_comments" DROP CONSTRAINT "process_charge_comments_charge_process_fkey";
+
+-- DropIndex
+DROP INDEX "process_charges_tenant_process_id_key";
 
 -- DropForeignKey
 ALTER TABLE "economic_group_managers" DROP CONSTRAINT "economic_group_managers_group_id_fkey";
@@ -291,36 +300,6 @@ DROP TABLE "vehicle_margin_ledger_entries";
 ALTER TABLE "vehicle_margin_ledger_entries" DROP CONSTRAINT "vehicle_margin_ledger_receipt_fkey";
 
 -- DropForeignKey
-ALTER TABLE "vehicle_connect_accounts" DROP CONSTRAINT "vehicle_connect_accounts_tenant_id_fkey";
-
--- DropForeignKey
-ALTER TABLE "vehicle_connect_binding_versions" DROP CONSTRAINT "vehicle_connect_binding_versions_tenant_id_fkey";
-
--- DropForeignKey
-ALTER TABLE "vehicle_connect_binding_versions" DROP CONSTRAINT "vehicle_connect_binding_versions_account_fkey";
-
--- DropForeignKey
-ALTER TABLE "vehicle_direct_charge_attempts" DROP CONSTRAINT "vehicle_direct_charge_attempts_tenant_id_fkey";
-
--- DropForeignKey
-ALTER TABLE "vehicle_direct_charge_attempts" DROP CONSTRAINT "vehicle_direct_charge_attempts_intent_fkey";
-
--- DropForeignKey
-ALTER TABLE "vehicle_direct_charge_attempts" DROP CONSTRAINT "vehicle_direct_charge_attempts_yard_fkey";
-
--- DropForeignKey
-ALTER TABLE "vehicle_direct_charge_attempts" DROP CONSTRAINT "vehicle_direct_charge_attempts_binding_fkey";
-
--- DropForeignKey
-ALTER TABLE "vehicle_direct_charge_attempts" DROP CONSTRAINT "vehicle_direct_charge_attempts_rate_fkey";
-
--- DropForeignKey
-ALTER TABLE "vehicle_direct_charge_outbox" DROP CONSTRAINT "vehicle_direct_charge_outbox_tenant_id_fkey";
-
--- DropForeignKey
-ALTER TABLE "vehicle_direct_charge_outbox" DROP CONSTRAINT "vehicle_direct_charge_outbox_attempt_fkey";
-
--- DropForeignKey
 ALTER TABLE "vehicle_connect_notice_inbox" DROP CONSTRAINT "vehicle_connect_notice_inbox_tenant_id_fkey";
 
 -- DropForeignKey
@@ -349,18 +328,6 @@ ALTER TABLE "vehicle_margin_return_requests" DROP CONSTRAINT "vehicle_margin_ret
 
 -- DropForeignKey
 ALTER TABLE "vehicle_margin_return_requests" DROP CONSTRAINT "vehicle_margin_return_receipt_fkey";
-
--- DropTable
-DROP TABLE "vehicle_connect_accounts";
-
--- DropTable
-DROP TABLE "vehicle_connect_binding_versions";
-
--- DropTable
-DROP TABLE "vehicle_direct_charge_attempts";
-
--- DropTable
-DROP TABLE "vehicle_direct_charge_outbox";
 
 -- DropTable
 DROP TABLE "vehicle_connect_notice_inbox";
