@@ -8123,7 +8123,7 @@ button.opmap-os--atd {
 }
 
 .conferencia-lote .dense-table :is(th, td) {
-  padding: var(--space-8);
+  padding: var(--space-4) var(--space-8);
   font-size: var(--text-xs);
   line-height: 1.35;
 }
@@ -8134,6 +8134,7 @@ button.opmap-os--atd {
 }
 
 .conferencia-lote .dense-table td {
+  height: 40px;
   font-weight: 400;
 }
 
