@@ -1429,6 +1429,7 @@ export const YARD_AREAS: readonly YardArea[] = [
       "legacy_import:hold_resolve", "legacy_import:media_upload", "legacy_import:read",
       "legacy_import:run", "platform:legacy-import:run",
       "legacy_import:read_holds", "legacy_import:read_reconciliation", "legacy_import:write",
+      "screen:tenant.legacyRollback",
     ],
     evidence: null,
   }, [

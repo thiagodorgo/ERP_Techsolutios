@@ -10878,8 +10878,8 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   padding: 6px 10px;
   border: 1px solid var(--tela-fio);
   border-radius: var(--radius-8);
-  background: var(--surface-panel);
-  color: var(--text-secondary);
+  background: var(--tela-neutro-fundo);
+  color: var(--tela-texto-2);
   font: inherit;
 }
 .rep-ant-situacao .pat-btn { min-height: 32px; padding: 6px 8px; }
