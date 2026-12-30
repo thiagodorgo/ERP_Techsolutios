@@ -6,6 +6,10 @@ import { formatDateTime } from "../../processes/processes.adapter";
 import type { ApproveInput, ReleaseApiContext, ReleaseDto, UndoApprovalInput } from "../release.types";
 import { DesfazerAutorizacao } from "./DesfazerAutorizacao";
 import { DocumentoDaLiberacao } from "./DocumentoDaLiberacao";
+// Ato da autoridade solicitante (release:approve) — idempotente. §2.8: o selo mostra SÓ o instante do ato ("Autorizada
+// em…") — a referência/nota do ato (texto sensível) renderiza APENAS no comprovante art. 24.
+// White-label: "autoridade solicitante", NUNCA "polícia".
+
 
 export function AprovacaoAutoridade({
   release,

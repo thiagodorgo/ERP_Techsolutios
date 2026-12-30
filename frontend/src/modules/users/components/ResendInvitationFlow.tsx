@@ -7,6 +7,9 @@ import { resendInvitation } from "../users.service";
 import type { User, UsersApiContext } from "../users.types";
 
 type ResendState = { readonly status: "idle" | "loading" | "sent" } | { readonly status: "error"; readonly message: string };
+// B-SENHA-CONVITE (F4) — "Reenviar convite": confirmar → o servidor envia um link novo → aviso. Molde:
+// `ResetPasswordFlow` (mesmo modal, carregando e erro em frase fixa). Quem decide se pode é o servidor.
+
 
 export function ResendInvitationFlow({
   user,

@@ -1418,7 +1418,7 @@
   background: var(--surface-panel);
 }
 
-.ondas-revokedispatchprompt-1 {
+.ondas-revogar-envio-1 {
   position: fixed;
   inset: 0;
   background: var(--tela-veu);
@@ -1429,7 +1429,7 @@
   padding: 16px;
 }
 
-.ondas-revokedispatchprompt-2 {
+.ondas-revogar-envio-2 {
   background: var(--surface-panel);
   border-radius: 16px;
   padding: 22px;
@@ -3471,7 +3471,7 @@
   .nt-tela .pat-table > .pat-ab-table { min-width: 0; width: 100%; table-layout: fixed; }
 }
 .nt-placa-compacta { display: inline-flex; align-items: center; gap: var(--space-4); }
-.ondas-payabletoggle-1 {
+.ondas-contas-pagar-1 {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-8);
   background: var(--surface-panel);
@@ -3481,30 +3481,30 @@
   gap: var(--space-8);
 }
 
-.ondas-payabletoggle-2 {
+.ondas-contas-pagar-2 {
   display: flex;
   align-items: center;
   gap: var(--space-6);
 }
 
-.ondas-payabletoggle-3 {
+.ondas-contas-pagar-3 {
   font-size: var(--text-sm);
   font-weight: 700;
   margin: 0;
 }
 
-.ondas-payabletoggle-4 {
+.ondas-contas-pagar-4 {
   font-size: var(--text-xs);
   color: var(--text-secondary);
   margin: 0;
 }
 
-.ondas-payabletoggle-5 {
+.ondas-contas-pagar-5 {
   font-size: var(--text-sm);
   color: var(--text-secondary);
 }
 
-.ondas-payabletoggle-6 {
+.ondas-contas-pagar-6 {
   display: flex;
   align-items: center;
   gap: var(--space-8);
@@ -3512,13 +3512,13 @@
   justify-content: space-between;
 }
 
-.ondas-payabletoggle-7 {
+.ondas-contas-pagar-7 {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: var(--space-10);
 }
 
-.ondas-payabletoggle-8 {
+.ondas-contas-pagar-8 {
   display: flex;
   gap: var(--space-8);
   justify-content: flex-end;
@@ -3797,3 +3797,61 @@
   font-weight: 700;
   color: var(--text-primary);
 }
+.ondas-auctionpickuppanel-6 {
+  min-height: 44px;
+}
+
+.ondas-patiodetailpage-4 {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--tela-info);
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 14px;
+  text-decoration: none;
+}
+
+.ondas-ondeestaoveiculo-4 {
+  min-height: 44px;
+}
+
+.ondas-revogarsaida-7 {
+  color: var(--color-status-info);
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.ondas-processodossiepage-1 {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--tela-info);
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 14px;
+  text-decoration: none;
+}
+
+.ondas-attachmentstab-12 {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--tela-fio);
+  background: var(--surface-panel);
+  color: var(--tela-texto-2);
+  cursor: pointer;
+}
+
+.ondas-financialtab-24 {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 99px;
+  white-space: nowrap;
+}
+
+.ondas-grupo-detalhe { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }

@@ -5,6 +5,10 @@ import { useState } from "react";
 import { Alert, Badge, Button, Card } from "../../../../components/ui";
 import { formatDateTime } from "../../processes/processes.adapter";
 import type { ForRepairInput, ReleaseDto } from "../release.types";
+// Saída para reparo (CTB art. 271 §2º / Res. 1025 art. 23 §1º). 3 modos: preparar (monta o dossiê FOR_REPAIR),
+// efetivar (dispara a saída ACTIVE_CUSTODY→RELEASED_FOR_REPAIR) e retornar (RELEASED_FOR_REPAIR→ACTIVE_CUSTODY).
+// D-M02-1: a saída suspende as diárias. O aviso destaca prazos de reapresentação vencidos.
+
 
 export function ReparoPanel({
   mode,

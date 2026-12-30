@@ -15,6 +15,12 @@ import {
 } from "../settlement.adapter";
 import { AMOUNT_NOT_AVAILABLE_MESSAGE } from "../../release/release.adapter";
 import type { SettlementDto } from "../settlement.types";
+// §11 — CICLO do saldo ao ex-proprietário (§12). Sobre uma liquidação DISTRIBUÍDA com saldo>0: mostra os prazos
+// (notificação +30d / reclamação +5a) e as DUAS ações MUTUAMENTE EXCLUSIVAS, gated pelo prazo — "Registrar retirada
+// do saldo" (dentro do prazo) OU "Reverter saldo ao Funset" (após o prazo). O gate client-side é HINT; o backend
+// re-verifica sob lock (409 recarrega). D-Ω5P-07: o pagamento é MANUAL/presencial (SEM PSP) — o sistema REGISTRA a
+// retirada, NÃO movimenta dinheiro. §2.8: claimRecipientRef já vem mascarado; nenhum UUID de ator é exibido.
+
 
 export function SaldoCiclo({
   settlement,

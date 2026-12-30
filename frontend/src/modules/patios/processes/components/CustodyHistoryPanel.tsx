@@ -4,6 +4,10 @@ import type { CSSProperties } from "react";
 import { Alert, Badge, Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { formatDate, getStatusLabel, getStatusTone, getVehicleLabel } from "../processes.adapter";
 import type { CustodyHistoryItem } from "../processes.types";
+// Ω-VID PR-09 — aba "Histórico de Custódias" do dossiê. Componente PURO: recebe os itens já adaptados + estados.
+// Mostra as MÚLTIPLAS passagens do MESMO veículo (identidade) pelo pátio; a linha da custódia atual é destacada.
+// §allowlist: nunca renderiza id do processo/identity como texto — só placa (rótulo público), estado, entrada, pátio.
+
 const currentRow: CSSProperties = { background: "var(--tela-ceu-fundo)" };
 
 export function CustodyHistoryPanel({

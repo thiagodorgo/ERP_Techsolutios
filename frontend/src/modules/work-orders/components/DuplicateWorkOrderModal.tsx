@@ -12,6 +12,13 @@ import { WORK_ORDER_YARD_REQUIRED_MESSAGE, workOrderYardRefusal } from "../work-
 import { duplicateWorkOrder } from "../work-orders.service";
 import type { WorkOrdersApiContext } from "../work-orders.types";
 import { WorkOrderYardField } from "./WorkOrderForm";
+// Ω3F-6b — duplicar a OS (contrato Ω3F-6a: POST /work-orders/:id/duplicate → 201 com a OS nova).
+// C2 (J-Ω3F-6A): NÃO existe "copiar orçamento" aqui — a cópia nasce SEM os valores/preço congelado da
+// original (invariante do domínio: preço congelado não se herda). Só comentários e checklist são copiáveis,
+// ambos desmarcados por padrão. A nota abaixo diz isso ao gestor em PT-BR de negócio, antes de ele clicar.
+
+// Janela em paisagem: pátio, o que copiar e o aviso lado a lado; a tela estreita quebra as colunas.
+
 
 // Idempotência do duplo-clique: um id por ABERTURA do modal. O backend devolve 409 no replay, então dois
 // cliques no mesmo modal nunca viram duas OS.

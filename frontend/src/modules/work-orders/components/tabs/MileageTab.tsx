@@ -5,6 +5,12 @@ import { Gauge, Route } from "lucide-react";
 import { correctMileage } from "../../work-orders.service";
 import type { WorkOrderDetail, WorkOrdersApiContext } from "../../work-orders.types";
 import { ApiError } from "../../../../services/api/client";
+// Ω3F-7b — aba "Quilometragem" do Hub da OS (espelho do FinancialTab). Mostra km inicial/final,
+// distância (final−inicial quando ambos), a ORIGEM do dado ("Preenchido pelo app"/"Corrigido pela
+// base") e a data da correção. A correção da base (form km inicial/final → PATCH /mileage) é gated
+// por work_orders:mileage_correct — quem não tem NÃO vê o form (o técnico de campo só visualiza).
+// Estados §7: sem loading (os dados vêm do detail); erro do submit; vazio honesto.
+
 const input: CSSProperties = { width: "100%", padding: "9px 11px", border: "1px solid var(--tela-fio-forte)", borderRadius: 8, fontSize: 13, fontFamily: "inherit", boxSizing: "border-box" };
 
 const KM_FORMAT = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });

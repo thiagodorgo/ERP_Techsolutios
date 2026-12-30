@@ -11,10 +11,16 @@ import {
 } from "../../attachments.service";
 import type { WorkOrderAttachment, WorkOrderAttachmentApiContext, WorkOrderAttachmentStatus } from "../../attachments.types";
 import { ApiError } from "../../../../services/api/client";
+// Ω3F-5b — aba "Arquivos" do Hub da OS (espelho do FinancialTab). Lista anexos (nome, tipo, tamanho,
+// badge de status, autor, data). Download só quando status=stored (senão desabilitado com tooltip).
+// Upload manual (multipart) gated por work_orders:create OU update; excluir gated por work_orders:update.
+// §2.8: a UI só usa downloadPath/fileName/status — NUNCA storageKey/checksum (o DTO nem expõe).
+// Estados §7: loading/erro/vazio. "Acesso não permitido" fica no shell.
+
 const th: CSSProperties = { fontSize: 11.5, color: "var(--tela-texto-4)", fontWeight: 700, textAlign: "left", padding: "10px 14px", textTransform: "uppercase", letterSpacing: ".3px" };
 const td: CSSProperties = { fontSize: 13, color: "var(--text-strong)", padding: "12px 14px", borderTop: "1px solid var(--tela-neutro-fundo)", verticalAlign: "middle" };
 const input: CSSProperties = { width: "100%", padding: "8px 10px", border: "1px solid var(--tela-fio-forte)", borderRadius: 8, fontSize: 13, fontFamily: "inherit", boxSizing: "border-box" };
-const iconBtn: CSSProperties = { display: "inline-flex", alignItems: "center", justifyContent: "center", width: 32, height: 32, borderRadius: 8, border: "1px solid var(--tela-fio)", background: "var(--surface-panel)", color: "var(--tela-texto-2)", cursor: "pointer" };
+
 
 const STATUS_BADGE: Record<WorkOrderAttachmentStatus, { label: string; color: string; background: string }> = {
   stored: { label: "Disponível", color: "var(--tela-ok-medio)", background: "var(--tela-ok-fundo)" },
@@ -257,7 +263,7 @@ export function AttachmentRow({
         <div style={{ display: "inline-flex", gap: 6 }}>
           <button
             type="button"
-            style={{ ...iconBtn, ...(downloadable ? { borderColor: "var(--tela-info)", color: "var(--tela-info)" } : { color: "var(--tela-fio-forte)", cursor: "not-allowed" }) }}
+            className="ondas-attachmentstab-12" style={{ ...(downloadable ? { borderColor: "var(--tela-info)", color: "var(--tela-info)" } : { color: "var(--tela-fio-forte)", cursor: "not-allowed" }) }}
             disabled={busy || !downloadable}
             onClick={onDownload}
             aria-label="Baixar arquivo"

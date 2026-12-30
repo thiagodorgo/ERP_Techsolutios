@@ -159,7 +159,7 @@ export function toggleFilter(model: LegacyArchiveViewModel, next: PeopleListFilt
 export type PeopleColumn = {
   readonly key: string;
   readonly header: string;
-  readonly width?: number;
+  readonly width?: number | string;
   readonly align?: "right";
   readonly tabular?: boolean;
   readonly render: (record: LegacyArchiveRecord) => ReactNode;

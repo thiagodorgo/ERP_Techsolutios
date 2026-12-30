@@ -12,6 +12,12 @@ import type { WorkOrderComment, WorkOrderCommentApiContext, WorkOrderCommentTag 
 import { listTagsFromApi } from "../../../registry/tags/tags.service";
 import type { TagItem } from "../../../registry/tags/tags.types";
 import { ApiError } from "../../../../services/api/client";
+// Ω3F-5b — aba "Comentários" do Hub da OS (espelho do FinancialTab). Lista os comentários da OS em
+// ordem cronológica (autor, mensagem, chips de etiquetas coloridas, selo "editado", data). Novo
+// comentário (textarea + picker de etiquetas multi-seleção → tag_ids) gated por work_orders:comment.
+// Editar/excluir gated por autoria (currentUserId === autor) OU work_orders:update. Estados §7:
+// loading/erro/vazio. "Acesso não permitido" fica no shell.
+
 const textarea: CSSProperties = { width: "100%", padding: "10px 12px", border: "1px solid var(--tela-fio-forte)", borderRadius: 10, fontSize: 13, fontFamily: "inherit", boxSizing: "border-box", resize: "vertical", minHeight: 74 };
 
 // Cor de texto legível sobre o fundo da etiqueta (luminância relativa; fallback #0F172A).

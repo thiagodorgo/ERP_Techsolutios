@@ -76,7 +76,7 @@ import { useYardTransferReach } from "../useYardTransfers";
 // C; B-CONFIGURACOES-USUARIO D1). Este arquivo é o CONTÊINER: as leituras, os painéis com ação própria (vistoria,
 // ofícios, notificações, débitos, liberação, leilão) e os modais ficam aqui; a vista só arruma as seções. Os estados §7
 // (carregando, acesso não permitido, erro com "tentar de novo", não encontrado e desatualizado) são do contêiner.
-const backLinkStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, color: "var(--tela-info)", fontSize: 13, fontWeight: 700, marginBottom: 14, textDecoration: "none" };
+
 
 const RECEIPT_ANCHOR = "receber-veiculo";
 
@@ -255,7 +255,7 @@ function ProcessoDossiePageContent({ processId }: { readonly processId: string |
   const { items: historyItems, loading: historyLoading, loaded: historyLoaded, error: historyError, reload: reloadHistory } = useCustodyHistory(processId, openedCustody);
 
   const backLink = (
-    <Link to={`/patios/processos${listSearch}`} style={backLinkStyle}>
+    <Link to={`/patios/processos${listSearch}`} className="ondas-processodossiepage-1" >
       <ArrowLeft size={16} aria-hidden /> Voltar aos processos
     </Link>
   );

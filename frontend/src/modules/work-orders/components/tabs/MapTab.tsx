@@ -38,6 +38,14 @@ type MapTabProps = {
   permissions: readonly string[];
   initialData?: WorkOrderMapStartPoints;
 };
+// Ω3F-8b (J-MAPAS-5) — aba "Mapa" do Hub da OS. Marcadores + polyline RETA + distância HAVERSINE sobre a
+// base MapLibre GL + Amazon Location (chave SÓ de mapa restrita ao domínio). Partida SELECIONÁVEL: posição do
+// técnico atribuído (real) / base (POI categoria base) / POI do registry. O número é rotulado com
+// HONESTIDADE ("distância aproximada em linha reta") — a rota rodoviária real é maior. Estados §7:
+// loading · vazio honesto (OS sem coordenada → CTA geocodificar, sem quebrar) · erro (tile server fora →
+// fallback) · dados desatualizados (carimbo de idade da posição do técnico). LGPD: nenhuma coordenada crua
+// exposta como texto feio, nenhuma chave.
+
 
 export function MapTab(props: MapTabProps) {
   const { context, workOrder, permissions } = props;

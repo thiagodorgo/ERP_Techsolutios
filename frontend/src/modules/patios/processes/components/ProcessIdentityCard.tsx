@@ -6,6 +6,10 @@ import { DetailProp } from "../../../../components/patterns";
 import { Card } from "../../../../components/ui";
 import { formatDateTime } from "../processes.adapter";
 import type { ProcessDetail, ProcessOwnerAddress } from "../processes.types";
+// Ω-VID PR-07 — Identificação/origem + Local de guarda extraídos da ProcessoDossiePage para reuso na aba "Visão
+// Geral" do VehicleDossieModal (mesmo conteúdo, sem duplicar). §allowlist: currentProcessId/tenant_id NUNCA
+// renderizados; só placa/marca/modelo/cor/ano/chassi/RENAVAM, órgão/agente, nº do procedimento e datas.
+
 
 export function ProcessIdentityCard({
   process,

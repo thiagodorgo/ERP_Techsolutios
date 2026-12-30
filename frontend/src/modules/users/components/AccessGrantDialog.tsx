@@ -8,6 +8,13 @@ import { canPersistUserAccessScope, grantUserAccess, initialUserAccessScopes, li
 import { useUserYardOptions } from "../useUserYardOptions";
 import type { User, UserAccessScopeEntry, UserAccessScopeOptionList, UserAccessScopeType, UsersApiContext } from "../users.types";
 import { UserAccessScopeField } from "./UserAccessScopeField";
+// B-APP-ORG-2S (S3, plano 1.7.1 §2.1 e 1.8 §3.1) — "Dar acesso a este login neste pátio". Abre depois da recusa
+// `email_in_group` da criação: o e-mail é o da tentativa (só leitura) e o operador confirma o nome. O perfil é fixo no
+// servidor (Técnico de Campo) e a senha é a que a pessoa já usa: este pátio não gera senha para um login que já existe.
+// Nenhuma frase revela o outro pátio (1.7.2 §2.4).
+// B-USUARIOS-POR-PATIO F2 — "dar acesso" também grava ONDE a pessoa trabalha (mesma régua da criação): empresa inteira,
+// filial ou pátio.
+
 const NAME_MAX = 160;
 
 // B-USUARIOS-POR-PATIO F2 — máscara do CPF no "dar acesso" (a rota também exige CPF).

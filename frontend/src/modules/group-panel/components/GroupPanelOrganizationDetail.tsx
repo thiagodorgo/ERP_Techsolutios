@@ -79,7 +79,7 @@ export function GroupPanelOrganizationDetail({
 
   return (
     <div className="pat-ab-detail-content">
-      <div className="pat-ab-detail-grid" style={{ gridTemplateColumns: "1.2fr 1fr 1fr 1fr" }}>
+      <div className="pat-ab-detail-grid ondas-grupo-detalhe">
         <div className="pat-ab-detail-col">
           <ColumnTitle>Financeiro</ColumnTitle>
           {finance ? (

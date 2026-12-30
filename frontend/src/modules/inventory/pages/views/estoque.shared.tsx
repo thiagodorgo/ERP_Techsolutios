@@ -165,6 +165,8 @@ export type EstoqueViewModel = {
   readonly itemAberto?: string | null;
   readonly onAbrirItem?: (itemId: string | null) => void;
 };
+// Tokens visuais herdados da tela aprovada (casca sc_estoque) — os mesmos nas 3 aparências.
+
 const PRESSED_BORDER = "var(--color-status-info)";
 const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
 const POSITIVE_QTY_COLOR = "var(--color-status-success)";

@@ -17,6 +17,12 @@ import {
 } from "../processes.service";
 import type { ActiveHold, ImpoundStatus, ProcessDetail, ProcessesApiContext, ProcessListItem, ReentryReason } from "../processes.types";
 import { ActionsLockedNotice } from "./ActionsLockedNotice";
+// B-LEG-M01-05 (fatia 05c, D4) — "Atos do processo": os atos que a 05a e a 05b entregaram no servidor (bloquear,
+// levantar o bloqueio, anular e reentrar), num painel único no espaço da transição de estado, igual nas 3 aparências.
+// Cada cartão só existe com a chave e no estado certo (oculto, nunca desabilitado). `impound:hold` e `impound:void`
+// nasceram bloqueadas para os administradores no servidor: são lidas LITERAIS na sessão (o `can()` devolve verdadeiro
+// ao administrador de plataforma). O servidor é a autoridade: a recusa dele vira frase de negócio no próprio cartão.
+
 
 const HOLDABLE_STATUSES: readonly ImpoundStatus[] = ["RECEPTION", "ACTIVE_CUSTODY", "AUCTION_ELIGIBLE", "AUCTION_PREP", "LOTTED", "AUCTIONED", "AUCTION_CLOSED"];
 const VOID_BLOCKED_STATUSES: readonly ImpoundStatus[] = ["RELEASED", "AUCTION_CLOSED", "TRANSFERRED_OUT", "RELEASED_BY_COURT", "CLOSED", "CANCELLED"];

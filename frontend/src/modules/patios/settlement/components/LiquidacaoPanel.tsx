@@ -16,6 +16,13 @@ import { useSettlement } from "../useSettlement";
 import { CascataTable } from "./CascataTable";
 import { ComprovanteLeilao } from "./ComprovanteLeilao";
 import { SaldoCiclo } from "./SaldoCiclo";
+// Ω5P PR-15b — painel de LIQUIDAÇÃO em cascata §6º (inserido no dossiê após o leilão, aditivo/merge-safe). Orquestra
+// por process.status × existência de liquidação: AUCTION_CLOSED sem liquidação → distribuir a cascata; com liquidação
+// → cascata (<CascataTable> com Σ=arremate) + ciclo do saldo (<SaldoCiclo>) + comprovante (<ComprovanteLeilao>). A UI
+// é HINT — o backend é a AUTORIDADE (cascata I7, ciclo do saldo §12, hash-chain). HONESTIDADE DE DINHEIRO: a UI NUNCA
+// calcula dinheiro; só exibe o que o backend gravou. §2.8/white-label: sem tenant_id; refs mascaradas; "liquidação/
+// cascata/credores/multas/tributos/saldo ao proprietário/Funset", NUNCA "polícia".
+
 
 export function LiquidacaoPanel({
   process,

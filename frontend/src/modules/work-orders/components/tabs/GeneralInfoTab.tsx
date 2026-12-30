@@ -12,6 +12,10 @@ import { WorkOrderYardAction } from "../ChangeWorkOrderYardModal";
 import { WorkOrderChecklistsPanel } from "../WorkOrderChecklistsPanel";
 import { WorkOrderRegistryLinksCard } from "../WorkOrderRegistryLinksCard";
 import type { WorkOrderDetail, WorkOrderEvent, WorkOrderPriority, WorkOrderStatus, WorkOrdersApiContext } from "../../work-orders.types";
+// Ω3F-1 — aba "Informações gerais" do Hub da OS. Migra INTEGRAL o corpo da página de detalhe viva
+// (status/cliente-endereço/cadastros vinculados/histórico/aprovação operacional) — não os componentes
+// órfãos que o plano citou (fid-analista D-A). Comportamento 1:1 com o detalhe anterior (anti-regressão).
+
 // Densidade da célula (§11): mesmo corpo do InfoCell — o conjunto de vistorias não abre um bloco novo,
 // ocupa a célula que já existia com o mesmo peso/tamanho de texto.
 const cellValue: CSSProperties = { fontSize: 14, fontWeight: 700, color: "var(--text-strong)" };

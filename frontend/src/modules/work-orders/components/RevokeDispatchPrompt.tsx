@@ -1,6 +1,10 @@
 import { Ban } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useState } from "react";
+// Ω3F-9 (D-Ω3F-9-REVOGAR) — prompt de MOTIVO para revogar o envio (cancelar o despacho ativo). O motivo é
+// OBRIGATÓRIO (o backend recusa 400 cancel_reason_required); o botão fica `disabled` com o campo vazio — o
+// backend é só a rede de segurança. §3: "envio", NUNCA "despacho/dispatch"; nada de status cru/UUID na UI.
+
 
 export function RevokeDispatchPrompt({
   workOrderCode,
@@ -20,8 +24,8 @@ export function RevokeDispatchPrompt({
   const disabled = submitting || !trimmed;
 
   return (
-    <div className="ondas-revokedispatchprompt-1"  role="dialog" aria-modal="true" aria-label={`Revogar envio da ${workOrderCode}`} onClick={onClose}>
-      <div className="ondas-revokedispatchprompt-2"  onClick={(event) => event.stopPropagation()}>
+    <div className="ondas-revogar-envio-1"  role="dialog" aria-modal="true" aria-label={`Revogar envio da ${workOrderCode}`} onClick={onClose}>
+      <div className="ondas-revogar-envio-2"  onClick={(event) => event.stopPropagation()}>
         <div style={{ display: "flex", alignItems: "center", gap: 9, marginBottom: 6 }}>
           <Ban size={18} aria-hidden style={{ color: "var(--color-status-danger)" }} />
           <div style={{ fontSize: 16, fontWeight: 800, color: "var(--text-strong)" }}>Revogar envio</div>

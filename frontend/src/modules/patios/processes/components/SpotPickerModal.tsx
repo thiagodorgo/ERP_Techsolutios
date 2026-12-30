@@ -7,6 +7,10 @@ import { getSpotOptions, type EntryOption } from "../entry-options.service";
 import { allocateSpot, moveSpot } from "../processes.service";
 import { YARD_TRANSFER_IN_TRANSIT_MESSAGE } from "../yard-transfer.messages";
 import type { ProcessesApiContext, YardTransferOption } from "../processes.types";
+// Movimentação de vaga (impound:allocate) a partir do DOSSIÊ (process-centric): escolhe pátio + vaga LIVRE.
+// mode="allocate" → POST /:id/spot; mode="move" → POST /:id/spot/move (backend classifica intra vs cross-pátio).
+// A UI só molda/valida a escolha; a atomicidade (I1) e as regras (409/422) vivem no backend.
+
 
 export function SpotPickerSelectors({
   yards,

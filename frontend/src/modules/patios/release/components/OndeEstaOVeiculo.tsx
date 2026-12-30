@@ -12,7 +12,7 @@ const OPTIONS: readonly { readonly value: ReversalVehicleLocation; readonly labe
   { value: "IN_YARD", label: "Ainda está no pátio", effect: "A saída também é desfeita, e o veículo volta para uma vaga." },
   { value: "OUTSIDE", label: "Já foi embora", effect: "O valor é devolvido e o débito fica em aberto." },
 ];
-const touchable: CSSProperties = { minHeight: 44 };
+
 
 export type FreeSpots =
   | { readonly status: "idle" | "loading" | "error" | "forbidden" | "no_yard" }
@@ -101,7 +101,7 @@ export function OndeEstaOVeiculo({
               </Alert>
             </div>
           ) : (
-            <Select label="Vaga em que o veículo está *" value={spotId} style={touchable} disabled={disabled || items.length === 0} required aria-invalid={missingSpot} onChange={(event) => onSpot(event.target.value)}>
+            <Select label="Vaga em que o veículo está *" value={spotId} className="ui-input ondas-ondeestaoveiculo-4"  disabled={disabled || items.length === 0} required aria-invalid={missingSpot} onChange={(event) => onSpot(event.target.value)}>
               <option value="">{spots.status === "ready" ? "Selecione a vaga…" : "Carregando vagas…"}</option>
               {items.map((spot) => (
                 <option key={spot.id} value={spot.id}>{spot.label}</option>

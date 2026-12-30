@@ -8,6 +8,10 @@ import { WORK_ORDER_YARD_REQUIRED_MESSAGE, workOrderYardLabel, workOrderYardRefu
 import { changeWorkOrderYard } from "../work-orders.service";
 import type { WorkOrderDetail, WorkOrdersApiContext } from "../work-orders.types";
 import { WorkOrderYardField } from "./WorkOrderForm";
+// B-REQUISITOS-DE-CRIACAO (F3) — completar ou trocar o pátio responsável da OS. O servidor é a autoridade; a tela só
+// esconde o que ele recusaria. A sugestão da unidade aparece como texto e nunca vem marcada. No conflito, o pátio atual é
+// relido e o que foi digitado fica.
+
 
 const CHANGE_MESSAGES: Readonly<Record<string, string>> = {
   yard_changed: "O pátio desta ordem de serviço mudou enquanto você editava. Confira o pátio atual e salve de novo.",

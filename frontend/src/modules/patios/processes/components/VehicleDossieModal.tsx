@@ -257,6 +257,10 @@ export type VehicleDossieViewProps = {
   readonly inspectionReading?: InspectionReading;
   readonly onOpenReception?: (target: ReceptionTarget) => void;
 };
+// Ω-VID PR-07 (junta, MÉDIA) — a identidade (placa+status) e as abas ficam FIXAS no topo do corpo scrollável do modal:
+// em abas altas (Débitos, Vistoria com galeria) o usuário não perde a navegação por abas nem a identidade do veículo
+// ao rolar. `.ui-modal--lg > .ui-modal__body` é o container de scroll → sticky top:0 pina neste container.
+
 
 /** O aviso que segura a ficha: diz o que foi gravado, e o "Entendi" libera a ficha do outro veículo. */
 function PendingNotice({ correction }: { readonly correction: DossieCorrectionProps | undefined }) {

@@ -32,13 +32,20 @@ import type { WorkOrderStatus } from "../../work-orders.types";
 import { listServiceCatalogFromApi } from "../../../registry/service-catalog/service-catalog.service";
 import type { ServiceItem } from "../../../registry/service-catalog/service-catalog.types";
 import { InvoiceWorkOrderDialog, type InvoiceShown } from "../InvoiceWorkOrderDialog";
+// Ω3F-3b — aba "Financeiro" do Hub da OS (spec §1.3 / §1.1 0:24–1:08): itens da tabela de valores
+// (valor CONGELADO no lançamento, anti-refaturamento) + item avulso ("+", ex.: pedágio) + edição
+// inline + TOTAL automático (somado no BACKEND — o front nunca soma). Estados §7: loading/erro/vazio;
+// "acesso não permitido" é tratado pelo shell (a aba exige work_order_financials:read).
+// B-SAN3-25 (item 50) — a aba fatura a OS: botão "Faturar OS" (só com financial_titles:create, item pendente que vale mais
+// que zero e OS não cancelada), diálogo de confirmação, aviso com o valor que o SERVIDOR faturou (e a divergência, se houver), chip
+// "Faturado" sem editar nem excluir, e o quadro "Títulos desta OS". A recusa vira a frase da lista fechada do modelo.
+
 const th: CSSProperties = { fontSize: 11.5, color: "var(--tela-texto-4)", fontWeight: 700, textAlign: "left", padding: "10px 14px", textTransform: "uppercase", letterSpacing: ".3px" };
 const td: CSSProperties = { fontSize: 13, color: "var(--text-strong)", padding: "12px 14px", borderTop: "1px solid var(--tela-neutro-fundo)", verticalAlign: "middle" };
 const input: CSSProperties = { width: "100%", padding: "8px 10px", border: "1px solid var(--tela-fio-forte)", borderRadius: 8, fontSize: 13, fontFamily: "inherit", boxSizing: "border-box" };
-const pill: CSSProperties = { fontSize: 11, fontWeight: 700, padding: "3px 9px", borderRadius: 99, whiteSpace: "nowrap" };
+
 // O tom do "Pago" do Financeiro, pelo adaptador (J-559, C3-A4: sem o par de cores escrito à mão aqui).
 const paidTone = getTitleStatusTone("paid");
-const invoicedPill: CSSProperties = { ...pill, background: paidTone.bg, color: paidTone.color };
 
 type TitleRow =
   | { readonly kind: "loaded"; readonly title: WorkOrderInvoiceTitle }
@@ -429,7 +436,7 @@ export function FinancialTab({
                     <td className="ondas-financialtab-10" >
                       <div style={{ fontWeight: 600, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
                         {item.description}
-                        {item.invoiced ? <span style={invoicedPill}>Faturado</span> : null}
+                        {item.invoiced ? <span className="ondas-financialtab-24" style={{ background: paidTone.bg, color: paidTone.color }}>Faturado</span> : null}
                       </div>
                       {editing ? (
                         <input className="ondas-financialtab-11"  value={edit.notes} placeholder="Observação" onChange={(e) => setEdit({ ...edit, notes: e.target.value })} />

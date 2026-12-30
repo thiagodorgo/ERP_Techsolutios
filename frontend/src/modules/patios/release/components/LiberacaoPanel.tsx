@@ -56,6 +56,15 @@ import { TransporteLiberacao, useCarrierCheck } from "./TransporteLiberacao";
 
 // Onde a recusa aparece: no cartão da ação, perto do botão que a pessoa apertou.
 type ActionScope = "geral" | "quem-retira" | "transporte" | "autoridade" | "desfazer" | "conclusao" | "reparo" | "inicio" | "completar";
+// Ω5P PR-11 — painel de Liberação I5 (inserido no dossiê após a Guia de débitos, aditivo/merge-safe). Orquestra
+// por process.status × liberação em curso: iniciar → dossiê (quem retira + checklist) + quitação + autorização +
+// gate visível → consumar; saída/retorno para reparo; comprovante art. 24. A UI é HINT — o backend é a autoridade
+// (gate I5, freeze, hash-chain, reconciliação).
+
+// B-LEG-M01-06b — paisagem: os cartões ficam lado a lado e viram uma coluna onde não cabem (aparência C da ficha).
+
+// Sem isto a coluna cresceria até o conteúdo mais largo e passaria da borda do cartão que a envolve.
+
 
 export async function saveRequirementAndReload({
   code,

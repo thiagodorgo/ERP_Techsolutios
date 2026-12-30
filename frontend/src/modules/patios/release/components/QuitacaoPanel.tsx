@@ -9,6 +9,10 @@ import { formatMoney } from "../../charges/charges.adapter";
 import type { ChargeStatementView } from "../../charges/charges.types";
 import { AMOUNT_NOT_AVAILABLE_MESSAGE, hasEarlierPayments } from "../release.adapter";
 import type { RegisteredSettlement } from "../release.types";
+// §11 + honestidade de dinheiro — a quitação registra o ATO DE DINHEIRO (charging:settle, SEM PSP/PIX — D-Ω5P-07).
+// A UI EXIBE o total apurado do backend e, após a quitação, o que ELA recebeu (o total do veículo tem linha própria). NUNCA afirma
+// "quitado" enquanto há débito em aberto (o rótulo do total segue a reconciliação, igual à Guia de débitos).
+
 
 export function QuitacaoPanel({
   statement,

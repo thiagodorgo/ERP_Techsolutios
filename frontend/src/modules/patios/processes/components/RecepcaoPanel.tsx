@@ -226,9 +226,7 @@ function EntryDocuments({ processId, context, canConfirm }: { readonly processId
         </div>
       ) : null}
       {load.status === "forbidden" ? (
-        <Alert title="Acesso não permitido" tone="warning">
-          O seu perfil não pode ver os documentos deste veículo.
-        </Alert>
+        <StatePanel embedded tone="forbidden" title="Acesso não permitido" detail="O seu perfil não pode ver os documentos deste veículo." />
       ) : null}
       {load.status === "error" ? (
         <div role="alert">

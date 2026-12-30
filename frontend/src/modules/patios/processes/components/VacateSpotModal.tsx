@@ -4,6 +4,9 @@ import { Alert, Button, Modal } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { vacateSpot } from "../processes.service";
 import type { ProcessesApiContext } from "../processes.types";
+// Liberação da vaga (impound:allocate) — ação destrutiva → CONFIRMAÇÃO (§11). DELETE /:id/spot. Mantém o
+// processo; só desocupa a vaga (a custódia segue). Delega o estado válido ao backend (409/422).
+
 
 export function VacateSpotModal({
   processId,

@@ -4,6 +4,12 @@ import type { CSSProperties, ReactNode } from "react";
 import { Chip } from "../../../components/ui";
 import { formatBRL } from "../../registry/service-catalog/service-catalog.adapter";
 import type { WorkOrderDetail } from "../work-orders.types";
+// C2 (Detalhe de OS enriquecido): "Cadastros vinculados" — mostra os vínculos
+// resolvidos (cliente/viatura/equipe/serviço) que o backend anexa ao detalhe.
+// Regras: nunca exibe UUID (só nome/placa/valor); o snapshot do cliente é a
+// fonte da verdade e o vínculo com o cadastro é apenas um reforço; degrada
+// para snapshot-only quando `links` está ausente (OS antiga / backend sem C2).
+
 
 function LinkRow({ icon, label, children, last }: { icon: ReactNode; label: string; children: ReactNode; last?: boolean }) {
   return (

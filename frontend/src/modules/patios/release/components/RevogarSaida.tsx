@@ -15,7 +15,7 @@ const REFERENCE_MAX = 120;
 const REASON_MAX = 500;
 const NO_ANSWER = "A resposta do servidor não chegou. O que você escreveu continua aqui: tente de novo. Se a revogação já tiver sido registrada, ela não se repete.";
 const footer: CSSProperties = { position: "sticky", bottom: 0, display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)", background: "var(--surface-panel)" };
-const linkStyle: CSSProperties = { color: "var(--color-status-info)", fontWeight: 700, textDecoration: "underline" };
+
 
 export function RevogarSaida({
   processId,
@@ -53,7 +53,7 @@ export function RevogarSaida({
           {opened
             ? "O processo de retorno foi aberto e espera a chegada do veículo. "
             : "A volta do veículo ao pátio é acompanhada em outro processo, ligado a este. "}
-          <Link to={`/patios/processos/${encodeURIComponent(target)}`} style={linkStyle}>
+          <Link to={`/patios/processos/${encodeURIComponent(target)}`} className="ondas-revogarsaida-7" >
             Abrir o processo de retorno
           </Link>
         </Alert>

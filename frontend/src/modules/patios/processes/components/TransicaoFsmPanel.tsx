@@ -6,6 +6,10 @@ import { Alert, Button, Card } from "../../../../components/ui";
 import { actionsFrom, isTransitionSubmitEnabled, transitionProcess, TransitionError, type FsmAction } from "../fsm";
 import type { ImpoundStatus, ProcessesApiContext } from "../processes.types";
 import { ActionsLockedNotice } from "./ActionsLockedNotice";
+// (6) Painel de transições da FSM — exibe botão SÓ para as arestas HABILITADAS a partir do estado atual (descritor
+// estático `FSM_ACTIONS`, espelho de ENABLED_EDGES). A UI molda/valida (I3, reason); o backend é a AUTORIDADE
+// (re-checa a vistoria real e o fundamento) e devolve 409 defensivo → transitionErrorMessage traduz para PT-BR.
+
 
 export function TransicaoFsmPanel({
   processId,

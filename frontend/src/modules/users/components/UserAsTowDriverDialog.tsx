@@ -10,6 +10,9 @@ import { readYardsCatalog } from "../../patios/yards/yards.service";
 import { readSuppliersCatalog } from "../../registry/suppliers/suppliers.service";
 import { useTowDriverRead } from "../user-as-tow-driver-access";
 import type { User, UsersApiContext } from "../users.types";
+// B-LEG-M09-06d — "Usar como guincheiro". Pop-up em PAISAGEM: campos em colunas, botões à vista sem rolar. Nome,
+// prestador e pátio são obrigatórios; o equipamento usual é opcional e só do prestador escolhido. Nada é inferido.
+
 
 const readSuppliers = (context: UsersApiContext, options: ApiReadOptions) =>
   readSuppliersCatalog(context, { limit: DENSE_LIST_FETCH_LIMIT }, options);

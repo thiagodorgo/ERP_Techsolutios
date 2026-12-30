@@ -1,3 +1,4 @@
+import { StatePanel, StaleDataBanner } from "../../../../components/patterns";
 import { UserCheck } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useEffect, useState } from "react";
@@ -10,6 +11,10 @@ import { changedFieldLabels, formatAuthorizationDay, isAutomaticallyManagedRelea
 import type { CardSaveResult, InvoiceRecipientRole, RecipientContactInput, RecipientContactKey, RecipientInput, RecipientRelationship, ReleaseCheckDto, ReleaseConflict, ReleaseDto } from "../release.types";
 import { DOCUMENT_TYPE_BY_REQUIREMENT, DocumentoExigido } from "./DocumentoExigido";
 import { MudouNoServidor, shownVersion, type ServerChange } from "./TransporteLiberacao";
+// Dossiê da liberação (release:process) — QUEM RETIRA (nome + documento + relação) + CHECKLIST de requisitos (I9,
+// snapshot do perfil). §2.8: o documento é digitado no console autenticado e renderiza APENAS no comprovante art.
+// 24 — o resumo aqui mostra só nome + relação. White-label: "proprietário / quem retira", NUNCA "polícia".
+
 
 const INVOICE_LABELS: Readonly<Record<string, string>> = { OWNER: "Proprietário", ATTORNEY: "Procurador", DRIVER: "Condutor" };
 
@@ -26,6 +31,8 @@ const CONTACT_FIELDS: readonly { readonly key: RecipientContactKey; readonly lab
   { key: "releaseDateInformed", label: "Data da liberação informada", type: "date", helper: "Hoje ou antes." },
 ];
 const hasPersonalContact = (contact: RecipientContactInput): boolean => Object.keys(contact).some((key) => key !== "releaseDateInformed");
+// Escolhas e contato sem a moldura do navegador; pessoa e nota lado a lado quando cabem.
+
 
 export function DossieLiberacao({
   processId,
@@ -255,9 +262,9 @@ export function DossieLiberacao({
           <fieldset className="ondas-dossieliberacao-3" >
             <legend className="ondas-dossieliberacao-4" >Escolha a pessoa que retira</legend>
             {people.loading ? <p>Carregando pessoas…</p> : null}
-            {people.denied ? <p>Acesso não permitido às pessoas deste processo.</p> : null}
+            {people.denied ? <StatePanel embedded tone="forbidden" title="Acesso não permitido às pessoas deste processo." detail={null} /> : null}
             {people.error ? <p role="alert">{people.error} <Button type="button" variant="secondary" onClick={() => void people.reload()}>Tentar novamente</Button></p> : null}
-            {people.stale ? <Alert title="Dados desatualizados" tone="warning">Atualize as pessoas antes de salvar a retirada. <Button type="button" variant="secondary" onClick={() => void people.reload()}>Tentar novamente</Button></Alert> : null}
+            {people.stale ? <StaleDataBanner lastUpdatedAt={null} onRetry={() => void people.reload()} /> : null}
             {eligible.map((person) => <label key={person.id} className="ondas-dossieliberacao-5" ><input type="radio" name="recipient-party" checked={selectedPartyId === person.partyId} onChange={() => choosePerson(person.partyId)} /> {person.roleLabel} · {person.snapshot.displayName}</label>)}
             {eligible.length === 0 ? <p>Registre a pessoa no cartão Pessoas do processo antes de indicar quem retira.</p> : null}
           </fieldset>

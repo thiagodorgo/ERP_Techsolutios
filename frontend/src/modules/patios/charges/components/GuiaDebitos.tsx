@@ -23,6 +23,15 @@ import { ConferenciaPeriodoModal } from "../../legacy-billing/ConferenciaPeriodo
 import { useLegacyBillingContext } from "../../legacy-billing/useLegacyBilling";
 import type { ChargeCommentView, ChargeKind, ChargeLine, ChargeStatementView, ChargeSubtotal, DailyModel } from "../charges.types";
 import { ChargeCommentForm } from "./ChargeCommentsPanel";
+// (5) Guia de débitos — memória de cálculo do processo (RN-DIA-06). B-LEG-M03-03e-a: refeita no padrão do sistema
+// (D-TELAS-SEGUEM-O-PADRAO), a partir das telas-modelo `ProcessoDossiePage.tsx` (dossiê), `WorkOrdersPage.tsx` (lista
+// e linha) e da própria guia anterior; uma aparência só (§4.5 do plano). Padrão de painel com lista
+// (D-PADRAO-BLOCOS-CLICAVEIS): os indicadores filtram a lista, o filtro aparece acima dela e sai com um clique; a linha
+// tem uma altura e abre a memória de cálculo embaixo, uma por vez. Componentes da biblioteca: KpiStatCard (pressed),
+// DenseTable (renderDetail), TablePager, StatusPill; StatePanel e StaleDataBanner seguem importados de work-orders.
+// DINHEIRO (A-29, T-45): a tela só FORMATA as strings que o servidor mandou — nenhum total, saldo, franquia ou teto é
+// recalculado aqui; filtrar e paginar não mexem nos indicadores. Cor só por token (bloco C-1 em app.css).
+
 
 const KPI_NEUTRAL = { iconColor: "var(--ps-texto)", iconBg: "var(--ps-superficie-2)" } as const;
 const KPI_OK = { iconColor: "var(--ps-ok)", iconBg: "var(--ps-ok-fundo)" } as const;

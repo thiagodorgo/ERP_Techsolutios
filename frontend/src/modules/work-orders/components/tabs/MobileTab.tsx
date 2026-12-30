@@ -11,6 +11,12 @@ type LoadState =
   | { readonly status: "loading" }
   | { readonly status: "error" }
   | { readonly status: "ready"; readonly dispatch: DispatchListItem | null };
+// Ω3F-7b — aba "Mobile" do Hub da OS. Reúne o que veio do app de campo:
+//  1) Timeline das etapas do despacho vinculado à OS (enviado→aceito→iniciado→origem→destino) com data-hora;
+//  2) Mapa de posição por etapa — DIFERIDO para a Junta de Mapas (marcador abaixo);
+//  3) Preview do checklist congelado (checklistSnapshot) preenchido no app.
+// Estados §7: loading/erro/vazio honesto. PT-BR acentuado; sem UUID/termo técnico cru na UI (§11).
+
 
 // Etapas do ciclo de vida do despacho, na ordem em que ocorrem no app.
 const STAGE_DEFS: readonly { readonly label: string; readonly pick: (d: DispatchListItem) => string | null | undefined }[] = [

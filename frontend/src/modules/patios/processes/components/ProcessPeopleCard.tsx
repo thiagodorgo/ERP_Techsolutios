@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { Alert, Button, Card, Modal } from "../../../../components/ui";
-import { CepAddressFields, type AddressFormValue } from "../../../../components/patterns";
+import { StatePanel, StaleDataBanner, CepAddressFields, type AddressFormValue } from "../../../../components/patterns";
 import type { PartyRegistrySearchItem, ProcessPartyContact, ProcessPartyDto, ProcessPartyRole, ProcessesApiContext, RegisterProcessPartyBody } from "../processes.types";
 import { newClientActionId } from "../../../finance/entries/useFinanceActions";
 import { useProcessPeople } from "../useProcessPeople";
@@ -173,9 +173,9 @@ export function ProcessPeopleCard({ processId, context, canUpdate, onChanged, ap
 
   return <Card title="Pessoas do processo" action={canUpdate && !people.loading && !people.denied && !people.error && missingRoles.length > 0 ? <Button type="button" onClick={() => openRegistration(missingRoles[0].value)}>Registrar pessoa</Button> : undefined}><div data-people-appearance={appearance}>
     {people.loading ? <p role="status">Carregando pessoas…</p> : null}
-    {people.denied ? <Alert title="Acesso não permitido" tone="warning">Seu perfil não pode consultar as pessoas deste processo.</Alert> : null}
+    {people.denied ? <StatePanel embedded tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar as pessoas deste processo." /> : null}
     {people.error ? <Alert title="Não foi possível carregar" tone="warning">{people.error} <Button type="button" variant="secondary" onClick={() => void people.reload()}>Tentar novamente</Button></Alert> : null}
-    {people.stale ? <Alert title="Dados desatualizados" tone="warning">A última atualização falhou. <Button type="button" variant="secondary" onClick={() => void people.reload()}>Tentar novamente</Button></Alert> : null}
+    {people.stale ? <StaleDataBanner lastUpdatedAt={null} onRetry={() => void people.reload()} /> : null}
     {!people.loading && !people.denied && !people.error ? <>
       {appearance === "B" ? <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "var(--space-8)" }}>
         <Card title="Papéis ativos">{active.length}</Card><Card title="Pendências">{!hasOwner || !ownerHasAddress ? 1 : 0}</Card><Card title="Fora do normal">{people.insights.filter((entry) => entry.avgRoleDelayHours !== null && active.some((item) => item.partyId === entry.partyId && enteredAt && (new Date(item.effectiveAt).getTime() - new Date(enteredAt).getTime()) / 3_600_000 > entry.avgRoleDelayHours!)).length}</Card><Card title="Encerrados">{ended.length}</Card>

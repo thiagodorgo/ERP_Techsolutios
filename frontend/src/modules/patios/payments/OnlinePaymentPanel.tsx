@@ -1,7 +1,7 @@
 import { Check, Clipboard, ExternalLink, RefreshCw, Search } from "lucide-react";
 import { useState, type CSSProperties, type ReactNode } from "react";
 
-import { StatusPill } from "../../../components/patterns";
+import { StatePanel, StatusPill } from "../../../components/patterns";
 import { Alert, Button, Card, Skeleton } from "../../../components/ui";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { formatDateTime } from "../processes/processes.adapter";
@@ -161,14 +161,14 @@ export function OnlinePaymentView({
     >
       {loading && !loaded ? <Skeleton lines={4} /> : null}
       {error ? (
-        <Alert title={error.title} tone={error.denied ? "warning" : "danger"}>
+        <StatePanel embedded title={error.title} tone={error.denied ? "forbidden" : "error"} detail={<>
           {error.message}{" "}
           {error.retryable && !payment ? (
             <Button type="button" size="sm" variant="secondary" style={{ minHeight: 44 }} onClick={() => void reload()}>
               Tentar de novo
             </Button>
           ) : null}
-        </Alert>
+        </>} />
       ) : null}
       {requery?.outcome ? (
         <Alert title={REQUERY_NOTICE[requery.outcome].title} tone={REQUERY_NOTICE[requery.outcome].tone}>

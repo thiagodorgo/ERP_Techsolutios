@@ -23,6 +23,10 @@ import { CORRECTION_REASON_MAX, CORRECTION_REASON_MIN, CorrectionReasonField } f
 
 export { CORRECTION_REASON_MAX, CORRECTION_REASON_MIN };
 import { InspectionAbsence } from "./RecepcaoPanel";
+// Vistoria de recepção (LEITURA — art. 14 §1º). Dados do laudo + galeria de fotos AGRUPADA por conjunto (set) +
+// selo de completude (requiredSets/complete). §2.8: fileUrl é o único link de mídia (console autenticado). Sem
+// vistoria → EmptyState honesto. Edição (PUT) é o PR-08c (não acionável aqui).
+
 const fieldStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: 2 };
 
 const defaultContext: ProcessesApiContext = {};

@@ -11,6 +11,10 @@ import { newImpoundActionId } from "../processes.service";
 import type { ProcessCreateField, ProcessCreatePayload, ProcessesApiContext } from "../processes.types";
 import { createSimplePreentry } from "../service-order-link.service";
 import { OpenNoticeAlert, type OpenNotice } from "./NovoProcessoModal";
+// B-LEG-M10-03 (03c) — pré-entrada simples: os dados mínimos do veículo que está a caminho, numa janela só, em paisagem. O
+// processo nasce "Em remoção", sem cobrança e sem OS; a recepção e o vínculo com a OS vêm depois, na ficha. Os campos, o
+// rascunho e os avisos de reenvio são os mesmos do "Novo processo"; a chave do envio não muda numa queda de rede.
+
 
 export function preentryDraftKey(tenantId: string | undefined, userId?: string): string {
   return `${processDraftKey(tenantId, userId)}:pre-entrada`;

@@ -7,6 +7,10 @@ import { adjustableLines, formatMoney, getLinePrimaryLabel, normalizeMoneyInput 
 import { createCharge } from "../charges.service";
 import { newEntryClientActionId } from "../useEntryComposition";
 import type { ChargeCreateInput, ChargeLine, ChargesApiContext, ManualChargeKind } from "../charges.types";
+// Lançamento manual de encargo (charging:create). SÓ ADDITIONAL | ADJUSTMENT — DAILY é PRIVATIVA do motor (o
+// seletor nem a oferece; o backend recusaria com 422 daily_is_engine_only). ADJUSTMENT = correção append-only
+// (RN-DIA-05): delta ASSINADO + encargo-alvo obrigatório. §2.8: o alvo é escolhido por rótulo+valor, nunca UUID cru.
+
 
 // Opções do seletor de tipo — a ORDEM/valores espelham ManualChargeKind. DAILY/REMOVAL ausentes por decisão.
 export const MANUAL_CHARGE_OPTIONS: readonly { value: ManualChargeKind; label: string }[] = [

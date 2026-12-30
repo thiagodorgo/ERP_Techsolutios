@@ -2,6 +2,9 @@ import type { CSSProperties } from "react";
 
 import { Alert, Button, Modal } from "../../../components/ui";
 import type { InvitationOutcome } from "../users.adapter";
+// B-SENHA-CONVITE (F4) — o resultado do convite por e-mail depois de criar um usuário (Usuários) ou um administrador
+// (console). Molde: `TemporaryPasswordDialog` (mesmo modal e mesmo rodapé). "Reenviar convite" só quando há quem trate.
+
 
 export function InvitationResultDialog({
   outcome,

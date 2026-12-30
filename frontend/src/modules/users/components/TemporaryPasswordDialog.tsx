@@ -6,6 +6,10 @@ import { Alert, Button, Modal } from "../../../components/ui";
 import { TEMPORARY_PASSWORD_GROUP_NOTICE, TEMPORARY_PASSWORD_VALIDITY_NOTICE } from "../users.adapter";
 
 type CopyState = "idle" | "copied" | "failed";
+// B-APP-ORG-2S (S3, plano 1.8.3 §2.3) — o diálogo que mostra a senha provisória UMA vez: na criação de usuário e na
+// redefinição de senha. O valor chega por prop e não é guardado aqui; quem abriu o diálogo o descarta no `onClose`.
+// O aviso do grupo só aparece quando a provisória vale em mais de um pátio (`affected_patios` > 1).
+
 
 export function TemporaryPasswordDialog({
   userName,

@@ -88,13 +88,13 @@ export function PayableCreateToggle({
   readonly disabled?: boolean;
 }) {
   return (
-    <div className="ondas-payabletoggle-1" >
-      <div className="ondas-payabletoggle-2" >
+    <div className="ondas-contas-pagar-1" >
+      <div className="ondas-contas-pagar-2" >
         <Banknote size={15} aria-hidden style={{ color: "var(--text-secondary)" }} />
-        <h4 className="ondas-payabletoggle-3" >Financeiro</h4>
+        <h4 className="ondas-contas-pagar-3" >Financeiro</h4>
       </div>
       <Checkbox label={CREATE_CHECKBOX_LABEL} checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
-      <p className="ondas-payabletoggle-4" >Ao salvar, este registro também gera um título a pagar no Financeiro.</p>
+      <p className="ondas-contas-pagar-4" >Ao salvar, este registro também gera um título a pagar no Financeiro.</p>
     </div>
   );
 }
@@ -243,10 +243,10 @@ export function PayableToggleView({
   readonly onRemove: () => void;
 }) {
   return (
-    <section className="ondas-payabletoggle-1"  aria-label="Contas a pagar">
-      <div className="ondas-payabletoggle-2" >
+    <section className="ondas-contas-pagar-1"  aria-label="Contas a pagar">
+      <div className="ondas-contas-pagar-2" >
         <Banknote size={15} aria-hidden style={{ color: "var(--text-secondary)" }} />
-        <h4 className="ondas-payabletoggle-3" >Contas a pagar</h4>
+        <h4 className="ondas-contas-pagar-3" >Contas a pagar</h4>
       </div>
 
       {feedback ? (
@@ -256,19 +256,19 @@ export function PayableToggleView({
       ) : null}
 
       {forbidden ? (
-        <p className="ondas-payabletoggle-5"  role="status">
+        <p className="ondas-contas-pagar-5"  role="status">
           Acesso não permitido: você não tem permissão para ver o lançamento financeiro deste registro.
         </p>
       ) : loading && !title ? (
         <Skeleton lines={2} />
       ) : title ? (
         // LANÇADO — badge derivado do backend (title != null). D-007.
-        <div className="ondas-payabletoggle-6" >
+        <div className="ondas-contas-pagar-6" >
           <span style={{ display: "inline-flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" }}>
             <Badge tone="success">
               <Check size={12} aria-hidden /> {LAUNCHED_LABEL}
             </Badge>
-            <span className="ondas-payabletoggle-5" >
+            <span className="ondas-contas-pagar-5" >
               {formatAmount(title.amount, title.currency)} · vence {formatDueDate(title.dueDate)} · {payableStatusLabel(title.status)}
             </span>
           </span>
@@ -286,12 +286,12 @@ export function PayableToggleView({
               {formError}
             </Alert>
           ) : null}
-          <div className="ondas-payabletoggle-7" >
+          <div className="ondas-contas-pagar-7" >
             <Input label="Fornecedor *" value={partyName} maxLength={160} autoComplete="off" onChange={(event) => onPartyNameChange(event.target.value)} />
             <Input label="Valor (R$) *" value={amount} inputMode="decimal" maxLength={16} helper="Ex.: 312,90" onChange={(event) => onAmountChange(event.target.value)} />
             <Input label="Vencimento *" type="date" value={dueDate} onChange={(event) => onDueDateChange(event.target.value)} />
           </div>
-          <div className="ondas-payabletoggle-8" >
+          <div className="ondas-contas-pagar-8" >
             <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onCancelForm}>
               Cancelar
             </Button>
@@ -302,8 +302,8 @@ export function PayableToggleView({
         </div>
       ) : (
         // NÃO lançado — CTA para lançar (gated financial_titles:create pelo parent).
-        <div className="ondas-payabletoggle-6" >
-          <span className="ondas-payabletoggle-5" >Este registro ainda não gerou título em contas a pagar.</span>
+        <div className="ondas-contas-pagar-6" >
+          <span className="ondas-contas-pagar-5" >Este registro ainda não gerou título em contas a pagar.</span>
           {canLaunch ? (
             <Button type="button" size="sm" disabled={busy} onClick={onOpenForm} aria-label={LAUNCH_LABEL}>
               <Banknote size={14} aria-hidden /> {LAUNCH_LABEL}

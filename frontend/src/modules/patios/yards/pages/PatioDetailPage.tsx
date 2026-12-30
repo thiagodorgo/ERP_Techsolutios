@@ -30,7 +30,7 @@ import { formatDocumentBr, formatPhoneBr, formatZipCodeBr, getYardActiveLabel, g
 import { getYard, getYardOccupancy, listYardAreas, listYardSpots } from "../yards.service";
 import type { YardAreaItem, YardItem, YardOccupancy, YardSpotItem, YardSpotStatus } from "../yards.types";
 
-const backLinkStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, color: "var(--tela-info)", fontSize: 13, fontWeight: 700, marginBottom: 14, textDecoration: "none" };
+
 
 type AreaNode = { readonly area: YardAreaItem; readonly depth: number };
 
@@ -286,7 +286,7 @@ export function PatioDetailPage() {
 
   return (
     <section className="page-stack work-orders-page">
-      <Link to="/patios/patios" style={backLinkStyle}>
+      <Link to="/patios/patios" className="ondas-patiodetailpage-4" >
         <ArrowLeft size={16} aria-hidden /> Voltar aos pátios
       </Link>
 

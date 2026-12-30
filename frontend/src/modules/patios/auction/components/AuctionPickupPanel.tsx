@@ -23,7 +23,7 @@ const MODALITY_LABELS: Record<AuctionPickupModality, string> = { DRIVEN: "Rodand
 
 
 
-const targetStyle: CSSProperties = { minHeight: 44 };
+
 
 
 function describeProblem(error: unknown): Problem {
@@ -281,7 +281,7 @@ function AuthorizationWindow({ current, people, canSearch, needsOwnReason, busy,
               }}
             />
           </div>
-          <Button type="button" variant="secondary" style={targetStyle} onClick={() => void findPeople()} disabled={searching}>
+          <Button type="button" variant="secondary" className="ui-button ui-button--secondary ui-button--md ondas-auctionpickuppanel-6"  onClick={() => void findPeople()} disabled={searching}>
             <Search size={15} aria-hidden /> {searching ? "Buscando…" : "Buscar"}
           </Button>
         </div>
@@ -488,22 +488,22 @@ export function AuctionPickupPanel({ process, auction, activeHold, context, onCh
           {!pickup && (canOperate || canHold) ? (
             <div className="ondas-auctionpickuppanel-5" >
               {canOperate && !authorization ? (
-                <Button type="button" style={targetStyle} disabled={busy} onClick={(event) => openDialog(event, "authorize")}>
+                <Button type="button" className="ui-button ui-button--primary ui-button--md ondas-auctionpickuppanel-6"  disabled={busy} onClick={(event) => openDialog(event, "authorize")}>
                   <ShieldCheck size={15} aria-hidden /> Autorizar retirada
                 </Button>
               ) : null}
               {canOperate && authorization ? (
-                <Button type="button" style={targetStyle} disabled={!canPickup || busy} onClick={(event) => openDialog(event, "record")}>
+                <Button type="button" className="ui-button ui-button--primary ui-button--md ondas-auctionpickuppanel-6"  disabled={!canPickup || busy} onClick={(event) => openDialog(event, "record")}>
                   <LogOut size={15} aria-hidden /> Registrar retirada
                 </Button>
               ) : null}
               {canReplace && authorization ? (
-                <Button type="button" variant="secondary" style={targetStyle} disabled={busy} onClick={(event) => openDialog(event, "replace")}>
+                <Button type="button" variant="secondary" className="ui-button ui-button--secondary ui-button--md ondas-auctionpickuppanel-6"  disabled={busy} onClick={(event) => openDialog(event, "replace")}>
                   <PencilLine size={15} aria-hidden /> Corrigir autorização
                 </Button>
               ) : null}
               {canHold ? (
-                <Button type="button" variant="secondary" style={targetStyle} disabled={busy} onClick={(event) => openDialog(event, blockedByCourt ? "release" : "hold")}>
+                <Button type="button" variant="secondary" className="ui-button ui-button--secondary ui-button--md ondas-auctionpickuppanel-6"  disabled={busy} onClick={(event) => openDialog(event, blockedByCourt ? "release" : "hold")}>
                   <Scale size={15} aria-hidden /> {blockedByCourt ? "Levantar ordem judicial" : "Registrar ordem judicial"}
                 </Button>
               ) : null}

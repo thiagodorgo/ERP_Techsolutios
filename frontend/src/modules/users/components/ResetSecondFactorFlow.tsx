@@ -3,6 +3,12 @@ import type { CSSProperties } from "react";
 import { Alert, Button, Modal } from "../../../components/ui";
 import { useSecondFactorReset } from "../useSecondFactorReset";
 import type { User, UsersApiContext } from "../users.types";
+// B-GRAVE-M11-2FA-RESET — "Redefinir 2º fator": confirmar → o servidor revoga o autenticador, os
+// códigos de recuperação não usados, os desafios abertos e as sessões do alvo → o painel mostra as
+// contagens. Espelha `ResetPasswordFlow` (mesmo Modal, mesmo rodapé, erro em `Alert role="alert"`),
+// com a diferença de que aqui NÃO há segredo a exibir: a pessoa cadastra o autenticador de novo no
+// próximo acesso. O gatilho é o botão "Redefinir 2º fator" do diálogo "Editar usuário".
+
 
 export function ResetSecondFactorFlow({
   user,

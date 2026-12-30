@@ -54,9 +54,7 @@ export function TransporterChoiceDialog({
           </div>
         ) : null}
         {load.status === "forbidden" ? (
-          <Alert title="Acesso não permitido" tone="warning">
-            O seu perfil não pode ver os transportadores deste processo.
-          </Alert>
+          <StatePanel embedded tone="forbidden" title="Acesso não permitido" detail="O seu perfil não pode ver os transportadores deste processo." />
         ) : null}
         {load.status === "error" ? (
           <Alert title="Não foi possível carregar os transportadores" tone="danger">

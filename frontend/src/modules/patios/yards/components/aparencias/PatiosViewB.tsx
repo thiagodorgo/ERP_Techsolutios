@@ -178,7 +178,7 @@ export function PatiosViewB({ items, missingFiscalItems, missingFiscalTotal, mis
       />
 
       <SingleDesignNotice screenKey="patios" />
-      {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={onRetry} /> : null}
+      {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt?.toISOString() ?? null} onRetry={onRetry} /> : null}
 
       {error && (loading || list.total > 0) ? (
         <div role="alert" className="pat-banner pat-banner--warning">

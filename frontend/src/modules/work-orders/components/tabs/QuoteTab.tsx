@@ -23,6 +23,13 @@ import type {
   ServiceQuotesApiContext,
 } from "../../../registry/service-quotes/service-quotes.types";
 import { ApiError } from "../../../../services/api/client";
+// Ω3F-4c — aba "Orçamento" do Hub da OS (espelho do FinancialTab). Lista os orçamentos DA OS (filtro por
+// work_order_id), cada um com número/situação/validade/total (do BACKEND, o front nunca soma) e suas
+// linhas. Ações gated: Analisar (draft + service_quotes:approve), Completar dados e Compartilhar
+// (service_quotes:update → link). Estados §7: loading/erro/vazio. "Acesso não permitido" fica no shell.
+// B-ORCAMENTO-COMPLETO — a decisão (aprovar ou recusar) mora na janela única `ServiceQuoteApproveDialog`; completar os dados,
+// na `ServiceQuoteFormModal`. A aba só abre as janelas.
+
 const th: CSSProperties = { fontSize: 11.5, color: "var(--tela-texto-4)", fontWeight: 700, textAlign: "left", padding: "8px 12px", textTransform: "uppercase", letterSpacing: ".3px" };
 const td: CSSProperties = { fontSize: 12.5, color: "var(--text-strong)", padding: "9px 12px", borderTop: "1px solid var(--tela-neutro-fundo)", verticalAlign: "middle" };
 

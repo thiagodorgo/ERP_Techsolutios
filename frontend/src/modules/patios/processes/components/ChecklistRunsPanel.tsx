@@ -1,4 +1,4 @@
-import { FilterChip } from "../../../../components/patterns";
+import { DetailProp as Prop, FilterChip } from "../../../../components/patterns";
 import { CheckCircle2, ClipboardList, Clock, History, RefreshCw, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -27,6 +27,12 @@ import {
   type CorrectionSubmitResult,
 } from "./InspectionSection";
 import { signatureSentence } from "../recepcao.logic";
+// Ω-VID PR-08 — aba "Checklist do Guincho" do dossiê. Componente PURO (presentational): recebe os runs já adaptados
+// + estados. O guincheiro PREENCHE no mobile; aqui é SÓ LEITURA (D-decisão do dono: "na web só visualização").
+// Consome o AUTO-link criado na criação do processo (PR-05) via GET /impound-processes/:id/checklist-runs (guarda
+// DUPLA impound:read + checklist_runs:read no backend). §allowlist: NUNCA renderiza templateId/relatedEntityId cru
+// (UUID) — o resumo é ESTREITO por desenho (P-IMPOUND-CHK-VISIBILITY); identifica pela versão do formulário + estado.
+
 
 // B-SAN3-11 (ciclo 2, D-C2-4) — os links de versão usam o idioma de link da casa (`.pat-link`: cor, peso, hover e foco
 // visível) e NÃO navegam: o clique procura a linha-alvo DENTRO da própria tabela (escopo pelo `ref`, nunca o documento —
@@ -413,14 +419,9 @@ function filledBy(run: ChecklistRunSummaryItem | null): string {
   return run?.collectionJustification ? "Pela web" : "Guincheiro (aplicativo)";
 }
 
-function Prop({ label, children }: { readonly label: string; readonly children: ReactNode }) {
-  return (
-    <div className="pat-ab-detail-field">
-      <span className="pat-ab-detail-label">{label}</span>
-      <span className="pat-ab-detail-val">{children}</span>
-    </div>
-  );
-}
+// A linha `.pat-ab-row` tem `line-height: 40px` (uma altura só); o selo dentro dela volta à altura de selo, como o
+// `.pat-pill` já faz em app.css (`.pat-ab-row td .pat-pill { line-height: 1.2 }`).
+
 
 function CellChip({ tone, children }: { readonly tone: ChipTone; readonly children: ReactNode }) {
   return (

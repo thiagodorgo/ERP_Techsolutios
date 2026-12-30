@@ -4,6 +4,10 @@ import { Alert, Button, Modal } from "../../../components/ui";
 import { usePasswordReset } from "../usePasswordReset";
 import type { User, UsersApiContext } from "../users.types";
 import { TemporaryPasswordDialog } from "./TemporaryPasswordDialog";
+// B-APP-ORG-2S (S3, plano 1.8.3 §2.3) — "Redefinir senha": confirmar → o servidor gera a provisória → o diálogo a mostra
+// UMA vez → fechar descarta o valor (`dismiss` do hook). Carregando, erro (frase fixa por motivo) e sem permissão.
+// O gatilho é o botão "Redefinir senha" do diálogo "Editar usuário" (`UserFormModal`, Emenda 1.8.3.4).
+
 
 export function ResetPasswordFlow({
   user,

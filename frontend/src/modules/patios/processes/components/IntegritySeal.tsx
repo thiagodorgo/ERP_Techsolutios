@@ -3,6 +3,10 @@ import type { CSSProperties } from "react";
 
 import { truncateHash } from "../processes.adapter";
 import type { VerifyResult } from "../processes.types";
+// Selo de integridade (I2) — a UI expõe a verificação da cadeia de hash do backend (GET /verify). NÃO recomputa:
+// valid → verde "Cadeia íntegra (N eventos)"; inválido → vermelho "Adulteração detectada no evento #brokenAt".
+// §2.8: headHash é PROVA (exibido truncado, não é segredo).
+
 
 export function IntegritySeal({ verify, loading }: { readonly verify: VerifyResult | null; readonly loading?: boolean }) {
   if (loading && !verify) {

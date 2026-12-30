@@ -9,6 +9,9 @@ import {
 } from "../tenant-settings.presentation";
 import type { TenantSettingItem, TenantSettingsApiContext } from "../tenant-settings.types";
 import { TenantSettingRow } from "./TenantSettingRow";
+// Apresentação pura dos parâmetros agrupados por categoria. Depende só de props (DIP) — não conhece
+// o hook nem a API — o que a torna testável em SSR sem depender de efeito de carga.
+
 
 export function TenantSettingsGroups({
   items,

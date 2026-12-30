@@ -9,6 +9,19 @@ import type { WorkOrderDetail, WorkOrdersApiContext, WorkOrderStatus } from "../
 import { CancelWorkOrderModal } from "./CancelWorkOrderModal";
 import { DuplicateWorkOrderModal } from "./DuplicateWorkOrderModal";
 import { PrintWorkOrderModal } from "./PrintWorkOrderModal";
+// Ω3F-1 — barra de ações do Hub da OS. C2 + fid-analista Q3: só ações FUNCIONAIS — #22 Copiar
+// (deep-link da URL, confirmação inline "Copiado!" — o DS não tem toast, fid-analista D-B) e #32 ⋮
+// "Copiar texto p/ WhatsApp". Atualizar/Abrir checklist migram do header atual (chrome do hub, Q7).
+// Ω3F-6b — Cancelar/Duplicar/Imprimir entram VISÍVEIS (o lugar já estava reservado). Distribuição:
+// Imprimir fica na BARRA (frequente, inofensivo, mesmo peso de "Copiar"); Duplicar e Cancelar vão para o
+// ⋮ "Mais ações" — Duplicar cria OS e Cancelar decide o destino do dinheiro: são de baixa frequência e
+// alto impacto, e o ⋮ protege de clique acidental. Cancelar é o último item, separado e em vermelho.
+// Gating: Cancelar exige work_orders:cancel e OS não-cancelada; Duplicar exige work_orders:create
+// (a cópia é uma OS nova); Imprimir é de todos (só arruma na tela o que o ator já enxerga).
+
+// SEM `background` inline: quem pinta (repouso/hover/foco) é a classe `.ui-menu-item` do DS. Style inline
+// venceria o seletor e mataria o :hover — foi exatamente o que a cognicao mediu morto no ⋮ (J-Ω3F-6B).
+
 
 // Gating das ações do Ω3F-6b como predicados PUROS: a UI só molda — o backend é a autoridade (§2.4).
 // Ficam exportados porque o ⋮ só monta no clique; testá-los aqui prova a regra sem depender do menu aberto.

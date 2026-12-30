@@ -4,6 +4,9 @@ import { Alert, Button, Modal } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { recordReceptionPending } from "../processes.service";
 import type { ProcessesApiContext } from "../processes.types";
+// FP-7 — recusa ou pendência do recebimento, na etapa de conferência. Grava só o motivo: o veículo continua em
+// recepção. O servidor decide se pode (permissão, pátio, situação e quem fez a entrega).
+
 
 function failureText(error: unknown): string {
   const reason = error instanceof ApiError ? error.reason : undefined;

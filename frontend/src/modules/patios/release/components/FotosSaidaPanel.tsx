@@ -1,4 +1,4 @@
-import { StatePanel } from "../../../../components/patterns";
+import { StatePanel, StaleDataBanner } from "../../../../components/patterns";
 import { Camera, ChevronDown, XCircle } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
@@ -296,7 +296,7 @@ export function FotosSaidaPanelView({
     <Card title="Fotos de saída">
       <div data-aparencia={appearance} className="ondas-fotossaidapanel-1" >
         <p style={{ margin: 0, color: "var(--ps-texto-mudo)" }}>Registre a condição do veículo na retirada. Estas fotos não bloqueiam a liberação.</p>
-        {state.stale ? <Alert title="Dados desatualizados" tone="warning">A última atualização falhou. Os dados anteriores continuam visíveis. <Button type="button" size="sm" variant="secondary" onClick={handlers.onRetry}>Atualizar</Button></Alert> : null}
+        {state.stale ? <StaleDataBanner lastUpdatedAt={null} onRetry={handlers.onRetry} /> : null}
         {state.actionError ? <Alert title="A ação não foi concluída" tone="danger">{state.actionError}</Alert> : null}
         {photoCount === 0 ? <StatePanel tone="empty" title="Nenhuma foto de saída registrada" detail="Escolha uma posição para adicionar a primeira foto da retirada." /> : null}
 

@@ -4,6 +4,10 @@ import { History } from "lucide-react";
 
 import { listWorkOrderAuditLogs } from "../../work-orders.service";
 import type { WorkOrderAuditLog, WorkOrderAuditLogApiContext } from "../../audit-logs.types";
+// Ω3F-8a — aba "Logs" do Hub da OS: leitura da AUDITORIA filtrada pela OS. Cada linha responde
+// quem [actorName, ou "Sistema" quando nulo] · o quê [action humanizada em PT-BR] · quando [data-hora].
+// §11.2: mostra o NOME do autor, nunca o UUID. §7: loading / erro / vazio.
+
 
 // Mapa action → rótulo PT-BR de negócio (acentuado, §11). Cobre as ações de OS conhecidas; ações
 // desconhecidas caem no humanizador (nunca o enum cru).

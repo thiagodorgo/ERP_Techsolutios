@@ -10,6 +10,12 @@ import {
 } from "../settlement.adapter";
 import { AMOUNT_NOT_AVAILABLE_MESSAGE } from "../../release/release.adapter";
 import type { SettlementAllocationDto, SettlementDto } from "../settlement.types";
+// §11 — tabela da CASCATA §6º: linhas ordenadas por orderSeq (a ordem legal) → cada tier com valor RECLAMADO e
+// ALOCADO; o resíduo OWNER_BALANCE em linha distinta; e o rodapé Σ das alocações = ARREMATE em DESTAQUE (a prova
+// visual do I7). HONESTIDADE DE DINHEIRO: a UI NUNCA soma/calcula — o total exibido é o hammerAmount CRU do DTO
+// (a autoridade da soma é o backend, que a impõe por construção: Σ alocações == arremate). §2.8: reference já vem
+// mascarada; nenhum UUID de ator é renderizado.
+
 
 export function CascataTable({
   settlement,
