@@ -495,7 +495,7 @@ const HELD_MEMBER_REASONS = {
 import { OPEN_PROCESS_STATUSES, type ImpoundStatus } from "../impound/impound.types.js";
 import { conferenceCompletenessError } from "./importers/m03-conference-evidence.js";
 import { projectConferenceEvidence, type M03ConferenceProjectionInput } from "./importers/m03-conference-evidence.import.js";
-import { readBatchSettledAmount } from "../release/legacy-billed-period-evidence.js";
+import { readConferenceEvidenceAmount } from "../release/legacy-billed-period-evidence.js";
 import { PrismaLegacyUserReconciliationRepository } from "./legacy-user-reconciliation-prisma.repository.js";
 
 /**
@@ -2438,38 +2438,39 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             update: {},
           });
           if (saved.source_system === input.sourceSystem && saved.integrity_sha256 === integrity) return;
-          const { batchReceipt, batchNothingBilled, ...priorPayload } = payload;
-          if (batchReceipt && saved.source_system === input.sourceSystem && saved.payload_schema_version === "conferencia_evidencia@1") {
-            const previousAmount = readBatchSettledAmount(saved.payload);
-            if (previousAmount !== undefined && previousAmount !== batchReceipt.settledAmount) {
-              const processId = mapped.get(sourceKey)![0]!;
-              // A decisão e a recarga usam a mesma trava antes de comparar o hash gravado.
-              await tx.$queryRaw`SELECT id FROM impound_processes WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid FOR UPDATE`;
-              const updated = await tx.historicalRecord.updateMany({
-                where: { id: saved.id, tenant_id: tenantId, integrity_sha256: saved.integrity_sha256 },
-                data: {
-                  payload: payload as unknown as Prisma.InputJsonValue, integrity_sha256: integrity,
-                  import_batch_id: input.importBatchId, updated_by: input.actorUserId ?? null,
-                },
-              });
-              if (updated.count === 1) {
-                await tx.$executeRaw`
-                  UPDATE legacy_billed_period_checks
-                  SET previous_evidence_settled_amount = ${previousAmount}::numeric
-                  WHERE tenant_id = ${tenantId}::uuid AND previous_evidence_settled_amount IS NULL
-                    AND id = (
-                      SELECT id FROM legacy_billed_period_checks
-                      WHERE tenant_id = ${tenantId}::uuid AND impound_process_id = ${processId}::uuid
-                      ORDER BY seq DESC LIMIT 1
-                    )
-                `;
-                return;
-              }
-              const latest = await tx.historicalRecord.findUnique({ where, select: { integrity_sha256: true } });
-              if (latest?.integrity_sha256 === integrity) return;
-              throw new Error("legacy_import_checkpoint_identity_mismatch:conferencia_evidencia");
+          const sameEvidenceSource = saved.source_system === input.sourceSystem && saved.payload_schema_version === "conferencia_evidencia@1";
+          const previousAmount = readConferenceEvidenceAmount(saved.payload);
+          const currentAmount = readConferenceEvidenceAmount(payload);
+          // A carga completa pode retirar a prova de recebimento anterior ou restabelecê-la.
+          if (sameEvidenceSource && previousAmount !== currentAmount) {
+            const processId = mapped.get(sourceKey)![0]!;
+            // A decisão e a recarga usam a mesma trava antes de comparar o hash gravado.
+            await tx.$queryRaw`SELECT id FROM impound_processes WHERE tenant_id = ${tenantId}::uuid AND id = ${processId}::uuid FOR UPDATE`;
+            const updated = await tx.historicalRecord.updateMany({
+              where: { id: saved.id, tenant_id: tenantId, integrity_sha256: saved.integrity_sha256 },
+              data: {
+                payload: payload as unknown as Prisma.InputJsonValue, integrity_sha256: integrity,
+                import_batch_id: input.importBatchId, updated_by: input.actorUserId ?? null,
+              },
+            });
+            if (updated.count === 1) {
+              if (previousAmount !== undefined) await tx.$executeRaw`
+                UPDATE legacy_billed_period_checks
+                SET previous_evidence_settled_amount = ${previousAmount}::numeric
+                WHERE tenant_id = ${tenantId}::uuid AND previous_evidence_settled_amount IS NULL
+                  AND id = (
+                    SELECT id FROM legacy_billed_period_checks
+                    WHERE tenant_id = ${tenantId}::uuid AND impound_process_id = ${processId}::uuid
+                    ORDER BY seq DESC LIMIT 1
+                  )
+              `;
+              return;
             }
+            const latest = await tx.historicalRecord.findUnique({ where, select: { integrity_sha256: true } });
+            if (latest?.integrity_sha256 === integrity) return;
+            throw new Error("legacy_import_checkpoint_identity_mismatch:conferencia_evidencia");
           }
+          const { batchReceipt, batchNothingBilled, ...priorPayload } = payload;
           if ((batchReceipt || batchNothingBilled) && saved.source_system === input.sourceSystem) {
             const compatible: object[] = [priorPayload];
             if (batchReceipt) {

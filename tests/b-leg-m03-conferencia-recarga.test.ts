@@ -1,0 +1,197 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { PrismaClient } from "@prisma/client";
+import type { AccrualContext } from "../src/modules/charging/charge.types.js";
+import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
+import {
+  decideBatchItem, projectReviewEvidence, readBatchSettledAmount, verifiedBatchThrough,
+} from "../src/modules/release/legacy-billed-period-evidence.js";
+import { changedReceipt, conferenceReload, positiveReceipt, zeroReceipt } from "./helpers/conference-reload-fixture.js";
+
+const context: AccrualContext = {
+  tenantId: "tenant", processId: "process", enteredAt: new Date("2026-06-10T17:30:00Z"), timezone: "America/Sao_Paulo",
+  scope: "PUBLIC_AGREEMENT", model: "CALENDAR", cap: "SIX_MONTHS", suspensions: [],
+};
+const now = new Date("2026-06-20T18:00:00Z");
+
+function setup() {
+  type Summary = { id: string; payload: Record<string, unknown>; integrity_sha256: string };
+  let summary: Summary;
+  let input: ReturnType<typeof conferenceReload>;
+  let packageHash: string;
+  const decision = { id: "check", checkedBy: "manager", checkedAt: now, status: "confirmed" };
+  const review = { previousAmount: null as string | null, summaryUpdates: 0, markers: 0, holds: 0 };
+  const transaction = {
+    $queryRaw: async () => [{ id: context.processId }],
+    $executeRaw: async (sql: TemplateStringsArray, amount: string) => {
+      const statement = sql.join("?");
+      if (statement.includes("set_config")) return 1;
+      assert.match(statement, /UPDATE legacy_billed_period_checks/);
+      if (review.previousAmount !== null && statement.includes("previous_evidence_settled_amount IS NULL")) return 0;
+      review.previousAmount = amount;
+      review.markers++;
+      return 1;
+    },
+    legacyImportBatch: { findFirst: async () => ({ id: "batch" }) },
+    legacyImportIssue: {
+      findFirst: async () => review.holds ? { reason: "conferencia_fonte_incompleta:prova_ausente_ou_invalida:contas" } : null,
+      create: async () => { review.holds++; },
+    },
+    legacyRecordMap: { findMany: async () => [{ source_key: "1", target_id: context.processId }] },
+    impoundProcess: { findMany: async () => [{ id: context.processId, status: "ACTIVE_CUSTODY" }] },
+    historicalRecord: {
+      findMany: async () => [{ source_key: "1", payload: input.vehicles[0], branch_id: null, import_batch: { source_snapshot: packageHash } }],
+      findUnique: async () => summary,
+      upsert: async ({ create }: { create: Omit<Summary, "id"> }) => (summary = { ...create, id: "summary" }),
+      updateMany: async ({ where, data }: { where: Partial<Summary>; data: Partial<Summary> }) => {
+        if (where.integrity_sha256 !== summary.integrity_sha256) return { count: 0 };
+        review.summaryUpdates++;
+        summary = { ...summary, ...data };
+        return { count: 1 };
+      },
+    },
+  };
+  const client = { $transaction: (run: (tx: typeof transaction) => Promise<void>) => run(transaction) };
+  const repo = new PrismaLegacyImportRepository(client as unknown as PrismaClient);
+
+  return {
+    load: async (reload: Parameters<typeof conferenceReload>[2], hashChar = "a") => {
+      packageHash = hashChar.repeat(64);
+      input = conferenceReload("1", packageHash, reload);
+      await repo.projectM03ConferenceEvidence(context.tenantId, {
+        sourceSystem: "patio_legacy", importBatchId: "batch", sources: input.sources,
+      });
+    },
+    current: () => summary,
+    decide: (hash = summary.integrity_sha256) => {
+      const evidence = projectReviewEvidence(summary.integrity_sha256, summary.payload);
+      assert.ok(evidence);
+      const billedThrough = verifiedBatchThrough(summary.payload, context, now);
+      return decideBatchItem({
+        ...evidence, loadComplete: evidence.signals.length > 0 || summary.payload.batchNothingBilled === true,
+        receivedInFull: billedThrough !== null, billedThrough, settledAmount: readBatchSettledAmount(summary.payload),
+      }, { processId: context.processId, evidenceHash: hash });
+    },
+    decision,
+    review,
+  };
+}
+
+function assertStale(result: ReturnType<ReturnType<typeof setup>["decide"]>) {
+  assert.ok(!result.accepted);
+  assert.equal(result.reason, "legacy_billed_period_evidence_changed");
+}
+
+test("recarga: positivo para positivo troca o hash e o valor; carga idêntica não escreve", async () => {
+  const flow = setup();
+  await flow.load(positiveReceipt);
+  const opened = flow.current();
+  await flow.load(changedReceipt, "b");
+  assertStale(flow.decide(opened.integrity_sha256));
+  assert.equal(readBatchSettledAmount(flow.current().payload), "61.80");
+  assert.equal(flow.decide().accepted, true);
+  const snapshot = flow.current();
+  await flow.load(changedReceipt, "b");
+  assert.deepEqual(flow.current(), snapshot);
+  assert.deepEqual(flow.review, { previousAmount: "61.75", summaryUpdates: 1, markers: 1, holds: 0 });
+});
+
+test("recarga: positivo para zero explícito derruba o aceite antigo e conserva a decisão", async () => {
+  const flow = setup();
+  await flow.load(positiveReceipt);
+  const original = { ...flow.decision };
+  const oldHash = flow.current().integrity_sha256;
+  assert.equal(flow.decide().accepted, true);
+  const reloadError = await flow.load(zeroReceipt, "b").then(() => undefined, (error: unknown) => error);
+  const stale = flow.decide(oldHash);
+  const diagnostic = JSON.stringify({
+    error: reloadError instanceof Error ? reloadError.message : reloadError,
+    settledAmount: readBatchSettledAmount(flow.current().payload),
+    hashChanged: flow.current().integrity_sha256 !== oldHash,
+    oldDecisionAccepted: stale.accepted,
+  });
+  assert.ok(!stale.accepted, diagnostic);
+  assert.equal(reloadError, undefined, diagnostic);
+  assertStale(stale);
+  assert.equal(readBatchSettledAmount(flow.current().payload), "0.00");
+  assert.equal(flow.decide().accepted, false, "título quitado em zero exige conferência individual");
+  assert.deepEqual(flow.decision, original);
+  assert.equal(flow.review.previousAmount, "61.75");
+});
+
+test("recarga: linha do título ausente na carga completa invalida o recebimento e conserva os demais sinais", async () => {
+  const flow = setup();
+  await flow.load(positiveReceipt);
+  const oldHash = flow.current().integrity_sha256;
+  await flow.load("no-title", "b");
+  assertStale(flow.decide(oldHash));
+  assert.equal(readBatchSettledAmount(flow.current().payload), undefined);
+  assert.deepEqual(flow.current().payload.signals, ["paid_date"]);
+  const current = flow.decide();
+  assert.ok(!current.accepted);
+  assert.equal(current.reason, "legacy_billed_period_partial_receipt");
+  assert.equal(flow.review.previousAmount, "61.75");
+  await flow.load(changedReceipt, "c");
+  const restored = flow.decide();
+  assert.ok(restored.accepted);
+  assert.equal(restored.settledAmount, "61.80");
+  assert.equal(flow.review.previousAmount, "61.75");
+});
+
+test("recarga: positivo para linhas financeiras ausentes na carga completa dá nada cobrado", async () => {
+  const flow = setup();
+  await flow.load(positiveReceipt);
+  const oldHash = flow.current().integrity_sha256;
+  await flow.load("no-rows", "b");
+  assertStale(flow.decide(oldHash));
+  const current = flow.decide();
+  assert.ok(current.accepted);
+  assert.equal(current.verdict, "nothing_billed");
+  assert.equal(current.settledAmount, "0.00");
+  assert.equal(flow.review.previousAmount, "61.75");
+});
+
+test("recarga: zero para positivo refaz o resumo e conserva o zero anterior", async () => {
+  const flow = setup();
+  await flow.load(zeroReceipt);
+  const oldHash = flow.current().integrity_sha256;
+  assert.equal(flow.decide().accepted, false);
+  await flow.load(positiveReceipt, "b");
+  assertStale(flow.decide(oldHash));
+  const current = flow.decide();
+  assert.ok(current.accepted);
+  assert.equal(current.verdict, "billed_and_received");
+  assert.equal(current.settledAmount, "61.75");
+  await flow.load(changedReceipt, "c");
+  assert.equal(flow.review.previousAmount, "0.00");
+  assert.equal(flow.review.markers, 1);
+});
+
+test("recarga: zero para positivo também reconhece o formato anterior do resumo sem cobrança", async () => {
+  const flow = setup();
+  await flow.load("no-rows");
+  const oldHash = flow.current().integrity_sha256;
+  const original = flow.decide();
+  assert.ok(original.accepted);
+  assert.equal(original.verdict, "nothing_billed");
+  assert.equal(original.settledAmount, "0.00");
+  await flow.load(positiveReceipt, "b");
+  assertStale(flow.decide(oldHash));
+  const current = flow.decide();
+  assert.ok(current.accepted);
+  assert.equal(current.settledAmount, "61.75");
+  assert.equal(flow.review.previousAmount, "0.00");
+});
+
+test("recarga: carga parcial registra a pendência e preserva a evidência anterior", async () => {
+  const flow = setup();
+  await flow.load(positiveReceipt);
+  const snapshot = structuredClone(flow.current());
+  await flow.load("partial", "b");
+  await flow.load("partial", "b");
+  assert.deepEqual(flow.current(), snapshot);
+  const current = flow.decide(snapshot.integrity_sha256);
+  assert.ok(current.accepted);
+  assert.equal(current.settledAmount, "61.75");
+  assert.deepEqual(flow.review, { previousAmount: null, summaryUpdates: 0, markers: 0, holds: 1 });
+});

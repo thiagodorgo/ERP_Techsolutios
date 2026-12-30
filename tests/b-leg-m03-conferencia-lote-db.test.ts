@@ -20,6 +20,7 @@ import { LegacyBilledPeriodCheckService, type LegacyCheckPorts } from "../src/mo
 import { LegacyBilledPeriodCheckController } from "../src/modules/release/release.controller.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
+import { conferenceReload, positiveReceipt, zeroReceipt } from "./helpers/conference-reload-fixture.js";
 
 // B-LEG-M03-CONFERENCIA-PERIODO (F4) — lote no Postgres, em banco só migrado (sem seed de permissão). Tudo é
 // semeado aqui, em organizações novas. Reconferir o hash item a item: o que mudou não grava e o resto grava.
@@ -66,24 +67,25 @@ if (!url) {
     paidOn: string | null = null,
     dailyModel: "ROLLING_24H" | "CALENDAR" = "ROLLING_24H",
     key: string = randomUUID(),
+    org = own,
   ): Promise<string> {
     const process = await admin.impoundProcess.create({ data: {
-      tenant_id: own.tenantId, profile_id: own.profileId, yard_id: own.yardId, origin_authority: "Autoridade",
+      tenant_id: org.tenantId, profile_id: org.profileId, yard_id: org.yardId, origin_authority: "Autoridade",
       vehicle_plate: randomUUID().slice(0, 7).toUpperCase(), vehicle_brand: "Marca", vehicle_model: "Modelo", status: "ACTIVE_CUSTODY", entered_at: ENTRY,
       regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 10, regime_notice_edict_day: 30, regime_auction_eligible_day: 60,
       regime_auction_edict_business_days: 15, regime_daily_model: dailyModel, regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
     } });
     await admin.historicalRecord.create({ data: {
-      tenant_id: own.tenantId, source_system: "patio_legacy", source_table: "veiculos", source_key: key, record_class: "work", period_state: "historical",
-      payload: { ve_data_pagto: paidOn, ve_valor_pago: "98765.43" }, payload_schema_version: "veiculos@1", import_batch_id: own.batchId,
+      tenant_id: org.tenantId, source_system: "patio_legacy", source_table: "veiculos", source_key: key, record_class: "work", period_state: "historical",
+      payload: { ve_data_pagto: paidOn, ve_valor_pago: "98765.43" }, payload_schema_version: "veiculos@1", import_batch_id: org.batchId,
     } });
     await admin.legacyRecordMap.create({ data: {
-      tenant_id: own.tenantId, source_system: "patio_legacy", source_table: "veiculos", source_key: key, source_key_normalized: key,
-      target_model: "ImpoundProcess", target_id: process.id, relation_type: "1:1", import_batch_id: own.batchId,
+      tenant_id: org.tenantId, source_system: "patio_legacy", source_table: "veiculos", source_key: key, source_key_normalized: key,
+      target_model: "ImpoundProcess", target_id: process.id, relation_type: "1:1", import_batch_id: org.batchId,
     } });
     if (evidence !== undefined) await admin.historicalRecord.create({ data: {
-      tenant_id: own.tenantId, source_system: "patio_legacy", source_table: "conferencia_evidencia", source_key: key,
-      record_class: "historical", period_state: "open", payload_schema_version: "conferencia_evidencia@1", import_batch_id: own.batchId,
+      tenant_id: org.tenantId, source_system: "patio_legacy", source_table: "conferencia_evidencia", source_key: key,
+      record_class: "historical", period_state: "open", payload_schema_version: "conferencia_evidencia@1", import_batch_id: org.batchId,
       integrity_sha256: HASH, payload: evidence,
     } });
     return process.id;
@@ -233,13 +235,23 @@ if (!url) {
     assert.ok(masked);
     assert.equal(masked.needsEvidenceReview, undefined);
     assert.deepEqual(await chargesOf(decidedId), savedCharges);
+    const [constraint] = await admin.$queryRaw<Array<{ definition: string }>>`
+      SELECT pg_get_constraintdef(oid) AS definition
+      FROM pg_constraint
+      WHERE conrelid = 'legacy_billed_period_checks'::regclass
+        AND conname = 'legacy_billed_period_checks_previous_evidence_nonnegative'
+    `;
+    assert.equal(
+      constraint?.definition.replace(/::numeric|[()]/g, "").replace(/\s+/g, " ").trim(),
+      "CHECK previous_evidence_settled_amount >= 0",
+    );
     await assert.rejects(
       withTenantRls(role.client, own.tenantId, (tx) => tx.$executeRaw`
         UPDATE legacy_billed_period_checks
-        SET previous_evidence_settled_amount = 0
+        SET previous_evidence_settled_amount = -0.01
         WHERE tenant_id = ${own.tenantId}::uuid AND id = ${saved.id}::uuid
       `),
-      /legacy_billed_period_checks_previous_evidence_amount_positive/,
+      /legacy_billed_period_checks_previous_evidence_nonnegative/,
     );
     assert.deepEqual((await read(decidedId)).evidenceReview, flagged.evidenceReview);
     const summaries = () => admin.historicalRecord.findMany({
@@ -258,6 +270,131 @@ if (!url) {
     assert.equal((await read(decidedId)).evidenceReview, undefined, "só uma nova decisão explícita encerra a revisão");
     assert.equal((await service.queue(own.actor, queueQuery)).data.find(({ processId }) => processId === decidedId)?.needsEvidenceReview, undefined);
   });
+
+  const reloadCases = [
+    { label: "positivo para zero explícito", before: positiveReceipt, after: zeroReceipt, previous: "61.75", next: "0.00", verdict: "individual" },
+    { label: "positivo para título ausente na carga completa", before: positiveReceipt, after: "no-title", previous: "61.75", next: undefined, verdict: "individual" },
+    { label: "positivo para linhas ausentes na carga completa", before: positiveReceipt, after: "no-rows", previous: "61.75", next: undefined, verdict: "nothing_billed" },
+    { label: "zero para positivo", before: zeroReceipt, after: positiveReceipt, previous: "0.00", next: "61.75", verdict: "billed_and_received" },
+    { label: "carga parcial", before: positiveReceipt, after: "partial", previous: undefined, next: "61.75", verdict: "billed_and_received" },
+  ] as const;
+  for (const scenario of reloadCases) {
+    test(`recarga db: ${scenario.label}`, async () => {
+      const org = await createOrg();
+      const keys = ["610075", "610080"];
+      const openId = await seedWithEvidence(undefined, null, "CALENDAR", keys[0]!, org);
+      const decidedId = await seedWithEvidence(undefined, null, "CALENDAR", keys[1]!, org);
+      const repo = new PrismaLegacyImportRepository(role.client);
+      async function load(reload: Parameters<typeof conferenceReload>[2], hashChar: string) {
+        const packageHash = hashChar.repeat(64);
+        const batch = await admin.legacyImportBatch.create({ data: {
+          tenant_id: org.tenantId, source_snapshot: packageHash, extractor_version: "1",
+          transformer_version: "1", dictionary_version: "1", scope: "archive",
+        } });
+        const rows = keys.map((key) => conferenceReload(key, packageHash, reload));
+        if (reload !== "partial") {
+          for (const [index, sourceKey] of keys.entries()) {
+            await admin.historicalRecord.update({
+              where: { tenant_id_source_table_source_key: { tenant_id: org.tenantId, source_table: "veiculos", source_key: sourceKey } },
+              data: {
+                import_batch_id: batch.id, payload_schema_version: "veiculos@2",
+                payload: rows[index]!.vehicles[0] as Prisma.InputJsonValue,
+              },
+            });
+          }
+        }
+        const sources = rows[0]!.sources.map((source, index) => {
+          const combined = [...source.rows, ...rows[1]!.sources[index]!.rows];
+          return { ...source, rows: combined, completeness: source.completeness && { ...source.completeness, declaredRows: combined.length } };
+        });
+        const replay = () => repo.projectM03ConferenceEvidence(org.tenantId, {
+          importBatchId: batch.id, sourceSystem: "patio_legacy", actorUserId: org.userId, sources,
+        });
+        await replay();
+        return replay;
+      }
+      const read = (id: string) => service.review(org.actor, id, undefined);
+      const summaries = () => admin.historicalRecord.findMany({
+        where: { tenant_id: org.tenantId, source_table: "conferencia_evidencia" }, orderBy: { source_key: "asc" },
+      });
+      const pending = { status: "pending", batch_candidates: "1", limit: "100" };
+      const candidate = async () => (await service.queue(org.actor, pending)).meta.batchCandidates?.find((item) => item.processId === openId);
+
+      await load(scenario.before, "a");
+      const opened = await read(openId);
+      const deciding = await read(decidedId);
+      assert.ok(opened.evidence && deciding.evidence);
+      const saved = await service.register(org.actor, decidedId, {
+        status: "confirmed", ...(scenario.before === zeroReceipt ? { nothing_billed: true } : { legacy_billed_through: "2026-06-14" }),
+        other_charges: { answer: "none" }, expected_check_id: null, evidence_hash: deciding.evidence.hash,
+      });
+      const decisionBefore = await read(decidedId);
+      const chargesBefore = await chargesOf(decidedId);
+      const openChargesBefore = await chargesOf(openId);
+      const summaryBefore = await summaries();
+
+      const replay = await load(scenario.after, "b");
+      const current = await read(openId);
+      assert.ok(current.evidence);
+      assert.equal(current.evidence.settledAmount, scenario.next);
+      const nextCandidate = await candidate();
+      assert.equal(nextCandidate?.verdict ?? "individual", scenario.verdict);
+      if (scenario.verdict === "nothing_billed") assert.equal(nextCandidate?.settledAmount, "0.00");
+
+      const assessment = await read(decidedId);
+      assert.deepEqual(assessment.history, decisionBefore.history);
+      assert.equal(assessment.current?.id, saved.id);
+      const [stored] = await checks(decidedId);
+      assert.equal(stored?.checked_by, org.userId);
+      assert.equal(stored?.checked_at.toISOString(), NOW.toISOString());
+      assert.deepEqual(await chargesOf(decidedId), chargesBefore);
+
+      if (scenario.previous === undefined) {
+        assert.deepEqual(await summaries(), summaryBefore);
+        assert.equal(current.evidence.hash, opened.evidence.hash);
+        assert.equal(nextCandidate?.evidenceHash, opened.evidence.hash);
+        assert.equal(assessment.evidenceReview, undefined);
+        const issues = await admin.legacyImportIssue.findMany({ where: { tenant_id: org.tenantId, source_table: "conferencia_evidencia" } });
+        assert.deepEqual(issues.map((issue) => issue.reason), ["conferencia_fonte_incompleta:prova_ausente_ou_invalida:contas"]);
+      } else {
+        assert.notEqual(current.evidence.hash, opened.evidence.hash);
+        assert.deepEqual(assessment.evidenceReview, { previousSettledAmount: scenario.previous });
+        const reviewed = (await service.queue(org.actor, { status: "confirmed", limit: "100" })).data.find(({ processId }) => processId === decidedId);
+        assert.equal(reviewed?.needsEvidenceReview, true);
+        const controller = new LegacyBilledPeriodCheckController(async () => service);
+        const refused = await controller.batch({
+          params: { processId: openId }, tenantContext: org.actor,
+          body: { items: [{ process_id: openId, evidence_hash: opened.evidence.hash }], acknowledged_count: 1 },
+        } as Request);
+        assert.equal(refused.status, 409);
+        const item = refused.body.data.results[0];
+        assert.ok(item && !item.accepted);
+        assert.equal(item.reason, "legacy_billed_period_evidence_changed");
+        const expectedAmount = scenario.after === "no-rows" ? "0.00" : scenario.next;
+        assert.equal(item.currentSettledAmount, expectedAmount);
+        const individual = await controller.register({
+          params: { processId: openId }, tenantContext: org.actor,
+          body: {
+            status: "confirmed", legacy_billed_through: "2026-06-14", other_charges: { answer: "none" },
+            expected_check_id: null, evidence_hash: opened.evidence.hash,
+          },
+        } as Request);
+        assert.equal(individual.status, 409);
+        const conflict = individual.body.error;
+        assert.ok(conflict && "currentSettledAmount" in conflict);
+        assert.equal(conflict.currentSettledAmount, expectedAmount);
+        assert.deepEqual(await checks(openId), []);
+        assert.deepEqual(await chargesOf(openId), openChargesBefore);
+      }
+
+      const summaryAfter = await summaries();
+      const decisionsAfter = await checks(decidedId);
+      await replay();
+      assert.deepEqual(await summaries(), summaryAfter);
+      assert.deepEqual(await checks(decidedId), decisionsAfter);
+    });
+  }
+
 
   test("lote db: cobrado e recebido sem diaria nem titulo conciliado NAO confirma e nao usa a data de pagamento", async () => {
     const processId = await seedWithEvidence({ signals: ["paid_date"], frozenUnpaid: false, openCharge: false, items: [] }, "2026-06-15");

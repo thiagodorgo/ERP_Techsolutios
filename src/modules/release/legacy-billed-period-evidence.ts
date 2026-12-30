@@ -68,7 +68,8 @@ export function verifiedBatchThrough(
   if (!context.enteredAt || raw === null || typeof raw !== "object") return null;
   const proof = (raw as Record<string, unknown>).batchReceipt;
   if (proof === null || typeof proof !== "object") return null;
-  const { entryDay, billedThrough, dailyCount } = proof as Record<string, unknown>;
+  const { entryDay, billedThrough, dailyCount, settledAmount } = proof as Record<string, unknown>;
+  if (settledAmount === "0.00") return null;
   if (entryDay !== localDateStr(context.enteredAt, context.timezone) ||
       typeof dailyCount !== "number" || !Number.isSafeInteger(dailyCount) || dailyCount <= 0) return null;
   let through: string;
@@ -93,9 +94,16 @@ export function readBatchSettledAmount(raw: unknown): string | undefined {
   const proof = (raw as Record<string, unknown>).batchReceipt;
   if (proof === null || typeof proof !== "object") return;
   const { settledAmount } = proof as Record<string, unknown>;
-  if (typeof settledAmount === "string" && /^(?:0|[1-9]\d{0,11})\.\d{2}$/.test(settledAmount) && settledAmount !== "0.00") {
+  if (typeof settledAmount === "string" && /^(?:0|[1-9]\d{0,11})\.\d{2}$/.test(settledAmount)) {
     return settledAmount;
   }
+}
+
+/** Zero só vem de um recibo conciliado ou da prova de que nada foi cobrado. */
+export function readConferenceEvidenceAmount(raw: unknown): string | undefined {
+  const receipt = readBatchSettledAmount(raw);
+  if (receipt !== undefined) return receipt;
+  if (raw && typeof raw === "object" && (raw as Record<string, unknown>).batchNothingBilled === true) return "0.00";
 }
 
 export function hashEvidence(current: LegacyBatchEvidence | null | undefined): string | null {
@@ -114,7 +122,7 @@ function exactBatchOutcome(evidence: LegacyBatchEvidence): ExactBatchOutcome | n
   if (!evidence.loadComplete || evidence.frozenUnpaid || evidence.openCharge) return null; // EXACT_LOAD
   try {
     if (evidence.signals.length > 0) {
-      if (!evidence.receivedInFull || evidence.settledAmount === undefined) return null; // EXACT_RECEIVED
+      if (!evidence.receivedInFull || evidence.settledAmount === undefined || evidence.settledAmount === "0.00") return null; // EXACT_RECEIVED
       parseDay(evidence.billedThrough);
       return {
         verdict: "billed_and_received", settledAmount: evidence.settledAmount,

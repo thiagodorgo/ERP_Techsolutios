@@ -229,7 +229,7 @@ function proveBatchReceipt(vehicle: Row, items: readonly Row[], titles: readonly
   const [title] = titles;
   if (titles.length !== 1 || title?.ct_quitado !== "S" || title.ct_canc !== "N") return;
   const received = sourceMoney(title.ct_valorpago);
-  if (received === null || received === 0n) return;
+  if (received === null) return;
   const dailies = items.filter((item) => text(item.vei_tipo_cobranca) === "Diária");
   if (dailies.length !== 1) return;
   const daily = dailies[0]!;

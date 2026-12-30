@@ -1,4 +1,4 @@
-import { decideBatchItem, readBatchSettledAmount, verifiedBatchThrough, type LegacyBatchEvidence, type LegacyBatchItemDecision } from "./legacy-billed-period-evidence.js";
+import { decideBatchItem, readConferenceEvidenceAmount, verifiedBatchThrough, type LegacyBatchEvidence, type LegacyBatchItemDecision } from "./legacy-billed-period-evidence.js";
 import { projectReviewEvidence } from "./legacy-billed-period-evidence.js";
 import { randomUUID } from "node:crypto";
 
@@ -161,7 +161,7 @@ export async function registerLegacyCheckInTx(tx: Prisma.TransactionClient, inpu
     const maps = await tx.legacyRecordMap.findMany({ where: { tenant_id: input.tenantId, source_system: "patio_legacy", source_table: "veiculos", target_model: "ImpoundProcess", target_id: input.processId }, select: { source_key: true } });
     const evidence = maps.length === 1 ? await tx.historicalRecord.findFirst({ where: { tenant_id: input.tenantId, source_system: "patio_legacy", source_table: "conferencia_evidencia", source_key: maps[0]!.source_key }, select: { integrity_sha256: true, payload: true } }) : null;
     if (input.evidenceHash !== evidence?.integrity_sha256) {
-      throw new LegacyEvidenceChangedError(readBatchSettledAmount(evidence?.payload));
+      throw new LegacyEvidenceChangedError(readConferenceEvidenceAmount(evidence?.payload));
     }
   }
   const { origin } = await readOrigin(tx, input.tenantId, input.processId);
@@ -689,6 +689,7 @@ async function buildBatchEvidence(
   }
   const hasReceiptSignals = projected.signals.includes("paid_date") && projected.signals.includes("title_settled");
   const billedThrough = hasReceiptSignals ? verifiedBatchThrough(record.payload, context, now) : null;
+  const settledAmount = readConferenceEvidenceAmount(record.payload);
   return {
     loadComplete: true,
     hash: record.integrity_sha256,
@@ -698,7 +699,7 @@ async function buildBatchEvidence(
     items: projected.items,
     receivedInFull: billedThrough !== null,
     billedThrough,
-    ...(billedThrough === null ? {} : { settledAmount: readBatchSettledAmount(record.payload) }),
+    ...(billedThrough !== null || settledAmount === "0.00" ? { settledAmount } : {}),
   };
 }
 
