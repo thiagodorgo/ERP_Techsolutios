@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 
 import { PrismaFinancialPeriodCloseRepository } from "../financial-titles/financial-title-prisma.repository.js";
+import { lockCanonicalObligation } from "../payouts/payout-obligation-lock.js";
 import { centsToMoney } from "../charging/charge.validators.js";
 import { mapAccount, mapIntent } from "./impound-payment-prisma.repository.js";
 import { mapMoneyEvent } from "./impound-payment.online-money.prisma.js";
@@ -12,6 +13,10 @@ import { ledgerMethod, type HeldReason, type ImpoundPaymentIntent } from "./impo
 
 export class PrismaOnlinePaymentStore implements OnlinePaymentUnitStore {
   constructor(private readonly tx: Prisma.TransactionClient, private readonly tenantId: string) {}
+
+  lockPayoutObligation(obligationKey: string) {
+    return lockCanonicalObligation(this.tx, this.tenantId, obligationKey);
+  }
 
   recordPayoutCredits: RecordImpoundPayoutCredits = (notice, binding, facts, mode) => {
     if (binding.tenantId !== this.tenantId) throw new Error("Payout confirmation outside settlement unit.");

@@ -1,12 +1,13 @@
 import "dotenv/config";
 
+import type { Prisma } from "@prisma/client";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
-import { RlsPrismaPayoutReconciliationReader } from "../src/modules/payouts/payout-reconciliation-prisma.repository.js";
-import { toPayoutReconciliation } from "../src/modules/payouts/payout-reconciliation.service.js";
+import { RlsPrismaPayoutReconciliationReader, RlsPrismaPayoutReconciliationWriter } from "../src/modules/payouts/payout-reconciliation-prisma.repository.js";
+import { toPayoutReconciliation, type PayoutReconciliationWriteBody } from "../src/modules/payouts/payout-reconciliation.service.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { seedLedgerCharge } from "./helpers/payout-ledger-seed.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
@@ -128,6 +129,17 @@ test("F3 · conferência acompanha os fatos gravados e respeita pátio, processo
   assert.equal(await reader.find(whole, foreign.intentId), null);
 });
 
+test("F3 · N1: findCharge de reconciliação lê dentro de withTenantRls (papel NOBYPASSRLS enxerga a cobrança)", async () => {
+  const org = await seedOrganization();
+  const yardId = await org.yard("Pátio Norte");
+  const payment = await seedPayment(org, yardId, "N1C4R77");
+  const writer = new RlsPrismaPayoutReconciliationWriter(role.client);
+  const target = await writer.findCharge({ tenantId: org.tenantId }, payment.intentId);
+  assert.ok(target, "a cobrança existe para o papel sem bypass de RLS");
+  assert.deepEqual([target!.processId, target!.yardId], [payment.processId, yardId]);
+  assert.equal(await writer.findCharge({ tenantId: org.tenantId }, randomUUID()), null);
+});
+
 test("F3 · GRAVE-3: o esperado é o total do livro (com tarifa) e um centavo a mais vira divergência", async () => {
   const org = await seedOrganization();
   const yardId = await org.yard("Pátio Com Tarifa");
@@ -196,4 +208,220 @@ test("F3 · GRAVE-3: o esperado é o total do livro (com tarifa) e um centavo a 
   assert.equal(bookAboveView.expectedAmount, "105.00", "o cabeçalho projeta o total do livro, tarifa inclusa");
   assert.deepEqual(bookAboveView.receipts.map((receipt) => [receipt.expectedAmount, receipt.receivedAmount]), [["102.50", "105.00"]]);
   assert.deepEqual([bookAboveView.state, bookAboveView.divergences], ["awaiting_credits", []], "receber o total do livro sobre recibo histórico menor não é pagamento a maior");
+});
+
+test("T-29 · sessão e permissões persistidas nas quatro portas de conferência e no pedido de estorno", async () => {
+  const [
+    { default: express }, { attachAuthenticatedActor }, { signAccessToken },
+    { createPersistentAuthorizationResolver }, { RlsUserAccessScopeRepository },
+    { ROLE_PERMISSIONS }, { createPayoutRouter }, { PayoutHoldService },
+    { PayoutReconciliationService }, { ensurePermission },
+  ] = await Promise.all([
+    import("express"), import("../src/modules/auth/middleware/authenticated-actor.middleware.js"),
+    import("../src/modules/auth/services/jwt.service.js"),
+    import("../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js"),
+    import("../src/modules/core-saas/repositories/user-access-scope.repository.js"),
+    import("../src/modules/core-saas/permissions/catalog.js"), import("../src/modules/payouts/payout.routes.js"),
+    import("../src/modules/payouts/payout-hold.service.js"), import("../src/modules/payouts/payout-reconciliation.service.js"),
+    import("./helpers/db-permissions.js"),
+  ]);
+
+  const org = await seedOrganization();
+  const neighbor = await seedOrganization();
+  const yard = await org.yard("Pátio de conferência");
+  const own = await seedPayment(org, yard, "AAA1A01");
+  const sibling = await seedPayment(org, await org.yard("Outro pátio"), "AAA1A02");
+  const foreign = await seedPayment(neighbor, await neighbor.yard("Outra organização"), "AAA1A03");
+  const hold = await withTenantRls(role.client, org.tenantId, (tx) => tx.payoutHold.findFirstOrThrow({
+    where: { tenant_id: org.tenantId, charge_id: own.chargeId },
+  }));
+
+  const roles = ["tenant_admin", "finance", "manager", "auditor", "operator", "support"] as const;
+  type RoleKey = typeof roles[number];
+  const tokens = new Map<RoleKey, string>();
+  for (const key of roles) {
+    const user = await admin.user.create({
+      data: { tenant_id: org.tenantId, name: key, email: `${key}-${org.tenantId}@example.invalid`, status: "active" },
+    });
+    await withTenantRls(admin, org.tenantId, async (tx) => {
+      const assigned = await tx.role.create({
+        data: { tenant_id: org.tenantId, scope: "tenant", key, name: `Conferência ${key}` },
+      });
+      for (const permission of ["payouts:read", "payouts:reconcile", "screen:finance.payouts"] as const) {
+        if ((ROLE_PERMISSIONS[key] as readonly string[]).includes(permission)) {
+          const entry = await ensurePermission(tx, permission);
+          await tx.rolePermission.create({ data: { role_id: assigned.id, permission_id: entry.id } });
+        }
+      }
+      await tx.userRoleAssignment.create({ data: { tenant_id: org.tenantId, role_id: assigned.id, user_id: user.id } });
+      await tx.userAccessScope.create({
+        data: {
+          tenant_id: org.tenantId, user_id: user.id, scope_type: "YARD", yard_id: yard,
+          created_by: user.id, updated_by: user.id,
+        },
+      });
+    });
+    tokens.set(key, await signAccessToken({ user_id: user.id, tenant_id: org.tenantId, email: user.email, roles: [key] }));
+  }
+
+  const scopes = new RlsUserAccessScopeRepository(role.client);
+  const reach = ({ tenantId, actorUserId }: { tenantId: string; actorUserId: string }) =>
+    scopes.readEffectiveReachForTenant(actorUserId, tenantId);
+  const reader = new RlsPrismaPayoutReconciliationReader(role.client);
+  const writer = new RlsPrismaPayoutReconciliationWriter(role.client);
+  let observed: PayoutReconciliationWriteBody | null = null;
+  let interruptRefund = false;
+  let reducedInTransaction = false;
+  let injectedFailure = false;
+  const refundClient = {
+    $transaction(work: (tx: Prisma.TransactionClient) => Promise<unknown>) {
+      return role.client.$transaction((tx) => {
+        if (!interruptRefund) return work(tx);
+        return work(new Proxy(tx, {
+          get(target, property, receiver) {
+            if (property === "$queryRaw") return async (sql: TemplateStringsArray, ...values: unknown[]) => {
+              const rows = await target.$queryRaw(sql, ...values);
+              if (sql.join("").includes("UPDATE payout_holds")) reducedInTransaction = true;
+              return rows;
+            };
+            if (property === "$executeRaw") return (sql: TemplateStringsArray, ...values: unknown[]) => {
+              if (reducedInTransaction && sql.join("").includes("INSERT INTO payout_refund_parts")) {
+                injectedFailure = true;
+                throw new Error("fixture: segunda parte indisponível");
+              }
+              return target.$executeRaw(sql, ...values);
+            };
+            return Reflect.get(target, property, receiver);
+          },
+        }));
+      });
+    },
+  } as unknown as typeof role.client;
+
+  const service = new PayoutReconciliationService(reader, reach, {
+    findCharge: writer.findCharge.bind(writer),
+    record: writer.record.bind(writer),
+    readOfficial: (...args) => observed ? Promise.resolve(observed) : writer.readOfficial(...args),
+  }, refundClient);
+  const app = express();
+  app.use(express.json());
+  app.use("/api/v1", attachAuthenticatedActor(), createPayoutRouter(
+    undefined, undefined, createPersistentAuthorizationResolver(role.client), async () => service,
+    async () => new PayoutHoldService(role.client, reach),
+  ));
+  const server = app.listen(0, "127.0.0.1");
+  try {
+    await new Promise<void>((resolve, reject) => { server.once("listening", resolve); server.once("error", reject); });
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const { port } = address;
+    async function call(key: RoleKey, path: string, data?: object) {
+      const response = await fetch(`http://127.0.0.1:${port}/api/v1/payouts${path}`, {
+        method: data ? "POST" : "GET",
+        headers: { Authorization: `Bearer ${tokens.get(key)}`, "content-type": "application/json" },
+        body: data ? JSON.stringify(data) : undefined,
+      });
+      return { status: response.status, body: await response.json() };
+    }
+
+    const assertion = {
+      paymentRef: "provider-payment", currency: "BRL", accumulatedCents: 10000, confirmedAt: paidAt,
+      evidenceRef: "provider-event", obligationKey: "org:titulo:1", expectedCents: 10000, recipientCredits: [], state: "PAID",
+    };
+    const holdBody = { reason: "Solicitação de acerto", target: "asaas", idempotencyKey: "hold-fixture" };
+    const duplicateBody = { reason: "Pagamento em duplicidade", evidenceRef: "fixture-receipt" };
+    const refundPath = `/charges/${own.chargeId}/refunds`;
+    const refundBody = { reason: "Solicitação de estorno", refundRef: "refund-fixture", amountCents: 5000 };
+    const ref = `ch_${randomUUID()}`;
+    const obligationKey = `${org.tenantId}:titulo:1`;
+    const ownReceipt = await saveReceipt(org, own, { channel: "NEW", paymentRef: ref, obligationKey, provider: "asaas" });
+    const duplicateReceipt = await saveReceipt(org, own, {
+      channel: "LEGACY", duplicate: true, paymentRef: `old-${ref}`, obligationKey,
+    });
+    const duplicate = await withTenantRls(role.client, org.tenantId, (tx) => tx.duplicatePaymentRefundCase.findFirstOrThrow({
+      where: { tenant_id: org.tenantId, receipt_id: duplicateReceipt },
+    }));
+    const reconcile = (intentId: string) => `/reconciliation/${intentId}`;
+    const release = `/holds/${hold.id}/releases`;
+    const confirm = `/duplicate-refund-cases/${duplicate.id}/confirm`;
+    const writes = [[reconcile(own.intentId), assertion], [release, holdBody], [confirm, duplicateBody], [refundPath, refundBody]] as const;
+    for (const key of ["manager", "auditor", "operator", "support"] as const) {
+      for (const [path, data] of writes) assert.equal((await call(key, path, data)).status, 403, `${key} ${path}`);
+    }
+
+    for (const key of ["tenant_admin", "finance"] as const) {
+      assert.equal((await call(key, reconcile(own.intentId))).status, 200);
+      assert.equal((await call(key, reconcile(sibling.intentId))).status, 404);
+      assert.equal((await call(key, reconcile(foreign.intentId))).status, 404);
+      assert.deepEqual(await call(key, reconcile(own.intentId), assertion), {
+        status: 202, body: { intentId: own.intentId, recorded: false, state: "needs_review", reason: "UNVERIFIED_PAYMENT" },
+      });
+      assert.equal((await call(key, reconcile(foreign.intentId), assertion)).status, 404);
+      const held = await call(key, release, holdBody);
+      assert.equal(held.status, 409);
+      assert.equal(held.body.error.reason, "hold_legacy_unconfirmed");
+      assert.equal((await call(key, confirm, duplicateBody)).status, 200);
+      assert.equal((await call(key, `/charges/${foreign.chargeId}/refunds`, refundBody)).status, 404);
+      assert.equal((await call(key, refundPath, refundBody)).status, 409);
+    }
+
+    await own.settle(paidAt);
+    const providerFixture: PayoutReconciliationWriteBody = {
+      ...assertion, provider: "asaas", state: "PAID", paymentRef: ref, obligationKey, evidenceRef: "evidencia-fixture",
+    };
+    observed = providerFixture;
+    for (const key of ["tenant_admin", "finance"] as const) {
+      assert.deepEqual(await call(key, reconcile(own.intentId), providerFixture), {
+        status: 200, body: { intentId: own.intentId, recorded: true, state: "replayed", receipt: { kind: "PRIMARY" } },
+      });
+    }
+    const inconsistent = await call("finance", reconcile(own.intentId), { ...providerFixture, expectedCents: 9900 });
+    assert.equal(inconsistent.status, 422);
+    await withTenantRls(role.client, org.tenantId, async (tx) => {
+      const allocation = await tx.payoutAllocation.findFirstOrThrow({ where: { tenant_id: org.tenantId, charge_id: own.chargeId } });
+      await tx.payoutAllocation.update({ where: { id: allocation.id, tenant_id: org.tenantId }, data: { status: "SENT" } });
+      await tx.$executeRaw`
+        INSERT INTO payout_settlements (tenant_id, allocation_id, receipt_id, credit_ref, credited_amount, credited_at)
+        VALUES (${org.tenantId}::uuid, ${allocation.id}::uuid, ${ownReceipt}::uuid, 'fixture-credit', 7, ${new Date(paidAt)})
+      `;
+    });
+
+    const refundSnapshot = () => withTenantRls(role.client, org.tenantId, async (tx) => ({
+      heads: await tx.payoutRefund.count({ where: { tenant_id: org.tenantId } }),
+      holds: await tx.payoutHold.findMany({ where: { tenant_id: org.tenantId, charge_id: own.chargeId } }),
+      allocations: await tx.payoutAllocation.findMany({ where: { tenant_id: org.tenantId, charge_id: own.chargeId } }),
+      holdParts: await tx.payoutHoldRefundPart.count({ where: { tenant_id: org.tenantId } }),
+      refundParts: await tx.payoutRefundPart.count({ where: { tenant_id: org.tenantId } }),
+      outbox: await tx.payoutOutboxEvent.count({ where: { tenant_id: org.tenantId } }),
+    }));
+    const beforeFailure = await refundSnapshot();
+    interruptRefund = true;
+    try {
+      assert.equal((await call("finance", refundPath, refundBody)).status, 500, "T-10: falha na segunda parte");
+      assert.equal(injectedFailure, true, "T-10: a redução da retenção executou antes da falha");
+      assert.deepEqual(await refundSnapshot(), beforeFailure, "T-10: a transação não deixa nenhuma escrita");
+    } finally {
+      interruptRefund = false;
+    }
+    const created = await call("finance", refundPath, refundBody);
+    assert.equal(created.status, 202);
+    assert.deepEqual(await call("finance", refundPath, refundBody), {
+      status: 200, body: { refundId: created.body.refundId, amountCents: "5000", replay: true },
+    });
+    assert.equal((await call("finance", refundPath, { ...refundBody, amountCents: 5001 })).status, 409);
+
+    await withTenantRls(role.client, org.tenantId, async (tx) => {
+      const head = await tx.payoutRefund.findFirstOrThrow({ where: { tenant_id: org.tenantId, charge_id: own.chargeId } });
+      assert.deepEqual([head.id, head.amount.toFixed(2), head.status], [created.body.refundId, "50.00", "PENDING"]);
+      const part = await tx.payoutRefundPart.findFirstOrThrow({ where: { tenant_id: org.tenantId, refund_id: head.id } });
+      const heldPart = await tx.payoutHoldRefundPart.findFirstOrThrow({ where: { tenant_id: org.tenantId, refund_id: head.id } });
+      assert.deepEqual([heldPart.amount.toFixed(2), part.amount.toFixed(2)], ["46.50", "3.50"]);
+      const outbox = await tx.payoutOutboxEvent.findMany({
+        where: { tenant_id: org.tenantId, aggregate_id: head.id }, select: { status: true },
+      });
+      assert.deepEqual(outbox, [{ status: "PENDING" }]);
+    });
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
 });

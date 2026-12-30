@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { PrismaImpoundPaymentRepository } from "../impound-payments/impound-payment-prisma.repository.js";
+import { lockCanonicalObligation } from "./payout-obligation-lock.js";
 import type {
   PayoutObligationPaymentSource,
   PayoutObligationReceipt,
@@ -28,7 +29,8 @@ type ReceiptRow = {
 export class PrismaPayoutObligationRepository implements PayoutObligationReceiptStore {
   constructor(private readonly tx: Prisma.TransactionClient, private readonly processId: string) {}
 
-  async lockObligation({ tenantId, yardId }: PayoutObligationScope): Promise<boolean> {
+  async lockObligation({ tenantId, yardId, obligationKey }: PayoutObligationScope): Promise<boolean> {
+    await lockCanonicalObligation(this.tx, tenantId, obligationKey);
     const process = await new PrismaImpoundPaymentRepository(this.tx).lockProcess(tenantId, this.processId);
     return process?.yardId === yardId;
   }

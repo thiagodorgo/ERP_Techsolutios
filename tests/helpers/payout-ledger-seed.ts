@@ -14,6 +14,8 @@ interface RuleSeed {
   rule: { id: string };
   profile: { id: string };
   partners: string[];
+  eligiblePartnerIndices?: readonly number[];
+  providerSplitRef?: string;
 }
 
 export async function seedLedgerCharge(
@@ -47,13 +49,19 @@ export async function seedLedgerCharge(
       await tx.payoutHold.create({ data: { ...key, due_recipient_id: null, reason: "NO_RULE", amount: 93, remaining_amount: 93 } });
       return;
     }
-    const { rule, profile, partners } = ruled;
+    const { rule, profile, partners, eligiblePartnerIndices = [0] } = ruled;
+    const shares = partners.map((id, index) => ({
+      id, index, amount: [46.50, 27.90, 18.60][index]!, rate: [50, 30, 20][index]!,
+    }));
     await tx.payoutAllocation.createMany({ data: [
-      { ...key, kind: "RULE", recipient_id: partners[0]!, amount: 46.5, rate: 50, rule_id: rule.id, rule_version: 1, profile_id: profile.id, profile_version: 1, payment_account_ref: "fixture-0" },
+      ...shares.filter(({ index }) => eligiblePartnerIndices.includes(index)).map(({ id, index, amount, rate }) => ({
+        ...key, kind: "RULE" as const, recipient_id: id, amount, rate, rule_id: rule.id, rule_version: 1,
+        profile_id: profile.id, profile_version: 1, payment_account_ref: `fixture-${index}`,
+      })),
       residual,
     ] });
-    await tx.payoutHold.createMany({ data: [[partners[1]!, 27.9], [partners[2]!, 18.6]].map(([due, amount]) => (
-      { ...key, due_recipient_id: due as string, reason: "PENDING_ACCOUNT", amount: amount as number, remaining_amount: amount as number }
+    await tx.payoutHold.createMany({ data: shares.filter(({ index }) => !eligiblePartnerIndices.includes(index)).map(({ id, amount }) => (
+      { ...key, due_recipient_id: id, reason: "PENDING_ACCOUNT", amount, remaining_amount: amount, provider_split_ref: ruled.providerSplitRef }
     )) });
   });
   return { chargeId, intentId: intent.id, settle: (at: string) => admin.impoundPaymentIntent.update({

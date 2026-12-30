@@ -1,4 +1,7 @@
+import type { Prisma } from "@prisma/client";
+
 import type {
+  LegacyChargePosition,
   PayoutObligationPaymentEvidence,
   PayoutObligationScope,
 } from "./payout-obligation.types.js";
@@ -9,3 +12,9 @@ export interface LegacyObligationConfirmationPort {
     (PayoutObligationScope & PayoutObligationPaymentEvidence & { paymentRef: string }) | undefined
   >;
 }
+
+/** Reads the latest position from verified old-system evidence inside the caller's transaction. */
+export type ReadLegacyPayoutPosition = (
+  tx: Prisma.TransactionClient,
+  scope: PayoutObligationScope,
+) => Promise<LegacyChargePosition | undefined>;

@@ -6,7 +6,9 @@ import { createDefaultYardService, type YardService } from "../yard/yard.service
 import { toPayoutRecipientDto, toPayoutRuleDto, toPayoutRuleHistoryDto, toPayoutRuleViewDto } from "./payout.dto.js";
 import { createDefaultPayoutService } from "./index.js";
 import type { PayoutService } from "./payout.service.js";
-import { parseActivationBody, parseConfirmationBody, parseEmptyQuery, parseRecipientBody, parseRecipientQuery, parseRuleBody, parseRuleQuery, parseYardTaxProfileBody } from "./payout.validators.js";
+import { parseActivationBody, parseConfirmationBody, parseDuplicateCaseConfirmBody, parseEmptyQuery, parseHoldReleaseBody, parsePayoutId, parsePayoutRefundBody, parseRecipientBody, parseRecipientQuery, parseReconciliationWriteBody, parseRuleBody, parseRuleQuery, parseYardTaxProfileBody } from "./payout.validators.js";
+import type { PayoutHoldService } from "./payout-hold.service.js";
+import type { PayoutReconciliationService } from "./payout-reconciliation.service.js";
 
 export type PayoutServiceResolver = () => Promise<PayoutService>;
 export type PayoutYardResolver = () => Promise<YardService>;
@@ -83,5 +85,53 @@ export class PayoutController {
   async activateRule(request: Request) {
     const { actor, yardId, service } = await this.scope(request);
     return toPayoutRuleDto(await service.activateDraftRuleInYard(actor, yardId, readRouteParam(request.params.ruleId), parseActivationBody(request.body)));
+  }
+}
+
+// B-LEG-M05-03 F3 escrita — as três rotas POST. Resolvem por injeção (teste de rota troca
+// os resolvedores; produção usa o default). A pilha de middleware/rotas aplica permissão do
+// catálogo e escopo de organização/pátio no serviço (404 para pátio irmão/alheio).
+
+export type PayoutReconciliationWriteResolver = () => Promise<PayoutReconciliationService>;
+export type PayoutHoldReleaseResolver = () => Promise<PayoutHoldService>;
+
+export class PayoutWriteController {
+  constructor(
+    private readonly resolveReconciliation: PayoutReconciliationWriteResolver,
+    private readonly resolveHold: PayoutHoldReleaseResolver,
+  ) {}
+
+  async reconcileIntent(request: Request) {
+    const actor = requireTenantContext(request);
+    parseEmptyQuery(request.query);
+    const body = parseReconciliationWriteBody(request.body);
+    return (await this.resolveReconciliation()).reconcile(actor, parsePayoutId(readRouteParam(request.params.intentId)), body);
+  }
+
+  async releaseHold(request: Request) {
+    const actor = requireTenantContext(request);
+    parseEmptyQuery(request.query);
+    const body = parseHoldReleaseBody(request.body);
+    const holdId = parsePayoutId(readRouteParam(request.params.holdId));
+    const result = await (await this.resolveHold()).release(actor, holdId, body);
+    return result.status === "REPLAY"
+      ? { ...result, releasedCents: result.releasedCents.toString() }
+      : { ...result, releasedCents: result.releasedCents.toString(), remainingCents: result.remainingCents.toString() };
+  }
+
+  async requestRefund(request: Request) {
+    const actor = requireTenantContext(request);
+    parseEmptyQuery(request.query);
+    const chargeId = parsePayoutId(readRouteParam(request.params.chargeId));
+    const body = parsePayoutRefundBody(request.body);
+    const result = await (await this.resolveReconciliation()).requestRefund(actor, chargeId, body);
+    return { refundId: result.refundId, amountCents: result.totalCents.toString(), replay: result.status === "REPLAY" };
+  }
+
+  async confirmDuplicateRefundCase(request: Request) {
+    const actor = requireTenantContext(request);
+    parseEmptyQuery(request.query);
+    const body = parseDuplicateCaseConfirmBody(request.body);
+    return (await this.resolveReconciliation()).confirmDuplicateRefundCase(actor, readRouteParam(request.params.caseId), body);
   }
 }

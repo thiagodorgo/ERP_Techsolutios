@@ -32,8 +32,16 @@ export function PayoutsPage() {
   const { detail, retry } = usePayoutDetail(opened, model.context);
   const go = (next: PayoutFilters) => { setExpandedId(null); setParams(searchFromFilters(next), { replace: true }); };
   // B-LEG-M05-10 (F2) — a aba do histórico só existe para quem pode ler o acervo financeiro.
+  const selectTab = (id: string) => {
+    setExpandedId(null);
+    setParams(id === "antigo" ? new URLSearchParams({ aba: "antigo" }) : new URLSearchParams(), { replace: true });
+  };
   const archive = canReadLegacyPayouts(permissions)
-    ? { active: params.get("aba") === "antigo", panel: <LegacyPayoutHistoryPanel />, onSelect: (id: string) => { setExpandedId(null); setParams(id === "antigo" ? new URLSearchParams({ aba: "antigo" }) : new URLSearchParams(), { replace: true }); } }
+    ? {
+        active: params.get("aba") === "antigo",
+        panel: <LegacyPayoutHistoryPanel tabs={<Tabs tabs={PAYOUT_TABS} active="antigo" onChange={selectTab} />} />,
+        onSelect: selectTab,
+      }
     : undefined;
   return (
     <PayoutsContent
@@ -68,6 +76,8 @@ export type PayoutsContentProps = {
   readonly archive?: { readonly active: boolean; readonly panel: React.ReactNode; readonly onSelect: (tab: string) => void };
 };
 
+const PAYOUT_TABS = [{ id: "atual", label: "Repasses" }, { id: "antigo", label: "Sistema antigo" }];
+
 export function PayoutsContent(props: PayoutsContentProps) {
   const forbidden = props.status === "forbidden";
   const archive = forbidden ? undefined : props.archive;
@@ -75,8 +85,8 @@ export function PayoutsContent(props: PayoutsContentProps) {
   return (
     <section className="page-stack process-reports-page" data-screen="payouts">
       <ProcessReportStyles />
-      <PageHeader kicker="FINANCEIRO" title="Repasse" subtitle="Quanto cada pátio tem a receber de cada pagamento, o que já foi repassado e o que está retido." actions={forbidden || archive?.active ? undefined : actions} />
-      {archive ? <Tabs tabs={[{ id: "atual", label: "Repasses" }, { id: "antigo", label: "Sistema antigo" }]} active={archive.active ? "antigo" : "atual"} onChange={archive.onSelect} /> : null}
+      {archive?.active ? null : <PageHeader kicker="FINANCEIRO" title="Repasse" subtitle="Quanto cada pátio tem a receber de cada pagamento, o que já foi repassado e o que está retido." actions={forbidden ? undefined : actions} />}
+      {archive && !archive.active ? <Tabs tabs={PAYOUT_TABS} active="atual" onChange={archive.onSelect} /> : null}
       {archive?.active ? archive.panel : forbidden ? (
         <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar os repasses." />
       ) : (

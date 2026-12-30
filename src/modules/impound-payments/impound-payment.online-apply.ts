@@ -15,6 +15,7 @@ import {
 } from "./impound-payment.online-money.js";
 import { decideOnlineReversal, planOnlineReversal, decideOnlineSettlement, toServiceCents, type OnlinePostingResolution } from "./impound-payment.online-settlement.js";
 import { INTENT_TRANSITIONS } from "./impound-payment.state-machine.js";
+import { isCanonicalObligationKey } from "../payouts/payout-obligation-lock.js";
 import type { ImpoundPayoutConfirmation, RecordImpoundPayoutCredits } from "./impound-payment.provider-event.js";
 import type { TrustedImpoundPayment } from "./impound-payment.types.js";
 import { ImpoundPaymentError } from "./impound-payment.types.js";
@@ -129,6 +130,7 @@ export type OnlinePaymentTrail = Readonly<{
 }>;
 
 export interface OnlinePaymentUnitStore {
+  lockPayoutObligation?(obligationKey: string): Promise<void>;
   recordPayoutCredits?: RecordImpoundPayoutCredits;
   projectStripeFee?(input: import("../subscription-billing/providers/provider-reconciliation.repository.js").FeeProjection, now: Date): Promise<void>;
   isPeriodOpen(month: string): Promise<boolean>;
@@ -358,6 +360,14 @@ export async function applyOnlinePayment(
     const preliminary = preview.read;
     try {
       return await runner.run(input.tenantId, async unit => {
+        if (payout) {
+          const { payment } = payout.facts;
+          if (payment.tenantId !== input.tenantId || !isCanonicalObligationKey(payment.obligationKey) ||
+              !unit.onlinePayments.lockPayoutObligation || !unit.onlinePayments.recordPayoutCredits) {
+            throw new OnlinePayoutEvidenceRejected();
+          }
+          await unit.onlinePayments.lockPayoutObligation(payment.obligationKey);
+        }
         const lockedMonths = new Map<string, boolean>();
         for (const month of expected.months.keys()) {
           lockedMonths.set(month, await lockPeriodState(unit.fin, month));

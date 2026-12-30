@@ -9,9 +9,9 @@ automático ao parceiro ficam desligados. Todos os métodos da porta de split fa
 
 O cliente não envia conta, `recipientRef`, organização, pátio, tarifa, margem ou partes. Organização e usuário vêm do
 ator autenticado; o pátio e os destinatários são resolvidos no servidor a partir da intenção. A referência externa é
-opaca e derivada do fingerprint persistido. O ledger exige referências fornecidas pelo servidor. A composição Prisma
-padrão ainda usa `REFUSING_LEDGER_INPUTS_PORT`. O fechamento de `P-894-RECIPIENTREF-SERVIDOR` depende da porta
-persistente de origem da cobrança e da comprovação da titularidade da conta de margem.
+opaca e derivada do fingerprint persistido. A composição Prisma resolve as entradas na mesma transação da cobrança, em
+`createPrismaImpoundLedgerInputs`. Quando aplicável, a margem usa a referência interna `PLATFORM_MARGIN`. Um destino externo
+de margem exige titularidade comprovada e permanece recusado neste fluxo.
 
 ## Fontes oficiais consultadas
 
@@ -75,8 +75,8 @@ Consulta documental em 2026-12-23, sem credencial e sem chamada à API:
   positivo e `amount_refunded` conhecido, e recusa o valor que passar de `amount_received - amount_refunded`. Assim,
   vários parciais somados não passam do recebido. Em toda recusa não há POST. Entre a leitura e o POST, o Stripe é a
   autoridade: ele também recusa reembolso acima do saldo restante.
-- **Busca por referência:** página sem lista, ou com qualquer valor ausente, zero, negativo, fracionário ou inseguro,
-  falha inteira. Não sai lista parcial nem candidato de valor zero.
+- **Busca por referência:** a recuperação do pátio percorre a listagem de sessões do Checkout e confere a sessão encontrada
+  antes de reutilizá-la. Uma página incompleta ou uma identidade, moeda ou valor inválido interrompe a busca.
 
 Fontes: `https://docs.stripe.com/api/payment_intents/object`, `https://docs.stripe.com/api/charges/object`,
 `https://docs.stripe.com/api/refunds/create`, `https://docs.stripe.com/api/expanding_objects` e
@@ -85,9 +85,13 @@ Fontes: `https://docs.stripe.com/api/payment_intents/object`, `https://docs.stri
 O item `balance_transaction_refetch_for_fee` sai da lista pendente do adaptador; `confirmation_event_delay` continua
 pendente de homologação. O Stripe segue desligado: nenhuma destas travas o liga.
 
-Limites conhecidos, a resolver antes de ligar:
+O adaptador exige chave de idempotência para reembolso parcial e a envia no cabeçalho `Idempotency-Key`. A prova
+automatizada cobre reenvio, reembolso pendente e recusa em disputa aberta. A recuperação de pagamentos antigos de
+outros fluxos pode usar a API de busca de PaymentIntents, cuja atualização é eventual. A homologação da operação
+no ERP permanece pendente.
 
-- O adaptador exige chave de idempotência para reembolso parcial e a envia no cabeçalho `Idempotency-Key`. A prova
-  automatizada de reenvio fica em `tests/n8-stripe-reembolso-repetido-db.test.ts`. A homologação no ERP continua pendente.
-- A busca por referência usa a API de busca do Stripe, que não garante ver uma cobrança recém-criada
-  (`https://docs.stripe.com/search`, atualização dos dados). Lista vazia logo depois de um POST não prova ausência.
+Provas e implementação
+
+- [Reembolso e reenvio](../tests/n8-stripe-reembolso-repetido.test.ts)
+- [Adaptador Stripe](../src/modules/subscription-billing/providers/payment/stripe/stripe.adapter.ts)
+- [Resolução das entradas no Prisma](../src/modules/impound-payments/impound-payment-ledger-inputs.prisma.ts)
