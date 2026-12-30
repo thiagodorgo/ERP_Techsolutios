@@ -20,11 +20,13 @@ const CONNECTIONS = [connection(1, { label: "Conta do grupo", isDefault: true })
 const PENDING = {
   id: uuid(50), operation: "set_default", kind: "payment", environment: "production", connectionId: uuid(1), yardIds: [], credentialKind: null,
   reason: "Troca da conta principal", status: "pending", approvalBasis: null, proposedBy: uuid(60), proposedAt: "2026-12-20T12:00:00.000Z",
-  expiresAt: "2026-12-21T12:00:00.000Z", decidedBy: null, decidedAt: null, decisionReason: null, stateHash: "h".repeat(64), confirmationAvailability: "no_confirmer",
+  expiresAt: "2026-12-21T12:00:00.000Z", decidedBy: null, decidedAt: null, decisionReason: null, stateHash: "h".repeat(64), confirmationAvailability: "no_confirmer", canConfirm: true,
 };
 
 const server = (call: Call) => {
-  if (call.path === "/provider-connections" && call.method === "GET") return json(200, CONNECTIONS);
+  if (call.path === "/provider-connections" && call.method === "GET") {
+    return json(200, call.query.get("includeAuthority") === "1" ? { items: CONNECTIONS, manageYardIds: null } : CONNECTIONS);
+  }
   if (call.path === "/provider-assignments" && call.method === "GET") {
     return json(200, call.query.get("kind") === "payment" && call.query.get("environment") === "production" ? [{ yardId: uuid(70), yardName: "Pátio Norte", kind: "payment", connectionId: uuid(1), assignedAt: "2026-12-10T12:00:00.000Z", source: "yard" }] : []);
   }
@@ -106,8 +108,22 @@ test("a recusa do servidor na confirmação é dita em português e a janela fic
   await screen.unmount();
 });
 
+test("T-F5-01/02 Confirmar aparece somente pela capacidade do pedido devolvida pelo servidor", async () => {
+  for (const [permissions, canConfirm] of [[MANAGE, false], [["provider_connections:read"], true]] as const) {
+    const screen = await open(permissions, (call: Call) => call.path === "/provider-change-requests" && call.method === "GET"
+      ? json(200, [{ ...PENDING, canConfirm }])
+      : server(call));
+    await press(row(screen.container, `r|${uuid(50)}`));
+    assert.match(plain(screen.container), /Sem confirmador designado\. O gestor do grupo pode confirmar\./);
+    assert.equal(Boolean(button(screen.container, "Confirmar")), canConfirm);
+    await screen.unmount();
+  }
+});
+
 test("quem só lê não tem ação; sem a permissão a tela fecha; falha não vira lista vazia", async () => {
-  const reader = await open(["provider_connections:read"]);
+  const reader = await open(["provider_connections:read"], call => call.path === "/provider-connections"
+    ? json(200, { items: CONNECTIONS, manageYardIds: [] })
+    : server(call));
   await press(row(reader.container, `c|${uuid(1)}`));
   assert.equal(button(reader.container, "Aposentar"), undefined);
   assert.equal(button(reader.container, /Nova conexão/), undefined);
@@ -123,4 +139,118 @@ test("quem só lê não tem ação; sem a permissão a tela fecha; falha não vi
   assert.match(plain(broken.container), /Não foi possível carregar as integrações/);
   assert.equal(rows(broken.container).length, 0);
   await broken.unmount();
+});
+
+test("delegado consulta o catálogo e atribui somente no pátio autorizado", async () => {
+  const screen = await open(MANAGE, call => call.path === "/provider-connections"
+    ? json(200, { items: CONNECTIONS, manageYardIds: [uuid(70)] })
+    : call.path === "/yards" ? json(200, { items: [{ id: uuid(70), name: "Pátio Norte" }, { id: uuid(71), name: "Pátio Sul" }], pagination: { limit: 200, offset: 0, total: 2 } })
+    : server(call));
+  await press(row(screen.container, `c|${uuid(1)}`));
+  assert.equal(button(screen.container, "Nova conexão"), undefined);
+  assert.equal(button(screen.container, "Aposentar"), undefined);
+  assert.equal(button(screen.container, "Pedir a troca da chave"), undefined);
+  await press(button(screen.container, "Pedir atribuição a pátios"));
+  assert.match(plain(dom.doc.body), /Pátio Norte/);
+  assert.doesNotMatch(plain(dialog(dom.doc.body)!), /Pátio Sul/);
+  await screen.unmount();
+});
+
+test("P-PROV-HIGIENE-DE-SEGREDO-NA-TELA exibe a chave de avisos somente na janela que a gerou", async () => {
+  const key = "chave-sintetica-nao-persistida";
+  const confirmationId = uuid(74);
+  const screen = await open(MANAGE, call => call.path.endsWith("/webhook-key")
+    ? call.body?.confirmationId ? json(200, { confirmed: true }) : json(201, { webhookKey: key, confirmationId })
+    : server(call));
+  await press(row(screen.container, `c|${uuid(1)}`));
+  await press(button(screen.container, "Gerar chave de avisos"));
+  assert.equal(writes().length, 0);
+  await submit(all(dialog(dom.doc.body)!, "form")[0]);
+  assert.equal(writes().length, 1);
+  assert.equal(writes()[0]?.path, `/provider-connections/${uuid(1)}/webhook-key`);
+  assert.equal(propsOf(byLabel(dom.doc.body, "Chave de avisos", "input")).value, key);
+  assert.equal(propsOf(byLabel(dom.doc.body, "Chave de avisos", "input")).readOnly, true);
+  await press(button(dialog(dom.doc.body)!, "Confirmar cópia"));
+  assert.deepEqual(writes()[1]?.body, { confirmationId });
+  assert.equal(all(dom.doc.body, "input").some(input => propsOf(input).value === key), false);
+  await press(button(screen.container, "Gerar chave de avisos"));
+  assert.equal(all(dialog(dom.doc.body)!, "input").some(input => propsOf(input).value === key), false);
+  assert.equal(writes().length, 2);
+  await screen.unmount();
+});
+
+test("J1-SEG-01 · troca em curso bloqueia Cancelar e Fechar e explica o motivo", async () => {
+  let returnKey!: (response: Response) => void;
+  const response = new Promise<Response>((resolve) => { returnKey = resolve; });
+  const screen = await open(MANAGE, call => call.path.endsWith("/webhook-key") ? response : server(call));
+  try {
+    await press(row(screen.container, `c|${uuid(1)}`));
+    await press(button(screen.container, "Gerar chave de avisos"));
+    await submit(all(dialog(dom.doc.body)!, "form")[0]);
+    const waiting = dialog(dom.doc.body)!;
+    assert.equal(propsOf(button(waiting, "Cancelar")).disabled, true);
+    const close = all(waiting, "button").find(element => propsOf(element)["aria-label"] === "Fechar");
+    assert.equal(close === undefined || propsOf(close).disabled === true, true);
+    assert.match(plain(waiting), /aguarde/i);
+  } finally {
+    returnKey(json(201, { webhookKey: "chave-sintetica" }));
+    await screen.unmount();
+  }
+});
+
+test("J1-SEG-01 · renovar a sessão conserva a troca aberta e a confirmação usa a sessão nova", async () => {
+  const { act } = React;
+  const { getStoredAuthSession, setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
+  const confirmationId = uuid(73);
+  const screen = await open(MANAGE, call => call.path.endsWith("/webhook-key")
+    ? json(201, { webhookKey: "chave-sintetica", confirmationId })
+    : server(call));
+  try {
+    await press(row(screen.container, `c|${uuid(1)}`));
+    await press(button(screen.container, "Gerar chave de avisos"));
+    await submit(all(dialog(dom.doc.body)!, "form")[0]);
+    const session = getStoredAuthSession();
+    assert.ok(session);
+    await act(async () => setStoredAuthSession({ ...session, accessToken: "sessao-renovada" }));
+    const openDialog = dialog(dom.doc.body);
+    assert.ok(openDialog, "a renovação não desmonta a janela");
+    assert.equal(propsOf(byLabel(openDialog, "Chave de avisos", "input")).value, "chave-sintetica");
+    await press(button(openDialog, "Confirmar cópia"));
+    assert.deepEqual(writes().at(-1)?.body, { confirmationId });
+    assert.equal(dialog(dom.doc.body), undefined);
+  } finally {
+    await screen.unmount();
+  }
+});
+
+test("J1-SEG-01 · falha de rede permite repetir geração e confirmação", async () => {
+  const confirmationId = uuid(73);
+  let generating = 0;
+  let confirming = 0;
+  const screen = await open(MANAGE, call => {
+    if (!call.path.endsWith("/webhook-key")) return server(call);
+    if (call.body?.confirmationId) {
+      if (++confirming === 1) return Promise.reject(new TypeError("Sem rede"));
+      return json(200, { confirmed: true });
+    }
+    if (++generating === 1) return Promise.reject(new TypeError("Sem rede"));
+    return json(201, { confirmationId, webhookKey: "chave-sintetica" });
+  });
+  try {
+    await press(row(screen.container, `c|${uuid(1)}`));
+    await press(button(screen.container, "Gerar chave de avisos"));
+    await submit(all(dialog(dom.doc.body)!, "form")[0]);
+    assert.match(plain(dialog(dom.doc.body)!), /Não foi possível concluir/);
+    await submit(all(dialog(dom.doc.body)!, "form")[0]);
+    await press(button(dialog(dom.doc.body)!, "Confirmar cópia"));
+    assert.match(plain(dialog(dom.doc.body)!), /Não foi possível concluir/);
+    assert.equal(propsOf(byLabel(dom.doc.body, "Chave de avisos", "input")).value, "chave-sintetica");
+    await press(button(dialog(dom.doc.body)!, "Confirmar cópia"));
+    assert.equal(dialog(dom.doc.body), undefined);
+    assert.equal(generating, 2);
+    assert.equal(confirming, 2);
+    assert.deepEqual(writes().slice(-2).map((call) => call.body), [{ confirmationId }, { confirmationId }]);
+  } finally {
+    await screen.unmount();
+  }
 });

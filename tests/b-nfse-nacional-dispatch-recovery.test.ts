@@ -60,7 +60,7 @@ test("T-NAC-05 seleciona NATIONAL antes de assumir o lease", async () => {
     const status = mode === "consulta" ? "PROCESSING" : "DRAFT";
     repository.seedDocumentForTests({ ...municipal, dispatchState, status });
     const nationalId = "00000000-0000-4000-8000-000000000002";
-    repository.seedDocumentForTests({ ...municipal, id: nationalId, providerCode: "NATIONAL", dispatchState, status });
+    repository.seedDocumentForTests({ ...municipal, id: nationalId, providerCode: "NATIONAL", dpsId, dispatchState, status });
     const select = mode === "pendente" ? repository.leaseNextPending
       : mode === "recuperação" ? repository.leaseForResolution : repository.claimNextDueRefresh;
     const selected = await select.call(repository, tenantId, now, 30_000, "NATIONAL");
@@ -327,9 +327,11 @@ for (const [scenario, lookup] of Object.entries(inconclusive)) {
 
 test("T-NAC-02 [CA-02] documento anterior sem DPS conserva UNKNOWN sem consulta ou novo POST", async () => {
   const run = setup(null, async () => ({ found: false }));
-  await run.attempt();
+  const previous = await run.readDocument();
+  run.repository.reset();
+  run.repository.seedDocumentForTests({ ...previous, status: "UNKNOWN", dispatchState: "UNKNOWN" });
   const result = await run.recover();
-  assert.deepEqual(run.calls, ["build:null", "POST"]);
+  assert.deepEqual(run.calls, []);
   assert.deepEqual(result, { documentId, outcome: "unknown" });
   const pending = await run.readDocument();
   assert.equal(pending.status, "UNKNOWN");
@@ -371,12 +373,59 @@ test("J1-01 [CA-02] ausência confirmada da mesma DPS libera reenvio nacional", 
   assert.equal(pending.externalId ?? null, null);
 });
 
-test("T-NAC-02 [CA-02] emissor legado consulta a chave local e reenvia em found:false", async () => {
+test("T-NAC-02 [CA-02] emissor privado com vínculo consulta a chave local e reenvia em found:false", async () => {
   const run = setup(null);
+  const previous = await run.readDocument();
+  const stamp = { connectionId: "conexao-privada", provider: "focusnfe", environment: "sandbox" } as const;
+  run.repository.reset();
+  run.repository.seedDocumentForTests({ ...previous, providerConnectionId: stamp.connectionId, provider: stamp.provider });
+  Object.assign(run.repository, { readProviderStamp: async () => stamp });
   await run.attempt();
   assert.deepEqual(await run.recover(), { documentId, outcome: "accepted" });
   assert.deepEqual(run.calls, ["build:null", "POST", `legacy:nfse-${documentId}`, "build:null", "POST"]);
   const recovered = await run.readDocument();
   assert.equal(recovered.dispatchState, "DONE");
   assert.equal(recovered.externalId, "accepted-after-retry");
+});
+
+test("J1-F4B-01 · worker e emissor nacional aceitam DPS válida com código ausente", async () => {
+  const run = setup(dpsId, async () => ({ found: false }), undefined, null);
+  const { NationalNfseIssuer } = await import("../src/modules/fiscal/providers/national/national-nfse.issuer.js");
+  const operations: string[] = [];
+  const issuer = new NationalNfseIssuer({
+    async resolveDps() {
+      operations.push("resolveDps");
+      return undefined;
+    },
+    async resolveAction() { return undefined; },
+  });
+  const dependencies = { ...run.dependencies, issuer };
+  const options = { now, providerCode: "NATIONAL" } as const;
+  assert.deepEqual(await dispatchNextPendingNfse(tenantId, dependencies, options), { documentId, outcome: "closed" });
+  assert.deepEqual(operations, ["resolveDps"]);
+
+  const pending = await run.readDocument();
+  run.repository.reset();
+  run.repository.seedDocumentForTests({ ...pending, dispatchState: "UNKNOWN", dispatchLeaseUntil: null });
+  assert.deepEqual(await resolveStalledNfseDispatch(tenantId, dependencies, options), { documentId, outcome: "closed" });
+  assert.deepEqual(operations, ["resolveDps", "resolveDps"]);
+});
+
+test("J1-F4B-01 · DPS nula, inválida ou com carimbo privado fica fora do worker nacional", async () => {
+  const run = setup(null, async () => ({ found: false }), undefined, null);
+  const pending = await run.readDocument();
+  const options = { now, providerCode: "NATIONAL" } as const;
+  for (const override of [
+    { dpsId: null },
+    { dpsId: "DPS-incompleta" },
+    { dpsId, providerConnectionId: "conexao-privada" },
+    { dpsId, providerCode: "PRIVADO" },
+    { dpsId, dpsSeries: "99999" },
+    { dpsId, dpsNumber: "999" },
+  ]) {
+    run.repository.reset();
+    run.repository.seedDocumentForTests({ ...pending, ...override });
+    assert.deepEqual(await dispatchNextPendingNfse(tenantId, run.dependencies, options), { outcome: "idle" });
+  }
+  assert.deepEqual(run.calls, []);
 });

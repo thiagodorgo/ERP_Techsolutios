@@ -3,7 +3,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
-import { canAccessScopedResource, resolveActorAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { canAccessScopedResource } from "../core-saas/access-scope/user-access-scope.js";
 import { resolveUsersReach, type UsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import { financialYardSlice } from "../financial-entries/financial-yard-scope.js";
 import { PrismaFuelLogRepository } from "../fuel-logs/fuel-log-prisma.repository.js";
@@ -673,7 +673,9 @@ async function routeExpenseDestination(
   }
   if (report.work_order_id) {
     // Alcance do ator sobre a OS do RDV (pátio, filial, equipe), pelo predicado fail-closed compartilhado.
-    const [workOrder, process, scopeRows] = await Promise.all([
+    // O MESMO resolvedor canônico do restante (readEffectiveReachInTx): a filial legada e o grupo materializam
+    // seus pátios derivados — quem tem alcance por grupo vê os pátios do grupo, sem abrir outro grupo ou organização.
+    const [workOrder, process, scope] = await Promise.all([
       tx.workOrder.findFirst({
         where: { tenant_id: input.tenantId, id: report.work_order_id },
         select: { team_id: true },
@@ -682,15 +684,8 @@ async function routeExpenseDestination(
         where: { tenant_id: input.tenantId, service_order_id: report.work_order_id },
         select: { yard_id: true, branch_id: true },
       }),
-      tx.userAccessScope.findMany({
-        where: { tenant_id: input.tenantId, user_id: input.actorUserId },
-        select: { scope_type: true, yard_id: true, branch_id: true, team_id: true, jurisdiction_profile_id: true },
-      }),
+      readEffectiveReachInTx(tx, { tenantId: input.tenantId, userId: input.actorUserId }),
     ]);
-    const scope = await resolveActorAccessScope(
-      { listByUserForTenant: async () => scopeRows },
-      { userId: input.actorUserId, tenantId: input.tenantId },
-    );
     const allowed = canAccessScopedResource(scope, {
       yardId: process?.yard_id ?? null,
       branchId: process?.branch_id ?? null,

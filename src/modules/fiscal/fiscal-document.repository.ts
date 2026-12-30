@@ -14,7 +14,7 @@ import type { HistoricalCharge } from "./fiscal-charge-link.js";
 import type { CTeTransportRouteReader } from "./cte-transport-route.js";
 import { assertIssueMunicipality, findIssueReplay, resolveIssueClassification, resolveNewIssue, type ScopedNfseIssue } from "./fiscal-nfse-issue.js";
 import { calculateIssCents, getMemoryFiscalLinkStore } from "./fiscal.service.js";
-import { CONTRACT_VERSION, formatNationalDpsIdentifier, NationalContractError } from "./providers/national/national-nfse.contract.js";
+import { CONTRACT_VERSION, formatNationalDpsIdentifier, hasNationalDpsIdentity, NationalContractError } from "./providers/national/national-nfse.contract.js";
 import { getMemoryChargeRepositoryForTests } from "../charging/charge.service.js";
 import { getMemoryImpoundRepositoryForTests } from "../impound/impound.service.js";
 import { getMemoryYardRepositoryForTests } from "../yard/yard.service.js";
@@ -852,7 +852,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
     const candidate = this.rows.find(
       (row) =>
         row.tenantId === tenantId &&
-        (providerCode === undefined || row.providerCode === providerCode) &&
+        (providerCode === undefined || hasNationalDpsIdentity(row)) &&
         row.dispatchState === "PENDING" && ["DRAFT", "PROCESSING", "UNKNOWN"].includes(row.status) &&
         typeof row.serviceSnapshot.municipalServiceCode === "string" && !!row.serviceSnapshot.municipalServiceCode.trim() &&
         (!row.refreshLeaseUntil || row.refreshLeaseUntil <= now) &&
@@ -865,7 +865,7 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
     const candidate = this.rows.filter(
       (row) =>
         row.tenantId === tenantId &&
-        (providerCode === undefined || row.providerCode === providerCode) &&
+        (providerCode === undefined || hasNationalDpsIdentity(row)) &&
         (row.dispatchState === "SENT" || row.dispatchState === "UNKNOWN") && ["DRAFT", "PROCESSING", "UNKNOWN"].includes(row.status) &&
         (!row.refreshLeaseUntil || row.refreshLeaseUntil <= now) &&
         (!row.dispatchLeaseUntil || row.dispatchLeaseUntil.getTime() <= now.getTime()),

@@ -243,6 +243,30 @@ export function assertValidDpsIdentifier(id: NationalDpsIdentifier): void {
   if (typeof id.number !== "string" || !/^\d+$/.test(id.number) || id.number.length === 0) fail("number");
 }
 
+// Padrão compartilhado entre a seleção no PostgreSQL e o emissor.
+export const NATIONAL_DPS_ID_PATTERN = "^DPS[0-9]{7}(1000[0-9]{11}|2[0-9]{14})[0-9]{20}$";
+const nationalDpsIdPattern = new RegExp(NATIONAL_DPS_ID_PATTERN);
+
+export function hasNationalDpsIdentity(document: {
+  readonly providerCode?: string | null;
+  readonly providerConnectionId?: string | null;
+  readonly provider?: string | null;
+  readonly providerSource?: string | null;
+  readonly providerContractVersion?: string | null;
+  readonly dpsId?: string | null;
+  readonly dpsSeries?: string | null;
+  readonly dpsNumber?: string | null;
+}): document is typeof document & { readonly dpsId: string } {
+  const { dpsId, dpsSeries, dpsNumber } = document;
+  return typeof dpsId === "string" && dpsId.length === 45 && nationalDpsIdPattern.test(dpsId) &&
+    dpsId.slice(-15) !== "000000000000000" &&
+    (dpsSeries == null || (/^[0-9]{1,5}$/.test(dpsSeries) && dpsSeries.padStart(5, "0") === dpsId.slice(-20, -15))) &&
+    (dpsNumber == null || dpsNumber === dpsId.slice(-15).replace(/^0+/, "")) &&
+    (document.providerCode == null || document.providerCode === "NATIONAL") &&
+    document.providerConnectionId == null && document.provider == null && document.providerSource == null &&
+    (document.providerContractVersion == null || document.providerContractVersion === CONTRACT_VERSION);
+}
+
 /** Serializa os componentes validados da DPS v1.02 para persistência e futura emissão. */
 export function formatNationalDpsIdentifier(id: NationalDpsIdentifier): string {
   assertValidDpsIdentifier(id);

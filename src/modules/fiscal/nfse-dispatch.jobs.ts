@@ -15,7 +15,7 @@ import {
   type NfseProviderStamp,
 } from "./nfse-issuer.port.js";
 import { readMunicipalServiceCode, stableNfseDispatchKey, type FiscalDocument } from "./fiscal-document.types.js";
-import { isValidAccessKey } from "./providers/national/national-nfse.contract.js";
+import { hasNationalDpsIdentity, isValidAccessKey } from "./providers/national/national-nfse.contract.js";
 
 export const NFSE_DISPATCH_LEASE_MS = 30_000;
 
@@ -93,19 +93,19 @@ async function resolveStalledNfseDispatchAdmitted(
   if (!leased) return { outcome: "idle" };
   const generation = leased.dispatchGeneration!;
   const { issuer } = dependencies;
-  const national = leased.providerCode === "NATIONAL";
+  const national = isNationalNfse(leased);
   let lookup: NfseNationalLookupResult = { found: false };
   try {
     if (national) {
       if (typeof issuer.lookupNationalDps !== "function") throw new NfseDispatchClosedError();
-      if (leased.dpsId?.trim()) {
+      if (hasNationalDpsIdentity(leased)) {
         if (options.assertChannelOpen) await options.assertChannelOpen();
         lookup = await issuer.lookupNationalDps(leased.dpsId, leased, options.assertChannelOpen);
       }
     } else {
       const stamp = await readProviderStamp(dependencies.repository, leased);
-      const stableKey = stableNfseDispatchKey(leased.id);
-      lookup = stamp ? await issuer.lookup(stableKey, stamp) : await issuer.lookup(stableKey);
+      if (!stamp) throw new NfseDispatchClosedError();
+      lookup = await issuer.lookup(stableNfseDispatchKey(leased.id), stamp);
     }
     if ("kind" in lookup && lookup.kind === "confirmed") {
       const outcome = await confirmNational(dependencies.repository, tenantId, leased, generation, lookup);
@@ -137,11 +137,16 @@ async function resolveStalledNfseDispatchAdmitted(
   return { documentId: leased.id, outcome: changed ? "unknown" : "already_resolved" };
 }
 
+function isNationalNfse(document: FiscalDocument): boolean {
+  return document.providerCode === "NATIONAL" || hasNationalDpsIdentity(document);
+}
+
 export async function readProviderStamp(
   repository: Pick<FiscalDocumentRepository, "readProviderStamp"> | undefined,
   document: FiscalDocument,
 ): Promise<NfseProviderStamp | undefined> {
-  if (!document.providerConnectionId) return undefined;
+  if (isNationalNfse(document) || !document.providerConnectionId) return undefined;
+  if (document.dpsId != null) throw new NfseDispatchClosedError();
   const stamp = await repository?.readProviderStamp?.(document);
   if (!stamp || stamp.connectionId !== document.providerConnectionId || stamp.provider !== document.provider) {
     throw new NfseDispatchClosedError();
@@ -158,7 +163,7 @@ async function confirmNational(
 ): Promise<"confirmed" | "already_resolved" | undefined> {
   const expectedDpsId = leased.dpsId;
   // O emissor valida o conteúdo fiscal. O worker confere a completude e o vínculo com a reserva.
-  if (leased.providerCode !== "NATIONAL" || !expectedDpsId?.trim() || dpsId !== expectedDpsId ||
+  if (!hasNationalDpsIdentity(leased) || dpsId !== expectedDpsId ||
       !isValidAccessKey(accessKey) || typeof number !== "string" || !number.trim() ||
       typeof xml !== "string" || !xml.trim()) {
     return undefined;
@@ -178,7 +183,11 @@ async function runDispatch(
   assertChannelOpen?: AssertNfseChannelOpen,
 ): Promise<NfseDispatchOutcome> {
   const generation = document.dispatchGeneration!;
-  const national = document.providerCode === "NATIONAL";
+  const national = isNationalNfse(document);
+  if (national ? !hasNationalDpsIdentity(document) : !document.providerConnectionId) {
+    const changed = await dependencies.repository.markUnknown(tenantId, document.id, now, generation);
+    return changed ? "closed" : "already_resolved";
+  }
   if (national && typeof dependencies.issuer.lookupNationalDps !== "function") {
     if (dependencies.issuer instanceof ClosedNfseIssuer) {
       // O portão de implantação fecha antes de qualquer tentativa de envio.

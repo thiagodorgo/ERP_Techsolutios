@@ -87,13 +87,14 @@ export async function resolveCanonicalUserAccessScopes(
   tx: Prisma.TransactionClient,
   userId: string,
   tenantId: string,
+  { inheritLegacyBranch = true }: { readonly inheritLegacyBranch?: boolean } = {},
 ) {
   const persistedScopes = await new UserAccessScopeRepository(tx).listByUserForTenant(
     userId,
     tenantId,
   );
   const legacyUser =
-    persistedScopes.length === 0
+    inheritLegacyBranch && persistedScopes.length === 0
       ? await tx.user.findFirst({
           where: { id: userId, tenant_id: tenantId },
           select: { branch_id: true },

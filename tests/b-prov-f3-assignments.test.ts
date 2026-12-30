@@ -14,6 +14,7 @@ const userId = uuid(2);
 const firstYard = uuid(10);
 const secondYard = uuid(11);
 const inactiveYard = uuid(12);
+const yardGroup = uuid(13);
 const firstConnection = uuid(20);
 const secondConnection = uuid(21);
 const draft = uuid(22);
@@ -33,7 +34,13 @@ type Filter = Partial<Omit<Live, "yard_id">> & { yard_id?: string | { in: string
 let activeClient: { $transaction(work: (tx: unknown) => Promise<unknown>): Promise<unknown> };
 
 async function fixture(t: TestContext) {
-  const principal = { roles: ["tenant_admin"] as Role[], grant: false, yardIds: [] as string[] };
+  const principal = {
+    roles: ["tenant_admin"] as Role[], grant: false, yardIds: [] as string[], yardGroupId: undefined as string | undefined,
+  };
+  const yardGroups = [
+    { id: firstYard, tenant_id: tenantId, yard_group_id: yardGroup, branch_id: null },
+    { id: secondYard, tenant_id: tenantId, yard_group_id: uuid(14), branch_id: null },
+  ];
   const connections = [
     { ...sandbox, id: firstConnection, status: "active" },
     { ...sandbox, id: secondConnection, status: "active" },
@@ -53,7 +60,18 @@ async function fixture(t: TestContext) {
     async $transaction(work: (tx: unknown) => Promise<unknown>) {
       const working = structuredClone(state);
       const result = await work({
-        user: { findFirst: async () => ({ id: userId }) },
+        user: { findFirst: async () => ({ id: userId, branch_id: null }) },
+        userAccessScope: { findMany: async () => [
+          ...principal.yardIds.map(yard_id => ({ scope_type: "YARD", yard_id })),
+          ...(principal.yardGroupId ? [{ scope_type: "YARD_GROUP", yard_group_id: principal.yardGroupId }] : []),
+        ] },
+        yard: {
+          findMany: async ({ where }: { where: {
+            tenant_id: string; OR: { yard_group_id?: { in: string[] } }[];
+          } }) => yardGroups.filter(yard =>
+            yard.tenant_id === where.tenant_id &&
+            where.OR.some(filter => filter.yard_group_id?.in.includes(yard.yard_group_id))),
+        },
         economicGroupMember: { findMany: async () => [] },
         userPermissionGrant: { findFirst: async () => principal.grant ? { id: "grant" } : null },
         $executeRaw: async () => 0,
@@ -223,6 +241,19 @@ test("T-F3-12/15/16: leitura, gestão, recorte delegado e proveniência da autor
   assert.deepEqual(f.state, initial);
   assert.deepEqual(await f.assign(batch([firstYard], secondConnection)), changed(1));
   assert.deepEqual(await f.finish(), changed(1));
+});
+
+test("P-GRUPO-DOIS-LEITORES: delegado lê as atribuições dos pátios de seu grupo", async t => {
+  const f = await fixture(t);
+  assert.deepEqual(await f.assign(batch([firstYard, secondYard])), changed(2));
+
+  f.principal.roles = ["operator"];
+  f.principal.grant = true;
+  f.principal.yardGroupId = yardGroup;
+  const result = await f.list();
+
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body.map((row: { yardId: string }) => row.yardId), [firstYard]);
 });
 
 test("T-F3-14 prévia: a rota direta recusa mudança de pagamento em produção e aceita lote sem mudança", async t => {

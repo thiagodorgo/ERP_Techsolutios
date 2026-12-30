@@ -28,6 +28,13 @@ export function listProviderConnections(context: ProviderApiContext) {
   return apiRequest<ProviderConnection[]>(connections, context);
 }
 
+export async function readProviderConnectionCatalog(context: ProviderApiContext) {
+  const result = await apiRequest<ProviderConnection[] | { items: ProviderConnection[]; manageYardIds: readonly string[] | null }>(
+    connections + "?includeAuthority=1", context,
+  );
+  return Array.isArray(result) ? { items: result, manageYardIds: [] } : result;
+}
+
 export function createProviderConnection(context: ProviderApiContext, body: ProviderConnectionInput) {
   return apiRequest<ProviderConnectionInput & { id: string; status: "draft" }>(
     connections, { ...context, method: "POST", body },
@@ -39,6 +46,20 @@ export function saveProviderCredential(
 ) {
   return apiRequest<ProviderCredentialSummary>(`${connections}/${encodeURIComponent(id)}/credentials`, {
     ...context, method: "PUT", body: { kind, value },
+  });
+}
+
+export function generateProviderWebhookKey(context: ProviderApiContext, id: string) {
+  return apiRequest<ProviderWebhookKeyProposal>(`${connections}/${encodeURIComponent(id)}/webhook-key`, {
+    ...context, method: "POST",
+  });
+}
+
+export type ProviderWebhookKeyProposal = { readonly webhookKey: string; readonly confirmationId: string };
+
+export function confirmProviderWebhookKey(context: ProviderApiContext, id: string, confirmationId: string) {
+  return apiRequest<{ confirmed: true }>(`${connections}/${encodeURIComponent(id)}/webhook-key`, {
+    ...context, method: "POST", body: { confirmationId },
   });
 }
 

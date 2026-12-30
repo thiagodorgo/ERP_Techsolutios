@@ -44,7 +44,7 @@ export type ConfirmationAvailability = "no_confirmer" | "ready";
  * O pedido como a API o mostra. Lista fechada: valor da credencial, marca do valor, estado esperado, resumo do pedido,
  * ação do cliente e organização nunca saem.
  */
-export function providerChangeRequestView(request: ProviderChangeRequest, availability: ConfirmationAvailability | null) {
+export function providerChangeRequestView(request: ProviderChangeRequest, availability: ConfirmationAvailability | null, canConfirm: boolean) {
   return {
     id: request.id,
     operation: request.operation,
@@ -63,6 +63,7 @@ export function providerChangeRequestView(request: ProviderChangeRequest, availa
     decidedAt: request.decidedAt,
     decisionReason: request.decisionReason,
     stateHash: request.stateHash, // change request dto
+    canConfirm,
     ...(availability === null ? {} : {
       confirmationAvailability: availability,
     }),

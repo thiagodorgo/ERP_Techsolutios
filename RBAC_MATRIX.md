@@ -316,6 +316,8 @@ sem criar permissão nova. Dentro do alcance, o servidor volta a autorizar o usu
 `users.read` E `work_orders:read`, também sem recorte de papel de campo, para funcionários. Falta de permissão em um
 bloco não é suprida pela marca e não altera nenhuma célula dos 9 papéis canônicos.
 
+Designações de confirmadores (`/api/v1/provider-change-confirmers`) — quem já tem autoridade de leitura de provedores consulta a lista da organização. O gestor do grupo reconhecido no banco designa e revoga. A designação fica registrada para uma fase posterior. A confirmação nesta fase continua com o gestor do grupo. No console, a lista exige `platform:tenants:read` e designar e revogar exigem `platform:users:create_admin`.
+
 Mudança da conta de pagamento de produção (`/api/v1/provider-change-requests`, B-PROVEDORES-POR-PATIO) — **sem permissão
 nova**. Ler exige `provider_connections:read`; pedir, confirmar e cancelar exigem `provider_connections:manage` ou a marca
 vigente de gestor do grupo da organização. Quem pediu nunca confirma o próprio pedido (`same_actor`), e outro usuário da

@@ -116,9 +116,9 @@ async function seedTariffMemory(tenantId: string, serviceCatalogId: string): Pro
   await getMemoryTariffRepositoryForTests().create({ tenantId, priceTableId: priceTable.id, serviceCatalogId, name: "Diária", billingMode: "DAILY", unitPrice: TARIFF, currency: "BRL", origin: "test", status: "active" });
 }
 
-async function assignYardMemory(tenantId: string, processId: string): Promise<void> {
+async function assignYardMemory(tenantId: string, processId: string, yardGroupId?: string): Promise<void> {
   const yard = getMemoryYardRepositoryForTests();
-  const created = await yard.createYard({ tenantId, name: "Pátio Central", address: "Rua X, 1", timezone: "America/Sao_Paulo" });
+  const created = await yard.createYard({ tenantId, name: "Pátio Central", address: "Rua X, 1", timezone: "America/Sao_Paulo", yardGroupId });
   const area = await yard.createArea({ tenantId, yardId: created.id, kind: "BLOCK", name: "Q1" });
   const spot = await yard.createSpot({ tenantId, areaId: area.id, code: `S-${randomUUID().slice(0, 4)}` });
   await getMemoryImpoundRepositoryForTests().assignSpotAtomic({ tenantId, processId, spotId: spot.id, occurredAt: new Date() });
@@ -135,7 +135,7 @@ async function addRemovalMemory(tenantId: string, processId: string): Promise<vo
   await getMemoryChargeRepositoryForTests().createManualCharge({ tenantId, processId, kind: "REMOVAL", quantity: "1.00", unitAmount: "150.00", totalAmount: "150.00", currency: "BRL", occurredAt: new Date() });
 }
 
-async function makeLottedProcess(tenantId: string): Promise<LottedCtx> {
+async function makeLottedProcess(tenantId: string, yardGroupId?: string): Promise<LottedCtx> {
   const impound = getMemoryImpoundRepositoryForTests();
   const profileId = randomUUID();
   const dailyServiceCatalogId = randomUUID();
@@ -148,7 +148,7 @@ async function makeLottedProcess(tenantId: string): Promise<LottedCtx> {
   getMemoryChargeRepositoryForTests().setProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS", dailyServiceCatalogId });
   impound.setProfileRequiredSetsForTests(tenantId, profileId, ["FRONT"]);
   await seedTariffMemory(tenantId, dailyServiceCatalogId);
-  await assignYardMemory(tenantId, process.id);
+  await assignYardMemory(tenantId, process.id, yardGroupId);
   await completeInspectionMemory(tenantId, process.id, new Date(enteredAt.getTime() + HOUR));
   await addRemovalMemory(tenantId, process.id);
   return { tenantId, processId: process.id, profileId };
@@ -160,6 +160,20 @@ async function lotted(ctx: LottedCtx, auction = createMemoryAuctionService(), wh
   await auction.prepareForAuction(who, ctx.processId, { round_number: 1 });
   await auction.lotForAuction(who, ctx.processId, { round_number: 1 });
 }
+
+test("D27-GRUPO-LEILAO: leilão em memória materializa os pátios do grupo", async () => {
+  const tenantId = randomUUID();
+  const groupId = randomUUID();
+  const ctx = await makeLottedProcess(tenantId, groupId);
+  const actor = managerActor(tenantId);
+  await getMemoryUserAccessScopeStoreForTests().replace({
+    tenantId, userId: actor.userId, actorUserId: actor.userId, scopes: [{ scopeType: "YARD_GROUP", resourceId: groupId }],
+  });
+
+  await lotted(ctx, createMemoryAuctionService(), actor);
+  const process = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, ctx.processId);
+  assert.equal(process?.status, "LOTTED");
+});
 
 const READ_ROLES = new Set([
   "super_admin", "tenant_admin", "manager", "technician", "field_dispatcher", "viewer",

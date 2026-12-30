@@ -133,3 +133,81 @@ test("F4c projeções globais fechadas e vínculos de T-F4C-04, T-F4C-05 e T-F4C
     assert.equal(deliveries.length, 1);
   });
 });
+
+test("J1-SEG-01 · devolver a proposta da chave preserva a anterior até confirmar cópia", async () => {
+  const { ProviderStore } = await import("../src/modules/provider-connections/provider-store.js");
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const connectionId = randomUUID();
+  type RouteRow = {
+    tenant_id: string; connection_id: string; webhook_key_hash: string; created_by: string;
+    created_at: Date; revoked_at: Date | null; confirmation_id: string | null;
+  };
+  const old: RouteRow = {
+    tenant_id: tenantId, connection_id: connectionId, webhook_key_hash: "0".repeat(64),
+    created_by: userId, created_at: new Date(), revoked_at: null, confirmation_id: null,
+  };
+  const rows = [old];
+  const audit: unknown[] = [];
+  const tx = {
+    $executeRaw: async () => 1,
+    $queryRaw: async () => [{ id: connectionId, kind: "payment", status: "active", provider: "stripe" }],
+    user: { findFirst: async () => ({ id: userId }) },
+    economicGroupMember: { findMany: async () => [] },
+    providerWebhookRoute: {
+      async create({ data }: { data: Partial<RouteRow> & Pick<RouteRow, "webhook_key_hash"> }) {
+        rows.push({ ...old, created_at: new Date(), revoked_at: null, confirmation_id: null, ...data });
+      },
+      async findFirst({ where }: { where: Partial<RouteRow> }) {
+        return rows.find((row) => Object.entries(where).every(([key, value]) => row[key as keyof RouteRow] === value)) ?? null;
+      },
+      async updateMany({ where, data }: {
+        where: Partial<Record<keyof RouteRow, unknown>>; data: Partial<RouteRow>;
+      }) {
+        const matches = rows.filter((row) => Object.entries(where).every(([key, value]) => {
+          const actual = row[key as keyof RouteRow];
+          if (value && typeof value === "object" && "not" in value) return actual !== value.not;
+          return actual === value;
+        }));
+        matches.forEach((row) => Object.assign(row, data));
+        return { count: matches.length };
+      },
+      async update({ where, data }: { where: Pick<RouteRow, "webhook_key_hash">; data: Partial<RouteRow> }) {
+        const row = rows.find((value) => value.webhook_key_hash === where.webhook_key_hash);
+        assert.ok(row);
+        Object.assign(row, data);
+      },
+    },
+    auditLog: { create: async ({ data }: { data: unknown }) => { audit.push(data); } },
+  };
+  const client = { $transaction: async (work: (transaction: typeof tx) => Promise<unknown>) => work(tx) };
+  const manager = new ProviderStore(client as unknown as PrismaClient, {
+    tenantId, userId, roles: ["tenant_admin"], permissions: ["provider_connections:manage"],
+  });
+  const lost = await manager.rotateWebhookKey(connectionId);
+  assert.equal(old.revoked_at, null, "resposta perdida conserva a chave anterior");
+  const replacement = await manager.rotateWebhookKey(connectionId);
+  assert.equal(old.revoked_at, null);
+  assert.equal(rows.filter((row) => row.revoked_at === null).length, 1);
+  assert.equal(audit.length, 0);
+  await assert.rejects(manager.confirmWebhookKey(connectionId, lost.confirmationId), { status: 409 });
+  const otherManager = new ProviderStore(client as unknown as PrismaClient, {
+    tenantId, userId: randomUUID(), roles: ["tenant_admin"], permissions: ["provider_connections:manage"],
+  });
+  await assert.rejects(otherManager.confirmWebhookKey(connectionId, replacement.confirmationId), { status: 409 });
+  assert.equal(old.revoked_at, null);
+  await manager.confirmWebhookKey(connectionId, replacement.confirmationId);
+  assert.ok(old.revoked_at instanceof Date);
+  assert.deepEqual(rows.filter((row) => row.revoked_at === null).map((row) => row.webhook_key_hash),
+    [hashProviderWebhookKey(replacement.webhookKey)]);
+  await manager.confirmWebhookKey(connectionId, replacement.confirmationId);
+  assert.equal(audit.length, 1);
+  assert.equal(JSON.stringify({ rows, audit }).includes(replacement.webhookKey), false);
+  const expired = await manager.rotateWebhookKey(connectionId);
+  const pending = rows.find((row) => row.confirmation_id === expired.confirmationId);
+  assert.ok(pending);
+  pending.created_at = new Date(0);
+  await assert.rejects(manager.confirmWebhookKey(connectionId, expired.confirmationId), { status: 409 });
+  assert.deepEqual(rows.filter((row) => row.revoked_at === null).map((row) => row.webhook_key_hash),
+    [hashProviderWebhookKey(replacement.webhookKey)]);
+});

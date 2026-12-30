@@ -41,6 +41,7 @@ import {
 import { isPlatformAdminRole } from "../core-saas/permissions/catalog.js";
 import { env } from "../../config/env.js";
 import { PayoutError } from "../payouts/payout.types.js";
+import { createPlatformProviderChangeConfirmerRouter } from "../provider-connections/provider-change-confirmers.platform.routes.js";
 import { createPlatformPayoutSharePrismaRepository } from "./platform-payout-share-prisma.repository.js";
 import {
   parsePlatformPayoutShareActivateBody,
@@ -136,6 +137,7 @@ export function createPlatformRouter(
 ): Router {
   const router = Router();
 
+  router.use(createPlatformProviderChangeConfirmerRouter());
   router.use("/cloud-cost-allocations", createCloudCostAllocationPlatformRouter());
   router.use("/cloud-costs", createCloudCostsPlatformRouter());
   router.use("/cloud-usage", createCloudUsagePlatformRouter());

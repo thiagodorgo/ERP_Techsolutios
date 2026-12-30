@@ -19,7 +19,7 @@ import {
   buildNationalCancellationRequest,
   type NationalCancellationIssuer,
 } from "./national-nfse.cancel-envelope.js";
-import { isValidAccessKey } from "./national-nfse.contract.js";
+import { hasNationalDpsIdentity, isValidAccessKey } from "./national-nfse.contract.js";
 import { assertNationalCancellationRequest, assertSignedNationalDps } from "./national-nfse.fiscal-xml.js";
 import type { NationalNfseHttpClient } from "./national-nfse.http-client.js";
 import { buildSignedDps, type DpsSigningPort } from "./national-nfse.signer.js";
@@ -45,18 +45,17 @@ type NationalNfseChannelResolver = {
 };
 
 function buildDeclaration(document: FiscalDocument, channel: NationalDpsChannel): NationalDpsBuildInput {
+  if (!hasNationalDpsIdentity(document)) throw new NfseDispatchClosedError();
   const { dpsId, dpsSeries, dpsNumber, serviceSnapshot, recipientSnapshot } = document;
   const { environment, applicationVersion, issuer, nationalTaxCode } = channel;
-  if (document.providerCode !== "NATIONAL" || document.providerContractVersion !== "1.02" ||
-      !dpsId || !dpsSeries || !dpsNumber) throw new NfseDispatchClosedError();
   return {
     identification: {
       dpsId,
       municipalityCode: serviceSnapshot.issuerMunicipalityCode,
       registrationType: issuer.documentType === "CPF" ? "cpf" : "cnpj",
       registration: issuer.documentKey,
-      series: dpsSeries,
-      number: dpsNumber,
+      series: dpsSeries ?? dpsId.slice(-20, -15),
+      number: dpsNumber ?? dpsId.slice(-15).replace(/^0+/, ""),
     },
     emittedAt: document.createdAt,
     competenceDate: serviceSnapshot.businessDate,
@@ -100,7 +99,7 @@ export class NationalNfseIssuer implements NfseIssuerPort {
   }
 
   async issue(request: NfseIssueRequest, document?: FiscalDocument, assertChannelOpen?: AssertNfseChannelOpen): Promise<NfseIssueOutcome> {
-    if (document?.providerCode !== "NATIONAL") throw new NfseDispatchClosedError();
+    if (!document || !hasNationalDpsIdentity(document)) throw new NfseDispatchClosedError();
     await assertChannelOpen?.();
     const channel = await this.channels.resolveDps(document);
     if (!channel || channel.issuer.documentKey !== request.issuer.document ||
@@ -121,7 +120,7 @@ export class NationalNfseIssuer implements NfseIssuerPort {
   }
 
   async lookupNationalDps(dpsId: string, document?: FiscalDocument, assertChannelOpen?: AssertNfseChannelOpen): Promise<NfseNationalLookupResult> {
-    if (document?.providerCode !== "NATIONAL" || document.dpsId !== dpsId) return { found: false };
+    if (!document || !hasNationalDpsIdentity(document) || document.dpsId !== dpsId) return { found: false };
     await assertChannelOpen?.();
     const channel = await this.channels.resolveDps(document);
     if (!channel) throw new NfseDispatchClosedError();

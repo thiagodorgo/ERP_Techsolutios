@@ -2,6 +2,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { withTenantRlsBudget } from "../../database/rls.js";
 import { databaseErrorCodes } from "../../database/transient-db-error.js";
 import { scopeFromPersistedRows } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveCanonicalUserAccessScopes } from "../core-saas/repositories/user-access-scope.repository.js";
 import type { ProviderChangeTrail } from "./provider-connection-writes.js";
 import {
   createProviderAssignmentsRepository,
@@ -22,14 +23,14 @@ export function assignmentTransaction(tx: Prisma.TransactionClient, actor: Provi
   const { tenantId, userId } = actor;
   return {
     async readActorYardScope() {
-      const rows = await tx.$queryRaw<{ scope_type: string; yard_id: string | null }[]>`
-        SELECT scope_type, yard_id
-        FROM user_access_scopes
+      await tx.$queryRaw`
+        SELECT id FROM user_access_scopes
         WHERE tenant_id = ${tenantId}::uuid AND user_id = ${userId}::uuid
-          AND scope_type IN ('ORGANIZATION', 'YARD')
         ORDER BY id
         FOR SHARE`;
-      const reach = scopeFromPersistedRows(rows);
+      // A delegação depende de alcance explícito. Dentro dele, aplicam-se os pátios da filial e do grupo.
+      const scopes = await resolveCanonicalUserAccessScopes(tx, userId, tenantId, { inheritLegacyBranch: false });
+      const reach = scopeFromPersistedRows(scopes);
       return reach.organizationWide ? { type: "organization" } : { type: "yards", yardIds: [...reach.yardIds] };
     },
     readYards(yardIds) {
