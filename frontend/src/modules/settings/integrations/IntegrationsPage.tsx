@@ -152,24 +152,11 @@ export function IntegrationsPage() {
       kicker="Configurações"
       title="Integrações de pagamento e de nota"
       subtitle="Gerencie as conexões de pagamento e de nota do grupo e de cada pátio."
-      actions={
-        canRead ? (
-          <>
-            <div role="group" aria-label="Ambiente" className="pat-form-grupo">
-              {(["production", "sandbox"] as const).map((value) => (
-                <Button key={value} type="button" size="sm" variant={environment === value ? "primary" : "secondary"} aria-pressed={environment === value} onClick={() => setEnvironment(value)}>
-                  {ENVIRONMENT_LABELS[value]}
-                </Button>
-              ))}
-            </div>
-            {canManage && load.status === "ready" ? (
-              <Button type="button" size="sm" onClick={() => setModal(newConnection())}>
-                <Plus size={14} aria-hidden="true" /> Nova conexão
-              </Button>
-            ) : null}
-          </>
-        ) : null
-      }
+      actions={canRead && canManage && load.status === "ready" ? (
+        <Button type="button" size="sm" onClick={() => setModal(newConnection())}>
+          <Plus size={14} aria-hidden="true" /> Nova conexão
+        </Button>
+      ) : null}
     />
   );
 
@@ -360,11 +347,11 @@ export function IntegrationsPage() {
 
   // ── Listas ─────────────────────────────────────────────────────────────────────────────────────────────────────
   const connectionColumns: DenseColumn<ProviderConnection>[] = [
-    { key: "label", header: "Conexão", width: "28%", render: (item) => item.label },
-    { key: "provider", header: "Provedor", width: "18%", render: (item) => providerLabel(item.provider) },
-    { key: "kind", header: "Tipo", width: "16%", render: (item) => KIND_LABELS[item.kind] },
-    { key: "status", header: "Situação", width: "22%", render: (item) => <Chip tone={CONNECTION_STATUS[item.status].tone}>{CONNECTION_STATUS[item.status].label}</Chip> },
-    { key: "default", header: "Padrão", width: "16%", render: (item) => (item.isDefault ? <Chip tone="success">Padrão</Chip> : "—") },
+    { key: "label", header: "Conexão", width: "36%", render: (item) => item.label },
+    { key: "provider", header: "Provedor", width: "17%", render: (item) => providerLabel(item.provider) },
+    { key: "kind", header: "Tipo", width: "15%", render: (item) => KIND_LABELS[item.kind] },
+    { key: "status", header: "Situação", width: "20%", render: (item) => <Chip tone={CONNECTION_STATUS[item.status].tone}>{CONNECTION_STATUS[item.status].label}</Chip> },
+    { key: "default", header: "Padrão", width: "12%", render: (item) => (item.isDefault ? <Chip tone="success">Padrão</Chip> : "—") },
   ];
   const connectionsCard = (
     <div className="pat-table" key="conexoes">
@@ -433,10 +420,10 @@ export function IntegrationsPage() {
   );
 
   const requestColumns: DenseColumn<ProviderChangeRequest>[] = [
-    { key: "operation", header: "Pedido de mudança", width: "30%", render: (item) => OPERATION_LABELS[item.operation] },
+    { key: "operation", header: "Pedido de mudança", width: "30%", render: (item) => item.operation === "set_default" ? "Tornar padrão" : OPERATION_LABELS[item.operation] },
     { key: "connection", header: "Conexão", width: "30%", render: (item) => connectionName(item.connectionId) },
-    { key: "status", header: "Situação", width: "22%", render: (item) => <Chip tone={REQUEST_STATUS[item.status].tone}>{REQUEST_STATUS[item.status].label}</Chip> },
-    { key: "when", header: "Pedido em", width: "18%", render: (item) => dateTime(item.proposedAt) },
+    { key: "status", header: "Situação", width: "22%", render: (item) => <Chip tone={REQUEST_STATUS[item.status].tone}>{item.status === "pending" ? "Aguardando" : REQUEST_STATUS[item.status].label}</Chip> },
+    { key: "when", header: "Pedido em", width: "18%", render: (item) => new Date(item.proposedAt).toLocaleDateString("pt-BR", { dateStyle: "short" }) },
   ];
   const requestsCard =
     environment === "production" ? (
@@ -465,6 +452,7 @@ export function IntegrationsPage() {
                     {item.yardIds.length > 0 ? <DetailProp label="Pátios">{item.yardIds.map(yardName).join(", ")}</DetailProp> : null}
                   </div>
                   <div className="pat-ab-detail-col">
+                    <DetailProp label="Pedido em">{dateTime(item.proposedAt)}</DetailProp>
                     <DetailProp label="Vale até">{dateTime(item.expiresAt)}</DetailProp>
                     <DetailProp label="Decidido em">{dateTime(item.decidedAt)}</DetailProp>
                     {item.decisionReason ? <DetailProp label="Motivo da decisão">{item.decisionReason}</DetailProp> : null}
@@ -546,6 +534,19 @@ export function IntegrationsPage() {
         <KpiStatCard icon={PencilLine} {...tile("var(--color-status-pending)")} value={String(connections.filter((item) => item.status === "draft").length)} label="Rascunhos" {...card("draft")} />
         <KpiStatCard icon={FileClock} {...tile("var(--color-status-warning)")} value={environment === "production" ? String(pending.length) : "—"} label="Aguardando confirmação" {...card("pending")} />
         <KpiStatCard icon={Warehouse} {...tile("var(--color-status-info)")} value={String(ownYards)} label="Pátios com provedor próprio" {...card("yards")} />
+      </div>
+      <div className="pat-os-tabs" role="group" aria-label="Ambiente">
+        {(["production", "sandbox"] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            className={environment === value ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
+            aria-pressed={environment === value}
+            onClick={() => setEnvironment(value)}
+          >
+            {ENVIRONMENT_LABELS[value]}
+          </button>
+        ))}
       </div>
       <FilterChip label={filter ? FILTER_LABELS[filter] : null} onClear={() => setFilter(null)} />
       {cards}
