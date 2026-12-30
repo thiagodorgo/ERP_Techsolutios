@@ -237,8 +237,21 @@ if (!databaseUrl) {
       await pedir(m, c, { ...COMPLETO, plate: placa });
       const [primeiro] = await linhasDa(m, c);
       const os = await totalDeOs(m);
-      const [e, a] = await Promise.all([pedir(m, c, { plate: placa, freeText: "novo" }), aceitarRevisado(m, m.gestor, primeiro!.id)]);
-      assert.deepEqual([e.status, a.status], [200, 200], JSON.stringify([e.body, a.body.error]));
+      const rota = `/${primeiro!.id}/receive`;
+      const revisao = primeiro!.updated_at.toISOString();
+      const [e, primeiroAceite] = await Promise.all([
+        pedir(m, c, { plate: placa, freeText: "novo" }),
+        noConsole(m, m.gestor, "POST", rota, { expectedUpdatedAt: revisao }),
+      ]);
+      assert.equal(e.status, 200, JSON.stringify(e.body));
+      let aceite = primeiroAceite;
+      if (primeiroAceite.status === 409) {
+        assert.equal(primeiroAceite.body.error.reason, "request_changed");
+        assert.equal((await linha(m, primeiro!.id)).status, "OPEN");
+        assert.equal(await totalDeOs(m), os);
+        aceite = await aceitarRevisado(m, m.gestor, primeiro!.id);
+      }
+      assert.equal(aceite.status, 200, JSON.stringify(aceite.body));
       const linhas = await linhasDa(m, c);
       assert.deepEqual([linhas.length, linhas[0]!.status, linhas[0]!.joined_entries.length], [1, "RECEIVED", 1]);
       assert.equal(await totalDeOs(m), os + 1);
