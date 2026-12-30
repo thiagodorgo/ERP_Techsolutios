@@ -6,7 +6,7 @@ import { toPresentationHistoryDto } from "../src/modules/impound/impound.present
 import { PrismaPresentationRepository } from "../src/modules/impound/impound.presentation-prisma.repository.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
 
-test("M05-08a T-A02: contador de vencidas sem aviso considera a declaração histórica", async () => {
+test("M05-08a T-A02/T-A04: o aviso histórico conta e a baixa não reabre custódia nem cria diária", async () => {
   const url = process.env.DATABASE_URL;
   assert.ok(url);
   const client = createPrismaClient(url);
@@ -119,10 +119,32 @@ test("M05-08a T-A02: contador de vencidas sem aviso considera a declaração his
         },
         select: { id: true },
       });
+      const processScope = { tenant_id: tenantId, process_id: legacy.processId };
+      const custodyAndCharges = async () => ({
+        process: await tx.impoundProcess.findFirstOrThrow({
+          where: { tenant_id: tenantId, id: legacy.processId },
+          select: { status: true, yard_id: true, entered_at: true, released_at: true },
+        }),
+        releases: await tx.impoundRelease.findMany({ where: processScope, orderBy: { id: "asc" } }),
+        charges: await tx.processCharge.findMany({ where: processScope, orderBy: { id: "asc" } }),
+        spots: await tx.yardSpot.findMany({
+          where: { tenant_id: tenantId, current_process_id: legacy.processId }, orderBy: { id: "asc" },
+        }),
+        ledgers: await tx.impoundPaymentLedger.findMany({
+          where: { tenant_id: tenantId, intent: processScope }, orderBy: { id: "asc" },
+        }),
+      });
+      const before = await custodyAndCharges();
+      assert.equal(before.process.status, "RELEASED_FOR_REPAIR");
+      const beforeEvents = await tx.custodyEvent.count({ where: processScope });
       await repo.complete({
         tenantId, processId: legacy.processId, presentationId: legacy.id,
         actorId, presentedAt: closedAt, reason: "Baixa comprovada no ERP", proofId: proof.id,
       });
+      assert.deepEqual(await custodyAndCharges(), before, "a baixa altera apenas a obrigação e sua trilha");
+      const events = await tx.custodyEvent.findMany({ where: processScope, orderBy: { seq: "asc" } });
+      assert.equal(events.length, beforeEvents + 1);
+      assert.equal(events.at(-1)?.type, "PRESENTATION");
       const closedPage = await repo.list({ ...query, state: "PRESENTED", notified: true, limit: 1 });
       assert.deepEqual([closedPage.total, closedPage.items[0]?.presentation.id], [1, legacy.id]);
       const closed = await repo.history(tenantId, legacy.processId, legacy.id);
