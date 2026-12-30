@@ -10,12 +10,13 @@ export function isCollectionInspection(run: { readonly role?: string | null; rea
 }
 
 export function collectionInstrument(component: Pick<ChecklistTemplateComponent, "componentKey" | "label" | "type">): Instrument | undefined {
+  const key = component.componentKey.split(".").at(-1) ?? component.componentKey;
   const label = component.label.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   if (component.type === "observation" &&
-      (["vi_km", "odometer", "odometer_km"].includes(component.componentKey) ||
+      (["vi_km", "odometer", "odometer_km"].includes(key) ||
         /^(h?odometro|quilometragem|km(?: no h?odometro| do veiculo)?)(?:\s*\(km\))?$/.test(label))) return COLLECTION_ODOMETER;
   if (component.type === "single_choice" &&
-      (["vi_qntcombustivel", "fuel_level"].includes(component.componentKey) ||
+      (["vi_qntcombustivel", "fuel_level"].includes(key) ||
         /^(nivel d[eo] )?combustivel$/.test(label))) return COLLECTION_FUEL;
   return undefined;
 }

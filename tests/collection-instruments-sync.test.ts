@@ -81,7 +81,7 @@ test("Recepção usa o KM da coleta só quando falta a leitura do pátio", async
   links.registerYardProcessForTests(actor.tenantId, processId, "LIGHT", { yardId: randomUUID() });
   const draft = await checklists.createTemplate(actor, {
     name: "Vistoria com leitura", type: "custom", schema: {},
-    components: [{ componentKey: "vistoriacarro.vi_km", type: "observation", label: "Hodômetro", required: false, config: {}, validationRules: {}, visibilityRules: {} }],
+    components: [{ componentKey: "vistoriacarro.vi_km", type: "observation", label: "Leitura na coleta", required: false, config: {}, validationRules: {}, visibilityRules: {} }],
   });
   const model = await checklists.publishTemplate(actor, draft.id, undefined, [{ role: "collection", vehicleInspectionType: "CAR" }]);
   const componentId = model.components[0]!.id;
