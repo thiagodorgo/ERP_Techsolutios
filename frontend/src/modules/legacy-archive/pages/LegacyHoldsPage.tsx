@@ -12,6 +12,7 @@ import { ReactivationDialog } from "../components/ReactivationDialog";
 import { LegacyArchiveDetail } from "../components/LegacyArchiveDetail";
 import { LegacyHoldsTable, type LegacyHoldDecision } from "../components/LegacyHoldsTable";
 import { legacyHoldIssueLabel, legacyHoldRefusal } from "../legacy-archive.labels";
+import { LEGACY_RECONCILIATION_PERMISSIONS, reconciliationPath } from "../legacy-reconciliation.service";
 import { getLegacyArchiveRecord, resolveLegacyImportIssue, type LegacyArchiveRecordLookup } from "../legacy-archive.service";
 import type { LegacyHoldsFilter, LegacyImportIssue, LegacyImportIssueSummary } from "../legacy-archive.types";
 import { legacyScreenOfSource } from "../legacy-archive.types";
@@ -56,7 +57,7 @@ export function LegacyHoldsPage() {
   const [accountsOpen, setAccountsOpen] = useState(false);
   const [activeIssueCode, setActiveIssueCode] = useState<string | null>(null);
   const holdsFilter = useMemo<LegacyHoldsFilter>(() => (activeIssueCode ? { issueCode: activeIssueCode } : {}), [activeIssueCode]);
-  const { data, loading, refresh, context } = useLegacyHolds(holdsFilter);
+  const { data, loading, refresh, context, matchingOrganization } = useLegacyHolds(holdsFilter);
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [action, setAction] = useState<{ readonly issue: LegacyImportIssue; readonly decision: LegacyHoldDecision } | null>(null);
@@ -240,6 +241,12 @@ export function LegacyHoldsPage() {
               onDecide={onDecide}
               onOpenArchive={(issue) => void openArchive(issue)}
               canOpenArchive={canOpenArchive}
+              renderReconciliation={matchingOrganization && data.source === "api" && data.summary && inRouter
+                && LEGACY_RECONCILIATION_PERMISSIONS.every((permission) => permissions.includes(permission))
+                ? (issue) => issue.sourceTable.startsWith("m04fin__") && issue.importBatchId
+                  ? <Link className="pat-btn" to={reconciliationPath(issue.importBatchId)}>Ver conciliação da carga</Link>
+                  : null
+                : undefined}
               renderAudit={canSeeAudit && inRouter ? (issue) => (issue.resolvedBy
                 ? <Link className="pat-link" to={`/audit?actorId=${encodeURIComponent(issue.resolvedBy)}`}>Ver o histórico de quem decidiu</Link>
                 : "Sem autor registrado") : undefined}
