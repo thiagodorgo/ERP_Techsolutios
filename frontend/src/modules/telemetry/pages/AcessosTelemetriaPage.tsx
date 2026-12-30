@@ -10,15 +10,12 @@ import { Card, Chip, Skeleton } from "../../../components/ui";
 import { downloadCsv } from "../../../lib/csv";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { ProfessionalPicker } from "../components/ProfessionalPicker";
-import { TELEMETRY_PERIOD_NOTE, TelemetryPeriodFilter } from "../components/TelemetryPeriodFilter";
+import { TelemetryPeriodPanel, TelemetryPeriodToggle } from "../components/TelemetryPeriodFilter";
 import { getAccessTone } from "../telemetry.adapter";
 import { DEFAULT_TELEMETRY_PERIOD } from "../telemetry.types";
 import type { TelemetryAccessView, TelemetryPeriod } from "../telemetry.types";
 import { useTelemetryAccess } from "../useTelemetryAccess";
 
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap" };
-const fieldStyle: CSSProperties = { minWidth: 220 };
-const noteStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", marginTop: "var(--space-6)" };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 // O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
 const PRESSED_BORDER = "var(--color-status-info)";
@@ -67,6 +64,7 @@ export function AcessosTelemetriaPage() {
   const { activeContext } = useTenantContext();
   const [professionalId, setProfessionalId] = useState("");
   const [period, setPeriod] = useState(DEFAULT_TELEMETRY_PERIOD);
+  const [periodOpen, setPeriodOpen] = useState(false);
   const [loaded, setLoaded] = useState<Loaded>(NOTHING_LOADED);
   const canExport = loaded.items.length > 0;
   // Cada consulta tem o seu resultado: ao trocar, a resposta anterior (mesmo atrasada) não aparece sob o filtro novo.
@@ -80,30 +78,24 @@ export function AcessosTelemetriaPage() {
         subtitle="Entradas e saídas do aplicativo de campo por profissional, com o horário de cada conexão."
         actions={
           loaded.forbidden ? undefined : (
-            <button
-              type="button"
-              className="pat-btn"
-              disabled={!canExport}
-              title={canExport ? "Exportar os acessos carregados" : "Nenhum acesso carregado para exportar."}
-              onClick={() => exportAccessCsv(loaded.items)}
-            >
-              <Download size={15} aria-hidden /> Exportar CSV
-            </button>
+            <>
+              <ProfessionalPicker value={professionalId} onChange={setProfessionalId} />
+              <TelemetryPeriodToggle open={periodOpen} onToggle={() => setPeriodOpen((open) => !open)} />
+              <button
+                type="button"
+                className="pat-btn"
+                disabled={!canExport}
+                title={canExport ? "Exportar os acessos carregados" : "Nenhum acesso carregado para exportar."}
+                onClick={() => exportAccessCsv(loaded.items)}
+              >
+                <Download size={15} aria-hidden /> Exportar CSV
+              </button>
+            </>
           )
         }
       />
 
-      {loaded.forbidden ? null : (
-        <Card title="Filtros">
-          <div style={filterRowStyle}>
-            <div style={fieldStyle}>
-              <ProfessionalPicker value={professionalId} onChange={setProfessionalId} />
-            </div>
-            <TelemetryPeriodFilter period={period} onChange={setPeriod} />
-          </div>
-          <p style={noteStyle}>{TELEMETRY_PERIOD_NOTE}</p>
-        </Card>
-      )}
+      {!loaded.forbidden && periodOpen ? <TelemetryPeriodPanel period={period} onChange={setPeriod} /> : null}
 
       <AccessResult key={queryKey} professionalId={professionalId} period={period} onLoaded={setLoaded} />
     </section>

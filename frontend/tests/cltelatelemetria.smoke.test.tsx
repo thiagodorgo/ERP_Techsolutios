@@ -44,13 +44,24 @@ const ROTA = { quilometragem: "/api/v1/telemetry/km", dispositivos: "/api/v1/tel
 const REGISTROS = { quilometragem: km, dispositivos: aparelhos, rastreamento: trajeto } as const;
 const TITULO = { quilometragem: "Quilometragem", dispositivos: "Dispositivos", rastreamento: "Rastreamento" } as const;
 
-async function montar(qual: Qual, cenario: { profissional?: null; responder?: () => Resposta } = {}) {
+async function montar(qual: Qual, cenario: {
+  profissional?: null;
+  profissionais?: typeof profissionais;
+  responder?: () => Resposta;
+} = {}) {
   const pedidos: string[] = [];
   const estado = { responder: cenario.responder ?? ((): Resposta => ({ items: [...REGISTROS[qual]] })) };
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
     pedidos.push(url);
-    if (url.startsWith("/api/v1/operator-profiles")) return json({ items: profissionais, pagination: { limit: 200, offset: 0, total: 1 } });
+    if (url.startsWith("/api/v1/operator-profiles")) {
+      const query = new URL(url, "https://exemplo.invalid").searchParams;
+      const limit = Number(query.get("limit") ?? 20);
+      const offset = Number(query.get("offset") ?? 0);
+      if (limit > 100) return json({ error: { code: "invalid_limit" } }, 400);
+      const rows = cenario.profissionais ?? profissionais;
+      return json({ items: rows.slice(offset, offset + limit), pagination: { limit, offset, total: rows.length } });
+    }
     if (url.startsWith(ROTA[qual])) {
       const resposta = estado.responder();
       if (resposta.espera) await resposta.espera;
@@ -136,6 +147,32 @@ async function montar(qual: Qual, cenario: { profissional?: null; responder?: ()
 
 const TOTAL = { quilometragem: 4, dispositivos: 4, rastreamento: 4 } as const;
 const VALORES = (tela: Awaited<ReturnType<typeof montar>>) => tela.byClass("pat-kpi__value").map((el) => el.textContent);
+
+test("P-TELEMETRIA-LIMITE-200 — a API aceita as páginas e o seletor apresenta a última profissional", async () => {
+  const rows = Array.from({ length: 101 }, (_, index) => ({
+    ...profissionais[0],
+    id: `op-${index + 1}`,
+    fullName: index === 100 ? "Última profissional" : `Profissional de exemplo ${index + 1}`,
+  }));
+  const tela = await montar("quilometragem", { profissional: null, profissionais: rows });
+  try {
+    const requests = tela.pedidos.filter((url) => url.startsWith("/api/v1/operator-profiles"));
+    assert.deepEqual(requests, [
+      "/api/v1/operator-profiles?is_active=true&limit=100",
+      "/api/v1/operator-profiles?is_active=true&limit=100&offset=100",
+    ]);
+    assert.equal(tela.all((el) => el.localName === "option" && el.textContent === "Última profissional").length, 1);
+    assert.equal(tela.all((el) => el.getAttribute("aria-label") === "Início do período").length, 0);
+    await tela.clicar(tela.botao("Filtrar")!);
+    assert.equal(tela.all((el) => el.getAttribute("aria-label") === "Início do período").length, 1);
+    await tela.clicar(tela.botao("Filtrar")!);
+    assert.equal(tela.all((el) => el.getAttribute("aria-label") === "Início do período").length, 0);
+    await tela.escolher("op-101");
+    assert.equal(tela.pedidos.some((url) => url === "/api/v1/telemetry/km?professionalId=op-101"), true);
+  } finally {
+    await tela.fechar();
+  }
+});
 
 for (const qual of ["quilometragem", "dispositivos", "rastreamento"] as const) {
   test(`${qual}: cabeçalho da biblioteca e linha sem botão, que abre o detalhe por clique e por teclado`, async () => {
