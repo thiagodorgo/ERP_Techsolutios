@@ -362,7 +362,7 @@ function ArchiveDialog({ host, document, onClose }: { readonly host: FiscalActio
 
   const final = result?.final === true;
   return (
-    <Modal title="Arquivar nota" open onClose={onClose}>
+    <Modal title="Arquivar nota" open onClose={onClose} size="lg">
       <div data-janela="arquivar" style={{ display: "flex", flexDirection: "column", gap: 12, padding: "4px 0" }}>
         <p style={{ fontSize: 13, margin: 0 }}>
           {`Nota ${document.number ? `nº ${document.number}` : "rejeitada"} · ${formatBrl(document.totalAmount)}. A nota sai da lista. O histórico continua guardado.`}

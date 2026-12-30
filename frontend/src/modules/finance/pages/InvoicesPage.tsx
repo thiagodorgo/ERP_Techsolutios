@@ -1,41 +1,31 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
+import { usePaletteSource, type PaletteSource } from "../../../components/command-palette";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { canAccessExitQueue } from "../../../layouts/appSidebarNav";
 import { saoPauloDay } from "../../../lib/sao-paulo-day";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
-import { useScreenAppearance } from "../../appearance";
 import { listYardsFromApi } from "../../patios/yards/yards.service";
 import { FiscalActionDialog, type FiscalActionDialogState, type FiscalNotice, type FiscalReread } from "../fiscal-documents/components/FiscalDocumentActions";
 import type { FiscalDetailState, FiscalDocumentsViewModel } from "../fiscal-documents/components/fiscal-documents.shared";
 import { FiscalDocumentsViewA } from "../fiscal-documents/components/FiscalDocumentsViewA";
-import { FiscalDocumentsViewB } from "../fiscal-documents/components/FiscalDocumentsViewB";
-import { FiscalDocumentsViewC } from "../fiscal-documents/components/FiscalDocumentsViewC";
 import { FiscalReportPrintPortal } from "../fiscal-documents/components/FiscalReportPrint";
 import { canExportFiscalReport, canReadFiscalDocuments } from "../fiscal-documents/fiscal-documents.labels";
-import { fetchFiscalDocumentPdf, getFiscalDocument } from "../fiscal-documents/fiscal-documents.service";
+import { fetchFiscalDocumentPdf, getFiscalDocument, listFiscalDocuments } from "../fiscal-documents/fiscal-documents.service";
 import type { FiscalDocument, FiscalDocumentDetail } from "../fiscal-documents/fiscal-documents.types";
-import { chartPeriod, fiscalFilterQuery, readFiscalFilter, UUID, writeFiscalFilter, type FiscalFilter } from "../fiscal-documents/fiscal-filter";
+import { chartPeriod, fiscalFilterQuery, FISCAL_SEARCH_MAX, readFiscalFilter, UUID, writeFiscalFilter, type FiscalFilter } from "../fiscal-documents/fiscal-filter";
 import { buildFiscalReportSheet } from "../fiscal-documents/fiscal-report";
 import { useFiscalDaily } from "../fiscal-documents/useFiscalDaily";
 import { useFiscalDocuments } from "../fiscal-documents/useFiscalDocuments";
 import { useFiscalReport } from "../fiscal-documents/useFiscalReport";
 import { useNfsePrint, type NfsePrintSource } from "../fiscal-documents/useNfsePrint";
 
-// B-NFSE-TELA (F2) — a tela canônica "Documentos fiscais" em `/finance/documentos-fiscais` (a rota antiga
-// `/finance/invoices` redireciona para cá). Substitui a parada fiscal de antes: a NFS-e já existe no servidor (F1, PR 917).
-// É o CONTÊINER das 3 aparências aprovadas (`useScreenAppearance("documentos-fiscais")`, referência
-// `screen-refs/nfse-3opcoes.reference.html`), no molde da tela-modelo `ChequesPage`/`WorkOrdersPage`: chama a rota UMA
-// vez por filtro/página, guarda o filtro e entrega dados a uma view PURA. Trocar de aparência não repete a chamada.
-// Estados §7: carregando, vazio, erro, acesso não permitido (rota guardada por `fiscal_documents:read`; 403 do servidor),
-// desatualizado. Emitir é na ficha do processo. F5: o detalhe da linha atualiza a situação, cancela e arquiva (cada botão só
-// com a `capability` do servidor); depois de cada ação a tela relê o detalhe e a lista, e só a leitura MAIS NOVA de cada
-// nota vale (a resposta atrasada de um pedido antigo nunca apaga o dado de agora).
+// Documentos fiscais usa os componentes da lista operacional e a busca da barra lateral.
+// Emissão fica na ficha do processo. As ações desta lista releem a nota e a lista após cada pedido.
 
-export const FISCAL_DOCUMENTS_APPEARANCE_KEY = "documentos-fiscais";
 const PAGE_SIZE = 12;
 
 export function FiscalDocumentsPage() {
@@ -78,13 +68,16 @@ function FiscalDocumentsContext({ processId, invalid, search }: { readonly proce
     "screen:patios.processes",
     "screen:patios.processDetail",
   ]);
-  const { appearance } = useScreenAppearance(FISCAL_DOCUMENTS_APPEARANCE_KEY);
   const canRead = canReadFiscalDocuments({ has: can });
 
   const navigate = useNavigate();
   const { activeContext } = useTenantContext();
   const { filter, page } = useMemo(() => readFiscalFilter(search), [search]);
-  const go = useCallback((next: FiscalFilter, nextPage: number) => navigate({ search: writeFiscalFilter(search, next, nextPage) }, { replace: true }), [navigate, search]);
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const go = useCallback((next: FiscalFilter, nextPage: number) => {
+    setOpenKey(null);
+    navigate({ search: writeFiscalFilter(search, next, nextPage) }, { replace: true });
+  }, [navigate, search]);
   const filterQuery = useMemo(() => fiscalFilterQuery(filter, processId), [filter, processId]);
   const query = useMemo(() => ({ ...filterQuery, page, pageSize: PAGE_SIZE }), [filterQuery, page]);
   const result = useFiscalDocuments(query, { enabled: canRead && !invalid });
@@ -131,7 +124,43 @@ function FiscalDocumentsContext({ processId, invalid, search }: { readonly proce
     },
     [context],
   );
-  const onOpen = useCallback((document: FiscalDocument) => loadDetail(document.id), [loadDetail]);
+  const toggleDetail = (document: FiscalDocument) => {
+    const next = openKey === document.id ? null : document.id;
+    setOpenKey(next);
+    if (next) void loadDetail(next);
+  };
+
+  const searchesNames = can("parties:read_personal");
+  const currentPalette = useRef<PaletteSource | null>(null);
+  const paletteSource = useCallback<PaletteSource>(async (term) => {
+    const isCurrent = () => currentPalette.current === paletteSource;
+    if (!isCurrent()) return [];
+    const next = { ...filter, q: term.slice(0, FISCAL_SEARCH_MAX) };
+    const result = await listFiscalDocuments(context, { ...fiscalFilterQuery(next, processId), page: 1, pageSize: PAGE_SIZE });
+    if (!isCurrent()) return [];
+    return result.items.flatMap((document) => {
+      const label = [
+        document.number ? "nº " + document.number : null,
+        searchesNames ? document.partyName : null,
+      ].filter(Boolean).join(" · ");
+      return label ? [{
+        id: document.id,
+        label,
+        open: () => {
+          if (!isCurrent()) return;
+          go(next, 1);
+          setOpenKey(document.id);
+          void loadDetail(document.id);
+        },
+      }] : [];
+    });
+  }, [context, filter, go, loadDetail, processId, searchesNames]);
+  const allowedPalette = list.forbidden || invalid || !context.tenantId ? null : paletteSource;
+  useLayoutEffect(() => {
+    currentPalette.current = allowedPalette;
+    return () => { currentPalette.current = null; };
+  }, [allowedPalette]);
+  usePaletteSource(allowedPalette);
 
   // Depois de TODA ação (feita, recusada ou de resultado desconhecido) a tela relê a lista e o detalhe do servidor.
   const [notice, setNotice] = useState<FiscalNotice | null>(null);
@@ -194,7 +223,8 @@ function FiscalDocumentsContext({ processId, invalid, search }: { readonly proce
     onPage: (next) => go(filter, next),
     yards,
     details,
-    onOpen: (document) => void onOpen(document),
+    openKey,
+    onToggleDetail: toggleDetail,
     onRetry: () => void refresh(false),
     context,
     onChanged,
@@ -204,13 +234,12 @@ function FiscalDocumentsContext({ processId, invalid, search }: { readonly proce
     report: canExport ? report : null,
     daily,
     print,
-    searchesNames: can("parties:read_personal"),
     canOpenProcess,
   };
 
   return (
     <>
-      {appearance === "B" ? <FiscalDocumentsViewB {...model} /> : appearance === "C" ? <FiscalDocumentsViewC {...model} /> : <FiscalDocumentsViewA {...model} />}
+      <FiscalDocumentsViewA {...model} />
       {canExport && report.printing ? <FiscalReportPrintPortal key={report.printing.id} {...report.printing.print} onDone={report.printed} /> : null}
       {dialog ? <FiscalActionDialog key={`${dialog.kind}:${dialog.document.id}`} host={model} dialog={dialog} /> : null}
     </>

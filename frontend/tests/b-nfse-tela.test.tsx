@@ -4,11 +4,8 @@ import test, { after } from "node:test";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 
-// B-NFSE-TELA (F2–F4) — a tela "Documentos fiscais" REAL montada com o menu de aparência REAL (`AppearanceChoices`), no
-// molde de `b-san3-24-cheques-aparencias-live.test.tsx`. [CA-05] escolher A, B e C ⇒ a raiz `[data-aparencia]` vale a
-// letra, com as mesmas linhas e o mesmo detalhe vindos da mesma rede. [CA-06] estados: erro, acesso não permitido e
-// desatualizado (falha em segundo plano mantém os dados e avisa). [CA-03] o painel da ficha só mostra "Emitir" com as
-// duas chaves.
+// B-NFSE-TELA (F2–F4) — Documentos fiscais com o menu real de aparências e a apresentação fixa.
+// A página mantém a lista e o detalhe vindos do servidor, os estados de erro e as permissões da ficha.
 process.env.VITE_USE_MOCKS = "false";
 
 const dom = installMiniDom();
@@ -23,7 +20,7 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router-dom");
 const { FiscalDocumentsPage } = await import("../src/modules/finance/pages/InvoicesPage");
-const { NfseProcessPanel } = await import("../src/modules/finance/fiscal-documents/components/NfseProcessPanel");
+const { NfseProcessPanel, NfseReleaseTrigger } = await import("../src/modules/finance/fiscal-documents/components/NfseProcessPanel");
 const { AppearanceChoices } = await import("./helpers/appearance-choices");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
@@ -157,9 +154,6 @@ const pageRoot = (container: MiniDomNode) => elements(container, (el) => el.hasA
 const rowKeys = (container: MiniDomNode) => elements(container, (el) => el.localName === "tr" && el.hasAttribute("data-row-key")).map((el) => el.getAttribute("data-row-key")).sort();
 const row = (container: MiniDomNode, id: string) => elements(container, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === id)[0];
 const detailText = (container: MiniDomNode) => elements(container, (el) => el.hasAttribute("data-detalhe-de")).map((el) => text(el)).join(" | ");
-const menuItem = (container: MiniDomNode, label: string) =>
-  elements(container, (el) => el.getAttribute("role") === "group" && el.getAttribute("aria-labelledby") === "aparencia-documentos-fiscais")
-    .flatMap((group) => elements(group, (el) => el.getAttribute("role") === "menuitemradio" && text(el).includes(label)))[0];
 const buttonsWith = (container: MiniDomNode, pattern: RegExp) => elements(container, (el) => el.localName === "button" && pattern.test(text(el)));
 
 async function press(el: MiniDomElement | undefined) {
@@ -177,34 +171,20 @@ async function tick() {
   await settle();
 }
 
-const OPTIONS = [
-  ["A", "A · Painel na ficha"],
-  ["B", "B · Indicadores"],
-  ["C", "C · Fila fiscal"],
-] as const;
-
-test("[CA-05] escolher A, B e C no menu real ⇒ a raiz vale a letra, com as mesmas linhas e o mesmo detalhe", async () => {
+test("[CA-05] Documentos fiscais tem uma apresentação, sem seletor, com a lista e o detalhe do servidor", async () => {
   const { container, unmount } = await mount(h(FiscalDocumentsPage));
   try {
-    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "A", "sem nada guardado abre na A");
-    const seen: Record<string, { rows: (string | null)[]; detail: string; page: string }> = {};
-    for (const [letter, label] of OPTIONS) {
-      await press(menuItem(container, label));
-      assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), letter, `escolhi ${label}`);
-      await press(row(container, "doc-rej"));
-      seen[letter] = { rows: rowKeys(container), detail: detailText(container), page: text(pageRoot(container)!) };
-      await press(row(container, "doc-rej"));
-    }
-    // A B mostra o andamento ("Confirmada em") no detalhe, como na referência; as propriedades da nota são as mesmas.
-    for (const [letter] of OPTIONS) {
-      assert.deepEqual(seen[letter]!.rows, ["doc-ok", "doc-rej", "doc-stuck"], `${letter}: as mesmas linhas`);
-      assert.match(seen[letter]!.detail, /ValorR\$ 40,00/, letter);
-      assert.match(seen[letter]!.detail, /Motivo da recusaTomador sem CPF/, letter);
-      assert.match(seen[letter]!.detail, /SituaçãoRejeitada/, letter);
-      assert.doesNotMatch(seen[letter]!.detail, /SituaçãoEmitida/, `${letter}: a recusada nunca aparece como emitida`);
-    }
-    assert.equal(calls.filter((c) => c.url.startsWith("/fiscal/documents?")).length, 1, "trocar de aparência não repete a chamada");
-    assert.match(seen.A!.page + seen.B!.page, /R\$ 370,00/, "o total filtrado vem do servidor (total_amount_cents)");
+    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "A");
+    assert.equal(elements(container, (element) => element.getAttribute("aria-labelledby") === "aparencia-documentos-fiscais").length, 0);
+    assert.deepEqual(rowKeys(container), ["doc-ok", "doc-rej", "doc-stuck"]);
+    await press(row(container, "doc-rej"));
+    const detail = detailText(container);
+    assert.match(detail, /ValorR\$ 40,00/);
+    assert.match(detail, /Motivo da recusaTomador sem CPF/);
+    assert.match(detail, /SituaçãoRejeitada/);
+    assert.doesNotMatch(detail, /SituaçãoEmitida/);
+    assert.equal(calls.filter((call) => call.url.startsWith("/fiscal/documents?")).length, 1);
+    assert.match(text(pageRoot(container)!), /R\$ 370,00/, "o total filtrado vem do servidor (total_amount_cents)");
     assert.match(text(container), /Parada na prefeitura/, "parada só pelo isStuck do servidor");
   } finally {
     await unmount();
@@ -281,6 +261,62 @@ test("[CA-03] na ficha, 'Emitir' só aparece com a ação E a tela; o pedido vai
     try {
       assert.ok(calls.some((c) => c.url.startsWith("/fiscal/documents?") && c.url.includes("processId=proc-1")), "o filtro do processo vai ao servidor");
       assert.equal(buttonsWith(container, /^Emitir/).length > 0, expected, `perfil ${permissions.join(",")}`);
+    } finally {
+      await unmount();
+    }
+  }
+});
+
+test("02c-R · a ficha sugere o tomador do recibo sem escolher por quem emite", async () => {
+  for (const [owner, driver, expected] of [
+    [true, true, "Proprietário"],
+    [false, true, "Condutor"],
+    [false, false, null],
+  ] as const) {
+    override = (call) => call.method === "GET" && call.url === "/impound-processes/proc-1/nfse"
+      ? json(200, { data: {
+        withNoteTotal: "160.00", settledTotal: "160.00", reconciled: true, lines: [{ situation: "to_issue" }],
+        recipients: [
+          { role: "OWNER", present: owner, foreign: false, missing: [] },
+          { role: "ATTORNEY", present: true, foreign: false, missing: [] },
+          { role: "DRIVER", present: driver, foreign: false, missing: [] },
+        ],
+      } })
+      : null;
+    const { container, unmount } = await mount(h(NfseProcessPanel, {
+      processId: "proc-1", released: true, lines: LINES, appearance: "C",
+    }), ISSUE);
+    try {
+      assert.ok(calls.some((call) => call.method === "GET" && call.url === "/impound-processes/proc-1/nfse"));
+      const suggestions = elements(container, (node) => node.hasAttribute("data-tomador-sugerido"));
+      assert.deepEqual(suggestions.map(text), expected ? ["Sugestão do recibo: " + expected + "."] : []);
+      const radios = elements(container, (node) => node.localName === "input" && node.getAttribute("name") === "nfse-recipient");
+      assert.equal(radios.length, 3);
+      assert.ok(radios.every((node) => propsOf(node).checked === false));
+      assert.ok(!calls.some((call) => call.method === "POST"));
+    } finally {
+      await unmount();
+    }
+  }
+});
+
+test("02c-R · a liberação conta só a pendência do ato e informa recusas à parte", async () => {
+  for (const releasePending of [true, false]) {
+    override = (call) => call.method === "GET" && call.url === "/impound-processes/proc-1/nfse"
+      ? json(200, { data: {
+        withNoteTotal: "160.00", settledTotal: "160.00", reconciled: true,
+        lines: [{ chargeId: "chg-new", situation: "to_issue", releasePending }],
+      } })
+      : null;
+    const { container, unmount } = await mount(h(NfseReleaseTrigger, { processId: "proc-1", lines: LINES }), ISSUE);
+    try {
+      const banner = elements(container, (node) => node.hasAttribute("data-gatilho-nfse"))[0];
+      assert.ok(banner);
+      const message = text(banner);
+      assert.match(message, /1 rejeitada/);
+      if (releasePending) assert.match(message, /1 nota de serviço a emitir/);
+      else assert.doesNotMatch(message, /nota de serviço a emitir/);
+      assert.ok(!calls.some((call) => call.method === "POST"));
     } finally {
       await unmount();
     }
