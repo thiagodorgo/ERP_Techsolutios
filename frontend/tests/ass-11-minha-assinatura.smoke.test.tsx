@@ -148,6 +148,13 @@ test("T-S1 as 3 aparências trazem os mesmos textos de conteúdo (plano, as duas
   }
 });
 
+test("CA-14 D2: Minha assinatura avisa na situação quando o uso passa da franquia", () => {
+  const exceeded = visible(html("B", modelOf(byId("8"))));
+  assert.match(exceeded, /O uso passou da franquia/);
+  const within = visible(html("B", modelOf(byId("1"))));
+  assert.doesNotMatch(within, /O uso passou da franquia/);
+});
+
 const MONEY = /R\$|\bpre[çc]os?\b|\bvalor(es)?\b|\btota(l|is)\b|\bm[óo]dulos?\b|\bve[íi]culos?\b|\btend[êe]ncias?\b/gi;
 
 test("T-S2 nos 15 estados × 3 vistas, com cada bloco aberto, 0 palavra de dinheiro, módulo, veículo ou tendência", () => {

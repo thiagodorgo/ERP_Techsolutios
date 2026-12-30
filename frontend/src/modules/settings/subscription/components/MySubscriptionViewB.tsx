@@ -3,7 +3,7 @@ import type { CSSProperties, ReactNode } from "react";
 
 import { UsagePie } from "../../../../components/charts";
 import { PageHeader, StatusPill } from "../../../../components/patterns";
-import { dateBR, dateShort } from "../my-subscription.state";
+import { dateBR, dateShort, joinList } from "../my-subscription.state";
 import type { MySubscriptionBlock } from "../my-subscription.types";
 import {
   AccessDenied,
@@ -81,6 +81,12 @@ function Segment({ model, block }: { readonly model: MySubscriptionViewModel; re
         <span className="assin-b-seg__d" title={sub}>
           {sub}
         </span>
+        {block === "situacao" && screen.overLimitAreas.length > 0 ? (
+          <span className="assin-c-sit__aviso">
+            <AlertTriangle size={14} aria-hidden="true" />
+            O uso passou da franquia {joinList(screen.overLimitAreas)}. O excedente será cobrado.
+          </span>
+        ) : null}
       </span>
       <BlockMore open={model.open === block} chevronOnly />
     </button>
