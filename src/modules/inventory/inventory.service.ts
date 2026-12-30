@@ -1,3 +1,4 @@
+import { materialCorrectionError, type MaterialQuantityCorrectionInput, type MaterialQuantityCorrectionResult } from "./material-quantity-correction.js";
 import { env } from "../../config/env.js";
 import { resolveActorReach } from "../core-saas/access-scope/user-target-reach.js";
 import type { ICoreSaasService } from "../core-saas/services/core-saas-service.interface.js";
@@ -595,6 +596,19 @@ export class InventoryService {
   }
 
   /** Tenant-scoped exact SKU lookup used by service-to-service sync handlers. */
+  async correctMaterialQuantity(actor: InventoryActorContext, input: Omit<MaterialQuantityCorrectionInput, "tenantId" | "userId" | "itemId">): Promise<MaterialQuantityCorrectionResult> {
+    if (!(actor.permissions ?? []).includes("stock_movements:create")) {
+      throw new InventoryError(403, "FORBIDDEN", "permission_required", "A correção exige a permissão de movimentar estoque.");
+    }
+    const sourceId = input.sourceClientActionIds[0];
+    if (!sourceId) throw materialCorrectionError("material_source_mismatch");
+    const source = await this.repository.findExitBySource(actor.tenantId, "work_order_material", sourceId);
+    if (!source || source.createdBy !== actor.userId || source.workOrderId !== input.workOrderId) {
+      throw materialCorrectionError("material_source_mismatch");
+    }
+    return this.repository.correctMaterialQuantity({ ...input, tenantId: actor.tenantId, userId: actor.userId, itemId: source.itemId });
+  }
+
   async findItemBySku(actor: InventoryActorContext, sku: string): Promise<InventoryItem | undefined> {
     return this.repository.findItemBySku(actor.tenantId, parseSku(sku));
   }

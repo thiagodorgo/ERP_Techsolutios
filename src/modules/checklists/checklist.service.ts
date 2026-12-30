@@ -16,7 +16,7 @@ import {
   type UpdateChecklistApplicabilityRuleInput,
 } from "./applicability/checklist-applicability.types.js";
 import type { DeclaredApplicabilityRule } from "./checklist.repository.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { env } from "../../config/env.js";
 import { publishDomainEvent } from "../../infra/events/domain-event.publisher.js";
@@ -33,6 +33,7 @@ import { CHECKLIST_AUDIT_ACTIONS } from "./checklist.audit.js";
 import { CHECKLIST_COMPONENT_CATALOG } from "./checklist.components.js";
 import { buildChecklistSnapshot } from "./checklist.dto.js";
 import type {
+  JsonRecord,
   ChecklistAcknowledgement,
   ChecklistAttachment,
   ChecklistMarker,
@@ -1081,9 +1082,38 @@ export class ChecklistService {
     actor: ActorContext,
     runId: string,
     upload: ChecklistAttachmentUpload,
+    purpose?: "acknowledgement_signature",
   ): Promise<ChecklistAttachment> {
-    const component = await this.assertRunComponent(actor, runId, upload.componentId);
-    const publicMetadata = assertChecklistSignatureUpload(component, upload.file.mimeType, upload.metadata);
+    let publicMetadata: JsonRecord;
+    if (purpose === "acknowledgement_signature") {
+      const details = await this.assertRunMutationScope(actor, runId);
+      await this.assertRunWriteAuthorized(actor, details.run, "checklist_runs:acknowledge");
+      const template = await this.repository.getTemplateForRun(actor.tenantId, details.run.templateId);
+      if (!template?.components.some((component) => component.id === upload.componentId)) {
+        throw new ChecklistError(404, "CHECKLIST_COMPONENT_NOT_FOUND", "checklist_component_not_found", "Checklist component not found.");
+      }
+      const clientActionId = typeof upload.metadata.clientActionId === "string" ? upload.metadata.clientActionId.trim() : "";
+      const signerName = typeof upload.metadata.signerName === "string" ? upload.metadata.signerName.trim() : "";
+      const signerRole = typeof upload.metadata.signerRole === "string" ? upload.metadata.signerRole.trim() : "";
+      if (!clientActionId || clientActionId.length > 128 || !signerName || signerName.length > 200 || !signerRole || signerRole.length > 100 || upload.file.mimeType !== "image/png") {
+        throw new ChecklistError(400, "CHECKLIST_SIGNATURE_INVALID", "signature_metadata_invalid", "Informe nome, papel e assinatura em PNG.");
+      }
+      publicMetadata = { purpose, clientActionId, signerName, signerRole };
+      const existing = details.attachments.find((attachment) =>
+        attachment.createdBy === actor.userId && attachment.metadata.purpose === purpose && attachment.metadata.clientActionId === clientActionId);
+      if (existing) {
+        if (existing.metadata.checksumSha256 !== createHash("sha256").update(upload.file.buffer).digest("hex") || existing.metadata.signerName !== signerName || existing.metadata.signerRole !== signerRole) {
+          throw new ChecklistError(409, "CHECKLIST_SIGNATURE_CONFLICT", "signature_payload_mismatch", "Esta assinatura já foi registrada com outro conteúdo.");
+        }
+        return existing;
+      }
+      if (details.run.status !== "pending_acknowledgement") {
+        throw new ChecklistError(409, "ACKNOWLEDGEMENT_NOT_REQUIRED", "acknowledgement_not_required", "Checklist run is not pending acknowledgement.");
+      }
+    } else {
+      const component = await this.assertRunComponent(actor, runId, upload.componentId);
+      publicMetadata = assertChecklistSignatureUpload(component, upload.file.mimeType, upload.metadata);
+    }
 
     // B-O6R-07b (Ω6R-SEC-004) — O SCAN NASCE AQUI. Esta via NÃO tinha scanner nenhum: nem Noop.
     // `createUploadedAttachment` ia direto de `assertRunComponent` para `saveChecklistAttachmentFile`,
@@ -1124,7 +1154,7 @@ export class ChecklistService {
           storageKey: stored.storageKey,
           checksumSha256: stored.checksum,
         },
-      });
+      }, purpose);
 
       if (!attachment) {
         throw new ChecklistError(404, "CHECKLIST_RUN_NOT_FOUND", "checklist_run_not_found", "Checklist run not found.");
@@ -1158,6 +1188,14 @@ export class ChecklistService {
       return attachment;
     } catch (error) {
       await deleteStoredChecklistAttachmentFile(stored.storageKey, stored.storageDriver);
+      if (purpose === "acknowledgement_signature") {
+        const refreshed = await this.repository.getRun(actor.tenantId, runId);
+        const duplicate = refreshed?.attachments.find((attachment) => attachment.createdBy === actor.userId &&
+          attachment.metadata.purpose === purpose && attachment.metadata.clientActionId === publicMetadata.clientActionId &&
+          attachment.metadata.checksumSha256 === stored.checksum && attachment.metadata.signerName === publicMetadata.signerName &&
+          attachment.metadata.signerRole === publicMetadata.signerRole);
+        if (duplicate) return duplicate;
+      }
       throw error;
     }
   }
@@ -1477,6 +1515,11 @@ export class ChecklistService {
     const existing = await this.assertRunMutationScope(actor, runId);
     await this.assertRunWriteAuthorized(actor, existing.run, "checklist_runs:acknowledge");
     const yardExit = await this.assertCurrentYardExit(actor, existing);
+    const signatureId = input.metadata.signatureAttachmentId;
+    if (signatureId !== undefined && !existing.attachments.some((attachment) =>
+      attachment.id === signatureId && attachment.metadata.purpose === "acknowledgement_signature" && attachment.mimeType === "image/png")) {
+      throw new ChecklistError(422, "CHECKLIST_SIGNATURE_INVALID", "signature_attachment_invalid", "A assinatura deve pertencer a esta vistoria.");
+    }
 
     if (existing.run.status !== "pending_acknowledgement") {
       throw new ChecklistError(409, "ACKNOWLEDGEMENT_NOT_REQUIRED", "acknowledgement_not_required", "Checklist run is not pending acknowledgement.");

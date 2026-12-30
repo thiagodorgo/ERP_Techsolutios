@@ -584,4 +584,40 @@ if (!connectionString) {
     assert.equal((await sourceRows(h, s.tenantId, sourceId)).length, 1);
     assert.equal(await custodyBalance(h, s, "professional"), 18);
   });
+  test("APP-ESTOQUE-DB — ajuste, reenvio em outra instância e recusa sem alterar saldo", async () => {
+    const h = await harness();
+    const s = await scenario(h, "quantity-correction", 20);
+    const sourceA = randomUUID();
+    const sourceB = randomUUID();
+    assert.equal((await run(h, h.roleA, s, addAction(s, sourceA, 2))).accepted.length, 1);
+    assert.equal((await run(h, h.roleA, s, addAction(s, sourceB, 2))).accepted.length, 1);
+    const originalA = await sourceRows(h, s.tenantId, sourceA);
+    const actionId = randomUUID();
+    const actor = { ...s.actor, permissions: [...s.actor.permissions, "stock_movements:create"] };
+    const correction = (quantity: number, id = actionId) => ({
+      client_action_id: id, type: "work_order_material.correct_quantity", local_created_at: "2026-12-30T12:00:00.000Z",
+      payload: { work_order_id: s.workOrderId, source_client_action_ids: [sourceA, sourceB], quantity, reason: "Conferência do material usado" },
+    });
+    const apply = (role: EphemeralRole, quantity: number, id = actionId) =>
+      h.sync(actor as never, { actions: [correction(quantity, id)] }, h.servicesFor(role));
+    const first = await apply(h.roleA, 3);
+    assert.equal(first.accepted.length, 1, JSON.stringify(first));
+    assert.equal(await custodyBalance(h, s, "professional"), 17);
+    const replay = await apply(h.roleB, 3);
+    assert.equal(replay.already_applied.length, 1, JSON.stringify(replay));
+    assert.equal(replay.already_applied[0]?.result_ref, first.accepted[0]?.result_ref);
+    assert.equal(await custodyBalance(h, s, "professional"), 17);
+    const before = await h.admin.stockMovement.findMany({ where: { tenant_id: s.tenantId, item_id: s.itemId }, orderBy: { id: "asc" } });
+    const refused = await apply(h.roleA, 21, randomUUID());
+    assert.equal(refused.conflicts.length, 1, JSON.stringify(refused));
+    const after = await h.admin.stockMovement.findMany({ where: { tenant_id: s.tenantId, item_id: s.itemId }, orderBy: { id: "asc" } });
+    assert.deepEqual(after, before);
+    assert.deepEqual(await sourceRows(h, s.tenantId, sourceA), originalA);
+    const removedA = await run(h, h.roleA, s, removeAction(s, sourceA));
+    const removedB = await run(h, h.roleA, s, removeAction(s, sourceB));
+    assert.equal(removedA.accepted.length, 1, JSON.stringify(removedA));
+    assert.equal(removedB.accepted.length, 1, JSON.stringify(removedB));
+    assert.equal(await custodyBalance(h, s, "professional"), 20);
+  });
+
 }

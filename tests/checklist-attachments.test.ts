@@ -447,3 +447,35 @@ async function listStoredFiles(directory: string): Promise<string[]> {
 
   return files;
 }
+
+test("APP-CIENCIA-01 — assinatura protegida da ciência entra sem reabrir conteúdo da vistoria", async () => {
+  await withChecklistApi(async ({ baseUrl, seed }) => {
+    const { runId, componentId } = await createPublishedRun(baseUrl, seed.tenantA, seed.adminA);
+    const headers = authHeaders(seed.tenantA, seed.adminA);
+    const divergence = await requestJson(baseUrl, `/api/v1/mobile/checklist-runs/${runId}/divergence`, {
+      method: "POST", headers,
+      body: { observation: "Divergência conferida", componentId, fileUrl: "local://test-existing", metadata: {} },
+    });
+    assert.equal(divergence.status, 200, JSON.stringify(divergence.body));
+    const input = { headers, componentId, fileName: "ciencia.png", mimeType: "image/png", content: tinyPng,
+      metadata: { clientActionId: "science-signature-1", signerName: "Responsável de teste", signerRole: "Responsável" } };
+    const route = `/api/v1/mobile/checklist-runs/${runId}/acknowledgement-signature`;
+    const uploaded = await requestMultipart(baseUrl, route, input);
+    assert.equal(uploaded.status, 201, JSON.stringify(uploaded.body));
+    assert.equal(uploaded.body.data.status, "stored");
+    assert.equal(uploaded.body.data.metadata.purpose, "acknowledgement_signature");
+    const replay = await requestMultipart(baseUrl, route, input);
+    assert.equal(replay.status, 201, JSON.stringify(replay.body));
+    assert.equal(replay.body.data.id, uploaded.body.data.id);
+    const locked = await requestMultipart(baseUrl, `/api/v1/mobile/checklist-runs/${runId}/attachments`, input);
+    assert.equal(locked.status, 409);
+    const acknowledged = await requestJson(baseUrl, `/api/v1/mobile/checklist-runs/${runId}/acknowledgement`, {
+      method: "POST", headers,
+      body: { message: "Ciência registrada", metadata: { signatureAttachmentId: uploaded.body.data.id } },
+    });
+    assert.equal(acknowledged.status, 201, JSON.stringify(acknowledged.body));
+    const download = await fetch(`${baseUrl}${uploaded.body.data.fileUrl}`, { headers });
+    assert.equal(download.status, 200);
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()), tinyPng);
+  });
+});

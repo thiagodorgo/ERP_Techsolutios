@@ -448,6 +448,7 @@
     "src/modules/checklists/checklist.routes.ts router.patch \"/tenant/checklists/applicability/:ruleId\"": "Rota interna que grava, atrás da trava central: responde 409 antes do serviço com a organização congelada.",
     "src/modules/checklists/checklist.routes.ts router.post \"/mobile/checklist-runs\"": "Rota interna que grava, atrás da trava central: responde 409 antes do serviço com a organização congelada.",
     "src/modules/checklists/checklist.routes.ts router.post \"/mobile/checklist-runs/:runId/acknowledgement\"": "Rota interna que grava, atrás da trava central: responde 409 antes do serviço com a organização congelada.",
+    "src/modules/checklists/checklist.routes.ts router.post \"/mobile/checklist-runs/:runId/acknowledgement-signature\"": "Assinatura da ciência: rota interna sob a trava central da virada e sob o escopo e a permissão da vistoria antes do arquivo.",
     "src/modules/checklists/checklist.routes.ts router.post \"/mobile/checklist-runs/:runId/attachments\"": "Rota interna que grava, atrás da trava central: responde 409 antes do serviço com a organização congelada.",
     "src/modules/checklists/checklist.routes.ts router.post \"/mobile/checklist-runs/:runId/collection-justification\"": "Rota interna que grava, atrás da trava central: responde 409 antes do serviço com a organização congelada.",
     "src/modules/checklists/checklist.routes.ts router.post \"/mobile/checklist-runs/:runId/complete\"": "Rota interna que grava, atrás da trava central: responde 409 antes do serviço com a organização congelada.",

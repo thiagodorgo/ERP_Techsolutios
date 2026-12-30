@@ -3,7 +3,7 @@
 // a foto grava pelo provedor da D-014 (`mobile-evidence-upload.ts`). Ficam os limites, os scanners e a trilha.
 
 export const EVIDENCE_MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
-export const EVIDENCE_ALLOWED_MIME_TYPES = new Set(["image/jpeg", "image/png"]);
+export const EVIDENCE_ALLOWED_MIME_TYPES = new Set(["image/jpeg", "image/png", "application/pdf"]);
 
 export type EvidenceScanInput = {
   readonly tenantId: string;

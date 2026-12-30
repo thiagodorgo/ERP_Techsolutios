@@ -198,6 +198,7 @@ class InventorySyncActionTypes {
   static const exitCreate = 'inventory_exit.create';
   static const materialAdd = 'work_order_material.add';
   static const materialRemove = 'work_order_material.remove';
+  static const materialCorrectQuantity = 'work_order_material.correct_quantity';
 }
 
 // B-APP-ACEITE-DESPACHO — o técnico responde ao despacho dele (aceitar ou recusar com motivo), offline-first.

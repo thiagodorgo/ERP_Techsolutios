@@ -2117,6 +2117,11 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /mobile/checklists/:checklistId/render",
     "POST /mobile/sync/checklist-actions",
   ]),
+  // D-DONO-3012-APP-EVIDENCIA-CIENCIA-ESTOQUE-IMPRESSO: só a assinatura da ciência; a execução mantém seu escopo.
+  { method: "POST", pattern: "/mobile/checklist-runs/:runId/acknowledgement-signature", area: "vistorias", class: "SEPARA", owner: null,
+    reach: ["checklist_runs:acknowledge", "checklist_runs:execute_collection_exception", "impound:yard_exit_checklist_execute"],
+    reachAlternatives: [["checklist_runs:acknowledge"], ["checklist_runs:execute_collection_exception"], ["impound:yard_exit_checklist_execute"]],
+    evidence: "tests/app-acknowledgement-signature-db.test.ts" },
   // A justificativa usa a guarda de escrita da execução, que confere a custódia ou a OS vinculada.
   { method: "POST", pattern: "/mobile/checklist-runs/:runId/collection-justification", area: "vistorias", class: "SEPARA", owner: null,
     reach: ["checklist_runs:update", "checklist_runs:execute_collection_exception"],

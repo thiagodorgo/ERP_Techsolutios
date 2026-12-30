@@ -886,6 +886,7 @@
  "POST /api/v1/me/sessions/revoke-others": "NUCLEO",
  "POST /api/v1/mobile/checklist-runs": "{tenant_checklist}",
  "POST /api/v1/mobile/checklist-runs/:runId/acknowledgement": "{tenant_checklist}",
+ "POST /api/v1/mobile/checklist-runs/:runId/acknowledgement-signature": "{tenant_checklist}",
  "POST /api/v1/mobile/checklist-runs/:runId/attachments": "{tenant_checklist}",
  "POST /api/v1/mobile/checklist-runs/:runId/collection-justification": "{tenant_checklist}",
  "POST /api/v1/mobile/checklist-runs/:runId/complete": "{tenant_checklist}",

@@ -264,6 +264,14 @@ export function createChecklistRouter(
   );
 
   router.post(
+    "/mobile/checklist-runs/:runId/acknowledgement-signature",
+    requireAnyChecklistPermission([CHECKLIST_PERMISSIONS.acknowledgeRuns, CHECKLIST_PERMISSIONS.executeCollectionExceptionRuns, CHECKLIST_PERMISSIONS.executeYardExit]),
+    handleAsyncRoute(async (request, response) => {
+      sendResult(response, await controller.createAcknowledgementSignature(request));
+    }),
+  );
+
+  router.post(
     "/mobile/checklist-runs/:runId/acknowledgement",
     requireAnyChecklistPermission([CHECKLIST_PERMISSIONS.acknowledgeRuns, CHECKLIST_PERMISSIONS.executeCollectionExceptionRuns, CHECKLIST_PERMISSIONS.executeYardExit]),
     handleAsyncRoute(async (request, response) => {

@@ -78,6 +78,7 @@ const syncActionRoutes = <String, SyncActionRoute>{
   InventorySyncActionTypes.entryCreate: SyncActionRoute.unroutable,
   InventorySyncActionTypes.exitCreate: SyncActionRoute.unroutable,
   InventorySyncActionTypes.materialAdd: SyncActionRoute.replay,
+  InventorySyncActionTypes.materialCorrectQuantity: SyncActionRoute.replay,
   InventorySyncActionTypes.materialRemove: SyncActionRoute.replay,
   // Evidências (`EvidenceSyncActionTypes.supported`).
   EvidenceSyncActionTypes.workOrderPhoto: SyncActionRoute.replay,

@@ -2122,6 +2122,8 @@ class ChecklistSyncCodec {
     // camelCase dentro de `metadata` (checklist.service.ts acknowledgeRun).
     final metadata = <String, Object?>{
       ..._syncMetadata(source),
+      if (_readNonEmptyString(source['signature_attachment_id']) != null)
+        'signatureAttachmentId': source['signature_attachment_id'],
       if (_readNonEmptyString(source['recipient_party_id']) != null)
         'recipientPartyId': _readNonEmptyString(source['recipient_party_id']),
       if (source['recipient_version'] is int)
@@ -2501,6 +2503,7 @@ class ChecklistSyncReplayService {
     this.maxRetry = 5,
     this.beginSession,
     this.recoveryQueue,
+    this.prepareAction,
     Set<String>? supportedActionTypes,
     bool Function(SyncAction action)? extraEligibility,
   }) : _queue = queue,
@@ -2513,6 +2516,7 @@ class ChecklistSyncReplayService {
   final int maxRetry;
   final bool Function() Function()? beginSession;
   final SyncQueueRepository? recoveryQueue;
+  final Future<SyncAction?> Function(SyncAction action)? prepareAction;
   final Set<String> _supportedActionTypes;
   final bool Function(SyncAction action)? _extraEligibility;
 
@@ -2570,7 +2574,15 @@ class ChecklistSyncReplayService {
         final byTime = a.value.createdAt.compareTo(b.value.createdAt);
         return byTime != 0 ? byTime : a.key.compareTo(b.key);
       });
-    final ordered = [for (final entry in indexed) entry.value];
+    final ordered = <SyncAction>[];
+    for (final entry in indexed) {
+      final prepared = prepareAction == null
+          ? entry.value
+          : await prepareAction!(entry.value);
+      if (!alive()) return _empty;
+      if (prepared != null) ordered.add(prepared);
+    }
+    if (ordered.isEmpty) return _empty;
 
     final syncing = [
       for (final a in ordered) a.copyWith(status: SyncStatus.syncing),

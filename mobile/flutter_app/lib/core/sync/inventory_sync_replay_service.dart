@@ -195,12 +195,26 @@ class InventorySyncReplayService {
 
     for (final action in pending) {
       if (action.type != InventorySyncActionTypes.materialAdd &&
-          action.type != InventorySyncActionTypes.materialRemove) {
+          action.type != InventorySyncActionTypes.materialRemove &&
+          action.type != InventorySyncActionTypes.materialCorrectQuantity) {
         continue;
       }
       if (action.status == SyncStatus.conflict ||
           action.retryCount >= maxRetry) {
         continue;
+      }
+      if (action.type == InventorySyncActionTypes.materialCorrectQuantity) {
+        final sources = action.payload['source_client_action_ids'];
+        if (sources is! List ||
+            sources.any(
+              (id) => allActions.any(
+                (source) =>
+                    source.clientActionId == id &&
+                    source.status != SyncStatus.synced,
+              ),
+            )) {
+          continue;
+        }
       }
       final localId = _string(action.payload['work_order_local_id']);
       final order = localId == null ? null : orders[localId];

@@ -95,8 +95,12 @@ export async function syncMobileInventoryActions(
   body: unknown,
   deps: MobileInventorySyncDeps,
 ): Promise<MobileInventorySyncResponse> {
-  assertSyncActor(actor);
   const request = parseSyncRequest(body);
+  if (request.actions.length > 0 && request.actions.every((action) => action.type === "work_order_material.correct_quantity")) {
+    assertBaseActor(actor);
+  } else {
+    assertSyncActor(actor);
+  }
   const accepted: MobileInventoryActionResult[] = [];
   const rejected: MobileInventoryActionResult[] = [];
   const conflicts: MobileInventoryActionResult[] = [];
@@ -219,6 +223,11 @@ async function processAction(
   action: MobileInventoryAction,
 ): Promise<MobileInventoryActionResult> {
   try {
+    if (action.type === "work_order_material.correct_quantity") {
+      requireActionPermission(actor, "stock_movements:create");
+      return withMaterialEcho(action, await correctWorkOrderMaterialQuantity(deps, actor, action));
+    }
+
     if (action.type === "work_order_material.add") {
       requireActionPermission(actor, MOBILE_INVENTORY_SYNC_PERMISSION);
       return withMaterialEcho(action, await addWorkOrderMaterial(deps, actor, action));
@@ -241,7 +250,7 @@ async function processAction(
 }
 
 function isMaterialActionType(type: string): boolean {
-  return type === "work_order_material.add" || type === "work_order_material.remove";
+  return type === "work_order_material.add" || type === "work_order_material.remove" || type === "work_order_material.correct_quantity";
 }
 
 /** Recusa de domínio (4xx com motivo): vira `rejected`/`conflict` por ação. Todo o resto é falha do servidor. */
@@ -288,6 +297,29 @@ function withMaterialEcho(
       ? { material_local_id: action.payload.material_local_id }
       : {}),
   };
+}
+
+async function correctWorkOrderMaterialQuantity(
+  { inventory, workOrders, workOrdersModuleEnabled }: MobileInventorySyncDeps,
+  actor: AuthenticatedActor, action: MobileInventoryAction,
+): Promise<MobileInventoryActionResult> {
+  const clientActionId = parseClientActionId(action.client_action_id);
+  const workOrderId = parseMaterialWorkOrderId(action.payload.work_order_id);
+  const quantity = parsePositiveInteger(action.payload.quantity, "quantity");
+  const reason = parseRequiredString(action.payload.reason, "reason");
+  const rawSources = action.payload.source_client_action_ids;
+  if (!Array.isArray(rawSources) || rawSources.length === 0 || rawSources.length > 100 || reason.length > 500) {
+    throw routeError(400, "BAD_REQUEST", "invalid_correction", "Informe os lançamentos e o motivo da correção.");
+  }
+  const sourceClientActionIds = rawSources.map(parseSourceClientActionId);
+  if (new Set(sourceClientActionIds).size !== sourceClientActionIds.length) {
+    throw routeError(400, "BAD_REQUEST", "invalid_correction", "Os lançamentos não podem se repetir.");
+  }
+  if (!(await workOrdersModuleEnabled())) throw routeError(403, "FORBIDDEN", "module_not_enabled", "The work_orders module is not enabled.");
+  await workOrders.getForMutation(actor, workOrderId); // OS-PATIO:app-correcao-material
+  const result = await inventory.correctMaterialQuantity(actor, { clientActionId, workOrderId, sourceClientActionIds, quantity, reason });
+  return { client_action_id: clientActionId, type: action.type, status: result.alreadyApplied ? "already_applied" : "accepted",
+    item_id: result.movement.itemId, work_order_id: workOrderId, result_ref: result.movement.id };
 }
 
 async function addWorkOrderMaterial(

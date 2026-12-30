@@ -454,7 +454,7 @@ void main() {
       final again = (await store.loadReports()).single.items.single;
       expect((again.isWithdrawn, again.withdrawalReason), (true, 'Errado'));
       final version = await db.customSelect('PRAGMA user_version').getSingle();
-      expect(version.read<int>('user_version'), 32);
+      expect(version.read<int>('user_version'), 33);
       await db.close();
     }
   });

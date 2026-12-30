@@ -275,6 +275,16 @@ export class ChecklistController {
     }
   }
 
+  async createAcknowledgementSignature(request: Request) {
+    const [service, actor] = await this.resolveServiceWithActor(request);
+    const runId = readRouteParam(request.params.runId);
+    await service.assertRunMutationScope(actor, runId);
+    const attachment = await service.createUploadedAttachment(
+      actor, runId, await parseMultipartChecklistAttachmentRequest(request), "acknowledgement_signature",
+    );
+    return { status: 201, body: { data: { ...toChecklistAttachmentDto(attachment), status: "stored" } } };
+  }
+
   async createChecklistAttachment(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const runId = readRouteParam(request.params.runId);

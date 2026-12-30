@@ -179,7 +179,10 @@ class EvidenceSyncCodec {
 
       result.addAll({
         'file_name': _safeFileName(source['file_name']),
-        'content_type': _safeContentType(source['content_type']),
+        'content_type': _safeContentType(
+          source['content_type'],
+          allowPdf: type == EvidenceSyncActionTypes.workOrderPhoto,
+        ),
         'size_bytes': sizeBytes,
       });
       _copyOptionalString(source, result, 'sha256');
@@ -550,10 +553,16 @@ String _safeFileName(Object? value) {
   return fileName;
 }
 
-String _safeContentType(Object? value) {
+String _safeContentType(Object? value, {bool allowPdf = false}) {
   final contentType = _requiredString(value, 'content_type').toLowerCase();
-  if (contentType != 'image/jpeg' && contentType != 'image/png') {
-    throw ArgumentError.value(value, 'content_type', 'Unsupported image type');
+  if (contentType != 'image/jpeg' &&
+      contentType != 'image/png' &&
+      (contentType != 'application/pdf' || !allowPdf)) {
+    throw ArgumentError.value(
+      value,
+      'content_type',
+      'Unsupported evidence type',
+    );
   }
   return contentType;
 }

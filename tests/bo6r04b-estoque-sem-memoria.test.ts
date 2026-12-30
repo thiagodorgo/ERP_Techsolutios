@@ -265,5 +265,5 @@ test("S6 — contrato de tipos entre o app e o servidor: o que o app envia o ser
     if (enviados.has(tipo)) assert.notEqual(motivo, "unsupported_action_type", `(a) o app envia ${tipo} e o servidor não conhece`);
     else assert.equal(motivo, "unsupported_action_type", `(b) o app só conhece ${tipo}, e o servidor não recusou (${motivo})`);
   }
-  assert.deepEqual([...enviados].sort(), ["work_order_material.add", "work_order_material.remove"], "(c) o conjunto enviado");
+  assert.deepEqual([...enviados].sort(), ["work_order_material.add", "work_order_material.correct_quantity", "work_order_material.remove"], "(c) o conjunto enviado");
 });

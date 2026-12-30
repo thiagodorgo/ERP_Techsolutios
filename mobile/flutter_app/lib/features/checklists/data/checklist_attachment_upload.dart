@@ -31,6 +31,7 @@ class ChecklistAttachmentUploadRequest {
     required this.mimeType,
     required this.bytes,
     this.metadata = const {},
+    this.acknowledgementSignature = false,
   });
 
   /// server_run_id — o `:runId` do endpoint multipart.
@@ -40,6 +41,7 @@ class ChecklistAttachmentUploadRequest {
   final String mimeType;
   final Uint8List bytes;
   final Map<String, String> metadata;
+  final bool acknowledgementSignature;
 }
 
 class ChecklistAttachmentUploadResponse {
@@ -113,10 +115,13 @@ class DioChecklistAttachmentUploadApi implements ChecklistAttachmentUploadApi {
         'file': MultipartFile.fromBytes(
           request.bytes,
           filename: request.fileName,
+          contentType: DioMediaType.parse(request.mimeType),
         ),
       });
       final response = await _client.post(
-        ChecklistApiEndpoints.attachments(request.runServerId),
+        request.acknowledgementSignature
+            ? '${ChecklistApiEndpoints.run(request.runServerId)}/acknowledgement-signature'
+            : ChecklistApiEndpoints.attachments(request.runServerId),
         data: form,
         options: Options(contentType: 'multipart/form-data'),
       );
@@ -204,6 +209,13 @@ class ChecklistAttachmentUploadService {
         final signature = MobileChecklistSignatureAnswer.tryDecode(
           run.answers[att.fieldId]?.textValue,
         );
+        final acknowledgement = att.captureSource == 'acknowledgement_signature'
+            ? await _store.loadAcknowledgement(att.runId)
+            : null;
+        if (att.captureSource == 'acknowledgement_signature' &&
+            acknowledgement == null) {
+          continue;
+        }
         final response = await _api.upload(
           ChecklistAttachmentUploadRequest(
             runServerId: runServerId,
@@ -211,7 +223,14 @@ class ChecklistAttachmentUploadService {
             fileName: att.fileName,
             mimeType: att.mimeType,
             bytes: bytes,
-            metadata: signature?.isSigned == true
+            acknowledgementSignature: acknowledgement != null,
+            metadata: acknowledgement != null
+                ? {
+                    'clientActionId': att.localId,
+                    'signerName': acknowledgement.acknowledgedByName,
+                    'signerRole': acknowledgement.acknowledgedByRole,
+                  }
+                : signature?.isSigned == true
                 ? {
                     'signatureStatus': 'signed',
                     'signatureRole': signature!.role,
@@ -348,6 +367,11 @@ final checklistAttachmentUploadServiceProvider =
               if (action.type == ChecklistSyncActionTypes.attachmentAttach)
                 if (action.payload['local_att_id'] case final String id)
                   id: action.userId,
+            for (final action in actions)
+              if (action.type == ChecklistSyncActionTypes.acknowledgementCreate)
+                if (action.payload['local_signature_attachment_id']
+                    case final String id)
+                  id: action.userId,
           };
           return (run, attachment) {
             if (!ref.mounted ||
@@ -372,3 +396,35 @@ final checklistAttachmentUploadServiceProvider =
         },
       );
     });
+
+/// A ciência só segue depois de o cofre confirmar a assinatura desta vistoria.
+Future<SyncAction?> prepareAcknowledgementSignatureAction(
+  SyncAction action,
+  ChecklistLocalStore store,
+) async {
+  final localId = action.payload['local_signature_attachment_id'];
+  if (action.type != ChecklistSyncActionTypes.acknowledgementCreate ||
+      localId == null) {
+    return action;
+  }
+  final runId = action.payload['local_run_id'];
+  final fieldId = action.payload['signature_field_id'];
+  if (runId is! String || fieldId is! String) return null;
+  final run = await store.loadRun(runId);
+  if (run?.tenantId != action.tenantId) return null;
+  final attachments = await store.loadAttachments(runId, fieldId);
+  final signature = attachments
+      .where((att) => att.localId == localId)
+      .firstOrNull;
+  if (signature?.captureSource != 'acknowledgement_signature' ||
+      signature?.uploadStatus != SyncStatus.synced ||
+      signature?.serverId == null) {
+    return null;
+  }
+  return action.copyWith(
+    payload: {
+      ...action.payload,
+      'signature_attachment_id': signature!.serverId,
+    },
+  );
+}

@@ -36,6 +36,8 @@ const Set<String> creationActionTypes = {
   ChecklistSyncActionTypes.divergenceCreate,
   ChecklistSyncActionTypes.acknowledgementCreate,
   ChecklistSyncActionTypes.attachmentAttach,
+  // Ajuste de material: só aceita a versão remota quando há recibo comprovado.
+  InventorySyncActionTypes.materialCorrectQuantity,
   // Itens de cobrança da entrada.
   EntryChargeSyncActionTypes.compositionCreate,
   // Evidência.

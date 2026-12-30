@@ -1821,7 +1821,33 @@ class ChecklistRepository extends ChangeNotifier {
     required String runId,
     required String acknowledgedByName,
     required String acknowledgedByRole,
+    Uint8List? signatureBytes,
   }) async {
+    MobileChecklistAttachmentMetadata? signature;
+    if (signatureBytes != null) {
+      final run = await _localStore.loadRun(runId);
+      final schema = run == null
+          ? null
+          : await _localStore.loadSchema(run.checklistId);
+      if (run == null ||
+          run.tenantId != _session.activeTenant.tenantId ||
+          schema == null ||
+          schema.fields.isEmpty ||
+          _blobStore == null ||
+          signatureBytes.isEmpty ||
+          acknowledgedByName.trim().isEmpty ||
+          acknowledgedByRole.trim().isEmpty) {
+        throw StateError('Informe nome, papel e assinatura da ciência.');
+      }
+      signature = await _prepareAttachment(
+        runId: runId,
+        fieldId: schema.fields.first.id,
+        fileName: 'ciencia.png',
+        mimeType: 'image/png',
+        captureSource: 'acknowledgement_signature',
+        bytes: signatureBytes,
+      );
+    }
     final ack = MobileChecklistAcknowledgement(
       localId: 'clack-local-${_uuid.v4()}',
       runId: runId,
@@ -1831,14 +1857,18 @@ class ChecklistRepository extends ChangeNotifier {
       confirmed: true,
       syncStatus: SyncStatus.pending,
     );
-    await _localStore.saveAcknowledgement(ack);
 
     final serverRunId = await _serverRunIdFor(runId);
     final action = _actionFactory.create(
       tenantId: _session.activeTenant.tenantId,
+      userId: _session.user.userId,
       type: ChecklistSyncActionTypes.acknowledgementCreate,
       payload: {
         'local_ack_id': ack.localId,
+        if (signature != null) ...{
+          'local_signature_attachment_id': signature.localId,
+          'signature_field_id': signature.fieldId,
+        },
         'local_run_id': runId,
         if (serverRunId != null && serverRunId.isNotEmpty)
           'server_run_id': serverRunId,
@@ -1852,7 +1882,21 @@ class ChecklistRepository extends ChangeNotifier {
         ),
       },
     );
-    await _syncQueue.enqueue(action);
+    Future<void> save() async {
+      if (signature != null) await _localStore.saveAttachment(signature);
+      await _localStore.saveAcknowledgement(ack);
+    }
+
+    final queue = _syncQueue;
+    final db = _completionDatabase;
+    if (db != null &&
+        queue is TransactionalSyncQueue &&
+        queue.canCommitWith(db)) {
+      await queue.enqueueAllWithin([action], save);
+    } else {
+      await save();
+      await queue.enqueue(action);
+    }
     notifyListeners();
     return ack;
   }

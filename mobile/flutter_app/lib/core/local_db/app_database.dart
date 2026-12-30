@@ -19,7 +19,7 @@ class AppDatabase extends GeneratedDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 32;
+  int get schemaVersion => 33;
 
   @override
   Iterable<TableInfo<Table, dynamic>> get allTables => const [];
@@ -443,6 +443,20 @@ class AppDatabase extends GeneratedDatabase {
           }
         });
       }
+      // Origem da captura do anexo da vistoria (31 e 32 são das despesas).
+      if (from < 33) {
+        final columns = await m.database
+            .customSelect('PRAGMA table_info(checklist_attachments)')
+            .get();
+        if (columns.isNotEmpty &&
+            !columns.any(
+              (column) => column.read<String>('name') == 'capture_source',
+            )) {
+          await m.database.customStatement(
+            'ALTER TABLE checklist_attachments ADD COLUMN capture_source TEXT',
+          );
+        }
+      }
     },
   );
 
@@ -766,6 +780,7 @@ CREATE TABLE IF NOT EXISTS checklist_attachments (
   mime_type TEXT NOT NULL,
   size_bytes INTEGER NOT NULL,
   checksum TEXT,
+  capture_source TEXT,
   sync_status TEXT NOT NULL,
   local_blob_ref TEXT,
   upload_status TEXT NOT NULL DEFAULT 'pending',

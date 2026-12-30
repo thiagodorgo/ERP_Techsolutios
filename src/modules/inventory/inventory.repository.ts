@@ -39,6 +39,13 @@ import {
   type UpdateInventoryItemInput,
 } from "./inventory.types.js";
 
+import {
+  MATERIAL_QUANTITY_CORRECTION_SOURCE, correctionReplay, materialCorrectionError,
+  materialReversalQuantity, planMaterialQuantityCorrection,
+  type MaterialQuantityCorrectionInput, type MaterialQuantityCorrectionResult,
+  type MaterialCorrectionRecord, type MaterialCorrectionMetadata,
+} from "./material-quantity-correction.js";
+
 const MILLIS_PER_DAY = 24 * 60 * 60 * 1000;
 
 /** Movement types that count as OUTFLOW for the R7.5 usage window (saida + consumo). */
@@ -81,6 +88,7 @@ function isSameProfessionalCustody(
 }
 
 export interface InventoryRepository {
+  correctMaterialQuantity(input: MaterialQuantityCorrectionInput): Promise<MaterialQuantityCorrectionResult>;
   createItem(input: CreateInventoryItemInput): Promise<InventoryItem>;
   listItems(input: ListInventoryItemsInput): Promise<ListInventoryItemsResult>;
   findItemById(tenantId: string, itemId: string): Promise<InventoryItem | undefined>;
@@ -149,6 +157,7 @@ export interface InventoryRepository {
 export class InMemoryInventoryRepository implements InventoryRepository {
   private readonly items = new Map<string, InventoryItem>();
   private readonly movements = new Map<string, StockMovement>();
+  private readonly correctionMetadata = new Map<string, MaterialCorrectionMetadata>();
   private movementSequence = 0;
   private readonly movementOrder = new Map<string, number>();
 
@@ -232,6 +241,37 @@ export class InMemoryInventoryRepository implements InventoryRepository {
     this.items.set(updated.id, updated);
 
     return updated;
+  }
+
+  private materialCorrectionRecords(tenantId: string, itemId: string): MaterialCorrectionRecord[] {
+    return [...this.movements.values()]
+      .filter((movement) => movement.tenantId === tenantId && movement.itemId === itemId && this.correctionMetadata.has(movement.id))
+      .map((movement) => ({ movement, metadata: this.correctionMetadata.get(movement.id)! }));
+  }
+
+  async correctMaterialQuantity(input: MaterialQuantityCorrectionInput): Promise<MaterialQuantityCorrectionResult> {
+    const item = await this.findItemById(input.tenantId, input.itemId);
+    if (!item) throw materialCorrectionError("material_source_mismatch");
+    const replayRecords = [...this.movements.values()]
+      .filter((movement) => movement.tenantId === input.tenantId && movement.sourceType === MATERIAL_QUANTITY_CORRECTION_SOURCE &&
+        movement.sourceId === input.clientActionId && this.correctionMetadata.has(movement.id))
+      .map((movement) => ({ movement, metadata: this.correctionMetadata.get(movement.id)! }));
+    const replay = correctionReplay(input, replayRecords);
+    if (replay) return replay;
+    const sources = [...this.movements.values()].filter((movement) => movement.tenantId === input.tenantId &&
+      movement.itemId === input.itemId && movement.sourceType === "work_order_material" &&
+      movement.sourceId !== undefined && input.sourceClientActionIds.includes(movement.sourceId));
+    const reversed = new Set([...this.movements.values()].filter((movement) => movement.tenantId === input.tenantId && movement.reversesMovementId)
+      .map((movement) => movement.reversesMovementId!));
+    const plan = planMaterialQuantityCorrection(input, sources, this.materialCorrectionRecords(input.tenantId, input.itemId), reversed);
+    const balance = this.saldoOfCustody(input.tenantId, input.itemId, plan.custody);
+    if (wouldOverdraw(balance, plan.signedQuantity)) throw insufficientBalanceError(balance);
+    const movement = this.insertMovement({ tenantId: input.tenantId, itemId: input.itemId, type: "ajuste",
+      quantidadeSinalizada: plan.signedQuantity, workOrderId: input.workOrderId, reason: input.reason,
+      sourceType: MATERIAL_QUANTITY_CORRECTION_SOURCE, sourceId: input.clientActionId,
+      custody: plan.custody, createdBy: input.userId });
+    this.correctionMetadata.set(movement.id, plan.metadata);
+    return { movement, alreadyApplied: false };
   }
 
   async createMovement(input: CreateStockMovementInput): Promise<StockMovement | undefined> {
@@ -319,7 +359,7 @@ export class InMemoryInventoryRepository implements InventoryRepository {
     const movements: StockMovement[] = [];
 
     for (const leg of legs) {
-      const signed = roundToDecimalPrecision(-leg.quantidadeSinalizada);
+      const signed = materialReversalQuantity(leg, this.materialCorrectionRecords(input.tenantId, leg.itemId));
       const custody: StockCustody = {
         custodyType: leg.custodyType,
         custodyOperatorProfileId: leg.custodyOperatorProfileId,
@@ -465,7 +505,7 @@ export class InMemoryInventoryRepository implements InventoryRepository {
       tenantId: input.tenantId,
       itemId: exit.itemId,
       type: exit.type,
-      quantidadeSinalizada: roundToDecimalPrecision(-exit.quantidadeSinalizada),
+      quantidadeSinalizada: materialReversalQuantity(exit, this.materialCorrectionRecords(input.tenantId, exit.itemId)),
       vehicleId: exit.vehicleId,
       reason: input.reason ?? exit.reason,
       custody: custodyOfMovement(exit),
