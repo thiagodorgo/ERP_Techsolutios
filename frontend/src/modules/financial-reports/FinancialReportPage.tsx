@@ -5,7 +5,7 @@ import { useSearchParams } from "react-router-dom";
 import { DenseTable, type DenseColumn } from "../../components/dense-list";
 import { ColumnBars } from "../../components/charts/DayBars";
 import { DetailProp, formatClockTime, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../components/patterns";
-import { Button, Skeleton } from "../../components/ui";
+import { Skeleton } from "../../components/ui";
 import { canAccessMoneyReports } from "../../layouts/appSidebarNav";
 import { usePermissions } from "../../providers/PermissionProvider";
 import { formatDay } from "../process-reports/components/ProcessReportPrint";
@@ -15,7 +15,7 @@ import type { ReportActionState } from "../process-reports/process-reports.types
 import { useOnline } from "../report-common/useOnline";
 import { useReportPaletteSource } from "../report-common/useReportPaletteSource";
 import { useReportSessionKey } from "../report-common/useReportSessionKey";
-import { formatReportMoney as formatMoney } from "./financial-report.print";
+import { formatFinancialReportTotal, formatReportMoney as formatMoney } from "./financial-report.print";
 import { FinancialReportPrintPortal } from "./components/FinancialReportPrint";
 import { FinancialSheetDialog } from "./components/FinancialSheetDialog";
 import { CustomerFilter, SupplierFilter, useRegisteredPartyName } from "./components/PartyFilter";
@@ -124,7 +124,7 @@ export function FinancialReportContent(props: FinancialReportContentProps) {
   const { status, list, filters } = props;
   const forbidden = status === "forbidden";
   const actions = (
-    <div className="process-report-actions">
+    <div className="process-report-actions relacao-financeira-acoes">
       <FiltersButton open={props.filtersOpen} onToggle={props.onToggleFilters} />
       {canExportProcessReport(props.permissions) && props.online ? <>
         <ExportButton total={list?.total ?? 0} status={status} state={props.exportState} onExport={props.onExport} />
@@ -166,7 +166,7 @@ export function FinancialReportContent(props: FinancialReportContentProps) {
 /** Mesmas condições do Imprimir: a folha na tela é a que iria para o papel. */
 function ViewSheetButton({ total, status, busy, onView }: { readonly total: number; readonly status: FinancialStatus; readonly busy: boolean; readonly onView: () => void }) {
   const reason = unavailableReason(status, total, "imprimir");
-  return <Button type="button" size="sm" variant="secondary" disabled={reason !== null || busy} title={reason ?? "Ler na tela a folha que será impressa"} onClick={onView}><FileText size={15} aria-hidden="true" /> Ver folha</Button>;
+  return <button type="button" className="pat-btn" disabled={reason !== null || busy} title={reason ?? "Ler na tela a folha que será impressa"} onClick={onView}><FileText size={15} aria-hidden="true" /> Ver folha</button>;
 }
 
 function UpdatedLine({ at, onRefresh }: { readonly at: string | null; readonly onRefresh: () => void }) {
@@ -185,19 +185,24 @@ const BLOCK_ICONS: Readonly<Record<FinancialView, LucideIcon>> = {
 };
 
 function ViewBlocks({ filters, summaries, onFilters, compact }: FinancialReportContentProps) {
+  const lines = Math.max(1, ...VIEWS.map(({ id }) => summaries?.[id]?.amounts.length ?? 0));
   return (
-    <div style={{ display: "grid", gridTemplateColumns: `repeat(${compact ? 2 : 4}, minmax(0, 1fr))`, gap: "var(--space-12)", overflowWrap: "anywhere" }}>
+    <div className="relacao-financeira-indicadores" style={{ display: "grid", gridTemplateColumns: `repeat(${compact ? 2 : 4}, minmax(0, 1fr))`, gap: "var(--space-12)", overflowWrap: "anywhere" }}>
       {VIEWS.map((view) => {
         const summary = summaries?.[view.id];
         const on = filters.view === view.id;
-        const value = formatMoney(summary?.amount, FINANCIAL_REPORT_CURRENCY);
+        const amounts = summary?.amounts ?? ["—"];
         const count = summary ? `${integer(summary.total)} ${summary.total === 1 ? "título" : "títulos"}` : undefined;
         const hint = summary?.pageOnly ? `${count} · Valor só da página` : count;
         return (
           <KpiStatCard
             key={view.id} icon={BLOCK_ICONS[view.id]} iconColor="var(--color-core-primary)" iconBg="var(--surface-subtle)"
-            value={value} label={view.short} hint={hint}
-            ariaLabel={summary ? `${view.label}, ${value}, ${hint}: ver a lista` : `${view.label}: ver a lista`} pressed={on} border={on ? "var(--color-status-info)" : undefined}
+            value={
+              <span className="relacao-financeira-indicadores__valores" style={{ minHeight: `${lines}lh` }}>
+                {amounts.map((amount) => <span key={amount}>{amount}</span>)}
+              </span>
+            } label={view.short} hint={hint}
+            ariaLabel={summary ? `${view.label}, ${amounts.join(" e ")}, ${hint}: ver a lista` : `${view.label}: ver a lista`} pressed={on} border={on ? "var(--color-status-info)" : undefined}
             onClick={() => onFilters({ view: view.id })}
           />
         );
@@ -312,7 +317,7 @@ function activeChips({ filters, options = NO_OPTIONS, partyName, onFilters }: Fi
 function FinancialList(props: FinancialReportContentProps) {
   const { list, status, filters } = props;
   const view = VIEWS.find((item) => item.id === filters.view)!;
-  const total = list ? financialReportTotal(list, view.id) : null;
+  const hasTotal = list !== null && (Boolean(list.totalsByCurrency?.length) || financialReportTotal(list, view.id) !== null);
   return (
     <section className="ui-card" aria-label={view.label}>
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, marginBottom: 10 }}>
@@ -322,7 +327,7 @@ function FinancialList(props: FinancialReportContentProps) {
           ))}
         </div>
         {list ? <span className="pat-os-count" data-totais=""><b>{integer(list.total)}</b> {list.total === 1 ? "título" : "títulos"}
-          {total !== null ? <> · {view.paid ? "valor pago" : "valor"} <b>{formatMoney(total, FINANCIAL_REPORT_CURRENCY)}</b></> : null}
+          {hasTotal ? <> · {view.paid ? "valor pago" : "valor"} <b>{formatFinancialReportTotal(list, view.paid, formatMoney, FINANCIAL_REPORT_CURRENCY)}</b></> : null}
         </span> : null}
       </div>
       {status === "loading" ? <div className="pat-skel" data-state="loading"><Skeleton lines={8} /></div> : null}

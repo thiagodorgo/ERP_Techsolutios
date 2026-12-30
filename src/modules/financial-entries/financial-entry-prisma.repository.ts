@@ -5,14 +5,13 @@ import { BUSINESS_TIMEZONE } from "../../config/business-time.js";
 import { setTenantRlsContext, withTenantRls } from "../../database/rls.js";
 import { assertPeriodOpenSharedInTx } from "../financial-titles/financial-title-prisma.repository.js";
 import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
-import { canAccessRequiredYard } from "../core-saas/access-scope/user-access-scope.js";
+import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 import { accountReachFromYards, NO_FINANCIAL_REACH, UUID_RE } from "./financial-yard-scope.js";
 import { FINANCIAL_ENTRY_PAYMENT_METHODS } from "./financial-entry.types.js";
 import type {
   AggregateFinancialEntryInput,
   CreateFinancialEntryInput,
   FinancialEntry,
-  FinancialEntryAggregateItem,
   FinancialStatementInput,
   FinancialStatementPage,
   ListFinancialEntryInput,
@@ -35,6 +34,8 @@ import {
   undoReasonRequiredError,
   accountNotFoundError,
   type AccountReader,
+  type FinancialAccountReadSnapshot,
+  type FinancialPostingYard,
   type FinancialAccountRef,
   type FinancialEntryAggregateReader,
   type FinancialEntryReplayReader,
@@ -324,7 +325,7 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
   // mês = a coluna `competencia` (derivada no fuso ao gravar — idêntica ao `cashFlow` do resumo por construção); dia =
   // `(occurred_at AT TIME ZONE BUSINESS_TIMEZONE)::date`. O nome do fuso vem de BUSINESS_TIMEZONE (nunca literal).
   // Roda na transação recebida (o Rls abaixo abre `withTenantRls`): fora dela a RLS não filtraria (R-res-5).
-  async aggregate(input: AggregateFinancialEntryInput): Promise<readonly FinancialEntryAggregateItem[]> {
+  async aggregate(input: AggregateFinancialEntryInput) {
     const businessDay = Prisma.sql`((occurred_at AT TIME ZONE ${BUSINESS_TIMEZONE})::date)`;
     const bucket =
       input.groupBy === "none"
@@ -340,17 +341,21 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
     if (input.yardIds !== undefined) filters.push(yardFilter(input.yardIds));
     if (input.fromDate !== undefined) filters.push(Prisma.sql`${businessDay} >= ${input.fromDate}::date`);
     if (input.toDate !== undefined) filters.push(Prisma.sql`${businessDay} <= ${input.toDate}::date`);
-    const rows = await this.client.$queryRaw<Array<{ bucket: string | null; count: number; inflow: string; outflow: string }>>`
+    const rows = await this.client.$queryRaw<Array<{ bucket: string | null; currency: string; count: number; inflow: string; outflow: string }>>`
       SELECT ${bucket} AS bucket,
+             currency,
              COUNT(*)::int AS count,
              COALESCE(SUM(amount) FILTER (WHERE direction = 'in'), 0)::text AS inflow,
              COALESCE(SUM(amount) FILTER (WHERE direction = 'out'), 0)::text AS outflow
         FROM financial_entries
        WHERE ${Prisma.join(filters, " AND ")}
-       GROUP BY 1
-       ORDER BY 1
+       GROUP BY 1, 2
+       ORDER BY 1, 2
     `;
-    return rows.map((row) => toAggregateItem(row.bucket, row.count, Number(row.inflow), Number(row.outflow)));
+    return rows.map((row) => ({
+      ...toAggregateItem(row.bucket, row.count, Number(row.inflow), Number(row.outflow)),
+      currency: row.currency,
+    }));
   }
 
   async sumByAccount(tenantId: string, accountId: string): Promise<{ readonly inflow: number; readonly outflow: number }> {
@@ -464,6 +469,14 @@ export class PrismaFinancialStatementReader implements FinancialStatementReader 
     type TotalsRow = { readonly count: number; readonly inflow: string; readonly outflow: string };
     type CentsRow = { readonly saldo_cents: string };
 
+    const visible = input.yardIds === undefined ? Prisma.sql`TRUE` : yardFilter(input.yardIds);
+    const revision = input.print ? Prisma.sql`NULL::text` : Prisma.sql`
+      encode(sha256(convert_to(COALESCE(
+        string_agg(f.id::text || ':' || f.xmin::text, ',' ORDER BY f.id)
+          FILTER (WHERE ${visible}), ''
+      ), 'UTF8')), 'hex')
+    `;
+
     const [rows, totalsRows, accountRows] = await Promise.all([
       this.client.$queryRaw<StatementRow[]>`
         SELECT w.id, w.tenant_id, w.account_id, w.title_id, w.yard_id, w.settlement_batch_id,
@@ -495,9 +508,9 @@ export class PrismaFinancialStatementReader implements FinancialStatementReader 
          WHERE ${baseWhere} AND ${whereRecorte}
       `,
       // E-4 — saldo COMPLETO da conta sobre TODOS os ativos (sem recorte), mesmo snapshot da transação.
-      this.client.$queryRaw<CentsRow[]>`
-        SELECT COALESCE(SUM(${signedCents}), 0)::text AS saldo_cents
-          FROM financial_entries
+      this.client.$queryRaw<(CentsRow & { readonly revision: string | null })[]>`
+        SELECT COALESCE(SUM(${signedCents}), 0)::text AS saldo_cents, ${revision} AS revision
+          FROM financial_entries f
          WHERE ${baseWhere}
       `,
     ]);
@@ -520,6 +533,7 @@ export class PrismaFinancialStatementReader implements FinancialStatementReader 
     }
 
     return {
+      revision: accountRows[0]!.revision ?? undefined,
       items: rows.map((row) => ({ entry: mapRecord(row), saldoCorrenteCents: openingBalanceCents + Number(row.saldo_corrente_cents) })),
       totals: { inflowCents, outflowCents, netCents: inflowCents - outflowCents, count: total },
       total,
@@ -529,8 +543,7 @@ export class PrismaFinancialStatementReader implements FinancialStatementReader 
   }
 }
 
-// RLS wrapper do extrato. E-4 — `withTenantRls` NÃO aceita isolationLevel (rls.ts), então abre a transação
-// RepeatableRead aqui, fixa a RLS e delega ao leitor base (mesmo padrão de impound-prisma.repository.ts).
+// A mesma fotografia contém a conta, o alcance e os lançamentos usados pelo extrato e pelo saldo.
 export class RlsPrismaFinancialStatementReader implements FinancialStatementReader {
   constructor(private readonly prismaClient: PrismaClient) {}
 
@@ -546,6 +559,28 @@ export class RlsPrismaFinancialStatementReader implements FinancialStatementRead
       },
       { isolationLevel: "RepeatableRead" },
     );
+  }
+
+  withAccountSnapshot<T>(
+    actor: { readonly tenantId: string; readonly userId: string },
+    accountId: string,
+    read: (snapshot: FinancialAccountReadSnapshot) => Promise<T>,
+  ): Promise<T> {
+    return withTenantRls(this.prismaClient, actor.tenantId, async (tx) => {
+      const account = await new PrismaAccountReader(tx).findAccount(actor.tenantId, accountId);
+      if (!account) throw accountNotFoundError();
+      const scope = await readFinancialScopeInTx(tx, actor);
+      const reach = await readAccountReachInTx(tx, actor, scope);
+      if (!reach.organizationWide && !reach.reachable.has(account.id)) throw accountNotFoundError();
+      const reader = new PrismaFinancialStatementReader(tx);
+      return read({
+        account,
+        consolidated: reach.organizationWide || reach.consolidated.has(account.id),
+        visibleYardIds: [...scope.yardIds],
+        readStatement: (input, openingBalanceCents) => reader.listStatement(input, openingBalanceCents),
+        sumEntries: () => new PrismaFinancialEntryRepository(tx).sumByAccount(actor.tenantId, accountId),
+      });
+    }, { isolationLevel: "RepeatableRead" });
   }
 }
 
@@ -625,7 +660,7 @@ export class RlsPrismaFinancialEntryRepository implements FinancialEntryReposito
   sumByAccount(tenantId: string, accountId: string): Promise<{ readonly inflow: number; readonly outflow: number }> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialEntryRepository(tx).sumByAccount(tenantId, accountId));
   }
-  aggregate(input: AggregateFinancialEntryInput): Promise<readonly FinancialEntryAggregateItem[]> {
+  aggregate(input: AggregateFinancialEntryInput) {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaFinancialEntryRepository(tx).aggregate(input));
   }
 }
@@ -649,6 +684,25 @@ export class RlsPrismaFinancialYardAccess implements FinancialYardAccess {
     if (!UUID_RE.test(actor.userId)) return Promise.resolve(NO_FINANCIAL_REACH);
     return withTenantRls(this.prismaClient, actor.tenantId, (tx) => readEffectiveReachInTx(tx, actor));
   }
+  postingYards(actor: { readonly tenantId: string; readonly userId: string }, accountId: string): Promise<readonly FinancialPostingYard[]> {
+    const { tenantId } = actor;
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const account = await tx.financialAccount.findFirst({
+        where: { tenant_id: tenantId, id: accountId, is_active: true }, select: { id: true },
+      });
+      if (!account) throw accountNotFoundError();
+      const scope = await readFinancialScopeInTx(tx, actor);
+      const linked = await linkedYardIdsTx(tx, tenantId, accountId);
+      const visible = linked.filter((id) => canAccessRequiredYard(scope, id));
+      if (!scope.organizationWide && visible.length === 0) throw accountNotFoundError();
+      return tx.yard.findMany({
+        where: { tenant_id: tenantId, active: true, id: { in: visible } },
+        select: { id: true, name: true },
+        orderBy: [{ name: "asc" }, { id: "asc" }],
+      });
+    }, { isolationLevel: "RepeatableRead" });
+  }
+
   async assertUsable(actor: { readonly tenantId: string; readonly userId: string }, yardId: string): Promise<void> {
     const reachable = canAccessRequiredYard(await this.resolveScope(actor), yardId);
     const exists =
@@ -674,11 +728,19 @@ export class RlsPrismaFinancialYardAccess implements FinancialYardAccess {
   }
 }
 
+export async function readFinancialScopeInTx(
+  tx: Prisma.TransactionClient,
+  actor: { readonly tenantId: string; readonly userId: string },
+): Promise<EffectiveUserAccessScope> {
+  return UUID_RE.test(actor.userId) ? readEffectiveReachInTx(tx, actor) : NO_FINANCIAL_REACH;
+}
+
 export async function readAccountReachInTx(
   tx: Prisma.TransactionClient,
   actor: { readonly tenantId: string; readonly userId: string },
+  snapshotScope?: EffectiveUserAccessScope,
 ): Promise<AccountReach> {
-  const scope = UUID_RE.test(actor.userId) ? await readEffectiveReachInTx(tx, actor) : NO_FINANCIAL_REACH;
+  const scope = snapshotScope ?? await readFinancialScopeInTx(tx, actor);
   if (scope.organizationWide) {
     const ids = await tx.financialAccount.findMany({ where: { tenant_id: actor.tenantId }, select: { id: true } });
     // Organização inteira: todas as contas são alcançáveis e vistas por inteiro (saldo de abertura sempre sai).

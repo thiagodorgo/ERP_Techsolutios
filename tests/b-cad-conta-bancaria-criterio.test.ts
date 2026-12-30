@@ -6,6 +6,7 @@ import test, { after, before } from "node:test";
 import { CoreSaasRegistry } from "../src/modules/core-saas/services/core-saas.service.js";
 import { MemoryCoreSaasAdapter } from "../src/modules/core-saas/services/memory-core-saas.adapter.js";
 import { InMemoryCoreSaasStore } from "../src/modules/core-saas/store/core-saas.store.js";
+import { grantOrganizationScope } from "./helpers/organization-scope.js";
 
 const bankDetails = { bankName: "Banco de Teste", agency: "0123", accountNumber: "0456-7" };
 let server: Server | undefined;
@@ -22,6 +23,7 @@ before(async () => {
   const tenant = core.createTenant({ name: "Critérios da conta bancária", modules: ["dashboard", "finance"] });
   tenantId = tenant.id;
   const user = core.createUser({ tenantId, name: "Administração", email: "conta-criterio@example.com", roles: ["tenant_admin"] });
+  await grantOrganizationScope(tenantId, user.id);
   token = await signAccessToken({ user_id: user.id, tenant_id: tenantId, email: user.email, roles: ["tenant_admin"] });
 
   const listener = createApp(new MemoryCoreSaasAdapter(core)).listen(0, "127.0.0.1");

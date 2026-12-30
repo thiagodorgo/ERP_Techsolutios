@@ -24,6 +24,7 @@ import {
 import { resetChequeRuntimeForTests } from "../src/modules/cheques/index.js";
 import { computeFinancialSummary } from "../src/modules/financial-summary/index.js";
 import { BUSINESS_TIMEZONE } from "../src/config/business-time.js";
+import { grantOrganizationScope } from "./helpers/organization-scope.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-SAN3-12a — §4.5 e §4.7 do plano v3 (memória). O agregado do extrato somado NO SERVIDOR e agrupado no FUSO DO
@@ -204,8 +205,10 @@ test("A14/A15 (HTTP): GET /financial-entries/aggregate responde {groupBy,currenc
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`;
   const call = async (role: string, method: string, path: string, payload?: unknown) => {
+    const userId = randomUUID();
+    await grantOrganizationScope(tenant.id, userId);
     const response = await fetch(`${baseUrl}${path}`, {
-      method, headers: { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": randomUUID(), "x-role": role },
+      method, headers: { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": userId, "x-role": role },
       body: payload === undefined ? undefined : JSON.stringify(payload),
     });
     const text = await response.text();
@@ -227,4 +230,25 @@ test("A14/A15 (HTTP): GET /financial-entries/aggregate responde {groupBy,currenc
     await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
     resetAll();
   }
+});
+
+test("Financeiro: o agregado conserva o total de cada moeda", async () => {
+  const s = await setup();
+  const repository = getMemoryFinancialEntryRepositoryForTests();
+  const occurredAt = new Date("2026-10-10T15:00:00Z");
+  for (const [accountId, currency, amount] of [[s.account.id, "BRL", 12], [s.other.id, "USD", 5]] as const) {
+    await repository.create({
+      tenantId: s.ctx.tenantId, accountId, direction: "in", currency, amount,
+      paymentMethod: "pix", occurredAt, competencia: deriveCompetencia(occurredAt), createdBy: s.ctx.userId,
+    });
+  }
+  const mixed = await s.entries.aggregate(s.ctx, {});
+  assert.equal(mixed.currency, null);
+  assert.deepEqual(mixed.items, [
+    { currency: "BRL", bucket: null, count: 1, inflow: 12, outflow: 0, net: 12 },
+    { currency: "USD", bucket: null, count: 1, inflow: 5, outflow: 0, net: 5 },
+  ]);
+  const single = await s.entries.aggregate(s.ctx, { account_id: s.other.id });
+  assert.equal(single.currency, "USD");
+  assert.deepEqual(single.items, [{ bucket: null, count: 1, inflow: 5, outflow: 0, net: 5 }]);
 });

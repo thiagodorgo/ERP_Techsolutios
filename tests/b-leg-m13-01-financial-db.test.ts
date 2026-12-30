@@ -134,6 +134,24 @@ if (!adminUrl) {
     assert.equal(result.total, 2); assert.equal(result.totalAmount, "30.03"); assert.ok(result.items.every((item) => item.id !== ids.titleB1));
   });
 
+  test("A relação SQL retorna os totais por moeda do recorte para uma página com uma linha", async () => {
+    await admin.financialTitle.update({ where: { id: ids.titleA0 }, data: { currency: "USD" } });
+    try {
+      const actor = { tenantId: ids.tenantA, userId: ids.userA, roles: ["manager"] as const, permissions: ["reports:read", "reports:money:read"] as const, explicitPermissions: true };
+      const result = await serviceFor("organization").listFinancialTitles(actor,
+        { view: "receivable_open", dateType: "due" }, { limit: 1, offset: 0 });
+      assert.equal(result.items.length, 1);
+      assert.equal(result.total, 2);
+      assert.deepEqual([result.currency, result.totalAmount, result.totalPaidAmount], [null, null, null]);
+      assert.deepEqual(result.totalsByCurrency, [
+        { currency: "BRL", totalAmount: "10.01", totalPaidAmount: "0.00" },
+        { currency: "USD", totalAmount: "20.02", totalPaidAmount: "0.00" },
+      ]);
+    } finally {
+      await admin.financialTitle.update({ where: { id: ids.titleA0 }, data: { currency: "BRL" } });
+    }
+  });
+
   test("T-12/T-15/T-16: vazio fecha, filtros usam FKs e vista paga usa occurred_at em janela semiaberta", async () => {
     const restricted = serviceFor("authority");
     const financialActor = { tenantId: ids.tenantA, userId: ids.userA, roles: ["manager"], permissions: ["reports:read", "reports:money:read"], explicitPermissions: true };

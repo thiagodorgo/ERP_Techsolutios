@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { after, before, test } from "node:test";
 
+import { grantOrganizationScope } from "./helpers/organization-scope.js";
 import { abrirArnesDoGate, type ArnesDoGate } from "./helpers/san3-18-gate.js";
 import { resolvePermissionsForRoles, type Role } from "../src/modules/core-saas/permissions/catalog.js";
 import { maskName } from "../src/modules/parties/party.dto.js";
@@ -448,7 +449,11 @@ test("PAR-2: pela API, o pátio no Painel é igual ao GET /financial-summary daq
   const painel = await h.chamar("GET", SUMMARY, { token: await p.token(a1.id) });
   assert.equal(painel.status, 200);
   for (const tenantId of [a1.id, a2.id]) {
-    const direto = await h.chamar("GET", "/api/v1/financial-summary", { token: await p.token(tenantId) });
+    const token = await p.token(tenantId);
+    // O Painel soma a organização inteira: a comparação vale para quem tem, nela, o alcance da organização inteira.
+    const { sub } = JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")) as { sub: string };
+    await grantOrganizationScope(tenantId, sub);
+    const direto = await h.chamar("GET", "/api/v1/financial-summary", { token });
     assert.equal(direto.status, 200);
     const org = painel.body.data.organizations.find((candidate: any) => candidate.id === tenantId);
     assert.deepEqual(org.finance.summary, direto.body.data, `pátio ${tenantId}`);

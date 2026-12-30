@@ -1,4 +1,4 @@
-import type { FinancialReportColumnKey, FinancialReportRow, FinancialReportSpec, ReportExportFile, ReportExportFormat } from "./report.types.js";
+import type { FinancialReportColumnKey, FinancialReportCurrencyTotals, FinancialReportRow, FinancialReportSpec, ReportExportFile, ReportExportFormat } from "./report.types.js";
 
 const queriedFinancialSpecs = new WeakSet<object>();
 export function registerQueriedFinancialSpec(spec: FinancialReportSpec): void { queriedFinancialSpecs.add(spec); }
@@ -6,13 +6,22 @@ export function registerQueriedFinancialSpec(spec: FinancialReportSpec): void { 
 export function buildReportExport(format: ReportExportFormat, spec: FinancialReportSpec, rows: readonly FinancialReportRow[], pendingReviewCount = 0): ReportExportFile {
   if (!queriedFinancialSpecs.has(spec)) throw new Error("financial_report_spec_not_queried");
   const headers = spec.profile.columns.map((column) => column.label);
-  const values = rows.map((row) => spec.profile.columns.map((column) => financialCell(row, column.key)));
-  const total = moneyTotal(rows, spec.profile.totalField);
-  const totals = spec.profile.columns.map((column, index) => index === 0 ? "TOTAL" : column.key === spec.profile.totalField ? total : "");
+  const byCurrency = financialTotalsByCurrency(rows);
+  const mixed = byCurrency.length > 1;
+  const totalField = spec.profile.totalField;
+  const values = rows.map((row) => spec.profile.columns.map(({ key }) => {
+    const cell = financialCell(row, key);
+    return mixed && (key === "amount" || key === "paidAmount") ? cell + " " + row.currency : cell;
+  }));
+  const totals = (byCurrency.length ? byCurrency : [{ currency: "", totalAmount: "0.00", totalPaidAmount: "0.00" }])
+    .map(({ currency, totalAmount, totalPaidAmount }) => spec.profile.columns.map(({ key }, index) => {
+      if (index === 0) return mixed ? "TOTAL " + currency : "TOTAL";
+      return key === totalField ? (totalField === "amount" ? totalAmount : totalPaidAmount) : "";
+    }));
   const notice = pendingReviewCount > 0
     ? [headers.map((_, index) => index === 0 ? `Pendentes de conferência: ${pendingReviewCount}` : "")]
     : [];
-  const body = [...values, ...notice, totals];
+  const body = [...values, ...notice, ...totals];
   const suffix = `${spec.view}-${isoDate(spec.generatedAt)}`;
   if (format === "csv") {
     const csv = [headers, ...body].map((line) => line.map(csvCell).join(";")).join("\r\n");
@@ -33,8 +42,22 @@ export function moneyFromDecimalStrings(values: readonly string[]): string {
   return `${sign}${absolute / 100n}.${String(absolute % 100n).padStart(2, "0")}`;
 }
 
-function moneyTotal(rows: readonly FinancialReportRow[], field: "amount" | "paidAmount"): string {
-  return moneyFromDecimalStrings(rows.map((row) => row[field]));
+export function financialTotalsByCurrency(rows: readonly FinancialReportRow[]): readonly FinancialReportCurrencyTotals[] {
+  const grouped = new Map<string, { amounts: string[]; paidAmounts: string[] }>();
+  for (const { currency, amount, paidAmount } of rows) {
+    const group = grouped.get(currency) ?? { amounts: [], paidAmounts: [] };
+    group.amounts.push(amount);
+    group.paidAmounts.push(paidAmount);
+    grouped.set(currency, group);
+  }
+  return [...grouped.keys()].sort().map((currency) => {
+    const { amounts, paidAmounts } = grouped.get(currency)!;
+    return {
+      currency,
+      totalAmount: moneyFromDecimalStrings(amounts),
+      totalPaidAmount: moneyFromDecimalStrings(paidAmounts),
+    };
+  });
 }
 
 function financialCell(row: FinancialReportRow, key: FinancialReportColumnKey): string {

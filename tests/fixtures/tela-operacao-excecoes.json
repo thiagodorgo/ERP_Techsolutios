@@ -520,6 +520,34 @@
       "reason": "Escrita de dinheiro. O painel não deve habilitar a conciliação para quem tem a tela de conciliação negada (decisão 29/12 07:24; P-FINANCEIRO-CONCILIA-TELA)."
     },
     {
+      "screenId": "reports.financialTitles",
+      "method": "GET",
+      "routeTemplate": "/api/v1/customers",
+      "sourceFile": "frontend/src/modules/registry/customers/customers.service.ts",
+      "reason": "FinancialReportPage.tsx exige customers:read para o filtro e para resolver seu rótulo. A operação mantém a permissão própria de cadastro e atende outras telas além do relatório."
+    },
+    {
+      "screenId": "reports.financialTitles",
+      "method": "GET",
+      "routeTemplate": "/api/v1/customers/:customerId",
+      "sourceFile": "frontend/src/modules/registry/customers/customers.service.ts",
+      "reason": "FinancialReportPage.tsx exige customers:read para o filtro e para resolver seu rótulo. A operação mantém a permissão própria de cadastro e atende outras telas além do relatório."
+    },
+    {
+      "screenId": "reports.financialTitles",
+      "method": "GET",
+      "routeTemplate": "/api/v1/suppliers",
+      "sourceFile": "frontend/src/modules/registry/suppliers/suppliers.service.ts",
+      "reason": "FinancialReportPage.tsx exige suppliers:read para o filtro e para resolver seu rótulo. A operação mantém a permissão própria de cadastro e atende outras telas além do relatório."
+    },
+    {
+      "screenId": "reports.financialTitles",
+      "method": "GET",
+      "routeTemplate": "/api/v1/suppliers/:supplierId",
+      "sourceFile": "frontend/src/modules/registry/suppliers/suppliers.service.ts",
+      "reason": "FinancialReportPage.tsx exige suppliers:read para o filtro e para resolver seu rótulo. A operação mantém a permissão própria de cadastro e atende outras telas além do relatório."
+    },
+    {
       "screenId": "operations.checklists",
       "method": "GET",
       "routeTemplate": "/api/v1/tenant/checklist-components",

@@ -64,6 +64,18 @@ export type FinancialSheet = {
   readonly total: string;
 };
 
+export function formatFinancialReportTotal(
+  report: FinancialReport, paid: boolean, money: Money, singleCurrency: string | null,
+): string {
+  if (report.totalsByCurrency?.length) {
+    return report.totalsByCurrency
+      .map((group) => money(paid ? group.totalPaidAmount : group.totalAmount, group.currency))
+      .join(" · ");
+  }
+  if (report.total > 0 && singleCurrency === null) return "—";
+  return money(paid ? report.totalPaidAmount : report.totalAmount, singleCurrency ?? "BRL");
+}
+
 export function buildFinancialSheet(input: {
   readonly view: FinancialView; readonly report: FinancialReport; readonly filters: FinancialPrintFilters;
   readonly organizationName: string; readonly now: Date; readonly money: Money; readonly totalCurrency: string | null;
@@ -94,6 +106,6 @@ export function buildFinancialSheet(input: {
     rows: report.items.map((row) => ({ id: row.id, cells: layout.columns.map((column) => column.value(row, money)) })),
     pendingReviewCount: report.pendingReviewCount,
     count: report.total,
-    total: money(paid ? report.totalPaidAmount : report.totalAmount, input.totalCurrency),
+    total: formatFinancialReportTotal(report, paid, money, input.totalCurrency),
   };
 }

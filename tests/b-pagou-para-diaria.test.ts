@@ -22,6 +22,7 @@ import { resetFinancialTitleRuntimeForTests } from "../src/modules/financial-tit
 import { resetFinancialUowRuntimeForTests } from "../src/modules/financial-uow/index.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
 import { setProcessYardAccount } from "./helpers/grv-patio-conta-fixture.js";
+import { grantOrganizationScope } from "./helpers/organization-scope.js";
 
 const at = (local: string): Date => new Date(`${local}:00-03:00`);
 const ENTRY = "2026-12-12T09:00";
@@ -232,6 +233,7 @@ test("estorno recusado no meio deixa a parada como estava", async () => {
   await w.goTo("2026-12-26T10:00");
   const { items } = await getMemoryFinancialEntryRepositoryForTests().list({ tenantId: w.tenantId, includeDeleted: false, limit: 10, offset: 0 });
   const finance = { tenantId: w.tenantId, userId: randomUUID(), roles: ["finance"], permissions: [] };
+  await grantOrganizationScope(finance.tenantId, finance.userId);
   await (await createDefaultFinancialEntryService()).reconcile(finance, items[0]!.id, { reconciled: true, expected_reconciled: false, expected_reconciled_at: null });
   const before = JSON.stringify([await w.lines(), await w.context()]);
   await assert.rejects(w.undo(paid), (error: { reason?: string }) => error.reason === "entry_reconciled");

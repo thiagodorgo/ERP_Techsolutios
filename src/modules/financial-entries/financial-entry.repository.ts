@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { deriveBusinessDate } from "../../config/business-time.js";
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
@@ -48,7 +48,7 @@ export interface FinancialEntryRepository {
 // relatório, não membro da unidade de trabalho (o journal da UoW classifica só o contrato). Implementado pelo
 // InMemory e pelo Rls Prisma; no Prisma a soma é SQL sobre Decimal(12,2), `Number` só na borda + roundMoney.
 export interface FinancialEntryAggregateReader {
-  aggregate(input: AggregateFinancialEntryInput): Promise<readonly FinancialEntryAggregateItem[]>;
+  aggregate(input: AggregateFinancialEntryInput): Promise<readonly (FinancialEntryAggregateItem & { readonly currency: string })[]>;
 }
 
 // B-LEG-M04-03c (R6.2) — leitor do detentor da chave de idempotência da baixa. FORA do contrato
@@ -79,7 +79,20 @@ export interface FinancialEntryReplayReader {
 // quando a página vem vazia). Implementado pelo InMemory e pelo Rls Prisma.
 export interface FinancialStatementReader {
   listStatement(input: FinancialStatementInput, openingBalanceCents: number): Promise<FinancialStatementPage>;
+  withAccountSnapshot?<T>(
+    actor: { readonly tenantId: string; readonly userId: string },
+    accountId: string,
+    read: (snapshot: FinancialAccountReadSnapshot) => Promise<T>,
+  ): Promise<T>;
 }
+
+export type FinancialAccountReadSnapshot = {
+  readonly account: FinancialAccountRef;
+  readonly consolidated: boolean;
+  readonly visibleYardIds: readonly string[];
+  readonly readStatement: FinancialStatementReader["listStatement"];
+  readonly sumEntries: () => ReturnType<FinancialEntryRepository["sumByAccount"]>;
+};
 
 // Leitor da Conta financeira (surrogate da FK composta): resolve nome/moeda/atividade/saldo de abertura da
 // conta que recebe/paga. InMemory lê o repositório de Contas (mesmo singleton do Ω4-1); Prisma consulta
@@ -110,7 +123,10 @@ export type AccountReach = {
  * B-J4 (F1) — o que o serviço precisa saber de pátio. Só as fábricas de memória ficam sem esta porta (a memória não
  * tem pátio nem concessão persistida); a de produção sempre a injeta.
  */
+export type FinancialPostingYard = { readonly id: string; readonly name: string };
+
 export interface FinancialYardAccess {
+  postingYards?(actor: { readonly tenantId: string; readonly userId: string }, accountId: string): Promise<readonly FinancialPostingYard[]>;
   resolveScope(actor: { readonly tenantId: string; readonly userId: string }): Promise<EffectiveUserAccessScope>;
   /** Pátio inexistente, de outra organização ou fora do alcance do ator: 404 yard_not_found, sempre igual. */
   assertUsable(actor: { readonly tenantId: string; readonly userId: string }, yardId: string): Promise<void>;
@@ -511,16 +527,16 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
     let outflow = 0;
     for (const entry of this.entries.values()) {
       if (entry.tenantId !== tenantId || entry.accountId !== accountId || entry.deletedAt != null) continue;
-      if (entry.direction === "in") inflow += entry.amount;
-      else if (entry.direction === "out") outflow += entry.amount;
+      if (entry.direction === "in") inflow += Math.round(entry.amount * 100);
+      else if (entry.direction === "out") outflow += Math.round(entry.amount * 100);
     }
-    return { inflow, outflow };
+    return { inflow: inflow / 100, outflow: outflow / 100 };
   }
 
   // B-SAN3-12a (§4.5) — buckets no FUSO DO NEGÓCIO: mês = `competencia` (derivada no fuso ao gravar), dia =
   // deriveBusinessDate(occurred_at). Filtro de datas = datas civis do negócio, inclusivas. Só lançamentos ATIVOS.
-  async aggregate(input: AggregateFinancialEntryInput): Promise<readonly FinancialEntryAggregateItem[]> {
-    const buckets = new Map<string, { count: number; inflow: number; outflow: number }>();
+  async aggregate(input: AggregateFinancialEntryInput) {
+    const buckets = new Map<string, { bucket: string | null; currency: string; count: number; inflow: number; outflow: number }>();
     for (const entry of this.entries.values()) {
       if (entry.tenantId !== input.tenantId || entry.deletedAt != null) continue;
       if (input.accountId !== undefined && entry.accountId !== input.accountId) continue;
@@ -531,16 +547,19 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
       const day = deriveBusinessDate(entry.occurredAt);
       if (input.fromDate !== undefined && day < input.fromDate) continue;
       if (input.toDate !== undefined && day > input.toDate) continue;
-      const key = input.groupBy === "none" ? "" : input.groupBy === "month" ? entry.competencia : day;
-      const bucket = buckets.get(key) ?? { count: 0, inflow: 0, outflow: 0 };
+      const period = input.groupBy === "none" ? null : input.groupBy === "month" ? entry.competencia : day;
+      const key = JSON.stringify([period, entry.currency]);
+      const bucket = buckets.get(key) ?? { bucket: period, currency: entry.currency, count: 0, inflow: 0, outflow: 0 };
       bucket.count += 1;
-      if (entry.direction === "in") bucket.inflow += entry.amount;
-      else if (entry.direction === "out") bucket.outflow += entry.amount;
+      // Soma em centavos inteiros, como o DECIMAL do banco: somar reais em ponto flutuante perde centavo.
+      const cents = Math.round(entry.amount * 100);
+      if (entry.direction === "in") bucket.inflow += cents;
+      else if (entry.direction === "out") bucket.outflow += cents;
       buckets.set(key, bucket);
     }
-    return [...buckets.entries()]
-      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-      .map(([key, bucket]) => toAggregateItem(input.groupBy === "none" ? null : key, bucket.count, bucket.inflow, bucket.outflow));
+    return [...buckets.values()]
+      .sort((left, right) => (left.bucket ?? "").localeCompare(right.bucket ?? "") || left.currency.localeCompare(right.currency))
+      .map(({ bucket, currency, count, inflow, outflow }) => ({ ...toAggregateItem(bucket, count, inflow / 100, outflow / 100), currency }));
   }
 
   // B-LEG-M04-04 F1 (A2) — extrato com saldo corrente por linha. UMA passada cronológica (occurred_at ASC,
@@ -601,6 +620,8 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
 
     const ordered = input.ordering === "desc" ? [...filtered].reverse() : filtered;
     return {
+      revision: input.print ? undefined : createHash("sha256")
+        .update(JSON.stringify(chronological.filter((entry) => isInYards(entry, input.yardIds)))).digest("hex"),
       items: ordered.slice(input.offset, input.offset + input.limit),
       totals: { inflowCents, outflowCents, netCents: inflowCents - outflowCents, count: total },
       total,

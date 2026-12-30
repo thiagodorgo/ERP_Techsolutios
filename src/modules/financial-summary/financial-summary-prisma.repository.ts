@@ -1,6 +1,8 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { readAccountReachInTx, readFinancialScopeInTx } from "../financial-entries/financial-entry-prisma.repository.js";
+import { financialYardSlice } from "../financial-entries/financial-yard-scope.js";
 import { computeFinancialSummary, type AccountBalanceRow, type TitleRow } from "./financial-summary.compute.js";
 import type { FinancialSummary, FinancialSummaryInput } from "./financial-summary.types.js";
 import type { FinancialSummaryRepository } from "./financial-summary.repository.js";
@@ -112,7 +114,14 @@ export class RlsPrismaFinancialSummaryRepository implements FinancialSummaryRepo
   constructor(private readonly prismaClient: PrismaClient) {}
 
   getSummary(input: FinancialSummaryInput): Promise<FinancialSummary> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaFinancialSummaryRepository(tx).getSummary(input));
+    return withTenantRls(this.prismaClient, input.tenantId, async (tx) => {
+      const reader = new PrismaFinancialSummaryRepository(tx);
+      if (input.userId === undefined) return reader.getSummary(input);
+      const actor = { tenantId: input.tenantId, userId: input.userId };
+      const scope = await readFinancialScopeInTx(tx, actor);
+      const reach = await readAccountReachInTx(tx, actor, scope);
+      return reader.getSummary({ ...input, ...financialYardSlice(scope), reach });
+    }, { isolationLevel: "RepeatableRead" });
   }
 }
 

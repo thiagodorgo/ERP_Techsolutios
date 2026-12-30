@@ -628,6 +628,7 @@
   "src/modules/financial-cash-sessions/yard-cash-session.routes.ts router.use(tenantContextMiddleware);",
   "src/modules/financial-entries/financial-entry.routes.ts router.delete \"/financial-entries/:financialEntryId\"",
   "src/modules/financial-entries/financial-entry.routes.ts router.get \"/financial-accounts/:financialAccountId/balance\"",
+  "src/modules/financial-entries/financial-entry.routes.ts router.get \"/financial-accounts/:financialAccountId/posting-yards\"",
   "src/modules/financial-entries/financial-entry.routes.ts router.get \"/financial-accounts/:financialAccountId/statement\"",
   "src/modules/financial-entries/financial-entry.routes.ts router.get \"/financial-entries\"",
   "src/modules/financial-entries/financial-entry.routes.ts router.get \"/financial-entries/:financialEntryId\"",

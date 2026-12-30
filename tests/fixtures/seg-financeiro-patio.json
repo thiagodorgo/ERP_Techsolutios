@@ -32,6 +32,7 @@
     "GET /api/v1/financial-accounts": {"classe": "PATIO"},
     "GET /api/v1/financial-accounts/:financialAccountId": {"classe": "PATIO"},
     "GET /api/v1/financial-accounts/:financialAccountId/balance": {"classe": "OUTRO_DONO", "bloco": "B-J4-BAIXA-AGRUPADA-CAIXA"},
+    "GET /api/v1/financial-accounts/:financialAccountId/posting-yards": {"classe": "PATIO"},
     "GET /api/v1/financial-accounts/:financialAccountId/statement": {"classe": "OUTRO_DONO", "bloco": "B-J4-BAIXA-AGRUPADA-CAIXA"},
     "GET /api/v1/financial-cash-sessions/current": {"classe": "OUTRO_DONO", "bloco": "B-J4-BAIXA-AGRUPADA-CAIXA"},
     "GET /api/v1/financial-categories": {"classe": "ORGANIZACAO", "decisao": "D-DONO 12/12 PP-SEG-FILIAL-RECURSO: o cadastro geral da organização é lido por todos"},

@@ -11,8 +11,8 @@ import { TitleDetail } from "../../entries/components/TitleDetail";
 import type { FinancialEntry } from "../../entries/financial-entries.types";
 import { formatBRL, formatCompactBRL, formatDueDate } from "../../titles/financial-titles.adapter";
 import type { FinancialTitle } from "../../titles/financial-titles.types";
-import { daysUntil, isOpenTitle, isTitleFocusTarget, localIsoDate, targetLabel, titleMatchesTarget } from "../financeiro.state";
-import { AGGREGATE_KEYS, EntriesTable, FilterChips, TitlesTable, entryMatchesSearch, titleMatchesSearch, type FilterChipItem, type FinanceiroViewModel } from "./FinanceiroViewA";
+import { daysUntil, focusedTitleId, isOpenTitle, isTitleFocusTarget, localIsoDate, targetLabel, titleMatchesTarget } from "../financeiro.state";
+import { AGGREGATE_KEYS, EntriesTable, FilterChips, TitlesTable, entryMatchesSearch, type FilterChipItem, type FinanceiroViewModel } from "./FinanceiroViewA";
 import { AnalyticCard, ClassificationNotice, EntryPanel, FilterBlock, FinanceToolbar, PagedRows, PaymentMethodSettlementBlocks } from "./financeiro.shared";
 import { YardStampsEntryLink } from "../../yard-stamps/YardStampsAccess";
 
@@ -80,6 +80,10 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
   openRef.current = openEntryId;
 
   const state = model.state;
+  const focusId = focusedTitleId(state);
+  useEffect(() => {
+    if (model.titleSearchSelection && focusId) setOpenTitleId(focusId);
+  }, [focusId, model.titleSearchSelection]);
   const accountId = state.accountId;
   const step = stepOf(state);
   const accountName = (id: string) => model.accounts.items.find((account) => account.id === id)?.name ?? null;
@@ -186,7 +190,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
       actions={
         <>
           {model.onExpenses ? <button type="button" className="pat-btn" onClick={model.onExpenses}>Despesas</button> : null}
-          {model.report ? <FinanceiroReportButton link={model.report.link(search, "rotina")} onOpen={model.report.open} /> : null}
+          {model.report ? <FinanceiroReportButton link={model.report.link("", "rotina")} onOpen={model.report.open} /> : null}
           <YardStampsEntryLink />
           {canStart && !model.failed && model.access.readEntries && model.access.readTitles ? (
             <button type="button" className="pat-btn pat-btn--primary" onClick={startConference}>
@@ -259,7 +263,6 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
   const focusTarget = isTitleFocusTarget(state.target) ? state.target : null;
   const focusTitles = focusTarget ? [...model.receivables.items, ...model.payables.items].filter((title) => title.active && titleMatchesTarget(title, focusTarget)) : [];
   const visibleTitles = (focusTarget ? focusTitles : routineTitles.filter((title) => matchesRoutineTarget(title)))
-    .filter((title) => titleMatchesSearch(title, search))
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
 
 
@@ -270,11 +273,11 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
     const label = targetLabel(state.target);
     chips.push({ key: "target", label, clearLabel: `Remover o filtro ${label}`, onClear: () => go({ target: step === "conciliar" ? "conc:pendente" : null }) });
   }
-  if (search.trim()) {
+  if (step !== "baixar" && search.trim()) {
     chips.push({
       key: "search",
       label: `Busca: ${search.trim()}`,
-      clearLabel: step === "baixar" ? "Limpar a busca de títulos" : "Limpar a busca do extrato",
+      clearLabel: "Limpar a busca do extrato",
       onClear: () => {
         closeRows();
         setSearch("");
@@ -467,7 +470,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
           iconBg="var(--tela-info-fundo)"
           value={pendingCount ?? "Indisponível"}
           label="Conciliar com o banco"
-          hint={pendingCount === null ? "o servidor não respondeu a contagem" : "entradas e saídas ainda sem conferência"}
+          hint={pendingCount === null ? "a contagem não está disponível" : "entradas e saídas ainda sem conferência"}
           tag={{ label: "Passo 2", bg: "var(--tela-info-fundo)", fg: "var(--tela-info-forte)" }}
           pressed={!scoped && step === "conciliar" && state.target === "conc:pendente"}
           onClick={() => go({ tab: "conc", target: "conc:pendente" })}
@@ -479,7 +482,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
           iconBg="var(--tela-aviso-fundo)"
           value={valueCount !== null && dateCount !== null ? valueCount + dateCount : "Indisponível"}
           label="Revisar ressalvas"
-          hint={valueCount !== null && dateCount !== null ? `${valueCount} de valor · ${dateCount} de data` : "o servidor não respondeu a contagem"}
+          hint={valueCount !== null && dateCount !== null ? `${valueCount} de valor · ${dateCount} de data` : "a contagem não está disponível"}
           tag={{ label: "Passo 3", bg: "var(--tela-info-fundo)", fg: "var(--tela-info-forte)" }}
           pressed={!scoped && step === "ressalvas"}
           onClick={() => go({ tab: "conc", target: "conc:valor" })}
@@ -521,7 +524,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
             closeRows();
             setSearch(next);
           }}
-          searchLabel={step === "baixar" ? "Buscar nos títulos carregados" : "Buscar nos lançamentos carregados"}
+          searchLabel={step === "baixar" ? undefined : "Buscar nos lançamentos carregados"}
           count={step === "baixar" ? plural(visibleTitles.length, "título", "títulos") : plural(queue.length, "lançamento", "lançamentos")}
         />
         {intro}

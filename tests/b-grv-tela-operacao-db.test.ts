@@ -385,6 +385,32 @@ if (!connectionString) {
     assert.deepEqual(await foto(m), antes);
   });
 
+  test("P-FINANCEIRO-CONCILIA-TELA: negar a tela impede a escrita pela sessão do Financeiro", async () => {
+    const m = await mundo();
+    const quem = await pessoa(m, "finance-conciliacao", ["legacy_finance"], true);
+    const now = new Date();
+    const competencia = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit" }).format(now);
+    const entry = await m.h.admin.financialEntry.create({ data: {
+      tenant_id: m.org, account_id: m.a.conta, yard_id: m.a.patio,
+      direction: "in", amount: 20, currency: "BRL", payment_method: "pix", occurred_at: now, competencia,
+    } });
+    const path = "/financial-entries/" + entry.id + "/reconcile";
+    const result = await chamar(m, quem, "PATCH", path, {
+      reconciled: true, expected_reconciled: false, expected_reconciled_at: null,
+    });
+    assert.equal(result.status, 200, result.texto);
+    const where = { id: entry.id };
+    const before = await m.h.admin.financialEntry.findUniqueOrThrow({ where });
+    assert.equal(before.reconciled, true);
+    await negar(m, quem, "screen:finance.reconciliation");
+
+    const blocked = await chamar(m, quem, "PATCH", path, {
+      reconciled: false, expected_reconciled: true, expected_reconciled_at: before.reconciled_at?.toISOString(),
+    });
+    assert.deepEqual([blocked.status, blocked.reason], [403, "screen_permission_required"]);
+    assert.deepEqual(await m.h.admin.financialEntry.findUniqueOrThrow({ where }), before);
+  });
+
   test("T-TOP-03 negação individual por lado protege títulos reais em Receber e Pagar", async () => {
     const m = await mundo();
     const admin = m.h.admin;

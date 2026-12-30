@@ -43,7 +43,7 @@ export function FinanceAccountSummary({ model, selected, go, showReconciliation 
     return {
       key: `mes:${competencia}`,
       label: MONTH_SHORT[Number(competencia.slice(5)) - 1] ?? competencia,
-      ariaLabel: item ? `${name}: entradas ${formatBRL(item.inflow)}, saídas ${formatBRL(item.outflow)} — ver o extrato do mês nesta conta` : `${name}: o servidor não retornou lançamentos nesta conta — ver o extrato do mês`,
+      ariaLabel: item ? `${name}: entradas ${formatBRL(item.inflow)}, saídas ${formatBRL(item.outflow)} — ver o extrato do mês nesta conta` : `${name}: o sistema não apresentou lançamentos nesta conta — ver o extrato do mês`,
       bars: [
         { tone: "inflow" as const, value: item ? item.inflow : null },
         { tone: "outflow" as const, value: item ? item.outflow : null },

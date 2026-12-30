@@ -147,6 +147,7 @@ export const INVOICE_REASONS_OUT_OF_SCOPE: Readonly<Record<string, string>> = Ob
   "400 invalid_cost_center_reference": "Centro de custo inexistente ou inativo na criação/edição de título à mão; o faturamento não referencia centro de custo.",
   "400 invalid_financial_category_reference": "Classificação financeira inexistente ou inativa na criação/edição de título à mão; o faturamento não referencia classificação financeira.",
   "400 invalid_amount": "Valor de título à mão menor ou igual a zero; no faturamento a soma zero vira 422 nothing_to_invoice antes (service.ts:436,454).",
+  "422 yard_settlement_title_amount_immutable": "Editar o valor do título da quitação do pátio, que é o do recibo; o faturamento de OS não edita título de quitação.",
   "400 invalid_boolean": "Filtro da lista de títulos.",
   "400 invalid_direction": "Direção do título à mão ou do filtro; o faturamento fixa a receber.",
   "403 direction_forbidden": "Direção do título (a pagar × a receber) conferida nas rotas de título feito à mão (financial-title.access.ts:75); o faturamento de OS não alcança.",

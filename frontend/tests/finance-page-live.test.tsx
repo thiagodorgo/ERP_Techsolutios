@@ -337,7 +337,7 @@ after(() => {
 // =============================== Dados (os bytes do backend 12a) ===============================
 
 const TENANT_ID = "org-financeiro";
-const FINANCE_SCREENS = ["screen:finance.accounts", "screen:finance.statement", "screen:finance.reconciliation"];
+const FINANCE_SCREENS = ["screen:finance.accounts", "screen:finance.statement", "screen:finance.reconciliation", "screen:finance.receivables", "screen:finance.payables"];
 const FINANCE = [
   ...FINANCE_SCREENS,
   "financial_entries:read",
@@ -1227,44 +1227,39 @@ test("R3(d-e-f): contador honesto, TablePager da biblioteca e 'Carregar mais tí
   }
 });
 
-test("R-P1/R-P6: busca documento, parte e descrição só nos títulos carregados, com pager e universo separados", async () => {
+test("busca lateral consulta os dois lados no servidor e abre um título fora da primeira página", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const distant = { ...RECEIVABLES_130[120], id: "00000000-0000-4000-8000-000000000121" };
   const { container, unmount } = await mount({
     override: (call) => {
-      if (call.method === "GET" && call.url.startsWith("/financial-titles?direction=receivable")) {
-        const url = new URL(`http://x${call.url}`);
-        const offset = Number(url.searchParams.get("offset") ?? 0);
-        return json(200, { items: RECEIVABLES_130.slice(offset, offset + 100), pagination: { limit: 100, offset, total: 130 } });
+      if (call.method !== "GET") return undefined;
+      const url = new URL(`http://x${call.url}`);
+      if (url.pathname === `/financial-titles/${distant.id}`) return json(200, { data: distant });
+      if (url.pathname !== "/financial-titles") return undefined;
+      const term = url.searchParams.get("search");
+      const direction = url.searchParams.get("direction");
+      if (term !== null) {
+        const items = term === "fora da página carregada" && direction === "receivable" ? [distant] : [];
+        return json(200, { items, pagination: { limit: 4, offset: 0, total: items.length } });
+      }
+      if (direction === "receivable") {
+        return json(200, { items: RECEIVABLES_130.slice(0, 100), pagination: { limit: 100, offset: 0, total: 130 } });
       }
       return undefined;
     },
   });
-  const counter = () => text(all(container, (el) => el.getAttribute("class") === "pat-table__count")[0]!);
-  const range = () => text(all(container, (el) => el.getAttribute("class") === "pat-pager__range")[0]!);
   try {
-    await type(byName(container, "busca-titulos"), "contrato guincho");
-    assert.equal(rows(container).length, 1, "descrição participa da busca");
-    assert.match(text(rows(container)[0]), /Cliente 006/);
-    assert.equal(counter(), "1 resultados entre 100 títulos carregados · 130 títulos no servidor (sem este filtro)");
-    assert.equal(range(), "1–1 de 1 resultados carregados · 130 títulos no servidor (sem este filtro)");
-    assert.match(text(container), /Filtro: Busca: contrato guincho/);
-
-    await type(byName(container, "busca-titulos"), "NF 0099");
-    assert.equal(rows(container).length, 1, "documento participa da busca");
-    assert.match(text(rows(container)[0]), /Cliente 099/);
-
-    await type(byName(container, "busca-titulos"), "Cliente 042");
-    assert.equal(rows(container).length, 1, "cliente participa da busca");
-
-    await type(byName(container, "busca-titulos"), "fora da página carregada");
-    assert.equal(rows(container).length, 0, "resultado fora da carga atual não é inventado");
-    assert.match(counter(), /^0 resultados entre 100 títulos carregados/);
-    await press(all(container, (el) => el.localName === "button" && text(el).startsWith("Carregar mais títulos"))[0]);
-    assert.equal(rows(container).length, 1, "o resultado aparece depois de carregar a página que o contém");
+    assert.equal(byName(container, "busca-titulos"), undefined);
+    assert.equal(rowFor(container, "Cliente 121"), undefined);
+    const results = await findPaletteItems("fora da página carregada");
+    assert.deepEqual(results.map(({ id, label }) => ({ id, label })), [{ id: distant.id, label: "NF 0121 · Cliente 121" }]);
+    assert.deepEqual(calls.filter(({ url }) => url.includes("search=")).map(({ url }) =>
+      new URL(`http://x${url}`).searchParams.get("direction")).sort(), ["payable", "receivable"]);
+    await act(async () => results[0].open());
+    await settle();
+    assert.equal(rows(container).length, 1);
     assert.match(text(rows(container)[0]), /Cliente 121/);
-
-    await press(byLabel(container, "Limpar a busca de títulos"));
-    assert.equal(rows(container).length, 20, "limpar restaura a lista carregada");
-    assert.equal(byName(container, "busca-titulos")?.value, "");
+    assert.equal(detailRows(container).length, 1);
   } finally {
     await unmount();
   }
@@ -2182,7 +2177,7 @@ test("[M13-01 01c] o Financeiro abre o relatório com os filtros da aba, só par
   }
 });
 
-test("[M13-01 01c] o relatório leva a busca aplicada e o recorte da lista com preferências antigas", async () => {
+test("[M13-01 01c] o relatório leva o recorte da lista nas três visões com a busca de títulos na lateral", async () => {
   const permissions = [...FINANCE, "reports:read", "reports:money:read"];
   // As chaves `screen:*` vêm do menu do servidor; sem a resposta dele a página cai na visão A.
   const menu: Override = (call) => call.url.startsWith("/navigation/menu")
@@ -2193,11 +2188,12 @@ test("[M13-01 01c] o relatório leva a busca aplicada e o recorte da lista com p
     try {
       assert.equal(pageRoot(probe.container)?.getAttribute("data-aparencia"), "A");
       const box = all(probe.container, (el) => el.localName === "input" && /pat-os-search/.test(el.parentNode && "getAttribute" in el.parentNode ? ((el.parentNode as MiniElement).getAttribute("class") ?? "") : ""))[0];
-      await type(box, "Alfa");
+      assert.equal(box, undefined, appearance);
       await press(all(probe.container, (el) => el.localName === "button" && /Relatório e exportação/.test(text(el)))[0]);
       const opened = new URL(lastLocation, "http://x");
       assert.equal(opened.pathname, "/relatorios/financeiro", appearance);
-      assert.ok([...opened.searchParams.values()].includes("Alfa"), `${appearance}: ${lastLocation}`);
+      assert.equal(opened.searchParams.has("vista"), false, appearance);
+      assert.equal(opened.searchParams.has("busca"), false, appearance);
       const limit = new Date(Date.now() + 7 * 86_400_000).toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
       assert.equal(opened.search.includes(limit), false, `${appearance}: ${lastLocation}`);
     } finally {

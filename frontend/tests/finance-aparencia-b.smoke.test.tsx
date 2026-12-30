@@ -135,9 +135,9 @@ test("B: seis meses sempre, clicáveis, e o mês sem bucket não vira R$ 0,00", 
   assert.match(months, /clique no mês para filtrar o extrato/);
   assert.equal((months.match(/class="ui-column-bars__column"/g) ?? []).length, 6);
   assert.equal((months.match(/entradas R\$/g) ?? []).length, 1, "só o mês que o servidor retornou tem valor");
-  assert.equal((months.match(/o servidor não retornou lançamentos nesta conta/g) ?? []).length, 5);
+  assert.equal((months.match(/o sistema não apresentou lançamentos nesta conta/g) ?? []).length, 5);
   assert.doesNotMatch(months, /R\$\s0,00/);
-  const source = readFileSync(new URL("../src/modules/finance/pages/views/FinanceiroViewB.tsx", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../src/modules/finance/pages/views/FinanceiroSummaryPanels.tsx", import.meta.url), "utf8");
   assert.match(source, /onSelect=\{\(target\) => go\(\{ tab: "ext", accountId: selected\.id, target \}\)\}/);
 });
 
@@ -232,7 +232,8 @@ test("B expõe conta, direção, conciliação e filtro removível como controle
   assert.match(html, /Filtro: Entradas/);
   assert.match(html, /aria-label="Remover o filtro Entradas"/);
   const source = readFileSync(new URL("../src/modules/finance/pages/views/FinanceiroViewB.tsx", import.meta.url), "utf8");
-  assert.match(source, /onDirection=\{\(direction\) => go/);
+  const panels = readFileSync(new URL("../src/modules/finance/pages/views/FinanceiroSummaryPanels.tsx", import.meta.url), "utf8");
+  assert.match(panels, /onDirection=\{\(direction\) => go/);
   assert.match(source, /onFilter=\{\(filter\) => go/);
 });
 
@@ -246,7 +247,7 @@ test("B títulos mistura a organização, com direção por linha, blocos, e enc
       })}
     />,
   );
-  assert.match(html, /CLIENTE OU FORNECEDOR/);
+  assert.match(html, /Cliente ou fornecedor/);
   assert.match(html, /A baixa feita aqui já vem com a conta <b>Banco do Brasil<\/b> escolhida \(dá para trocar\)/);
   assert.match(html, /financeiro-bc__dir--in/);
   assert.match(html, /FORMULÁRIO INLINE DA BAIXA/);
@@ -254,7 +255,7 @@ test("B títulos mistura a organização, com direção por linha, blocos, e enc
   assert.match(html, /aria-label="Vencidos: 3 — filtrar a lista"/, "vencidos vem da contagem do servidor");
   const source = readFileSync(new URL("../src/modules/finance/pages/views/FinanceiroViewB.tsx", import.meta.url), "utf8");
   assert.match(source, /model\.onPay\(title, selected\.id\)/);
-  assert.match(source, /titleMatchesSearch\(title, search\)/);
+  assert.doesNotMatch(html, /Buscar nos títulos carregados/);
 });
 
 test("B títulos parciais: a contagem local não se passa por total do servidor", () => {

@@ -103,7 +103,7 @@ export function adaptFinancialEntryResponse(payload: unknown): FinancialEntry | 
 
 export function adaptEntriesAggregate(payload: unknown): EntriesAggregate | null {
   const data = unwrap(payload);
-  if (!data || !Array.isArray(data.items)) return null;
+  if (!data || data.currency === null || !Array.isArray(data.items)) return null;
   const group = str(data, ["groupBy", "group_by"]);
   const items: AggregateBucket[] = [];
   for (const raw of data.items as unknown[]) {

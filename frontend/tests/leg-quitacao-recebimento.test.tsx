@@ -68,6 +68,8 @@ const FINANCE = [
   "screen:finance.accounts",
   "screen:finance.statement",
   "screen:finance.reconciliation",
+  "screen:finance.receivables",
+  "screen:finance.payables",
   "financial_entries:read",
   "financial_entries:create",
   "financial_entries:update",
@@ -344,7 +346,7 @@ async function settledPanel(permissions: readonly string[], settleBody: unknown 
   );
   // O cartão abre o pop-up; lá se escolhe o meio (quando há valor), envia-se e fecha-se.
   await press(settleButton(view.container), "Registrar quitação");
-  const pix = all(view.container, (el) => el.localName === "input" && propsOf(el).value === "pix")[0];
+  const pix = all(view.container, (el) => el.localName === "input" && propsOf(el).value === "counter_received")[0];
   if (pix) await act(async () => (propsOf(pix).onChange as () => void)());
   const form = all(view.container, (el) => el.localName === "form" && el.getAttribute("aria-label") === "Registrar quitação")[0];
   assert.ok(form, "o pop-up da quitação abriu");
@@ -531,7 +533,7 @@ test("CTA respeita permissão da rota e da aba", async () => {
 
 test("linha e estados do Financeiro permanecem no padrão", async () => {
   // A linha: uma altura (≤ 44 px), sem quebra, com reticências — a regra do CSS da biblioteca.
-  const rowRule = /\.pat-ab-row td\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  const rowRule = /^\.pat-ab-row td\s*\{([^}]*)\}/m.exec(css)?.[1] ?? "";
   const height = Number(/(?:^|;)\s*height:\s*(\d+)px/.exec(rowRule)?.[1]);
   assert.ok(height > 0 && height <= 44, `a linha tem uma altura de até 44 px (medido: ${height})`);
   assert.match(rowRule, /white-space:\s*nowrap/, "sem quebra de linha");
@@ -591,7 +593,7 @@ test("linha e estados do Financeiro permanecem no padrão", async () => {
     }
 
     // Acesso não permitido: sem a leitura que a aparência exige.
-    const forbiddenPermissions = appearance === "B" ? FINANCE.filter((p) => p !== "financial_accounts:read") : FINANCE.filter((p) => p !== "financial_titles:read");
+    const forbiddenPermissions = FINANCE.filter((p) => p !== "financial_titles:read");
     const forbidden = await mountFinance({ url: "/finance?aba=rec", appearance, server: { receivables: [longRow] }, permissions: forbiddenPermissions });
     try {
       assert.ok(byState(forbidden.container, "forbidden").length > 0 || /Acesso não permitido/.test(text(forbidden.container)), `${appearance}: acesso não permitido`);

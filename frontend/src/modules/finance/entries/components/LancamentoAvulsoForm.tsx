@@ -7,7 +7,8 @@ import type { HistoryCategory } from "../../classifications/financial-categories
 import { financeErrorMessage, financeErrorReason, isNetworkError, LOOSE_ENTRY_UNCERTAIN_MESSAGE } from "../finance-errors";
 import type { CreateFinancialEntryPayload, CreateFinancialEntryResult, FinancialEntry } from "../financial-entries.types";
 import { BAIXA_PAYMENT_METHODS, formatMoneyInput, newClientActionId, parseMoneyInput } from "../useFinanceActions";
-import { localIsoDate } from "../../pages/financeiro.state";
+import { saoPauloDay } from "../../../../lib/sao-paulo-day";
+import { EntryYardField, entryYardSelectionRequired } from "./EntryYardField";
 
 // B-LEG-M12-08H — LANÇAMENTO AVULSO (POST /financial-entries). Pop-up paisagem (D-POPUP-PAISAGEM): grade 2 colunas,
 // ações visíveis, sem overflow no viewport. O `client_action_id` nasce ao abrir e se repete em todo reenvio; o fluxo
@@ -46,7 +47,9 @@ export function LancamentoAvulsoForm({
   const [clientActionId] = useState(newClientActionId);
   const [direction, setDirection] = useState<EntryDirection>("in");
   const [amountText, setAmountText] = useState("");
-  const [date, setDate] = useState(() => localIsoDate());
+  const today = saoPauloDay(new Date().toISOString()) ?? "";
+  const [date, setDate] = useState(today);
+  const [yardId, setYardId] = useState("");
   const [accountId, setAccountId] = useState(initialAccountId);
   const [method, setMethod] = useState("pix");
   const [financialCategoryId, setFinancialCategoryId] = useState("");
@@ -56,6 +59,8 @@ export function LancamentoAvulsoForm({
   // B-GRV-AVULSO-REENVIO (E-01) — a chave de envio já existia: o servidor repetiu a resposta, não gravou de novo.
   const [replayed, setReplayed] = useState(false);
   const locked = sending || replayed;
+  const account = activeAccounts.find((item) => item.id === accountId);
+  const needsYard = entryYardSelectionRequired(account);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -77,8 +82,13 @@ export function LancamentoAvulsoForm({
       setError("Informe uma data válida.");
       return;
     }
+    if (needsYard && !yardId) {
+      setError("Escolha o pátio do lançamento.");
+      return;
+    }
     const payload: CreateFinancialEntryPayload = {
       account_id: accountId,
+      ...(needsYard ? { yard_id: yardId } : {}),
       direction,
       amount,
       payment_method: method,
@@ -111,7 +121,7 @@ export function LancamentoAvulsoForm({
 
   return (
     <Modal title="Lançamento avulso" open onClose={onClose} size="lg">
-      <form onSubmit={submit} aria-label="Lançamento avulso" className="financeiro-entry-popup" style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12 }}>
+      <form onSubmit={submit} aria-label="Lançamento avulso" className="financeiro-entry-popup" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 17rem), 1fr))", gap: 12 }}>
         <label className="ui-field">
           <span>Direção</span>
           <select className="ui-input" name="direcao" value={direction} disabled={locked} onChange={(event) => setDirection(event.target.value as EntryDirection)}>
@@ -125,11 +135,14 @@ export function LancamentoAvulsoForm({
         </label>
         <label className="ui-field">
           <span>Data do lançamento</span>
-          <input className="ui-input" name="data" type="date" value={date} disabled={locked} onChange={(event) => setDate(event.target.value)} />
+          <input className="ui-input" name="data" type="date" max={today} value={date} disabled={locked} onChange={(event) => setDate(event.target.value)} />
         </label>
         <label className="ui-field">
           <span>Conta</span>
-          <select className="ui-input" name="conta" value={accountId} disabled={locked} onChange={(event) => setAccountId(event.target.value)}>
+          <select className="ui-input" name="conta" value={accountId} disabled={locked} onChange={(event) => {
+            setAccountId(event.target.value);
+            setYardId("");
+          }}>
             <option value="">Escolha a conta</option>
             {activeAccounts.map((account) => (
               <option key={account.id} value={account.id}>
@@ -138,6 +151,7 @@ export function LancamentoAvulsoForm({
             ))}
           </select>
         </label>
+        {needsYard ? <EntryYardField accountId={accountId} value={yardId} disabled={locked} onChange={setYardId} /> : null}
         <label className="ui-field">
           <span>Meio de pagamento</span>
           <select className="ui-input" name="meio" value={method} disabled={locked} onChange={(event) => setMethod(event.target.value)}>

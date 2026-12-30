@@ -6,6 +6,7 @@ import test from "node:test";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 import { seedMemoryTitleAccount } from "./financial-title-account-fixture.js";
+import { grantOrganizationScope } from "./helpers/organization-scope.js";
 
 // Cadastros 2412: a rota de prestador agora exige documento + contato + ≥1 vínculo para QUALQUER autor.
 async function createSupplier(baseUrl: string, headers: Record<string, string>, tenantId: string, body: Record<string, unknown>) {
@@ -690,6 +691,7 @@ function authHeaders(tenant: Tenant, user: User, role: string): Record<string, s
 }
 
 async function requestJson(baseUrl: string, path: string, options: { readonly method?: string; readonly headers?: Record<string, string>; readonly body?: unknown } = {}) {
+  await grantOrganizationScope(options.headers?.["x-tenant-id"], options.headers?.["x-user-id"]);
   const response = await fetch(`${baseUrl}${path}`, {
     method: options.method ?? "GET",
     headers: { "content-type": "application/json", ...options.headers },

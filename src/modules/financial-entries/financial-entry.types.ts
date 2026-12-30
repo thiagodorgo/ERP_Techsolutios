@@ -175,6 +175,7 @@ export type AggregateFinancialEntryInput = {
 
 export type FinancialEntryAggregateItem = {
   readonly bucket: string | null;
+  readonly currency?: string;
   readonly count: number;
   readonly inflow: number;
   readonly outflow: number;
@@ -183,7 +184,7 @@ export type FinancialEntryAggregateItem = {
 
 export type FinancialEntryAggregate = {
   readonly groupBy: FinancialEntryAggregateGroup;
-  readonly currency: "BRL";
+  readonly currency: string | null;
   readonly timezone: string;
   readonly items: readonly FinancialEntryAggregateItem[];
 };
@@ -263,6 +264,7 @@ export type FinancialStatementTotals = {
 // SEPARADO); `boundaryBalanceCents` é o saldo imediatamente antes do limite inferior da janela (o `opening`
 // inteiro no opening, sem `from`), usado pelo `closing` quando a página vem vazia.
 export type FinancialStatementPage = {
+  readonly revision?: string;
   readonly snapshotAccount?: import("./financial-entry.repository.js").FinancialAccountRef;
   readonly items: readonly FinancialStatementItem[];
   readonly totals: FinancialStatementTotals;
@@ -274,6 +276,7 @@ export type FinancialStatementPage = {
 // B-J4 (EJ-1.4) — `consolidated: false`: o ator vê só parte dos pátios da conta. As linhas são as dele; abertura, saldo
 // por linha, totais e saldos da conta saem null.
 export type FinancialStatementResult = {
+  readonly snapshot?: string;
   readonly consolidated: boolean;
   readonly account: Omit<FinancialStatementAccount, "openingBalance"> & { readonly openingBalance: number | null };
   readonly openingBalanceCents: number | null;

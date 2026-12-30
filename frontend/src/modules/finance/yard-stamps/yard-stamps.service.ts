@@ -104,12 +104,23 @@ export async function listPendingRefs(context: YardStampsApiContext, category: P
 /** Centavos do servidor em reais; nulo quando o valor não está disponível. */
 const money = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value / 100 : null);
 
+function centsAsDecimal(value: unknown): string | null {
+  let cents: bigint;
+  if (typeof value === "bigint") cents = value;
+  else if (typeof value === "number" && Number.isSafeInteger(value)) cents = BigInt(value);
+  else if (typeof value === "string" && /^-?\d+$/.test(value)) cents = BigInt(value);
+  else return null;
+  const absolute = cents < 0n ? -cents : cents;
+  const sign = cents < 0n ? "-" : "";
+  return sign + (absolute / 100n) + "." + String(absolute % 100n).padStart(2, "0");
+}
+
 function toAmounts(value: unknown, items: readonly StampRecordRef[]): StampAmounts | null {
   const data = raw(value);
   if (!data.title || !data.entry || !data.cheque) return null;
   const count = new Map<StampRecordType, Set<string>>([["title", new Set()], ["entry", new Set()], ["cheque", new Set()]]);
   for (const item of items) count.get(item.type)?.add(item.recordId);
-  const of = (type: StampRecordType) => ({ amount: int(raw(data[type]).amountCents) / 100, unavailable: int(raw(data[type]).unavailableCount), count: count.get(type)?.size ?? 0 });
+  const of = (type: StampRecordType) => ({ amount: centsAsDecimal(raw(data[type]).amountCents), unavailable: int(raw(data[type]).unavailableCount), count: count.get(type)?.size ?? 0 });
   return { title: of("title"), entry: of("entry"), cheque: of("cheque") };
 }
 
@@ -181,9 +192,9 @@ export function reconcileStampDraft(draft: StampDraft, batch: StampBatch): Stamp
     return { ...family, yardId: items[0].yardId, items, amount: money(main?.amountCents) };
   });
   const totals = {
-    title: { amountCents: 0, unavailable: 0, count: 0 },
-    entry: { amountCents: 0, unavailable: 0, count: 0 },
-    cheque: { amountCents: 0, unavailable: 0, count: 0 },
+    title: { amountCents: 0n, unavailable: 0, count: 0 },
+    entry: { amountCents: 0n, unavailable: 0, count: 0 },
+    cheque: { amountCents: 0n, unavailable: 0, count: 0 },
   };
   const seen = new Set<string>();
   for (const item of families.flatMap((family) => family.items)) {
@@ -193,12 +204,12 @@ export function reconcileStampDraft(draft: StampDraft, batch: StampBatch): Stamp
     const total = totals[item.type];
     total.count += 1;
     if (item.amountCents === null) total.unavailable += 1;
-    else total.amountCents += item.amountCents;
+    else total.amountCents += BigInt(item.amountCents);
   }
   const amountOf = (type: StampRecordType) => ({
     count: totals[type].count,
     unavailable: totals[type].unavailable,
-    amount: totals[type].amountCents / 100,
+    amount: centsAsDecimal(totals[type].amountCents),
   });
   return { batchId: batch.id, families, amounts: { title: amountOf("title"), entry: amountOf("entry"), cheque: amountOf("cheque") } };
 }

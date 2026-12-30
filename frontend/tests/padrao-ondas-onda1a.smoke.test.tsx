@@ -471,7 +471,7 @@ test("T-FPARTESBB-BUSCA-REDE: a sidebar mostra falha de rede e não anuncia busc
     await act(async () => t.mock.timers.tick(200));
     const rendered = text(byClass(page.container, "command-palette")[0]!);
     assert.doesNotMatch(rendered, /Nenhum resultado/);
-    assert.match(rendered, /Não foi possível pesquisar/);
+    assert.match(rendered, /Não foi possível buscar os registros da tela/);
   } finally {
     await page.unmount();
     reset();

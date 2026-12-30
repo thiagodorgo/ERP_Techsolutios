@@ -10,7 +10,8 @@ import type { HistoryCategory } from "../../classifications/financial-categories
 import type { TitleCheque, UnlinkResult } from "../financial-entries.types";
 import { abatementProblem, BAIXA_PAYMENT_METHODS, formatMoneyInput, parseMoneyInput, newClientActionId, payPayloadFor, suggestedAmount, titleOpenBalance } from "../useFinanceActions";
 import { DesvincularChequeModal } from "./DesvincularChequeModal";
-import { localIsoDate } from "../../pages/financeiro.state";
+import { saoPauloDay } from "../../../../lib/sao-paulo-day";
+import { EntryYardField, entryYardSelectionRequired } from "./EntryYardField";
 
 // B-SAN3-12b — a BAIXA (registrar recebimento/pagamento) de um título, pela rota real POST /financial-titles/:id/pay (F1).
 //   • F2: o `client_action_id` nasce quando o formulário abre e se repete em TODO reenvio dele; formulário novo, id novo.
@@ -95,7 +96,9 @@ export function BaixaForm({
   const [balanceChanged, setBalanceChanged] = useState(false);
   const [abatementText, setAbatementText] = useState("");
   const [abatementReason, setAbatementReason] = useState("");
-  const [date, setDate] = useState(() => localIsoDate());
+  const today = saoPauloDay(new Date().toISOString()) ?? "";
+  const [date, setDate] = useState(today);
+  const [yardId, setYardId] = useState("");
   const [method, setMethod] = useState<BaixaPaymentMethod>("pix");
   const [phase, setPhase] = useState<Phase>("form");
   const [message, setMessage] = useState<string | null>(null);
@@ -106,6 +109,8 @@ export function BaixaForm({
   const [copied, setCopied] = useState(false);
 
   const locked = phase === "sending" || phase === "rereading" || phase === "reread_failed";
+  const account = activeAccounts.find((item) => item.id === accountId);
+  const needsYard = !current.yardId && entryYardSelectionRequired(account);
 
   async function reread(): Promise<FinancialTitle | null> {
     try {
@@ -160,12 +165,18 @@ export function BaixaForm({
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (phase !== "form") return;
+    if (needsYard && !yardId) {
+      setMessage("Escolha o pátio da baixa.");
+      return;
+    }
     const problem = abatementProblem({ amountText, abatementText, abatementReason }, titleOpenBalance(current));
     if (problem) {
       setMessage(problem);
       return;
     }
-    const payload = payPayloadFor({ accountId, amountText, date, method, financialCategoryId, abatementText, abatementReason }, clientActionId);
+    const payload = payPayloadFor({
+      accountId, yardId: needsYard ? yardId : undefined, amountText, date, method, financialCategoryId, abatementText, abatementReason,
+    }, clientActionId);
     if (!payload) {
       setMessage(!accountId ? "Escolha a conta." : !financialCategoryId ? "Escolha o histórico bancário." : "Informe um valor maior que zero e a data.");
       return;
@@ -341,15 +352,15 @@ export function BaixaForm({
           </div>
         </div>
       ) : null}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 210px), 1fr))", gap: 12 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 245px), 1fr))", alignItems: "start", gap: 12 }}>
         <label className="ui-field">
           <span>Valor (R$)</span>
           <input className="ui-input" name="valor" inputMode="decimal" value={amountText} disabled={locked} onChange={(event) => { setAmountTyped(true); setAmountText(event.target.value); }} />
-          <small style={{ color: "var(--tela-texto-3)" }}>{withAbatement && !amountTyped ? "Ajustado: o saldo em aberto menos o abatimento." : "Padrão: o saldo em aberto. Para receber só uma parte, informe um valor menor."}</small>
+          <small style={{ color: "var(--tela-texto-3)", fontWeight: "normal" }}>{withAbatement && !amountTyped ? "Ajustado: o saldo em aberto menos o abatimento." : "Padrão: o saldo em aberto. Para receber só uma parte, informe um valor menor."}</small>
         </label>
         <label className="ui-field">
           <span>{receivable ? "Data do recebimento" : "Data do pagamento"}</span>
-          <input className="ui-input" name="data" type="date" value={date} disabled={locked} onChange={(event) => setDate(event.target.value)} />
+          <input className="ui-input" name="data" type="date" max={today} value={date} disabled={locked} onChange={(event) => setDate(event.target.value)} />
         </label>
         <label className="ui-field">
           <span>Histórico bancário</span>
@@ -370,7 +381,10 @@ export function BaixaForm({
         </label>
         <label className="ui-field">
           <span>{receivable ? "Conta que recebeu" : "Conta de saída"}</span>
-          <select className="ui-input" name="conta" value={accountId} disabled={locked} onChange={(event) => setAccountId(event.target.value)}>
+          <select className="ui-input" name="conta" value={accountId} disabled={locked} onChange={(event) => {
+            setAccountId(event.target.value);
+            setYardId("");
+          }}>
             <option value="">Escolha a conta</option>
             {activeAccounts.map((account) => (
               <option key={account.id} value={account.id}>
@@ -379,6 +393,7 @@ export function BaixaForm({
             ))}
           </select>
         </label>
+        {needsYard ? <EntryYardField accountId={accountId} value={yardId} disabled={locked} onChange={setYardId} /> : null}
         <label className="ui-field">
           <span>Meio de pagamento</span>
           <select className="ui-input" name="meio" value={method} disabled={locked} onChange={(event) => setMethod(event.target.value as BaixaPaymentMethod)}>
@@ -429,12 +444,11 @@ export function BaixaForm({
           </button>
         </div>
       ) : null}
-      <div className="pat-banner" role="note" style={{ alignItems: "flex-start", background: "var(--tela-info-fundo)", borderColor: "var(--tela-info-borda)", color: "var(--tela-info-texto)" }}>
+      <div role="note" style={{ display: "flex", alignItems: "flex-start", gap: "var(--space-8)", fontSize: "var(--text-xs)", color: "var(--tela-info-texto)" }}>
         <Banknote size={16} aria-hidden="true" />
-        <div>
-          <b>{receivable ? "Recebeu em cheque?" : "Vai pagar com cheque?"}</b> Cheque não é baixado aqui. Registre o cheque em Cheques, vinculado a este título: o título baixa sozinho
-          quando o cheque compensar, e o mesmo dinheiro não entra duas vezes.
-        </div>
+        <span>
+          <b>{receivable ? "Recebeu em cheque?" : "Vai pagar com cheque?"}</b> Cheque não é baixado aqui. Vincule o cheque ao título em Cheques. A compensação baixa o título uma vez.
+        </span>
       </div>
       {phase === "rereading" ? (
         <div className="ui-alert" role="status">

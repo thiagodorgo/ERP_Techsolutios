@@ -159,7 +159,7 @@ export class FinancialAccountService {
     if (!reach.organizationWide && !reach.reachable.has(input.financialAccountId)) {
       throw accountNotFoundError();
     }
-    const result = await this.repository.replaceLinkedYards(input);
+    const result = await this.repository.replaceLinkedYards(input, this.yardAccess);
     if (!result) {
       throw accountNotFoundError();
     }
@@ -266,7 +266,8 @@ export function getMemoryFinancialAccountRepositoryForTests(): InMemoryFinancial
 
 export async function createDefaultFinancialAccountService(): Promise<FinancialAccountService> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") {
-    return createMemoryFinancialAccountService();
+    const { memoryFinancialYardAccess } = await import("../financial-entries/financial-yard-memory.repository.js");
+    return new FinancialAccountService(memoryRepository, memoryFinancialYardAccess);
   }
   defaultServicePromise ??= createPrismaFinancialAccountService();
   return defaultServicePromise;

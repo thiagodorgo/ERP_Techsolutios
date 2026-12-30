@@ -357,7 +357,7 @@ test("T-21 export paginado mantém a confirmação e a contagem da primeira pág
             return page;
           },
           count: async ({ where }: { where: { AND?: unknown[] } }) => selected(where).length,
-          aggregate: async () => ({ _sum: { amount: null, paid_amount: null } }),
+          groupBy: async () => [{ currency: "BRL", _sum: { amount: null, paid_amount: null } }],
         },
         auditLog: { create: async () => ({}) },
       });
@@ -436,4 +436,34 @@ test("títulos: pesquisa e totais usam somente documento sem acesso ao nome", as
   assert.equal((await service.listFinancialTitles(personal, name, pagination)).total, 1);
   const exported = await service.requestExport(actor, name, "csv");
   assert.equal(exported.status === 200 && exported.file.rowCount, 0);
+});
+
+test("A relação discrimina as moedas antes da paginação e da exportação", async () => {
+  const repository = new InMemoryReportRepository();
+  const values = [
+    row("a", "90071992547409.91"),
+    { ...row("b", "1.00"), paidAmount: "0.10" },
+    { ...row("c", "80.00"), paidAmount: "3.00", currency: "USD" },
+  ];
+  repository.setRows(TENANT_A, values);
+  const service = new ReportService(repository);
+  const mixed = await service.listFinancialTitles(actor, filters, { limit: 1, offset: 0 });
+  assert.equal(mixed.items.length, 1);
+  assert.equal(mixed.total, 3);
+  assert.equal(mixed.currency, null);
+  assert.equal(mixed.totalAmount, null);
+  assert.equal(mixed.totalPaidAmount, null);
+  assert.deepEqual(mixed.totalsByCurrency, [
+    { currency: "BRL", totalAmount: "90071992547410.91", totalPaidAmount: "0.10" },
+    { currency: "USD", totalAmount: "80.00", totalPaidAmount: "3.00" },
+  ]);
+  const body = buildReportExport("csv", specFor(), values).body.toString("utf8");
+  assert.match(body, /TOTAL BRL;.*90071992547410\.91/);
+  assert.match(body, /TOTAL USD;.*80\.00/);
+  assert.doesNotMatch(body, /90071992547490\.91/);
+
+  repository.setRows(TENANT_A, values.slice(0, 2));
+  const single = await service.listFinancialTitles(actor, filters, { limit: 1, offset: 0 });
+  assert.equal(single.currency, "BRL");
+  assert.equal(single.totalAmount, "90071992547410.91");
 });

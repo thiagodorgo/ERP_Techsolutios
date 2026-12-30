@@ -11,11 +11,12 @@ import { REPAIR_DAILY_SUSPENSION } from "../impound/impound.types.js";
 import type { ProcessCharge } from "../charging/charge.types.js";
 import { toMoneyString } from "../charging/charge.validators.js";
 import { readUnconfirmedM04TitleIds } from "./report.history.repository.js";
-import { moneyFromDecimalStrings, registerQueriedFinancialSpec } from "./report.export.js";
+import { financialTotalsByCurrency, registerQueriedFinancialSpec } from "./report.export.js";
 import type { DailyCap, DailyModel } from "../jurisdiction/jurisdiction.types.js";
 import type {
   FinancialReportQuery,
   FinancialReportResult,
+  FinancialReportCurrencyTotals,
   FinancialReportRow,
   FinancialReportSpec,
   ReportScopeOption,
@@ -29,6 +30,16 @@ import type {
 
 type FinancialExportRows = Pick<FinancialReportResult, "items" | "pendingReviewCount">;
 const FINANCIAL_EXPORT_READ_TIMEOUT_MS = 60_000;
+
+function financialReportTotals(totals: readonly FinancialReportCurrencyTotals[]) {
+  const single = totals.length === 1 ? totals[0] : undefined;
+  return {
+    currency: single?.currency ?? null,
+    totalAmount: single?.totalAmount ?? (totals.length === 0 ? "0.00" : null),
+    totalPaidAmount: single?.totalPaidAmount ?? (totals.length === 0 ? "0.00" : null),
+    totalsByCurrency: totals,
+  };
+}
 
 export interface ReportRepository {
   getCashFlowProjection(input: CashFlowProjectionQuery): Promise<CashFlowProjectionRepositoryResult>;
@@ -54,15 +65,18 @@ export class PrismaReportRepository implements ReportRepository {
       const [rows, total, sums, pendingReviewCount] = await Promise.all([
         listFinancialRows(tx, input, where),
         tx.financialTitle.count({ where }),
-        tx.financialTitle.aggregate({ where, _sum: { amount: true, paid_amount: true } }),
+        tx.financialTitle.groupBy({ by: ["currency"], where, orderBy: { currency: "asc" }, _sum: { amount: true, paid_amount: true } }),
         pendingWhere ? tx.financialTitle.count({ where: pendingWhere }) : 0,
       ]);
       return {
         items: rows.map(financialReportRow),
         total,
         pendingReviewCount,
-        totalAmount: sums._sum.amount?.toFixed(2) ?? "0.00",
-        totalPaidAmount: sums._sum.paid_amount?.toFixed(2) ?? "0.00",
+        ...financialReportTotals(sums.map(({ currency, _sum }) => ({
+          currency,
+          totalAmount: _sum.amount?.toFixed(2) ?? "0.00",
+          totalPaidAmount: _sum.paid_amount?.toFixed(2) ?? "0.00",
+        }))),
         limit: input.limit,
         offset: input.offset,
       };
@@ -266,8 +280,14 @@ export class InMemoryReportRepository implements ReportRepository {
         const leftDate = financialRowDate(left, input).getTime(); const rightDate = financialRowDate(right, input).getTime();
         return rightDate - leftDate || (left.id < right.id ? 1 : left.id > right.id ? -1 : 0);
       });
-    const sum = (key: "amount" | "paidAmount") => moneyFromDecimalStrings(filtered.map((row) => row[key]));
-    return { items: filtered.slice(input.offset, input.offset + input.limit), total: filtered.length, totalAmount: sum("amount"), totalPaidAmount: sum("paidAmount"), pendingReviewCount: 0, limit: input.limit, offset: input.offset };
+    return {
+      items: filtered.slice(input.offset, input.offset + input.limit),
+      total: filtered.length,
+      ...financialReportTotals(financialTotalsByCurrency(filtered)),
+      pendingReviewCount: 0,
+      limit: input.limit,
+      offset: input.offset,
+    };
   }
   async readFinancialExport(spec: FinancialReportSpec, _pageSize: number): Promise<FinancialExportRows> {
     return this.listFinancialTitles({ ...spec, spec, limit: Number.MAX_SAFE_INTEGER, offset: 0 });

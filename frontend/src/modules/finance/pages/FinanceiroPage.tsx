@@ -35,6 +35,8 @@ import { formatMoneyInput, parseMoneyInput, reconcilePayloadFor, useFinanceActio
 import { useFinancialEntries } from "../entries/useFinancialEntries";
 import { useReconciliationPolicy } from "../entries/useReconciliationPolicy";
 import { BaixaAgrupadaModal } from "../settlement-batch/BaixaAgrupadaModal";
+import { usePaletteSource } from "../../../components/command-palette/sources";
+import { listFinancialTitlesFromApi } from "../titles/financial-titles.service";
 import { FinanceiroAtalhos, useFinanceCashBoard, type FinanceShortcutLink } from "../settlement-batch/FinanceiroAtalhos";
 import { SettlementsPage, settlementViewOf } from "../settlements/SettlementsPage";
 import { TitleHistory } from "../titles/TitleHistory";
@@ -80,9 +82,10 @@ export function FinanceiroPage() {
   const settlements = settlementViewOf(search);
   if (settlements) return <SettlementsPage view={settlements} />;
   const tab = new URLSearchParams(search).get("aba");
-  if (tab === "gastos-de-campo") return permissions.includes("expense_report:read")
-    ? <FieldExpensesPage />
-    : <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não inclui a consulta de gastos de campo." />;
+  if (tab === "gastos-de-campo") {
+    if (permissions.includes("expense_report:read")) return <FieldExpensesPage />;
+    return <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não inclui a consulta de gastos de campo." />;
+  }
   const screen = Object.entries(FINANCE_SUBSCREENS).find(([, entry]) => entry.tab === tab || (entry.tab === "extrato" && tab === "ext"));
   if (screen && !canOpenFinanceSubscreen(permissions, screen[0] as keyof typeof FINANCE_SUBSCREENS)) {
     const requiresEntries = screen[0] === "statement" || screen[0] === "reconciliation";
@@ -173,6 +176,28 @@ function FinanceiroTabs() {
   access.readReceivables = readReceivables;
   access.readPayables = readPayables;
   access.readTitles = readReceivables || readPayables;
+  const receivablesContext = receivables.context;
+  const payablesContext = payables.context;
+  const findTitles = useCallback(async (search: string) => {
+    const [income, expenses] = await Promise.all([
+      readReceivables ? listFinancialTitlesFromApi(receivablesContext, { direction: "receivable", search, limit: 4 }) : null,
+      readPayables ? listFinancialTitlesFromApi(payablesContext, { direction: "payable", search, limit: 4 }) : null,
+    ]);
+    return [...(income?.items ?? []), ...(expenses?.items ?? [])].map((title) => ({
+      id: title.id,
+      label: [title.document, title.partyName].filter(Boolean).join(" · ") || "Título",
+      open: () => navigate({ search: financeStateSearch({
+        tab: title.direction === "receivable" ? "rec" : "pag", accountId: null, target: `titulo:${title.id}`,
+      }) }, { state: { openTitleFromSearch: true } }),
+    }));
+  }, [navigate, payablesContext, readPayables, readReceivables, receivablesContext]);
+  usePaletteSource(!screenAccessLoading && access.readTitles && receivablesContext.tenantId ? findTitles : null);
+  const selectedTitleFromSearch = location.state?.openTitleFromSearch === true ? location.key : undefined;
+  const focusedTitleLoading = state.tab === "pag" ? payables.loading : receivables.loading;
+  useEffect(() => {
+    if (!selectedTitleFromSearch || !focusTitleId || focusedTitleLoading) return;
+    document.querySelector?.(`[data-row-key="${focusTitleId}"]`)?.scrollIntoView?.({ block: "center" });
+  }, [focusTitleId, focusedTitleLoading, selectedTitleFromSearch]);
   const batchAccess = {
     permissions,
     directionForbidden: {
@@ -316,6 +341,7 @@ function FinanceiroTabs() {
   const onState = (next: FinanceState) => navigate({ search: financeStateSearch(next) });
 
   async function unreconcile(entry: FinancialEntry) {
+    if (!access.reconcile || !policy.canUnreconcile) return;
     setEntryBusyId(entry.id);
     setEntryMessage(null);
     try {
@@ -431,7 +457,7 @@ function FinanceiroTabs() {
 
   const reconcileEntry = reconcileOp?.entry ?? null;
   const reconcileDone = reconcileOp?.done ?? null;
-  const reconcileForm = reconcileEntry ? (
+  const reconcileForm = access.reconcile && reconcileEntry ? (
     <ConciliarForm
       key={reconcileEntry.id}
       entry={reconcileEntry}
@@ -495,7 +521,9 @@ function FinanceiroTabs() {
     ...(PROJECTED_CASH_FLOW_PERMISSIONS.every((permission) => can(permission)) ? [{ to: "/finance?aba=projecao", label: "Fluxo projetado" }] : []),
     ...(canOpenFinanceSubscreen(permissions, "archive") ? [{ to: "/finance?aba=arquivo", label: "Financeiro antigo" }] : []),
   ];
-  const atalhos = <FinanceiroAtalhos inHeader board={cashBoard} onCash={openCash} links={shortcutLinks} onNewPayable={canCreatePayable && access.readAccounts ? () => setNewPayableOpen(true) : undefined} onBatch={canOpenSettlementBatch ? () => setBatchOpen(true) : undefined} />;
+  const showNewPayable = canCreatePayable && access.readAccounts;
+  const showShortcuts = showNewPayable || canOpenSettlementBatch || cashBoard.enabled || shortcutLinks.length > 0;
+  const atalhos = showShortcuts ? <FinanceiroAtalhos board={cashBoard} onCash={openCash} links={shortcutLinks} onNewPayable={showNewPayable ? () => setNewPayableOpen(true) : undefined} onBatch={canOpenSettlementBatch ? () => setBatchOpen(true) : undefined} /> : null;
   // B-LEG-M13-01 (01c) — o atalho do relatório só existe nas abas de títulos que o perfil lê.
   const reportTab = viewState.tab === "rec" && access.readReceivables ? ("rec" as const) : viewState.tab === "pag" && access.readPayables ? ("pag" as const) : null;
 
@@ -506,6 +534,7 @@ function FinanceiroTabs() {
     titleFilterActive,
     classificationPanel,
     state: viewState,
+    titleSearchSelection: selectedTitleFromSearch,
     onState,
     summary: summaryView.value,
     summaryAllowed,

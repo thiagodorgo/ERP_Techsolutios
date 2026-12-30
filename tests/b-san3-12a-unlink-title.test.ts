@@ -19,6 +19,7 @@ import {
 } from "../src/modules/cheques/index.js";
 import type { ChequeActorContext } from "../src/modules/cheques/cheque.types.js";
 import { buildAuditMetadata } from "../src/modules/core-saas/audit/audit-log.service.js";
+import { grantOrganizationScope } from "./helpers/organization-scope.js";
 
 // -----------------------------------------------------------------------------------------------
 // B-SAN3-12a — §4.3 do plano v3. TROCAR A VINCULAÇÃO do cheque ao título (dono, 24/10: "trocar a vinculacao do cheque
@@ -405,9 +406,11 @@ async function withApi(work: (api: Api) => Promise<void>): Promise<void> {
 }
 
 async function call(api: Api, tenant: { readonly id: string }, role: string, method: string, path: string, payload?: unknown) {
+  const userId = randomUUID();
+  await grantOrganizationScope(tenant.id, userId);
   const response = await fetch(`${api.baseUrl}${path}`, {
     method,
-    headers: { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": randomUUID(), "x-role": role },
+    headers: { "content-type": "application/json", "x-tenant-id": tenant.id, "x-user-id": userId, "x-role": role },
     body: payload === undefined ? undefined : JSON.stringify(payload),
   });
   const text = await response.text();

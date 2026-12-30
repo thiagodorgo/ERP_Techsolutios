@@ -925,6 +925,13 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "compras", class: "SEPARA", owner: null,
+    reach: ["purchase_orders:receive", "screen:fleet.purchase-orders"],
+    evidence: "tests/b-frota-compras-db.test.ts",
+  }, [
+    "POST /purchase-orders/:purchaseOrderId/receive",
+  ]),
+  ...area({
+    area: "compras", class: "SEPARA", owner: null,
     reach: [
       "purchase_orders:approve", "purchase_orders:create", "purchase_orders:read", "purchase_orders:update",
       "purchase_quotes:approve", "purchase_quotes:create", "purchase_quotes:read", "purchase_quotes:share",
@@ -1173,6 +1180,13 @@ export const YARD_AREAS: readonly YardArea[] = [
     evidence: "tests/n9-leilao-um-patio-db.test.ts",
   }, [
     "POST /auction-events/:eventId/lots/:lotId/withdraw",
+  ]),
+  ...area({
+    area: "patios-do-lancamento", class: "SEPARA", owner: null,
+    reach: ["financial_entries:create"],
+    evidence: "tests/b-seg-financeiro-patio-db.test.ts",
+  }, [
+    "GET /financial-accounts/:financialAccountId/posting-yards",
   ]),
   ...area({
     area: "financeiro", class: "FECHADA", owner: "B-SEG-FINANCEIRO-PATIO",

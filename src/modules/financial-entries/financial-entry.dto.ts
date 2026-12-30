@@ -93,6 +93,7 @@ export function toFinancialAccountBalanceDto(balance: FinancialAccountBalance) {
 export function toFinancialStatementDto(result: FinancialStatementResult) {
   return {
     consolidated: result.consolidated,
+    ...(result.snapshot === undefined ? {} : { snapshot: result.snapshot }),
     account: {
       id: result.account.id,
       name: result.account.name,

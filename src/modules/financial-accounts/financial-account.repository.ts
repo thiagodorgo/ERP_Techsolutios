@@ -31,7 +31,7 @@ export interface FinancialAccountRepository {
   update(input: UpdateFinancialAccountInput, check?: FinancialAccountWriteCheck): Promise<FinancialAccount | undefined>;
   softDelete(tenantId: string, financialAccountId: string, deletedBy?: string, check?: FinancialAccountWriteCheck): Promise<FinancialAccount | undefined>;
   /** B-J4 (f4) — substitui o conjunto N:N de pátios da conta; undefined = conta inexistente/inativa (→404). */
-  replaceLinkedYards(input: ReplaceAccountYardsInput): Promise<AccountYardsWriteResult | undefined>;
+  replaceLinkedYards(input: ReplaceAccountYardsInput, access?: Pick<FinancialYardAccess, "resolveScope">): Promise<AccountYardsWriteResult | undefined>;
   /** B-J4 (f4) — vínculos efetivos (N:N ∪ cadastro do pátio) por conta, numa consulta só, para a leitura. */
   linkedYardsByAccount(tenantId: string, accountIds: readonly string[]): Promise<ReadonlyMap<string, readonly string[]>>;
   reset?(): void;
@@ -202,14 +202,40 @@ export class InMemoryFinancialAccountRepository implements FinancialAccountRepos
     return removed;
   }
 
-  async replaceLinkedYards(input: ReplaceAccountYardsInput): Promise<AccountYardsWriteResult | undefined> {
+  async replaceLinkedYards(input: ReplaceAccountYardsInput, access?: Pick<FinancialYardAccess, "resolveScope">): Promise<AccountYardsWriteResult | undefined> {
     const account = this.findAccount(input.tenantId, input.financialAccountId);
     if (!account?.isActive) return undefined;
-    // Substituição atômica do conjunto (a memória é organização inteira: sem alcance, cadastro nem caixa).
-    const next = new Set(input.yardIds.map((yardId) => yardId.toLowerCase()));
+    const requested = new Set(input.yardIds.map((yardId) => yardId.toLowerCase()));
+    const registered = new Set<string>();
+    if (access) {
+      const yards = await memoryYards(input.tenantId);
+      if ([...requested].some((yardId) => !yards.some((yard) => yard.id === yardId))) throw yardNotFoundError();
+      for (const yard of yards) {
+        if (yard.financialAccountId === account.id) registered.add(yard.id);
+      }
+    }
+    const scope = await access?.resolveScope(input.actor);
+    if (!this.findAccount(input.tenantId, input.financialAccountId)?.isActive) return undefined;
+    if (scope && !scope.organizationWide && [...requested].some((yardId) => !scope.yardIds.has(yardId))) {
+      throw yardNotFoundError();
+    }
+    const current = this.yardLinks.get(account.id) ?? new Set<string>();
+    const organizationWide = scope === undefined || scope.organizationWide;
+    if (scope && !organizationWide && ![...current, ...registered].some((yardId) => scope.yardIds.has(yardId))) {
+      return undefined;
+    }
+    const retained = scope && !organizationWide ? [...current].filter((yardId) => !scope.yardIds.has(yardId)) : [];
+    const next = new Set([...retained, ...requested]);
+    for (const yardId of current) {
+      if (!next.has(yardId) && registered.has(yardId)) throw yardReceivingAccountError();
+    }
     this.yardLinks.set(account.id, next);
-    const linked = [...next].sort();
-    return { linkedYardIds: linked, effectiveYardIds: linked, organizationWide: true, scopeYardIds: [] };
+    return {
+      linkedYardIds: [...next].sort(),
+      effectiveYardIds: [...new Set([...next, ...registered])].sort(),
+      organizationWide,
+      scopeYardIds: scope && !organizationWide ? [...scope.yardIds] : [],
+    };
   }
 
   hasLinkedYard(tenantId: string, accountId: string, yardId: string): boolean {
@@ -218,10 +244,12 @@ export class InMemoryFinancialAccountRepository implements FinancialAccountRepos
 
   async linkedYardsByAccount(tenantId: string, accountIds: readonly string[]): Promise<ReadonlyMap<string, readonly string[]>> {
     const result = new Map<string, readonly string[]>();
+    const yards = await memoryYards(tenantId);
     for (const accountId of accountIds) {
       const account = this.findAccount(tenantId, accountId);
       if (!account) continue;
-      result.set(accountId, [...(this.yardLinks.get(accountId) ?? [])].sort());
+      const registered = yards.filter((yard) => yard.financialAccountId === accountId).map((yard) => yard.id);
+      result.set(accountId, [...new Set([...(this.yardLinks.get(accountId) ?? []), ...registered])].sort());
     }
     return result;
   }
@@ -249,6 +277,11 @@ export class InMemoryFinancialAccountRepository implements FinancialAccountRepos
       (left, right) => right.createdAt.getTime() - left.createdAt.getTime() || (left.id < right.id ? 1 : left.id > right.id ? -1 : 0),
     );
   }
+}
+
+async function memoryYards(tenantId: string) {
+  const { getMemoryYardRepositoryForTests } = await import("../yard/yard.service.js");
+  return (await getMemoryYardRepositoryForTests().listYards({ tenantId, limit: Number.MAX_SAFE_INTEGER, offset: 0 })).items;
 }
 
 // B-LEG-M04-01 — busca textual de contas (nome/banco/número/documento), espelho do OR insensitive do Prisma.

@@ -115,7 +115,7 @@ test("C: idade das pendências com 4 colunas clicáveis e contagem do servidor",
   assert.equal((grid.match(/class="ui-column-bars__column"/g) ?? []).length, 4);
   for (const text of ["5 lançamentos a conciliar há até 2 dias", "2 lançamentos a conciliar há 3 a 7 dias", "6 lançamentos a conciliar há 8 a 15 dias", "1 lançamentos a conciliar há mais de 15"]) assert.match(grid, new RegExp(text));
   assert.match(grid, /Quanto mais à direita, mais antigo/);
-  assert.match(source(), /onSelect=\{\(target\) => go\(\{ tab: "conc", target \}\)\}/);
+  assert.match(readFileSync(new URL("../src/modules/finance/pages/views/FinanceiroSummaryPanels.tsx", import.meta.url), "utf8"), /onSelect=\{\(target\) => go\(\{ tab: "conc", target \}\)\}/);
 });
 
 test("C: idade indisponível é declarada; faixa isolada ausente vira —, nunca zero", () => {
@@ -136,7 +136,7 @@ test("C: painel com 4 passos, contagens, busca e contador", () => {
   assert.match(toolbar, /2 · Conciliar<span class="financeiro-bc__tab-count">14</);
   assert.match(toolbar, /3 · Ressalvas<span class="financeiro-bc__tab-count">3</);
   assert.match(toolbar, /Extrato completo/);
-  assert.match(toolbar, /class="pat-os-search"/);
+  assert.doesNotMatch(toolbar, /class="pat-os-search"/);
   assert.match(toolbar, /pat-os-count">1 título</);
 });
 

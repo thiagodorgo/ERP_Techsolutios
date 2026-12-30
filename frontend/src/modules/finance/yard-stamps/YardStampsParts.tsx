@@ -5,6 +5,7 @@ import type { DenseColumn } from "../../../components/dense-list/types";
 import { TablePager } from "../../../components/patterns";
 import { StatePanel, StatePanelAction } from "../../../components/patterns/StatePanel";
 import { formatMoney } from "../cheques/cheque-cash-impact";
+import { formatMoney as formatDecimalMoney } from "../../../lib/format-money";
 import { recordKey } from "./yard-stamps.service";
 import type { StampAmounts, StampBatchItem, StampFamily, StampItemStatus, StampOrigin, StampRecord, StampRecordRef, StampRecordType, UndoKeptReason } from "./yard-stamps.types";
 
@@ -188,7 +189,7 @@ export function PagedList<T>({
 /** A soma por tipo do lote, com indicação dos registros sem valor disponível. */
 export function AmountsByType({ amounts }: { readonly amounts: StampAmounts | null }) {
   if (!amounts) return null;
-  const rows = (["title", "entry", "cheque"] as const).filter((type) => amounts[type].count > 0 || amounts[type].amount !== 0 || amounts[type].unavailable > 0);
+  const rows = (["title", "entry", "cheque"] as const).filter((type) => amounts[type].count > 0 || Number(amounts[type].amount ?? 0) !== 0 || amounts[type].unavailable > 0);
   if (rows.length === 0) return null;
   return (
     <ul className="sem-patio__linked" aria-label="Valores por tipo">
@@ -196,7 +197,7 @@ export function AmountsByType({ amounts }: { readonly amounts: StampAmounts | nu
         <li key={type}>
           <b>{TYPE_LABELS[type].many}</b>
           {amounts[type].unavailable > 0 ? <em>{plural(amounts[type].unavailable, "sem valor disponível", "sem valor disponível")}</em> : null}
-          <span className="sem-patio__money">{formatMoney(amounts[type].amount)}</span>
+          <span className="sem-patio__money">{formatDecimalMoney(amounts[type].amount)}</span>
         </li>
       ))}
     </ul>

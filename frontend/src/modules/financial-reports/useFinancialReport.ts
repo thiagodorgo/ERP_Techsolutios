@@ -10,12 +10,13 @@ import { collectReportPages, PRINT_MAX_ROWS, saveReportFile } from "../process-r
 import type { ReportActionState } from "../process-reports/process-reports.types";
 import { buildFinancialSheet, formatReportMoney, type FinancialPrintFilters, type FinancialSheet } from "./financial-report.print";
 import {
-  buildFinancialPath, downloadFinancial, fetchFinancialReport, fetchFinancialScopes, financialReportTotal, isPaidView, NO_FINANCIAL_SCOPES, VIEWS,
+  buildFinancialPath, downloadFinancial, FINANCIAL_REPORT_CURRENCY, fetchFinancialReport, fetchFinancialScopes, financialReportTotal, isPaidView, NO_FINANCIAL_SCOPES, VIEWS,
   type FinancialFilters, type FinancialReport, type FinancialScopes, type FinancialView, type ScopeOption,
 } from "./financial-reports.service";
 
 export type FinancialStatus = "loading" | "ready" | "empty" | "error" | "forbidden";
-export type ViewSummary = { readonly total: number; readonly amount: string; readonly pageOnly: boolean };
+/** `amounts`: um valor por moeda, prontos para mostrar. */
+export type ViewSummary = { readonly total: number; readonly amounts: readonly string[]; readonly pageOnly: boolean };
 export type FinancialOptions = FinancialScopes & {
   readonly accounts: readonly ScopeOption[];
   readonly documentTypes: readonly ScopeOption[];
@@ -44,9 +45,10 @@ async function collectForPrint(filters: FinancialFilters, context: Parameters<ty
     const page = await fetchFinancialReport({ ...filters, offset, limit }, context);
     first ??= page;
     if (page.total > PRINT_MAX_ROWS) throw new Error(TOO_LONG);
-    if (financialReportTotal(page, filters.view) === null) throw new Error(MISSING_TOTAL);
+    if (!page.totalsByCurrency?.length && financialReportTotal(page, filters.view) === null) throw new Error(MISSING_TOTAL);
     if (page.total !== first.total || page.totalAmount !== first.totalAmount
-      || page.totalPaidAmount !== first.totalPaidAmount || page.pendingReviewCount !== first.pendingReviewCount) throw new Error(CHANGED);
+      || page.totalPaidAmount !== first.totalPaidAmount || page.pendingReviewCount !== first.pendingReviewCount
+      || JSON.stringify(page.totalsByCurrency) !== JSON.stringify(first.totalsByCurrency)) throw new Error(CHANGED);
     return page;
   });
   const report = first as FinancialReport | null;
@@ -67,8 +69,9 @@ function printFilters(filters: FinancialFilters, options: FinancialOptions, part
     account: name(options.accounts, filters.accountId), from: filters.from, to: filters.to, basis: filters.basis, others,
   };
 }
-/** A folha já tem todas as linhas e usa a moeda dos títulos que ela imprime. */
+/** A moeda vem do servidor. Resposta sem ela: a folha já tem todas as linhas e usa a moeda dos títulos que ela imprime. */
 function guaranteedCurrency(report: FinancialReport): string | null {
+  if (report.currency !== undefined) return report.currency;
   const currencies = new Set(report.items.map((row) => row.currency));
   return currencies.size === 1 ? [...currencies][0] : null;
 }
@@ -78,17 +81,23 @@ export function filtersForView(filters: FinancialFilters, view: FinancialView): 
 }
 
 function summaryOf(view: FinancialView, report: FinancialReport): ViewSummary {
-  const amount = financialReportTotal(report, view);
-  if (amount !== null) return { total: report.total, amount, pageOnly: false };
-
   const paid = isPaidView(view);
+  if (report.totalsByCurrency?.length) {
+    return {
+      total: report.total, pageOnly: false,
+      amounts: report.totalsByCurrency.map((group) => formatReportMoney(paid ? group.totalPaidAmount : group.totalAmount, group.currency)),
+    };
+  }
+  const amount = financialReportTotal(report, view);
+  if (amount !== null) return { total: report.total, amounts: [formatReportMoney(amount, FINANCIAL_REPORT_CURRENCY)], pageOnly: false };
+
   const cents = report.items.reduce((sum, row) => {
     const value = paid ? row.paidAmount : row.amount;
     return sum + (value === null ? 0n : BigInt(value.replace(".", "")));
   }, 0n);
   const absolute = cents < 0n ? -cents : cents;
   const fraction = String(absolute % 100n).padStart(2, "0");
-  return { total: report.total, amount: `${cents < 0n ? "-" : ""}${absolute / 100n}.${fraction}`, pageOnly: true };
+  return { total: report.total, amounts: [formatReportMoney(`${cents < 0n ? "-" : ""}${absolute / 100n}.${fraction}`, FINANCIAL_REPORT_CURRENCY)], pageOnly: true };
 }
 
 /**
@@ -124,7 +133,7 @@ export function useFinancialReport(filters: FinancialFilters, online: boolean) {
       const others = VIEWS.filter((view) => view.id !== filters.view).map(async (view) => {
         const firstPage = { ...filtersForView(filters, view.id), offset: 0 };
         const sample = await fetchFinancialReport({ ...firstPage, limit: 1 }, context);
-        const report = financialReportTotal(sample, view.id) === null && sample.total > sample.items.length
+        const report = !sample.totalsByCurrency?.length && financialReportTotal(sample, view.id) === null && sample.total > sample.items.length
           ? await fetchFinancialReport(firstPage, context)
           : sample;
         return [view.id, summaryOf(view.id, report)] as const;

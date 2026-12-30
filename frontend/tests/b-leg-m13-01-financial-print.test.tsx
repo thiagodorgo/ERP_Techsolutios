@@ -699,3 +699,23 @@ test("falha ao consultar os tipos aparece, com tentar de novo", async () => {
   assert.doesNotMatch(plain(view.root), /Não foi possível carregar os tipos/);
   await view.close();
 });
+
+test("folha financeira apresenta cada moeda e conserva o centavo do total", () => {
+  const mixed = {
+    ...report,
+    currency: null,
+    total: 2,
+    totalAmount: null,
+    totalPaidAmount: null,
+    items: [row, { ...row, id: "t-2", amount: "15.02", currency: "USD" }],
+    totalsByCurrency: [
+      { currency: "BRL", totalAmount: "90071992547410.91", totalPaidAmount: "0.00" },
+      { currency: "USD", totalAmount: "15.02", totalPaidAmount: "0.00" },
+    ],
+  };
+  const sheet = buildFinancialSheet({
+    view: "receivable_open", report: mixed, filters: { basis: "due", others: [] },
+    organizationName: "Organização de teste", now: new Date(), money: formatMoney, totalCurrency: null,
+  });
+  assert.equal(nbsp(sheet.total), "R$ 90.071.992.547.410,91 · US$ 15,02");
+});

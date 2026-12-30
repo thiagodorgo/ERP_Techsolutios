@@ -30,6 +30,17 @@ import type {
 
 export const ENTRIES_PAGE_LIMIT = 100;
 
+export async function listPostingYards(context: FinanceApiContext, accountId: string) {
+  const response = await apiRequest<{ data: { id: string; name: string }[] }>(
+    `/financial-accounts/${encodeURIComponent(accountId)}/posting-yards`, context,
+  );
+  if (!Array.isArray(response.data) || !response.data.every((yard) =>
+    typeof yard?.id === "string" && typeof yard.name === "string")) {
+    throw new Error("invalid_posting_yards_response");
+  }
+  return response.data;
+}
+
 function filterQuery(filters: FinancialEntriesFilters, params: URLSearchParams): void {
   if (filters.accountId) params.set("account_id", filters.accountId);
   if (filters.direction) params.set("direction", filters.direction);

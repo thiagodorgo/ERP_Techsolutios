@@ -93,6 +93,7 @@ export type FinancialTitlesFilters = {
   readonly direction: FinancialTitleDirection;
   readonly status?: FinancialTitleStatus;
   readonly partyType?: FinancialTitlePartyType;
+  readonly search?: string;
   readonly overdue?: boolean;
   // B-LEG-M12-08bc — filtros de classificação, sempre aplicados no servidor.
   readonly costCenterId?: string;
@@ -114,6 +115,7 @@ export type BaixaPaymentMethod = "pix" | "transfer" | "boleto" | "cash" | "card"
 
 export type PayFinancialTitlePayload = {
   readonly account_id: string;
+  readonly yard_id?: string;
   readonly amount: number;
   readonly payment_method: BaixaPaymentMethod;
   readonly occurred_at: string;

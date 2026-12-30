@@ -1,11 +1,11 @@
-import { ArrowDownRight, ArrowUpRight, ExternalLink, ListChecks, Plus, Printer, Receipt, Scale } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, ExternalLink, ListChecks, Plus, Printer, Receipt, Scale, SlidersHorizontal } from "lucide-react";
 import { ApiError } from "../../../services/api/client";
 import { useCallback, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { DenseTable } from "../../../components/dense-list";
 import type { DenseColumn } from "../../../components/dense-list/types";
-import { DetailProp, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, TablePager } from "../../../components/patterns";
+import { DetailProp, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../../components/patterns";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { saoPauloDay } from "../../../lib/sao-paulo-day";
 import { useAuth } from "../../../providers/AuthProvider";
@@ -79,16 +79,25 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
   const history = useFinancialCategories({ enabled: can("financial_entries:create") && can("financial_categories:read") });
   const [periods] = useState(() => settlementPeriods());
   const [filters, setFilters] = useState<StatementFilters>(() => ({ from: periods[2].from, to: periods[2].to }));
-  const [page, setPage] = useState({ size: 20, offset: 0 });
+  const [page, setPage] = useState<{ size: number; offset: number; snapshot?: string }>({ size: 20, offset: 0 });
   const [open, setOpen] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [printing, setPrinting] = useState<"idle" | "loading" | "failed" | "changed" | "limit">("idle");
   const [document, setDocument] = useState<StatementDocument | null>(null);
 
   const problem = periodProblem({ from: filters.from ?? "", to: filters.to ?? "" });
   const enabled = accountId !== null && problem === null;
   const period = { from: filters.from, to: filters.to };
-  const list = useServerRead(JSON.stringify([filters, page]), () => getAccountStatement(context, accountId!, filters, { limit: page.size, offset: page.offset }), enabled);
+  const list = useServerRead(JSON.stringify([filters, page]), async () => {
+    try {
+      return await getAccountStatement(context, accountId!, filters, { limit: page.size, offset: page.offset, snapshot: page.snapshot });
+    } catch (error) {
+      if (error instanceof ApiError && error.reason === "statement_snapshot_changed") return "changed" as const;
+      throw error;
+    }
+  }, enabled);
+  const visibleStatement = list.data === "changed" ? null : list.data;
   // Os indicadores são do período inteiro: não mudam quando a lista é filtrada por eles.
   const totals = useServerRead(
     JSON.stringify(period),
@@ -101,7 +110,7 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
     },
     enabled,
   );
-  const pastEnd = useLastPage(page, list.data?.total, setPage);
+  const pastEnd = useLastPage(page, visibleStatement?.total, setPage);
   const refreshAll = async () => {
     await Promise.all([list.refresh(), totals.refresh()]);
   };
@@ -112,7 +121,7 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
 
   const filter = (next: StatementFilters) => {
     setFilters((current) => ({ ...current, ...next }));
-    setPage((current) => ({ ...current, offset: 0 }));
+    setPage((current) => ({ size: current.size, offset: 0 }));
     setOpen(null);
     setPrinting("idle");
   };
@@ -145,7 +154,7 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
     }
   }
 
-  const data = enabled ? list.data : null;
+  const data = enabled ? visibleStatement : null;
   const summary = totals.data?.all ?? null;
   const waiting = totals.status === "loading" ? "…" : "Indisponível";
   const partial = summary?.consolidated === false;
@@ -155,19 +164,19 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
   const pending = totals.data ? totals.data.pending.toLocaleString("pt-BR") : waiting;
 
   const columns: readonly DenseColumn<StatementRow>[] = [
-    { key: "day", header: "DATA", width: "12%", tabular: true, render: ({ entry }) => day(entry.occurredAt) },
-    { key: "text", header: "LANÇAMENTO", render: ({ entry }) => <b>{entryText(entry)}</b> },
-    { key: "method", header: "MEIO", width: "14%", render: ({ entry }) => paymentMethodLabel(entry.paymentMethod) },
-    { key: "status", header: "CONCILIAÇÃO", width: "17%", render: ({ entry }) => reconciliationPill(entry) },
+    { key: "day", header: "Data", width: "12%", tabular: true, render: ({ entry }) => day(entry.occurredAt) },
+    { key: "text", header: "Lançamento", render: ({ entry }) => entryText(entry) },
+    { key: "method", header: "Meio", width: "14%", render: ({ entry }) => paymentMethodLabel(entry.paymentMethod) },
+    { key: "status", header: "Conciliação", width: "17%", render: ({ entry }) => reconciliationPill(entry) },
     {
       key: "amount",
-      header: "VALOR",
+      header: "Valor",
       width: "15%",
       align: "right",
       tabular: true,
       render: ({ entry }) => <span className={entry.direction === "in" ? "financeiro-bc__in" : "financeiro-bc__out"}>{`${entry.direction === "in" ? "+" : "−"} ${formatBRL(entry.amount)}`}</span>,
     },
-    { key: "balance", header: "SALDO", width: "15%", align: "right", tabular: true, render: ({ balanceAfter }) => <b>{balanceAfter === null ? "—" : formatBRL(balanceAfter)}</b> },
+    { key: "balance", header: "Saldo", width: "15%", align: "right", tabular: true, render: ({ balanceAfter }) => <b>{balanceAfter === null ? "—" : formatBRL(balanceAfter)}</b> },
   ];
 
   return (
@@ -179,6 +188,12 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
         actions={
           <>
             <AccountsLink />
+            {accountId ? (
+              <button type="button" className="pat-btn" aria-expanded={filtersOpen} aria-controls="account-statement-filters" onClick={() => setFiltersOpen((value) => !value)}>
+                <SlidersHorizontal size={15} aria-hidden="true" />
+                Filtrar
+              </button>
+            ) : null}
             {accountId ? (
               <button type="button" className="pat-btn" disabled={printing === "loading" || !data || data.total === 0} onClick={() => void print()}>
                 <Printer size={15} aria-hidden="true" />
@@ -206,7 +221,7 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
       {data && !data.account.active ? <div className="pat-banner pat-banner--info">Conta desativada: o extrato continua aqui, só para consulta.</div> : null}
       {partial ? <div className="pat-banner pat-banner--info">Esta conta também é usada por pátios fora do seu acesso. Você vê os lançamentos dos seus pátios, sem os saldos.</div> : null}
       {accountId ? (
-        <div className="pat-kpi-row pat-kpi-row--4" aria-busy={totals.status === "loading" ? true : undefined}>
+        <div className="pat-kpi-row pat-kpi-row--4 account-statement__indicators" aria-busy={totals.status === "loading" ? true : undefined}>
           <KpiStatCard
             icon={Scale}
             iconColor="var(--color-status-info)"
@@ -267,21 +282,25 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
               </option>
             ))}
           </select>
-          <PeriodFields value={{ from: filters.from ?? "", to: filters.to ?? "" }} onChange={(value) => filter({ from: value.from || undefined, to: value.to || undefined })} hint="Pela data do lançamento." />
         </div>
-        <div className="financeiro-bc__blocks" role="group" aria-label="Período — clique para escolher">
-          {periods.map((item) => (
-            <button key={item.key} type="button" className="financeiro-bc__block" aria-pressed={named?.key === item.key} onClick={() => filter({ from: item.from, to: item.to })}>
-              {item.label}
-            </button>
-          ))}
-        </div>
-        <div className="financeiro-bc__blocks" role="group" aria-label="Meio de pagamento — clique para filtrar">
-          {SETTLEMENT_METHODS.map((method) => (
-            <button key={method} type="button" className="financeiro-bc__block" aria-pressed={filters.paymentMethod === method} onClick={() => filter({ paymentMethod: filters.paymentMethod === method ? undefined : method })}>
-              {paymentMethodLabel(method)}
-            </button>
-          ))}
+        <div id="account-statement-filters" hidden={!filtersOpen}>
+          <div className="financeiro-bc__toolbar">
+            <PeriodFields value={{ from: filters.from ?? "", to: filters.to ?? "" }} onChange={(value) => filter({ from: value.from || undefined, to: value.to || undefined })} hint="Pela data do lançamento." />
+          </div>
+          <div className="financeiro-bc__blocks" role="group" aria-label="Período — clique para escolher">
+            {periods.map((item) => (
+              <button key={item.key} type="button" className="financeiro-bc__block" aria-pressed={named?.key === item.key} onClick={() => filter({ from: item.from, to: item.to })}>
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <div className="financeiro-bc__blocks" role="group" aria-label="Meio de pagamento — clique para filtrar">
+            {SETTLEMENT_METHODS.map((method) => (
+              <button key={method} type="button" className="financeiro-bc__block" aria-pressed={filters.paymentMethod === method} onClick={() => filter({ paymentMethod: filters.paymentMethod === method ? undefined : method })}>
+                {paymentMethodLabel(method)}
+              </button>
+            ))}
+          </div>
         </div>
         {chips.length > 0 ? <FilterChips items={chips} /> : null}
         {!accountId ? (
@@ -292,13 +311,20 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
           </p>
         ) : list.status === "loading" || pastEnd ? (
           <LoadingRows />
+        ) : list.data === "changed" ? (
+          <StatePanel tone="error" embedded title="O extrato mudou" detail="Volte à primeira página para ver os lançamentos atualizados."
+            actions={<StatePanelAction label="Voltar à primeira página" onClick={() => {
+              setOpen(null);
+              setPage(({ size }) => ({ size, offset: 0 }));
+            }} />}
+          />
         ) : list.status === "error" || !data ? (
           <LoadFailed what="o extrato" onRetry={() => void refreshAll()} />
         ) : data.rows.length === 0 ? (
           <EmptyRows>{chips.length > 0 ? "Nenhum lançamento para este filtro." : "Nenhum lançamento nesta conta ainda."}</EmptyRows>
         ) : (
           <>
-            <div className="sem-patio__scroll">
+            <div className="sem-patio__scroll account-statement__scroll">
               <DenseTable
                 columns={columns}
                 rows={data.rows}
@@ -324,7 +350,7 @@ function StatementContent({ accountId, accounts }: { readonly accountId: string 
               }}
               onNext={() => {
                 setOpen(null);
-                setPage((current) => ({ ...current, offset: current.offset + current.size }));
+                setPage((current) => ({ ...current, offset: current.offset + current.size, snapshot: data.snapshot }));
               }}
               canPrev={page.offset > 0}
               canNext={page.offset + data.rows.length < data.total}

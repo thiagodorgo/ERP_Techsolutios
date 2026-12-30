@@ -1,3 +1,5 @@
+import { adaptFinancialAccountsResponse } from "../src/modules/finance/accounts/financial-accounts.adapter";
+import { hasFinanceTitleScreen } from "../src/modules/finance/screen-access";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -115,11 +117,11 @@ function contractScreenReasons(): Set<string> {
   return out;
 }
 
-test("F4: a lista do código é IGUAL, como conjunto, à lista da tela de API_CONTRACTS.md — e tem 36", () => {
+test("F4: a lista do código é IGUAL, como conjunto, à lista da tela de API_CONTRACTS.md — e tem 38", () => {
   const fromContract = contractScreenReasons();
   const fromCode = new Set<string>(FINANCE_UI_ERROR_REASONS);
-  assert.equal(FINANCE_UI_ERROR_REASONS.length, 36);
-  assert.equal(fromCode.size, 36, "sem repetição");
+  assert.equal(FINANCE_UI_ERROR_REASONS.length, 38);
+  assert.equal(fromCode.size, 38, "sem repetição");
   assert.deepEqual([...fromCode].filter((r) => !fromContract.has(r)).sort(), [], "razão no código que o contrato não lista");
   assert.deepEqual([...fromContract].filter((r) => !fromCode.has(r)).sort(), [], "razão do contrato sem mensagem na tela");
 });
@@ -129,7 +131,7 @@ test("F4: cada razão tem mensagem PT-BR distinta; desconhecida → genérica ho
   const messages = FINANCE_UI_ERROR_REASONS.map((reason) =>
     financeErrorMessage(new ApiError(reason === "not_found" ? 404 : reason === "forbidden" ? 403 : 422, "x", "C", reason === "not_found" || reason === "forbidden" ? undefined : reason)),
   );
-  assert.equal(new Set(messages).size, 36, "mensagens distintas");
+  assert.equal(new Set(messages).size, 38, "mensagens distintas");
   for (const message of messages) assert.notEqual(message, generic);
   assert.match(generic, /Não foi possível concluir/);
   for (const message of [...messages, generic]) assert.doesNotMatch(message, /tenant|role|reconciled|\/api\//i);
@@ -159,4 +161,31 @@ test("F4: `invalid_amount` é 400 e tem mensagem própria; 404 e 403 sem razão 
   assert.equal(financeErrorReason(new ApiError(403, "x", "C", "unreconcile_forbidden")), "unreconcile_forbidden");
   assert.equal(financeErrorReason(new TypeError("Failed to fetch")), null);
   assert.match(financeErrorMessage(new TypeError("Failed to fetch")), /conexão/i, "falha de rede tem frase própria");
+});
+
+test("P-TELA-NEGADA-FECHA-O-OUTRO-LADO: o menu efetivo esconde somente o lado negado", () => {
+  for (const role of ["finance", "legacy_finance"] as const) {
+    const permissions = ["financial_titles:read", "screen:finance.payables"];
+    assert.equal(hasFinanceTitleScreen(permissions, [role], "payable"), true);
+    assert.equal(hasFinanceTitleScreen(permissions, [role], "receivable"), false);
+  }
+});
+
+test("P-FIN-CONTA-DE-VARIOS-PATIOS: a conta mantém os pátios que a API permite escolher", () => {
+  const [account] = adaptFinancialAccountsResponse({
+    items: [{ id: "account-test", name: "Conta de teste", kind: "bank", yardIds: ["yard-a", "yard-b"], hasMoreYards: true }],
+  }, "api").items;
+  assert.deepEqual(account?.yardIds, ["yard-a", "yard-b"]);
+  assert.equal(account?.hasMoreYards, true);
+});
+
+test("agregado de várias moedas não preenche um gráfico de moeda única", () => {
+  const result = adaptEntriesAggregate({ data: {
+    groupBy: "day", currency: null, timezone: "America/Sao_Paulo",
+    items: [
+      { bucket: "2026-12-01", currency: "BRL", count: 1, inflow: 12, outflow: 0, net: 12 },
+      { bucket: "2026-12-01", currency: "USD", count: 1, inflow: 5, outflow: 0, net: 5 },
+    ],
+  } });
+  assert.equal(result, null);
 });

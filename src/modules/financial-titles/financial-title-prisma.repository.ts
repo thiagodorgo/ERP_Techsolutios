@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import type { PrismaClient } from "@prisma/client";
 
-import { BUSINESS_TIMEZONE, deriveBusinessDate, parseBusinessDate } from "../../config/business-time.js";
+import { BUSINESS_TIMEZONE, deriveBusinessDate, endOfBusinessDay, parseBusinessDate } from "../../config/business-time.js";
 import { acquirePeriodLockShared } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
 import type {
@@ -99,9 +99,7 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
   async list(input: ListFinancialTitleInput): Promise<ListFinancialTitleResult> {
     // B-LEG-M04-03a (§5.1) — COM vista, a lista é SQL cru: a ordem é o vencimento CIVIL (R9) e o total
     // sai do MESMO predicado, contado antes do LIMIT. SEM vista, o caminho de hoje fica intocado.
-    if (input.view !== undefined) {
-      return this.listView(input);
-    }
+    if (input.view !== undefined || input.search !== undefined) return this.listFiltered(input);
     const where = buildWhere(input);
     const [items, total] = await Promise.all([
       this.client.financialTitle.findMany({ where, orderBy: [{ created_at: "desc" }, { id: "desc" }], take: input.limit, skip: input.offset }),
@@ -112,18 +110,24 @@ export class PrismaFinancialTitleRepository implements FinancialTitleRepository,
 
   // B-LEG-M04-03a (§5.1, R8, R9) — a página da vista e o total do recorte, numa consulta só
   // (COUNT(*) OVER () roda depois do WHERE e antes do LIMIT, então a paginação não muda o total).
-  private async listView(input: ListFinancialTitleInput): Promise<ListFinancialTitleResult> {
+  private async listFiltered(input: ListFinancialTitleInput): Promise<ListFinancialTitleResult> {
     const filters = [Prisma.sql`tenant_id = ${input.tenantId}::uuid`, ...buildViewFilters(input)];
+    const order = input.view === undefined ? Prisma.sql`created_at DESC, id DESC` : Prisma.sql`${DUE_CIVIL_DATE} ASC, id DESC`;
     const rows = await this.client.$queryRaw<Array<TitleRecord & { row_total: number }>>`
       SELECT financial_titles.*, COUNT(*) OVER ()::int AS row_total
         FROM financial_titles
        WHERE ${Prisma.join(filters, " AND ")}
-       ORDER BY ${DUE_CIVIL_DATE} ASC, id DESC
+       ORDER BY ${order}
        LIMIT ${input.limit} OFFSET ${input.offset}
     `;
+    const total = rows[0]?.row_total ?? (input.view === undefined && input.offset > 0
+      ? (await this.client.$queryRaw<Array<{ total: number }>>`
+          SELECT COUNT(*)::int AS total FROM financial_titles WHERE ${Prisma.join(filters, " AND ")}
+        `)[0]?.total ?? 0
+      : 0);
     return {
       items: rows.map((row) => mapRecord(row)),
-      total: rows[0]?.row_total ?? 0,
+      total,
       limit: input.limit,
       offset: input.offset,
     };
@@ -521,7 +525,7 @@ export const DUE_CIVIL_DATE = Prisma.sql`(CASE WHEN (due_date AT TIME ZONE 'UTC'
 // B-LEG-M04-03a (§5.1) — busca NORMALIZADA (sem acento, sem maiúsculas). O banco não tem a extensão
 // `unaccent` e a fatia não cria migração, então a normalização é um `translate` com o MESMO mapa de
 // acentos dos dois lados (as constantes vêm dos validadores — uma verdade só).
-function normalizedColumn(column: "party_name" | "document"): Prisma.Sql {
+function normalizedColumn(column: "party_name" | "document" | "description"): Prisma.Sql {
   return Prisma.sql`translate(lower(btrim(coalesce(${Prisma.raw(column)}, ''))), ${SEARCH_ACCENTED_CHARACTERS}, ${SEARCH_PLAIN_CHARACTERS})`;
 }
 
@@ -558,10 +562,14 @@ function buildViewFilters(input: ListFinancialTitleInput): Prisma.Sql[] {
   if (input.partyName !== undefined) filters.push(Prisma.sql`${normalizedColumn("party_name")} LIKE ${likePattern(input.partyName)}`);
   // O documento do título continua pesquisável com ou sem acesso a nomes.
   if (input.search !== undefined) {
-    const documentMatch = Prisma.sql`${normalizedColumn("document")} LIKE ${likePattern(input.search)}`;
-    filters.push(input.searchDocumentOnly
-      ? documentMatch
-      : Prisma.sql`(${normalizedColumn("party_name")} LIKE ${likePattern(input.search)} OR ${documentMatch})`);
+    const pattern = likePattern(input.search);
+    const documentMatch = Prisma.sql`${normalizedColumn("document")} LIKE ${pattern}`;
+    const matches = input.searchDocumentOnly ? [documentMatch]
+      : [documentMatch, Prisma.sql`${normalizedColumn("party_name")} LIKE ${pattern}`];
+    if (!input.searchDocumentOnly && input.view === undefined) {
+      matches.push(Prisma.sql`${normalizedColumn("description")} LIKE ${pattern}`);
+    }
+    filters.push(Prisma.sql`(${Prisma.join(matches, " OR ")})`);
   }
   // B-LEG-M04-03a (R9) — o período da vista é a DATA CIVIL do vencimento, inclusivo nos dois limites.
   if (input.dueCivilFrom !== undefined) filters.push(Prisma.sql`${DUE_CIVIL_DATE} >= ${input.dueCivilFrom}`);
@@ -604,6 +612,18 @@ function buildWhere(input: ListFinancialTitleInput): Prisma.FinancialTitleWhereI
   if (input.documentTypeId !== undefined) and.push({ document_type_id: input.documentTypeId });
   if (input.dueFrom !== undefined) and.push({ due_date: { gte: input.dueFrom } });
   if (input.dueTo !== undefined) and.push({ due_date: { lte: input.dueTo } });
+  // Como em civilDueDate, a meia-noite UTC de um vencimento antigo pertence ao dia gravado.
+  if (input.dueCivilFrom !== undefined) {
+    const utcMidnight = new Date(input.dueCivilFrom);
+    const businessMidnight = parseBusinessDate(input.dueCivilFrom);
+    and.push({ OR: [{ due_date: utcMidnight }, { due_date: { gte: businessMidnight } }] });
+  }
+  if (input.dueCivilTo !== undefined) {
+    const nextUtcMidnight = new Date(input.dueCivilTo);
+    nextUtcMidnight.setUTCDate(nextUtcMidnight.getUTCDate() + 1);
+    const businessEnd = endOfBusinessDay(parseBusinessDate(input.dueCivilTo));
+    and.push({ due_date: { lte: businessEnd, not: nextUtcMidnight } });
+  }
   // B-LEG-M04-03a (R9) — overdue DERIVADO pela data CIVIL do vencimento: vencido = civil(due_date) antes
   // de hoje no fuso do negócio, com status não-final. Espelha isTitleOverdue (InMemory). Em filtro de
   // instante: `due < Y` (meia-noite BR de hoje) E `due <> X` (meia-noite UTC de hoje) — X é o único

@@ -34,6 +34,9 @@ import { InMemoryFinancialSummaryRepository } from "../src/modules/financial-sum
 import { getMemoryFinancialEntryRepositoryForTests } from "../src/modules/financial-entries/financial-entry.service.js";
 import { accountReachFromYards } from "../src/modules/financial-entries/financial-yard-scope.js";
 
+import { createDefaultFinancialSummaryService } from "../src/modules/financial-summary/financial-summary.service.js";
+import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
+
 const NOW = new Date("2026-07-15T12:00:00-03:00"); // referência fixa (competência corrente 2026-07)
 
 function title(overrides: Partial<TitleRow> = {}): TitleRow {
@@ -383,4 +386,34 @@ test("T-05 · entrada avulsa e estorno afetam o saldo e ficam fora do resumo de 
   }
   assert.equal(supplied.cash.totalBalance, baseline.cash.totalBalance + 50);
   assert.equal(reversed.cash.totalBalance, baseline.cash.totalBalance);
+});
+
+test("P-1209-MEMORIA-SEM-PATIO: resumo padrão respeita o pátio gravado no acesso", async () => {
+  resetAll();
+  const ctx = actor();
+  const yardId = randomUUID();
+  const scopes = getMemoryUserAccessScopeStoreForTests();
+  await scopes.replace({
+    tenantId: ctx.tenantId, userId: ctx.userId, actorUserId: ctx.userId, scopes: [{ scopeType: "YARD", resourceId: yardId }],
+  });
+  try {
+    const accounts = createMemoryFinancialAccountService();
+    const account = await accounts.create(ctx, { name: "Conta", opening_balance: 100 });
+    await accounts.replaceYards(ctx, account.id, { yard_ids: [yardId] });
+    const entries = getMemoryFinancialEntryRepositoryForTests();
+    const occurredAt = new Date();
+    for (const [entryYard, amount] of [[yardId, 50], [undefined, 1000]] as const) {
+      await entries.create({
+        tenantId: ctx.tenantId, accountId: account.id, yardId: entryYard, direction: "in", amount,
+        currency: "BRL", paymentMethod: "pix", occurredAt, competencia: deriveCompetencia(occurredAt),
+      });
+    }
+    const summary = await (await createDefaultFinancialSummaryService()).getSummary(ctx);
+    assert.equal(summary.settledThisMonth.inflow, 50);
+    assert.equal(summary.cash.accountCount, 0);
+    assert.equal(summary.cash.totalBalance, 0);
+    assert.equal(summary.cash.consolidated, false);
+  } finally {
+    await scopes.replace({ tenantId: ctx.tenantId, userId: ctx.userId, actorUserId: ctx.userId, scopes: [] });
+  }
 });

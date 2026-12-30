@@ -436,6 +436,16 @@ async function requestJson(
   path: string,
   options: { readonly method?: string; readonly headers?: Record<string, string>; readonly body?: unknown } = {},
 ) {
+  if (options.method === "POST" && path === "/api/v1/financial-accounts") {
+    const tenantId = options.headers?.["x-tenant-id"];
+    const userId = options.headers?.["x-user-id"];
+    if (tenantId && userId) {
+      const { getMemoryUserAccessScopeStoreForTests } = await import("../src/modules/core-saas/services/user-access-scope.service.js");
+      await getMemoryUserAccessScopeStoreForTests().replace({
+        tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
+      });
+    }
+  }
   const response = await fetch(`${baseUrl}${path}`, {
     method: options.method ?? "GET",
     headers: { "content-type": "application/json", ...options.headers },
@@ -520,7 +530,7 @@ test("pesquisa de títulos sem dado pessoal preserva documento e protege linhas 
       method: "POST", headers,
       body: {
         account_id: await seedMemoryTitleAccount(seed.tenantA.id), direction: "receivable",
-        party_type: "customer", party_name: "Pessoa Sigilosa", document: "REF-123",
+        party_type: "customer", party_name: "Pessoa Sigilosa", document: "REF-123", description: "Revisão hidráulica",
         amount: 100, due_date: "2026-08-10",
       },
     });
@@ -541,5 +551,47 @@ test("pesquisa de títulos sem dado pessoal preserva documento e protege linhas 
     });
     assert.equal(allowed.status, 200);
     assert.equal(allowed.body.items[0]?.partyName, "Pessoa Sigilosa");
+    const listPath = "/api/v1/financial-titles?direction=receivable&limit=1";
+    for (const [search, role, expected] of [
+      ["ref-123", "finance", 1],
+      ["sigilosa", "finance", 0],
+      ["revisao hidraulica", "finance", 0],
+      ["sigilosa", "tenant_admin", 1],
+      ["revisao hidraulica", "tenant_admin", 1],
+      ["não corresponde", "tenant_admin", 0],
+    ] as const) {
+      const response = await requestJson(baseUrl, `${listPath}&search=${encodeURIComponent(search)}`, {
+        headers: authHeaders(seed.tenantA, role),
+      });
+      assert.equal(response.status, 200);
+      assert.equal(response.body.pagination.total, expected, `${role} / ${search}`);
+      assert.deepEqual(response.body.items.map((item: { id: string }) => item.id), expected ? [created.body.data.id] : []);
+    }
+  });
+});
+
+test("P-05F-LIMITE-ANTES-DO-FILTRO: lista comum de títulos aplica a máscara de nome", async () => {
+  await withFinancialTitleApi(async ({ baseUrl, seed }) => {
+    const headers = authHeaders(seed.tenantA, "finance");
+    const created = await requestJson(baseUrl, "/api/v1/financial-titles", {
+      method: "POST", headers,
+      body: {
+        account_id: await seedMemoryTitleAccount(seed.tenantA.id), direction: "receivable",
+        party_type: "customer", party_name: "Pessoa Sintética de Teste", document: "REF-MASCARA",
+        amount: 100, due_date: "2026-08-10",
+      },
+    });
+    assert.equal(created.status, 201);
+    const list = async (role: "finance" | "tenant_admin") => {
+      const response = await requestJson(baseUrl, "/api/v1/financial-titles?direction=receivable", {
+        headers: authHeaders(seed.tenantA, role),
+      });
+      assert.equal(response.status, 200);
+      const item = response.body.items.find((row: { id: string }) => row.id === created.body.data.id);
+      assert.ok(item, "o título está na lista comum");
+      return item.partyName;
+    };
+    assert.equal(await list("finance"), "P. S. D. T.");
+    assert.equal(await list("tenant_admin"), "Pessoa Sintética de Teste");
   });
 });

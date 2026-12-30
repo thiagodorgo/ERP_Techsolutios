@@ -8,8 +8,8 @@ import type { Tenant } from "../src/modules/core-saas/types/core-saas.types.js";
 
 // B-J4 (P-J4-ROTA-CONTA-PATIOS, f4) — PUT /api/v1/financial-accounts/:id/yards: substituição atômica e
 // idempotente do conjunto de pátios de uma conta, com financial_accounts:update (sem chave nova), auditoria
-// e trava contra duas edições. Em memória não há pátio nem concessão persistida (a fábrica de memória não
-// injeta FinancialYardAccess): aqui provam-se a rota, a validação, a substituição, a idempotência, o RBAC,
+// e trava contra duas edições. Em memória o pátio
+// existe e o alcance é o da organização inteira (requestJson o concede): aqui provam-se a rota, a validação, a substituição, a idempotência, o RBAC,
 // o isolamento por organização e o recorte puro da leitura (accountYardsSlice). O alcance do ator por pátio,
 // o caixa aberto, o cadastro do pátio e a prova da segunda conta ficam no -db (GitHub).
 
@@ -17,7 +17,7 @@ test("T-CP-01 PUT /yards grava o conjunto e as leituras trazem yardIds/hasMoreYa
   await withApi(async ({ baseUrl, seed }) => {
     const headers = authHeaders(seed.tenantA, "finance");
     const accountId = await createAccount(baseUrl, headers, "Conta Pátios 1");
-    const [y1, y2] = [randomUUID(), randomUUID()];
+    const [y1, y2] = [await createYard(seed.tenantA.id), await createYard(seed.tenantA.id)];
 
     const put = await requestJson(baseUrl, `/api/v1/financial-accounts/${accountId}/yards`, {
       method: "PUT",
@@ -46,7 +46,7 @@ test("T-CP-02 substituição atômica: PUT [B,C] depois do [A,B] deixa exatament
   await withApi(async ({ baseUrl, seed }) => {
     const headers = authHeaders(seed.tenantA, "finance");
     const accountId = await createAccount(baseUrl, headers, "Conta Pátios 2");
-    const [a, b, c] = [randomUUID(), randomUUID(), randomUUID()];
+    const [a, b, c] = [await createYard(seed.tenantA.id), await createYard(seed.tenantA.id), await createYard(seed.tenantA.id)];
     assert.equal((await putYards(baseUrl, headers, accountId, [a, b])).status, 200);
     const second = await putYards(baseUrl, headers, accountId, [b, c]);
     assert.equal(second.status, 200);
@@ -60,7 +60,7 @@ test("T-CP-03 idempotente: o mesmo PUT duas vezes devolve o mesmo corpo e o mesm
   await withApi(async ({ baseUrl, seed }) => {
     const headers = authHeaders(seed.tenantA, "finance");
     const accountId = await createAccount(baseUrl, headers, "Conta Pátios 3");
-    const [a, b] = [randomUUID(), randomUUID()];
+    const [a, b] = [await createYard(seed.tenantA.id), await createYard(seed.tenantA.id)];
     const first = await putYards(baseUrl, headers, accountId, [a, b]);
     const second = await putYards(baseUrl, headers, accountId, [a, b]);
     assert.equal(first.status, 200);
@@ -126,7 +126,7 @@ test("T-CP-07 validação: yard_ids obrigatório, array de UUID; [] limpa tudo; 
     const badUuid = await requestJson(baseUrl, `/api/v1/financial-accounts/${accountId}/yards`, { method: "PUT", headers, body: { yard_ids: ["nao-uuid"] } });
     assert.deepEqual([badUuid.status, badUuid.body.error.reason], [400, "invalid_yard_ids"]);
 
-    const yard = randomUUID();
+    const yard = await createYard(seed.tenantA.id);
     const duplicated = await putYards(baseUrl, headers, accountId, [yard, yard.toUpperCase()]);
     assert.equal(duplicated.status, 200, JSON.stringify(duplicated.body));
     assert.deepEqual(duplicated.body.data.yardIds, [yard]);
@@ -149,7 +149,7 @@ test("T-CP-08 accountYardsSlice: restrito vê só os pátios que alcança, com s
 });
 
 test("T-CP-09 [escalada] serviço recusa 404 quando o ator restrito não alcança a conta (fast-fail §4.5-1)", async () => {
-  // A fábrica de memória não injeta yardAccess (organização inteira). Aqui construímos o serviço com um
+  // Aqui construímos o serviço com um
   // yardAccess restrito de mentira para provar o fast-fail do serviço: conta fora de `reachable` → account_not_found,
   // antes de tocar o repositório. A revalidação sob a trava fica no -db (T-CP-DB-08).
   await withApi(async ({ baseUrl, seed }) => {
@@ -176,13 +176,54 @@ test("T-CP-09 [escalada] serviço recusa 404 quando o ator restrito não alcanç
   });
 });
 
+test("T-CP-13 conta recebedora do cadastro do pátio informa o vínculo na lista e no detalhe", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const headers = authHeaders(seed.tenantA, "finance");
+    const accountId = await createAccount(baseUrl, headers, "Conta recebedora");
+    const receiving = await createYard(seed.tenantA.id, accountId);
+    await createYard(seed.tenantB.id, accountId);
+    const linked = await createYard(seed.tenantA.id);
+    assert.equal((await putYards(baseUrl, headers, accountId, [linked])).status, 200);
+
+    const detail = await requestJson(baseUrl, `/api/v1/financial-accounts/${accountId}`, { headers });
+    const list = await requestJson(baseUrl, "/api/v1/financial-accounts", { headers });
+    const item = list.body.items.find((row: { id: string }) => row.id === accountId);
+    const expected = [receiving, linked].sort();
+    assert.deepEqual([detail.body.data.yardIds, item.yardIds], [expected, expected], "a outra organização não entra");
+  });
+});
+
+test("T-CP-14 pátio inexistente ou fora do alcance não entra na conta: 404 e nada muda", async () => {
+  await withApi(async ({ baseUrl, seed }) => {
+    const { getMemoryFinancialAccountRepositoryForTests } = await import("../src/modules/financial-accounts/financial-account.service.js");
+    const accountId = await createAccount(baseUrl, authHeaders(seed.tenantA, "finance"), "Conta do alcance");
+    const own = await createYard(seed.tenantA.id, accountId);
+    const outOfReach = await createYard(seed.tenantA.id);
+    const foreign = await createYard(seed.tenantB.id);
+    const repository = getMemoryFinancialAccountRepositoryForTests();
+    const scope = (organizationWide: boolean) => ({ resolveScope: async () => ({
+      organizationWide, branchIds: new Set<string>(), yardIds: new Set([own]),
+      teamIds: new Set<string>(), authorityIds: new Set<string>(),
+    }) });
+    const replace = (yardId: string, organizationWide: boolean) => repository.replaceLinkedYards({
+      tenantId: seed.tenantA.id, financialAccountId: accountId, yardIds: [yardId],
+      actor: { tenantId: seed.tenantA.id, userId: randomUUID() },
+    }, scope(organizationWide));
+    for (const [yardId, wide] of [[outOfReach, false], [foreign, true], [randomUUID(), true]] as const) {
+      await assert.rejects(() => replace(yardId, wide), { statusCode: 404, reason: "yard_not_found" });
+    }
+    assert.deepEqual((await repository.linkedYardsByAccount(seed.tenantA.id, [accountId])).get(accountId), [own]);
+    assert.deepEqual((await replace(outOfReach, true))?.linkedYardIds, [outOfReach]);
+  });
+});
+
 test("T-CP-10 G-01: retirada após a leitura do avulso impede a gravação", async () => {
   await withApi(async ({ baseUrl, seed }) => {
     const { getMemoryFinancialEntryRepositoryForTests } = await import("../src/modules/financial-entries/financial-entry.service.js");
     const entries = getMemoryFinancialEntryRepositoryForTests();
     const headers = authHeaders(seed.tenantA, "finance");
     const accountId = await createAccount(baseUrl, headers, "Conta G-01");
-    const yardId = randomUUID();
+    const yardId = await createYard(seed.tenantA.id);
     assert.equal((await putYards(baseUrl, headers, accountId, [yardId])).status, 200);
     const create = entries.create.bind(entries);
     const beforeWrite = test.mock.method(entries, "create", async (input: Parameters<typeof create>[0]) => {
@@ -209,7 +250,7 @@ test("T-CP-11 PUT aceita o UUID da conta em maiúsculas e responde com o ID can�
   await withApi(async ({ baseUrl, seed }) => {
     const headers = authHeaders(seed.tenantA, "finance");
     const accountId = await createAccount(baseUrl, headers, "Conta UUID");
-    const yardId = randomUUID();
+    const yardId = await createYard(seed.tenantA.id);
     const reply = await putYards(baseUrl, headers, accountId.toUpperCase(), [yardId]);
     assert.equal(reply.status, 200, JSON.stringify(reply.body));
     assert.deepEqual(reply.body.data, { id: accountId, yardIds: [yardId], hasMoreYards: false });
@@ -227,7 +268,7 @@ test("T-CP-12 G-03: correção de lançamento existente não exige vínculo atua
     const entries = getMemoryFinancialEntryRepositoryForTests();
     const headers = authHeaders(seed.tenantA, "finance");
     const accountId = await createAccount(baseUrl, headers, "Conta G-03");
-    const yardId = randomUUID();
+    const yardId = await createYard(seed.tenantA.id);
     assert.equal((await putYards(baseUrl, headers, accountId, [yardId])).status, 200);
 
     const saida = await requestJson(baseUrl, "/api/v1/financial-entries", {
@@ -308,6 +349,15 @@ async function createAccount(baseUrl: string, headers: Record<string, string>, n
   return created.body.data.id as string;
 }
 
+async function createYard(tenantId: string, financialAccountId?: string): Promise<string> {
+  const { getMemoryYardRepositoryForTests } = await import("../src/modules/yard/yard.service.js");
+  const yard = await getMemoryYardRepositoryForTests().createYard({
+    tenantId, branchId: randomUUID(), name: `Pátio ${randomUUID()}`, address: "Endereço sintético",
+    timezone: "America/Sao_Paulo", ...(financialAccountId && { financialAccountId }),
+  });
+  return yard.id;
+}
+
 function putYards(baseUrl: string, headers: Record<string, string>, accountId: string, yardIds: readonly string[]) {
   return requestJson(baseUrl, `/api/v1/financial-accounts/${accountId}/yards`, { method: "PUT", headers, body: { yard_ids: yardIds } });
 }
@@ -321,6 +371,14 @@ async function requestJson(
   path: string,
   options: { readonly method?: string; readonly headers?: Record<string, string>; readonly body?: unknown } = {},
 ) {
+  const tenantId = options.headers?.["x-tenant-id"];
+  const userId = options.headers?.["x-user-id"];
+  if (tenantId && userId) {
+    const { getMemoryUserAccessScopeStoreForTests } = await import("../src/modules/core-saas/services/user-access-scope.service.js");
+    await getMemoryUserAccessScopeStoreForTests().replace({
+      tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }],
+    });
+  }
   const response = await fetch(`${baseUrl}${path}`, {
     method: options.method ?? "GET",
     headers: { "content-type": "application/json", ...options.headers },

@@ -10688,6 +10688,53 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .sem-patio__blocks-note { align-self: center; font-size: 12px; color: var(--text-secondary); }
 .sem-patio__scroll { overflow-x: auto; }
 .sem-patio__scroll .pat-ab-table { min-width: 760px; }
+.account-statement__scroll {
+  container: account-statement / inline-size;
+}
+
+@media (min-width: 768px) and (max-width: 1000px) {
+  .sem-patio .account-statement__indicators {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@container account-statement (max-width: 759px) {
+  .sem-patio__scroll.account-statement__scroll .pat-ab-table {
+    min-width: 0;
+  }
+
+  .account-statement__scroll .pat-ab-table > colgroup > col:first-child {
+    width: 78px !important;
+  }
+
+  .account-statement__scroll .pat-ab-table > colgroup > :is(col:nth-child(5), col:nth-child(6)) {
+    width: clamp(96px, 24cqi, 158px) !important;
+  }
+
+  .account-statement__scroll .pat-ab-table > colgroup > col:last-child {
+    width: 28px !important;
+  }
+
+  /* O meio e a conciliação continuam no detalhe da linha. */
+  .account-statement__scroll .pat-ab-table > colgroup > :is(col:nth-child(3), col:nth-child(4)),
+  .account-statement__scroll .pat-ab-table > thead th:is(:nth-child(3), :nth-child(4)),
+  .account-statement__scroll .pat-ab-row > td:is(:nth-child(3), :nth-child(4)) {
+    display: none;
+  }
+
+  .account-statement__scroll .pat-ab-table > thead th,
+  .account-statement__scroll .pat-ab-row > td {
+    padding-inline: var(--space-8);
+  }
+}
+
+@container account-statement (max-width: 400px) {
+  .account-statement__scroll .pat-ab-table > colgroup > col:nth-child(6),
+  .account-statement__scroll .pat-ab-table > thead th:nth-child(6),
+  .account-statement__scroll .pat-ab-row > td:nth-child(6) {
+    display: none;
+  }
+}
 /* Na tela estreita só a lista rola de lado: o detalhe fica na largura visível e o rodapé quebra a linha. */
 @media (max-width: 1000px) { .sem-patio__scroll { container-type: inline-size; } .sem-patio__scroll .pat-ab-detail-content { position: sticky; left: 0; width: calc(100cqw - 28px); box-sizing: border-box; } .sem-patio .pat-pager { flex-wrap: wrap; } }
 @media (max-width: 720px) { .sem-patio__linked li, .sem-patio .pat-pager__nav { flex-wrap: wrap; } .sem-patio__scroll .pat-ab-detail-grid--2 { grid-template-columns: minmax(0, 1fr); } }
@@ -10790,20 +10837,6 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 /* B-J4-BAIXA-AGRUPADA-CAIXA (F4) — faixa de atalhos do Financeiro e a janela em paisagem: campos em colunas, listas de uma
    linha que cabem na tela estreita, e mensagem com botões pregados no pé. Só tokens. */
 .baixa-agrupada-atalhos { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); margin-bottom: var(--space-16); }
-.financeiro-atalhos-menu { position: relative; }
-.financeiro-atalhos-menu > div {
-  position: absolute;
-  z-index: 30;
-  inset-inline-end: 0;
-  top: calc(100% + var(--space-8));
-  inline-size: min(16rem, 75vw);
-  padding: var(--space-8);
-  background: var(--surface-panel);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  box-shadow: var(--tela-sombra-menu);
-}
-.financeiro-atalhos-menu .baixa-agrupada-atalhos { display: grid; align-items: stretch; margin: 0; }
 .baixa-agrupada-atalhos svg, .baixa-agrupada .ui-alert svg { flex: none; }
 .baixa-agrupada-atalhos__caixa small { color: var(--text-secondary); font-size: var(--text-xs); font-weight: 600; }
 .baixa-agrupada-atalhos__caixa[data-aberto="true"] small { color: var(--color-status-success); }
@@ -11230,8 +11263,50 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   gap: 12px;
 }
 
-/* B-FROTA-INTERLIGADA f2 — com o cartão da Frota são 7 indicadores: o valor inteiro tem de caber a 1366 px. */
-.financeiro-kpis-frota .pat-kpi__value { font-size: 15.5px; letter-spacing: -0.4px; white-space: nowrap; }
+@media (min-width: 900px) and (max-width: 1180px) {
+  .financeiro-kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-8); }
+  .financeiro-kpis .pat-kpi { min-width: 0; padding: var(--space-8); }
+  .financeiro-kpis .pat-kpi__value { font-size: 12px; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+  .financeiro-kpis .pat-kpi__label { font-size: 11px; }
+  .financeiro-kpis .pat-kpi__tag { display: none; }
+}
+.financeiro-atalhos-menu { position: relative; }
+.financeiro-atalhos-menu > summary { cursor: pointer; list-style: none; }
+.financeiro-atalhos-menu > summary::-webkit-details-marker { display: none; }
+.financeiro-atalhos-menu__painel {
+  position: absolute;
+  z-index: 10;
+  inset-inline-end: 0;
+  margin-top: var(--space-8);
+  width: min(280px, 75vw);
+  display: grid;
+  padding: var(--space-8);
+  background: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  box-shadow: var(--tela-sombra-menu);
+}
+.financeiro-atalhos-menu:not([open]) > .financeiro-atalhos-menu__painel { display: none; }
+.financeiro-atalhos-menu__painel .baixa-agrupada-atalhos { display: grid; margin: 0; }
+.financeiro-lista-barra, .financeiro-lista-barra .pat-os-tabs { flex-wrap: wrap; }
+.financeiro-filtros-rapidos { display: flex; flex-wrap: wrap; gap: var(--space-4); }
+.financeiro-filtros-rapidos .pat-btn { min-height: 30px; padding: 4px 8px; font-size: var(--text-xs); }
+.financeiro-filtros-rapidos .pat-btn[aria-pressed="true"] { background: var(--tela-info-fundo); color: var(--tela-info-texto); }
+.relacao-financeira-acoes .ui-button {
+  padding: 9px 14px;
+  gap: 7px;
+  background: var(--surface-panel);
+  border: 1px solid var(--tela-fio);
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--tela-texto-2);
+}
+.relacao-financeira-acoes .ui-button:hover:not(:disabled) { border-color: var(--tela-info); color: var(--tela-info); }
+.relacao-financeira-indicadores .pat-kpi { min-width: 0; }
+.relacao-financeira-indicadores__valores { display: block; font-size: clamp(14px, 1.5vw, 21px); overflow-wrap: anywhere; }
+.relacao-financeira-indicadores__valores > span { display: block; }
+.account-statement__indicators .pat-kpi__value { font-size: clamp(13px, 1.5vw, 23px); overflow-wrap: anywhere; }
 
 /* Checklists, aba Vistorias: blocos, dois gráficos, lista com o detalhe e a faixa de fotos, e a janela "Iniciar". */
 .ui-column-bars__bar--done { width: 60%; max-width: 32px; background: var(--color-status-info); }
