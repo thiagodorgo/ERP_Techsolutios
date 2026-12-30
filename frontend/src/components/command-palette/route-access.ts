@@ -74,6 +74,7 @@ const ERP_RULES: Readonly<Record<string, Rule>> = {
     withSession((session) => canAccessProcessReport(session.permissions, "removals"))),
   "/relatorios/margem-veiculos": withSession(() => true),
   "/relatorios/financeiro": governed("/relatorios/financeiro", money),
+  "/relatorios/recebimentos": governed("/relatorios/recebimentos", money),
   "/relatorios/autoridade-mensal": governed("/relatorios/autoridade-mensal", money),
   "/patios/painel": one("impound:read"),
   "/patios/patios": one("yard:read"),

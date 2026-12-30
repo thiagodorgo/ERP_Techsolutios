@@ -150,6 +150,7 @@ export const LEGACY_ACCESS_PERMISSION_KEYS = [
   // (D-DONO 12/12: toda permissão nova bloqueada; P-2 do M07-05 segue aberta). Só concessão individual.
   "fiscal_documents:manual_entry",
   "screen:reports.vehicleMargin", // tela do núcleo: abre por padrão; a chave serve para negar a uma pessoa
+  "screen:reports.paymentReceipts", // abre com reports:read e reports:money:read; a chave serve para negar a uma pessoa
   "faq:read",
   "faq:manage",
   "help_articles:read",

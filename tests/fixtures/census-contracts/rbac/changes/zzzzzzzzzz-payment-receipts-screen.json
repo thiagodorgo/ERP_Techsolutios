@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "payment-receipts-screen",
+  "reason": "A tela Recebimentos e distribuição abre para quem já tem reports:read e reports:money:read. A chave nasce só como identidade, sem concessão de fábrica, para que possa ser negada a uma pessoa.",
+  "decisionRef": "B-LEG-M13-05",
+  "operations": [
+    { "kind": "catalog-only", "key": "screen:reports.paymentReceipts", "after": "screen:reports.vehicleMargin" }
+  ]
+}

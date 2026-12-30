@@ -13596,3 +13596,26 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .telemetry-kpi-row.pat-kpi-row {
   max-width: none;
 }
+
+/* B-LEG-M13-05c — Recebimentos e distribuição: só a disposição; cartões, barras e lista são os da biblioteca. */
+.recebimentos-page { grid-template-columns: minmax(0, 1fr); }
+.recebimentos-page .pat-kpi-row { margin-bottom: 0; }
+.recebimentos-graficos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 12px; }
+.recebimentos-graficos .ui-proportion-bars__label { width: 170px; }
+.recebimentos-atualizado { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; font-size: 12px; color: var(--text-secondary); }
+.recebimentos-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.recebimentos-totais { display: grid; gap: 8px; margin-top: 12px; }
+.recebimentos-limpar { justify-self: start; align-self: end; }
+.recebimentos-page .pat-kpi__value { font-size: clamp(15px, 2.6cqi, 27px); letter-spacing: -0.5px; overflow-wrap: anywhere; }
+@container (max-width: 640px) {
+  .recebimentos-page .pat-kpi { padding-inline: 10px; }
+  .recebimentos-page .pat-page-header > div:first-child { min-width: 0; flex-basis: 100%; }
+}
+@container (max-width: 420px) {
+  .recebimentos-page .pat-filter-grid, .recebimentos-totais .pat-ab-detail-grid, .recebimentos-page .pat-ab-detail-content .pat-ab-detail-grid { grid-template-columns: minmax(0, 1fr); }
+  .recebimentos-page .process-report-actions { justify-content: flex-start; }
+  .recebimentos-graficos .ui-proportion-bars__row { flex-wrap: wrap; }
+  .recebimentos-graficos .ui-proportion-bars__label { width: 100%; }
+}
+.recebimentos-lista { overflow-x: auto; contain: inline-size; }
+.recebimentos-lista > .pat-ab-table { min-width: 520px; }

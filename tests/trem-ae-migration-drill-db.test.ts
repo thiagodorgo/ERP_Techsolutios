@@ -51,6 +51,7 @@ const drills = new Map<string, readonly string[]>([
     "constraint:party_write_receipts.party_write_receipts_key_chk",
   ]],
   ["20270117090000_register_vehicle_margin_screen", ["permission:screen:reports.vehicleMargin"]],
+  ["20270118130000_register_payment_receipts_screen", ["permission:screen:reports.paymentReceipts"]],
 ]);
 
 async function snapshot(db: Client) {
@@ -161,6 +162,9 @@ test("AE: cada prefixo abortado restaura o catálogo e as concessões", { timeou
             assert.deepEqual(grants("screen:patios:processo:cte"), ["finance:sistema", "manager:sistema", "tenant_admin:sistema"]);
             assert.ok(after.has("permission:fiscal_documents:manual_entry"));
             assert.deepEqual(grants("fiscal_documents:manual_entry"), [], "o lançamento manual nasce bloqueado");
+          }
+          if (name === "20270118130000_register_payment_receipts_screen") {
+            assert.deepEqual([...after.keys()].filter((key) => key.startsWith("grant:screen:reports.paymentReceipts:")), [], "a chave nasce sem papel");
           }
           if (after.has("table:party_write_receipts")) {
             assert.equal(after.get("table:party_write_receipts"), '["r", true, true]');

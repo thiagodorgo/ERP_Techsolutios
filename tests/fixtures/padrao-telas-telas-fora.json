@@ -1,6 +1,6 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
-  "rotasTotal": 124,
+  "rotasTotal": 125,
   "telas": {
     "/accept-invitation": [
       "desatualizado"
@@ -92,6 +92,9 @@
       "estilo-local"
     ],
     "/relatorios/financeiro": [
+      "estilo-local"
+    ],
+    "/relatorios/recebimentos": [
       "estilo-local"
     ],
     "/relatorios/autoridade-mensal": [
@@ -372,6 +375,7 @@
     "/relatorios/estoque": 8,
     "/relatorios/faturamento": 9,
     "/relatorios/financeiro": 8,
+    "/relatorios/recebimentos": 9,
     "/relatorios/autoridade-mensal": 8,
     "/relatorios/edital-notificacao": 3,
     "/cadastros/orgaos-unidades": 13,

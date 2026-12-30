@@ -600,6 +600,7 @@ export const DELEGATED_ONLY_PERMISSIONS = [
   "fiscal_documents:archive_rejected",
   "fiscal_documents:manual_entry",
   "screen:reports.vehicleMargin",
+  "screen:reports.paymentReceipts",
 ] as const;
 
 // B-LEG-M10-04b (D-DONO 12/12) e B-LEG-M02-12 (12a) — chaves DELEGATED_ONLY não são herdadas por
