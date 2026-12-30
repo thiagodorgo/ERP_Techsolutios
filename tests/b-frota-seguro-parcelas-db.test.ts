@@ -199,12 +199,12 @@ if (!databaseUrl) {
          FROM financial_titles WHERE id = $1`,
       titulos[0]!.id,
     );
-    await assert.rejects(clone("1"), (e: { code?: string; constraint?: string }) =>
-      e.code === "23505" && e.constraint === "financial_titles_source_installment_active_key");
+    // O SQL cru do Prisma traz o código e o índice na mensagem, não em `code`/`constraint` como o `pg` puro.
+    const barradaPor = (indice: string) => (e: Error) => e.message.includes("`23505`") && e.message.includes(`"${indice}"`);
+    await assert.rejects(clone("1"), barradaPor("financial_titles_source_installment_active_key"));
     // ...e a porta única (NULL) continua fechada pela segunda metade do par de índices.
     await clone("NULL");
-    await assert.rejects(clone("NULL"), (e: { code?: string; constraint?: string }) =>
-      e.code === "23505" && e.constraint === "financial_titles_source_single_active_key");
+    await assert.rejects(clone("NULL"), barradaPor("financial_titles_source_single_active_key"));
     await admin.$executeRawUnsafe(
       `DELETE FROM financial_titles WHERE source_id = $1 AND source_installment IS NULL`, apolice.id);
     assert.equal((await agendaAtiva(tenantId, apolice.id)).length, 3);

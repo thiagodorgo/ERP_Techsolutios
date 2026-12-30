@@ -696,7 +696,7 @@ if (!databaseUrl) {
     const refused = await submitted();
     await json(200, call(chief, `${refused}/manager-approval`, "POST"));
     const { deriveCompetencia } = await import("../src/config/business-time.js");
-    await admin.financialPeriodClose.create({ data: { tenant_id: tenantId, period: deriveCompetencia(new Date()), closed_by: chief.userId } });
+    await admin.financialPeriodClose.create({ data: { tenant_id: tenantId, period: deriveCompetencia(new Date()), status: "closed", closed_at: new Date(), closed_by: chief.userId } });
     await json(422, call(north, `${refused}/finance-approval`, "POST", body));
     assert.equal((await admin.expenseReport.findUniqueOrThrow({ where: { id: refused.split("/").at(-1)! } })).status, "approved_manager");
     assert.equal((await titles()).length, 1);
