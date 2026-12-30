@@ -115,6 +115,11 @@ function classificationExecutor() {
         },
         legacyImportIssue: {
           ...delegate(issues, "issue"),
+          count: async ({ where }: { where: { severity: string; state: string; reason: { startsWith: string }; source_table: { in: string[] } } }) =>
+            issues.filter(({ severity, state, reason, source_table }) =>
+              severity === where.severity && state === where.state && typeof reason === "string"
+              && reason.startsWith(where.reason.startsWith.replace("\\_", "_")) && typeof source_table === "string"
+              && where.source_table.in.includes(source_table)).length,
           create: ({ data }: { data: Row }) => delegate(issues, "issue").create({ data: { state: "open", ...data } }),
         },
         costCenter: delegate(centers, "center"),

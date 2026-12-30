@@ -414,6 +414,7 @@ export interface LegacyImportRepository {
     sourceKey: string,
   ): Promise<readonly LegacyRecordMap[]>;
   countOpenBlockingIssues(tenantId: string, batchId: string, sourceSnapshot?: string): Promise<number>;
+  countOpenM04BlockingHolds?(tenantId: string): Promise<number>;
   /** Lê o acervo e as esperas confirmados para fechar um lote recortado, inclusive na retomada. */
   readYardArchiveOutcomes?(
     tenantId: string,

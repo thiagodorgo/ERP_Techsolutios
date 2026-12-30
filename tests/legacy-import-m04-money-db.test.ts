@@ -16,6 +16,7 @@ import {
 } from "../src/modules/legacy-import/importers/m04.import.js";
 import { legacyM04OriginActionId, legacyM04PairOrigin, legacyM04RowOrigin } from "../src/modules/legacy-import/importers/m04.js";
 import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
+import { PrismaLegacyImportIssueRepository } from "../src/modules/legacy-import/legacy-import-issues-prisma.repository.js";
 import { PrismaLegacyImportRepository } from "../src/modules/legacy-import/legacy-import-prisma.repository.js";
 import { LegacyImportService } from "../src/modules/legacy-import/legacy-import.service.js";
 import { PrismaLegacyReconciliationRepository } from "../src/modules/legacy-import/reconciliation-prisma.repository.js";
@@ -243,7 +244,25 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
     } }), retained);
     assert.deepEqual(await countsBefore(), beforeReplay);
   });
-  const firstBatch = await service.run(actor(operator.id), input);
+  const loadBlocked = async (userId: string, fixture: RunLegacyImportInput) => {
+    await assert.rejects(service.run(actor(userId), fixture), /legacy_import_blocking_issues_open/);
+    const batch = await admin.legacyImportBatch.findFirstOrThrow({
+      where: { ...where, source_snapshot: fixture.sourceSnapshot },
+    });
+    assert.equal(batch.state, "failed");
+    return batch;
+  };
+  const resolveBlockingFixtureHolds = async () => {
+    const issues = new PrismaLegacyImportIssueRepository(role.client);
+    for (const { id } of await admin.legacyImportIssue.findMany({ where: { ...where, state: "open", severity: "blocking" } })) {
+      const resolved = await issues.resolveIssue(tenantId, id, {
+        actorUserId: operator.id, state: "resolved", resolutionNote: "Cenário sintético encerrado após conferência.",
+        canReconcilePayouts: false,
+      });
+      assert.equal(resolved.state, "resolved");
+    }
+  };
+  const firstBatch = await loadBlocked(operator.id, input);
   const snapshot = () => Promise.all([
     admin.financialTitleLaunch.findMany({ where, orderBy: { id: "asc" } }),
     admin.financialTitle.findMany({ where, orderBy: { id: "asc" } }),
@@ -269,9 +288,12 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
         where: { ...where, source_system: input.sourceSystem, source_table: sourceTable, source_key: sourceKey },
         select: { target_model: true, target_id: true },
       });
-      assert.deepEqual(links.map(({ target_model }) => target_model), ["HistoricalRecord"], table);
+      assert.deepEqual(links.map(({ target_model }) => target_model).sort(),
+        table === "contas" ? ["HistoricalRecord", "M04TerminalAccount"] : ["HistoricalRecord"], table);
+      const archive = links.find(({ target_model }) => target_model === "HistoricalRecord");
+      assert.ok(archive);
       const record = await admin.historicalRecord.findUniqueOrThrow({ where: {
-        tenant_id_id: { ...where, id: links[0]!.target_id },
+        tenant_id_id: { ...where, id: archive.target_id },
       } });
       assert.equal(record.record_class, "historical", table);
       assert.equal(record.source_table, sourceTable);
@@ -350,8 +372,32 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
     await writer.generateM04(tenantId, replayOperator.id, firstBatch.id, evidence);
     assert.deepEqual(await reconciliation.list(tenantId, firstBatch.id), stored);
   });
-  await service.run(actor(replayOperator.id), { ...input, sourceSnapshot: "segundo", transformerVersion: "dois" });
+  await loadBlocked(replayOperator.id, { ...input, sourceSnapshot: "segundo", transformerVersion: "dois" });
   assert.deepEqual(await snapshot(), before);
+  await resolveBlockingFixtureHolds();
+  await t.test("gateway antigo pago arquiva as duas partes sem recriar caixa", async () => {
+    const pair = { patioSourceKey: "gateway-patio", gestorSourceKey: "gateway-gestor" };
+    const archiveRows = {
+      ...rows, contas: [], conta_corrente: [
+        { sourceKey: pair.patioSourceKey, pair, row: { cc_status_cod: "3", cc_valor: "70,00" } },
+        { sourceKey: pair.gestorSourceKey, pair, row: { cc_status_cod: "3", cc_valor: "30,00" } },
+      ],
+    };
+    const batch = await service.run(actor(operator.id), {
+      ...input, sourceSnapshot: "gateway-antigo-pago",
+      m04Projection: {
+        ...input.m04Projection, rows: archiveRows, reconciliation: true,
+        manifest: { ...input.m04Projection.manifest, contas: 0, conta_corrente: 2 },
+      },
+    });
+    assert.equal(batch.state, "done");
+    assert.equal(batch.rows_held, 0n);
+    const archived = await admin.historicalRecord.findMany({
+      where: { ...where, import_batch_id: batch.id, source_table: "m04fin__conta_corrente" },
+    });
+    assert.deepEqual(archived.map(({ payload }) => (payload as { cc_valor: string }).cc_valor).sort(), ["30,00", "70,00"]);
+    assert.deepEqual(await snapshot(), before);
+  });
   const neighbor = await admin.tenant.create({ data: { name: "Vizinha sintética", slug: "m04-neighbor-" + id } });
   const neighborAccount = await admin.financialAccount.create({
     data: { tenant_id: neighbor.id, name: "Conta vizinha sintética", kind: "bank", opening_balance: 900 },
@@ -373,7 +419,7 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
     ...where, target_model: "FinancialTitleChange", target_id: changes[0]!.id,
   } });
   assert.ok(revisionLink);
-  const competingCorrection = await service.run(actor(replayOperator.id), {
+  const competingCorrection = await loadBlocked(replayOperator.id, {
     ...correction, sourceSnapshot: "retificacao-concorrente",
   });
   assert.equal(competingCorrection.rows_held, 1n, "T-62: comprovante concorrente fica retido");
@@ -381,6 +427,7 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
     where: { ...where, import_batch_id: competingCorrection.id },
     select: { reason: true },
   }), [{ reason: "m04_predecessor_superado" }]);
+  await resolveBlockingFixtureHolds();
   const confirmedReplay = await service.run(actor(replayOperator.id), {
     ...correction, sourceSnapshot: "replay-da-retificacao",
   });
@@ -428,20 +475,31 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
         ct_emissao: "2022-01-03", ct_vencto: "2022-03-11", ct_valor: "999999999999,99",
       }),
     ] };
-    const published = await service.run(actor(operator.id), {
+    const published = await loadBlocked(operator.id, {
       ...input, sourceSnapshot: "contrato-quatro-vistas",
       m04Projection: {
         ...input.m04Projection, reconciliation: true, rows: reportRows,
         manifest: { ...input.m04Projection.manifest, contas: 5 },
       },
     });
-    assert.equal(published.state, "done");
     const reconciliation = await new PrismaLegacyReconciliationRepository(role.client).list(tenantId, published.id);
     const money = reconciliation.find(({ dimension }) => dimension === "money");
     assert.equal(money?.status, "blocked");
-    const data = (money?.result as { data: { targetEffects: number; totals: { targetCents: string }[] } }).data;
+    const data = (money?.result as { data: {
+      targetEffects: number; totals: { targetCents: string }[];
+      allocation: { unexplained: number; totals: {
+        group: string; sourceCents: string; importedCents: string; historicalCents: string; heldCents: string; differenceCents: string;
+      }[] };
+    } }).data;
     assert.equal(data.targetEffects, 6, "T-65: a leitura independente vê quatro títulos e duas baixas reais");
     assert.equal(data.totals.reduce((total, row) => total + BigInt(row.targetCents), 0n), 380212n);
+    assert.equal(data.allocation.unexplained, 0);
+    for (const row of data.allocation.totals) {
+      assert.equal(BigInt(row.importedCents) + BigInt(row.historicalCents) + BigInt(row.heldCents), BigInt(row.sourceCents), row.group);
+      assert.equal(row.differenceCents, "0");
+    }
+    assert.equal(data.allocation.totals.reduce((total, row) => total + BigInt(row.importedCents), 0n), 380212n);
+    assert.equal(data.allocation.totals.find(({ group }) => group === '["contas","ct_valor"]')?.heldCents, "99999999999999");
     const parity = reconciliation.find(({ dimension }) => dimension === "parity");
     assert.deepEqual((parity?.result as { data?: { retentions?: unknown } })?.data?.retentions,
       [{ reason: "valor_invalido", count: 1 }]);

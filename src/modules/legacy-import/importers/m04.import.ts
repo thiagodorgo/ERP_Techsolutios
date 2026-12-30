@@ -29,6 +29,8 @@ import {
   legacyM04MoneyToCents,
   legacyM04EntryInventory,
   legacyM04OriginActionId,
+  legacyM04PairOrigin,
+  legacyM04RowOrigin,
   type LegacyM04AccountRowProjection,
   type LegacyM04Effect,
   type LegacyM04Origin,
@@ -462,7 +464,7 @@ export type M04PairCandidateDecision =
       readonly cents: bigint; readonly amountOriginal: string;
       readonly values: Readonly<Record<string, string | null>>;
       readonly entry?: M04PairEntryFacts }
-  | { readonly kind: "history"; readonly pairKey: string; readonly origins: readonly [M04Origin, M04Origin] }
+  | { readonly kind: "history"; readonly pairKey: string; readonly origins: readonly [M04Origin, M04Origin]; readonly legacyGateway?: true }
   | { readonly kind: "hold"; readonly motive: M04PairHoldMotive; readonly origins: readonly M04Origin[];
       readonly unprovenKey?: true };
 
@@ -528,8 +530,13 @@ export function decideM04PairCandidate(
   const gestorOrigin = patioOrigin === first.origin ? second.origin : first.origin;
   // Estado legado comprovado pelo mapa do extrator, nas duas metades (mesma disciplina de C).
   const states = [first.proof?.accountState, second.proof?.accountState];
+  if (states.some((state) => state?.isTest)) return hold("linha_de_teste");
+  // No par do gateway antigo, o código 3 comprova a liquidação mesmo sem data de pagamento.
+  const gatewayPaid = [first, second].map(({ row }) => row.cc_status_cod === "3" || row.cc_status_cod === 3);
+  if (gatewayPaid.some(Boolean)) {
+    return gatewayPaid.every(Boolean) ? { kind: "history", pairKey, origins, legacyGateway: true } : hold("status_desconhecido");
+  }
   if (states.some((state) => !state)) return hold("status_desconhecido");
-  if (states.some((state) => state!.isTest)) return hold("linha_de_teste");
   const classifications = states.map((state) =>
     classifyLegacyM04Row({ table: "conta_corrente", state: state!.state, isTest: false }));
   if (classifications.includes("hold")) return hold("status_desconhecido");
@@ -758,6 +765,7 @@ export type M04StoredBatchEvidence = {
   readonly sourceKey: string;
   readonly payload?: Readonly<Record<string, string | null>>;
   readonly retentionReasons: readonly string[];
+  readonly openRetentionReasons?: readonly string[];
 };
 
 export type M04StoredLedgerFields = {
@@ -765,6 +773,91 @@ export type M04StoredLedgerFields = {
   readonly title?: { readonly amountCents: string; readonly issuedOn: string; readonly dueOn: string };
   readonly settlement?: { readonly amountCents: string; readonly paidOn: string } | null;
 };
+
+/** Confere o valor do retrato contra o destino persistido de cada ocorrência. */
+export function reconcileM04MoneyAllocation(
+  input: M04ArchiveProjectionInput,
+  archive: readonly M04StoredBatchEvidence[],
+  money: M04ReconciliationSnapshot["money"],
+) {
+  const archived = new Map(archive.map((row) => [m04OriginKey(row), row]));
+  const sourceEffects = new Map(money.source.map((row) => [legacyM04OriginActionId(row.origin, row.effect), row]));
+  const ledger = new Map(money.target.map((row) => [legacyM04OriginActionId(row.origin, row.effect), BigInt(row.cents)]));
+  const extracted = new Map(Object.entries(input.rows).flatMap(([table, rows]) =>
+    (rows ?? []).map(({ sourceKey, row }, index) => [
+      m04OriginKey({ table, sourceKey: typeof sourceKey === "string" && sourceKey.trim() ? sourceKey
+        : "m04-unproven:" + digestM04([input.sourceSystem, input.sourceSnapshot, table, index]) }), row,
+    ] as const)));
+  const groups = new Map<string, { imported: bigint; history: bigint; held: bigint; source: bigint }>();
+  const isHeld = (saved: M04StoredBatchEvidence | undefined) =>
+    (saved?.openRetentionReasons ?? saved?.retentionReasons ?? []).some((reason) => reason !== "credencial_de_gateway");
+  let unexplained = 0;
+  for (const unit of input.prepared.units) {
+    const canonical = unit.find(({ money }) => money && "confirmedPair" in money && money.confirmedPair);
+    const archivedGateway = canonical?.money?.kind === "history" && canonical.money.legacyGateway;
+    const origins = canonical && !archivedGateway ? [canonical] : unit;
+    const recordOf = (entry: M04ArchiveEntry) => archived.get(m04OriginKey(entry.origin));
+    const hasWait = canonical && unit.some((entry) => isHeld(recordOf(entry)));
+    for (const entry of origins) {
+      const { table, sourceKey } = entry.origin;
+      const column = M04_MONEY_COLUMNS[table];
+      const row = extracted.get(m04OriginKey(entry.origin));
+      const saved = recordOf(entry);
+      if (!column || !row || saved?.retentionReasons.includes("linha_de_teste")) continue;
+      const held = hasWait || isHeld(saved);
+      const pair = !archivedGateway && entry.money && "confirmedPair" in entry.money ? entry.money.confirmedPair : undefined;
+      const origin = pair
+        ? legacyM04PairOrigin(legacyM04RowOrigin(pair[0].table, pair[0].sourceKey, input.sourceSystem),
+          legacyM04RowOrigin(pair[1].table, pair[1].sourceKey, input.sourceSystem))
+        : legacyM04RowOrigin(table, sourceKey, input.sourceSystem);
+      const fields = table === "contas"
+        ? [[column, "obligation"], ["ct_valorpago", "settlement"]] as const
+        : [[column, "obligation"]] as const;
+      for (const [field, effect] of fields) {
+        const action = legacyM04OriginActionId(origin, effect);
+        const sourceEffect = sourceEffects.get(action);
+        const group = sourceEffect
+          ? JSON.stringify([table, field, digestM04(sourceEffect.account), sourceEffect.month, sourceEffect.status, sourceEffect.currency])
+          : JSON.stringify([table, field]);
+        const actualLedger = ledger.get(action);
+        let source: bigint | null = null;
+        let preserved: bigint | null = null;
+        try {
+          const readCents = (value: unknown) => {
+            if (value == null || typeof value === "string") return legacyM04MoneyToCents(value);
+            throw new Error("legacy_m04_money_invalid");
+          };
+          source = readCents(row[field]);
+          preserved = readCents(saved?.payload?.[field]);
+          if (pair && unit.some((member) => readCents(extracted.get(m04OriginKey(member.origin))?.[field]) !== source
+            || readCents(recordOf(member)?.payload?.[field]) !== source)) {
+            preserved = null;
+            unexplained++;
+          }
+        } catch {
+          unexplained++;
+          preserved = null;
+        }
+        const imported = !held && entry.money?.kind === "ready" ? actualLedger ?? 0n : 0n;
+        const history = !held && (!entry.money || entry.money.kind === "history") ? preserved ?? 0n : 0n;
+        const retained = held ? preserved ?? 0n : 0n;
+        if (source === null && imported === 0n && history === 0n && retained === 0n) continue;
+        if ((source ?? 0n) !== imported + history + retained) unexplained++;
+        const total = groups.get(group) ?? { source: 0n, imported: 0n, history: 0n, held: 0n };
+        total.source += source ?? 0n;
+        total.imported += imported;
+        total.history += history;
+        total.held += retained;
+        groups.set(group, total);
+      }
+    }
+  }
+  return { unexplained, totals: [...groups.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([group, total]) => ({
+    group, sourceCents: total.source.toString(), importedCents: total.imported.toString(),
+    historicalCents: total.history.toString(), heldCents: total.held.toString(),
+    differenceCents: (total.imported + total.history + total.held - total.source).toString(),
+  })) };
+}
 
 const M04_ACCOUNT_LEDGER_FIELDS: Readonly<Partial<Record<string, (row: M04StoredLedgerFields) => string | null | undefined>>> = {
   ct_emissao: ({ title }) => title?.issuedOn,
@@ -930,7 +1023,9 @@ export function prepareM04Archive(
       const id = source.row.fn_id;
       const validateAsText = table === "financeiras" && institutions && typeof id === "number"
         && Number.isSafeInteger(id) && String(id) === source.sourceKey;
-      const validated = validateAsText ? { ...source, row: { ...source.row, fn_id: String(id) } } : source;
+      const numericGatewayStatus = table === "conta_corrente" && source.row.cc_status_cod === 3;
+      const validated = validateAsText ? { ...source, row: { ...source.row, fn_id: String(id) } }
+        : numericGatewayStatus ? { ...source, row: { ...source.row, cc_status_cod: "3" } } : source;
       const { issues, missingReferences } = unknownColumn
         ? {
             issues: m04HoldDraft(table, legacyIssueKeyRef(sourceSystem, table, source.sourceKey), ["campo_desconhecido"]),
@@ -1049,7 +1144,7 @@ export function prepareM04Archive(
       const ready = decision?.kind === "candidate" && halves && canPreparePair
         ? prepareM04PairMoney(decision, halves) : undefined;
       const history = decision?.kind === "history"
-        ? { kind: "history" as const, confirmedPair: decision.origins }
+        ? { kind: "history" as const, confirmedPair: decision.origins, ...(decision.legacyGateway && { legacyGateway: true as const }) }
         : undefined;
       const money = ready ?? history;
       units.push(pairEntries.map((entry) => {
@@ -1444,7 +1539,7 @@ export async function applyLegacyM04Finance(
 
 
 export type M04PreparedMoney =
-  | { readonly kind: "history"; readonly confirmedPair?: readonly [M04Origin, M04Origin] }
+  | { readonly kind: "history"; readonly confirmedPair?: readonly [M04Origin, M04Origin]; readonly legacyGateway?: true }
   | { readonly kind: "hold"; readonly motive: string }
   | {
       readonly kind: "ready";

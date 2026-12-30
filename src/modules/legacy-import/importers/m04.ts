@@ -48,6 +48,7 @@ const COUNTS: Readonly<Record<string, number>> = Object.freeze({
   conta_corrente: 22, contas: 40, financeiras: 2, historico: 13,
   origem_conta: 4, patio_split: 1, patios: 1, pessoas: 27, veiculos: 2, veiculos_custo: 7,
 });
+export const LEGACY_M04_SOURCE_TABLES = Object.freeze(Object.keys(COUNTS));
 const ORIGIN_COUNTS: Readonly<Record<string, number>> = Object.freeze({
   "F3v2/dinheiro": 124, "F3v2/veiculos": 40, "F3v2/vistoria-pessoas": 27,
 });

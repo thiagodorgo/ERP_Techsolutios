@@ -124,9 +124,10 @@ test("T-08A2/T-59/T-60/T-71g · o runner reverte o par no CHECK e retoma as 14 f
   assert.deepEqual(await snapshot(), beforePair);
 
   const runner = new LegacyImportBatchRunner(repository);
-  const result = await runner.run({ ...input, existingBatchId: planned.id });
+  await assert.rejects(runner.run({ ...input, existingBatchId: planned.id }), /legacy_import_blocking_issues_open/);
+  const result = await admin.legacyImportBatch.findFirstOrThrow({ where: { ...where, id: planned.id } });
   assert.equal(result.rows_read, 14n);
-  assert.equal(result.state, "done");
+  assert.equal(result.state, "failed");
   const completed = await snapshot();
   assert.deepEqual(completed[1].map((record) => record.source_table).sort(), sources.map((table) => `m04fin__${table}`));
   assert.deepEqual(completed[2].map((map) => map.source_key).sort(), sources.map((table) => `origem-${table}`));
@@ -148,7 +149,7 @@ test("T-08A2/T-59/T-60/T-71g · o runner reverte o par no CHECK e retoma as 14 f
     assert.equal(await archive.findById(tenantId, record.id, "patios"), null);
   }
   assert.deepEqual(await genericSnapshot(), genericBefore);
-  await runner.run({ ...input, existingBatchId: planned.id });
+  await assert.rejects(runner.run({ ...input, existingBatchId: planned.id }), /legacy_import_blocking_issues_open/);
   assert.deepEqual(await snapshot(), completed);
   assert.deepEqual(await cashEffects(), [0, 0, 0]);
 });
@@ -160,10 +161,12 @@ test("T-72c/T-72d: o executor A cria a espera M04 distinta da de M14 e repete um
   const where = { tenant_id: tenantId };
   t.after(async () => {
     try {
+      await admin.legacyReconciliationResult.deleteMany({ where });
       await admin.legacyRecordMap.deleteMany({ where });
       await admin.legacyImportIssue.deleteMany({ where });
       await admin.historicalRecord.deleteMany({ where });
       await admin.legacyImportBatch.deleteMany({ where });
+      await admin.user.deleteMany({ where });
       await admin.tenant.deleteMany({ where: { id: tenantId } });
     } finally {
       try { await role.drop(); } finally { await admin.$disconnect(); }
@@ -216,6 +219,7 @@ test("T-72c/T-72d: o executor A cria a espera M04 distinta da de M14 e repete um
 
   const malformed = {
     ...input.m04Projection,
+    reconciliation: true as const,
     rows: { ...input.m04Projection.rows, bancos: [{ sourceKey: "bank-unknown", row: {
       bc_id: "bank-unknown", bc_descricao: "Banco de ensaio", campo_desconhecido: "dado-sintetico",
     } }] },
@@ -239,6 +243,48 @@ test("T-72c/T-72d: o executor A cria a espera M04 distinta da de M14 e repete um
     });
     assert.equal(waits[0]?.import_batch_id, originalBatch.id);
   }
+  const withoutRow = {
+    ...malformed, rows: { ...malformed.rows, bancos: [] }, manifest: { ...malformed.manifest, bancos: 0 },
+  };
+  await assert.rejects(runner.run({ ...input, sourceSnapshot: "m04-unknown-gone", m04Projection: withoutRow }),
+    { message: "legacy_import_blocking_issues_open" });
+  const blockedBatch = await admin.legacyImportBatch.findFirstOrThrow({
+    where: { ...where, source_snapshot: "m04-unknown-gone" },
+  });
+  assert.equal(blockedBatch.state, "failed");
+  assert.equal(blockedBatch.rows_held, 0n);
+  const report = await admin.legacyReconciliationResult.findMany({
+    where: { ...where, import_batch_id: blockedBatch.id }, orderBy: { dimension: "asc" },
+  });
+  assert.deepEqual(report.map(({ dimension, status }) => [dimension, status]), [
+    ["money", "blocked"], ["parity", "blocked"],
+  ]);
+  assert.deepEqual((report[1]?.result as { data: { retentions: unknown } }).data.retentions,
+    [{ reason: "campo_desconhecido", count: 1 }]);
+  const [open] = await unknownHolds();
+  assert.ok(open);
+  const resolver = await admin.user.create({ data: {
+    ...where, name: "Revisor sintético", email: `${randomUUID()}@example.invalid`,
+  } });
+  await admin.legacyImportIssue.update({
+    where: { tenant_id_id: { ...where, id: open.id } },
+    data: { state: "resolved", resolution_note: "Campo conferido no cenário sintético.", resolved_by: resolver.id, resolved_at: new Date() },
+  });
+  const resumed = await runner.run({
+    ...input, sourceSnapshot: "m04-unknown-gone", existingBatchId: blockedBatch.id, m04Projection: withoutRow,
+  });
+  assert.equal(resumed.state, "done");
+  const revisedReport = await admin.legacyReconciliationResult.findMany({
+    where: { ...where, import_batch_id: blockedBatch.id }, orderBy: { dimension: "asc" },
+  });
+  assert.deepEqual(revisedReport.map(({ id }) => id), report.map(({ id }) => id));
+  assert.notEqual(revisedReport[1]?.integrity_sha256, report[1]?.integrity_sha256);
+  assert.deepEqual((revisedReport[1]?.result as { data: { retentions?: unknown } }).data.retentions ?? [], []);
+  await assert.rejects(runner.run({ ...input, sourceSnapshot: "m04-unknown-reopened", m04Projection: malformed }),
+    { message: "legacy_import_blocking_issues_open" });
+  const reopened = await unknownHolds();
+  assert.equal(reopened.length, 1);
+  assert.notEqual(reopened[0]?.id, open.id);
   const revisions = await admin.historicalRecord.findMany({ where: { ...where, source_table: "m04fin__bancos" } });
   assert.equal(revisions.length, 2);
   assert.equal(revisions.some(({ payload }) => (payload as Record<string, unknown>).bc_descricao === "Banco de ensaio"), true);

@@ -9,6 +9,8 @@ import { applyLegacyM04Finance, LEGACY_M04_PAIR_CLAIM_ACTOR_ID, M04OriginClaimCo
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
 import { runLedgerWrite } from "../financial-entries/ledger-conflict-retry.js";
 import { compareM04Origin, legacyM04OriginActionId, legacyM04PairOrigin, legacyM04RowOrigin, m04HoldDraft, m04RetentionReasons } from "./importers/m04.js";
+import { LEGACY_M04_SOURCE_TABLES } from "./importers/m04.js";
+import { m04PrivateSourceTable, reconcileM04MoneyAllocation } from "./importers/m04.import.js";
 import { PrismaFinancialInstitutionRepository } from "../financial-institutions/financial-institution-prisma.repository.js";
 import { documentForms } from "../customers/customer.validators.js";
 import { acquireScopedTransactionLock } from "../../database/financial-period-lock.js";
@@ -528,6 +530,16 @@ export type GuardLegacyImportBatchCreation = (
 
 export type GuardLegacyLoad = (tx: Prisma.TransactionClient, tenantId: string, batchId?: string) => Promise<void>;
 
+const M04_PRIVATE_SOURCE_TABLES = LEGACY_M04_SOURCE_TABLES.map(m04PrivateSourceTable);
+const M04_HOLD_REASON_PREFIX = "m04\\_";
+
+function openM04BlockingHoldsWhere(tenantId: string): Prisma.LegacyImportIssueWhereInput {
+  return {
+    tenant_id: tenantId, severity: "blocking", state: "open",
+    source_table: { in: M04_PRIVATE_SOURCE_TABLES }, reason: { startsWith: M04_HOLD_REASON_PREFIX },
+  };
+}
+
 export class PrismaLegacyImportRepository implements LegacyImportRepository {
   readonly projectYards?: LegacyImportRepository["projectYards"];
   readonly projectM02Media?: LegacyImportRepository["projectM02Media"];
@@ -752,7 +764,12 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         );
       }
       let checkpoint = input.checkpoint;
-      if (input.state === "done") {
+      const m04 = m04CheckpointOf(checkpoint);
+      const state = m04 && input.state === "done" &&
+        await tx.legacyImportIssue.count({ where: openM04BlockingHoldsWhere(tenantId) }) > 0
+        ? "failed" : input.state;
+      if (state !== input.state) checkpoint = { ...checkpoint, complete: false };
+      if (state === "done") {
         await assertPersistedM08RoleCoverage(tx, batch, input.m08LinkPassRan === true, input.actorUserId, input.checkpoint.m01 !== undefined);
         if (input.m08LinkPassRan) {
           // A conferência da cobertura pode gravar os últimos motivos de revisão sob a lease.
@@ -769,7 +786,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           rows_written: input.counters.rowsWritten,
           rows_held: input.counters.rowsHeld,
           rows_skipped_structure_only: input.counters.rowsSkippedStructureOnly,
-          state: input.state,
+          state,
           started_at: batch.started_at ?? new Date(),
           finished_at: input.finishedAt ?? null,
           updated_by: input.actorUserId ?? null,
@@ -779,8 +796,29 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         const projection = input.m04Reconciliation;
         const evidence = await this.readM04BatchArchiveEvidence(tx, tenantId, projection);
         const { fields, ...money } = await this.readM04BatchLedgerEvidence(tx, tenantId, projection);
-        const report = reconcileM04Report(produceM04BatchEvidence(projection, evidence, money, fields));
-        await saveLegacyReconciliationTx(tx, tenantId, input.actorUserId ?? null, { ...report, batchId });
+        const snapshot = produceM04BatchEvidence(projection, evidence, money, fields);
+        const counts = new Map(snapshot.retentions?.map(({ reason, count }) => [reason, count]));
+        if (state !== "done") {
+          const open = await tx.legacyImportIssue.groupBy({
+            by: ["reason"], where: openM04BlockingHoldsWhere(tenantId), _count: { _all: true },
+          });
+          const openCounts = new Map<string, number>();
+          for (const { reason, _count } of open) {
+            for (const code of m04RetentionReasons(reason)) {
+              openCounts.set(code, (openCounts.get(code) ?? 0) + _count._all);
+            }
+          }
+          for (const [reason, count] of openCounts) counts.set(reason, Math.max(count, counts.get(reason) ?? 0));
+        }
+        const report = reconcileM04Report({
+          ...snapshot, incompleteBatch: state !== "done",
+          allocation: reconcileM04MoneyAllocation(projection, evidence, money),
+          retentions: [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([reason, count]) => ({ reason, count })),
+        });
+        const previous = batch.checkpoint;
+        const hadIncompleteReport = previous !== null && typeof previous === "object" && !Array.isArray(previous)
+          && previous.complete === false && batch.state !== "done";
+        await saveLegacyReconciliationTx(tx, tenantId, input.actorUserId ?? null, { ...report, batchId }, hadIncompleteReport);
       }
       await releaseLeaseOnTx(tx, tenantId, lease);
       return updated;
@@ -966,6 +1004,12 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       : { import_batch: { is: { tenant_id: tenantId, source_snapshot: sourceSnapshot } } };
     return withTenantRls(this.client, tenantId, (tx) => tx.legacyImportIssue.count({
       where: { tenant_id: tenantId, ...scope, severity: "blocking", state: "open" },
+    }));
+  }
+
+  countOpenM04BlockingHolds(tenantId: string): Promise<number> {
+    return withTenantRls(this.client, tenantId, (tx) => tx.legacyImportIssue.count({
+      where: openM04BlockingHoldsWhere(tenantId),
     }));
   }
 
@@ -1552,14 +1596,20 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         const open = await tx.legacyImportIssue.findFirst({
           where: {
             tenant_id: tenantId, source_table: issue.sourceTable, source_key_ref: issue.sourceKeyRef,
-            issue_code: issue.issueCode, state: "open", reason: { startsWith: "m04_" },
+            issue_code: issue.issueCode, state: "open", reason: { startsWith: M04_HOLD_REASON_PREFIX },
           },
-          select: { import_batch_id: true },
+          select: { id: true, import_batch_id: true, severity: true },
           orderBy: { created_at: "asc" },
         });
         await upsertLegacyImportIssuePreservingReasons(tx, {
           tenantId, importBatchId: open?.import_batch_id ?? input.importBatchId, issue, actorUserId: actor,
         });
+        if (open && issue.severity === "blocking" && open.severity !== "blocking") {
+          await tx.legacyImportIssue.updateMany({
+            where: { tenant_id: tenantId, id: open.id, state: "open" },
+            data: { severity: "blocking", updated_by: actor ?? null },
+          });
+        }
         held = true;
         allHoldsReused &&= open !== null;
       }
@@ -1618,18 +1668,24 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       }
       const issues = await tx.legacyImportIssue.findMany({
         where: {
-          tenant_id: tenantId, reason: { startsWith: "m04_" },
+          tenant_id: tenantId, reason: { startsWith: M04_HOLD_REASON_PREFIX },
           OR: selected.map(({ sourceTable, ref }) => ({ source_table: sourceTable, source_key_ref: ref })),
           AND: { OR: [{ import_batch_id: input.importBatchId }, { state: "open" }] },
         },
-        select: { source_table: true, source_key_ref: true, reason: true },
+        select: { source_table: true, source_key_ref: true, reason: true, state: true },
       });
       const reasonsByOrigin = new Map<string, string[]>();
+      const openReasonsByOrigin = new Map<string, string[]>();
       for (const issue of issues) {
         const key = JSON.stringify([issue.source_table, issue.source_key_ref]);
         const reasons = reasonsByOrigin.get(key) ?? [];
         reasons.push(...m04RetentionReasons(issue.reason));
         reasonsByOrigin.set(key, reasons);
+        if (issue.state === "open") {
+          const open = openReasonsByOrigin.get(key) ?? [];
+          open.push(...m04RetentionReasons(issue.reason));
+          openReasonsByOrigin.set(key, open);
+        }
       }
       for (const { origin, revision, sourceTable, ref } of selected) {
         const payload = revision?.payload;
@@ -1639,6 +1695,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             payload: payload as Record<string, string | null>,
           } : {}),
           retentionReasons: reasonsByOrigin.get(JSON.stringify([sourceTable, ref])) ?? [],
+          openRetentionReasons: openReasonsByOrigin.get(JSON.stringify([sourceTable, ref])) ?? [],
         });
       }
     }

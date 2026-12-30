@@ -587,6 +587,38 @@ function pacotePar(contaCorrente: readonly { sourceKey: string; row: Record<stri
 const lotePar = { sourceSnapshot: "retrato-1", extractorVersion: "fixture", transformerVersion: "fixture", dictionaryVersion: "fixture", scope: "finance" } as const;
 const provePar = () => ({});
 
+test("cobrança on-line antiga paga pertence exclusivamente ao histórico", async () => {
+  const { prepare } = await portaPar();
+  const patio = { sourceKey: "9", row: linhaCorrente({ cc_status_cod: "3", cc_valor: "70,00" }), pair: vinculoPar };
+  const gestor = { sourceKey: "7", row: linhaCorrente({ cc_status_cod: 3, cc_valor: "30,00" }), pair: vinculoPar };
+  const pacote = { ...pacotePar([patio, gestor]), financialMoney: true as const };
+  const build = (source: typeof pacote) =>
+    prepare("00000000-0000-4000-8000-000000000000", "synthetic-m04-par", lotePar, source, () => ({}));
+  const prepared = build(pacote);
+  const [pair] = prepared.units;
+  assert.equal(pair?.length, 2);
+  assert.deepEqual(pair.map(({ money }) => money?.kind), ["history", undefined]);
+  assert.deepEqual(pair.flatMap(({ issues }) => issues), []);
+  const { reconcileM04MoneyAllocation, readM04PrivatePayload } = await import("../src/modules/legacy-import/importers/m04.import.js");
+  const allocation = reconcileM04MoneyAllocation({
+    ...pacote, ...lotePar, sourceSystem: "synthetic-m04-par", prepared,
+    importBatchId: "00000000-0000-4000-8000-000000000011",
+  }, pair.map(({ origin, record }) => ({
+    ...origin, payload: readM04PrivatePayload(rows, record.sourceTable, record.payloadSchemaVersion, record.payload),
+    retentionReasons: [],
+  })), { source: [], target: [] });
+  assert.deepEqual(allocation, { unexplained: 0, totals: [{
+    group: '["conta_corrente","cc_valor"]', sourceCents: "10000", importedCents: "0",
+    historicalCents: "10000", heldCents: "0", differenceCents: "0",
+  }] });
+  const onePaid = { ...pacote, rows: { ...pacote.rows, conta_corrente: [patio, {
+    ...gestor, row: { ...gestor.row, cc_status_cod: "1" },
+  }] } };
+  const [incomplete] = build(onePaid).units;
+  assert.deepEqual(incomplete?.map(({ money }) => money), [undefined, undefined]);
+  assert.equal(incomplete?.every(({ issues }) => issues.some(({ severity }) => severity === "blocking")), true);
+});
+
 test("T-51 acervo e candidato retêm ambas as metades com papéis trocados", async () => {
   const { prepare, decide } = await portaPar();
   const invertido = { patioSourceKey: "7", gestorSourceKey: "9" };

@@ -23,6 +23,7 @@ export async function saveLegacyReconciliationTx(
   tenantId: string,
   actorUserId: string | null,
   report: PersistableLegacyReconciliationReport,
+  replaceIncompleteM04 = false,
 ): Promise<void> {
   const dimensions = requireLegacyReconciliationDimensions(report.version);
   await tx.$queryRaw(Prisma.sql`SELECT id FROM legacy_import_batches WHERE tenant_id = ${tenantId}::uuid AND id = ${report.batchId}::uuid FOR UPDATE`);
@@ -32,11 +33,13 @@ export async function saveLegacyReconciliationTx(
   });
   if (!batch) throw new Error("legacy_import_batch_not_found");
   if (report.version === LEGACY_RECONCILIATION_M04_VERSION &&
-      (batch.state !== "done" || !m04CheckpointOf(batch.checkpoint))) {
+      (!m04CheckpointOf(batch.checkpoint) ||
+        (batch.state !== "done" && (report.status !== "blocked" || !["failed", "paused"].includes(batch.state))))) {
     throw new Error("legacy_m04_reconciliation_batch_not_complete");
   }
   // @1 e @2 podem coexistir no lote, cada uma com suas dimensões. Cada gravação
   // preserva as demais versões; a releitura do lote exige que todas estejam prontas.
+  const replaceBlocked = replaceIncompleteM04 && report.version === LEGACY_RECONCILIATION_M04_VERSION;
   const conflicting = await tx.legacyReconciliationResult.findFirst({
     where: {
       tenant_id: tenantId,
@@ -44,11 +47,18 @@ export async function saveLegacyReconciliationTx(
       report_version: report.version,
       integrity_sha256: { not: report.integritySha256 },
     },
-    select: { id: true },
+    select: { status: true },
   });
-  if (conflicting) throw new Error("reconciliation_integrity_mismatch");
+  const replace = conflicting?.status === "blocked" && replaceBlocked;
+  if (conflicting && !replace) throw new Error("reconciliation_integrity_mismatch");
 
   for (const dimension of dimensions) {
+    const result = {
+      status: report.status,
+      result: reconciliationDimensionResult(report, dimension),
+      integrity_sha256: report.integritySha256,
+      generated_by: actorUserId,
+    };
     await tx.legacyReconciliationResult.upsert({
       where: {
         tenant_id_import_batch_id_report_version_dimension: {
@@ -63,12 +73,9 @@ export async function saveLegacyReconciliationTx(
         import_batch_id: report.batchId,
         report_version: report.version,
         dimension,
-        status: report.status,
-        result: reconciliationDimensionResult(report, dimension),
-        integrity_sha256: report.integritySha256,
-        generated_by: actorUserId,
+        ...result,
       },
-      update: {},
+      update: replace ? result : {},
     });
   }
 }

@@ -115,9 +115,11 @@ test("T-41–T-48 e T-53/T-54 negativos: carga M04 fictícia, retenções e dois
       assert.equal(m04CheckpointOf((await repository.findBatch(tenantId, batch.id))?.checkpoint)?.nextUnitIndex, 1);
       assert.deepEqual(await effects(), prefix, "T-48: unidade interrompida não modifica nenhum destino ou espera");
     }
-    const result = await runner.run({ ...input, existingBatchId: batch.id }, actor);
+    const load = { ...input, existingBatchId: batch.id };
+    await assert.rejects(runner.run(load, actor), /legacy_import_blocking_issues_open/);
+    const result = await admin.legacyImportBatch.findFirstOrThrow({ where: { tenant_id: tenantId, id: batch.id } });
     const finished = await effects();
-    assert.equal(result.state, "done");
+    assert.equal(result.state, "failed");
     assert.deepEqual([result.rows_read, result.rows_written, result.rows_held], [3n, 1n, 2n]);
     assert.deepEqual(finished.slice(0, 3), [0, 0, 0], "T-53/T-54: zero título, lançamento e entrada");
     assert.deepEqual(finished[5].map(({ source_table, state }) => [source_table, state]), [
@@ -131,10 +133,15 @@ test("T-41–T-48 e T-53/T-54 negativos: carga M04 fictícia, retenções e dois
     assert.deepEqual((parity?.result as { data?: { retentions?: unknown } })?.data?.retentions,
       [{ reason: "status_desconhecido", count: 2 }]);
     if (prefix) assert.ok(prefix[4].every(({ id }) => finished[4].some((row) => row.id === id)));
-    const replay = await runner.run({ ...input, existingBatchId: batch.id }, actor);
+    await assert.rejects(runner.run(load, actor), /legacy_import_blocking_issues_open/);
+    const replay = await admin.legacyImportBatch.findFirstOrThrow({ where: { tenant_id: tenantId, id: batch.id } });
     assert.equal(replay.id, result.id);
     assert.deepEqual(await effects(), finished, "T-47: replay usa os mesmos IDs, mapas, espera, acervo e relatório");
-    const anotherBatch = await runner.run({ ...input, sourceSnapshot: "fixture-reapresentado" }, actor);
+    const sourceSnapshot = "fixture-reapresentado";
+    await assert.rejects(runner.run({ ...input, sourceSnapshot }, actor), /legacy_import_blocking_issues_open/);
+    const anotherBatch = await admin.legacyImportBatch.findFirstOrThrow({
+      where: { tenant_id: tenantId, source_snapshot: sourceSnapshot },
+    });
     assert.notEqual(anotherBatch.id, result.id);
     assert.equal(anotherBatch.rows_held, result.rows_held);
     assert.deepEqual(await effects(), finished, "T-45/T-47: outro lote reaproveita as esperas e as revisões sem criar efeitos");

@@ -411,16 +411,16 @@ export class LegacyImportBatchRunner {
         const projected = await project!.call(this.repository, safeInput.tenantId, projection, lease);
         const counters = countersFromBatch(projected);
         reconcileLegacyImportCounters(counters);
-        if (projected.state !== "paused" && m04.units.some((unit) =>
-          unit.some(({ issues }) => issues.some(({ reason }) => reason === "m04_campo_desconhecido"))
-        )) {
-          throw new Error("legacy_import_blocking_issues_open");
-        }
+        const blocked = projected.state !== "paused" &&
+          await this.repository.countOpenM04BlockingHolds!(safeInput.tenantId) > 0;
+        const state = blocked ? "failed" : projected.state === "paused" ? "paused" : "done";
         await heartbeat?.stop();
-        return await this.finishBatch(safeInput.tenantId, projected.id, safeInput, {
-          ...checkpointFields(projected.checkpoint), nextTableIndex: 0, complete: projected.state !== "paused",
-        }, counters, lease, projected.state === "paused" ? "paused" : "done",
+        const result = await this.finishBatch(safeInput.tenantId, projected.id, safeInput, {
+          ...checkpointFields(projected.checkpoint), nextTableIndex: 0, complete: state === "done",
+        }, counters, lease, state,
         safeInput.m04Projection.reconciliation ? projection : undefined);
+        if (result.state === "failed") throw new Error("legacy_import_blocking_issues_open");
+        return result;
       }
       assertM03TariffSnapshot(batch.checkpoint, tariffIdentity);
       const checkpoint = checkpointIndex(batch.checkpoint);
@@ -915,7 +915,7 @@ export class LegacyImportBatchRunner {
       throw new Error("legacy_m04_checkpoint_identity_mismatch");
     }
     const project = input.m04Projection.financialMoney ? this.repository.projectM04Batch : this.repository.projectM04Archive;
-    if (!project || !this.repository.m04ProveSource
+    if (!project || !this.repository.m04ProveSource || !this.repository.countOpenM04BlockingHolds
       || (!this.repository.createBatchAndAcquireLease && !this.repository.acquireLeaseForBatch)
       || (input.existingBatchId && !this.repository.acquireLeaseForBatch)) {
       throw new Error("legacy_m04_archive_target_missing");
@@ -1113,7 +1113,7 @@ export class LegacyImportBatchRunner {
     },
     counters: LegacyImportCounters,
     lease: LegacyImportLeaseIdentity | undefined,
-    state: "done" | "paused" = "done",
+    state: "done" | "paused" | "failed" = "done",
     m04Reconciliation?: M04ArchiveProjectionInput,
   ): Promise<LegacyImportBatch> {
     const resume = {
@@ -1123,7 +1123,7 @@ export class LegacyImportBatchRunner {
       state,
       m08LinkPassRan: input.m01Projection !== undefined,
       finishedAt: new Date(),
-      ...(m04Reconciliation && state === "done" ? { m04Reconciliation } : {}),
+      ...(m04Reconciliation ? { m04Reconciliation } : {}),
     };
     if (this.repository.finishBatchAndReleaseLease && lease) {
       return this.repository.finishBatchAndReleaseLease(tenantId, batchId, resume, lease);

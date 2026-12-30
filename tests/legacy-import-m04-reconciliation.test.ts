@@ -96,6 +96,40 @@ function m04CensusFixture() {
   return { inventory, entries, ids, source };
 }
 
+test("dinheiro M04: por grupo, importado mais histórico e espera fecha com o extrator", () => {
+  const { inventory } = m04CensusFixture();
+  const rows = { contas: [
+    { sourceKey: "importado", row: { ct_valor: "31,28" } },
+    { sourceKey: "historico", row: { ct_valor: "20,11" } },
+    { sourceKey: "espera", row: { ct_valor: "15,09" } },
+  ], veiculos_custo: [{ sourceKey: "custo", row: { vc_valor: "40,23" } }] };
+  const prepared = { units: [
+    [{ origin: { table: "contas", sourceKey: "importado" }, money: { kind: "ready" } }],
+    [{ origin: { table: "contas", sourceKey: "historico" }, money: { kind: "history" } }],
+    [{ origin: { table: "contas", sourceKey: "espera" }, money: { kind: "hold", motive: "status_desconhecido" } }],
+    [{ origin: { table: "veiculos_custo", sourceKey: "custo" }, money: { kind: "hold", motive: "status_desconhecido" } }],
+  ] } as m04Import.M04ArchivePlan;
+  const archive = Object.entries(rows).flatMap(([table, entries]) => entries.map(({ sourceKey, row }) => ({
+    table, sourceKey, payload: row,
+    retentionReasons: ["espera", "custo"].includes(sourceKey) ? ["status_desconhecido"] : [],
+  })));
+  const report = (imported: string, evidence = archive) => m04Import.reconcileM04MoneyAllocation(
+    { inventory, rows, sourceSystem, prepared } as m04Import.M04ArchiveProjectionInput,
+    evidence, { source: [], target: [{ ...base, origin: legacyM04RowOrigin("contas", "importado", sourceSystem), cents: imported }] },
+  );
+  const actual = report("3128");
+  assert.deepEqual(actual, { unexplained: 0, totals: [
+    { group: '["contas","ct_valor"]', importedCents: "3128", historicalCents: "2011",
+      heldCents: "1509", sourceCents: "6648", differenceCents: "0" },
+    { group: '["veiculos_custo","vc_valor"]', importedCents: "0", historicalCents: "0",
+      heldCents: "4023", sourceCents: "4023", differenceCents: "0" },
+  ] });
+  assert.equal(report("3129").totals[0]?.differenceCents, "1");
+  const missingWait = report("3128", archive.filter(({ sourceKey }) => sourceKey !== "espera"));
+  assert.equal(missingWait.totals[0]?.differenceCents, "-1509");
+  assert.equal(missingWait.unexplained, 1);
+});
+
 test("a evidência do lote confronta o extrator com o acervo e mantém a retenção bloqueante", () => {
   const { inventory, entries } = m04CensusFixture();
   const rows = { atendimento_seguradora: [{ sourceKey: "chave privada", row: { at_valor_cliente: "10,00" } }] };

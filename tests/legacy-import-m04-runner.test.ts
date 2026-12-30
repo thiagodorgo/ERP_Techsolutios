@@ -69,6 +69,7 @@ function observeRepository(options: { target?: boolean; existing?: LegacyImportB
       return { batch, records: [] };
     },
     async countOpenBlockingIssues() { return 0; },
+    async countOpenM04BlockingHolds() { return 0; },
     async resumeBatch(_tenantId, _batchId, input) {
       calls.push("resumeBatch");
       return batch = { ...batch!, checkpoint: input.checkpoint as LegacyImportBatch["checkpoint"], state: input.state };
@@ -248,9 +249,16 @@ function memoryM04Runner(input: ReturnType<typeof m04Input>, failCursor = false,
           },
         },
         legacyImportIssue: {
+          count: async ({ where }: { where: { severity: string; state: string; reason: { startsWith: string }; source_table: { in: string[] } } }) =>
+            pending.issues.filter(({ severity, state = "open", reason, source_table }) =>
+              severity === where.severity && state === where.state
+              && typeof reason === "string" && reason.startsWith(where.reason.startsWith.replace("\\_", "_"))
+              && typeof source_table === "string" && where.source_table.in.includes(source_table)).length,
           findFirst: async ({ where }: { where: Row }) => pending.issues.find((issue) =>
-            issue.source_key_ref === where.source_key_ref && issue.issue_code === where.issue_code) ?? null,
-          create: async ({ data }: { data: Row }) => { pending.issues.push(data); },
+            (where.state === undefined || issue.state === where.state)
+            && (where.import_batch_id === undefined || issue.import_batch_id === where.import_batch_id)
+            && issue.source_key_ref === where.source_key_ref && issue.issue_code === where.issue_code) ?? null,
+          create: async ({ data }: { data: Row }) => { pending.issues.push({ state: "open", ...data }); },
         },
       });
       state = pending;
@@ -259,9 +267,12 @@ function memoryM04Runner(input: ReturnType<typeof m04Input>, failCursor = false,
   };
   const repository = new PrismaLegacyImportRepository(client as unknown as PrismaClient,
     undefined, undefined, undefined, undefined, undefined, prove);
+  let batchesCreated = 0;
   repository.createBatchAndAcquireLease = async (_tenantId, data) => {
-    state.batch = { ...buildBatch(data), checkpoint: { m04: data.m04Checkpoint! } };
-    return { batch: state.batch, lease: { batchId, ownerToken: "owner", generation: 1n } };
+    const id = batchesCreated++ === 0 ? batchId :
+      `00000000-0000-4000-8000-${String(100 + batchesCreated).padStart(12, "0")}`;
+    state.batch = { ...buildBatch(data), id, checkpoint: { m04: data.m04Checkpoint! } };
+    return { batch: state.batch, lease: { batchId: id, ownerToken: "owner", generation: 1n } };
   };
   repository.acquireLeaseForBatch = async () => ({ batchId, ownerToken: "owner", generation: 2n });
   repository.findBatch = async () => state.batch;
@@ -270,6 +281,7 @@ function memoryM04Runner(input: ReturnType<typeof m04Input>, failCursor = false,
   repository.failBatchAndReleaseLease = async () => state.batch = { ...state.batch, state: "failed" };
   repository.finishBatchAndReleaseLease = async (_tenantId, _batchId, data) => state.batch = {
     ...state.batch, state: data.state, checkpoint: data.checkpoint as LegacyImportBatch["checkpoint"],
+    rows_read: data.counters.rowsRead, rows_held: data.counters.rowsHeld,
   };
   return {
     runner: new LegacyImportBatchRunner(repository),
@@ -290,10 +302,12 @@ test("T-08A2 · erro no cursor desfaz revisão, mapa e espera da unidade; retoma
   assert.equal(memory.state.batch.rows_read, 0n);
   assert.deepEqual([memory.state.records.length, memory.state.maps.length, memory.state.issues.length], [0, 0, 0]);
   memory.allowCursorWrite();
-  const retained = await runner.run({ ...input, existingBatchId: batchId });
+  await assert.rejects(runner.run({ ...input, existingBatchId: batchId }), /legacy_import_blocking_issues_open/);
+  const retained = memory.state.batch;
   assert.equal(retained.rows_held, 1n);
   assert.deepEqual([memory.state.records.length, memory.state.maps.length, memory.state.issues.length], [1, 1, 1]);
-  const replay = await runner.run({ ...input, existingBatchId: batchId });
+  await assert.rejects(runner.run({ ...input, existingBatchId: batchId }), /legacy_import_blocking_issues_open/);
+  const replay = memory.state.batch;
   assert.deepEqual(replay.checkpoint, retained.checkpoint);
   assert.deepEqual([memory.state.records.length, memory.state.maps.length, memory.state.issues.length], [1, 1, 1]);
 });
@@ -326,7 +340,12 @@ for (const field of identityFields) {
           ? { ct_banco: value === "A" ? 1 : "1", ct_cliente_forn: value === "B" ? 1 : "1" }
           : { ct_banco: "1", ct_cliente_forn: "1" };
         input.m04Projection.rows.contas = [{ sourceKey: "origem", row: { ...row, ct_emissao: "2026-01-01" } }];
-        return m04CheckpointOf((await memory.runner.run({ ...input, sourceSnapshot: snapshot })).checkpoint)!;
+        const load = memory.runner.run({ ...input, sourceSnapshot: snapshot });
+        if (field === "references" || (field !== "revision" && ["diferente", "repetida", "anterior"].includes(snapshot))) {
+          if (snapshot === "falha") return m04CheckpointOf((await load).checkpoint)!;
+          await assert.rejects(load, /legacy_import_blocking_issues_open/);
+        } else await load;
+        return m04CheckpointOf(memory.state.batch.checkpoint)!;
       }
       await run(first, "original");
       const previous = structuredClone(memory.state);
@@ -377,12 +396,15 @@ test("G-01 · T-61 · um vínculo excedente no acervo impede replay mesmo com o 
   const input = m04Input();
   input.m04Projection.rows.atendimento_seguradora = [];
   input.m04Projection.manifest.atendimento_seguradora = 0;
+  Object.assign(input.m04Projection.rows.contas![0]!.row, {
+    ct_banco: "1", ct_cliente_forn: "1", ct_emissao: "2026-01-01",
+  });
   const memory = memoryM04Runner(input, false, () => ({ yardSourceKey: "A" }));
   await memory.runner.run(input);
   const first = memory.state.links[0]!;
   memory.state.links.push({ ...first, target_entity_id: "B" });
-  const result = await memory.runner.run({ ...input, sourceSnapshot: "com-vinculo-extra" });
-  const cursor = m04CheckpointOf(result.checkpoint)!;
+  await assert.rejects(memory.runner.run({ ...input, sourceSnapshot: "com-vinculo-extra" }), /legacy_import_blocking_issues_open/);
+  const cursor = m04CheckpointOf(memory.state.batch.checkpoint)!;
   assert.deepEqual([cursor.replayed, cursor.divergent], [0, 1]);
   assert.deepEqual(memory.state.links.map(({ historical_record_id, target_entity_id }) => [historical_record_id, target_entity_id]),
     [["record-0", "A"], ["record-0", "B"], ["record-1", "A"]]);
@@ -392,16 +414,19 @@ test("G-01 · T-61 · prova divergente já arquivada com vínculo excedente pres
   const input = m04Input();
   input.m04Projection.rows.atendimento_seguradora = [];
   input.m04Projection.manifest.atendimento_seguradora = 0;
+  Object.assign(input.m04Projection.rows.contas![0]!.row, {
+    ct_banco: "1", ct_cliente_forn: "1", ct_emissao: "2026-01-01",
+  });
   let yard = "A";
   const memory = memoryM04Runner(input, false, () => ({ yardSourceKey: yard }));
   await memory.runner.run(input);
   yard = "B";
-  await memory.runner.run({ ...input, sourceSnapshot: "B" });
+  await assert.rejects(memory.runner.run({ ...input, sourceSnapshot: "B" }), /legacy_import_blocking_issues_open/);
   const prior = memory.state.links[1]!;
   memory.state.links.push({ ...prior, target_entity_id: "C" });
   const before = structuredClone(memory.state);
-  const result = await memory.runner.run({ ...input, sourceSnapshot: "B-novamente" });
-  const cursor = m04CheckpointOf(result.checkpoint)!;
+  await assert.rejects(memory.runner.run({ ...input, sourceSnapshot: "B-novamente" }), /legacy_import_blocking_issues_open/);
+  const cursor = m04CheckpointOf(memory.state.batch.checkpoint)!;
   assert.deepEqual([cursor.replayed, cursor.divergent, cursor.nextUnitIndex], [0, 1, 1]);
   assert.deepEqual(memory.state.records.slice(0, 2), before.records);
   assert.deepEqual(memory.state.links.slice(0, 3), before.links);
@@ -409,7 +434,8 @@ test("G-01 · T-61 · prova divergente já arquivada com vínculo excedente pres
   assert.equal(memory.state.maps[2]?.target_id, memory.state.records[2]?.id);
   assert.equal(memory.state.links[3]?.historical_record_id, memory.state.records[2]?.id);
   assert.equal(memory.state.links[3]?.target_entity_id, "B");
-  assert.equal(m04CheckpointOf((await memory.runner.run({ ...input, sourceSnapshot: "B-replay" })).checkpoint)?.replayed, 1);
+  await assert.rejects(memory.runner.run({ ...input, sourceSnapshot: "B-replay" }), /legacy_import_blocking_issues_open/);
+  assert.equal(m04CheckpointOf(memory.state.batch.checkpoint)?.replayed, 1);
   assert.equal(memory.state.records.length, 3);
 });
 
@@ -437,8 +463,8 @@ for (const field of retainedFields) {
     const memory = memoryM04Runner(input);
     async function retain(value: number | string, extra: Record<string, unknown> = {}) {
       rows[table] = [{ sourceKey: "origem", row: { ...extra, [column]: value } }];
-      const result = await memory.runner.run(input);
-      assert.equal(result.rows_held, 1n);
+      await assert.rejects(memory.runner.run(input), /legacy_import_blocking_issues_open/);
+      assert.equal(memory.state.batch.rows_held, 1n);
     }
     await retain(1234);
     const first = structuredClone(memory.state);
@@ -566,4 +592,28 @@ test("T-72a: a unidade grava espera bloqueante de banco e a reapresentação man
   assert.equal(m04CheckpointOf(memory.state.batch.checkpoint)?.heldExisting, 1);
   assert.equal(memory.state.records.length, 1);
   assert.deepEqual(memory.state.issues, stored);
+});
+
+test("T-72b/d: espera antiga bloqueia retrato sem a linha e a resolução libera o seguinte", async () => {
+  const input = m04Input();
+  for (const table of tables) {
+    input.m04Projection.rows[table] = table === "bancos"
+      ? [{ sourceKey: "banco-retido", row: { fora_do_contrato: "sintético" } }] : [];
+    input.m04Projection.manifest[table] = input.m04Projection.rows[table]!.length;
+  }
+  const memory = memoryM04Runner(input);
+  const close = { message: "legacy_import_blocking_issues_open" };
+  await assert.rejects(memory.runner.run(input), close);
+  const withoutRow = { ...input, sourceSnapshot: "sem-a-linha", m04Projection: {
+    ...input.m04Projection,
+    rows: { ...input.m04Projection.rows, bancos: [] },
+    manifest: { ...input.m04Projection.manifest, bancos: 0 },
+  } };
+  await assert.rejects(memory.runner.run(withoutRow), close);
+  assert.equal(memory.state.batch.state, "failed");
+  assert.equal(memory.state.batch.rows_held, 0n);
+  memory.state.issues[0]!.state = "resolved";
+  assert.equal((await memory.runner.run({ ...withoutRow, sourceSnapshot: "resolvida" })).state, "done");
+  await assert.rejects(memory.runner.run({ ...input, sourceSnapshot: "suja-novamente" }), close);
+  assert.equal(memory.state.issues.filter(({ state }) => state === "open").length, 1);
 });
