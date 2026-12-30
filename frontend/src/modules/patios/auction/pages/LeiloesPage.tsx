@@ -2,10 +2,11 @@ import { Download, Filter, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { ApiError } from "../../../../services/api/client";
-import { cancelAuctionEvent, createAuctionEvent, getAuctionEvent, listAuctionLots, updateAuctionEvent } from "../auction.service";
+import { cancelAuctionEvent, createAuctionEvent, getAuctionEvent, listAuctionEvents, listAuctionLots, updateAuctionEvent } from "../auction.service";
 import type { FunnelQuery } from "../useAuctionEvents";
 import { useAuctionEvents } from "../useAuctionEvents";
 import { NO_PICKUP_FILTERS, readPickupQuery, samePickupFilters, writePickupQuery } from "../auction-pickups.adapter";
@@ -20,6 +21,7 @@ import { createLotDispatch, LotDispatchActionError, resendLotDispatch, sendLotDi
 import { useLotDispatches } from "../useLotDispatches";
 import { AUCTION_RELEASED_PAGE_SIZE } from "../auction.service";
 import type {
+  AuctionApiContext,
   AuctionEventFilters,
   AuctionEventListItem,
   CancelAuctionEventInput,
@@ -60,6 +62,7 @@ export function LeiloesPage() {
 
   const [filter, setFilter] = useState<ActiveFilter | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [chosenEvent, setChosenEvent] = useState<{ readonly id: string; readonly name: string; readonly context: AuctionApiContext } | null>(null);
   const [releasedPage, setReleasedPage] = useState(1);
   const [detail, setDetail] = useState<OpenEventDetail | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -85,6 +88,7 @@ export function LeiloesPage() {
 
   const result = useAuctionEvents(apiFilters, funnelQuery);
   const { summary, events, eventsTotal, funnel, funnelProcesses, funnelProcessesTotal, status, loading, stale, lastUpdatedAt, canManage, canSendLot, canRecordResult, canWithdrawLot, context, refresh } = result;
+  const selectedAuction = chosenEvent?.id === q && chosenEvent.context === context && status !== "forbidden" ? chosenEvent : null;
   useAutoRefresh(refresh, { enabled: Boolean(context.tenantId) });
 
   // A aba "Liberados por leilão" só consulta quando está ativa; a paginação é do servidor (20 por página).
@@ -169,6 +173,28 @@ export function LeiloesPage() {
     [setSearchParams],
   );
 
+  const paletteSource = useCallback(async (search: string) => {
+    // O servidor aplica a busca antes de paginar, no mesmo recorte da lista.
+    const { items } = await listAuctionEvents(context, { ...apiFilters, search, limit: 8 });
+    return items.map(({ id, name }) => ({
+      id,
+      label: name,
+      open: () => {
+        setChosenEvent({ id, name, context });
+        setOpenId(id);
+        writeParams((params) => {
+          if (tab !== "cancelados") params.delete("aba");
+          params.delete("etapa");
+          params.delete("aptos");
+          writePickupQuery(params, null);
+          // A lista encontra um UUID mesmo quando o registro está fora da página atual.
+          params.set("q", id);
+        });
+      },
+    }));
+  }, [apiFilters, context, tab, writeParams]);
+  usePaletteSource(can("impound:read") && context.tenantId && status !== "forbidden" ? paletteSource : null);
+
   const onTab = useCallback(
     (next: LeiloesTab) => {
       setOpenId(null);
@@ -180,9 +206,10 @@ export function LeiloesPage() {
         writePickupQuery(params, null);
         params.delete("etapa");
         params.delete("aptos");
+        if (selectedAuction) params.delete("q");
       });
     },
-    [writeParams],
+    [selectedAuction, writeParams],
   );
 
   const onFilter = useCallback(
@@ -193,15 +220,17 @@ export function LeiloesPage() {
         params.delete("aba");
         params.delete("etapa");
         params.delete("aptos");
+        if (selectedAuction) params.delete("q");
       });
     },
-    [writeParams],
+    [selectedAuction, writeParams],
   );
 
   const onClearFilter = useCallback(() => {
     setFilter(null);
+    if (selectedAuction) setOpenId(null);
     writeParams((params) => params.delete("q"));
-  }, [writeParams]);
+  }, [selectedAuction, writeParams]);
 
   const onFunnelStage = useCallback(
     (stage: string | null) => {
@@ -209,22 +238,24 @@ export function LeiloesPage() {
       writeParams((params) => {
         params.set("aba", "veiculos");
         params.delete("aptos");
+        if (selectedAuction) params.delete("q");
         if (stage) params.set("etapa", stage);
         else params.delete("etapa");
       });
     },
-    [writeParams],
+    [selectedAuction, writeParams],
   );
 
   const onAptos = useCallback(() => {
     setOpenId(null);
     writeParams((params) => {
       params.set("aba", "veiculos");
+      if (selectedAuction) params.delete("q");
       params.delete("etapa");
       params.set("aptos", aptosActive ? "0" : "1");
       if (aptosActive) params.delete("aptos");
     });
-  }, [writeParams, aptosActive]);
+  }, [writeParams, aptosActive, selectedAuction]);
 
   const onPickupQuery = useCallback(
     (next: AuctionPickupQuery) => {
@@ -374,10 +405,13 @@ export function LeiloesPage() {
     today,
     now,
     tab,
-    filter,
+    filter: selectedAuction
+      ? { key: filter?.key ?? "", filters: filter?.filters ?? {}, label: filter ? `${filter.label} · ${selectedAuction.name}` : selectedAuction.name }
+      : filter,
     funnelStage,
     aptosActive,
     openId,
+    selectedAuctionId: selectedAuction?.id,
     detail: detail?.tenantId === context.tenantId ? detail : null,
     onMoreLots,
     onRetryDetail: () => setLotsVersion((value) => value + 1),

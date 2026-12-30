@@ -33,6 +33,7 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Routes, Route, useLocation } = await import("react-router-dom");
 const { LeiloesPage } = await import("../src/modules/patios/auction/pages/LeiloesPage");
+const { findPaletteItems } = await import("../src/components/command-palette/sources");
 const { AppearanceChoices } = await import("./helpers/appearance-choices");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
@@ -156,8 +157,9 @@ async function captureCsv(run: () => Promise<void>): Promise<readonly string[]> 
   return Promise.all(blobs.map((blob) => blob.text()));
 }
 
-async function mount(entry = "/patios/leiloes", summaryStatus = 200, permissions = PERMISSIONS) {
+async function mount(entry = "/patios/leiloes", summaryStatus = 200, permissions = PERMISSIONS, savedAppearance?: string) {
   seedSessionAndContext(permissions);
+  if (savedAppearance) dom.storage.set(appearanceKey(), JSON.stringify({ leiloes: savedAppearance }));
   installFetch(summaryStatus);
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
@@ -276,6 +278,63 @@ test("T-LEILOES-BARRA-LISTA · situação na barra da lista e busca só no menu 
     });
     await settle();
     assert.ok(countCalls(/^GET \/auction-events\?[^ ]*situation=draft/) >= 1);
+  } finally {
+    await unmount();
+  }
+});
+
+test("T-LEILOES-BUSCA-LATERAL · encontra pelo nome além da primeira página e abre o evento", async () => {
+  const { container, unmount } = await mount();
+  const installed = globalThis.fetch;
+  const distantEvent = { ...AUCTION_EVENTS[0]!, id: "4f677810-452e-4f1f-b1bb-d0aabb901160", name: "Leilão Serra do Mar" };
+  const searches: Array<{ situation: string | null; search: string }> = [];
+  let finishEarlierList!: (response: Response) => void;
+  const earlierList = new Promise<Response>((resolve) => { finishEarlierList = resolve; });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), "http://localhost");
+    const search = url.searchParams.get("search");
+    if (url.pathname.endsWith("/auction-events") && (search === "Serra do Mar" || search === distantEvent.id)) {
+      searches.push({ situation: url.searchParams.get("situation"), search });
+      return json(200, { items: [distantEvent], total: 1 });
+    }
+    if (url.pathname.endsWith("/auction-events") && url.searchParams.get("situation") === "draft") return earlierList;
+    if (url.pathname.endsWith(`/auction-events/${distantEvent.id}`)) {
+      return json(200, { ...eventDetail("evt-draft"), ...distantEvent });
+    }
+    return installed(input, init);
+  }) as typeof fetch;
+  try {
+    await press(ariaButton(container, "Em preparação:"));
+    assert.equal(row(container, distantEvent.id), undefined);
+    const results = await findPaletteItems("Serra do Mar");
+    assert.deepEqual(searches, [{ situation: "draft", search: "Serra do Mar" }], "a paleta consulta a lista do servidor no mesmo recorte");
+    const result = results.find((item) => item.id === distantEvent.id);
+    assert.equal(result?.label, distantEvent.name);
+    await act(async () => result?.open());
+    await settle();
+    assert.deepEqual(searches.at(-1), { situation: "draft", search: distantEvent.id });
+    assert.equal(row(container, distantEvent.id)?.getAttribute("aria-expanded"), "true");
+    assert.ok(calls.some((call) => call.startsWith(`GET /auction-events/${distantEvent.id}/lots`)));
+    await act(async () => finishEarlierList(json(200, { items: AUCTION_EVENTS, total: AUCTION_EVENTS.length })));
+    await settle();
+    assert.equal(row(container, distantEvent.id)?.getAttribute("aria-expanded"), "true", "a resposta anterior não substitui o resultado aberto");
+  } finally {
+    finishEarlierList(json(200, { items: [], total: 0 }));
+    globalThis.fetch = installed;
+    await unmount();
+  }
+});
+
+test("T-LEILOES-ENTENDI · o botão pertence ao aviso e dispensa a mensagem", async () => {
+  const { container, unmount } = await mount("/patios/leiloes", 200, PERMISSIONS, "A");
+  try {
+    const alert = elements(container, (el) => hasClass(el, "ui-alert") && text(el).includes("Esta tela agora tem um só desenho"))[0];
+    assert.ok(alert, "o aviso deve aparecer para quem tinha outra aparência");
+    const dismiss = buttonText(alert, "Entendi");
+    assert.ok(dismiss, "Entendi deve estar dentro do aviso");
+    await press(dismiss);
+    assert.equal(buttonText(container, "Entendi"), undefined);
+    assert.deepEqual(JSON.parse(dom.storage.get(appearanceKey()) ?? "{}"), { leiloes: "B" });
   } finally {
     await unmount();
   }

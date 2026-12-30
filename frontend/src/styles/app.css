@@ -624,6 +624,8 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
   color: var(--color-status-info);
 }
 
+.ui-alert__action { flex: 0 0 auto; align-self: center; margin-inline-start: auto; }
+
 .ui-overlay {
   position: fixed;
   inset: 0;
@@ -9653,6 +9655,7 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .leiloes-bi__nota { margin: var(--space-8) 0 0; font-size: var(--text-xs); color: var(--text-muted); }
 .leiloes-data-relativa { margin-left: var(--space-6); color: var(--text-secondary); font-size: var(--text-xs); }
 .leiloes-event-dates .pat-ab-detail-val { overflow-wrap: normal; }
+.leiloes-event-name { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .leiloes-retirada-curta { display: none; }
 @media (max-width: 1100px) {
   .leiloes-bi { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -9670,15 +9673,6 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
   .leiloes-event-table > .pat-ab-table > thead > tr > th:is(:first-child, :nth-child(7)),
   .leiloes-event-table > .pat-ab-table > tbody > .pat-ab-row > td:is(:first-child, :nth-child(7)) { padding-inline: var(--space-4); }
   .leiloes-event-table > .pat-ab-table > thead > tr > th:nth-child(3) .dense-sort-btn svg { display: none; }
-  .leiloes-event-name {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-height: 1.2;
-    white-space: normal;
-    overflow: hidden;
-    overflow-wrap: anywhere;
-  }
   .leiloes-data-relativa,
   .leiloes-event-table > .pat-ab-table > colgroup > col:nth-child(6),
   .leiloes-event-table > .pat-ab-table > thead > tr > th:nth-child(6),

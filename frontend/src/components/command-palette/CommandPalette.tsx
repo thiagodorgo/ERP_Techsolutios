@@ -1,5 +1,5 @@
 import { Search } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type RefObject } from "react";
 import { useNavigate } from "react-router-dom";
 
 import type { ReportNavigationSession } from "../../modules/navigation/report-navigation.access";
@@ -12,7 +12,7 @@ import {
   resolvePaletteKey,
   type CommandDestination,
 } from "./logic";
-import { findPaletteItems, type PaletteItem } from "./sources";
+import { findPaletteItems, paletteSourcesRevision, subscribePaletteSources, type PaletteItem } from "./sources";
 
 const LIST_ID = "command-palette-list";
 
@@ -121,27 +121,30 @@ export function CommandPalette({
     [provided, roles, can, reportSession, groupPanelOrganizations],
   );
   const repeated = useMemo(() => repeatedLabels(destinations), [destinations]);
-  // Itens da tela aberta (vêm antes dos destinos). `for` guarda o texto a que pertencem: resposta atrasada não aparece.
-  const [found, setFound] = useState<{ readonly for: string; readonly items: readonly PaletteItem[] }>({ for: "", items: [] });
+  // Itens da tela aberta só valem para o texto e as fontes que originaram a consulta.
+  const sourceRevision = useSyncExternalStore(subscribePaletteSources, paletteSourcesRevision, paletteSourcesRevision);
+  const [found, setFound] = useState<{ readonly query: string; readonly sourceRevision: number; readonly items: readonly PaletteItem[] } | null>(null);
   useEffect(() => {
     if (!open) return;
     let active = true;
     const timer = setTimeout(() => {
       void findPaletteItems(query).then((items) => {
-        if (active) setFound({ for: query, items });
+        if (active) setFound({ query, sourceRevision, items });
       });
     }, 200);
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [open, query]);
+  }, [open, query, sourceRevision]);
   const results = useMemo<readonly CommandDestination[]>(
     () => [
-      ...(found.for === query ? found.items.map((item) => ({ label: item.label, path: `item:${item.id}`, group: "", open: item.open })) : []),
+      ...(found?.query === query && found.sourceRevision === sourceRevision
+        ? found.items.map((item) => ({ label: item.label, path: `item:${item.id}`, group: "", open: item.open }))
+        : []),
       ...filterDestinations(destinations, query),
     ],
-    [destinations, found, query],
+    [destinations, found, query, sourceRevision],
   );
 
   // Ao abrir: limpa a busca, reseta a seleção e prende o foco no input.

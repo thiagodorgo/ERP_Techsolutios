@@ -127,6 +127,7 @@ export type LeiloesViewModel = {
   readonly funnelStage: string | null;
   readonly aptosActive: boolean;
   readonly openId: string | null;
+  readonly selectedAuctionId?: string;
   readonly detail: OpenEventDetail | null;
   readonly onMoreLots: () => void;
   readonly onRetryDetail?: () => void;

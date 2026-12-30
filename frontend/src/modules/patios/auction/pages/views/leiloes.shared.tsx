@@ -571,8 +571,15 @@ function EventActions({ model, item, situation }: { readonly model: LeiloesViewM
 // =============================== Tabela de leilões (linha que abre o detalhe) ===============================
 
 export function EventsTable({ model, rows }: { readonly model: LeiloesViewModel; readonly rows: readonly AuctionEventListItem[] }) {
+  const table = useRef<HTMLDivElement>(null);
+  const selectedAuctionId = model.selectedAuctionId;
+  const reveal = Boolean(selectedAuctionId && selectedAuctionId === model.openId && rows.some((row) => row.id === selectedAuctionId));
+  useEffect(() => {
+    if (!reveal) return;
+    table.current?.querySelector?.(":scope > table > tbody > tr[aria-expanded='true']")?.scrollIntoView?.({ block: "start" });
+  }, [reveal, selectedAuctionId]);
   return (
-    <div className="leiloes-event-table">
+    <div className="leiloes-event-table" ref={table}>
       <DenseTable
         rows={rows}
         keyForRow={(item) => item.id}

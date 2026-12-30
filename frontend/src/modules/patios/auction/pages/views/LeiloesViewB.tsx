@@ -30,7 +30,7 @@ export function LeiloesViewB({ model }: { readonly model: LeiloesViewModel }) {
   return (
     <div className="pat-page leiloes-page" data-aparencia="B">
       <PageHeader kicker={LEILOES_KICKER} title={LEILOES_TITLE} subtitle={LEILOES_SUBTITLE} actions={model.headerActions} />
-      <SingleDesignNotice screenKey="leiloes" />
+      <SingleDesignNotice screenKey="leiloes" inlineAction />
       <LeiloesStateBanner model={model} />
       {model.filterCard}
       {retirados ? <RetiradosBlocks model={model} /> : <LeiloesKpiGrid model={model} withTrend />}

@@ -28,19 +28,16 @@ function useStaleChoice(screenKey: string) {
   return { stale, dismiss: () => void (ready && writeScreenAppearance(key, screenKey, ready)) };
 }
 
-export function SingleDesignNotice({ screenKey }: { readonly screenKey: string }) {
+export function SingleDesignNotice({ screenKey, inlineAction = false }: { readonly screenKey: string; readonly inlineAction?: boolean }) {
   const { stale, dismiss } = useStaleChoice(screenKey);
   if (!stale) return null;
+  const button = <Button type="button" size="sm" variant="secondary" onClick={dismiss}>Entendi</Button>;
   return (
     <div data-aviso-desenho-unico={screenKey}>
-      <Alert title="Esta tela agora tem um só desenho" tone="info">
+      <Alert title="Esta tela agora tem um só desenho" tone="info" action={inlineAction ? button : undefined}>
         As funções dos outros desenhos foram trazidas para este. Nada do que você cadastrou mudou.
       </Alert>
-      <div>
-        <Button type="button" size="sm" variant="secondary" onClick={dismiss}>
-          Entendi
-        </Button>
-      </div>
+      {inlineAction ? null : <div>{button}</div>}
     </div>
   );
 }

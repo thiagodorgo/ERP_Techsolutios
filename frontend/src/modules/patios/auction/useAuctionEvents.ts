@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
@@ -88,11 +88,14 @@ export function useAuctionEvents(filters: AuctionEventFilters, funnel: FunnelQue
   const [loading, setLoading] = useState(false);
   const [stale, setStale] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+  const latestLoad = useRef(0);
 
   const reload = useCallback(
     async (background = false) => {
+      const load = ++latestLoad.current;
       if (!activeContext || !canRead) {
         setState({ ...EMPTY_STATE, status: canRead ? "ready" : "forbidden" });
+        setLoading(false);
         return;
       }
       if (!background) setLoading(true);
@@ -103,6 +106,7 @@ export function useAuctionEvents(filters: AuctionEventFilters, funnel: FunnelQue
           getAuctionFunnel(context),
           listAuctionFunnelProcesses(context, { status: funnel.stage, withoutAuctionLot: funnel.withoutLot }),
         ]);
+        if (load !== latestLoad.current) return;
         setState({
           summary,
           events: events.items,
@@ -115,6 +119,7 @@ export function useAuctionEvents(filters: AuctionEventFilters, funnel: FunnelQue
         setStale(false);
         setLastUpdatedAt(new Date().toISOString());
       } catch (error) {
+        if (load !== latestLoad.current) return;
         const outcome = classifyAuctionLoad(error);
         if (background) {
           // Falha em segundo plano: mantém o que está à vista e acende "dados desatualizados".
@@ -123,7 +128,7 @@ export function useAuctionEvents(filters: AuctionEventFilters, funnel: FunnelQue
           setState((current) => ({ ...current, status: outcome.kind }));
         }
       } finally {
-        setLoading(false);
+        if (load === latestLoad.current) setLoading(false);
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -132,6 +137,9 @@ export function useAuctionEvents(filters: AuctionEventFilters, funnel: FunnelQue
 
   useEffect(() => {
     void reload();
+    return () => {
+      latestLoad.current += 1;
+    };
   }, [reload]);
 
   useAutoRefresh(reload, { enabled: Boolean(activeContext && canRead) });
