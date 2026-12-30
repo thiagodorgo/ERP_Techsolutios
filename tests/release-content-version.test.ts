@@ -337,7 +337,7 @@ test("T-08 · validade com data lida velha não apaga a data gravada", async () 
     const withDate = await create("ABC1D23");
     const noDate = await create("DEF1G23");
     assert.equal((await patch(noDate, { authorized_until: null })).status, 200);
-    for (const invalid of [42, false, {}, []]) {
+    for (const invalid of [42, false, {}, [], "1", "12/25/2026", "2099-02-30"]) {
       const rejected = await patch(noDate, { expected_authorized_until: invalid, authorized_until: "2099-07-01" });
       assert.deepEqual([rejected.status, rejected.body.error.reason], [400, "invalid_date"]);
       assert.equal((await read(noDate)).authorizedUntil, null);
