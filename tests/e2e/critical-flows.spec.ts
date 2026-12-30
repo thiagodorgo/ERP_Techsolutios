@@ -418,10 +418,16 @@ test("E1 — lista honesta: o que a tela mostra é o que a API devolveu", async 
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(page.locator('[data-state="error"]')).toHaveCount(0);
 
-  // Busca real, na barra lateral: acha a OS pelo código e abre o detalhe dela na lista.
+  // Busca real, na barra lateral: acha a OS pelo código e abre a janela dela; ao fechar, o resumo fica aberto na lista.
   await searchInSidebar(page, codes[0]);
   await page.getByRole("option", { name: new RegExp(`^${codes[0]}\\b`) }).first().click();
-  await expect(page.locator('tbody tr[data-row-key][aria-expanded="true"]')).toContainText(codes[0]);
+  const orderWindow = page.getByRole("dialog", { name: "Ordem de serviço" });
+  await expect(orderWindow.getByText(codes[0]).first()).toBeVisible();
+  await orderWindow.getByRole("button", { name: "Fechar", exact: true }).click();
+  await expect(orderWindow).toHaveCount(0);
+  const expandedRow = page.locator('tbody tr[data-row-key][aria-expanded="true"]');
+  await expect(expandedRow).toHaveCount(1);
+  await expect(expandedRow).toContainText(codes[0]);
 });
 
 test("E2 — create recusado preserva o digitado e não navega; aceito navega para a OS real", async ({ page }) => {
