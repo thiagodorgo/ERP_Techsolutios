@@ -553,6 +553,7 @@ test("T-G02-histórico: a guia conserva o lançamento, e prévia e quitação re
   const statement = toChargeStatementDto(await w.guide());
   assert.equal(statement.total, "540.00", "total histórico assinado do livro");
   assert.equal(statement.balance, "550.00", "o excedente não reduz os demais encargos");
+  assert.equal((await w.state()).settledTotal, "550.00", "o valor que a nova liberação retrata segue o devido dos encargos");
   assert.equal(statement.lines.find((line) => line.id === adjustment.id)?.totalAmount, "-60.00");
   assert.equal(statement.lines.find((line) => line.id === daily.id)?.paymentNotRequired, true);
   const refused = { statusCode: 422, reason: "charge_discount_exceeds_net", message: /R\$ 50,00/ };

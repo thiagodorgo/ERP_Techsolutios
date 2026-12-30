@@ -12,7 +12,7 @@ import {
 } from "../impound-payments/impound-payment.online-money.js";
 import { ChargeError } from "./charge.types.js";
 import { buildAccrualParams, effectiveAsOf, computeDuePeriods, summarizeAccrual } from "./charge.accrual.js";
-import { dailyNetCents, dailyQueue, summarizeOpenCharges } from "./charge.repository.js";
+import { dailyNetCents, dailyQueue, isExigibleCharge, summarizeOpenCharges } from "./charge.repository.js";
 import type {
   AccrualContext,
   EstornoInstruction,
@@ -461,7 +461,7 @@ export function sumMoney(values: readonly string[]): string {
 // O ato de quitação recalcula o M03-03 SOB o lock do processo usando o ledger ligado ao tx: o MESMO contrato
 // do gate de liberação, agora como função pura (o getReleaseChargeState apenas carrega ctx/linhas e delega).
 export function computeReleaseChargeState(ctx: AccrualContext, lines: readonly ProcessCharge[], now: Date): ReleaseChargeState {
-  const { exigibleCount, openCount } = summarizeOpenCharges(lines);
+  const { dueCents, exigibleCount, openCount } = summarizeOpenCharges(lines);
   const debtsSettled = openCount === 0;
   // Reconcilia as diárias além do teto no instante do congelamento.
   const freezeAsOf = effectiveAsOf(ctx.frozenAt, now);
@@ -493,7 +493,9 @@ export function computeReleaseChargeState(ctx: AccrualContext, lines: readonly P
   // um insider com charging:create) deixa líquido≠0 → NÃO consistente → 409 na consumação. Fecha o furo do gate
   // por-existência (que liberaria o cidadão cobrado acima do teto CTB §10, imutável na cadeia).
   const reconciliationConsistent = overAccruedDailyIds.every((id) => dailyNetCents(id, lines) === 0);
-  const settledTotal = sumMoney(lines.map((line) => line.totalAmount));
+  const paidCents = lines.filter((line) => isExigibleCharge(line) && line.settledAt !== undefined)
+    .reduce((sum, line) => sum + dailyNetCents(line.id, lines), 0);
+  const settledTotal = toMoneyString((paidCents + dueCents) / 100);
   return {
     debtsSettled,
     reconciliationConsistent,
