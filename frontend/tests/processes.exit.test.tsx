@@ -419,9 +419,9 @@ test("T-14j Funções vindas das outras aparências: de onde saíram, atalho de 
       const card = elements(container, (el) => el.getAttribute("aria-label") === "De onde saíram")[0];
       assert.equal(Boolean(card), queue === "other", `"De onde saíram" só em Outros destinos (${queue})`);
       const label = queue === "other" ? "Últimos 7 dias" : "Últimos 90 dias";
-      const dateInputs = () => elements(container, (el) => el.localName === "input" && el.getAttribute("type") === "date");
+      const dateInputs = () => elements(container, (el) => el.localName === "input" && propsOf(el).type === "date");
       assert.equal(dateInputs().length, 0, "datas começam fechadas");
-      assert.equal(elements(container, (el) => el.localName === "input" && el.getAttribute("type") === "search").length, 0, "busca só na barra lateral");
+      assert.equal(elements(container, (el) => el.localName === "input" && propsOf(el).type === "search").length, 0, "busca só na barra lateral");
       const filterButton = elements(container, (el) => el.localName === "button" && text(el).trim() === "Filtrar")[0];
       await press(filterButton);
       assert.equal(dateInputs().length, 2, "Filtrar abre as datas");

@@ -731,6 +731,13 @@ function SlotButton({ phase, view, dispatched, pressed, onClick }: { readonly ph
   );
 }
 
+/** Quantas vistorias viram execução no envio (a primária é a coleta; das outras, só as de entrega). */
+export function linesThatGoToApp(live: readonly WorkOrderChecklistLink[]): number {
+  if (live.length === 0) return 0;
+  const primary = live.find((line) => line.role === "collection") ?? displayOrder(live)[0];
+  return 1 + live.filter((line) => line !== primary && line.role === "delivery").length;
+}
+
 function appCountSentence(count: number): string {
   if (count === 0) return "Nenhuma vistoria vai ao app";
   return count === 1 ? "1 vistoria vai ao app" : `${count} vistorias vão ao app`;
