@@ -167,14 +167,14 @@ export function FieldExpensesPage() {
           <DenseTable<FieldExpense> rows={state.rows} keyForRow={(row) => row.id} sort={{ key: "day", dir: order }} onSort={toggleOrder}
             expandedKey={opened} onRowClick={(row) => setOpened(opened === row.id ? null : row.id)}
             columns={[
-              { key: "category", header: "Tipo", width: "20%", render: (row) => categories[row.category] },
-              { key: "day", header: "Data", width: "14%", sortable: true, tabular: true, render: (row) => day.format(new Date(row.spentAt)) },
-              { key: "plate", header: "Viatura", width: "13%", render: (row) => row.plate ?? "—" },
-              { key: "employee", header: "Autor", render: (row) => row.employeeName ?? "—" },
-              { key: "status", header: "Situação", width: "20%", render: (row) => (
+              { key: "category", header: "Tipo", width: "19%", render: (row) => categories[row.category] },
+              { key: "day", header: "Data", width: "12%", sortable: true, tabular: true, render: (row) => day.format(new Date(row.spentAt)) },
+              { key: "plate", header: "Viatura", width: "12%", render: (row) => row.plate ?? "—" },
+              { key: "employee", header: "Autor", width: "20%", render: (row) => row.employeeName ?? "—" },
+              { key: "status", header: "Situação", width: "19%", render: (row) => (
                 <StatusPill sm label={status(row)} bg="var(--surface-panel-muted)" fg="var(--text-strong)" />
               ) },
-              { key: "amount", header: "Valor", width: "16%", align: "right", tabular: true, render: money },
+              { key: "amount", header: "Valor", width: "14%", align: "right", tabular: true, render: money },
             ]}
             cellTitle={(row, key) => key === "employee" ? row.employeeName ?? undefined : key === "status" ? status(row) : undefined}
             renderDetail={(row) => (
