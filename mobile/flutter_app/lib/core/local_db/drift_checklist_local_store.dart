@@ -263,9 +263,9 @@ class DriftChecklistLocalStore implements ChecklistLocalStore {
     await _db.customInsert(
       'INSERT OR REPLACE INTO checklist_attachments '
       '(local_id, run_id, field_id, file_name, mime_type, size_bytes, '
-      'checksum, sync_status, local_blob_ref, upload_status, '
+      'checksum, capture_source, sync_status, local_blob_ref, upload_status, '
       'attachment_server_id, uploaded_at, upload_error_code) '
-      'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       variables: [
         Variable<String>(att.localId),
         Variable<String>(att.runId),
@@ -274,6 +274,7 @@ class DriftChecklistLocalStore implements ChecklistLocalStore {
         Variable<String>(att.mimeType),
         Variable<int>(att.sizeBytes),
         Variable<String>(att.checksum),
+        Variable<String>(att.captureSource),
         Variable<String>(att.syncStatus.name),
         Variable<String>(att.localBlobRef),
         Variable<String>(att.uploadStatus.name),
@@ -385,6 +386,7 @@ class DriftChecklistLocalStore implements ChecklistLocalStore {
         mimeType: row.read<String>('mime_type'),
         sizeBytes: row.read<int>('size_bytes'),
         checksum: row.readNullable<String>('checksum'),
+        captureSource: row.readNullable<String>('capture_source'),
         syncStatus: SyncStatus.values.byName(row.read<String>('sync_status')),
         localBlobRef: row.readNullable<String>('local_blob_ref'),
         serverId: row.readNullable<String>('attachment_server_id'),

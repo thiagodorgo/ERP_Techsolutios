@@ -19,7 +19,7 @@ class AppDatabase extends GeneratedDatabase {
   AppDatabase(super.e);
 
   @override
-  int get schemaVersion => 30;
+  int get schemaVersion => 32;
 
   @override
   Iterable<TableInfo<Table, dynamic>> get allTables => const [];
@@ -397,6 +397,20 @@ class AppDatabase extends GeneratedDatabase {
           () => m.database.customStatement(_kLocalFormDrafts),
         );
       }
+      // 31 pertence ao ramo de despesas. Esta evolução é somente da vistoria.
+      if (from < 32) {
+        final columns = await m.database
+            .customSelect('PRAGMA table_info(checklist_attachments)')
+            .get();
+        if (columns.isNotEmpty &&
+            !columns.any(
+              (column) => column.read<String>('name') == 'capture_source',
+            )) {
+          await m.database.customStatement(
+            'ALTER TABLE checklist_attachments ADD COLUMN capture_source TEXT',
+          );
+        }
+      }
     },
   );
 
@@ -716,6 +730,7 @@ CREATE TABLE IF NOT EXISTS checklist_attachments (
   mime_type TEXT NOT NULL,
   size_bytes INTEGER NOT NULL,
   checksum TEXT,
+  capture_source TEXT,
   sync_status TEXT NOT NULL,
   local_blob_ref TEXT,
   upload_status TEXT NOT NULL DEFAULT 'pending',

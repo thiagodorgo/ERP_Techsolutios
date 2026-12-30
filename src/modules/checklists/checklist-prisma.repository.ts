@@ -1539,6 +1539,7 @@ export class PrismaChecklistRepository implements ChecklistRepository {
     runId: string,
     actorUserId: string,
     data: CreateChecklistAttachmentInput,
+    purpose?: "acknowledgement_signature",
   ): Promise<ChecklistAttachment | null> {
     const run = await this.getRun(tenantId, runId);
 
@@ -1546,7 +1547,13 @@ export class PrismaChecklistRepository implements ChecklistRepository {
       return null;
     }
 
-    assertChecklistRunFieldWritable(run.run);
+    if (purpose === "acknowledgement_signature") {
+      if (run.run.status !== "pending_acknowledgement") {
+        throw new ChecklistError(409, "ACKNOWLEDGEMENT_NOT_REQUIRED", "acknowledgement_not_required", "Checklist run is not pending acknowledgement.");
+      }
+    } else {
+      assertChecklistRunFieldWritable(run.run);
+    }
 
     const record = (await this.client.checklistAttachment.create({
       data: {
@@ -1838,6 +1845,7 @@ export class RlsPrismaChecklistRepository implements ChecklistRepository {
     runId: string,
     actorUserId: string,
     data: CreateChecklistAttachmentInput,
+    purpose?: "acknowledgement_signature",
   ): Promise<ChecklistAttachment | null> {
     return this.withTenant(tenantId, (repository) => repository.createAttachment(tenantId, runId, actorUserId, data));
   }

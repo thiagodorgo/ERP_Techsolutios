@@ -11,6 +11,8 @@ import '../evidence/evidence_upload_gate.dart';
 import '../local_db/database_provider.dart';
 import '../local_db/drift_work_order_local_store.dart';
 import '../local_db/drift_sync_action_store.dart';
+import '../local_db/drift_checklist_local_store.dart';
+import '../../features/checklists/data/checklist_attachment_upload.dart';
 import '../location/device_location_provider.dart';
 import '../location/field_location_api.dart';
 import '../location/field_location_service.dart';
@@ -442,6 +444,10 @@ final checklistSyncReplayServiceProvider = Provider<ChecklistSyncReplayService>(
       recoveryQueue: ref.watch(syncQueueRepositoryProvider),
       supportedActionTypes: backendChecklistActionTypes,
       extraEligibility: checklistActionReadyForBackend,
+      prepareAction: (action) => prepareAcknowledgementSignatureAction(
+        action,
+        DriftChecklistLocalStore(ref.read(appDatabaseProvider)),
+      ),
     );
   },
 );

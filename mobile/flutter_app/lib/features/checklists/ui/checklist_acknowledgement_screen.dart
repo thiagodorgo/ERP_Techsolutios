@@ -3,6 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../shared/ui/erp_scaffold.dart';
+import '../../../core/bootstrap/bootstrap_repository.dart';
+import '../domain/signature_image.dart';
+import 'signature_pad.dart';
 import '../data/checklist_repository.dart';
 
 class ChecklistAcknowledgementScreen extends ConsumerStatefulWidget {
@@ -24,30 +27,64 @@ class _ChecklistAcknowledgementScreenState
     extends ConsumerState<ChecklistAcknowledgementScreen> {
   final _nameCtrl = TextEditingController();
   final _roleCtrl = TextEditingController();
+  final _signature = SignaturePadController();
   bool _confirmed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _signature.addListener(_changed);
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  bool get _authorized {
+    final session = ref.read(bootstrapSessionProvider).asData?.value;
+    return session?.permissions.contains('checklist_runs:acknowledge') ==
+            true ||
+        session?.permissions.contains('impound:yard_exit_checklist_execute') ==
+            true;
+  }
+
   bool _submitting = false;
   bool _done = false;
 
   @override
   void dispose() {
+    _signature.removeListener(_changed);
+    _signature.dispose();
     _nameCtrl.dispose();
     _roleCtrl.dispose();
     super.dispose();
   }
 
   bool get _canSubmit =>
-      _confirmed && _nameCtrl.text.trim().isNotEmpty && !_submitting && !_done;
+      _authorized &&
+      _confirmed &&
+      _signature.isNotEmpty &&
+      _nameCtrl.text.trim().isNotEmpty &&
+      _roleCtrl.text.trim().isNotEmpty &&
+      !_submitting &&
+      !_done;
 
   Future<void> _submit() async {
+    if (!_canSubmit) return;
+    final repository = ref.read(checklistRepositoryProvider);
     setState(() => _submitting = true);
     try {
-      await ref
-          .read(checklistRepositoryProvider)
-          .acknowledge(
-            runId: widget.runId,
-            acknowledgedByName: _nameCtrl.text.trim(),
-            acknowledgedByRole: _roleCtrl.text.trim(),
-          );
+      final bytes = await SignatureImage.renderPng(_signature.encode());
+      if (!mounted ||
+          !_authorized ||
+          !identical(repository, ref.read(checklistRepositoryProvider)))
+        return;
+      await repository.acknowledge(
+        runId: widget.runId,
+        signatureBytes: bytes,
+        acknowledgedByName: _nameCtrl.text.trim(),
+        acknowledgedByRole: _roleCtrl.text.trim(),
+      );
       if (mounted) {
         setState(() {
           _done = true;
@@ -58,11 +95,15 @@ class _ChecklistAcknowledgementScreenState
         );
         context.pop();
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(() => _submitting = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Erro ao registrar ciência: $e')),
+          const SnackBar(
+            content: Text(
+              'Não foi possível guardar a ciência. Tente novamente.',
+            ),
+          ),
         );
       }
     }
@@ -116,11 +157,22 @@ class _ChecklistAcknowledgementScreenState
             TextField(
               controller: _roleCtrl,
               decoration: const InputDecoration(
-                labelText: 'Cargo / função',
+                labelText: 'Papel do responsável *',
                 border: OutlineInputBorder(),
               ),
+              onChanged: (_) => setState(() {}),
             ),
             const SizedBox(height: 16),
+            const Text('Assinatura do responsável'),
+            const SizedBox(height: 8),
+            SignaturePad(controller: _signature),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: _signature.clear,
+                child: const Text('Limpar assinatura'),
+              ),
+            ),
             CheckboxListTile(
               value: _confirmed,
               title: const Text(
@@ -131,11 +183,14 @@ class _ChecklistAcknowledgementScreenState
               onChanged: (v) => setState(() => _confirmed = v ?? false),
             ),
             const SizedBox(height: 24),
-            FilledButton.icon(
-              onPressed: _canSubmit ? _submit : null,
-              icon: const Icon(Icons.check_circle_outline),
-              label: Text(_submitting ? 'Registrando...' : 'Confirmar ciência'),
-            ),
+            if (_authorized)
+              FilledButton.icon(
+                onPressed: _canSubmit ? _submit : null,
+                icon: const Icon(Icons.check_circle_outline),
+                label: Text(
+                  _submitting ? 'Registrando...' : 'Confirmar ciência',
+                ),
+              ),
           ],
         ),
       ),
