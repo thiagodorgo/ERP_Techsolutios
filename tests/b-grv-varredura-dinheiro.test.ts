@@ -102,6 +102,7 @@ const achado = (rota: string, chave: string) => `${rota} · ${chave.replace(/\[\
 // Rotas que carregam valor por desenho e que o operador de pátio alcança: têm de responder com corpo, senão o verde é vazio.
 const ROTAS_DE_DINHEIRO = [
   "GET /api/v1/patios/dashboard/summary",
+  "GET /api/v1/auction-events/:eventId/result-differences",
   "GET /api/v1/impound-processes/:processId/auction",
   "GET /api/v1/impound-processes/:processId/auction/settlement",
   "GET /api/v1/impound-processes/:processId",
@@ -151,6 +152,7 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
     { InMemoryCoreSaasStore },
     { ROLE_PERMISSIONS },
     { CANONICAL_MODULE_KEYS },
+    { AuctionResultDifferenceService },
   ] = await Promise.all([
     import("express"),
     import("../src/modules/auth/middleware/authenticated-actor.middleware.js"),
@@ -168,6 +170,7 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
     import("../src/modules/core-saas/store/core-saas.store.js"),
     import("../src/modules/core-saas/permissions/catalog.js"),
     import("../src/modules/platform/platform-modules.service.js"),
+    import("../src/modules/auction/auction-result-difference.service.js"),
   ]);
 
   const suffix = randomUUID().slice(0, 8);
@@ -379,7 +382,18 @@ test("T-VAR-01/02 · censo + varredura de dinheiro em toda rota alcançável por
     };
     const venda = { attempt: arremate, created: true, status: "AUCTIONED" };
     const verLeilao = async () => auctionView;
+    // A correção de resultado passa pelo serviço REAL: é ele que esconde o valor de quem não vê dinheiro.
+    const diferencas = new AuctionResultDifferenceService({
+      listPendingByEvent: async (tenantId: string, eventId: string) => [{
+        id: randomUUID(), tenantId, eventId, processId, roundNumber: 1, status: "PENDING", changedFields: ["sold_amount"],
+        savedOutcome: "SOLD", savedSoldAmount: "5000.00", proposedOutcome: "SOLD", proposedSoldAmount: "5100.00",
+        proposedAt: quando,
+      }],
+    } as never, { processYard: async () => undefined });
     const auctionService = comFallback({
+      listResultDifferences: async (actor: never, eventId: string) => ({ ...(await diferencas.list(actor, eventId, undefined)), can_correct: false }),
+      // Forma real de AuctionService: só contagem e situação, sem valor.
+      decideResultDifferences: async () => ({ decided: 1, status: "CONFIRMED" }),
       get: verLeilao, markEligible: verLeilao, reclassifyScrap: verLeilao, reclassifyUnrecoverable: verLeilao,
       prepareForAuction: verLeilao, lotForAuction: verLeilao, closeAuction: verLeilao, reclaim: verLeilao,
       recordDesertedAfterLot: verLeilao, relotForResale: verLeilao, withdrawSettled: verLeilao,

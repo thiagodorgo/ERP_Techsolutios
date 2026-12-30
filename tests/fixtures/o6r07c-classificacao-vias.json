@@ -355,11 +355,15 @@
   "classe": "LEITURA",
   "n": 1
  },
- "ROTA GET /api/v1/auction-events/:eventId/return": {
+ "ROTA GET /api/v1/auction-events/:eventId/lots/:lotId/sent-outside": {
   "classe": "LEITURA",
   "n": 1
  },
- "ROTA GET /api/v1/auction-events/:eventId/lots/:lotId/sent-outside": {
+ "ROTA GET /api/v1/auction-events/:eventId/result-differences": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/auction-events/:eventId/return": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -1212,6 +1216,14 @@
   "n": 1
  },
  "ROTA GET /api/v1/insurance-policies/:id/payable": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/insurance-policies/:id/payable/installments": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/insurance-policies/:id/payable/installments/preview": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -2723,12 +2735,8 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
- "ROTA GET /api/v1/auction-events/:eventId/result-differences": {
-  "classe": "LEITURA",
-  "n": 1
- },
  "ROTA POST /api/v1/auction-events/:eventId/result-differences": {
-  "classe": "SEM-ALCANCE-CAMPO",
+  "classe": "LOTE",
   "n": 1
  },
  "ROTA POST /api/v1/auction-events/:eventId/result-differences/decide": {
@@ -2736,6 +2744,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/auction-events/:eventId/result-import": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/auction-events/:eventId/results": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -2749,10 +2761,6 @@
  },
  "ROTA POST /api/v1/auction-events/:eventId/return/entries/:entryId/send-back": {
   "classe": "LOTE",
-  "n": 1
- },
- "ROTA POST /api/v1/auction-events/:eventId/results": {
-  "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
  "ROTA POST /api/v1/auth/active-tenant": {
@@ -3536,6 +3544,10 @@
   "n": 1
  },
  "ROTA POST /api/v1/insurance-policies/:id/payable": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/insurance-policies/:id/payable/installments": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
