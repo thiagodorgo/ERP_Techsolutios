@@ -242,6 +242,12 @@ test("T-72c/T-72d: o executor A cria a espera M04 distinta da de M14 e repete um
       where: { ...where, source_snapshot: "m04-unknown-first" },
     });
     assert.equal(waits[0]?.import_batch_id, originalBatch.id);
+    const heldReport = await admin.legacyReconciliationResult.findFirstOrThrow({
+      where: { ...where, import_batch_id: batch.id, dimension: "parity" },
+    });
+    assert.equal(heldReport.status, "blocked");
+    assert.deepEqual((heldReport.result as { data: { retentions?: unknown } }).data.retentions,
+      [{ reason: "campo_desconhecido", count: 1 }], "o relatório do lote que contém a origem cita a espera, nova ou reaproveitada");
   }
   const withoutRow = {
     ...malformed, rows: { ...malformed.rows, bancos: [] }, manifest: { ...malformed.manifest, bancos: 0 },
@@ -259,8 +265,8 @@ test("T-72c/T-72d: o executor A cria a espera M04 distinta da de M14 e repete um
   assert.deepEqual(report.map(({ dimension, status }) => [dimension, status]), [
     ["money", "blocked"], ["parity", "blocked"],
   ]);
-  assert.deepEqual((report[1]?.result as { data: { retentions: unknown } }).data.retentions,
-    [{ reason: "campo_desconhecido", count: 1 }]);
+  // Sem a origem, o lote fica bloqueado pela espera da organização, mas não a conta como retenção própria.
+  assert.equal((report[1]?.result as { data: { retentions?: unknown } }).data.retentions, undefined);
   const [open] = await unknownHolds();
   assert.ok(open);
   const resolver = await admin.user.create({ data: {
@@ -278,7 +284,7 @@ test("T-72c/T-72d: o executor A cria a espera M04 distinta da de M14 e repete um
     where: { ...where, import_batch_id: blockedBatch.id }, orderBy: { dimension: "asc" },
   });
   assert.deepEqual(revisedReport.map(({ id }) => id), report.map(({ id }) => id));
-  assert.notEqual(revisedReport[1]?.integrity_sha256, report[1]?.integrity_sha256);
+  assert.equal(revisedReport[1]?.integrity_sha256, report[1]?.integrity_sha256, "sem origens nos dois momentos, a evidência é a mesma");
   assert.deepEqual((revisedReport[1]?.result as { data: { retentions?: unknown } }).data.retentions ?? [], []);
   await assert.rejects(runner.run({ ...input, sourceSnapshot: "m04-unknown-reopened", m04Projection: malformed }),
     { message: "legacy_import_blocking_issues_open" });

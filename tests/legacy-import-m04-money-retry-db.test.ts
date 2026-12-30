@@ -224,8 +224,10 @@ test("M04 com dinheiro: a unidade repetida grava uma vez só", async (t) => {
     const { cliente, repetiu } = clienteComIntervalo(() => admin.financialPeriodClose.create({
       data: { ...o.where, period: "2020-02", status: "closed", closed_by: o.operador.id, closed_at: new Date() },
     }));
-    await o.carregar(cliente);
+    // Espera bloqueante aberta encerra o lote como "failed"; a prova e a espera ficam gravadas.
+    await assert.rejects(o.carregar(cliente), { message: "legacy_import_blocking_issues_open" });
     assert.equal(repetiu(), 1);
+    assert.equal((await o.lote()).state, "failed");
     assert.deepEqual(await o.gravado(), { ...NADA, provas: 1, esperas: ["m04_periodo_fechado"] });
   });
 
@@ -236,8 +238,10 @@ test("M04 com dinheiro: a unidade repetida grava uma vez só", async (t) => {
       client_action_id: legacyM04OriginActionId(legacyM04RowOrigin("contas", "receber", ORIGEM), "obligation"),
       request_fingerprint: "0".repeat(64), created_by: LEGACY_M04_PAIR_CLAIM_ACTOR_ID,
     } }));
-    await o.carregar(cliente);
+    // Espera bloqueante aberta encerra o lote como "failed"; a prova e a espera ficam gravadas.
+    await assert.rejects(o.carregar(cliente), { message: "legacy_import_blocking_issues_open" });
     assert.equal(repetiu(), 1);
+    assert.equal((await o.lote()).state, "failed");
     assert.deepEqual(await o.gravado(), { ...NADA, lancamentos: 1, provas: 1, esperas: ["m04_destino_previo_sem_claim"] });
   });
 });
