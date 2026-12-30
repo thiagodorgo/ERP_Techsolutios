@@ -25,7 +25,7 @@ export async function prepareReturnCopy(
   await withTenantRls(db, tenantId, async (tx) => {
     await tx.historicalRecord.createMany({ data: [...keys.map((source_key) => ({
       tenant_id: tenantId, import_batch_id: batchId, source_system: "ensaio", source_table: "veiculos_apresentar", source_key,
-      record_class: "historical", period_state: "historical", payload: {}, payload_schema_version: "1",
+      record_class: "historical", period_state: "historical", payload: {}, payload_schema_version: "veiculos_apresentar@1",
     })), ...archive as never[]] });
     await saveLegacyReconciliationTx(tx, tenantId, null, reconcileLegacySnapshot(snapshot ?? {
       batchId, money: [], fiscal: [], media: [], parity: [],

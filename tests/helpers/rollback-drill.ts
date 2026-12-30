@@ -133,7 +133,7 @@ async function saveArchive(db: PrismaClient, { tenantId, batchId }: DrillTarget)
   await withTenantRls(db, tenantId, (tx: Prisma.TransactionClient) => tx.historicalRecord.createMany({
     data: loadedKeys.map((source_key) => ({
       tenant_id: tenantId, import_batch_id: batchId, source_system: "drill", source_table: LOADED_TABLE, source_key,
-      record_class: "historical", period_state: "historical", payload: {}, payload_schema_version: "1",
+      record_class: "historical", period_state: "historical", payload: {}, payload_schema_version: `${LOADED_TABLE}@1`,
     })),
   }));
 }

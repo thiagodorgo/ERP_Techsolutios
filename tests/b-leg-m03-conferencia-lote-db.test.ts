@@ -33,7 +33,7 @@ if (!url) {
   test("B-LEG-M03-CONFERENCIA lote db requer DATABASE_URL", { skip: "backend-postgres fornece banco migrado" });
 } else {
   const admin = createPrismaClient(url);
-  type Org = { tenantId: string; userId: string; yardId: string; profileId: string; batchId: string; actor: ChargeActorContext };
+  type Org = { tenantId: string; userId: string; yardId: string; profileId: string; calendarProfileId: string; batchId: string; actor: ChargeActorContext };
 
   let role: EphemeralRole;
   let queueStatement: { readonly sql: string; readonly params: string } | undefined;
@@ -54,12 +54,14 @@ if (!url) {
     await admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: userId, created_by: userId, updated_by: userId, scope_type: "ORGANIZATION" } });
     const catalog = await admin.serviceCatalog.create({ data: { tenant_id: tenantId, name: "Diária" } });
     const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT", release_requirements: [], daily_service_catalog_id: catalog.id } });
+    // O gatilho do regime copia o modelo de diária do PERFIL e descarta o que vier na linha do processo: um perfil por modelo.
+    const calendarProfile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenantId, name: "Perfil por data", scope: "PUBLIC_AGREEMENT", daily_model: "CALENDAR", release_requirements: [], daily_service_catalog_id: catalog.id } });
     const branchId = await insertFilialSql(admin, tenantId);
     const yardId = (await admin.yard.create({ data: { tenant_id: tenantId, branch_id: branchId, name: "Pátio", address: "Endereço" } })).id;
     const batchId = (await admin.legacyImportBatch.create({ data: {
       tenant_id: tenantId, source_snapshot: "lote", extractor_version: "1", transformer_version: "1", dictionary_version: "1", scope: "archive",
     } })).id;
-    return { tenantId, userId, yardId, profileId: profile.id, batchId, actor: actorOf(tenantId, userId) };
+    return { tenantId, userId, yardId, profileId: profile.id, calendarProfileId: calendarProfile.id, batchId, actor: actorOf(tenantId, userId) };
   }
 
   async function seedWithEvidence(
@@ -70,7 +72,7 @@ if (!url) {
     org = own,
   ): Promise<string> {
     const process = await admin.impoundProcess.create({ data: {
-      tenant_id: org.tenantId, profile_id: org.profileId, yard_id: org.yardId, origin_authority: "Autoridade",
+      tenant_id: org.tenantId, profile_id: dailyModel === "CALENDAR" ? org.calendarProfileId : org.profileId, yard_id: org.yardId, origin_authority: "Autoridade",
       vehicle_plate: randomUUID().slice(0, 7).toUpperCase(), vehicle_brand: "Marca", vehicle_model: "Modelo", status: "ACTIVE_CUSTODY", entered_at: ENTRY,
       regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 10, regime_notice_edict_day: 30, regime_auction_eligible_day: 60,
       regime_auction_edict_business_days: 15, regime_daily_model: dailyModel, regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
@@ -435,7 +437,8 @@ if (!url) {
     const first = await service.register(org.actor, processId, body(null, null, empty.integrity_sha256!));
     await load(positiveReceipt, "b");
     const five = await summary();
-    await load(threeDayReceipt, "c");
+    // Pago no último dia cobrado: com pagamento posterior a conta pararia no dia do pagamento (LEGACY_PAID_STOP_MAX).
+    await load({ ...threeDayReceipt, paidOn: "2026-06-12" }, "c");
     const three = await summary();
     const kept = await versions();
     assert.deepEqual(kept.map((row) => [row.historical_record_id, row.integrity_sha256, row.payload, row.import_batch_id]), [
@@ -702,6 +705,12 @@ if (!url) {
       tenant_id: org.tenantId, user_id: userId, scope_type: "ORGANIZATION", created_by: org.userId, updated_by: org.userId,
     })) });
     assert.equal(await admin.historicalRecord.count({ where: { tenant_id: org.tenantId, source_table: "veiculos" } }), archiveRecords);
+
+    // A carga em massa deixa a estatística do banco velha, e o plano estimava 1 linha onde há milhares. O autovacuum a
+    // atualiza sozinho, em instante incerto: aqui ela é atualizada antes de medir.
+    for (const table of ["historical_records", "impound_processes", "legacy_record_maps", "legacy_billed_period_checks"]) {
+      await admin.$executeRawUnsafe(`ANALYZE ${table}`);
+    }
 
     const pending = active.filter(({ status }) => status === "pending");
     const counts = {
