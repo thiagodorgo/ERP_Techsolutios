@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
@@ -61,12 +62,13 @@ const refusal = (status: number, reason: string) => reply(status, { error: { cod
 let units: Json[] = [];
 let profiles: Json[] = [];
 let wholeCompany = true;
-let allowedScreenPermissions: string[] = [];
 let reading: "ok" | "offline" | 403 = "ok";
 let writes: { method: string; path: string; body: Json }[] = [];
 let onWrite: (method: string, path: string, body: Json) => Response | "offline" = () => refusal(500, "x");
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const menu = fixtureMenuResponse(input, init?.method);
+  if (menu) return menu;
   const url = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x");
   const path = url.pathname;
   if (init?.method === "POST" || init?.method === "PATCH") {
@@ -76,7 +78,6 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (answer === "offline") throw new TypeError("Failed to fetch");
     return answer;
   }
-  if (path === "/navigation/menu") return reply(200, { data: [], metadata: { allowedScreenPermissions } });
   if (path === "/me") return reply(200, { data: { accessScope: { organizationWide: wholeCompany } } });
   if (path === "/yards") return reply(200, { items: [{ id: NORTH, name: "Pátio Norte", address: "Rua A", active: true }, { id: SOUTH, name: "Pátio Sul", address: "Rua B", active: true }], pagination: { limit: 100, offset: 0, total: 2 } });
   if (path === "/jurisdiction-defaults") return reply(200, { data: profile("x", "x", { scope: url.searchParams.get("scope"), ownerNotifDays: 12 }) });
@@ -92,11 +93,10 @@ const ALL = ["authority_units:read", "authority_units:create", "authority_units:
 type Scene = { readonly permissions?: string[]; readonly url?: string; readonly whole?: boolean; readonly units?: Json[]; readonly profiles?: Json[]; readonly reading?: typeof reading };
 async function mount(scene: Scene = {}) {
   const permissions = scene.permissions ?? ALL;
-  allowedScreenPermissions = permissions.filter((key) => key.startsWith("screen:"));
   writes = []; ticks = [];
   units = scene.units ?? UNITS(); profiles = scene.profiles ?? []; wholeCompany = scene.whole ?? true; reading = scene.reading ?? "ok";
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["tenant_admin"], permissions } } as never);
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-a" }, user: { ...mockSession.user, roles: ["tenant_admin"], permissions } } as never);
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-a", tenantName: "Organização Sintética", tenantStatus: "active", branchId: "", branchName: "", role: "Administração", permissions, enabledModules: [], scope: "tenant" }));
   const container = dom.doc.body.appendChild(dom.doc.createElement("div")) as MiniDomElement;
   const root = createRoot(container as unknown as Element);

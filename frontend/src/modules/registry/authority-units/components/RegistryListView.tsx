@@ -62,16 +62,16 @@ export function RegistryListView<T extends { readonly id: string }>({
   const [foundId, setFoundId] = useState<string | null>(null);
   const known = source.items !== null;
   const visible = useMemo(() => (filter ? rows.filter(filters(filter).test) : rows), [filter, filters, rows]);
+  const found = visible.find((item) => item.id === foundId);
   const sortable = useMemo(() => columns(false), [columns]);
   const dense = useDenseList<T>({
-    items: foundId ? visible.filter((item) => item.id === foundId) : visible,
+    items: found ? [found] : visible,
     columns: sortable,
     filter: (items, { search }) => {
       const wanted = normalizeText(search);
       return wanted ? items.filter((item) => normalizeText(searchText(item)).includes(wanted)) : [...items];
     },
   });
-  const found = rows.find((item) => item.id === foundId);
   const flat = Boolean(filter || found || dense.search.trim() || dense.sort);
   const selectSearchResult = useCallback(async (term: string) => {
     const wanted = normalizeText(term);

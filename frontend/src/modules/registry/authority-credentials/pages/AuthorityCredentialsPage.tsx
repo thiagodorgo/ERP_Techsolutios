@@ -46,6 +46,7 @@ function AuthorityCredentialsView() {
   const canManage = can("authority_credentials:manage");
   const { items, loading, error, stale, lastUpdatedAt, refresh, context } = useAuthorityCredentials({ enabled: canManage });
   const [filter, setFilter] = useState<Filter | null>(null);
+  const [foundId, setFoundId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [yardUnit, setYardUnit] = useState<{ readonly id: string; readonly name: string } | null>(null);
@@ -68,7 +69,8 @@ function AuthorityCredentialsView() {
     { key: "access", header: "Acesso", width: "24%", sortable: true, sortValue: (item) => accessLabels[credentialAccess(item)], render: (item) => <CredentialAccess item={item} /> },
     { key: "status", header: "Situação", width: "16%", sortable: true, sortValue: (item) => item.status, render: (item) => <CredentialStatus status={item.status} /> },
   ];
-  const dense = useDenseList({ items: filtered, columns, filter: (source, values) => { const query = values.search.toLocaleLowerCase("pt-BR").trim(); return source.filter((item) => [item.agentName, item.username, item.authorityName, item.authorityUnitName, item.agentEmail].filter(Boolean).join(" ").toLocaleLowerCase("pt-BR").includes(query)); }, defaultSort: { key: "agent", dir: "asc" } });
+  const found = filtered.find((item) => item.id === foundId);
+  const dense = useDenseList({ items: found ? [found] : filtered, columns, filter: (source, values) => { const query = values.search.toLocaleLowerCase("pt-BR").trim(); return source.filter((item) => [item.agentName, item.username, item.authorityName, item.authorityUnitName, item.agentEmail].filter(Boolean).join(" ").toLocaleLowerCase("pt-BR").includes(query)); }, defaultSort: { key: "agent", dir: "asc" } });
 
   const findCredential = useCallback(async (query: string) => {
     const wanted = query.trim().toLocaleLowerCase("pt-BR");
@@ -80,7 +82,8 @@ function AuthorityCredentialsView() {
         id: item.id,
         label: [item.agentName ?? item.username, item.authorityUnitName].filter(Boolean).join(" · "),
         open: () => {
-          dense.setSearch(item.username);
+          dense.setSearch("");
+          setFoundId(item.id);
           setExpandedId(item.id);
         },
       }));
@@ -133,7 +136,7 @@ function AuthorityCredentialsView() {
       <KpiStatCard icon={MapPinOff} iconBg="var(--ps-perigo-fundo)" iconColor="var(--ps-perigo)" value={unknown ? "—" : counts.NO_YARD} label="Sem pátio" hint="o pedido de remoção é recusado" pressed={filter === "NO_YARD"} onClick={() => setFilter(filter === "NO_YARD" ? null : "NO_YARD")} />
       </div>
     </details>
-    {dense.search ? <FilterChip label={dense.search} onClear={() => { dense.setSearch(""); setExpandedId(null); }} /> : null}
+    {found || dense.search ? <FilterChip label={found ? found.agentName ?? found.username : dense.search} onClear={() => { setFoundId(null); dense.setSearch(""); setExpandedId(null); }} /> : null}
     <Card title="Credenciais cadastradas" action={unknown ? undefined : <span>{dense.total} registro(s)</span>}>
       {loading && items.length === 0 ? <><span className="sr-only">Carregando</span><Skeleton lines={7} /></> : null}
       {!loading && error && !stale ? <StatePanel embedded tone="error" title="Não foi possível carregar as credenciais" detail={error} actions={<StatePanelAction label="Tentar novamente" onClick={() => void refresh()} />} /> : null}
