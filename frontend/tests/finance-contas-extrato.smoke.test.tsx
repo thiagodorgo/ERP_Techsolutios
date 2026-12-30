@@ -244,7 +244,7 @@ test("R-E3-3: a linha de indicadores da opção A usa a classe da biblioteca, se
 test("R-E3-4: VALOR e SALDO EM ABERTO da lista de títulos levam dense-col-right e dense-col-tabular no th e no td", () => {
   const html = renderToStaticMarkup(<FinanceiroViewA {...viewModel(false)} />);
   assert.match(html, /<table class="pat-ab-table">/, "a lista é o skin .pat-ab-table");
-  for (const header of ["VALOR", "SALDO EM ABERTO"]) {
+  for (const header of ["Valor", "Saldo em aberto"]) {
     assert.match(html, new RegExp(`<th scope="col" class="dense-col-right dense-col-tabular">${header}</th>`), `th ${header}`);
   }
   const cells = [...html.matchAll(/<td([^>]*)>([\s\S]*?)<\/td>/g)];
