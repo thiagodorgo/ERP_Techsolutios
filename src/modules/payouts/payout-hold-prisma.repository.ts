@@ -144,23 +144,20 @@ export class PrismaPayoutHoldRepository {
     return count === 1;
   }
 
-  /** A posição liberável é a decisão canônica do produtor do recibo daquele pagamento. */
-  async readReleasableProvider(hold: PayoutHoldRow): Promise<string | undefined> {
-    const [row] = await this.tx.$queryRaw<Array<{ provider: string }>>`
-      SELECT i.provider
+  /** Reads the paid, non-duplicate charge bound to the receipt of this hold. */
+  async readReleaseSource(hold: PayoutHoldRow) {
+    const rows = await this.tx.$queryRaw<Array<{ provider: string; obligation_key: string; payout: string }>>`
+      SELECT i.provider, r.obligation_key, r.payout
       FROM impound_payment_intents i
-      WHERE i.tenant_id = ${hold.tenantId}::uuid AND i.id = ${hold.intentId}::uuid
-        AND i.status = 'settled'
-        AND EXISTS (
-          SELECT 1 FROM impound_payment_receipts p
-          JOIN payout_obligation_receipts r ON r.tenant_id = p.tenant_id AND r.payment_ref = p.external_charge_id
-          WHERE p.tenant_id = i.tenant_id AND p.intent_id = i.id AND p.provider = i.provider
-            AND p.refunded_observed_cents = 0 AND p.dispute_id IS NULL AND NOT p.is_duplicate
-            AND r.process_id = ${hold.processId}::uuid AND r.yard_id = ${hold.yardId}::uuid
-            AND r.channel = 'NEW' AND r.kind = 'PRIMARY' AND r.payout = 'RELEASABLE'
-        )
+      JOIN impound_payment_receipts p ON p.tenant_id = i.tenant_id AND p.intent_id = i.id AND p.provider = i.provider
+      JOIN payout_obligation_receipts r ON r.tenant_id = p.tenant_id AND r.payment_ref = p.external_charge_id
+      WHERE i.tenant_id = ${hold.tenantId}::uuid AND i.id = ${hold.intentId}::uuid AND i.status = 'settled'
+        AND p.refunded_observed_cents = 0 AND p.dispute_id IS NULL AND NOT p.is_duplicate
+        AND r.process_id = ${hold.processId}::uuid AND r.yard_id = ${hold.yardId}::uuid
+        AND r.channel = 'NEW' AND r.kind = 'PRIMARY' AND r.payout IN ('HELD', 'RELEASABLE')
+      LIMIT 2
     `;
-    return row?.provider;
+    return rows.length === 1 ? rows[0] : undefined;
   }
 
   /** Estorno antes do despacho: reduz o hold na MESMA transação (sem criar release). No zero,

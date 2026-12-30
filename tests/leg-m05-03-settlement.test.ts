@@ -285,7 +285,7 @@ test("T-03 F1 · referência já liquidada em uma parte não comprova crédito e
 test("T-04/T-05 parcial não liquida e excedente não altera os valores congelados", async () => {
   const fixture = creditFixture();
   const payment = { ...newPayment, recipientCredits: [firstCredit] };
-  for (const amount of [4000, undefined]) {
+  for (const amount of [4000, 10000, undefined]) {
     // @ts-expect-error Simula o valor ausente no retorno externo.
     assert.equal((await fixture.apply({ ...payment, state: "PARTIALLY_PAID", accumulatedCents: amount })).status, "REVIEW");
   }

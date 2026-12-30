@@ -1,3 +1,4 @@
+import type { ReadLegacyPayoutPosition } from "./payout-legacy-confirmation.port.js";
 import { HUNDRED_PERCENT_SCALED, percentageToScaled } from "./payout-shares.js";
 import type {
   LegacyChargePosition,
@@ -205,6 +206,7 @@ export class PayoutHoldService {
     private readonly client: PrismaClient,
     private readonly reachOf: ReachResolver = resolveActorReach,
     private readonly clock: () => Date = () => new Date(),
+    private readonly readLegacyPosition?: ReadLegacyPayoutPosition,
   ) {}
 
   async release(actor: PayoutActor, holdId: string, input: { target: string; idempotencyKey: string; reason: string }) {
@@ -222,8 +224,17 @@ export class PayoutHoldService {
       const existing = await repo.findRelease(actor.tenantId, holdId, idempotencyKey);
       if (existing) return { status: "REPLAY", releaseId: existing.id, releasedCents: existing.releasedCents } as const;
 
-      const provider = await repo.readReleasableProvider(hold);
-      if (!provider) throw new PayoutError(409, "hold_legacy_unconfirmed", "A posição do pagamento antigo ainda precisa ser confirmada.");
+      const source = await repo.readReleaseSource(hold);
+      const position = source && this.readLegacyPosition
+        ? await this.readLegacyPosition(tx, { tenantId: actor.tenantId, yardId: hold.yardId, obligationKey: source.obligation_key })
+        : undefined;
+      const releasable = source && (this.readLegacyPosition
+        ? newPayoutDisposition(source.obligation_key, position) === "RELEASABLE"
+        : source.payout === "RELEASABLE");
+      if (!releasable || !source) {
+        throw new PayoutError(409, "hold_legacy_unconfirmed", "A posição do pagamento antigo ainda precisa ser confirmada.");
+      }
+      const provider = source.provider;
       if (provider !== input.target) {
         throw new PayoutError(422, "invalid_request", "O provedor informado diverge do pagamento.");
       }

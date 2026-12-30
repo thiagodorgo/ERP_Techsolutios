@@ -50,7 +50,7 @@ export interface PayoutDispatchStore {
   finish(lease: PayoutDispatchLease, command: PayoutDispatchCommand | undefined, result: PayoutDispatchResult, now: Date): Promise<boolean>;
 }
 
-type PayoutDispatchDeps = {
+export type PayoutDispatchDeps = {
   store: PayoutDispatchStore;
   enabled?: boolean;
   targets?: readonly string[];

@@ -2,8 +2,12 @@ import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import { OUTBOX_MAX_ATTEMPTS, OUTBOX_ORPHAN_MS } from "../subscription-billing/outbox/outbox.types.js";
+import type { ReadLegacyPayoutPosition } from "./payout-legacy-confirmation.port.js";
+import { lockCanonicalObligation } from "./payout-obligation-lock.js";
+import { newPayoutDisposition } from "./payout-settlement.service.js";
+import { PayoutOutboxDispatcher } from "./payout-outbox.dispatcher.js";
 import type {
-  PayoutDebit, PayoutDispatchCommand, PayoutDispatchLease, PayoutDispatchResult, PayoutDispatchStore,
+  PayoutDebit, PayoutDispatchDeps, PayoutDispatchCommand, PayoutDispatchLease, PayoutDispatchResult, PayoutDispatchStore,
 } from "./payout-outbox.dispatcher.js";
 
 import { recordPayoutRefundCounters, type ResolvePayoutCounterEntries } from "./payout-refund-counters.js";
@@ -14,6 +18,7 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
   constructor(
     private readonly client: PrismaClient,
     private readonly resolveRefundCounters?: ResolvePayoutCounterEntries,
+    private readonly readLegacyPosition?: ReadLegacyPayoutPosition,
   ) {}
 
   claim(tenantId: string, targets: readonly string[], now: Date): Promise<PayoutDispatchLease | undefined> {
@@ -50,9 +55,10 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
   private readRelease({ tenantId, id, aggregateId, target }: PayoutDispatchLease) {
     return withTenantRls(this.client, tenantId, async (tx) => {
       const rows = await tx.$queryRaw<Array<Omit<Extract<PayoutDispatchCommand, { kind: "release" }>, "kind" | "heldCents" | "yardCents"> & {
-        heldCents: bigint; yardCents: bigint;
+        heldCents: bigint; yardCents: bigint; obligation_key: string; yard_id: string;
       }>>`
         SELECT p.external_charge_id AS "chargeRef", r.id AS "releaseId", h.id AS "holdId", h.charge_id AS "chargeId",
+          o.obligation_key, o.yard_id,
           h.provider_split_ref AS "holdSplitRef", a.payment_account_ref AS "fromRecipientRef",
           r.rule_snapshot #>> '{account,paymentAccountRef}' AS "toRecipientRef",
           (r.released_amount * 100)::bigint AS "heldCents", (r.yard_amount * 100)::bigint AS "yardCents"
@@ -63,7 +69,7 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
         JOIN payout_allocations a ON a.tenant_id = h.tenant_id AND a.charge_id = h.charge_id AND a.kind = 'RESIDUAL'
         JOIN impound_payment_receipts p ON p.tenant_id = h.tenant_id AND p.intent_id = h.intent_id
         JOIN payout_obligation_receipts o ON o.tenant_id = p.tenant_id AND o.process_id = h.process_id
-          AND o.yard_id = c.yard_id AND o.channel = 'NEW' AND o.payment_ref = p.external_charge_id AND o.kind = 'PRIMARY' AND o.payout = 'RELEASABLE'
+          AND o.yard_id = c.yard_id AND o.channel = 'NEW' AND o.payment_ref = p.external_charge_id AND o.kind = 'PRIMARY' AND o.payout IN ('HELD', 'RELEASABLE')
         WHERE r.tenant_id = ${tenantId}::uuid AND r.outbox_event_id = ${id}::uuid AND h.id = ${aggregateId}::uuid
           AND r.cancelled_at IS NULL AND h.status = 'DUE' AND h.remaining_amount = r.released_amount
           AND h.provider_split_ref IS NOT NULL AND r.yard_amount IS NOT NULL
@@ -74,7 +80,12 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
       if (rows.length !== 1 || !row || !row.chargeRef?.trim() || !row.holdSplitRef?.trim() ||
           !row.fromRecipientRef?.trim() || !row.toRecipientRef?.trim() || row.fromRecipientRef === row.toRecipientRef ||
           row.heldCents <= 0n || row.yardCents < 0n || row.yardCents > row.heldCents) return;
-      return { kind: "release", ...row, heldCents: Number(row.heldCents), yardCents: Number(row.yardCents) } as const;
+      if (!this.readLegacyPosition) return;
+      const { obligation_key: obligationKey, yard_id: yardId, ...binding } = row;
+      await lockCanonicalObligation(tx, tenantId, obligationKey);
+      const position = await this.readLegacyPosition(tx, { tenantId, yardId, obligationKey });
+      if (newPayoutDisposition(obligationKey, position) !== "RELEASABLE") return;
+      return { kind: "release", ...binding, heldCents: Number(row.heldCents), yardCents: Number(row.yardCents) } as const;
     });
   }
 
@@ -182,4 +193,19 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
       throw error;
     });
   }
+}
+
+/** Explicit composition point for the disabled-by-default payout worker. */
+export function createPrismaPayoutOutboxDispatcher(
+  client: PrismaClient,
+  options: Omit<PayoutDispatchDeps, "store"> & {
+    resolveRefundCounters?: ResolvePayoutCounterEntries;
+    readLegacyPosition?: ReadLegacyPayoutPosition;
+  },
+) {
+  const { resolveRefundCounters, readLegacyPosition, ...deps } = options;
+  return new PayoutOutboxDispatcher({
+    ...deps,
+    store: new PrismaPayoutDispatchStore(client, resolveRefundCounters, readLegacyPosition),
+  });
 }
