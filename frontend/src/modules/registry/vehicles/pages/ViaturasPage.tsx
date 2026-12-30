@@ -1,5 +1,4 @@
 import { Ban, CheckCircle2, MapPinOff, Pencil, Plus, RotateCcw, Tags } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useMemo, useRef, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
@@ -49,7 +48,6 @@ const UNKNOWN_YARD = "nao-identificado";
 // O indicador ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
 const PRESSED_BORDER = "var(--color-status-info)";
 const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 
 export function ViaturasPage() {
   const { session } = useAuth();
@@ -288,7 +286,7 @@ export function ViaturasPage() {
       <Card
         title="Viaturas cadastradas"
         action={
-          <span style={countStyle}>
+          <span className="pat-vehicles-count">
             {dense.total} registro(s)
             {truncated ? ` · nos primeiros ${items.length} de ${total}` : ""}
           </span>

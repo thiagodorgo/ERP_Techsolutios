@@ -13131,3 +13131,5 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .pat-supplier-heading,
 .pat-supplier-hint { font-size: var(--text-xs); color: var(--text-secondary); }
 .pat-supplier-heading { font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding: 0; }
+
+.pat-vehicles-count { font-size: var(--text-sm); color: var(--text-secondary); font-weight: 700; }

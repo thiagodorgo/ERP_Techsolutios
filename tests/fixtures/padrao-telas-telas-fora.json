@@ -69,9 +69,6 @@
     "/approvals/:approvalId": [
       "estilo-local"
     ],
-    "/cadastros/viaturas": [
-      "estilo-local"
-    ],
     "/cadastros/reboques": [
       "estado-antigo",
       "estilo-local"
@@ -376,7 +373,6 @@
     "/platform/billing": 1,
     "/approvals": 3,
     "/approvals/:approvalId": 5,
-    "/cadastros/viaturas": 4,
     "/cadastros/reboques": 1,
     "/cadastros/guincheiros": 1,
     "/cadastros/equipes": 11,
