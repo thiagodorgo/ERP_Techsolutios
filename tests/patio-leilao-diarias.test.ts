@@ -18,7 +18,7 @@ import {
   resetAuctionSettlementRuntimeForTests,
 } from "../src/modules/auction/auction.settlement.service.js";
 import type { DistributeSettlementResult } from "../src/modules/auction/auction.settlement.types.js";
-import { createMemoryChargeService, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
+import { ChargeService, createMemoryChargeService, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
 import { verifyChain } from "../src/modules/impound/impound.hashchain.js";
 import { createMemoryNotificationService, getMemoryNotificationRepositoryForTests, resetNotificationRuntimeForTests } from "../src/modules/impound/impound.notifications.service.js";
 import { getMemoryImpoundRepositoryForTests, resetImpoundRuntimeForTests } from "../src/modules/impound/impound.service.js";
@@ -413,6 +413,13 @@ function settlementServiceWith(ports: Pick<AuctionPorts, "closeDailies" | "charg
 
 const NO_OP_CLOSING: ClosingPort = async () => ({ examined: true, accrued: 0, errors: 0 });
 
+/** A reciclagem por inservibilidade fecha as diárias dentro do repositório: o defeito entra no serviço de cobrança que ele usa. */
+async function withChargeDefect<T>(defect: Partial<Pick<ChargeService, "accrueProcess" | "getReleaseChargeState">>, run: () => Promise<T>): Promise<T> {
+  const { accrueProcess, getReleaseChargeState } = ChargeService.prototype;
+  Object.assign(ChargeService.prototype, defect);
+  try { return await run(); } finally { Object.assign(ChargeService.prototype, { accrueProcess, getReleaseChargeState }); }
+}
+
 // Quitado que CONTINUA no leilão: a quitação do balcão já retira o veículo sozinha (B-LEI-RETIRADA-QUITADO), então este
 // estado só existe em processo quitado antes da regra. O carimbo vai direto pelo repositório, sem a retirada.
 async function quitAll(ctx: Ctx): Promise<void> {
@@ -571,7 +578,7 @@ test("U-1 · porta chargeState devolvendo undefined: 409 auction_gate_unresolved
   }
   {
     const ctx = await scenario();
-    results.inservivel = await outcome(auctionServiceWith({ chargeState: async () => undefined }).reclassifyUnrecoverable(who(ctx), ctx.processId, { legal_basis: "UNRECOVERABLE", authority_reference: "Ato de destinação sintético", classification: "UNRECOVERABLE", reason: "Carcaça queimada" }));
+    results.inservivel = await withChargeDefect({ getReleaseChargeState: async () => undefined }, () => outcome(createMemoryAuctionService().reclassifyUnrecoverable(who(ctx), ctx.processId, { legal_basis: "UNRECOVERABLE", authority_reference: "Ato de destinação sintético", classification: "UNRECOVERABLE", reason: "Carcaça queimada" })));
     results.inservivelCongelado = (await processOf(ctx)).frozenAt !== undefined;
   }
   assert.deepEqual(results, {
@@ -609,7 +616,7 @@ test("U-2 · porta closeDailies que não lança, com 90 diárias devidas: 409 au
   }
   {
     const ctx = await scenario();
-    results.inservivel = await outcome(auctionServiceWith({ closeDailies: NO_OP_CLOSING }).reclassifyUnrecoverable(who(ctx), ctx.processId, { legal_basis: "UNRECOVERABLE", authority_reference: "Ato de destinação sintético", classification: "UNRECOVERABLE", reason: "Carcaça queimada" }));
+    results.inservivel = await withChargeDefect({ accrueProcess: NO_OP_CLOSING }, () => outcome(createMemoryAuctionService().reclassifyUnrecoverable(who(ctx), ctx.processId, { legal_basis: "UNRECOVERABLE", authority_reference: "Ato de destinação sintético", classification: "UNRECOVERABLE", reason: "Carcaça queimada" })));
     results.inservivelCongelado = (await processOf(ctx)).frozenAt !== undefined;
   }
   assert.deepEqual(results, {

@@ -66,7 +66,7 @@ async function fixture(t: TestContext, rows: Record<string, unknown>[] = [{}]) {
         "auction_pickups", "auction_pickup_authorizations", "process_exits", "process_party_roles",
         "parties", "legacy_billed_period_checks", "daily_accrual_runs", "legacy_import_issues",
         "legacy_record_maps", "historical_records", "legacy_import_tenant_leases", "legacy_import_batches",
-        "legacy_import_tenant_branch_bindings", "auction_attempts", "custody_events", "impound_processes",
+        "legacy_import_tenant_branch_bindings", "auction_sale_winner_versions", "auction_attempts", "custody_events", "impound_processes",
         "yards", "branches", "jurisdiction_profiles",
       ]) {
         await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);

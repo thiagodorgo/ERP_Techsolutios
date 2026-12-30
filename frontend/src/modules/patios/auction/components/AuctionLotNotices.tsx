@@ -18,17 +18,17 @@ function NoticesBody({context,eventId,canRetry}:{readonly context:AuctionApiCont
  const [page,setPage]=useState(1),[data,setData]=useState<NoticePage|null>(null),[error,setError]=useState<string|null>(null),[loading,setLoading]=useState(true);
  const [selected,setSelected]=useState<NoticeItem|null>(null),[open,setOpen]=useState(false),[reason,setReason]=useState(""),[ack,setAck]=useState(false),[busy,setBusy]=useState(false),[notice,setNotice]=useState<string|null>(null);
  const generation=useRef(0),alive=useRef(true),running=useRef(false),action=useRef(crypto.randomUUID());
- const load=useCallback(async()=>{const ticket=++generation.current;setLoading(true);try{const next=await getLotNotices(context,eventId,page);if(alive.current && ticket===generation.current){setData(next);setError(null);setSelected(current=>current ? next.items.find(row=>row.id===current.id) ?? current : null);}}catch{if(alive.current && ticket===generation.current)setError("Não foi possivel consultar os avisos. Atualize a lista.");}finally{if(alive.current && ticket===generation.current)setLoading(false);}},[context,eventId,page]);
+ const load=useCallback(async()=>{const ticket=++generation.current;setLoading(true);try{const next=await getLotNotices(context,eventId,page);if(alive.current && ticket===generation.current){setData(next);setError(null);setSelected(current=>current ? next.items.find(row=>row.id===current.id) ?? current : null);}}catch{if(alive.current && ticket===generation.current)setError("Não foi possível consultar os avisos. Atualize a lista.");}finally{if(alive.current && ticket===generation.current)setLoading(false);}},[context,eventId,page]);
  useEffect(()=>{alive.current=true;void load();return()=>{alive.current=false;generation.current++;};},[load]);
  useAutoRefresh(load,{enabled:!open && !loading && !error});
- async function retry(){if(running.current || !selected || !ack || reason.trim().length<1)return;running.current=true;setBusy(true);setError(null);try{await retryLotNotice(context,eventId,selected.id,action.current,reason.trim());if(alive.current){setOpen(false);setNotice("Reenvio solicitado. A lista mostrará quando o envio for confirmado.");void load();}}catch{if(alive.current)setError("Não foi possivel confirmar o reenvio. Repetir o mesmo pedido não cria outra tentativa.");}finally{running.current=false;if(alive.current)setBusy(false);}}
+ async function retry(){if(running.current || !selected || !ack || reason.trim().length<1)return;running.current=true;setBusy(true);setError(null);try{await retryLotNotice(context,eventId,selected.id,action.current,reason.trim());if(alive.current){setOpen(false);setNotice("Reenvio solicitado. A lista mostrará quando o envio for confirmado.");void load();}}catch{if(alive.current)setError("Não foi possível confirmar o reenvio. Repetir o mesmo pedido não cria outra tentativa.");}finally{running.current=false;if(alive.current)setBusy(false);}}
  const columns:DenseColumn<NoticeItem>[]=[
   {key:"assunto",header:"Aviso",render:row=><span>{row.title}{row.overdue?<Chip tone="danger"> · Pendente há mais de 24 horas</Chip>:null}</span>},
   {key:"data",header:"Solicitado em",width:145,render:row=>formatDateTimeBr(row.requestedAt)},
   {key:"situação",header:"Situação",width:145,render:row=>row.status==="COMPLETED"?"Envio confirmado":row.status==="PENDING"?"Aguardando envio":"Conferir envio"},
  ];
- return <section className="leilões-lote" aria-label="Avisos ao leiloeiro">
-  <div className="leilões-lote__top">Avisos ao leiloeiro</div>
+ return <section className="leiloes-lote" aria-label="Avisos ao leiloeiro">
+  <div className="leiloes-lote__top">Avisos ao leiloeiro</div>
   {notice?<p role="status">{notice}</p>:null}
   {error?<div role="alert"><Alert title="Confira os avisos" tone="warning">{error}</Alert></div>:null}
   {canRetry || error ? <Button type="button" variant="secondary" disabled={busy || loading} onClick={()=>void load()}>Atualizar avisos</Button> : null}

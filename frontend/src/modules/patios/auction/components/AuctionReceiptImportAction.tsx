@@ -13,7 +13,7 @@ function ReceiptImportWindow({ context, onClose }: { readonly context: AuctionAp
   const [error, setError] = useState<string | null>(null), [recentError, setRecentError] = useState<string | null>(null);
   const [batch, setBatch] = useState<ReceiptImportBatch | null>(null), [recent, setRecent] = useState<readonly ReceiptImportRecent[]>([]);
   const [page, setPage] = useState(1), [expanded, setExpanded] = useState<string | null>(null);
-  const action = useRef(crypto.randomUUID()), generation = useRef(0), running = useRef(false);
+  const action = useRef<string>(crypto.randomUUID()), generation = useRef(0), running = useRef(false);
   const errorText = (cause: unknown) => cause instanceof Error ? cause.message : "Não foi possível concluir. Tente novamente.";
   async function loadRecent() {
     const current = ++generation.current; setLoading(true); setRecentError(null);

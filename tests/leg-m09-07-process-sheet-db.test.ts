@@ -115,7 +115,7 @@ test("T-G1P-scope-db planilha e lista usam a mesma seleção persistida de páti
       assert.equal(audits, 0);
     });
   } finally {
-    await role.cleanup();
+    await role.drop();
     await cleanupGrvTenants(admin, created);
     await historyClient.$disconnect();
     await admin.$disconnect();

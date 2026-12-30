@@ -30,7 +30,7 @@ test("resumo do que a carga levou e abatimento da abertura, lidos do banco por o
     } });
   }
   const seed = (tenant: string, batch: string, mark: string) => withTenantRls(db, tenant, async (tx) => {
-    const record = { tenant_id: tenant, import_batch_id: batch, source_system: "antigo", period_state: "closed", payload_schema_version: "1" };
+    const record = { tenant_id: tenant, import_batch_id: batch, source_system: "antigo", period_state: "closed", payload_schema_version: "fixture@1" };
     await tx.historicalRecord.createMany({ data: [
       { ...record, source_table: "cidades", source_key: `7-${mark}`, record_class: "historical", payload: { cid_nome: "RECIFE" } },
       { ...record, source_table: "m10_pagamentos", source_key: `t-${mark}`, record_class: "test", payload: { pag_pago: "1.00" } },

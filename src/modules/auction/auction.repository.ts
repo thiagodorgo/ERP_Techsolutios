@@ -1675,7 +1675,9 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
     const closing = await chargeService.accrueProcess(input.tenantId, input.processId, input.occurredAt, input.actorId);
     if (closing.errors > 0) throw saleDailiesUnpostable();
     const state = await chargeService.getReleaseChargeState(input.tenantId, input.processId, input.occurredAt);
-    if (!state || state.dailyShortfall > 0) throw saleDailiesUnpostable();
+    // Mesmos motivos do PostgreSQL (assertDailiesClosedTx).
+    if (!state) throw new AuctionError(409, "AUCTION_CONFLICT", "auction_gate_unresolved", "Charge state could not be resolved for this process; retry.");
+    if (state.dailyShortfall > 0) throw new AuctionError(409, "AUCTION_GUARD_FAILED", "auction_daily_charges_missing", "Daily charges are still missing for this process; retry.");
     await this.impound.applyTransition({
       tenantId: input.tenantId,
       processId: input.processId,

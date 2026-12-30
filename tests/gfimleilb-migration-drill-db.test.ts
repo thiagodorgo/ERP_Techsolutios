@@ -9,8 +9,8 @@ const migrations = [
   ["20270118200000_auction_winner_versions", "auction_sale_winner_versions", null],
   ["20270118201000_auction_receipt_imports", "auction_receipt_imports", null],
   ["20270118202000_auction_accounting", "auction_accounting_receipts", null],
-  ["20270114060200_payout_refund_observations", "payout_outbox_events", "refund_observation_tokens"],
-  ["20270114060300_payout_refund_recovery_evidence", "payout_outbox_events", "refund_recovery_evidence"],
+  ["20270117090100_payout_refund_observations", "payout_outbox_events", "refund_observation_tokens"],
+  ["20270117090200_payout_refund_recovery_evidence", "payout_outbox_events", "refund_recovery_evidence"],
 ] as const;
 
 for (const [migration, table, column] of migrations) {

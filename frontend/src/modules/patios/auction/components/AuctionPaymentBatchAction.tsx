@@ -16,12 +16,12 @@ export function AuctionPaymentBatchAction({context,eventId,items,onChanged}:{rea
  async function submit() {
   if(submitting.current || selected.length===0)return;submitting.current=true;setBusy(true);setError(null);
   try { const rows=await confirmAuctionPayments(context,eventId,selected);if(alive.current){setResult(rows);setOpen(false);setSelected([]);void onChanged().catch(()=>undefined);} }
-  catch {if(alive.current)setError("Não foi possivel confirmar a resposta. Confira a lista; repetir não duplica pagamentos.");}
+  catch {if(alive.current)setError("Não foi possível confirmar a resposta. Confira a lista; repetir não duplica pagamentos.");}
   finally{submitting.current=false;if(alive.current)setBusy(false);}
  }
- return <div className="leilões-envio__aviso">
+ return <div className="leiloes-envio__aviso">
   <Button type="button" variant="secondary" onClick={()=>{setOpen(true);setError(null);setResult(null);}}>Confirmar pagamentos</Button>
-  {result?<div><Alert title="Resultado da confirmação" tone={result.some(row=>row.status==="WAITING")?"warning":"success"}>Confira o resultado de cada veículo.</Alert><ul>{result.map(row=><li key={row.processId}>{items.find(item=>item.processId===row.processId)?.plate ?? "Veículo"}: {paymentRowLabel(row)}</li>)}</ul></div>:null}
+  {result?<div><Alert title="Resultado da confirmação" tone={result.some(row=>row.status==="WAITING")?"warning":"info"}>Confira o resultado de cada veículo.</Alert><ul>{result.map(row=><li key={row.processId}>{items.find(item=>item.processId===row.processId)?.plate ?? "Veículo"}: {paymentRowLabel(row)}</li>)}</ul></div>:null}
   {open?<Modal open title="Confirmar pagamentos" onClose={()=>{if(!submitting.current)setOpen(false);}}>
    <form className="rp-janela" onSubmit={event=>{event.preventDefault();void submit();}}>
     <div className="rp-janela__campos"><p className="rp-janela__largo">Marque os veículos desta página cujo pagamento do arrematante foi conferido. Quem registrou a venda precisa de outra pessoa para confirmar. O repasse do leiloeiro é registrado separadamente na ficha.</p>
