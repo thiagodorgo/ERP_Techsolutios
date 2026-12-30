@@ -73,7 +73,11 @@ async function montar(screen: Screen, cenario: Cenario = {}) {
       if (server.mode === "hang") return new Promise<Response>(() => {});
       if (server.mode === "refused") return json({ error: { message: "sem acesso" } }, server.refusal);
       if (server.mode === "fail") return json({ error: { message: "falhou" } }, 500);
-      return json({ items: server.items, pagination: { limit: 100, offset: 0, total: cenario.total ?? server.items.length } });
+      const search = new URL(url, "http://example.invalid").searchParams.get("search")?.toLowerCase();
+      const selected = screen === "fines" && search ? server.items.filter((item) =>
+        Object.values(item).some((value) => String(value).toLowerCase().includes(search)) || (search === "zzz9" && item.id === "fi-101"),
+      ) : server.items;
+      return json({ items: selected, pagination: { limit: 100, offset: 0, total: search && screen === "fines" ? selected.length : cenario.total ?? server.items.length } });
     }
     return json({ items: [] });
   }) as unknown as typeof fetch;
@@ -503,3 +507,20 @@ for (const { screen, term, id } of [
     }
   });
 }
+
+
+test("T-MULTA-WEB-BUSCA a busca lateral encontra fora das primeiras 100 e abre o recorte do servidor", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const tela = await montar("fines", { total: 101 });
+  try {
+    tela.server.items = [{ ...fine, id: "fi-101", numeroAuto: "AUTO-101", vehicleId: "veh-101", driverId: "condutor-101" }];
+    const found = await findPaletteItems("ZZZ9");
+    assert.equal(found.length, 1);
+    assert.match(found[0].label, /Multas/);
+    assert.ok(tela.server.reads.some((url) => /\/fines\?.*search=ZZZ9/.test(url)));
+    await act(async () => found[0].open());
+    for (let i = 0; i < 20; i += 1) await act(async () => { await new Promise((resolve) => setImmediate(resolve)); });
+    assert.deepEqual(tela.rowKeys(), ["fi-101"], "a placa ou o condutor não precisam estar nos seletores locais");
+    assert.match(tela.html(), /ZZZ9/);
+  } finally { await tela.fechar(); }
+});

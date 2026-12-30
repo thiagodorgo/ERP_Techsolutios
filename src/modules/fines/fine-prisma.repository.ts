@@ -55,7 +55,12 @@ export class PrismaFineRepository implements FineRepository {
   }
 
   async list(input: ListFinesInput): Promise<ListFinesResult> {
-    const where = buildWhere(input);
+    // driver_id é um User sem relação Prisma. Resolva os IDs na organização antes de paginar multas.
+    const drivers = input.search ? await this.client.user.findMany({
+      where: { tenant_id: input.tenantId, name: { contains: input.search, mode: "insensitive" } },
+      select: { id: true },
+    }) : [];
+    const where = buildWhere(input, drivers.map((driver) => driver.id));
     const [items, total] = await Promise.all([
       this.client.fine.findMany({
         where,
@@ -171,7 +176,7 @@ export async function createPrismaFineRepository(): Promise<RlsPrismaFineReposit
   return new RlsPrismaFineRepository(prisma);
 }
 
-function buildWhere(input: ListFinesInput): Prisma.FineWhereInput {
+function buildWhere(input: ListFinesInput, driverIds: readonly string[] = []): Prisma.FineWhereInput {
   const prazoFilters: Prisma.FineWhereInput[] = [];
   if (input.prazoFrom) {
     prazoFilters.push({
@@ -203,6 +208,11 @@ function buildWhere(input: ListFinesInput): Prisma.FineWhereInput {
             { numero_auto: { contains: input.search, mode: "insensitive" } },
             { orgao: { contains: input.search, mode: "insensitive" } },
             { descricao: { contains: input.search, mode: "insensitive" } },
+            { status: { contains: input.search, mode: "insensitive" } },
+            ...(input.search.replace(/[\s-]/g, "") ? [{ vehicle: { is: { tenant_id: input.tenantId, plate: { contains: input.search.replace(/[\s-]/g, ""), mode: "insensitive" as const } } } }] : []),
+            { vehicle: { is: { tenant_id: input.tenantId, model: { contains: input.search, mode: "insensitive" } } } },
+            { driver_id: { in: [...driverIds] } },
+            { responsible_operator: { is: { tenant_id: input.tenantId, full_name: { contains: input.search, mode: "insensitive" } } } },
           ],
         }
       : {}),

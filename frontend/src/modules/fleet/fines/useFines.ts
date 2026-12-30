@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "../../../providers/AuthProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
@@ -8,7 +8,8 @@ import type { FinesData, FinesFilters } from "./fines.types";
 export function useFines(filters: FinesFilters) {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const [data, setData] = useState<FinesData>({ items: [], pagination: { limit: 20, offset: 0, total: 0 }, source: "api" });
+  const sequence = useRef(0);
+  const [loaded, setLoaded] = useState<{ readonly key: string; readonly data: FinesData } | null>(null);
   const [loading, setLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -24,24 +25,30 @@ export function useFines(filters: FinesFilters) {
     [activeContext, session?.accessToken],
   );
 
+  const key = JSON.stringify([context, filters]);
+  const data: FinesData = loaded?.key === key ? loaded.data : { items: [], pagination: { limit: filters.limit ?? 20, offset: 0, total: 0 }, source: "api" };
+
   // WS-UI-REFRESH — refresh(background): em segundo plano NÃO mostra o skeleton (mantém o dado atual
   // visível, sem flicker no auto-refresh); só a 1ª carga / refresh explícito usa `loading`.
   const refresh = useCallback(async (background = false) => {
     if (!activeContext) return;
+    const current = ++sequence.current;
 
     if (background) setIsRefreshing(true);
     else setLoading(true);
     setError(null);
     const nextData = await listFinesFromApi(context, filters);
     // A recusa vale até uma leitura boa: a queda que vier depois dela não devolve a lista antiga à tela.
-    setData((previous) => (nextData.source === "fallback" && previous.refused ? { ...nextData, refused: true } : nextData));
+    if (current !== sequence.current) return;
+    setLoaded((previous) => ({ key, data: nextData.source === "fallback" && previous?.key === key && previous.data.refused ? { ...nextData, refused: true } : nextData }));
     if (nextData.source === "fallback") setError(nextData.fallbackReason ?? "Fallback local ativo.");
     setLoading(false);
     setIsRefreshing(false);
-  }, [activeContext, context, filters]);
+  }, [activeContext, context, filters, key]);
 
   useEffect(() => {
     void refresh();
+    return () => { sequence.current += 1; };
   }, [refresh]);
 
   return {

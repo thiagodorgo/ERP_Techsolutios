@@ -1350,6 +1350,8 @@ Fontes: `customers/`, `vehicles/`, `suppliers/`, `service-catalog/`, `price-tabl
 
 ### 3.9 Frota
 
+`GET /fines` aceita `search` também por placa da viatura, modelo, nome do condutor (`User`) e nome do profissional responsável. A organização do ator restringe cada relação e a consulta de nomes; o mesmo predicado é aplicado a itens e `pagination.total` antes de `limit`/`offset`. A busca da barra lateral usa esse contrato e mantém `q` no endereço ao abrir a linha. Nenhuma permissão nova.
+
 Conferência de despesas antigas de frota (B-FROTA-INTERLIGADA).
 
 | Rotas | Permissões comuns a GET e POST |
