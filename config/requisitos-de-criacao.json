@@ -3702,6 +3702,19 @@
       "falta": null,
       "motivo": "Contador mensal de uso da consulta à Receita; controle de cota da API externa, não é cadastro."
     },
+    "checklistAcknowledgementSignature": {
+      "classe": "INTERNO",
+      "exige": ["componentId", "clientActionId", "signerName", "signerRole", "file"],
+      "conferidoEm": {
+        "arquivo": "src/modules/checklists/checklist.service.ts",
+        "funcao": "createUploadedAttachment"
+      },
+      "tela": null,
+      "teste": "tests/checklist-attachments.test.ts",
+      "rotas": ["POST /api/v1/mobile/checklist-runs/:runId/acknowledgement-signature"],
+      "falta": null,
+      "motivo": "Guarda a imagem da assinatura da ciência numa vistoria já existente e dentro do alcance de quem envia; não cria cadastro."
+    },
     "checklistCollectionJustification": {
       "classe": "INTERNO",
       "exige": [],

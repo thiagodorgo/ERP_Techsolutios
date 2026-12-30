@@ -7,6 +7,7 @@ import { FocusNfseIssuer } from "../src/modules/fiscal/providers/focusnfe/focusn
 import { NfeIoNfseIssuer } from "../src/modules/fiscal/providers/nfeio/nfeio.adapter.js";
 import { PlugNotasNfseIssuer } from "../src/modules/fiscal/providers/plugnotas/plugnotas.adapter.js";
 import type { PrivateNfseBinding, PrivateNfseRequest, PrivateNfseResponse } from "../src/modules/fiscal/providers/private/private-nfse.contract.js";
+import { PROVIDER_CATALOG } from "../src/modules/subscription-billing/providers/provider.catalog.js";
 
 const binding: PrivateNfseBinding = {
   tenantId: "org-test", issuerSettingId: "setting-v1", providerCode: "FOCUSNFE", environment: "sandbox",
@@ -128,7 +129,7 @@ test("T-F-03 Focus Nacional usa campos aprovados e número reservado", async () 
 });
 
 test("T-F-03 PDF Focus aceita URL do host contratado e conserva bytes", async () => {
-  const r = rig("FOCUSNFE", [{ status: 200, body: { status: "autorizado", numero: "42", url_danfse: "https://api.focusnfe.com.br/arquivos/fixture-test.pdf" } }, { status: 200, bytes: new TextEncoder().encode("%PDF-test"), contentType: "application/pdf" }], true, { environment: "production" });
+  const r = rig("FOCUSNFE", [{ status: 200, body: { status: "autorizado", numero: "42", url_danfse: new URL("/arquivos/fixture-test.pdf", PROVIDER_CATALOG.focusnfe.hosts.production).href } }, { status: 200, bytes: new TextEncoder().encode("%PDF-test"), contentType: "application/pdf" }], true, { environment: "production" });
   const result = await r.issuer.fetchPdf({ tenantId: binding.tenantId, issuerSettingId: binding.issuerSettingId, yardId: "yard-test", externalId: "invoice-test" });
   assert.equal(Buffer.from(result.bytes).toString(), "%PDF-test"); assert.equal(r.calls[1].path, "/arquivos/fixture-test.pdf");
 });

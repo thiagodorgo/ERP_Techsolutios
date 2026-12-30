@@ -1299,6 +1299,7 @@
     "src/modules/reports/billing/billing.service.ts jobs.enqueue actor.tenantId": "Só coloca o pedido na fila; a execução pede admissão no executor da fila quando há organização.",
     "src/modules/reports/monthly-authority.service.ts jobs.enqueue scope.tenantId": "Só coloca o pedido na fila; a execução pede admissão no executor da fila quando há organização.",
     "src/modules/reports/payment-receipts.service.ts jobs.enqueue actor.tenantId": "Só coloca o pedido na fila; a execução pede admissão no executor da fila quando há organização.",
+    "src/modules/reports/report.process-sheet.ts jobs.enqueue actor.tenantId": "Planilha grande gerada na memória só para quem pediu, sem e-mail nem aviso; a rota de exportação responde 409 com a organização congelada, antes de enfileirar.",
     "src/modules/reports/report.process.service.ts jobs.enqueue actor.tenantId": "Só coloca o pedido na fila; a execução pede admissão no executor da fila quando há organização.",
     "src/modules/reports/report.release-queue.ts jobs.enqueue actor.tenantId": "Só coloca o pedido na fila; a execução pede admissão no executor da fila quando há organização.",
     "src/modules/reports/report.routes.ts router.get \"/reports/billing\"": "Rota interna, só consulta, atrás da trava central: responde 409 com a organização congelada.",

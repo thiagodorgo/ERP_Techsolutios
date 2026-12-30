@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createPrivateNfseTransport } from "../src/modules/fiscal/providers/private/private-nfse.http.js";
+import { PROVIDER_CATALOG } from "../src/modules/subscription-billing/providers/provider.catalog.js";
+
+const focusOrigin = new URL(PROVIDER_CATALOG.focusnfe.hosts.production).origin;
+const nfeIoOrigin = new URL(PROVIDER_CATALOG.nfeio.hosts.sandbox).origin;
 
 test("T-OFF-01 transporte privado nasce desligado e não chama fetch", async () => {
   let calls = 0;
@@ -13,7 +17,7 @@ test("T-CONTRACT-12 transporte usa só o host contratado e recusa redirecionamen
   const transport = createPrivateNfseTransport({ enabled: true, fetch: async (url, options) => { urls.push(String(url)); assert.equal(options?.redirect, "manual"); return new Response(null, { status: 302, headers: { Location: "https://example.invalid/synthetic" } }); } });
   const request = { provider: "NFEIO" as const, environment: "sandbox" as const, method: "GET" as const, path: "/v1/companies/company-test/serviceinvoices", headers: {} };
   await assert.rejects(transport(request), { code: "private_provider_unavailable" });
-  assert.equal(urls[0], "https://api.nfe.io/v1/companies/company-test/serviceinvoices");
+  assert.equal(urls[0], `${nfeIoOrigin}/v1/companies/company-test/serviceinvoices`);
   await assert.rejects(transport({ ...request, path: "//example.invalid/test" }));
   assert.equal(urls.length, 1);
 });
@@ -29,7 +33,7 @@ test("T-CONTRACT-12 arquivo Focus usa a raiz do host sem prefixar v2", async () 
   const urls: string[] = [];
   const transport = createPrivateNfseTransport({ enabled: true, fetch: async url => { urls.push(String(url)); return new Response("%PDF-test", { headers: { "content-type": "application/pdf" } }); } });
   await transport({ provider: "FOCUSNFE", environment: "production", method: "GET", path: "/arquivos/fixture-test.pdf", headers: {} });
-  assert.deepEqual(urls, ["https://api.focusnfe.com.br/arquivos/fixture-test.pdf"]);
+  assert.deepEqual(urls, [`${focusOrigin}/arquivos/fixture-test.pdf`]);
 });
 
 test("T-N-04 transporte conserva Location de 202 com JSON vazio", async () => {
