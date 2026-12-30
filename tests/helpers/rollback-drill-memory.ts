@@ -5,7 +5,7 @@ export type DrillFacts = { readonly custody: Row[]; readonly payments: Row[]; re
 
 /** Banco mínimo em memória, só com as tabelas que o percurso da volta usa. Prova a ordem e as recusas do
  * percurso sem PostgreSQL; RLS, chaves e travas são provadas pela suíte `-db`. */
-export function createRollbackDrillMemory(tenantId: string, batchId: string, facts: DrillFacts) {
+export function createRollbackDrillMemory(tenantId: string, batchId: string, facts: DrillFacts, reconciledAt?: Date) {
   const batch: Row = { id: batchId, tenant_id: tenantId, state: "planned", dry_run: false, transformer_version: "v2" };
   const events: Row[] = [];
   const reconciliations: Row[] = [];
@@ -59,7 +59,7 @@ export function createRollbackDrillMemory(tenantId: string, batchId: string, fac
       async upsert({ where, create }: Row) {
         const existing = reconciliations.find((row) => matches(row, Object.values(where)[0] as Row));
         if (existing) return existing;
-        const row = { ...create, updated_at: new Date() };
+        const row = { ...create, updated_at: reconciledAt ?? new Date() };
         reconciliations.push(row);
         return row;
       },

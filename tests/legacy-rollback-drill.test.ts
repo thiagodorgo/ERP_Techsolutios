@@ -8,7 +8,7 @@ import { runAfterOpenDrill, runBeforeOpenDrill } from "./helpers/rollback-drill.
 
 // O mesmo percurso que a suíte `-db` roda no PostgreSQL. Aqui ele prova, sem banco, que o ensaio
 // chega ao fim pelos serviços do produto: cadeia do ledger, ordem dos atos e releitura.
-function drill() {
+function drill(reconciledAt?: Date) {
   const tenantId = randomUUID();
   const batchId = randomUUID();
   const at = new Date(ROLLBACK_T0);
@@ -22,7 +22,7 @@ function drill() {
     dispatches: [],
   };
   const target = { tenantId, batchId, people: { platform: randomUUID(), group: randomUUID(), finance: randomUUID() } };
-  return { db: createRollbackDrillMemory(tenantId, batchId, facts), target, readPreserved: async () => structuredClone(facts) };
+  return { db: createRollbackDrillMemory(tenantId, batchId, facts, reconciledAt), target, readPreserved: async () => structuredClone(facts) };
 }
 
 test("ensaio antes da abertura chega à conclusão e relê o estado preservado com o ERP fechado", async () => {
@@ -42,4 +42,9 @@ test("ensaio depois da abertura chega à conclusão e relê os mesmos fatos com 
   assert.deepEqual(result.ledger.map(({ previous_hash }) => previous_hash),
     [null, ...result.ledger.slice(0, -1).map(({ integrity_sha256 }) => integrity_sha256)]);
   assert.ok(result.recoveryMs > 0);
+});
+
+test("conciliação medida antes do último destino não conclui a volta", async () => {
+  const { db, target, readPreserved } = drill(new Date(ROLLBACK_PRE_T0));
+  await assert.rejects(runAfterOpenDrill(db, target, readPreserved), { reason: "legacy_rollback_reconciliation_pending" });
 });

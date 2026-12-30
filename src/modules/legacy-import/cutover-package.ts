@@ -208,7 +208,7 @@ function readOperationalEvidence(
   const approved = proofs.acceptance_rehearsal;
   if (technical && digests.technical_rehearsal && acceptance && measuredRehearsal(acceptance, "acceptance") &&
       acceptance.execution_ref !== technical.execution_ref && ranAfter(acceptance, utcMillis(technical.finished_at)) &&
-      approved?.execution_ref === acceptance.execution_ref && approved.integrity_sha256 === acceptance.integrity_sha256) {
+      approved?.execution_ref === acceptance.execution_ref && approved?.integrity_sha256 === acceptance.integrity_sha256) {
     accept("acceptance_rehearsal", acceptance);
   }
 

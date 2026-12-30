@@ -128,6 +128,10 @@ test("T-10D-01 · a verificação do arquivo exige o escopo e o digest aprovados
   assert.deepEqual(verifyCutoverPackageForScope(approved, { ...pin, integrity_sha256: "9".repeat(64) }), { status: "blocked" });
   assert.deepEqual(verifyCutoverPackageForScope({ ...approved, schema_version: "cutover_package@2" }, pin), { status: "blocked" });
   assert.deepEqual(verifyCutoverPackageForScope(null, pin), { status: "blocked" });
+  const { integrity_sha256: _previous, ...content } = approved;
+  const previousVersion = sealReceipt({ ...content, schema_version: "cutover_package@2" });
+  assert.deepEqual(verifyCutoverPackageForScope(previousVersion, { identity, integrity_sha256: previousVersion.integrity_sha256 }),
+    { status: "blocked" }, "pacote selado pela regra anterior não vale, mesmo íntegro e aprovado");
 });
 
 const proofBlockers = {
@@ -224,6 +228,7 @@ const refusedMeasurements: readonly (readonly [string, EvidenceName, Record<stri
   ["aceite anterior ao fim do técnico", "acceptance_rehearsal", { started_at: "2026-12-28T12:30:00.000Z" }, ["acceptance_rehearsal", "final_dry_run"]],
   ["restore sem bytes", "measured_restore", { backup_bytes: 0 }, ["measured_restore"]],
   ["restore de outro arquivo", "measured_restore", { restored_sha256: "2".repeat(64) }, ["measured_restore"]],
+  ["restore sem hash da cópia", "measured_restore", { backup_sha256: "", restored_sha256: "" }, ["measured_restore"]],
   ["restore com contagem diferente", "measured_restore", { restored_counts: { tenants: 2, users: 4, rls_policies: 300, tables: 400 } }, ["measured_restore"]],
   ["restore sem contagens", "measured_restore", { expected_counts: {}, restored_counts: {} }, ["measured_restore"]],
   ["ensaio seco de outro pacote", "final_dry_run", { content_sha256: "9".repeat(64) }, ["final_dry_run"]],
@@ -253,6 +258,13 @@ test("T-10D-02 · a medição tem de ser a mesma citada pela prova do pacote", (
     assert.ok(sealed.missing_evidence.includes(missing), proof);
     assert.deepEqual(sealed.blocker_codes, ["operational_rehearsal_pending"], proof);
   }
+});
+
+test("T-10D-02 · a prova de aceite que cita outra execução não aproveita a medição", () => {
+  const input = validInput();
+  const sealed = sealCutoverPackage({ ...input, acceptance_rehearsal: { ...input.acceptance_rehearsal, execution_ref: "rehearsal-3" } });
+  assert.deepEqual(sealed.blocker_codes, ["operational_rehearsal_pending"]);
+  assert.deepEqual(sealed.missing_evidence, ["acceptance_rehearsal", "final_dry_run"]);
 });
 
 test("T-10D-02 · a medição com digest adulterado não conta", () => {
