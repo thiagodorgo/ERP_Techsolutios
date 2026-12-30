@@ -34,7 +34,7 @@ export class PrismaLotNoticeTx implements LotNoticeTx {
   async insert(row: LotNotice, actorId: string, reason: string) {
     await this.tx.$executeRaw`INSERT INTO auction_lot_dispatch_outboxes (id,tenant_id,dispatch_id,idempotency_key,event_type,status,payload,created_at)
       VALUES (${row.id}::uuid,${row.tenantId}::uuid,${row.dispatchId}::uuid,${row.idempotencyKey},${row.eventType},'PENDING',${JSON.stringify(row.payload)}::jsonb,${row.createdAt})`;
-    await this.tx.auditLog.create({data:{tenant_id:row.tenantId,actor_user_id:actorId,action:"auction.lot_notice.retry",entity:"auction_lot_dispatch_outbox",entity_id:row.id,metadata:{previousId:row.payload.retry_of,rootId:row.rootId,reason,requestedAt:row.createdAt.toISOString()}}});
+    await this.tx.auditLog.create({data:{tenant_id:row.tenantId,actor_user_id:actorId,action:"auction.lot_notice.retry",entity:"auction_lot_dispatch_outbox",entity_id:row.id,metadata:{previousId:typeof row.payload.retry_of === "string" ? row.payload.retry_of : null,rootId:row.rootId,reason,requestedAt:row.createdAt.toISOString()}}});
   }
 }
 export class PrismaLotNoticeUnit implements LotNoticeUnit {

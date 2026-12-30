@@ -128,3 +128,22 @@ test("duas pessoas bastam: autor da venda confirma a pessoa informada pela outra
     assert.equal(authorization.authorization.winnerPartyId,ctx.first.id);
   } finally {await ctx.close();}
 });
+
+test("administradores tambem nao autorizam trocam ou entregam o arrematante que informaram", async () => {
+  const ctx=await fixture();
+  const permissions=["impound:read","impound:transition","auction:record_result","auction:pickup","auction:pickup_authorization_revoke"] as const;
+  const actor=(userId:string,role:string)=>({tenantId:ctx.tenantId,userId,roles:[role],permissions});
+  const body={winner_party_id:ctx.first.id,collector_party_id:ctx.first.id};
+  try {
+    await ctx.service.recordWinner(actor(ctx.actorId,"manager"),ctx.processId,{winner_party_id:ctx.first.id,reason:"Conferencia inicial do retorno"});
+    for(const role of ["manager","tenant_admin","platform_admin","super_admin"]) await assert.rejects(ctx.service.authorizePickup(actor(ctx.actorId,role),ctx.processId,body),{statusCode:403,reason:"self_pickup_forbidden"});
+    const authorization=await ctx.service.authorizePickup(actor(ctx.otherId,"manager"),ctx.processId,body);
+    for(const role of ["manager","tenant_admin","platform_admin","super_admin"]) {
+      const same=actor(ctx.actorId,role);
+      await assert.rejects(ctx.service.authorizePickup(same,ctx.processId,{...body,observation:"Novo pedido"}),{reason:"pickup_authorization_conflict"});
+      await assert.rejects(ctx.service.replacePickupAuthorization(same,ctx.processId,authorization.authorization.id,{...body,reason:"Conferencia dos dados da retirada"}),{statusCode:403,reason:"self_pickup_forbidden"});
+      await assert.rejects(ctx.service.recordPickup(same,ctx.processId),{statusCode:403,reason:"self_pickup_forbidden"});
+    }
+    assert.equal((await getMemoryAuctionRepositoryForTests().getPickupState(ctx.tenantId,ctx.processId)).versionCount,1);
+  } finally {await ctx.close();}
+});
