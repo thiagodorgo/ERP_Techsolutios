@@ -260,21 +260,21 @@ export function planAfterOpenCapture(
   const facts = new Map<string, Omit<AfterOpenFact, "sourceRef">>();
   let cents = 0n;
   let financeRequired = false;
-  for (const { sourceRef, ...fact } of observations) {
-    const occurredAt = utcMillis(fact.occurredAt);
-    if (occurredAt === undefined || !Number.isSafeInteger(fact.cents) ||
-        !["custody", "payment", "fiscal", "dispatch"].includes(fact.kind) || !sourceRef ||
-        typeof fact.confirmed !== "boolean" ||
-        !["REENTER_OLD", "KEEP_ERP_CONFIRMED", "FIX_FORWARD_ERP"].includes(fact.decision)) {
+  for (const { sourceRef, occurredAt, cents: amount, kind, confirmed, decision } of observations) {
+    const occurredMs = utcMillis(occurredAt);
+    if (occurredMs === undefined || !Number.isSafeInteger(amount) ||
+        !["custody", "payment", "fiscal", "dispatch"].includes(kind) || typeof sourceRef !== "string" || !sourceRef ||
+        typeof confirmed !== "boolean" ||
+        !["REENTER_OLD", "KEEP_ERP_CONFIRMED", "FIX_FORWARD_ERP"].includes(decision)) {
       throw new LegacyRollbackConflict("legacy_rollback_capture_invalid");
     }
-    if (occurredAt < start || (fact.kind === "dispatch" && !fact.confirmed)) continue;
-    const financial = fact.kind === "payment" || fact.kind === "fiscal";
-    if ((financial || fact.kind === "dispatch") && fact.confirmed && fact.decision === "REENTER_OLD") {
+    if (occurredMs < start || (kind === "dispatch" && !confirmed)) continue;
+    const financial = kind === "payment" || kind === "fiscal";
+    if ((financial || kind === "dispatch") && confirmed && decision === "REENTER_OLD") {
       throw new LegacyRollbackConflict("legacy_rollback_confirmed_effect_replay");
     }
-    const factRef = rollbackDigest({ scope, kind: fact.kind, sourceRef });
-    const normalized = { ...fact, occurredAt: new Date(occurredAt).toISOString() };
+    const factRef = rollbackDigest({ scope, kind, sourceRef });
+    const normalized = { kind, occurredAt: new Date(occurredMs).toISOString(), cents: amount, confirmed, decision };
     const existing = facts.get(factRef);
     if (existing) {
       if (stableRollbackEvent(existing) !== stableRollbackEvent(normalized)) {
@@ -283,7 +283,7 @@ export function planAfterOpenCapture(
       continue;
     }
     facts.set(factRef, normalized);
-    cents += BigInt(fact.cents);
+    cents += BigInt(amount);
     financeRequired ||= financial;
   }
   const totalCents = Number(cents);
