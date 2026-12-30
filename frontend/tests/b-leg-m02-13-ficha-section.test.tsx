@@ -29,6 +29,7 @@ const settle = async () => {
 
 let calls: { method: string; url: string; body: Record<string, unknown> | null }[] = [];
 let putStatus = 200;
+let version = 3;
 const inspectionBody = (extra: Record<string, unknown>) => ({
   data: {
     inspection: { id: "insp-1", inspectedAt: "2026-12-01T12:00:00.000Z", signatureStatus: "PENDING", ...extra },
@@ -42,7 +43,14 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const method = init?.method ?? "GET";
   calls.push({ method, url, body: init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null });
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-  if (url.includes("/inspection/versions")) return method === "GET" ? json({ data: { currentVersion: 3, items: [] } }) : json({ data: {} }, 201);
+  if (url.includes("/inspection/versions")) {
+    if (method === "GET") return json({ data: { currentVersion: version, items: [{
+      id: `v-${version}`, version, state: "CORRECTION", createdAt: "2026-12-03T12:00:00.000Z",
+      inspection: inspectionBody(served).data.inspection,
+    }] } });
+    const body = calls.at(-1)?.body;
+    return body?.expected_version === version ? json({ data: {} }, 201) : json({ error: { reason: "inspection_version_stale", message: "interno" } }, 409);
+  }
   if (method === "PUT") return putStatus === 200 ? json(inspectionBody(served)) : json({ error: { message: "interno" } }, putStatus);
   return json(inspectionBody(served));
 }) as typeof fetch;
@@ -54,6 +62,7 @@ async function mount(permissions: string[], extra: Record<string, unknown> = ANT
   calls = [];
   served = extra;
   putStatus = 200;
+  version = 3;
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
   await act(async () =>
@@ -202,4 +211,28 @@ test("T-FICHA-06 — compara combustível entre versões e oculta os seis campos
   assert.match(visible, /19,5 litros/);
   const hidden = panel(false);
   assert.doesNotMatch(hidden, /Quantidade de combustível|12,5 litros|19,5 litros/);
+});
+
+test("T-FICHA-08 — a correção usa a versão aberta e exige recarga explícita após conflito", async () => {
+  const view = await mount(["impound:read", "impound:inspect", VIEW], { ...ANTIGO, completedAt: "2026-12-02T12:00:00.000Z" });
+  try {
+    await click(button(view.container, /Corrigir ficha/));
+    await change(field(dom.doc.body, "Quantidade de portas"), "2");
+    await change(all(dom.doc.body, "textarea")[0]!, "portas conferidas");
+    version = 4;
+    served = { ...served, manufactureYear: 2018 };
+    await submit(dom.doc.body);
+    const posts = () => calls.filter(({ method }) => method === "POST").map(({ body }) => body);
+    assert.deepEqual(posts(), [{ door_count: "2", reason: "portas conferidas", expected_version: 3 }]);
+    assert.equal(propsOf(field(dom.doc.body, "Quantidade de portas")).value, "2");
+    await submit(dom.doc.body);
+    assert.equal(posts().length, 1);
+    await click(button(dom.doc.body, /Recarregar a vistoria/));
+    assert.equal(propsOf(field(dom.doc.body, "Ano de fabricação")).value, "2018");
+    assert.equal(propsOf(field(dom.doc.body, "Quantidade de portas")).value, "2");
+    await submit(dom.doc.body);
+    assert.deepEqual(posts()[1], { door_count: "2", reason: "portas conferidas", expected_version: 4 });
+  } finally {
+    await view.unmount();
+  }
 });

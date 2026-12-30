@@ -2,10 +2,10 @@ import type { FormEvent } from "react";
 import { useEffect, useState } from "react";
 
 import { DetailProp } from "../../../../components/patterns";
-import { Alert, Button, Card, Input, Modal, Select } from "../../../../components/ui";
+import { Alert, Button, Card, Input, Modal, Select, Skeleton } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { correctEvaluationSheet, getInspection, listInspectionVersions, saveInspection } from "../processes.service";
-import type { InspectionData, InspectionView, ProcessesApiContext } from "../processes.types";
+import type { InspectionAssessmentFields, InspectionData, InspectionView, ProcessesApiContext } from "../processes.types";
 import { CORRECTION_REASON_MIN, CorrectionReasonField } from "./CorrectionReasonField";
 
 // B-LEG-M02-13b — Ficha de Avaliação do veículo no dossiê (6 campos). Sem a permissão a seção NÃO existe (oculta, não
@@ -24,7 +24,7 @@ export const PLATE_OPTIONS = [
 type Key = "door_count" | "manufacture_year" | "plate_condition" | "fuel_type" | "fuel_quantity" | "has_key";
 export type EvaluationValues = Record<Key, string>;
 
-export function evaluationValues(data: InspectionData): EvaluationValues {
+export function evaluationValues(data: InspectionAssessmentFields): EvaluationValues {
   return {
     door_count: data.doorCount == null ? "" : String(data.doorCount),
     manufacture_year: data.manufactureYear == null ? "" : String(data.manufactureYear),
@@ -78,23 +78,26 @@ export function evaluationError(values: EvaluationValues, changes: Record<string
 
 function failureMessage(error: unknown): string {
   if (error instanceof ApiError && error.status === 403) return "Você não tem acesso para preencher a ficha.";
-  if (error instanceof ApiError && error.status === 409) {
-    return "A vistoria mudou enquanto a ficha estava aberta. Feche, confira os dados atuais e preencha de novo.";
-  }
   return "Não foi possível salvar a ficha. Confira a conexão e tente de novo.";
 }
 
-export function EvaluationSheet({
-  processId,
-  view,
-  context,
-  onChanged,
-}: {
+type EvaluationSheetProps = {
   readonly processId: string;
   readonly view: InspectionView;
   readonly context: ProcessesApiContext;
   readonly onChanged: () => void;
-}) {
+};
+
+export function EvaluationSheet(props: EvaluationSheetProps) {
+  return <ScopedEvaluationSheet key={JSON.stringify([props.context.tenantId, props.processId])} {...props} />;
+}
+
+function ScopedEvaluationSheet({
+  processId,
+  view,
+  context,
+  onChanged,
+}: EvaluationSheetProps) {
   // Depois de salvar, a ficha mostra o que o servidor devolveu, sem esperar a página inteira recarregar.
   const [fresh, setFresh] = useState<InspectionView>(null);
   const [open, setOpen] = useState(false);
@@ -157,16 +160,70 @@ function EvaluationDialog({
   readonly onClose: () => void;
   readonly onSaved: () => void;
 }) {
-  const [before] = useState(() => evaluationValues(view.inspection));
-  const [values, setValues] = useState(before);
+  const [basis, setBasis] = useState<{
+    values: EvaluationValues;
+    expectedVersion: number | null;
+    draftRevision?: string;
+  }>();
+  const [edits, setEdits] = useState<Partial<EvaluationValues>>({});
+  const [attempt, setAttempt] = useState(0);
+  const [reading, setReading] = useState(true);
+  const [readError, setReadError] = useState<string>();
+  const [stale, setStale] = useState(false);
   const [reason, setReason] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const completed = Boolean(view.inspection.completedAt);
-  const set = (key: Key) => (event: { readonly target: { readonly value: string } }) => setValues((prev) => ({ ...prev, [key]: event.target.value }));
+
+  useEffect(() => {
+    let active = true;
+    async function loadBasis() {
+      try {
+        // A versão e seus campos vêm da mesma resposta. A versão original ainda pode não estar materializada.
+        const versions = completed ? await listInspectionVersions(context, processId) : null;
+        const expectedVersion = versions?.currentVersion ?? null;
+        const snapshot = versions?.items.find((item) => item.version === expectedVersion);
+        const live = snapshot ? null : await getInspection(context, processId);
+        const source = snapshot?.laudo ?? live?.inspection;
+        if (!source || (!snapshot && versions && versions.currentVersion !== 1) ||
+            (!snapshot && Boolean(live?.inspection.completedAt) !== completed)) {
+          throw new Error("inspection_changed");
+        }
+        if (!active) return;
+        setBasis({ values: evaluationValues(source), expectedVersion, draftRevision: live?.draftRevision });
+        setStale(false);
+      } catch {
+        if (active) setReadError("Não foi possível carregar a versão da vistoria. Tente novamente.");
+      } finally {
+        if (active) setReading(false);
+      }
+    }
+    void loadBasis();
+    return () => { active = false; };
+  }, [attempt, completed, context, processId]);
+
+  const before = basis?.values;
+  const values = before ? { ...before, ...edits } : null;
+  const set = (key: Key) => (event: { readonly target: { readonly value: string } }) => {
+    const value = event.target.value;
+    setEdits((previous) => {
+      const next = { ...previous };
+      if (value === before?.[key]) delete next[key];
+      else next[key] = value;
+      return next;
+    });
+  };
+
+  function reload() {
+    setReading(true);
+    setReadError(undefined);
+    setError(null);
+    setAttempt((current) => current + 1);
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (!basis || !before || !values || reading || readError || stale || sending) return;
     const changes = evaluationChanges(before, values);
     const invalid =
       Object.keys(changes).length === 0
@@ -180,15 +237,15 @@ function EvaluationDialog({
     setSending(true);
     setError(null);
     try {
-      if (completed) {
-        const { currentVersion } = await listInspectionVersions(context, processId);
-        await correctEvaluationSheet(context, processId, { reason: reason.trim(), expectedVersion: currentVersion, changes });
+      if (basis.expectedVersion !== null) {
+        await correctEvaluationSheet(context, processId, { reason: reason.trim(), expectedVersion: basis.expectedVersion, changes });
       } else {
-        await saveInspection(context, processId, changes, view.draftRevision ?? undefined);
+        await saveInspection(context, processId, changes, basis.draftRevision);
       }
       onSaved();
     } catch (failure) {
-      setError(failureMessage(failure));
+      if (failure instanceof ApiError && failure.status === 409) setStale(true);
+      else setError(failureMessage(failure));
       setSending(false);
     }
   }
@@ -198,8 +255,15 @@ function EvaluationDialog({
 
   return (
     <Modal title={completed ? "Corrigir a Ficha de Avaliação" : "Preencher a Ficha de Avaliação"} open onClose={onClose} size="lg">
-      <form onSubmit={(event) => void submit(event)} noValidate>
-        <div className="pat-form-colunas">
+      {reading ? <Skeleton lines={3} /> : null}
+      {readError || stale ? (
+        <Alert tone="warning" title={readError ? "Falha ao carregar a ficha" : "A vistoria mudou enquanto a ficha estava aberta"}>
+          {readError ?? "Recarregue para conferir os dados atuais. Seus campos alterados serão mantidos."}{" "}
+          <Button type="button" size="sm" variant="secondary" disabled={reading} onClick={reload}>Recarregar a vistoria</Button>
+        </Alert>
+      ) : null}
+      {before && values ? <form onSubmit={(event) => void submit(event)} noValidate>
+        <fieldset className="pat-form-colunas" disabled={reading || sending || stale || Boolean(readError)} style={{ border: 0, margin: 0, padding: 0 }}>
           <Input label="Quantidade de portas" inputMode="numeric" value={values.door_count} onChange={set("door_count")} />
           <Input label="Ano de fabricação" inputMode="numeric" value={values.manufacture_year} onChange={set("manufacture_year")} />
           <Select label="Placa" value={values.plate_condition} onChange={set("plate_condition")}>
@@ -226,7 +290,7 @@ function EvaluationDialog({
             <option value="true">Sim</option>
             <option value="false">Não</option>
           </Select>
-        </div>
+        </fieldset>
         {completed ? (
           <CorrectionReasonField id="ficha-motivo" value={reason} onChange={setReason} placeholder="Ex.: ano conferido no documento do veículo" />
         ) : null}
@@ -235,11 +299,11 @@ function EvaluationDialog({
           <Button type="button" variant="ghost" onClick={onClose}>
             Cancelar
           </Button>
-          <Button type="submit" disabled={sending}>
+          <Button type="submit" disabled={sending || reading || stale || Boolean(readError)}>
             {sending ? "Salvando..." : "Salvar ficha"}
           </Button>
         </div>
-      </form>
+      </form> : null}
     </Modal>
   );
 }
