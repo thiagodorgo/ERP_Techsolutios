@@ -1,6 +1,6 @@
 import { isMockMode } from "../../../config/env";
 import { apiBlobRequest, ApiError, apiFormDataRequest, apiRequest } from "../../../services/api/client";
-import { adaptBranchResponse, adaptBranchesResponse } from "./branches.adapter";
+import { adaptBranchReceita, adaptBranchResponse, adaptBranchesResponse } from "./branches.adapter";
 import type {
   BranchCreatePayload,
   BranchItem,
@@ -33,25 +33,40 @@ export async function listBranchesFromApi(context: BranchesApiContext, params: P
   }
 }
 
-export async function getBranch(context: BranchesApiContext, id: string): Promise<BranchItem | null> {
-  const response = await apiRequest<unknown>(`/branches/${id}`, context);
+export async function lookupBranchReceita(context: BranchesApiContext, cnpj: string, signal: AbortSignal) {
+  const response = await apiRequest<unknown>("/branches/receita-lookup", {
+    ...context,
+    method: "POST",
+    body: { cnpj },
+    signal,
+    retryOnUnauthorized: false,
+  });
+  const lookup = adaptBranchReceita(response, cnpj);
+  if (!lookup) throw new ApiError(502, "Não foi possível ler a consulta.", undefined, "unexpected_receita_result");
+  return lookup;
+}
+
+export async function getBranch(context: BranchesApiContext, id: string, signal?: AbortSignal): Promise<BranchItem | null> {
+  const response = await apiRequest<unknown>(`/branches/${encodeURIComponent(id)}`, { ...context, signal });
   return adaptBranchResponse(response);
 }
 
-export async function createBranch(context: BranchesApiContext, payload: BranchCreatePayload): Promise<BranchItem | null> {
+export async function createBranch(context: BranchesApiContext, payload: BranchCreatePayload, signal?: AbortSignal): Promise<BranchItem | null> {
   const response = await apiRequest<unknown>("/branches", {
     ...context,
     method: "POST",
     body: payload,
+    signal,
   });
   return adaptBranchResponse(response);
 }
 
-export async function updateBranch(context: BranchesApiContext, id: string, patch: BranchUpdatePayload): Promise<BranchItem | null> {
+export async function updateBranch(context: BranchesApiContext, id: string, patch: BranchUpdatePayload, signal?: AbortSignal): Promise<BranchItem | null> {
   const response = await apiRequest<unknown>(`/branches/${id}`, {
     ...context,
     method: "PATCH",
     body: patch,
+    signal,
   });
   return adaptBranchResponse(response);
 }

@@ -1,19 +1,25 @@
-import { AlertTriangle, Building2, FileImage, Layers, MapPin, Pencil, Plus, Users } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { AlertTriangle, Building2, FileImage, Pencil, Plus, Users } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
-import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
-import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
+import { DENSE_LIST_PARAM, DenseTable, DENSE_LIST_FETCH_LIMIT, sortItems, useDenseList } from "../../../../components/dense-list";
+import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../../../components/patterns";
+import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
+import { ApiError } from "../../../../services/api/client";
+import { getBranch, listBranchesFromApi } from "../branches.service";
 import { BranchFormModal } from "../components/BranchFormModal";
 import { BranchLogoPreview } from "../components/BranchLogoPreview";
 import {
+  branchReceitaSummary,
+  receitaStatusLabel,
   countBranchesByUf,
   countBranchKpis,
   filterBranches,
@@ -32,23 +38,14 @@ import { useBranches, useBranchKindTotals } from "../useBranches";
 // Tela "Filiais" (B-LEG-M12-11b · tela 3 da maquete lote-cadastros-m12, aprovada pelo dono em 03/12:
 // 12/12 itens MOSTRAR). As "empresas" do sistema velho são FILIAIS da organização (D-M02-7 /
 // EM-GLOBAL-empresa-e-filial). Padrão D-PADRAO-BLOCOS-CLICAVEIS: blocos que filtram + linha de uma
-// altura que abre o detalhe embaixo. FORA desta tela (blocos próprios): consulta à Receita
-// (t3-02/03/04 → B-LEG-M12-11R) e o selo do servidor fiscal (t3-12 → M07, PR #713).
-// Carrega a janela de trabalho (limit) uma vez; busca/ordenação/paginação são client-side.
+// altura que abre o detalhe embaixo. A busca lateral consulta o servidor; a ordenação
+// e a paginação operam sobre a janela declarada acima da lista.
 // F3 (B-FECHA-CADASTROS-USUARIO) — Setores e UOPs vivem NESTA página, como filiais tipadas (M12 pergunta 1 = A): três
 // blocos clicáveis por tipo trocam a lista (o tipo vai ao servidor, `kind`) e os totais vêm do servidor, um pedido por tipo.
 const FILIAL_FILTERS: BranchesFilters = { search: "", isActive: "all", kind: "FILIAL", limit: DENSE_LIST_FETCH_LIMIT };
 const SETOR_FILTERS: BranchesFilters = { ...FILIAL_FILTERS, kind: "SETOR" };
 const UOP_FILTERS: BranchesFilters = { ...FILIAL_FILTERS, kind: "UOP" };
 const FILTERS_BY_KIND: Record<BranchKind, BranchesFilters> = { FILIAL: FILIAL_FILTERS, SETOR: SETOR_FILTERS, UOP: UOP_FILTERS };
-
-// Bloco de tipo: ícone e tom por TOKEN (a catraca de telas não aceita hex novo); o fundo mescla o mesmo tom com a superfície do painel.
-const tint = (token: string) => `color-mix(in srgb, var(${token}) 14%, var(--surface-panel))`;
-const KIND_BLOCKS: readonly { readonly kind: BranchKind; readonly icon: typeof Building2; readonly token: string; readonly hint: string }[] = [
-  { kind: "FILIAL", icon: Building2, token: "--color-status-info", hint: "as empresas do grupo" },
-  { kind: "SETOR", icon: Layers, token: "--color-status-success", hint: "divisões de cada filial" },
-  { kind: "UOP", icon: MapPin, token: "--color-status-warning", hint: "unidades operacionais" },
-];
 
 // Situação (enum `status`) — FEMININO (filial). Desativar/reativar acontece no modal de edição.
 const ACTIVE_TABS: readonly { value: BranchActiveFilter; label: string }[] = [
@@ -74,15 +71,16 @@ const KPI_FILTER_LABEL: Record<KpiFilter, string> = {
 };
 
 const filterRowStyle = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" } as const;
-const filterLabelStyle = { fontSize: "var(--text-xs)", color: "var(--text-secondary)", fontWeight: 700, textTransform: "uppercase", letterSpacing: ".04em" } as const;
+const filterLabelStyle = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" } as const;
 const countStyle = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 } as const;
 const mutedStyle = { color: "var(--text-secondary)" } as const;
 const sectionTitleStyle = { marginBottom: 6 } as const;
 
 // Trocar de organização (ou de filial) remonta a página: filtro, detalhe e janela da anterior não aparecem na nova.
 export function FiliaisPage() {
+  const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  return <FiliaisContent key={`${activeContext?.tenantId ?? ""}:${activeContext?.branchId ?? ""}`} />;
+  return <FiliaisContent key={JSON.stringify([session?.user.id, activeContext?.tenantId, activeContext?.branchId])} />;
 }
 
 function FiliaisContent() {
@@ -94,7 +92,12 @@ function FiliaisContent() {
   const canCreate = can("branches:create");
   const canUpdate = can("branches:update");
   // `enabled`: quem não lê filiais não dispara pedido nenhum (nem de lista nem de total).
-  const view = useBranches(FILTERS_BY_KIND[kindView], { enabled: mayRead });
+  const [params, setParams] = useSearchParams();
+  const search = params.get(DENSE_LIST_PARAM.search)?.trim() ?? "";
+  const rawStatus = params.get(DENSE_LIST_PARAM.status);
+  const status = rawStatus === "active" || rawStatus === "inactive" ? rawStatus : "all";
+  const filters = useMemo(() => ({ ...FILTERS_BY_KIND[kindView], search, isActive: status } as const), [kindView, search, status]);
+  const view = useBranches(filters, { enabled: mayRead });
   const { loading } = view;
   // As filiais ativas alimentam a coluna "Filial" dos setores e o campo "Filial" do cadastro de setor; na visão de
   // Filiais a própria lista já as traz, então o segundo pedido só existe fora dela.
@@ -106,7 +109,7 @@ function FiliaisContent() {
     items: view.items,
     total: view.pagination.total,
     failed: view.source === "fallback",
-    scope: `${scope}|${kindView}`,
+    scope: `${scope}|${kindView}|${search}|${status}`,
   });
   const keptParents = useKeptList({ items: parents.items, total: parents.pagination.total, failed: parents.source === "fallback", scope });
   const refused = view.refused || parents.refused;
@@ -125,14 +128,29 @@ function FiliaisContent() {
   const [kpiFilter, setKpiFilter] = useState<KpiFilter | null>(null);
   const [ufFilter, setUfFilter] = useState<string | null>(null);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const [selectedResult, setSelectedResult] = useState<{ id: string; search: string } | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [loadingEdit, setLoadingEdit] = useState(false);
+  const [discardedDraft, setDiscardedDraft] = useState(false);
+  const editRequest = useRef<AbortController | null>(null);
+  const dirtyDraft = useRef(false);
+  const allowedToEdit = useRef(false);
+  allowedToEdit.current = canRead && canUpdate;
 
-  // O servidor recusou a leitura: nada do que estava na tela fica, nem reabre sozinho se o acesso voltar.
+  useEffect(() => () => editRequest.current?.abort(), []);
+
   useEffect(() => {
-    if (!refused) return;
+    if (canRead) return;
+    editRequest.current?.abort();
+    if (dirtyDraft.current) setDiscardedDraft(true);
+    dirtyDraft.current = false;
+    setLoadingEdit(false);
+    setEditError(null);
     setExpandedKey(null);
+    setSelectedResult(null);
     setModalOpen(false);
     setEditing(null);
-  }, [refused]);
+  }, [canRead]);
 
   // Sem dado (erro ou primeira carga) o cartão mostra "—", nunca um zero fingido.
   const noData = unavailable || (loading && items.length === 0);
@@ -171,23 +189,48 @@ function FiliaisContent() {
   }, [items, kpiFilter, ufFilter]);
 
   function openCreate() {
+    editRequest.current?.abort();
+    setLoadingEdit(false);
+    setEditError(null);
     setEditing(null);
     setModalOpen(true);
   }
 
-  function openEdit(branch: BranchItem) {
-    setEditing(branch);
-    setModalOpen(true);
+  async function openEdit(branch: BranchItem) {
+    editRequest.current?.abort();
+    const request = new AbortController();
+    editRequest.current = request;
+    setLoadingEdit(true);
+    setEditError(null);
+    try {
+      const fresh = await getBranch(context, branch.id, request.signal);
+      if (request.signal.aborted || !allowedToEdit.current) return;
+      if (!fresh) throw new Error("Cadastro indisponível");
+      setEditing(fresh);
+      setModalOpen(true);
+    } catch (error) {
+      if (request.signal.aborted) return;
+      setEditError(error instanceof ApiError && (error.status === 403 || error.status === 404)
+        ? "Seu perfil não pode abrir esta filial para edição."
+        : "Não foi possível abrir os dados para edição. Tente de novo.");
+    } finally {
+      if (!request.signal.aborted) setLoadingEdit(false);
+    }
   }
 
   function closeModal() {
+    dirtyDraft.current = false;
     setModalOpen(false);
     setEditing(null);
   }
 
   function selectKind(kind: BranchKind) {
     if (kind === kindView) return;
+    editRequest.current?.abort();
+    setLoadingEdit(false);
+    setEditError(null);
     setKindView(kind);
+    setSelectedResult(null);
     setKpiFilter(null);
     setUfFilter(null);
     setExpandedKey(null);
@@ -213,7 +256,7 @@ function FiliaisContent() {
       width: "26%",
       sortable: true,
       sortValue: (branch) => branch.tradeName ?? branch.name,
-      render: (branch) => <strong>{branch.tradeName || branch.name}</strong>,
+      render: (branch) => branch.tradeName || branch.name,
     },
     {
       key: "code",
@@ -252,14 +295,9 @@ function FiliaisContent() {
       render: (branch) => {
         const missing = branch.kind === "FILIAL" ? branchMissingFields(branch) : [];
         return (
-          <>
+          <span title={missing.length ? `Falta: ${missing.join(", ")}` : undefined}>
             <Chip tone={situationTone(branch)}>{situationLabel(branch)}</Chip>
-            {missing.length > 0 ? (
-              <span title={`Falta: ${missing.join(", ")}`} style={{ marginLeft: "var(--space-8)" }}>
-                <Chip tone="warning">Falta completar</Chip>
-              </span>
-            ) : null}
-          </>
+          </span>
         );
       },
     },
@@ -273,7 +311,7 @@ function FiliaisContent() {
       width: kindView === "SETOR" ? "34%" : "52%",
       sortable: true,
       sortValue: (branch) => branch.name,
-      render: (branch) => <strong>{branch.name}</strong>,
+      render: (branch) => branch.name,
     },
     {
       key: "code",
@@ -308,6 +346,62 @@ function FiliaisContent() {
   const columns = kindView === "FILIAL" ? filialColumns : typedColumns;
 
   const dense = useDenseList<BranchItem>({ items: baseItems, columns, filter: filterBranches, defaultSort: { key: "name", dir: "asc" } });
+  const openResult = useRef<(branch: BranchItem, term: string) => void>(() => undefined);
+  openResult.current = (branch, term) => {
+    if (!canRead) return;
+    setKpiFilter(null);
+    setUfFilter(null);
+    setExpandedKey(null);
+    setSelectedResult({ id: branch.id, search: term });
+    setParams((current) => {
+      const next = new URLSearchParams(current);
+      next.set(DENSE_LIST_PARAM.search, term);
+      next.delete(DENSE_LIST_PARAM.status);
+      next.delete(DENSE_LIST_PARAM.page);
+      return next;
+    }, { replace: true });
+  };
+
+  const paletteOwner = useMemo(() => ({ context, kindView }), [context, kindView]);
+  const activePaletteOwner = useRef<typeof paletteOwner | null>(null);
+  activePaletteOwner.current = canRead ? paletteOwner : null;
+  useEffect(() => {
+    activePaletteOwner.current = canRead ? paletteOwner : null;
+    return () => { activePaletteOwner.current = null; };
+  }, [canRead, paletteOwner]);
+
+  const paletteSource = useCallback(async (term: string) => {
+    const found = await listBranchesFromApi(paletteOwner.context, { kind: paletteOwner.kindView, search: term, limit: 8 });
+    if (activePaletteOwner.current !== paletteOwner || found.source !== "api") return [];
+    return found.items.map((branch) => ({
+      id: branch.id,
+      label: [branch.tradeName || branch.name, formatCnpj(branch.cnpj) || branch.code].filter(Boolean).join(" · "),
+      open: () => {
+        if (activePaletteOwner.current === paletteOwner) openResult.current(branch, term);
+      },
+    }));
+  }, [paletteOwner]);
+  usePaletteSource(canRead ? paletteSource : null);
+
+  useEffect(() => {
+    if (!selectedResult || selectedResult.search !== search || loading) return;
+    const ordered = sortItems(filterBranches(baseItems, { search, isActive: status }), columns, dense.sort);
+    const index = ordered.findIndex(({ id }) => id === selectedResult.id);
+    if (index < 0) return;
+    setExpandedKey(selectedResult.id);
+    setSelectedResult(null);
+    const page = Math.floor(index / dense.pageSize) + 1;
+    if (page !== dense.page) dense.setPage(page);
+  }, [baseItems, columns, dense, loading, search, selectedResult, status]);
+
+  function openReceitaWarning(branch: BranchItem) {
+    setKpiFilter(null);
+    setUfFilter(null);
+    setSelectedResult({ id: branch.id, search });
+  }
+
+  const receitaWarnings = items.filter(({ kind, receitaStatus }) =>
+    kind === "FILIAL" && receitaStatus && receitaStatus.toUpperCase() !== "ATIVA");
 
   function renderTypedDetail(branch: BranchItem) {
     const mother = parentName(branch);
@@ -355,6 +449,7 @@ function FiliaisContent() {
             <DetailProp label="Razão social"><strong>{branch.name}</strong></DetailProp>
             <DetailProp label="Nome fantasia">{branch.tradeName ?? <span style={mutedStyle}>não informado</span>}</DetailProp>
             <DetailProp label="CNPJ">{branch.cnpj ? formatCnpj(branch.cnpj) : <Chip tone="danger">não informado</Chip>}</DetailProp>
+            <DetailProp label="Situação na Receita">{branchReceitaSummary(branch)}</DetailProp>
             <DetailProp label="Inscrição estadual">{branch.stateRegistration ?? <span style={mutedStyle}>não informada</span>}</DetailProp>
             <DetailProp label="Telefone">{branch.phone ?? <span style={mutedStyle}>—</span>}</DetailProp>
           </div>
@@ -405,6 +500,7 @@ function FiliaisContent() {
 
   const activeChipLabel = kpiFilter ? KPI_FILTER_LABEL[kpiFilter] : ufFilter ? `UF: ${ufFilter}` : null;
   const kindChipLabel = kindView === "FILIAL" ? null : `Tipo: ${getBranchKindLabel(kindView, true)}`;
+  const shownTotal = !kpiFilter && !ufFilter ? total : dense.total;
   const createLabel = kindView === "SETOR" ? "Novo setor" : "Nova filial";
 
   const header = (
@@ -415,7 +511,6 @@ function FiliaisContent() {
       actions={
         canRead ? (
           <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome, código ou CNPJ…" />
             {canCreate && kindView !== "UOP" ? (
               <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
                 <Plus size={15} aria-hidden /> {createLabel}
@@ -432,6 +527,7 @@ function FiliaisContent() {
       <section className="page-stack work-orders-page">
         {header}
         <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode ver os dados das filiais. Quem cuida é a administração da organização." />
+        {discardedDraft ? <Alert tone="warning" title="Alterações descartadas">O acesso mudou e o rascunho da filial foi descartado.</Alert> : null}
       </section>
     );
   }
@@ -441,28 +537,6 @@ function FiliaisContent() {
       {header}
 
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
-
-      <div className="pat-kpi-row pat-kpi-row--3" aria-label="Tipos de cadastro">
-        {BRANCH_KINDS.map((kind) => {
-          const block = KIND_BLOCKS.find((entry) => entry.kind === kind)!;
-          const total = kindTotals.totals[kind];
-          const label = getBranchKindLabel(kind, true);
-          return (
-            <KpiStatCard
-              key={kind}
-              icon={block.icon}
-              iconColor={`var(${block.token})`}
-              iconBg={tint(block.token)}
-              value={total === null ? "—" : total}
-              label={label}
-              hint={block.hint}
-              pressed={kindView === kind}
-              onClick={() => selectKind(kind)}
-              ariaLabel={`${label}: ${total === null ? "total indisponível" : `${total} cadastrados`} — ver a lista`}
-            />
-          );
-        })}
-      </div>
 
       {kindView === "FILIAL" ? (
       <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading ? true : undefined}>
@@ -530,7 +604,7 @@ function FiliaisContent() {
           {ufData.length === 0 ? (
             <p style={mutedStyle}>Nenhuma filial com UF cadastrada.</p>
           ) : (
-            <>
+            <div style={{ maxHeight: "calc(var(--space-32) * 6)", overflowY: "auto" }}>
               <ProportionBars
                 ariaLabel="Filiais por estado"
                 pressedKey={ufFilter ? `uf_${ufFilter}` : null}
@@ -543,14 +617,26 @@ function FiliaisContent() {
                   color: "var(--color-status-info)",
                 }))}
               />
-              <p style={{ ...mutedStyle, fontSize: "var(--text-xs)", marginTop: 10 }}>
-                Clique no estado para filtrar a lista. Responde “onde está a operação”.
-              </p>
-            </>
+            </div>
           )}
         </Card>
       ) : null}
 
+      {receitaWarnings.length ? (
+        <Alert tone="warning" title="Situação na Receita">
+          <span>Notas e cobranças dessas filiais podem ser recusadas. Confira com o contador.</span>
+          <span style={{ ...filterRowStyle, maxHeight: "calc(var(--space-32) * 3)", overflowY: "auto" }}>
+            {receitaWarnings.map((branch) => (
+              <Button key={branch.id} type="button" variant="secondary" size="sm" onClick={() => openReceitaWarning(branch)}>
+                {branch.tradeName || branch.name} · {formatCnpj(branch.cnpj)} · {receitaStatusLabel(branch.receitaStatus ?? "")}
+              </Button>
+            ))}
+          </span>
+        </Alert>
+      ) : null}
+      {loadingEdit ? <p role="status">Carregando os dados para edição…</p> : null}
+      {editError ? <Alert tone="warning" title="Edição da filial">{editError}</Alert> : null}
+      <FilterChip label={search ? `Busca: ${search}` : null} onClear={() => dense.setSearch("")} />
       <FilterChip label={kindChipLabel} onClear={() => selectKind("FILIAL")} />
       <FilterChip
         label={activeChipLabel}
@@ -564,12 +650,24 @@ function FiliaisContent() {
         title={getBranchKindLabel(kindView, true)}
         action={
           <span style={countStyle}>
-            {noData ? "—" : `${dense.total} registro(s)`}
+            {noData ? "—" : `${shownTotal} ${shownTotal === 1 ? "registro" : "registros"}`}
             {windowNote ? ` · ${windowNote}` : ""}
           </span>
         }
       >
         <div style={filterRowStyle}>
+          <div className="pat-os-tabs" role="group" aria-label="Tipos de cadastro">
+            {BRANCH_KINDS.map((kind) => {
+              const label = getBranchKindLabel(kind, true);
+              const count = kindTotals.totals[kind];
+              return (
+                <button key={kind} type="button" className={kindView === kind ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
+                  aria-pressed={kindView === kind} onClick={() => selectKind(kind)}>
+                  {label} ({count ?? "—"})
+                </button>
+              );
+            })}
+          </div>
           <span style={filterLabelStyle}>Situação</span>
           {(kindView === "SETOR" ? ACTIVE_TABS_MASC : ACTIVE_TABS).map((tab) => (
             <Button
@@ -633,16 +731,15 @@ function FiliaisContent() {
                 return undefined;
               }}
             />
-            <DenseListPagination
-              page={dense.page}
+            <TablePager
               pageSize={dense.pageSize}
               pageSizeOptions={dense.pageSizeOptions}
-              total={dense.total}
-              totalPages={dense.totalPages}
-              pageStart={dense.pageStart}
-              pageEnd={dense.pageEnd}
-              onPageChange={dense.setPage}
-              onPageSizeChange={dense.setPageSize}
+              rangeLabel={`${dense.pageStart}–${dense.pageEnd} de ${dense.total}`}
+              canPrev={dense.page > 1}
+              canNext={dense.page < dense.totalPages}
+              onPrev={() => dense.setPage(dense.page - 1)}
+              onNext={() => dense.setPage(dense.page + 1)}
+              onPageSize={dense.setPageSize}
             />
           </>
         ) : null}
@@ -657,6 +754,9 @@ function FiliaisContent() {
           parentOptions={activeFiliais}
           parentName={editing ? parentName(editing) : undefined}
           onClose={closeModal}
+          canLookup={canUpdate}
+          canSave={editing ? canUpdate : canCreate}
+          onDirtyChange={(dirty) => { dirtyDraft.current = dirty; }}
           onSaved={() => {
             closeModal();
             void refresh();

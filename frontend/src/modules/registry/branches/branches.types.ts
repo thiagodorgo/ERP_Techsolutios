@@ -66,6 +66,9 @@ export type BranchItem = {
   readonly status: BranchStatus;
   /** B-LEG-M12-11b — id do anexo com o logo (gerenciado pelas rotas de logo; nunca editável no form). */
   readonly logoAttachmentId: string | null;
+  readonly receitaStatus?: string | null;
+  readonly receitaStatusDate?: string | null;
+  readonly receitaCheckedAt?: string | null;
   /** Ausente = o servidor não informou; a tela não afirma o termo comum no lugar dele. */
   readonly termTemplate?: TermTemplate;
   readonly createdAt: string;
@@ -118,6 +121,7 @@ export type BranchCreatePayload = {
   readonly kind?: BranchKind;
   readonly parentBranchId?: string;
   readonly termTemplate?: TermTemplate;
+  readonly receitaLookupId?: string;
 } & Partial<BranchCompanyFields>;
 
 // Atualização — `code` é IMUTÁVEL (fica fora do payload na edição; input desabilitado com
@@ -126,9 +130,33 @@ export type BranchUpdatePayload = {
   readonly name?: string;
   readonly status?: BranchStatus;
   readonly termTemplate?: TermTemplate;
+  readonly receitaLookupId?: string;
 } & Partial<BranchCompanyFields>;
 
-export type BranchField = keyof BranchCreatePayload;
+export type BranchField = Exclude<keyof BranchCreatePayload, "receitaLookupId">;
+
+export type BranchReceitaFields = {
+  readonly name: string | null;
+  readonly tradeName: string | null;
+  readonly street: string | null;
+  readonly number: string | null;
+  readonly complement: string | null;
+  readonly district: string | null;
+  readonly city: string | null;
+  readonly state: string | null;
+  readonly postalCode: string | null;
+  readonly cityIbge: string | null;
+};
+
+export type BranchReceitaLookup = {
+  readonly lookupId: string;
+  readonly cnpj: string;
+  readonly checkedAt: string;
+  readonly nearLimit: boolean;
+  readonly fields: BranchReceitaFields;
+  readonly primaryCnae: { readonly code: string | null; readonly description: string | null };
+  readonly situation: { readonly status: string; readonly statusDate: string };
+};
 
 export type BranchFieldError = {
   readonly field: BranchField;

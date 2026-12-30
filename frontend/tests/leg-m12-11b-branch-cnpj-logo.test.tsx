@@ -34,6 +34,7 @@ const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
 const { FiliaisPage } = await import("../src/modules/registry/branches/pages/FiliaisPage");
 const { BranchFormModal } = await import("../src/modules/registry/branches/components/BranchFormModal");
+const { findPaletteItems } = await import("../src/components/command-palette/sources");
 const {
   adaptBranchesResponse,
   countBranchesByUf,
@@ -119,7 +120,7 @@ const FILIAL_A = makeBranch({
 const FILIAL_B = makeBranch({ id: "fil-b", name: "Filial Belo Horizonte", code: "BH-01", cnpj: "12345678000195", city: "Belo Horizonte", state: "MG" });
 const FILIAL_C = makeBranch({ id: "fil-c", name: "Filial Curitiba", code: "CWB-01", status: "inactive", city: "Curitiba", state: "PR" });
 
-type FetchState = { branches: Branch[] };
+type FetchState = { branches: Branch[]; refused?: boolean; freshDetail?: Branch };
 
 function freshState(): FetchState {
   return { branches: [FILIAL_A, FILIAL_B, FILIAL_C].map((branch) => ({ ...branch })) };
@@ -137,13 +138,26 @@ function installFetch(state: FetchState) {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const method = init?.method ?? "GET";
     const raw = String(input).replace(/^.*\/api\/v1/, "");
-    const path = new URL(`http://x${raw}`).pathname;
+    const url = new URL(`http://x${raw}`);
+    const path = url.pathname;
     calls.push({ method, url: path, body: init?.body instanceof FormData ? init.body : init?.body ? (JSON.parse(String(init.body)) as unknown) : null });
 
     if (method === "GET" && path === "/branches") {
-      return json(200, { data: toBranchListDto({ items: state.branches, total: state.branches.length, limit: 100, offset: 0 }) });
+      if (state.refused) return apiError(403, "permission_required");
+      const search = url.searchParams.get("search") ?? "";
+      const matches = state.branches.filter((branch) => {
+        if (!search) return true;
+        const digits = search.replace(/\D/g, "");
+        return branch.name.toLowerCase().includes(search.toLowerCase()) ||
+          branch.code.toLowerCase().includes(search.toLowerCase()) || (digits.length >= 2 && Boolean(branch.cnpj?.includes(digits)));
+      });
+      return json(200, { data: toBranchListDto({ items: matches, total: matches.length, limit: 100, offset: 0 }) });
     }
     const byId = /^\/branches\/([^/]+)$/.exec(path);
+    if (byId && method === "GET") {
+      const branch = state.freshDetail?.id === byId[1] ? state.freshDetail : state.branches.find((item) => item.id === byId[1]);
+      return branch ? json(200, { data: toBranchDto(branch) }) : apiError(404, "not_found");
+    }
     if (byId && method === "PATCH") {
       const branch = state.branches.find((item) => item.id === byId[1]);
       if (!branch) return apiError(404, "not_found");
@@ -389,10 +403,13 @@ test("B-LEG-M12-11b: página — coluna CNPJ, linha que abre o detalhe (t3-10), 
     assert.match(text(rows(page.container)[0]), /Belo Horizonte/, "a filial filtrada é a B");
     await press(byAriaPrefix(page.container, "Limpar filtro"), "chip que limpa o filtro de UF");
 
-    // t3-01 — busca por CNPJ (dígitos) na barra de busca.
-    const search = all(page.container, (el) => el.localName === "input" && (el.getAttribute("placeholder") ?? "").startsWith("Buscar"))[0];
-    await type(search, "11.222", "barra de busca");
+    // t3-01 — a barra lateral consulta o servidor e abre o resultado na lista.
+    const results = await findPaletteItems("11.222");
+    assert.deepEqual(results.map(({ id }) => id), ["fil-a"]);
+    await act(async () => results[0].open());
+    await settle();
     assert.equal(rows(page.container).length, 1, "busca por CNPJ filtra a lista");
+    assert.equal(detailRows(page.container).length, 1, "a seleção abre o detalhe na lista");
     // A coluna "Filial" mostra o nome fantasia quando existe (a razão social fica no detalhe).
     assert.equal(rows(page.container)[0].getAttribute("data-row-key"), "fil-a", "a filial achada pelo CNPJ é a A");
   } finally {
@@ -408,6 +425,34 @@ test("B-LEG-M12-11b: sem branches:read a página mostra 'Acesso não permitido' 
     assert.match(text(page.container), /Acesso não permitido/, "a página bloqueia o acesso");
     assert.match(text(page.container), /Seu perfil não pode ver os dados das filiais/, "mensagem em linguagem de negócio");
     assert.equal(rows(page.container).length, 0, "nenhuma linha renderizada");
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("P-RASCUNHO-NA-RECUSA: lê o detalhe atual e avisa o descarte na atualização que recusa a leitura", async () => {
+  seed();
+  const state = freshState();
+  state.freshDetail = { ...FILIAL_A, name: "Nome atualizado no servidor" };
+  installFetch(state);
+  const page = await mountPage();
+  try {
+    await press(rowForKey(page.container, "fil-a"), "filial da lista");
+    await press(byText(page.container, "Editar dados da empresa"), "editar filial");
+    const name = inputById(page.container, "branch-field-name");
+    assert.ok(name);
+    assert.equal(propsOf(name).value, "Nome atualizado no servidor");
+    await type(name, "Rascunho de quem edita", "nome da filial");
+    state.refused = true;
+    const refresh = dom.intervals.find(({ fn, ms }) => fn && ms === 30_000)?.fn;
+    assert.ok(refresh, "atualização automática da tela");
+    await act(async () => refresh());
+    await settle();
+    assert.match(text(page.container), /Acesso não permitido/);
+    assert.match(text(page.container), /O acesso mudou e o rascunho da filial foi descartado/);
+    assert.doesNotMatch(text(page.container), /Rascunho de quem edita/);
+    assert.equal(rows(page.container).length, 0);
+    assert.equal(inputById(page.container, "branch-field-name"), undefined);
   } finally {
     await page.unmount();
   }
@@ -440,7 +485,8 @@ test("B-LEG-M12-11b: modal — CNPJ abre mascarado, DV inválido bloqueia o envi
     assert.equal(patches.length, 1, "PATCH enviado com CNPJ válido");
     const body = patches[0].body as Record<string, unknown>;
     assert.equal(body.cnpj, "12345678000195", "o PATCH leva só os 14 dígitos (sem máscara)");
-    assert.equal(body.companyEmail, "financeiro@matriz.example", "o e-mail da empresa preservado no PATCH (t3-08)");
+    assert.ok(!("companyEmail" in body), "o PATCH não reenvia o e-mail que a pessoa não editou");
+    assert.equal(state.branches.find(({ id }) => id === "fil-a")?.companyEmail, "financeiro@matriz.example", "o e-mail continua gravado");
   } finally {
     await modal.unmount();
   }

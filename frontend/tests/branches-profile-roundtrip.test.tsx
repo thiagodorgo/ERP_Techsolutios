@@ -144,13 +144,16 @@ async function change(element: MiniDomElement, value: string) {
   await settle();
 }
 
-test("editar a filial preserva os 19 campos cadastrais vindos da lista", async () => {
+test("editar a filial preserva os campos cadastrais sem reenviá-los", async () => {
   const calls: { url: string; method: string; body: Record<string, unknown> }[] = [];
   const page = await mountEdit((async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? "GET";
     if (method === "PATCH" && url.includes("/branches/fil-sp-01")) {
       calls.push({ url, method, body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown> });
+      return json(200, toBranchDto({ ...BRANCH, name: NEW_NAME }));
+    }
+    if (method === "GET" && url.includes("/branches/fil-sp-01")) {
       return json(200, toBranchDto({ ...BRANCH, name: NEW_NAME }));
     }
     return json(599, { code: "sem_fixture" });
@@ -181,16 +184,7 @@ test("editar a filial preserva os 19 campos cadastrais vindos da lista", async (
 
     assert.equal(calls.length, 1, "um PATCH de edição enviado");
     const patch = calls[0];
-    assert.equal(patch.body.name, NEW_NAME, "o nome novo vai no PATCH");
-    assert.equal(patch.body.status, "active", "a situação preservada vai no PATCH");
-    for (const target of CONTROLS) {
-      assert.equal(
-        patch.body[target.field],
-        PROFILE[target.field],
-        `o PATCH preserva ${target.field} (recebido: ${JSON.stringify(patch.body[target.field])})`,
-      );
-    }
-    assert.equal(patch.body.cnpj, PROFILE.cnpj, "o PATCH preserva cnpj (14 dígitos, sem máscara)");
+    assert.deepEqual(patch.body, { name: NEW_NAME }, "somente o nome editado vai no PATCH");
   } finally {
     await page.unmount();
   }
