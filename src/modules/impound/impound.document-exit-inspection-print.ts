@@ -87,6 +87,25 @@ const PHOTO_SLOTS = [
   [9, 2, 40, 500, 135, 80], [10, 2, 225, 500, 135, 80], [11, 2, 420, 500, 135, 80],
 ] as const;
 
+function photoPosition(value: unknown): number | null {
+  return typeof value === "string" && /^PHOTO_(0[1-9]|1[01])$/.test(value) ? Number(value.slice(-2)) : null;
+}
+
+function photoLabel(position: number): string {
+  return position === 1 ? "Frente" : position === 2 ? "Traseira" : `Foto ${position}`;
+}
+
+type PrintPhoto = {
+  position: number | null;
+  label: string;
+  attachmentId: string | null;
+  page?: number;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+};
+
 function displayAnswer(value: unknown): string | number | null {
   return typeof value === "string" || typeof value === "number" ? value : null;
 }
@@ -135,17 +154,28 @@ export async function buildExitInspectionPrint(process: ImpoundProcess, source: 
   const evidence = source.attachments
     .filter(({ componentId, mimeType }) => !signatureIds.has(componentId) && mimeType?.startsWith("image/"))
     .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime() || left.id.localeCompare(right.id));
-  const byPosition = new Map(evidence.flatMap((attachment) => {
-    const raw = attachment.metadata.position;
-    const position = typeof raw === "string" && /^PHOTO_(0[1-9]|1[01])$/.test(raw) ? Number(raw.slice(-2)) : null;
-    return position === null ? [] : [[position, attachment.id] as const];
-  }));
-  const unpositioned = evidence.filter(({ metadata }) => typeof metadata.position !== "string" || !/^PHOTO_(0[1-9]|1[01])$/.test(metadata.position));
-  const photos = PHOTO_SLOTS.map(([position, page, x, y, width, height]) => ({
-    position, page, x, y, width, height,
-    label: position === 1 ? "Frente" : position === 2 ? "Traseira" : `Foto ${position}`,
-    attachmentId: byPosition.get(position) ?? unpositioned.shift()?.id ?? null,
-  }));
+  const evidenceByPosition = new Map<number, string>();
+  const unpositioned: string[] = [];
+  for (const { id, metadata } of evidence) {
+    const position = photoPosition(metadata.position);
+    if (position === null) unpositioned.push(id);
+    else if (!evidenceByPosition.has(position)) evidenceByPosition.set(position, id);
+  }
+
+  const placed = new Set<string>();
+  const photos: PrintPhoto[] = PHOTO_SLOTS.map(([position, page, x, y, width, height]) => {
+    const attachmentId = evidenceByPosition.get(position) ?? unpositioned.shift() ?? null;
+    if (attachmentId) placed.add(attachmentId);
+    return { position, page, x, y, width, height, label: photoLabel(position), attachmentId };
+  });
+  for (const { id, metadata } of evidence) {
+    if (placed.has(id)) continue;
+    const position = photoPosition(metadata.position);
+    photos.push({
+      position, attachmentId: id,
+      label: position === null ? "Foto sem posição registrada" : photoLabel(position),
+    });
+  }
 
   return {
     title: "CHECKLIST DE SAÍDA DO VEÍCULO",

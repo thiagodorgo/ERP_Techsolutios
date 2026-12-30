@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { Alert, Button, Modal } from "../../../../../components/ui";
@@ -69,7 +69,7 @@ function ExitInspectionTermPreview({ term, context }: { readonly term: ExitInspe
   };
 
   const sheet = term.legacyLayout ? (
-    <LegacyExitInspectionSheets term={term} logoUrl={logo ? logos[logo.id] : null} sources={sources} />
+    <LegacyExitInspectionSheets term={term} logoUrl={logo ? logos[logo.id] : null} sources={sources} image={image} />
   ) : (
       <article className="vistoria-saida-impresso" aria-label={term.title}>
         <header>
@@ -84,6 +84,7 @@ function ExitInspectionTermPreview({ term, context }: { readonly term: ExitInspe
           <TermFields fields={term.inspection} />
           {term.observation ? <p className="vistoria-saida-impresso__observacao">{term.observation}</p> : null}
         </section>
+        <RefusalDetails term={term} />
         <section>
           <h3>Fotos</h3>
           <div className="vistoria-saida-impresso__fotos">{term.photos.map(({ label, attachmentId }, index) => (
@@ -109,10 +110,14 @@ function ExitInspectionTermPreview({ term, context }: { readonly term: ExitInspe
           body:has(> .vistoria-saida-print) > :not(.vistoria-saida-print) { display: none !important; }
           body:has(> .vistoria-saida-print) { margin: 0 !important; padding: 0 !important; overflow: visible !important; }
           .vistoria-saida-print { display: block; }
+          .vistoria-saida-impresso { color: black; background: white; }
           .vistoria-saida-impresso figure, .vistoria-saida-impresso__assinaturas { break-inside: avoid; }
           .vistoria-saida-impresso--a4 { padding: 0; display: block; }
           .vistoria-saida-impresso__pagina { display: block; width: 210mm; height: 297mm; break-inside: avoid; }
           .vistoria-saida-impresso__pagina + .vistoria-saida-impresso__pagina { break-before: page; }
+          .vistoria-saida-impresso__anexo { break-before: page; }
+          .vistoria-saida-impresso__grupo-fotos { break-inside: avoid; }
+          .vistoria-saida-impresso__grupo-fotos + .vistoria-saida-impresso__grupo-fotos { break-before: page; }
         }
       `}</style>
       {sheet}
@@ -127,11 +132,33 @@ function TermFields({ fields }: { readonly fields: ExitInspectionTerm["company"]
 }
 
 
-function LegacyExitInspectionSheets({ term, logoUrl, sources }: {
+function RefusalDetails({ term }: { readonly term: ExitInspectionTerm }) {
+  if (!term.refusal) return null;
+  const { reason, witnesses, observation } = term.refusal;
+  return (
+    <section>
+      <h3>Recusa de assinatura na ciência</h3>
+      <TermFields fields={[
+        { label: "Motivo da recusa", value: reason },
+        ...witnesses.map((name, index) => ({ label: `Testemunha ${index + 1}`, value: name })),
+        ...(observation && observation !== term.observation ? [{ label: "Observação da ciência", value: observation }] : []),
+      ]} />
+    </section>
+  );
+}
+
+function LegacyExitInspectionSheets({ term, logoUrl, sources, image }: {
   readonly term: ExitInspectionTerm;
   readonly logoUrl?: string | null;
   readonly sources: Readonly<Record<string, string | null | undefined>>;
+  readonly image: (attachmentId: string | null, label: string) => ReactNode;
 }) {
+  const supplemental = term.photos.filter(({ page, attachmentId }) => page === undefined && attachmentId !== null);
+  const groups: Array<typeof supplemental> = [];
+  for (let offset = 0; offset < supplemental.length; offset += 6) groups.push(supplemental.slice(offset, offset + 6));
+
+  const hasAppendix = term.refusal !== null || groups.length > 0;
+  const plate = term.vehicle.find(({ label }) => label === "Placa")?.value;
   const date = term.vehicle.find(({ label }) => label === "Data")?.value;
   const time = term.vehicle.find(({ label }) => label === "Hora")?.value;
 
@@ -142,7 +169,9 @@ function LegacyExitInspectionSheets({ term, logoUrl, sources }: {
           aria-label={`${term.title}, página ${page} de 2`} fontFamily="Helvetica, Arial, sans-serif" fontSize={8}>
           <rect width={595} height={842} fill="white" />
           {logoUrl ? <image href={logoUrl} x={20} y={15} width={70} height={70} /> : null}
-          <text x={530} y={30}>{`Página 0${page}/02`}</text>
+          <text x={hasAppendix ? 565 : 530} y={30} textAnchor={hasAppendix ? "end" : undefined}>
+            {`${hasAppendix ? "Folha do termo" : "Página"} 0${page}/02`}
+          </text>
           {term.company.map(({ label, value, x, y }) => (
             <text key={label} x={x} y={y} fontWeight={label === "Empresa" ? 700 : undefined}>
               {label === "CNPJ" && value ? `CNPJ: ${value}` : value}
@@ -163,12 +192,12 @@ function LegacyExitInspectionSheets({ term, logoUrl, sources }: {
               {term.observation ? <foreignObject x={40} y={671} width={520} height={42}><div className="vistoria-saida-impresso__observacao">{term.observation}</div></foreignObject> : null}
             </>
           ) : null}
-          {term.photos.filter((photo) => photo.page === page).map(({ label, attachmentId, x, y, width, height }, index) => {
+          {term.photos.filter((photo) => photo.page === page).map(({ label, attachmentId, x, y, width, height, movedToAppendix }, index) => {
             const src = attachmentId ? sources[attachmentId] : null;
             return src ? <image key={index} href={src} x={x} y={y} width={width} height={height} /> : (
               <g key={index}>
                 <rect x={x} y={y} width={width} height={height} fill="none" stroke="currentColor" strokeWidth={0.5} />
-                <text x={(x ?? 0) + 6} y={(y ?? 0) + 14}>{label} · Sem imagem</text>
+                <text x={(x ?? 0) + 6} y={(y ?? 0) + 14}>{label} · {movedToAppendix ? "Ver anexo" : "Sem imagem"}</text>
               </g>
             );
           })}
@@ -188,6 +217,20 @@ function LegacyExitInspectionSheets({ term, logoUrl, sources }: {
           }) : null}
         </svg>
       ))}
+      {hasAppendix ? (
+        <div className="vistoria-saida-impresso__anexo">
+          <header><h2>Anexo do termo de vistoria de saída</h2>{plate ? <p>Placa {plate}</p> : null}</header>
+          <RefusalDetails term={term} />
+          {groups.map((photos, index) => (
+            <section className="vistoria-saida-impresso__grupo-fotos" key={index}>
+              <h3>Fotos complementares</h3>
+              <div className="vistoria-saida-impresso__fotos">{photos.map(({ label, attachmentId }) => (
+                <figure key={attachmentId}>{image(attachmentId, label)}<figcaption>{label}</figcaption></figure>
+              ))}</div>
+            </section>
+          ))}
+        </div>
+      ) : null}
     </article>
   );
 }

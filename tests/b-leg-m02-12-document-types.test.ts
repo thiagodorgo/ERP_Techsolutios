@@ -734,3 +734,32 @@ test("T-12B-10: transporte reimprime retrato original e audita cada leitura pess
   assert.equal(f.repo.countPrintsForTests(), 2);
   assert.deepEqual(f.repo.dataAccessLogEntriesForTests().map((entry) => entry.partyId), [party.id, party.id, party.id]);
 });
+
+test("T-04W-4b congela e imprime 1, 2 e 6 fotos da mesma posição em ordem", async () => {
+  const { buildExitInspectionPrint } = await import("../src/modules/impound/impound.document-exit-inspection-print.js");
+  type Process = Parameters<typeof buildExitInspectionPrint>[0];
+  type RunDetails = Parameters<typeof buildExitInspectionPrint>[1];
+  const readers = {
+    yards: { findYardById: async () => undefined },
+    branches: { findById: async () => undefined },
+    checklists: { getTemplateForRun: async () => null },
+    readPlatform: async () => undefined,
+    retainLogo: async () => false,
+  };
+  for (const count of [1, 2, 6]) {
+    const attachments = Array.from({ length: count }, (_, index) => ({
+      id: `foto-${index + 1}`, componentId: "prova", mimeType: "image/jpeg",
+      createdAt: new Date(Date.UTC(2026, 11, 29, 12, 0, index)), metadata: { position: "PHOTO_01" },
+    }));
+    const snapshot = await buildExitInspectionPrint({ tenantId: "org-1", id: "processo-1" } as Process, {
+      run: { templateId: "template-1", templateVersion: 1 },
+      answers: [], attachments: attachments.slice().reverse(),
+    } as RunDetails, readers);
+    assert.deepEqual(snapshot.photos.filter(({ attachmentId }) => attachmentId).map(({ attachmentId }) => attachmentId),
+      attachments.map(({ id }) => id), `${count} fotos da posição frontal`);
+    assert.deepEqual(snapshot.photos.find(({ attachmentId }) => attachmentId), {
+      position: 1, page: 1, x: 30, y: 430, width: 230, height: 150, label: "Frente", attachmentId: "foto-1",
+    });
+    assert.equal(snapshot.photos.filter(({ attachmentId, page }) => attachmentId && page === undefined).length, count - 1);
+  }
+});

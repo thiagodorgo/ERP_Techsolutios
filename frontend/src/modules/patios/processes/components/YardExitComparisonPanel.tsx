@@ -64,7 +64,7 @@ export function YardExitComparisonPanel({ processId, context, exitRequired, runs
     <Card
       title="Vistoria de saída comparada com a entrada"
       action={canExecute && !failed && !denied && data?.hasRelease && data.recipientPartyId
-        ? <YardExitAction key={JSON.stringify([context.tenantId, processId])} context={context} processId={processId} runId={data.exitRunId} />
+        ? <YardExitAction key={JSON.stringify([context.tenantId, context.branchId, processId])} context={context} processId={processId} runId={data.exitRunId} />
         : undefined}
     >
       {!allowed || denied ? (
@@ -93,6 +93,7 @@ function YardExitAction({ context, processId, runId }: {
   const navigate = useNavigate();
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
+  const opening = useRef(false);
   const active = useRef(false);
   useEffect(() => {
     active.current = true;
@@ -100,6 +101,8 @@ function YardExitAction({ context, processId, runId }: {
   }, []);
 
   async function open() {
+    if (opening.current) return;
+    opening.current = true;
     setSaving(true);
     setFailed(false);
     try {
@@ -108,6 +111,7 @@ function YardExitAction({ context, processId, runId }: {
     } catch {
       if (active.current) setFailed(true);
     } finally {
+      opening.current = false;
       if (active.current) setSaving(false);
     }
   }
@@ -115,9 +119,9 @@ function YardExitAction({ context, processId, runId }: {
   return (
     <div>
       <Button type="button" size="sm" onClick={() => void open()} disabled={saving}>
-        {saving ? "Abrindo…" : runId ? "Abrir vistoria de saída" : "Iniciar vistoria de saída"}
+        {saving ? "Abrindo…" : failed ? "Tente novamente" : runId ? "Abrir vistoria de saída" : "Iniciar vistoria de saída"}
       </Button>
-      {failed ? <p role="alert">Não foi possível abrir a vistoria de saída. Tente novamente.</p> : null}
+      {failed ? <p role="alert">Não foi possível abrir a vistoria de saída.</p> : null}
     </div>
   );
 }

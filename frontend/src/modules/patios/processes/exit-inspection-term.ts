@@ -16,6 +16,7 @@ type Photo = {
   readonly y?: number;
   readonly width?: number;
   readonly height?: number;
+  readonly movedToAppendix?: boolean;
 };
 type Signature = { readonly label: string; readonly name: string | null; readonly status: string | null; readonly attachmentId: string | null };
 
@@ -30,6 +31,11 @@ export type ExitInspectionTerm = {
   readonly vehicle: readonly Field[];
   readonly inspection: readonly Field[];
   readonly observation: string | null;
+  readonly refusal: {
+    readonly reason: string | null;
+    readonly witnesses: readonly string[];
+    readonly observation: string | null;
+  } | null;
   readonly photos: readonly Photo[];
   readonly signatures: readonly Signature[];
 };
@@ -53,6 +59,30 @@ function historicalAnswer(value: unknown): string | number | null {
   return text(value);
 }
 
+function readPhotos(value: unknown): Photo[] {
+  return list(value).map(({ label, attachmentId, page, x, y, width, height }, index) => ({
+    label: text(label) ?? `Foto ${index + 1}`, attachmentId: text(attachmentId),
+    page: number(page), x: number(x), y: number(y), width: number(width), height: number(height),
+  }));
+}
+
+function restoreHistoricalPhotos(positioned: Photo[], frozen: Photo[]): Photo[] {
+  const printed = new Map(positioned.flatMap((photo) => photo.attachmentId ? [[photo.attachmentId, photo] as const] : []));
+  const omitted = frozen.findIndex(({ attachmentId }) => attachmentId && !printed.has(attachmentId));
+  if (omitted === -1) return positioned;
+
+  // O retrato antigo podia perder fotos ao sobrepor o encaixe. A partir da primeira omissão, a ordem
+  // congelada prevalece no anexo, sem atribuir uma posição que o retrato não guardou.
+  const appendix = frozen.slice(omitted).flatMap(({ attachmentId, label }) => attachmentId
+    ? [{ attachmentId, label: printed.get(attachmentId)?.label ?? label }] : []);
+  const moved = new Set(appendix.map(({ attachmentId }) => attachmentId));
+  return [
+    ...positioned.map((photo) => photo.attachmentId && moved.has(photo.attachmentId)
+      ? { ...photo, attachmentId: null, movedToAppendix: true } : photo),
+    ...appendix,
+  ];
+}
+
 export function adaptExitInspectionTerm(response: unknown): ExitInspectionTerm | null {
   const document = record(record(record(response).data).document);
   const payload = record(document.payload);
@@ -60,6 +90,7 @@ export function adaptExitInspectionTerm(response: unknown): ExitInspectionTerm |
   const saved = record(payload.documentFields);
   const print = record(saved.print);
   const header = record(print.header);
+  const acknowledgement = record(saved.acknowledgement);
   const documentId = text(document.documentId);
   const runId = text(source.id);
   if (document.documentType !== "EXIT_INSPECTION_TERM" || !documentId || source.kind !== "EXIT_CHECKLIST_RUN" || !runId) return null;
@@ -70,10 +101,13 @@ export function adaptExitInspectionTerm(response: unknown): ExitInspectionTerm |
     { ...legacySignatures.find(({ role }) => role === "responsible" || role === "driver"), label: "Assinatura do Condutor" },
   ];
 
+  const positioned = print.pages === 2;
+  const photos = readPhotos(print.photos ?? saved.photos);
+
   return {
     documentId,
     runId,
-    legacyLayout: print.pages === 2,
+    legacyLayout: positioned,
     title: text(print.title) ?? "Termo de vistoria de saída",
     branchId: text(header.branchId),
     logoAttachmentId: text(header.logoAttachmentId),
@@ -83,11 +117,16 @@ export function adaptExitInspectionTerm(response: unknown): ExitInspectionTerm |
       label: `Item ${index + 1}`,
       value: historicalAnswer(value),
     })),
-    observation: text(print.title) ? text(record(print.inspection).observation) : text(record(saved.acknowledgement).observation),
-    photos: list(print.photos ?? saved.photos).map(({ label, attachmentId, page, x, y, width, height }, index) => ({
-      label: text(label) ?? `Foto ${index + 1}`, attachmentId: text(attachmentId),
-      page: number(page), x: number(x), y: number(y), width: number(width), height: number(height),
-    })),
+    observation: text(print.title) ? text(record(print.inspection).observation) : text(acknowledgement.observation),
+    refusal: acknowledgement.refused === true ? {
+      reason: text(acknowledgement.refusalReason),
+      witnesses: (Array.isArray(acknowledgement.witnesses) ? acknowledgement.witnesses : []).flatMap((witness) => {
+        const name = text(witness);
+        return name ? [name] : [];
+      }),
+      observation: text(acknowledgement.observation),
+    } : null,
+    photos: positioned ? restoreHistoricalPhotos(photos, readPhotos(saved.photos)) : photos,
     signatures: signatures.map(({ label, name, status, attachmentId }) => ({
       label: text(label) ?? "Assinatura", name: text(name), status: text(status), attachmentId: text(attachmentId),
     })),

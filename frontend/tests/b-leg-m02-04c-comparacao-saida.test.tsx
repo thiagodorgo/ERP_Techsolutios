@@ -41,14 +41,26 @@ let exitPhotoUnavailable = false;
 let comparisonStatus = 200;
 let comparisonBody: unknown = COMPARISON;
 let urls: string[] = [];
+const EXIT_RUN = {
+  id: "exit-web", phase: "exit", role: "custody_exit", status: "in_progress", templateId: "template-exit",
+  startedAt: "2026-12-29T12:00:00Z", relatedEntityType: "impound_process", relatedEntityId: "proc-1",
+  reopenedFromRunId: null, supersededByRunId: null, currentRunId: null,
+};
+let loseExitResponse = false;
+let storedExit: typeof EXIT_RUN | null = null;
 globalThis.fetch = (async (input: RequestInfo | URL, options?: RequestInit) => {
   const url = String(input);
   urls.push(url);
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   if (url.includes("yard-checklist-comparison")) return json(comparisonStatus === 200 ? { data: comparisonBody } : { error: { message: "interno" } }, comparisonStatus);
-  if (url.endsWith("/impound-processes/proc-1/checklist-runs")) return json({ items: [] });
+  if (url.endsWith("/impound-processes/proc-1/checklist-runs")) return json({ items: storedExit ? [storedExit] : [] });
   if (url.endsWith("/impound-processes/proc-1/yard-exit-checklist") && options?.method === "POST") {
-    return json({ data: { id: "exit-web", phase: "exit", status: "in_progress", relatedEntityType: "impound_process", relatedEntityId: "proc-1" } }, 201);
+    if (loseExitResponse) {
+      if (storedExit) return json({ error: { reason: "yard_checklist_already_active" } }, 409);
+      storedExit = EXIT_RUN;
+      throw new TypeError("Resposta perdida depois da gravação");
+    }
+    return json({ data: EXIT_RUN }, 201);
   }
   if (url.includes("/download")) return new Response("x", { status: 200, headers: { "Content-Type": "image/png" } });
   if (url.includes("run-e/overview")) return json({ data: { runId: "run-e", photos: [photo("f1", "Frente")] } });
@@ -224,6 +236,27 @@ test("T-04W-1 o dossiê inicia a saída no processo só com a chave estreita", a
     assert.deepEqual(urls.filter((url) => url.endsWith("/yard-exit-checklist")), ["/api/v1/impound-processes/proc-1/yard-exit-checklist"]);
     assert.match(text(operator.container), /\/patios\/processos\/proc-1\/vistoria-saida\/exit-web/);
   } finally {
+    await operator.unmount();
+  }
+});
+
+test("T-04W-1 Tente novamente abre a saída gravada quando a resposta se perdeu", async () => {
+  comparisonStatus = 200;
+  comparisonBody = { ...COMPARISON, state: "missing_exit", exitRunId: null, exitProofStatus: "missing_exit", differences: [] };
+  loseExitResponse = true;
+  const operator = await mount([...KEYS, "impound:yard_exit_checklist_execute"]);
+  try {
+    await click(button(operator.container, /Iniciar vistoria de saída/));
+    assert.ok(storedExit, "a primeira solicitação gravou a vistoria");
+    assert.doesNotMatch(text(operator.container), /vistoria-saida\/exit-web/);
+    const retry = button(operator.container, /^ Tente novamente$/);
+    assert.ok(retry, "Tente novamente deve ser uma ação clicável");
+    await click(retry);
+    assert.match(text(operator.container), /\/patios\/processos\/proc-1\/vistoria-saida\/exit-web/);
+    assert.equal(urls.filter((url) => url.endsWith("/yard-exit-checklist")).length, 1);
+  } finally {
+    loseExitResponse = false;
+    storedExit = null;
     await operator.unmount();
   }
 });
