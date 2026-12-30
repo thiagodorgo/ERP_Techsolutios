@@ -150,8 +150,24 @@ test("cada conta tem um destino só, a soma fecha em quantidade e centavos, e a 
     { sourceKey: "11", cents: "10000", motives: ["sobrepagamento"] },
     { sourceKey: "12", cents: null, motives: ["valor_invalido"] },
   ]);
+  // A conta do histórico sem valor legível não some na contagem: a chave sai à parte, sem entrar na lista nem parar a carga.
+  assert.deepEqual(result.historyWithoutValue, ["5"]);
   for (const { origin, money, issues } of input.prepared.units.flat()) {
     if (money?.kind === "history") assert.deepEqual(issues, [], `a conta ${origin.sourceKey} do histórico não deixa pendência`);
+  }
+});
+
+test("a chave da conta do histórico sem valor sai em ordem, com o valor vazio ou ilegível, antes e depois de gravar", () => {
+  const input = carga([
+    conta("10", { ct_canc: "S", ct_valor: "R$ x" }), conta("9", { ct_apagado: "S", ct_valor: null }), conta("8", { ...PAGA, ct_banco: null, ct_valor: "" }),
+    conta("7", { ct_apagado: "S", ct_valor: "0.00" }), conta("6", { ct_valor: null }), conta("5"),
+  ]);
+  const archive = input.prepared.units.flat().map(({ origin, record, money }) => ({
+    ...origin, payload: record.payload as Row, retentionReasons: money?.kind === "hold" ? [money.motive] : [],
+  }));
+  for (const result of [reconcileM04AccountDestinations(input), reconcileM04AccountDestinations(input, archive)]) {
+    assert.deepEqual([result.balanced, result.totals.history.withoutValue, result.historyWithoutValue], [true, 3, ["8", "9", "10"]]);
+    assert.deepEqual(result.review.map(({ sourceKey }) => sourceKey), ["6"]);
   }
 });
 
@@ -203,4 +219,6 @@ test("soma que não fecha para a carga antes de gravar, e bloqueia o relatório"
   const listed = reconcileM04AccountDestinations(input);
   const otherList = reconcileM04Report({ ...empty, accounts: { ...listed, review: listed.review.slice(1) } });
   assert.notEqual(closed.money.integritySha256, otherList.money.integritySha256, "o selo cobre a lista");
+  const otherKeys = reconcileM04Report({ ...empty, accounts: { ...listed, historyWithoutValue: [] } });
+  assert.notEqual(closed.money.integritySha256, otherKeys.money.integritySha256, "o selo cobre as chaves sem valor");
 });

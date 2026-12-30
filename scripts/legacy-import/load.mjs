@@ -89,6 +89,26 @@ export async function loadLegacyCutover(client, actor, input, receiptPath, { m02
     actor, input, receiptPath, { m02 });
 }
 
+/**
+ * Entrada da carga financeira (M04), que roda em lote próprio. O cadastro de formas de pagamento vem do mesmo retrato:
+ * sem ele nenhuma baixa se comprova, e a carga para antes de abrir lote.
+ */
+export async function loadLegacyFinance(client, actor, input, documentTypes) {
+  const { LegacyImportService, assertLegacyImportAuthorized } = await import("../../src/modules/legacy-import/legacy-import.service.js");
+  assertLegacyImportAuthorized(actor, input.tenantId);
+  if (!input.m04Projection) throw new Error("legacy_m04_projection_required");
+  if (!Array.isArray(documentTypes?.rows) || !documentTypes.rows.length) throw new Error("legacy_m04_document_types_required");
+  if (documentTypes.sourceSnapshot !== input.sourceSnapshot) throw new Error("legacy_m04_document_types_snapshot_mismatch");
+  const { LegacyImportBatchRunner } = await import("../../src/modules/legacy-import/import-batch.runner.js");
+  const { createPrismaLegacyImportRepositoryWithYards } = await import("../../src/modules/legacy-import/importers/yard-persistence.js");
+  const { createLegacyM04SourceProver } = await import("../../src/modules/legacy-import/importers/m04-source-proof.js");
+  const prove = createLegacyM04SourceProver({
+    accounts: (input.m04Projection.rows.bancos ?? []).map(({ row }) => row), documentTypes: documentTypes.rows,
+  });
+  const repository = createPrismaLegacyImportRepositoryWithYards(client, undefined, undefined, prove);
+  return loadLegacySnapshot(new LegacyImportService(new LegacyImportBatchRunner(repository)), actor, input);
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   throw new Error("legacy_load_direct_execution_forbidden:use_authenticated_service");
 }
