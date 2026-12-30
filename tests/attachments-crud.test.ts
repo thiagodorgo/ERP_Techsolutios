@@ -271,7 +271,11 @@ test("CA-F6-PERFIL · estado da assinatura retorna somente registered", async ()
     return "Nome do remetente";
   });
   const query = { entityType, entityId: userId, view: "signature-status" };
-  const request = { tenantContext: { tenantId, userId, roles: ["manager"], permissions: ["maintenance_orders:read"] }, query } as Parameters<typeof controller.listAttachments>[0];
+  const request = {
+    actor: { tenantId, userId, roles: ["manager"], email: "perfil@example.test", authType: "jwt" },
+    tenantContext: { tenantId, userId, roles: ["manager"], permissions: ["maintenance_orders:read"] },
+    query,
+  } as Parameters<typeof controller.listAttachments>[0];
 
   const create = (documentType: string) => s.repository.createAttachment({
     tenantId,
