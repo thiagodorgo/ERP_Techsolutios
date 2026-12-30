@@ -133,6 +133,14 @@ async function fixture(t: TestContext) {
         findMany: async ({ where }: { where: { tenant_id: string } }) => Object.entries(users)
           .filter(([, row]) => (row.tenant ?? org) === where.tenant_id && row.roles.includes("tenant_admin")).map(([id]) => ({ id })),
       },
+      userAccessScope: {
+        findMany: async ({ where }: { where: { tenant_id: string; user_id: string } }) => {
+          const principal = users[where.user_id];
+          if (!principal || (principal.tenant ?? org) !== where.tenant_id) return [];
+          return principal.organizationScope ? [{ scope_type: "ORGANIZATION", yard_id: null }]
+            : (principal.yards ?? []).map(yard_id => ({ scope_type: "YARD", yard_id }));
+        },
+      },
       economicGroupMember: { findMany: async () => [{ group_id: uuid(90) }] },
       economicGroupManager: { findFirst: async () => {
         const recognized = control.managers.has(user);
