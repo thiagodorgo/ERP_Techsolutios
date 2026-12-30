@@ -153,7 +153,7 @@ export async function readCutoverState<UnitOfWork>(
   return measuredState(await readEvidence(source, input));
 }
 
-/** Parecer do portão financeiro, produzido fora deste módulo e recebido pronto. */
+/** Parecer do portão financeiro. No produto, quem o calcula é `createFinancialReadiness`. */
 export type FinancialReadinessPort<UnitOfWork> = (
   scope: Pick<CutoverDryRunInput<UnitOfWork>, "tenantId" | "identity" | "unitOfWork">,
 ) => Promise<unknown>;

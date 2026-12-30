@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import type { Prisma } from "@prisma/client";
+import { createFinancialReadiness } from "../../src/modules/legacy-import/cutover-financial.js";
 import { isCutoverIdentity, matchesCutoverIdentity } from "../../src/modules/legacy-import/cutover-gates.js";
 import type { CutoverIdentity, CutoverOrigins } from "../../src/modules/legacy-import/cutover-origins.js";
 import { acceptsOperationalReceipt, readPackageScope } from "../../src/modules/legacy-import/cutover-package.js";
@@ -19,7 +20,7 @@ type Fields = Record<string, unknown>;
 const recordNames = [
   "writeFreezeProbe", "mediaManifest", "optionalMediaRequests", "issueApprovals", "reconciliation", "acceptanceRehearsal",
   "flowInventory", "flowResults", "screenAcceptance", "rollbackReceipts", "rehearsalWindow", "areaRoster",
-  "approvalRegister", "keyRotation", "publicEvidence", "financial",
+  "approvalRegister", "keyRotation", "publicEvidence", "financialEvidence",
 ] as const;
 const receiptNames = ["technicalReceipt", "acceptanceReceipt", "restoreReceipt"] as const;
 const byteNames = ["snapshot", "manifest", "backup"] as const;
@@ -128,7 +129,10 @@ export async function loadCutoverPorts(
         };
       },
     },
-    ...(records.financial && { readFinancial: async () => records.financial!.content }),
+    // O arquivo traz a evidência; o parecer é calculado pelo portão, na transação do ensaio.
+    ...(records.financialEvidence && {
+      readFinancial: createFinancialReadiness(async () => records.financialEvidence!.content, now),
+    }),
     ...(window && measurements && { rehearsal: bound({
       execution_ref: String(acceptanceReceipt!.execution_ref),
       phase_durations_ms: measurements.phase_durations_ms as readonly number[],

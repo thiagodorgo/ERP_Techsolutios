@@ -160,3 +160,17 @@ export function cutoverEvidenceFor(snapshot: LegacyReconciliationSnapshot): Fina
     });
   });
 }
+
+/** Pacote final sintético do corte pedido: mesmo commit, retrato, manifesto, transformador e lote. */
+export function finalEvidenceFor(
+  identity: Record<"approved_head" | "snapshot_sha256" | "manifest_sha256" | "transformer_version", string>, batchId: string,
+): FinancialCutoverEvidence {
+  return cutoverEvidence(finalPackage, (evidence) => {
+    evidence.approvedHead = identity.approved_head;
+    for (const acceptance of evidence.acceptances) acceptance.head = identity.approved_head;
+    evidence.sourceSnapshotSha256 = identity.snapshot_sha256;
+    evidence.manifestSha256 = identity.manifest_sha256;
+    evidence.transformerVersions = [identity.transformer_version];
+    evidence.snapshot.batchId = batchId;
+  });
+}

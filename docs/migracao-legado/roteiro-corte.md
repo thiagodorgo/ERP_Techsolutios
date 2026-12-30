@@ -46,16 +46,19 @@ virada no commit exato que será usado e repita a conferência se ele mudar.
 ## Conferência financeira da abertura
 
 Na etapa de abertura, confira o parecer financeiro da mesma organização, do
-mesmo lote e das mesmas versões sob a trava do corte. O serviço exige que o
-leitor injetado devolva `overall: "ready"` e uma lista `blockers` vazia.
+mesmo lote e das mesmas versões sob a trava do corte. O ERP calcula
+o parecer na hora, a partir da evidência privada, por `createFinancialReadiness`.
+Ela só vale se for a do pacote final, do commit, do retrato, do manifesto, do
+transformador e do lote correntes, com a conciliação citada gravada no banco.
 Se aparecer `financial_gate_blocked`, mantenha a escrita fechada. Confira
-com a equipe financeira se o leitor está ligado e se o parecer corresponde
+com a equipe financeira se a evidência foi entregue e se corresponde
 ao corte em análise. Corrija a pendência na origem e repita a conferência
 do conjunto de provas. Um parecer favorável ainda exige os demais portões,
 o voto da junta e a ordem do dono.
 
-O comando `cutover.sh` não abre a escrita. Sem o leitor financeiro ligado na
-composição, a etapa `opening` e a transição de abertura ficam bloqueadas com
+O comando `cutover.sh` não abre a escrita. A abertura é composta só por
+`composePrismaCutoverTransitions`, que já liga o portão financeiro; hoje nenhuma
+rota nem comando a chama. Sem a evidência, a etapa `opening` e a transição de abertura ficam bloqueadas com
 `financial_gate_blocked`. A conferência de um pacote ou recibo isolado também não
 libera a escrita.
 
@@ -108,11 +111,11 @@ identidade diferente da solicitação param o comando. Origem ausente mantém bl
 |---|---|
 | Arquivo como está | `snapshot`, `manifest`, `backup` |
 | Recibo selado pelo `cutover.sh` | `technicalReceipt`, `acceptanceReceipt`, `restoreReceipt` |
-| Registro `{ identity, content }` | `writeFreezeProbe`, `mediaManifest`, `optionalMediaRequests`, `issueApprovals`, `reconciliation`, `acceptanceRehearsal`, `flowInventory`, `flowResults`, `screenAcceptance`, `rollbackReceipts`, `rehearsalWindow`, `areaRoster`, `approvalRegister`, `keyRotation`, `publicEvidence`, `financial` |
+| Registro `{ identity, content }` | `writeFreezeProbe`, `mediaManifest`, `optionalMediaRequests`, `issueApprovals`, `reconciliation`, `acceptanceRehearsal`, `flowInventory`, `flowResults`, `screenAcceptance`, `rollbackReceipts`, `rehearsalWindow`, `areaRoster`, `approvalRegister`, `keyRotation`, `publicEvidence`, `financialEvidence` |
 
 O comando lê do banco as pendências, a paridade do acervo e a conciliação da carga, e usa o próprio relógio como hora da
-avaliação. Dinheiro e fiscal da conciliação saem do registro `reconciliation`, recalculados; o parecer `financial` é
-registro humano. `identity.batch_ref` precisa ser o identificador do lote.
+avaliação. Dinheiro e fiscal da conciliação saem do registro `reconciliation`, recalculados. `financialEvidence` traz a
+evidência do portão financeiro (`m04-financial-cutover@1`), e o parecer é calculado pelo comando; parecer pronto é recusado. `identity.batch_ref` precisa ser o identificador do lote.
 
 ### Mapa das rotas, tarefas e envios
 

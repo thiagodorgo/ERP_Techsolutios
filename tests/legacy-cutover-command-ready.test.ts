@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 
 import { sealReceipt } from "./helpers/cutover-package-evidence.js";
+import { finalEvidenceFor } from "./helpers/m04-financial-cutover-evidence.js";
 
 process.env.DATABASE_URL ??= "postgresql://unused:unused@127.0.0.1:1/unused";
 const { prepareCutoverPorts, readDryRunArguments, runCutoverCommand } = await import("../scripts/legacy-import/cutover.js");
@@ -78,7 +79,7 @@ const contents: Record<string, unknown> = {
     administrator_ref: "admin-1", administrative_record: { accepted: true, responsible_ref: "admin-1", at_utc: at } },
   keyRotation: { old_key_refused: true, confirmed_at_utc: "2026-12-27T12:00:00.000Z", responsible_ref: "tecnico-1" },
   publicEvidence: [{ snapshot_sha256: identity.snapshot_sha256, status: "ready" }],
-  financial: { overall: "ready", blockers: [] },
+  financialEvidence: finalEvidenceFor(identity, batchId),
 };
 const receipts: Record<string, unknown> = {
   technicalReceipt: rehearsal("technical", "ensaio-1", "2026-12-28T12:00:00.000Z", "2026-12-28T13:00:00.000Z"),
@@ -104,8 +105,9 @@ async function index(change: Files = {}) {
   return save(Object.fromEntries(paths));
 }
 
-type Database = { mode?: string; active?: bigint; issues?: unknown[]; versions?: string[]; parity?: unknown[]; state?: object };
-async function client({ mode = "FROZEN_FOR_LOAD", active = 0n, issues = [], versions, parity, state = {} }: Database = {}) {
+type Database = { reconciled?: string; mode?: string; active?: bigint; issues?: unknown[]; versions?: string[]; parity?: unknown[]; state?: object };
+const witnessed = finalEvidenceFor(identity, batchId).reconciliationWitness.integritySha256;
+async function client({ reconciled = witnessed, mode = "FROZEN_FOR_LOAD", active = 0n, issues = [], versions, parity, state = {} }: Database = {}) {
   const repository = new InMemoryLegacyReconciliationRepository();
   const service = new LegacyReconciliationService(repository);
   const empty = { batchId, money: [], fiscal: [], media: [], parity: [] };
@@ -124,7 +126,10 @@ async function client({ mode = "FROZEN_FOR_LOAD", active = 0n, issues = [], vers
       assert.deepEqual(where, { tenant_id: tenantId, import_batch_id: batchId });
       return issues;
     } },
-    legacyReconciliationResult: { findMany: async () => parity ?? ["map_integrity", "field_parity"].map((dimension) => ({
+    legacyReconciliationResult: { findFirst: async ({ where }: { where: { integrity_sha256: string } }) => {
+      assert.deepEqual(where, { tenant_id: tenantId, import_batch_id: batchId, integrity_sha256: where.integrity_sha256 });
+      return where.integrity_sha256 === reconciled ? { id: "result" } : null;
+    }, findMany: async () => parity ?? ["map_integrity", "field_parity"].map((dimension) => ({
       dimension, integrity_sha256: "9".repeat(64), result: { status: "ok", acervo: 2, compared: 2, held: 0, differences: [] },
     })) },
     legacyImportBatch: { findFirst: async () => ({ state: "done", reconciliation_results: await repository.list(tenantId, batchId),
@@ -227,11 +232,15 @@ test("o que o ERP mede vem do banco: pendência bloqueante, paridade ausente e m
   assert.ok(kept.blockers.includes("rehearsal_measurement_execution_mismatch"), "a medição já guardada prevalece sobre o recibo");
 });
 
-test("sem parecer financeiro a abertura segue bloqueada", async () => {
-  for (const financial of [undefined, { overall: "ready", blockers: ["pendente"] }]) {
-    const result = await report({ contents: { financial } });
+test("sem evidência financeira conferida a abertura segue bloqueada; parecer pronto não vale", async () => {
+  const pending = finalEvidenceFor(identity, batchId);
+  pending.gatewayProbe.credentialRemoved = false;
+  for (const financialEvidence of [undefined, { overall: "ready", blockers: [] }, pending]) {
+    const result = await report({ contents: { financialEvidence } });
     assert.deepEqual(result.blockers, ["financial_gate_blocked"]);
   }
+  assert.deepEqual((await report({}, { reconciled: "0".repeat(64) })).blockers, ["financial_gate_blocked"],
+    "a conciliação citada precisa estar gravada no banco");
 });
 
 test("índice com nome desconhecido, arquivo ausente, outra identidade ou recibo adulterado para o comando", async () => {
@@ -239,7 +248,7 @@ test("índice com nome desconhecido, arquivo ausente, outra identidade ou recibo
   await assert.rejects(load({ m10Parity: await save({}) }), { reason: "cutover_origins_index_invalid" });
   await assert.rejects(load([]), { reason: "cutover_origins_index_invalid" });
   await assert.rejects(load({ snapshot: join(folder, "nao-existe") }), { reason: "cutover_origin_unreadable" });
-  await assert.rejects(load({ financial: await save({ identity: { ...identity, approved_head: "d".repeat(40) }, content: {} }) }),
+  await assert.rejects(load({ financialEvidence: await save({ identity: { ...identity, approved_head: "d".repeat(40) }, content: {} }) }),
     { reason: "cutover_origin_identity_mismatch" });
   const receipt = { ...(receipts.acceptanceReceipt as object), restore_seconds: 1 };
   await assert.rejects(load({ acceptanceReceipt: await save(receipt) }), { reason: "cutover_origin_receipt_invalid" });
