@@ -189,6 +189,32 @@ function formatReach(reach: SplitReach): string {
   return `${reach.arquivo}:${reach.linha} [${reach.forma}] ${reach.trecho}`;
 }
 
+const DISPATCHER = "src/modules/payouts/payout-outbox.dispatcher.ts";
+const DISPATCHER_FACTORY = "src/modules/payouts/payout-outbox-dispatch-prisma.repository.ts";
+
+function splitOutsideDormantDispatcher(reaches: readonly SplitReach[]) {
+  return reaches.filter((reach) => reach.arquivo !== DISPATCHER);
+}
+
+function dispatcherBindings(analysis: Analysis): readonly string[] {
+  const bindings: string[] = [];
+  for (const source of analysis.program.getSourceFiles()) {
+    if (!analysis.fileNames.has(posix(source.fileName))) continue;
+    const file = relative(source.fileName);
+    const visit = (node: ts.Node): void => {
+      if (ts.isIdentifier(node) && ["PayoutOutboxDispatcher", "createPrismaPayoutOutboxDispatcher"].includes(node.text)) {
+        bindings.push(`${file} [${ts.SyntaxKind[node.parent.kind]}] ${node.text}`);
+      }
+      if (ts.isStringLiteralLike(node) && /(?:^|[/\\])payout-outbox(?:\.dispatcher|-dispatch-prisma\.repository)(?:\.[cm]?[jt]s)?$/.test(node.text)) {
+        bindings.push(`${file} [${ts.SyntaxKind[node.parent.kind]}] ${node.text}`);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  return bindings.sort();
+}
+
 test("nenhum codigo de producao chama operacao de split no MVP", () => {
   const analysis = realAnalysis();
   assert.ok(analysis.fileNames.size >= 1000, `universo TypeScript inesperado: ${analysis.fileNames.size} arquivos`);
@@ -197,7 +223,19 @@ test("nenhum codigo de producao chama operacao de split no MVP", () => {
   console.log(`[T-F2B-01] programa: ${analysis.fileNames.size} arquivos, ${analysis.ms} ms`);
   console.log(`[E-CHAMADA-CALCULADA] ${Object.values(escapes).reduce((sum, count) => sum + count, 0)} ocorrencias ${JSON.stringify(escapes)}`);
   assert.deepEqual(escapes, ESCAPE_CHAMADA_CALCULADA, "E-CHAMADA-CALCULADA mudou; o teto literal so pode descer");
-  assert.deepEqual(reaches.map(formatReach), [], reaches.map(formatReach).join("\n"));
+  const outside = splitOutsideDormantDispatcher(reaches).map(formatReach);
+  assert.deepEqual(outside, [], outside.join("\n"));
+
+  // Só o despachante da fila pode preparar/envia/reconsultar split. A fábrica Prisma
+  // contém a única construção, mas não pode ser importada nem chamada no produto.
+  assert.deepEqual(dispatcherBindings(analysis), [
+    `${DISPATCHER} [ClassDeclaration] PayoutOutboxDispatcher`,
+    `${DISPATCHER_FACTORY} [ImportDeclaration] ./payout-outbox.dispatcher.js`,
+    `${DISPATCHER_FACTORY} [ImportDeclaration] ./payout-outbox.dispatcher.js`,
+    `${DISPATCHER_FACTORY} [ImportSpecifier] PayoutOutboxDispatcher`,
+    `${DISPATCHER_FACTORY} [FunctionDeclaration] createPrismaPayoutOutboxDispatcher`,
+    `${DISPATCHER_FACTORY} [NewExpression] PayoutOutboxDispatcher`,
+  ].sort());
 });
 
 test("evento pago confirmado sem aplicador fica pendente e nunca aplicado", async () => {
@@ -241,6 +279,7 @@ test("detector de split reconhece cada forma e poupa o campo booleano", () => {
   for (const [file, [source, expected]] of Object.entries(fixtures)) {
     const analysis = fixtureAnalysis({ [file]: source });
     const found = findSplitReaches(analysis.program, analysis.checker, analysis.fileNames);
-    assert.deepEqual(found.map((reach) => reach.forma).sort(), [...expected].sort(), `${file}: ${found.map(formatReach).join("\n")}`);
+    assert.deepEqual(splitOutsideDormantDispatcher(found).map((reach) => reach.forma).sort(),
+      [...expected].sort(), `${file}: ${found.map(formatReach).join("\n")}`);
   }
 });
