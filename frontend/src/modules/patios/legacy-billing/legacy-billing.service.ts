@@ -3,6 +3,7 @@ import { ApiError, apiBlobRequest, apiRequest, type ApiErrorMixedCharge } from "
 import {
   EMPTY_LEGACY_QUEUE,
   type LegacyBillingApiContext,
+  type LegacyBatchCandidate,
   type LegacyBatchResult,
   type LegacyBatchResultItem,
   type LegacyCheckBody,
@@ -136,8 +137,14 @@ export function adaptQueue(response: unknown): LegacyQueueData {
   if (!isRecord(response) || !Array.isArray(response.data) || !isRecord(response.meta) || !isRecord(response.meta.counts)) throw invalidContract();
   const { meta } = response;
   const summary = response.meta.counts;
+  const items = response.data.map(adaptQueueRow).filter((row): row is LegacyQueueRow => row !== null);
+  const batchCandidates = meta.batchCandidates === undefined ? [] : adaptBatchCandidates(meta.batchCandidates, items);
+  const batchCount = meta.batchCount;
+  if (batchCount !== undefined && (typeof batchCount !== "number" || !Number.isSafeInteger(batchCount) || batchCount < 0)) throw invalidContract();
   return {
-    items: response.data.map(adaptQueueRow).filter((row): row is LegacyQueueRow => row !== null),
+    items,
+    batchCount: batchCount ?? null,
+    batchCandidates,
     summary: { pending: count(summary.pending), divergent: count(summary.divergent), confirmed: count(summary.confirmed), promoted: count(summary.promoted) },
     byYard: (Array.isArray(meta.pendingByYard) ? meta.pendingByYard : []).filter(isRecord).map((slice) => ({
       yardId: text(slice.yardId),
@@ -147,6 +154,23 @@ export function adaptQueue(response: unknown): LegacyQueueData {
     total: count(meta.total),
     offset: count(meta.offset),
   };
+}
+
+function adaptBatchCandidates(value: unknown, rows: readonly LegacyQueueRow[]): LegacyBatchCandidate[] {
+  if (!Array.isArray(value) || value.length !== rows.length) throw invalidContract();
+  return value.map((item, index) => {
+    const row = rows[index];
+    if (!isRecord(item) || !row || item.processId !== row.processId
+      || typeof item.evidenceHash !== "string" || !/^[a-f0-9]{64}$/.test(item.evidenceHash)
+      || (item.verdict !== "nothing_billed" && item.verdict !== "billed_and_received")) throw invalidContract();
+    const billedThrough = day(item.billedThrough);
+    if (item.verdict === "billed_and_received" && billedThrough === null) throw invalidContract();
+    return {
+      processId: row.processId, plate: row.vehiclePlate, vehicle: row.vehicleModel,
+      yardName: row.yardName, enteredAt: row.enteredAt,
+      evidenceHash: item.evidenceHash, verdict: item.verdict, billedThrough,
+    };
+  });
 }
 
 function adaptRecord(value: unknown): LegacyCheckRecord | null {
@@ -250,6 +274,8 @@ export function adaptReview(response: unknown): LegacyReview {
 export function buildQueueQuery(query: LegacyQueueQuery): string {
   const params = new URLSearchParams();
   if (query.status !== "all") params.set("status", query.status);
+  if (query.batchPreview) params.set("batch_preview", "1");
+  if (query.batchOnly) params.set("batch_only", "1");
   if (query.yardId) params.set("yard_id", query.yardId);
   if (query.search.trim()) params.set("q", query.search.trim().slice(0, 100));
   params.set("limit", String(query.limit));
@@ -264,7 +290,9 @@ export async function listLegacyQueue(context: LegacyBillingApiContext, query: L
   if (isMockMode()) return EMPTY_LEGACY_QUEUE;
   try {
     const { blob } = await apiBlobRequest(`/impound-processes/legacy-billed-periods/queue${buildQueueQuery(query)}`, { ...context, signal });
-    return adaptQueue(JSON.parse(await blob.text()) as unknown);
+    const data = adaptQueue(JSON.parse(await blob.text()) as unknown);
+    if (query.batchOnly && (data.batchCount === null || data.batchCandidates.length !== data.items.length)) throw invalidContract();
+    return data;
   } catch (error) {
     rethrow(error);
   }

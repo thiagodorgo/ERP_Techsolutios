@@ -23,6 +23,8 @@ export type LegacyQueueYard = { readonly yardId: string | null; readonly yardNam
 
 export type LegacyQueueData = {
   readonly items: readonly LegacyQueueRow[];
+  readonly batchCount: number | null;
+  readonly batchCandidates: readonly LegacyBatchCandidate[];
   readonly summary: Readonly<Record<LegacyCheckStatus, number>>;
   readonly byYard: readonly LegacyQueueYard[];
   readonly total: number;
@@ -31,6 +33,8 @@ export type LegacyQueueData = {
 
 export type LegacyQueueQuery = {
   readonly status: LegacyCheckStatus | "all";
+  readonly batchPreview?: boolean;
+  readonly batchOnly?: boolean;
   readonly yardId: string | null;
   readonly search: string;
   readonly limit: number;
@@ -39,6 +43,8 @@ export type LegacyQueueQuery = {
 
 export const EMPTY_LEGACY_QUEUE: LegacyQueueData = {
   items: [],
+  batchCount: null,
+  batchCandidates: [],
   summary: { pending: 0, divergent: 0, confirmed: 0, promoted: 0 },
   byYard: [],
   total: 0,

@@ -182,6 +182,8 @@ function parseQueueFilter(query: Record<string, unknown>): LegacyCheckQueueFilte
     status: status as LegacyCheckQueueStatus | undefined,
     yardId: yardId === undefined ? undefined : parseRequiredUuid(yardId, "yard_id"),
     q,
+    batchPreview: query.batch_preview === "1" || query.batch_only === "1",
+    batchOnly: query.batch_only === "1",
     limit: whole(query.limit, 50, 1, 100, "limit"),
     offset: whole(query.offset, 0, 0, 1_000_000, "offset"),
   };

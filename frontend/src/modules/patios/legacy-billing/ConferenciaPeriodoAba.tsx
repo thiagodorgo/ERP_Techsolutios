@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, ClipboardCheck, Hourglass } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ClipboardCheck, Hourglass, ListChecks } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -13,11 +13,13 @@ import { Alert, Button, Card, SearchBar, Skeleton } from "../../../components/ui
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { isPlatformAdmin } from "../../../navigation/types";
 import { usePermissions } from "../../../providers/PermissionProvider";
+import { IndicatorCard } from "../processes/components/aparencias/processos.shared";
 import { formatMoney } from "../charges/charges.adapter";
 import { useDebouncedValue } from "../notifications/useDebouncedValue";
+import { ConferenciaLoteModal } from "./ConferenciaLoteModal";
 import { ConferenciaPeriodoModal, describeEvidence, describeOther, describePaidOn, describeRecord, EffectSummary, formatDay, plural, recordSignature } from "./ConferenciaPeriodoModal";
 import { legacyBillingErrorMessage } from "./legacy-billing.service";
-import type { LegacyBillingApiContext, LegacyCheckStatus, LegacyQueueQuery, LegacyQueueRow, LegacyQueueYard } from "./legacy-billing.types";
+import type { LegacyBatchCandidate, LegacyBillingApiContext, LegacyCheckStatus, LegacyQueueQuery, LegacyQueueRow, LegacyQueueYard } from "./legacy-billing.types";
 import { useLegacyBillingContext, useLegacyGate, useLegacyQueue, useLegacyReview } from "./useLegacyBilling";
 
 // B-LEG-M03-CONFERENCIA-PERIODO (F3) — aba "Conferência do sistema antigo" em Liberações e o aviso do dossiê.
@@ -33,7 +35,9 @@ const WARN = { fg: "var(--ps-aviso)", bg: "var(--ps-aviso-fundo)" } as const;
 const DANGER = { fg: "var(--ps-perigo)", bg: "var(--ps-perigo-fundo)" } as const;
 const INFO = { fg: "var(--color-status-info)", bg: "var(--surface-panel-muted)" } as const;
 
-const FILTER_LABEL: Readonly<Record<LegacyCheckStatus, string>> = {
+const BATCH_LABEL = "Batem exatamente";
+const FILTER_LABEL: Readonly<Record<LegacyCheckStatus | "exact", string>> = {
+  exact: BATCH_LABEL,
   pending: "Aguardando conferência",
   divergent: "Divergentes",
   confirmed: "Conferidos",
@@ -89,7 +93,7 @@ function ConferenciaPeriodoFila() {
   const [search, setSearch] = useState("");
   const settledSearch = useDebouncedValue(search, SEARCH_DEBOUNCE_MS); // LEGACY_QUEUE_DEBOUNCE
   // Abre no que falta fazer: a pessoa do balcão chega com o papel na mão.
-  const [filter, setFilter] = useState<LegacyCheckStatus | "all">("pending");
+  const [filter, setFilter] = useState<LegacyCheckStatus | "all" | "exact">("pending");
   const [yard, setYard] = useState<{ readonly id: string; readonly name: string } | null>(null);
   const [pageSize, setPageSize] = useState<number>(PAGE_SIZE_OPTIONS[0]);
   // A página vale para a busca em que foi escolhida: busca nova começa na primeira, num pedido só.
@@ -99,10 +103,16 @@ function ConferenciaPeriodoFila() {
   const setPage = useCallback((next: number) => setPosition({ search: settledSearch, page: Math.max(0, next) }), [settledSearch]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [checking, setChecking] = useState<LegacyQueueRow | null>(null);
+  const [batch, setBatch] = useState<readonly LegacyBatchCandidate[] | null>(null);
   const [version, setVersion] = useState(0);
 
   const query = useMemo<LegacyQueueQuery>(
-    () => ({ status: filter, yardId: yard?.id ?? null, search: settledSearch, limit: pageSize, offset: page * pageSize }),
+    () => ({
+      status: filter === "exact" ? "all" : filter,
+      batchPreview: true,
+      batchOnly: filter === "exact",
+      yardId: yard?.id ?? null, search: settledSearch, limit: pageSize, offset: page * pageSize,
+    }),
     [settledSearch, filter, page, pageSize, yard],
   );
   const { context, data, hasData, rows, stale, forbidden, lastUpdatedAt, refresh } = useLegacyQueue(query, true);
@@ -117,7 +127,7 @@ function ConferenciaPeriodoFila() {
     setPage(0);
     setOpenId(null);
   }
-  function chooseFilter(next: LegacyCheckStatus) {
+  function chooseFilter(next: LegacyCheckStatus | "exact") {
     setFilter((current) => (current === next ? "all" : next));
     restart();
   }
@@ -174,6 +184,7 @@ function ConferenciaPeriodoFila() {
     { key: "confirmed", icon: CheckCircle2, tone: OK, hint: "a conferência não bloqueia a saída" },
     { key: "promoted", icon: ClipboardCheck, tone: INFO, hint: "vieram do arquivo antigo" },
   ] as const).filter((card) => card.key !== "promoted" || summary.promoted > 0);
+  const showBatchCard = data.batchCount !== null;
   const listed = rows === "ready" ? data.items : [];
   const start = data.total === 0 ? 0 : data.offset + 1;
   const end = Math.min(data.offset + listed.length, data.total);
@@ -195,7 +206,7 @@ function ConferenciaPeriodoFila() {
 
       {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /> : null}
 
-      <div className={`pat-kpi-row pat-kpi-row--${cards.length}`} aria-busy={hasData ? undefined : true}>
+      <div className={`pat-kpi-row pat-kpi-row--${cards.length + Number(showBatchCard)}`} aria-busy={hasData ? undefined : true}>
         {hasData
           ? cards.map((card) => (
               <KpiStatCard
@@ -217,6 +228,19 @@ function ConferenciaPeriodoFila() {
                 <div className="pat-skel" style={{ width: "70%", height: 12, marginTop: 8 }} />
               </div>
             ))}
+        {showBatchCard ? (
+          <IndicatorCard
+            focusKey="exact"
+            label={BATCH_LABEL}
+            hint="veículos disponíveis para conferência em lote"
+            icon={ListChecks}
+            tone="blue"
+            value={data.batchCount}
+            filters={{}}
+            focus={filter === "exact" ? { key: "exact", label: BATCH_LABEL, filters: {} } : null}
+            onFocus={() => chooseFilter("exact")}
+          />
+        ) : null}
       </div>
 
       {!hasData || yardItems.length > 0 ? (
@@ -253,13 +277,20 @@ function ConferenciaPeriodoFila() {
         </div>
       ) : null}
 
-      <Card title="Veículos do sistema antigo" action={rows === "ready" ? <span style={muted}>{plural(data.total, "veículo", "veículos")}</span> : undefined}>
+      <Card title="Veículos do sistema antigo" action={rows === "ready" ? (
+        <div className="conferencia-lote-acoes">
+          <span style={muted}>{plural(data.total, "veículo", "veículos")}</span>
+          {filter === "exact" && !stale && data.batchCandidates.length > 0 ? (
+            <Button type="button" onClick={() => setBatch(data.batchCandidates)}>Conferir em lote</Button>
+          ) : null}
+        </div>
+      ) : undefined}>
         {rows === "loading" ? <Skeleton lines={6} /> : null}
         {rows === "error" ? (
           <StatePanel
             tone="error"
             embedded
-            title="Não foi possível carregar esta lista"
+            title={filter === "exact" ? "Não foi possível carregar os veículos para o lote" : "Não foi possível carregar esta lista"}
             detail="Verifique a conexão e tente de novo."
             actions={
               <button type="button" className="pat-btn pat-btn--primary" onClick={() => void refresh()}>
@@ -272,7 +303,7 @@ function ConferenciaPeriodoFila() {
           <StatePanel
             tone="empty"
             embedded
-            title={filter === "pending" && !yard && !settledSearch.trim() ? "Nada aguardando conferência" : filtered ? "Nenhum veículo neste filtro" : "Nenhum veículo do sistema antigo"}
+            title={filter === "exact" ? "Nenhum veículo bate exatamente neste filtro" : filter === "pending" && !yard && !settledSearch.trim() ? "Nada aguardando conferência" : filtered ? "Nenhum veículo neste filtro" : "Nenhum veículo do sistema antigo"}
             detail={
               filter === "pending" && !yard && !settledSearch.trim()
                 ? "Todos os veículos do sistema antigo já foram conferidos ou estão nos outros cartões."
@@ -312,6 +343,9 @@ function ConferenciaPeriodoFila() {
         ) : null}
       </Card>
 
+      {batch ? (
+        <ConferenciaLoteModal items={batch} context={context} onSaved={onSaved} onClose={() => setBatch(null)} />
+      ) : null}
       {checking ? (
         <ConferenciaPeriodoModal
           key={checking.processId}

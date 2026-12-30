@@ -19,7 +19,6 @@ const OK = { fg: "var(--ps-ok)", bg: "var(--ps-ok-fundo)" } as const;
 const INFO = { fg: "var(--color-status-info)", bg: "var(--surface-panel-muted)" } as const;
 
 const headerFacts: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "var(--space-6) var(--space-20)", padding: "var(--space-8) 0 var(--space-12)" };
-const footer: CSSProperties = { position: "sticky", bottom: 0, display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--space-10)", paddingTop: "var(--space-12)", borderTop: "1px solid var(--border-subtle)", background: "var(--surface-panel)" };
 const muted: CSSProperties = { margin: 0, color: "var(--text-secondary)", fontSize: "var(--text-sm)", lineHeight: 1.45 };
 const factBox: CSSProperties = { margin: "0 0 var(--space-12)", padding: "var(--space-8) var(--space-12)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-md)", background: "var(--surface-panel-muted)", fontSize: "var(--text-sm)", color: "var(--text-primary)", lineHeight: 1.45 };
 
@@ -191,18 +190,20 @@ export function ConferenciaLoteModal(props: ConferenciaLoteProps) {
 
         <p style={muted}>Desmarque o que preferir conferir um a um. Clique numa linha para ver por que ela entra no lote.</p>
 
-        <DenseTable
-          columns={columns}
-          rows={items}
-          keyForRow={(item) => item.processId}
-          sort={null}
-          onSort={() => {}}
-          onRowClick={(item) => toggleDetail(item.processId)}
-          expandedKey={openId}
-          renderDetail={renderDetail}
-        />
+        <div className="conferencia-lote-tabela">
+          <DenseTable
+            columns={columns}
+            rows={items}
+            keyForRow={(item) => item.processId}
+            sort={null}
+            onSort={() => {}}
+            onRowClick={(item) => toggleDetail(item.processId)}
+            expandedKey={openId}
+            renderDetail={renderDetail}
+          />
+        </div>
 
-        <div style={footer}>
+        <div className="conferencia-lote-rodape">
           <Checkbox
             label="Conferi a lista"
             name="conferi-a-lista"
