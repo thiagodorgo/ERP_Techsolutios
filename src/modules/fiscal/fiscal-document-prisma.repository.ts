@@ -1040,11 +1040,11 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
     return rows[0] ? mapDocumentRow(rows[0]) : undefined;
   }
 
-  async markUnknown(tenantId: string, documentId: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined> {
+  async markUnknown(tenantId: string, documentId: string, at: Date, expectedGeneration: number, retryAt?: Date): Promise<FiscalDocument | undefined> {
     const rows = await withTenantRls(this.prisma, tenantId, (tx) =>
       tx.$queryRaw<DocumentRow[]>`
         UPDATE fiscal_documents
-           SET status = 'UNKNOWN', dispatch_state = 'UNKNOWN', dispatch_lease_until = NULL, dispatch_generation = dispatch_generation + 1, updated_at = ${at}
+           SET status = 'UNKNOWN', dispatch_state = 'UNKNOWN', dispatch_lease_until = ${retryAt ?? null}, dispatch_generation = dispatch_generation + 1, updated_at = ${at}
          WHERE tenant_id = ${tenantId}::uuid AND id = ${documentId}::uuid
            AND ${canApplyDispatchOutcome(expectedGeneration)}
         RETURNING *`,
@@ -1052,12 +1052,12 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
     return rows[0] ? mapDocumentRow(rows[0]) : undefined;
   }
 
-  async releaseLease(tenantId: string, documentId: string, expectedGeneration: number, knownNoSend = false): Promise<void> {
+  async releaseLease(tenantId: string, documentId: string, expectedGeneration: number, knownNoSend = false, retryAt?: Date): Promise<void> {
     await withTenantRls(this.prisma, tenantId, (tx) =>
       tx.$executeRaw`
         UPDATE fiscal_documents
            SET dispatch_state = CASE WHEN ${knownNoSend} OR dispatch_state = 'LEASED' THEN 'PENDING' ELSE 'UNKNOWN' END,
-               dispatch_lease_until = NULL, dispatch_generation = dispatch_generation + 1, updated_at = now()
+               dispatch_lease_until = ${retryAt ?? null}, dispatch_generation = dispatch_generation + 1, updated_at = now()
          WHERE tenant_id = ${tenantId}::uuid AND id = ${documentId}::uuid
            AND dispatch_state IN ('LEASED','SENT') AND status IN ('DRAFT','PROCESSING','UNKNOWN')
            AND dispatch_generation = ${expectedGeneration} AND refresh_lease_until IS NULL`,

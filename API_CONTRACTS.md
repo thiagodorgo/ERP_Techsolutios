@@ -3801,3 +3801,9 @@ mantém a nota em `CANCELLING`; somente a consulta posterior confirma `CANCELLED
 O aviso de retorno autenticado provoca consulta ao provedor e não aplica o estado
 informado no corpo. Valores são obtidos do snapshot fiscal em centavos e convertidos
 apenas na borda da API do fornecedor.
+
+Respostas 429 do provedor conservam a mesma reserva e respeitam o prazo de `Retry-After`.
+Se o limite veio do envio, o documento aguarda na fila; se veio de consulta após envio
+ambíguo, continua indeterminado até a consulta seguinte, sem autorizar reenvio.
+O código nacional de tributação acompanha a classificação congelada do serviço e
+não é substituído por um padrão do emitente.

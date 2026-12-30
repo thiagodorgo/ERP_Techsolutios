@@ -102,8 +102,8 @@ export interface FiscalDocumentRepository {
   markProcessing(tenantId: string, documentId: string, externalId: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined>;
   markNationalConfirmed(tenantId: string, documentId: string, confirmation: NationalFiscalDocumentConfirmation): Promise<FiscalDocument | undefined>;
   markRejected(tenantId: string, documentId: string, code: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined>;
-  markUnknown(tenantId: string, documentId: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined>;
-  releaseLease(tenantId: string, documentId: string, expectedGeneration: number, knownNoSend?: boolean): Promise<void>;
+  markUnknown(tenantId: string, documentId: string, at: Date, expectedGeneration: number, retryAt?: Date): Promise<FiscalDocument | undefined>;
+  releaseLease(tenantId: string, documentId: string, expectedGeneration: number, knownNoSend?: boolean, retryAt?: Date): Promise<void>;
   reset?(): void;
   readNfseForProcess(input: NfseReadInput): Promise<Awaited<ReturnType<typeof resolveNfseReadContext>> | undefined>;
   readNfseSummary(input: NfseSummaryInput): Promise<NfseSummarySource>;
@@ -970,23 +970,23 @@ export class InMemoryFiscalDocumentRepository implements FiscalDocumentRepositor
     }));
   }
 
-  async markUnknown(tenantId: string, documentId: string, at: Date, expectedGeneration: number): Promise<FiscalDocument | undefined> {
+  async markUnknown(tenantId: string, documentId: string, at: Date, expectedGeneration: number, retryAt?: Date): Promise<FiscalDocument | undefined> {
     const current = await this.findById(tenantId, documentId);
     if (!current || !this.canFinishDispatch(current, expectedGeneration, ["LEASED", "SENT", "UNKNOWN"])) return undefined;
     return this.mutate(tenantId, documentId, (row) => ({
       ...row,
       status: "UNKNOWN",
       dispatchState: "UNKNOWN",
-      dispatchLeaseUntil: null,
+      dispatchLeaseUntil: retryAt ?? null,
       dispatchGeneration: (row.dispatchGeneration ?? 0) + 1,
       updatedAt: at,
     }));
   }
 
-  async releaseLease(tenantId: string, documentId: string, expectedGeneration: number, knownNoSend = false): Promise<void> {
+  async releaseLease(tenantId: string, documentId: string, expectedGeneration: number, knownNoSend = false, retryAt?: Date): Promise<void> {
     const current = await this.findById(tenantId, documentId);
     if (!current || !this.canFinishDispatch(current, expectedGeneration, ["LEASED", "SENT"])) return;
-    this.replace(current, { ...current, dispatchState: knownNoSend || current.dispatchState === "LEASED" ? "PENDING" : "UNKNOWN", dispatchLeaseUntil: null, dispatchGeneration: (current.dispatchGeneration ?? 0) + 1, updatedAt: new Date() });
+    this.replace(current, { ...current, dispatchState: knownNoSend || current.dispatchState === "LEASED" ? "PENDING" : "UNKNOWN", dispatchLeaseUntil: retryAt ?? null, dispatchGeneration: (current.dispatchGeneration ?? 0) + 1, updatedAt: new Date() });
   }
 
   reset(): void {

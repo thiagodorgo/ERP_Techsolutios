@@ -5,6 +5,7 @@
 import { runCutoverWork, type CutoverAdmission } from "../legacy-import/cutover-work.js";
 import type { FiscalDocumentRepository } from "./fiscal-document.repository.js";
 import { assertPrivateNfseDocumentBinding, isPrivateNfseProvider } from "./providers/private/private-nfse.selection.js";
+import { PrivateNfseFailure } from "./providers/private/private-nfse.contract.js";
 import {
   ClosedNfseIssuer,
   NfseDispatchClosedError,
@@ -19,6 +20,12 @@ import { readMunicipalServiceCode, stableNfseDispatchKey, type FiscalDocument } 
 import { hasNationalDpsIdentity, isValidAccessKey } from "./providers/national/national-nfse.contract.js";
 
 export const NFSE_DISPATCH_LEASE_MS = 30_000;
+
+function privateProviderRetryAt(error: unknown): Date | undefined {
+  if (!(error instanceof PrivateNfseFailure) || error.code !== "private_provider_rate_limited") return undefined;
+  const delay = Number.isSafeInteger(error.retryAfterMs) && error.retryAfterMs! >= 0 ? error.retryAfterMs! : 60_000;
+  return new Date(Date.now() + Math.max(1_000, delay));
+}
 
 export type NfseDispatchDependencies = {
   readonly admission?: CutoverAdmission;
@@ -120,7 +127,7 @@ async function resolveStalledNfseDispatchAdmitted(
       if (outcome) return { documentId: leased.id, outcome };
     }
   } catch (error) {
-    const changed = await dependencies.repository.markUnknown(tenantId, leased.id, new Date(), generation);
+    const changed = await dependencies.repository.markUnknown(tenantId, leased.id, new Date(), generation, privateProviderRetryAt(error));
     if (!changed) return { documentId: leased.id, outcome: "already_resolved" };
     return { documentId: leased.id, outcome: error instanceof NfseDispatchClosedError ? "closed" : "unknown" };
   }
@@ -249,6 +256,11 @@ async function runDispatch(
     if (error instanceof NfseDispatchClosedError) {
       await dependencies.repository.releaseLease(tenantId, document.id, generation, true);
       return "closed";
+    }
+    const retryAt = privateProviderRetryAt(error);
+    if (retryAt) {
+      await dependencies.repository.releaseLease(tenantId, document.id, generation, true, retryAt);
+      return "unknown";
     }
     const changed = await dependencies.repository.markUnknown(tenantId, document.id, new Date(), generation);
     return changed ? "unknown" : "already_resolved";
