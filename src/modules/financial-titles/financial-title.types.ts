@@ -22,7 +22,7 @@ export const FINANCIAL_TITLE_STATUSES = [
 // Inglês no código; label PT-BR na fronteira de apresentação. `fine` já reservado aqui, mas o consumidor de
 // Multa (condutor-responsável) fica para o PR-09 — nesta fatia só fuel_log/maintenance_order/insurance_policy
 // montam a route-factory.
-export const FINANCIAL_TITLE_SOURCE_TYPES = ["fuel_log", "maintenance_order", "fine", "insurance_policy"] as const;
+export const FINANCIAL_TITLE_SOURCE_TYPES = ["fuel_log", "maintenance_order", "fine", "insurance_policy", "purchase_order_receipt"] as const;
 
 // B-LEG-M04-03a (§5.1, R8/R9) — as VISTAS de lista do Financeiro: o lado em aberto. A vista decide o
 // predicado de situação (FINANCIAL_TITLE_OPEN_STATUSES), o período (vencimento, R9), a ordem e a

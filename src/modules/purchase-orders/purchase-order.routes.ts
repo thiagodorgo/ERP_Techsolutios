@@ -18,6 +18,7 @@ export function createPurchaseOrderRouter(options: PurchaseOrderRouterOptions = 
   router.patch("/purchase-orders/:purchaseOrderId", requirePermission(PURCHASE_ORDER_PERMISSIONS.update), requirePermission(PURCHASE_ORDER_SCREEN_PERMISSION), handleAsyncRoute(async (req, res) => send(res, await controller.update(req))));
   router.post("/purchase-orders/:purchaseOrderId/approve", requirePermission(PURCHASE_ORDER_PERMISSIONS.approve), requirePermission(PURCHASE_ORDER_SCREEN_PERMISSION), handleAsyncRoute(async (req, res) => send(res, await controller.approve(req))));
   router.post("/purchase-orders/:purchaseOrderId/reject", requirePermission(PURCHASE_ORDER_PERMISSIONS.approve), requirePermission(PURCHASE_ORDER_SCREEN_PERMISSION), handleAsyncRoute(async (req, res) => send(res, await controller.reject(req))));
+  router.post("/purchase-orders/:purchaseOrderId/receive", requirePermission(PURCHASE_ORDER_PERMISSIONS.receive), requirePermission(PURCHASE_ORDER_SCREEN_PERMISSION), handleAsyncRoute(async (req, res) => send(res, await controller.receive(req))));
   return router;
 }
 function send(response: Response, result: Result) { response.status(result.status ?? 200).json(result.body ?? { data: result.data }); }

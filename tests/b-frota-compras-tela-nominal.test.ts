@@ -152,10 +152,15 @@ test("[R6] GET /api/v1/navigation/menu: Frota só aparece com a concessão nomin
   });
 });
 
-test("[R6] API de pedidos exige a chave de tela nas 6 rotas", async () => {
+test("[R6] API de pedidos exige a chave de tela nas 7 rotas", async () => {
   await withApi(async (api) => {
     const order = `/api/v1/purchase-orders/${randomUUID()}`;
     const newOrder = { supplier_id: randomUUID(), yard_id: randomUUID(), title: "Pneus", items: [] };
+    const receive = {
+      client_action_id: randomUUID(), nf_number: "000123", nf_series: "01",
+      received_at: "2026-12-28", due_date: "2027-01-31",
+      items: [{ order_item_id: randomUUID(), quantity: "1.000" }],
+    };
     const calls = [
       { role: "manager", method: "GET", path: "/api/v1/purchase-orders" },
       { role: "manager", method: "POST", path: "/api/v1/purchase-orders", body: newOrder },
@@ -163,6 +168,7 @@ test("[R6] API de pedidos exige a chave de tela nas 6 rotas", async () => {
       { role: "manager", method: "PATCH", path: order, body: { title: "Outro" } },
       { role: "finance", method: "POST", path: `${order}/approve`, body: {} },
       { role: "finance", method: "POST", path: `${order}/reject`, body: { reason: "Sem verba" } },
+      { role: "manager", method: "POST", path: `${order}/receive`, body: receive },
     ] as const;
     const actors = { manager: api.user("manager"), finance: api.user("finance") };
 
@@ -182,7 +188,7 @@ test("[R6] API de pedidos exige a chave de tela nas 6 rotas", async () => {
       statuses.push(reply.status);
     }
     // Lista vazia responde 200; as demais passam da permissão e param no registro inexistente.
-    assert.deepEqual(statuses, [200, 404, 404, 404, 404, 404]);
+    assert.deepEqual(statuses, [200, 404, 404, 404, 404, 404, 404]);
   });
 });
 
@@ -215,7 +221,7 @@ test("[R6] menu e guarda React de pedidos exigem domínio E tela", async () => {
 
   const routes = await readFile(new URL("../src/modules/purchase-orders/purchase-order.routes.ts", import.meta.url), "utf8");
   const declared = routes.split("\n").filter((line) => /^\s*router\.(?:get|post|put|patch|delete)\(/.test(line));
-  assert.equal(declared.length, 6, "as 6 rotas de pedidos");
+  assert.equal(declared.length, 7, "as 7 rotas de pedidos");
   for (const line of declared) {
     assert.ok(line.includes("requirePermission(PURCHASE_ORDER_PERMISSIONS."), `ação ausente: ${line.trim().slice(0, 70)}`);
     assert.ok(line.includes("requirePermission(PURCHASE_ORDER_SCREEN_PERMISSION)"), `tela ausente: ${line.trim().slice(0, 70)}`);
