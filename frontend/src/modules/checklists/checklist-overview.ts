@@ -51,6 +51,7 @@ export type RunOverview = {
   readonly signatureRefused?: boolean;
   readonly photos: readonly OverviewPhoto[];
   readonly canOpen: boolean;
+  readonly canPrint?: boolean;
   readonly workOrderId: string | null;
 };
 
@@ -79,17 +80,17 @@ export async function getChecklistOverview(context: ChecklistApiContext, query: 
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== "") params.set(key, String(value));
   const search = params.toString();
-  const response = await apiRequest<{ data: Overview }>(`/checklist-runs/overview${search ? `?${search}` : ""}`, options(context));
+  const response = await apiRequest<{ data: Overview }>(`/checklist-runs/overview${search ? `?${search}` : ""}`, apiOptions(context));
   return response.data;
 }
 
 export async function getRunOverview(context: ChecklistApiContext, runId: string): Promise<RunOverview> {
   if (isMockMode()) throw new Error("Detalhe indisponível no modo de demonstração.");
-  const response = await apiRequest<{ data: RunOverview }>(`/checklist-runs/${encodeURIComponent(runId)}/overview`, options(context));
+  const response = await apiRequest<{ data: RunOverview }>(`/checklist-runs/${encodeURIComponent(runId)}/overview`, apiOptions(context));
   return response.data;
 }
 
-function options(context: ChecklistApiContext) {
+export function apiOptions(context: ChecklistApiContext) {
   return { token: context.token, tenantId: context.tenantId, branchId: context.branchId, role: context.role, permissions: context.permissions };
 }
 

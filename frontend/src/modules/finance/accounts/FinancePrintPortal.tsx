@@ -6,11 +6,13 @@ const PAGE_STYLE =
   "@media print { html, body.dossie-printing { background: white !important; } }";
 
 /** Imprime só a folha recebida: o resto do sistema fica escondido enquanto a janela de impressão está aberta. */
-export function FinancePrintPortal({ name, onDone, children, orientation = "portrait" }: {
+export function FinancePrintPortal({ name, onDone, children, orientation = "portrait", margin = "12mm" }: {
   readonly name: string;
   readonly onDone: () => void;
   readonly children: ReactNode;
   readonly orientation?: "portrait" | "landscape";
+  /** "0" quando a folha já traz as próprias margens. */
+  readonly margin?: string;
 }) {
   useEffect(() => {
     const body = document.body;
@@ -29,7 +31,7 @@ export function FinancePrintPortal({ name, onDone, children, orientation = "port
   }, [onDone]);
   return createPortal(
     <div className="dossie-print account-statement-print" data-print={name}>
-      <style>{PAGE_STYLE.replace("portrait", orientation)}</style>
+      <style>{PAGE_STYLE.replace("portrait", orientation).replace("12mm", margin)}</style>
       <div className="dossie-print__doc">{children}</div>
     </div>,
     document.body,

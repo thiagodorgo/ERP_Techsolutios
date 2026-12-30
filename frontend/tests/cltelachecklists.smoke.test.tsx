@@ -43,7 +43,7 @@ function overview(query: URLSearchParams, empty: boolean) {
 }
 const DETAIL = {
   runId: "r1", vehicle: { plate: null, model: "Modelo de Exemplo", color: "Branca" }, answered: 3, total: 4, damages: 1, signature: "missing",
-  photos: [{ id: "p1", label: "Interior", stage: null, status: "missing", takenAt: null }], canOpen: true, workOrderId: "wo-r1",
+  photos: [{ id: "p1", label: "Interior", stage: null, status: "missing", takenAt: null }], canOpen: true, canPrint: true, workOrderId: "wo-r1",
 };
 
 type Mode = "ok" | "fail" | "refused" | "hang";
@@ -66,7 +66,7 @@ async function montar(cenario: Cenario) {
       server.asked.push(url.slice(url.indexOf("/checklist-runs/overview")));
       return json({ data: overview(new URL(url, "http://x").searchParams, cenario.empty === true) });
     }
-    if (/\/checklist-runs\/[^/]+\/overview$/.test(url)) return json({ data: { ...DETAIL, runId: url.split("/").at(-2) } });
+    if (/\/checklist-runs\/[^/]+\/overview$/.test(url)) return json({ data: { ...DETAIL, runId: url.split("/").at(-2), canPrint: !url.includes("/r2/") } });
     if (url.includes("/mobile/checklists/available")) return json({ data: cenario.empty ? [] : AVAILABLE });
     if (url.includes("/render")) {
       // Vistoria comum: coleta e entrega pela web pedem justificativa antes (tests/vistoria-coleta-web).
@@ -187,6 +187,7 @@ test("vistorias: blocos que filtram sem zerar os outros, gráficos, linha que ab
   assert.match(tela.html(), /1 falta/);
   assert.doesNotMatch(tela.html(), />Placa</);
   assert.ok(tela.botao("Abrir"));
+  assert.ok(tela.botao("Imprimir vistoria"));
   assert.equal(tela.botao("Ver OS"), undefined, "sem work_orders:read");
   await tela.segundoPlano("ok");
   assert.equal(tela.byClass("pat-ab-detail-row").length, 1, "a atualização automática mantém o detalhe");
@@ -194,6 +195,7 @@ test("vistorias: blocos que filtram sem zerar os outros, gráficos, linha que ab
   assert.equal(tela.byClass("pat-ab-detail-row").length, 0);
   await tela.tecla(tela.row("r2"), "Enter");
   assert.equal(tela.byClass("pat-ab-detail-row").length, 1);
+  assert.equal(tela.botao("Imprimir vistoria"), undefined, "a da custódia sai pelo dossiê");
 
   await tela.clicar(tela.card("Concluídas"));
   assert.deepEqual(tela.rows().map((el) => el.getAttribute("data-row-key")), ["r2"]);

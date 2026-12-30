@@ -8,6 +8,7 @@ import { formatCollectionFuel, formatCollectionOdometer } from "../collection-in
 import type { OverviewItem, OverviewPhoto, RunOverview } from "../checklist-overview";
 import type { ChecklistApiContext } from "../types";
 import { useEvidenceSources } from "./ChecklistEvidencePhotos";
+import { ChecklistRunPrintAction } from "./ChecklistRunPrintAction";
 
 export const checklistRunViewPath = (runId: string) => `/operations/checklists/vistoria/${encodeURIComponent(runId)}`;
 
@@ -121,6 +122,7 @@ export function ChecklistRunDetail({
             Ver OS
           </Button>
         ) : null}
+        {data.canPrint && canReadRun ? <ChecklistRunPrintAction context={context} runId={data.runId} size="sm" /> : null}
       </div>
     </div>
   );
