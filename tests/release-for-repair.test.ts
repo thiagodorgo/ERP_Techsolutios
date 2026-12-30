@@ -24,12 +24,21 @@ import {
 } from "../src/modules/release/release.service.js";
 import { setMemoryReleaseCarrierVehiclesForTests } from "../src/modules/release/release.repository.js";
 import type { ReleaseActorContext } from "../src/modules/release/release.types.js";
+import { parseRepairDeadline } from "../src/modules/release/release.validators.js";
 import { getMemoryTariffRepositoryForTests, resetTariffRuntimeForTests } from "../src/modules/tariffs/tariff.service.js";
 import type { TariffResolver } from "../src/modules/tariffs/tariff-resolution.js";
 import type { Tariff } from "../src/modules/tariffs/tariff.types.js";
 import { getMemoryYardRepositoryForTests } from "../src/modules/yard/yard.service.js";
 import type { DailyCap, DailyModel, ProfileScope } from "../src/modules/jurisdiction/jurisdiction.types.js";
 import { attachReleaseDocument } from "./helpers/release-approval-document.js";
+
+test("prazo de reapresentação aceita até o fim do 60º dia no fuso do pátio", () => {
+  const now = new Date("2026-12-30T13:00:00Z");
+  assert.equal(parseRepairDeadline("2027-02-28", now, "America/Manaus").toISOString(), "2027-03-01T03:59:59.999Z");
+  assert.equal(parseRepairDeadline("2027-03-01T03:59:59Z", now, "America/Manaus").toISOString(), "2027-03-01T03:59:59.000Z");
+  assert.throws(() => parseRepairDeadline("2027-03-01", now, "America/Manaus"), { statusCode: 422 });
+  assert.throws(() => parseRepairDeadline("2027-02-30", now, "America/Manaus"), { statusCode: 400 });
+});
 
 // B-LEG-M03-04a: o ato de quitação passou a exigir corpo completo (conta + meio + valor + client_action_id).
 // Helper de reparo: quita INTEGRALMENTE o devido do processo com conta caixa criada na hora (memória).

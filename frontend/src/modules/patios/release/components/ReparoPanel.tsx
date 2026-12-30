@@ -67,7 +67,7 @@ export function ReparoPanel({
               <input id="release-repair-deadline" className="ui-input" type="date" value={deadline} onChange={(event) => setDeadline(event.target.value)} />
             </label>
             <div style={{ display: "flex", justifyContent: "flex-end" }}>
-              <Button type="button" onClick={() => onPrepare({ repairDeadline: toDeadlineIso(deadline) })} disabled={busy || Boolean(blockedReason) || !deadline} aria-label="Preparar saída para reparo">
+              <Button type="button" onClick={() => onPrepare({ repairDeadline: deadline })} disabled={busy || Boolean(blockedReason) || !deadline} aria-label="Preparar saída para reparo">
                 <Hammer size={15} aria-hidden /> {busy ? "Preparando…" : "Preparar saída para reparo"}
               </Button>
             </div>
@@ -112,15 +112,6 @@ export function ReparoPanel({
       ) : null}
     </Card>
   );
-}
-
-// Prazo digitado (YYYY-MM-DD) → ISO no fim do dia selecionado (evita "no passado" por meia-noite; o backend
-// re-valida ≤60d / não-passado e é a autoridade).
-function toDeadlineIso(date: string): string | undefined {
-  if (!date) return undefined;
-  const parsed = new Date(`${date}T23:59:59`);
-  if (Number.isNaN(parsed.getTime())) return undefined;
-  return parsed.toISOString();
 }
 
 export default ReparoPanel;

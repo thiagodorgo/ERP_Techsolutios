@@ -1,3 +1,5 @@
+import { localDateStr } from "../../utils/local-calendar.js";
+import { endOfLocalDay } from "../charging/charge.accrual.js";
 import { parsePlate } from "../provider-vehicles/provider-vehicle.validators.js";
 import { INVOICE_RECIPIENT_ROLES, RECIPIENT_RELATIONSHIPS, TRANSPORT_MODES, ReleaseError, type InvoiceRecipientRole, type RecipientContactFields, type RecipientRelationship, type TransportMode } from "./release.types.js";
 
@@ -207,18 +209,21 @@ export function parseAuthorityReference(value: unknown): string | undefined {
 }
 
 // Ω5P PR-10b (CTB art. 271 §2º / Res. 1025 art. 23 §1º) — prazo para o veículo reapresentar-se após a saída p/
-// reparo. LIMITE LEGAL = 60 dias a partir de agora. Ausente/malformado → 400; > 60d → 422. O perfil não tem campo
+// reparo. Limite: fim do 60º dia civil contado no fuso do pátio. Ausente/malformado → 400; além do limite → 422. O perfil não tem campo
 // de override (exigiria migração — fora desta fatia). O reason é ÚNICO (repair_deadline_invalid), diferenciado
 // pelo statusCode (400 vs 422); o guard re-checa a presença como 409 defensivo.
 export const REPAIR_REPRESENTATION_MAX_DAYS = 60;
 const MS_PER_DAY = 86_400_000;
 
-export function parseRepairDeadline(value: unknown, now: Date = new Date()): Date {
+export function parseRepairDeadline(value: unknown, now: Date = new Date(), timezone = "America/Sao_Paulo"): Date {
   if (value === undefined || value === null || value === "") {
     throw new ReleaseError(400, "RELEASE_INVALID", "repair_deadline_invalid", "A repair deadline is required to release the vehicle for repair.");
   }
   const raw = typeof value === "string" ? value.trim() : value;
-  const parsed = raw instanceof Date ? raw : new Date(raw as string);
+  let parsed = raw instanceof Date ? raw : new Date(raw as string);
+  if (typeof raw === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw) && !Number.isNaN(parsed.getTime())) {
+    parsed = parsed.toISOString().slice(0, 10) === raw ? endOfLocalDay(raw, timezone) : new Date(Number.NaN);
+  }
   if (Number.isNaN(parsed.getTime())) {
     throw new ReleaseError(400, "RELEASE_INVALID", "repair_deadline_invalid", "repair_deadline must be a valid ISO date.");
   }
@@ -227,8 +232,9 @@ export function parseRepairDeadline(value: unknown, now: Date = new Date()): Dat
   if (parsed.getTime() <= now.getTime()) {
     throw new ReleaseError(400, "RELEASE_INVALID", "repair_deadline_invalid", "repair_deadline must be a future date.");
   }
-  const maxDeadline = now.getTime() + REPAIR_REPRESENTATION_MAX_DAYS * MS_PER_DAY;
-  if (parsed.getTime() > maxDeadline) {
+  const today = new Date(`${localDateStr(now, timezone)}T00:00:00Z`);
+  const lastDay = new Date(today.getTime() + REPAIR_REPRESENTATION_MAX_DAYS * MS_PER_DAY).toISOString().slice(0, 10);
+  if (localDateStr(parsed, timezone) > lastDay) {
     throw new ReleaseError(422, "RELEASE_INVALID", "repair_deadline_invalid", `repair_deadline must be within ${REPAIR_REPRESENTATION_MAX_DAYS} days (art. 23 §1º).`);
   }
   return parsed;

@@ -961,7 +961,8 @@ export class ReleaseService {
         throw new ReleaseError(409, "RELEASE_TRANSITION_INVALID", "invalid_transition", `Cannot start a repair release from status ${process.status}.`);
       }
       await this.repository.assertNoActiveAuctionLot(actor.tenantId, normalizedId);
-      const repairDeadline = parseRepairDeadline(body.repair_deadline ?? body.repairDeadline);
+      const timezone = await this.resolveProcessTimezone(actor.tenantId, process.yardId);
+      const repairDeadline = parseRepairDeadline(body.repair_deadline ?? body.repairDeadline, new Date(), timezone);
       const transport = parseTransport(body);
       const explicit = parseRecipientContacts(body);
       const releaseDateInformed = await this.resolveReleaseDateInformed(actor.tenantId, process.yardId, body);
