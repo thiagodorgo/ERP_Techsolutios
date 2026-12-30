@@ -14,6 +14,8 @@ export type ReturnEntry = {
   readonly createdByName: string | null;
   readonly createdAt: string | null;
   readonly isMine: boolean;
+  /** Lançamento próprio em pátio sem outra pessoa habilitada: pode conferir sozinho, com motivo. */
+  readonly canConfirmAlone: boolean;
   readonly reviewedByName: string | null;
   readonly reviewedAt: string | null;
   readonly reviewReason: string | null;
@@ -71,7 +73,7 @@ function adaptEntry(value: unknown): ReturnEntry | null {
   return {
     id: required(raw.id), status, saleAmount: text(raw.sale_amount), winnerName: text(raw.winner_name),
     winnerDocumentType: text(raw.winner_document_type), winnerDocument: text(raw.winner_document),
-    createdByName: text(raw.created_by_name), createdAt: text(raw.created_at), isMine: raw.is_mine === true,
+    createdByName: text(raw.created_by_name), createdAt: text(raw.created_at), isMine: raw.is_mine === true, canConfirmAlone: raw.can_confirm_alone === true,
     reviewedByName: text(raw.reviewed_by_name), reviewedAt: text(raw.reviewed_at), reviewReason: text(raw.review_reason),
   };
 }
@@ -119,6 +121,7 @@ export function returnErrorMessage(reason: string | null, status: number | null)
     case "winner_document_invalid": return "O número do documento do arrematante não é válido.";
     case "reason_invalid": return "Escreva o motivo, com até 500 letras.";
     case "self_review_forbidden": return "Quem lançou o valor não pode conferir. Peça a outra pessoa.";
+    case "sole_reason_required": return "Escreva o motivo para conferir sozinho.";
     case "return_review_requires_money": return "O seu perfil não vê os valores do leilão, por isso não confere o retorno.";
     case "return_entry_pending": return "Outra pessoa já lançou um valor para este lote. A lista foi atualizada.";
     case "return_entry_already_decided": return "Este lançamento já foi decidido por outra pessoa. A lista foi atualizada.";
@@ -141,5 +144,5 @@ export function returnErrorMessage(reason: string | null, status: number | null)
 
 /** Recusas que a pessoa corrige na própria janela; nas demais a janela fecha, a lista é relida e o aviso fica na tela. */
 export function isReturnFormRefusal(reason: string | null): boolean {
-  return ["sale_below_min_bid", "invalid_sale_amount", "winner_incomplete", "winner_document_type_invalid", "winner_document_invalid", "reason_invalid"].includes(reason ?? "");
+  return ["sale_below_min_bid", "sole_reason_required", "invalid_sale_amount", "winner_incomplete", "winner_document_type_invalid", "winner_document_invalid", "reason_invalid"].includes(reason ?? "");
 }

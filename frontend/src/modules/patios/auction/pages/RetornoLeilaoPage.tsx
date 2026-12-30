@@ -127,7 +127,7 @@ export function RetornoLeilaoPage({ eventId }: { readonly eventId: string }) {
         <ConferirValorModal
           key={action.item.itemId}
           item={action.item} busy={busy} error={error} onClose={() => { if (!busy) setAction(null); }}
-          onSubmit={() => void run(() => confirmReturn(context, eventId, action.item.entry!.id), { tone: "info", title: "Venda gravada", message: `Lote ${action.item.lotNumber ?? "sem número"} conferido.` })}
+          onSubmit={(soleReason) => void run(() => confirmReturn(context, eventId, action.item.entry!.id, soleReason), { tone: "info", title: "Venda gravada", message: `Lote ${action.item.lotNumber ?? "sem número"} conferido.` })}
         />
       ) : null}
       {action?.kind === "devolver" ? (
@@ -177,7 +177,7 @@ function Corpo({ status, data, situation, openId, onOpen, onGo, onAction, onRetr
         ) : situation ? (
           <StatePanel tone="empty" embedded title="Nenhum lote nesta situação" detail="Tire o filtro para ver todos os lotes enviados." />
         ) : (
-          <StatePanel tone="empty" embedded title="Nenhum lote enviado neste leilão" detail="Aqui aparecem os lotes que já saíram para o leiloeiro. O envio é feito no detalhe do leilão." />
+          <StatePanel tone="empty" embedded title="Nenhum lote enviado neste leilão" detail="Aqui aparecem os lotes que já saíram para o leiloeiro. O envio, ou a marca de enviado por fora, é feito no detalhe do leilão." />
         )}
       </>
     );
@@ -214,7 +214,8 @@ function Detalhe({ item, data, onAction }: { readonly item: ReturnItem; readonly
   const pending = item.situation === "to_review" && entry?.status === "PENDING";
   const open = data.held && !data.event.cancelled;
   const canLaunch = item.situation === "awaiting" && data.canLaunch && open;
-  const canReview = pending && data.canReview && !entry.isMine && open;
+  const alone = pending && entry.isMine && entry.canConfirmAlone;
+  const canReview = pending && data.canReview && (!entry.isMine || alone) && open;
   const canWithdraw = pending && data.canLaunch && entry.isMine;
   const returned = entry?.status === "RETURNED";
   return (
@@ -236,9 +237,10 @@ function Detalhe({ item, data, onAction }: { readonly item: ReturnItem; readonly
       <div className="pat-ab-detail-actions">
         {canLaunch ? <button type="button" className="pat-btn pat-btn--primary" onClick={() => onAction("lancar", item)}><CircleDollarSign size={14} aria-hidden="true" /> Lançar valor</button> : null}
         {canReview ? <button type="button" className="pat-btn pat-btn--primary" onClick={() => onAction("conferir", item)}><CheckCheck size={14} aria-hidden="true" /> Conferir</button> : null}
-        {canReview || canWithdraw ? <button type="button" className="pat-btn" onClick={() => onAction("devolver", item)}><Undo2 size={14} aria-hidden="true" /> {canWithdraw ? "Retirar lançamento" : "Devolver"}</button> : null}
+        {(canReview && !alone) || canWithdraw ? <button type="button" className="pat-btn" onClick={() => onAction("devolver", item)}><Undo2 size={14} aria-hidden="true" /> {canWithdraw ? "Retirar lançamento" : "Devolver"}</button> : null}
         <Link className="pat-btn" to={`/patios/processos/${encodeURIComponent(item.processId)}`}>Abrir o processo</Link>
-        {pending && entry.isMine ? <span className="acao-dica">Você lançou este valor. Outra pessoa precisa conferir.</span> : null}
+        {pending && entry.isMine && !alone ? <span className="acao-dica">Você lançou este valor. Outra pessoa precisa conferir.</span> : null}
+        {alone ? <span className="acao-dica">Não há outra pessoa habilitada neste pátio. Você pode conferir, escrevendo o motivo.</span> : null}
         {pending && !entry.isMine && !data.canReview ? <span className="acao-dica">A conferência fica com quem lança o retorno e vê os valores do leilão.</span> : null}
       </div>
     </div>

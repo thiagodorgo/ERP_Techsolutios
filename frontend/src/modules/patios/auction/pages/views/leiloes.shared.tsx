@@ -20,6 +20,7 @@ import {
 } from "../../auction.adapter";
 import type { AuctionClassification, AuctionEventListItem, AuctionFunnelProcessRow, AuctionLotRow, AuctionReleasedRow } from "../../auction.types";
 import { EventLotActions, type EventLotAccess } from "../../components/EventLotActions";
+import { EnviadoPorFora } from "../../components/EnviadoPorFora";
 import { RetiradosPanel } from "../../components/RetiradosPanel";
 import { EnvioLeiloeiro } from "./EnvioLeiloeiro";
 import type { LeiloesTab, LeiloesViewModel } from "./leiloes.view-model";
@@ -482,6 +483,7 @@ function EventLotTable({ eventId, access, detail, lotCount, onMore, onRetry }: E
                   <Field label="Alertas">{lot.restrictionAlerts.join(" · ") || "Nada registrado"}</Field>
                 </div>
               </div>
+              {access && !lot.withdrawnAt ? <EnviadoPorFora context={access.context} eventId={eventId} lotId={lot.id} /> : null}
               {canAct && access && !lot.withdrawnAt ? (
                 <EventLotActions eventId={eventId} lot={lot} access={access} onDone={(message) => { setOpenLotId(null); setDone(message); }} />
               ) : null}
