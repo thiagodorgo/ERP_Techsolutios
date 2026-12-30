@@ -510,8 +510,9 @@ export class ImpoundPaymentService {
       const amounts = await scope.readPublicAmounts?.(intent.id, method);
       if (!amounts) throw ledgerUnavailable("ledger_inputs_unset");
       const payable = intent.status === "pending" && intent.expiresAt > this.clock();
+      const status: ImpoundPaymentIntent["status"] = intent.status === "pending" && !payable ? "expired" : intent.status;
       return {
-        ...amounts, method, status: intent.status, expiresAt: intent.expiresAt.toISOString(),
+        ...amounts, method, status, expiresAt: intent.expiresAt.toISOString(),
         ...(payable && method === "pix" && intent.pixCopyPaste ? { pixCopyPaste: intent.pixCopyPaste } : {}),
         checkoutAvailable: payable && method === "credit_card" && Boolean(intent.payUrl),
       };

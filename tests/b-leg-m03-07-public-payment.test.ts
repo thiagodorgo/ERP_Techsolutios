@@ -13,7 +13,7 @@ function fixture(tariffSource: { paymentMethod: unknown } = { paymentMethod: "pi
   const processId = randomUUID();
   const yardId = randomUUID();
   const payer = { id: randomUUID(), name: "Pagador de teste", document: "11144477735" };
-  const now = new Date("2026-12-28T15:00:00Z");
+  let now = new Date("2026-12-28T15:00:00Z");
   let currentPayer: typeof payer | undefined = payer;
   let dueCents = 10_000;
   const repository = new InMemoryImpoundPaymentRepository({
@@ -49,6 +49,7 @@ function fixture(tariffSource: { paymentMethod: unknown } = { paymentMethod: "pi
   return { service, repository, payer, session: { tenantId, processId },
     changePayer: (next: typeof payer | undefined) => { currentPayer = next; },
     changeDue: (next: number) => { dueCents = next; },
+    moveClock: (next: Date) => { now = next; },
   };
 }
 
@@ -161,6 +162,30 @@ test("T-F4 · a leitura pública só entrega Pix válido da intenção vigente",
   assert.equal("payUrl" in view, false);
 });
 
+test("T-R1-F2: a validade da intenção pública termina no vencimento sem mudar o livro", async () => {
+  for (const method of ["pix", "credit_card"] as const) {
+    const { service, repository, session, moveClock } = fixture({ paymentMethod: method });
+    const intent = await service.createOrReplayPublic(session, { method, clientActionId: randomUUID() });
+    const payableIntent = {
+      ...intent,
+      ...(method === "pix" ? { pixCopyPaste: "pix-fixture" } : { payUrl: "https://checkout.stripe.com/test" }),
+    };
+    repository.seedIntentForTests(payableIntent);
+    assert.equal((await service.readPublicPayment(session)).status, "pending");
+
+    const ledgerBeforeExpiry = structuredClone(repository.outboxForTests());
+    const refsBeforeExpiry = structuredClone(repository.allRefsForTests());
+    moveClock(intent.expiresAt);
+    assert.deepEqual(await service.readPublicPayment(session), {
+      method, status: "expired", expiresAt: intent.expiresAt.toISOString(),
+      yardAmountCents: 10_000, platformFeeCents: 0, providerFeeCents: 100,
+      totalPayableCents: 10_100, currency: "BRL", checkoutAvailable: false,
+    });
+    assert.deepEqual(repository.allIntentsForTests(), [payableIntent]);
+    assert.deepEqual(repository.outboxForTests(), ledgerBeforeExpiry);
+    assert.deepEqual(repository.allRefsForTests(), refsBeforeExpiry);
+  }
+});
 test("CA-4: portal status reads the frozen ledger after the current debt changes", async () => {
   const { service, repository, session, changeDue, changePayer } = fixture();
   await service.createOrReplayPublic(session, { clientActionId: randomUUID(), method: "pix" });
