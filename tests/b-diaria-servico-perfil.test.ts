@@ -447,9 +447,15 @@ async function overDiscountedDailyFixture() {
   assert.equal((await f.charging.accrueProcess(f.who.tenantId, f.flow.processId, settlementNow)).accrued, 3);
   const daily = (await f.lines()).find((line) => line.kind === "DAILY");
   assert.ok(daily);
-  await f.charging.createManual(f.who, f.flow.processId, {
+  const discount = {
     kind: "ADJUSTMENT", unit_amount: "50.00", total_amount: "-50.00",
     adjustment_of_charge_id: daily.id, description: "Desconto autorizado",
+  };
+  await assert.rejects(f.charging.createManual(f.who, f.flow.processId, discount), rejected(422, "charge_discount_exceeds_net"));
+  // Livro antigo: o desconto acima da diária foi gravado antes de existir o limite.
+  (f.ledger as unknown as { charges: (typeof daily)[] }).charges.push({
+    ...daily, id: randomUUID(), kind: "ADJUSTMENT", periodSeq: undefined, adjustmentOfChargeId: daily.id,
+    unitAmount: "50.00", totalAmount: "-50.00", description: "Desconto antigo",
   });
   return f;
 }
@@ -460,7 +466,8 @@ for (const origin of ["balcão", "on-line"] as const) {
     const amounts = async () => (await f.lines()).map((line) => [line.id, line.totalAmount]);
     const before = await amounts();
     const preview = await f.charging.getSettlementPreview(f.who, f.flow.processId, settlementNow);
-    assert.equal(preview.amount, "283.00");
+    // Remoção 210,00 + duas diárias de 41,00: os 9,00 que sobram do desconto não abatem os outros encargos.
+    assert.equal(preview.amount, "292.00");
     const paid = origin === "balcão" ? await f.pay(settlementNow, preview.amount) : await applyOnline(f, preview.amount);
     assert.equal(paid.kind, "settlement");
     assert.equal(paid.receipt.amount, preview.amount);
