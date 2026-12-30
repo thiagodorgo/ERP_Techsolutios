@@ -45,10 +45,11 @@ const partnerColumns: readonly DenseColumn<PartnerCredential>[] = [
   { key: "status", header: "Situação", width: "20%", render: (item) => <PartnerStatus status={item.status} /> },
 ];
 
-export function PartnerCredentialsCard({ context, active, tabs, onDenied }: {
+export function PartnerCredentialsCard({ context, active, tabs, onReady, onDenied }: {
   readonly context: AuthorityCredentialApiContext;
   readonly active: boolean;
   readonly tabs: ReactNode;
+  readonly onReady: () => void;
   readonly onDenied: () => void;
 }) {
   const [state, setState] = useState<ListState>({ kind: "loading" });
@@ -62,7 +63,11 @@ export function PartnerCredentialsCard({ context, active, tabs, onDenied }: {
   useEffect(() => {
     const controller = new AbortController();
     void listPartnerCredentials(context, controller.signal).then(
-      (items) => { if (!controller.signal.aborted) setState({ kind: "ready", items }); },
+      (items) => {
+        if (controller.signal.aborted) return;
+        setState({ kind: "ready", items });
+        onReady();
+      },
       (error: unknown) => {
         if (controller.signal.aborted) return;
         if (isDenied(error)) {
@@ -72,7 +77,7 @@ export function PartnerCredentialsCard({ context, active, tabs, onDenied }: {
       },
     );
     return () => controller.abort();
-  }, [context, attempt, onDenied]);
+  }, [context, attempt, onReady, onDenied]);
 
   function open(next: Dialog | null) {
     setDialog(next);
@@ -126,6 +131,7 @@ export function PartnerCredentialsCard({ context, active, tabs, onDenied }: {
   }
 
   function refresh() {
+    onDenied();
     open(null);
     setState({ kind: "loading" });
     setAttempt((current) => current + 1);

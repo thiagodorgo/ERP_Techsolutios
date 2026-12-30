@@ -61,6 +61,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (path === partnerPath || path === partnerPath + "/partner-demo/revoke") {
     if (init?.method !== "POST") {
       partnerReads++;
+      if (partnerAccess === 0) return new Promise<Response>(() => undefined);
       return reply(partnerAccess, { data: partnerRows });
     }
     const input = JSON.parse(String(init.body)) as Json;
@@ -229,4 +230,18 @@ test("T-06E-04: gestor e administrador com alcance recusado não recebem ações
       await unmount();
     }
   }
+});
+
+test("T-06E-04: Parceiros só aparece após confirmação do alcance", async () => {
+  const visible = [];
+  for (const partnerAccess of [0, 403, 500, 200]) {
+    const unmount = await mount({ backendRole: "tenant_admin", partnerAccess });
+    try {
+      assert.equal(partnerReads, 1);
+      visible.push(all(named("Parceiros")).length);
+    } finally {
+      await unmount();
+    }
+  }
+  assert.deepEqual(visible, [0, 0, 0, 1]);
 });

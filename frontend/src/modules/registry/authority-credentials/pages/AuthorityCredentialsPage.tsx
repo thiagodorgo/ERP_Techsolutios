@@ -50,14 +50,15 @@ function AuthorityCredentialsView() {
   const [filter, setFilter] = useState<Filter | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [tab, setTab] = useState<"authority" | "partners">("authority");
-  const [partnerDenied, setPartnerDenied] = useState(false);
+  const [confirmedContext, setConfirmedContext] = useState<typeof context | null>(null);
+  const showPartners = useCallback(() => setConfirmedContext(context), [context]);
   const hidePartners = useCallback(() => {
-    setPartnerDenied(true);
+    setConfirmedContext(null);
     setTab("authority");
   }, []);
   const canManagePartners = Boolean(context.tenantId && session?.tenant?.id === context.tenantId && session.user.backendRoles?.includes("tenant_admin"));
-  const partnersActive = canManagePartners && !partnerDenied && tab === "partners";
-  const tabs = canManagePartners && !partnerDenied ? (
+  const partnersActive = canManagePartners && confirmedContext === context && tab === "partners";
+  const tabs = canManagePartners && confirmedContext === context ? (
     <div className="pat-os-tabs" role="tablist" aria-label="Tipo de credencial">
       <button type="button" className={partnersActive ? "pat-os-tab" : "pat-os-tab pat-os-tab--active"} role="tab" aria-selected={!partnersActive} onClick={() => setTab("authority")}>Autoridades</button>
       <button type="button" className={partnersActive ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"} role="tab" aria-selected={partnersActive} onClick={() => setTab("partners")}>Parceiros</button>
@@ -165,7 +166,7 @@ function AuthorityCredentialsView() {
     <section className="page-stack work-orders-page credentials-page">
       {partnersActive ? null : authorityContent}
       {canManagePartners ? (
-        <PartnerCredentialsCard key={session?.user.id} context={context} active={partnersActive} tabs={tabs} onDenied={hidePartners} />
+        <PartnerCredentialsCard key={session?.user.id} context={context} active={partnersActive} tabs={tabs} onReady={showPartners} onDenied={hidePartners} />
       ) : null}
     </section>
   );
