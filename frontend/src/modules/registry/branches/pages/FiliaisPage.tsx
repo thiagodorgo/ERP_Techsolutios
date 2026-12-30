@@ -81,8 +81,9 @@ const sectionTitleStyle = { marginBottom: 6 } as const;
 
 // Trocar de organização (ou de filial) remonta a página: filtro, detalhe e janela da anterior não aparecem na nova.
 export function FiliaisPage() {
+  const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  return <FiliaisContent key={`${activeContext?.tenantId ?? ""}:${activeContext?.branchId ?? ""}`} />;
+  return <FiliaisContent key={`${session?.user.id ?? ""}:${activeContext?.tenantId ?? ""}:${activeContext?.branchId ?? ""}`} />;
 }
 
 function FiliaisContent() {
@@ -126,12 +127,9 @@ function FiliaisContent() {
   const [ufFilter, setUfFilter] = useState<string | null>(null);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
 
-  // O servidor recusou a leitura: nada do que estava na tela fica, nem reabre sozinho se o acesso voltar.
+  // Na recusa, o detalhe da lista fecha. A janela continua montada para mostrar só o rascunho.
   useEffect(() => {
-    if (!refused) return;
-    setExpandedKey(null);
-    setModalOpen(false);
-    setEditing(null);
+    if (refused) setExpandedKey(null);
   }, [refused]);
 
   // Sem dado (erro ou primeira carga) o cartão mostra "—", nunca um zero fingido.
@@ -427,11 +425,33 @@ function FiliaisContent() {
     />
   );
 
+  // A chave mantém a janela montada quando a leitura é recusada: o que a pessoa digitou não some.
+  const formModal = modalOpen ? (
+    <BranchFormModal
+      key={editing?.id ?? "new"}
+      branch={editing}
+      accessRefused={!canRead || !(editing ? canUpdate : canCreate)}
+      context={context}
+      initialKind={kindView === "SETOR" ? "SETOR" : "FILIAL"}
+      parentOptions={activeFiliais}
+      parentName={editing ? parentName(editing) : undefined}
+      onClose={closeModal}
+      onSaved={() => {
+        closeModal();
+        void refresh();
+      }}
+      onLogoChanged={() => {
+        void refresh();
+      }}
+    />
+  ) : null;
+
   if (!canRead) {
     return (
       <section className="page-stack work-orders-page">
         {header}
         <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode ver os dados das filiais. Quem cuida é a administração da organização." />
+        {formModal}
       </section>
     );
   }
@@ -648,24 +668,7 @@ function FiliaisContent() {
         ) : null}
       </Card>
 
-      {modalOpen ? (
-        <BranchFormModal
-          key={editing?.id ?? "new"}
-          branch={editing}
-          context={context}
-          initialKind={kindView === "SETOR" ? "SETOR" : "FILIAL"}
-          parentOptions={activeFiliais}
-          parentName={editing ? parentName(editing) : undefined}
-          onClose={closeModal}
-          onSaved={() => {
-            closeModal();
-            void refresh();
-          }}
-          onLogoChanged={() => {
-            void refresh();
-          }}
-        />
-      ) : null}
+      {formModal}
     </section>
   );
 }

@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { CepAddressFields } from "../../../../components/patterns";
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
+import { RefusedFormDraft } from "../../RefusedFormDraft";
 import { SECTOR_PARENT_MESSAGE, TERM_TEMPLATE_OPTIONS, TERM_TEMPLATE_REFUSED_MESSAGE, getBranchKindLabel, branchMissingFields, isBranchActive, maskCnpjInput, validateBranch } from "../branches.adapter";
 import { createBranch, removeBranchLogo, updateBranch, uploadBranchLogo } from "../branches.service";
 import type { BranchCreatePayload, BranchField, BranchItem, BranchKind, BranchesApiContext, TermTemplate } from "../branches.types";
@@ -69,6 +70,7 @@ function logoErrorMessage(error: unknown): string {
 
 export function BranchFormModal({
   branch,
+  accessRefused = false,
   context,
   onClose,
   onSaved,
@@ -78,6 +80,8 @@ export function BranchFormModal({
   parentName,
 }: {
   readonly branch: BranchItem | null;
+  /** A leitura foi recusada com a janela aberta: só o que a pessoa digitou fica à vista, sem gravar. */
+  readonly accessRefused?: boolean;
   /** F3 — tipo já escolhido ao abrir a criação (a página em Setores abre em Setor). */
   readonly initialKind?: BranchKind;
   /** F3 — filiais ATIVAS que podem ser a mãe do setor. */
@@ -210,6 +214,7 @@ export function BranchFormModal({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (accessRefused || saving) return;
     setServerError(null);
 
     const payload = buildPayload();
@@ -255,6 +260,37 @@ export function BranchFormModal({
     } finally {
       setSaving(false);
     }
+  }
+
+  if (accessRefused) {
+    const typed: readonly (readonly [string, string, string | null | undefined])[] = [
+      ["Nome", name, branch?.name],
+      ["Código", code, branch?.code],
+      ["CNPJ", cnpj, maskCnpjInput(branch?.cnpj ?? "")],
+      ["Nome fantasia", tradeName, branch?.tradeName],
+      ["Inscrição estadual", stateRegistration, branch?.stateRegistration],
+      ["Telefone", phone, branch?.phone],
+      ["E-mail da empresa", companyEmail, branch?.companyEmail],
+      ["CEP", postalCode, branch?.postalCode],
+      ["Rua", street, branch?.street],
+      ["Número", number, branch?.number],
+      ["Complemento", complement, branch?.complement],
+      ["Bairro", district, branch?.district],
+      ["Cidade", city, branch?.city],
+      ["UF", state, branch?.state],
+      ["Contato", contactName, branch?.contactName],
+      ["E-mail do contato", contactEmail, branch?.contactEmail],
+      ["Telefone do contato", contactPhone, branch?.contactPhone],
+      ["Contador", accountantName, branch?.accountantName],
+      ["E-mail do contador", accountantEmail, branch?.accountantEmail],
+      ["Telefone do contador", accountantPhone, branch?.accountantPhone],
+    ];
+    const termLabel = TERM_TEMPLATE_OPTIONS.find((option) => option.value === termTemplate)?.label ?? "";
+    return <RefusedFormDraft onClose={onClose} fields={[
+      ...typed.map(([label, value, original], index) => ({ id: index === 0 ? FIELD_ID.name : `branch-draft-${index}`, label, value, changed: value !== (original ?? "") })),
+      { id: "branch-draft-term", label: "Modelo do termo de liberação", value: termLabel, changed: termTemplate !== (branch ? branch.termTemplate ?? "" : "DEFAULT") },
+      { id: "branch-draft-status", label: "Situação", value: isSector ? (isActive ? "Ativo" : "Inativo") : isActive ? "Ativa" : "Inativa", changed: isActive !== isBranchActive(branch?.status ?? "active") },
+    ]} />;
   }
 
   return (

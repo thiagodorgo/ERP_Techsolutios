@@ -46,6 +46,16 @@ const cases = [
     oldValue: "Observações cadastradas",
     save: "Salvar alterações",
   },
+  {
+    path: "/cadastros/filiais",
+    endpoint: "/branches",
+    item: { id: "filial-1", name: "Filial de atendimento", code: "FIL-01", kind: "FILIAL", status: "active", trade_name: "Nome cadastrado", tradeName: "Nome cadastrado", createdAt: "2026-12-05T12:00:00Z" },
+    permissions: ["branches:read", "branches:update"],
+    edit: /Editar/,
+    input: "#branch-field-name",
+    oldValue: "Nome cadastrado",
+    save: "Salvar alterações",
+  },
 ];
 
 try {
@@ -134,7 +144,7 @@ async function exercise(page, origin, scenario) {
   assert.equal(await name.evaluate((field) => field.readOnly), true, "O rascunho ficou editável depois da recusa");
   assert.equal(await dialog.locator("input, textarea").evaluateAll((fields, old) => fields.some((field) => field.value === old), scenario.oldValue), false);
   assert.equal(writes.length, 0);
-  if (scenario.endpoint === "/teams") return;
+  if (["/teams", "/branches"].includes(scenario.endpoint)) return;
 
   // A leitura volta com o mesmo usuário e o mesmo contexto. Só a digitação deve seguir no PATCH.
   refused = false;
@@ -167,7 +177,7 @@ async function seed(page, permissions, origin) {
 function navigation(permissions) {
   return {
     data: [
-      ["/cadastros/equipes", "Equipes"], ["/cadastros/tipos-veiculo", "Tipos de Veículo"], ["/cadastros/financeiras", "Financeiras"],
+      ["/cadastros/equipes", "Equipes"], ["/cadastros/filiais", "Filiais"], ["/cadastros/tipos-veiculo", "Tipos de Veículo"], ["/cadastros/financeiras", "Financeiras"],
       ["/finance", "Financeiro"], ["/patios/processos", "Processos"],
     ].map(([path, label], order) => ({ path, label, id: `opcao-${order}`, order, icon: "list", group: "tenant", status: "active", requiredPermissions: [] })),
     metadata: {
@@ -236,7 +246,9 @@ function exampleRecords({ endpoint, item }) {
     ? ["Utilitário de carga", "Moto de serviço", "Caminhão leve", "Veículo de apoio"]
     : endpoint === "/financial-institutions"
       ? ["Crédito Horizonte", "Cooperativa Serra", "Banco Central de Exemplo", "União Financeira"]
-      : ["Equipe volante", "Plantão da manhã", "Recepção", "Conferência de documentos"];
+      : endpoint === "/branches"
+        ? ["Filial Norte", "Filial Sul", "Filial Leste", "Filial Oeste"]
+        : ["Equipe volante", "Plantão da manhã", "Recepção", "Conferência de documentos"];
   return names.map((name, index) => ({
     ...item, id: item.id + "-" + index, name, isActive: index !== 2,
     ...(endpoint === "/vehicle-types" ? { category: ["TRUCK", "MOTORCYCLE", "TRUCK", "CAR"][index] } : {}),
