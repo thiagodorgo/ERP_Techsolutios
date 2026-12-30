@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
+import type { JurisdictionProfile } from "@prisma/client";
 import test from "node:test";
 import express from "express";
 
@@ -125,6 +126,22 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
     };
     const row = (id: string) => admin.attachment.findUniqueOrThrow({ where: { id } });
 
+    const seedCustodyProcess = (profile: JurisdictionProfile, yardId: string, enteredAt: Date) =>
+      admin.impoundProcess.create({
+        data: {
+          tenant_id: tenant.id, profile_id: profile.id, yard_id: yardId, origin_authority: "Autoridade",
+          vehicle_unidentified: true, unidentified_reason: "Teste", status: "ACTIVE_CUSTODY", entered_at: enteredAt,
+          regime_scope: profile.scope,
+          regime_owner_notif_days: profile.owner_notif_days,
+          regime_notice_edict_day: profile.notice_edict_day,
+          regime_auction_eligible_day: profile.auction_eligible_day,
+          regime_auction_edict_business_days: profile.auction_edict_business_days,
+          regime_daily_model: profile.daily_model,
+          regime_daily_cap: profile.daily_cap,
+          regime_release_requirements: [],
+        },
+      });
+
     await t.test("T-ANX-DB-02 falha do armazenamento depois do DELETE deixa pendência com 204 e o varredor apaga e finaliza", async () => {
       const file = await seedAttachment("maintenance_order");
       const key = file.storage_key!;
@@ -198,10 +215,7 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
       const branch = await admin.branch.create({ data: { tenant_id: tenant.id, name: "Filial", code: suffix } });
       const yard = await admin.yard.create({ data: { tenant_id: tenant.id, branch_id: branch.id, name: "Pátio", address: "Rua" } });
       const profile = await admin.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: "Convênio", scope: "PUBLIC_AGREEMENT" } });
-      const process = await admin.impoundProcess.create({
-        data: { tenant_id: tenant.id, profile_id: profile.id, yard_id: yard.id, origin_authority: "Autoridade",
-          vehicle_unidentified: true, unidentified_reason: "Teste", status: "IN_CUSTODY", entered_at: new Date() },
-      });
+      const process = await seedCustodyProcess(profile, yard.id, new Date());
       const release = await admin.impoundRelease.create({ data: { tenant_id: tenant.id, process_id: process.id } });
       const file = await seedAttachment("custody_document", process.id, {
         documentType: "crlv", expurgo_fixture: "falha_commit",
@@ -251,10 +265,7 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
       const session = await admin.financialCashSession.create({
         data: { tenant_id, yard_id: yard.id, account_id: account.id, opening_amount: 100, opened_by: user.id },
       });
-      const prepareProcess = () => admin.impoundProcess.create({
-        data: { tenant_id, profile_id: profile.id, yard_id: yard.id, origin_authority: "Órgão", vehicle_unidentified: true,
-          unidentified_reason: "Teste", status: "IN_CUSTODY", entered_at: now },
-      });
+      const prepareProcess = () => seedCustodyProcess(profile, yard.id, now);
       type Fixture = {
         file: Awaited<ReturnType<typeof seedAttachment>>;
         link: () => Promise<unknown>;

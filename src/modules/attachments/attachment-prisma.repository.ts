@@ -232,6 +232,18 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
     return result.count === 1 ? { ...current, deletedAt } : undefined;
   }
 
+  async findLiveReference(
+    tenantId: string,
+    attachmentId: string,
+    includeRequirements: boolean,
+  ): Promise<string | null> {
+    const [result] = await this.client.$queryRaw<Array<{ reason: string | null }>>`
+      SELECT attachment_live_reference(${tenantId}::uuid, ${attachmentId}::uuid, ${includeRequirements}) AS reason
+    `;
+    if (!result) return "attachment_reference_rule_missing";
+    return result.reason;
+  }
+
   async requestPurge(tenantId: string, attachmentId: string): Promise<Attachment | undefined> {
     const candidate = await this.findById(tenantId, attachmentId);
     if (!candidate || candidate.entityType === FISCAL_MANUAL_DOCUMENT_ENTITY_TYPE) return undefined;
@@ -248,7 +260,7 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
     assertAttachmentNotRetained(current);
     const projection = custodyDocumentType && custodyDocumentRequirementRule(custodyDocumentType);
     const canRecalculate = projection && projection.mode !== "none";
-    assertNoAttachmentReference(await findLiveReference(this.client, tenantId, attachmentId, !canRecalculate));
+    assertNoAttachmentReference(await this.findLiveReference(tenantId, attachmentId, !canRecalculate));
     if (projection && projection.mode !== "none") {
       const [check] = await this.client.$queryRaw<Array<{ retained: boolean }>>`
         SELECT EXISTS (
@@ -292,7 +304,7 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
         processId: current.entityId,
         documentTypes: [custodyDocumentType],
       });
-      assertNoAttachmentReference(await findLiveReference(this.client, tenantId, attachmentId, true));
+      assertNoAttachmentReference(await this.findLiveReference(tenantId, attachmentId, true));
     }
     return { ...current, purgeRequestedAt };
   }
@@ -375,7 +387,7 @@ export class RlsPrismaAttachmentRepository implements AttachmentRepository, Atta
       `;
       if (!current) return false;
 
-      const reference = await findLiveReference(tx, tenantId, attachmentId, true);
+      const reference = await new PrismaAttachmentRepository(tx).findLiveReference(tenantId, attachmentId, true);
       if (reference === "attachment_reference_rule_missing") assertNoAttachmentReference(reference);
       if (reference || attachmentHasRetentionMark(mapRecord(current))) {
         // Antes de iniciar o expurgo, devolver a disponibilidade à prova vinculada após a marca.
@@ -454,19 +466,6 @@ function mapRecord(record: {
     createdAt: record.created_at,
     deletedAt: record.deleted_at ?? undefined,
   };
-}
-
-async function findLiveReference(
-  client: Prisma.TransactionClient,
-  tenantId: string,
-  attachmentId: string,
-  includeRequirements: boolean,
-): Promise<string | null> {
-  const [result] = await client.$queryRaw<Array<{ reason: string | null }>>`
-    SELECT attachment_live_reference(${tenantId}::uuid, ${attachmentId}::uuid, ${includeRequirements}) AS reason
-  `;
-  if (!result) return "attachment_reference_rule_missing";
-  return result.reason;
 }
 
 function isPrismaError(error: unknown, code: string): boolean {
