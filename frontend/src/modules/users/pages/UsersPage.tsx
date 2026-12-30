@@ -1,3 +1,4 @@
+import { useCompactOperationalTable } from "../../../hooks/useCompactOperationalTable";
 import { AlertTriangle, Ban, CheckCircle2, ChevronDown, ChevronUp, Eye, Mail, Monitor, Pencil, Plus, RotateCcw, ScrollText, SlidersHorizontal, Truck } from "lucide-react";
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -243,6 +244,7 @@ export function UsersPage() {
 }
 
 function UsersContent({ appearance }: { readonly appearance: Appearance }) {
+  const compactTable = useCompactOperationalTable();
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can, permissions } = usePermissions();
@@ -514,7 +516,7 @@ function UsersContent({ appearance }: { readonly appearance: Appearance }) {
     appearance === "A"
       ? ["USUÁRIO", "PERFIL DE ACESSO", "SITUAÇÃO", "ÚLTIMO ACESSO"]
       : appearance === "B"
-        ? ["USUÁRIO", "PERFIL DE ACESSO", "SITUAÇÃO", "ÚLTIMO ACESSO", "SESSÕES"]
+        ? compactTable ? ["USUÁRIO", "PERFIL DE ACESSO", "SITUAÇÃO"] : ["USUÁRIO", "PERFIL DE ACESSO", "SITUAÇÃO", "ÚLTIMO ACESSO", "SESSÕES"]
         : ["USUÁRIO", "PERFIL DE ACESSO", "ÚLTIMO ACESSO", "SINAL DE ATENÇÃO", "SITUAÇÃO"];
   const colSpan = columns.length + 1;
 
@@ -561,7 +563,7 @@ function UsersContent({ appearance }: { readonly appearance: Appearance }) {
         <span className="users-ses-n" style={{ color: count === null ? "var(--tela-fio-forte)" : count ? (row.user.status === "inactive" ? "var(--tela-perigo)" : "var(--text-strong)") : "var(--tela-texto-4)" }} title={count === null ? sessionsNote : undefined}>
             {count === null ? "—" : count}
         </span>,
-      ];
+      ].slice(0, compactTable ? 3 : 5);
     }
     return [
       name,
