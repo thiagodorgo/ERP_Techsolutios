@@ -80,8 +80,12 @@ BEGIN
     IF rule.source_table = 'release_requirement_checks'::regclass AND NOT p_include_requirements THEN
       CONTINUE;
     END IF;
-    EXECUTE format('SELECT EXISTS (SELECT 1 FROM %s WHERE tenant_id = $1 AND %I = $2)',
-      rule.source_table, rule.source_column) INTO linked USING p_tenant, p_attachment;
+    -- Autorização revogada não sustenta mais a saída: o documento dela volta a poder ser apagado,
+    -- salvo se outra regra desta lista também o citar.
+    EXECUTE format('SELECT EXISTS (SELECT 1 FROM %s WHERE tenant_id = $1 AND %I = $2%s)',
+      rule.source_table, rule.source_column,
+      CASE WHEN rule.source_table = 'impound_releases'::regclass THEN ' AND status <> ''REVOKED''' ELSE '' END
+    ) INTO linked USING p_tenant, p_attachment;
     IF linked THEN
       RETURN rule.reason;
     END IF;
