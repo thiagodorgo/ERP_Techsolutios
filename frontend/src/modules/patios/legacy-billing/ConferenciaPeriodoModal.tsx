@@ -1,9 +1,9 @@
 import { Plus, Trash2 } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { DetailProp } from "../../../components/patterns";
+import { DetailProp, StatePanel } from "../../../components/patterns";
 import { Alert, Button, Checkbox, Modal, Skeleton } from "../../../components/ui";
 import { useAuth } from "../../../providers/AuthProvider";
 import { formatMoneyInput, parseMoneyInput } from "../../finance/entries/useFinanceActions";
@@ -28,7 +28,7 @@ type CatalogServices = readonly { readonly id: string; readonly name: string }[]
 type NewItem = { readonly key: number; readonly kind: "REMOVAL" | "ADDITIONAL" | null; readonly description: string; readonly amountText: string; readonly confirmed?: CatalogServices };
 type Phase = "editing" | "sending" | "checking" | "unknown" | "saved";
 type ReviewOf = { readonly processId: string; readonly review: LegacyReview };
-type Notice = { readonly tone: "info" | "warning" | "danger"; readonly title: string; readonly text: string };
+type Notice = { readonly tone: "info" | "warning" | "danger"; readonly forbidden?: boolean; readonly title: string; readonly text: string };
 
 export const NOTE_MAX = 500;
 const DESCRIPTION_MAX = 200;
@@ -86,38 +86,6 @@ export function prefillFrom(review: LegacyReview, nextKey: () => number): Prefil
   return { choice: suggested ? "nothing" : null, answer: suggested && lines.length + posted.length > 0 ? "posted" : null, lines, written: review.canPostNewItems ? lines : NO_ITEMS, posted, free };
 }
 
-const twoColumns: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(330px, 1fr))", gap: "var(--space-20)", alignItems: "start" };
-const column: CSSProperties = { display: "grid", gap: "var(--space-10)", alignContent: "start", minWidth: 0 };
-const question: CSSProperties = { border: 0, margin: 0, padding: 0, minWidth: 0, display: "grid", gap: "var(--space-8)" };
-const questionTitle: CSSProperties = { padding: 0, marginBottom: "var(--space-8)", fontSize: "var(--text-md)", fontWeight: 800, color: "var(--text-strong)" };
-const help: CSSProperties = { margin: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)", lineHeight: 1.45, fontWeight: 400 };
-const headerFacts: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "var(--space-6) var(--space-20)", padding: "var(--space-8) 0 var(--space-12)" };
-const factBox: CSSProperties = {
-  border: "1px solid var(--border-subtle)",
-  borderRadius: "var(--radius-8)",
-  background: "var(--surface-panel-muted)",
-  padding: "var(--space-10) var(--space-12)",
-  fontSize: "var(--text-sm)",
-  color: "var(--text-strong)",
-  lineHeight: 1.45,
-};
-const footer: CSSProperties = {
-  position: "sticky",
-  bottom: 0,
-  zIndex: 1,
-  display: "flex",
-  flexWrap: "wrap",
-  alignItems: "center",
-  justifyContent: "space-between",
-  gap: "var(--space-8) var(--space-16)",
-  marginTop: "var(--space-12)",
-  padding: "var(--space-12) 0 0",
-  borderTop: "1px solid var(--border-subtle)",
-  background: "var(--surface-panel)",
-};
-const footerText: CSSProperties = { flex: "1 1 320px", minWidth: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)", lineHeight: 1.45 };
-const itemRow: CSSProperties = { display: "grid", gridTemplateColumns: "148px minmax(0, 1fr) 92px 44px", gap: "var(--space-8)", alignItems: "end" };
-const plain: CSSProperties = { margin: 0 };
 
 /** "2026-06-14" → "14/06/2026". Dia civil: nunca passa por fuso. */
 export function formatDay(day: string | null): string {
@@ -162,13 +130,13 @@ function PaidStopText({ stopDay, paidOn, openAmount }: { readonly stopDay: strin
   const paid = `Quitado no sistema antigo em ${formatDay(paidDay)}`;
   if (openAmount !== null && Number(openAmount) > 0) {
     return (
-      <p style={plain}>
+      <p className="conferencia-periodo__texto">
         <strong>{billedLater ? `${paid}, com diárias pagas até ${formatDay(stopDay)}.` : `${paid}.`}</strong> A diária parou. Há {formatMoney(openAmount)} em aberto neste processo.
       </p>
     );
   }
   return (
-    <p style={plain}>
+    <p className="conferencia-periodo__texto">
       {billedLater ? `${paid}, com diárias pagas até ${formatDay(stopDay)}. Não há nada a cobrar.` : `${paid}. A diária parou nesse dia: não há nada a cobrar.`}
     </p>
   );
@@ -176,7 +144,7 @@ function PaidStopText({ stopDay, paidOn, openAmount }: { readonly stopDay: strin
 
 /** O que o ERP vai cobrar, com os números do servidor. */
 export function EffectSummary({ effect, paidOn, prepaid = false }: { readonly effect: LegacyEffect | null; readonly paidOn: string | null; readonly prepaid?: boolean }) {
-  if (!effect) return <p style={help}>O sistema não informou o que será cobrado.</p>;
+  if (!effect) return <p className="conferencia-periodo__ajuda">O sistema não informou o que será cobrado.</p>;
   if (effect.settledDays.length > 0) {
     return (
       <p style={{ margin: 0, color: "var(--ps-perigo)" }}>
@@ -204,11 +172,11 @@ export function EffectSummary({ effect, paidOn, prepaid = false }: { readonly ef
           <strong>Falta tarifa vigente na data de entrada.</strong> Sem ela o ERP não lança as diárias e o veículo não sai. Avise quem cuida da tabela de preços.
         </p>
       ) : prepaid && effect.firstErpDay ? (
-        <p style={plain}>
+        <p className="conferencia-periodo__texto">
           <strong>Pagamento adiantado:</strong> o ERP volta a cobrar em {formatDay(effect.firstErpDay)}.
         </p>
       ) : effect.dailies > 0 ? (
-        <p style={plain}>
+        <p className="conferencia-periodo__texto">
           O ERP cobra{from}:{" "}
           <strong>
             {plural(effect.dailies, "diária", "diárias")}
@@ -217,7 +185,7 @@ export function EffectSummary({ effect, paidOn, prepaid = false }: { readonly ef
           até hoje{effect.unitAmount ? ` (${formatMoney(effect.unitAmount)} cada)` : ""}.
         </p>
       ) : effect.stopBlockedByOpenCharges ? null : (
-        <p style={plain}>
+        <p className="conferencia-periodo__texto">
           <strong>Nenhuma diária do ERP a cobrar até hoje.</strong>
         </p>
       )}
@@ -264,7 +232,7 @@ function Option({
       <input type="radio" name={name} value={value} checked={checked} disabled={disabled} onChange={onSelect} style={{ marginTop: 3 }} />
       <span>
         <strong style={{ fontSize: "var(--text-sm)", color: "var(--text-strong)" }}>{title}</strong>
-        {children ? <span style={{ ...help, display: "block" }}>{children}</span> : null}
+        {children ? <span className="conferencia-periodo__ajuda" style={{ display: "block" }}>{children}</span> : null}
       </span>
     </label>
   );
@@ -582,7 +550,7 @@ function JanelaDoVeiculo({
         setPhase("editing");
         return;
       }
-      setNotice({ tone: "danger", title: failure.status === 403 ? "Acesso não permitido" : "A conferência não foi registrada", text: failure.message });
+      setNotice({ tone: "danger", forbidden: failure.status === 403, title: "A conferência não foi registrada", text: failure.message });
       if (failure.status === 409) {
         await reconcile(false);
         return;
@@ -636,7 +604,7 @@ function JanelaDoVeiculo({
 
   return (
     <Modal title={phase === "saved" ? "Conferência registrada" : title} open onClose={close} size="lg">
-      <div style={headerFacts}>
+      <div className="conferencia-periodo__resumo">
         <strong style={{ color: "var(--text-strong)" }}>{vehicleLabel}</strong>
         {yardName ? <DetailProp label="Pátio">{yardName}</DetailProp> : null}
         <DetailProp label="Entrada">{review?.entryDay ? formatDay(review.entryDay) : enteredAt ? new Date(enteredAt).toLocaleDateString("pt-BR") : "sem data"}</DetailProp>
@@ -673,7 +641,9 @@ function JanelaDoVeiculo({
             void submit();
           }}
         >
-          {notice ? (
+          {notice?.forbidden ? (
+            <StatePanel embedded tone="forbidden" title="Acesso não permitido" detail={notice.text} />
+          ) : notice ? (
             <div role="alert" style={{ marginBottom: "var(--space-12)" }}>
               <Alert title={notice.title} tone={notice.tone}>
                 {notice.text}
@@ -681,7 +651,7 @@ function JanelaDoVeiculo({
             </div>
           ) : null}
           {review.current ? (
-            <p style={{ ...factBox, margin: "0 0 var(--space-12)" }} data-registro-atual="">
+            <p className="conferencia-periodo__quadro" style={{ margin: "0 0 var(--space-12)" }} data-registro-atual="">
               Registro atual: <strong>{describeRecord(review.current)}</strong>
               {describeOther(review.current) ? `, ${describeOther(review.current)}` : ""}
               {recordSignature(review.current) ? `, ${recordSignature(review.current)}` : ""}.{review.current.note ? ` Motivo: ${review.current.note}` : ""}
@@ -690,7 +660,7 @@ function JanelaDoVeiculo({
           ) : null}
 
           {review.evidence ? (
-            <p style={{ ...factBox, margin: "0 0 var(--space-12)" }} data-resumo-antigo="">
+            <p className="conferencia-periodo__quadro" style={{ margin: "0 0 var(--space-12)" }} data-resumo-antigo="">
               {suggested ? <strong>Sugestão: nada recebido no antigo. </strong> : null}
               {describeEvidence(review.evidence)}
             </p>
@@ -702,10 +672,10 @@ function JanelaDoVeiculo({
               {reviewInputs ? "Ocultar dados da conferência" : "Revisar dados da conferência"}
             </button>
           ) : null}
-          <div id={reviewInputsId} style={(mixedQuestion || typedQuestion) && !reviewInputs ? { display: "none" } : twoColumns}>
-            <div style={column}>
-              <fieldset style={question} disabled={locked}>
-                <legend style={questionTitle}>1. O que o recibo antigo mostra?</legend>
+          <div id={reviewInputsId} className="conferencia-periodo__colunas" style={(mixedQuestion || typedQuestion) && !reviewInputs ? { display: "none" } : undefined}>
+            <div className="conferencia-periodo__coluna">
+              <fieldset className="conferencia-periodo__pergunta" disabled={locked}>
+                <legend className="conferencia-periodo__pergunta-titulo">1. O que o recibo antigo mostra?</legend>
                 <Option name="situacao" value="through" title="Conferido até um dia" checked={choice === "through"} disabled={locked} onSelect={() => setChoice("through")}>
                   O antigo cobrou diárias e recebeu.
                 </Option>
@@ -724,7 +694,7 @@ function JanelaDoVeiculo({
                         style={{ width: 190 }}
                       />
                     </label>
-                    <p id="ajuda-ultimo-dia" style={{ ...help, flex: "1 1 190px" }}>
+                    <p id="ajuda-ultimo-dia" className="conferencia-periodo__ajuda" style={{ flex: "1 1 190px" }}>
                       Não é a data do pagamento. Quem pagou em 15/06, em geral, foi cobrado até 14/06.
                     </p>
                   </div>
@@ -738,7 +708,7 @@ function JanelaDoVeiculo({
               </fieldset>
 
               {wantsEffect ? (
-                <div style={factBox} role="status" data-efeito="">
+                <div className="conferencia-periodo__quadro" role="status" data-efeito="">
                   {effectRead.state.status === "loading" ? (
                     "Calculando o que o ERP vai cobrar…"
                   ) : effectRead.state.status === "error" ? (
@@ -755,16 +725,16 @@ function JanelaDoVeiculo({
               ) : null}
             </div>
 
-            <div style={column}>
+            <div className="conferencia-periodo__coluna">
               {choice === "divergent" ? (
-                <div style={factBox}>
+                <div className="conferencia-periodo__quadro">
                   Os dados do sistema antigo não batem. Confira o recibo antigo com o financeiro. Quando souber, use Corrigir conferência. Se o pagamento não fecha em dias inteiros, informe o último dia
                   inteiro recebido e lance a diferença como ajuste.
                 </div>
               ) : (
-                <fieldset style={question} disabled={locked}>
-                  <legend style={questionTitle}>2. Ficou alguma cobrança do sistema antigo sem receber, como reboque ou taxa?</legend>
-                  <p style={help}>
+                <fieldset className="conferencia-periodo__pergunta" disabled={locked}>
+                  <legend className="conferencia-periodo__pergunta-titulo">2. Ficou alguma cobrança do sistema antigo sem receber, como reboque ou taxa?</legend>
+                  <p className="conferencia-periodo__ajuda">
                     {prefill.lines.length > 0
                       ? answer === "posted"
                         ? "Cobranças trazidas do sistema antigo. Confira o tipo e o valor. Para tirar uma, escreva o motivo."
@@ -781,7 +751,7 @@ function JanelaDoVeiculo({
                     <>
                       {charges.length > 0 ? (
                         <div style={{ display: "grid", gap: "var(--space-6)" }}>
-                          <span style={help}>Já lançadas no ERP. Marque as que ficaram em aberto no antigo:</span>
+                          <span className="conferencia-periodo__ajuda">Já lançadas no ERP. Marque as que ficaram em aberto no antigo:</span>
                           {charges.map((charge) => (
                             <Checkbox
                               key={charge.id}
@@ -798,7 +768,7 @@ function JanelaDoVeiculo({
                         </div>
                       ) : null}
                       {items.map((item) => (
-                        <div key={item.key} style={itemRow} data-cobranca-nova="">
+                        <div key={item.key} className="conferencia-periodo__cobranca" data-cobranca-nova="">
                           <label className="ui-field">
                             <span>Tipo</span>
                             <select
@@ -850,7 +820,7 @@ function JanelaDoVeiculo({
                         </div>
                       ))}
                       {removed.length > 0 ? (
-                        <div style={{ ...factBox, display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--space-8)" }} data-cobranca-tirada="">
+                        <div className="conferencia-periodo__quadro" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--space-8)" }} data-cobranca-tirada="">
                           <span style={{ flex: "1 1 200px" }}>Fora da conferência: {removed.map((line) => `${line.description}${line.amountText ? ` (R$ ${line.amountText})` : ""}`).join(", ")}. Escreva o motivo.</span>
                           {canCreateCharge ? (
                             <button type="button" className="pat-btn" onClick={() => setItems((current) => [...current, ...removed])}>
@@ -865,11 +835,11 @@ function JanelaDoVeiculo({
                             <Plus size={14} aria-hidden="true" /> Lançar outra cobrança
                           </button>
                           {prefill.written.length === 0 ? (
-                            <p style={help}>O reboque lançado aqui fica no valor do recibo antigo. Para seguir a tarifa do catálogo, lance antes na guia de débitos e marque na lista.</p>
+                            <p className="conferencia-periodo__ajuda">O reboque lançado aqui fica no valor do recibo antigo. Para seguir a tarifa do catálogo, lance antes na guia de débitos e marque na lista.</p>
                           ) : null}
                         </>
                       ) : (
-                        <p style={help}>Seu perfil não lança cobrança nova. Marque uma já lançada ou chame o gestor.</p>
+                        <p className="conferencia-periodo__ajuda">Seu perfil não lança cobrança nova. Marque uma já lançada ou chame o gestor.</p>
                       )}
                     </>
                   ) : null}
@@ -896,8 +866,8 @@ function JanelaDoVeiculo({
           </div>
 
           {typedQuestion ? (
-            <div style={{ ...factBox, borderColor: "var(--color-status-warning)", display: "grid", gap: "var(--space-8)" }} role="group" aria-label="Comparar cobranças digitadas" data-confirmar-digitados="">
-              <p style={plain}>Confira as cobranças juntas e retire qualquer serviço repetido.</p>
+            <div className="conferencia-periodo__quadro" style={{ borderColor: "var(--color-status-warning)", display: "grid", gap: "var(--space-8)" }} role="group" aria-label="Comparar cobranças digitadas" data-confirmar-digitados="">
+              <p className="conferencia-periodo__texto">Confira as cobranças juntas e retire qualquer serviço repetido.</p>
               {items.map((item) => (
                 <div key={item.key} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "var(--space-8)" }}>
                   <span>{item.description.trim() || "Cobrança sem descrição"}{item.amountText ? ` (R$ ${item.amountText})` : ""}</span>
@@ -916,8 +886,8 @@ function JanelaDoVeiculo({
           ) : null}
 
           {asked && items.length > 0 ? (
-            <div style={{ ...factBox, borderColor: "var(--color-status-warning)", display: "grid", gap: "var(--space-8)" }} role="group" aria-label="Confirmar os serviços" data-confirmar-servico="">
-              <p style={plain}>
+            <div className="conferencia-periodo__quadro" style={{ borderColor: "var(--color-status-warning)", display: "grid", gap: "var(--space-8)" }} role="group" aria-label="Confirmar os serviços" data-confirmar-servico="">
+              <p className="conferencia-periodo__texto">
                 Já há serviço do catálogo nesta conferência: <strong>{asked.map((service) => service.name).join(", ")}</strong>. Compare as cobranças digitadas com o catálogo e entre si. Marque as de serviços diferentes e retire as repetidas.
               </p>
               {items.map((item) => (
@@ -935,8 +905,8 @@ function JanelaDoVeiculo({
             </div>
           ) : null}
 
-          <div style={footer}>
-            <div style={footerText} aria-live="polite">
+          <div className="conferencia-periodo__rodape">
+            <div className="conferencia-periodo__rodape-texto" aria-live="polite">
               <strong style={{ color: "var(--text-strong)" }}>{exitText()}</strong>
               {phase === "editing" && pendingStep ? <span style={{ display: "block" }}>Falta {pendingStep}</span> : null}
             </div>
@@ -999,14 +969,14 @@ function SavedPanel({
           {describeOther(record) ? `, ${describeOther(record)}` : ""}.
         </p>
       ) : null}
-      {result && result.reversedDailies > 0 ? <p style={plain}>{plural(result.reversedDailies, "diária do ERP estornada", "diárias do ERP estornadas")}: o antigo já tinha recebido.</p> : null}
-      {result && result.postedDailies > 0 ? <p style={plain}>{plural(result.postedDailies, "diária lançada", "diárias lançadas")} no ERP.</p> : null}
+      {result && result.reversedDailies > 0 ? <p className="conferencia-periodo__texto">{plural(result.reversedDailies, "diária do ERP estornada", "diárias do ERP estornadas")}: o antigo já tinha recebido.</p> : null}
+      {result && result.postedDailies > 0 ? <p className="conferencia-periodo__texto">{plural(result.postedDailies, "diária lançada", "diárias lançadas")} no ERP.</p> : null}
       {result?.postingBlocked ? (
         <Alert title="As diárias ainda não foram lançadas" tone="warning">
           A conferência está gravada e o sistema tenta lançar as diárias de novo sozinho. Se continuar assim, peça a quem cuida da tabela de preços para conferir a tarifa da data de entrada.
         </Alert>
       ) : null}
-      <div style={factBox}>
+      <div className="conferencia-periodo__quadro">
         <strong>E a saída do veículo? </strong>
         {divergent
           ? "Continua bloqueada. Confira o recibo com o financeiro e use Corrigir conferência."

@@ -34,6 +34,8 @@ import {
 import { adjustWorkOrderChecklists } from "../work-orders.service";
 import { getWorkOrderChecklistRoleLabel, getWorkOrderChecklistSourceLabel } from "../work-orders.adapter";
 import type { WorkOrderChecklistLink, WorkOrderDetail, WorkOrderEvent, WorkOrdersApiContext } from "../work-orders.types";
+import { kpiRowClass } from "../../../components/patterns/kpiRow";
+import { useNarrowScreen } from "../../registry/price-tables/useNarrowScreen";
 import { formatClockTime } from "../../../components/patterns/StaleDataBanner";
 import { StatePanel, StatePanelAction } from "../../../components/patterns/StatePanel";
 
@@ -130,6 +132,7 @@ export function WorkOrderChecklistsPanel({
   useEffect(() => setSavedWorkOrder(null), [incomingWorkOrder]);
   const workOrder = savedWorkOrder ?? incomingWorkOrder;
 
+  const compactIndicators = useNarrowScreen("(max-width: 1024px)");
   const access = checklistPanelAccess(permissions, workOrder.status);
   const [forcedReadOnly, setForcedReadOnly] = useState<"terminal" | "forbidden_on_save" | null>(null);
   const [offlineSince, setOfflineSince] = useState<string | null>(null);
@@ -428,7 +431,7 @@ export function WorkOrderChecklistsPanel({
   }
 
   return (
-    <div data-aparencia="A" style={card}>
+    <div className="vistorias-os" data-aparencia="A" style={card}>
       <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, padding: "16px 18px 12px" }}>
         <div>
           <div style={sectionTitle}>Vistorias desta OS</div>
@@ -445,7 +448,7 @@ export function WorkOrderChecklistsPanel({
           <SkeletonBlocks count={4} columns={4} />
         </div>
       ) : (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10, padding: "0 18px 14px" }}>
+        <div className={`${kpiRowClass(templates.status === "ready" && !compactIndicators ? 4 : 2)} vistorias-os__indicadores`}>
           <KpiBlock
             icon={<Car size={16} />}
             color="var(--tela-info)"
@@ -621,7 +624,7 @@ function KpiBlock({
         {value}
       </div>
       <div className="pat-kpi__label">{label}</div>
-      <div className="pat-kpi__hint" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={hint}>
+      <div className="pat-kpi__hint" title={hint}>
         {hint}
       </div>
     </button>
@@ -629,7 +632,7 @@ function KpiBlock({
 }
 
 const pressedRing: CSSProperties = { borderColor: "var(--tela-info)", boxShadow: "0 0 0 3px var(--tela-info-fundo-2)" };
-const kpiTextValue: CSSProperties = { fontSize: 15, letterSpacing: 0, lineHeight: 1.25, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
+const kpiTextValue: CSSProperties = { fontSize: 15, letterSpacing: 0, lineHeight: 1.25, overflowWrap: "anywhere" };
 
 function MiniKpi({ icon, bg, color, value, label, pressed, onClick }: { readonly icon: ReactNode; readonly bg: string; readonly color: string; readonly value: number; readonly label: string; readonly pressed: boolean; readonly onClick: () => void }) {
   return (

@@ -1,4 +1,3 @@
-import type { CSSProperties } from "react";
 
 import { Button, Modal } from "../../../../components/ui";
 import {
@@ -28,10 +27,6 @@ const PRINT_CSS = `
 }
 `;
 
-const introStyle: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", marginBottom: 14 };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 18 };
-const cellStyle: CSSProperties = { fontSize: 11, padding: "2px 8px 2px 0", textAlign: "left", verticalAlign: "top" };
-const rightCellStyle: CSSProperties = { ...cellStyle, textAlign: "right", fontVariantNumeric: "tabular-nums" };
 
 export function PrintRemuneracoesModal({
   professionalName,
@@ -55,8 +50,8 @@ export function PrintRemuneracoesModal({
       <style>{PRINT_CSS}</style>
 
       <div className="rem-print-hide">
-        <p style={introStyle}>Confira as remunerações antes de imprimir.</p>
-        <footer style={footerStyle}>
+        <p className="remuneracao-impressao__introducao">Confira as remunerações antes de imprimir.</p>
+        <footer className="remuneracao-impressao__rodape">
           <Button type="button" variant="ghost" onClick={onClose}>
             Voltar
           </Button>
@@ -77,29 +72,29 @@ export function PrintRemuneracoesModal({
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead>
               <tr style={{ borderBottom: "1px solid #000" }}>
-                <th style={cellStyle}>Data</th>
-                <th style={cellStyle}>Origem</th>
-                <th style={rightCellStyle}>Valor</th>
-                <th style={cellStyle}>Situação</th>
+                <th className="remuneracao-impressao__celula">Data</th>
+                <th className="remuneracao-impressao__celula">Origem</th>
+                <th className="remuneracao-impressao__valor">Valor</th>
+                <th className="remuneracao-impressao__celula">Situação</th>
               </tr>
             </thead>
             <tbody>
               {calculations.map((calc) => (
                 <tr key={calc.id} style={{ borderBottom: "1px solid #CBD5E1" }}>
-                  <td style={cellStyle}>{formatCommissionDate(calc.createdAt)}</td>
-                  <td style={cellStyle}>{getCommissionSourceLabel(calc.sourceType)}</td>
-                  <td style={rightCellStyle}>{formatBRL(calc.amount)}</td>
-                  <td style={cellStyle}>{getSettlementLabel(isCalculationSettled(calc))}</td>
+                  <td className="remuneracao-impressao__celula">{formatCommissionDate(calc.createdAt)}</td>
+                  <td className="remuneracao-impressao__celula">{getCommissionSourceLabel(calc.sourceType)}</td>
+                  <td className="remuneracao-impressao__valor">{formatBRL(calc.amount)}</td>
+                  <td className="remuneracao-impressao__celula">{getSettlementLabel(isCalculationSettled(calc))}</td>
                 </tr>
               ))}
             </tbody>
             <tfoot>
               <tr style={{ borderTop: "1px solid #000", fontWeight: 700 }}>
-                <td style={cellStyle} colSpan={2}>
+                <td className="remuneracao-impressao__celula" colSpan={2}>
                   Total a pagar
                 </td>
-                <td style={rightCellStyle}>{formatBRL(total)}</td>
-                <td style={cellStyle} />
+                <td className="remuneracao-impressao__valor">{formatBRL(total)}</td>
+                <td className="remuneracao-impressao__celula" />
               </tr>
             </tfoot>
           </table>

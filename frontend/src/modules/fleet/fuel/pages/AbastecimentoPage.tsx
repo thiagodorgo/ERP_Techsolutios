@@ -5,9 +5,10 @@ import { Link, useSearchParams } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
+import { useDenseListPalette } from "../../../../components/dense-list/useDenseListPalette";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, Input, SearchBar, Select, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Input, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -289,6 +290,12 @@ export function AbastecimentoPage() {
   // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
   const tight = useNarrowScreen("(max-width: 800px)");
   const dense = useDenseList<FuelLog>({ items: listItems, columns, filter: denseFilter, defaultSort: { key: "fueledAt", dir: "desc" } });
+  useDenseListPalette(
+    canRead && !failed,
+    dense,
+    log => [resolveVehicleName(log.vehicleId), log.station].filter(Boolean).join(" · ") || "Abastecimento",
+    log => setExpandedId(log.id),
+  );
 
   // Totais da janela filtrada (viatura/período/busca/situação): os cartões e os gráficos não mudam com o filtro deles.
   const totalsBase = useMemo(
@@ -355,7 +362,6 @@ export function AbastecimentoPage() {
       actions={
         canRead ? (
           <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por viatura, posto ou observação…" />
             {can("financial_titles:create") ? (
               <ReviewOldExpenses
                 source="fuel-logs"
@@ -487,6 +493,7 @@ export function AbastecimentoPage() {
         </div>
       ) : null}
 
+      <FilterChip label={dense.search || null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
       <FilterChip label={listFilter ? filterText(listFilter) : null} onClear={() => applyFilter(null)} />
 
       <Card

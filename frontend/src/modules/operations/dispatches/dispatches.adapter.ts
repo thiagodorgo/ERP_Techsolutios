@@ -42,6 +42,7 @@ export function adaptDispatchesResponse(response: unknown, source: DispatchesDat
   return {
     items,
     pagination: adaptPagination(payload, items.length),
+    summary: adaptSummary(payload?.summary),
     source,
     fallbackReason,
   };
@@ -103,7 +104,7 @@ export function filterDispatches(items: readonly DispatchListItem[], filters: Di
     if (operator && item.operatorUserId !== operator) return false;
     if (!search) return true;
 
-    return [item.id, item.workOrderId, item.workOrderCode, item.workOrderTitle, item.operatorUserId, item.observation, item.reason]
+    return [item.id, item.workOrderId, item.workOrderCode, item.workOrderTitle, item.operatorName, item.operatorUserId, item.observation, item.reason]
       .filter(Boolean)
       .some((value) => normalize(String(value)).includes(search));
   });
@@ -184,6 +185,7 @@ function adaptDispatchItem(input: unknown): DispatchListItem | null {
     workOrderCode: readString(item, ["workOrderCode", "work_order_code"]),
     workOrderTitle: readString(item, ["workOrderTitle", "work_order_title"]),
     operatorUserId,
+    operatorName: readString(item, ["operatorName", "operator_name"]),
     status,
     priority: normalizePriority(readString(item, ["priority"])) ?? "unknown",
     observation: readNullableString(item, ["observation"]),
@@ -226,6 +228,20 @@ function adaptDispatchEvent(input: unknown): DispatchEvent | null {
     metadata: readRecord(item.metadata) ?? null,
     createdAt,
   };
+}
+
+function adaptSummary(value: unknown): DispatchesSummary | undefined {
+  const summary = readRecord(value);
+  const total = readNumber(summary, ["total"]);
+  const assigned = readNumber(summary, ["assigned"]);
+  const inRoute = readNumber(summary, ["inRoute"]);
+  const inService = readNumber(summary, ["inService"]);
+  const completed = readNumber(summary, ["completed"]);
+  const cancelled = readNumber(summary, ["cancelled"]);
+  const urgent = readNumber(summary, ["urgent"]);
+  if (total === undefined || assigned === undefined || inRoute === undefined || inService === undefined
+    || completed === undefined || cancelled === undefined || urgent === undefined) return undefined;
+  return { total, assigned, inRoute, inService, completed, cancelled, urgent };
 }
 
 function adaptPagination(payload: Record<string, unknown> | undefined, fallbackTotal: number): DispatchPagination {

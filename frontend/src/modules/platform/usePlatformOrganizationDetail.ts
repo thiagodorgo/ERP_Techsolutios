@@ -41,16 +41,24 @@ export function usePlatformOrganizationDetail(organizationId: string | undefined
     }
     if (!background) setState((current) => ({ ...current, loading: true, stale: false }));
     try {
-      const [organization, data] = await Promise.all([
+      const [organizationResult, detailResult] = await Promise.allSettled([
         initialOrganization ? Promise.resolve(initialOrganization) : getPlatformTenantById(organizationId),
         getPlatformTenantDetail(organizationId, context),
       ]);
       if (cycle !== generation.current) return state;
+      const organizationError = organizationResult.status === "rejected" ? organizationResult.reason : null;
+      if (organizationError instanceof ApiError && (organizationError.status === 401 || organizationError.status === 403)) {
+        throw organizationError;
+      }
+      if (detailResult.status === "rejected") throw detailResult.reason;
+      const data = detailResult.value;
+      const organization = organizationResult.status === "fulfilled" ? organizationResult.value : null;
       if (data.forbidden || data.notFound) {
         const next = { organization: data.forbidden ? null : organization, data, loading: false, stale: false };
         setState(next);
         return next;
       }
+      if (organizationResult.status === "rejected") throw organizationResult.reason;
       if (data.source === "fallback") {
         let next = state;
         setState((current) => {

@@ -176,7 +176,7 @@ export function useSettlement({
       name: "load_error",
       denied,
       retryable: refusal === null,
-      title: denied ? "Acesso não permitido" : refusal ? "Não dá para receber por aqui agora" : "Não foi possível carregar o valor a receber",
+      title: refusal ? "Não dá para receber por aqui agora" : "Não foi possível carregar o valor a receber",
       text: refusal ?? "O servidor não respondeu como esperado. Tente de novo.",
     });
   }

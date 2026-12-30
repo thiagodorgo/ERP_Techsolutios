@@ -578,3 +578,58 @@ test("remunerações: a política e o próprio extrato com a permissão de antes
   ok(proprio.state("forbidden") >= 1);
   await proprio.fechar();
 });
+
+test("D-BUSCA-PADRAO: Perfis abre o detalhe pela busca lateral", async () => {
+  const { act } = await import("react");
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const tela = await montar({ tela: "perfis" });
+  try {
+    assert.equal(tela.all((el) => el.localName === "input" && (el.getAttribute("type") === "search" || el.getAttribute("placeholder")?.startsWith("Buscar") === true)).length, 0);
+    const found = await findPaletteItems("contrato gama");
+    assert.deepEqual(found.map((result) => result.id), ["p3"]);
+    await act(() => found[0]!.open());
+    await tela.esperar();
+    assert.deepEqual(tela.rowKeys(), ["p3"]);
+    assert.equal(tela.row("p3")?.getAttribute("aria-expanded"), "true");
+    await tela.clicar(tela.all((el) => el.getAttribute("aria-label") === "Limpar filtro")[0]!);
+    assert.equal(tela.rowKeys().length, 3);
+  } finally {
+    await tela.fechar();
+  }
+});
+
+for (const [tela, query, key, total] of [["liberacoes", "BBB2B22", "i2", 3], ["remuneracoes", "Maria Souza", "u-1", 3]] as const) {
+  test(`D-BUSCA-PADRAO: ${tela} abre o detalhe pela busca lateral`, async () => {
+    const { act } = await import("react");
+    const { findPaletteItems } = await import("../src/components/command-palette/sources");
+    const screen = await montar({ tela });
+    try {
+      assert.equal(screen.all((el) => el.localName === "input" && (el.getAttribute("type") === "search" || el.getAttribute("placeholder")?.startsWith("Buscar") === true)).length, 0);
+      const found = await findPaletteItems(query);
+      assert.deepEqual(found.map((item) => item.id), [key]);
+      await act(() => found[0]!.open());
+      await screen.esperar();
+      assert.deepEqual(screen.rowKeys(), [key]);
+      assert.equal(screen.row(key)?.getAttribute("aria-expanded"), "true");
+      await screen.clicar(screen.all((el) => el.getAttribute("aria-label") === "Limpar filtro")[0]!);
+      assert.equal(screen.rowKeys().length, total);
+    } finally {
+      await screen.fechar();
+    }
+  });
+}
+
+test("CA-B 3D: a seleção individual de remuneração fica no detalhe e preserva o total", async () => {
+  const tela = await conferir();
+  try {
+    assert.equal(tela.rows().some((row) => elements(row, (el) => el.localName === "input").length > 0), false);
+    await tela.clicar(tela.row("c1"));
+    await tela.mudar(tela.rotulo("Selecionar remuneração"), { checked: true });
+    assert.match(tela.html(), /1 selecionada\(s\) · R\$\s*200,00/);
+    assert.match(tela.row("c1")!.textContent, /Selecionada/);
+    assert.doesNotMatch(tela.row("c2")!.textContent, /Selecionada/);
+    assert.equal(tela.server.calls.some((call) => call.method === "POST"), false);
+  } finally {
+    await tela.fechar();
+  }
+});

@@ -3,7 +3,8 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { Link } from "react-router-dom";
 
 import { ApiError } from "../../../../services/api/client";
-import { Alert, Button, EmptyState, Modal, Skeleton } from "../../../../components/ui";
+import { StatePanel } from "../../../../components/patterns";
+import { Alert, Button, Modal, Skeleton } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { accountDayHref, titleFocusHref } from "../../../finance/pages/financeiro.state";
 import { formatMoney, formatRefDate } from "../../charges/charges.adapter";
@@ -190,7 +191,7 @@ export function QuitacaoModal({
     if (phase.name === "load_error") {
       return (
         <>
-          {phase.denied ? <EmptyState title={AMOUNT_NOT_AVAILABLE_MESSAGE} detail={phase.text} /> : <Notice notice={{ tone: phase.retryable ? "danger" : "warning", title: phase.title, text: phase.text }} />}
+          {phase.denied ? <StatePanel embedded tone="forbidden" title={AMOUNT_NOT_AVAILABLE_MESSAGE} detail={phase.text} /> : <Notice notice={{ tone: phase.retryable ? "danger" : "warning", title: phase.title, text: phase.text }} />}
           <footer className="quitacao__rodape">
             {phase.retryable ? (
               <Button type="button" onClick={() => void reload()}>
@@ -320,11 +321,11 @@ export function QuitacaoModal({
         <>
           {notice ? <Notice notice={notice} /> : null}
           {dailyPending ? (
-            <EmptyState title="Sem cobrança lançada para quitar" detail={dailyPending.code === "DAILY_POSTING_PENDING"
+            <StatePanel embedded tone="empty" title="Sem cobrança lançada para quitar" detail={dailyPending.code === "DAILY_POSTING_PENDING"
               ? "As diárias atrasadas ainda serão lançadas."
               : "As diárias pendentes entram depois do cadastro."} />
           ) : (
-            <EmptyState title="Nada em aberto" detail={`Este veículo não tem valor a receber em ${formatRefDate(preview.today)}. Não há o que registrar.`} />
+            <StatePanel embedded tone="empty" title="Nada em aberto" detail={`Este veículo não tem valor a receber em ${formatRefDate(preview.today)}. Não há o que registrar.`} />
           )}
           <footer className="quitacao__rodape">{footerClose}</footer>
         </>

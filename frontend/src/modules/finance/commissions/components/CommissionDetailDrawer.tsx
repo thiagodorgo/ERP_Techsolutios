@@ -1,5 +1,4 @@
 import { ExternalLink } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -18,11 +17,6 @@ import {
 import { fetchCommissionCalculations, fetchMyCommissionCalculations } from "../commissions.service";
 import type { CommissionCalculation, CommissionSummaryScope, CommissionsApiContext } from "../commissions.types";
 
-const subtitleStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", marginTop: "var(--space-2)" };
-const summaryRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap", margin: "var(--space-12) 0" };
-const mutedStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const tabularStyle: CSSProperties = { fontVariantNumeric: "tabular-nums" };
-const scrollAreaStyle: CSSProperties = { maxHeight: "calc(100vh - 240px)", overflowY: "auto", marginTop: "var(--space-8)" };
 
 type DrillState = {
   readonly items: CommissionCalculation[];
@@ -83,7 +77,7 @@ export function CommissionDetailDrawer({
 
   return (
     <Drawer title="Detalhamento por OS" open onClose={onClose}>
-      <p style={subtitleStyle}>
+      <p className="remuneracao-detalhe__subtitulo">
         {payeeName} · {formatPeriodLabel(from, to)}
       </p>
 
@@ -113,12 +107,12 @@ export function CommissionDetailDrawer({
       {/* estado: populado */}
       {!state.loading && !state.error && state.items.length > 0 ? (
         <>
-          <div style={summaryRowStyle}>
+          <div className="remuneracao-detalhe__resumo">
             <Chip tone="success">{formatBRL(amountTotal)}</Chip>
-            <span style={mutedStyle}>{formatCommissionCount(state.items.length)} comissão(ões)</span>
+            <span className="remuneracoes__texto-secundario">{formatCommissionCount(state.items.length)} comissão(ões)</span>
           </div>
 
-          <div style={scrollAreaStyle}>
+          <div className="remuneracao-detalhe__rolagem">
             <table className="ui-table dense-table">
               <thead>
                 <tr>
@@ -136,7 +130,7 @@ export function CommissionDetailDrawer({
                     <td>
                       <OriginCell sourceType={calc.sourceType} sourceId={calc.sourceId} />
                     </td>
-                    <td style={tabularStyle}>{formatCommissionDate(calc.createdAt)}</td>
+                    <td className="remuneracao-detalhe__numero">{formatCommissionDate(calc.createdAt)}</td>
                     <td className="dense-col-right dense-col-tabular">{formatBRL(calc.amount)}</td>
                     <td>
                       <Chip tone={getCommissionStatusTone(calc.status)}>{getCommissionStatusLabel(calc.status)}</Chip>
@@ -163,7 +157,7 @@ export function CommissionDetailDrawer({
 function OriginCell({ sourceType, sourceId }: { readonly sourceType: string | null; readonly sourceId: string | null }) {
   const origin = describeCommissionOrigin(sourceType, sourceId);
 
-  if (origin.kind === "none") return <span style={mutedStyle}>—</span>;
+  if (origin.kind === "none") return <span className="remuneracoes__texto-secundario">—</span>;
 
   if (origin.kind === "link") {
     return (

@@ -11,6 +11,18 @@ type RunPartyWrite = <T>(
   execute: (service: PartyService, replay: PartyWriteReplay) => Promise<T>,
 ) => Promise<T>;
 
+
+function registrationMonthRange(value: unknown) {
+  const month = optional(value, "month");
+  if (month === undefined) return undefined;
+  if (!/^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+    throw new PartyError(400, "PARTY_VALIDATION_ERROR", "month", "month is invalid.");
+  }
+  const gte = new Date(`${month}-01T00:00:00.000Z`);
+  const lt = new Date(gte.getTime());
+  lt.setUTCMonth(lt.getUTCMonth() + 1);
+  return { gte, lt };
+}
 export class PartyService {
   constructor(
     private readonly repository: PartyRepository,
@@ -36,7 +48,20 @@ export class PartyService {
   }
   async create(actor:PartyActor,body:Raw, personalResponsePurpose?: "party_create" | "process_party_register"):Promise<Party>{const doc=document(body.document_type??body.documentType,body.document);const rawContacts=contacts(body.contacts);const absenceReason=optional(body.document_absence_reason??body.documentAbsenceReason,"document_absence_reason");assertNewPersonComplete(doc.type,rawContacts,absenceReason);const parsedContacts=rawContacts.map(toContact);const documents=arrays(body.documents,"documents").map((d,i):Omit<PartyDocument,"id">=>({type:required(d.type,`documents.${i}.type`),value:required(d.value,`documents.${i}.value`),issuer:optional(d.issuer,`documents.${i}.issuer`),source:required(d.source,`documents.${i}.source`)}));return this.repository.create({tenantId:actor.tenantId,kind:partyKind(body.kind),displayName:required(body.display_name??body.displayName,"display_name"),tradeName:optional(body.trade_name??body.tradeName,"trade_name"),documentType:doc.type,documentKey:doc.key,documentCountry:optional(body.document_country??body.documentCountry,"document_country"),identityConfidence:doc.type==="NONE"?"PROVISIONAL":"CONFIRMED",isActive:true,notes:[optional(body.notes,"notes"),doc.type==="NONE"?`Sem documento: ${absenceReason}`:undefined].filter(Boolean).join("\n")||undefined,documents,contacts:parsedContacts,kinds:strings(body.kinds,"kinds"),createdBy:actor.userId,updatedBy:actor.userId}, personalResponsePurpose && this.canReadPersonal(actor) ? { actorId: actor.userId, fieldClass: "PERSONAL_DATA", purpose: personalResponsePurpose } : undefined);}
   list(actor:PartyActor,query:Raw){const documentKey=optional(query.document,"document");return this.repository.list({tenantId:actor.tenantId,documentKey,search:optional(query.search,"search")});}
-  registry(actor:PartyActor,query:Raw){const filter=registryFilter(query.filter);const page=positiveInt(query.page,"page",1,100000);const pageSize=positiveInt(query.page_size??query.pageSize,"page_size",25,100);return this.repository.registry({tenantId:actor.tenantId,search:optional(query.search,"search"),kind:optional(query.kind,"kind"),filter,page,pageSize});}
+  registry(actor: PartyActor, query: Raw) {
+    const filter = registryFilter(query.filter);
+    const page = positiveInt(query.page, "page", 1, 100000);
+    const pageSize = positiveInt(query.page_size ?? query.pageSize, "page_size", 25, 100);
+    return this.repository.registry({
+      tenantId: actor.tenantId,
+      search: optional(query.search, "search"),
+      kind: optional(query.kind, "kind"),
+      createdIn: registrationMonthRange(query.month),
+      filter,
+      page,
+      pageSize,
+    });
+  }
   searchRegistry(actor:PartyActor,body:Raw){rejectExternalScope(body);const search=searchTerm(body.search);const page=positiveInt(body.page,"page",1,100000);const pageSize=positiveInt(body.page_size??body.pageSize,"page_size",25,100);return this.repository.searchRegistry({tenantId:actor.tenantId,search,page,pageSize});}
   getPreference(actor:PartyActor){return this.repository.getRegistryPreference(actor.tenantId,actor.userId);}
   savePreference(actor:PartyActor,body:Raw){const value:PartyRegistryPreference={kind:optional(body.kind,"kind"),filter:body.filter===undefined?undefined:registryFilter(body.filter),pageSize:body.page_size===undefined&&body.pageSize===undefined?undefined:positiveInt(body.page_size??body.pageSize,"page_size",25,100)};return this.repository.saveRegistryPreference(actor.tenantId,actor.userId,value);}

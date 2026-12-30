@@ -23,7 +23,6 @@ import { readPendingHeld, writePendingHeld } from "./useHeldPayments";
 //     nesta aba, e só se repete IGUAL (mesma chave, mesma observação), inclusive depois de recarregar a página;
 //   • o que foi quitado e o que sobrou, no fim, são lidos do servidor.
 const NOTE_MAX = 1000;
-const effects: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 340px), 1fr))", gap: "var(--space-4) var(--space-24)", margin: 0, paddingLeft: "var(--space-20)", fontSize: "var(--text-sm)", color: "var(--text-primary)" };
 
 type Notice = { readonly tone: "info" | "warning" | "danger"; readonly title: string; readonly text: string };
 type Phase = "loading" | "load_error" | "form" | "sending" | "unknown" | "done";
@@ -214,7 +213,7 @@ export function AplicarRetidoDialog({ payment, context, storageKey, onChanged, o
             {block ? null : (
               <section className="quitacao__coluna">
                 <h3>O que vai acontecer</h3>
-                <ul style={effects}>
+                <ul className="pagamento-retido__efeitos">
                   <li>Todas as cobranças em aberto deste veículo serão quitadas.</li>
                   <li>O dinheiro já entrou no Financeiro: não haverá um novo recebimento.</li>
                   <li>O recibo da quitação fica no dossiê do veículo.</li>

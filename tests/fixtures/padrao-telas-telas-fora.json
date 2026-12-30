@@ -1,6 +1,6 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
-  "rotasTotal": 121,
+  "rotasTotal": 124,
   "telas": {
     "/accept-invitation": [
       "desatualizado"
@@ -42,7 +42,6 @@
       "componente-local"
     ],
     "/platform/billing": [
-      "header-ausente",
       "header-copiado",
       "sem-acesso",
       "desatualizado",
@@ -50,6 +49,12 @@
       "estado-antigo",
       "componente-local",
       "estilo-local"
+    ],
+    "/relatorios/margem-veiculos": [
+      "sem-acesso",
+      "desatualizado",
+      "vazio",
+      "erro"
     ],
     "/dashboard": [
       "sem-acesso",
@@ -177,10 +182,6 @@
       "componente-local",
       "estilo-local"
     ],
-    "/patios/liberacoes": [
-      "estado-antigo",
-      "estilo-local"
-    ],
     "/patios/caixa": [
       "estado-antigo",
       "estilo-local"
@@ -210,13 +211,7 @@
       "acoes-na-linha",
       "estilo-local"
     ],
-    "/patios/perfis": [
-      "estilo-local"
-    ],
     "/patios/tarifas": [
-      "estilo-local"
-    ],
-    "/patios/painel": [
       "estilo-local"
     ],
     "/fleet/fuel": [
@@ -259,7 +254,6 @@
       "sem-acesso",
       "vazio",
       "erro",
-      "lista-sem-detalhe",
       "estado-antigo",
       "estilo-local"
     ],
@@ -308,9 +302,6 @@
     "/group": [
       "kpi-popup"
     ],
-    "/finance/documentos-fiscais": [
-      "estilo-local"
-    ],
     "/finance/cheques": [
       "vazio",
       "componente-local",
@@ -324,13 +315,6 @@
     "/finance/repasses": [
       "estilo-local"
     ],
-    "/finance/commissions": [
-      "acoes-na-linha",
-      "estilo-local"
-    ],
-    "/operations/dispatches": [
-      "estilo-local"
-    ],
     "/operations/quotes": [
       "estilo-local"
     ],
@@ -339,13 +323,11 @@
       "estilo-local"
     ],
     "/administrator/subscription": [
-      "header-proprio",
       "sem-acesso",
       "desatualizado",
       "vazio",
       "erro",
-      "estado-antigo",
-      "componente-local"
+      "estado-antigo"
     ],
     "/legacy-archive": [
       "estado-antigo",
@@ -361,6 +343,9 @@
     ],
     "/legacy-import/holds": [
       "estado-antigo"
+    ],
+    "/legacy-import/batches/:batchId/reconciliation": [
+      "desatualizado"
     ],
     "/work-orders": [
       "estado-antigo",
@@ -414,7 +399,7 @@
     "/cadastros/servicos": 6,
     "/cadastros/tabelas-valores": 9,
     "/cadastros/tarifas": 10,
-    "/cadastros/filiais": 15,
+    "/cadastros/filiais": 14,
     "/cadastros/credenciais-autoridade": 3,
     "/cadastros/fornecedores": 7,
     "/cadastros/tags": 9,
@@ -423,41 +408,38 @@
     "/relatorios/remocoes": 3,
     "/relatorios/estoque": 8,
     "/relatorios/faturamento": 9,
-    "/relatorios/financeiro": 9,
+    "/relatorios/financeiro": 8,
     "/relatorios/autoridade-mensal": 8,
     "/relatorios/edital-notificacao": 3,
-    "/cadastros/orgaos-unidades": 14,
-    "/patios/unidades-autoridade": 14,
+    "/cadastros/orgaos-unidades": 13,
+    "/patios/unidades-autoridade": 13,
     "/cadastros/tipos-veiculo": 6,
     "/cadastros/cidades": 1,
     "/cadastros/pontos-interesse": 5,
     "/cadastros/profissionais": 10,
     "/patios/patios": 6,
-    "/patios/patios/:yardId": 246,
+    "/patios/patios/:yardId": 227,
     "/patios/processos": 8,
     "/patios/conferencia-vistorias": 11,
-    "/patios/processos/:processId": 237,
-    "/patios/liberacoes": 32,
+    "/patios/processos/:processId": 219,
     "/patios/caixa": 5,
     "/patios/outros-destinos": 7,
     "/patios/ordens-judiciais": 7,
     "/patios/pedidos": 3,
-    "/patios/notificacoes": 14,
-    "/patios/apresentacoes": 21,
+    "/patios/notificacoes": 11,
+    "/patios/apresentacoes": 18,
     "/patios/leiloes": 2,
-    "/patios/perfis": 14,
     "/patios/tarifas": 9,
-    "/patios/painel": 10,
     "/fleet/fuel": 12,
     "/fleet/maintenance": 61,
     "/fleet/fines": 32,
     "/fleet/insurance": 26,
     "/fleet/damages": 40,
-    "/fleet/statement": 14,
-    "/fleet/statement/:operatorProfileId": 14,
+    "/fleet/statement": 13,
+    "/fleet/statement/:operatorProfileId": 13,
     "/inventory": 53,
     "/inventory/:id": 38,
-    "/users": 38,
+    "/users": 36,
     "/audit": 4,
     "/controle/usuarios/logs": 4,
     "/controle/usuarios/sessoes": 5,
@@ -467,13 +449,10 @@
     "/telemetria/dispositivos": 3,
     "/telemetria/rastreamento": 10,
     "/dispatch/console": 9,
-    "/finance": 15,
-    "/finance/documentos-fiscais": 7,
+    "/finance": 11,
     "/finance/cheques": 3,
     "/finance/fechamento": 1,
     "/finance/repasses": 8,
-    "/finance/commissions": 39,
-    "/operations/dispatches": 3,
     "/operations/quotes": 42,
     "/administrator/settings": 8,
     "/work-orders": 133,

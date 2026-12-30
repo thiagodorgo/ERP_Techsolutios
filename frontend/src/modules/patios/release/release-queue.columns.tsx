@@ -1,5 +1,4 @@
 import { AlertTriangle, ArrowRight } from "lucide-react";
-import { useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 
 import type { DenseColumn, DenseListSort } from "../../../components/dense-list";
@@ -10,16 +9,6 @@ import { useNarrowScreen } from "../../registry/price-tables/useNarrowScreen";
 import { formatDate, getVehicleLabel } from "../processes/processes.adapter";
 import type { ProcessListItem } from "../processes/processes.types";
 
-const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
-const identificationStyle: CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  gap: "var(--space-8)",
-  maxWidth: "100%",
-  overflow: "hidden",
-  whiteSpace: "nowrap",
-  textOverflow: "ellipsis",
-};
 
 type ReleaseQueueColumn = DenseColumn<ProcessListItem> & { readonly id?: string };
 
@@ -32,7 +21,7 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
       sortable: true,
       sortValue: (process) => getVehicleLabel(process),
       render: (process) => (
-        <span style={identificationStyle}>
+        <span className="liberacoes__identificacao">
           <strong>{getVehicleLabel(process)}</strong>
           {(process.restrictionAlerts ?? []).length > 0 ? (
             <AlertTriangle size={13} color="var(--color-status-escalated)" aria-label="Restrição ativa registrada" />
@@ -44,7 +33,7 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
       key: "seal",
       width: "8%",
       header: "Lacre",
-      render: (process) => process.sealNumber ? <span className="pat-mono">{process.sealNumber}</span> : <span style={mutedStyle}>Sem lacre</span>,
+      render: (process) => process.sealNumber ? <span className="pat-mono">{process.sealNumber}</span> : <span className="liberacoes__texto-secundario">Sem lacre</span>,
     },
     {
       key: "brand",
@@ -52,7 +41,7 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
       header: "Fabricante",
       sortable: true,
       sortValue: (process) => process.vehicleBrand ?? "",
-      render: (process) => process.vehicleBrand || <span style={mutedStyle}>—</span>,
+      render: (process) => process.vehicleBrand || <span className="liberacoes__texto-secundario">—</span>,
     },
     {
       key: "model",
@@ -60,7 +49,7 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
       header: "Modelo",
       sortable: true,
       sortValue: (process) => process.vehicleModel ?? "",
-      render: (process) => process.vehicleModel || <span style={mutedStyle}>—</span>,
+      render: (process) => process.vehicleModel || <span className="liberacoes__texto-secundario">—</span>,
     },
     {
       key: "color",
@@ -68,7 +57,7 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
       header: "Cor",
       sortable: true,
       sortValue: (process) => process.vehicleColor ?? "",
-      render: (process) => process.vehicleColor || <span style={mutedStyle}>—</span>,
+      render: (process) => process.vehicleColor || <span className="liberacoes__texto-secundario">—</span>,
     },
     {
       id: "release-owner-display-name",
@@ -77,13 +66,13 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
       header: "Proprietário",
       sortable: true,
       sortValue: (process) => process.ownerDisplayName ?? "",
-      render: (process) => process.ownerDisplayName || <span style={mutedStyle}>—</span>,
+      render: (process) => process.ownerDisplayName || <span className="liberacoes__texto-secundario">—</span>,
     },
     {
       key: "removalDocument",
       width: "10%",
       header: "Documento de remoção",
-      render: (process) => process.removalDocumentNumber || <span style={mutedStyle}>—</span>,
+      render: (process) => process.removalDocumentNumber || <span className="liberacoes__texto-secundario">—</span>,
     },
     {
       key: "status",
@@ -100,13 +89,13 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
       sortable: true,
       tabular: true,
       sortValue: (process) => process.enteredAt ?? "",
-      render: (process) => process.enteredAt ? formatDate(process.enteredAt) : <span style={mutedStyle}>—</span>,
+      render: (process) => process.enteredAt ? formatDate(process.enteredAt) : <span className="liberacoes__texto-secundario">—</span>,
     },
     {
       key: "yard",
       width: "7%",
       header: "Pátio",
-      render: (process) => process.yardId ? yardNameById.get(process.yardId) ?? "Pátio" : <span style={mutedStyle}>Sem pátio</span>,
+      render: (process) => process.yardId ? yardNameById.get(process.yardId) ?? "Pátio" : <span className="liberacoes__texto-secundario">Sem pátio</span>,
     },
     {
       key: "authority",
@@ -114,17 +103,12 @@ export function buildReleaseQueueColumns(yardNameById: ReadonlyMap<string, strin
       header: "Autoridade solicitante",
       sortable: true,
       sortValue: (process) => process.originAuthority,
-      render: (process) => process.originAuthority || <span style={mutedStyle}>—</span>,
+      render: (process) => process.originAuthority || <span className="liberacoes__texto-secundario">—</span>,
     },
   ];
   return columns;
 }
 
-const mobileOpenStyle: CSSProperties = { minHeight: 44, minWidth: 44 };
-const mobileListStyle: CSSProperties = { listStyle: "none", margin: 0, padding: 0, gridTemplateColumns: "minmax(0, 1fr)" };
-const mobileCardStyle: CSSProperties = { minWidth: 0, overflowWrap: "anywhere" };
-const mobileWrapRowStyle: CSSProperties = { flexWrap: "wrap" };
-const mobileTitleStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: "var(--space-6)", color: "var(--text-primary)" };
 
 function vehicleDescription(process: ProcessListItem): string {
   return [process.vehicleBrand, process.vehicleModel, process.vehicleColor].filter(Boolean).join(" · ") || "Veículo sem descrição";
@@ -141,15 +125,15 @@ export function ReleaseQueueMobileList({
   readonly yardNameById: ReadonlyMap<string, string>;
 }) {
   return (
-    <ul className="work-orders-mobile-list" aria-label="Liberações" style={mobileListStyle}>
+    <ul className="work-orders-mobile-list liberacoes__lista-celular" aria-label="Liberações">
       {rows.map((process) => {
         const label = getVehicleLabel(process);
         const hasRestriction = (process.restrictionAlerts ?? []).length > 0;
         return (
-          <li key={process.id} className="work-orders-mobile-card" style={mobileCardStyle} data-release-mobile-card={process.id}>
-            <header style={mobileWrapRowStyle}>
+          <li key={process.id} className="work-orders-mobile-card liberacoes__cartao-celular" data-release-mobile-card={process.id}>
+            <header className="liberacoes__linha-celular">
               <div>
-                <strong style={mobileTitleStyle}>
+                <strong className="liberacoes__titulo-celular">
                   {label}
                   {hasRestriction ? (
                     <AlertTriangle size={13} color="var(--color-status-escalated)" aria-label="Restrição ativa registrada" />
@@ -162,12 +146,11 @@ export function ReleaseQueueMobileList({
             <p>Proprietário: {process.ownerDisplayName || "—"}</p>
             <p>Lacre: {process.sealNumber || "Sem lacre"} · Documento de remoção: {process.removalDocumentNumber || "—"}</p>
             <p>Pátio: {process.yardId ? yardNameById.get(process.yardId) ?? "Pátio" : "Sem pátio"} · Autoridade solicitante: {process.originAuthority || "—"}</p>
-            <footer style={mobileWrapRowStyle}>
+            <footer className="liberacoes__linha-celular">
               <span>Entrada: {process.enteredAt ? formatDate(process.enteredAt) : "—"}</span>
               <Link
                 to={`/patios/processos/${process.id}`}
-                className="ui-button ui-button--secondary"
-                style={mobileOpenStyle}
+                className="ui-button ui-button--secondary liberacoes__abrir-celular"
                 aria-label={`Abrir o dossiê do processo ${label}`}
               >
                 <ArrowRight size={14} aria-hidden /> Abrir dossiê
@@ -202,14 +185,12 @@ const NARROW_COLUMNS: Record<string, number> = { vehicle: 30, owner: 28, status:
 const MEDIUM_COLUMNS: Record<string, number> = { vehicle: 14, seal: 11, model: 12, owner: 16, status: 22, enteredAt: 11, yard: 14 };
 
 // A tabela rola dentro do `.ui-table-wrap`; o detalhe acompanha a parte visível.
-const tableScrollStyle: CSSProperties = { containerType: "inline-size" };
-const detailStyle: CSSProperties = { position: "sticky", left: 20, width: "calc(100cqw - 40px)", boxSizing: "border-box" };
 
 // O detalhe da linha: tudo o que a fila sabe do processo e o caminho para o dossiê, onde a liberação é conduzida.
 export function ReleaseQueueDetail({ process, yardNameById }: { readonly process: ProcessListItem; readonly yardNameById: ReadonlyMap<string, string> }) {
   const alerts = process.restrictionAlerts ?? [];
   return (
-    <div className="pat-ab-detail-content" style={detailStyle}>
+    <div className="pat-ab-detail-content patio-lista__detalhe-fixo">
       <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
         <div className="pat-ab-detail-col">
           <DetailProp label="Identificação">{getVehicleLabel(process)}</DetailProp>
@@ -245,21 +226,24 @@ export function ReleaseQueueRows({
   yardNameById,
   sort,
   onSort,
+  expandedId,
+  onToggle,
 }: {
   readonly rows: readonly ProcessListItem[];
   readonly columns: DenseColumn<ProcessListItem>[];
   readonly yardNameById: ReadonlyMap<string, string>;
   readonly sort: DenseListSort | null;
   readonly onSort: (key: string) => void;
+  readonly expandedId: string | null;
+  readonly onToggle: (id: string) => void;
 }) {
-  const [expandedId, setExpandedId] = useState<string | null>(null);
   const narrow = useNarrowScreen("(max-width: 1100px)");
   const medium = useNarrowScreen("(max-width: 1679px)");
   const widths = narrow ? NARROW_COLUMNS : medium ? MEDIUM_COLUMNS : null;
   const visibleColumns = widths ? columns.filter((column) => column.key in widths).map((column) => ({ ...column, width: `${widths[column.key]}%` })) : columns;
   return (
     <>
-      <div className="ui-table-wrap" style={tableScrollStyle}>
+      <div className="ui-table-wrap patio-lista__quadro">
         <DenseTable
           rows={rows}
           keyForRow={(process) => process.id}
@@ -267,7 +251,7 @@ export function ReleaseQueueRows({
           cellTitle={(process, key) => cellText(process, key, yardNameById)}
           sort={sort}
           onSort={onSort}
-          onRowClick={(process) => setExpandedId((current) => (current === process.id ? null : process.id))}
+          onRowClick={(process) => onToggle(process.id)}
           expandedKey={expandedId}
           renderDetail={(process) => <ReleaseQueueDetail process={process} yardNameById={yardNameById} />}
         />

@@ -1,5 +1,8 @@
 import type { Request } from "express";
 
+import { canReadUserTarget, isSamePerson } from "../core-saas/access-scope/user-access-scope.js";
+import { resolveUsersReach } from "../core-saas/access-scope/user-target-reach.js";
+import { resolveUserNames, type UserNameResolver } from "../core-saas/users/user-name-resolver.js";
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
@@ -14,15 +17,17 @@ import type { FieldDispatchService } from "./field-dispatch.service.js";
 export type FieldDispatchServiceResolver = () => Promise<FieldDispatchService>;
 
 export class FieldDispatchController {
-  constructor(private readonly resolveService: FieldDispatchServiceResolver) {}
+  constructor(
+    private readonly resolveService: FieldDispatchServiceResolver,
+    private readonly resolveUserName?: UserNameResolver,
+  ) {}
 
   async list(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const result = await service.list(actor, request.query as Record<string, unknown>);
 
-    return {
-      body: toFieldDispatchListDto(result),
-    };
+    const names = await this.readOperatorNames(actor, result.items.map((item) => item.operatorUserId));
+    return { body: toFieldDispatchListDto(result, names) };
   }
 
   async create(request: Request) {
@@ -64,10 +69,11 @@ export class FieldDispatchController {
     const dispatch = await service.getForRead(actor, readRouteParam(request.params.dispatchId));
     const timeline = await service.timeline(actor, dispatch.id);
     const trackingStatus = await service.getOwnTrackingStatus(actor, dispatch);
+    const names = await this.readOperatorNames(actor, [dispatch.operatorUserId]);
 
     return {
       data: {
-        ...toFieldDispatchDetailDto(dispatch, timeline),
+        ...toFieldDispatchDetailDto(dispatch, timeline, names.get(dispatch.operatorUserId)),
         ...(trackingStatus === undefined ? {} : { trackingStatus }),
       },
     };
@@ -131,6 +137,21 @@ export class FieldDispatchController {
     return {
       data: events.map(toFieldDispatchEventDto),
     };
+  }
+
+  private async readOperatorNames(actor: ReturnType<typeof requireTenantContext>, operatorIds: readonly string[]) {
+    if (!this.resolveUserName || !actor.permissions.includes("users.read") || operatorIds.length === 0) {
+      return new Map<string, string>();
+    }
+    const userIds = [...new Set(operatorIds)];
+    try {
+      const reach = await resolveUsersReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds });
+      return await resolveUserNames(this.resolveUserName, actor.tenantId, userIds.filter(
+        (id) => canReadUserTarget(reach.actorScope, reach.scopeOf(id), isSamePerson(id, actor.userId)),
+      ));
+    } catch {
+      return new Map<string, string>();
+    }
   }
 
   private async resolveServiceWithActor(request: Request) {

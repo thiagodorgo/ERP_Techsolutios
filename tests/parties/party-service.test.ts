@@ -39,3 +39,34 @@ test("Associação de pessoa jurídica exige autorização de escrita na filial"
   assert.equal((await service.linkLegalParty(a, company.id, target)).id, company.id);
   assert.equal((await repository.findLegalParty(a.tenantId, target))?.id, company.id);
 });
+
+test("cadastro recorta o mês UTC antes de contar e paginar", async () => {
+  const service = createMemoryPartyService();
+  const organization = actor(randomUUID());
+  const seed = async (displayName: string, createdAt: string) => {
+    const party = await service.create(organization, {
+      ...body, document_type: "NONE", document: undefined,
+      document_absence_reason: "Documento não apresentado", display_name: displayName,
+    });
+    party.createdAt.setTime(Date.parse(createdAt));
+    return party.id;
+  };
+
+  try {
+    await seed("Pessoa anterior", "2026-05-31T23:59:59.999Z");
+    const start = await seed("Pessoa inicial", "2026-06-01T00:00:00.000Z");
+    const end = await seed("Pessoa final", "2026-06-30T23:59:59.999Z");
+    await seed("Pessoa posterior", "2026-07-01T00:00:00.000Z");
+    const first = await service.registry(organization, { month: "2026-06", page_size: 1 });
+    const second = await service.registry(organization, { month: "2026-06", page_size: 1, page: 2 });
+    assert.equal(first.total, 2);
+    assert.equal(second.total, 2);
+    assert.deepEqual(new Set([...first.rows, ...second.rows].map(({ party }) => party.id)), new Set([start, end]));
+    assert.deepEqual(first.registrationsByMonth, [
+      { month: "2026-05", total: 1 }, { month: "2026-06", total: 2 }, { month: "2026-07", total: 1 },
+    ]);
+    assert.throws(() => service.registry(organization, { month: "2026-13" }), /month is invalid/);
+  } finally {
+    resetPartyRuntimeForTests();
+  }
+});

@@ -1,4 +1,4 @@
-import { Download, Gauge, PauseCircle, Route } from "lucide-react";
+import { Download, SlidersHorizontal, Gauge, PauseCircle, Route } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -55,6 +55,7 @@ export function QuilometragemPage() {
   const [professionalId, setProfessionalId] = useState("");
   const [period, setPeriod] = useState(DEFAULT_TELEMETRY_PERIOD);
   const [loaded, setLoaded] = useState<Loaded>(NOTHING_LOADED);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const canExport = loaded.items.length > 0;
   // Cada consulta tem o seu resultado: ao trocar, a resposta anterior (mesmo atrasada) não aparece sob o filtro novo.
   const queryKey = [activeContext?.tenantId, activeContext?.branchId, professionalId, period.from, period.to].join("|");
@@ -67,30 +68,43 @@ export function QuilometragemPage() {
         subtitle="Distância percorrida por profissional e por dia, somada a partir das leituras de localização consentidas."
         actions={
           loaded.forbidden ? undefined : (
-            <button
-              type="button"
-              className="pat-btn"
-              disabled={!canExport}
-              title={canExport ? "Exportar a quilometragem carregada" : "Nenhuma quilometragem carregada para exportar."}
-              onClick={() => exportKmCsv(loaded.items)}
-            >
-              <Download size={15} aria-hidden /> Exportar CSV
-            </button>
+            <>
+              <button
+                type="button"
+                className="pat-btn"
+                aria-expanded={filtersOpen}
+                aria-controls={filtersOpen ? "telemetria-filtros" : undefined}
+                onClick={() => setFiltersOpen((open) => !open)}
+              >
+                <SlidersHorizontal size={15} aria-hidden /> Filtrar
+              </button>
+              <button
+                type="button"
+                className="pat-btn"
+                disabled={!canExport}
+                title={canExport ? "Exportar a quilometragem carregada" : "Nenhuma quilometragem carregada para exportar."}
+                onClick={() => exportKmCsv(loaded.items)}
+              >
+                <Download size={15} aria-hidden /> Exportar CSV
+              </button>
+            </>
           )
         }
       />
 
-      {loaded.forbidden ? null : (
-        <Card title="Filtros">
-          <div style={filterRowStyle}>
-            <div style={fieldStyle}>
-              <ProfessionalPicker value={professionalId} onChange={setProfessionalId} />
+      {!loaded.forbidden && filtersOpen ? (
+        <div id="telemetria-filtros">
+          <Card title="Filtros">
+            <div style={filterRowStyle}>
+              <div style={fieldStyle}>
+                <ProfessionalPicker value={professionalId} onChange={setProfessionalId} />
+              </div>
+              <TelemetryPeriodFilter period={period} onChange={setPeriod} />
             </div>
-            <TelemetryPeriodFilter period={period} onChange={setPeriod} />
-          </div>
-          <p style={noteStyle}>{TELEMETRY_PERIOD_NOTE}</p>
-        </Card>
-      )}
+            <p style={noteStyle}>{TELEMETRY_PERIOD_NOTE}</p>
+          </Card>
+        </div>
+      ) : null}
 
       <KmResult key={queryKey} professionalId={professionalId} period={period} onLoaded={setLoaded} />
     </section>
@@ -158,7 +172,7 @@ function KmResult({
   }
 
   if (source === "needs_professional") {
-    return <StatePanel tone="empty" title="Selecione um profissional" detail="Escolha um profissional no filtro acima para consultar a quilometragem do período." />;
+    return <StatePanel tone="empty" title="Selecione um profissional" detail="Use Filtrar para escolher um profissional para consultar a quilometragem do período." />;
   }
 
   if (source === "invalid_window") {

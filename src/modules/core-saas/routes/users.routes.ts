@@ -2,6 +2,7 @@ import { Router, type Request } from "express";
 import { env } from "../../../config/env.js";
 import { withTenantRls } from "../../../database/rls.js";
 import { getEmailChangeService } from "../../auth/auth-runtime.js";
+import { FIELD_DISPATCH_TARGET_ROLES } from "../../field-dispatch/field-dispatch.types.js";
 
 import {
   canGrantUserAccessScopes,
@@ -561,14 +562,23 @@ export function createUsersRouter(
       const actor = requireTenantContext(request);
       const everyone = await service.listUsersForTenant(actor.tenantId);
       const reach = await resolveUsersReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: everyone.map((user) => user.id) });
-      const options = everyone
-        .filter((user) => canReadUserTarget(reach.actorScope, reach.scopeOf(user.id), user.id === actor.userId)) // USR-PATIO:seletor-recorte
-        .map((user) => ({
-          id: user.id,
-          name: user.name,
-          active: user.status === "active",
-          hasTeam: (user.teams ?? []).length > 0,
-        })); // USR-PATIO:seletor
+      const visible = everyone
+        .filter((user) => canReadUserTarget(reach.actorScope, reach.scopeOf(user.id), user.id === actor.userId)); // USR-PATIO:seletor-recorte
+      const search = typeof request.query.search === "string" ? request.query.search.trim().slice(0, 120).toLocaleLowerCase("pt-BR") : "";
+      const dispatchTargets = request.query.purpose === "dispatch"
+        ? visible.filter((user) => user.roles?.some((role) => (FIELD_DISPATCH_TARGET_ROLES as readonly string[]).includes(role)))
+        : visible;
+      const matching = search
+        ? dispatchTargets.filter((user) => user.name.toLocaleLowerCase("pt-BR").includes(search))
+            .sort((left, right) => left.name.localeCompare(right.name, "pt-BR"))
+            .slice(0, 20)
+        : dispatchTargets;
+      const options = matching.map((user) => ({
+        id: user.id,
+        name: user.name,
+        active: user.status === "active",
+        hasTeam: (user.teams ?? []).length > 0,
+      })); // USR-PATIO:seletor
       response.status(200).json({ data: options });
     }),
   );

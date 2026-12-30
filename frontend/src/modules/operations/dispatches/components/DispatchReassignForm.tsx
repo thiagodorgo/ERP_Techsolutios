@@ -1,49 +1,52 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
-import { Button, Input } from "../../../../components/ui";
+import type { DispatchesApiContext } from "../dispatches.types";
+import { DispatchActionDialog } from "./DispatchActionDialog";
+import { DispatchLookup, type DispatchOption } from "./DispatchLookup";
 
 export function DispatchReassignForm({
-  currentOperatorUserId,
-  disabled,
-  onSubmit,
+  context, canReadUsers, currentOperatorUserId, currentOperatorName, close, issue, onSubmit,
 }: {
+  readonly context: DispatchesApiContext;
+  readonly canReadUsers: boolean;
   readonly currentOperatorUserId: string;
-  readonly disabled?: boolean;
+  readonly currentOperatorName?: string;
+  readonly close: () => void;
+  readonly issue: ReactNode;
   readonly onSubmit: (payload: { operatorUserId: string; observation: string; reason: string }) => Promise<void>;
 }) {
-  const [operatorUserId, setOperatorUserId] = useState("");
+  const [operator, setOperator] = useState<DispatchOption | null>(null);
   const [observation, setObservation] = useState("Despacho reatribuído pela operação.");
   const [reason, setReason] = useState("");
-  const [saving, setSaving] = useState(false);
 
   async function submit() {
-    setSaving(true);
-    try {
-      await onSubmit({ operatorUserId, observation, reason });
-      setOperatorUserId("");
-      setReason("");
-    } catch {
-      // A página mostra o motivo; o que foi digitado fica para a nova tentativa.
-    } finally {
-      setSaving(false);
-    }
+    if (!canReadUsers || !operator || operator.id === currentOperatorUserId) return;
+    await onSubmit({ operatorUserId: operator.id, observation, reason });
   }
 
   return (
-    <div className="work-order-action-form">
-      <Input label="Operador atual" value={currentOperatorUserId} disabled />
-      <Input label="Novo operador" value={operatorUserId} onChange={(event) => setOperatorUserId(event.target.value)} disabled={disabled} placeholder="Identificador do operador" />
-      <label className="ui-field">
-        <span>Observação</span>
-        <textarea value={observation} onChange={(event) => setObservation(event.target.value)} disabled={disabled} />
-      </label>
+    <DispatchActionDialog
+      title="Reatribuir despacho"
+      submitLabel="Reatribuir despacho"
+      busyLabel="Reatribuindo…"
+      close={close}
+      issue={issue}
+      blocked={!canReadUsers || !operator || operator.id === currentOperatorUserId}
+      submit={submit}
+    >
+      <div className="dispatch-lookup">
+        <strong>Operador atual</strong>
+        <p>{currentOperatorName ?? "Nome indisponível"}</p>
+      </div>
+      <DispatchLookup kind="operator" dispatchTarget context={context} allowed={canReadUsers} label="Novo operador" selected={operator} onSelect={setOperator} exclude={currentOperatorUserId} />
       <label className="ui-field">
         <span>Motivo</span>
-        <textarea value={reason} onChange={(event) => setReason(event.target.value)} disabled={disabled} />
+        <textarea className="ui-input" rows={2} value={reason} onChange={(event) => setReason(event.target.value)} />
       </label>
-      <Button type="button" onClick={submit} disabled={disabled || saving || !operatorUserId.trim()}>
-        {saving ? "Reatribuindo..." : "Reatribuir despacho"}
-      </Button>
-    </div>
+      <label className="ui-field dispatch-action-fields__wide">
+        <span>Observação</span>
+        <textarea className="ui-input" rows={2} value={observation} onChange={(event) => setObservation(event.target.value)} />
+      </label>
+    </DispatchActionDialog>
   );
 }

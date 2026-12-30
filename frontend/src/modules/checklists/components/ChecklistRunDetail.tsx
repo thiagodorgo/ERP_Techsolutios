@@ -42,6 +42,7 @@ export function ChecklistRunDetail({
   context,
   item,
   state,
+  startedLabel,
   canReadRun,
   canSeeWorkOrder,
   onRetry,
@@ -49,6 +50,7 @@ export function ChecklistRunDetail({
   readonly context: ChecklistApiContext;
   readonly item: OverviewItem;
   readonly state: RunDetailState | undefined;
+  readonly startedLabel?: string;
   readonly canReadRun: boolean;
   readonly canSeeWorkOrder: boolean;
   readonly onRetry: () => void;
@@ -83,6 +85,7 @@ export function ChecklistRunDetail({
           <div className="ckl-run-detail__narrow">
             <DetailProp label="Técnico">{item.technicianName ?? "—"}</DetailProp>
             <DetailProp label="Pátio">{item.yardName ?? "—"}</DetailProp>
+            {startedLabel ? <DetailProp label="Início">{startedLabel}</DetailProp> : null}
           </div>
         </div>
         <div className="pat-ab-detail-col">

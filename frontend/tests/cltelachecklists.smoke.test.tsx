@@ -233,6 +233,20 @@ test("vistorias: Iniciar escolhe o checklist publicado; a busca lateral pergunta
   await tela.fechar();
 });
 
+test("Vistorias: a permissão de iniciar não habilita a leitura do painel nem sua busca", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const tela = await montar({ ...RUNS, permissions: ["checklist_runs:create"] });
+  try {
+    assert.equal(tela.state("forbidden"), 1);
+    assert.ok(tela.botao("Iniciar"));
+    assert.deepEqual(tela.server.asked, []);
+    assert.deepEqual(await findPaletteItems("OS-1"), []);
+    assert.deepEqual(tela.server.asked, []);
+  } finally {
+    await tela.fechar();
+  }
+});
+
 test("vistorias: leitor abre sem iniciar; vazio; erro; recusa na recarga; desatualizado", async () => {
   const leitura = await montar({ ...RUNS, permissions: ["checklist_runs:read"] });
   try {

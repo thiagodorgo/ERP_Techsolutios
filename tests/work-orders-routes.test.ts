@@ -84,6 +84,27 @@ test("work order routes enforce RBAC and expose CRUD/status/assign/timeline", as
   });
 });
 
+test("dispatch picker searches order numbers and attended vehicle plates before pagination", async () => {
+  await withWorkOrderApi(async ({ baseUrl, seed }) => {
+    const headers = authHeaders(seed.tenantA, seed.managerA, "manager");
+    const create = (title: string, service_details: { is_vehicle: boolean; plate?: string }) =>
+      requestJson(baseUrl, "/api/v1/work-orders", { method: "POST", headers, body: { title, service_details } });
+    const matching = await create("Atendimento do veículo", { is_vehicle: true, plate: "ABC1D23" });
+    assert.equal(matching.status, 201);
+    const other = await create("Atendimento residencial", { is_vehicle: false });
+    assert.equal(other.status, 201);
+
+    for (const term of [matching.body.data.code, "abc-1d23"]) {
+      const response = await requestJson(baseUrl, `/api/v1/work-orders?limit=1&dispatchSearch=${term}`, { headers });
+      assert.equal(response.status, 200);
+      assert.equal(response.body.pagination.total, 1);
+      assert.deepEqual(response.body.items.map((order: { id: string }) => order.id), [matching.body.data.id]);
+    }
+    const normal = await requestJson(baseUrl, "/api/v1/work-orders?search=ABC1D23", { headers });
+    assert.equal(normal.body.pagination.total, 0);
+  });
+});
+
 test("work order routes validate payloads and block cross-tenant access", async () => {
   await withWorkOrderApi(async ({ baseUrl, seed }) => {
     const invalidPayload = await requestJson(baseUrl, "/api/v1/work-orders", {

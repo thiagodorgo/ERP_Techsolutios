@@ -1,13 +1,13 @@
 import { BadgeCheck, Building2, FileText, Pencil, Plus, ScrollText } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
-import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
+import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, sortItems, useDenseList } from "../../../../components/dense-list";
 import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -46,16 +46,11 @@ const ACTIVE_TABS: readonly { value: ProfilesFilters["isActive"]; label: string 
 type ListFilter = { readonly kind: "scope"; readonly key: ProfileScope } | { readonly kind: "model" | "cap"; readonly key: string };
 
 // Na janela estreita entram menos colunas (o resto está no detalhe), sem rolagem lateral.
-const tableScrollStyle: CSSProperties = { containerType: "inline-size" };
 const NARROW_COLUMNS = new Set(["name", "scope", "active"]);
-const detailStyle: CSSProperties = { position: "sticky", left: 20, width: "calc(100cqw - 40px)", boxSizing: "border-box" };
 
 // O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
 const PRESSED_BORDER = "var(--color-status-info)";
 const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
-const chartRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
-const chartStyle: CSSProperties = { flex: "1 1 320px", minWidth: 0 };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 
 function capLabel(profile: ProfileItem): string {
   return profile.dailyCapLabel || getDailyCapLabel(profile.dailyCap);
@@ -237,6 +232,19 @@ export function PerfisPage() {
   const visibleColumns = narrow ? columns.filter((column) => NARROW_COLUMNS.has(column.key)).map((column) => ({ ...column, width: "33%" })) : columns;
   const dense = useDenseList<ProfileItem>({ items: listItems, columns, filter: filterProfiles, defaultSort: { key: "name", dir: "asc" } });
 
+  const paletteSource = (search: string) =>
+    sortItems(filterProfiles(listItems, { search, isActive: dense.status }), columns, dense.sort)
+      .slice(0, dense.pageSize)
+      .map((item) => ({
+        id: item.id,
+        label: item.name,
+        open: () => {
+          dense.setSearch(search);
+          setExpandedId(item.id);
+        },
+      }));
+  usePaletteSource(canRead ? paletteSource : null);
+
   // Cartões e gráficos contam o que a busca deixou: não mudam com o filtro deles.
   const base = useMemo(() => filterProfiles(items, { search: dense.search, isActive: "all" }), [items, dense.search]);
   const byModel = countBy(base, (profile) => profile.dailyModel, (profile) => getDailyModelLabel(profile.dailyModel));
@@ -295,15 +303,10 @@ export function PerfisPage() {
       title="Perfis Normativos"
       subtitle="Parâmetros federais por convênio público ou contrato privado — prazos, modelo e teto de diária e exigências de liberação."
       actions={
-        canRead ? (
-          <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome ou escopo…" />
-            {canCreate ? (
-              <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
-                <Plus size={15} aria-hidden /> Novo perfil
-              </button>
-            ) : null}
-          </>
+        canRead && canCreate ? (
+          <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
+            <Plus size={15} aria-hidden /> Novo perfil
+          </button>
         ) : undefined
       }
     />
@@ -353,9 +356,9 @@ export function PerfisPage() {
       </div>
 
       {base.length > 0 ? (
-        <div style={chartRowStyle}>
+        <div className="patio-lista__graficos">
           {([["model", "Perfis por modelo de diária", byModel], ["cap", "Perfis por teto de estada", byCap]] as const).map(([kind, title, groups]) => (
-            <div key={kind} style={chartStyle}>
+            <div key={kind} className="patio-lista__grafico">
               <Card title={title}>
                 <ProportionBars
                   ariaLabel={title}
@@ -369,12 +372,13 @@ export function PerfisPage() {
         </div>
       ) : null}
 
+      <FilterChip label={dense.search ? `Busca: ${dense.search}` : null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
       <FilterChip label={chipText} onClear={clearFilters} />
 
       <Card
         title="Perfis cadastrados"
         action={
-          <span style={countStyle}>
+          <span className="patio-lista__contagem">
             {dense.total} registro(s)
             {truncated ? ` · nos primeiros ${items.length} de ${total}` : ""}
           </span>
@@ -418,7 +422,7 @@ export function PerfisPage() {
 
         {dense.total > 0 ? (
           <>
-            <div style={tableScrollStyle}>
+            <div className="patio-lista__quadro">
             <DenseTable
               rows={dense.visibleItems}
               keyForRow={(profile) => profile.id}
@@ -429,7 +433,7 @@ export function PerfisPage() {
               onRowClick={(profile) => setExpandedId((current) => (current === profile.id ? null : profile.id))}
               expandedKey={expandedId}
               renderDetail={(profile) => (
-                <div className="pat-ab-detail-content" style={detailStyle}>
+                <div className="pat-ab-detail-content patio-lista__detalhe-fixo">
                   <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
                     <div className="pat-ab-detail-col">
                       <DetailProp label="Nome">{profile.name}</DetailProp>

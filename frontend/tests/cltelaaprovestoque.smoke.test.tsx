@@ -262,16 +262,16 @@ for (const rota of ["fila", "aprovacao"] as const) {
     return tela;
   };
 
-  test(`${rota}: Aprovar e Recusar aparecem com cada permissão que decide e somem sem ela`, async () => {
-    for (const permissao of ["work_orders:approve", "work_orders:cancel"]) {
-      const tela = await abrir({ permissoes: ["work_orders:read", permissao] });
-      assert.equal(tela.acoes("Aprovar").length, 1, permissao);
-      assert.equal(tela.acoes("Recusar").length, 1, permissao);
-      assert.equal(tela.acoes("Abrir ordem de serviço")[0]?.getAttribute("href"), "/work-orders/os-1");
-      await tela.fechar();
-    }
-    const sem = await abrir({ permissoes: ["work_orders:read"] });
-    assert.equal(sem.acoes("Aprovar").length + sem.acoes("Recusar").length, 0);
+  test(`${rota}: exige work_orders:approve para Aprovar e Recusar`, async () => {
+    const tela = await abrir({ permissoes: ["work_orders:read", "work_orders:approve"] });
+    assert.equal(tela.acoes("Aprovar").length, 1);
+    assert.equal(tela.acoes("Recusar").length, 1);
+    assert.equal(tela.acoes("Abrir ordem de serviço")[0]?.getAttribute("href"), "/work-orders/os-1");
+    await tela.fechar();
+
+    const sem = await abrir({ permissoes: ["work_orders:read", "work_orders:cancel"] });
+    assert.equal(sem.acoes("Aprovar").length, 0, "cancel não autoriza Aprovar");
+    assert.equal(sem.acoes("Recusar").length, 0, "cancel não autoriza Recusar");
     assert.match(sem.texto(), /Você não tem permissão para decidir esta aprovação\./);
     assert.equal(sem.acoes("Abrir ordem de serviço").length, 1);
     await sem.fechar();
@@ -285,7 +285,7 @@ for (const rota of ["fila", "aprovacao"] as const) {
     await tela.segundoPlano();
     assert.equal(tela.acoes("Aprovar").length, 0);
     if (rota === "fila") assert.deepEqual(tela.chaves().sort(), ["ap-2", "ap-3", "ap-4"]);
-    else assert.match(tela.texto(), /Decisão registrada\./);
+    else assert.match(tela.texto(), /Aprovação registrada\./);
     await tela.fechar();
   });
 
@@ -378,6 +378,31 @@ test("estoque: a barra do ranking e a barra do tipo filtram com o mesmo chip", a
   assert.equal(tela.acoes("Abrir OS registrada")[0]?.getAttribute("href"), "/work-orders/os-1");
   assert.equal(tela.all((el) => el.localName === "a" && el.getAttribute("href") === "/inventory/itm-1").length, 1);
   await tela.fechar();
+});
+
+test("estoque: a busca lateral filtra e abre a linha em cada aba", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const { act } = await import("react");
+  const tela = await montar("estoque");
+  try {
+    for (const [aba, termo, id] of [
+      ["Itens", "Material 2", "itm-2"],
+      ["Movimentações", "Motivo 2", "mov-2"],
+      ["Contagem", "Aberta", "cont-1"],
+    ]) {
+      await tela.clicar(tela.acoes(aba)[0]!);
+      assert.equal(tela.all((el) => el.getAttribute("type") === "search").length, 0);
+      const results = await findPaletteItems(termo);
+      assert.deepEqual(results.map((result) => result.id), [id]);
+      await act(async () => { results[0]!.open(); });
+      await tela.esperar();
+      assert.deepEqual(tela.chaves(), [id]);
+      assert.equal(tela.row(id).getAttribute("aria-expanded"), "true");
+      assert.deepEqual(tela.chip(), [`Filtro: Busca: ${termo}`]);
+    }
+  } finally {
+    await tela.fechar();
+  }
 });
 
 test("estoque: as ações do item seguem a permissão, e Desativar envia o mesmo pedido", async () => {
@@ -490,6 +515,21 @@ test("item: sem acesso ao custo, o cartão mostra um traço e não filtra", asyn
   assert.equal(tela.card("Custo médio un.").localName, "div");
   assert.equal(tela.texto().includes("12,50"), false, "o custo da movimentação também some");
   await tela.fechar();
+});
+
+test("P-ESTOQUE-CUSTO-MOTIVO: custo indisponível após falha de leitura tem explicação de atualização", async () => {
+  const tela = await montar("item");
+  try {
+    assert.match(tela.cardValue("Custo médio un."), /12,50/);
+    tela.estado.responder = ({ url }) => PRINCIPAL.item.test(url) ? { status: 500 } : undefined;
+    await tela.segundoPlano();
+    assert.equal(tela.cardValue("Custo médio un."), "—");
+    const custo = tela.card("Custo médio un.").textContent;
+    assert.match(custo, /Dados desatualizados/i);
+    assert.doesNotMatch(custo, /sem acesso ao custo/i);
+  } finally {
+    await tela.fechar();
+  }
 });
 
 // ── Os estados, iguais nas quatro telas ─────────────────────────────────────────────────────────
@@ -674,4 +714,71 @@ test("fila: Detalhar fica na mesma linha de Aprovar e Recusar", async () => {
   await sem.clicar(sem.row("ap-1"));
   assert.equal(sem.acoes("Detalhar").length, 1, "quem não decide também abre a página");
   await sem.fechar();
+});
+
+test("P-APROVACAO-NOMES: o detalhe apresenta número e nomes fornecidos na leitura", async () => {
+  const approval = {
+    ...aprovacoes[0],
+    status: "approved",
+    record_number: "OS-2048",
+    requested_by_name: "Pessoa solicitante",
+    decided_by: "decisor-interno",
+    decided_by_name: "Pessoa responsável",
+    decided_at: horasAtras(1),
+    reason: "Conferido com a equipe",
+    safe_message: "Aguardando decis\u00e3o",
+  };
+  const tela = await montar("aprovacao", {
+    responder: ({ url }) => PRINCIPAL.aprovacao.test(url) ? { corpo: { data: approval } } : undefined,
+  });
+  try {
+    assert.match(tela.texto(), /OS-2048/);
+    assert.match(tela.texto(), /Pessoa solicitante/);
+    assert.match(tela.texto(), /Pessoa responsável/);
+    assert.match(tela.texto(), /Decidido em/);
+    assert.match(tela.texto(), /Conferido com a equipe/);
+    assert.doesNotMatch(tela.texto(), /Aguardando decis\u00e3o/);
+    assert.doesNotMatch(tela.texto(), /solicitante-1|decisor-interno/);
+  } finally {
+    await tela.fechar();
+  }
+});
+
+for (const rota of ["estoque", "item"] as const) {
+  test(`P-ESTOQUE-VEHICLES-403 (${rota}): consulta veículos só com a permissão da rota`, async () => {
+    for (const allowed of [false, true]) {
+      const tela = await montar(rota, { permissoes: allowed ? [...TODAS, "vehicles:read"] : TODAS });
+      try {
+        assert.equal(tela.pedidos.some(({ metodo, url }) => metodo === "GET" && /^\/api\/v1\/vehicles(?:\?|$)/.test(url)), allowed);
+        assert.match(tela.texto(), /Material/);
+      } finally {
+        await tela.fechar();
+      }
+    }
+  });
+}
+
+test("fila a 924 px: tipo e data ficam legíveis no detalhe aberto", async () => {
+  const originalMatchMedia = window.matchMedia;
+  window.matchMedia = (query) => ({
+    matches: query === "(max-width: 1024px)",
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+  }) as MediaQueryList;
+  try {
+    const tela = await montar("fila");
+    try {
+      const headers = tela.all((el) => el.localName === "th").map((el) => el.textContent);
+      assert.equal(headers.some((label) => label.includes("Tipo")), false);
+      assert.equal(headers.some((label) => label.includes("Solicitado em")), false);
+      await tela.clicar(tela.row("ap-1"));
+      assert.match(tela.texto(), /Ordem de serviço/);
+      assert.match(tela.texto(), /Solicitado em/i);
+    } finally {
+      await tela.fechar();
+    }
+  } finally {
+    window.matchMedia = originalMatchMedia;
+  }
 });

@@ -2,8 +2,9 @@ import { AlertTriangle, Building2, FileImage, Pencil, Plus, Users } from "lucide
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
-import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
+import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, sortItems, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
 import { Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
@@ -329,6 +330,19 @@ function FiliaisContent() {
 
   const dense = useDenseList<BranchItem>({ items: baseItems, columns, filter: filterBranches, defaultSort: { key: "name", dir: "asc" } });
 
+  const paletteSource = (search: string) =>
+    sortItems(filterBranches(baseItems, { search, isActive: dense.status }), columns, dense.sort)
+      .slice(0, dense.pageSize)
+      .map((item) => ({
+        id: item.id,
+        label: item.name,
+        open: () => {
+          dense.setSearch(search);
+          setExpandedKey(item.id);
+        },
+      }));
+  usePaletteSource(canRead ? paletteSource : null);
+
   function renderTypedDetail(branch: BranchItem) {
     const mother = parentName(branch);
     return (
@@ -554,8 +568,8 @@ function FiliaisContent() {
         </Card>
       ) : null}
 
+      <FilterChip label={dense.search ? `Busca: ${dense.search}` : null} onClear={() => { dense.setSearch(""); setExpandedKey(null); }} />
       <FilterChip label={kindChipLabel} onClear={() => selectKind("FILIAL")} />
-      <FilterChip label={dense.search ? `Busca: ${dense.search}` : null} onClear={() => dense.setSearch("")} />
       <FilterChip
         label={activeChipLabel}
         onClear={() => {
