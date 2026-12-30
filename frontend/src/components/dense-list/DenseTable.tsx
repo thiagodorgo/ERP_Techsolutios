@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 
 import { DenseExpandableRow } from "./DenseExpandableRow";
 import type { DenseColumn, DenseListSort, SortDir } from "./types";
@@ -25,6 +25,7 @@ export function DenseTable<T>({
   rowTitle,
   isRowExpandable = () => true,
   detailColumnWidth = 40,
+  groups,
 }: {
   columns: readonly DenseColumn<T>[];
   rows: readonly T[];
@@ -38,8 +39,27 @@ export function DenseTable<T>({
   rowTitle?: (row: T) => string | undefined;
   isRowExpandable?: (row: T) => boolean;
   detailColumnWidth?: string | number;
+  groups?: readonly { readonly key: string; readonly label: ReactNode; readonly rows: readonly T[] }[];
 }) {
   if (renderDetail) {
+    const renderRow = (row: T) => {
+      const key = keyForRow(row);
+      const expandable = isRowExpandable(row);
+      return (
+        <DenseExpandableRow
+          key={key}
+          rowKey={key}
+          title={rowTitle?.(row)}
+          expanded={expandable && expandedKey === key}
+          expandable={expandable}
+          colSpan={columns.length + 1}
+          onToggle={() => onRowClick?.(row)}
+          cells={columns.map((column) => ({ key: column.key, content: column.render(row), className: cellClassName(column), title: cellTitle?.(row, column.key) }))}
+          detail={expandable && expandedKey === key ? renderDetail(row) : null}
+        />
+      );
+    };
+
     return (
       <table className="pat-ab-table">
         <colgroup>
@@ -57,23 +77,14 @@ export function DenseTable<T>({
           </tr>
         </thead>
         <tbody>
-          {rows.map((row) => {
-            const key = keyForRow(row);
-            const expandable = isRowExpandable(row);
-            return (
-              <DenseExpandableRow
-                key={key}
-                rowKey={key}
-                title={rowTitle?.(row)}
-                expanded={expandable && expandedKey === key}
-                expandable={expandable}
-                colSpan={columns.length + 1}
-                onToggle={() => onRowClick?.(row)}
-                cells={columns.map((column) => ({ key: column.key, content: column.render(row), className: cellClassName(column), title: cellTitle?.(row, column.key) }))}
-                detail={expandable && expandedKey === key ? renderDetail(row) : null}
-              />
-            );
-          })}
+          {groups ? groups.map((group) => (
+            <Fragment key={group.key}>
+              <tr className="aparos-grupo-row">
+                <th colSpan={columns.length + 1} scope="colgroup">{group.label}</th>
+              </tr>
+              {group.rows.map(renderRow)}
+            </Fragment>
+          )) : rows.map(renderRow)}
         </tbody>
       </table>
     );

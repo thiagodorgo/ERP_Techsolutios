@@ -1,6 +1,6 @@
 import { Columns3 } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Button, Checkbox } from "../ui";
 import type { ColumnOption } from "./columnVisibility";
@@ -29,6 +29,7 @@ export function ColumnSelector({
   presets = [],
   onPreset,
   defaultOpen = false,
+  menu = false,
   saveError,
 }: {
   options: readonly ColumnOption[];
@@ -37,17 +38,31 @@ export function ColumnSelector({
   presets?: readonly ColumnPreset[];
   onPreset?: (columns: readonly string[]) => void;
   defaultOpen?: boolean;
+  menu?: boolean;
   saveError?: string;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const container = useRef<HTMLDivElement>(null);
   const visibleSet = new Set(visible);
   return (
-    <div className="column-selector">
+    <div
+      ref={container}
+      className={menu ? "column-selector column-selector--menu" : "column-selector"}
+      onBlur={menu ? (event) => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      } : undefined}
+      onKeyDown={menu ? (event) => {
+        if (event.key !== "Escape" || !open) return;
+        event.stopPropagation();
+        setOpen(false);
+        container.current?.querySelector("button")?.focus();
+      } : undefined}
+    >
       <Button type="button" size="sm" variant="secondary" onClick={() => setOpen((current) => !current)} aria-expanded={open} aria-label="Selecionar colunas visíveis">
         <Columns3 size={14} aria-hidden /> Colunas
       </Button>
       {open ? (
-        <div style={panelStyle} role="group" aria-label="Colunas visíveis">
+        <div className="column-selector__panel" style={{ ...panelStyle, display: menu ? "grid" : panelStyle.display }} role="group" aria-label="Colunas visíveis">
           {options
             .filter((option) => !option.locked)
             .map((option) => (

@@ -1,7 +1,7 @@
 import { Archive, FlaskConical, IdCard, Image, Lock, LogIn, Shield, UserCheck, Users, UserX, Warehouse, X, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { DenseExpandableRow } from "../../../../components/dense-list";
+import { DenseTable } from "../../../../components/dense-list";
 import { KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../../../components/patterns";
 import { DestinationPill, LegacyPeopleDetail, SituationPill, userProfileRef, yardSectorText } from "../../components/LegacyPeopleDetail";
 import { isLegacyMarked, legacyRecordClassLabel } from "../../legacy-archive.labels";
@@ -156,7 +156,8 @@ export type PeopleColumn = {
   readonly key: string;
   readonly header: string;
   readonly width?: number;
-  readonly className?: string;
+  readonly align?: "right";
+  readonly tabular?: boolean;
   readonly render: (record: LegacyArchiveRecord) => ReactNode;
   readonly title?: (record: LegacyArchiveRecord) => string;
 };
@@ -218,10 +219,10 @@ export function profileColumns(byProfile: readonly LegacyPeopleProfileGroup[] | 
   };
   const name = (record: LegacyArchiveRecord) => text(record.payload.pe_descricao) || profileDisplayName({ name: null, level: text(record.payload.pe_id) || null });
   return [
-    { key: "cod", header: "CÓD.", width: 64, render: (r) => <span className="pat-mono">{text(r.payload.pe_id) || "—"}</span> },
-    { key: "perfil", header: "PERFIL", render: name, title: name },
-    { key: "usuarios", header: "USUÁRIOS LIGADOS", width: 150, className: "acervo-num", render: (r) => <b>{users(r)}</b> },
-    { key: "areas", header: "ÁREAS COM ACESSO", width: 150, className: "acervo-num", render: (r) => `${profileAreaMarks(r.payload).length} de ${LEGACY_PROFILE_AREA_TOTAL}` },
+    { key: "cod", header: "Cód.", width: 64, render: (r) => text(r.payload.pe_id) || "—" },
+    { key: "perfil", header: "Perfil", render: name, title: name },
+    { key: "usuarios", header: "Usuários ligados", width: 150, align: "right", tabular: true, render: (r) => users(r) },
+    { key: "areas", header: "Áreas com acesso", width: 150, align: "right", tabular: true, render: (r) => `${profileAreaMarks(r.payload).length} de ${LEGACY_PROFILE_AREA_TOTAL}` },
     { key: "situacao", header: "Situação antiga", width: 140, render: (r) => <SituationPill situation={isLegacyMarked(r.payload.pe_apagado) ? "apagado" : "ativo"} /> },
     { key: "registro", header: "Registro", width: 160, render: (r) => legacyRecordClassLabel(r.recordClass) },
   ];
@@ -260,6 +261,8 @@ function PeopleTopbar({ model }: { readonly model: LegacyArchiveViewModel }) {
         })}
       </div>
       <div className="acervo-topo-dir">
+        {people.tab === "usuarios" ? model.situationFilter : null}
+        {model.q ? <button className="pat-btn" type="button" onClick={model.onClearSearch}>Limpar busca: {model.q}</button> : null}
         <span className="pat-table__count">{people.countLabel}</span>
         {people.tab === "usuarios" ? model.columnSelector : null}
       </div>
@@ -283,17 +286,26 @@ function PeopleChip({ model }: { readonly model: LegacyArchiveViewModel }) {
 
 function PeopleRows({ model, columns, groups }: { readonly model: LegacyArchiveViewModel; readonly columns: readonly PeopleColumn[]; readonly groups?: readonly PeopleGroup[] }) {
   const { people } = model;
-  const colSpan = columns.length + 1;
-  const row = (record: LegacyArchiveRecord) => (
-    <DenseExpandableRow
-      key={record.id}
-      rowKey={record.id}
-      expanded={model.expandedId === record.id}
-      colSpan={colSpan}
-      onToggle={() => model.onToggleRow(record.id)}
-      cells={columns.map((column) => ({ key: column.key, content: column.render(record), className: column.className, title: column.title?.(record) }))}
-      detail={
-        model.expandedId === record.id ? (
+  return (
+    <>
+      <DenseTable
+        rows={people.records}
+        columns={columns.map((column) => ({
+          ...column,
+          width: column.width ? `calc(${column.width}px * var(--acervo-col-factor, 1))` : undefined,
+        }))}
+        groups={groups?.map((group) => ({
+          ...group,
+          label: <>{group.label}<span className="aparos-grupo-n acervo-grupo-n">{`${group.rows.length} nesta página`}</span></>,
+        }))}
+        keyForRow={(record) => record.id}
+        sort={null}
+        onSort={() => undefined}
+        cellTitle={(record, key) => columns.find((column) => column.key === key)?.title?.(record)}
+        expandedKey={model.expandedId}
+        onRowClick={(record) => model.onToggleRow(record.id)}
+        detailColumnWidth={44}
+        renderDetail={(record) => (
           <LegacyPeopleDetail
             record={record}
             byProfile={people.totalProfiles === null ? null : people.byProfile}
@@ -302,60 +314,18 @@ function PeopleRows({ model, columns, groups }: { readonly model: LegacyArchiveV
             onOpenProfile={model.onOpenProfile}
             onUsersOfProfile={model.onUsersOfProfile}
           />
-        ) : null
-      }
-    />
-  );
-
-  let body: ReactNode;
-  if (people.records.length === 0) {
-    body = (
-      <tr>
-        <td colSpan={colSpan} style={{ padding: 0 }}>
-          <StatePanel
-            tone="empty"
-            embedded
-            title={people.tab === "perfil" ? "Nenhum perfil antigo neste recorte" : "Nenhum usuário antigo com este filtro"}
-            detail="Limpe o filtro ou a busca para ver o recorte inteiro. Nenhum dado é inventado."
-            actions={people.chipLabel ? <StatePanelAction label="Limpar filtro" narrow onClick={model.onClearFilter} /> : undefined}
-          />
-        </td>
-      </tr>
-    );
-  } else if (groups) {
-    body = groups.flatMap((group) => [
-      <tr key={`grupo-${group.key}`} className="aparos-grupo-row">
-        <th colSpan={colSpan} scope="colgroup">
-          {group.label}
-          <span className="aparos-grupo-n acervo-grupo-n">{`${group.rows.length} nesta página`}</span>
-        </th>
-      </tr>,
-      ...group.rows.map(row),
-    ]);
-  } else {
-    body = people.records.map(row);
-  }
-
-  return (
-    <table className="pat-ab-table">
-      <colgroup>
-        {columns.map((column) => (
-          <col key={column.key} style={column.width ? { width: `calc(${column.width}px * var(--acervo-col-factor, 1))` } : undefined} />
-        ))}
-        <col style={{ width: 44 }} />
-      </colgroup>
-      <thead>
-        <tr>
-          {columns.map((column) => (
-            <th key={column.key} scope="col" className={column.className}>
-              {column.header}
-            </th>
-          ))}
-          <th scope="col" aria-label="Abrir detalhe" />
-        </tr>
-      </thead>
-      <tbody>{body}</tbody>
-    </table>
+        )}
+      />
+      {people.records.length === 0 ? (
+        <StatePanel
+          tone="empty"
+          embedded
+          title={people.tab === "perfil" ? "Nenhum perfil antigo neste recorte" : "Nenhum usuário antigo com este filtro"}
+          detail="Limpe o filtro ou a busca para ver o recorte inteiro."
+          actions={people.chipLabel ? <StatePanelAction label="Limpar filtro" narrow onClick={model.onClearFilter} /> : undefined}
+        />
+      ) : null}
+    </>
   );
 }
 

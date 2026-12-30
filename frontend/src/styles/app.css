@@ -2793,8 +2793,8 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
 }
 
 .command-palette__option[aria-selected="true"] {
-  background: var(--color-core-primary);
-  color: var(--text-inverse);
+  background: var(--ps-sb-ativo-fundo);
+  color: var(--ps-sb-ativo-texto);
 }
 
 .command-palette__option-path {
@@ -2804,7 +2804,34 @@ button > .vehicle-empty__drawing { width: 52px; height: 32px; flex: none; }
 }
 
 .command-palette__option[aria-selected="true"] .command-palette__option-path {
-  color: var(--text-inverse);
+  color: var(--ps-sb-ativo-texto);
+}
+
+.column-selector--menu {
+  position: relative;
+}
+
+.column-selector--menu .column-selector__panel {
+  position: absolute;
+  z-index: 5;
+  inset-block-start: calc(100% + var(--space-4));
+  inset-inline-end: 0;
+  min-width: 14rem;
+  max-width: min(19rem, 74vw);
+  max-height: min(24rem, 50vh);
+  overflow: auto;
+  background: var(--surface-panel);
+  box-shadow: var(--shadow-md);
+}
+
+.exit-queue-toolbar {
+  justify-content: flex-start;
+  align-items: end;
+  flex-wrap: wrap;
+}
+
+.exit-queue-toolbar > .column-selector {
+  margin-inline-start: auto;
 }
 
 .command-palette__empty {
@@ -8075,7 +8102,16 @@ button.opmap-os--atd {
 /* Processos: em tela estreita a tabela rola na horizontal em vez de cortar todas as colunas. */
 .processos-table-scroll { overflow-x: auto; }
 .saidas-table-scroll { overflow-x: auto; contain: inline-size; }
-.saidas-table-scroll .pat-ab-table { min-width: 780px; }
+.saidas-table-scroll .pat-ab-table { --saida-col-factor: 1; }
+.saidas-table-scroll .pat-ab-table thead th { letter-spacing: normal; font-weight: 600; white-space: normal; }
+@media (max-width: 1150px) {
+  .saidas-table-scroll .pat-ab-table { --saida-col-factor: .58; }
+  .saidas-table-scroll .pat-ab-table thead th,
+  .saidas-table-scroll .pat-ab-table .pat-ab-row td { padding-inline: var(--space-6); }
+}
+@media (max-width: 700px) {
+  .saidas-table-scroll .pat-ab-table { min-width: 530px; }
+}
 /* Três cartões de gráfico lado a lado; na janela estreita quebram em vez de vazar. */
 .graficos-tres { display: grid; grid-template-columns: 1.1fr 1fr 1fr; gap: 12px; margin-bottom: 14px; }
 @media (max-width: 1100px) { .graficos-tres { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); } }
@@ -9615,7 +9651,7 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .acervo-recortes .pat-os-tab { display: inline-flex; align-items: center; gap: var(--space-6); }
 .acervo-recortes__nota { display: inline-flex; align-items: center; gap: var(--space-6); font-size: var(--text-xs); color: var(--text-muted); }
 .acervo-tabn { margin-left: var(--space-4); font-weight: 700; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.acervo-topo-dir { display: flex; align-items: center; gap: var(--space-12); }
+.acervo-topo-dir { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-12); }
 .acervo-nome { color: var(--text-strong); }
 .acervo-lista > .pat-ab-table thead th { letter-spacing: normal; font-weight: 600; }
 @media (max-width: 1080px) {

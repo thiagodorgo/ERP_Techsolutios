@@ -36,8 +36,8 @@ const SECTIONS: readonly (readonly [AccountSection, string, LucideIcon])[] = [
   ["aparencia", "Aparência", Palette],
   ["seguranca", "Segurança", ShieldCheck],
   ["trabalho", "Preferências de trabalho", SlidersHorizontal],
-  ["ajuda", "Ajuda", CircleHelp],
   ["notificacoes", "Notificações", Bell],
+  ["ajuda", "Ajuda", CircleHelp],
 ];
 
 export type { AccountScope } from "../useAccount";

@@ -41,6 +41,7 @@ export type ExitQueueViewProps = {
   readonly queue: ExitQueue;
   readonly headerActions: ReactNode;
   readonly filters: ReactNode;
+  readonly advancedFilters: ReactNode;
   readonly items: readonly ProcessListItem[];
   readonly total: number;
   readonly loading: boolean;
@@ -209,9 +210,9 @@ export function ExitListCard(props: ExitQueueViewProps & { readonly table?: Reac
   const copy = EXIT_QUEUE_COPY[queue];
   return (
     <>
-      {filters}
       <FocusChipBar focus={focus} onClear={onClearFocus} />
       <Card title={copy.title} action={<span style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 }}>{error ? "—" : `${total} registro(s)`}</span>}>
+        {filters}
         {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
         {!loading && !error && total === 0 ? (
           <StatePanel

@@ -1,7 +1,8 @@
-import { AlertTriangle, Filter, Search } from "lucide-react";
+import { AlertTriangle, Filter } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
+import { usePaletteSource } from "../../../components/command-palette";
 import {
   ColumnSelector,
   DenseTable,
@@ -9,7 +10,7 @@ import {
   type DenseColumn,
 } from "../../../components/dense-list";
 import { StatePanel, StatePanelAction, TablePager } from "../../../components/patterns";
-import { EmptyState, SearchBar, Select, Skeleton } from "../../../components/ui";
+import { EmptyState, Select, Skeleton } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
@@ -18,6 +19,7 @@ import { SingleDesignNotice } from "../../appearance";
 import { LegacyArchiveDetail } from "../components/LegacyArchiveDetail";
 import { LegacyOriginCountersButton } from "../components/LegacyOriginCounters";
 import { formatLegacyBusinessDate, legacyMonthShort, legacyPeriodStateLabel, legacyRecordClassLabel, legacySourceLabel } from "../legacy-archive.labels";
+import { listLegacyArchiveRecords } from "../legacy-archive.service";
 import type { LegacyArchiveApiContext, LegacyArchiveData, LegacyArchiveRecord, LegacyArchiveScreen } from "../legacy-archive.types";
 import { LEGACY_ARCHIVE_PAGE_SIZES, useLegacyArchive } from "../useLegacyArchive";
 import { useLegacyArchiveSummary } from "../useLegacyArchiveSummary";
@@ -46,7 +48,6 @@ import { LegacyArchiveViewB } from "./views/LegacyArchiveViewB";
 // 403 vira "Acesso não permitido", nunca lista vazia; nenhum número é somado aqui.
 
 const COLUMNS_SCREEN_KEY = "acervo-legado";
-const SEARCH_WAIT_MS = 300;
 
 const SITUATION_OPTIONS: readonly { readonly value: NonNullable<PeopleListFilter["situation"]>; readonly label: string }[] = [
   { value: "ativo", label: "Ativos no sistema velho" },
@@ -82,17 +83,16 @@ type OtherScreenProps = {
 function OtherScreenList(props: OtherScreenProps) {
   const { screen, sources, sourceTable, data, loading, page, pageSize } = props;
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [search, setSearch] = useState("");
-  useEffect(() => {
-    setExpandedId(null);
-    setSearch("");
-  }, [screen, sourceTable]);
+  useEffect(() => setExpandedId(null), [screen, sourceTable]);
 
-  const visible = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    if (!query) return data.records;
-    return data.records.filter((record) => JSON.stringify(record.payload).toLowerCase().includes(query));
-  }, [data.records, search]);
+  const paletteSource = useCallback((query: string) =>
+    data.records.filter((record) => JSON.stringify(record.payload).toLowerCase().includes(query.toLowerCase())).map((record) => ({
+      id: record.id,
+      label: recordTitle(record),
+      open: () => setExpandedId(record.id),
+    })), [data.records]);
+  usePaletteSource(props.context.tenantId && !loading && data.source === "api" && !data.stale ? paletteSource : null);
+  const visible = data.records;
 
   const columns: DenseColumn<LegacyArchiveRecord>[] = [
     { key: "source", header: "Registro", render: (record) => <strong>{legacySourceLabel(record.sourceTable)}</strong> },
@@ -123,7 +123,6 @@ function OtherScreenList(props: OtherScreenProps) {
             </option>
           ))}
         </Select>
-        <SearchBar value={search} onChange={setSearch} placeholder="Buscar no recorte carregado" />
       </div>
 
       {loading ? <Skeleton lines={8} /> : null}
@@ -187,16 +186,10 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
 
   const [tab, setTab] = useState<PeopleTab>("usuarios");
   const [filter, setFilter] = useState<PeopleListFilter>({});
-  const [searchInput, setSearchInput] = useState("");
   const [q, setQ] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [pendingProfile, setPendingProfile] = useState<PeopleProfileRef | null>(null);
   const [filterOpen, setFilterOpen] = useState(false);
-
-  useEffect(() => {
-    const timer = setTimeout(() => setQ(searchInput.trim()), SEARCH_WAIT_MS);
-    return () => clearTimeout(timer);
-  }, [searchInput]);
 
   const listFilters = useMemo(
     () => (isPeople ? peopleListFilters(tab, filter, q.length >= 2 ? q : "") : { screen, sourceTable }),
@@ -204,6 +197,21 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
   );
   const list = useLegacyArchive(listFilters, { enabled: isPeople || Boolean(sourceTable) });
   const summary = useLegacyArchiveSummary("people", { enabled: isPeople });
+  const { first: firstSearchPage } = list;
+  const paletteSource = useCallback(async (query: string) => {
+    if (query.length > 80) return [];
+    const data = await listLegacyArchiveRecords(list.context, peopleListFilters(tab, filter, query), null, list.pageSize);
+    return data.records.map((record) => ({
+      id: record.id,
+      label: String((tab === "perfil" ? record.payload.pe_descricao : record.payload.us_nome) || recordTitle(record)),
+      open: () => {
+        if (query === q) firstSearchPage();
+        setQ(query);
+        setExpandedId(record.id);
+      },
+    }));
+  }, [filter, firstSearchPage, list.context, list.pageSize, q, tab]);
+  usePaletteSource(isPeople && list.context.tenantId && list.data.source === "api" && !list.data.stale ? paletteSource : null);
 
   const refresh = useCallback(async () => {
     await Promise.all([list.refresh(), isPeople ? summary.refresh() : Promise.resolve()]);
@@ -246,6 +254,7 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
   };
   const onTab = (next: PeopleTab) => {
     setTab(next);
+    setQ("");
     setFilter({});
     setExpandedId(null);
   };
@@ -254,18 +263,6 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
   const headerActions = (
     <>
       <LegacyOriginCountersButton context={list.context} />
-      {isPeople ? (
-        <label className="pat-header-search">
-          <Search size={15} aria-hidden="true" />
-          <input
-            type="search"
-            value={searchInput}
-            onChange={(event) => setSearchInput(event.currentTarget.value)}
-            placeholder="Nome, e-mail ou código antigo"
-            aria-label="Buscar no acervo"
-          />
-        </label>
-      ) : null}
       {isPeople ? (
         <button type="button" className="pat-btn" aria-expanded={filterOpen} onClick={() => setFilterOpen((open) => !open)}>
           <Filter size={14} aria-hidden="true" />
@@ -281,21 +278,23 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
     </>
   );
 
+  const situationFilter = (
+    <Select
+      label="Situação no sistema velho"
+      value={filter.situation ?? ""}
+      onChange={(event) => applyFilter({ ...filter, situation: (event.target.value || undefined) as PeopleListFilter["situation"] })}
+    >
+      <option value="">Todas</option>
+      {SITUATION_OPTIONS.map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </Select>
+  );
   const filterCard =
     isPeople && filterOpen ? (
       <div className="pat-an-card acervo-filtros" role="group" aria-label="Filtrar usuários antigos">
-        <Select
-          label="Situação no sistema velho"
-          value={filter.situation ?? ""}
-          onChange={(event) => applyFilter({ ...filter, situation: (event.target.value || undefined) as PeopleListFilter["situation"] })}
-        >
-          <option value="">Todas</option>
-          {SITUATION_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </Select>
         <Select
           label="Perfil antigo"
           value={filter.profile ? profileKey(filter.profile.company, filter.profile.level) : ""}
@@ -360,7 +359,9 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
     visibleColumns,
     headerActions,
     filterCard,
-    columnSelector: <ColumnSelector options={USER_COLUMN_OPTIONS} visible={visibleColumns} onToggle={toggleUserColumn} saveError={columnSaveError} />,
+    situationFilter,
+    onClearSearch: () => setQ(""),
+    columnSelector: <ColumnSelector menu options={USER_COLUMN_OPTIONS} visible={visibleColumns} onToggle={toggleUserColumn} saveError={columnSaveError} />,
     otherScreen: isPeople ? null : (
       <OtherScreenList
         screen={screen}
@@ -389,7 +390,7 @@ export function LegacyArchivePage({ fixedScreen }: { readonly fixedScreen?: Lega
       applyFilter(same ? {} : next);
     },
     onFilter: applyFilter,
-    onClearFilter: () => applyFilter({}),
+    onClearFilter: () => { setQ(""); applyFilter({}); },
     onToggleRow: (id) => setExpandedId((current) => (current === id ? null : id)),
     onOpenProfile: (profile) => {
       onTab("perfil");

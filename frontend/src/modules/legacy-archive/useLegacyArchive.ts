@@ -112,6 +112,10 @@ export function useLegacyArchive(filters: LegacyArchiveFilters, options: { reado
     await load(state.page, state.cursors[state.page] ?? null);
   }, [enabled, load, state.cursors, state.page]);
 
+  const first = useCallback(() => {
+    if (enabled && state.page > 0) void load(0, null);
+  }, [enabled, load, state.page]);
+
   const goto = useCallback(
     (direction: "prev" | "next") => {
       const target = legacyArchivePageCursor(state, direction);
@@ -131,6 +135,7 @@ export function useLegacyArchive(filters: LegacyArchiveFilters, options: { reado
     prev: () => goto("prev"),
     next: () => goto("next"),
     refresh,
+    first,
     context,
     lastUpdatedAt: state.lastUpdatedAt,
   };

@@ -419,6 +419,12 @@ test("T-14j Funções vindas das outras aparências: de onde saíram, atalho de 
       const card = elements(container, (el) => el.getAttribute("aria-label") === "De onde saíram")[0];
       assert.equal(Boolean(card), queue === "other", `"De onde saíram" só em Outros destinos (${queue})`);
       const label = queue === "other" ? "Últimos 7 dias" : "Últimos 90 dias";
+      const dateInputs = () => elements(container, (el) => el.localName === "input" && el.getAttribute("type") === "date");
+      assert.equal(dateInputs().length, 0, "datas começam fechadas");
+      assert.equal(elements(container, (el) => el.localName === "input" && el.getAttribute("type") === "search").length, 0, "busca só na barra lateral");
+      const filterButton = elements(container, (el) => el.localName === "button" && text(el).trim() === "Filtrar")[0];
+      await press(filterButton);
+      assert.equal(dateInputs().length, 2, "Filtrar abre as datas");
       const shortcut = elements(container, (el) => el.localName === "button" && text(el).trim() === label)[0];
       assert.ok(shortcut, `atalho ${label}`);
       calls.length = 0;
@@ -594,8 +600,17 @@ test("T-14i Filas de saída: a visão alternativa cabe no cartão em 1440 px, co
         await press(presetButton(container, "Visão alternativa"));
         const widths = gridWidths(container);
         assert.equal(widths.length, gridHeaders(container).length + 1, "uma largura por coluna, mais a da seta");
-        for (const width of widths) assert.ok(typeof width === "number" && width > 0, `coluna sem largura própria some (${letter}, ${queue}): ${widths.join(", ")}`);
-        const total = (widths as number[]).reduce((sum, width) => sum + width, 0);
+        const pixelWidths = widths.map((width, index) => {
+          if (index === widths.length - 1) {
+            assert.equal(typeof width, "number", "a largura da seta continua fixa");
+            return Number(width);
+          }
+          const match = typeof width === "string" && /^calc\((\d+)px \* var\(--saida-col-factor, 1\)\)$/.exec(width);
+          assert.ok(match, `coluna sem largura própria some (${letter}, ${queue}): ${String(width)}`);
+          return Number(match[1]);
+        });
+        for (const width of pixelWidths) assert.ok(width > 0, "toda coluna tem largura positiva");
+        const total = pixelWidths.reduce((sum, width) => sum + width, 0);
         assert.ok(total <= NARROWEST_CARD_1440, `a grade (${total} px) cabe no cartão (${NARROWEST_CARD_1440} px), ${letter}, ${queue}`);
         await press(presetButton(container, "Visão principal"));
         assert.deepEqual(gridWidths(container), before, "a principal volta às larguras de antes");
