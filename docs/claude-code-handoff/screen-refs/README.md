@@ -27,6 +27,14 @@ filtram a lista, linhas de uma linha, detalhe que abre embaixo da linha. É a re
 `financeiro.png`. A seção escura no rodapé ("camada de revisão") é nota para o dono, não faz parte da tela, e os
 números são de exemplo. A página carrega as fontes do Google Fonts; sem rede, cai na fonte do sistema.
 
+**Pagamento no portal do proprietário (referência para avaliação):**
+[owner-portal-payment.reference.html](owner-portal-payment.reference.html) usa o cabeçalho do
+PWA público. Abra um item para ver seu detalhe ou escolha uma forma de pagamento para abrir
+o diálogo. Para conferir os estados, acrescente `?estado=` seguido de `carregando`, `vazio`,
+`erro`, `offline`, `sessao`, `acesso`, `limite`, `desatualizado`, `pendente`, `expirado`,
+`cancelado` ou `confirmado`. A referência usa dados ilustrativos e funciona localmente. A apresentação
+em 07c depende do aceite visual e da composição descrita no plano B-LEG-M03-07.
+
 **Login web da marca Pátio Sul ERP (HTML; decisão do dono, 2026-11-27, `D-DONO-2711-LOGIN-APROVADO-GRAFITE-CARTAO-BRANCO`,
 CLAUDE.md §11):** a referência do login web é `login-patiosul.reference.html`, e não o `login.png` da tabela do ERP Mobile
 (o login do protótipo antigo do app). Ela traz as 3 cores aprovadas, uma abaixo da outra, cada uma do tamanho da janela:
