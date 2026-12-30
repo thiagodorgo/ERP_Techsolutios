@@ -150,6 +150,23 @@ test("T-41–T-48 e T-53/T-54 negativos: carga M04 fictícia, retenções e dois
       ({ dimension, integrity_sha256, result });
     assert.deepEqual(anotherReport.map(reportContent), finished[6].map(reportContent),
       "a espera registrada no primeiro lote também bloqueia o relatório da reapresentação");
+    // G2: a espera de custo continua aberta no primeiro lote, mas só o seguro foi reapresentado.
+    const subset = { ...rows, veiculos_custo: [] };
+    await assert.rejects(runner.run({
+      ...input, sourceSnapshot: "fixture-parcial",
+      m04Projection: {
+        ...input.m04Projection, rows: subset,
+        manifest: { ...input.m04Projection.manifest, veiculos_custo: 0 },
+      },
+    }, actor), /legacy_import_blocking_issues_open/);
+    const partial = await admin.legacyImportBatch.findFirstOrThrow({
+      where: { tenant_id: tenantId, source_snapshot: "fixture-parcial" },
+    });
+    const partialParity = (await reports.list(tenantId, partial.id)).find(({ dimension }) => dimension === "parity");
+    assert.deepEqual((partialParity?.result as { data?: { retentions?: unknown } })?.data?.retentions,
+      [{ reason: "status_desconhecido", count: 1 }], "G2: só a espera da origem reapresentada entra no relatório");
+    assert.deepEqual(await retained(), finished[5]);
+
     return {
       tenantId, batchId: batch.id, userId: operator.id, archive: finished[4].map(({ id: _id, ...row }) => row),
       issues: finished[5].map(({ id: _id, ...row }) => row), counter: [result.rows_read, result.rows_written, result.rows_held],

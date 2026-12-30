@@ -797,23 +797,10 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         const evidence = await this.readM04BatchArchiveEvidence(tx, tenantId, projection);
         const { fields, ...money } = await this.readM04BatchLedgerEvidence(tx, tenantId, projection);
         const snapshot = produceM04BatchEvidence(projection, evidence, money, fields);
-        const counts = new Map(snapshot.retentions?.map(({ reason, count }) => [reason, count]));
-        if (state !== "done") {
-          const open = await tx.legacyImportIssue.groupBy({
-            by: ["reason"], where: openM04BlockingHoldsWhere(tenantId), _count: { _all: true },
-          });
-          const openCounts = new Map<string, number>();
-          for (const { reason, _count } of open) {
-            for (const code of m04RetentionReasons(reason)) {
-              openCounts.set(code, (openCounts.get(code) ?? 0) + _count._all);
-            }
-          }
-          for (const [reason, count] of openCounts) counts.set(reason, Math.max(count, counts.get(reason) ?? 0));
-        }
+        // A evidência já inclui as esperas reaproveitadas por origem exata, inclusive em lote incompleto.
         const report = reconcileM04Report({
           ...snapshot, incompleteBatch: state !== "done",
           allocation: reconcileM04MoneyAllocation(projection, evidence, money),
-          retentions: [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([reason, count]) => ({ reason, count })),
         });
         const previous = batch.checkpoint;
         const hadIncompleteReport = previous !== null && typeof previous === "object" && !Array.isArray(previous)
