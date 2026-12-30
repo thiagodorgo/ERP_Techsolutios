@@ -61,11 +61,19 @@ com `clientActionId`, `reasonCode` e `reasonNote` por ato.
 4. `finalize-after-open` exige conciliação nova e verde da própria captura,
    todos os destinos confirmados e prova de reativação com contagem e digest iguais.
    A conciliação da carga é anterior à abertura e não serve. Com todos os destinos confirmados,
-   `remeasureReconciliation` mede de novo e grava uma versão numerada (`<versão>#medicao-N`), sem alterar
+   o próprio ato de concluir mede de novo e grava uma versão numerada (`<versão>#medicao-N`), sem alterar
    a da carga. Vale sempre a última medição.
    A medição compara cada tabela da carga com o acervo e as pendências do lote no banco e relê os fatos da captura e o
-   total financeiro; nenhum número é digitado. Linha que falta reprova. Se a carga trouxe dinheiro, fiscal, mídia,
-   paridade ou geografia no relatório, a remedição fica indisponível e a conferência precisa vir de fora.
+   dinheiro que a carga compôs, por grupo e em centavos; nenhum número é digitado. Linha que falta ou centavo diferente
+   mantém a volta pendente. O que nasceu a partir da abertura não entra na linha de base: segue na captura e no saldo.
+   O dinheiro e as notas do relatório da carga são refeitos a partir das linhas do acervo do lote, pelas contas do
+   importador. Cada linha ainda precisa conferir com o selo gravado na carga, que acusa até um centavo trocado entre grupos.
+   **Paridade:** o portão financeiro exige ao menos uma linha, e ela só é relida se o código disser onde está o valor:
+   `<tabela>.<coluna>` para a coluna inteira ou `<tabela>.<coluna>.<chave>` para uma linha. As colunas aceitas são as de
+   dinheiro de `m10_pagamentos` e `m10_estornos`, `conta_corrente.cc_saldo` e `plataforma_valores.pv_valor`.
+   **Sem releitura:** paridade com outro código (inclusive a dos relatórios `m13-07`, que não guarda período nem recorte),
+   extrato M03 por grupo, mídia, geografia e linhas de teste. Nesses casos a volta continua pendente e a resposta traz
+   `legacy_rollback_remeasure_unavailable:<dimensão>`. O ensaio da volta mostra isso antes de abrir.
 
 ### Fontes usadas pelo ERP
 
@@ -80,9 +88,13 @@ com `clientActionId`, `reasonCode` e `reasonNote` por ato.
 - O destino `KEEP_ERP_CONFIRMED` se confirma pelo próprio registro. `REENTER_OLD`
   depende de prova do sistema antigo.
 
-Três provas chegam por porta e ainda não têm fonte ligada: a confirmação do
-responsável técnico, o relançamento no sistema antigo e a conciliação depois da
-captura. Sem a prova, o ato é recusado.
+- A conciliação depois da captura é medida pelo ERP, no ato de concluir.
+- A prontidão antes da abertura usa os tempos do ensaio de aceite, gravados no
+  congelamento por `cutover-transition.ts`. Sem eles a volta não fica pronta.
+
+Duas provas chegam por porta e ainda não têm fonte ligada: a confirmação do
+responsável técnico e o relançamento no sistema antigo. Sem a prova, o ato é
+recusado. No ensaio, a confirmação vem do registro privado daquela execução.
 
 ## Pela tela
 

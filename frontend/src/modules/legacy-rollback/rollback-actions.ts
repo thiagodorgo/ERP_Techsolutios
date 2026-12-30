@@ -56,7 +56,7 @@ export const rollbackSteps = {
   },
   FINALIZE_AFTER_OPEN: {
     label: "Concluir a volta", reasonCode: "legacy_rollback_finalized",
-    detail: "Encerra a volta depois da conciliação dos dois sistemas.",
+    detail: "Mede de novo tudo o que foi carregado e registrado. Sem diferença, encerra a volta. Com diferença, ela continua aguardando.",
   },
 } as const satisfies Record<string, Step>;
 

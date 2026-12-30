@@ -48,8 +48,25 @@ antigo ainda estiver gravando depois do congelamento ou se faltar uma das duas p
 
 - Os dados reais, o extrato real e os exemplares aprovados dos impressos.
 - Os dois ensaios com esses dados. Nenhum foi feito ainda.
-- As duas provas de volta atrás dentro do ensaio, que usam a ferramenta própria da volta.
+- Quem é o responsável técnico que confirma a reabertura do sistema antigo. Na volta de verdade, sem esse
+  registro, o ato é recusado.
+- A volta depois de abrir já confere o dinheiro com dados de mentira. Com os dados reais, quem prova é o ensaio.
 - A virada em si e os cinco dias úteis de acompanhamento.
 - A aplicação na produção. As ferramentas deste roteiro recusam produção e banco de outra máquina.
+
+## Proposta: como executar a virada na produção
+
+Nada disto está ligado. É uma proposta e espera o seu aceite.
+
+1. **Onde roda.** Numa tarefa avulsa dentro da rede fechada da produção, com a mesma versão aprovada nos ensaios. O banco não ganha acesso de fora.
+2. **O que muda no sistema.** Um bloco próprio, com junta de segurança, libera só preparar, congelar e abrir, para uma organização e com prazo. Até lá, as ferramentas recusam produção.
+3. **Quem participa.** Uma pessoa conduz e outra confere. Quem conduz precisa do papel de Plataforma, lido do banco na hora.
+4. **Véspera.** Cópia de segurança restaurada e conferida, e os três passos rodados a seco na produção, sem gravar nada.
+5. **Seu primeiro "pode".** O sistema antigo para, a equipe prova que ele parou e tira o retrato final dos dados.
+6. **Carga.** Entra pela importação que já existe, com o ERP fechado para escrita e nenhum envio para fora.
+7. **Conferência.** Quantidades e dinheiro lado a lado. Diferença sem o seu aceite por escrito segura a abertura.
+8. **Seu segundo "pode".** Depois do voto da junta, a equipe abre no horário marcado e testa o básico com você.
+9. **Se algo der errado.** Antes de abrir, volta-se ao sistema antigo. Depois de abrir, a volta exige os carimbos da Plataforma, do gestor do grupo e, com dinheiro, do Financeiro. Se essa segunda volta não chegar ao fim no ensaio com os dados reais, não se abre.
+10. **Depois.** A liberação é retirada no mesmo dia, e os cinco dias de acompanhamento são medidos numa cópia, nunca na produção.
 
 Os comandos exatos estão em [README.md](../../scripts/legacy-import/README.md), na parte "Ferramentas do ensaio, da conferência e do acompanhamento".

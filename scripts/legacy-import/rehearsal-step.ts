@@ -4,14 +4,20 @@ import { fileURLToPath } from "node:url";
 import type { Prisma } from "@prisma/client";
 
 import { isCutoverIdentity } from "../../src/modules/legacy-import/cutover-gates.js";
+import type { CutoverIdentity } from "../../src/modules/legacy-import/cutover-origins.js";
 import { OperationalEvidenceError, type RehearsalContext } from "../../src/modules/legacy-import/operational-evidence.js";
 import { readReconciliationBatchTx } from "../../src/modules/legacy-import/reconciliation-prisma.repository.js";
 import { readCombinedCutoverReconciliation } from "../../src/modules/legacy-import/reconciliation.service.js";
 import { dryRehearsalPhases } from "../../src/modules/legacy-import/rehearsal.service.js";
+import { readStrict } from "./cutover-transition.js";
 import { compareLoadFingerprints, isTenantId, readLoadFingerprint, type LoadFingerprint } from "./load-fingerprint.js";
 import {
   measureFile, readLocalDatabase, readOnlyTenant, readPrivateJson, recordEvidence, resolveReceiptDestination, writeReceipt,
 } from "./operational-evidence.js";
+import {
+  buildReturnProof,
+  readMaxWorkSeconds, readTechnicalConfirmation, runReturnOnCopy, type ReturnPeople, type ReturnPhase, type ReturnOnCopyRecord,
+} from "./rehearsal-returns.js";
 
 /** Pedido privado do ensaio. A pasta de trabalho fica fora do repositório e guarda uma leitura por execução. */
 export type RehearsalStepConfig = {
@@ -24,10 +30,18 @@ export type RehearsalStepConfig = {
   /** Pátios do sistema antigo, na ordem da carga. */
   readonly yards: readonly string[];
   readonly restore_request: string;
+  /** Quem carimba as duas voltas na cópia: Plataforma, gestor do grupo e Financeiro. */
+  readonly return_people: ReturnPeople;
+  /** Registro privado do responsável técnico para esta execução. */
+  readonly technical_confirmation: string;
+  /** Evidência financeira do mesmo corte: a cópia só abre com o portão financeiro aprovado. */
+  readonly financial_evidence: string;
 };
 const CONFIG_KEYS = [
   "organization_ref", "tenantId", "snapshot_path", "manifest_path", "work_folder", "api_url", "yards", "restore_request",
+  "return_people", "technical_confirmation", "financial_evidence",
 ] as const;
+const PEOPLE = ["platform", "group", "finance"] as const;
 
 export type EffectCounts = Readonly<Record<string, number>>;
 type YardRun = { readonly batchId: string; readonly state: string; readonly rowsRead: string };
@@ -43,14 +57,23 @@ export type RehearsalStepPorts = {
   /** Cada lote carregado precisa estar concluído, com a conciliação dele gravada e pronta. */
   readReconciled(batches: readonly string[]): Promise<boolean>;
   restore(receiptPath: string): Promise<unknown>;
+  runReturn(phase: ReturnPhase): Promise<ReturnOnCopyRecord>;
   readVolume(batches: readonly string[]): Promise<Volume>;
   save(name: string, value: unknown): Promise<void>;
   load(name: string): Promise<unknown>;
   readonly now: () => number;
+  /** Hora do comando, para o recibo das voltas. */
+  readonly clock: () => string;
 };
 
 const refuse = (reason: string): never => { throw new OperationalEvidenceError(reason); };
 const filled = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
+
+function isPeople(value: unknown): value is ReturnPeople {
+  if (value === null || typeof value !== "object" || Object.keys(value).length !== PEOPLE.length) return false;
+  const people = PEOPLE.map((role) => (value as Record<string, unknown>)[role]);
+  return people.every(isTenantId) && new Set(people).size === PEOPLE.length;
+}
 
 export function readStepRequest(config: unknown, context: unknown): { config: RehearsalStepConfig; context: RehearsalContext } {
   const received = context as Partial<RehearsalContext> | null;
@@ -59,12 +82,18 @@ export function readStepRequest(config: unknown, context: unknown): { config: Re
       !filled(received.execution_ref) || !/^[a-zA-Z0-9_-]{1,80}$/.test(received.execution_ref) ||
       ![...dryRehearsalPhases, "probe"].includes(received.step as never) ||
       Object.keys(asked).length !== CONFIG_KEYS.length || !CONFIG_KEYS.every((key) => Object.hasOwn(asked, key)) ||
-      !CONFIG_KEYS.every((key) => key === "yards" || filled(asked[key])) || !isTenantId(asked.tenantId) ||
+      !CONFIG_KEYS.every((key) => key === "yards" || key === "return_people" || filled(asked[key])) || !isTenantId(asked.tenantId) ||
       !Array.isArray(asked.yards) || asked.yards.length === 0 || !asked.yards.every((yard) => /^[1-9]\d*$/.test(String(yard))) ||
-      new Set(asked.yards).size !== asked.yards.length || asked.organization_ref !== received.organization_ref) {
+      new Set(asked.yards).size !== asked.yards.length || !isPeople(asked.return_people) || asked.organization_ref !== received.organization_ref) {
     return refuse("rehearsal_step_request_invalid");
   }
   return { config: asked as RehearsalStepConfig, context: received as RehearsalContext };
+}
+
+/** O retrato e o manifesto no disco continuam sendo os do corte aprovado. */
+async function sourceMatches(ports: RehearsalStepPorts, config: RehearsalStepConfig, identity: CutoverIdentity): Promise<boolean> {
+  const [snapshot, manifest] = [await ports.measureFile(config.snapshot_path), await ports.measureFile(config.manifest_path)];
+  return snapshot.sha256 === identity.snapshot_sha256 && manifest.sha256 === identity.manifest_sha256;
 }
 
 async function loadTwice(config: RehearsalStepConfig, ports: RehearsalStepPorts): Promise<boolean> {
@@ -104,15 +133,29 @@ async function probe(ports: RehearsalStepPorts) {
   };
 }
 
-/** Uma fase por chamada. As duas voltas não têm executor aqui: são da ferramenta de volta atrás, e sem ela o ensaio para. */
+/** O motivo de uma volta reprovada fica na pasta de trabalho; o recibo só diz que a fase não passou. */
+async function runReturnPhase(phase: ReturnPhase, ports: RehearsalStepPorts, config: RehearsalStepConfig, identity: CutoverIdentity): Promise<boolean> {
+  if (!await sourceMatches(ports, config, identity)) return false;
+  const started_at = ports.clock();
+  const record = await ports.runReturn(phase);
+  const proof = record.status === "passed" ? buildReturnProof(phase, identity, record, started_at, ports.clock()) : null;
+  await ports.save(phase, { ...record, proof });
+  if (proof && phase === "return_post_open") {
+    const earlier = (await ports.load("return_pre_open") as { readonly proof: unknown }).proof;
+    // As duas provas juntas, no formato que `cutover.sh` lê em `rollbackReceipts`.
+    if (earlier) await ports.save("rollback-receipts", { identity, content: [earlier, proof] });
+  }
+  return proof !== null;
+}
+
+/** Uma fase por chamada. */
 export async function runRehearsalStep(rawConfig: unknown, rawContext: unknown, ports: RehearsalStepPorts) {
   const { config, context: { step, ...scope } } = readStepRequest(rawConfig, rawContext);
   if (step === "probe") return probe(ports);
   const phases: Record<typeof step, () => Promise<boolean>> = {
     async source_frozen() {
-      const [snapshot, manifest] = [await ports.measureFile(config.snapshot_path), await ports.measureFile(config.manifest_path)];
       await ports.save("effects", await ports.readEffects());
-      return snapshot.sha256 === scope.identity.snapshot_sha256 && manifest.sha256 === scope.identity.manifest_sha256;
+      return sourceMatches(ports, config, scope.identity);
     },
     load: () => loadTwice(config, ports),
     async reconciliation() {
@@ -123,8 +166,8 @@ export async function runRehearsalStep(rawConfig: unknown, rawContext: unknown, 
       await ports.restore(config.restore_request);
       return true;
     },
-    return_pre_open: async () => refuse("rehearsal_step_belongs_to_rollback"),
-    return_post_open: async () => refuse("rehearsal_step_belongs_to_rollback"),
+    return_pre_open: () => runReturnPhase("return_pre_open", ports, config, scope.identity),
+    return_post_open: () => runReturnPhase("return_post_open", ports, config, scope.identity),
     async external_effects() {
       const before = await ports.load("effects") as EffectCounts;
       const after = await ports.readEffects();
@@ -233,10 +276,16 @@ function realPorts(config: RehearsalStepConfig, context: RehearsalContext, env: 
     readDatabaseBytes: () => read(readDatabaseBytes),
     readReconciled: (batches) => read((tx) => batchesReconciled(tx, config.tenantId, context.identity, batches)),
     restore: (request) => recordEvidence(["measured_restore", request, file("restore")], env),
+    runReturn: async (phase) => runReturnOnCopy(phase, database, {
+      tenantId: config.tenantId, identity: context.identity, executionRef: context.execution_ref, people: config.return_people,
+      confirmationRef: await readTechnicalConfirmation(config.technical_confirmation, context.organization_ref, context.execution_ref),
+      maxWorkSeconds: readMaxWorkSeconds(env.LEGACY_M14_ROLLBACK_MAX_WORK_SECONDS),
+    }, () => readStrict(config.financial_evidence), env),
     readVolume: (batches) => read((tx) => readVolume(tx, config.tenantId, batches)),
     save: async (name, value) => writeReceipt(await resolveReceiptDestination(file(name)), value),
     load: (name) => readPrivateJson(file(name)),
     now: () => Math.trunc(performance.now()),
+    clock: () => new Date().toISOString(),
   };
 }
 

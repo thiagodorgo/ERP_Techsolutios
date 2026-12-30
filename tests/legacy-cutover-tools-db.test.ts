@@ -8,7 +8,9 @@ import { runCutoverTransition } from "../scripts/legacy-import/cutover-transitio
 import { compareLoadFingerprints, readLoadFingerprint } from "../scripts/legacy-import/load-fingerprint.js";
 import { readOnlyTenant } from "../scripts/legacy-import/operational-evidence.js";
 import { readFollowupCounts } from "../scripts/legacy-import/post-cutover-followup.js";
+import { buildReturnProof, keepingOthersUnchanged, readOtherOrganizations, runReturn, type ReturnPhase } from "../scripts/legacy-import/rehearsal-returns.js";
 import { readExternalEffects, readVolume } from "../scripts/legacy-import/rehearsal-step.js";
+import { openWithoutGates, prepareReturnCopy } from "./helpers/rehearsal-return-copy.js";
 
 test("ferramentas da virada no PostgreSQL: leitura por organização, carga repetida e transição", { timeout: 300_000 }, async (t) => {
   const connection = process.env.DATABASE_URL;
@@ -74,6 +76,41 @@ test("ferramentas da virada no PostgreSQL: leitura por organização, carga repe
     assert.ok(BigInt(volume.database_bytes) > 0n);
     await assert.rejects(readOnlyTenant(url, tenantId, (tx) => tx.financialAccount.create({ data: { tenant_id: tenantId, name: "Proibida" } })));
   });
+
+  for (const [phase, captured] of [["return_pre_open", 0], ["return_post_open", 2]] as [ReturnPhase, number][]) {
+    await t.test(`${phase}: a volta do ensaio chega ao fim no esquema real, com o ERP fechado e a outra organização intacta`, async () => {
+      const [returned, batch] = [randomUUID(), randomUUID()];
+      await db.tenant.create({ data: { id: returned, name: "Organização de ensaio", slug: returned } });
+      const person = async () => (await db.user.create({ data: {
+        tenant_id: returned, name: "Pessoa de ensaio", email: `${randomUUID()}@example.invalid`, status: "active",
+      } })).id;
+      const people = { platform: await person(), group: await person(), finance: await person() };
+      await withTenantRls(db, returned, (tx) => tx.$executeRaw`
+        INSERT INTO public.legacy_import_batches
+          (id, tenant_id, source_snapshot, extractor_version, transformer_version, dictionary_version, scope)
+        VALUES (${batch}::uuid, ${returned}::uuid, 'synthetic', 'v1', 'v2', 'v1', 'archive')`);
+      const request = {
+        tenantId: returned, executionRef: "ensaio_1", people, confirmationRef: "confirmacao_1", maxWorkSeconds: 1,
+        identity: {
+          batch_ref: batch, snapshot_sha256: "a".repeat(64), manifest_sha256: "b".repeat(64),
+          approved_head: "c".repeat(40), contract_version: "v1", transformer_version: "v2",
+        },
+      };
+      await prepareReturnCopy(db, request, batch, new Date().toISOString());
+      const other = await fingerprint();
+      // A alçada lida do banco tem prova própria em `legacy-rollback-sources-db`.
+      const readActor = async (_tx: unknown, _tenant: string, userId: string) => ({
+        platformOperator: userId === people.platform, groupManager: userId === people.group, finance: userId === people.finance, identityId: userId,
+      });
+      const record = await keepingOthersUnchanged(() => readOtherOrganizations(url, returned), () =>
+        runReturn(phase, db, request, { readActor, readFingerprint: () => fingerprint(returned), open: openWithoutGates(db, request) }));
+      assert.ok(record.otherOrganizations >= 1);
+      assert.deepEqual(record, { status: "passed", reason: null, captured, replayed: captured, differences: [], otherOrganizations: record.otherOrganizations });
+      const now = new Date().toISOString();
+      assert.equal(buildReturnProof(phase, request.identity, record, now, now).status, "passed");
+      assert.deepEqual(await fingerprint(), other);
+    });
+  }
 
   await t.test("transição seca não deixa linha; aplicada deixa uma, e quem não opera a plataforma é recusado", async () => {
     const user = await db.user.create({ data: { tenant_id: tenantId, name: "Pessoa de ensaio", email: `${randomUUID()}@example.invalid`, status: "active" } });
