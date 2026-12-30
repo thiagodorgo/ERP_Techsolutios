@@ -346,10 +346,12 @@ test("execução: cabeçalho, falha da comparação mantém o rascunho com o avi
   await tela.clicar(tela.botao("Salvar rascunho"));
   assert.equal(tela.state("stale"), 1);
   assert.equal(propsOf(campo()).value, "texto digitado");
+  assert.ok(tela.botao("Imprimir vistoria"), "a página da vistoria imprime a mesma folha");
   tela.server.comparison = "refused";
   await tela.clicar(tela.botao("Tentar novamente"));
   assert.equal(tela.state("forbidden"), 1);
   assert.equal(tela.all((el) => el.localName === "textarea").length, 0);
+  assert.equal(tela.botao("Imprimir vistoria"), undefined, "sem acesso não imprime");
   await tela.fechar();
 
   const erro = await montar({ ...EXECUCAO, mode: "fail" });
