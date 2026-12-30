@@ -4,7 +4,7 @@ import test from "node:test";
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 
 // B-LEG-M13-08e — "Minha assinatura" mostra o catálogo de serviços adicionais configurado pela plataforma: a mesma seção
-// nas 3 composições, preço vindo do texto da API, estados, e resposta atrasada de outra organização descartada.
+// no desenho aprovado, preço vindo do texto da API, estados, e resposta atrasada de outra organização descartada.
 process.env.VITE_USE_MOCKS = "false";
 
 const dom = installMiniDom();
@@ -14,9 +14,7 @@ const { createRoot } = await import("react-dom/client");
 const { renderToString } = await import("react-dom/server");
 const { MemoryRouter } = await import("react-router-dom");
 const { MySubscriptionPage } = await import("../src/modules/settings/subscription/MySubscriptionPage");
-const { MySubscriptionViewA } = await import("../src/modules/settings/subscription/components/MySubscriptionViewA");
 const { MySubscriptionViewB } = await import("../src/modules/settings/subscription/components/MySubscriptionViewB");
-const { MySubscriptionViewC } = await import("../src/modules/settings/subscription/components/MySubscriptionViewC");
 const { adaptAdditionalServicesResponse } = await import("../src/modules/settings/subscription/my-subscription.adapter");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
@@ -41,22 +39,15 @@ const PRICE_TEXT = /R\$\s4\.321,09/;
 const onRetry = () => undefined;
 const readyModel = { state: "ready" as const, items: [SERVICE], stale: false, organizationKey: "org-a", onRetry };
 
-const VIEWS = { A: MySubscriptionViewA, B: MySubscriptionViewB, C: MySubscriptionViewC } as const;
-
-test("T-08E-04 as 3 aparências mostram o serviço configurado, com o preço do texto da API e sem botão de pedido", () => {
-  for (const [letter, View] of Object.entries(VIEWS)) {
-    for (const state of ["ready", "none"] as const) {
-      const noop = () => undefined;
-      const markup = renderToString(
-        h(MemoryRouter, null,
-          h(View, { state, screen: null, organizationName: null, stale: false, lastUpdatedAt: null, refreshing: false, open: null, onToggle: noop, onOpen: noop, onClose: noop, onRetry: noop, canSeeUsers: false, copy: null, onCopy: noop, services: readyModel })),
-      );
-      if (state === "ready") continue; // "ready" sem `screen` não existe na tela; o caso com assinatura é o montado abaixo
-      assert.match(markup, /Serviço Zeta de teste/, `${letter} mostra o nome`);
-      assert.match(markup, PRICE_TEXT, `${letter} mostra o preço`);
-      assert.doesNotMatch(markup, /Solicitar|Contratar|Pedir/, `${letter} sem botão de pedido`);
-    }
-  }
+test("T-08E-04 a tela sem assinatura mostra o catálogo configurado, com preço da API e sem botão de pedido", () => {
+  const noop = () => undefined;
+  const markup = renderToString(
+    h(MemoryRouter, null,
+      h(MySubscriptionViewB, { state: "none", screen: null, organizationName: null, stale: false, lastUpdatedAt: null, refreshing: false, open: null, onToggle: noop, onOpen: noop, onClose: noop, onRetry: noop, canSeeUsers: false, copy: null, onCopy: noop, services: readyModel })),
+  );
+  assert.match(markup, /Serviço Zeta de teste/);
+  assert.match(markup, PRICE_TEXT);
+  assert.doesNotMatch(markup, /Solicitar|Contratar|Pedir/);
 });
 
 test("T-08E-04 a resposta é lida por allowlist e fora da forma vira erro, nunca lista vazia", () => {

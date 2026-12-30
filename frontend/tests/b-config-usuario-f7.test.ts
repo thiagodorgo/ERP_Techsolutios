@@ -32,3 +32,10 @@ test("F7: telas prontas saíram da escolha; as outras seguem com as três opçõ
     assert.equal(resolveAppearance({ [screen.key]: "C", [GONE]: "A" }, screen.key), "C", `${screen.key}: escolha antiga mantida`);
   }
 });
+
+test("F7: Minha assinatura conserva B e retira as duas variantes antigas", () => {
+  const folder = join(SRC, "modules/settings/subscription/components");
+  const variants = readdirSync(folder).filter((name) => /^MySubscriptionView[ABC]\.tsx$/.test(name));
+  assert.deepEqual(variants, ["MySubscriptionViewB.tsx"]);
+  assert.equal(READY_SCREENS["minha-assinatura"], "B");
+});
