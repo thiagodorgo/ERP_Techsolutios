@@ -1,7 +1,7 @@
 {
   "geradoPor": "scripts/padrao-telas-census.mjs",
   "versao": 3,
-  "arquivosTotal": 1514,
+  "arquivosTotal": 1516,
   "cores": {
     "frontend/src/components/patterns/KpiStatCard.tsx": {
       "#334155": 1,

@@ -284,3 +284,9 @@ test("T-DFE-09 Excel preserva zeros e ausência; histórico recebe só os IDs de
   assert.match(lines.find((line) => line.includes("ABC0001"))!, /<c r="N\d+" t="inlineStr"><is><t><\/t>/);
   assert.ok(!sheet.includes("FORA111"));
 });
+
+test("T-G1P-dia entrada às 22h e saída às 23h de Brasília ficam no próprio dia, não no dia seguinte de UTC", () => {
+  const late = { ...row, enteredAt: new Date("2026-12-01T22:00:00-03:00"), releasedAt: new Date("2026-12-31T23:00:00-03:00") };
+  const cells = buildProcessMovementsExport("csv", [late], false, "process_sheet").body.toString("utf8").split("\r\n")[1]!.split(";");
+  assert.deepEqual([cells[headers.indexOf("Entrada")], cells[headers.indexOf("Saída")]], ["2026-12-01", "2026-12-31"]);
+});
