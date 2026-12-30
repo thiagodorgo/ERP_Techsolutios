@@ -8,9 +8,9 @@ Este documento é o handoff da fatia 07c do B-LEG-M09-07. **B07 prova prontidão
 2. **Produzir o recibo final de prontidão** com `evaluateM09CutoverReadiness` (`src/modules/legacy-import/m09-cutover-readiness.ts`) e materiais REAIS do dia:
    - censo 151/151 fechado (`docs/migracao-legado/m09/rastreabilidade.csv`, 61 linhas-fonte expandidas: 18 fluxos + 10 telas + 25 E/S + 98 colunas = 92 próprias + 6 compartilhadas com o B-LEG-M08);
    - **dois ensaios descartáveis** do caminho real `LegacyImportBatchRunner` + `PrismaLegacyImportRepository`, em ambientes independentes, com o mesmo `outcomeSha256` e as mesmas partições;
-   - reconciliação fechada por tabela/estado/organização (`reconcileLegacySnapshot`), sem diferença financeira não explicada;
+   - reconciliação fechada por tabela/estado/organização (`reconcileLegacySnapshot`), com exatamente as oito famílias dos ensaios e sem diferença financeira não explicada;
    - amostras opacas original→mapa→ERP→histórico ligadas ao lote do ensaio;
-   - receipto ponta a ponta (`endToEnd`): chamado importado → custódia → liberação consumada, `withoutReentry=true` e `reversalAppendOnly=true` (prova: `tests/leg-m09-07-e2e-db.test.ts`);
+   - recibo ponta a ponta (`endToEnd`): chamado importado → custódia → liberação consumada, `withoutReentry=true` e `reversalAppendOnly=true` (prova: `tests/leg-m09-07-e2e-db.test.ts`);
    - pendências: zero em espera, ou cada espera aceita por escrito (`acceptanceRef`), uma entrada por registro, categoria `other`.
 3. **Executar o import na organização real** pelo mesmo caminho dos ensaios (runner + repositório Prisma), com a identidade aprovada (versões de extrator, transformador, dicionário e mapeamento), binding de filial e lease. Retomada é pelo checkpoint, com a mesma identidade: `assertBatchIdentity` compara `dictionary_version` antes do `commitTable`; divergência falha sem escrever (delta zero).
 4. **Resolver esperas só pelo fluxo de issues** (`resolveIssue`, auditável). Nunca editar ou apagar linha do acervo, do mapa ou do histórico.
