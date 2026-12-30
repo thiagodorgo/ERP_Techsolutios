@@ -2435,9 +2435,21 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
               import_batch_id: input.importBatchId, created_by: input.actorUserId ?? null, updated_by: input.actorUserId ?? null },
             update: {},
           });
-          if (saved.source_system !== input.sourceSystem || saved.integrity_sha256 !== integrity) {
-            throw new Error("legacy_import_checkpoint_identity_mismatch:conferencia_evidencia");
+          if (saved.source_system === input.sourceSystem && saved.integrity_sha256 === integrity) return;
+          const { batchReceipt, ...priorPayload } = payload;
+          if (batchReceipt && saved.source_system === input.sourceSystem) {
+            const priorHash = createHash("sha256").update(JSON.stringify(priorPayload), "utf8").digest("hex");
+            if (saved.integrity_sha256 === priorHash) {
+              // Uma recarga pode acrescentar a prova de quitação a um resumo que já tinha os mesmos fatos.
+              // A troca do hash invalida listas de lote abertas com o resumo anterior.
+              const upgraded = await tx.historicalRecord.updateMany({
+                where: { id: saved.id, tenant_id: tenantId, integrity_sha256: priorHash },
+                data: { payload: payload as unknown as Prisma.InputJsonValue, integrity_sha256: integrity },
+              });
+              if (upgraded.count === 1) return;
+            }
           }
+          throw new Error("legacy_import_checkpoint_identity_mismatch:conferencia_evidencia");
         },
       });
     }, { timeout: 600_000 });

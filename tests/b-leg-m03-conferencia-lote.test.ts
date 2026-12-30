@@ -5,6 +5,7 @@ import {
   classifyLegacyEvidence,
   decideBatchItem,
   hashEvidence,
+  verifiedBatchThrough,
   type LegacyBatchEvidence,
 } from "../src/modules/release/legacy-billed-period-evidence.js";
 
@@ -84,6 +85,22 @@ test("lote: reconfere o hash item a item", () => {
   assert.equal(decideBatchItem({ ...clean, hash: "b".repeat(64) }, item).accepted, true);
   assert.equal(hashEvidence(clean), "a".repeat(64));
   assert.equal(hashEvidence(null), null);
+});
+
+test("CA-13: só aceita as diárias quitadas quando o motor do pátio conta o mesmo período", () => {
+  const now = new Date("2026-06-20T18:00:00Z");
+  const context = {
+    tenantId: "tenant", processId: "process",
+    enteredAt: new Date("2026-06-10T17:30:00Z"),
+    timezone: "America/Sao_Paulo", scope: "PUBLIC_AGREEMENT", model: "CALENDAR",
+    cap: "SIX_MONTHS", suspensions: [],
+  } as const;
+  const batchReceipt = { entryDay: "2026-06-10", billedThrough: "2026-06-14", dailyCount: 5 };
+  assert.equal(verifiedBatchThrough({ batchReceipt }, context, now), "2026-06-14");
+  assert.equal(verifiedBatchThrough({ batchReceipt }, { ...context, model: "ROLLING_24H" }, now), null);
+  assert.equal(verifiedBatchThrough({ batchReceipt }, { ...context, dailyFreeAllowance: 1 }, now), null);
+  assert.equal(verifiedBatchThrough({ batchReceipt: { ...batchReceipt, entryDay: "2026-06-11" } }, context, now), null);
+  assert.equal(verifiedBatchThrough({ batchReceipt: { ...batchReceipt, billedThrough: "2026-06-31" } }, context, now), null);
 });
 
 test("lote: corpo do lote valida quantidade, hash e duplicatas", async () => {

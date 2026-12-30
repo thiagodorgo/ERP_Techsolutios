@@ -37,7 +37,14 @@ export type ConferenceEvidenceItem = {
   readonly amount: string | null;
 };
 
+type BatchReceipt = {
+  readonly entryDay: string;
+  readonly billedThrough: string;
+  readonly dailyCount: number;
+};
+
 export type ConferenceEvidence = {
+  readonly batchReceipt?: BatchReceipt;
   readonly sourceKey: string;
   readonly signals: readonly ("paid_date" | "title_settled" | "gateway_paid" | "invoice")[];
   readonly frozenUnpaid: boolean;
@@ -190,6 +197,64 @@ function valueBasedItem(row: Row, index: PriceIndex | null, catalog: readonly Le
   return { kind, kindReason: null, description, quantity: String(charged), unitAmount: decimal(price), amount: decimal(price * charged) };
 }
 
+const DAY_MS = 86_400_000;
+
+function exactSourceDay(value: unknown): string | null {
+  const raw = text(value);
+  const day = raw?.match(/^(\d{4}-\d{2}-\d{2})(?:$|[ T]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$)/)?.[1];
+  if (!day) return null;
+  const instant = Date.parse(day);
+  return Number.isFinite(instant) && new Date(instant).toISOString().slice(0, 10) === day ? day : null;
+}
+
+function isUnsetDate(value: unknown): boolean {
+  return value !== undefined && (text(value) === null || /^0000-00-00(?:$| 00:00:00$)/.test(String(value)));
+}
+
+function sourceMoney(value: unknown): bigint | null {
+  return typeof value === "string" ? cents(value) : null;
+}
+
+function chargedQuantity(value: unknown): bigint | null {
+  const match = text(value)?.match(/^(\d{1,12})(?:\.0{1,2})?$/);
+  return match ? BigInt(match[1]!) : null;
+}
+
+function proveBatchReceipt(vehicle: Row, items: readonly Row[], titles: readonly Row[]): BatchReceipt | undefined {
+  const entryDay = exactSourceDay(vehicle.ve_data_entrada);
+  const paidDay = exactSourceDay(vehicle.ve_data_pagto);
+  if (!entryDay || !paidDay || paidDay < entryDay) return;
+  const [title] = titles;
+  if (titles.length !== 1 || title?.ct_quitado !== "S" || title.ct_canc !== "N") return;
+  const received = sourceMoney(title.ct_valorpago);
+  if (received === null || received === 0n) return;
+  const dailies = items.filter((item) => text(item.vei_tipo_cobranca) === "Diária");
+  if (dailies.length !== 1) return;
+  const daily = dailies[0]!;
+  if (!isUnsetDate(daily.vei_inicio) || exactSourceDay(daily.vei_final) !== paidDay) return;
+  const quantity = chargedQuantity(daily.vei_quant_cobrada);
+  const elapsedDays = (Date.parse(paidDay) - Date.parse(entryDay)) / DAY_MS;
+  if (quantity === null || quantity === 0n || (quantity !== BigInt(elapsedDays) && quantity !== BigInt(elapsedDays + 1))) return;
+  let total = 0n;
+  for (const item of items) {
+    const mode = text(item.vei_tipo_cobranca);
+    if (item.vei_travado !== "S" || !isSettledItemMode(mode)) return;
+    const lineQuantity = chargedQuantity(item.vei_quant_cobrada);
+    const unitAmount = sourceMoney(item.vei_valunit);
+    const lineTotal = sourceMoney(item.vei_valtotal);
+    if (lineQuantity === null || unitAmount === null || lineTotal === null || lineTotal !== lineQuantity * unitAmount) return;
+    total += lineTotal;
+  }
+  if (received !== total) return;
+  const dailyCount = Number(quantity);
+  const billedThrough = new Date(Date.parse(entryDay) + (dailyCount - 1) * DAY_MS).toISOString().slice(0, 10);
+  return { entryDay, billedThrough, dailyCount };
+}
+
+function isSettledItemMode(mode: string | null): boolean {
+  return mode === "Diária" || mode === "Unitária" || mode === "Por KM Rodado" || mode === "Por Hora" || mode === "Por Valor";
+}
+
 export function buildConferenceEvidence(input: ConferenceEvidenceSources): ConferenceEvidence[] {
   if (conferenceEvidenceError(input)) return []; // EVIDENCE_COMPLETE
   const byName = new Map(input.sources.map((source) => [source.source, source.rows]));
@@ -232,7 +297,8 @@ export function buildConferenceEvidence(input: ConferenceEvidenceSources): Confe
     if (ownPayments.some((row) => row.cc_pago === "S" || row.cc_status_nome === "Autorizado" || row.cc_status_nome === "Pagamento Autorizado")) signals.push("gateway_paid");
     if (ownInvoices.some((row) => row.df_status === "Confirmada")) signals.push("invoice");
     const openCharge = ambiguousItems || ambiguousTitles || ownTitles.some((row) => row.ct_quitado !== "S") || ownPayments.some((row) => row.cc_pago !== "S" && (row.cc_status_nome === "Pendente" || row.cc_status_nome === "Pagamento Pendente"));
-    result.push({ sourceKey, signals, openCharge, frozenUnpaid: ownItems.some((row) => row.vei_travado === "S") && signals.length === 0,
+    const batchReceipt = openCharge ? undefined : proveBatchReceipt(vehicle, ownItems, ownTitles);
+    result.push({ sourceKey, signals, openCharge, ...(batchReceipt ? { batchReceipt } : {}), frozenUnpaid: ownItems.some((row) => row.vei_travado === "S") && signals.length === 0,
       // Sem a tabela de preços e a franquia comprovadas, nunca inventar valor nem transformar ausência em zero.
       items: ownItems.map((row) => valueBasedItem(row, prices, catalog)) });
   }

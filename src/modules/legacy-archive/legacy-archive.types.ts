@@ -89,7 +89,7 @@ export const LEGACY_ARCHIVE_PAYLOAD_SCHEMAS = {
   "classificacao_veiculos": { version: "classificacao_veiculos@1", payloadFields: ["cv_id", "cv_nome", "cv_dias"], attachmentFields: [], redactedFields: [], structureFields: [], structureOnly: false },
   "conferencia_evidencia": {
     version: "conferencia_evidencia@1",
-    payloadFields: ["signals", "frozenUnpaid", "openCharge", "items"],
+    payloadFields: ["signals", "frozenUnpaid", "openCharge", "items", "batchReceipt"],
     attachmentFields: [],
     redactedFields: [],
     structureFields: [],

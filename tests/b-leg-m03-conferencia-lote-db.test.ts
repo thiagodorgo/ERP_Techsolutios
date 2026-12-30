@@ -54,12 +54,16 @@ if (!url) {
     return { tenantId, userId, yardId, profileId: profile.id, batchId, actor: actorOf(tenantId, userId) };
   }
 
-  async function seedWithEvidence(evidence: Record<string, unknown>, paidOn: string | null = null): Promise<string> {
+  async function seedWithEvidence(
+    evidence: Record<string, unknown>,
+    paidOn: string | null = null,
+    dailyModel: "ROLLING_24H" | "CALENDAR" = "ROLLING_24H",
+  ): Promise<string> {
     const process = await admin.impoundProcess.create({ data: {
       tenant_id: own.tenantId, profile_id: own.profileId, yard_id: own.yardId, origin_authority: "Autoridade",
       vehicle_plate: randomUUID().slice(0, 7).toUpperCase(), vehicle_brand: "Marca", vehicle_model: "Modelo", status: "ACTIVE_CUSTODY", entered_at: ENTRY,
       regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 10, regime_notice_edict_day: 30, regime_auction_eligible_day: 60,
-      regime_auction_edict_business_days: 15, regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
+      regime_auction_edict_business_days: 15, regime_daily_model: dailyModel, regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
     } });
     const key = randomUUID();
     await admin.historicalRecord.create({ data: {
@@ -153,6 +157,29 @@ if (!url) {
     assert.equal(removals.length, 1, "reboque lançado uma vez");
     assert.equal(removals[0]!.total_amount.toString(), "164");
     assert.equal((await chargesOf(processId)).some((line) => line.kind === "ADDITIONAL"), false);
+  });
+
+  test("CA-13 db: registra a data quitada somente quando a quantidade bate com o motor", async () => {
+    const evidence = {
+      signals: ["paid_date", "title_settled"], frozenUnpaid: false, openCharge: false, items: [],
+    };
+    const entryDay = "2026-06-10";
+    const billedThrough = "2026-06-14";
+    const acceptedId = await seedWithEvidence({
+      ...evidence, batchReceipt: { entryDay, billedThrough, dailyCount: 5 },
+    }, "2026-06-15", "CALENDAR");
+    const divergentId = await seedWithEvidence({
+      ...evidence, batchReceipt: { entryDay, billedThrough, dailyCount: 4 },
+    }, "2026-06-15", "CALENDAR");
+    const result = await service.batch(own.actor, {
+      items: [acceptedId, divergentId].map((process_id) => ({ process_id, evidence_hash: HASH })),
+      acknowledged_count: 2,
+    });
+    assert.equal(result.results[0]!.verdict, "billed_and_received");
+    assert.equal((await checks(acceptedId))[0]?.legacy_billed_through?.toISOString().slice(0, 10), billedThrough);
+    assert.equal(result.results[1]!.accepted, false);
+    assert.equal((await checks(divergentId)).length, 0);
+    assert.equal((await chargesOf(divergentId)).length, 0);
   });
 
   test("lote db: sem charging:create o item que lancaria cobranca digitada NAO grava nada", async () => {

@@ -1,4 +1,4 @@
-import { decideBatchItem, type LegacyBatchEvidence, type LegacyBatchItemDecision } from "./legacy-billed-period-evidence.js";
+import { decideBatchItem, verifiedBatchThrough, type LegacyBatchEvidence, type LegacyBatchItemDecision } from "./legacy-billed-period-evidence.js";
 import { projectReviewEvidence } from "./legacy-billed-period-evidence.js";
 import { randomUUID } from "node:crypto";
 
@@ -607,10 +607,11 @@ async function buildBatchEvidence(
   tx: Prisma.TransactionClient,
   tenantId: string,
   processId: string,
-  enteredAt: Date | null,
+  context: AccrualContext,
+  now: Date,
 ): Promise<LegacyBatchEvidence> {
   const empty: LegacyBatchEvidence = { loadComplete: false, hash: null, signals: [], frozenUnpaid: false, openCharge: false, items: [], receivedInFull: false, billedThrough: null };
-  if (enteredAt === null) return empty;
+  if (!context.enteredAt) return empty;
   const maps = await tx.legacyRecordMap.findMany({
     where: { tenant_id: tenantId, source_system: "patio_legacy", source_table: "veiculos", target_model: "ImpoundProcess", target_id: processId },
     select: { source_key: true },
@@ -623,13 +624,8 @@ async function buildBatchEvidence(
   if (!record || record.payload_schema_version !== "conferencia_evidencia@1") return empty;
   const projected = projectReviewEvidence(record.integrity_sha256, record.payload);
   if (!projected) return empty;
-  // G1 (dinheiro): "cobrado e recebido" exige provar a diária única travada conciliada com os dias e o título
-  // quitado com valor recebido igual à soma (plano l.334-340: quantidade==dias, total==quantidade×unitário no
-  // centavo, data final==pagamento, conta a receber quitada não cancelada). O resumo `conferencia_evidencia@1`
-  // carrega sinais/aberto/travado, mas NÃO carrega a diária nem a conta; essa prova exata depende das tabelas
-  // F11a, fora da base. Sem prova o lote NÃO confirma "cobrado e recebido" e NUNCA usa a data de pagamento como
-  // último dia cobrado: o item cai em "individual" (um a um).
-  const receivedInFull = false; // LEGACY_BATCH_RECEIVED_PROOF
+  const hasReceiptSignals = projected.signals.includes("paid_date") && projected.signals.includes("title_settled");
+  const billedThrough = hasReceiptSignals ? verifiedBatchThrough(record.payload, context, now) : null;
   return {
     loadComplete: true,
     hash: record.integrity_sha256,
@@ -637,8 +633,8 @@ async function buildBatchEvidence(
     frozenUnpaid: projected.frozenUnpaid,
     openCharge: projected.openCharge,
     items: projected.items,
-    receivedInFull,
-    billedThrough: null,
+    receivedInFull: billedThrough !== null,
+    billedThrough,
   };
 }
 
@@ -677,7 +673,7 @@ async function registerBatchItemInTx(
   if (!origin.legacyMapped) throw notMappedError(origin);
   const context = await new PrismaChargeRepository(tx).loadAccrualContext(input.tenantId, item.processId);
   if (!context) throw chargeProcessNotFoundError();
-  const evidence = await buildBatchEvidence(tx, input.tenantId, item.processId, locked.enteredAt);
+  const evidence = await buildBatchEvidence(tx, input.tenantId, item.processId, { ...context, enteredAt: locked.enteredAt ?? undefined }, input.now);
   const decision = decideBatchItem(evidence, { processId: item.processId, evidenceHash: item.evidenceHash });
   if (!decision.accepted) return { processId: item.processId, accepted: false, reason: decision.reason, message: decision.message };
   // G2 (permissão): "nada cobrado" com itens em aberto lança cobrança digitada — exige `charging:create` E organização

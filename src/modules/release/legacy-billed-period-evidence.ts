@@ -1,3 +1,5 @@
+import { buildAccrualParams, computeDuePeriods, endOfLocalDay, localDateStr } from "../charging/charge.accrual.js";
+import type { AccrualContext } from "../charging/charge.types.js";
 import { parseDay, parseOtherCharges, type LegacyOtherChargesAnswer } from "./legacy-billed-period-check.validators.js";
 import { ReleaseError } from "./release.types.js";
 
@@ -54,6 +56,34 @@ export type LegacyBatchEvidence = {
   /** Último dia cobrado e recebido, em AAAA-MM-DD, quando `receivedInFull`. */
   readonly billedThrough: string | null;
 };
+
+export function verifiedBatchThrough(
+  raw: unknown,
+  context: AccrualContext,
+  now: Date,
+): string | null {
+  if (!context.enteredAt || raw === null || typeof raw !== "object") return null;
+  const proof = (raw as Record<string, unknown>).batchReceipt;
+  if (proof === null || typeof proof !== "object") return null;
+  const { entryDay, billedThrough, dailyCount } = proof as Record<string, unknown>;
+  if (entryDay !== localDateStr(context.enteredAt, context.timezone) ||
+      typeof dailyCount !== "number" || !Number.isSafeInteger(dailyCount) || dailyCount <= 0) return null;
+  let through: string;
+  try {
+    through = parseDay(billedThrough);
+  } catch (error) {
+    if (error instanceof ReleaseError) return null;
+    throw error;
+  }
+  if (typeof entryDay !== "string" || through < entryDay || through > localDateStr(now, context.timezone)) return null;
+  if ((Date.parse(through) - Date.parse(entryDay)) / 86_400_000 + 1 !== dailyCount) return null;
+  const end = endOfLocalDay(through, context.timezone);
+  const asOf = end < now ? end : now;
+  const periods = computeDuePeriods(buildAccrualParams(
+    { ...context, legacyBilledThrough: null, legacyPaidStopAt: undefined }, asOf,
+  ));
+  return periods.length === dailyCount && periods.at(-1)?.refDate === through ? through : null;
+}
 
 export function hashEvidence(current: LegacyBatchEvidence | null | undefined): string | null {
   return current?.hash ?? null;
