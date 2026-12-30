@@ -1,5 +1,5 @@
-import { ApiError, apiRequest } from "../../services/api/client";
-import { downloadReportFile, periodRange, type ReportFile } from "../process-reports/process-reports.service";
+import { ApiError, apiBlobRequest, apiRequest } from "../../services/api/client";
+import { downloadReportResponses, periodRange, type ReportFile } from "../process-reports/process-reports.service";
 import { adaptReceiptReport } from "./payment-receipts.adapter";
 import { RECEIPT_METHODS, type ReceiptFilters, type ReceiptMethod, type ReceiptReport, type ReceiptStatus } from "./payment-receipts.types";
 
@@ -40,7 +40,12 @@ export async function fetchReceipts(filters: ReceiptFilters, context?: ApiContex
 }
 
 export function downloadReceipts(filters: ReceiptFilters, format: "csv" | "xlsx", wait?: (ms: number) => Promise<void>): Promise<ReportFile> {
-  return downloadReportFile(buildReceiptsExportPath(filters, format), (jobId) => `${RECEIPTS_API_PATH}/exports/${encodeURIComponent(jobId)}`, `recebimentos.${format}`, wait);
+  return downloadReportResponses(
+    () => apiBlobRequest(buildReceiptsExportPath(filters, format)),
+    (jobId) => apiBlobRequest(`${RECEIPTS_API_PATH}/exports/${encodeURIComponent(jobId)}`),
+    `recebimentos.${format}`,
+    wait,
+  );
 }
 
 /**

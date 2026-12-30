@@ -756,6 +756,69 @@
       "routeTemplate": "/api/v1/financial-entries/reconciliation-policy",
       "sourceFile": "frontend/src/modules/finance/entries/financial-entries.service.ts",
       "reason": "FinanceiroPage.tsx:231 só consulta a política com a leitura da Conciliação (readReconciliation); a tela Financeiro sozinha não abre esta leitura e o servidor devolve 403."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "GET",
+      "routeTemplate": "/api/v1/fleet-cards",
+      "sourceFile": "frontend/src/modules/finance/fleet-cards/fleet-cards.service.ts",
+      "reason": "FleetCardsPage.tsx:53 barra a aba dos cartões da frota para quem não tem a tela Pagamentos, antes de montar o conteúdo que consulta; a operação está ligada a finance.payables. A tela Financeiro sozinha não abre esta operação."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "GET",
+      "routeTemplate": "/api/v1/fleet-cards/invoices",
+      "sourceFile": "frontend/src/modules/finance/fleet-cards/fleet-cards.service.ts",
+      "reason": "FleetCardsPage.tsx:53 barra a aba dos cartões da frota para quem não tem a tela Pagamentos, antes de montar o conteúdo que consulta; a operação está ligada a finance.payables. A tela Financeiro sozinha não abre esta operação."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "GET",
+      "routeTemplate": "/api/v1/fleet-cards/invoices/titles",
+      "sourceFile": "frontend/src/modules/finance/fleet-cards/fleet-cards.service.ts",
+      "reason": "FleetCardsPage.tsx:53 barra a aba dos cartões da frota para quem não tem a tela Pagamentos, antes de montar o conteúdo que consulta; a operação está ligada a finance.payables. A tela Financeiro sozinha não abre esta operação."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "PATCH",
+      "routeTemplate": "/api/v1/fleet-cards/:fleetCardId",
+      "sourceFile": "frontend/src/modules/finance/fleet-cards/fleet-cards.service.ts",
+      "reason": "FleetCardsPage.tsx:53 barra a aba dos cartões da frota para quem não tem a tela Pagamentos, antes de montar o conteúdo que consulta; a operação está ligada a finance.payables. A tela Financeiro sozinha não abre esta operação."
+    },
+    {
+      "screenId": "finance.dashboard",
+      "method": "POST",
+      "routeTemplate": "/api/v1/fleet-cards",
+      "sourceFile": "frontend/src/modules/finance/fleet-cards/fleet-cards.service.ts",
+      "reason": "FleetCardsPage.tsx:53 barra a aba dos cartões da frota para quem não tem a tela Pagamentos, antes de montar o conteúdo que consulta; a operação está ligada a finance.payables. A tela Financeiro sozinha não abre esta operação."
+    },
+    {
+      "screenId": "platform.legacyCutover",
+      "method": "GET",
+      "routeTemplate": "/api/v1/legacy-import/rollback/current",
+      "sourceFile": "frontend/src/modules/platform/legacy-cutover/legacy-cutover.service.ts",
+      "reason": "rollback.routes.ts:105 exige a tela Volta ao sistema antigo (screen:tenant.legacyRollback) além de legacy_import:read; o console da plataforma sozinho não abre esta leitura, e a recusa vira \"acesso não permitido\" (legacy-cutover.service.ts:17)."
+    },
+    {
+      "screenId": "reports.paymentReceipts",
+      "method": "GET",
+      "routeTemplate": "/api/v1/approvals/pending",
+      "sourceFile": "frontend/src/modules/work-orders/approval.service.ts",
+      "reason": "Chamada da moldura AppShell, igual em toda tela: contagem de aprovações do menu (AppShell.tsx:104). Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
+    },
+    {
+      "screenId": "reports.paymentReceipts",
+      "method": "GET",
+      "routeTemplate": "/api/v1/group-panel/scope",
+      "sourceFile": "frontend/src/modules/group-panel/group-panel.service.ts",
+      "reason": "Chamada da moldura AppShell, igual em toda tela: decide se o Painel do grupo entra no menu (AppShell.tsx:54)."
+    },
+    {
+      "screenId": "reports.paymentReceipts",
+      "method": "GET",
+      "routeTemplate": "/api/v1/notifications/unread-count",
+      "sourceFile": "frontend/src/modules/notifications/notification.adapter.ts",
+      "reason": "Chamada da moldura AppShell, igual em toda tela: contagem do sino (AppShell.tsx:103). Ligar esta tela abriria a leitura a quem é do sistema antigo e não tem nenhuma das telas já ligadas (rbac.middleware.ts, holdsLinkedScreen)."
     }
   ]
 }
