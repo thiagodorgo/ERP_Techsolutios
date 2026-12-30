@@ -77,6 +77,10 @@ test("T-07 migration drill: every failed DDL prefix rolls back and deploy conver
       ALTER TABLE auction_edicts DROP CONSTRAINT auction_edicts_tenant_id_event_id_fkey;
       DROP INDEX auction_edicts_tenant_id_event_id_idx;
       ALTER TABLE auction_edicts DROP COLUMN event_id;
+      -- Trem AF: retorno, diferença de resultado e acesso do leiloeiro apontam para lote, envio e evento; saem antes.
+      DROP TABLE auction_return_entries;
+      DROP TABLE auction_result_differences;
+      DROP TABLE auctioneer_portal_accesses;
       DROP TABLE auction_lot_dispatch_outboxes;
       DROP TABLE auction_lot_dispatch_tokens;
       DROP TABLE auction_lot_dispatch_attempts;

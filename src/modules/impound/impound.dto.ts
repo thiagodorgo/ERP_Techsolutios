@@ -314,7 +314,7 @@ export function toCustodyEventListDto(events: readonly CustodyEvent[], chargingR
 
 // Débito (cobrança, ajuste, quitação, liberação) segue `charging:read`; o dinheiro da venda segue canReadNonDebtMoney.
 function redactCustodyEventPayload(event: CustodyEvent, chargingRead: boolean, nonDebtMoneyRead: boolean) {
-  const isSale = event.type === "AUCTION_SOLD" || event.type === "AUCTION_SETTLEMENT";
+  const isSale = event.type === "AUCTION_SOLD" || event.type === "AUCTION_SETTLEMENT" || event.type === "AUCTION_RESULT_CORRECTED";
   if ((isSale ? nonDebtMoneyRead : chargingRead) || !event.payload || typeof event.payload !== "object" || Array.isArray(event.payload)) {
     return event.payload;
   }
@@ -332,6 +332,14 @@ function redactCustodyEventPayload(event: CustodyEvent, chargingRead: boolean, n
 
   for (const field of fields) {
     if (Object.prototype.hasOwnProperty.call(payload, field)) payload[field] = null;
+  }
+
+  // Correção do resultado: o valor antigo e o novo da venda vêm dentro de `from` e `to`.
+  if (event.type === "AUCTION_RESULT_CORRECTED") {
+    for (const side of ["from", "to"]) {
+      const result = payload[side];
+      if (result && typeof result === "object") payload[side] = { ...result, sold_amount: null };
+    }
   }
 
   if (event.type === "AUCTION_SETTLEMENT" && Array.isArray(payload.breakdown)) {
