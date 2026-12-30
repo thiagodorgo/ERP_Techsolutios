@@ -110,7 +110,7 @@ function GrowthSpark({ values, color }: { readonly values: readonly number[]; re
 export function UsersKpisA(props: PanelProps & { readonly tenantHint: string }) {
   const { model } = props;
   return (
-    <div className={kpiRowClass(model)} aria-live="polite">
+    <div className="pat-kpi-row users-kpis pat-kpi-row--5" aria-live="polite">
       <KpiStatCard
         icon={Users}
         iconColor="var(--tela-info)"
@@ -180,7 +180,6 @@ export function UsersKpisA(props: PanelProps & { readonly tenantHint: string }) 
         tag={model.adminDormant ? { label: `${model.adminDormant} sem uso há 30+ dias`, ...TAG.crit } : model.admins ? { label: "revisar", ...TAG.roxo } : undefined}
         {...kpiPress(props, "admins", "Com acesso total", model.admins)}
       />
-      <InvitesKpi {...props} />
     </div>
   );
 }

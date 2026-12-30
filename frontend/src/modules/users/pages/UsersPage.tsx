@@ -822,7 +822,7 @@ function UsersContent() {
                 <SlidersHorizontal size={15} aria-hidden="true" /> Filtrar
               </button>
             ) : null}
-            {canManage && !forbidden && viewer?.wholeCompany !== undefined ? (
+            {canManage && !forbidden && (viewer?.assignableRoles.length ?? 0) > 0 ? (
               <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
                 <Plus size={15} aria-hidden="true" />
                 Novo usuário

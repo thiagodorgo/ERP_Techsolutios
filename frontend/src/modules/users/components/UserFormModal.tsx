@@ -127,7 +127,7 @@ export function UserFormModal({
   // Opções = papéis canônicos + eventuais papéis já atribuídos ao usuário fora da lista padrão
   // (para não descartá-los silenciosamente ao editar).
   const roleOptions = useMemo(() => {
-    const allowed = assignableRoles && assignableRoles.length > 0 ? new Set(assignableRoles) : null;
+    const allowed = assignableRoles ? new Set(assignableRoles) : null;
     const options = [...USER_ROLE_OPTIONS].filter((option) => !allowed || allowed.has(option.value));
     // Papel que a pessoa já tem, fora da lista padrão (ou fora do que o ator pode dar), não é descartado silenciosamente.
     for (const role of (user?.roles ?? []).filter((value) => value !== "organization_view")) {
