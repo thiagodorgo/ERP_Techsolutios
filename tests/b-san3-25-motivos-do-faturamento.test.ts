@@ -188,6 +188,10 @@ const INVOICE_SITIOS_NAO_LITERAIS: ReadonlyArray<{ readonly sitio: string; reado
     produz: "o status e o motivo do erro de domínio que chegou ao tratador: os pares P1 das fontes.",
   },
   {
+    sitio: "P5 src/modules/core-saas/routes/http.ts | response.status(503).json({",
+    produz: "503 de banco ocupado, só quando a rota informa o motivo ao tratador (databaseBusyReason); a do faturamento não informa.",
+  },
+  {
     sitio: "P5 src/modules/core-saas/routes/http.ts | response.status(INFRA_DOWN_STATUS).json({",
     produz: "500 unknown_error, mensagem fixa: infra caída no tratador comum (B-SEC-LOG-SANITIZA H1); INFRA_DOWN_STATUS = 500 é o ponto do rollback R1.",
   },
@@ -211,10 +215,6 @@ const INVOICE_SITIOS_NAO_LITERAIS: ReadonlyArray<{ readonly sitio: string; reado
     sitio: "P1 src/modules/financial-titles/title-edit-in-unit.ts | throw new FinancialTitleError(409, \"FINANCIAL_TITLE_CONFLICT\", sourceRemoval ? \"fleet_cost_linked\" : \"title_owned_by_fleet\", \"Desative ou corrija o abastecimento na Frota.\");",
     produz: "título de abastecimento da Frota: fleet_cost_linked na retirada pela origem, title_owned_by_fleet ao alterar, cancelar ou excluir o título; nasce nas rotas do título, nunca no faturamento da OS, que só cria título de OS.",
   },
-  {
-    sitio: "P5 src/modules/legacy-import/cutover-work.ts | response.status(409).json({ error: { code: \"CONFLICT\", reason: error.reason, message: \"Virada em andamento.\" } });",
-    produz: "a janela da virada (createCutoverHttpGuard): 409 cutover_in_progress enquanto a carga está em andamento; recusa genérica de HTTP, fora da lista de motivos do faturamento.",
-  }
 ];
 
 // (iii) Controles positivos: o par e o arquivo de onde ele TEM de vir (v2 + Emenda 1 §E1.3 (d)).

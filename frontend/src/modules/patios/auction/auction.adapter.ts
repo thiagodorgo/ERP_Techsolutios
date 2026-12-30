@@ -731,7 +731,9 @@ export function adaptAuctionLotRow(input: unknown): AuctionLotRow | null {
   const item = readRecord(input);
   if (!item) return null;
   const id = readString(item, ["id"]);
-  if (!id) return null;
+  const processId = readString(item, ["process_id", "processId"]);
+  const status = readString(item, ["status"]);
+  if (!id || !processId || !status) return null;
   const classification = (readString(item, ["classification"]) ?? null) as AuctionClassification | null;
   const processRestricted = item.process_restricted === true || item.processRestricted === true;
   const process = readRecord(item.process);
@@ -740,10 +742,10 @@ export function adaptAuctionLotRow(input: unknown): AuctionLotRow | null {
     .filter((alert): alert is string => Boolean(alert));
   return {
     id,
-    processId: readString(item, ["process_id", "processId"]) ?? "",
+    processId,
     classification,
     classificationLabel: classification ? getClassificationLabel(classification) : null,
-    status: readString(item, ["status"]) ?? "PLANNED",
+    status,
     processRestricted,
     // §allowlist/recorte: processo restrito (fora do recorte do ator) nunca mostra placa nem veículo.
     plate: processRestricted || !process ? null : readString(process, ["plate"]) ?? null,
@@ -753,13 +755,25 @@ export function adaptAuctionLotRow(input: unknown): AuctionLotRow | null {
     restrictionAlerts,
     withdrawnAt: readString(item, ["withdrawn_at", "withdrawnAt"]) ?? null,
     withdrawReason: readString(item, ["withdraw_reason", "withdrawReason"]) ?? null,
+    closeReason: readString(item, ["close_reason", "closeReason"]) ?? null,
+    closedAt: readString(item, ["closed_at", "closedAt"]) ?? null,
   };
 }
 
 export function adaptAuctionLotList(response: unknown): { items: AuctionLotRow[]; total: number } {
   const payload = readRecord(response);
-  const items = (readArray(payload?.items) ?? []).map(adaptAuctionLotRow).filter((lot): lot is AuctionLotRow => Boolean(lot));
-  return { items, total: readCount(payload, "total") ?? items.length };
+  const rows = readArray(payload?.items);
+  const total = payload?.total;
+  if (!rows || typeof total !== "number" || !Number.isSafeInteger(total) || total < rows.length || (rows.length === 0 && total > 0)) {
+    throw new Error("invalid_auction_lot_list");
+  }
+
+  const items = rows.map((row) => {
+    const lot = adaptAuctionLotRow(row);
+    if (!lot) throw new Error("invalid_auction_lot_row");
+    return lot;
+  });
+  return { items, total };
 }
 
 export function adaptAuctionEventSummary(response: unknown): AuctionEventSummary | null {

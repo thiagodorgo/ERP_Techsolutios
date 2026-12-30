@@ -154,8 +154,15 @@ const MENU_PROFILES: ReadonlyArray<readonly [string, string[]]> = [
 ];
 
 test("T-S2 para cada um dos 6 perfis, o nav desenha os grupos e as rotas de buildSidebarNav, na mesma ordem", async (t) => {
-  t.mock.method(globalThis, "fetch", async () => Response.json({ data: [] }));
-  const menu = { items: adaptBackendNavigationMenu(getMockNavigationMenu(undefined)), governedPaths: [], enabledModules: [] };
+  const response = getMockNavigationMenu(undefined);
+  t.mock.method(globalThis, "fetch", async (input: unknown) =>
+    Response.json(String(input).endsWith("/navigation/menu") ? response : { data: [] }));
+  const menu = {
+    items: adaptBackendNavigationMenu(response),
+    governedPaths: response.metadata?.governedPaths ?? [],
+    enabledModules: response.metadata?.enabledModules ?? [],
+    hasMetadata: true,
+  };
   // Com as rotas que negam fora do menu, cada perfil precisa de ao menos uma chave de um item dele.
   const permissions = [...BASE_PERMISSIONS, "notifications:read"];
   const backendRoles = mockSession.user.backendRoles;
@@ -177,7 +184,8 @@ test("T-S2 para cada um dos 6 perfis, o nav desenha os grupos e as rotas de buil
 });
 
 test("T-S3 um e só um item com aria-current='page', também no mapa (sem título visível) e em Aprovações", async (t) => {
-  t.mock.method(globalThis, "fetch", async () => Response.json({ data: [] }));
+  t.mock.method(globalThis, "fetch", async (input: unknown) =>
+    Response.json(String(input).endsWith("/navigation/menu") ? getMockNavigationMenu() : { data: [] }));
   const cases: ReadonlyArray<readonly [string, string]> = [
     ["/dashboard", "Dashboard"],
     ["/operations/map", "Mapa Operacional"],
@@ -314,7 +322,9 @@ test("T-S11 a busca, na sidebar, abre a paleta de comandos", async () => {
   }
 });
 
-test("T-S12 o sino só aparece com notifications:read e leva a /notifications", async () => {
+test("T-S12 o sino só aparece com notifications:read e leva a /notifications", async (t) => {
+  t.mock.method(globalThis, "fetch", async (input: unknown) =>
+    Response.json(String(input).endsWith("/navigation/menu") ? getMockNavigationMenu() : { data: [] }));
   const bells = (root: MiniDomElement) =>
     elements(root, (el) => el.localName === "a" && el.getAttribute("href") === "/notifications" && el.closest("nav") === null);
   seed({ roles: ["Administrador"], permissions: [...BASE_PERMISSIONS, "notifications:read"] });
@@ -343,6 +353,7 @@ async function checkCountersAfterContextChange(change: () => void) {
   const pending: Array<{ endpoint: string; resolve: (response: Response) => void }> = [];
   globalThis.fetch = (input) => {
     const endpoint = new URL(String(input), "http://example.test").pathname;
+    if (endpoint.endsWith("/navigation/menu")) return Promise.resolve(Response.json(getMockNavigationMenu()));
     if (!endpoint.endsWith("/notifications/unread-count") && !endpoint.endsWith("/approvals/pending")) {
       return Promise.resolve(Response.json({ data: [] }));
     }

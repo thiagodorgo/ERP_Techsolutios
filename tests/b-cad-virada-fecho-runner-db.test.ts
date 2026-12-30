@@ -7,6 +7,8 @@ import { withTenantRls } from "../src/database/rls.js";
 import { LegacyImportBatchRunner, type RunLegacyImportInput } from "../src/modules/legacy-import/import-batch.runner.js";
 import { createPrismaLegacyImportRepositoryWithYards } from "../src/modules/legacy-import/importers/yard-persistence.js";
 import { legacyIssueKeyRef } from "../src/modules/legacy-import/legacy-import-issues.service.js";
+import { PrismaLegacyImportIssueRepository } from "../src/modules/legacy-import/legacy-import-issues-prisma.repository.js";
+import { LegacyImportIssuesService } from "../src/modules/legacy-import/legacy-import-issues.service.js";
 import { LEGACY_USER_COLUMNS, type LegacyUserRow } from "../src/modules/legacy-import/legacy-user-reconciliation.js";
 import { syntheticLegacyProfileMap } from "./helpers/legacy-permission-map-fixture.js";
 
@@ -56,19 +58,21 @@ test("T-19-db · CA-F10-5: prévia conserva as tabelas e divergência por tipo d
     ...blank, us_id: key, us_patio: "7", us_empresa: "10", us_empresa_acesso: "10",
     us_nome: "Pessoa sintética", us_email: email, us_status: "S", us_nivel: "P1",
   });
+  const authority = { ...user("43", "autoridade@example.invalid"), us_cod: "ficha-em-revisao", us_autoridade: "1" };
+  const alias = { ...user("44", "alias@example.invalid"), us_cod: "ficha-em-revisao" };
   const tables = [
     { name: "patios", keyColumns: ["pa_id"], rows: [
       { pa_id: "007", pa_empresa: "10", pa_descricao: "Pátio A", pa_endereco: "Rua A" },
       { pa_id: "8", pa_empresa: "10", pa_descricao: "Pátio excluído", pa_endereco: "Rua B" },
     ] },
-    { name: "usuarios", keyColumns: ["us_id"], rows: [user("41", "entrada@example.invalid"), user("42", "inválido")] },
+    { name: "usuarios", keyColumns: ["us_id"], rows: [user("41", "entrada@example.invalid"), user("42", "inválido"), authority, alias] },
     { name: "veiculos", keyColumns: ["ve_id"], rows: [{ ve_id: 71, ve_patio: 7 }, { ve_id: 81, ve_patio: 8 }] },
   ];
   const input: RunLegacyImportInput = {
     tenantId: tenant.id, actorUserId: actor.id, sourceSystem: "patio_legacy", sourceSnapshot: slug,
     extractorVersion: "1", transformerVersion: "1", dictionaryVersion: "1", scope: "archive",
     targetYardLegacyId: "7", sourceOrganizationMapVersion: "aprovado-v1", sourceOrganizationMap: { "10": branch.id },
-    tables, manifest: { patios: 2, usuarios: 2, veiculos: 2 },
+    tables, manifest: { patios: 2, usuarios: 4, veiculos: 2 },
     columns: tables.flatMap(({ name, rows }) => Object.keys(rows[0]!).map((column) => ({
       table: name, column, itemId: `${name}.${column}`, description: "", usage: "", destination: "historical_record",
     }))),
@@ -81,6 +85,10 @@ test("T-19-db · CA-F10-5: prévia conserva as tabelas e divergência por tipo d
       profileMap: syntheticLegacyProfileMap([{ legacyProfileKey: "P1", categories: "CONS" }]),
       activityByUser: new Map([["41", {
         occurredAt: new Date("2026-12-26T12:00:00Z"), sourceRef: "evento-41", unambiguous: true,
+      }], ["42", {
+      occurredAt: new Date("2026-12-26T12:00:00Z"), sourceRef: "evento-42", unambiguous: true,
+    }], ["44", {
+        occurredAt: new Date("2026-12-26T12:00:00Z"), sourceRef: "evento-44", unambiguous: true,
       }]]),
       yardLegacyIdsBySector: new Map(), chosenYardLegacyIdsByUser: new Map(),
     },
@@ -106,8 +114,35 @@ test("T-19-db · CA-F10-5: prévia conserva as tabelas e divergência por tipo d
   const preview = await runner.preview(input);
   assert.deepEqual(preview.map((table) =>
     [table.sourceTable, table.sourceCount, "wouldCreateCount" in table ? table.wouldCreateCount : table.wouldArchiveCount, table.holdCount]), [
-    ["patios", 1, 1, 0], ["usuarios", 2, 1, 1], ["veiculos", 1, 1, 0],
+    ["patios", 1, 1, 0], ["usuarios", 4, 1, 3], ["veiculos", 1, 1, 0],
   ]);
+  const projectedUsers = preview.find(({ sourceTable }) => sourceTable === "usuarios");
+  assert.deepEqual(projectedUsers?.holds.map((hold) => "reason" in hold ? hold.reason : undefined), [
+    "email_invalid", "authority_without_recent_proof", "authority_without_recent_proof",
+  ]);
+  assert.deepEqual(await readDomain(), domainBefore);
+  assert.deepEqual(await readControl(), controlBefore);
+
+  const twoYards = await repository.previewYards!(tenant.id, {
+    sourceSystem: input.sourceSystem, actorUserId: actor.id, patios: tables[0]!.rows,
+    validatedBranchByCompany: new Map([["10", branch.id]]),
+    criteriaByCompany: input.yardProjection!.criteriaByCompany,
+  });
+  assert.equal(twoYards.destinations.size, 2);
+  assert.ok(twoYards.destinations.get("007"));
+  assert.equal(twoYards.destinations.get("8"), null);
+  assert.deepEqual(twoYards.summary.holds.map(({ field }) => field), ["shared_account_confirmation_required"]);
+  assert.deepEqual(await readDomain(), domainBefore);
+  assert.deepEqual(await readControl(), controlBefore);
+
+  const collisionTables = tables.map((table) => table.name === "usuarios"
+    ? { ...table, rows: [user("41", actor.email), user("42", "invalid"), authority, alias] }
+    : table);
+  const collision = await runner.preview({ ...input, tables: collisionTables });
+  const collisionUsers = collision.find(({ sourceTable }) => sourceTable === "usuarios");
+  assert.equal(collisionUsers?.holdCount, 4);
+  assert.match(JSON.stringify(collisionUsers?.holds), /email_conflicts_with_current_user/);
+  assert.ok(!JSON.stringify(collision).includes(actor.email));
   assert.deepEqual(await readDomain(), domainBefore);
   assert.deepEqual(await readControl(), controlBefore);
 
@@ -129,7 +164,7 @@ test("T-19-db · CA-F10-5: prévia conserva as tabelas e divergência por tipo d
 
   const afterFailure = await readDomain();
   assert.deepEqual(afterFailure.archive.map(({ source_table, source_key }) => `${source_table}:${source_key}`).sort(),
-    ["patios:007", "usuarios:41", "usuarios:42", "veiculos:71"]);
+    ["patios:007", "usuarios:41", "usuarios:42", "usuarios:43", "veiculos:71"]);
   assert.deepEqual(afterFailure.maps.filter(({ target_model }) => target_model !== "HistoricalRecord")
     .map(({ source_table, source_key, target_model }) => `${source_table}:${source_key}:${target_model}`).sort(),
     ["patios:007:Yard", "usuarios:41:User"]);
@@ -139,14 +174,72 @@ test("T-19-db · CA-F10-5: prévia conserva as tabelas e divergência por tipo d
     source_key_ref === legacyIssueKeyRef("patio_legacy", "usuarios", "42") &&
     issue_code === "hold_missing_criteria" && state === "open"));
 
+  const controlAfterFailure = await readControl();
+  const resumedPreview = await runner.preview({ ...input, existingBatchId: failed.id });
+  const resumedUsers = resumedPreview.find(({ sourceTable }) => sourceTable === "usuarios");
+  assert.equal(resumedUsers?.holdCount, 3);
+  assert.deepEqual(await readDomain(), afterFailure);
+  assert.deepEqual(await readControl(), controlAfterFailure);
+
+  const changedTables = tables.map((table) => table.name === "usuarios"
+    ? { ...table, rows: [user("41", "outra@example.invalid"), user("42", "inválido"), authority, alias] }
+    : table);
+  await assert.rejects(
+    runner.preview({ ...input, tables: changedTables, existingBatchId: failed.id }),
+    { message: "legacy_user_cutover_replay_divergence" },
+  );
+  assert.deepEqual(await readControl(), controlAfterFailure);
+
   const done = await runner.run({ ...input, existingBatchId: failed.id });
   assert.equal(done.id, failed.id);
   assert.equal(done.state, "done");
   assert.ok(done.finished_at);
   assert.deepEqual((done.checkpoint as { countsByType: unknown }).countsByType, [
     { sourceTable: "patios", sourceCount: 1, enteredCount: 1, holdCount: 0 },
-    { sourceTable: "usuarios", sourceCount: 2, enteredCount: 1, holdCount: 1 },
+    { sourceTable: "usuarios", sourceCount: 4, enteredCount: 1, holdCount: 3 },
     { sourceTable: "veiculos", sourceCount: 1, enteredCount: 1, holdCount: 0 },
   ]);
   assert.deepEqual(await readDomain(), afterFailure);
+  const waiting = afterFailure.issues.find(({ source_key_ref }) =>
+    source_key_ref === legacyIssueKeyRef("patio_legacy", "usuarios", "42"),
+  );
+  assert.ok(waiting);
+  const approved = { ...input, reference: "referencia-sintetica", sourceOrganizationMap: input.sourceOrganizationMap!,
+    sourceOrganizationMapVersion: input.sourceOrganizationMapVersion! };
+  const completion = new PrismaLegacyImportIssueRepository(db, {
+    async findApproval() { return approved; },
+    async readSnapshot() { return approved; },
+  });
+  const operator = { tenantId: tenant.id, userId: actor.id, explicitPermissions: true, roles: ["tenant_admin"], permissions: [
+    "legacy_import:read", "legacy_import:read_holds", "legacy_import:run", "legacy_import:hold_resolve", "users.manage",
+  ] } as const;
+  const issues = new LegacyImportIssuesService(completion, {
+    listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
+  }, { listYardBranches: async () => [] });
+  const offered = await issues.listWithSummary(operator, { batchId: failed.id });
+  assert.deepEqual(offered.data.find(({ id }) => id === waiting.id)?.completion?.fields, ["email"]);
+  const denied = await issues.listWithSummary({ ...operator, permissions: ["legacy_import:read", "legacy_import:read_holds"] }, { batchId: failed.id });
+  assert.equal(denied.data.find(({ id }) => id === waiting.id)?.completion, undefined);
+
+  assert.equal(offered.data.find(({ id }) => id === waiting.id)?.completion?.yardName, "Pátio A");
+  const withoutManage = { ...operator, permissions: ["legacy_import:read", "legacy_import:read_holds",
+    "legacy_import:run", "legacy_import:hold_resolve"] as const };
+  const restricted = await issues.listWithSummary(withoutManage, { batchId: failed.id });
+  assert.equal(restricted.data.find(({ id }) => id === waiting.id)?.completion, undefined);
+  await assert.rejects(issues.completeUser(withoutManage, waiting.id, { email: "recuperado@example.invalid" }), { statusCode: 403 });
+  const beforeCompletion = await readControl();
+  await assert.rejects(issues.completeUser(operator, waiting.id, { email: actor.email }), {
+    reason: "email_conflicts_with_current_user",
+  });
+  assert.deepEqual(await readDomain(), afterFailure);
+  assert.deepEqual(await readControl(), beforeCompletion);
+
+  // A conta corrigida continua exigindo atividade recente para entrar.
+  const corrected = await issues.completeUser(operator, waiting.id, { email: "recuperado@example.invalid" });
+  assert.ok(corrected);
+  assert.deepEqual(await issues.completeUser(operator, waiting.id, { email: "recuperado@example.invalid" }), corrected);
+  const afterCompletion = await readDomain();
+  assert.equal(afterCompletion.users.length, afterFailure.users.length + 1);
+  assert.deepEqual(afterCompletion.archive, afterFailure.archive);
+  assert.equal(afterCompletion.issues.find(({ id }) => id === waiting.id)?.state, "resolved");
 });

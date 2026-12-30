@@ -6,12 +6,14 @@ import { findActiveSoldRound } from "../auction/auction.repository.js";
 import type { AuctionAttempt, AuctionOutcome } from "../auction/auction.types.js";
 import { withTenantRls } from "../../database/rls.js";
 import { PrismaAttachmentRepository } from "../attachments/attachment-prisma.repository.js";
-import { ENTRY_INSPECTION_LOGO_RETENTION, EXIT_DOCUMENT_LOGO_RETENTION } from "../attachments/attachment.repository.js";
+import { EXIT_DOCUMENT_LOGO_RETENTION } from "../attachments/attachment.repository.js";
+import { PrismaBranchRepository } from "../branches/branch-prisma.repository.js";
+import { LEGACY_PRESENTATION_ORIGIN_LABEL } from "./impound.presentation.types.js";
 import { PrismaPresentationRepository } from "./impound.presentation-prisma.repository.js";
 import { toPresentationActs } from "./impound.presentation.dto.js";
 import { entryCorrectedNotice } from "./impound-billing-entry.js";
 import { snapshotExitInspection, type ImpoundDocumentRepository } from "./impound.document.repository.js";
-import { buildAuctionCommitmentSnapshot, buildAuctionReleaseSnapshot } from "./impound.document-auction-term.js";
+import { buildAuctionCommitmentSnapshot, buildAuctionReleaseSnapshot, jsonStr, readAuctionReleaseAuthorization } from "./impound.document-auction-term.js";
 import { AUCTION_RELEASE_TERM_TITLE, ImpoundDocumentError, assertSafeDocumentPayload } from "./impound.document.types.js";
 import type {
   AuctionCommitmentIssuance,
@@ -126,7 +128,8 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
       },
       orderBy: { created_at: "desc" },
       select: {
-        id: true, version: true, due_at: true, presented_at: true,
+        id: true, version: true, due_at: true, presented_at: true, origin: true,
+        process: { select: { yard_id: true, vehicle_plate: true, vehicle_brand: true, vehicle_model: true, vehicle_color: true } },
         legacy_notice_version_id: true, legacy_closure_version_id: true,
       },
     });
@@ -140,11 +143,50 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
     const presentedAt = evidence?.legacyClosure?.kind === "PRESENTED"
       ? evidence.legacyClosure.occurredAt
       : row.presented_at;
+    const process = row.process;
+    let printSnapshot: RepairPresentationDocumentSubject["printSnapshot"];
+    if (presentationId === undefined && process) {
+      const [version, issuer] = await Promise.all([
+        this.client.impoundPresentationVersion.findFirst({
+          where: { tenant_id: tenantId, process_id: processId, presentation_id: row.id, version: row.version },
+          select: { snapshot: true },
+        }),
+        this.findRepairTermIssuer(tenantId, process.yard_id),
+      ]);
+      const snapshot = version?.snapshot;
+      const fields: Record<string, unknown> = snapshot && typeof snapshot === "object" && !Array.isArray(snapshot) ? snapshot : {};
+      // A versão da obrigação prevalece sobre o processo, inclusive quando a correção apagou um campo.
+      const read = (key: string, fallback: string | null) => Object.hasOwn(fields, key) ? jsonStr(fields[key]) : fallback;
+      printSnapshot = {
+        vehicle: {
+          plate: read("vehiclePlate", process.vehicle_plate), brand: read("vehicleBrand", process.vehicle_brand),
+          model: read("vehicleModel", process.vehicle_model), color: read("vehicleColor", process.vehicle_color),
+        },
+        issuer,
+        originLabel: row.origin === "LEGACY_IMPORT" ? LEGACY_PRESENTATION_ORIGIN_LABEL : historicalActs?.[0]?.originLabel ?? null,
+      };
+    }
     return {
       id: row.id, version: row.version, dueAt: row.due_at,
       presentedAt: presentedAt === null ? undefined : new Date(presentedAt),
       historicalActs,
+      printSnapshot,
     };
+  }
+
+  private async findRepairTermIssuer(tenantId: string, yardId: string | null) {
+    const branches = new PrismaBranchRepository(this.client);
+    const branchId = yardId ? await branches.findYardBranchId(tenantId, yardId) : undefined;
+    const branch = branchId ? await branches.findById(tenantId, branchId) : undefined;
+    return branch ? {
+      displayName: branch.tradeName?.trim() || branch.name,
+      cnpj: branch.cnpj,
+      phone: branch.phone,
+      address: {
+        postalCode: branch.postalCode, street: branch.street, number: branch.number,
+        district: branch.district, city: branch.city, state: branch.state,
+      },
+    } : null;
   }
 
   // B-LEG-M01-01b — subject judicial derivado do ato persistido (ProcessExit kind=JUDICIAL, 1 por processo) +
@@ -417,8 +459,6 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
       select: { transport_snapshot: true, party_snapshot: true },
     });
     // O retirante e o transporte saem do retrato CONGELADO da autorização (o papel reimprime o ato, T-B02).
-    const collector = readPartySnapshotSlot(authorization?.party_snapshot, "collector");
-    const transport = (authorization?.transport_snapshot ?? {}) as Record<string, unknown>;
     const [vehicleType, uop, auctioneerName, ownerDocument] = await Promise.all([
       process.vehicle_type_id ? this.client.vehicleType.findFirst({ where: { tenant_id: tenantId, id: process.vehicle_type_id }, select: { name: true } }) : null,
       process.uop_id ? this.client.branch.findFirst({ where: { tenant_id: tenantId, id: process.uop_id }, select: { name: true } }) : null,
@@ -428,13 +468,7 @@ export class PrismaImpoundDocumentRepository implements ImpoundDocumentRepositor
     return buildAuctionReleaseSnapshot({
       issuer,
       auctioneerName,
-      retriever: {
-        name: jsonStr(collector?.displayName),
-        document: jsonStr(collector?.documentKey),
-        foreign: collector?.documentType === "FOREIGN",
-        phone: firstContactPhone(collector),
-      },
-      transport: { modality: jsonStr(transport.modality), plate: jsonStr(transport.plate), carrierName: jsonStr(transport.carrierName) },
+      ...readAuctionReleaseAuthorization(authorization?.party_snapshot, authorization?.transport_snapshot),
       vehicle: {
         enteredAt: process.entered_at,
         origin: uop?.name ?? null,
@@ -686,6 +720,19 @@ function mapDocument(record: {
 function prismaTransactionForwarders(executor: Prisma.TransactionClient): ImpoundDocumentTransaction {
   const repo = new PrismaImpoundDocumentRepository(executor);
   const attachments = new PrismaAttachmentRepository(executor);
+  async function inspectionPrintRepositories() {
+    const [{ PrismaImpoundRepository }, { PrismaYardRepository }, { PrismaBranchRepository }] = await Promise.all([
+      import("./impound-prisma.repository.js"),
+      import("../yard/yard-prisma.repository.js"),
+      import("../branches/branch-prisma.repository.js"),
+    ]);
+    return {
+      impound: new PrismaImpoundRepository(executor),
+      yards: new PrismaYardRepository(executor),
+      branches: new PrismaBranchRepository(executor),
+    };
+  }
+
   const assertEntryScope: ImpoundDocumentTransaction["assertEntryScope"] = async (actor, processId) => {
     const locked = await executor.$queryRawUnsafe<Array<{ yard_id: string | null; profile_id: string | null }>>(
       'SELECT yard_id, profile_id FROM impound_processes WHERE tenant_id = $1::uuid AND id = $2::uuid FOR UPDATE',
@@ -701,6 +748,28 @@ function prismaTransactionForwarders(executor: Prisma.TransactionClient): Impoun
   };
   return {
     assertEntryScope,
+    readEntryDocumentImage: async (document, slot) => {
+      const [
+        { readEntryDocumentImage }, { PrismaImpoundRepository },
+        { PrismaChecklistRepository }, { PrismaImpoundChecklistLinkRepository },
+      ] = await Promise.all([
+        import("./impound.document-entry-image.js"), import("./impound-prisma.repository.js"),
+        import("../checklists/checklist-prisma.repository.js"), import("./impound.checklist-link-prisma.repository.js"),
+      ]);
+      return readEntryDocumentImage(document, slot, {
+        attachments, inspectionPhotos: new PrismaImpoundRepository(executor),
+        checklists: new PrismaChecklistRepository(executor), links: new PrismaImpoundChecklistLinkRepository(executor),
+      });
+    },
+    findStandaloneTransportPrint: async (tenantId, processId, printId) => {
+      const print = await executor.processDocumentPrint.findFirst({
+        where: { tenant_id: tenantId, process_id: processId, id: printId,
+          document_type: "TRANSPORT_AUTHORIZATION", party_id: null },
+        include: { versioned_document: true },
+      });
+      const document = print?.versioned_document;
+      return document?.process_id === processId ? mapDocument(document) : undefined;
+    },
     findLatestByDocumentId: (tenantId, processId, documentId) => repo.findLatestByDocumentId(tenantId, processId, documentId),
     findByDocumentIdAndVersion: (tenantId, processId, documentId, version) => repo.findByDocumentIdAndVersion(tenantId, processId, documentId, version),
     findRepairPresentationSubject: (tenantId, processId, presentationId) => repo.findRepairPresentationSubject(tenantId, processId, presentationId),
@@ -722,21 +791,29 @@ function prismaTransactionForwarders(executor: Prisma.TransactionClient): Impoun
       const issuer = await executor.user.findFirstOrThrow({
         where: { tenant_id: tenantId, id: userId }, select: { name: true },
       });
-      return { ...snapshot, issuerDisplayLabel: issuer.name };
+      const [{ impound, yards, branches }, { buildExitInspectionPrint }] = await Promise.all([
+        inspectionPrintRepositories(), import("./impound.document-exit-inspection-print.js"),
+      ]);
+      const process = await impound.findProcessById(tenantId, processId);
+      if (!process || !source) throw new Error("Exit inspection source disappeared during issuance.");
+      const print = await buildExitInspectionPrint(process, source, {
+        yards, branches, checklists,
+        readPlatform: async (tenantId, processId) => (await impound.getOperationalProfile(tenantId, processId))?.removalPlatformType,
+        retainLogo: (tenantId, branchId, attachmentId) =>
+          attachments.markRetainedForBranchDocument(tenantId, branchId, attachmentId, EXIT_DOCUMENT_LOGO_RETENTION.EXIT_INSPECTION_TERM),
+      });
+      return { ...snapshot, issuerDisplayLabel: issuer.name, documentFields: { ...snapshot.documentFields, print } };
     },
     resolveEntryInspection: async (actor, processId) => {
       await assertEntryScope(actor, processId);
       const [
-        { PrismaImpoundRepository }, { buildInspectionVersionSnapshot }, { buildEntryInspectionPrint },
-        { PrismaYardRepository }, { PrismaBranchRepository }, { PrismaImpoundChecklistLinkRepository },
-        { PrismaChecklistRepository },
+        { impound: source, yards, branches }, { buildInspectionVersionSnapshot }, { buildEntryInspectionPrint },
+        { PrismaImpoundChecklistLinkRepository }, { PrismaChecklistRepository },
       ] = await Promise.all([
-        import("./impound-prisma.repository.js"), import("./impound.repository.js"),
-        import("./impound.document-entry-print.js"), import("../yard/yard-prisma.repository.js"),
-        import("../branches/branch-prisma.repository.js"), import("./impound.checklist-link-prisma.repository.js"),
+        inspectionPrintRepositories(), import("./impound.repository.js"),
+        import("./impound.document-entry-print.js"), import("./impound.checklist-link-prisma.repository.js"),
         import("../checklists/checklist-prisma.repository.js"),
       ]);
-      const source = new PrismaImpoundRepository(executor);
       const inspection = await source.findInspectionByProcess(actor.tenantId, processId);
       if (!inspection?.completedAt) {
         const { ImpoundDocumentError } = await import("./impound.document.types.js");
@@ -762,11 +839,10 @@ function prismaTransactionForwarders(executor: Prisma.TransactionClient): Impoun
       const process = await source.findProcessById(actor.tenantId, processId);
       if (!process) throw new Error("process disappeared while resolving document");
       const print = await buildEntryInspectionPrint(process, version.snapshot, {
-        yards: new PrismaYardRepository(executor), branches: new PrismaBranchRepository(executor),
+        yards, branches,
         checklistLinks: new PrismaImpoundChecklistLinkRepository(executor),
         checklists: new PrismaChecklistRepository(executor), attachments,
-        retainLogo: (tenantId, branchId, attachmentId) =>
-          attachments.markRetainedForBranchDocument(tenantId, branchId, attachmentId, ENTRY_INSPECTION_LOGO_RETENTION),
+        retainImages: (tenantId, references) => attachments.markRetainedForEntryInspection(tenantId, references),
       });
       return { version, issuerDisplayLabel: issuer.name, print };
     },
@@ -779,7 +855,7 @@ function prismaTransactionForwarders(executor: Prisma.TransactionClient): Impoun
       if (!rows[0]) throw new Error("process disappeared while resolving document");
       const { buildTransactionalProcessDocumentService } = await import("../parties/process-document.service.js");
       const service = await buildTransactionalProcessDocumentService(executor);
-      const fields = documentType === "TRANSPORT_AUTHORIZATION"
+      const fields = documentType === "TRANSPORT_AUTHORIZATION" && partyId !== null
         ? await service.resolveTransportAuthorization(actor, processId, partyId)
         : await service.issue(actor, processId, documentType, {}, (tenantId, branchId, attachmentId) =>
           attachments.markRetainedForBranchDocument(tenantId, branchId, attachmentId, EXIT_DOCUMENT_LOGO_RETENTION[documentType]));
@@ -832,36 +908,6 @@ function mapPrint(record: {
 }
 
 // ── B-LEG-M06-06 (06b · retrato) — auxiliares PUROS da resolução Prisma ──
-/** String não vazia de um valor JSON desconhecido; o resto vira ausência legítima (null). */
-function jsonStr(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const text = value.trim();
-  return text === "" ? null : text;
-}
-
-/** Slot (winner/collector) do party_snapshot CONGELADO da autorização de retirada; nunca o cadastro vivo. */
-function readPartySnapshotSlot(
-  partySnapshot: unknown,
-  slot: "winner" | "collector",
-): { displayName?: unknown; documentType?: unknown; documentKey?: unknown; contacts?: unknown } | null {
-  if (partySnapshot === null || typeof partySnapshot !== "object" || Array.isArray(partySnapshot)) return null;
-  const value = (partySnapshot as Record<string, unknown>)[slot];
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
-  return value as { displayName?: unknown; documentType?: unknown; documentKey?: unknown; contacts?: unknown };
-}
-
-/** Primeiro telefone vigente do retrato congelado da pessoa (contacts já filtrado por isCurrent no ato). */
-function firstContactPhone(collector: { contacts?: unknown } | null): string | null {
-  const contacts = collector?.contacts;
-  if (!Array.isArray(contacts)) return null;
-  for (const contact of contacts) {
-    if (contact === null || typeof contact !== "object") continue;
-    const phone = jsonStr((contact as Record<string, unknown>).phone);
-    if (phone !== null) return phone;
-  }
-  return null;
-}
-
 /** Endereço do timbre no formato do molde antigo: `logradouro, número - bairro - cidade - UF`, sem parte vazia. */
 function joinTermAddress(street: string | null, number: string | null, district: string | null, city: string | null, state: string | null): string | null {
   const first = [street, number].map((part) => part?.trim() ?? "").filter((part) => part !== "").join(", ");

@@ -108,7 +108,7 @@ test("a memoria segue a mesma regra do banco", async () => {
   const other = await attachReleaseDocument(actor, randomUUID());
   const warrant = await attachReleaseDocument(actor, processId, undefined, "mandado");
   const erased = await attachReleaseDocument(actor, processId);
-  await attachments.deleteAttachment(tenantId, erased.document_id);
+  await attachments.requestPurge(tenantId, erased.document_id);
   for (const body of [{}, other, warrant, erased, { document_id: randomUUID() }]) {
     assert.deepEqual(await refusal(() => approve(body)), [422, "release_document_required"]);
   }
@@ -120,8 +120,22 @@ test("a memoria segue a mesma regra do banco", async () => {
   assert.deepEqual(await refusal(() => approve(good)), [409, "release_second_person_required"]);
   const approved = await approve({ ...good, same_person_reason: "Sozinho no plantão" });
   assert.deepEqual([approved.authorityDocumentId, approved.authoritySamePersonReason], [good.document_id, "Sozinho no plantão"]);
-  assert.deepEqual(await refusal(() => attachments.deleteAttachment(tenantId, good.document_id)), [409, "attachment_supports_release"]);
-  assert.ok(await attachments.deleteAttachment(tenantId, warrant.document_id), "os outros documentos continuam livres");
+  assert.deepEqual(await refusal(() => attachments.requestPurge(tenantId, good.document_id)), [409, "attachment_supports_release"]);
+  assert.ok(await attachments.requestPurge(tenantId, warrant.document_id), "os outros documentos continuam livres");
+});
+
+test("T-LIB-REFERENCIA · autorização interna recusa número formado só por símbolos sem registrar o ato", async () => {
+  const { processId, service, actor } = await opened();
+  const document = await attachReleaseDocument(actor, processId);
+  const before = await service.get(actor, processId);
+  assert.deepEqual(await refusal(() => service.approve(actor, processId, {
+    ...document, authority_reference: "---",
+  })), [422, "authority_reference_required"]);
+  assert.deepEqual(await service.get(actor, processId), before);
+
+  const approved = await service.approve(actor, processId, { ...document, authority_reference: "Ofício 12/2026" });
+  assert.equal(approved.authorityReference, "Ofício 12/2026");
+  assert.equal(approved.authorityDocumentId, document.document_id);
 });
 
 test("documento guardado: a regua em memoria recusa cada caso sozinho", async () => {

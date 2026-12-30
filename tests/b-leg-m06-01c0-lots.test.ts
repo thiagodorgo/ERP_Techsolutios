@@ -153,8 +153,10 @@ test("T-01c0-04 lote do leilão: placa, veículo, tipo, entrada e alertas só no
   for (const hidden of [tenantId, "authority_case_number", "caseNumber", "owner_name", "ownerName",
     "appraisal_amount", "appraisalAmount", "tenant_id"])
     assert.equal(json.includes(hidden), false, hidden);
-  assert.deepEqual(Object.keys(dtos[0]).sort(), ["classification", "classification_pending", "created_at",
+  assert.deepEqual(Object.keys(dtos[0]).sort(), ["classification", "classification_pending", "close_reason", "closed_at", "created_at",
     "event_id", "id", "legacy_classification_label", "lot_number", "process", "process_id", "process_restricted", "status", "updated_at", "withdraw_reason", "withdrawn_at"]);
+  assert.equal(dtos[0].close_reason, null);
+  assert.equal(dtos[0].closed_at, null);
 
   const summary = await service.summary(actor, { month: deriveBusinessDate(new Date()).slice(0, 7) });
   assert.ok(summary.next_event);

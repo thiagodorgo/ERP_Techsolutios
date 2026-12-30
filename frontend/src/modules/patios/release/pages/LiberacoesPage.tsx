@@ -1,13 +1,12 @@
 import { AlertTriangle, ListChecks, Unlock, Wrench } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
-import type { DenseColumn, DenseListStatusFilter } from "../../../../components/dense-list";
-import { DenseListPagination, useDenseList } from "../../../../components/dense-list";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
+import { DenseListPagination, type DenseListSort } from "../../../../components/dense-list";
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Alert, Card, Checkbox, SearchBar, Skeleton, Tabs } from "../../../../components/ui";
+import { Alert, Card, Checkbox, Skeleton, Tabs } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useWholeCompanyAccess } from "../../../../hooks/useWholeCompanyAccess";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -16,79 +15,51 @@ import { useTenantContext } from "../../../../providers/TenantProvider";
 import { ConferenciaPeriodoAba, useCanCheckLegacyBilling } from "../../legacy-billing/ConferenciaPeriodoAba";
 import { PagamentosRetidosAba } from "../../payments/PagamentosRetidosAba";
 import { useHeldPaymentsAccess } from "../../payments/useHeldPayments";
-import type { ImpoundStatus, ProcessListItem } from "../../processes/processes.types";
+import { getVehicleLabel } from "../../processes/processes.adapter";
+import type { ImpoundStatus } from "../../processes/processes.types";
 import { listYardsFromApi } from "../../yards/yards.service";
 import type { YardItem } from "../../yards/yards.types";
-import { filterReleasableProcesses } from "../release.adapter";
+import { ReleaseQueueOutputActions } from "../ReleaseQueueOutputActions";
+import type { ReleaseQueueOutputFilters } from "../release-queue-output.service";
 import { buildReleaseQueueColumns, ReleaseQueueRows } from "../release-queue.columns";
 import type { QueueStatusTotals } from "../release-queue-totals";
-import { useReleaseQueue, useReleaseQueueSlice, type ReleaseQueueSlice } from "../useReleaseQueue";
+import { readReleaseQueue, useReleaseQueue } from "../useReleaseQueue";
 
-// Ω5P PR-11 — fila de Liberações (/patios/liberacoes). A fila vem do servidor por situação (`useReleaseQueue`:
-// RELEASE_IN_PROGRESS + RELEASED_FOR_REPAIR, e ACTIVE_CUSTODY quando "incluir elegíveis"), com o total dele. SEM
-// endpoint novo (GET /impound-processes?status=). Governado por impound:read (esconde-fino no registry);
-// o detalhe de cada linha leva ao dossiê, onde vive o painel de liberação. White-label; D-007: mock → vazio honesto.
-const filterRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-8)", flexWrap: "wrap" };
-const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
 
 // Filtro ligado por um cartão ou por uma barra de gráfico: um de cada vez, com o mesmo chip.
 type QueueFilter = { readonly kind: "in_progress" | "repair" | "restriction" } | { readonly kind: "yard" | "authority"; readonly key: string };
 
 const CHART_LIMIT = 10;
+const PAGE_SIZES = [10, 20, 50, 100] as const;
+const DEFAULT_SORT: DenseListSort = { key: "enteredAt", dir: "desc" };
 const NO_YARD = "sem-patio";
 const NO_AUTHORITY = "sem-autoridade";
 // O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
 const PRESSED_BORDER = "var(--color-status-info)";
 const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)" };
-const chartRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
-const chartStyle: CSSProperties = { flex: "1 1 320px", minWidth: 0 };
 
-const yardKey = (process: ProcessListItem) => process.yardId || NO_YARD;
-const authorityKey = (process: ProcessListItem) => process.originAuthority || NO_AUTHORITY;
-
-/** Cartões que são uma situação do processo: o número é o total que o servidor deu para ela. */
 const CARD_STATUS: Partial<Record<string, ImpoundStatus>> = { in_progress: "RELEASE_IN_PROGRESS", repair: "RELEASED_FOR_REPAIR" };
 
-function matches(process: ProcessListItem, filter: QueueFilter | null): boolean {
-  if (!filter) return true;
-  if (filter.kind === "in_progress") return process.status === "RELEASE_IN_PROGRESS";
-  if (filter.kind === "repair") return process.status === "RELEASED_FOR_REPAIR";
-  if (filter.kind === "restriction") return (process.restrictionAlerts ?? []).length > 0;
-  if (filter.kind === "yard") return yardKey(process) === filter.key;
-  return filter.kind === "authority" && authorityKey(process) === filter.key;
-}
-
-/** O filtro como o servidor o entende. "Sem pátio" e "Sem autoridade" não têm como ser pedidos: ficam nas linhas lidas. */
-function serverSlice(filter: QueueFilter | null): ReleaseQueueSlice | null {
-  if (filter?.kind === "restriction") return { restrictionType: "ANY" };
-  if (filter?.kind === "yard" && filter.key !== NO_YARD) return { yardId: filter.key };
-  if (filter?.kind === "authority" && filter.key !== NO_AUTHORITY) return { authority: filter.key };
-  return null;
-}
-
-/** Quantos processos há em cada grupo, do maior para o menor: linhas lidas mais os totais que o servidor contou. */
-function countBy(rows: readonly ProcessListItem[], keyOf: (process: ProcessListItem) => string, counted: readonly { readonly key: string; readonly count: number }[] = []) {
+function groupTotals(totals: readonly QueueStatusTotals[], field: "byYard" | "byAuthority", empty: string) {
   const counts = new Map<string, number>();
-  for (const group of counted) counts.set(group.key, (counts.get(group.key) ?? 0) + group.count);
-  for (const row of rows) counts.set(keyOf(row), (counts.get(keyOf(row)) ?? 0) + 1);
-  return [...counts].map(([key, count]) => ({ key, count })).sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
-}
-
-export function filterReleaseQueueRows(rows: readonly ProcessListItem[], rawSearch: string): ProcessListItem[] {
-  const search = rawSearch.trim().toLowerCase();
-  if (!search) return [...rows];
-  return rows.filter((process) => [
-    process.vehiclePlate ?? "",
-    process.vehicleBrand ?? "",
-    process.vehicleModel ?? "",
-    process.vehicleColor ?? "",
-    process.ownerDisplayName ?? "",
-    process.removalDocumentNumber ?? "",
-    process.originAuthority,
-  ].join(" ").toLowerCase().includes(search));
+  for (const entry of totals) {
+    for (const { key, count } of entry[field]) {
+      const group = key ?? empty;
+      counts.set(group, (counts.get(group) ?? 0) + count);
+    }
+  }
+  return [...counts].map(([key, count]) => ({ key, count }))
+    .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
 }
 
 export function LiberacoesPage() {
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
+  const owner = [session?.user.id, activeContext?.tenantId, activeContext?.branchId].join(":");
+  return <LiberacoesPageContent key={owner} />;
+}
+
+function LiberacoesPageContent() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   // B-LEG-M03-CONFERENCIA-PERIODO (F3) — `?aba=conferencia`; sem as duas chaves, a página segue só com as liberações.
@@ -99,14 +70,13 @@ export function LiberacoesPage() {
   const { canRead: canSeeHeld } = useHeldPaymentsAccess();
   const showHeld = canSeeHeld && searchParams.get("aba") === "pagamentos";
   const otherTab = showLegacy || showHeld;
-  const { can } = usePermissions();
+  const { can, permissions } = usePermissions();
   const [includeEligible, setIncludeEligible] = useState(false);
-  const { items, totals, serverTotals, context: queueContext, loading, error, denied, stale, lastUpdatedAt, refresh } = useReleaseQueue(includeEligible);
-  // 401/403 numa recarga tira a fila, os números e o detalhe da tela, como quem nunca teve a permissão.
-  const canRead = can("impound:read") && !denied;
-  useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
-
   const [queueFilter, setQueueFilter] = useState<QueueFilter | null>(null);
+  const [pageNumber, setPageNumber] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(20);
+  const [sort, setSort] = useState(DEFAULT_SORT);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [yards, setYards] = useState<YardItem[]>([]);
 
   const context = useMemo(() => ({
@@ -126,69 +96,75 @@ export function LiberacoesPage() {
     return () => { active = false; };
   }, [activeContext, context]);
 
+  const search = searchParams.get("q")?.trim() ?? "";
+  const outputFilters = useMemo<ReleaseQueueOutputFilters>(() => ({
+    includeEligible,
+    status: queueFilter ? CARD_STATUS[queueFilter.kind] : undefined,
+    yardId: queueFilter?.kind === "yard" ? (queueFilter.key === NO_YARD ? "none" : queueFilter.key) : undefined,
+    authority: queueFilter?.kind === "authority" ? (queueFilter.key === NO_AUTHORITY ? "" : queueFilter.key) : undefined,
+    restrictionType: queueFilter?.kind === "restriction" ? "ANY" : undefined,
+    search,
+  }), [includeEligible, queueFilter, search]);
+
+  const selection = useMemo(() => ({
+    filters: outputFilters,
+    limit: pageSize,
+    offset: (pageNumber - 1) * pageSize,
+    sort,
+    hasFilter: queueFilter !== null,
+  }), [outputFilters, pageNumber, pageSize, queueFilter, sort]);
+  const mayList = can("impound:read") && Boolean(activeContext) && !otherTab;
+  const { page, summary, loading, denied, stale, error, lastUpdatedAt, refresh } = useReleaseQueue(context, selection, mayList);
+  const canRead = can("impound:read") && !denied;
+  useAutoRefresh(refresh, { enabled: mayList && !denied });
+  const wholeCompany = useWholeCompanyAccess(mayList && !denied, context);
+
+  const totalPages = Math.max(1, Math.ceil(page.total / pageSize));
+  useEffect(() => {
+    if (lastUpdatedAt && pageNumber > totalPages) setPageNumber(totalPages);
+  }, [lastUpdatedAt, pageNumber, totalPages]);
+
+  const updateSearch = useCallback((term: string, processId: string | null = null) => {
+    setSearchParams((current) => {
+      const params = new URLSearchParams(current);
+      if (term) params.set("q", term);
+      else params.delete("q");
+      return params;
+    });
+    setPageNumber(1);
+    setExpandedId(processId);
+  }, [setSearchParams]);
+
+  const paletteSource = useCallback(async (term: string) => {
+    const result = await readReleaseQueue(context, { ...outputFilters, search: term }, { limit: Math.min(pageSize, 7), sort }, false);
+    const items = result.items.map((process) => ({
+      id: process.id,
+      label: [getVehicleLabel(process), process.originAuthority].filter(Boolean).join(" · "),
+      open: () => updateSearch(term, process.id),
+    }));
+    if (result.total > 1) items.unshift({
+      id: `liberacoes:${term}`,
+      label: `Mostrar ${result.total.toLocaleString("pt-BR")} resultados em Liberações`,
+      open: () => updateSearch(term),
+    });
+    return items;
+  }, [context, outputFilters, pageSize, sort, updateSearch]);
+  usePaletteSource(mayList && !denied ? paletteSource : null);
+
   const yardNameById = useMemo(() => new Map(yards.map((yard) => [yard.id, yard.name])), [yards]);
-
-  const releasable = useMemo(() => filterReleasableProcesses(items, includeEligible), [items, includeEligible]);
-
-  // Situação com mais processos do que a tela lê: o filtro dela vai ao servidor, para achar também o que não foi lido.
-  const cutStatuses = useMemo(() => (Object.keys(totals) as ImpoundStatus[]).filter((status) => totals[status]!.total > totals[status]!.read), [totals]);
-  const slice = useMemo(() => serverSlice(queueFilter), [queueFilter]);
-  const { items: sliceRows, loading: sliceLoading } = useReleaseQueueSlice(queueContext, cutStatuses, slice, lastUpdatedAt);
-  const queueRows = useMemo(() => {
-    const local = releasable.filter((process) => matches(process, queueFilter));
-    if (!sliceRows) return local;
-    // "Com restrição" é conta do servidor. A autoridade ele procura pelo pedaço do nome; aqui fica só a igual.
-    const exact = queueFilter?.kind === "restriction" ? sliceRows : sliceRows.filter((process) => matches(process, queueFilter));
-    return [...local.filter((process) => !cutStatuses.includes(process.status)), ...exact];
-  }, [cutStatuses, releasable, queueFilter, sliceRows]);
-
-  const filterAdapter = useCallback(
-    (rows: readonly ProcessListItem[], filters: { search: string; isActive: DenseListStatusFilter }) => {
-      void filters.isActive;
-      return filterReleaseQueueRows(rows, filters.search);
-    },
-    [],
-  );
-
-  const columns: DenseColumn<ProcessListItem>[] = useMemo(() => buildReleaseQueueColumns(yardNameById), [yardNameById]);
-
-  const dense = useDenseList<ProcessListItem>({ items: queueRows, columns, filter: filterAdapter, defaultSort: { key: "enteredAt", dir: "desc" } });
-
-  // Cartões e gráficos contam a fila que a busca deixou: não mudam com o filtro deles.
-  const base = useMemo(() => filterReleaseQueueRows(releasable, dense.search), [releasable, dense.search]);
-  const noData = Boolean(error) || (loading && items.length === 0);
-  // Só a situação com mais linhas do que a tela lê fica cortada; aí os números dela vêm do servidor, e não da contagem.
-  const truncated = cutStatuses.length > 0;
-  const queueTotal = items.length + cutStatuses.reduce((missing, status) => missing + totals[status]!.total - totals[status]!.read, 0);
-  // Com busca, só as linhas lidas sabem responder; sem ela, vale o servidor, se ele contou todas as situações cortadas.
-  const searching = Boolean(dense.search.trim());
-  const counted = truncated && !searching && cutStatuses.every((status) => serverTotals[status]) ? cutStatuses.map((status) => serverTotals[status]!) : null;
-  const countedRows = counted ? base.filter((process) => !cutStatuses.includes(process.status)) : base;
-  const serverGroups = (pick: "byYard" | "byAuthority", empty: string) => (counted ?? []).flatMap((entry: QueueStatusTotals) => entry[pick].map((group) => ({ key: group.key ?? empty, count: group.count })));
-  const yardGroups = countBy(countedRows, yardKey, serverGroups("byYard", NO_YARD));
-  const authorityGroups = countBy(countedRows, authorityKey, serverGroups("byAuthority", NO_AUTHORITY));
-  const restrictionTotal = countedRows.filter((process) => matches(process, { kind: "restriction" })).length + (counted ?? []).reduce((sum, entry) => sum + entry.withRestriction, 0);
-  // Quanto o filtro ligado tem ao todo, para a lista dizer quando mostra menos do que o número clicado.
-  const filterTotal = !counted || !queueFilter ? null
-    : queueFilter.kind === "restriction" ? restrictionTotal
-      : queueFilter.kind === "yard" ? yardGroups.find((group) => group.key === queueFilter.key)?.count ?? null
-        : queueFilter.kind === "authority" ? authorityGroups.find((group) => group.key === queueFilter.key)?.count ?? null
-          : null;
-  const statusFilter = queueFilter ? CARD_STATUS[queueFilter.kind] : undefined;
-  const listTotal = filterTotal ?? (statusFilter && !searching ? totals[statusFilter]?.total ?? null : null);
-  // Filtro com processos que não estão entre os lidos: a lista espera ou diz que faltou, nunca "nenhum processo".
-  const awaitingRows = !error && dense.total === 0 && !searching && sliceLoading;
-  const missingRows = !loading && !error && dense.total === 0 && !awaitingRows && listTotal !== null && listTotal > 0;
-  // O servidor conta só os pátios liberados para a pessoa: dito por ele (`/me`) ou visto na conta que não fecha.
-  const wholeCompany = useWholeCompanyAccess(canRead && !otherTab && Boolean(activeContext), queueContext);
-  const yardsOnly = Boolean(counted?.some((entry, index) => entry.total < totals[cutStatuses[index]!]!.total));
-  const narrowedByAccess = wholeCompany === false || yardsOnly;
+  const columns = useMemo(() => buildReleaseQueueColumns(yardNameById), [yardNameById]);
+  const counted = Object.values(summary.totals);
+  const yardGroups = groupTotals(counted, "byYard", NO_YARD);
+  const authorityGroups = groupTotals(counted, "byAuthority", NO_AUTHORITY);
+  const restrictionTotal = counted.reduce((sum, item) => sum + item.withRestriction, 0);
+  const noData = error || loading;
   const labelOf = (kind: "yard" | "authority", key: string) =>
     kind === "yard" ? (key === NO_YARD ? "Sem pátio" : yardNameById.get(key) ?? "Pátio") : key === NO_AUTHORITY ? "Sem autoridade" : key;
 
   function applyFilter(next: QueueFilter | null) {
     setQueueFilter(next);
-    dense.setPage(1);
+    setPageNumber(1);
+    setExpandedId(null);
   }
 
   const kpiCards = [
@@ -203,15 +179,28 @@ export function LiberacoesPage() {
     return kpiCards.find((card) => card.kind === filter.kind)!.label;
   }
 
-  const narrowed = Boolean(queueFilter || dense.search.trim());
+  const narrowed = Boolean(queueFilter || search);
+  const mayOutput = canRead && Boolean(activeContext?.enabledModules?.includes("patios")) && ["impound:read", "reports:read", "reports:export"].every((permission) => permissions.includes(permission));
 
   return (
     <section className="page-stack work-orders-page">
       <PageHeader
         kicker="Pátios"
         title="Liberações"
-        subtitle="Restituições e saídas para reparo em andamento — abra o dossiê para conduzir a liberação (quem retira, quitação, autorização e comprovante)."
-        actions={otherTab || !canRead ? undefined : <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por placa ou autoridade…" />}
+        subtitle="Restituições e saídas para reparo em andamento. Abra o dossiê para conduzir a liberação."
+        actions={!otherTab && canRead ? (
+          <>
+            <Checkbox label="Incluir processos elegíveis (custódia ativa)" checked={includeEligible} onChange={(event) => { setIncludeEligible(event.target.checked); setPageNumber(1); setExpandedId(null); }} />
+            {mayOutput ? (
+              <ReleaseQueueOutputActions
+                key={JSON.stringify([session?.user.id, session?.sessionId, context.tenantId, context.branchId, outputFilters])}
+                filters={outputFilters}
+                context={context}
+                busyReading={!lastUpdatedAt || loading || stale || error}
+              />
+            ) : null}
+          </>
+        ) : undefined}
       />
 
       {canCheckLegacy || canSeeHeld ? (
@@ -239,22 +228,12 @@ export function LiberacoesPage() {
         <>
       {stale ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /> : null}
 
-      <div style={filterRowStyle}>
-        <Checkbox label="Incluir processos elegíveis (custódia ativa)" checked={includeEligible} onChange={(event) => setIncludeEligible(event.target.checked)} />
-      </div>
-
       <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
         {kpiCards.map((card) => {
           const pressed = card.kind === null ? queueFilter === null : queueFilter?.kind === card.kind;
           const marked = pressed && card.kind !== null;
-          const shown = card.kind === null ? (truncated && !searching ? queueTotal : base.length) : card.kind === "restriction" ? restrictionTotal : base.filter((process) => matches(process, { kind: card.kind })).length;
           const status = card.kind === null ? undefined : CARD_STATUS[card.kind];
-          const server = status ? totals[status] : undefined;
-          // Situação cortada e sem busca: o número é o total do servidor. Situação lida inteira não leva aviso de corte.
-          const serverTotal = server && server.total > server.read && !searching ? server.total : null;
-          const complete = !searching && (card.kind === null || (card.kind === "restriction" && counted !== null));
-          const partial = truncated && !complete && serverTotal === null && !(server && server.total <= server.read);
-          const value = serverTotal ?? shown;
+          const value = status ? summary.totals[status]?.total ?? 0 : card.kind === "restriction" ? restrictionTotal : summary.total;
           return (
             <KpiStatCard
               key={card.label}
@@ -263,7 +242,7 @@ export function LiberacoesPage() {
               iconColor={card.iconColor}
               value={noData ? "—" : value.toLocaleString("pt-BR")}
               label={card.label}
-              hint={noData ? "sem dado agora" : partial ? `nos primeiros ${items.length}` : card.hint}
+              hint={noData ? "sem dado agora" : card.hint}
               pressed={pressed}
               border={marked ? PRESSED_BORDER : undefined}
               tag={marked ? PRESSED_TAG : undefined}
@@ -273,15 +252,15 @@ export function LiberacoesPage() {
         })}
       </div>
 
-      {narrowedByAccess && !noData ? (
-        <Alert title="Números do seu acesso">Os números desta tela contam só o que o seu acesso alcança, e não a organização inteira.{yardsOnly ? " Os gráficos e as restrições contam só os pátios liberados para você." : ""}</Alert>
+      {wholeCompany === false && !noData ? (
+        <Alert title="Números do seu acesso">A lista e os indicadores mostram os processos disponíveis para o seu perfil.</Alert>
       ) : null}
 
-      {base.length > 0 ? (
-        <div style={chartRowStyle}>
+      {summary.total > 0 ? (
+        <div className="patio-lista__graficos">
           {([["yard", "Processos por pátio", yardGroups], ["authority", "Processos por autoridade solicitante", authorityGroups]] as const).map(([kind, title, groups]) => (
-            <div key={kind} style={chartStyle}>
-              <Card title={`${title}${groups.length > CHART_LIMIT ? ` · ${CHART_LIMIT} maiores` : ""}${truncated && !counted ? ` · nos primeiros ${items.length}` : ""}`}>
+            <div key={kind} className="patio-lista__grafico">
+              <Card title={`${title}${groups.length > CHART_LIMIT ? ` · ${CHART_LIMIT} maiores` : ""}`}>
                 <ProportionBars
                   ariaLabel={title}
                   pressedKey={queueFilter?.kind === kind ? queueFilter.key : null}
@@ -294,47 +273,36 @@ export function LiberacoesPage() {
         </div>
       ) : null}
 
-      <FilterChip label={queueFilter ? filterText(queueFilter) : null} onClear={() => applyFilter(null)} />
-
       <Card
         title="Liberações"
         action={
-          <span style={countStyle}>
-            {dense.total} registro(s)
-            {!truncated ? "" : listTotal !== null ? (dense.total < listTotal ? ` · os primeiros ${dense.total} de ${listTotal}` : "") : ` · nos primeiros ${items.length} de ${queueTotal}`}
+          <span className="patio-lista__contagem">
+            {loading || error ? "—" : `${page.total.toLocaleString("pt-BR")} ${page.total === 1 ? "registro" : "registros"}`}
           </span>
         }
       >
-        {(loading && items.length === 0) || awaitingRows ? <Skeleton lines={5} /> : null}
+        <FilterChip label={queueFilter ? filterText(queueFilter) : null} onClear={() => applyFilter(null)} />
+        <FilterChip label={search || null} onClear={() => updateSearch("")} clearLabel="Limpar busca" />
 
-        {missingRows ? (
-          <StatePanel
-            tone="error"
-            embedded
-            title="Os processos deste filtro não chegaram"
-            detail={`Há ${listTotal!.toLocaleString("pt-BR")} processo(s) neste filtro, além dos primeiros ${items.length} da fila.`}
-            actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />}
-          />
-        ) : null}
-
+        {loading ? <Skeleton lines={5} /> : null}
         {!loading && error ? (
           <StatePanel
             tone="error"
             embedded
             title="Não foi possível carregar as liberações"
-            detail={error}
+            detail="Tente carregar a lista novamente."
             actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />}
           />
         ) : null}
 
-        {!loading && !error && dense.total === 0 && !awaitingRows && !missingRows ? (
+        {!loading && !error && page.total === 0 ? (
           <StatePanel
             tone="empty"
             embedded
             title={narrowed ? "Nenhum processo neste filtro" : "Nenhuma liberação em andamento"}
             detail={
               narrowed
-                ? "Ajuste a busca ou tire o filtro para ver os outros processos da fila."
+                ? "Retire o filtro para ver os outros processos da fila."
                 : includeEligible
                   ? "Não há liberações em andamento nem processos elegíveis. Uma liberação começa no dossiê do processo, em custódia ativa."
                   : "Não há restituições nem saídas para reparo em andamento. Marque 'incluir elegíveis' para ver processos em custódia ativa."
@@ -342,19 +310,30 @@ export function LiberacoesPage() {
           />
         ) : null}
 
-        {!error && dense.total > 0 ? (
+        {!error && page.items.length > 0 ? (
           <>
-            <ReleaseQueueRows rows={dense.visibleItems} columns={columns} yardNameById={yardNameById} sort={dense.sort} onSort={dense.toggleSort} />
+            <ReleaseQueueRows
+              rows={page.items}
+              columns={columns}
+              yardNameById={yardNameById}
+              sort={sort}
+              onSort={(key) => {
+                setSort((previous) => ({ key, dir: previous.key === key && previous.dir === "asc" ? "desc" : "asc" }));
+                setPageNumber(1);
+              }}
+              expandedId={expandedId}
+              onExpand={setExpandedId}
+            />
             <DenseListPagination
-              page={dense.page}
-              pageSize={dense.pageSize}
-              pageSizeOptions={dense.pageSizeOptions}
-              total={dense.total}
-              totalPages={dense.totalPages}
-              pageStart={dense.pageStart}
-              pageEnd={dense.pageEnd}
-              onPageChange={dense.setPage}
-              onPageSizeChange={dense.setPageSize}
+              page={pageNumber}
+              pageSize={pageSize}
+              pageSizeOptions={PAGE_SIZES}
+              total={page.total}
+              totalPages={totalPages}
+              pageStart={selection.offset + 1}
+              pageEnd={selection.offset + page.items.length}
+              onPageChange={setPageNumber}
+              onPageSizeChange={(size) => { setPageSize(size); setPageNumber(1); }}
             />
           </>
         ) : null}

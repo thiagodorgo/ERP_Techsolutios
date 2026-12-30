@@ -69,7 +69,7 @@ export function attentionItems(model: CloudBillingView): AttentionItem[] {
   return items;
 }
 
-function AttentionPanel({ model, onTarget, onAction }: Pick<CloudBillingViewProps, "model" | "onTarget" | "onAction">) {
+export function AttentionPanel({ model, onTarget, onAction }: Pick<CloudBillingViewProps, "model" | "onTarget" | "onAction">) {
   const items = attentionItems(model);
   return (
     <aside className="cb-att" aria-label="O que pede atenção">

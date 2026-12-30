@@ -5,10 +5,11 @@ import { Link, useSearchParams } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
+import { useDenseListPalette } from "../../../../components/dense-list/useDenseListPalette";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import type { KpiStatCardProps } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, SearchBar, Select, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -19,6 +20,7 @@ import type { Vehicle, VehiclesFilters } from "../../../registry/vehicles/vehicl
 import { ReviewOldExpenses } from "../../shared/ReviewOldExpenses";
 import { maintenanceReviewOperations } from "../../shared/old-expenses-review.service";
 import { MaintenanceCompletionModal } from "../components/MaintenanceCompletionModal";
+import { MaintenanceExpenseOrigin } from "../components/MaintenanceExpenseOrigin";
 import { MaintenanceFormModal } from "../components/MaintenanceFormModal";
 import { WorkshopScheduleModal } from "../components/WorkshopScheduleModal";
 import {
@@ -410,6 +412,7 @@ export function ManutencaoPage() {
   // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
   const tight = useNarrowScreen("(max-width: 800px)");
   const dense = useDenseList<MaintenanceOrder>({ items, columns, filter: denseFilter, defaultSort: { key: "scheduledFor", dir: "desc" } });
+  useDenseListPalette(canRead, dense, order => order.description || "Manutenção da frota", order => setExpandedId(order.id));
 
   const scoped = useMemo(() => scopedFilter(items, { search: dense.search, isActive: dense.status }), [scopedFilter, items, dense.search, dense.status]);
   const byVehicle = countBy(scoped, vehicleKey).sort((a, b) => b.count - a.count);
@@ -486,7 +489,6 @@ export function ManutencaoPage() {
       actions={
         canRead ? (
           <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por viatura, descrição ou fornecedor…" />
             {can("financial_titles:create") ? <ReviewOldExpenses source="maintenance-orders" operations={maintenanceReviewOperations} context={context} onLaunched={() => void refresh()} /> : null}
             {canCreate ? (
               <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
@@ -582,6 +584,7 @@ export function ManutencaoPage() {
         </div>
       ) : null}
 
+      <FilterChip label={dense.search || null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
       <FilterChip label={listFilter ? filterText(listFilter) : null} onClear={() => applyFilter(null)} />
 
       <Card
@@ -804,6 +807,7 @@ function MaintenanceDetail({
             )}
           </DetailProp>
           <DetailProp label="Fornecedor">{order.supplier ?? "—"}</DetailProp>
+          {order.origin === "expense_report" ? <MaintenanceExpenseOrigin orderId={order.id} /> : null}
           <DetailProp label="Odômetro">{formatKm(order.odometer)}</DetailProp>
           <DetailProp label="Custo">{formatCost(order.cost)}</DetailProp>
           {order.cost == null && order.budgetDueDate ? (

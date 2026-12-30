@@ -87,8 +87,8 @@ if (!connectionString) {
       assert.equal((await readCheck(a.tenantId, a.releaseId)).satisfied, true);
 
       await Promise.all([
-        attachments.deleteAttachment(a.tenantId, first.id),
-        attachments.deleteAttachment(a.tenantId, second.id),
+        attachments.requestPurge(a.tenantId, first.id),
+        attachments.requestPurge(a.tenantId, second.id),
       ]);
       const afterLastDeletion = await readCheck(a.tenantId, a.releaseId);
       assert.equal(afterLastDeletion.satisfied, false);
@@ -223,6 +223,10 @@ if (!connectionString) {
           { code: "OWNERSHIP_PROOF", satisfied: true, attachmentId: crlv.id },
         ],
       );
+      assert.deepEqual(
+        opened.checks.map(({ attachmentAutomatic }) => attachmentAutomatic),
+        [true, undefined, true, true, true],
+      );
 
       await service.setRequirement({ tenantId: mapped.tenantId }, mapped.processId, {
         code: "OWNER_ID",
@@ -236,6 +240,7 @@ if (!connectionString) {
       const ownerId = afterOmittedPatches?.checks.find(({ code }) => code === "OWNER_ID");
       assert.equal(ownerId?.satisfied, false);
       assert.equal(ownerId?.attachmentId, procuracao.id);
+      assert.equal(ownerId?.attachmentAutomatic, true);
 
       const explicitReplacement = await addDocument(mapped.tenantId, mapped.processId, "procuracao");
       assert.ok(explicitReplacement);
@@ -248,6 +253,7 @@ if (!connectionString) {
         occurredAt: new Date("2026-01-07T00:00:00.000Z"),
       });
       assert.equal(explicitlyUpdated.attachmentId, explicitReplacement.id);
+      assert.equal(explicitlyUpdated.attachmentAutomatic, false);
 
       const pendingOnly = await seedProcess("pending-only");
       await addDocument(pendingOnly.tenantId, pendingOnly.processId, "crlv", "pending_review");

@@ -174,8 +174,8 @@ if (!adminUrl) {
         const branchId = await nova("INSERT INTO branches (tenant_id, name, code) VALUES ($1::uuid, 'Filial', $2)", tenantId, randomUUID().slice(0, 6));
         const yardId = await nova("INSERT INTO yards (tenant_id, branch_id, name, address, financial_account_id) VALUES ($1::uuid, $2::uuid, 'Pátio', 'Rua 1', $3::uuid)", tenantId, branchId, accountId);
         const processId = await nova(
-          `INSERT INTO impound_processes (tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, custody_seq_head, custody_hash_head)
-           VALUES ($1::uuid, $2::uuid, $3::uuid, 'Autoridade', true, 'Placa adulterada', 'ACTIVE_CUSTODY', now() - interval '1 hour', 1, repeat('a', 64))`,
+          `INSERT INTO impound_processes (owner_name, vehicle_plate, vehicle_model, vehicle_color, tenant_id, profile_id, yard_id, origin_authority, vehicle_unidentified, unidentified_reason, status, entered_at, custody_seq_head, custody_hash_head)
+           VALUES ('Pessoa proprietária', 'ABC1D23', 'Modelo sintético', 'Prata', $1::uuid, $2::uuid, $3::uuid, 'Autoridade', true, 'Placa adulterada', 'ACTIVE_CUSTODY', now() - interval '1 hour', 1, repeat('a', 64))`,
           tenantId, profileId, yardId,
         );
         await tx.$executeRawUnsafe(

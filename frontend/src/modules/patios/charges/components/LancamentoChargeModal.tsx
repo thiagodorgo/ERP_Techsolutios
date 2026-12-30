@@ -1,5 +1,5 @@
 import type { FormEvent } from "react";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 
 import { Alert, Button, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
@@ -12,7 +12,6 @@ import type { ChargeCreateInput, ChargeLine, ChargesApiContext, ManualChargeKind
 // seletor nem a oferece; o backend recusaria com 422 daily_is_engine_only). ADJUSTMENT = correção append-only
 // (RN-DIA-05): delta ASSINADO + encargo-alvo obrigatório. §2.8: o alvo é escolhido por rótulo+valor, nunca UUID cru.
 const footerStyle = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" } as const;
-const fieldsetStyle = { border: 0, margin: 0, padding: 0, minWidth: 0 } as const;
 
 // Opções do seletor de tipo — a ORDEM/valores espelham ManualChargeKind. DAILY/REMOVAL ausentes por decisão.
 export const MANUAL_CHARGE_OPTIONS: readonly { value: ManualChargeKind; label: string }[] = [
@@ -55,13 +54,19 @@ export function LancamentoChargeModal({
   // Houve um envio sem resposta: até o servidor decidir (409/422), nenhuma frase pode dizer que a cobrança não foi lançada.
   const [uncertain, setUncertain] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const noticeId = useId();
+  const rejectedDiscountAmount = notice?.invalidAdjustmentAmount === true;
 
   // Só encargos NÃO-ADJUSTMENT podem ser corrigidos (o backend recusa ajuste-de-ajuste).
   const targets = useMemo(() => adjustableLines(lines), [lines]);
 
+  function clearDiscountAmountError() {
+    if (rejectedDiscountAmount) setNotice(null);
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving || replayed) return; // B1 — guarda de reentrância (belt-and-suspenders sobre o disabled): blinda duplo-clique.
+    if (saving || replayed || rejectedDiscountAmount) return;
     setNotice(null);
     // Depois de um envio incerto, erro de preenchimento não pode sair sob "Não foi possível lançar".
     const invalid = (message: string) => setNotice(uncertain ? { ...refused(message), title: "Confira o preenchimento" } : refused(message));
@@ -102,26 +107,27 @@ export function LancamentoChargeModal({
   }
 
   return (
-    <Modal title="Lançar encargo manual" open onClose={onClose}>
+    <Modal title="Lançar encargo manual" open onClose={onClose} size="lg">
       <form onSubmit={handleSubmit} noValidate>
         {notice ? (
-          <div role="alert">
+          <div role="alert" id={noticeId}>
             <Alert title={notice.title} tone={notice.tone}>
               {notice.message}
             </Alert>
           </div>
         ) : null}
 
-        <fieldset style={fieldsetStyle} disabled={replayed}>
-          <Select label="Tipo de encargo *" value={kind} onChange={(event) => setKind(event.target.value as ManualChargeKind)} required>
+        <fieldset className="m03-lancamento-encargo__campos" disabled={saving || replayed}>
+          <Select label="Tipo de encargo *" value={kind} onChange={(event) => {
+            setKind(event.target.value as ManualChargeKind);
+            clearDiscountAmountError();
+          }} required>
             {MANUAL_CHARGE_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
               </option>
             ))}
           </Select>
-
-          <Input label="Descrição *" value={description} onChange={(event) => setDescription(event.target.value)} maxLength={280} required />
 
           {kind === "ADDITIONAL" ? (
             <>
@@ -137,7 +143,10 @@ export function LancamentoChargeModal({
             </>
           ) : (
             <>
-              <Select label="Encargo a corrigir *" value={adjustmentTarget} onChange={(event) => setAdjustmentTarget(event.target.value)} required>
+              <Select label="Encargo a corrigir *" value={adjustmentTarget} onChange={(event) => {
+                setAdjustmentTarget(event.target.value);
+                clearDiscountAmountError();
+              }} required>
                 <option value="">Selecione o encargo…</option>
                 {targets.map((line) => (
                   <option key={line.id} value={line.id}>
@@ -148,7 +157,12 @@ export function LancamentoChargeModal({
               <Input
                 label="Valor do ajuste (R$) *"
                 value={adjustmentValue}
-                onChange={(event) => setAdjustmentValue(event.target.value)}
+                onChange={(event) => {
+                  setAdjustmentValue(event.target.value);
+                  clearDiscountAmountError();
+                }}
+                aria-invalid={rejectedDiscountAmount || undefined}
+                aria-describedby={rejectedDiscountAmount ? noticeId : undefined}
                 inputMode="decimal"
                 placeholder="-0,00"
                 helper="Use valor negativo para estorno/redução. A correção é registrada como novo lançamento (sem apagar o original)."
@@ -156,6 +170,9 @@ export function LancamentoChargeModal({
               />
             </>
           )}
+          <div className="m03-lancamento-encargo__descricao">
+            <Input label="Descrição *" value={description} onChange={(event) => setDescription(event.target.value)} maxLength={280} required />
+          </div>
         </fieldset>
 
         <footer style={footerStyle}>
@@ -168,7 +185,7 @@ export function LancamentoChargeModal({
               <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
                 Cancelar
               </Button>
-              <Button type="submit" disabled={saving}>
+              <Button type="submit" disabled={saving || rejectedDiscountAmount}>
                 {saving ? "Registrando…" : "Registrar encargo"}
               </Button>
             </>
@@ -216,7 +233,12 @@ export function buildInput(kind: ManualChargeKind, form: RawForm): ChargeCreateI
   return { kind, description, quantity, unitAmount, currency: form.currency };
 }
 
-type Notice = { readonly title: string; readonly message: string; readonly tone: "info" | "warning" | "danger" };
+type Notice = {
+  readonly title: string;
+  readonly message: string;
+  readonly tone: "info" | "warning" | "danger";
+  readonly invalidAdjustmentAmount?: true;
+};
 
 const REPLAYED_NOTICE: Notice = {
   title: "Cobrança já registrada",
@@ -243,6 +265,14 @@ function refused(message: string): Notice {
 // servidor, que relê a chave antes de recusar. Depois de um envio incerto, outra recusa (sessão, acesso) não decide nada.
 function noticeFor(err: unknown, uncertain: boolean): Notice {
   if (!(err instanceof ApiError) || err.status >= 500 || err.reason === "invalid_request") return UNCERTAIN_NOTICE;
+  if (err.status === 422 && err.reason === "transport_discount_exceeds_net") {
+    return { ...refused("O desconto excede o valor líquido do transporte. Reduza o desconto."), invalidAdjustmentAmount: true };
+  }
+  if (err.status === 422 && err.reason === "transport_discount_currency_mismatch") {
+    return refused("O desconto precisa usar a mesma moeda da cobrança do transporte.");
+  }
+  if (err.reason === "charge_discount_exceeds_net") return { ...refused(err.safeMessage), invalidAdjustmentAmount: true };
+  if (err.reason === "charge_discount_currency_mismatch") return refused("O desconto precisa usar a mesma moeda do encargo.");
   if (err.status === 422) return refused("Lançamento não permitido: verifique o tipo, o valor e (no ajuste) o encargo de destino.");
   if (err.reason === "client_action_conflict") return CONFLICT_NOTICE;
   if (err.status === 409) return refused("Conflito ao registrar o encargo. Recarregue a guia e tente novamente.");

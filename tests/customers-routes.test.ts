@@ -65,6 +65,30 @@ test("GET /customers pagina e filtra por nome via ?search", async () => {
   });
 });
 
+test("T-FPARTESB-101: filtros, busca e total alcançam clientes depois dos primeiros cem", async () => {
+  await withCustomerApi(async ({ baseUrl, seed }) => {
+    const { getMemoryCustomerRepositoryForTests } = await import("../src/modules/customers/customer.service.js");
+    const repository = getMemoryCustomerRepositoryForTests();
+    const target = await repository.create({ tenantId: seed.tenantA.id, name: "Último na busca", city: "Curitiba", state: "PR", isActive: false });
+    for (let index = 0; index < 100; index++) {
+      await repository.create({ tenantId: seed.tenantA.id, name: "Cliente " + String(index).padStart(3, "0"), phone: "11999990000" });
+    }
+    const headers = authHeaders(seed.tenantA, seed.managerA, "manager");
+    const tail = await requestJson(baseUrl, "/api/v1/customers?limit=20&offset=100&sort=name&direction=asc", { headers });
+    assert.equal(tail.body.pagination.total, 101);
+    assert.equal(tail.body.items.length, 1);
+    assert.equal(tail.body.items[0].id, target.id);
+    const selected = await requestJson(baseUrl, "/api/v1/customers?search=Curitiba&without_phone=true&is_active=false&summary=true", { headers });
+    assert.equal(selected.body.pagination.total, 1);
+    assert.equal(selected.body.items[0].id, target.id);
+    assert.equal(selected.body.summary.inactive, 1);
+    assert.equal(selected.body.summary.noPhone, 1);
+    assert.equal(selected.body.summary.active, 0);
+    const missing = await requestJson(baseUrl, "/api/v1/customers?without_phone=true", { headers });
+    assert.equal(missing.body.pagination.total, 1);
+  });
+});
+
 test("GET /customers/:id retorna o cliente", async () => {
   await withCustomerApi(async ({ baseUrl, seed }) => {
     const created = await requestJson(baseUrl, "/api/v1/customers", {

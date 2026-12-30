@@ -78,7 +78,7 @@ async function makeActiveProcess(tenantId: string): Promise<{ processId: string;
   const profileId = randomUUID();
   const dailyServiceCatalogId = randomUUID();
   const arrivedAt = new Date(Date.now() - 2 * 86_400_000);
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId,
     serviceOrderId: randomUUID(),
     profileId,

@@ -53,6 +53,7 @@ export class PrismaPayoutRefundRepository {
       LEFT JOIN payout_settlements s ON s.tenant_id = a.tenant_id AND s.allocation_id = a.id
       LEFT JOIN LATERAL (
         SELECT SUM(p.amount) AS amount FROM payout_refund_parts p
+        JOIN payout_refunds head ON head.tenant_id = p.tenant_id AND head.id = p.refund_id AND head.status <> 'FAILED'
         WHERE p.tenant_id = a.tenant_id AND p.allocation_id = a.id
       ) refunds ON true
       WHERE a.tenant_id = ${tenantId}::uuid AND a.charge_id = ${chargeId}::uuid

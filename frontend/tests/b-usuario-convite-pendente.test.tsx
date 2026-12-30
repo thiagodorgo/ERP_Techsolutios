@@ -8,7 +8,7 @@ import { elements, hasClass, installMiniDom, propsOf, text, MiniDomElement, type
 process.env.VITE_USE_MOCKS = "false";
 
 const dom = installMiniDom();
-Object.assign(globalThis, { HTMLElement: MiniDomElement });
+Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: MiniDomElement });
 
 const consoleErrors: string[] = [];
 const originalConsoleError = console.error;

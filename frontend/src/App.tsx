@@ -162,6 +162,7 @@ const MySubscriptionPage = lazy(() => import("./modules/settings/subscription/My
 const LegacyArchivePage = lazy(() => import("./modules/legacy-archive/pages/LegacyArchivePage").then((m) => ({ default: m.LegacyArchivePage })));
 const LegacyHoldsPage = lazy(() => import("./modules/legacy-archive/pages/LegacyHoldsPage").then((m) => ({ default: m.LegacyHoldsPage })));
 const LegacyRollbackPage = lazy(() => import("./modules/legacy-rollback/LegacyRollbackPage").then((m) => ({ default: m.LegacyRollbackPage })));
+const LegacyReconciliationPage = lazy(() => import("./modules/legacy-archive/pages/LegacyReconciliationPage").then((m) => ({ default: m.LegacyReconciliationPage })));
 const LegacyReactivationPage = lazy(() => import("./modules/legacy-reactivation/LegacyReactivationPage").then((m) => ({ default: m.LegacyReactivationPage })));
 
 const PlatformCloudBillingPage = lazy(() =>
@@ -178,6 +179,9 @@ const LegacyCutoverPage = lazy(() =>
 );
 
 // B-ASS-10c-OPERACAO — a tela de operação da cobrança das organizações (`/platform/billing`).
+const TenantVehicleCollectionPage = lazy(() =>
+  import("./modules/platform/billing-operations/pages/VehicleCollectionPage").then((module) => ({ default: module.TenantVehicleCollectionPage })),
+);
 const PlatformBillingOpsPage = lazy(() =>
   import("./modules/platform/billing-operations/pages/PlatformBillingOpsPage").then((m) => ({
     default: m.PlatformBillingOpsPage,
@@ -253,7 +257,10 @@ export function LegacyHoldsRoute() {
   const { session } = useAuth();
   const { permissions } = usePermissions();
 
-  if (search.get("vista") !== "contas") return <LegacyHoldsPage />;
+  if (search.get("vista") !== "contas") {
+    const batchId = search.get("completar") ?? "";
+    return <LegacyHoldsPage completionBatchId={/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(batchId) ? batchId : undefined} />;
+  }
   if (!canReactivateLegacyAccounts(permissions, session?.user?.backendRoles)) {
     return <ErrorState title="Acesso não autorizado" detail="Só o administrador da empresa reativa contas do sistema antigo." />;
   }
@@ -448,6 +455,7 @@ export function App() {
           <Route element={<AppShell />}>
             {/* B-CONFIGURACOES-USUARIO — a conta da própria pessoa: todo usuário autenticado, sem permissão. */}
             <Route path="/minhas-configuracoes" element={<AccountSettingsPage />} />
+            <Route path="/relatorios/margem-veiculos" element={<TenantVehicleCollectionPage />} />
             <Route
               path="/dashboard"
               element={
@@ -749,6 +757,14 @@ export function App() {
               }
             />
             <Route
+              path="/patios/processos/:processId/vistoria-saida/:runId"
+              element={
+                <PermissionGuard permissions={["impound:yard_exit_checklist_execute"]} requireExplicitPermission>
+                  <ChecklistRuntimePage />
+                </PermissionGuard>
+              }
+            />
+            <Route
               path="/patios/processos/:processId"
               element={
                 <PermissionGuard permissions={["impound:read"]}>
@@ -802,7 +818,9 @@ export function App() {
               path="/patios/pedidos"
               element={
                 <PermissionGuard permissions={["authority_removals:read"]}>
-                  <PedidosAutoridadePage />
+                  <PermissionGuard permissions={["screen:patios.authorityRemovals"]}>
+                    <PedidosAutoridadePage />
+                  </PermissionGuard>
                 </PermissionGuard>
               }
             />
@@ -974,7 +992,7 @@ export function App() {
             <Route
               path="/audit"
               element={
-                <PermissionGuard permissions={["audit:read", "audit.read", "audit:view"]}>
+                <PermissionGuard permissions={["audit.read"]}>
                   <AuditTenantPage />
                 </PermissionGuard>
               }
@@ -984,7 +1002,7 @@ export function App() {
             <Route
               path="/controle/usuarios/logs"
               element={
-                <PermissionGuard permissions={["audit:read", "audit.read", "audit:view"]}>
+                <PermissionGuard permissions={["audit.read"]}>
                   <AuditTenantPage />
                 </PermissionGuard>
               }
@@ -992,7 +1010,7 @@ export function App() {
             <Route
               path="/controle/usuarios/acessos"
               element={
-                <PermissionGuard permissions={["audit:read", "audit.read", "audit:view"]}>
+                <PermissionGuard permissions={["audit.read"]}>
                   <AcessosPage />
                 </PermissionGuard>
               }
@@ -1178,7 +1196,7 @@ export function App() {
             <Route
               path="/operations/checklists/vistoria/:runId"
               element={
-                <PermissionGuard permissions={["checklist_runs:create", "checklist_runs:execute_collection_exception", "checklist_runs:read"]}>
+                <PermissionGuard permissions={["checklist_runs:read"]} requireExplicitPermission>
                   <ChecklistRuntimePage />
                 </PermissionGuard>
               }
@@ -1288,16 +1306,23 @@ export function App() {
             />
             <Route
               path="/legacy-import/rollback"
-              element={<PermissionGuard permissions={["legacy_import:read"]}><LegacyRollbackPage /></PermissionGuard>}
+              element={
+                <GovernedMenuRouteGuard path="/legacy-import/rollback">
+                  <PermissionGuard permissions={["legacy_import:read"]}>
+                    <PermissionGuard permissions={["screen:tenant.legacyRollback"]}><LegacyRollbackPage /></PermissionGuard>
+                  </PermissionGuard>
+                </GovernedMenuRouteGuard>
+              }
             />
             <Route
               path="/legacy-import/holds"
               element={
-                <PermissionGuard permissions={["legacy_import:read_holds"]}>
+                <PermissionGuard permissions={["legacy_import:read", "legacy_import:read_holds"]}>
                   <LegacyHoldsRoute />
                 </PermissionGuard>
               }
             />
+            <Route path="/legacy-import/batches/:batchId/reconciliation" element={<LegacyReconciliationPage />} />
             <Route
               path="/work-orders"
               element={

@@ -45,9 +45,9 @@ if (!connectionString) {
       assert.equal((await service.list(actorOrg, { status: "OPEN", limit: 20, offset: 0 })).total, 3);
 
       await assert.rejects(service.receive(actorTeam, a.call1), { statusCode: 404, reason: "authority_removal_not_found" });
-      assert.equal((await service.receive(actorY1, a.call1)).status, "RECEIVED");
+      assert.equal((await service.receive(actorY1, a.call1, new Date((await service.get(actorY1, a.call1)).updatedAt))).status, "RECEIVED");
       await assert.rejects(service.receive(actorY2, a.call2), { statusCode: 404, reason: "authority_removal_not_found" });
-      assert.equal((await service.receive(actorY1Y2, a.call2)).status, "RECEIVED");
+      assert.equal((await service.receive(actorY1Y2, a.call2, new Date((await service.get(actorY1Y2, a.call2)).updatedAt))).status, "RECEIVED");
       await assert.rejects(service.receive(actorY3, a.noYardCall), { statusCode: 404, reason: "authority_removal_not_found" });
       await assert.rejects(service.receive(actorOrg, b.call1), { statusCode: 404, reason: "authority_removal_not_found" });
 

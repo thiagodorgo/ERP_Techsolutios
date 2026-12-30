@@ -3,10 +3,11 @@ import type { CSSProperties } from "react";
 import { useEffect, useMemo, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
-import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
+import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, sortItems, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, SearchBar, Skeleton } from "../../../../components/ui";
+import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { ApiError } from "../../../../services/api/client";
@@ -228,6 +229,19 @@ export function ServicosPage() {
   const tight = useNarrowScreen("(max-width: 800px)");
   const dense = useDenseList<ServiceItem>({ items: baseItems, columns, filter: filterServiceItems, defaultSort: { key: "name", dir: "asc" } });
 
+  const paletteSource = (search: string) =>
+    sortItems(filterServiceItems(baseItems, { search, isActive: dense.status }), columns, dense.sort)
+      .slice(0, dense.pageSize)
+      .map((item) => ({
+        id: item.id,
+        label: item.name,
+        open: () => {
+          dense.setSearch(search);
+          setExpandedId(item.id);
+        },
+      }));
+  usePaletteSource(canRead ? paletteSource : null);
+
   const categories = useMemo(() => {
     const groups = new Map<string, { key: string; label: string; value: number }>();
     for (const service of items) {
@@ -313,15 +327,10 @@ export function ServicosPage() {
       title="Serviços"
       subtitle="Catálogo de Serviços da organização — nome, categoria, duração estimada e preço base."
       actions={
-        canRead ? (
-          <>
-            <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por nome, categoria ou descrição…" />
-            {canCreate ? (
-              <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
-                <Plus size={15} aria-hidden /> Novo serviço
-              </button>
-            ) : null}
-          </>
+        canRead && canCreate ? (
+          <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}>
+            <Plus size={15} aria-hidden /> Novo serviço
+          </button>
         ) : undefined
       }
     />
@@ -384,6 +393,7 @@ export function ServicosPage() {
         </Card>
       ) : null}
 
+      <FilterChip label={dense.search ? `Busca: ${dense.search}` : null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
       <FilterChip label={filterLabel} onClear={() => applyFilter(null)} />
 
       <Card

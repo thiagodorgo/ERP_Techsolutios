@@ -16,7 +16,7 @@ import {
   getMemoryImpoundDocumentRepositoryForTests,
   resetImpoundDocumentRuntimeForTests,
 } from "../src/modules/impound/impound.document.service.js";
-import { AUCTION_RELEASE_TERM_TITLE } from "../src/modules/impound/impound.document.types.js";
+import { AUCTION_RELEASE_TERM_TITLE, ImpoundDocumentError } from "../src/modules/impound/impound.document.types.js";
 import { getMemoryYardRepositoryForTests, resetYardRuntimeForTests } from "../src/modules/yard/yard.service.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 import { authorizedExit } from "./helpers/exit-authorization.js";
@@ -221,6 +221,11 @@ test("T-R05-G1 — retirada em memória cria o termo de liberação e a impress�
   assert.equal(authorization.created, true, "autorização gravada");
   assert.equal(documents.countDocumentVersionsForTests(), 0, "autorizar não cria o termo");
 
+  await getMemoryPartyRepositoryForTests().update({
+    tenantId: ctx.tenantId, partyId: ctx.winnerId, displayName: "Cadastro atualizado", updatedBy: ctx.actor.userId,
+  });
+
+
   ctx.service.setPickupClockForTests(() => t2);
   const pickup = await ctx.service.recordPickup(ctx.actor, ctx.processId);
   assert.equal(pickup.created, true, "retirada gravada");
@@ -235,6 +240,12 @@ test("T-R05-G1 — retirada em memória cria o termo de liberação e a impress�
   const snapshot = term.payload.snapshot as Record<string, unknown>;
   assert.equal(snapshot.releasedAt, t2.toISOString(), "releasedAt = instante do ato (nunca o relógio da impressão)");
   assert.equal(snapshot.retriever !== undefined && snapshot.auctioneerName !== undefined, true, "retrato do dia montado");
+  assert.deepEqual(snapshot.retriever, {
+    name: "Pessoa Teste A", document: "00000000065", foreign: false, phone: null,
+  });
+  assert.deepEqual(snapshot.transport, {
+    modality: "TOWED", plate: "ABC1D23", carrierName: "Transportadora Teste",
+  });
   const act = await documents.findAuctionReleaseAct(ctx.tenantId, ctx.processId);
   assert.equal(act?.pickupId, pickup.pickup.id, "ato ancorado para a impressão");
   const audit = documents.actAuditLogEntriesForTests();
@@ -264,4 +275,22 @@ test("T-R05-G1 — retirada em memória cria o termo de liberação e a impress�
   const replay = await ctx.service.recordPickup(ctx.actor, ctx.processId);
   assert.equal(replay.created, false);
   assert.equal(documents.countDocumentVersionsForTests(), 1, "reentrega não cria segundo termo");
+});
+
+test("T-R05-G1-INCOMPLETO — termo sem modalidade recusa a retirada antes da baixa", async () => {
+  const ctx = await setup();
+  resetImpoundDocumentRuntimeForTests();
+  const documents = getMemoryImpoundDocumentRepositoryForTests();
+  const authorization = await ctx.service.authorizePickup(ctx.actor, ctx.processId, selfBody(ctx, { transport: {} }));
+  assert.equal(authorization.created, true);
+
+  await assert.rejects(
+    () => ctx.service.recordPickup(ctx.actor, ctx.processId),
+    (error: unknown) => error instanceof ImpoundDocumentError && error.reason === "term_snapshot_incomplete",
+  );
+
+  assert.equal(getMemoryImpoundRepositoryForTests().processes.get(ctx.processId)?.status, "AUCTION_CLOSED");
+  const state = await getMemoryAuctionRepositoryForTests().getPickupState(ctx.tenantId, ctx.processId);
+  assert.equal(state.pickup, undefined);
+  assert.equal(documents.countDocumentVersionsForTests(), 0);
 });

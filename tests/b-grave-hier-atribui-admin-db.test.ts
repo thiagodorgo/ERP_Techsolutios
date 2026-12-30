@@ -297,7 +297,7 @@ if (!connectionString) {
 
       await t.test("TB-13 manter pela rota", async () => {
         const before = await assignmentsOf(admin.id);
-        const pedido = { method: "PATCH", body: { name: "Admin Renomeado", roles: ["tenant_admin"] } };
+        const pedido = { method: "PATCH", body: { name: "Admin Renomeado", roles: ["tenant_admin"], expected_roles: ["tenant_admin"] } };
 
         // B-HIER-SUPERIOR (D-DONO-2212-RODADA-9 item 2): quem está abaixo não renomeia o administrador.
         const fotoDoAdmin = () => client.user.findUniqueOrThrow({ where: { id: admin.id }, select: { name: true, updated_at: true } });

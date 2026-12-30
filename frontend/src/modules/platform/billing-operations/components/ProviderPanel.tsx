@@ -1,3 +1,7 @@
+import { Link } from "react-router-dom";
+import { usePermissions } from "../../../../providers/PermissionProvider";
+import { useAuth } from "../../../../providers/AuthProvider";
+import { canManageVehiclePayments } from "../billing-ops.access";
 import { Bell, KeyRound, Loader2, Plug, Power, Settings2, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -189,6 +193,8 @@ function ProviderCard({ kind, provider, actions, onDialog, onReread, onServerOff
 }
 
 export function ProviderPanel({ channel, actions, onDialog, onClose, onReread, onServerOff }: Props) {
+  const { can } = usePermissions();
+  const { session } = useAuth();
   return (
     <section className="cb-panel" aria-label="Canal de cobrança" data-painel-canal="" style={{ marginBottom: 16 }}>
       <div className="cb-panel__toolbar">
@@ -204,6 +210,9 @@ export function ProviderPanel({ channel, actions, onDialog, onClose, onReread, o
                 : "Um provedor por tipo. Ligar é um ato do dono: a tela confere o texto digitado, e o servidor confere teste recente, aviso automático registrado e dados fiscais antes de ligar. Depois de toda mudança a tela relê o canal."}
           </p>
         </div>
+        {canManageVehiclePayments(can("platform:payout-share:manage"), session?.user.backendRoles) ? (
+          <Link className="pat-btn" to="/platform/billing?veiculos=configuracao">Pagamento de veículos</Link>
+        ) : null}
         <button type="button" className="pat-btn" onClick={onClose} style={{ marginLeft: "auto" }}>
           <X size={14} aria-hidden="true" />
           Fechar

@@ -97,8 +97,11 @@ export function withDeadline<T>(work: Promise<T>): Promise<T> {
   });
 }
 
-const refusalOf = (error: unknown): string | null =>
-  error instanceof ReleaseActionError && error.status < 500 ? settlementRefusalMessage(error.reason, error.status) : null;
+function refusalOf(error: unknown): string | null {
+  if (!(error instanceof ReleaseActionError) || error.status >= 500) return null;
+  if (error.reason === "charge_discount_exceeds_net") return error.message;
+  return settlementRefusalMessage(error.reason, error.status);
+}
 
 export function useSettlement({
   context,
@@ -173,7 +176,7 @@ export function useSettlement({
       name: "load_error",
       denied,
       retryable: refusal === null,
-      title: denied ? "Acesso não permitido" : refusal ? "Não dá para receber por aqui agora" : "Não foi possível carregar o valor a receber",
+      title: refusal ? "Não dá para receber por aqui agora" : "Não foi possível carregar o valor a receber",
       text: refusal ?? "O servidor não respondeu como esperado. Tente de novo.",
     });
   }

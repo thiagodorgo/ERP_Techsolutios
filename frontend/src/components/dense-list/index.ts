@@ -14,7 +14,7 @@ export {
   writeScreenColumns,
 } from "./columnVisibility";
 export type { ColumnOption, ColumnPrefs } from "./columnVisibility";
-export { useDenseList } from "./useDenseList";
+export { useDenseList, useDenseListControls } from "./useDenseList";
 export type { UseDenseListOptions } from "./useDenseList";
 export {
   DENSE_LIST_FETCH_LIMIT,

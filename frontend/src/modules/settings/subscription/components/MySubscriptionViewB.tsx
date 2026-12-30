@@ -3,7 +3,7 @@ import type { CSSProperties, ReactNode } from "react";
 
 import { UsagePie } from "../../../../components/charts";
 import { PageHeader, StatusPill } from "../../../../components/patterns";
-import { dateBR, dateShort } from "../my-subscription.state";
+import { dateBR, dateShort, joinList } from "../my-subscription.state";
 import type { MySubscriptionBlock } from "../my-subscription.types";
 import {
   AccessDenied,
@@ -81,6 +81,12 @@ function Segment({ model, block }: { readonly model: MySubscriptionViewModel; re
         <span className="assin-b-seg__d" title={sub}>
           {sub}
         </span>
+        {block === "situacao" && screen.overLimitAreas.length > 0 ? (
+          <span className="assin-c-sit__aviso">
+            <AlertTriangle size={14} aria-hidden="true" />
+            O uso passou da franquia {joinList(screen.overLimitAreas)}. O excedente será cobrado.
+          </span>
+        ) : null}
       </span>
       <BlockMore open={model.open === block} chevronOnly />
     </button>
@@ -190,7 +196,7 @@ function LoadError({ model }: { readonly model: MySubscriptionViewModel }) {
   );
 }
 
-export function MySubscriptionViewB(model: MySubscriptionViewModel) {
+export function MySubscriptionViewB({ notice, ...model }: MySubscriptionViewModel & { readonly notice?: ReactNode }) {
   if (model.state === "forbidden") {
     return (
       <section className="assin-tela assin-b" data-aparencia="B">
@@ -218,7 +224,8 @@ export function MySubscriptionViewB(model: MySubscriptionViewModel) {
       {model.state === "none" ? <NoSubscription /> : null}
       {screen ? (
         <>
-          <StaleBanner model={model} />
+          {notice}
+      <StaleBanner model={model} />
           <div className="assin-b-faixa" style={faixa(segments.length)}>
             {segments.map((block) => (
               <Segment key={block} model={model} block={block} />

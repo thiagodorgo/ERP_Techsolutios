@@ -119,3 +119,44 @@ export async function decryptPortalSessionToken(
   });
   return payload as Record<string, unknown>;
 }
+
+const OWNER_PAYMENT_LINK_AUDIENCE = "erp-owner-payment-link";
+const OWNER_PAYMENT_SESSION_AUDIENCE = "erp-owner-payment-session";
+
+export type OwnerPaymentLinkClaims = {
+  readonly tenantId: string;
+  readonly processId: string;
+  readonly intentId: string;
+  readonly method: "pix" | "credit_card";
+  readonly jti: string;
+};
+
+export function signOwnerPaymentLink(claims: OwnerPaymentLinkClaims, options: { secret: string; ttlSeconds: number }) {
+  return encryptPortalSessionToken(claims, { ...options, audience: OWNER_PAYMENT_LINK_AUDIENCE });
+}
+
+export function signOwnerPaymentSession(
+  claims: OwnerPaymentLinkClaims & { exp: number }, secret: string,
+) {
+  const { exp, ...binding } = claims;
+  return new EncryptJWT(binding)
+    .setProtectedHeader({ alg: "dir", enc: "A256GCM" })
+    .setIssuer(PORTAL_ISSUER)
+    .setAudience(OWNER_PAYMENT_SESSION_AUDIENCE)
+    .setIssuedAt()
+    .setExpirationTime(Math.min(exp, Math.floor(Date.now() / 1000) + OWNER_SESSION_TTL_SECONDS))
+    .encrypt(deriveKey(secret));
+}
+
+export async function resolveOwnerPaymentLink(token: string, secret: string, exchanged = false) {
+  const claims = await decryptPortalSessionToken(token, {
+    secret, audience: exchanged ? OWNER_PAYMENT_SESSION_AUDIENCE : OWNER_PAYMENT_LINK_AUDIENCE,
+  }).catch(() => undefined);
+  if (!claims || typeof claims.tenantId !== "string" || typeof claims.processId !== "string"
+    || typeof claims.intentId !== "string" || typeof claims.jti !== "string" || typeof claims.exp !== "number"
+    || (claims.method !== "pix" && claims.method !== "credit_card")) return undefined;
+  return {
+    method: claims.method, tenantId: claims.tenantId,
+    processId: claims.processId, intentId: claims.intentId, jti: claims.jti, exp: claims.exp,
+  } satisfies OwnerPaymentLinkClaims & { exp: number };
+}

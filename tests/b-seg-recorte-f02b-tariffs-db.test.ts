@@ -286,8 +286,12 @@ if (!connectionString) {
     assert.deepEqual(await snapshot(), before);
   });
 
-  function replace(grants: readonly Grant[], timeoutMs?: number) {
-    return call(org, "PUT", `/users/${branch.userId}/access-scope`, { scopes: grants }, timeoutMs);
+  async function replace(grants: readonly Grant[], timeoutMs?: number) {
+    const path = `/users/${branch.userId}/access-scope`;
+    const loaded = await call(org, "GET", path, undefined, timeoutMs);
+    expect(loaded, 200);
+    const expected_scopes = (loaded.body.data as { scopes: unknown }).scopes;
+    return call(org, "PUT", path, { scopes: grants, expected_scopes }, timeoutMs);
   }
 
   function latch() {

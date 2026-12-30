@@ -2,6 +2,16 @@
 
 O registro nasce completo ou é recusado, em toda porta que o cria.
 
+## Dados pessoais de usuários
+
+Usuário novo precisa de CPF válido e telefone no cadastro. A organização não pode repetir um CPF.
+
+Para quem veio do sistema antigo com dados pessoais pendentes, o prazo de 48 horas começa no primeiro acesso. O aviso abre a cada entrada até a pessoa completar os dados. Após o prazo, o acesso fica restrito à completação. Ao concluir, o acesso volta na mesma operação. O aplicativo preserva a fila de trabalho durante esse período.
+
+Quem tem acesso à lista de usuários vê as pendências somente das pessoas do seu alcance. O gestor pode completar os dados de um funcionário sem credencial de login quando também tiver autorização para gerir seu cadastro.
+
+## Critérios por cadastro
+
 Perfil normativo nasce com aplicação e serviço ativo com tarifa DAILY vigente em tabela publicada e alcançável pelo perfil. O servidor escolhe quando houver um único serviço elegível. Quando houver mais de um, o cadastro exige a escolha. As lacunas por filial e categoria aparecem na leitura de quem pode editar o perfil. Antes de desativar um serviço vinculado, troque o serviço em todos os perfis que o usam.
 
 Cheque nasce com conta, banco, número único na conta e uma modalidade de liquidação, à vista ou bom para. A exclusão lógica preserva a reserva do número. A migração mantém os cheques antigos sem alterar números ou vencimentos. Se encontrar duplicatas históricas, o serviço continua recusando números repetidos.

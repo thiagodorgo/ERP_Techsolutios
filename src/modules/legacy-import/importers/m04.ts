@@ -48,6 +48,7 @@ const COUNTS: Readonly<Record<string, number>> = Object.freeze({
   conta_corrente: 22, contas: 40, financeiras: 2, historico: 13,
   origem_conta: 4, patio_split: 1, patios: 1, pessoas: 27, veiculos: 2, veiculos_custo: 7,
 });
+export const LEGACY_M04_SOURCE_TABLES = Object.freeze(Object.keys(COUNTS));
 const ORIGIN_COUNTS: Readonly<Record<string, number>> = Object.freeze({
   "F3v2/dinheiro": 124, "F3v2/veiculos": 40, "F3v2/vistoria-pessoas": 27,
 });
@@ -223,4 +224,14 @@ export function compileLegacyM04EntryPlan(entries: readonly { readonly id: strin
     if (M04_ENTRY_DESCRIPTIONS[entry.id] !== entry.description) throw new Error(`legacy_m04_entry_destination:${entry.id}`);
     return Object.freeze({ ...entry });
   }));
+}
+
+export function legacyM04EntryInventory() {
+  return LEGACY_M04_ENTRY_IDS.map((id) => ({ id, description: M04_ENTRY_DESCRIPTIONS[id]! }));
+}
+
+export function m04RetentionReasons(reason: string): string[] {
+  return reason.split(";").filter((part) => part.startsWith("m04_"))
+    .flatMap((part) => part.slice(4).split("+"))
+    .filter((motive) => motive === "conflito_de_cadastro" || Object.hasOwn(M04_HOLD_CODES, motive));
 }

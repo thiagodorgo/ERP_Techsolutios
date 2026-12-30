@@ -1,7 +1,7 @@
 // B-CONFIGURACOES-USUARIO (F4) — "Minhas configurações": o que é SÓ da pessoa. Não pede permissão: todo usuário entra.
 // Tela-modelo: modules/settings/pages/TenantSettingsPage.tsx (cabeçalho, estados e cartões); o desenho é o da maquete
 // aprovada em 22/12. Só as seções que funcionam aparecem.
-import { CircleHelp, CircleUserRound, Palette, ShieldCheck, SlidersHorizontal, type LucideIcon } from "lucide-react";
+import { Bell, CircleHelp, CircleUserRound, Palette, ShieldCheck, SlidersHorizontal, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 
@@ -10,7 +10,7 @@ import { Modal, Skeleton } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { roleSubtitleFor } from "../../../layouts/appSidebarNav";
 import { useAuth } from "../../../providers/AuthProvider";
-import { useTenantContext } from "../../../providers/TenantProvider";
+import { usePermissions } from "../../../providers/PermissionProvider";
 import { ApiError } from "../../../services/api/client";
 import {
   applyThemeColor,
@@ -23,39 +23,54 @@ import { ACCOUNT_PAGE_TITLE, LOCAL_ONLY_SCHEME_NOTICE, SAVED_NOTICE } from "../a
 import { announceAccountChanged, patchAccountPreferences, saveColorScheme, type ListDensity, type PageSize, type SidebarStart, type TextSize } from "../account.service";
 import { AppearanceSection } from "../components/AppearanceSection";
 import { HelpSection } from "../components/HelpSection";
+import { NOTIFICATION_SUBJECTS, NotificationSection } from "../components/NotificationSection";
 import { ProfileSection } from "../components/ProfileSection";
 import { SecuritySection } from "../components/SecuritySection";
 import { WorkSection } from "../components/WorkSection";
-import { useAccount } from "../useAccount";
+import { useAccount, type AccountScope } from "../useAccount";
 
-export type AccountSection = "perfil" | "aparencia" | "seguranca" | "trabalho" | "ajuda";
+export type AccountSection = "perfil" | "aparencia" | "seguranca" | "trabalho" | "ajuda" | "notificacoes";
 
 const SECTIONS: readonly (readonly [AccountSection, string, LucideIcon])[] = [
   ["perfil", "Meu perfil", CircleUserRound],
   ["aparencia", "Aparência", Palette],
   ["seguranca", "Segurança", ShieldCheck],
   ["trabalho", "Preferências de trabalho", SlidersHorizontal],
+  ["notificacoes", "Notificações", Bell],
   ["ajuda", "Ajuda", CircleHelp],
 ];
 
-export type AccountScope = "tenant" | "platform";
+export type { AccountScope } from "../useAccount";
 
 export function AccountSettingsPage({ scope = "tenant", initialSection = "perfil" }: { readonly scope?: AccountScope; readonly initialSection?: AccountSection }) {
-  const { session } = useAuth();
-  const { activeContext } = useTenantContext();
+  const source = useAccount(scope);
   const location = useLocation();
   // Quem volta da troca de senha cai de novo em Segurança.
   const returning = (location.state as { readonly secao?: unknown } | null)?.secao;
   const section = returning === "seguranca" ? "seguranca" : initialSection;
   // Outra pessoa ou outra organização: a tela recomeça, sem rascunho da anterior.
-  return <AccountSettings key={`${session?.user?.id}:${activeContext?.tenantId}`} scope={scope} initialSection={section} />;
+  return <AccountSettings key={source.key} scope={scope} initialSection={section} source={source} />;
 }
 
-function AccountSettings({ scope, initialSection }: { readonly scope: AccountScope; readonly initialSection: AccountSection }) {
+function AccountSettings({
+  scope,
+  initialSection,
+  source,
+}: {
+  readonly scope: AccountScope;
+  readonly initialSection: AccountSection;
+  readonly source: ReturnType<typeof useAccount>;
+}) {
   const { session } = useAuth();
-  const { account, preferences, photoUrl, failure, loadedAt, context, userId, reload } = useAccount();
+  const { can, hasAny } = usePermissions();
+  const { account, preferences, photoUrl, failure, loadedAt, context, userId, reload } = source;
   useAutoRefresh(reload, { enabled: Boolean(context.tenantId) });
-  const [section, setSection] = useState<AccountSection>(initialSection);
+  const [selectedSection, setSection] = useState<AccountSection>(initialSection);
+  const notificationSubjects = scope === "tenant" && can("notifications:read")
+    ? NOTIFICATION_SUBJECTS.filter(({ permissions }) => hasAny(permissions))
+    : [];
+  const showNotifications = notificationSubjects.length > 0;
+  const section = selectedSection === "notificacoes" && !showNotifications ? "perfil" : selectedSection;
   const [nicknameDraft, setNicknameDraft] = useState<string | null>(null);
   const [schemeDraft, setSchemeDraft] = useState<ThemeColor | null>(null);
   const [startDraft, setStartDraft] = useState<SidebarStart | null>(null);
@@ -64,6 +79,7 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
   const [textSizeDraft, setTextSizeDraft] = useState<TextSize | null>(null);
   const [densityDraft, setDensityDraft] = useState<ListDensity | null>(null);
   const [sizeDraft, setSizeDraft] = useState<PageSize | null>(null);
+  const [mutedDraft, setMutedDraft] = useState<readonly string[] | null>(null);
   const [saving, setSaving] = useState(false);
   const [nicknameError, setNicknameError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -86,12 +102,13 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
   const savedSize = preferences?.pageSize ?? 20;
   const startPage = pageDraft ?? savedPage;
   const pageSize = sizeDraft ?? savedSize;
+  const savedMuted = preferences?.mutedNotifications ?? [];
+  const muted = mutedDraft ?? savedMuted;
   const dirty =
     (section === "perfil" && nickname.trim() !== savedNickname) ||
     (section === "aparencia" && (scheme !== savedScheme || sidebarStart !== savedStart || textSize !== savedTextSize || listDensity !== savedDensity)) ||
-    (section === "trabalho" && (startPage !== savedPage || pageSize !== savedSize));
-  // O console da plataforma não tem listas com itens por página nem a tela inicial da organização.
-  const sections = SECTIONS.filter(([key]) => scope !== "platform" || key !== "trabalho");
+    (section === "trabalho" && (startPage !== savedPage || pageSize !== savedSize)) ||
+    (section === "notificacoes" && notificationSubjects.some(({ key }) => muted.includes(key) !== savedMuted.includes(key)));
 
   // Saiu da tela com a prévia na tela: a cor volta à guardada.
   const revert = useRef<ThemeColor | null>(null);
@@ -109,6 +126,16 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
     applyThemeColor(next);
   }
 
+  function setNotificationPreference(key: string, receive: boolean) {
+    setNotice(null);
+    setMutedDraft((current) => {
+      const next = new Set(current ?? savedMuted);
+      if (receive) next.delete(key);
+      else next.add(key);
+      return [...next];
+    });
+  }
+
   function discard() {
     if (schemeDraft !== null) applyThemeColor(savedScheme);
     setNicknameDraft(null);
@@ -118,6 +145,7 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
     setDensityDraft(null);
     setPageDraft(null);
     setSizeDraft(null);
+    setMutedDraft(null);
     setNicknameError(null);
     setSaveError(null);
   }
@@ -139,8 +167,16 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
       } else if (section === "trabalho") {
         await patchAccountPreferences(context, {
           ...(startPage !== savedPage ? { startPage: startPage || null } : {}),
-          ...(pageSize !== savedSize ? { pageSize } : {}),
+          ...(scope === "tenant" && pageSize !== savedSize ? { pageSize } : {}),
         });
+      } else if (section === "notificacoes") {
+        // Mudar um assunto visível preserva escolhas guardadas que a pessoa não pode editar nesta sessão.
+        const next = new Set(savedMuted);
+        for (const { key } of notificationSubjects) {
+          if (muted.includes(key)) next.add(key);
+          else next.delete(key);
+        }
+        await patchAccountPreferences(context, { mutedNotifications: [...next] });
       } else {
         // Num pedido só: ou tudo entra, ou nada. A cor vai à parte, porque pode ficar só neste navegador.
         const patch = {
@@ -165,6 +201,7 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
       setDensityDraft(null);
       setPageDraft(null);
       setSizeDraft(null);
+      setMutedDraft(null);
       setNotice(message);
       return true;
     } catch (error) {
@@ -219,7 +256,7 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
           {failure ? <StaleDataBanner lastUpdatedAt={loadedAt} onRetry={() => void reload()} /> : null}
           <div className="cfg">
             <nav className="cfg__menu" aria-label="Seções das configurações">
-              {sections.map(([key, label, Icon]) => (
+              {SECTIONS.filter(([key]) => key !== "notificacoes" || showNotifications).map(([key, label, Icon]) => (
                 <button key={key} type="button" aria-current={section === key ? "true" : undefined} onClick={() => goTo(key)}>
                   <Icon size={18} aria-hidden="true" />
                   {label}
@@ -247,6 +284,7 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
               {section === "seguranca" ? <SecuritySection context={context} scope={scope} /> : null}
               {section === "trabalho" ? (
                 <WorkSection
+                  scope={scope}
                   startPage={startPage}
                   pageSize={pageSize}
                   onStartPageChange={(value) => {
@@ -260,6 +298,7 @@ function AccountSettings({ scope, initialSection }: { readonly scope: AccountSco
                 />
               ) : null}
               {section === "ajuda" ? <HelpSection context={context} showFaq={scope !== "platform"} /> : null}
+              {section === "notificacoes" ? <NotificationSection subjects={notificationSubjects} muted={muted} onChange={setNotificationPreference} /> : null}
               {section === "aparencia" ? (
                 <AppearanceSection
                   textSize={textSize}

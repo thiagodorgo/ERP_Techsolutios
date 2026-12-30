@@ -57,7 +57,7 @@ async function openProcess(tenantId: string): Promise<string> {
   const impound = getMemoryImpoundRepositoryForTests();
   const t0 = new Date(Date.now() - 3_600_000);
   const profileId = randomUUID();
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId,
     serviceOrderId: randomUUID(),
     profileId,
@@ -180,6 +180,25 @@ test("T-M02-14-03: quitação total sem vistoria de recepção", async () => {
   }
   assert.equal((await service.getReleaseChargeState(tenantId, processId))?.debtsSettled, true);
   assert.equal((await getMemoryImpoundRepositoryForTests().getIntakeState(tenantId, processId))?.inspection, undefined);
+});
+
+test("T-BALCAO-SEM-MARGEM registra 100 reais no recibo e no financeiro como recebido no balcao", async () => {
+  resetAll();
+  const tenantId = randomUUID();
+  const processId = await openProcess(tenantId);
+  const service = createMemoryChargeService();
+  const who = actor(tenantId);
+  await seedRemoval(who, processId, "100.00");
+  const accountId = await seedAccount(tenantId);
+  const body = settleBody(accountId, "100.00", { payment_method: "counter_received" });
+
+  const result = await service.settle(who, processId, body);
+  assert.equal(result.receipt.amount, "100.00");
+  assert.equal(result.receipt.paymentMethod, "counter_received");
+  assert.equal((await service.settle(who, processId, body)).replayed, true);
+  assert.deepEqual((await listEntries(tenantId)).map(entry => [entry.amount, entry.paymentMethod]), [
+    [100, "counter_received"],
+  ]);
 });
 
 test("T-02: replay devolve o recibo original; mesma chave com corpo diverso dá 409; outro ator não colide", async () => {

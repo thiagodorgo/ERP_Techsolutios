@@ -123,7 +123,7 @@ export function Chip({ children, tone = "default" }: { children: ReactNode; tone
   return <span className={`ui-chip ui-tone-${tone}`}>{children}</span>;
 }
 
-export function Alert({ title, children, tone = "info" }: { title: string; children: ReactNode; tone?: "info" | "warning" | "danger" }) {
+export function Alert({ title, children, tone = "info", action }: { title: string; children: ReactNode; tone?: "info" | "warning" | "danger"; action?: ReactNode }) {
   const Icon = tone === "info" ? Info : AlertTriangle;
   return (
     <section className={`ui-alert ui-alert--${tone}`}>
@@ -132,6 +132,7 @@ export function Alert({ title, children, tone = "info" }: { title: string; child
         <strong>{title}</strong>
         <p>{children}</p>
       </div>
+      {action ? <div className="ui-alert__action">{action}</div> : null}
     </section>
   );
 }

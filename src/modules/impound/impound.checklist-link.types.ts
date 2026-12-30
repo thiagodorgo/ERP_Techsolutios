@@ -40,6 +40,7 @@ export type ChecklistRunSummary = {
   // selecionam as colunas; ausentes ⇒ `undefined` (nunca "sem exceção" inventada). O dossiê materializa
   // `collection_justified_at` — sem carimbo, sem justificativa.
   readonly executionTemplateType?: string;
+  readonly collectionInstruments?: { readonly odometerKm: number | null; readonly fuelLevel: import("../checklists/collection-instruments.js").CollectionFuelLevel | null };
   readonly collectionJustification?: string;
   readonly collectionJustifiedBy?: string;
   readonly collectionJustifiedByName?: string;

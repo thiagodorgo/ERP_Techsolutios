@@ -1,7 +1,7 @@
 import { Lock, Plus, Wallet } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import { BalanceBridge, ColumnBars, ReconcileDonut, type ReconcileDonutFilter } from "../../../../components/charts";
+import { ReconcileDonut, type ReconcileDonutFilter } from "../../../../components/charts";
 import { PageHeader, StatusPill } from "../../../../components/patterns";
 import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
@@ -9,9 +9,10 @@ import { TitleDetail } from "../../entries/components/TitleDetail";
 import { getAccountKindLabel } from "../../accounts/financial-accounts.adapter";
 import type { FinancialAccount } from "../../accounts/financial-accounts.types";
 import { cashScope } from "../../dashboard/cash-scope";
-import { formatBRL, formatCompactBRL } from "../../titles/financial-titles.adapter";
+import { formatBRL } from "../../titles/financial-titles.adapter";
 import { canOpenFinanceStatement } from "../financeiro.access";
-import { isOpenTitle, isTitleFocusTarget, monthName, sixMonthCompetencias, targetLabel, titleMatchesTarget } from "../financeiro.state";
+import { isOpenTitle, isTitleFocusTarget, targetLabel, titleMatchesTarget } from "../financeiro.state";
+import { FinanceAccountSummary } from "./FinanceiroSummaryPanels";
 import { FinanceiroReportButton } from "./FinanceiroReportButton";
 import { AGGREGATE_KEYS, EntriesTable, FilterChips, TitlesTable, entryMatchesSearch, titleMatchesSearch, type FilterChipItem, type FinanceiroViewModel } from "./FinanceiroViewA";
 import { AnalyticCard, ClassificationNotice, EntryPanel, FilterBlock, FinanceToolbar, PagedRows, PaymentMethodSettlementBlocks } from "./financeiro.shared";
@@ -34,7 +35,6 @@ const donutTarget: Record<ReconcileDonutFilter, string> = {
   reconciled: "conc:conciliado",
 };
 
-const MONTH_SHORT = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -134,26 +134,10 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
   const reconciled = count(model, AGGREGATE_KEYS.accountReconciled(selected.id));
   const value = count(model, AGGREGATE_KEYS.accountValue(selected.id));
   const date = count(model, AGGREGATE_KEYS.accountDate(selected.id));
-  const months = model.aggregates[AGGREGATE_KEYS.accountMonths(selected.id)];
   const orgPending = count(model, AGGREGATE_KEYS.pending);
   const pressed = (Object.entries(donutTarget).find(([, target]) => model.state.target === target)?.[0] as ReconcileDonutFilter | undefined) ?? null;
   const titlesMode = model.state.tab === "rec" || model.state.tab === "pag";
   const toggle = (key: string) => setOpenKey((current) => (current === key ? null : key));
-
-  const monthByBucket = new Map((months?.items ?? []).map((item) => [item.bucket, item]));
-  const monthColumns = sixMonthCompetencias().map((competencia) => {
-    const item = monthByBucket.get(competencia);
-    const name = monthName(competencia);
-    return {
-      key: `mes:${competencia}`,
-      label: MONTH_SHORT[Number(competencia.slice(5)) - 1] ?? competencia,
-      ariaLabel: item ? `${name}: entradas ${formatBRL(item.inflow)}, saídas ${formatBRL(item.outflow)} — ver o extrato do mês nesta conta` : `${name}: o servidor não retornou lançamentos nesta conta — ver o extrato do mês`,
-      bars: [
-        { tone: "inflow" as const, value: item ? item.inflow : null },
-        { tone: "outflow" as const, value: item ? item.outflow : null },
-      ],
-    };
-  });
 
   const rail = (
     <aside className="financeiro-b__rail" aria-label="Contas">
@@ -394,48 +378,11 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
             </div>
           ) : null}
           <div className="financeiro-b__top">
-            <AnalyticCard title="De onde vem o saldo" hint="desde a abertura da conta">
-              <BalanceBridge
-                openingBalance={balance?.openingBalance ?? null}
-                inflow={balance?.inflow ?? null}
-                outflow={balance?.outflow ?? null}
-                balance={balance?.balance ?? null}
-                valueFormat={formatBRL}
-                labelFormat={formatCompactBRL}
-                pressedDirection={model.state.target === "dir:in" ? "in" : model.state.target === "dir:out" ? "out" : null}
-                onDirection={(direction) => go({ tab: "ext", accountId: selected.id, target: `dir:${direction}` })}
-              />
-              {balance ? (
-                <div className="financeiro-bc__reading">
-                  <span>
-                    Abertura <b>{formatBRL(balance.openingBalance)}</b> + entradas <b className="financeiro-bc__in">{formatBRL(balance.inflow)}</b> − saídas <b className="financeiro-bc__out">{formatBRL(balance.outflow)}</b> = <b>{formatBRL(balance.balance)}</b>
-                  </span>
-                  <span className="financeiro-bc__muted">Clique em Entradas ou Saídas para filtrar o extrato.</span>
-                </div>
-              ) : null}
-            </AnalyticCard>
             <AnalyticCard title="Conciliação desta conta" hint="contagem de lançamentos">
               <ReconcileDonut pending={pending} reconciled={reconciled} valueDivergence={value} dateDivergence={date} pressed={pressed} onFilter={(filter) => go({ tab: "conc", accountId: selected.id, target: donutTarget[filter] })} />
             </AnalyticCard>
           </div>
-          <AnalyticCard className="financeiro-b__months" title="Movimento por mês nesta conta" hint="clique no mês para filtrar o extrato">
-            {months === null || months === undefined ? (
-              <StatePanel tone="error" embedded title="Movimento indisponível" detail="O servidor não respondeu a série desta conta." actions={<StatePanelAction label="Tentar novamente" onClick={model.onRetry} />} />
-            ) : (
-              <>
-                <ColumnBars ariaLabel="Movimento por mês nesta conta" items={monthColumns} height={96} barHeight={60} pressedKey={model.state.target} onSelect={(target) => go({ tab: "ext", accountId: selected.id, target })} />
-                <div className="financeiro-bc__reading">
-                  <span>
-                    <i className="financeiro-bc__swatch financeiro-bc__swatch--in" aria-hidden="true" /> Entradas
-                  </span>
-                  <span>
-                    <i className="financeiro-bc__swatch financeiro-bc__swatch--out" aria-hidden="true" /> Saídas
-                  </span>
-                  <span className="financeiro-bc__muted">Clique no mês para ver o extrato daquele mês.</span>
-                </div>
-              </>
-            )}
-          </AnalyticCard>
+          <FinanceAccountSummary model={model} selected={selected} go={go} showReconciliation={false} />
           {model.summaryAllowed !== false ? <AnalyticCard className="financeiro-b__months" title="Liquidado por meio de pagamento" hint="clique num meio para filtrar o extrato">
             <PaymentMethodSettlementBlocks
               settled={model.summary.settledByPaymentMethod}

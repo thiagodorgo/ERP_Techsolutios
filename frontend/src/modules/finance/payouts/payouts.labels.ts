@@ -38,5 +38,6 @@ export const MONTH_PARTS = [
   { key: "yards", tone: "inflow", label: "Recebedores dos pátios" },
   { key: "retained", tone: "age-critical", label: "Retido" },
   { key: "organization", tone: "age-week", label: "Organização" },
+  { key: "platformMargin", tone: "outflow", label: "Margem da plataforma" },
   { key: "charges", tone: "age-old", label: "Tarifa e impostos" },
 ] as const satisfies readonly { readonly key: keyof PayoutMonth; readonly tone: string; readonly label: string }[];

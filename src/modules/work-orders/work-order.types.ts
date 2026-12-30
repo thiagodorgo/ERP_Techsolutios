@@ -421,6 +421,7 @@ export type ListWorkOrdersInput = {
   readonly from?: Date;
   readonly to?: Date;
   readonly search?: string;
+  readonly dispatchSearch?: string;
   readonly limit: number;
   readonly offset: number;
   // B-SAN3-13 (#32) — "só as minhas": o predicado DO GUARD de mutação (ver `matchesAssignedToActor`). Imposto pelo

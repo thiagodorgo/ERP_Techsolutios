@@ -63,7 +63,7 @@ test("F1 marca de gestor exige grupo vigente e identidade vinculada", async () =
   assert.deepEqual(await manager.list(), []);
 });
 
-test("F1 gestão organizacional autoriza listar sem permissão de leitura", async () => {
+test("F1 gestão concedida autoriza catálogo mascarado sem liberar escrita fora do alcance", async () => {
   const { client, grants, queries } = fixture({ grant: true, scope: true });
   const manager = { ...actor, permissions: ["provider_connections:manage"] };
   assert.deepEqual(await new ProviderStore(client, manager).list(), []);
@@ -76,7 +76,10 @@ test("F1 gestão organizacional autoriza listar sem permissão de leitura", asyn
     assert.equal(query.values[0], actor.tenantId);
   }
   await assert.rejects(new ProviderStore(fixture({}).client, { ...manager, roles: ["auditor"] }).list(), { status: 403 });
-  for (const options of [{ grant: true }, { scope: true }, { grant: true, scope: true, active: false }]) {
+  const limited = new ProviderStore(fixture({ grant: true }).client, manager);
+  assert.deepEqual(await limited.list(), []);
+  await assert.rejects(limited.create(input), { status: 403 });
+  for (const options of [{ scope: true }, { grant: true, scope: true, active: false }]) {
     await assert.rejects(new ProviderStore(fixture(options).client, manager).list(), { status: 403 });
   }
 });

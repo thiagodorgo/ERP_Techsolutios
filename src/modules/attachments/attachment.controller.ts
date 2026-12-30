@@ -2,6 +2,7 @@ import type { Request } from "express";
 
 import { recordRequestAuditBestEffort } from "../core-saas/audit/audit-request-context.js";
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
+import { CoreSaasError } from "../core-saas/types/core-saas.types.js";
 import { readRouteParam } from "../core-saas/routes/http.js";
 import { resolveUserNames, type UserNameResolver } from "../core-saas/users/user-name-resolver.js";
 import { toAttachmentDto, toAttachmentListDto } from "./attachment.dto.js";
@@ -92,10 +93,15 @@ export class AttachmentController {
   }
 
   private async resolveServiceWithActor(request: Request) {
+    // P-SEG-ROTAS-ANEXOS-SEM-ATOR — sem ator autenticado, as 4 rotas de anexo recusam 401 antes de
+    // carregar qualquer anexo: nada revela existência, e nunca mais o 400 invalid_request do TypeError.
+    if (!request.actor) {
+      throw new CoreSaasError(401, "UNAUTHORIZED", "authentication_required", "Authentication required.");
+    }
     return [await this.resolveService(), {
       ...requireTenantContext(request),
-      email: request.actor?.email,
-      authType: request.actor?.authType,
+      email: request.actor.email,
+      authType: request.actor.authType,
     }] as const;
   }
 }

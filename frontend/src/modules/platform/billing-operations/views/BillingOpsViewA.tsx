@@ -1,4 +1,5 @@
 import { capitalize, monthLabel, monthName } from "../billing-ops.labels";
+import { BillingRoutineCard, OrgMonths } from "./BillingOpsViewC";
 import { KPI_KEYS } from "../billing-ops.state";
 import {
   BillingOpsBanners,
@@ -20,18 +21,20 @@ import {
 // e a lista larga com o detalhe logo abaixo da linha.
 
 export function BillingOpsViewA(props: BillingOpsViewProps) {
-  const { model, onTarget, onMonth, onRefresh, channelPanel } = props;
+  const { model, access, onTarget, onMonth, onRefresh, channelPanel } = props;
+  const canOpenChannel = access.manageProviders && model.channel.state !== "forbidden";
   return (
     <div className="cb-view" data-aparencia="A">
       <BillingOpsHeader model={model} onMonth={onMonth} onRefresh={onRefresh} />
+      {props.notice}
       <BillingOpsBanners model={model} onRefresh={onRefresh} onTarget={onTarget} />
       <div className="cb-kpis" style={{ gridTemplateColumns: "repeat(5, minmax(0, 1fr))" }}>
         {KPI_KEYS.map((key) => (
           <KpiBlock key={key} kpi={model.kpis[key]} pressed={isPressed(model, key)} onTarget={onTarget} />
         ))}
-        <ChannelBlock model={model} onTarget={onTarget} />
+        <ChannelBlock model={model} onTarget={onTarget} canOpen={canOpenChannel} />
       </div>
-      {model.ui.canal ? channelPanel : null}
+      {canOpenChannel && model.ui.canal ? channelPanel : null}
       <div className="cb-charts-a">
         <Card
           title="Demonstrativos por mês e situação"
@@ -50,7 +53,10 @@ export function BillingOpsViewA(props: BillingOpsViewProps) {
           </p>
         </Card>
       </div>
-      <StatementList {...props} wide />
+      <div className="cb-consolidated-panels">
+        <BillingRoutineCard model={model} onTarget={onTarget} canOpenChannel={canOpenChannel} />
+      </div>
+      <StatementList {...props} wide showReasons renderHistory={(row) => <OrgMonths row={row} model={model} />} />
     </div>
   );
 }

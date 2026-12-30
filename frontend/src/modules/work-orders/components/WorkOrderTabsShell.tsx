@@ -9,7 +9,6 @@ import type { WorkOrderTabDef, WorkOrderTabSlug } from "../tabs.config";
 
 const menuItem = (active: boolean): CSSProperties => ({
   display: "block",
-  width: "100%",
   textAlign: "left",
   padding: "10px 14px",
   borderRadius: 10,
@@ -37,8 +36,8 @@ export function WorkOrderTabsShell({
   children: ReactNode;
 }) {
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "216px 1fr", gap: 20, alignItems: "start" }}>
-      <nav aria-label="Seções da ordem de serviço" style={{ background: "var(--surface-panel)", border: "1px solid var(--tela-fio)", borderRadius: 14, padding: 8, position: "sticky", top: 16 }}>
+    <div className="wo-detail-layout">
+      <nav className="wo-detail-tabs" aria-label="Seções da ordem de serviço">
         {tabs.map((tab) => (
           <button
             key={tab.slug}
@@ -52,7 +51,7 @@ export function WorkOrderTabsShell({
         ))}
       </nav>
 
-      <div>
+      <div className="wo-detail-content">
         {accessAllowed ? (
           children
         ) : (

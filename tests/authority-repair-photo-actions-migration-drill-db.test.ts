@@ -81,6 +81,7 @@ if (!connectionString) {
       const sessionSecret = "authority-repair-photo-actions-db-session";
       const photoId = "00000000-0000-4000-8000-0000000000c4";
       const service = new AuthorityRepairPhotoService({
+        currentProcessAccess: async () => true,
         tenantId: seededTenant,
         credentials: { findById: async (candidateTenant, candidate) => candidateTenant === seededTenant && candidate === credentialId ? { status: "ACTIVE", canUploadPhotos: true } : undefined },
         approvals: { findLinkedRelease: async () => ({ releaseId, alreadyApproved: true }) },

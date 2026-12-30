@@ -101,6 +101,7 @@ export function createLegacyRollbackRouter(
   router.get(
     "/legacy-import/rollback/current",
     requirePermission(LEGACY_ROLLBACK_PERMISSIONS.read),
+    requirePermission("screen:tenant.legacyRollback"),
     handleAsyncRoute(async (request, response) => {
       const actor = request.actor;
       if (!actor) throw new CoreSaasError(403, "FORBIDDEN", "session_required", "Acesso não permitido.");

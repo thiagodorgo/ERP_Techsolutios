@@ -130,10 +130,21 @@ export function presentationDueLabel(item: PresentationItem, serverNow: Date | s
   if (days === 0) return "vence hoje";
   return `vence em ${plural(days, "dia")}`;
 }
-export function presentationNotificationLabel(notification: PresentationNotification | null): string { return notification ? notification.status === "ISSUED" ? `Emitida ${formatInstantDate(notification.issuedAt)}` : "Devida" : "—"; }
+export function presentationNotificationLabel(notification: PresentationNotification | null): string {
+  if (!notification) return "—";
+  if (notification.status !== "ISSUED") return "Devida";
+  const date = formatInstantDate(notification.issuedAt);
+  return date === "—" ? "Emitida" : `Emitida ${date}`;
+}
 export function presentationVehicleLabel(vehicle: PresentationVehicle): string { return [vehicle.brand, vehicle.model, vehicle.color].filter(Boolean).join(" · ") || "Veículo sem identificação"; }
 const CHANNEL_LABELS: Record<PresentationChannel, string> = { POSTAL: "Postal", SNE: "SNE", EDICT: "Edital", IN_PERSON: "Presencial" };
-export function presentationNotificationDetail(notification: PresentationNotification | null): string { if (!notification) return "sem notificação aberta"; if (notification.status !== "ISSUED") return "devida, ainda não emitida"; return `emitida em ${formatInstantDate(notification.issuedAt)} · ${notification.channel ? CHANNEL_LABELS[notification.channel] : "—"}`; }
+export function presentationNotificationDetail(notification: PresentationNotification | null): string {
+  if (!notification) return "sem notificação aberta";
+  if (notification.status !== "ISSUED") return "devida, ainda não emitida";
+  const date = formatInstantDate(notification.issuedAt);
+  const issued = date === "—" ? "emitida, data não informada" : `emitida em ${date}`;
+  return notification.channel ? `${issued} · ${CHANNEL_LABELS[notification.channel]}` : issued;
+}
 
 export const REPAIR_TERM_TYPE = "REPAIR_PRESENTATION_TERM";
 export const EVENT_LABELS: Record<PresentationEventKind, string> = {
@@ -155,12 +166,23 @@ export function adaptPresentationHistory(response: unknown): readonly Presentati
   const events: PresentationEvent[] = [];
   for (const row of records(data.versions)) {
     const kind = VERSION_KINDS[String(row.kind)];
-    if (kind) events.push({ kind, at: text(row.recordedAt), reason: text(row.reason), dueAt: text(asRecord(row.snapshot)?.dueAt), version: typeof row.version === "number" ? row.version : null, proofId: null });
+    const authorName = text(row.authorName);
+    if (kind) events.push({
+      kind,
+      at: text(row.recordedAt),
+      reason: text(row.reason),
+      dueAt: text(asRecord(row.snapshot)?.dueAt),
+      version: typeof row.version === "number" ? row.version : null,
+      proofId: null,
+      ...(authorName ? { authorName } : {}),
+      ...(kind === "IMPORTED" ? { originLabel: "importado do sistema antigo" } : {}),
+    });
   }
   for (const row of records(data.acts)) {
     const kind = oneOf(row.kind, ACT_KINDS);
     const originLabel = text(row.originLabel);
-    if (kind) events.push({ kind, at: text(row.occurredAt), reason: text(row.reason), dueAt: null, version: null, proofId: text(row.proofId), ...(originLabel ? { originLabel } : {}) });
+    const authorName = text(row.authorName);
+    if (kind) events.push({ kind, at: text(row.occurredAt), reason: text(row.reason), dueAt: null, version: null, proofId: text(row.proofId), ...(originLabel ? { originLabel } : {}), ...(authorName ? { authorName } : {}) });
   }
   return events.sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
 }
@@ -187,15 +209,41 @@ export function adaptRepairTerm(value: unknown): RepairTerm | null {
   const own = source?.kind === "REPAIR_PRESENTATION";
   return {
     documentId, issuedAt, dueAt, presentedAt: text(payload?.presentedAt),
+    ...adaptRepairTermPrintSnapshot(payload?.printSnapshot),
     presentationId: own ? text(source.id) : null,
     presentationVersion: own && typeof source.version === "number" ? source.version : null,
   };
 }
 
-// Só vale o termo que saiu desta obrigação, na versão atual (a correção de prazo muda a versão). A baixa não muda a
-// versão, por isso o termo de antes dela também não serve. Termo antigo, sem origem, nunca é desta.
+function adaptRepairTermPrintSnapshot(value: unknown): Pick<RepairTerm, "printSnapshot"> {
+  const snapshot = asRecord(value);
+  if (!snapshot || !asRecord(snapshot.vehicle)) return {};
+  const issuer = asRecord(snapshot.issuer);
+  const address = asRecord(issuer?.address);
+  const displayName = text(issuer?.displayName);
+  return {
+    printSnapshot: {
+      vehicle: vehicleOf(snapshot.vehicle),
+      issuer: displayName ? {
+        displayName, cnpj: text(issuer?.cnpj), phone: text(issuer?.phone),
+        address: {
+          postalCode: text(address?.postalCode), street: text(address?.street), number: text(address?.number),
+          district: text(address?.district), city: text(address?.city), state: text(address?.state),
+        },
+      } : null,
+      originLabel: text(snapshot.originLabel),
+    },
+  };
+}
+
+export function termBelongsToPresentation(term: RepairTerm, item: PresentationItem): boolean {
+  return term.presentationId === item.id && term.presentationVersion !== null;
+}
+
+// Ao escolher o termo mais atualizado, preferir o que já retrata a situação da baixa.
 export function termMatches(term: RepairTerm, item: PresentationItem): boolean {
-  return term.presentationId === item.id && term.presentationVersion === item.version
+  return termBelongsToPresentation(term, item)
+    && term.presentationVersion === item.version
     && (term.presentedAt === null) === (item.presentedAt === null);
 }
 

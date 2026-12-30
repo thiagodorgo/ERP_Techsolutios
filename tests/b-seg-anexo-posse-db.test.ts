@@ -93,7 +93,7 @@ test("T-ANX-DB-01 papel sem bypass: custódia e ofício de outro pátio ou organ
       assert.deepEqual(await call(method, a.outsideLetter), absent);
       assert.deepEqual(await call(method, b.attachment), absent);
     }
-    const remaining = await admin.attachment.count({ where: { id: { in: [a.attachment, a.outsideLetter, b.attachment] }, deleted_at: null } });
+    const remaining = await admin.attachment.count({ where: { id: { in: [a.attachment, a.outsideLetter, b.attachment] }, deleted_at: null, purge_requested_at: null } });
     assert.equal(remaining, 3);
 
     // ── A2 corte 1 · CA-09/CA-10/CA-11/CA-13 — o anexo segue o pátio do dono da ficha ──────────────────────
@@ -117,7 +117,7 @@ test("T-ANX-DB-01 papel sem bypass: custódia e ofício de outro pátio ou organ
       return form;
     };
     const activeCount = async (entityId: string) =>
-      (await admin.$queryRawUnsafe<Array<{ n: number }>>("SELECT count(*)::int AS n FROM attachments WHERE entity_id = $1::uuid AND deleted_at IS NULL", entityId))[0]!.n;
+      (await admin.$queryRawUnsafe<Array<{ n: number }>>("SELECT count(*)::int AS n FROM attachments WHERE entity_id = $1::uuid AND deleted_at IS NULL AND purge_requested_at IS NULL", entityId))[0]!.n;
     const grantTo = async (tenantId: string, userId: string, keys: readonly string[]) => {
       for (const key of keys) {
         const permission = await ensurePermission(admin, key);
@@ -148,7 +148,7 @@ test("T-ANX-DB-01 papel sem bypass: custódia e ofício de outro pátio ou organ
       const absentDelete = await callAs(d.token, "DELETE", `/attachments/${randomUUID()}`);
       assert.equal(absentDelete.status, 404);
       assert.deepEqual(await callAs(d.token, "DELETE", `/attachments/${d.outsideLetter}`), absentDelete);
-      assert.equal(await admin.attachment.count({ where: { id: d.outsideLetter, deleted_at: null } }), 1, "a linha do ofício de outro pátio segue intacta");
+      assert.equal(await admin.attachment.count({ where: { id: d.outsideLetter, deleted_at: null, purge_requested_at: null } }), 1, "a linha do ofício de outro pátio segue intacta");
       // No próprio pátio nada muda: lista, anexa, baixa o anexado e segue no gate do pendente.
       const listIn = await callAs(d.token, "GET", listPath(letterIn));
       assert.equal(listIn.status, 200);
@@ -226,7 +226,7 @@ test("T-ANX-DB-01 papel sem bypass: custódia e ofício de outro pátio ou organ
       const absentDelete = await callAs(pessoas.tokenRestrito, "DELETE", `/attachments/${randomUUID()}`);
       assert.equal(absentDelete.status, 404);
       assert.deepEqual(await callAs(pessoas.tokenRestrito, "DELETE", `/attachments/${pessoas.fileFora}`), absentDelete);
-      assert.equal(await admin.attachment.count({ where: { id: pessoas.fileFora, deleted_at: null } }), 1, "a linha da pessoa invisível segue intacta");
+      assert.equal(await admin.attachment.count({ where: { id: pessoas.fileFora, deleted_at: null, purge_requested_at: null } }), 1, "a linha da pessoa invisível segue intacta");
       // No alcance: a lista responde e o download do pendente prova a posse pelo gate (409, não 404).
       assert.equal((await callAs(pessoas.tokenRestrito, "GET", listPath(pessoas.alvoDentro.id))).status, 200);
       assert.equal((await callAs(pessoas.tokenRestrito, "GET", `/attachments/${pessoas.fileDentro}/download`)).status, 409);
@@ -244,7 +244,7 @@ test("T-ANX-DB-01 papel sem bypass: custódia e ofício de outro pátio ou organ
       assert.equal(await activeCount(pessoas.alvoAmplo.id), 1, "nada gravado no 403");
       const excluirAmplo = await callAs(pessoas.tokenRestrito, "DELETE", `/attachments/${pessoas.fileAmplo}`);
       assert.deepEqual([excluirAmplo.status, reasonOf(excluirAmplo)], [403, "target_not_manageable"]);
-      assert.equal(await admin.attachment.count({ where: { id: pessoas.fileAmplo, deleted_at: null } }), 1, "a linha segue intacta no 403");
+      assert.equal(await admin.attachment.count({ where: { id: pessoas.fileAmplo, deleted_at: null, purge_requested_at: null } }), 1, "a linha segue intacta no 403");
       // A própria pessoa restrita lê a si mesma, mas quem grava é quem gere: 403, nada gravado.
       const gravarSelf = await callAs(pessoas.tokenRestrito, "POST", "/attachments", uploadOf("user_term_identity", pessoas.restrito.id, "signature"));
       assert.deepEqual([gravarSelf.status, reasonOf(gravarSelf)], [403, "target_not_manageable"]);

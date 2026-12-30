@@ -45,7 +45,19 @@ const BASE = "/impound-processes/proc-1/manual-fiscal-documents";
 const KEY = "3526121234567800019955001000001234100000123" + "4";
 const WHY = "Nota emitida no site da prefeitura antes do sistema.";
 
-type Note = { id: string; documentType: string; documentNumber: string; issueDate: string; documentUrl: string | null; status: string; voidedAt: string | null; createdAt: string };
+type Note = {
+  id: string;
+  documentType: string;
+  documentNumber: string;
+  issueDate: string;
+  documentUrl: string | null;
+  status: string;
+  voidedAt: string | null;
+  createdAt: string;
+  justification?: string;
+  notes?: string;
+  voidReason?: string;
+};
 type StoredFile = { id: string; fileName: string; sizeBytes: number; status: string };
 type Call = { readonly method: string; readonly path: string; readonly body: Record<string, unknown> };
 let notes: Note[] = [];
@@ -155,6 +167,28 @@ async function fillValid() {
   await fill("chave", KEY.replace(/(.{4})/g, "$1 "));
   await fill("justificativa", WHY);
 }
+
+test("P-NOTA-A-MAO-DETALHE: abre a justificativa, a observação e o motivo da anulação da nota", async () => {
+  reset([
+    note("nota-anulada", {
+      status: "VOIDED", voidedAt: "2026-12-22T12:00:00.000Z", justification: WHY,
+      notes: "Conferida com o documento da prefeitura.", voidReason: "Lançamento em duplicidade.",
+    }),
+    note("nota-ativa", { documentNumber: "1235" }),
+  ]);
+  const { container, unmount } = await mount(READ);
+  try {
+    assert.doesNotMatch(text(container), /Lançamento em duplicidade/);
+    await press(row(container, "nota-anulada"));
+    assert.match(text(container), /Justificativa do lançamento.*Nota emitida no site da prefeitura/);
+    assert.match(text(container), /Observação.*Conferida com o documento da prefeitura/);
+    assert.match(text(container), /Motivo da anulação.*Lançamento em duplicidade/);
+    await press(row(container, "nota-ativa"));
+    assert.doesNotMatch(text(container), /Conferida com o documento da prefeitura|Lançamento em duplicidade/);
+  } finally {
+    await unmount();
+  }
+});
 
 test("lança com chave de acesso: o corpo é o do contrato, a nota aparece identificada como lançada à mão e sem valor", async () => {
   reset();

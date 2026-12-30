@@ -1,6 +1,8 @@
 import { Router, type Request, type Response } from "express";
 
-import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
+import { createCoreSaasService } from "../core-saas/core-saas-runtime.js";
+import { checkEnabledModule } from "../navigation/module-gate.middleware.js";
+import { createPersistentRbacContextMiddleware, type PersistentAuthorizationResolver } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
 import { requireAnyPermission, requirePermission, requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import type { Permission } from "../core-saas/permissions/catalog.js";
@@ -20,7 +22,22 @@ import type { MonthlyAuthorityServiceResolver } from "./monthly-authority.servic
 
 export const REPORT_PERMISSIONS = { read: "reports:read", money: "reports:money:read", export: "reports:export" } as const satisfies Record<string, Permission>;
 
-export function createReportRouter(resolveService?: ReportServiceResolver, resolveProcessService?: ProcessReportServiceResolver, resolveEdictService?: NotificationEdictServiceResolver, resolveBillingService?: BillingReportServiceResolver, resolveMonthlyService?: MonthlyAuthorityServiceResolver): Router {
+type ReportRouterOptions = {
+  readonly resolveAuthorization?: PersistentAuthorizationResolver;
+  readonly resolveCoreSaasService?: typeof createCoreSaasService;
+};
+
+export function createReportRouter(
+  resolveService?: ReportServiceResolver,
+  resolveProcessService?: ProcessReportServiceResolver,
+  resolveEdictService?: NotificationEdictServiceResolver,
+  resolveBillingService?: BillingReportServiceResolver,
+  resolveMonthlyService?: MonthlyAuthorityServiceResolver,
+  {
+    resolveAuthorization,
+    resolveCoreSaasService = createCoreSaasService,
+  }: ReportRouterOptions = {},
+): Router {
   const router = Router();
   const controller = new ProcessReportController(resolveProcessService);
   const reportController = new ReportController(resolveService);
@@ -29,7 +46,7 @@ export function createReportRouter(resolveService?: ReportServiceResolver, resol
   const billingController = new BillingReportController(resolveBillingService);
   const monthlyController = new MonthlyAuthorityController(resolveMonthlyService);
   router.use(tenantContextMiddleware);
-  router.use(createPersistentRbacContextMiddleware());
+  router.use(createPersistentRbacContextMiddleware({ resolveAuthorization }));
   router.get("/reports/monthly-authority-information", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => {
     monthlyResponseHeaders(response);
     sendJson(response, { data: await monthlyController.list(request) });
@@ -52,7 +69,16 @@ export function createReportRouter(resolveService?: ReportServiceResolver, resol
   }));
   router.get("/reports/billing/exports/:exportJobId", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), requirePermission(REPORT_PERMISSIONS.export), handleAsyncRoute(async (request, response) => sendExport(response, await billingController.getExport(request))));
   // B-LEG-M10-05 (05f) — quem lê as remoções pela chave do sistema antigo recebe só os filtros delas (o serviço recorta).
-  router.get("/reports/scopes", requireAnyPermission([REPORT_PERMISSIONS.read, "reports:yard_removals"]), handleAsyncRoute(async (request, response) => sendJson(response, await reportController.listScopes(request))));
+  router.get(
+    "/reports/scopes",
+    requireAnyPermission([REPORT_PERMISSIONS.read, "reports:yard_removals"]),
+    handleAsyncRoute(async (request, response) => {
+      const actor = requireTenantContext(request);
+      if (!actor.permissions.includes(REPORT_PERMISSIONS.read)
+        && !await checkEnabledModule(await resolveCoreSaasService(), actor.tenantId, ["patios"], response)) return;
+      sendJson(response, await reportController.listScopes(request));
+    }),
+  );
   router.get("/reports/cash-flow-projection", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => sendJson(response, await reportController.cashFlowProjection(request))));
   // B-LEG-M04-06 (06a, corte dos itens) — detalhe paginado que explica a série: as DUAS chaves da série.
   router.get("/reports/cash-flow-projection/items", requirePermission(REPORT_PERMISSIONS.read), requirePermission(REPORT_PERMISSIONS.money), handleAsyncRoute(async (request, response) => sendJson(response, await reportController.cashFlowProjectionItems(request))));

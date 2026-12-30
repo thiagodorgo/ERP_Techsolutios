@@ -686,7 +686,7 @@ function parseSummaryByStatus(raw: Record<string, unknown> | undefined): Dashboa
   };
 }
 
-function parseCriticalOrder(input: unknown): DashboardCriticalOrder | null {
+export function parseCriticalOrder(input: unknown): DashboardCriticalOrder | null {
   const record = asRecord(input);
   if (!record) return null;
   const id = summaryString(record, ["id"]);

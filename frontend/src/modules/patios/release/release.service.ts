@@ -49,8 +49,9 @@ export class ReleaseActionError extends Error {
     readonly status: number,
     readonly reason: string | null,
     readonly conflict?: ApiErrorReleaseConflict,
+    discountLimitMessage?: string,
   ) {
-    super(releaseErrorMessage(reason, status));
+    super(discountLimitMessage ?? releaseErrorMessage(reason, status));
     this.name = "ReleaseActionError";
   }
 }
@@ -96,7 +97,10 @@ function releasePath(processId: string, suffix = ""): string {
 
 // Traduz o ApiError do cliente HTTP no erro tipado da fatia (preserva o reason discriminador do backend).
 function rethrow(error: unknown): never {
-  if (error instanceof ApiError) throw new ReleaseActionError(error.status, error.reason ?? null, error.releaseConflict);
+  if (error instanceof ApiError) {
+    const discountLimitMessage = error.reason === "charge_discount_exceeds_net" ? error.safeMessage : undefined;
+    throw new ReleaseActionError(error.status, error.reason ?? null, error.releaseConflict, discountLimitMessage);
+  }
   throw error;
 }
 

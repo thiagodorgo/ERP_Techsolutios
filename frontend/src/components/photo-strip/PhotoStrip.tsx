@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 
 import { Modal } from "../ui";
-import { VehiclePositionEmpty } from "../vehicle-drawing";
+import { VehiclePositionEmpty, type VehicleDrawingSide } from "../vehicle-drawing";
 
 // D-FOTOS-DESLIZANTES — o ÚNICO componente para "várias fotos": uma fileira de altura fixa que anda com o dedo, o mouse
 // ou o teclado; setas nas pontas, escondidas no começo e no fim; legenda em cada foto; contagem e quantas faltam; clique
@@ -17,6 +17,9 @@ export type PhotoStripItem = {
   readonly emptyStatus?: string;
   /** Etapa da foto (ex.: "Antes", "Depois"): a fileira separa os grupos; os itens vêm já ordenados por grupo. */
   readonly group?: string;
+  readonly side?: VehicleDrawingSide | null;
+  readonly dialogCaption?: string;
+  readonly originNote?: string;
 };
 
 const STEP = 224;
@@ -143,7 +146,7 @@ export function PhotoStrip({ items, label, title }: { readonly items: readonly P
                     <img src={item.src} alt="" draggable={false} onLoad={measure} />
                   </button>
                 ) : item.src === null ? (
-                  <VehiclePositionEmpty side={null} label={item.caption} status={item.emptyStatus ?? "Falta"} showLabel={false} size="fill" />
+                  <VehiclePositionEmpty side={item.side ?? null} label={item.caption} status={item.emptyStatus ?? "Falta"} showLabel={false} size="fill" />
                 ) : (
                   <span className="ui-photo-strip__loading" role="status">Carregando…</span>
                 )}
@@ -159,10 +162,11 @@ export function PhotoStrip({ items, label, title }: { readonly items: readonly P
           </button>
         ) : null}
       </div>
-      <Modal title={open?.caption ?? ""} open={open !== null} onClose={() => setOpenId(null)} size="lg">
+      <Modal title={open?.dialogCaption ?? open?.caption ?? ""} open={open !== null} onClose={() => setOpenId(null)} size="lg">
         {open ? (
           <div className="ui-photo-strip__large">
             <img src={open.src ?? undefined} alt={open.caption} />
+            {open.originNote ? <p className="pat-ab-detail-note">{open.originNote}</p> : null}
             <div className="ui-photo-strip__nav">
               <button type="button" className="pat-btn" disabled={openIndex === 0} onClick={() => go(-1)}>Anterior</button>
               <span>{`Foto ${openIndex + 1} de ${photos.length}`}</span>

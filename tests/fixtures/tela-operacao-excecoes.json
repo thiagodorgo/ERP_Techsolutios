@@ -2,6 +2,90 @@
   "regra": "Exceção individual de par exige motivo comprovado (decisão do dono ou desenho registrado no produto, com arquivo:linha). Exceção não usada falha o teste; motivo em branco falha o teste.",
   "excecoes": [
     {
+      "screenId": "patios.processDetail",
+      "method": "GET",
+      "routeTemplate": "/api/v1/suppliers",
+      "sourceFile": "frontend/src/modules/patios/processes/removal-parties.tsx",
+      "reason": "ProcessoDossiePage.tsx:164 hidrata nomes no dossiê; removal-parties.tsx:81 só consulta com suppliers:read. A rota devolve cadastro e preserva seu próprio recorte."
+    },
+    {
+      "screenId": "patios.processDetail",
+      "method": "GET",
+      "routeTemplate": "/api/v1/tow-drivers",
+      "sourceFile": "frontend/src/modules/patios/processes/removal-parties.tsx",
+      "reason": "ProcessoDossiePage.tsx:164 hidrata nomes no dossiê; removal-parties.tsx:82 só consulta com suppliers:read e tow_drivers:read. As opções usam os nomes e o vínculo de pátio."
+    },
+    {
+      "screenId": "patios.processes",
+      "method": "GET",
+      "routeTemplate": "/api/v1/suppliers",
+      "sourceFile": "frontend/src/modules/patios/processes/removal-parties.tsx",
+      "reason": "ProcessosPage.tsx:241 alimenta os filtros e os formulários da lista de Processos; removal-parties.tsx:81 só consulta com suppliers:read. A rota devolve cadastro e preserva seu próprio recorte."
+    },
+    {
+      "screenId": "patios.processes",
+      "method": "GET",
+      "routeTemplate": "/api/v1/tow-drivers",
+      "sourceFile": "frontend/src/modules/patios/processes/removal-parties.tsx",
+      "reason": "ProcessosPage.tsx:241 alimenta os filtros e os formulários da lista de Processos; removal-parties.tsx:82 só consulta com suppliers:read e tow_drivers:read. As opções usam os nomes e o vínculo de pátio."
+    },
+    {
+      "screenId": "reports.processMovements",
+      "method": "GET",
+      "routeTemplate": "/api/v1/suppliers",
+      "sourceFile": "frontend/src/modules/patios/processes/removal-parties.tsx",
+      "reason": "ProcessMovementsPage.tsx:69 usa o seletor quando abre os filtros ou restaura os IDs; removal-parties.tsx:81 só consulta com suppliers:read. A rota devolve cadastro e preserva seu próprio recorte."
+    },
+    {
+      "screenId": "reports.processMovements",
+      "method": "GET",
+      "routeTemplate": "/api/v1/tow-drivers",
+      "sourceFile": "frontend/src/modules/patios/processes/removal-parties.tsx",
+      "reason": "ProcessMovementsPage.tsx:69 usa o seletor quando abre os filtros ou restaura os IDs; removal-parties.tsx:82 só consulta com suppliers:read e tow_drivers:read. As opções usam os nomes e o vínculo de pátio."
+    },
+    {
+      "screenId": "patios.processDetail",
+      "method": "GET",
+      "routeTemplate": "/api/v1/authority-credentials",
+      "sourceFile": "frontend/src/modules/registry/authority-credentials/authority-credentials.service.ts",
+      "reason": "O coletor alcança os modais compartilhados de edição; EditarProcessoModal.tsx:70 pede credenciais apenas a quem tem a ação de gestão em removal-parties.tsx:54–65."
+    },
+    {
+      "screenId": "patios.processes",
+      "method": "GET",
+      "routeTemplate": "/api/v1/authority-credentials",
+      "sourceFile": "frontend/src/modules/registry/authority-credentials/authority-credentials.service.ts",
+      "reason": "NovoProcessoModal.tsx:95 e EditarProcessoModal.tsx:70 selecionam a credencial da remoção; a consulta continua sob a gestão do cadastro, sem ligar as operações de credencial à tela de processos."
+    },
+    {
+      "screenId": "reports.processMovements",
+      "method": "GET",
+      "routeTemplate": "/api/v1/authority-credentials",
+      "sourceFile": "frontend/src/modules/registry/authority-credentials/authority-credentials.service.ts",
+      "reason": "O coletor segue o hook compartilhado de seleção. ProcessMovementsPage.tsx:69 não pede credenciais: o argumento credentials assume false em removal-parties.tsx:63."
+    },
+    {
+      "screenId": "tenant.legacyRollback",
+      "method": "GET",
+      "routeTemplate": "/api/v1/approvals/pending",
+      "sourceFile": "frontend/src/modules/work-orders/approval.service.ts",
+      "reason": "Contador de aprovações do shell, montado por AppShell.tsx:68–80 apenas com work_orders:read. Não é uma operação da volta."
+    },
+    {
+      "screenId": "tenant.legacyRollback",
+      "method": "GET",
+      "routeTemplate": "/api/v1/group-panel/scope",
+      "sourceFile": "frontend/src/modules/group-panel/group-panel.service.ts",
+      "reason": "AppShell.tsx:40–50 consulta o alcance do Painel do grupo para o menu, sob financial_entries:read. A resposta é o alcance, sem valores da volta."
+    },
+    {
+      "screenId": "tenant.legacyRollback",
+      "method": "GET",
+      "routeTemplate": "/api/v1/notifications/unread-count",
+      "sourceFile": "frontend/src/modules/notifications/notification.adapter.ts",
+      "reason": "Sino do shell em AppShell.tsx:55–79, só com notifications:read e organização ativa. Retorna a contagem da sessão."
+    },
+    {
       "screenId": "finance.dashboard",
       "method": "GET",
       "routeTemplate": "/api/v1/branches",
@@ -434,76 +518,6 @@
       "routeTemplate": "/api/v1/financial-entries/:financialEntryId/reconcile",
       "sourceFile": "frontend/src/modules/finance/entries/financial-entries.service.ts",
       "reason": "Escrita de dinheiro. O painel não deve habilitar a conciliação para quem tem a tela de conciliação negada (decisão 29/12 07:24; P-FINANCEIRO-CONCILIA-TELA)."
-    },
-    {
-      "screenId": "finance.cheques",
-      "method": "GET",
-      "routeTemplate": "/api/v1/financial-accounts/:financialAccountId",
-      "sourceFile": "frontend/src/modules/finance/accounts/financial-accounts.service.ts",
-      "reason": "Leitura protegida pela permissão da rota; cadastrar a tela mudaria a negação medida por T-TOP-01/02/04; decisão do orquestrador 29/12 07:30. frontend/src/modules/finance/accounts/financial-accounts.service.ts:31."
-    },
-    {
-      "screenId": "finance.dashboard",
-      "method": "GET",
-      "routeTemplate": "/api/v1/financial-accounts/:financialAccountId",
-      "sourceFile": "frontend/src/modules/finance/accounts/financial-accounts.service.ts",
-      "reason": "Leitura protegida pela permissão da rota; cadastrar a tela mudaria a negação medida por T-TOP-01/02/04; decisão do orquestrador 29/12 07:30. frontend/src/modules/finance/accounts/financial-accounts.service.ts:31."
-    },
-    {
-      "screenId": "finance.dashboard",
-      "method": "GET",
-      "routeTemplate": "/api/v1/financial-accounts/:financialAccountId/statement",
-      "sourceFile": "frontend/src/modules/finance/accounts/account-statement.service.ts",
-      "reason": "Leitura protegida pela permissão da rota; cadastrar a tela mudaria a negação medida por T-TOP-01/02/04; decisão do orquestrador 29/12 07:30. frontend/src/modules/finance/accounts/account-statement.service.ts:73."
-    },
-    {
-      "screenId": "finance.dashboard",
-      "method": "GET",
-      "routeTemplate": "/api/v1/financial-entries/reconciliation-policy",
-      "sourceFile": "frontend/src/modules/finance/entries/financial-entries.service.ts",
-      "reason": "Leitura protegida pela permissão da rota; cadastrar a tela mudaria a negação medida por T-TOP-01/02/04; decisão do orquestrador 29/12 07:30. frontend/src/modules/finance/entries/financial-entries.service.ts:120."
-    },
-    {
-      "screenId": "finance.dashboard",
-      "method": "GET",
-      "routeTemplate": "/api/v1/legacy-archive/summary",
-      "sourceFile": "frontend/src/modules/finance/financial-archive/financial-archive.service.ts",
-      "reason": "Leitura protegida pela permissão da rota; cadastrar a tela mudaria a negação medida por T-TOP-01/02/04; decisão do orquestrador 29/12 07:30. frontend/src/modules/finance/financial-archive/financial-archive.service.ts:17."
-    },
-    {
-      "screenId": "reports.financialTitles",
-      "method": "GET",
-      "routeTemplate": "/api/v1/cost-centers",
-      "sourceFile": "frontend/src/modules/registry/financial-classifications/financial-classifications.service.ts",
-      "reason": "Leitura protegida pela permissão da rota; cadastrar a tela mudaria a negação medida por T-TOP-01/02/04; decisão do orquestrador 29/12 07:30. frontend/src/modules/registry/financial-classifications/financial-classifications.service.ts:39."
-    },
-    {
-      "screenId": "reports.financialTitles",
-      "method": "GET",
-      "routeTemplate": "/api/v1/financial-accounts",
-      "sourceFile": "frontend/src/modules/finance/accounts/financial-accounts.service.ts",
-      "reason": "Leitura protegida pela permissão da rota; cadastrar a tela mudaria a negação medida por T-TOP-01/02/04; decisão do orquestrador 29/12 07:30. frontend/src/modules/finance/accounts/financial-accounts.service.ts:22."
-    },
-    {
-      "screenId": "tenant.legacyArchive",
-      "method": "GET",
-      "routeTemplate": "/api/v1/legacy-archive/summary",
-      "sourceFile": "frontend/src/modules/legacy-archive/legacy-archive.service.ts",
-      "reason": "Leitura protegida pela permissão da rota; cadastrar a tela mudaria a negação medida por T-TOP-01/02/04; decisão do orquestrador 29/12 07:30. frontend/src/modules/legacy-archive/legacy-archive.service.ts:86."
-    },
-    {
-      "screenId": "tenant.legacyArchiveAccessLog",
-      "method": "GET",
-      "routeTemplate": "/api/v1/legacy-archive/summary",
-      "sourceFile": "frontend/src/modules/legacy-archive/legacy-archive.service.ts",
-      "reason": "Leitura protegida pela permissão da rota; cadastrar a tela mudaria a negação medida por T-TOP-01/02/04; decisão do orquestrador 29/12 07:30. frontend/src/modules/legacy-archive/legacy-archive.service.ts:86."
-    },
-    {
-      "screenId": "tenant.legacyArchiveMedia",
-      "method": "GET",
-      "routeTemplate": "/api/v1/legacy-archive/summary",
-      "sourceFile": "frontend/src/modules/legacy-archive/legacy-archive.service.ts",
-      "reason": "Leitura protegida pela permissão da rota; cadastrar a tela mudaria a negação medida por T-TOP-01/02/04; decisão do orquestrador 29/12 07:30. frontend/src/modules/legacy-archive/legacy-archive.service.ts:86."
     },
     {
       "screenId": "operations.checklists",

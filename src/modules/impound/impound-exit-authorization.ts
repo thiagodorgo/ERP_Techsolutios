@@ -1,5 +1,5 @@
 import type { CustodyDocumentType } from "../attachments/attachment.types.js";
-import { isRemovalExitAdjustment } from "../charging/charge.repository.js";
+import { summarizeOpenCharges } from "../charging/charge.repository.js";
 import type { ProcessCharge, ReleaseChargeState } from "../charging/charge.types.js";
 import { centsToMoney } from "../charging/charge.validators.js";
 import { parseApproval } from "../release/release-approval.js";
@@ -237,12 +237,11 @@ export type ExitDebt = {
 };
 
 /** A conta de quitado da liberação: nenhuma cobrança exigível em aberto e ao menos uma lançada. O valor é o do extrato. */
-export function summarizeExitDebt(lines: readonly ProcessCharge[], dueCents: number, legacyPaidInFull: boolean): ExitDebt {
-  const exigible = lines.filter((line) => line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line));
-  const openCount = exigible.filter((line) => line.settledAt === undefined).length;
+export function summarizeExitDebt(lines: readonly ProcessCharge[], legacyPaidInFull: boolean): ExitDebt {
+  const { dueCents, openCount, exigibleCount } = summarizeOpenCharges(lines);
   return {
     isSettled: openCount === 0,
-    nothingPosted: exigible.length === 0 && !legacyPaidInFull,
+    nothingPosted: exigibleCount === 0 && !legacyPaidInFull,
     openAmount: centsToMoney(dueCents),
     openCount,
   };

@@ -98,7 +98,7 @@ async function abrir(scene: Scene = {}) {
       calls.push({ path: pathname, method, body: init.body });
       const reply = answer(pathname, method);
       if (reply.status === 201 || (reply.status === undefined && method === "POST" && pathname === BASE)) sent.push(reply.data);
-      return new Response(JSON.stringify({ data: reply.data, error: reply.error }), { status: reply.status ?? 200 });
+      return new Response(JSON.stringify({ data: reply.data, error: reply.error, ...(pathname === BASE && method === "GET" ? { uploadAvailability: "allowed" } : {}) }), { status: reply.status ?? 200 });
     },
   };
   const run = (code: string, load: (name: string) => unknown) => {
@@ -196,8 +196,7 @@ test("fotos: a recusa mostra o motivo na posição, e reenviar o mesmo arquivo u
   assert.equal(tela.rows()[1]!.querySelector(".badge")!.textContent, "Recusada");
   assert.match(tela.openDetail().visible, /Formato não aceito/);
   assert.doesNotMatch(tela.root.visible, /technical/);
-  tela.choose("PHOTO_02", same);
-  await tela.press("Enviar foto");
+  await tela.press("Reenviar foto");
   assert.match(tela.openDetail().visible, /grande demais/);
 });
 
@@ -210,8 +209,7 @@ test("fotos: o mesmo arquivo reenviado na mesma tela não muda o número do envi
   const send = tela.button("Enviar foto")!;
   send.click();
   await settle();
-  tela.choose("PHOTO_02", same);
-  await tela.press("Enviar foto");
+  await tela.press("Reenviar foto");
   const ids = tela.uploads().map((form) => form.get("clientActionId"));
   assert.equal(ids.length, 2);
   assert.equal(ids[0], ids[1]);

@@ -6,7 +6,7 @@ process.env.CORE_SAAS_PERSISTENCE = "memory";
 process.env.LOG_LEVEL = "silent";
 
 import { getMemoryAttachmentRepositoryForTests } from "../src/modules/attachments/attachment.service.js";
-import { createDefaultChargeService, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
+import { createChargeServiceWithResolver, createDefaultChargeService, getMemoryChargeRepositoryForTests, resetChargeRuntimeForTests } from "../src/modules/charging/charge.service.js";
 import { CLOSED_DESTINATIONS, leavesOwing, parseExitAuthorization, sameNumber } from "../src/modules/impound/impound-exit-authorization.js";
 import { ImpoundExitService } from "../src/modules/impound/impound.exit.service.js";
 import { judicialMandado } from "./helpers/exit-authorization.js";
@@ -117,6 +117,24 @@ test("saida em memoria: destino por documento, quitado e devendo", async () => {
   assert.equal(await said(exit(w, bare, { ...(await authorizedExit(w.actor, bare)), document_kind: "RELEASE_DOCUMENT" })), "409 exit_no_charges_posted");
 });
 
+test("T-G01: diária gratuita conta como lançada e permite saída com documento de liberação", async () => {
+  const w = world();
+  const { tenantId } = w.actor;
+  const now = new Date();
+  const profileId = randomUUID();
+  const processId = vehicle(w, { enteredAt: new Date(now.getTime() - 25 * 3600_000), profileId });
+  w.ledger.setProfileForTests(tenantId, profileId, {
+    scope: "PUBLIC_AGREEMENT", model: "ROLLING_24H", cap: "SIX_MONTHS", dailyServiceCatalogId: randomUUID(),
+  });
+  const service = createChargeServiceWithResolver(async () => ({ id: randomUUID(), unitPrice: 0, currency: "BRL" }) as never);
+  assert.deepEqual(await service.accrueProcess(tenantId, processId, now), { examined: true, accrued: 1, errors: 0 });
+  assert.equal(await due(w, processId), 0);
+  assert.equal((await service.getReleaseChargeState(tenantId, processId, now))?.debtsSettled, true);
+  assert.equal(await said(exit(w, processId, {
+    ...(await authorizedExit(w.actor, processId)), document_kind: "RELEASE_DOCUMENT", confirmed_debt_amount: "0.00",
+  })), "saiu");
+});
+
 test("saida em memoria: quem, qual documento, duas pessoas e boletim da apreensao", async () => {
   const operator = world(["impound:read", "impound:transition", "release:process"]);
   const his = vehicle(operator);
@@ -135,7 +153,7 @@ test("saida em memoria: quem, qual documento, duas pessoas e boletim da apreensa
   getMemoryReleaseRepositoryForTests().setLegacyBilledPeriodForTests(w.actor.tenantId, mine, { legacyMapped: false, checkedBy: [w.actor.userId] });
   assert.equal(await said(exit(w, mine, report)), "409 release_second_person_required");
   assert.equal(await said(exit(w, mine, { ...report, same_person_reason: "Só eu no plantão" })), "saiu");
-  await assert.rejects(getMemoryAttachmentRepositoryForTests().deleteAttachment(w.actor.tenantId, report.document_id), (error: unknown) =>
+  await assert.rejects(getMemoryAttachmentRepositoryForTests().requestPurge(w.actor.tenantId, report.document_id), (error: unknown) =>
     (error as { reason?: string }).reason === "attachment_supports_release");
 });
 

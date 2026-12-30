@@ -20,6 +20,7 @@ export function toChecklistRunSummaryListDto(runs: readonly ChecklistRunSummary[
       templateName: run.templateName ?? null,
       templateVersion: run.templateVersion,
       role: run.role ?? null,
+      ...(run.collectionInstruments ? { collectionInstruments: run.collectionInstruments } : {}),
       // d15colsrv (F3) — a justificativa da exceção de coleta/entrega pela web viaja no dossiê por VERSÃO.
       // Sem o carimbo do servidor, a chave é `null` (vistoria feita no local ou vistoria legada sem exceção);
       // os três viajam juntos por CHECK/trigger no banco (ou os três, ou nenhum).

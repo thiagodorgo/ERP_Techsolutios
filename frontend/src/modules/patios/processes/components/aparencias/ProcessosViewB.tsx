@@ -65,21 +65,18 @@ export function ProcessosViewB(props: ProcessosViewProps) {
   const dashboard = usePatiosDashboardSummary();
   const occupancy = dashboard.summary?.occupancy ?? [];
 
-  const indicator = (item: (typeof LIST_INDICATORS)[number]) => (
-    <IndicatorCard
-      key={item.key}
-      focusKey={item.key}
-      label={PROCESS_INDICATOR_LABELS[item.key]}
-      hint={item.hint}
-      icon={item.icon}
-      tone={item.tone}
-      tag={item.tag}
-      value={counts[item.key]}
-      filters={specs[item.key]}
-      focus={focus}
-      onFocus={onFocus}
-    />
-  );
+  const indicatorProps = (item: (typeof LIST_INDICATORS)[number]) => ({
+    focusKey: item.key,
+    label: PROCESS_INDICATOR_LABELS[item.key],
+    hint: item.hint,
+    icon: item.icon,
+    tone: item.tone,
+    tag: item.tag,
+    value: counts[item.key],
+    filters: specs[item.key],
+    focus,
+    onFocus,
+  });
 
   return (
     <div data-aparencia="B" className="processos-operacionais">
@@ -90,7 +87,7 @@ export function ProcessosViewB(props: ProcessosViewProps) {
       {props.filters}
       <div className={kpiRowClass(4)} aria-live="polite">
         {props.leadIndicator}
-        {LIST_INDICATORS.filter((item) => item.key !== "judicial" && item.key !== "over30").map(indicator)}
+        {LIST_INDICATORS.filter((item) => item.key !== "judicial" && item.key !== "over30").map((item) => <IndicatorCard key={item.key} {...indicatorProps(item)} />)}
       </div>
       <p style={{ margin: "-4px 0 12px", fontSize: 12, color: "var(--text-secondary)" }}>
         Tendência em relação ao período anterior: <strong>{NO_PERIOD_DATA}</strong>
@@ -180,7 +177,7 @@ export function ProcessosViewB(props: ProcessosViewProps) {
           />
         </section>
         <div className={kpiRowClass(5)} aria-live="polite">
-          {LIST_INDICATORS.filter((item) => item.key === "judicial" || item.key === "over30").map(indicator)}
+          {LIST_INDICATORS.filter((item) => item.key === "judicial" || item.key === "over30").map((item) => <IndicatorCard key={item.key} {...indicatorProps(item)} />)}
           <IndicatorCard focusKey="auction" label={PROCESS_INDICATOR_LABELS.auction} hint="prazo de leilão alcançado" icon={Landmark} tone="violet" value={counts.auction} filters={specs.auction} focus={focus} onFocus={onFocus} />
           {props.extraIndicator}
           <KpiStatCard

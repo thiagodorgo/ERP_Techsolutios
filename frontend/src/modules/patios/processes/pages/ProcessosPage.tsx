@@ -8,11 +8,7 @@ import {
   ColumnSelector,
   DenseListPagination,
   PAGE_SIZE_OPTIONS,
-  columnPrefsStorageKey,
-  readColumnPrefs,
-  resolveVisibleColumns,
   toggleColumn,
-  writeScreenColumns,
 } from "../../../../components/dense-list";
 import type { DenseColumn, DenseListSort } from "../../../../components/dense-list";
 import { usePaletteSource } from "../../../../components/command-palette/sources";
@@ -24,6 +20,7 @@ import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { QrLabelPrintAction } from "../qr-label/QrLabelPrintAction";
 import { useTenantContext } from "../../../../providers/TenantProvider";
+import { useAccountColumns } from "../../../account/useAccountColumns";
 import { useNavigationMenu } from "../../../navigation/useNavigationMenu";
 import { NfseRowNotes } from "../../../finance/fiscal-documents/components/NfsePrintAction";
 import { FISCAL_INDICATOR_LABEL, fiscalIndicatorOf, useFiscalProcessSummaries } from "../../../finance/fiscal-documents/useFiscalProcessSummaries";
@@ -245,7 +242,7 @@ export function ProcessosPage() {
     if (result.source === "fallback") throw new Error(result.fallbackReason);
     return result.items.map((process) => ({
       id: process.id,
-      label: [getVehicleLabel(process), process.vehicleModel].filter(Boolean).join(" · "),
+      label: [getVehicleLabel(process), process.vehicleBrand, process.vehicleModel].filter(Boolean).join(" · "),
       open: () => navigate(`/patios/processos/${encodeURIComponent(process.id)}`, { state: { lista: listQuery ? `?${listQuery}` : "" } }),
     }));
   }, [context, filters, listQuery, navigate]);
@@ -299,24 +296,11 @@ export function ProcessosPage() {
   const yardNameById = useMemo(() => new Map(yards.map((yard) => [yard.id, yard.name])), [yards]);
   const vehicleTypeNameById = useMemo(() => new Map(vehicleTypes.map((item) => [item.id, item.name])), [vehicleTypes]);
 
-  // Colunas visíveis lembradas por USUÁRIO (chave por organização + usuário, no molde da aparência pessoal).
-  const columnPrefsKey = columnPrefsStorageKey(activeContext?.tenantId, session?.user?.id);
   const narrow = useNarrowScreen("(max-width: 980px)");
-  const defaultColumns = narrow ? COMPACT_PROCESS_COLUMNS : PROCESS_DEFAULT_COLUMNS;
-  const [visibleColumns, setVisibleColumns] = useState<readonly string[]>(() =>
-    resolveVisibleColumns(readColumnPrefs(columnPrefsKey), PROCESS_LIST_SCREEN_KEY, PROCESS_COLUMN_OPTIONS, defaultColumns),
-  );
-  useEffect(() => {
-    setVisibleColumns(resolveVisibleColumns(readColumnPrefs(columnPrefsKey), PROCESS_LIST_SCREEN_KEY, PROCESS_COLUMN_OPTIONS, defaultColumns));
-  }, [columnPrefsKey, defaultColumns]);
-  const chooseColumns = useCallback(
-    (next: readonly string[]) => {
-      const resolved = resolveVisibleColumns({ [PROCESS_LIST_SCREEN_KEY]: next }, PROCESS_LIST_SCREEN_KEY, PROCESS_COLUMN_OPTIONS, PROCESS_DEFAULT_COLUMNS);
-      setVisibleColumns(resolved);
-      writeScreenColumns(columnPrefsKey, PROCESS_LIST_SCREEN_KEY, resolved);
-    },
-    [columnPrefsKey],
-  );
+  const { visibleColumns, chooseColumns, saveError: columnSaveError } = useAccountColumns({
+    context, userId: session?.user?.id, screen: PROCESS_LIST_SCREEN_KEY, options: PROCESS_COLUMN_OPTIONS,
+    defaults: narrow ? COMPACT_PROCESS_COLUMNS : PROCESS_DEFAULT_COLUMNS,
+  });
 
   const fiscalColumnOn = canReadFiscal && visibleColumns.includes("fiscal");
   const pageProcessIds = useMemo(() => items.map((process) => process.id), [items]);
@@ -528,13 +512,16 @@ export function ProcessosPage() {
       <ColumnSelector
         options={columnOptions}
         visible={visibleColumns}
-        onToggle={(columnKey) => chooseColumns(toggleColumn(visibleColumns, columnOptions, columnKey))}
+        saveError={columnSaveError}
+        onToggle={(columnKey) => chooseColumns(toggleColumn(visibleColumns, PROCESS_COLUMN_OPTIONS, columnKey))}
         presets={[
           { label: "Visão principal", columns: PROCESS_DEFAULT_COLUMNS },
           { label: "Visão alternativa", columns: PROCESS_ALTERNATE_COLUMNS },
           { label: "Visão compacta", columns: COMPACT_PROCESS_COLUMNS },
         ]}
-        onPreset={chooseColumns}
+        onPreset={(preset) => chooseColumns(canReadFiscal ? preset : [
+          ...preset, ...visibleColumns.filter((key) => key === "fiscal" || key === "fiscalAmount"),
+        ])}
       />
       {canAccessProcessReport(permissions, "movements") ? (
         <Link className="pat-btn" to={`/relatorios/entradas-saidas${listQuery ? `?${listQuery}` : ""}`} title="Abre Entradas e saídas com o pátio, o setor, a UOP, o tipo, o prestador, o guincheiro, a situação e o período desta lista. Sem período, mostra os últimos 30 dias.">
@@ -710,7 +697,7 @@ export function ProcessosPage() {
         setFocus((current) => current?.key === "financed" ? null : { key: "financed", label: "Financiados", filters: financedSpecs.financed });
       }}
     />;
-  const personGapPanel = <Card title="Pessoas na lista" action={<Button type="button" size="sm" variant="ghost" onClick={() => { setPersonGap(null); void saveProcessFiltersPreference(context, null).catch(() => setPersonPreferenceError("Não foi possível limpar sua preferência.")); }}>Começar do zero</Button>}><div className="pat-kpi-row" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
+  const personGapPanel = <Card title="Pessoas na lista"><div className="pat-kpi-row" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
     <KpiStatCard icon={UserRoundX} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-warning)" value={formatCount(personGapCounts.missingOwner)} label="Sem proprietário" hint="clique para filtrar" pressed={personGap === "missing_owner"} onClick={() => setPersonGap((current) => current === "missing_owner" ? null : "missing_owner")} />
     <KpiStatCard icon={UserRoundX} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-warning)" value={formatCount(personGapCounts.ownerWithoutAddress)} label="Proprietário sem endereço" hint="clique para filtrar" pressed={personGap === "owner_missing_address"} onClick={() => setPersonGap((current) => current === "owner_missing_address" ? null : "owner_missing_address")} />
   </div></Card>;
@@ -810,9 +797,14 @@ export function ProcessosPage() {
           onClose={() => setModalOpen(false)}
           onCreated={(created, warnings) => {
             setModalOpen(false);
-            setCreateWarnings(warnings);
-            if (created) navigate(createdProcessPhotoTarget(created.id), { state: backState });
-            else void reload();
+            if (created) {
+              navigate(createdProcessPhotoTarget(created.id), {
+                state: { ...backState, creationNotice: { processId: created.id, warnings } },
+              });
+            } else {
+              setCreateWarnings(warnings);
+              void reload();
+            }
           }}
         />
       ) : null}

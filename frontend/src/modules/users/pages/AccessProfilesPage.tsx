@@ -1,5 +1,6 @@
-import { CheckCircle2, Download, HelpCircle, Key, Layers, Search, Shield, Tag, Users } from "lucide-react";
+import { CheckCircle2, Download, HelpCircle, Key, Layers, Shield, Tag, Users } from "lucide-react";
 import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { DenseExpandableRow } from "../../../components/dense-list/DenseExpandableRow";
 import { KpiStatCard, PageHeader, StatusPill } from "../../../components/patterns";
@@ -20,12 +21,13 @@ import type {
 } from "../access-profiles.types";
 import { hasOrganizationView } from "../users.adapter";
 import { UsersFilterChips } from "../components/UsersAccessPanels";
-import { useAccessProfiles } from "../useAccessProfiles";
+import { enrichRole, useAccessProfiles } from "../useAccessProfiles";
+import type { LegacyProfileUsage, RoleUsage } from "../users.types";
 
 // B-LEG-M11-06b — Perfis de acesso (/controle/usuarios/perfis), só leitura sobre GET /roles. Parte da tela-modelo
 // de lista (WorkOrdersPage) e do padrão de blocos clicáveis (D-PADRAO-BLOCOS-CLICAVEIS): KpiStatCard que filtra com
 // aria-pressed e chip removível, linha de uma altura que abre o detalhe embaixo (DenseExpandableRow), abas
-// .pat-os-tab, busca e Exportar no cabeçalho, estados §7 com StatePanel e StaleDataBanner. Nenhuma chave técnica de
+// .pat-os-tab, busca no menu lateral, Exportar no cabeçalho e estados §7 com StatePanel e StaleDataBanner. Nenhuma chave técnica de
 // permissão chega à tela: o que não tem nome em português vira contagem por área (§3; Q29 = A).
 
 export const TAB_LABELS: Record<ProfilesTab, string> = {
@@ -58,6 +60,10 @@ const VIEW_LABELS: readonly (readonly [ProfilesView, string])[] = [
 
 const FILTER_LABEL: Record<Exclude<ProfileFilter, "todos">, string> = {
   amplo: "Dão acesso amplo",
+  "em-uso": "Perfis em uso",
+  "sem-ninguem": "Perfis sem ninguém",
+  ajustes: "Com ajuste individual",
+  "legado-sem-par": "Do sistema antigo sem par",
 };
 
 // Nome em português de cada ação que a tela mostra. Só chaves que EXISTEM no catálogo do servidor (o teste da tela
@@ -223,6 +229,9 @@ export function filterProfiles(
   return roles.filter((role) => {
     if (!KIND_TAB[tab].includes(role.kind)) return false;
     if (filter === "amplo" && !isBroadAccess(role)) return false;
+    if (filter === "em-uso" && (role.userCount ?? 0) === 0) return false;
+    if (filter === "sem-ninguem" && role.userCount !== 0) return false;
+    if (filter === "ajustes" && (role.adjustedUserCount ?? 0) === 0) return false;
     if (!q) return true;
     return (
       role.label.toLowerCase().includes(q) ||
@@ -367,14 +376,16 @@ export function ProfileList({
       />
     );
   }
+  const showUserCounts = roles.some(({ userCount }) => userCount !== undefined);
   return (
-    <table className="pat-ab-table" aria-label="Perfis de acesso">
+    <table className="pat-ab-table access-profiles-table" aria-label="Perfis de acesso">
       <thead>
         <tr>
-          <th style={{ width: "38%" }}>Perfil</th>
-          <th style={{ width: "20%" }}>Tipo</th>
-          <th style={{ width: "16%" }} className="dense-col-right">Ações</th>
-          <th style={{ width: "18%" }} className="dense-col-right">Telas do menu</th>
+          <th style={{ width: showUserCounts ? "30%" : "38%" }}>Perfil</th>
+          <th style={{ width: showUserCounts ? "18%" : "20%" }}>Tipo</th>
+          <th style={{ width: showUserCounts ? "12%" : "16%" }} className="dense-col-right">Ações</th>
+          <th style={{ width: showUserCounts ? "16%" : "18%" }} className="dense-col-right">Telas do menu</th>
+          {showUserCounts ? <th style={{ width: "15%" }} className="dense-col-right">Usuários por perfil</th> : null}
           <th style={{ width: 40 }} aria-label="Abrir" />
         </tr>
       </thead>
@@ -384,7 +395,7 @@ export function ProfileList({
             key={role.role}
             rowKey={role.role}
             expanded={expandedId === role.role}
-            colSpan={5}
+            colSpan={showUserCounts ? 6 : 5}
             onToggle={() => onToggle(role.role)}
             cells={[
               {
@@ -392,12 +403,12 @@ export function ProfileList({
                 title: role.label,
                 content: (
                   <>
-                    <strong style={{ color: "var(--text-strong)" }}>{role.label}</strong>
+                    <span style={{ color: "var(--text-strong)" }}>{role.label}</span>
                     {isBroadAccess(role) ? (
-                      <>
+                      <span className="access-profiles-table__badge">
                         {" "}
                         <StatusPill sm label="acesso amplo" bg="var(--tela-perigo-fundo)" fg="var(--tela-perigo)" />
-                      </>
+                      </span>
                     ) : null}
                   </>
                 ),
@@ -405,6 +416,7 @@ export function ProfileList({
               { key: "tipo", content: KIND_LABEL[role.kind] },
               { key: "acoes", className: "dense-col-right dense-col-tabular", content: actionCount(role) },
               { key: "telas", className: "dense-col-right dense-col-tabular", content: screenCount(role) },
+              ...(showUserCounts ? [{ key: "usuarios", className: "dense-col-right dense-col-tabular", content: role.userCount ?? "—" }] : []),
             ]}
             detail={<ProfileDetail role={role} />}
           />
@@ -555,7 +567,13 @@ export type AccessProfilesViewState =
   | { readonly kind: "loading" }
   | { readonly kind: "forbidden" }
   | { readonly kind: "error" }
-  | { readonly kind: "data"; readonly roles: readonly EnrichedRole[]; readonly stale: boolean; readonly lastUpdatedAt: string | null };
+  | {
+    readonly kind: "data";
+    readonly roles: readonly EnrichedRole[];
+    readonly stale: boolean;
+    readonly lastUpdatedAt: string | null;
+    readonly usage?: RoleUsage;
+  };
 
 export type AccessProfilesViewModel = {
   readonly state: AccessProfilesViewState;
@@ -578,23 +596,34 @@ const SUBTITLE =
 
 function HeaderActions({ model, disabled }: { readonly model: AccessProfilesViewModel; readonly disabled: boolean }) {
   return (
-    <>
-      <div className="pat-header-search">
-        <Search size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
-        <input
-          type="search"
-          value={model.search}
-          onChange={(event) => model.onSearch(event.target.value)}
-          placeholder="Buscar perfil, ação ou área…"
-          aria-label="Buscar perfil, ação ou área"
-          disabled={disabled}
-        />
-      </div>
-      <button type="button" className="pat-btn" onClick={model.onExport} disabled={disabled} title="Exportar a matriz em planilha">
-        <Download size={15} aria-hidden="true" />
-        Exportar
-      </button>
-    </>
+    <button type="button" className="pat-btn" onClick={model.onExport} disabled={disabled} title="Exportar a matriz em planilha">
+      <Download size={15} aria-hidden="true" />
+      Exportar
+    </button>
+  );
+}
+
+function LegacyProfiles({ items, onlyUnmatched }: { readonly items: readonly LegacyProfileUsage[]; readonly onlyUnmatched: boolean }) {
+  const visible = onlyUnmatched ? items.filter(({ status }) => status === "unmatched") : items;
+  if (visible.length === 0) {
+    return <StatePanel tone="empty" title="Nenhum perfil antigo neste filtro" detail="Escolha outro filtro para ver mais perfis." />;
+  }
+  return (
+    <table className="pat-ab-table" aria-label="Perfis do sistema antigo">
+      <thead>
+        <tr><th>Perfil antigo</th><th>Correspondência atual</th><th className="dense-col-right">Contas</th></tr>
+      </thead>
+      <tbody>
+        {visible.map(({ label, roles, status, accounts }) => (
+          <tr key={JSON.stringify([label, roles, status])} className="pat-ab-row pat-ab-row--static">
+            <td>{label === "Perfil não informado" ? label : `Perfil antigo ${label}`}</td>
+            <td>{status === "mapped" ? roles.map((role) => enrichRole(role, []).label).join(", ")
+              : status === "unmatched" ? "Sem correspondência" : "Em análise"}</td>
+            <td className="dense-col-right dense-col-tabular">{accounts}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -644,12 +673,19 @@ export function AccessProfilesView({ model }: { readonly model: AccessProfilesVi
   }
 
   const roles = visibleProfiles(state.roles);
+  const showUserCounts = roles.every(({ userCount }) => userCount !== undefined);
   const broad = roles.filter(isBroadAccess).length;
-  const rows = filterProfiles(roles, { tab: model.tab, filter: model.filter, search: model.search });
+  const { adjustedUsers, legacyProfiles } = state.usage ?? {};
+  const unmatchedAccounts = legacyProfiles?.reduce((total, row) => row.status === "unmatched" ? total + row.accounts : total, 0);
+  const missingCount = !showUserCounts && (model.filter === "em-uso" || model.filter === "sem-ninguem");
+  const missingAdjustments = model.filter === "ajustes" && adjustedUsers === undefined;
+  const missingLegacy = model.filter === "legado-sem-par" && legacyProfiles === undefined;
+  const activeFilter = missingCount || missingAdjustments || missingLegacy ? "todos" : model.filter;
+  const rows = filterProfiles(roles, { tab: model.tab, filter: activeFilter, search: model.search });
   const screens = principalScreenCount(roles);
   const twoFinance = roles.some((role) => role.role === "finance") && roles.some((role) => role.role === "legacy_finance");
   const chips =
-    model.filter === "todos" ? [] : [{ id: model.filter, label: FILTER_LABEL[model.filter], onClear: () => model.onFilter("todos") }];
+    activeFilter === "todos" ? [] : [{ id: activeFilter, label: FILTER_LABEL[activeFilter], onClear: () => model.onFilter("todos") }];
 
   return (
     <>
@@ -685,8 +721,26 @@ export function AccessProfilesView({ model }: { readonly model: AccessProfilesVi
               pressed={model.filter === "amplo"}
               ariaLabel={`Dão acesso amplo — ${broad} perfis. Filtrar a lista`}
             />
-            <KpiStatCard icon={Key} iconColor="var(--tela-violeta)" iconBg="var(--tela-violeta-fundo)" value="—" label="Com ajuste individual" hint="leitura ainda indisponível" />
-            <KpiStatCard icon={Layers} iconColor="var(--tela-aviso)" iconBg="var(--tela-aviso-fundo)" value="—" label="Do sistema antigo sem par" hint="leitura ainda indisponível" />
+            <KpiStatCard
+              icon={Key} iconColor="var(--tela-violeta)" iconBg="var(--tela-violeta-fundo)"
+              value={adjustedUsers ?? "—"} label="Com ajuste individual"
+              hint={adjustedUsers === undefined ? "leitura ainda indisponível" : "pessoas com ajustes ativos"}
+              onClick={adjustedUsers === undefined ? undefined : () => {
+                model.onView("painel");
+                model.onFilter(toggleFilter(model.filter, "ajustes"));
+              }}
+              pressed={model.filter === "ajustes"}
+            />
+            <KpiStatCard
+              icon={Layers} iconColor="var(--tela-aviso)" iconBg="var(--tela-aviso-fundo)"
+              value={unmatchedAccounts ?? "—"} label="Do sistema antigo sem par"
+              hint={unmatchedAccounts === undefined ? "leitura ainda indisponível" : "contas com perfil sem correspondência"}
+              onClick={unmatchedAccounts === undefined ? undefined : () => {
+                model.onView("antigo");
+                model.onFilter(toggleFilter(model.filter, "legado-sem-par"));
+              }}
+              pressed={model.filter === "legado-sem-par"}
+            />
           </div>
 
           {twoFinance ? (
@@ -704,6 +758,21 @@ export function AccessProfilesView({ model }: { readonly model: AccessProfilesVi
                 </button>
               ))}
             </div>
+            {model.view === "painel" && showUserCounts ? (
+              <div role="group" aria-label="Uso dos perfis" style={{ display: "flex", gap: "var(--space-8)", flexWrap: "wrap" }}>
+                {(["em-uso", "sem-ninguem"] as const).map((filter) => (
+                  <button
+                    key={filter}
+                    type="button"
+                    className="pat-btn"
+                    onClick={() => model.onFilter(toggleFilter(model.filter, filter))}
+                    aria-pressed={model.filter === filter}
+                  >
+                    {FILTER_LABEL[filter]} {roles.filter(({ userCount }) => filter === "em-uso" ? (userCount ?? 0) > 0 : userCount === 0).length}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             {model.view === "painel" ? (
               <Select label="Tipo de perfil" value={model.tab} onChange={(event) => model.onTab(event.target.value as ProfilesTab)}>
                 {(Object.keys(TAB_LABELS) as ProfilesTab[]).map((key) => (
@@ -730,6 +799,11 @@ export function AccessProfilesView({ model }: { readonly model: AccessProfilesVi
             <MatrixView roles={roles} />
           ) : model.view === "comparar" ? (
             <CompareView roles={roles} />
+          ) : legacyProfiles ? (
+            <>
+              <UsersFilterChips chips={model.filter === "legado-sem-par" ? chips : []} />
+              <LegacyProfiles items={legacyProfiles} onlyUnmatched={model.filter === "legado-sem-par"} />
+            </>
           ) : (
             <StatePanel
               tone="empty"
@@ -753,7 +827,15 @@ export function AccessProfilesPage() {
   const [tab, setTab] = useState<ProfilesTab>("todos");
   const [filter, setFilter] = useState<ProfileFilter>("todos");
   const [view, setView] = useState<ProfilesView>("painel");
-  const [search, setSearch] = useState("");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const search = searchParams.get("q") ?? "";
+
+  function changeSearch(value: string) {
+    const next = new URLSearchParams(searchParams);
+    if (value.trim()) next.set("q", value);
+    else next.delete("q");
+    setSearchParams(next, { replace: true });
+  }
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const state: AccessProfilesViewState = !canSeeRoles || data.forbidden
@@ -762,7 +844,7 @@ export function AccessProfilesPage() {
       ? { kind: "loading" }
       : data.source === "fallback"
         ? { kind: "error" }
-        : { kind: "data", roles: data.roles, stale, lastUpdatedAt };
+        : { kind: "data", roles: data.roles, usage: data.usage, stale, lastUpdatedAt };
 
   return (
     <AccessProfilesView
@@ -775,8 +857,11 @@ export function AccessProfilesPage() {
         expandedId,
         onTab: setTab,
         onFilter: setFilter,
-        onView: setView,
-        onSearch: setSearch,
+        onView: (next) => {
+          setView(next);
+          if (next !== "antigo" && filter === "legado-sem-par") setFilter("todos");
+        },
+        onSearch: changeSearch,
         onToggle: (role) => setExpandedId((current) => (current === role ? null : role)),
         onRetry: () => void refresh(state.kind === "data"),
         onExport: () => exportCsv(state.kind === "data" ? visibleProfiles(state.roles) : []),

@@ -144,6 +144,7 @@ export class PresentationService {
       presentationId: parsedPresentationId,
       presentedAt: parseActDate(body.occurredAt),
       actorId,
+      expectedVersion: parseExpectedVersion(body.expected_version),
       ...evidence,
     });
   }
@@ -167,10 +168,7 @@ export class PresentationService {
     if (reason.length < 5 || reason.length > 500) {
       throw new PresentationError(400, "PRESENTATION_INVALID", "invalid_correction_reason", "reason must contain between 5 and 500 characters.");
     }
-    const expectedVersion = Object.hasOwn(body, "patch") ? body.expectedVersion : body.expected_version;
-    if (typeof expectedVersion !== "number" || !Number.isInteger(expectedVersion) || expectedVersion < 1) {
-      throw new PresentationError(400, "PRESENTATION_INVALID", "invalid_expected_version", "expected_version must be a positive integer.");
-    }
+    const expectedVersion = parseExpectedVersion(Object.hasOwn(body, "patch") ? body.expectedVersion : body.expected_version);
     await this.assertProcessAccess(actor, parsedProcessId);
     return this.repository.correct({
       tenantId: actor.tenantId,
@@ -212,6 +210,7 @@ export class PresentationService {
       ...evidence,
       occurredAt: parseActDate(body.occurredAt),
       actorId,
+      expectedVersion: parseExpectedVersion(body.expected_version),
     });
   }
 
@@ -466,4 +465,11 @@ function parseOverdue(value: unknown): boolean | undefined {
     "invalid_overdue",
     "overdue must be true or false.",
   );
+}
+
+function parseExpectedVersion(raw: unknown): number {
+  if (typeof raw !== "number" || !Number.isSafeInteger(raw) || raw < 1) {
+    throw new PresentationError(400, "PRESENTATION_INVALID", "invalid_expected_version", "expected_version must be a positive integer.");
+  }
+  return raw;
 }

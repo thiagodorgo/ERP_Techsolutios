@@ -205,6 +205,7 @@ export function EditorImpactPanel({
   component,
   frozen,
   canInactivate,
+  showFieldTexts = true,
   onInactivate,
   onChangeLabel,
   onChangeHelp,
@@ -214,6 +215,7 @@ export function EditorImpactPanel({
   readonly component: ChecklistEditorComponent | null;
   readonly frozen: boolean;
   readonly canInactivate: boolean;
+  readonly showFieldTexts?: boolean;
   readonly onInactivate: () => void;
   readonly onChangeLabel: (label: string) => void;
   readonly onChangeHelp: (help: string) => void;
@@ -267,37 +269,41 @@ export function EditorImpactPanel({
           </div>
         ) : null}
 
-        <div className="ckb-ed-insp-section">Textos do campo selecionado</div>
-        {component ? (
+        {showFieldTexts ? (
           <>
-            <div className="ckb-ed-group">
-              <label className="ckb-ed-label" htmlFor="ckb-impact-label">
-                Pergunta exibida ao técnico
-              </label>
-              <input
-                id="ckb-impact-label"
-                className="ckb-ed-input"
-                value={component.label}
-                readOnly={frozen}
-                onChange={(event) => onChangeLabel(event.target.value)}
-              />
-            </div>
-            <div className="ckb-ed-group">
-              <label className="ckb-ed-label" htmlFor="ckb-impact-help">
-                Texto de ajuda <span className="ckb-ed-label-soft">(opcional)</span>
-              </label>
-              <textarea
-                id="ckb-impact-help"
-                className="ckb-ed-textarea"
-                value={componentHelpText(component)}
-                readOnly={frozen}
-                onChange={(event) => onChangeHelp(event.target.value)}
-              />
-            </div>
+            <div className="ckb-ed-insp-section">Textos do campo selecionado</div>
+            {component ? (
+              <>
+                <div className="ckb-ed-group">
+                  <label className="ckb-ed-label" htmlFor="ckb-impact-label">
+                    Pergunta exibida ao técnico
+                  </label>
+                  <input
+                    id="ckb-impact-label"
+                    className="ckb-ed-input"
+                    value={component.label}
+                    readOnly={frozen}
+                    onChange={(event) => onChangeLabel(event.target.value)}
+                  />
+                </div>
+                <div className="ckb-ed-group">
+                  <label className="ckb-ed-label" htmlFor="ckb-impact-help">
+                    Texto de ajuda <span className="ckb-ed-label-soft">(opcional)</span>
+                  </label>
+                  <textarea
+                    id="ckb-impact-help"
+                    className="ckb-ed-textarea"
+                    value={componentHelpText(component)}
+                    readOnly={frozen}
+                    onChange={(event) => onChangeHelp(event.target.value)}
+                  />
+                </div>
+              </>
+            ) : (
+              <p className="ckb-ed-insp-hint">Clique em um campo do formulário para mudar a pergunta e o texto de ajuda.</p>
+            )}
           </>
-        ) : (
-          <p className="ckb-ed-insp-hint">Clique em um campo do formulário para mudar a pergunta e o texto de ajuda.</p>
-        )}
+        ) : null}
       </div>
     </section>
   );
@@ -329,13 +335,7 @@ export function EditorConflictCompare({
         </div>
       </div>
       <div className="ckb-ed-insp-body">
-        <div className="c22-cmp">
-          <div className="h">Salvo</div>
-          <div className="h">Seu (não salvo)</div>
-          {differences.map((row) => (
-            <ConflictCells key={row.label} row={row} />
-          ))}
-        </div>
+        <EditorConflictDifferenceGrid differences={differences} />
         <p className="ckb-ed-insp-hint">
           {`${differencesPhrase(differences.length)}. Recarregar traz a versão mais recente e descarta as suas alterações não salvas; sobrescrever mantém as suas e substitui as dela.`}
         </p>
@@ -351,6 +351,18 @@ export function EditorConflictCompare({
         </div>
       </div>
     </section>
+  );
+}
+
+export function EditorConflictDifferenceGrid({ differences }: { readonly differences: readonly ChecklistDraftDifference[] }) {
+  return (
+    <div className="c22-cmp">
+      <div className="h">Salvo</div>
+      <div className="h">Seu (não salvo)</div>
+      {differences.map((row) => (
+        <ConflictCells key={row.label} row={row} />
+      ))}
+    </div>
   );
 }
 

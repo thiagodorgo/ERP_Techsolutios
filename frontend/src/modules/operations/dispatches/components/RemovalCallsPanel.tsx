@@ -21,8 +21,7 @@ import type { AcceptedRemovalsState } from "../useAcceptedRemovals";
 type Technician = { readonly userId: string; readonly label: string };
 type Technicians = { readonly status: "loading" | "ready" | "error"; readonly items: readonly Technician[] };
 
-const ellipsis = { display: "block", overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" } as const;
-const cell = (value: string | null, fallback = "—") => <span style={ellipsis} title={value ?? undefined}>{value || fallback}</span>;
+const cell = (value: string | null, fallback = "—") => <span className="despacho-cartao__texto" title={value ?? undefined}>{value || fallback}</span>;
 const joined = (parts: ReadonlyArray<string | null>) => parts.filter(Boolean).join(" · ") || null;
 
 const COLUMNS: readonly DenseColumn<RemovalItem>[] = [

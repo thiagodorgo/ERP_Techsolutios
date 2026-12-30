@@ -116,7 +116,7 @@ test("a memoria recusa o mesmo que o banco", async () => {
   assert.equal((await service.get(actor, processId)).approvalUndo, undefined);
 
   // O documento da história não se apaga, e serve de novo.
-  assert.deepEqual(await refusal(() => getMemoryAttachmentRepositoryForTests().deleteAttachment(tenantId, documentId)), [409, "attachment_supports_release"]);
+  assert.deepEqual(await refusal(() => getMemoryAttachmentRepositoryForTests().requestPurge(tenantId, documentId)), [409, "attachment_supports_release"]);
   const again = await service.approve(actor, processId, { authority_reference: "OF-2", document_id: documentId });
   assert.equal(again.authorityDocumentId, documentId);
   const current = { ...body, approved_at: again.authorityApprovedAt!.toISOString(), client_action_id: randomUUID() };

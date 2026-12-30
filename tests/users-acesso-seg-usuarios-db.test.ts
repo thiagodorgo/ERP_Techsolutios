@@ -322,6 +322,15 @@ if (!connectionString) {
     return { id: user.id, email: user.email };
   }
 
+  async function seedUsablePassword(h: Harness, tenantId: string, userId: string): Promise<void> {
+    await h.admin.localAuthCredential.create({
+      data: {
+        tenant_id: tenantId, user_id: userId, email: `credencial-${userId}@example.com`,
+        password_hash: "hash-sintetico-de-teste", password_algorithm: "teste", must_change_password: false,
+      },
+    });
+  }
+
   async function activeAdminCount(h: Harness, tenantId: string): Promise<number> {
     const rows = await h.admin.$queryRaw<Array<{ admins: number }>>`
       SELECT count(DISTINCT u.id)::int AS admins
@@ -523,6 +532,7 @@ if (!connectionString) {
     assert.equal(await activeAdminCount(h, org.tenantId), 1, "nada mudou");
 
     const sleeping = await addUser(h, org, "admin-inativo-s3p2", { roleKeys: ["tenant_admin"], status: "inactive" });
+    await seedUsablePassword(h, org.tenantId, sleeping.id);
 
     await assert.rejects(
       service.updateUser({ userId: org.adminUserId, tenantId: org.tenantId, status: "inactive" }, actor),
@@ -620,6 +630,8 @@ if (!connectionString) {
     const h = await harness();
     const org = await seedOrganization(h, "s5b");
     const other = await addUser(h, org, "admin2-s5b", { roleKeys: ["tenant_admin"] });
+    // Quem fica precisa conseguir entrar: sem senha utilizável, não conta como quem administra a empresa inteira.
+    await seedUsablePassword(h, org.tenantId, org.adminUserId);
     const service = await buildService(h);
     const adminRoleId = h.globalRoleIds.get("tenant_admin")!;
     const operatorRoleId = h.globalRoleIds.get("operator")!;

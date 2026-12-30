@@ -1,4 +1,5 @@
 import { toImpoundProcessListDto } from "../impound/impound.dto.js";
+import { releaseQueueStatuses } from "../impound/impound.release-queue-selection.js";
 import { createDefaultImpoundService } from "../impound/impound.service.js";
 import { parseOptionalStatus, readOptionalBoolean } from "../impound/impound.validators.js";
 import { ExportJobStore, ImmediateExportExecutor } from "./report.export-jobs.js";
@@ -29,53 +30,43 @@ export class ReleaseQueueReport {
     }
     const format = query.format === "print" ? "print" : parseExportFormat(query.format);
     const eligible = readOptionalBoolean(query.include_eligible);
-    const statuses = ["RELEASE_IN_PROGRESS", "RELEASED_FOR_REPAIR", ...(eligible ? ["ACTIVE_CUSTODY"] : [])];
+    const statuses = releaseQueueStatuses(eligible === true);
     const status = parseOptionalStatus(query.status);
     if (status && !statuses.includes(status)) {
       throw new ReportError(400, "REPORT_INVALID_REQUEST", "invalid_release_status", "A situação não pertence à seleção de liberações.");
     }
-    const authority = typeof query.authority === "string" ? query.authority : undefined;
-    const search = typeof query.search === "string" ? query.search.trim().toLowerCase() : "";
-    const unassigned = query.yard_id === "none";
     const filters = {
-      yard_id: unassigned ? undefined : query.yard_id,
-      authority: authority || undefined,
+      release_queue: "true",
+      include_eligible: query.include_eligible,
+      status,
+      yard_id: query.yard_id,
+      authority: query.authority,
       restriction_type: query.restriction_type,
+      search: query.search,
     };
 
     const impound = await this.impound();
     const { key, list } = await impound.releaseQueueExportView(actor);
-    const pages = await Promise.all((status ? [status] : statuses).map(async (status) => ({
-      status,
-      total: (await list({ ...filters, status, limit: 1 })).total,
-    })));
-    const selectedCount = pages.reduce((total, page) => total + page.total, 0);
+    const selectedCount = (await list({ ...filters, limit: 1 })).total;
+    const personalDataRead = actor.permissions.includes("parties:read_personal");
+
     const generate = async () => {
+      const selected: ReturnType<typeof toImpoundProcessListDto>["items"][number][] = [];
+      for (let offset = 0; offset < selectedCount; offset += PAGE_LIMIT) {
+        const result = await list({ ...filters, limit: PAGE_LIMIT, offset });
+        selected.push(...toImpoundProcessListDto(result, { personalDataRead }).items);
+      }
       const report = await this.reports();
       const options = await report.listScopes(actor);
-      const yards = new Map(("yards" in options ? options.yards : []).map(({ id, label }) => [id, label]));
-      const personalDataRead = actor.permissions.includes("parties:read_personal");
-      const rows: string[][] = [];
-      for (const page of pages) {
-        for (let offset = 0; offset < page.total; offset += PAGE_LIMIT) {
-          const result = await list({ ...filters, status: page.status, limit: PAGE_LIMIT, offset });
-          for (const item of toImpoundProcessListDto(result, { personalDataRead }).items) {
-            if (unassigned && item.yardId !== null) continue;
-            if (authority !== undefined && item.originAuthority !== authority) continue;
-            const searchable = [item.vehiclePlate, item.vehicleBrand, item.vehicleModel, item.vehicleColor,
-              item.ownerDisplayName, item.removalDocumentNumber, item.originAuthority].join(" ").toLowerCase();
-            if (search && !searchable.includes(search)) continue;
-            rows.push([
-              item.vehiclePlate ?? (item.vehicleUnidentified ? "Não identificado" : "Sem placa informada"),
-              item.sealNumber ?? "", item.vehicleBrand ?? "", item.vehicleModel ?? "", item.vehicleColor ?? "",
-              item.ownerDisplayName ?? "", item.removalDocumentNumber ?? "", item.statusLabel,
-              item.enteredAt?.slice(0, 10) ?? "", item.yardId ? yards.get(item.yardId) ?? "Pátio" : "Sem pátio",
-              item.originAuthority,
-            ]);
-          }
-        }
-      }
       if ((await impound.releaseQueueExportView(actor)).key !== key) throw unavailable();
+      const yards = new Map(("yards" in options ? options.yards : []).map(({ id, label }) => [id, label]));
+      const rows = selected.map((item) => [
+        item.vehiclePlate ?? (item.vehicleUnidentified ? "Não identificado" : "Sem placa informada"),
+        item.sealNumber ?? "", item.vehicleBrand ?? "", item.vehicleModel ?? "", item.vehicleColor ?? "",
+        item.ownerDisplayName ?? "", item.removalDocumentNumber ?? "", item.statusLabel,
+        item.enteredAt?.slice(0, 10) ?? "", item.yardId ? yards.get(item.yardId) ?? "Pátio" : "Sem pátio",
+        item.originAuthority,
+      ]);
       const file = format === "print" ? buildPrint(rows) : buildTabularExport(format, HEADERS, rows, null, "liberacoes");
       await report.recordReleaseQueueExport(actor, format, file.rowCount).catch(() => { throw unavailable(); });
       return file;

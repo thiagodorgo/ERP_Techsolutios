@@ -1,5 +1,9 @@
+import { WORK_ORDER_PRIORITIES } from "../work-orders/work-order.types.js";
 import {
+  FIELD_DISPATCH_GROUP_STATUSES,
   FIELD_DISPATCH_STATUSES,
+  type FieldDispatchGroup,
+  type FieldDispatchPriority,
   type FieldDispatchStatus,
   FieldDispatchError,
 } from "./field-dispatch.types.js";
@@ -127,6 +131,22 @@ export function parseOptionalIdempotencyKey(value: unknown): string | undefined 
     "invalid_idempotency_key",
     "idempotencyKey must have 8 to 128 characters among letters, digits, '.', '_', ':' and '-'.",
   );
+}
+
+export function parseOptionalDispatchGroup(value: unknown): FieldDispatchGroup | undefined {
+  if (value === undefined || value === "") return undefined;
+  if (typeof value === "string" && (value === "urgent" || Object.hasOwn(FIELD_DISPATCH_GROUP_STATUSES, value))) {
+    return value as FieldDispatchGroup;
+  }
+  throw new FieldDispatchError(400, "FIELD_DISPATCH_FILTER_INVALID", "invalid_group", "group is invalid.");
+}
+
+export function parseOptionalDispatchPriority(value: unknown): FieldDispatchPriority | undefined {
+  if (value === undefined || value === "") return undefined;
+  if (value === "unknown" || WORK_ORDER_PRIORITIES.some((priority) => priority === value)) {
+    return value as FieldDispatchPriority;
+  }
+  throw new FieldDispatchError(400, "FIELD_DISPATCH_FILTER_INVALID", "invalid_priority", "priority is invalid.");
 }
 
 export function parseOptionalSearch(value: unknown): string | undefined {

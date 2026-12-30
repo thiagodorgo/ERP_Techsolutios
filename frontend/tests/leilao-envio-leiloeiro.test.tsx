@@ -76,12 +76,14 @@ type Call = { readonly method: string; readonly url: string; readonly body: unkn
 let calls: Call[] = [];
 let listDispatches: (eventId: string) => Response | Promise<Response>;
 let auctioneers: () => Response;
+let lotsResponse: (eventId: string, page: string | null) => Response;
 let action: (call: Call) => Response | Promise<Response>;
 
 function installFetch() {
   calls = [];
   listDispatches = () => json(200, { items: [] });
   auctioneers = () => json(200, { data: AUCTIONEERS });
+  lotsResponse = (id) => json(200, eventLots(id));
   action = () => json(202, { attempt_id: "tentativa-1", status: "queued" });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input).replace(/^.*\/api\/v1/, "");
@@ -91,7 +93,7 @@ function installFetch() {
     if (id && /\/lot-dispatches/.test(url)) return call.method === "GET" ? listDispatches(id) : action(call);
     if (url === "/letter-cadastros/auctioneers") return auctioneers();
     if (url === "/auction-events/summary") return json(200, AUCTION_SUMMARY);
-    if (id && /\/lots(\?|$)/.test(url)) return json(200, eventLots(id));
+    if (id && /\/lots(\?|$)/.test(url)) return lotsResponse(id, new URLSearchParams(url.split("?")[1]).get("page"));
     if (id) return json(200, eventDetail(id));
     if (/^\/auction-events(\?|$)/.test(url)) return json(200, { items: AUCTION_EVENTS, total: AUCTION_EVENTS.length });
     if (/^\/impound-processes\/auction-funnel/.test(url)) return json(200, AUCTION_FUNNEL);
@@ -157,6 +159,10 @@ const panel = (container: MiniDomNode) => {
 };
 const labels = (container: MiniDomNode) => elements(panel(container), (el) => el.localName === "button").map((el) => text(el).trim());
 const button = (container: MiniDomNode, label: string) => elements(panel(container), (el) => el.localName === "button" && text(el).trim() === label)[0];
+const openDispatch = async (container: MiniDomNode, id = "envio-1") => {
+  const target = elements(panel(container), (el) => el.getAttribute("data-row-key") === id)[0];
+  if (target?.getAttribute("aria-expanded") !== "true") await press(target, id);
+};
 const dialog = (container: MiniDomNode): MiniDomElement | undefined => elements(container, (el) => el.getAttribute("role") === "dialog")[0];
 const situations = (container: MiniDomNode) => elements(panel(container), (el) => el.hasAttribute("data-envio-situacao")).map((el) => el.getAttribute("data-envio-situacao"));
 const posts = () => calls.filter((call) => call.method === "POST");
@@ -236,10 +242,137 @@ test("[L8B] prévia mostra os lotes sem foto do pacote e distingue pacote antigo
   }
 });
 
+test("T-3-HISTORICO · a linha abre datas e tentativas do envio para quem pode ler", async () => {
+  await withPage(READ, async (container) => {
+    await open(container);
+    const section = panel(container);
+    const row = elements(section, (el) => el.getAttribute("data-row-key") === "envio-1")[0];
+    assert.equal(row.getAttribute("aria-expanded"), "true", "o lote vigente já abre com o histórico");
+    const { formatDateTimeBr } = await import("../src/modules/patios/auction/pages/views/leiloes.shared");
+    assert.ok(text(section).includes(`Último download${formatDateTimeBr("2026-02-20T13:08:00.000Z")}`));
+    assert.ok(text(section).includes(`Recebimento confirmado${formatDateTimeBr("2026-02-20T13:10:00.000Z")}`));
+    assert.match(text(section), /Tentativa 1 · E-mail enviado/);
+    assert.deepEqual(labels(container), []);
+    await press(row);
+    assert.equal(row.getAttribute("aria-expanded"), "false");
+    assert.doesNotMatch(text(section), /Último download|Recebimento confirmado|Tentativa 1/);
+  }, () => {
+    listDispatches = () => json(200, { items: [dispatch("CONFIRMED", {
+      downloadedAt: "2026-02-20T13:08:00.000Z",
+      confirmedAt: "2026-02-20T13:10:00.000Z",
+      attempts: [{ attemptNo: 1, status: "SENT", completedAt: "2026-02-20T13:05:00.000Z" }],
+    })] });
+  });
+});
+
+test("T-3-LISTAS · o envio e os veículos usam linhas densas que abrem propriedades", async () => {
+  await withPage(READ, async (container) => {
+    await open(container);
+    const dispatchTable = elements(panel(container), (el) => el.localName === "table")[0];
+    const vehicleSection = elements(container, (el) => el.getAttribute("aria-label") === "Veículos do leilão")[0];
+    assert.equal(dispatchTable?.getAttribute("class"), "pat-ab-table");
+    assert.ok(vehicleSection, "a lista de veículos tem nome acessível");
+    const vehicleTable = elements(vehicleSection, (el) => el.localName === "table")[0];
+    assert.equal(vehicleTable?.getAttribute("class"), "pat-ab-table");
+    const headers = (table: MiniDomElement) => elements(table, (el) => el.localName === "th").map((el) => text(el));
+    assert.deepEqual(headers(dispatchTable), ["Leiloeiro", "Veículos", "Situação", "Última mudança", ""]);
+    assert.deepEqual(headers(vehicleTable), ["Placa", "Veículo", "Classe", "Situação", ""]);
+    assert.doesNotMatch(text(vehicleSection), /10\/01\/2026/);
+    const vehicle = elements(vehicleTable, (el) => el.getAttribute("data-row-key") === "lot-1")[0];
+    await press(vehicle);
+    assert.match(text(vehicleSection), /10\/01\/2026/);
+    assert.match(text(vehicleSection), /Automóvel/);
+    assert.equal(vehicle.getAttribute("aria-expanded"), "true");
+    assert.equal(elements(vehicleTable, (el) => el.getAttribute("data-row-key") === "lot-2")[0].getAttribute("aria-expanded"), null);
+  }, () => { listDispatches = () => json(200, { items: [dispatch("READY")] }); });
+});
+
+test("T-3-VEICULOS-ERRO · a falha da lista aparece e pode ser corrigida", async () => {
+  await withPage(READ, async (container) => {
+    await open(container);
+    const section = elements(container, (el) => el.getAttribute("aria-label") === "Veículos do leilão")[0];
+    assert.match(text(section), /Não foi possível carregar os veículos/);
+    assert.doesNotMatch(text(section), /Nenhum veículo/);
+    lotsResponse = (id) => json(200, eventLots(id));
+    await press(elements(section, (el) => el.localName === "button" && text(el) === "Tentar de novo")[0]);
+    assert.match(text(section), /Fiat Uno/);
+  }, () => { lotsResponse = () => json(500, {}); });
+
+  await withPage(READ, async (container) => {
+    await open(container);
+    const section = elements(container, (el) => el.getAttribute("aria-label") === "Veículos do leilão")[0];
+    assert.match(text(section), /perfil não vê os veículos/);
+    assert.doesNotMatch(text(section), /Nenhum veículo|Tentar de novo/);
+  }, () => { lotsResponse = () => refusal(403, "permission_denied"); });
+});
+
+test("T-3-VEICULOS-CONTRATO · resposta incompleta não vira lista vazia nem parcial", async () => {
+  for (const payload of [{}, { items: [null], total: 1 }, { items: [], total: -1 }, { items: [], total: 2 }, { items: [{ id: "lot-1" }], total: 1 }]) {
+    await withPage(READ, async (container) => {
+      await open(container);
+      const section = elements(container, (el) => el.getAttribute("aria-label") === "Veículos do leilão")[0];
+      assert.match(text(section), /Não foi possível carregar os veículos/);
+      assert.doesNotMatch(text(section), /Nenhum veículo|Carregar mais/);
+      lotsResponse = (id) => json(200, eventLots(id));
+      await press(elements(section, (el) => el.localName === "button" && text(el) === "Tentar de novo")[0]);
+      assert.match(text(section), /Fiat Uno/);
+    }, () => { lotsResponse = () => json(200, payload); });
+  }
+});
+
+test("T-3-VEICULOS-PAGINA-VAZIA · total positivo exige ao menos uma linha", async () => {
+  const { adaptAuctionLotList } = await import("../src/modules/patios/auction/auction.adapter");
+  assert.throws(() => adaptAuctionLotList({ items: [], total: 2 }), /invalid_auction_lot_list/);
+});
+
+test("T-3-VEICULOS-LINHA-INCOMPLETA · ID só não forma um veículo do lote", async () => {
+  const { adaptAuctionLotList } = await import("../src/modules/patios/auction/auction.adapter");
+  assert.throws(() => adaptAuctionLotList({ items: [{ id: "lot-1" }], total: 1 }), /invalid_auction_lot_row/);
+  assert.throws(() => adaptAuctionLotList({ items: [{ id: "lot-1", status: "PLANNED" }], total: 1 }), /invalid_auction_lot_row/);
+  assert.throws(() => adaptAuctionLotList({ items: [{ id: "lot-1", process_id: "proc-10" }], total: 1 }), /invalid_auction_lot_row/);
+});
+
+test("T-3-VEICULOS-CONTROLES · total zero e linha mascarada continuam válidos", async () => {
+  const { adaptAuctionLotList } = await import("../src/modules/patios/auction/auction.adapter");
+  assert.deepEqual(adaptAuctionLotList({ items: [], total: 0 }), { items: [], total: 0 });
+  const masked = { id: "lot-2", process_id: "proc-99", status: "PLANNED", process_restricted: true, process: null };
+  const { items, total } = adaptAuctionLotList({ items: [masked], total: 1 });
+  assert.equal(total, 1);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].processRestricted, true);
+  assert.equal(items[0].plate, null);
+  assert.equal(items[0].vehicleLabel, null);
+});
+
+test("T-3-VEICULOS-CONTINUAR · página sem item novo conserva a lista e permite tentar a mesma página", async () => {
+  const [first, , last] = eventLots("evt-draft").items as unknown[];
+  for (const pageResponse of [{ items: [], total: 2 }, { items: [], total: 0 }, { items: [first], total: 2 }]) {
+    await withPage(READ, async (container) => {
+      await open(container);
+      const section = elements(container, (el) => el.getAttribute("aria-label") === "Veículos do leilão")[0];
+      assert.match(text(section), /Fiat Uno/);
+      await press(elements(section, (el) => el.localName === "button" && text(el) === "Carregar mais")[0], "Carregar mais");
+      assert.match(text(section), /Não foi possível carregar mais veículos/);
+      assert.match(text(section), /1 de 2 na lista/);
+      assert.match(text(section), /Fiat Uno/);
+
+      lotsResponse = (_id, page) => json(200, { items: page === "2" ? [last] : [first], total: 2 });
+      await press(elements(section, (el) => el.localName === "button" && text(el) === "Tentar de novo")[0], "Tentar de novo");
+      assert.deepEqual(calls.filter(({ url }) => url.includes("/lots?")).map(({ url }) => new URLSearchParams(url.split("?")[1]).get("page")), ["1", "2", "2"]);
+      assert.match(text(section), /Fiat Uno/);
+      assert.match(text(section), /Chevrolet Onix/);
+      assert.doesNotMatch(text(section), /Não foi possível carregar mais veículos|Tentar de novo|Carregar mais/);
+    }, () => {
+      lotsResponse = (_id, page) => json(200, page === "2" ? pageResponse : { items: [first], total: 2 });
+    });
+  }
+});
+
 test("[EL-01] sem permissão de enviar lotes o histórico aparece e nenhuma ação existe", async () => {
   for (const status of ["READY", "SENT", "FAILED"]) {
     await withPage(READ, async (container) => {
       await open(container);
+      await openDispatch(container);
       assert.match(text(panel(container)), /Leiloeiro Exemplo/);
       assert.deepEqual(labels(container), [], `${status}: nenhum botão sem auction:send_lot`);
     }, () => { listDispatches = () => json(200, { items: [dispatch(status)] }); });
@@ -279,6 +412,7 @@ test("[EL-03] pedido de envio aceito não vira Enviado; só a situação do serv
   await withPage(SEND, async (container) => {
     await open(container);
     assert.match(text(container), /Lote ainda não enviado ao leiloeiro/);
+    await openDispatch(container);
     await press(button(container, "Enviar ao leiloeiro"), "Enviar");
     assert.equal(posts().length, 0, "abrir a janela não envia");
     assert.match(text(dialog(container)!), /contato@leiloeiro\.example/);
@@ -303,6 +437,7 @@ test("[EL-03] pedido de envio aceito não vira Enviado; só a situação do serv
 test("[EL-04] reenvio de lote desatualizado: explica, relê e não promete o que o servidor recusa", async () => {
   await withPage(SEND, async (container) => {
     await open(container);
+    await openDispatch(container);
     await press(button(container, "Reenviar ao leiloeiro"), "Reenviar");
     assert.match(text(dialog(container)!), /links do envio anterior deixam de valer/);
     const before = reads();
@@ -321,6 +456,7 @@ test("[EL-04] reenvio de lote desatualizado: explica, relê e não promete o que
   });
   await withPage(SEND, async (container) => {
     await open(container);
+    await openDispatch(container);
     await press(button(container, "Reenviar ao leiloeiro"), "Reenviar");
     await submit(container);
     assert.match(text(panel(container)), /Monte outro lote com os veículos que restaram/);
@@ -335,6 +471,7 @@ test("T-2812-EXP · mostra Prazo vencido, permite reenviar e mantém o lote ativ
   await withPage(SEND, async (container) => {
     await open(container);
     assert.match(text(panel(container)), /Prazo vencido/);
+    await openDispatch(container);
     assert.deepEqual(labels(container), ["Reenviar ao leiloeiro"]);
     await press(button(container, "Reenviar ao leiloeiro"), "Reenviar");
     await submit(container);
@@ -357,6 +494,7 @@ test("[EL-05] cada situação oferece só o que o servidor aceita", async () => 
   for (const [name, items, expected] of cases) {
     await withPage(SEND, async (container) => {
       await open(container);
+      await openDispatch(container);
       assert.deepEqual(labels(container), expected, name);
       assert.doesNotMatch(text(panel(container)), /ARCHIVED|lot_prepare/, `${name}: sem termo do servidor`);
     }, () => { listDispatches = () => json(200, { items }); });
@@ -426,6 +564,7 @@ test("[EL-08] envio desligado no servidor e queda de rede são explicados, sem E
   for (const [answer, message] of cases) {
     await withPage(SEND, async (container) => {
       await open(container);
+      await openDispatch(container);
       await press(button(container, "Enviar ao leiloeiro"), "Enviar");
       await submit(container);
       assert.match(text(panel(container)), message);

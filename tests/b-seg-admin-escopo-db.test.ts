@@ -158,7 +158,7 @@ if (!connectionString) {
       const headers = await prepararAdministrador(h, tenantId, adminId);
       const path = `/api/v1/users/${await criarOperador(h, tenantId)}/access-scope`;
       const gravado = await requestJson(h.baseUrl, path, {
-        method: "PUT", headers, body: { scopes: [{ scope_type: "ORGANIZATION" }] },
+        method: "PUT", headers, body: { expected_scopes: [], scopes: [{ scope_type: "ORGANIZATION" }] },
       });
       assert.equal(gravado.status, 200, JSON.stringify(gravado.body));
       const lido = await requestJson(h.baseUrl, path, { headers });
@@ -193,6 +193,56 @@ if (!connectionString) {
     );
   });
 
+  test("J1-1 Prisma: leitura anterior não substitui vínculos nem perfis publicados depois", async () => {
+    const h = await harness();
+    const tenantId = await criarOrganizacao(h, "J11");
+    const { id: adminId } = await h.admin.user.findFirstOrThrow({ where: { tenant_id: tenantId } });
+    const adminHeaders = await prepararAdministrador(h, tenantId, adminId);
+    const targetId = await criarOperador(h, tenantId);
+    const path = `/api/v1/users/${targetId}`;
+    const scopePath = path + "/access-scope";
+    const request = (route: string, method = "GET", body?: Record<string, unknown>) =>
+      requestJson(h.baseUrl, route, { headers: adminHeaders, method, body });
+
+    const [branch, authority] = await Promise.all([
+      h.admin.branch.create({ data: { tenant_id: tenantId, name: "Filial de teste", code: "J11" } }),
+      h.admin.jurisdictionProfile.create({ data: { tenant_id: tenantId, name: "Órgão de teste", scope: "MUNICIPAL" } }),
+    ]);
+    const yard = await h.admin.yard.create({
+      data: { tenant_id: tenantId, branch_id: branch.id, name: "Pátio de teste", address: "Endereço de teste" },
+    });
+    const added = [
+      { scopeType: "AUTHORITY", resourceId: authority.id },
+      { scopeType: "BRANCH", resourceId: branch.id },
+      { scopeType: "YARD", resourceId: yard.id },
+    ];
+    const base = await request(scopePath);
+    assert.equal(base.status, 200, JSON.stringify(base.body));
+    const original = (base.body.data as { scopes: unknown }).scopes;
+    const first = await request(scopePath, "PUT", { scopes: added, expected_scopes: original });
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    const stale = await request(scopePath, "PUT", { scopes: [], expected_scopes: original });
+    assert.equal(stale.status, 409, JSON.stringify(stale.body));
+    assert.equal((stale.body.error as { reason: string }).reason, "user_access_scope_stale");
+    assert.equal((await request(scopePath, "PUT", { scopes: [] })).status, 428);
+    const currentScopes = (await request(scopePath)).body.data as { scopes: typeof added };
+    assert.deepEqual(new Set(currentScopes.scopes.map((scope) => JSON.stringify(scope))), new Set(added.map((scope) => JSON.stringify(scope))));
+
+    const before = await request(path);
+    assert.equal(before.status, 200, JSON.stringify(before.body));
+    const profile = before.body.data as { roles: string[]; name: string };
+    const assigned = await request(path, "PATCH", { roles: ["operator"], expected_roles: profile.roles });
+    assert.equal(assigned.status, 200, JSON.stringify(assigned.body));
+    const rejected = await request(path, "PATCH", {
+      roles: ["operator"], expected_roles: profile.roles, name: "Nome do rascunho",
+    });
+    assert.equal(rejected.status, 409, JSON.stringify(rejected.body));
+    assert.equal((rejected.body.error as { reason: string }).reason, "user_roles_stale");
+    assert.equal((await request(path, "PATCH", { roles: ["operator"] })).status, 428);
+    const currentProfile = (await request(path)).body.data as typeof profile;
+    assert.deepEqual(currentProfile.roles, ["operator"]);
+    assert.equal(currentProfile.name, profile.name);
+  });
   test("B-SEG-ADMIN-ESCOPO T-02: só o primeiro, só pelo console, também em corrida", async () => {
     const h = await harness();
     const tenantId = await criarOrganizacao(h, "T02A");

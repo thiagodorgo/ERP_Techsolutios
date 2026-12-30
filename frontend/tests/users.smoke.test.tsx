@@ -91,7 +91,7 @@ test("users page renderiza cabeçalho, KPIs reais, ação de criar e estado vazi
   const html = await renderUsers(["users.read", "users.manage", "audit.read"]);
 
   assert.match(html, /Usuários/);
-  assert.match(html, /Novo usuário/);
+  assert.doesNotMatch(html, /Novo usuário/, "aguarda os perfis atribuíveis antes de oferecer a criação");
   // B-LEG-M11-06 (V1/V6) — os 5 indicadores da opção A aprovada; "Usuários cadastrados" (conta também os inativos).
   assert.match(html, /Usuários cadastrados/);
   assert.doesNotMatch(html, /Usuários com acesso/);

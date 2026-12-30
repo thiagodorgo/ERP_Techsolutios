@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { signAccessToken } from "../src/modules/auth/index.js";
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -525,12 +526,15 @@ test("A10 · ofício anulado recusa anexar e excluir arquivo no backend; o arqui
     assert.equal(created.status, 201);
     const documentId = created.body.data.id as string;
 
+    const { tenantA, adminA } = seed;
+    const token = await signAccessToken({ user_id: adminA.id, tenant_id: tenantA.id, email: adminA.email, roles: ["tenant_admin"] });
+    const attachmentSession = { authorization: `Bearer ${token}` };
     const pdf = Buffer.from("%PDF-1.4\n% oficio sintetico\n");
-    const upload = await uploadAttachment(baseUrl, admin, "impound_received_document", documentId, "oficio.pdf", pdf, "application/pdf");
+    const upload = await uploadAttachment(baseUrl, attachmentSession, "impound_received_document", documentId, "oficio.pdf", pdf, "application/pdf");
     assert.equal(upload.status, 201, JSON.stringify(upload.body));
     const attachmentId = upload.body.data.id as string;
 
-    const downloadBefore = await fetch(`${baseUrl}/api/v1/attachments/${attachmentId}/download`, { headers: admin });
+    const downloadBefore = await fetch(`${baseUrl}/api/v1/attachments/${attachmentId}/download`, { headers: attachmentSession });
     assert.equal(downloadBefore.status, 200);
     assert.deepEqual(Buffer.from(await downloadBefore.arrayBuffer()), pdf, "download devolve os bytes originais");
 
@@ -538,15 +542,15 @@ test("A10 · ofício anulado recusa anexar e excluir arquivo no backend; o arqui
     assert.equal(voided.status, 200);
     assert.equal(voided.body.data.voided, true);
 
-    const uploadAfterVoid = await uploadAttachment(baseUrl, admin, "impound_received_document", documentId, "oficio-apos-anular.pdf", pdf, "application/pdf");
+    const uploadAfterVoid = await uploadAttachment(baseUrl, attachmentSession, "impound_received_document", documentId, "oficio-apos-anular.pdf", pdf, "application/pdf");
     assert.equal(uploadAfterVoid.status, 409, "anulado recusa anexar: " + JSON.stringify(uploadAfterVoid.body));
     assert.equal(uploadAfterVoid.body.error.reason, "entity_voided");
 
-    const deleteAfterVoid = await requestJson(baseUrl, `/api/v1/attachments/${attachmentId}`, { method: "DELETE", headers: admin });
+    const deleteAfterVoid = await requestJson(baseUrl, `/api/v1/attachments/${attachmentId}`, { method: "DELETE", headers: attachmentSession });
     assert.equal(deleteAfterVoid.status, 409, "anulado recusa excluir arquivo: " + JSON.stringify(deleteAfterVoid.body));
     assert.equal(deleteAfterVoid.body.error.reason, "entity_voided");
 
-    const downloadAfter = await fetch(`${baseUrl}/api/v1/attachments/${attachmentId}/download`, { headers: admin });
+    const downloadAfter = await fetch(`${baseUrl}/api/v1/attachments/${attachmentId}/download`, { headers: attachmentSession });
     assert.equal(downloadAfter.status, 200, "o arquivo original continua baixável");
     assert.deepEqual(Buffer.from(await downloadAfter.arrayBuffer()), pdf, "o arquivo original não foi apagado do disco");
   });

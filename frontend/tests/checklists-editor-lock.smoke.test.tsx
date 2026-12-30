@@ -96,6 +96,7 @@ function modelo(overrides: Partial<AnyChecklist> = {}): AnyChecklist {
 async function renderEditor(options: {
   readonly checklist?: AnyChecklist;
   readonly appearance?: string | null;
+  readonly reviewAppearance?: "B" | "C";
   readonly selectedKey?: string;
   readonly conflict?: { latest: AnyChecklist; draftName?: string; draftLabel?: string };
   readonly block?: "runs" | "versao" | "campos";
@@ -155,6 +156,7 @@ async function renderEditor(options: {
                 element={
                   <ChecklistEditorPage
                     initialChecklist={checklist}
+                    initialReviewAppearance={options.reviewAppearance}
                     initialComponents={mockChecklistComponents}
                     initialSelectedComponentKey={options.selectedKey}
                     initialConflict={initialConflict}
@@ -457,14 +459,16 @@ test("E3-11: com a trava, paleta, ações de campo, tipo, obrigatório e config 
 
 // ── CE-30 — as 3 aparências × 2 estados, contra a referência ──────────────────────────────────────
 
-test("CE-30: sem preferência → A; valor inválido → A; a escolha de outro usuário não vaza", async () => {
+test("CE-30: preferências anteriores não trocam o desenho único", async () => {
   const none = await renderEditor({ appearance: null });
   const invalid = await renderEditor({ appearance: "Z" });
   const foreign = await renderEditor({ appearance: "C", foreignAppearance: true });
-  for (const [name, html] of [["sem preferência", none], ["inválida", invalid], ["de outro usuário", foreign]] as const) {
+  const prior = await renderEditor({ appearance: "C" });
+  for (const [name, html] of [["sem preferência", none], ["inválida", invalid], ["de outro usuário", foreign], ["salva antes", prior]] as const) {
+    assert.match(html, /data-aparencia="A"/, name);
     assert.match(html, /Ver vistorias/, name);
-    assert.doesNotMatch(html, /Em uso agora/, `${name}: não é a C`);
-    assert.doesNotMatch(html, /pat-kpi--clickable/, `${name}: não é a B`);
+    assertMarker(html, "Em uso agora", name);
+    assert.equal((html.match(/pat-kpi pat-kpi--clickable/g) ?? []).length, 3, name);
     assert.match(visible(html), /Há 4 vistorias em andamento com este checklist\. Agora só os textos podem mudar: nome, descrição, nomes de seção, pergunta e ajuda\./, name);
   }
 });
@@ -490,7 +494,7 @@ test("CE-30 A · Padrão fiel — campos travados e conflito", async () => {
 });
 
 test("CE-30 B · Analítica — três blocos com números reais, nada fabricado e sem link morto", async () => {
-  const travado = await renderEditor({ appearance: "B" });
+  const travado = await renderEditor({ reviewAppearance: "B" });
   for (const marker of ["b22-faixa", "pat-kpi pat-kpi--clickable", "Vistorias em andamento", "usam este checklist agora", "Versão publicada", "Campos travados", "7 de 7", "ckb-ed-field-lock", "em uso"]) {
     assertMarker(travado, marker, "B · travado");
   }
@@ -499,7 +503,7 @@ test("CE-30 B · Analítica — três blocos com números reais, nada fabricado 
   assert.doesNotMatch(travado, /Ver vistorias/, "a B não tem o link (E3b-18)");
   assert.doesNotMatch(visible(travado), /versões no histórico|OS-\d+|há \d+ min/, "nada de lista ou série que o servidor não dá (D-007)");
 
-  const campos = await renderEditor({ appearance: "B", block: "campos" });
+  const campos = await renderEditor({ reviewAppearance: "B", block: "campos" });
   for (const marker of [
     "O que muda agora",
     "Nome do checklist, descrição e nomes de seção",
@@ -511,14 +515,14 @@ test("CE-30 B · Analítica — três blocos com números reais, nada fabricado 
   ]) {
     assertMarker(campos, marker, "B · campos");
   }
-  const versao = await renderEditor({ appearance: "B", block: "versao" });
+  const versao = await renderEditor({ reviewAppearance: "B", block: "versao" });
   for (const marker of ["Publicada em", "Enquanto houver vistorias", "os campos ficam travados; só os textos mudam"]) {
     assertMarker(versao, marker, "B · versão");
   }
-  const runs = await renderEditor({ appearance: "B", block: "runs" });
+  const runs = await renderEditor({ reviewAppearance: "B", block: "runs" });
   assert.match(runs, /ckb-ed-blockbar ckb-ed-blockbar--destaque/, "o bloco de vistorias destaca a faixa que explica a trava");
 
-  const conflito = await renderEditor({ appearance: "B", checklist: modelo({ activeRuns: 0 }), conflict: { latest: outraPessoa() } });
+  const conflito = await renderEditor({ reviewAppearance: "B", checklist: modelo({ activeRuns: 0 }), conflict: { latest: outraPessoa() } });
   assert.match(conflito, /class="ckb-ed-blockbar" role="alert"/);
   assert.match(visible(conflito), /Outra pessoa alterou este checklist às \d{2}:\d{2}, depois que você o abriu \(\d{2}:\d{2}\)\s*\.\s*1 diferença\s*:\s*“Fotos das 4 laterais e do painel” — pergunta\./);
   assert.doesNotMatch(conflito, /ckb-ed-modal-overlay/, "na B não há diálogo");
@@ -527,7 +531,7 @@ test("CE-30 B · Analítica — três blocos com números reais, nada fabricado 
 });
 
 test("CE-30 C · Painel de impacto — 'Em uso agora', paleta compacta e 'Salvo × Seu'", async () => {
-  const travado = await renderEditor({ appearance: "C", selectedKey: "campo_3" });
+  const travado = await renderEditor({ reviewAppearance: "C", selectedKey: "campo_3" });
   for (const marker of [
     "Em uso agora",
     "vistorias em andamento usam este checklist",
@@ -547,7 +551,7 @@ test("CE-30 C · Painel de impacto — 'Em uso agora', paleta compacta e 'Salvo 
   assert.doesNotMatch(travado, /Configurações do campo/, "o inspector dá lugar ao painel");
   assert.doesNotMatch(travado, /class="ckb-ed-blockbar"/, "a C explica no painel, sem faixa");
 
-  const conflito = await renderEditor({ appearance: "C", checklist: modelo({ activeRuns: 0 }), conflict: { latest: outraPessoa() } });
+  const conflito = await renderEditor({ reviewAppearance: "C", checklist: modelo({ activeRuns: 0 }), conflict: { latest: outraPessoa() } });
   for (const marker of ["c22-cmp", "Salvo", "Seu (não salvo)", "Recarregar o checklist", "Sobrescrever mesmo assim"]) {
     assertMarker(conflito, marker, "C · conflito");
   }
@@ -632,9 +636,9 @@ test("CE-32: os 2 estados × 3 aparências sem termo técnico; a frase das visto
 });
 
 test("E3b-16: o selo da versão segue a situação real do modelo (publicada · inativo · rascunho)", async () => {
-  const published = await renderEditor({ appearance: "B" });
+  const published = await renderEditor({ reviewAppearance: "B" });
   assert.match(visible(published), /publicada v4 Versão publicada/);
-  const inactive = await renderEditor({ appearance: "B", checklist: modelo({ status: "inactive" }) });
+  const inactive = await renderEditor({ reviewAppearance: "B", checklist: modelo({ status: "inactive" }) });
   assert.match(visible(inactive), /inativo v4 Versão atual/);
   assert.doesNotMatch(visible(inactive), /Versão publicada/);
 });
@@ -708,4 +712,23 @@ test("C3-01 (forma): Inativar só depois do diálogo; Sobrescrever relê antes d
   assert.ok(branchAt >= 0, '(c) handleWriteError sem o ramo outcome.kind === "unknown"');
   const unknownBranch = blockAfter(source.indexOf(writeError) + branchAt, '(c) ramo outcome.kind === "unknown"');
   assert.ok(unknownBranch.includes('setLock({ kind: "unknown" })'), "(c) o ramo unknown de handleWriteError não trava a tela");
+});
+
+test("CA-14 D2 Editor: mostra o uso e compara a versão salva dentro do diálogo aprovado", async () => {
+  const locked = await renderEditor({ appearance: "A", selectedKey: "campo_3" });
+  assertMarker(locked, "Em uso agora", "a situação da vistoria aparece no desenho aprovado");
+  assert.equal((locked.match(/pat-kpi pat-kpi--clickable/g) ?? []).length, 3);
+  assertMarker(locked, "Como mudar os campos", "o painel orienta como esperar o fim das vistorias");
+  assertMarker(locked, "Configurações do campo", "o editor mantém o painel do campo e suas permissões");
+
+  const free = await renderEditor({ appearance: "A", checklist: modelo({ activeRuns: 0 }) });
+  assert.doesNotMatch(free, /Em uso agora|pat-kpi--clickable/);
+
+  const conflict = await renderEditor({
+    appearance: "A", checklist: modelo({ activeRuns: 0 }),
+    conflict: { latest: outraPessoa(), draftName: "Vistoria de coleta — Guincho" },
+  });
+  assert.match(conflict, /ckb-ed-modal-overlay[\s\S]*c22-cmp/);
+  assertMarker(conflict, "Seu (não salvo)", "o diálogo compara a edição local");
+  assertMarker(conflict, "Recarregar o checklist", "o diálogo preserva a saída segura");
 });

@@ -61,7 +61,7 @@ export function MontarLoteModal({ event, vehicleCount, auctioneers, busy, error,
           if (auctioneerId && !busy) onSubmit(auctioneerId);
         }}
       >
-        <div className="leiloes-form__cols">
+        <div className="leiloes-form__grade-janela">
           <div className="leiloes-form">
             {auctioneers === null ? (
               <div role="alert" className="leiloes-envio__erro">
@@ -90,6 +90,8 @@ export function MontarLoteModal({ event, vehicleCount, auctioneers, busy, error,
               <li>Uma pasta por veículo, com os dados e as fotos</li>
               <li>Uma lista com todos os veículos do lote</li>
             </ul>
+          </div>
+          <div className="leiloes-envio__quadro">
             <strong>O que acontece agora</strong>
             <ul>
               <li>O sistema monta o pacote com os veículos que estão no leilão neste momento</li>

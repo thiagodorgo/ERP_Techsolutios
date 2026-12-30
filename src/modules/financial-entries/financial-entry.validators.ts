@@ -3,7 +3,7 @@ import { createFinancialItemParsers, roundMoney } from "../tariffs/financial-ite
 import {
   FINANCIAL_ENTRY_DIRECTIONS,
   FINANCIAL_ENTRY_DIVERGENCE_TYPES,
-  FINANCIAL_ENTRY_PAYMENT_METHODS,
+  FINANCIAL_ENTRY_INPUT_PAYMENT_METHODS,
   FINANCIAL_STATEMENT_ORDERINGS,
   FinancialEntryError,
   type FinancialStatementOrdering,
@@ -12,7 +12,7 @@ import {
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const DIRECTION_ALLOWLIST = new Set<string>(FINANCIAL_ENTRY_DIRECTIONS);
-const PAYMENT_METHOD_ALLOWLIST = new Set<string>(FINANCIAL_ENTRY_PAYMENT_METHODS);
+const PAYMENT_METHOD_ALLOWLIST = new Set<string>(FINANCIAL_ENTRY_INPUT_PAYMENT_METHODS);
 const DIVERGENCE_TYPE_ALLOWLIST = new Set<string>(FINANCIAL_ENTRY_DIVERGENCE_TYPES);
 
 // Máquina monetária COMPARTILHADA (mesma de Conta/Título/Orçamento): roundMoney (2 casas) +

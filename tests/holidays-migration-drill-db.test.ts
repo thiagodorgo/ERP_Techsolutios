@@ -132,22 +132,24 @@ if (!connectionString) {
     assert.deepEqual(catalog[0], { tables: 1, forced: 1, policies: 1, unique_id: 1, unique_tenant_month_day: 1, unique_global_month_day: 1, fk_tenant: 1 });
   });
 
-  test(`${TABLE_MIGRATION}: RLS isola organização e deixa o catálogo global (tenant_id null) legível`, async () => {
+  test(`${TABLE_MIGRATION}: RLS isola organização e deixa o catálogo global (tenant_id null) legível`, async (t) => {
     const db = await getPrisma();
     const slug = `leg-hol-${randomUUID().replaceAll("-", "").slice(0, 10)}`;
-    const tenants = (await db.$queryRawUnsafe(
-      `INSERT INTO tenants (name, slug) VALUES ($1, $1) RETURNING id`,
-      slug,
-    )) as Array<{ id: string }>;
-    const tenantId = tenants[0]!.id;
+    const tenantId = randomUUID();
+    const globalHolidayId = randomUUID();
+    const localHolidayId = randomUUID();
+    t.after(async () => {
+      await db.holidayDate.deleteMany({ where: { id: { in: [globalHolidayId, localHolidayId] } } });
+      await db.tenant.deleteMany({ where: { id: tenantId } });
+    });
 
-    await db.$executeRawUnsafe(
-      `INSERT INTO ${TABLE} (tenant_id, month, day, name, scope) VALUES (NULL, 1, 1, 'Confraternização Universal', 'NATIONAL')`,
-    );
-    await db.$executeRawUnsafe(
-      `INSERT INTO ${TABLE} (tenant_id, month, day, name, scope) VALUES ($1::uuid, 5, 1, 'Aniversário da cidade', 'MUNICIPAL')`,
-      tenantId,
-    );
+    await db.$executeRaw`INSERT INTO tenants (id, name, slug) VALUES (${tenantId}::uuid, ${slug}, ${slug})`;
+    await db.holidayDate.create({
+      data: { id: globalHolidayId, month: 1, day: 1, name: "Confraternização Universal", scope: "NATIONAL" },
+    });
+    await db.holidayDate.create({
+      data: { id: localHolidayId, tenant_id: tenantId, month: 5, day: 1, name: "Aniversário da cidade", scope: "MUNICIPAL" },
+    });
 
     const role = await createEphemeralRole(db, connectionString!);
     try {

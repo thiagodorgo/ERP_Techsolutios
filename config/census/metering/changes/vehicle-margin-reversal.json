@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "vehicle-margin-reversal",
+  "reason": "Histórico de contestação de cobrança direta de veículos armazenado por organização.",
+  "decisionRef": "EM-GLOBAL-custo-no-rateio",
+  "operations": [
+    { "kind": "include", "table": "vehicle_margin_dispute_events" },
+    { "kind": "include", "table": "vehicle_margin_return_requests" }
+  ]
+}

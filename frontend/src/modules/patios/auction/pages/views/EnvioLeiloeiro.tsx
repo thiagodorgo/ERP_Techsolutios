@@ -5,7 +5,7 @@ import { DenseTable, type DenseColumn } from "../../../../../components/dense-li
 import { StaleDataBanner } from "../../../../../components/patterns";
 import { Alert, Chip } from "../../../../../components/ui";
 import type { AuctionEventListItem } from "../../auction.types";
-import { lotDispatchActions, lotDispatchStatusView } from "../../lot-dispatch.adapter";
+import { lotDispatchActions, lotDispatchAttemptLabel, lotDispatchStatusView } from "../../lot-dispatch.adapter";
 import type { LotDispatch } from "../../lot-dispatch.types";
 import { formatCountDash, formatDateTimeBr } from "./leiloes.shared";
 import type { LeiloesViewModel } from "./leiloes.view-model";
@@ -16,10 +16,10 @@ import type { LeiloesViewModel } from "./leiloes.view-model";
 export function EnvioLeiloeiro({ model, item, vehicleCount }: { readonly model: LeiloesViewModel; readonly item: AuctionEventListItem; readonly vehicleCount: number | null }) {
   const { envio } = model;
   const actions = lotDispatchActions(envio.dispatches);
+  const { current } = actions;
   const total = envio.dispatches.length;
   const maySend = model.access.sendLot && envio.status === "ready" && item.status !== "CANCELLED";
   const noVehicles = vehicleCount === 0;
-  const current = actions.current;
   const dispatchAction = maySend && current && (actions.canSend || actions.canResend) ? (
     <button
       type="button"
@@ -113,6 +113,16 @@ function EnvioCorpo({ model, current, canPrepare, noVehicles, dispatchAction }: 
         renderDetail={(dispatch) => (
           <div className="leiloes-envio__detalhe">
             <LinhaDoTempoDoLote dispatch={dispatch} isCurrent={dispatch.id === current?.id} />
+            {dispatch.attempts.length > 0 ? (
+              <ul className="leiloes-lote__tentativas" aria-label="Tentativas de envio">
+                {dispatch.attempts.map((attempt) => (
+                  <li key={attempt.number}>
+                    <span>Tentativa {attempt.number} · {lotDispatchAttemptLabel(attempt.status)}</span>
+                    <span>{formatDateTimeBr(attempt.date)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
             <p className="rnota" role="status">{lotDispatchStatusView(dispatch).note}</p>
             {dispatch.id === current?.id && dispatchAction ? <div className="pat-ab-detail-actions">{dispatchAction}</div> : null}
           </div>

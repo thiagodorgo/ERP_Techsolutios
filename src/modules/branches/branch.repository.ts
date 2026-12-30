@@ -8,6 +8,7 @@ import type {
   UpdateBranchInput,
 } from "./branch.types.js";
 import { BranchError } from "./branch.types.js";
+import { receitaLookupNotFound } from "./branch-receita-apply.js";
 
 export interface BranchRepository {
   create(input: CreateBranchInput): Promise<Branch>;
@@ -24,6 +25,8 @@ export class InMemoryBranchRepository implements BranchRepository {
   private readonly yards = new Map<string, { readonly tenantId: string; readonly branchId?: string; readonly active: boolean }>();
 
   async create(input: CreateBranchInput): Promise<Branch> {
+    // As consultas da Receita existem apenas no armazenamento persistente.
+    if (input.receitaLookupId) throw receitaLookupNotFound();
     if (this.hasCode(input.tenantId, input.code)) {
       throw new BranchError(409, "BRANCH_CONFLICT", "duplicate_code", "A branch with this code already exists.");
     }
@@ -70,6 +73,7 @@ export class InMemoryBranchRepository implements BranchRepository {
   async update(input: UpdateBranchInput): Promise<Branch | undefined> {
     const current = await this.findById(input.tenantId, input.branchId);
     if (!current) return undefined;
+    if (input.receitaLookupId) throw receitaLookupNotFound();
 
     if (input.code !== undefined && input.code !== current.code && this.hasCode(input.tenantId, input.code)) {
       throw new BranchError(409, "BRANCH_CONFLICT", "duplicate_code", "A branch with this code already exists.");

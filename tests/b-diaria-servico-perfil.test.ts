@@ -119,7 +119,7 @@ async function entered(tenantId: string, dailyServiceCatalogId?: string, storedP
   const yardId = storedYardId ?? randomUUID();
   if (!storedYardId) getMemoryBranchRepositoryForTests().registerYardForTests(tenantId, yardId);
   if (!storedProfileId) repo.setEntryPricingProfileForTests(tenantId, profileId, { scope: "PUBLIC_AGREEMENT", dailyServiceCatalogId });
-  const process = await repo.openFromRemovalAtomic({
+  const process = await repo.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId, profileId, yardId: storedYardId, serviceOrderId: randomUUID(), originAuthority: "Autoridade de teste",
     unidentifiedReason: "Aguardando vistoria", completedAt: enteredAt,
   });

@@ -19,6 +19,13 @@ import {
   buildAttachmentUploadUsageEvents,
   buildChecklistRunUsageEvents,
 } from "../cloud-usage/cloud-usage.capture.js";
+import {
+  COLLECTION_ODOMETER,
+  isSupplementalInstrument,
+  parseSupplementalInstrument,
+  supplementalCollectionAnswers,
+  type CollectionInstrumentUpdate,
+} from "./collection-instruments.js";
 import type { ChecklistAuditEvent } from "./checklist.audit.js";
 import {
   assertChecklistRunCompletionTarget,
@@ -123,6 +130,15 @@ export type CreateRunData = CreateChecklistRunInput & {
   readonly collectionJustification?: string;
 };
 
+export function collectionActionConflictError(): ChecklistError {
+  return new ChecklistError(409, "CHECKLIST_COLLECTION_ACTION_CONFLICT", "checklist_collection_action_conflict",
+    "A chave desta ação de coleta já foi usada com outros dados ou não tem resultado confirmado.");
+}
+
+export function collectionReceiptKey(userId: string, actionId: string): string {
+  return JSON.stringify(["checklist.collection", userId, actionId]);
+}
+
 export const COLLECTION_START_KEY_PREFIX = "web-collection:";
 
 export function assertCollectionStartReplay(data: CreateRunData, run: ChecklistRun): void {
@@ -142,7 +158,19 @@ export function assertCollectionStartReplay(data: CreateRunData, run: ChecklistR
   );
 }
 
+export type CollectionMobileAction = {
+  readonly actionId: string;
+  readonly fingerprint: string;
+  readonly capturedAt: string;
+  readonly preserveAnswerValue?: boolean;
+};
+
 export type UpdateRunData = {
+  // Fora da coleta, o sync só confere se a chave já pertence a uma leitura de coleta.
+  readonly collectionReceipt?: CollectionMobileAction & { readonly userId: string; readonly checkOnly?: boolean };
+  readonly collectionInstruments?: CollectionInstrumentUpdate;
+  readonly collectionReadingIds?: ReadonlySet<string>;
+  readonly supplementalAnswers?: readonly UpsertChecklistAnswerInput[];
   readonly tenantId: string;
   readonly runId: string;
   readonly status?: ChecklistRunStatus;
@@ -151,6 +179,7 @@ export type UpdateRunData = {
 };
 
 const COLLECTION_WEB_ANSWER = "collection_web_answer";
+const COLLECTION_CAPTURED_AT = "collection_captured_at";
 
 export function prepareChecklistAnswerUpdates(data: UpdateRunData, run: ChecklistRun, answers: readonly ChecklistRunAnswer[]) {
   const byComponent = new Map(answers.map((answer) => [answer.componentId, answer]));
@@ -168,14 +197,52 @@ export function prepareChecklistAnswerUpdates(data: UpdateRunData, run: Checklis
     // Clientes de campo legados não enviam a versão. A fila continua aceitando campos independentes,
     // mas uma resposta que passou pela web precisa de conferência antes de ser substituída.
     const unversionedSyncOverWeb = answer.expectedVersion === undefined && data.answerChannel === "sync" && webProtected;
-    if (versionChanged || unversionedSyncOverWeb) {
+    const retainValue = data.collectionReceipt?.preserveAnswerValue === true && current !== undefined;
+    const capture = !retainValue && answer.expectedVersion === undefined && data.collectionReadingIds?.has(answer.componentId)
+      ? data.collectionReceipt?.capturedAt : undefined;
+    const previousCapture = current?.metadata[COLLECTION_CAPTURED_AT];
+    const currentCaptureTime = typeof previousCapture === "string" ? Date.parse(previousCapture) : NaN;
+    // Legacy rows have only a server write time. On equal timestamps, preserve the legacy value for review.
+    const predatesReading = capture !== undefined && current !== undefined && answer.expectedVersion === undefined &&
+      (Number.isFinite(currentCaptureTime)
+        ? Date.parse(capture) < currentCaptureTime
+        : Date.parse(capture) <= current.updatedAt.getTime());
+    if (versionChanged || unversionedSyncOverWeb || predatesReading) {
       throw new ChecklistAnswerConflictError(answer.componentId, before);
     }
     const metadata = { ...answer.metadata };
     delete metadata[COLLECTION_WEB_ANSWER];
+    delete metadata[COLLECTION_CAPTURED_AT];
+    if (retainValue && typeof previousCapture === "string") metadata[COLLECTION_CAPTURED_AT] = previousCapture;
+    if (capture) metadata[COLLECTION_CAPTURED_AT] = capture;
     if (webProtected || (collection && data.answerChannel === "web")) metadata[COLLECTION_WEB_ANSWER] = true;
-    return { ...answer, metadata, current };
+    return { ...answer, value: retainValue ? current.value : answer.value, metadata, current };
   });
+}
+
+export function prepareChecklistRunUpdate(data: UpdateRunData, run: ChecklistRun, stored: readonly ChecklistRunAnswer[]) {
+  const supplemental = data.supplementalAnswers ?? [];
+  const prepared = prepareChecklistAnswerUpdates(
+    { ...data, answers: [...data.answers, ...supplemental] },
+    run,
+    supplemental.length ? [...stored, ...supplementalCollectionAnswers(run)] : stored,
+  );
+  const answers = prepared.slice(0, data.answers.length);
+  let instruments = data.collectionInstruments;
+  for (const answer of prepared.slice(data.answers.length)) {
+    if (!isSupplementalInstrument(answer.componentId)) continue;
+    const capturedAt = answer.metadata[COLLECTION_CAPTURED_AT];
+    const state = {
+      version: nextChecklistAnswerVersion(answer.current, new Date()).toISOString(),
+      ...(typeof capturedAt === "string" ? { capturedAt } : {}),
+    };
+    instruments = {
+      ...instruments,
+      ...parseSupplementalInstrument(answer.componentId, answer.value, data.collectionReceipt?.actionId),
+      ...(answer.componentId === COLLECTION_ODOMETER ? { collectionOdometerState: state } : { collectionFuelState: state }),
+    };
+  }
+  return { answers, instruments };
 }
 
 export function nextChecklistAnswerVersion(current: ChecklistRunAnswer | undefined, now: Date): Date {
@@ -270,6 +337,7 @@ export function checklistReopenActionKey(tenantId: string, actorId: string, clie
 }
 
 export type RepositoryRunDetails = {
+  readonly replayed?: boolean;
   readonly run: ChecklistRun;
   readonly answers: readonly ChecklistRunAnswer[];
   readonly attachments: readonly ChecklistAttachment[];
@@ -337,7 +405,7 @@ export interface ChecklistRepository {
   createTemplate(data: CreateTemplateData): Promise<ChecklistTemplate>;
   getTemplate(tenantId: string, checklistId: string): Promise<ChecklistTemplate | null>;
   getTemplateDetail(tenantId: string, checklistId: string): Promise<{ readonly template: ChecklistTemplate; readonly activeRuns: number } | null>;
-  getTemplateForRun(tenantId: string, checklistId: string): Promise<ChecklistTemplate | null>;
+  getTemplateForRun(tenantId: string, checklistId: string, execution?: YardChecklistExecution): Promise<ChecklistTemplate | null>;
   updateTemplate(data: UpdateTemplateData): Promise<TemplateMutationResult | null>;
   archiveTemplate(tenantId: string, checklistId: string, actorUserId: string, expectedUpdatedAt?: Date): Promise<TemplateMutationResult | null>;
   /** Publica e grava a aplicabilidade declarada numa só unidade: sem componente ou sem regra viva, nada muda. */
@@ -381,6 +449,7 @@ export interface ChecklistRepository {
     relatedEntityType: string,
     relatedEntityId: string,
   ): Promise<readonly ChecklistRun[]>;
+  hasCollectionReceipt(tenantId: string, userId: string, actionId: string): Promise<boolean>;
   updateRun(data: UpdateRunData): Promise<RepositoryRunDetails | null>;
   completeRun(
     tenantId: string,
@@ -420,10 +489,20 @@ export interface ChecklistRepository {
 // vínculos em memória) a ignora. A garantia de atomicidade é do PostgreSQL e é medida lá (T-06).
 const MEMORY_CHECKLIST_TRANSACTION: ChecklistTransactionToken = { checklistTransaction: null };
 
+export type YardChecklistExecution = Pick<ChecklistRun, "id" | "templateVersion">;
+
+export const YARD_CHECKLIST_ROLES = ["custody_yard", "custody_exit"] as const;
+
+export function isYardChecklistRun(run: Pick<ChecklistRun, "role">): boolean {
+  return run.role === "custody_yard" || run.role === "custody_exit";
+}
+
 export class InMemoryChecklistRepository implements ChecklistRepository {
   readonly applicability = new InMemoryChecklistApplicabilityRepository();
   private readonly templates = new Map<string, ChecklistTemplate>();
+  private readonly collectionReceipts = new Map<string, { fingerprint: string; details: RepositoryRunDetails }>();
   private readonly runs = new Map<string, ChecklistRun>();
+  private readonly templateSnapshots = new Map<string, ChecklistTemplate>();
   private readonly answers = new Map<string, ChecklistRunAnswer>();
   private readonly attachments = new Map<string, ChecklistAttachment>();
   private readonly markers = new Map<string, ChecklistMarker>();
@@ -486,9 +565,20 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
     return template;
   }
 
-  async getTemplateForRun(tenantId: string, checklistId: string): Promise<ChecklistTemplate | null> {
+  async getTemplateForRun(tenantId: string, checklistId: string, execution?: YardChecklistExecution): Promise<ChecklistTemplate | null> {
     const template = this.templates.get(checklistId);
-    return template?.tenantId === tenantId ? template : null;
+    if (template?.tenantId !== tenantId) return null;
+    if (!execution) return template;
+    return this.templateSnapshots.get(execution.id) ?? (template.version === execution.templateVersion ? template : null);
+  }
+
+  private preserveYardTemplates(template: ChecklistTemplate): void {
+    for (const run of this.runs.values()) {
+      if (run.tenantId === template.tenantId && run.templateId === template.id && run.templateVersion === template.version &&
+          isYardChecklistRun(run) && !this.templateSnapshots.has(run.id)) {
+        this.templateSnapshots.set(run.id, structuredClone(template));
+      }
+    }
   }
 
   async getTemplateDetail(tenantId: string, checklistId: string) {
@@ -545,6 +635,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
       ...(status === "published" && !template.publishedAt ? { publishedAt: now } : {}),
     };
 
+    this.preserveYardTemplates(template);
     this.templates.set(updated.id, updated);
 
     return { ...updated, template: updated, previous: template, activeRuns };
@@ -568,6 +659,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
       deletedAt: now,
     };
 
+    this.preserveYardTemplates(template);
     this.templates.set(updated.id, updated);
 
     return { ...updated, template: updated, previous: template, activeRuns: await this.countActiveRunsForTemplate(tenantId, checklistId) };
@@ -611,6 +703,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
       schema: buildSchema(template.schema, template.components),
     };
 
+    this.preserveYardTemplates(template);
     this.templates.set(updated.id, updated);
 
     return { ...updated, template: updated, previous: template, activeRuns: await this.countActiveRunsForTemplate(tenantId, checklistId) };
@@ -816,7 +909,20 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
     return current ? this.buildRunDetails(current) : null;
   }
 
+  async hasCollectionReceipt(tenantId: string, userId: string, actionId: string): Promise<boolean> {
+    return this.collectionReceipts.has(JSON.stringify([tenantId, collectionReceiptKey(userId, actionId)]));
+  }
+
   async updateRun(data: UpdateRunData): Promise<RepositoryRunDetails | null> {
+    const receipt = data.collectionReceipt;
+    const key = receipt && JSON.stringify([data.tenantId, collectionReceiptKey(receipt.userId, receipt.actionId)]);
+    const previous = key && this.collectionReceipts.get(key);
+    if (previous && receipt) {
+      if (receipt.checkOnly || previous.details.run.id !== data.runId || previous.fingerprint !== receipt.fingerprint) {
+        throw collectionActionConflictError();
+      }
+      return { ...structuredClone(previous.details), replayed: true };
+    }
     const existing = this.runs.get(data.runId);
 
     if (!existing || existing.tenantId !== data.tenantId) {
@@ -827,19 +933,24 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
     // daqui direto, sem passar pelo serviço, esbarra na mesma recusa 409.
     assertChecklistRunFieldWritable(existing);
     assertChecklistRunStatusTransition(data.status);
-    const answers = prepareChecklistAnswerUpdates(data, existing, this.buildRunDetails(existing).answers);
+    const { answers, instruments } = prepareChecklistRunUpdate(data, existing, this.buildRunDetails(existing).answers);
 
     const now = new Date();
     const updated: ChecklistRun = {
       ...existing,
       status: data.status ?? existing.status,
+      ...instruments,
       updatedAt: now,
     };
 
     this.runs.set(updated.id, updated);
     this.upsertAnswers(data.tenantId, updated.id, answers, now);
 
-    return this.buildRunDetails(updated);
+    const details = this.buildRunDetails(updated);
+    if (key && receipt && !receipt.checkOnly) {
+      this.collectionReceipts.set(key, { fingerprint: receipt.fingerprint, details: structuredClone(details) });
+    }
+    return details;
   }
 
   async completeRun(
@@ -956,6 +1067,9 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
       // B-SAN3-14 (R-A3) — a versão reaberta é a MESMA vistoria (coleta ou entrega): herda a fase da anterior.
       // Sem isso, a entrega reaberta voltava sem fase e o app a leria como coleta.
       role: previous.role,
+      executionTemplateType: previous.executionTemplateType,
+      collectionOdometerKm: previous.collectionOdometerKm,
+      collectionFuelLevel: previous.collectionFuelLevel,
       status: "in_progress",
       startedBy: data.actorUserId,
       startedAt: now,
@@ -1154,6 +1268,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
     this.applicability.reset();
     this.templates.clear();
     this.runs.clear();
+    this.templateSnapshots.clear();
     this.answers.clear();
     this.attachments.clear();
     this.markers.clear();

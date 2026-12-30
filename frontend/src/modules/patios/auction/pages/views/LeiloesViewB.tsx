@@ -21,8 +21,7 @@ import {
 import type { LeiloesViewModel } from "./leiloes.view-model";
 
 // B-LEG-M06-01 (01c) / B-CONFIGURACOES-USUARIO (F7) — Leilões, desenho único: indicadores, painel de BI e a lista.
-// Da antiga C vieram o próximo leilão, a agenda do mês (com os dias de edital, que filtra) e os aptos sem leilão, numa
-// linha de três cartões após a lista. A aba "Retirados" mostra os blocos próprios dela. PURA.
+// O próximo leilão, os aptos e a agenda ficam abaixo da lista. A aba "Retirados" mostra os blocos próprios dela.
 export function LeiloesViewB({ model }: { readonly model: LeiloesViewModel }) {
   const months = monthsColumnItems(model);
   const classes = classesSegments(model);
@@ -31,7 +30,7 @@ export function LeiloesViewB({ model }: { readonly model: LeiloesViewModel }) {
   return (
     <div className="pat-page leiloes-page" data-aparencia="B">
       <PageHeader kicker={LEILOES_KICKER} title={LEILOES_TITLE} subtitle={LEILOES_SUBTITLE} actions={model.headerActions} />
-      <SingleDesignNotice screenKey="leiloes" />
+      <SingleDesignNotice screenKey="leiloes" inlineAction />
       <LeiloesStateBanner model={model} />
       {model.filterCard}
       {retirados ? <RetiradosBlocks model={model} /> : <LeiloesKpiGrid model={model} withTrend />}

@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "id": "ereqcadb-2812-t13",
+  "reason": "F10. Acessos nominais da paridade da virada e da completação de critérios em espera.",
+  "decisionRef": "Mandato ereqcadb-2812 e ordem de continuação de 30/12 para classificar os acessos do próprio recorte.",
+  "operations": [
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/yard-persistence.ts\t-.decideLegacyYardRow\ttx\tRAW-SQL($queryRaw)\tbranches\tPARAMETRO(tx)\t×1",
+      "reason": "Confere a filial ativa no tenant da carga ou da completação, sob a transação do chamador."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/importers/yard-persistence.ts\t-.readLegacyYardTarget\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Lê os destinos da origem pelo tenant, sistema e chave do pátio; a leitura é comum à prévia e à carga."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.readYardCompletionFields\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "Obtém campos faltantes do acervo vinculado à pendência do tenant. A lista calcula a aptidão antes de consultar os campos."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.readYardCompletionFields\ttx\tRAW-SQL($queryRaw)\tlegacy_import_batches\tPARAMETRO(tx)\t×1",
+      "reason": "Obtém campos faltantes do acervo vinculado à pendência do tenant. A lista calcula a aptidão antes de consultar os campos."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-issues-prisma.repository.ts\t-.readYardCompletionFields\ttx\tRAW-SQL($queryRaw)\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "Obtém campos faltantes do acervo vinculado à pendência do tenant. A lista calcula a aptidão antes de consultar os campos."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-user-completion.ts\t-.readLegacyUserCompletionFields\ttx.legacyImportBatch\tlegacyImportBatch.findUnique\tlegacy_import_batches\tPARAMETRO(tx)\t×1",
+      "reason": "Lê lote, mapas ou e-mails do tenant que pode completar a pendência, com referência do pacote aprovada e transação da lista."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-user-completion.ts\t-.readLegacyUserCompletionFields\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Lê lote, mapas ou e-mails do tenant que pode completar a pendência, com referência do pacote aprovada e transação da lista."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-user-completion.ts\t-.readLegacyUserCompletionFields\ttx.user\tuser.findMany\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "Lê lote, mapas ou e-mails do tenant que pode completar a pendência, com referência do pacote aprovada e transação da lista."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-import-user-completion.ts\t-.readMaterializedYardOptions\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Oferece apenas destinos materializados pelo tenant nos pátios da fonte aprovada."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.completeCutoverUserInTransaction\ttx.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "Grava o recibo da completação com tenant e lote na mesma transação do vínculo e da resolução."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.decideCutoverUserRow\ttx.legacyImportIssue\tlegacyImportIssue.findFirst\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "Consulta pendência e mapa pelo tenant, lote e origem para recusar repetição sem evidência."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.decideCutoverUserRow\ttx.legacyRecordMap\tlegacyRecordMap.findFirst\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Consulta pendência e mapa pelo tenant, lote e origem para recusar repetição sem evidência."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.evaluateCutoverOutcome\ttx.legacyRecordMap\tlegacyRecordMap.findFirst\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Lê o usuário ou mapa da origem no mesmo tenant antes de decidir criação, vínculo ou retenção."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.evaluateCutoverOutcome\ttx.user\tuser.findUnique\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "Lê o usuário ou mapa da origem no mesmo tenant antes de decidir criação, vínculo ou retenção."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.readCutoverReceipt\ttx.auditLog\tauditLog.findFirst\taudit_logs\tPARAMETRO(tx)\t×2",
+      "reason": "Lê o recibo original e o de completação pelo tenant e identificador determinístico do lote e da origem."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\t-.readExistingReconciliation\ttx.legacyUserReconciliation\tlegacyUserReconciliation.findFirst\tlegacy_user_reconciliations\tPARAMETRO(tx)\t×1",
+      "reason": "Consulta a reconciliação pela origem canônica e pelo tenant, na decisão compartilhada pela prévia e pela carga."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/legacy-user-reconciliation-prisma.repository.ts\tCutoverUserPreview.rememberHistoricalUser\ttx.historicalRecord\thistoricalRecord.findUnique\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "Consulta o acervo preservado no tenant para a prévia considerar a ficha original ao projetar revisão de origens relacionadas."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/yard/yard-prisma.repository.ts\t-.checkYardCreationGroup\ttx\tRAW-SQL($queryRaw)\tyard_groups\tPARAMETRO(tx)\t×1",
+      "reason": "Confere grupo ativo pelo tenant na prévia e na criação do pátio."
+    }
+  ]
+}

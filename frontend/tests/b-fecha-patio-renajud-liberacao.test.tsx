@@ -195,12 +195,12 @@ const byLabel = (container: MiniDomNode, label: string) => elements(container, (
 
 test("com Renajud ativo a pré-condição fica pendente e a conclusão apagada", async () => {
   const free = await readyPanel([]);
-  assert.equal(propsOf(byLabel(free.container, "Consumar liberação")).disabled, false, "controle: sem Renajud o botão acende");
+  assert.equal(propsOf(byLabel(free.container, "Concluir liberação")).disabled, false, "controle: sem Renajud o botão acende");
   assert.doesNotMatch(text(free.container), /Sem Renajud ativo/);
   await free.unmount();
 
   const blocked = await readyPanel(ACTIVE);
-  assert.equal(propsOf(byLabel(blocked.container, "Consumar liberação")).disabled, true);
+  assert.equal(propsOf(byLabel(blocked.container, "Concluir liberação")).disabled, true);
   assert.match(text(blocked.container), /Sem Renajud ativo/);
   assert.match(text(blocked.container), /1 pré-condição pendente/);
   assert.doesNotMatch(text(blocked.container), /Todas as pré-condições estão satisfeitas/);

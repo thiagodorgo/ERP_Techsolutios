@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 import { useAuth } from "../../providers/AuthProvider";
 import { useTenantContext } from "../../providers/TenantProvider";
-import { adaptBackendNavigationMenu } from "./navigation.adapter";
+import { adaptBackendNavigationMenu, adaptNavigationAccess } from "./navigation.adapter";
 import { getLocalNavigationMenu } from "./navigation.local";
 import { getNavigationMenu } from "./navigation.service";
 import type { NavigationMenuState, NavigationScope } from "./navigation.types";
@@ -19,8 +19,11 @@ const emptyMenu: MenuSnapshot = {
   loading: false,
   error: null,
   isFallback: true,
+  hasMetadata: false,
   governedPaths: [],
   enabledModules: [],
+  allowedScreenIds: [],
+  screenRoutes: [],
   allowedScreenPermissions: [],
 };
 
@@ -42,7 +45,7 @@ export function useNavigationMenu(options: UseNavigationMenuOptions = {}): Navig
   );
   const fallback = useMemo<MenuSnapshot>(() => ({
     ...emptyMenu,
-    // Sem menu do backend, nada é escondido por provisionamento.
+    // O menu local só é usado quando o consumidor desliga a consulta.
     items: adaptBackendNavigationMenu(getLocalNavigationMenu(scope)),
   }), [scope]);
   const [result, setResult] = useState<{ request: typeof request; menu: MenuSnapshot }>();
@@ -75,23 +78,15 @@ export function useNavigationMenu(options: UseNavigationMenuOptions = {}): Navig
       });
       if (controller.signal.aborted) return;
 
-      const items = adaptBackendNavigationMenu(response);
-      const menu = items.length === 0 && fallback.items.length > 0 ? fallback : {
-        ...emptyMenu,
-        items,
-        isFallback: false,
-        governedPaths: response.metadata?.governedPaths ?? [],
-        enabledModules: response.metadata?.enabledModules ?? [],
-        allowedScreenPermissions: response.metadata?.allowedScreenPermissions ?? [],
-      };
+      const menu = { ...emptyMenu, ...adaptNavigationAccess(response), isFallback: false };
       setResult({ request, menu });
     } catch (caughtError) {
       if (controller.signal.aborted) return;
 
       const error = caughtError instanceof Error ? caughtError : new Error("Navigation menu unavailable.");
-      setResult({ request, menu: { ...fallback, error } });
+      setResult({ request, menu: { ...emptyMenu, error } });
     }
-  }, [canFetch, fallback, request]);
+  }, [canFetch, request]);
 
   useEffect(() => {
     void refetch();

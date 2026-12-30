@@ -1,3 +1,5 @@
+import type { IssuingLetterhead } from "./impound.types.js";
+
 // B-LEG-M01-07 — Atos versionados do processo de custódia (termo de liberação e termo de compromisso do
 // arrematante; recibo de pagamento adiado para a quitação — M03-04). Tabela NOVA "impound_process_documents" (migration 20261130000000). Cada versão é
 // IMUTÁVEL: correção = nova versão com reason obrigatório; reimprimir lê a versão congelada. document_type é
@@ -121,7 +123,19 @@ export type AuctionReleaseAct = {
   readonly pickedUpAt: Date;
 };
 
+type RepairPresentationPrintSnapshot = {
+  readonly vehicle: {
+    readonly plate: string | null;
+    readonly brand: string | null;
+    readonly model: string | null;
+    readonly color: string | null;
+  };
+  readonly issuer: Pick<IssuingLetterhead, "displayName" | "cnpj" | "phone" | "address"> | null;
+  readonly originLabel: string | null;
+};
+
 export type RepairPresentationDocumentSubject = {
+  readonly printSnapshot?: RepairPresentationPrintSnapshot;
   readonly id?: string;
   readonly version?: number;
   readonly dueAt: Date;
@@ -252,13 +266,15 @@ export type ExitInspectionSnapshot = {
 };
 
 export interface ImpoundDocumentTransaction {
+  findStandaloneTransportPrint(tenantId: string, processId: string, printId: string): Promise<ImpoundProcessDocument | undefined>;
   findLatestByDocumentId(tenantId: string, processId: string, documentId: string): Promise<ImpoundProcessDocument | undefined>;
   findByDocumentIdAndVersion(tenantId: string, processId: string, documentId: string, version: number): Promise<ImpoundProcessDocument | undefined>;
   resolveExitInspection(actor: import("./impound.types.js").ImpoundActorContext, processId: string): Promise<ExitInspectionSnapshot & { issuerDisplayLabel: string }>;
   assertEntryScope(actor: import("./impound.types.js").ImpoundActorContext, processId: string): Promise<void>;
+  readEntryDocumentImage(document: ImpoundProcessDocument, slot: unknown): Promise<import("../attachments/attachment.storage.js").AttachmentDownload | undefined>;
   findRepairPresentationSubject(tenantId: string, processId: string, presentationId?: string): Promise<RepairPresentationDocumentSubject | undefined>;
   resolveEntryInspection(actor: import("./impound.types.js").ImpoundActorContext, processId: string): Promise<{ version: import("./impound.intake.types.js").IntakeInspectionVersion; issuerDisplayLabel: string; print: Awaited<ReturnType<typeof import("./impound.document-entry-print.js").buildEntryInspectionPrint>> }>;
-  resolveExitDocument(actor: import("./impound.types.js").ImpoundActorContext, processId: string, documentType: VersionedExitDocumentType | "TRANSPORT_AUTHORIZATION", partyId?: string): Promise<{
+  resolveExitDocument(actor: import("./impound.types.js").ImpoundActorContext, processId: string, documentType: VersionedExitDocumentType | "TRANSPORT_AUTHORIZATION", partyId?: string | null): Promise<{
     fields: import("../parties/process-document.types.js").ExitDocumentPayload | import("../parties/process-document.service.js").TransportAuthorizationPayload;
     sourceVersion: number;
   }>;

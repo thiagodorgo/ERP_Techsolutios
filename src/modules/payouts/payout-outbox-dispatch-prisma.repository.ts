@@ -6,7 +6,7 @@ import type { ReadLegacyPayoutPosition } from "./payout-legacy-confirmation.port
 import { lockCanonicalObligation } from "./payout-obligation-lock.js";
 import { newPayoutDisposition } from "./payout-settlement.service.js";
 import { PayoutOutboxDispatcher, payoutSendMayHaveStarted } from "./payout-outbox.dispatcher.js";
-import { PAYOUT_DISPATCH_NEEDS_REVIEW, PAYOUT_SEND_NOT_STARTED, PAYOUT_SEND_OUTCOME_UNKNOWN } from "./payout-outbox.types.js";
+import { PAYOUT_DISPATCH_NEEDS_REVIEW, PAYOUT_REFUND_RECOVERY_SEEN, PAYOUT_SEND_NOT_STARTED, PAYOUT_SEND_OUTCOME_UNKNOWN } from "./payout-outbox.types.js";
 import type {
   PayoutDebit, PayoutDispatchDeps, PayoutDispatchCommand, PayoutDispatchLease, PayoutDispatchResult, PayoutDispatchStore,
 } from "./payout-outbox.dispatcher.js";
@@ -29,7 +29,7 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
     return withTenantRls(this.client, tenantId, async (tx) => {
       const [row] = await tx.$queryRaw<Array<Omit<PayoutDispatchLease, "tenantId" | "token">>>`
         WITH candidate AS (
-          SELECT id, attempts FROM payout_outbox_events
+          SELECT id, attempts, claim_token IS NOT NULL AS reclaimed FROM payout_outbox_events
           WHERE tenant_id = ${tenantId}::uuid AND status = 'PENDING'
             AND (event_type = 'hold_release' OR (${this.resolveRefundCounters !== undefined} AND event_type = 'refund'))
             AND target = ANY(${[...targets]}::text[])
@@ -47,7 +47,7 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
             THEN ${PAYOUT_DISPATCH_NEEDS_REVIEW}::text ELSE e.last_error END
         FROM candidate
         WHERE e.tenant_id = ${tenantId}::uuid AND e.id = candidate.id
-        RETURNING e.id, e.aggregate_id AS "aggregateId", e.event_type AS "eventType", e.target,
+        RETURNING e.id, candidate.reclaimed, e.aggregate_id AS "aggregateId", e.event_type AS "eventType", e.target,
           e.attempts AS attempt, e.operation_fingerprint AS "operationFingerprint",
           candidate.attempts < ${OUTBOX_MAX_ATTEMPTS}::integer AS "sendWindowOpen"
       `;
@@ -171,8 +171,22 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
       checkPayoutRefundCounters(tx, lease.tenantId, counters.occurredAt, counters.bindings));
   }
 
+  /** Sem conferir a concessão, de propósito: o marcador só aumenta a cautela e vale para quem estiver com a vez. */
+  async noteRecovery(lease: PayoutDispatchLease): Promise<void> {
+    await withTenantRls(this.client, lease.tenantId, (tx) => tx.$executeRaw`
+      UPDATE payout_outbox_events SET operation_fingerprint = ${PAYOUT_REFUND_RECOVERY_SEEN}
+      WHERE tenant_id = ${lease.tenantId}::uuid AND id = ${lease.id}::uuid AND event_type = 'refund' AND status = 'PENDING'
+    `);
+  }
+
   finish(lease: PayoutDispatchLease, command: PayoutDispatchCommand | undefined, result: PayoutDispatchResult, now: Date) {
     return withTenantRls(this.client, lease.tenantId, async (tx) => {
+      if (result.status === "FAILED" && command?.kind === "refund") {
+        await tx.$queryRaw`
+          SELECT c.id FROM payout_charges c JOIN payout_refunds r ON r.tenant_id = c.tenant_id AND r.charge_id = c.id
+          WHERE c.tenant_id = ${lease.tenantId}::uuid AND r.id = ${lease.aggregateId}::uuid FOR UPDATE OF c
+        `;
+      }
       if (result.status === "SENT" && command?.kind === "release") {
         await tx.$queryRaw`
           SELECT id FROM payout_charges WHERE tenant_id = ${lease.tenantId}::uuid AND id = ${command.chargeId}::uuid
@@ -190,6 +204,7 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
           last_error = ${result.status === "SENT" ? null : result.reason},
           claim_token = NULL, lease_until = NULL,
           operation_fingerprint = COALESCE(
+            CASE WHEN operation_fingerprint = ${PAYOUT_REFUND_RECOVERY_SEEN} THEN operation_fingerprint END,
             ${result.status === "PENDING" ? result.operationFingerprint ?? null : null},
             operation_fingerprint,
             ${result.status === "PENDING" ? PAYOUT_SEND_NOT_STARTED : null}
@@ -198,6 +213,8 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
           provider_evidence = ${evidence}::jsonb
         WHERE tenant_id = ${lease.tenantId}::uuid AND id = ${lease.id}::uuid AND status = 'PENDING'
           AND claim_token = ${lease.token}::uuid AND lease_until > ${now}
+          AND (event_type <> 'refund' OR ${result.status}::text <> 'FAILED'
+            OR operation_fingerprint = 'refund_refused_once')
       `;
       if (updated !== 1) {
         if (postsCounters) throw leaseLostAfterCounters;
@@ -218,7 +235,7 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
           UPDATE payout_refunds SET status = ${result.status === "SENT" ? "REFUNDED" : "FAILED"}
           WHERE tenant_id = ${lease.tenantId}::uuid AND id = ${lease.aggregateId}::uuid AND status IN ('PENDING', 'PROCESSING')
         `;
-        if (changed !== 1 && result.status === "SENT") throw new Error("payout_refund_state_changed");
+        if (changed !== 1) throw new Error("payout_refund_state_changed");
       }
       return true;
     }).catch((error: unknown) => {

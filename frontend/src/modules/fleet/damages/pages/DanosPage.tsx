@@ -4,11 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import type { DenseColumn } from "../../../../components/dense-list";
+import { useDenseListPalette } from "../../../../components/dense-list/useDenseListPalette";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { KpiStatCard, PageHeader, DetailProp, FilterChip } from "../../../../components/patterns";
 import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
-import { Button, Card, Chip, SearchBar, Select, Skeleton } from "../../../../components/ui";
+import { Button, Card, Chip, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
@@ -382,8 +383,14 @@ export function DanosPage() {
   );
 
   // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
-  const tight = useNarrowScreen("(max-width: 800px)");
+  const tight = useNarrowScreen("(max-width: 1024px)");
   const dense = useDenseList<Damage>({ items, columns, filter: denseFilter, defaultSort: { key: "data", dir: "desc" } });
+  useDenseListPalette(
+    can("damages:read") && !forbidden,
+    dense,
+    damage => damage.descricao || resolveVehicleName(damage.vehicleId) || "Dano da frota",
+    damage => setOpenKey(damage.id),
+  );
   const kpiBase = useMemo(() => baseFilter(items, { search: dense.search, isActive: dense.status }), [baseFilter, items, dense.search, dense.status]);
   const listed = useMemo(() => denseFilter(items, { search: dense.search, isActive: dense.status }), [denseFilter, items, dense.search, dense.status]);
   const awaiting = countDamagesByDiscountFilter(kpiBase, "aguardando");
@@ -409,7 +416,6 @@ export function DanosPage() {
       subtitle="Danos por viatura, com situação, gravidade, OS de origem, custos, fotos e a decisão de cobrar ou não do motorista."
       actions={
         <>
-          <SearchBar value={dense.search} onChange={dense.setSearch} placeholder="Buscar por descrição, viatura ou OS de origem…" />
           {canCreate ? (
             <Button type="button" onClick={openCreate}>
               <Plus size={16} aria-hidden /> Registrar dano
@@ -556,6 +562,7 @@ export function DanosPage() {
           </span>
         }
       >
+        <FilterChip label={dense.search || null} onClear={() => { dense.setSearch(""); setOpenKey(null); }} />
         <FilterChip label={activeFilterLabel} clearLabel="Limpar o filtro da lista" onClear={() => setParams({ situacao: "", desconto: "" })} />
 
         {loading && items.length === 0 ? <Skeleton lines={5} /> : null}
@@ -588,7 +595,7 @@ export function DanosPage() {
             <DenseTable
               rows={dense.visibleItems}
               keyForRow={(damage) => damage.id}
-              columns={tight ? columns.filter((column) => !["vehicle", "workOrder", "driver", "data", "custoEstimado"].includes(column.key)) : columns}
+              columns={tight ? columns.filter((column) => !["vehicle", "workOrder", "driver", "data", "custoEstimado"].includes(column.key)).map((column) => ({ ...column, width: undefined })) : columns}
               sort={dense.sort}
               onSort={dense.toggleSort}
               expandedKey={openKey}

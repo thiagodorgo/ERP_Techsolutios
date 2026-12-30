@@ -40,7 +40,7 @@ export async function readFleetConsumption(
     });
     const maintenance = await tx.maintenanceOrder.findMany({
       where: {
-        tenant_id: tenantId, is_active: true, status: "concluida", completed_at: period,
+        tenant_id: tenantId, is_active: true, status: "concluida", completed_at: period, expense_item_id: null,
         ...(damageIds ? { damage_id: { in: damageIds } } : {}),
       },
       select: {
@@ -52,10 +52,15 @@ export async function readFleetConsumption(
     const expenses = await tx.expenseItem.findMany({
       where: {
         tenant_id: tenantId, vehicle_id: { not: null }, spent_at: period,
-        ...(damageIds ? { fleet_effect_kind: "damage", fleet_effect_id: { in: damageIds } } : {}),
-        report: approvedReport,
+        OR: [
+          { report: approvedReport, ...(damageIds ? { fleet_effect_kind: "damage", fleet_effect_id: { in: damageIds } } : {}) },
+          { fleet_effect_kind: "maintenance_order", report: { tenant_id: tenantId, work_order_id: authorizedWorkOrderId } },
+        ],
       },
-      select: { id: true, spent_at: true, amount: true, vehicle_id: true, fleet_effect_kind: true, fleet_effect_id: true },
+      select: {
+        id: true, spent_at: true, amount: true, vehicle_id: true, fleet_effect_kind: true, fleet_effect_id: true,
+        report: { select: { work_order: { select: { yard_id: true } } } },
+      },
     });
     const repairedDamageIds = maintenance.flatMap((row) => row.damage_id ? [row.damage_id] : []);
     const damagesFromExpenses = repairedDamageIds.length === 0 ? [] : await tx.expenseItem.findMany({
@@ -116,15 +121,14 @@ export async function readFleetConsumption(
         purchasedPartsCents: totals.product, stockPartsUsedCents: totals.stock,
       });
     }
-    if (canSeeFinancialRow(scope, null)) {
-      for (const row of expenses) {
-        if (row.vehicle_id === null) continue;
-        sources.push({
-          sourceType: "expense_report_item", sourceId: row.id, vehicleId: row.vehicle_id, yardId: null, incurredAt: row.spent_at,
-          amountCents: cents(row.amount),
-          fuelLogId: row.fleet_effect_kind === "fuel_log" ? row.fleet_effect_id ?? undefined : undefined,
-        });
-      }
+    for (const row of expenses) {
+      const yardId = row.fleet_effect_kind === "maintenance_order" ? row.report.work_order?.yard_id ?? null : null;
+      if (row.vehicle_id === null || !canSeeFinancialRow(scope, yardId)) continue;
+      sources.push({
+        sourceType: "expense_report_item", sourceId: row.id, vehicleId: row.vehicle_id, yardId, incurredAt: row.spent_at,
+        amountCents: cents(row.amount),
+        fuelLogId: row.fleet_effect_kind === "fuel_log" ? row.fleet_effect_id ?? undefined : undefined,
+      });
     }
     for (const recovery of recoveries) {
       if (canSeeFinancialRow(scope, recovery.yardId)) sources.push(recovery);

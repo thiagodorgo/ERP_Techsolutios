@@ -150,7 +150,7 @@ export function reconcileLegacyUser(row: LegacyUserRow, context: LegacyUserConte
   assertTimeZone(context.businessTimeZone);
   const sourceKey = requiredString(row.us_id, "legacy_user_source_key_required");
   const name = optionalString(row.us_nome);
-  const normalizedEmail = normalizeEmail(row.us_email);
+  const normalizedEmail = normalizeLegacyUserEmail(row.us_email);
   const cutoffAt = subtractCalendarMonths(context.cutoverAt, context.businessTimeZone, 6);
   const activity = context.activityEvidence;
   const activitySourceRef = activity?.unambiguous ? optionalString(activity.sourceRef) : null;
@@ -294,11 +294,11 @@ export function reconcileLegacyUsers(
 ): readonly LegacyUserDecision[] {
   const counts = new Map<string, number>();
   for (const row of rows) {
-    const email = normalizeEmail(row.us_email);
+    const email = normalizeLegacyUserEmail(row.us_email);
     if (email) counts.set(email, (counts.get(email) ?? 0) + 1);
   }
   return rows.map((row) => {
-    const email = normalizeEmail(row.us_email);
+    const email = normalizeLegacyUserEmail(row.us_email);
     return reconcileLegacyUser(row, { ...contextFor(row), duplicateNormalizedEmail: Boolean(email && (counts.get(email) ?? 0) > 1) });
   });
 }
@@ -344,7 +344,7 @@ function toHistoricalPayload(row: LegacyUserRow): Readonly<Record<string, Legacy
   return Object.freeze(payload);
 }
 
-function normalizeEmail(value: unknown): string | null {
+export function normalizeLegacyUserEmail(value: unknown): string | null {
   const email = optionalString(value)?.toLowerCase() ?? null;
   return email && EMAIL.test(email) ? email : null;
 }

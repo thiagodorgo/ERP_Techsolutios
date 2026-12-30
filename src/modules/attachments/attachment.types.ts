@@ -36,6 +36,7 @@ export type Attachment = {
   readonly uploadedAt: Date;
   readonly createdAt: Date;
   readonly deletedAt?: Date;
+  readonly purgeRequestedAt?: Date;
 };
 
 export type CreateAttachmentInput = {

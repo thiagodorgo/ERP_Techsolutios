@@ -36,6 +36,7 @@ export type AuctionLotRecord = {
 status: "PLANNED" | "CANCELLED";
   // B-LEG-M06-04 — resultado e retirada
   lotNumber?: string; withdrawnAt?: Date; withdrawReason?: string; withdrawnBy?: string;
+  closeReason?: "DESERTED"; closedAt?: Date;
   // B-LEG-M06-02 — fotografia do saldo na data do leilão (projection.balance do M03)
   balanceSnapshot: string | null; balanceAsOf: string | null; balanceAsOfSource: string | null;
   createdBy: string; updatedBy: string;

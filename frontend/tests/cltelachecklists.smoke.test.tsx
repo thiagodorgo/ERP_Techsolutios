@@ -18,7 +18,7 @@ const dto = (id: string, name: string, category: string) => ({
   is_required: false, category, work_order_type: "", linked_work_order_type: "", module: "", updated_at: AT,
   items: [{ id: `${id}-c1`, label: "Fotos", type: "photo_upload", required: true, order: 0 }],
 });
-const AVAILABLE = [dto("a1", "Coleta leve", "towing_collection"), dto("a2", "Coleta pesada", "towing_collection"), dto("a3", "Laudo", "technical_evidence")];
+const AVAILABLE = [dto("a1", "Coleta leve", "technical_evidence"), dto("a2", "Coleta pesada", "towing_collection"), dto("a3", "Laudo", "technical_evidence")];
 
 const model = (id: string, name: string, type: string, status: string) => ({
   id, tenantId: "t", name, type, status, version: 1, schema: {}, updatedAt: AT,
@@ -48,7 +48,7 @@ const DETAIL = {
 
 type Mode = "ok" | "fail" | "refused" | "hang";
 
-type Cenario = { permissions: readonly string[]; path: string; route: string; page: "runs" | "models" | "runtime" | "editor"; mode?: Mode; empty?: boolean };
+type Cenario = { permissions: readonly string[]; backendRoles?: string[]; path: string; route: string; page: "runs" | "models" | "runtime" | "editor"; mode?: Mode; empty?: boolean };
 
 async function montar(cenario: Cenario) {
   const server = { mode: cenario.mode ?? ("ok" as Mode), comparison: "ok" as Mode, writes: [] as string[], asked: [] as string[] };
@@ -66,7 +66,7 @@ async function montar(cenario: Cenario) {
       server.asked.push(url.slice(url.indexOf("/checklist-runs/overview")));
       return json({ data: overview(new URL(url, "http://x").searchParams, cenario.empty === true) });
     }
-    if (/\/checklist-runs\/[^/]+\/overview$/.test(url)) return json({ data: DETAIL });
+    if (/\/checklist-runs\/[^/]+\/overview$/.test(url)) return json({ data: { ...DETAIL, runId: url.split("/").at(-2) } });
     if (url.includes("/mobile/checklists/available")) return json({ data: cenario.empty ? [] : AVAILABLE });
     if (url.includes("/render")) {
       // Vistoria comum: coleta e entrega pela web pedem justificativa antes (tests/vistoria-coleta-web).
@@ -77,7 +77,10 @@ async function montar(cenario: Cenario) {
     }
     if (url.includes("/mobile/checklist-runs")) {
       const run = { id: "r1", checklistId: "a1", status: "in_progress", answers: [], attachments: [], markers: [] };
-      return json({ data: method === "POST" && url.endsWith("/checklist-runs") ? run : { run, attachments: [], markers: [] } });
+      // O servidor devolve o detalhe com as respostas gravadas e a versão de cada uma.
+      const sent = method === "PATCH" ? (JSON.parse(String(init?.body)) as { answers: { componentId: string; value: unknown }[] }).answers : [];
+      const answers = sent.map(({ componentId, value }) => ({ componentId, value, updatedAt: AT }));
+      return json({ data: method === "POST" && url.endsWith("/checklist-runs") ? run : { run, answers, attachments: [], markers: [] } });
     }
     if (url.includes("/tenant/checklist-components")) return json({ data: [] });
     if (/\/tenant\/checklists\/applicability/.test(url)) return json({ data: [] });
@@ -104,7 +107,8 @@ async function montar(cenario: Cenario) {
 
   const permissions = [...cenario.permissions];
   window.localStorage.clear();
-  setStoredSessionPermissions(mockSessionForEmail("gestor.web@techsolutions.example"), permissions);
+  const session = mockSessionForEmail("gestor.web@techsolutions.example");
+  setStoredSessionPermissions({ ...session, user: { ...session.user, backendRoles: cenario.backendRoles ?? session.user.backendRoles } }, permissions);
   window.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify({
     tenantId: "ten-industrial-01", tenantName: "Organização", tenantStatus: "active", branchId: "fil-sp-01", branchName: "Filial",
     role: "Gestor Operacional", permissions, enabledModules: ["dashboard", "tenant_checklist"], scope: "branch",
@@ -212,9 +216,22 @@ test("vistorias: blocos que filtram sem zerar os outros, gráficos, linha que ab
 });
 
 test("vistorias: Iniciar escolhe o checklist publicado; a busca lateral pergunta ao servidor", async () => {
-  const tela = await montar(RUNS);
+  // Coleta e entrega pela web só para quem tem a chave de exceção; sem ela, a lista traz os outros modelos.
+  const semExcecao = await montar(RUNS);
+  await semExcecao.clicar(semExcecao.botao("Iniciar"));
+  assert.match(semExcecao.html(), /Laudo/);
+  assert.doesNotMatch(semExcecao.html(), /Coleta pesada/);
+  await semExcecao.fechar();
+
+  const tela = await montar({
+    ...RUNS,
+    backendRoles: ["manager"],
+    permissions: [...RUNS.permissions, "checklist_runs:execute_collection_exception"],
+  });
   await tela.clicar(tela.botao("Iniciar"));
   assert.match(tela.html(), /Coleta leve/);
+  assert.match(tela.html(), /Coleta pesada/);
+  assert.match(tela.html(), /Laudo/);
   assert.equal(tela.byClass("ckl-start").length, 1);
   const { findPaletteItems } = await import("../src/components/command-palette/sources");
   const found = await findPaletteItems("OS-1");
@@ -228,13 +245,30 @@ test("vistorias: Iniciar escolhe o checklist publicado; a busca lateral pergunta
   await tela.fechar();
 });
 
-test("vistorias: sem permissão de iniciar os botões somem; vazio; erro; recusa na recarga; desatualizado", async () => {
+test("Vistorias: a permissão de iniciar não habilita a leitura do painel nem sua busca", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const tela = await montar({ ...RUNS, permissions: ["checklist_runs:create"] });
+  try {
+    assert.equal(tela.state("forbidden"), 1);
+    assert.ok(tela.botao("Iniciar"));
+    assert.deepEqual(tela.server.asked, []);
+    assert.deepEqual(await findPaletteItems("OS-1"), []);
+    assert.deepEqual(tela.server.asked, []);
+  } finally {
+    await tela.fechar();
+  }
+});
+
+test("vistorias: leitor abre sem iniciar; vazio; erro; recusa na recarga; desatualizado", async () => {
   const leitura = await montar({ ...RUNS, permissions: ["checklist_runs:read"] });
-  await leitura.clicar(leitura.row("r1"));
-  assert.equal(leitura.byClass("pat-ab-detail-row").length, 1);
-  assert.equal(leitura.botao("Iniciar"), undefined);
-  assert.equal(leitura.botao("Abrir"), undefined);
-  await leitura.fechar();
+  try {
+    await leitura.clicar(leitura.row("r2"));
+    assert.equal(leitura.byClass("pat-ab-detail-row").length, 1);
+    assert.equal(leitura.botao("Iniciar"), undefined);
+    assert.ok(leitura.botao("Abrir"), "Quem pode ler abre as respostas da vistoria");
+  } finally {
+    await leitura.fechar();
+  }
 
   const vazio = await montar({ ...RUNS, empty: true });
   assert.equal(vazio.state("empty"), 1);
@@ -298,7 +332,7 @@ test("modelos: ordem dos blocos, detalhe com as ações por permissão, cartão,
   await erro.fechar();
 });
 
-const EXECUCAO = { page: "runtime", path: "/operations/checklists/a1/run", route: "/operations/checklists/:checklistId/run", permissions: ["checklist_runs:create"] } as const;
+const EXECUCAO = { page: "runtime", path: "/operations/checklists/a1/run", route: "/operations/checklists/:checklistId/run", permissions: ["checklist_runs:read", "checklist_runs:create", "checklist_runs:update", "checklist_runs:complete"] } as const;
 
 test("execução: cabeçalho, falha da comparação mantém o rascunho com o aviso, recusa tira tudo", async () => {
   const tela = await montar(EXECUCAO);

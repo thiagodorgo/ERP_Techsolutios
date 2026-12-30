@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
+import { startChildServer } from "./helpers/child-server.js";
 import { once } from "node:events";
 
 import { requestJson, suffix, withPostgresChecklistApi } from "./helpers/checklist-db-api.js";
@@ -216,6 +216,33 @@ test("T-01/T-02/T-03/T-05/T-06/T-08: a coleta genérica exige a justificativa na
       headers: manager, method: "POST", body: { reason },
     });
     assert.equal(recorded.status, 201);
+    const instruments = [
+      { componentId: "collection-odometer", value: 58_421 },
+      { componentId: "collection-fuel-level", value: "half" },
+    ].map(({ componentId, value }) => ({
+      client_action_id: randomUUID(),
+      type: "checklist.item_answer",
+      local_created_at: new Date().toISOString(),
+      payload: { run_id: run.id, component_id: componentId, value },
+    }));
+    const syncInstruments = () => requestJson(baseUrl, "/api/v1/mobile/sync/checklist-actions", {
+      headers: manager, method: "POST", body: { client_batch_id: randomUUID(), actions: instruments },
+    });
+    const instrumentResult = await syncInstruments();
+    assert.equal(instrumentResult.status, 200, JSON.stringify(instrumentResult.body));
+    assert.equal(instrumentResult.body.data.summary.accepted, 2, JSON.stringify(instrumentResult.body));
+    const withInstruments = await client.checklistRun.findUniqueOrThrow({ where: { id: run.id } });
+    assert.deepEqual(
+      [withInstruments.collection_odometer_km, withInstruments.collection_fuel_level,
+        withInstruments.collection_odometer_action_id, withInstruments.collection_fuel_action_id],
+      [58_421, "half", instruments[0]!.client_action_id, instruments[1]!.client_action_id],
+    );
+    const { resetMobileChecklistSyncRuntimeForTests } = await import("../src/modules/mobile/mobile-checklist-sync.js");
+    resetMobileChecklistSyncRuntimeForTests();
+    const instrumentReplay = await syncInstruments();
+    assert.equal(instrumentReplay.body.data.summary.already_applied, 2, JSON.stringify(instrumentReplay.body));
+    assert.deepEqual(await client.checklistRun.findUnique({ where: { id: run.id } }), withInstruments);
+
     const replayRecorded = await requestJson(baseUrl, `${path}/collection-justification`, {
       headers: manager, method: "POST", body: { reason },
     });
@@ -451,7 +478,10 @@ test("T-04 · CA-04: a fila de coleta sobrevive à reatribuição e ao reinício
 // Cada instância termina antes da seguinte. O único estado compartilhado é o persistido
 // no PostgreSQL e no armazenamento local das fotos. A configuração chega pelo ambiente.
 async function startCollectionApi(databaseUrl: string) {
-  const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", `
+  const server = await startChildServer({
+    cwd: process.cwd(),
+    startTimeoutMs: 45_000,
+    args: ["--import", "tsx", "--input-type=module", "--eval", `
     import { createApp } from "./src/app.ts";
     import { createCoreSaasService } from "./src/modules/core-saas/index.ts";
     import { prisma } from "./src/database/prisma.ts";
@@ -461,40 +491,28 @@ async function startCollectionApi(databaseUrl: string) {
 
     configureAttachmentScannerForTests(new FakeEvidenceScanner({ status: "clean" }));
     const server = createApp(await createCoreSaasService()).listen(0, "127.0.0.1", () => {
-      process.send(server.address().port);
+      console.log("PORT " + server.address().port);
     });
-    process.once("disconnect", () => server.close(async (error) => {
+    process.stdin.resume();
+    process.stdin.once("end", () => server.close(async (error) => {
       if (error) throw error;
       await drainCloudUsageBestEffortForTests();
       await prisma.$disconnect();
     }));
-  `], {
+    `],
     env: { ...process.env, DATABASE_URL: databaseUrl, CORE_SAAS_PERSISTENCE: "prisma" },
-    stdio: ["ignore", "ignore", "inherit", "ipc"],
   });
-  const ended = once(child, "exit");
-  try {
-    const port = await Promise.race([
-      once(child, "message", { signal: AbortSignal.timeout(45_000) }).then(([port]) => port),
-      ended.then(([code]) => { throw new Error(`API de coleta encerrou antes de iniciar (código ${code})`); }),
-    ]);
-    assert.equal(typeof port, "number");
-    return {
-      baseUrl: `http://127.0.0.1:${port}`,
-      async close() {
-        if (child.connected) child.disconnect();
-        const deadline = setTimeout(() => child.kill(), 15_000);
-        try {
-          const [code] = await ended;
-          assert.equal(code, 0, "a instância HTTP encerrou e descarregou os eventos pendentes");
-        } finally {
-          clearTimeout(deadline);
-        }
-      },
-    };
-  } catch (error) {
-    child.kill();
-    await ended.catch(() => {});
-    throw error;
-  }
+  return {
+    baseUrl: `http://127.0.0.1:${server.readyValue}`,
+    async close() {
+      try {
+        const ended = once(server.child, "exit", { signal: AbortSignal.timeout(15_000) });
+        server.child.stdin.end();
+        const [code] = await ended;
+        assert.equal(code, 0, "a instância HTTP encerrou e descarregou os eventos pendentes");
+      } finally {
+        await server.stop();
+      }
+    },
+  };
 }

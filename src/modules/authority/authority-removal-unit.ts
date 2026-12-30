@@ -269,7 +269,7 @@ export interface RemovalUnit {
 export async function runRemovalUnit<T>(
   client: PrismaClient,
   tenantId: string,
-  work: (unit: RemovalUnit) => Promise<T>,
+  work: (unit: RemovalUnit, tx: Prisma.TransactionClient) => Promise<T>,
 ): Promise<T> {
   return withTenantRls(client, tenantId, async (tx) => {
     const unit: RemovalUnit = {
@@ -501,6 +501,6 @@ export async function runRemovalUnit<T>(
         });
       },
     };
-    return work(unit);
+    return work(unit, tx);
   });
 }

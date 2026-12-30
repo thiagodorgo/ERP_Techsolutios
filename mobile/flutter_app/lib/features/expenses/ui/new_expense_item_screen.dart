@@ -48,6 +48,13 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
   final _fuelLitersController = TextEditingController();
   final _odometerController = TextEditingController();
   final _damageDescriptionController = TextEditingController();
+  final _maintenanceDescriptionController = TextEditingController();
+  final _notesController = TextEditingController();
+  EvidencePickerResult? _maintenanceReceipt;
+
+  bool get _isMaintenance => _categoryId == 'maintenance';
+  bool get _hasVehicleField =>
+      _categoryId == 'fuel' || _categoryId == 'damage' || _isMaintenance;
   String? _vehicleId;
   final _damageEvidence = <DamageEvidenceSlot, EvidencePickerResult>{};
   bool _restoring = true;
@@ -67,10 +74,18 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
       final evidence = await widget.repository.loadDamageEvidence(
         widget.reportId,
       );
+      final receipt = await widget.repository.loadMaintenanceReceipt(
+        widget.reportId,
+      );
       if (!mounted) return;
       setState(() {
         _damageEvidence.addAll(evidence);
-        if (evidence.isNotEmpty) _categoryId = 'damage';
+        _maintenanceReceipt = receipt;
+        if (evidence.isNotEmpty) {
+          _categoryId = 'damage';
+        } else if (receipt != null) {
+          _categoryId = 'maintenance';
+        }
         _restoreFailed = false;
       });
     } catch (_) {
@@ -88,6 +103,8 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
     _fuelLitersController.dispose();
     _odometerController.dispose();
     _damageDescriptionController.dispose();
+    _maintenanceDescriptionController.dispose();
+    _notesController.dispose();
     super.dispose();
   }
 
@@ -100,194 +117,284 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
           final repository = widget.repository;
           final busy = _restoring || _picking || _saving || _restoreFailed;
           final categories = _expenseCategories(repository.categories);
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              if (_restoreFailed)
-                TextButton(
-                  onPressed: _restoring
-                      ? null
-                      : () {
-                          setState(() => _restoring = true);
-                          _restoreEvidence();
-                        },
-                  child: const Text('Tentar recuperar as evidências'),
-                ),
-              DropdownButtonFormField<String>(
-                key: ValueKey(_categoryId),
-                initialValue: _categoryId,
-                decoration: const InputDecoration(labelText: 'Categoria'),
-                items: [
-                  for (final category in categories)
-                    DropdownMenuItem(
-                      value: category.$1,
-                      child: Text(category.$2),
-                    ),
-                ],
-                onChanged: busy
-                    ? null
-                    : (value) {
-                        if (value != null) {
-                          setState(() => _categoryId = value);
-                        }
-                      },
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _amountController,
-                decoration: const InputDecoration(labelText: 'Valor'),
-                keyboardType: TextInputType.number,
-              ),
-              if (_categoryId == 'fuel' || _categoryId == 'damage') ...[
-                const SizedBox(height: 12),
-                _VehicleField(
-                  value: _vehicleId,
-                  onChanged: (value) => setState(() => _vehicleId = value),
-                ),
-              ],
-              if (_categoryId == 'fuel') ...[
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _fuelLitersController,
-                  decoration: const InputDecoration(labelText: 'Litros'),
-                  keyboardType: TextInputType.number,
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _odometerController,
-                  decoration: const InputDecoration(labelText: 'Odômetro'),
-                  keyboardType: TextInputType.number,
-                ),
-              ],
-              if (_categoryId == 'damage') ...[
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _damageDescriptionController,
-                  decoration: const InputDecoration(
-                    labelText: 'Descrição do dano',
-                  ),
-                  maxLines: 3,
-                ),
-                const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  onPressed: busy
-                      ? null
-                      : () => _pickEvidence(ref, DamageEvidenceSlot.photo),
-                  icon: const Icon(Icons.photo_camera_outlined),
-                  label: Text(
-                    _damageEvidence[DamageEvidenceSlot.photo] == null
-                        ? 'Adicionar foto'
-                        : 'Foto adicionada',
-                  ),
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: busy
-                      ? null
-                      : () => _pickEvidence(ref, DamageEvidenceSlot.receipt),
-                  icon: const Icon(Icons.receipt_long_outlined),
-                  label: Text(
-                    _damageEvidence[DamageEvidenceSlot.receipt] == null
-                        ? 'Adicionar comprovante'
-                        : 'Comprovante adicionado',
-                  ),
-                ),
-              ],
-              const SizedBox(height: 12),
-              TextField(
-                controller: _cityController,
-                decoration: const InputDecoration(labelText: 'Cidade'),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: _vendorController,
-                decoration: const InputDecoration(labelText: 'Fornecedor'),
-              ),
-              const SizedBox(height: 20),
-              FilledButton(
-                onPressed: busy
-                    ? null
-                    : () async {
-                        // B-GUI-01a: sem o valor de exemplo, o campo vazio não
-                        // vira um gasto de R$ 0,00; zero, negativo e valor não
-                        // finito ("NaN", "Infinity") também são recusados.
-                        final amount = double.tryParse(
-                          _amountController.text.trim().replaceAll(',', '.'),
+          final save = FilledButton(
+            onPressed: busy
+                ? null
+                : () async {
+                    // B-GUI-01a: sem o valor de exemplo, o campo vazio não
+                    // vira um gasto de R$ 0,00; zero, negativo e valor não
+                    // finito ("NaN", "Infinity") também são recusados.
+                    final amountText = _amountController.text.trim().replaceAll(
+                      ',',
+                      '.',
+                    );
+                    final amount = double.tryParse(amountText);
+                    if (amount == null || !amount.isFinite || amount <= 0) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Informe o valor do gasto.'),
+                        ),
+                      );
+                      return;
+                    }
+                    // Confira o texto antes que o double possa perder dígitos.
+                    if (RegExp(r'\.\d{2}\d*[1-9]\d*$').hasMatch(amountText)) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Informe um valor em centavos inteiros.',
+                          ),
+                        ),
+                      );
+                      return;
+                    }
+                    if (_categoryId == 'damage' &&
+                        _damageEvidence.length !=
+                            DamageEvidenceSlot.values.length) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Adicione a foto do dano e o comprovante.',
+                          ),
+                        ),
+                      );
+                      return;
+                    }
+                    final fleetError = _fleetFieldsError();
+                    if (fleetError != null) {
+                      ScaffoldMessenger.of(
+                        context,
+                      ).showSnackBar(SnackBar(content: Text(fleetError)));
+                      return;
+                    }
+                    setState(() => _saving = true);
+                    try {
+                      await repository.addItem(
+                        reportId: widget.reportId,
+                        categoryId: _categoryId,
+                        amount: amount,
+                        city: _cityController.text,
+                        vendorName: _vendorController.text,
+                        vehicleId: _hasVehicleField ? _vehicleId : null,
+                        fuelLiters: _categoryId == 'fuel'
+                            ? _fuelLitersController.text.trim().replaceAll(
+                                ',',
+                                '.',
+                              )
+                            : null,
+                        odometerKm: _categoryId == 'fuel' || _isMaintenance
+                            ? _odometerController.text
+                            : null,
+                        damageDescription: _categoryId == 'damage'
+                            ? _damageDescriptionController.text
+                            : null,
+                        maintenanceDescription: _isMaintenance
+                            ? _maintenanceDescriptionController.text
+                            : null,
+                        notes: _isMaintenance ? _notesController.text : null,
+                        maintenanceReceipt: _isMaintenance
+                            ? _maintenanceReceipt
+                            : null,
+                        damageEvidence: _categoryId == 'damage'
+                            ? Map.of(_damageEvidence)
+                            : const {},
+                      );
+                      if (context.mounted) {
+                        context.go('/expenses/${widget.reportId}');
+                      }
+                    } on ExpenseAmountException catch (error) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(
+                          context,
+                        ).showSnackBar(SnackBar(content: Text(error.message)));
+                      }
+                    } catch (_) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Não foi possível salvar o gasto. Tente de novo.',
+                            ),
+                          ),
                         );
-                        if (amount == null || !amount.isFinite || amount <= 0) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Informe o valor do gasto.'),
-                            ),
-                          );
-                          return;
-                        }
-                        if (_categoryId == 'damage' &&
-                            _damageEvidence.length !=
-                                DamageEvidenceSlot.values.length) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Adicione a foto do dano e o comprovante.',
+                      }
+                    } finally {
+                      if (mounted) setState(() => _saving = false);
+                    }
+                  },
+            child: const Text('Salvar gasto'),
+          );
+          return Column(
+            children: [
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    if (_restoreFailed)
+                      TextButton(
+                        onPressed: _restoring
+                            ? null
+                            : () {
+                                setState(() => _restoring = true);
+                                _restoreEvidence();
+                              },
+                        child: const Text('Tentar recuperar as evidências'),
+                      ),
+                    DropdownButtonFormField<String>(
+                      key: ValueKey(_categoryId),
+                      initialValue: _categoryId,
+                      decoration: const InputDecoration(labelText: 'Categoria'),
+                      items: [
+                        for (final category in categories)
+                          DropdownMenuItem(
+                            value: category.$1,
+                            child: Text(category.$2),
+                          ),
+                      ],
+                      onChanged: busy
+                          ? null
+                          : (value) {
+                              if (value != null) {
+                                setState(() => _categoryId = value);
+                              }
+                            },
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _amountController,
+                      decoration: const InputDecoration(labelText: 'Valor'),
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                    ),
+                    if (_hasVehicleField) ...[
+                      const SizedBox(height: 12),
+                      _VehicleField(
+                        value: _vehicleId,
+                        onChanged: (value) =>
+                            setState(() => _vehicleId = value),
+                      ),
+                    ],
+                    if (_categoryId == 'fuel') ...[
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _fuelLitersController,
+                        decoration: const InputDecoration(labelText: 'Litros'),
+                        keyboardType: TextInputType.number,
+                      ),
+                    ],
+                    if (_categoryId == 'fuel' || _isMaintenance) ...[
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _odometerController,
+                        decoration: const InputDecoration(
+                          labelText: 'Odômetro (km)',
+                        ),
+                        keyboardType: TextInputType.number,
+                      ),
+                    ],
+                    if (_isMaintenance) ...[
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _maintenanceDescriptionController,
+                        decoration: const InputDecoration(
+                          labelText: 'O que foi feito?',
+                          hintText: 'Ex.: conserto de pneu',
+                        ),
+                        maxLength: 1000,
+                        maxLines: 2,
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _notesController,
+                        decoration: const InputDecoration(
+                          labelText: 'Observação',
+                        ),
+                        maxLength: 500,
+                        maxLines: 2,
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 48),
+                        ),
+                        onPressed: busy
+                            ? null
+                            : () => _pickEvidence(
+                                ref,
+                                DamageEvidenceSlot.receipt,
+                                maintenance: true,
                               ),
-                            ),
-                          );
-                          return;
-                        }
-                        final fleetError = _fleetFieldsError();
-                        if (fleetError != null) {
-                          ScaffoldMessenger.of(
-                            context,
-                          ).showSnackBar(SnackBar(content: Text(fleetError)));
-                          return;
-                        }
-                        setState(() => _saving = true);
-                        try {
-                          await repository.addItem(
-                            reportId: widget.reportId,
-                            categoryId: _categoryId,
-                            amount: amount,
-                            city: _cityController.text,
-                            vendorName: _vendorController.text,
-                            vehicleId:
-                                _categoryId == 'fuel' || _categoryId == 'damage'
-                                ? _vehicleId
-                                : null,
-                            fuelLiters: _categoryId == 'fuel'
-                                ? _fuelLitersController.text.trim().replaceAll(
-                                    ',',
-                                    '.',
-                                  )
-                                : null,
-                            odometerKm: _categoryId == 'fuel'
-                                ? _odometerController.text
-                                : null,
-                            damageDescription: _categoryId == 'damage'
-                                ? _damageDescriptionController.text
-                                : null,
-                            damageEvidence: _categoryId == 'damage'
-                                ? Map.of(_damageEvidence)
-                                : const {},
-                          );
-                          if (context.mounted) {
-                            context.go('/expenses/${widget.reportId}');
-                          }
-                        } catch (_) {
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Não foi possível salvar o gasto. Tente de novo.',
-                                ),
+                        icon: const Icon(Icons.receipt_long_outlined),
+                        label: Text(
+                          _maintenanceReceipt == null
+                              ? 'Adicionar comprovante'
+                              : 'Comprovante adicionado',
+                        ),
+                      ),
+                    ],
+                    if (_categoryId == 'damage') ...[
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _damageDescriptionController,
+                        decoration: const InputDecoration(
+                          labelText: 'Descrição do dano',
+                        ),
+                        maxLines: 3,
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        onPressed: busy
+                            ? null
+                            : () =>
+                                  _pickEvidence(ref, DamageEvidenceSlot.photo),
+                        icon: const Icon(Icons.photo_camera_outlined),
+                        label: Text(
+                          _damageEvidence[DamageEvidenceSlot.photo] == null
+                              ? 'Adicionar foto'
+                              : 'Foto adicionada',
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: busy
+                            ? null
+                            : () => _pickEvidence(
+                                ref,
+                                DamageEvidenceSlot.receipt,
                               ),
-                            );
-                          }
-                        } finally {
-                          if (mounted) setState(() => _saving = false);
-                        }
-                      },
-                child: const Text('Salvar gasto'),
+                        icon: const Icon(Icons.receipt_long_outlined),
+                        label: Text(
+                          _damageEvidence[DamageEvidenceSlot.receipt] == null
+                              ? 'Adicionar comprovante'
+                              : 'Comprovante adicionado',
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _cityController,
+                      decoration: const InputDecoration(labelText: 'Cidade'),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _vendorController,
+                      decoration: InputDecoration(
+                        labelText: _isMaintenance
+                            ? 'Oficina (opcional)'
+                            : 'Fornecedor',
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    if (!_isMaintenance) save,
+                  ],
+                ),
               ),
+              if (_isMaintenance)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                  child: SizedBox(width: double.infinity, child: save),
+                ),
             ],
           );
         },
@@ -303,6 +410,19 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
         _damageDescriptionController.text.trim().isEmpty) {
       return 'Descreva o dano.';
     }
+    if (_isMaintenance) {
+      if (_maintenanceDescriptionController.text.trim().isEmpty) {
+        return 'Informe o que foi feito na manutenção.';
+      }
+      if (_maintenanceReceipt == null) return 'Adicione o comprovante.';
+      final km = _odometerController.text.trim();
+      if (km.isNotEmpty &&
+          (!RegExp(r'^\d+$').hasMatch(km) ||
+              (int.tryParse(km) ?? 2147483648) > 2147483647)) {
+        return 'Informe o odômetro em km, sem casas decimais.';
+      }
+      return null;
+    }
     if (_categoryId != 'fuel' || _vehicleId == null) return null;
     final liters = _fuelLitersController.text.trim().replaceAll(',', '.');
     if (!RegExp(r'^\d+(\.\d{1,6})?$').hasMatch(liters) ||
@@ -315,7 +435,11 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
     return null;
   }
 
-  Future<void> _pickEvidence(WidgetRef ref, DamageEvidenceSlot slot) async {
+  Future<void> _pickEvidence(
+    WidgetRef ref,
+    DamageEvidenceSlot slot, {
+    bool maintenance = false,
+  }) async {
     final picker = ref.read(evidencePickerProvider);
     final repository = widget.repository;
     final reportId = widget.reportId;
@@ -325,8 +449,13 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
       if (source == null || !mounted) return;
       final picked = await picker.pickImage(source);
       if (picked == null) return;
-      await repository.saveDamageEvidence(reportId, slot, picked);
-      if (mounted) setState(() => _damageEvidence[slot] = picked);
+      if (maintenance) {
+        await repository.saveMaintenanceReceipt(reportId, picked);
+        if (mounted) setState(() => _maintenanceReceipt = picked);
+      } else {
+        await repository.saveDamageEvidence(reportId, slot, picked);
+        if (mounted) setState(() => _damageEvidence[slot] = picked);
+      }
     } on EvidenceTooLargeException {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -359,7 +488,8 @@ List<(String, String)> _expenseCategories(
     ..['fuel'] = 'Combustível'
     ..['meal'] = 'Alimentação'
     ..['toll'] = 'Pedágio'
-    ..['damage'] = 'Dano';
+    ..['damage'] = 'Dano'
+    ..['maintenance'] = 'Manutenção';
   const order = <String>[
     'fuel',
     'meal',
@@ -370,6 +500,7 @@ List<(String, String)> _expenseCategories(
     'materials',
     'other',
     'damage',
+    'maintenance',
   ];
   return [for (final id in order) (id, labels[id] ?? id)];
 }
@@ -391,8 +522,9 @@ class _VehicleField extends ConsumerWidget {
       initialValue: vehicles.any((v) => v.id == value) ? value : null,
       decoration: InputDecoration(
         labelText: 'Viatura',
+        helperMaxLines: 3,
         helperText: vehicles.isEmpty
-            ? 'Nenhuma viatura disponível agora; o gasto fica só no RDV.'
+            ? 'Sem viatura disponível. Você pode salvar.'
             : null,
       ),
       items: [

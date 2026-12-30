@@ -56,6 +56,10 @@ test("T-R4-G0-05-db: migração mantém todos os atos e concede as duas telas pa
     await client.query("BEGIN");
     // A migração varre os papéis de todas as organizações: sem a trava, a limpeza de outra suíte apaga um papel no meio (23503).
     await client.query("LOCK TABLE roles IN SHARE ROW EXCLUSIVE MODE");
+    // Limpeza de suíte vizinha em modo réplica não corre a cascata e deixa concessão de papel já apagado, estado que a chave
+    // estrangeira impede fora dos testes. A retirada vale só nesta transação, que termina em ROLLBACK.
+    const orphans = await client.query("DELETE FROM role_permissions rp WHERE NOT EXISTS (SELECT 1 FROM roles r WHERE r.id = rp.role_id)");
+    t.diagnostic(`concessões órfãs de outras suítes: ${orphans.rowCount}`);
     await client.query("INSERT INTO tenants (id, name, slug) VALUES ($1, $2, $3)", [tenantId, "Prova G0", tenantId]);
     const examples = [
       ["credenciais", [credentialAction]],

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type {
   Customer,
+  CustomerListSummary,
   CreateCustomerInput,
   ListCustomersInput,
   ListCustomersResult,
@@ -46,11 +47,18 @@ export class InMemoryCustomerRepository implements CustomerRepository {
   async list(input: ListCustomersInput): Promise<ListCustomersResult> {
     const filtered = this.sortedCustomers()
       .filter((customer) => customer.tenantId === input.tenantId)
+      .filter((customer) => !input.customerId || customer.id === input.customerId)
       .filter((customer) => input.isActive === undefined || customer.isActive === input.isActive)
+      .filter((customer) => input.city === undefined || (customer.city || null) === input.city)
+      .filter((customer) => input.state === undefined || (customer.state || null) === input.state)
+      .filter((customer) => !input.withoutDocument || !customer.document)
+      .filter((customer) => !input.withoutPhone || !customer.phone)
       .filter((customer) => matchesSearch(customer, input.search));
 
+    if (input.sort) filtered.sort((left, right) => compareCustomers(left, right, input));
     return {
       items: filtered.slice(input.offset, input.offset + input.limit),
+      ...(input.includeSummary ? { summary: summarizeCustomers(filtered) } : {}),
       total: filtered.length,
       limit: input.limit,
       offset: input.offset,
@@ -110,7 +118,7 @@ export class InMemoryCustomerRepository implements CustomerRepository {
   }
 
   private sortedCustomers(): Customer[] {
-    return [...this.customers.values()].sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
+    return [...this.customers.values()].sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime() || left.id.localeCompare(right.id));
   }
 }
 
@@ -118,14 +126,47 @@ export function canonicalFirst(customers: Customer[], forms: readonly string[]):
   return customers.sort((left, right) => Number(right.document === forms[0]) - Number(left.document === forms[0]));
 }
 
+function compareCustomers(left: Customer, right: Customer, input: ListCustomersInput): number {
+  const dir = input.direction === "desc" ? -1 : 1;
+  if (input.sort === "status") return dir * (Number(right.isActive) - Number(left.isActive));
+  if (input.sort === "location") {
+    return dir * ((left.city ?? "").localeCompare(right.city ?? "", "pt-BR") ||
+      (left.state ?? "").localeCompare(right.state ?? "", "pt-BR"));
+  }
+  return dir * left.name.localeCompare(right.name, "pt-BR");
+}
+
+function summarizeCustomers(rows: readonly Customer[]): CustomerListSummary {
+  let active = 0;
+  let noDocument = 0;
+  let noPhone = 0;
+  const locations = new Map<string, CustomerListSummary["locations"][number]>();
+  for (const row of rows) {
+    active += Number(row.isActive);
+    noDocument += Number(!row.document);
+    noPhone += Number(!row.phone);
+    const city = row.city || null;
+    const state = row.state || null;
+    if (!city && !state) continue;
+    const key = JSON.stringify([city, state]);
+    locations.set(key, { city, state, count: (locations.get(key)?.count ?? 0) + 1 });
+  }
+  return { active, inactive: rows.length - active, noDocument, noPhone, locations: [...locations.values()] };
+}
+
 function matchesSearch(customer: Customer, search: string | undefined): boolean {
   if (!search) return true;
+  if (punctuationOnlySearch(search)) return false;
   const normalized = search.toLowerCase();
   if (customer.document && documentSearchDigits(search).some((digits) => customer.document?.includes(digits))) return true;
 
-  return [customer.name, customer.document, customer.phone, customer.email, customer.city]
+  return [customer.name, customer.document, customer.phone, customer.email, customer.city, customer.state]
     .filter(Boolean)
     .some((value) => String(value).toLowerCase().includes(normalized));
+}
+
+export function punctuationOnlySearch(search: string): boolean {
+  return /^[./-]+$/.test(search);
 }
 
 // Busca digitada com pontuação também acha o documento gravado só com dígitos.

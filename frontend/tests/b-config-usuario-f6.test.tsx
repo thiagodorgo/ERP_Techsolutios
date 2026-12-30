@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
@@ -27,6 +28,8 @@ globalThis.fetch = (async (input: unknown, init: RequestInit = {}) => {
   const method = init.method ?? "GET";
   const body = typeof init.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : null;
   calls.push({ method, path, body });
+  const menu = fixtureMenuResponse(input, method);
+  if (menu) return menu;
   const reply = ({ status, payload }: Reply) => new Response(JSON.stringify(payload), { status, headers: { "content-type": "application/json" } });
   if (path === "/me/account") {
     return reply({

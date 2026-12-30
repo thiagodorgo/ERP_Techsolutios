@@ -177,7 +177,7 @@ export function createChecklistRouter(
 
   router.patch(
     "/mobile/checklist-runs/:runId",
-    requireAnyChecklistPermission([CHECKLIST_PERMISSIONS.updateRuns, CHECKLIST_PERMISSIONS.executeCollectionExceptionRuns]),
+    requireAnyChecklistPermission([CHECKLIST_PERMISSIONS.updateRuns, CHECKLIST_PERMISSIONS.executeCollectionExceptionRuns, CHECKLIST_PERMISSIONS.executeYardExit]),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.updateChecklistRun(request));
     }),
@@ -185,7 +185,7 @@ export function createChecklistRouter(
 
   router.post(
     "/mobile/checklist-runs/:runId/attachments",
-    requireAnyChecklistPermission([CHECKLIST_PERMISSIONS.updateRuns, CHECKLIST_PERMISSIONS.executeCollectionExceptionRuns]),
+    requireAnyChecklistPermission([CHECKLIST_PERMISSIONS.updateRuns, CHECKLIST_PERMISSIONS.executeCollectionExceptionRuns, CHECKLIST_PERMISSIONS.executeYardExit]),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.createChecklistAttachment(request));
     }),
@@ -201,7 +201,7 @@ export function createChecklistRouter(
 
   router.post(
     "/mobile/checklist-runs/:runId/markers",
-    requireAnyChecklistPermission([CHECKLIST_PERMISSIONS.updateRuns, CHECKLIST_PERMISSIONS.executeCollectionExceptionRuns]),
+    requireAnyChecklistPermission([CHECKLIST_PERMISSIONS.updateRuns, CHECKLIST_PERMISSIONS.executeCollectionExceptionRuns, CHECKLIST_PERMISSIONS.executeYardExit]),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.createChecklistMarker(request));
     }),
@@ -218,7 +218,7 @@ export function createChecklistRouter(
 
   router.post(
     "/mobile/checklist-runs/:runId/complete",
-    requireAnyChecklistPermission([CHECKLIST_PERMISSIONS.completeRuns, CHECKLIST_PERMISSIONS.executeCollectionExceptionRuns]),
+    requireAnyChecklistPermission([CHECKLIST_PERMISSIONS.completeRuns, CHECKLIST_PERMISSIONS.executeCollectionExceptionRuns, CHECKLIST_PERMISSIONS.executeYardExit]),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.completeChecklistRun(request));
     }),
@@ -255,7 +255,7 @@ export function createChecklistRouter(
 
   router.post(
     "/mobile/checklist-runs/:runId/acknowledgement",
-    requireAnyChecklistPermission([CHECKLIST_PERMISSIONS.acknowledgeRuns, CHECKLIST_PERMISSIONS.executeCollectionExceptionRuns]),
+    requireAnyChecklistPermission([CHECKLIST_PERMISSIONS.acknowledgeRuns, CHECKLIST_PERMISSIONS.executeCollectionExceptionRuns, CHECKLIST_PERMISSIONS.executeYardExit]),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.acknowledgeChecklistRun(request));
     }),

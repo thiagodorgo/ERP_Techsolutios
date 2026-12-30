@@ -1,10 +1,10 @@
-import { AlarmClock, BellRing, CalendarClock, CheckCircle2, XCircle, type LucideIcon } from "lucide-react";
+import { AlarmClock, BellRing, CalendarClock, CheckCircle2, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { DenseTable } from "../../../../components/dense-list/DenseTable";
 import { ProportionBars } from "../../../../components/charts";
 import type { DenseColumn } from "../../../../components/dense-list/types";
 import { KpiStatCard, PageHeader, StatePanel, StatePanelAction, StaleDataBanner, StatusPill, TablePager } from "../../../../components/patterns";
-import { formatInstantDate, monthLabel, presentationDueLabel, presentationNotificationLabel, presentationVehicleLabel, presentationState, presentationStateTone, STATE_LABELS, TARGET_LABELS } from "../presentations.adapter";
+import { formatInstantDate, monthLabel, presentationDueLabel, presentationNotificationLabel, presentationVehicleLabel, presentationState, presentationStateTone, readTarget, STATE_LABELS, TARGET_LABELS } from "../presentations.adapter";
 import type { LoadStatus, PresentationCounts, PresentationItem, PresentationList, PresentationTarget } from "../presentations.types";
 
 export type ApresentacoesViewModel = {
@@ -19,18 +19,17 @@ const BLOCKS: readonly { readonly target: PresentationTarget; readonly label: st
   { target: "no-prazo", label: "No prazo", hint: "aguardando o retorno", icon: CalendarClock, color: "var(--color-status-info)" },
   { target: "sem-notificacao", label: "Vencidas sem notificação emitida", hint: "o próximo passo", icon: BellRing, color: "var(--color-status-warning)" },
   { target: "apresentados", label: "Apresentados", hint: "obrigação cumprida", icon: CheckCircle2, color: "var(--color-status-success)" },
-  { target: "anuladas", label: "Anuladas", hint: "com motivo na trilha", icon: XCircle, color: "var(--color-status-pending)" },
 ];
 
 const columns = (serverNow: string | null | undefined): readonly DenseColumn<PresentationItem>[] => [
-  { key: "placa", header: "PLACA", width: "16%", render: (item) => <strong>{item.vehicle.plate ?? "sem placa"}</strong> },
-  { key: "veiculo", header: "VEÍCULO", width: "20%", render: (item) => presentationVehicleLabel(item.vehicle) },
-  { key: "prazo", header: "PRAZO", width: "24%", tabular: true, render: (item) => `${formatInstantDate(item.dueAt)} · ${presentationDueLabel(item, serverNow)}` },
-  { key: "situacao", header: "SITUAÇÃO", width: "16%", render: (item) => {
+  { key: "placa", header: "Placa", width: "16%", render: (item) => item.vehicle.plate ?? "sem placa" },
+  { key: "veiculo", header: "Veículo", width: "20%", render: (item) => presentationVehicleLabel(item.vehicle) },
+  { key: "prazo", header: "Prazo", width: "24%", tabular: true, render: (item) => `${formatInstantDate(item.dueAt)} · ${presentationDueLabel(item, serverNow)}` },
+  { key: "situacao", header: "Situação", width: "16%", render: (item) => {
     const tone = presentationStateTone(item, serverNow);
     return <StatusPill sm label={STATE_LABELS[presentationState(item, serverNow)]} bg={tone.bg} fg={tone.fg} dot={tone.fg} />;
   } },
-  { key: "notificacao", header: "NOTIFICAÇÃO", width: "18%", render: (item) => presentationNotificationLabel(item.notification) },
+  { key: "notificacao", header: "Notificação", width: "18%", render: (item) => presentationNotificationLabel(item.notification) },
 ];
 
 function body(model: ApresentacoesViewModel) {
@@ -63,10 +62,13 @@ export function ApresentacoesView({ model }: { readonly model: ApresentacoesView
   return <div className="aparos aparos--a">
     <PageHeader kicker="PÁTIOS" title="Veículos a apresentar" subtitle="Veículos liberados para reparo que têm de voltar ao pátio até o prazo do termo." />
     {model.stale ? <StaleDataBanner lastUpdatedAt={model.lastUpdatedAt} onRetry={model.onRetry} /> : null}
-    {model.status === "forbidden" ? null : <div className="pat-kpi-row pat-kpi-row--5">
-      {BLOCKS.slice(0, 2).map((block) => <KpiStatCard key={block.target} icon={block.icon} iconColor={block.color} iconBg="var(--surface-panel-muted)" value={model.counts[block.target]} label={block.label} hint={block.hint} onClick={() => model.onTarget(model.target === block.target ? null : block.target)} pressed={model.target === block.target} ariaLabel={`${block.label}: ${model.counts[block.target]}. Filtrar a lista`} />)}
-      <KpiStatCard icon={BLOCKS[2].icon} iconColor={BLOCKS[2].color} iconBg="var(--surface-panel-muted)" value={model.counts["sem-notificacao"]} label={BLOCKS[2].label} hint={BLOCKS[2].hint} onClick={() => model.onTarget(model.target === "sem-notificacao" ? null : "sem-notificacao")} pressed={model.target === "sem-notificacao"} ariaLabel={`${BLOCKS[2].label}: ${model.counts["sem-notificacao"]}. Filtrar a lista`} />
-      {BLOCKS.slice(3).map((block) => <KpiStatCard key={block.target} icon={block.icon} iconColor={block.color} iconBg="var(--surface-panel-muted)" value={model.counts[block.target]} label={block.label} hint={block.hint} onClick={() => model.onTarget(model.target === block.target ? null : block.target)} pressed={model.target === block.target} ariaLabel={`${block.label}: ${model.counts[block.target]}. Filtrar a lista`} />)}
+    {model.status === "forbidden" ? null : <div className="pat-kpi-row pat-kpi-row--4">
+      {BLOCKS.map((block) => (
+        <KpiStatCard key={block.target} icon={block.icon} iconColor={block.color} iconBg="var(--surface-panel-muted)"
+          value={model.counts[block.target]} label={block.label} hint={block.hint}
+          onClick={() => model.onTarget(model.target === block.target ? null : block.target)}
+          pressed={model.target === block.target} ariaLabel={`${block.label}: ${model.counts[block.target]}. Filtrar a lista`} />
+      ))}
     </div>}
     {model.status === "ready" ? <MonthlyPanel list={model.list} /> : null}
     <div className="pat-table">
@@ -75,6 +77,17 @@ export function ApresentacoesView({ model }: { readonly model: ApresentacoesView
           <div className="pat-table__title">Lista</div>
           <div className="pat-table__subtitle">Ordenada pelo prazo</div>
         </div>
+        {model.status !== "forbidden" ? (
+          <label style={{ display: "flex", gap: "var(--space-8)", alignItems: "center" }}>
+            <span>Situação</span>
+            <select className="ui-input" value={model.target ?? ""} onChange={(event) => model.onTarget(readTarget(event.target.value))}>
+              <option value="">Todas</option>
+              {Object.entries(TARGET_LABELS).map(([key, label]) => (
+                <option value={key} key={key}>{key === "anuladas" ? `${label} (${model.counts.anuladas})` : label}</option>
+              ))}
+            </select>
+          </label>
+        ) : null}
       </div>
       {model.target ? <div className="pat-filtro-chip-bar"><span className="pat-filtro-chip">{`Filtro: ${TARGET_LABELS[model.target]}`}<button type="button" aria-label={`Remover o filtro ${TARGET_LABELS[model.target]}`} onClick={() => model.onTarget(null)}>✕</button></span></div> : null}
       {body(model)}

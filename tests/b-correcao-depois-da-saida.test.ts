@@ -37,7 +37,7 @@ async function custody(status: ImpoundStatus, options: { paid?: boolean; entered
   const who: ChargeActorContext = { tenantId, userId: randomUUID(), roles: ["manager"], permissions: ["impound:read", "charging:read", "charging:create", "charging:settle"] };
   const impound = getMemoryImpoundRepositoryForTests();
   const repo = getMemoryChargeRepositoryForTests();
-  const { id: processId } = await impound.openFromRemovalAtomic({
+  const { id: processId } = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId, serviceOrderId: randomUUID(), profileId, originAuthority: "Autoridade solicitante",
     unidentifiedReason: "Aguardando vistoria de recepção", completedAt: ENTRY, actorId: undefined,
   });

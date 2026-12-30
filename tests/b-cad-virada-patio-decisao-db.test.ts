@@ -41,7 +41,7 @@ async function setup(client: PrismaClient, keys: readonly string[]) {
       tenantId,
       userId: operator.id,
       roles: ["tenant_admin"],
-      permissions: ["legacy_import:run", "legacy_import:hold_resolve"],
+      permissions: ["legacy_import:run", "legacy_import:hold_resolve", "yard:create"],
       explicitPermissions: false,
     };
     const createBatch = () => tx.legacyImportBatch.create({

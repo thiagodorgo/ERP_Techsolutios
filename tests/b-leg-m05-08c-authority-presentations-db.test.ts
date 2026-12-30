@@ -260,11 +260,13 @@ test("M05-08c: apresentações da autoridade no PostgreSQL", { skip: !connection
       }
     }
   });
-  await t.test("T-08C-LIMITE-DB: prazo igual e um milissegundo depois", async () => {
+  await t.test("T-08C-LIMITE-DB: prazo igual, durante o dia e na virada em São Paulo", async () => {
     const row = await seed(organization, profile, root, now, "archive-only");
     for (const [instant, state, overdue, expectedTotal] of [
       [now, "OPEN", false, 2],
-      [new Date(now.getTime() + 1), "OVERDUE", true, 3],
+      [new Date(now.getTime() + 1), "OPEN", false, 2],
+      [new Date("2026-12-27T02:59:59.999Z"), "OPEN", false, 2],
+      [new Date("2026-12-27T03:00:00.000Z"), "OVERDUE", true, 3],
     ] as const) {
       const scope = { tenantId: organization, unitIds: [root, child], now: instant };
       const list = await queue.listPresentations({ ...scope, limit: 20, offset: 0 });

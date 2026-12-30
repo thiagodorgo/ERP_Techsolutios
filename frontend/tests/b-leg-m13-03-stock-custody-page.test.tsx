@@ -110,6 +110,11 @@ test("T-F2-P1 menu, rota, busca de telas e esconde-fino pelo mesmo predicado", a
   assert.equal(found("operator", ["reports:read"]), false);
   assert.equal(found("manager", ALL), true);
   for (const missing of ALL) assert.equal(found("manager", ALL.filter((key) => key !== missing)), false, `Ctrl+K oferece a tela sem ${missing}`);
+  for (const role of ["super_admin", "platform_admin"]) {
+    const permissions = ["reports:read", "reports:money:read", "platform:tenants:read"];
+    assert.equal(found(role, permissions), false, role);
+    assert.doesNotMatch(renderRoute(permissions, enabledModules), /data-screen="stock-custody"/);
+  }
 });
 
 test("T-F2-P2 filtros no servidor e dinheiro só do servidor", () => {
@@ -164,6 +169,20 @@ test("T-F2-P3 estados obrigatórios", () => {
   assert.match(forbidden, /data-state="forbidden"[\s\S]*?Acesso não permitido/);
   assert.equal(/pat-kpi|R\$/.test(forbidden), false, "indicador em tela sem acesso");
   assert.match(render({ stale: true }), /data-state="stale"[\s\S]*?Dados desatualizados/);
+});
+
+test("#1144 P5: vazio fora da primeira página mantém uma saída para os dois recortes", () => {
+  for (const recorte of ["estoque", "fora_do_estoque"] as const) {
+    const html = render({ status: "empty", filters: { ...FILTERS, recorte, offset: 50 }, list: { ...REPORT, items: [], offset: 50 } });
+    assert.match(html, /<button[^>]*>Voltar à primeira página<\/button>/);
+  }
+});
+
+test("#1144 M3: a linha distingue saldo integral e saldo até o teto", () => {
+  const html = render();
+  const row = html.match(/<tr[^>]*data-row-key="p-1"[^>]*>[\s\S]*?<\/tr>/)?.[0];
+  assert.ok(row);
+  assert.match(row, /<td[^>]*title="R\$ 1\.000,00"[^>]*>[\s\S]*?<\/td><td[^>]*title="R\$ 800,00"/);
 });
 
 test("T-F2-P4 linha sem botão, um detalhe por vez e o processo só para quem abre processo", () => {

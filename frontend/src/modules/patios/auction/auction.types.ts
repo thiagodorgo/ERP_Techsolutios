@@ -241,6 +241,8 @@ export type AuctionLotRow = {
   // B-LEI-RETIRADA-QUITADO — retirado do lote (null = ativo).
   readonly withdrawnAt: string | null;
   readonly withdrawReason: string | null;
+  readonly closeReason?: string | null;
+  readonly closedAt?: string | null;
 };
 
 // Um resultado registrado pela tela do leilão (POST /auction-events/:eventId/results).

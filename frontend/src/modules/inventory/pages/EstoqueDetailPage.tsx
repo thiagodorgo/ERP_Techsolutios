@@ -132,7 +132,7 @@ function EstoqueDetailPageForContext() {
     unavailable: movementsUnavailable,
   } = useKeptList({ items: fetchedMovements, total: movementsPagination.total, failed: movementsSource === "fallback", scope: "" });
   const { items: workOrders } = useWorkOrders(STABLE_WORK_ORDER_FILTERS);
-  const { items: vehicles } = useVehicles(STABLE_VEHICLE_FILTERS);
+  const { items: vehicles } = useVehicles(STABLE_VEHICLE_FILTERS, can("vehicles:read"));
 
   const workOrderById = useMemo(() => new Map(workOrders.map((workOrder) => [workOrder.id, workOrder])), [workOrders]);
   const vehicleById = useMemo(() => new Map(vehicles.map((vehicle) => [vehicle.id, vehicle])), [vehicles]);
@@ -234,7 +234,7 @@ function EstoqueDetailPageForContext() {
   const janela = cortadas ? `nas primeiras ${movements.length}` : null;
   const cartoes = [
     { filtro: null, icon: Package, label: "Saldo atual", value: formatQuantity(item.saldo, item.unit), hint: `mínimo ${formatQuantity(item.minQuantity, item.unit)}`, alerta: item.belowMin },
-    { filtro: { kind: "custo" }, icon: Receipt, label: "Custo médio un.", value: formatValor(costsVisible ? item.avgCost : null), hint: costsVisible ? "ver movimentações com custo" : "sem acesso ao custo", alerta: false },
+    { filtro: { kind: "custo" }, icon: Receipt, label: "Custo médio un.", value: formatValor(costsVisible ? item.avgCost : null), hint: itemStale ? "dados desatualizados" : costsVisible ? "ver movimentações com custo" : "sem acesso ao custo", alerta: false },
     { filtro: { kind: "30d" }, icon: ArrowLeftRight, label: "Movimentações 30d", value: semMovimentos ? "—" : movements30d.toLocaleString("pt-BR"), hint: semMovimentos ? "sem dado agora" : janela ?? "últimos 30 dias", alerta: false },
   ] as const;
 

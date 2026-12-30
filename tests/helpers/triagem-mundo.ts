@@ -113,6 +113,21 @@ export async function noPortal(m: MundoTriagem, credencial: string, method: stri
 
 export const pedir = (m: MundoTriagem, credencial: string, body: unknown): Promise<Resposta> => noPortal(m, credencial, "POST", "/removals", body);
 
+// Os cenários que representam o operador enviam a revisão lida antes da ação.
+export async function aceitarRevisado(m: MundoTriagem, quem: Pessoa, id: string): Promise<Resposta> {
+  const expectedUpdatedAt = (await linha(m, id)).updated_at.toISOString();
+  return noConsole(m, quem, "POST", `/${id}/receive`, { expectedUpdatedAt });
+}
+
+export async function juntarRevisados(m: MundoTriagem, quem: Pessoa, origem: string, destino: string): Promise<Resposta> {
+  const [revisaoOrigem, revisaoDestino] = await Promise.all([linha(m, origem), linha(m, destino)]);
+  return noConsole(m, quem, "POST", `/${origem}/merge`, {
+    targetCallId: destino,
+    expectedUpdatedAt: revisaoOrigem.updated_at.toISOString(),
+    targetExpectedUpdatedAt: revisaoDestino.updated_at.toISOString(),
+  });
+}
+
 export async function noConsole(m: MundoTriagem, quem: Pessoa, method: string, caminho: string, body?: unknown): Promise<Resposta> {
   const r = await requestJson(m.h.baseUrl, `/api/v1/authority-removals${caminho}`, { method, headers: quem.headers, ...(body === undefined ? {} : { body }) } as never);
   return { status: r.status, body: r.body };

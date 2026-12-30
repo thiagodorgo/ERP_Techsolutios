@@ -9,7 +9,8 @@ import {
   type LegacyBatchReconciliationRows,
   type LegacyReconciliationRepository,
 } from "./reconciliation.repository.js";
-import type { LegacyReconciliationReport } from "./reconciliation.types.js";
+import { LEGACY_RECONCILIATION_M04_VERSION, type PersistableLegacyReconciliationReport } from "./reconciliation.types.js";
+import { m04CheckpointOf } from "./importers/m04.import.js";
 import type { LegacyGeographyProjection } from "./importers/geographic.js";
 import { compareLegacyGeographicProjection, type PersistedGeographicState } from "./importers/geographic.import.js";
 import { readLegacyBatchIssueSummary } from "./legacy-import-issues.service.js";
@@ -24,7 +25,8 @@ export async function saveLegacyReconciliationTx(
   tx: Prisma.TransactionClient,
   tenantId: string,
   actorUserId: string | null,
-  report: LegacyReconciliationReport,
+  report: PersistableLegacyReconciliationReport,
+  replaceIncompleteM04 = false,
   measurement?: number,
 ): Promise<void> {
   const dimensions = requireLegacyReconciliationDimensions(report.version);
@@ -32,11 +34,17 @@ export async function saveLegacyReconciliationTx(
   await tx.$queryRaw(Prisma.sql`SELECT id FROM legacy_import_batches WHERE tenant_id = ${tenantId}::uuid AND id = ${report.batchId}::uuid FOR UPDATE`);
   const batch = await tx.legacyImportBatch.findFirst({
     where: { tenant_id: tenantId, id: report.batchId },
-    select: { id: true },
+    select: { id: true, state: true, checkpoint: true },
   });
   if (!batch) throw new Error("legacy_import_batch_not_found");
+  if (report.version === LEGACY_RECONCILIATION_M04_VERSION &&
+      (!m04CheckpointOf(batch.checkpoint) ||
+        (batch.state !== "done" && (report.status !== "blocked" || !["failed", "paused"].includes(batch.state))))) {
+    throw new Error("legacy_m04_reconciliation_batch_not_complete");
+  }
   // @1 e @2 podem coexistir no lote, cada uma com suas dimensões. Cada gravação
   // preserva as demais versões; a releitura do lote exige que todas estejam prontas.
+  const replaceBlocked = replaceIncompleteM04 && report.version === LEGACY_RECONCILIATION_M04_VERSION;
   const conflicting = await tx.legacyReconciliationResult.findFirst({
     where: {
       tenant_id: tenantId,
@@ -44,11 +52,18 @@ export async function saveLegacyReconciliationTx(
       report_version: reportVersion,
       integrity_sha256: { not: report.integritySha256 },
     },
-    select: { id: true },
+    select: { status: true },
   });
-  if (conflicting) throw new Error("reconciliation_integrity_mismatch");
+  const replace = conflicting?.status === "blocked" && replaceBlocked;
+  if (conflicting && !replace) throw new Error("reconciliation_integrity_mismatch");
 
   for (const dimension of dimensions) {
+    const result = {
+      status: report.status,
+      result: reconciliationDimensionResult(report, dimension),
+      integrity_sha256: report.integritySha256,
+      generated_by: actorUserId,
+    };
     await tx.legacyReconciliationResult.upsert({
       where: {
         tenant_id_import_batch_id_report_version_dimension: {
@@ -63,12 +78,9 @@ export async function saveLegacyReconciliationTx(
         import_batch_id: report.batchId,
         report_version: reportVersion,
         dimension,
-        status: report.status,
-        result: reconciliationDimensionResult(report, dimension),
-        integrity_sha256: report.integritySha256,
-        generated_by: actorUserId,
+        ...result,
       },
-      update: {},
+      update: replace ? result : {},
     });
   }
 }
@@ -97,7 +109,7 @@ export async function saveRemeasuredReconciliationTx(
 ): Promise<number> {
   const { rows } = await readReconciliationBatchTx(tx, tenantId, report.batchId);
   const measurement = 1 + Math.max(0, ...rows.map((row) => readMeasuredVersion(row.report_version).measurement));
-  await saveLegacyReconciliationTx(tx, tenantId, actorUserId, report, measurement);
+  await saveLegacyReconciliationTx(tx, tenantId, actorUserId, report, false, measurement);
   return measurement;
 }
 
@@ -182,7 +194,7 @@ export class PrismaLegacyReconciliationRepository implements LegacyReconciliatio
     });
   }
 
-  save(tenantId: string, actorUserId: string | null, report: LegacyReconciliationReport): Promise<void> {
+  save(tenantId: string, actorUserId: string | null, report: PersistableLegacyReconciliationReport): Promise<void> {
     return withTenantRls(this.client, tenantId, (tx) => saveLegacyReconciliationTx(tx, tenantId, actorUserId, report));
   }
 

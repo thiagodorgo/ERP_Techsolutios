@@ -13,6 +13,7 @@ import { PlugZap,
   Building2,
   Calculator,
   CalendarCheck,
+  CalendarClock,
   Car,
   CarFront,
   CheckCircle,
@@ -119,6 +120,7 @@ const FATURAMENTO: NavItem = { label: "Faturamento", path: BILLING_REPORT_NAVIGA
 const EDITAL_NOTIFICACAO: NavItem = { label: "Edital de notificação", path: NOTICE_EDICT_NAVIGATION.path, icon: ScrollText };
 // B-LEG-M13 — contas a receber e a pagar e prestação mensal: as duas leituras (relatórios e dinheiro), como o servidor exige.
 const CONTAS_RELATORIO: NavItem = { label: "Contas a receber e a pagar", path: "/relatorios/financeiro", icon: Wallet };
+const MARGEM_VEICULOS: NavItem = { label: "Margem de veículos", path: "/relatorios/margem-veiculos", icon: Coins };
 const PRESTACAO_MENSAL: NavItem = { label: "Prestação mensal", path: "/relatorios/autoridade-mensal", icon: ScrollText };
 const TIPOS_VEICULO: NavItem = { label: "Tipos de Veículo", path: "/cadastros/tipos-veiculo", icon: Car };
 const PONTOS_INTERESSE: NavItem = { label: "Pontos de Interesse", path: "/cadastros/pontos-interesse", icon: MapPin };
@@ -158,6 +160,7 @@ const ACERVO: NavItem = { label: "Acervo do sistema velho", path: "/legacy-archi
 // M11-09 — reativação de contas antigas: só o administrador da empresa, com as duas chaves de leitura da rota.
 export const REACTIVATION_PATH = "/legacy-import/holds?vista=contas";
 const VOLTA_LEGADO: NavItem = { label: "Volta ao sistema antigo", path: "/legacy-import/rollback", icon: Archive };
+const AREA_ESPERA: NavItem = { label: "Área de espera", path: "/legacy-import/holds", icon: ClipboardList };
 const CONTAS_ANTIGAS: NavItem = { label: "Contas antigas", path: REACTIVATION_PATH, icon: UserCheck };
 export function canReactivateLegacyAccounts(permissions: readonly string[], backendRoles?: readonly string[]): boolean {
   return permissions.includes("legacy_import:read") && permissions.includes("legacy_import:read_holds")
@@ -194,6 +197,7 @@ const CONFERENCIA_VISTORIAS: NavItem = { label: "Conferência de vistorias", pat
 const PEDIDOS_AUTORIDADES: NavItem = { label: "Pedidos das autoridades", path: "/patios/pedidos", icon: Siren };
 // Ω5P PR-11 — Liberações (fila de restituições/saídas para reparo em andamento; governado por impound:read).
 const LIBERACOES: NavItem = { label: "Liberações", path: "/patios/liberacoes", icon: Unlock };
+const APRESENTACOES: NavItem = { label: "Veículos a apresentar", path: "/patios/apresentacoes", icon: CalendarClock };
 // B-PAGINA-DO-CAIXA F2 — o dia do caixa; a visibilidade usa `canAccessYardCash`, o mesmo da rota e do servidor.
 const CAIXA_PATIO: NavItem = { label: "Caixa", path: "/patios/caixa", icon: Wallet };
 // B-LEG-M01-08 — Notificações ao proprietário (prazos a notificar + trilha de emissões/dispensas; governado por
@@ -237,7 +241,7 @@ const G_GESTAO_FULL: NavGroup = {
 };
 const G_ADMIN_FULL: NavGroup = {
   label: "ADMINISTRAÇÃO",
-  items: [USUARIOS, PERFIS_ACESSO, ACESSOS, SESSOES, CREDENCIAIS_AUTORIDADE, NOTIFICACOES, CENTRAL_NOTIFICACOES, CONFIGURACOES, CONFIGURACAO_FISCAL, INTEGRACOES, AUDITORIA, ACERVO, CONTAS_ANTIGAS, VOLTA_LEGADO, MINHA_ASSINATURA],
+  items: [USUARIOS, PERFIS_ACESSO, ACESSOS, SESSOES, CREDENCIAIS_AUTORIDADE, NOTIFICACOES, CENTRAL_NOTIFICACOES, CONFIGURACOES, CONFIGURACAO_FISCAL, INTEGRACOES, AUDITORIA, ACERVO, AREA_ESPERA, CONTAS_ANTIGAS, VOLTA_LEGADO, MINHA_ASSINATURA],
 };
 // Ω4C PR-14 — grupo TELEMETRIA (papéis com telemetry:read: tenant_admin/manager/field_dispatcher/auditor).
 // Visível para os roleKind admin/gestor/dispatcher; o backend é a autoridade final (rota PermissionGuard
@@ -248,8 +252,8 @@ const G_TELEMETRIA: NavGroup = {
 };
 // Ω5P PR-04 — grupo PÁTIOS (admin/gestor completo; dispatcher/campo tem os 3 reads → vê a leitura; ações
 // Novo/Editar são gated por :create/:update na tela). finance/support não têm as permissões → o esconde-fino oculta.
-const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, CAIXA_PATIO, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, ORGAOS_UNIDADES, TABELA_VALORES_PATIO] };
-const G_RELATORIOS: NavGroup = { label: "RELATÓRIOS", items: [ENTRADAS_SAIDAS, REMOCOES_GUARDA, ESTOQUE_CUSTODIA, FATURAMENTO, CONTAS_RELATORIO, PRESTACAO_MENSAL, EDITAL_NOTIFICACAO] };
+const G_PATIOS: NavGroup = { label: "PÁTIOS", items: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, APRESENTACOES, CAIXA_PATIO, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, ORGAOS_UNIDADES, TABELA_VALORES_PATIO] };
+const G_RELATORIOS: NavGroup = { label: "RELATÓRIOS", items: [ENTRADAS_SAIDAS, REMOCOES_GUARDA, ESTOQUE_CUSTODIA, FATURAMENTO, CONTAS_RELATORIO, MARGEM_VEICULOS, PRESTACAO_MENSAL, EDITAL_NOTIFICACAO] };
 
 // B-USERS-ACESSO-POR-MODULO (V4) — mapa módulo → itens do menu. Os módulos são os grupos do §2.1 do plano;
 // um módulo concedido a um usuário insere os itens correspondentes na sidebar (via buildSidebarNav).
@@ -265,7 +269,7 @@ export const MODULE_NAV: Readonly<Record<string, readonly NavItem[]>> = {
   estoque: [ESTOQUE],
   financeiro: [FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, REPASSE, ESTOQUE_CUSTODIA],
   remuneracoes: [REMUNERACOES, EXTRATO_PROFISSIONAL],
-  patios: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, CAIXA_PATIO, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, ORGAOS_UNIDADES, TABELA_VALORES_PATIO, ENTRADAS_SAIDAS, REMOCOES_GUARDA, EDITAL_NOTIFICACAO],
+  patios: [PAINEL_PATIOS, PATIOS, PEDIDOS_AUTORIDADES, PROCESSOS_CUSTODIA, CONFERENCIA_VISTORIAS, LIBERACOES, APRESENTACOES, CAIXA_PATIO, OUTROS_DESTINOS, ORDENS_JUDICIAIS, NOTIFICACOES_PATIO, LEILOES, PERFIS_NORMATIVOS, ORGAOS_UNIDADES, TABELA_VALORES_PATIO, ENTRADAS_SAIDAS, REMOCOES_GUARDA, EDITAL_NOTIFICACAO],
   telemetria: [TELE_QUILOMETRAGEM, TELE_ACESSOS, TELE_RECUSAS, TELE_DISPOSITIVOS, TELE_RASTREAMENTO],
 };
 
@@ -306,7 +310,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     // levava ao 403. O backend é a autoridade; esta camada só molda o menu.
     { label: "OPERAÇÃO", items: [OS, ORCAMENTOS, APROVACOES, CHECKLISTS] },
     { label: "FROTA", items: [ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL] },
-    { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, REPASSE, DOCUMENTOS_FISCAIS, ESTOQUE_CUSTODIA, FATURAMENTO, CONTAS_RELATORIO, PRESTACAO_MENSAL] },
+    { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, REPASSE, DOCUMENTOS_FISCAIS, ESTOQUE_CUSTODIA, FATURAMENTO, CONTAS_RELATORIO, MARGEM_VEICULOS, PRESTACAO_MENSAL] },
     { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, CONFIGURACAO_FISCAL, INTEGRACOES, VOLTA_LEGADO, MINHA_ASSINATURA] },
   ],
   // B-SAN3-04a (item 38, P-026) — Estoque (inventory): menu PRÓPRIO. Antes o papel não tinha rótulo, caía em "gestor"
@@ -376,6 +380,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/patios/processos",
   "/patios/conferencia-vistorias",
   "/patios/liberacoes",
+  "/patios/apresentacoes",
   "/patios/caixa",
   "/patios/outros-destinos",
   "/patios/ordens-judiciais",
@@ -419,6 +424,7 @@ export const MVP_NAV_PATHS = new Set<string>([
   "/administrator/subscription",
   "/legacy-archive",
   "/relatorios/financeiro",
+  "/relatorios/margem-veiculos",
   "/relatorios/autoridade-mensal",
   REACTIVATION_PATH,
 ]);
@@ -488,7 +494,14 @@ export function buildSidebarNav(
           && !reportSession.permissions.includes("screen:finance.period_closes")) return false;
     }
     // Fecha por conta própria: sem a sessão em mãos (ou sem qualquer parcela), o item não aparece.
-    if (item === VOLTA_LEGADO) return reportSession?.permissions.includes("legacy_import:read") === true;
+    if (item === VOLTA_LEGADO) return !hidden.has(item.path)
+      && reportSession?.permissions.includes("legacy_import:read") === true
+      && reportSession.permissions.includes("screen:tenant.legacyRollback")
+      && reportSession.menu?.items.some((entry) => entry.path === item.path && entry.status === "implemented") === true;
+    if (item === AREA_ESPERA) {
+      return !hidden.has(item.path) && ["legacy_import:read", "legacy_import:read_holds"]
+        .every((permission) => reportSession?.permissions.includes(permission));
+    }
     if (item === CONTAS_ANTIGAS) {
       return !hidden.has(item.path) && canReactivateLegacyAccounts(reportSession?.permissions ?? [], reportSession?.backendRoles);
     }
@@ -661,6 +674,11 @@ export function computeHiddenNavPaths(
   }
   const menu = { items: menuItems, governedPaths };
   if (!canAccessTariffs(menu)) hidden.add(TARIFAS.path);
+  if (!canAccessGovernedMenuPath(menu, APRESENTACOES.path)
+    || !permissions?.includes("presentation:read")
+    || (backendRoles?.some((role) => role.startsWith("legacy_")) && !permissions.includes("screen:patios.presentations"))) {
+    hidden.add(APRESENTACOES.path);
+  }
   if (!canAccessGovernedMenuPath(menu, SERVICOS.path)) hidden.add(SERVICOS.path);
   if (permissions && !permissions.includes("cheques:read")) {
     hidden.add(CHEQUES.path);

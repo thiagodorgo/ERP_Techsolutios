@@ -1,5 +1,8 @@
 import { Router, type Request, type Response } from "express";
 
+import { env } from "../../config/env.js";
+import type { CutoverAdmission } from "../legacy-import/cutover-work.js";
+import { PORTAL_PAUSED, runPortalWrite } from "../portal-shared/portal-cutover.js";
 import { createDefaultCepService, type CepService } from "../registry/geo/cep.service.js";
 import {
   AuthorityPortalController,
@@ -20,7 +23,8 @@ import { createDefaultAuthorityPortalQueueService } from "./authority-portal-que
 import { createDefaultAuthorityReportService } from "./authority-report.runtime.js";
 import { monthlyResponseHeaders, sendMonthlyExport } from "../reports/monthly-authority.routes.js";
 import { createDefaultAuthorityPortalService } from "./authority-portal.runtime.js";
-import { authorPhotoReadHandler } from "./authority-removal-photo-read.js";
+import { createDefaultAuthorityUnitService } from "./authority-unit.service.js";
+import { portalAuthorPhotoReadHandler } from "./authority-removal-photo-read.js";
 import { createDefaultAuthorityRemovalCallsService } from "./authority-removal-calls.service.js";
 import { createDefaultAuthorityRemovalService } from "./authority-removal.runtime.js";
 import { createDefaultAuthorityRemovalTrackingService } from "./authority-removal-tracking.service.js";
@@ -60,8 +64,12 @@ export function createAuthorityPortalRouter(
   resolveRedeemService: AuthorityAccessLinkRedeemServiceResolver = createDefaultAuthorityAccessLinkRedeemService,
   resolveCepService: () => Promise<CepService> = createDefaultCepService,
   resolveCallsService: AuthorityRemovalCallsServiceResolver = createDefaultAuthorityRemovalCallsService,
+  cutoverAdmission?: CutoverAdmission,
 ): Router {
   const router = Router();
+  const write = <T extends { readonly status: number }>(fn: (request: Request) => Promise<T>) => (request: Request) =>
+    runPortalWrite<T | typeof PORTAL_PAUSED>(env.PORTAL_TENANT_ID, () => fn(request), () => PORTAL_PAUSED,
+      (result) => result.status < 500, cutoverAdmission);
   const controller = new AuthorityPortalController(resolveService, resolveRemovalService, resolveTrackingService, resolveRedeemService);
   const approvalController = new AuthorityReleaseApprovalController(resolveApprovalService);
   const custodyDocumentController = new AuthorityCustodyDocumentController(resolveCustodyDocumentService);
@@ -87,7 +95,7 @@ export function createAuthorityPortalRouter(
   // B-CRED-AUTORIDADE-LINK — pública e antes do portão do aviso: quem cria a senha ainda não tem sessão.
   router.post(
     "/access-link/redeem",
-    handle((request) => controller.redeemAccessLink(request)),
+    handle(write((request) => controller.redeemAccessLink(request))),
   );
 
   // B-GRAVE-LOC-GATE-AUTORIDADE — o aviso de localização vem DEPOIS do login e ANTES de qualquer rota de negócio.
@@ -99,7 +107,7 @@ export function createAuthorityPortalRouter(
   );
   router.post(
     "/location-notice/accept",
-    handle((request) => controller.acceptLocationNotice(request)),
+    handle(write((request) => controller.acceptLocationNotice(request))),
   );
 
   // B-GRAVE-LOC-GATE-AUTORIDADE — CENSO 403: depois do login + das 2 rotas do aviso, TODAS as rotas de negócio
@@ -114,7 +122,7 @@ export function createAuthorityPortalRouter(
   );
   router.post(
     "/custodies/:processId/documents",
-    handleAuthorityDocument((request) => custodyDocumentController.upload(request)),
+    handleAuthorityDocument(write((request) => custodyDocumentController.upload(request))),
   );
   router.get(
     "/custodies/:processId/documents/:attachmentId/download",
@@ -126,7 +134,7 @@ export function createAuthorityPortalRouter(
   );
   router.post(
     "/presentations/:processId/:presentationId/repair-photos",
-    handle((request) => repairPhotoController.upload(request)),
+    handle(write((request) => repairPhotoController.upload(request))),
   );
   router.get(
     "/presentations/:processId/:presentationId/repair-photos/:opaqueRef",
@@ -144,7 +152,7 @@ export function createAuthorityPortalRouter(
   );
   router.post(
     "/removals",
-    handle((request) => controller.requestRemoval(request)),
+    handle(write((request) => controller.requestRemoval(request))),
   );
   // B-LEG-M10-02a — os chamados do órgão (unidade da credencial e subordinadas) e a chegada confirmada por ele.
   router.get(
@@ -153,11 +161,11 @@ export function createAuthorityPortalRouter(
   );
   router.post(
     "/removals/:callId/arrival-confirmation",
-    handle((request) => callsController.confirmArrival(request)),
+    handle(write((request) => callsController.confirmArrival(request))),
   );
-  const readPhoto = authorPhotoReadHandler(async (request, response) => {
-    const service = await resolveService();
-    const principal = await service.authenticatePhotoAuthor(request.get("authorization"));
+  const readPhoto = portalAuthorPhotoReadHandler(async (request, response) => {
+    const [service, units] = await Promise.all([resolveService(), createDefaultAuthorityUnitService()]);
+    const principal = await service.authenticatePhotoAuthor(request.get("authorization"), units);
     if (!principal) {
       response.status(401).json({
         error: { code: "SESSION_INVALID", message: "Sua sessão expirou por segurança. Entre novamente." },
@@ -180,7 +188,7 @@ export function createAuthorityPortalRouter(
   // Ω5P PR-19 — decidir (APPROVE|REJECT) a liberação de um processo que a PRÓPRIA credencial originou (D-08).
   router.post(
     "/approvals/:processId/decide",
-    handle((request) => approvalController.decide(request)),
+    handle(write((request) => approvalController.decide(request))),
   );
 
   // B-LEG-M09-02 — filas SÓ-LEITURA da autoridade (A-6..A-9 + A-6a/E1). Bearer JWE authority obrigatório;
@@ -251,7 +259,7 @@ export function createAuthorityPortalRouter(
     handleEdictPrint((request) => reportController.printEdicts(request)),
   );
   router.get("/reports/monthly-information", handleMonthlyInformation((request) => reportController.monthlyInformation(request, "list")));
-  router.get("/reports/monthly-information/export", handleMonthlyInformation((request) => reportController.monthlyInformation(request, "export")));
+  router.get("/reports/monthly-information/export", handleMonthlyInformation(write((request) => reportController.monthlyInformation(request, "export"))));
   router.get("/reports/monthly-information/exports/:exportJobId", handleMonthlyInformation((request) => reportController.monthlyInformation(request, "job")));
 
   return router;

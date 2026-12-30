@@ -138,7 +138,7 @@ export function Sidebar({
           {photoUrl ? <img src={photoUrl} alt="" /> : initials(displayName)}
         </span>
         <div className="ps-sb__info">
-          <b>{displayName}</b>
+          <b title={displayName}>{displayName}</b>
           {displayName !== roleLabel ? <small>{roleLabel}</small> : null}
         </div>
         {settingsHref ? (

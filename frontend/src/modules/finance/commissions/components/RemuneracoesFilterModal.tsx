@@ -1,4 +1,3 @@
-import type { CSSProperties } from "react";
 import { useMemo, useState } from "react";
 
 import { Button, Input, Modal, Select } from "../../../../components/ui";
@@ -10,12 +9,6 @@ import type { ConferenceProfessional } from "../commissions.types";
 // carregar a conferência — fidelidade COMPORTAMENTAL ao AutEM (ANALISE:234), não visual. §3 PT-BR
 // "Profissional/Período"; §2.8: o select lista Profissionais só por NOME (nunca CNH).
 
-const sectionStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-6)", marginBottom: "var(--space-14)" };
-const sectionTitleStyle: CSSProperties = { fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--text-secondary)", textTransform: "uppercase", letterSpacing: "0.04em" };
-const periodRowStyle: CSSProperties = { display: "flex", gap: "var(--space-8)", flexWrap: "wrap" };
-const dateFieldStyle: CSSProperties = { minWidth: 150, flex: 1 };
-const hintStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
 
 export function RemuneracoesFilterModal({
   open,
@@ -61,23 +54,23 @@ export function RemuneracoesFilterModal({
 
   return (
     <Modal title="Conferir remunerações" open={open} onClose={onClose}>
-      <p style={hintStyle}>Selecione o período e o profissional para conferir e liquidar as remunerações.</p>
+      <p className="remuneracoes__texto-secundario">Selecione o período e o profissional para conferir e liquidar as remunerações.</p>
 
       <div style={{ marginTop: "var(--space-14)" }}>
-        <div style={sectionStyle}>
-          <span style={sectionTitleStyle}>Período</span>
-          <div style={periodRowStyle}>
-            <div style={dateFieldStyle}>
+        <div className="remuneracao-filtros__secao">
+          <span className="remuneracao-filtros__titulo">Período</span>
+          <div className="remuneracao-filtros__periodo">
+            <div className="remuneracao-filtros__data">
               <Input label="De" type="date" value={from} onChange={(event) => setFrom(event.target.value)} aria-label="Início do período" />
             </div>
-            <div style={dateFieldStyle}>
+            <div className="remuneracao-filtros__data">
               <Input label="Até" type="date" value={to} onChange={(event) => setTo(event.target.value)} aria-label="Fim do período" />
             </div>
           </div>
         </div>
 
-        <div style={sectionStyle}>
-          <span style={sectionTitleStyle}>Profissional</span>
+        <div className="remuneracao-filtros__secao">
+          <span className="remuneracao-filtros__titulo">Profissional</span>
           <Select
             label="Profissional"
             value={profileId}
@@ -92,12 +85,12 @@ export function RemuneracoesFilterModal({
             ))}
           </Select>
           {operatorProfiles.length === 0 ? (
-            <span style={hintStyle}>Nenhum profissional cadastrado nesta organização.</span>
+            <span className="remuneracoes__texto-secundario">Nenhum profissional cadastrado nesta organização.</span>
           ) : null}
         </div>
       </div>
 
-      <footer style={footerStyle}>
+      <footer className="remuneracoes__rodape">
         <Button type="button" variant="ghost" onClick={onClose}>
           Voltar
         </Button>

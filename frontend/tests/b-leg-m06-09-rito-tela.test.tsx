@@ -318,6 +318,23 @@ test("a retirada só aparece com as chaves da rota e o módulo dos pátios ligad
   }
 });
 
+test("preparação para reparo envia a data escolhida sem aplicar o fuso do navegador", async () => {
+  seed(ROUTE_KEYS);
+  resetNet({ link: null });
+  const view = await mount("ficha");
+  try {
+    const field = byId(view.container, "release-repair-deadline");
+    assert.ok(field);
+    const inputDate = "2027-02-28";
+    await act(async () => (propsOf(field).onChange as (event: unknown) => void)({ target: { value: inputDate } }));
+    await press(button(view.container, PREPARE));
+    assert.equal(net.posts[0]?.path, `/impound-processes/${PROCESS_ID}/release/for-repair/start`);
+    assert.equal(net.posts[0]?.body.repair_deadline, inputDate);
+  } finally {
+    await view.unmount();
+  }
+});
+
 test("saída para reparo já em preparação: com vínculo, autorização e efetivação ficam escondidas", async () => {
   const release = { id: "rel-1", version: "v1", processId: PROCESS_ID, kind: "FOR_REPAIR", status: "IN_PROGRESS" };
   for (const linked of [false, true]) {

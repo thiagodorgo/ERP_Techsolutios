@@ -80,7 +80,7 @@ const NOT_SCREEN = [
   "modules/patios/notifications/components/NotificacaoProprietarioDocument.tsx",
   "modules/patios/presentations/components/RepairTermPrint.tsx",
   "modules/patios/processes/components/DossiePrintDocument.tsx",
-  "modules/patios/processes/components/documents/ExitDocumentPrint.tsx",
+  "modules/patios/processes/components/documents/EntryInspectionSheet.tsx",
   "modules/patios/release/components/ComprovanteLiberacao.tsx",
   "modules/patios/release/components/TermoLiberacaoFolha.tsx",
   "modules/patios/settlement/components/ComprovanteLeilao.tsx",
@@ -165,14 +165,15 @@ test("F8: toda cor de conteúdo e de papel usada nas telas existe no tokens.css"
   assert.deepEqual(unknown, []);
 });
 
-test("F8.11: Filiais usa o mesmo tom no ícone e no fundo do cartão de tipo", () => {
+test("F8.11: Filiais usa o mesmo tom no ícone e no fundo do cartão", () => {
   const page = read("modules/registry/branches/pages/FiliaisPage.tsx");
   const card = read("components/patterns/KpiStatCard.tsx");
   const css = read("styles/tokens/tokens.css");
   // O painel é branco no claro. No F9, o fundo deve acompanhar tanto o painel quanto a cor do ícone.
   assert.match(css, /--surface-panel:\s*#ffffff\s*;/i);
-  assert.match(page, /iconColor=\{\x60var\(\$\{block\.token\}\)\x60\}\s+iconBg=\{tint\(block\.token\)\}/);
-  assert.match(page, /color-mix\(in srgb, var\(\$\{token\}\) 14%, var\(--surface-panel\)\)/);
+  const tones = [...page.matchAll(/iconColor="var\(--ps-(\w+)\)"\s+iconBg="var\(--ps-(\w+)-fundo\)"/g)];
+  assert.ok(tones.length > 0, "cartões com tom de token");
+  for (const [, icon, background] of tones) assert.equal(background, icon);
   assert.match(card, /background:\s*iconBg,\s*color:\s*iconColor/);
 });
 

@@ -11,7 +11,7 @@ const HIDDEN = { iconBg: "var(--surface-panel-muted)", iconColor: "var(--text-st
 const PENDING = { iconBg: "var(--ps-aviso-fundo)", iconColor: "var(--ps-aviso)" } as const;
 
 function status(text: string) {
-  return <span style={{ fontSize: "var(--text-xl)", letterSpacing: "normal" }}>{text}</span>;
+  return <span style={{ fontSize: "var(--text-md)", letterSpacing: "normal", overflowWrap: "anywhere" }}>{text}</span>;
 }
 
 export function ResumoLiberacao({
@@ -42,7 +42,7 @@ export function ResumoLiberacao({
   const debtsText = amountsHidden ? "Sem acesso" : debts.length === 0 ? "Quitados" : "Pendentes";
 
   return (
-    <div className="pat-kpi-row pat-kpi-row--patios" style={{ marginBottom: 0 }} data-resumo-liberacao="">
+    <div className={forRepair ? "pat-kpi-row pat-kpi-row--2" : "pat-kpi-row pat-kpi-row--4"} style={{ marginBottom: 0 }} data-resumo-liberacao="">
       {forRepair ? null : (
         <>
           <KpiStatCard

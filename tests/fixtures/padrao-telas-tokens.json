@@ -2,8 +2,7 @@
   "geradoPor": "scripts/padrao-telas-census.mjs",
   "tokens": {
     "--border": [
-      "frontend/src/components/dense-list/ColumnSelector.tsx",
-      "frontend/src/modules/finance/commissions/components/ConferenciaRemuneracoesView.tsx"
+      "frontend/src/components/dense-list/ColumnSelector.tsx"
     ],
     "--color-primary": [
       "frontend/src/styles/app.css"
@@ -13,7 +12,6 @@
     ],
     "--radius-md": [
       "frontend/src/components/dense-list/ColumnSelector.tsx",
-      "frontend/src/modules/finance/commissions/components/ConferenciaRemuneracoesView.tsx",
       "frontend/src/modules/registry/tags/components/TagFormModal.tsx",
       "frontend/src/modules/telemetry/components/TrackMapCanvas.tsx",
       "frontend/src/modules/telemetry/pages/RastreamentoPage.tsx",
@@ -40,7 +38,6 @@
       "frontend/src/modules/billing-report/BillingServices.tsx",
       "frontend/src/modules/finance/payouts/pages/PayoutsPage.tsx",
       "frontend/src/modules/financial-reports/FinancialReportPage.tsx",
-      "frontend/src/modules/legacy-archive/components/LegacyPayoutHistoryPanel.tsx",
       "frontend/src/modules/monthly-authority/MonthlyAuthorityPage.tsx",
       "frontend/src/modules/notification-edict/pages/NotificationEdictPage.tsx",
       "frontend/src/modules/process-reports/pages/ProcessMovementsPage.tsx",
@@ -49,7 +46,6 @@
       "frontend/src/modules/stock-custody/pages/StockCustodyPage.tsx"
     ],
     "--text-2xl": [
-      "frontend/src/modules/finance/commissions/pages/RemuneracoesPage.tsx",
       "frontend/src/styles/app.css"
     ]
   }

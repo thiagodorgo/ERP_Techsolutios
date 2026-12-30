@@ -23,141 +23,11 @@ export type AppearanceScreen = {
   readonly scope?: AppearanceScope;
 };
 
-export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
-  // B-LEG-M11-06 — referência aprovada `usuarios-3opcoes.reference.html`.
-  {
-    key: "usuarios",
-    label: "Usuários",
-    options: [
-      { value: "A", label: "Padrão fiel com BI" },
-      { value: "B", label: "Analítica" },
-      { value: "C", label: "Saúde do acesso" },
-    ],
-  },
-  // B-SAN3-22 — editor de modelo de checklist (referência `screen-refs/checklist-editor-estados-3opcoes.reference.html`).
-  {
-    key: "checklist-editor",
-    label: "Editor de modelo de checklist",
-    options: [
-      { value: "A", label: "Padrão fiel" },
-      { value: "B", label: "Analítica" },
-      { value: "C", label: "Painel de impacto" },
-    ],
-  },
-  {
-    key: "financeiro",
-    label: "Financeiro",
-    options: [
-      { value: "A", label: "Abas do Financeiro" },
-      { value: "B", label: "Conta em foco" },
-      { value: "C", label: "Conferência do caixa" },
-    ],
-  },
-  // B-APAR-OS — Ordens de Serviço (referência `screen-refs/ordens-de-servico-3opcoes.reference.html`); padrão A
-  // (D-APARENCIA-RESPOSTAS (b)), sem entrada em SCREEN_DEFAULT_APPEARANCE.
-  {
-    key: "ordens-de-servico",
-    label: "Ordens de Serviço",
-    options: [
-      { value: "A", label: "Padrão fiel" },
-      { value: "B", label: "Analítica" },
-      { value: "C", label: "Fila por agenda" },
-    ],
-  },
-  // B-APAR-DASH — Dashboard (referência `screen-refs/dashboard-3opcoes.reference.html`); padrão A
-  // (D-APARENCIA-RESPOSTAS (b)), sem entrada em SCREEN_DEFAULT_APPEARANCE.
-  {
-    key: "dashboard",
-    label: "Dashboard",
-    options: [
-      { value: "A", label: "Padrão fiel" },
-      { value: "B", label: "Analítica" },
-      { value: "C", label: "Central de prioridades" },
-    ],
-  },
-  // B-SAN3-24 (24a) — Cheques (referência `screen-refs/cheques-3opcoes.reference.html`, aprovada com as 3 opções em 11/11).
-  {
-    key: "cheques",
-    label: "Cheques",
-    options: [
-      { value: "A", label: "Abas do Financeiro" },
-      { value: "B", label: "Visão analítica" },
-      { value: "C", label: "Agenda do bom para" },
-    ],
-  },
-  // B-SAN3-24 (24b) — Fechamento do mês (referência `screen-refs/fechamento-periodo-3opcoes.reference.html`, aprovada com as
-  // 3 opções em 11/11).
-  {
-    key: "fechamento",
-    label: "Fechamento do mês",
-    options: [
-      { value: "A", label: "Lista de competências" },
-      { value: "B", label: "Visão analítica" },
-      { value: "C", label: "O ano e o checklist" },
-    ],
-  },
-  // B-USERS-ACESSO-SEG (T1) — troca da senha provisória (referência `screen-refs/troca-senha-3opcoes.reference.html`,
-  // "Aprovo as 3"). A sessão restrita abre SEMPRE na A (Emenda 4, item 3: "Sim, sempre na A"): B e C ficam registradas
-  // e só valem numa troca feita em sessão inteira, que não é deste bloco (nota da P-APARENCIA-APP-SELETOR).
-  {
-    key: "troca-senha",
-    label: "Troca de senha",
-    options: [
-      { value: "A", label: "Padrão fiel" },
-      { value: "B", label: "Com guia" },
-      { value: "C", label: "Em duas etapas" },
-    ],
-  },
-  // B-ASS-10b (T5) — Cloud Billing, no console da plataforma (referência `screen-refs/platform-cloud-billing-3opcoes.reference.html`,
-  // "aprovo as telas de custos", 14/11, `D-DONO-1411-T5-TRES-OPCOES`); padrão A, sem entrada em SCREEN_DEFAULT_APPEARANCE.
-  {
-    key: "platform-cloud-billing",
-    label: "Custo da nuvem",
-    scope: "platform",
-    options: [
-      { value: "A", label: "Fiel à referência" },
-      { value: "B", label: "Analítica" },
-      { value: "C", label: "Fechamento e grupos" },
-    ],
-  },
-  // B-ASS-10c-OPERACAO — Cobrança, no console da plataforma (maquete `cob-op-3opcoes.reference.html`, aprovada pelo dono em
-  // 20/11: "3 completo"); padrão A, sem entrada em SCREEN_DEFAULT_APPEARANCE.
-  {
-    key: "platform-billing",
-    label: "Cobrança",
-    scope: "platform",
-    options: [
-      { value: "A", label: "Fiel ao console" },
-      { value: "B", label: "Mesa de revisão" },
-      { value: "C", label: "Por organização" },
-    ],
-  },
-  // B-ASS-11 — Minha assinatura, a tela do cliente (referência `screen-refs/minha-assinatura-3opcoes.reference.html`,
-  // aprovada pelo dono em 14/11 sem ajuste, D-ASS11-MAQUETE-APROVADA). Padrão A, sem entrada em SCREEN_DEFAULT_APPEARANCE.
-  {
-    key: "minha-assinatura",
-    label: "Minha assinatura",
-    options: [
-      { value: "A", label: "Padrão fiel" },
-      { value: "B", label: "Analítica" },
-      { value: "C", label: "Situação primeiro" },
-    ],
-  },
-  // B-GUI-02 — Vistorias da OS (referência `screen-refs/os-vistorias-3opcoes.reference.html`, a maquete aprovada pelo dono em
-  // 17/11, D-DONO-1711-RETOMADA-APROVA-TUDO item 3). Padrão A, sem entrada em SCREEN_DEFAULT_APPEARANCE.
-  {
-    key: "os-vistorias",
-    label: "Vistorias da OS",
-    options: [
-      { value: "A", label: "Na ficha da OS" },
-      { value: "B", label: "Duas vagas" },
-      { value: "C", label: "Como o app vai ver" },
-    ],
-  },
-];
+export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [];
 
 /** O escopo da tela; tela fora do registro conta como da organização (o comportamento de antes do escopo). */
 export function appearanceScopeOf(screenKey: string): AppearanceScope {
+  if (screenKey === "platform-cloud-billing" || screenKey === "platform-billing") return "platform";
   return APPEARANCE_SCREENS.find((screen) => screen.key === screenKey)?.scope ?? "tenant";
 }
 
@@ -182,4 +52,17 @@ export const READY_SCREENS: Readonly<Record<string, Appearance>> = Object.freeze
   "vistoria-correcao": "B",
   "processo-dossie": "C",
   "acervo-legado": "B",
+  "troca-senha": "A",
+  "minha-assinatura": "B",
+  "ordens-de-servico": "B",
+  "dashboard": "B",
+  "os-vistorias": "A",
+  "platform-cloud-billing": "B",
+  "platform-billing": "A",
+  "cheques": "B",
+  "financeiro": "A",
+  "fechamento": "B",
+  "documentos-fiscais": "A",
+  "usuarios": "B",
+  "checklist-editor": "A",
 });

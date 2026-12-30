@@ -483,6 +483,28 @@ test("B-LEG-M06-02 T-14: evento passado → 409 event_date_in_past", async () =>
   assert.equal((await repo.listLots(TENANT, event.id, 0, 50)).total, 0);
 });
 
+test("T-FUSO-PATIO — meia-noite em São Paulo não encerra o dia do leilão em Manaus", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-02T03:30:00.000Z") });
+  const repo = makeLocalEventRepo();
+  const event = await createEvent(repo, "2026-12-01");
+  const manaus = makeCandidate({ timezone: "America/Manaus" });
+  const saoPaulo = makeCandidate();
+  const { svc } = await makeEventService([manaus, saoPaulo], undefined, repo);
+
+  const page = await svc.listEligible(ACTOR, event.id, { offset: 0, limit: 50 });
+  assert.deepEqual(page.items.map((item) => item.process_id), [manaus.processId]);
+
+  const selection = { classification: "CONSERVED", process_ids: [manaus.processId] };
+  assert.equal((await svc.previewLots(ACTOR, event.id, selection)).count, 1);
+  await assert.rejects(() => svc.addLots(ACTOR, event.id, { ...selection, process_ids: [saoPaulo.processId] }),
+    (error: unknown) => error instanceof AuctionError && error.statusCode === 409 && error.reason === "event_date_in_past");
+  await assert.rejects(() => svc.addLots(ACTOR, event.id, { ...selection, process_ids: [manaus.processId, saoPaulo.processId] }),
+    (error: unknown) => error instanceof AuctionError && error.statusCode === 422);
+  assert.equal((await repo.listLots(TENANT, event.id, 0, 50)).total, 0);
+  assert.equal((await svc.addLots(ACTOR, event.id, selection)).items[0]?.lot.processId, manaus.processId);
+});
+
+
 test("B-LEG-M06-02 T-14b: as_of_in_past do fuso vira reason, sem 422 cru", async () => {
   resetAll();
   const repo = makeLocalEventRepo();

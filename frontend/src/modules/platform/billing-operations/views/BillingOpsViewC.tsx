@@ -110,7 +110,7 @@ const MONTH_STATE = (row: Row) =>
           ? "pago em parte"
           : "fechado";
 
-function OrgMonths({ row, model }: { readonly row: Row; readonly model: BillingOpsViewProps["model"] }) {
+export function OrgMonths({ row, model }: { readonly row: Row; readonly model: BillingOpsViewProps["model"] }) {
   const months = model.allRows.filter((item) => item.org.id === row.org.id && model.months.some((bar) => bar.month === item.statement.period)).sort((a, b) => a.statement.period.localeCompare(b.statement.period));
   return (
     <div className="pat-ab-detail-actions" style={{ flexWrap: "wrap" }} data-meses-org="">
@@ -129,8 +129,7 @@ function OrgMonths({ row, model }: { readonly row: Row; readonly model: BillingO
   );
 }
 
-export function BillingOpsViewC(props: BillingOpsViewProps) {
-  const { model, access, details, onTarget, onMonth, onRefresh, onToggleRow, onDialog, onOpenOrg, onRetryDetail, channelPanel } = props;
+export function BillingRoutineCard({ model, onTarget, canOpenChannel }: Pick<BillingOpsViewProps, "model" | "onTarget"> & { readonly canOpenChannel: boolean }) {
   const rows = model.monthRows;
   const value = (text: string) => (model.partial ? "—" : text);
   const closed = rows.filter((row) => row.statement.status !== "open" && row.statement.status !== "reopened").length;
@@ -143,27 +142,37 @@ export function BillingOpsViewC(props: BillingOpsViewProps) {
   const liveOnUnpaid = rows.filter((row) => row.backlog === "live_on_unpaid").length;
   const alvo = model.ui.alvo;
   return (
+    <Card title={`Rotina de ${monthLabel(model.month)}`} hint="Cada passo filtra a lista de organizações">
+      <div className="cb-checks">
+        <Step target="todos" ok={rows.length > 0 && closed === rows.length} title="Demonstrativos fechados" sub={model.month === model.currentMonth ? "o mês ainda está em aberto" : "fechamento do mês"} right={value(`${closed} de ${rows.length}`)} pressed={alvo === null} onTarget={onTarget} />
+        <Step target="perfil" ok={profileMissing === 0} title="Perfis de cobrança completos" sub={profileMissing ? "sem perfil a cobrança não sai" : "todas podem ser cobradas"} right={value(`${rows.length - profileMissing} de ${rows.length}`)} pressed={alvo === "perfil"} onTarget={onTarget} />
+        <Step target="acobrar" ok={toCharge === 0} title="Cobranças emitidas" sub={`falta emitir: ${value(String(toCharge))}`} right={<em style={{ fontStyle: "normal" }}>{value(String(charged))} aguardando</em>} pressed={alvo === "acobrar"} onTarget={onTarget} />
+        <Step target="atraso" ok={overdue === 0} title="Pagamentos em dia" sub={overdue ? "vencimento passou, com saldo" : "nenhum em atraso"} right={`${value(String(overdue))} em atraso`} pressed={alvo === "atraso"} onTarget={onTarget} />
+        <Step target="fila" ok={queue === 0} title="Fila de envio sem pendência" sub="em revisão ou com falha" right={`${value(String(queue))} ${queue === 1 ? "linha" : "linhas"}`} pressed={alvo === "fila"} onTarget={onTarget} />
+        <Step target="notas" ok={notes === 0} title="Notas emitidas" sub={liveOnUnpaid ? `${liveOnUnpaid} ${liveOnUnpaid === 1 ? "emitida" : "emitidas"} sem pagamento` : "a emitir, na fila ou com falha"} right={`${value(String(notes))} pendentes`} pressed={alvo === "notas"} onTarget={onTarget} />
+        {canOpenChannel ? (
+          <Step target="canal" ok={model.channel.state === "ok" && model.channel.on} title="Canal de cobrança" sub={model.channel.hint} right={model.channel.value} pressed={model.ui.canal} onTarget={onTarget} />
+        ) : null}
+      </div>
+    </Card>
+  );
+}
+
+export function BillingOpsViewC(props: BillingOpsViewProps) {
+  const { model, access, details, onTarget, onMonth, onRefresh, onToggleRow, onDialog, onOpenOrg, onRetryDetail, channelPanel } = props;
+  const canOpenChannel = access.manageProviders && model.channel.state !== "forbidden";
+  return (
     <div className="cb-view" data-aparencia="C">
       <BillingOpsHeader model={model} onMonth={onMonth} onRefresh={onRefresh} />
       <BillingOpsBanners model={model} onRefresh={onRefresh} onTarget={onTarget} />
       <div className="cb-charts-a" style={{ gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)" }}>
-        <Card title={`Rotina de ${monthLabel(model.month)}`} hint="Cada passo filtra a lista de organizações">
-          <div className="cb-checks">
-            <Step target="todos" ok={rows.length > 0 && closed === rows.length} title="Demonstrativos fechados" sub={model.month === model.currentMonth ? "o mês ainda está em aberto" : "fechamento do mês"} right={value(`${closed} de ${rows.length}`)} pressed={alvo === null} onTarget={onTarget} />
-            <Step target="perfil" ok={profileMissing === 0} title="Perfis de cobrança completos" sub={profileMissing ? "sem perfil a cobrança não sai" : "todas podem ser cobradas"} right={value(`${rows.length - profileMissing} de ${rows.length}`)} pressed={alvo === "perfil"} onTarget={onTarget} />
-            <Step target="acobrar" ok={toCharge === 0} title="Cobranças emitidas" sub={`falta emitir: ${value(String(toCharge))}`} right={<em style={{ fontStyle: "normal" }}>{value(String(charged))} aguardando</em>} pressed={alvo === "acobrar"} onTarget={onTarget} />
-            <Step target="atraso" ok={overdue === 0} title="Pagamentos em dia" sub={overdue ? "vencimento passou, com saldo" : "nenhum em atraso"} right={`${value(String(overdue))} em atraso`} pressed={alvo === "atraso"} onTarget={onTarget} />
-            <Step target="fila" ok={queue === 0} title="Fila de envio sem pendência" sub="em revisão ou com falha" right={`${value(String(queue))} ${queue === 1 ? "linha" : "linhas"}`} pressed={alvo === "fila"} onTarget={onTarget} />
-            <Step target="notas" ok={notes === 0} title="Notas emitidas" sub={liveOnUnpaid ? `${liveOnUnpaid} ${liveOnUnpaid === 1 ? "emitida" : "emitidas"} sem pagamento` : "a emitir, na fila ou com falha"} right={`${value(String(notes))} pendentes`} pressed={alvo === "notas"} onTarget={onTarget} />
-            <Step target="canal" ok={model.channel.state === "ok" && model.channel.on} title="Canal de cobrança" sub={model.channel.hint} right={model.channel.value} pressed={model.ui.canal} onTarget={onTarget} />
-          </div>
-        </Card>
+        <BillingRoutineCard model={model} onTarget={onTarget} canOpenChannel={canOpenChannel} />
         <Card title="Demonstrativos por mês" hint="Quantidade por situação · clique num mês">
           <MonthsChart model={model} onMonth={onMonth} height={190} />
           <BucketLegend model={model} onTarget={onTarget} />
         </Card>
       </div>
-      {model.ui.canal ? channelPanel : null}
+      {canOpenChannel && model.ui.canal ? channelPanel : null}
       <section className="cb-panel" aria-label={`Organizações · ${monthLabel(model.month)}`} data-lista="">
         <div className="cb-panel__toolbar">
           <b style={{ fontSize: 14, fontWeight: 800, color: "var(--text-strong)" }}>Organizações · {monthLabel(model.month)}</b>

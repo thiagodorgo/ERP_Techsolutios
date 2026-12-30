@@ -1,9 +1,12 @@
+import type { ReactNode } from "react";
+
 import { CategoryDonut, Sparkline } from "../../../components/charts";
-import type { DashboardSummaryByStatus } from "../dashboard.adapter";
+import { parseCriticalOrder, type DashboardSummaryByStatus } from "../dashboard.adapter";
 import {
   BlockEmpty,
   BlockForbidden,
   BlockTable,
+  buildPriorityQueue,
   CRITICAL_TABS,
   CriticalRows,
   DashHeader,
@@ -17,6 +20,7 @@ import {
   FilterChip,
   KPI_QUEUE_FILTER,
   KpiPanel,
+  queueWorkOrderId,
   RegistryStrip,
   SkeletonRows,
   sortCritical,
@@ -26,6 +30,7 @@ import {
   VolumeCard,
 } from "./dashboard.shared";
 import type { DashboardViewModel } from "./dashboard.view-model";
+import { hasPriorityQueueSource, PriorityQueueRows, PriorityQueueUniverse } from "./DashboardPriorityQueue";
 
 // B-APAR-DASH — APARÊNCIA B "Analítica" (referência aprovada `screen-refs/dashboard-3opcoes.reference.html`, `renderB`):
 // mini-gráfico SÓ nos cartões que têm série real (OS hoje = abertas por dia; Concluídas = concluídas por dia); o painel do
@@ -69,7 +74,7 @@ function Carteira({ model }: { readonly model: DashboardViewModel }) {
           className="apardash-etapa-bar"
           aria-pressed={on}
           aria-label={`${etapa.label}: ${n} OS — filtrar a lista`}
-          onClick={() => model.onState({ ...model.state, etapa: on ? null : etapa.key, linha: null })}
+          onClick={() => model.onState({ ...model.state, etapa: on ? null : etapa.key, bloco: "todas", linha: null })}
         >
           <span className="apardash-etapa-bar__rot">{etapa.label}</span>
           <span className="apardash-etapa-bar__trilho" aria-hidden="true">
@@ -112,7 +117,13 @@ function CampoAgora({ model }: { readonly model: DashboardViewModel }) {
   );
 }
 
-export function DashboardViewB(model: DashboardViewModel) {
+const PRIORITY_TABS = [
+  { key: "campo_sem_sinal", label: "Sem sinal" },
+  { key: "aprovacao_pendente", label: "Aprovações" },
+  { key: "os_sem_operador", label: "Sem técnico" },
+] as const;
+
+export function DashboardViewB({ notice, ...model }: DashboardViewModel & { readonly notice?: ReactNode }) {
   const header = <DashHeader model={model} kicker="VISÃO GERAL · ANALÍTICA" subtitle="Onde a operação trava, o que vence primeiro e quem está em campo" />;
   if (model.summary.status === "forbidden") {
     return (
@@ -141,7 +152,16 @@ export function DashboardViewB(model: DashboardViewModel) {
   const dia = state.dia !== null && state.dia < days.length ? state.dia : days.length - 1;
   const point = days[dia];
 
-  const all = sortCritical(model.summary.critical, model.now);
+  const priorityTabs = PRIORITY_TABS.filter(({ key }) => hasPriorityQueueSource(model, key));
+  const priorityTab = priorityTabs.find(({ key }) => state.bloco === key);
+  const priorities = priorityTabs.length > 0 ? buildPriorityQueue(model).items : [];
+  const criticalIds = new Set(model.summary.critical.map(({ id }) => id));
+  const scheduledOrUrgent = new Set(priorities.filter(({ kind }) => kind === "os_atrasada" || kind === "os_prioritaria").map(queueWorkOrderId));
+  const additionalCritical = (model.workOrders?.items ?? [])
+    .filter(({ id }) => scheduledOrUrgent.has(id) && !criticalIds.has(id))
+    .map(parseCriticalOrder)
+    .filter((order) => order !== null);
+  const all = sortCritical([...model.summary.critical, ...additionalCritical], model.now);
   const tab = CRITICAL_TABS.find((entry) => entry.key === state.aba) ?? CRITICAL_TABS[0];
   const kpiFilter = state.cartao ? KPI_QUEUE_FILTER[state.cartao] ?? null : null;
   const etapa = state.etapa ? ETAPAS.find((entry) => entry.key === state.etapa) ?? null : null;
@@ -150,6 +170,13 @@ export function DashboardViewB(model: DashboardViewModel) {
     .filter((order) => (kpiFilter ? kpiFilter.match(order, model.now) : true))
     .filter((order) => (etapa ? order.status === etapa.key : true));
   const chip = kpiFilter ? kpiFilter.label : etapa ? `Etapa ${etapa.label}` : null;
+  const priorityRows = priorityTab ? priorities.filter(({ kind }) => kind === priorityTab.key) : [];
+  const cardModel = {
+    ...model,
+    onState: (next: DashboardViewModel["state"]) => model.onState(
+      next.cartao && next.cartao !== state.cartao ? { ...next, bloco: "todas" } : next,
+    ),
+  };
 
   let list;
   if (model.summary.status === "loading") list = <SkeletonRows cols={7} rows={4} />;
@@ -165,11 +192,27 @@ export function DashboardViewB(model: DashboardViewModel) {
         </span>
       </div>
     );
-  else
+  else if (priorityTab) {
     list = (
       <>
+        {priorityTab.key === "os_sem_operador" ? <PriorityQueueUniverse model={model} /> : null}
+        <BlockTable widths={[138, null, 140, 40]} head={["Tipo", "Item", "Situação", ""]}>
+          {priorityRows.length > 0 ? <PriorityQueueRows model={model} items={priorityRows} /> : (
+            <tr>
+              <td colSpan={4}><BlockEmpty>Nenhum item neste filtro.</BlockEmpty></td>
+            </tr>
+          )}
+        </BlockTable>
+      </>
+    );
+  } else
+    list = (
+      <>
+        {additionalCritical.length > 0 ? (
+          <div className="apardash-universo">A fila inclui as OS críticas do painel e as urgentes ou atrasadas na primeira página da lista.</div>
+        ) : null}
         <FilterChip label={chip} onClear={() => model.onState({ ...state, cartao: null, etapa: null })} />
-        <BlockTable widths={[84, 118, null, null, 104, 128, 40]} head={["AGENDA", "OS", "CLIENTE", "SERVIÇO", "PRIORIDADE", "SITUAÇÃO", ""]}>
+        <BlockTable widths={[76, 96, null, null, 88, 104, 40]} head={["Agenda", "OS", "Cliente", "Serviço", "Prioridade", "Situação", ""]}>
           {rows.length === 0 ? (
             <tr>
               <td colSpan={7} style={{ padding: 0 }}>
@@ -191,10 +234,11 @@ export function DashboardViewB(model: DashboardViewModel) {
   return (
     <div data-aparencia="B" className="apardash apardash--b">
       {header}
+      {notice}
       <DashStatusStrip model={model} />
       {model.summary.status === "error" ? <SummaryFailure model={model} /> : null}
-      <DashKpiGrid model={model} footer={sparkFooter} />
-      <RegistryStrip model={model} />
+      <DashKpiGrid model={cardModel} footer={sparkFooter} />
+      <RegistryStrip model={cardModel} />
       <KpiPanel model={model} breakdown filterText={`A lista abaixo está filtrada por este indicador (nas ${all.length} OS críticas).`} />
 
       {model.summary.status === "ready" ? (
@@ -247,16 +291,28 @@ export function DashboardViewB(model: DashboardViewModel) {
                 <button
                   key={entry.key}
                   type="button"
-                  className={entry.key === tab.key ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
-                  aria-pressed={entry.key === tab.key}
-                  onClick={() => model.onState({ ...state, aba: entry.key, linha: null })}
+                  className={!priorityTab && entry.key === tab.key ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
+                  aria-pressed={!priorityTab && entry.key === tab.key}
+                  onClick={() => model.onState({ ...state, aba: entry.key, bloco: "todas", linha: null })}
                 >
                   {entry.label}
                 </button>
               ))}
+              {priorityTabs.map(({ key, label }) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={priorityTab?.key === key ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
+                  aria-pressed={priorityTab?.key === key}
+                  aria-label={`${label}: ${priorities.filter(({ kind }) => kind === key).length} — filtrar a fila`}
+                  onClick={() => model.onState({ ...state, bloco: key, cartao: null, etapa: null, linha: null })}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
           </div>
-          {model.summary.status === "ready" ? <span className="pat-table__count">{`${rows.length !== all.length ? `${rows.length} de ` : ""}${all.length} OS críticas`}</span> : null}
+          {model.summary.status === "ready" ? <span className="pat-table__count">{priorityTab ? `${priorityRows.length} ${priorityRows.length === 1 ? "item" : "itens"}` : `${rows.length !== all.length ? `${rows.length} de ` : ""}${all.length} OS críticas`}</span> : null}
         </div>
         {list}
       </section>

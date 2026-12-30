@@ -20,6 +20,8 @@ export type BackendNavigationItem = {
   metadata?: Record<string, unknown>;
 };
 
+export type NavigationScreenRoute = { readonly id: string; readonly paths: readonly string[] };
+
 export type BackendNavigationMenuResponse = {
   data?: BackendNavigationItem[];
   items?: BackendNavigationItem[];
@@ -34,6 +36,7 @@ export type BackendNavigationMenuResponse = {
     enabledModules?: string[];
     // B-TELAS-PERMISSAO-POR-USUARIO — ids de catálogo com gate efetivo (para o diálogo/outros consumidores).
     allowedScreenIds?: string[];
+    screenRoutes?: NavigationScreenRoute[];
     // B-TELAS-PERMISSAO-POR-USUARIO-b — chaves `screen:*` efetivas do próprio ator (deny aplicado, sem bypass).
     allowedScreenPermissions?: string[];
   };
@@ -44,9 +47,12 @@ export type NavigationMenuState = {
   loading: boolean;
   error: Error | null;
   isFallback: boolean;
+  hasMetadata: boolean;
   // Ω-ACESSO — conjunto governado pelo backend; vazio no fallback (nada é escondido por provisionamento).
   governedPaths: string[];
   enabledModules: string[];
+  allowedScreenIds: string[];
+  screenRoutes: NavigationScreenRoute[];
   // B-TELAS-PERMISSAO-POR-USUARIO-b — chaves de tela efetivas do próprio ator; vazio até o menu carregar (fail-closed).
   allowedScreenPermissions: string[];
   refetch: () => Promise<void>;

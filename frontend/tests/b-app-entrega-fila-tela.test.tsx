@@ -95,7 +95,8 @@ async function press(el: MiniDomElement | undefined) {
   await act(async () => (propsOf(el).onClick as (ev: unknown) => void)({ preventDefault() {}, stopPropagation() {}, target: el, currentTarget: el }));
   await settle();
 }
-const ALL = ["impound:read", "impound:transition", "impound:update"];
+// Registrar a chegada usa `impound:transition`; continuar o recebimento usa `impound:receive`, como no servidor.
+const ALL = ["impound:read", "impound:transition", "impound:receive", "impound:update"];
 
 test("o cartão conta a fila do servidor, filtra a lista e o filtro sai com um clique", async () => {
   mode = "ok";
@@ -160,6 +161,19 @@ test("o detalhe leva ao ato de receber que já existe na ficha, só para quem po
     assert.doesNotMatch(text(second), /só começam quando/);
   } finally {
     await allowed.unmount();
+  }
+  // Cada ato pede a chave dele: com uma só, o atalho do outro não aparece.
+  for (const [permission, arrival, reception] of [["impound:transition", true, false], ["impound:receive", false, true]] as const) {
+    const partial = await mount(["impound:read", permission]);
+    try {
+      await press(byLabel(partial.container, LABEL));
+      for (const [index, label, expected] of [[0, "Registrar chegada ao pátio", arrival], [1, "Continuar o recebimento", reception]] as const) {
+        await press(lines(partial.container)[index]);
+        assert.equal(links(partial.container).some(([text]) => text === label), expected, `${permission}: ${label}`);
+      }
+    } finally {
+      await partial.unmount();
+    }
   }
   const reader = await mount(["impound:read"]);
   try {

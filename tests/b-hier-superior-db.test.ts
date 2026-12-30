@@ -301,7 +301,10 @@ if (!connectionString) {
         pessoa(tenantId, ato === "tirar perfil" ? [...papeis, "support"] : papeis, ato === "reativar" ? "inactive" : "active");
 
       const aceita = async (rotulo: string, tenantId: string, actor: { headers: Record<string, string> }, alvoId: string, ato: Ato) => {
-        const response = await chamar("PATCH", `/users/${alvoId}`, actor.headers, corpoDo(ato));
+        const body = corpoDo(ato);
+        const response = await chamar("PATCH", `/users/${alvoId}`, actor.headers, {
+          ...body, ...("roles" in body ? { expected_roles: await papeisDe(tenantId, alvoId) } : {}),
+        });
         assert.equal(response.status, 200, `${rotulo}: ${JSON.stringify(response.body)}`);
         const gravado = await admin.user.findUniqueOrThrow({ where: { id: alvoId }, select: { name: true, status: true } });
         if (ato === "desativar") {
@@ -590,6 +593,7 @@ if (!connectionString) {
             name: `  ${chefe.name}  `,
             status: "active",
             roles: ["support", "manager"],
+            expected_roles: ["manager", "support"],
           });
           assert.equal(igual.status, 200, `${caso}: ${JSON.stringify(igual.body)}`);
           assert.deepEqual(await papeisDe(tenantId, chefe.id), ["manager", "support"], caso);

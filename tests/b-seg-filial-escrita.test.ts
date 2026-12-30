@@ -133,8 +133,11 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>): Promise<vo
   }
 }
 
-function headers(f: Fixture, tenantId: string, role: "tenant_admin" | "manager"): Record<string, string> {
-  return { "x-tenant-id": tenantId, "x-user-id": f.users.get(`${tenantId}:${role}`)!.id, "x-role": role };
+async function headers(f: Fixture, tenantId: string, role: "tenant_admin" | "manager"): Promise<Record<string, string>> {
+  const { signAccessToken } = await import("../src/modules/auth/services/jwt.service.js");
+  const user = f.users.get(`${tenantId}:${role}`)!;
+  const token = await signAccessToken({ user_id: user.id, tenant_id: tenantId, email: user.email, roles: [role] });
+  return { authorization: `Bearer ${token}` };
 }
 
 async function call(f: Fixture, h: Record<string, string>, method: string, pathName: string, body?: Record<string, unknown> | FormData): Promise<Reply> {
@@ -178,7 +181,7 @@ function decoded(reply: Reply): string {
 test("T-FIL-06 outra organização recebe 404 em toda escrita de filial e nas portas genéricas, em memória", async () => {
   try {
     await withFixture(async (f) => {
-      const ownA = headers(f, ORG_A, "manager");
+      const ownA = await headers(f, ORG_A, "manager");
       const readsBefore = await readsOf(f, ownA);
       assert.deepEqual(readsBefore.map((reply) => reply.status), [200, 200, 200, 200], "as 4 leituras do ator da organização A");
       const before = await f.counts();
@@ -186,7 +189,7 @@ test("T-FIL-06 outra organização recebe 404 em toda escrita de filial e nas po
       assert.ok(before.files >= 1, "o arquivo do logotipo está no armazenamento do teste");
 
       for (const role of ["tenant_admin", "manager"] as const) {
-        const b = headers(f, ORG_B, role);
+        const b = await headers(f, ORG_B, role);
         const unknown = randomUUID();
 
         // Controle positivo: o ator de B tem as chaves e escreve na filial da própria organização.

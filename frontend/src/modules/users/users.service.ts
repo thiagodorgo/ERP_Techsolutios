@@ -1,5 +1,8 @@
 import { isMockMode } from "../../config/env";
-import { ApiError, apiData, apiRequest } from "../../services/api/client";
+import { ApiError, apiData, apiRequest, type ApiReadOptions } from "../../services/api/client";
+import { adaptProfilesResponse } from "../patios/profiles/profiles.adapter";
+import { adaptBranchesResponse } from "../registry/branches/branches.adapter";
+import { adaptTeamsResponse, isAdministrativeTeam } from "../registry/teams/teams.adapter";
 import { parseScreenAccess, type UserScreenAccess } from "./screen-access.view-model";
 import { adaptCreatedUserResponse, adaptPasswordResetResponse, adaptSecondFactorResetResponse, adaptUserOptionsResponse, adaptUserResponse, adaptUsersResponse } from "./users.adapter";
 import { adaptUserPersonalPending, type UserPersonalPending } from "./personal-data-status";
@@ -14,6 +17,7 @@ import type {
   UserAccessGrantPayload,
   UserAccessScopeEntry,
   UserAccessScopeLoadState,
+  UserAccessScopeOptionList,
   UserCreatePayload,
   UserOptionsData,
   UserUpdatePayload,
@@ -131,10 +135,17 @@ export async function listUsersFromApi(context: UsersApiContext, params: Partial
 
 // B-USUARIOS-POR-PATIO F2 — GET /users/options (perm users.read): seletor enxuto de pessoas. 403 vira `forbidden`,
 // erro vira `fallback`, e o mock devolve vazio (D-007: nunca fabricar).
-export async function listUserOptions(context: UsersApiContext): Promise<UserOptionsData> {
+export async function listUserOptions(
+  context: UsersApiContext,
+  search?: string,
+  purpose?: "dispatch",
+): Promise<UserOptionsData> {
   if (isMockMode()) return { items: [], source: "mock" };
   try {
-    const response = await apiRequest<unknown>("/users/options", context);
+    const query = new URLSearchParams();
+    if (search) query.set("search", search);
+    if (purpose) query.set("purpose", purpose);
+    const response = await apiRequest<unknown>(`/users/options${query.size ? `?${query}` : ""}`, context);
     return { items: adaptUserOptionsResponse(response), source: "api" };
   } catch (error) {
     if (error instanceof ApiError && (error.status === 401 || error.status === 403)) return { items: [], source: "forbidden" };
@@ -212,6 +223,12 @@ export async function resetUserSecondFactor(context: UsersApiContext, userId: st
   return result;
 }
 
+// GET /users/:id (users.read) → cadastro atual antes da edição.
+export async function getUserDetails(context: UsersApiContext, id: string, options?: ApiReadOptions): Promise<User | null> {
+  const response = await apiRequest<unknown>(`/users/${encodeURIComponent(id)}`, { ...context, ...options });
+  return adaptUserResponse(response);
+}
+
 // PATCH /users/:id (perm users.manage) → edição de nome/papéis e ativação/desativação lógica.
 export async function updateUser(context: UsersApiContext, id: string, patch: UserUpdatePayload): Promise<User | null> {
   const response = await apiRequest<unknown>(`/users/${id}`, {
@@ -239,17 +256,26 @@ function accessScopePath(userId: string): string {
 
 // GET /users/:userId/access-scope (perm users.manage) → lê o escopo de acesso do alvo. Desembrulha o envelope
 // { data: { scopes } }; cada entrada já vem em camelCase ({ scopeType, resourceId } — toUserAccessScopeEntry).
-export async function getUserAccessScope(context: UsersApiContext, userId: string): Promise<UserAccessScopeEntry[]> {
+export async function getUserAccessScope(context: UsersApiContext, userId: string, options?: ApiReadOptions): Promise<UserAccessScopeEntry[]> {
   const path = accessScopePath(userId);
-  const payload = await apiData<{ scopes: UserAccessScopeEntry[] }>(path, context);
+  const payload = await apiData<{ scopes: UserAccessScopeEntry[] }>(path, { ...context, ...options });
+  if (!Array.isArray(payload.scopes)) throw new Error("Invalid user access scope response");
   return payload.scopes;
 }
 
 // PUT /users/:userId/access-scope (perm users.manage) → substitui o conjunto inteiro de concessões do alvo. Corpo
-// canônico em snake_case ({ scopes: [{ scope_type, resource_id }] }); a resposta confirmada substitui o estado local.
-export async function updateUserAccessScope(context: UsersApiContext, userId: string, scopes: readonly UserAccessScopeEntry[]): Promise<UserAccessScopeEntry[]> {
+// expected_scopes leva o conjunto lido na abertura; scopes leva o conjunto desejado.
+export async function updateUserAccessScope(
+  context: UsersApiContext,
+  userId: string,
+  scopes: readonly UserAccessScopeEntry[],
+  expectedScopes: readonly UserAccessScopeEntry[],
+): Promise<UserAccessScopeEntry[]> {
   const path = accessScopePath(userId);
-  const body = { scopes: scopes.map((entry) => ({ scope_type: entry.scopeType, resource_id: entry.resourceId })) };
+  const body = {
+    scopes: scopes.map((entry) => ({ scope_type: entry.scopeType, resource_id: entry.resourceId })),
+    expected_scopes: expectedScopes,
+  };
   const payload = await apiData<{ scopes: UserAccessScopeEntry[] }>(path, { ...context, method: "PUT", body });
   return payload.scopes;
 }
@@ -273,6 +299,57 @@ export function canPersistUserAccessScope(state: UserAccessScopeLoadState): bool
   return state === "loaded";
 }
 
+export function sameUserAccessScope(left: readonly UserAccessScopeEntry[], right: readonly UserAccessScopeEntry[]): boolean {
+  const keys = new Set(left.map(({ scopeType, resourceId }) => JSON.stringify([scopeType, resourceId])));
+  return left.length === right.length && right.every(({ scopeType, resourceId }) => keys.has(JSON.stringify([scopeType, resourceId])));
+}
+
+export function initialUserAccessScopes(scopes: readonly UserAccessScopeEntry[], wholeCompany?: boolean): UserAccessScopeEntry[] {
+  return scopes.filter(({ scopeType }) => scopeType === "YARD" || (
+    wholeCompany !== false && (scopeType === "ORGANIZATION" || scopeType === "BRANCH")
+  ));
+}
+
+type ScopeOptionsPage = {
+  readonly items: readonly (UserAccessScopeOptionList["items"][number] & { readonly hidden?: boolean })[];
+  readonly pagination: { readonly total: number; readonly offset: number; readonly limit: number };
+};
+
+export async function listUserAccessScopeOptions(context: UsersApiContext, options?: ApiReadOptions) {
+  async function list(path: string, adapt: (response: unknown) => ScopeOptionsPage): Promise<UserAccessScopeOptionList> {
+    if (isMockMode()) return { source: "mock", items: [] };
+    const items = new Map<string, string>();
+    try {
+      for (let offset = 0; ;) {
+        const suffix = offset ? `?offset=${offset}` : "";
+        const page = adapt(await apiRequest<unknown>(path + suffix, { ...context, ...options }));
+        for (const { id, name, hidden } of page.items) {
+          if (!hidden) items.set(id, name);
+        }
+        if (page.pagination.offset !== offset) throw new Error("Unexpected catalog page");
+        if (offset + page.pagination.limit >= page.pagination.total) break;
+        if (page.items.length === 0 || page.pagination.limit < 1) throw new Error("Incomplete catalog page");
+        offset += page.pagination.limit;
+      }
+      return { source: "api", items: Array.from(items, ([id, name]) => ({ id, name })) };
+    } catch {
+      return { source: "fallback", items: [] };
+    }
+  }
+
+  const [BRANCH, TEAM, AUTHORITY] = await Promise.all([
+    list("/branches", adaptBranchesResponse),
+    list("/teams", (response) => {
+      const page = adaptTeamsResponse(response);
+      return { ...page, items: page.items.map(({ id, name, type }) => ({
+        id, name, hidden: isAdministrativeTeam({ type }),
+      })) };
+    }),
+    list("/jurisdiction-profiles", adaptProfilesResponse),
+  ]);
+  return { BRANCH, TEAM, AUTHORITY };
+}
+
 function buildQuery(params: Partial<UsersFilters>): string {
   const query = new URLSearchParams();
   const search = params.search?.trim();
@@ -284,11 +361,12 @@ function buildQuery(params: Partial<UsersFilters>): string {
 // B-LEG-M11-06 — GET /roles (perm roles.manage, `src/modules/core-saas/routes/roles.routes.ts`): a definição REAL de cada
 // perfil (perfil + permissões), base da matriz "quem pode o quê" da aparência C. Rota existente; nada é inventado no
 // cliente. Mock → lista vazia; 403 → `forbidden`; erro → `fallback` (a tela diz que a matriz não carregou).
-export async function listRoleDefinitions(context: UsersApiContext): Promise<RoleDefinitionsData> {
+export async function listRoleDefinitions(context: UsersApiContext, withUserCounts = false): Promise<RoleDefinitionsData> {
   if (isMockMode()) return { roles: [], source: "mock" };
   try {
-    const response = await apiRequest<{ data: unknown }>("/roles", context);
-    return { roles: adaptRoleDefinitions(response.data), source: "api" };
+    const path = withUserCounts ? "/roles?include=userCounts" : "/roles";
+    const response = await apiRequest<{ data: unknown; usage?: RoleDefinitionsData["usage"] }>(path, context);
+    return { roles: adaptRoleDefinitions(response.data), usage: response.usage, source: "api" };
   } catch (error) {
     if (error instanceof ApiError && error.status === 403) return { roles: [], source: "forbidden" };
     return { roles: [], source: "fallback" };
@@ -302,7 +380,14 @@ function adaptRoleDefinitions(raw: unknown): RoleDefinition[] {
     if (!entry || typeof entry !== "object") continue;
     const row = entry as Record<string, unknown>;
     if (typeof row.role !== "string" || !Array.isArray(row.permissions)) continue;
-    out.push({ role: row.role, permissions: row.permissions.filter((p): p is string => typeof p === "string") });
+    const userCount = row.userCount;
+    const adjustedUserCount = row.adjustedUserCount;
+    out.push({
+      role: row.role,
+      permissions: row.permissions.filter((p): p is string => typeof p === "string"),
+      ...(typeof userCount === "number" && Number.isSafeInteger(userCount) && userCount >= 0 ? { userCount } : {}),
+      ...(typeof adjustedUserCount === "number" && Number.isSafeInteger(adjustedUserCount) && adjustedUserCount >= 0 ? { adjustedUserCount } : {}),
+    });
   }
   return out;
 }

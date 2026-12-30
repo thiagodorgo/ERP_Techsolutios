@@ -88,7 +88,7 @@ const registeredAt = new Date("2027-02-02T12:00:00.000Z");
 async function world(tenantId: string = randomUUID(), dueCents = 1000) {
   const impound = getMemoryImpoundRepositoryForTests();
   const actor = { userId: randomUUID(), tenantId, roles: ["tenant_admin" as const], permissions: [] };
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId, actorId: actor.userId, serviceOrderId: randomUUID(), profileId: randomUUID(), completedAt: paidAt,
     originAuthority: "Autoridade", unidentifiedReason: "Aguardando vistoria",
   });
@@ -755,4 +755,18 @@ test("B3: rito fiscal obrigatório impede o estorno da diária e preserva o ingr
   assert.equal((await w.acts()).length, 0);
   const ledger = await w.charges.listCharges({ tenantId: w.tenantId, processId: w.process.id });
   assert.equal(ledger.filter(row => row.kind === "ADJUSTMENT").length, 0);
+});
+
+test("virada em andamento: o pagamento confirmado espera sem efeito e é aplicado depois da abertura", async () => {
+  const w = await world();
+  let frozen = true;
+  const gated: Pick<SettlementUnitRunner, "run"> = {
+    run: (tenantId, work) => w.runner.run(tenantId, unit => work({ ...unit, observeManualCutover: async () => frozen })),
+  };
+  assert.deepEqual(await applyOnlinePayment(gated, w.input), { outcome: "pending_reconciliation" });
+  assert.deepEqual([(await w.entries("2027-01")).length, (await w.acts()).length], [0, 0]);
+  frozen = false;
+  const result = await applyOnlinePayment(gated, w.input);
+  assert.ok(result.outcome === "applied" && result.kind === "settled", JSON.stringify(result));
+  assert.equal((await w.acts()).length, 1);
 });

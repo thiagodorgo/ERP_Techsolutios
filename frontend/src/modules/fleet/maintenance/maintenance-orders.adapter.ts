@@ -560,6 +560,7 @@ function adaptMaintenanceOrder(input: unknown): MaintenanceOrder | null {
     vehicleId,
     // B-FROTA-COMPRAS (d) — etapa da oficina + parada/liberação da viatura: SÓ o que o servidor devolve
     // (DTO detalhe :34–36, lista :69–71). Ausente (servidor antigo) = "scheduled"/null honestos.
+    ...(readString(item, ["origin"]) === "expense_report" ? { origin: "expense_report" as const } : {}),
     workshopStatus: coerceWorkshopStatus(readString(item, ["workshopStatus", "workshop_status"])),
     vehicleStoppedAt: readNullableString(item, ["vehicleStoppedAt", "vehicle_stopped_at"]),
     vehicleRestoredAt: readNullableString(item, ["vehicleRestoredAt", "vehicle_restored_at"]),

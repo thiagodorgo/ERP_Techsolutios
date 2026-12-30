@@ -14,6 +14,15 @@ import { createEphemeralRole } from "./helpers/auth-identity-fixture.js";
 const url = process.env.DATABASE_URL ?? "";
 assert.ok(url, "M04 catalogs exige DATABASE_URL do backend-postgres.");
 
+async function loadCatalogWithBlockingHold(admin: PrismaClient, runner: LegacyImportBatchRunner, input: RunLegacyImportInput) {
+  await assert.rejects(runner.run(input), /legacy_import_blocking_issues_open/);
+  const batch = await admin.legacyImportBatch.findFirstOrThrow({
+    where: { tenant_id: input.tenantId, source_snapshot: input.sourceSnapshot },
+  });
+  assert.equal(batch.state, "failed");
+  return batch;
+}
+
 function catalogFixture() {
   const inventory = readFileSync(new URL("../docs/migracao-legado/inventario-esquema-m04.csv", import.meta.url), "utf8")
     .trimEnd().split(/\r?\n/).slice(1).map((line) => {
@@ -98,8 +107,7 @@ test("T-10/T-11 · financeiras por fn_id com conflitos locais, globais e no paco
   } satisfies RunLegacyImportInput;
   const repository = new PrismaLegacyImportRepository(role.client, undefined, undefined, undefined, undefined, undefined, () => ({}));
   const runner = new LegacyImportBatchRunner(repository);
-  const first = await runner.run(input);
-  assert.equal(first.state, "done");
+  const first = await loadCatalogWithBlockingHold(admin, runner, input);
   assert.equal(first.rows_read, 8n);
   assert.equal(first.rows_written, 2n);
   assert.equal(first.rows_held, 6n);
@@ -133,7 +141,7 @@ test("T-10/T-11 · financeiras por fn_id com conflitos locais, globais e no paco
       [source_table, value]), [["m04fin__financeiras", `m04_${reason}`]]);
   }
 
-  const second = await runner.run({ ...input, sourceSnapshot: "second", actorUserId: secondOperator });
+  const second = await loadCatalogWithBlockingHold(admin, runner, { ...input, sourceSnapshot: "second", actorUserId: secondOperator });
   assert.notEqual(second.id, first.id);
   assert.equal(first.created_by, firstOperator);
   assert.equal(second.created_by, secondOperator);
@@ -209,7 +217,7 @@ test("T-13/T-14/T-16 · classificação por organização e tipo, replay e recus
   await assert.rejects(runner.run({ ...input, sourceOrganizationMap: { "2": branch.id },
     sourceOrganizationMapVersion: "fixture" }), /legacy_import_branch_outside_tenant/);
   assert.equal(await admin.legacyImportBatch.count({ where }), 0);
-  const first = await runner.run(input);
+  const first = await loadCatalogWithBlockingHold(admin, runner, input);
   assert.equal(first.rows_read, 10n);
   assert.equal(first.rows_held, 4n);
   const snapshot = async () => ({
@@ -235,7 +243,7 @@ test("T-13/T-14/T-16 · classificação por organização e tipo, replay e recus
   assert.equal(mapped("historico", "002"), confirmed.categories.find(({ name }) => name === "Cobrança")?.id);
   assert.equal(mapped("origem_conta", "001"), confirmed.categories.find(({ kind }) => kind === "ORIGEM")?.id);
   assert.equal(mapped("origem_conta", "002"), common);
-  const second = await runner.run({ ...input, sourceSnapshot: "second", actorUserId: randomUUID() });
+  const second = await loadCatalogWithBlockingHold(admin, runner, { ...input, sourceSnapshot: "second", actorUserId: randomUUID() });
   assert.notEqual(second.id, first.id);
   assert.equal(m04CheckpointOf(second.checkpoint)?.replayed, 6);
   assert.deepEqual(await snapshot(), confirmed);
@@ -348,10 +356,9 @@ test("T-13/T-14/T-17/T-20 · sete origens pelo runner com segundo operador e zer
   );
   const project = t.mock.method(repository, "projectM04Archive");
   const runner = new LegacyImportBatchRunner(repository);
-  const first = await runner.run(input);
+  const first = await loadCatalogWithBlockingHold(admin, runner, input);
   assert.equal(project.mock.callCount(), 1, "T-20: uma chamada para o lote inicial");
   assert.equal(project.mock.calls[0]?.arguments[1].importBatchId, first.id);
-  assert.equal(first.state, "done");
   assert.equal(first.rows_read, 10n);
   assert.equal(first.rows_held, 2n);
   assert.deepEqual(new Set(targetReads), new Set([
@@ -398,7 +405,7 @@ test("T-13/T-14/T-17/T-20 · sete origens pelo runner com segundo operador e zer
     assert.deepEqual(confirmed.issues.filter(({ source_key_ref }) => source_key_ref === ref).map((issue) => issue.reason), [reason]);
   }
   const secondOperator = randomUUID();
-  const second = await runner.run({ ...input, sourceSnapshot: "second", actorUserId: secondOperator });
+  const second = await loadCatalogWithBlockingHold(admin, runner, { ...input, sourceSnapshot: "second", actorUserId: secondOperator });
   assert.notEqual(second.id, first.id);
   assert.equal(first.created_by, input.actorUserId);
   assert.equal(second.created_by, secondOperator);

@@ -74,6 +74,8 @@ test("A-SERP-01 Checkout usa o meio escolhido e o retorno configurado", async ()
     await adapter.createCharge({ customerId: "cus_test", amountCents: 10_616, dueDate: "2026-12-31", externalReference: "opaque-ref", method });
     const request = http.requests.at(-1);
     assert.equal(request?.formBody?.["payment_method_types[0]"], stripeMethod);
+    // Limite de uma vez à vista: nenhuma opção de parcelamento sai para o provedor.
+    assert.deepEqual(Object.keys(request?.formBody ?? {}).filter((key) => key.includes("installments")), []);
     assert.equal(request?.formBody?.success_url, "https://app.example/volta");
     assert.equal(request?.formBody?.cancel_url, "https://app.example/volta");
   }

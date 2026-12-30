@@ -587,6 +587,38 @@ function pacotePar(contaCorrente: readonly { sourceKey: string; row: Record<stri
 const lotePar = { sourceSnapshot: "retrato-1", extractorVersion: "fixture", transformerVersion: "fixture", dictionaryVersion: "fixture", scope: "finance" } as const;
 const provePar = () => ({});
 
+test("cobrança on-line antiga paga pertence exclusivamente ao histórico", async () => {
+  const { prepare } = await portaPar();
+  const patio = { sourceKey: "9", row: linhaCorrente({ cc_status_cod: "3", cc_valor: "70,00" }), pair: vinculoPar };
+  const gestor = { sourceKey: "7", row: linhaCorrente({ cc_status_cod: 3, cc_valor: "30,00" }), pair: vinculoPar };
+  const pacote = { ...pacotePar([patio, gestor]), financialMoney: true as const };
+  const build = (source: typeof pacote) =>
+    prepare("00000000-0000-4000-8000-000000000000", "synthetic-m04-par", lotePar, source, () => ({}));
+  const prepared = build(pacote);
+  const [pair] = prepared.units;
+  assert.equal(pair?.length, 2);
+  assert.deepEqual(pair.map(({ money }) => money?.kind), ["history", undefined]);
+  assert.deepEqual(pair.flatMap(({ issues }) => issues), []);
+  const { reconcileM04MoneyAllocation, readM04PrivatePayload } = await import("../src/modules/legacy-import/importers/m04.import.js");
+  const allocation = reconcileM04MoneyAllocation({
+    ...pacote, ...lotePar, sourceSystem: "synthetic-m04-par", prepared,
+    importBatchId: "00000000-0000-4000-8000-000000000011",
+  }, pair.map(({ origin, record }) => ({
+    ...origin, payload: readM04PrivatePayload(rows, record.sourceTable, record.payloadSchemaVersion, record.payload),
+    retentionReasons: [],
+  })), { source: [], target: [] });
+  assert.deepEqual(allocation, { unexplained: 0, totals: [{
+    group: '["conta_corrente","cc_valor"]', sourceCents: "10000", importedCents: "0",
+    historicalCents: "10000", heldCents: "0", differenceCents: "0",
+  }] });
+  const onePaid = { ...pacote, rows: { ...pacote.rows, conta_corrente: [patio, {
+    ...gestor, row: { ...gestor.row, cc_status_cod: "1" },
+  }] } };
+  const [incomplete] = build(onePaid).units;
+  assert.deepEqual(incomplete?.map(({ money }) => money), [undefined, undefined]);
+  assert.equal(incomplete?.every(({ issues }) => issues.some(({ severity }) => severity === "blocking")), true);
+});
+
 test("T-51 acervo e candidato retêm ambas as metades com papéis trocados", async () => {
   const { prepare, decide } = await portaPar();
   const invertido = { patioSourceKey: "7", gestorSourceKey: "9" };
@@ -829,7 +861,7 @@ test("T-53/T-54: atendimento e custo sem prova de situação ficam no acervo e e
     assert.equal(archive.units[0]?.[0]?.money, undefined, table);
   }
 });
-test("T-24/T-23 D: par com conta e contraparte comprovadas prepara um único efeito C", async () => {
+test("T-24/T-23 D: par com conta e contraparte comprovadas prepara um único efeito C", async (t) => {
   const { prepare } = await portaPar();
   const pacote = {
     ...pacotePar(["9", "7"].map((sourceKey) => ({
@@ -867,7 +899,7 @@ test("T-24/T-23 D: par com conta e contraparte comprovadas prepara um único efe
     ...pacotePar(["9", "7"].map((sourceKey) => ({
       sourceKey, row: linhaCorrente({ cc_pago: "S", cc_pagto: "2020-01-03" }), pair: vinculoPar,
     }))),
-    financialMoney: true,
+    financialMoney: true as const,
   };
   const noAuthor = prepare(tenantPar, "synthetic-m04-par", lotePar, paid, read);
   assert.equal(noAuthor.units[0]?.some(({ money }) => money?.kind === "ready"), false);
@@ -878,4 +910,150 @@ test("T-24/T-23 D: par com conta e contraparte comprovadas prepara um único efe
   const settled = prepare(tenantPar, "synthetic-m04-par", lotePar, paid, () => paidProof);
   const settlement = settled.units[0]?.flatMap(({ money }) => money?.kind === "ready" ? [money.settlement] : []);
   assert.deepEqual(settlement, [{ ...paidProof.settlementProof, cents: 10000n, paidOn: "2020-01-03" }]);
+
+  const { reconcileM04MoneyAllocation, readM04PrivatePayload } = await import("../src/modules/legacy-import/importers/m04.import.js");
+  const { legacyM04OriginActionId, legacyM04PairOrigin, legacyM04RowOrigin } = await import("../src/modules/legacy-import/importers/m04.js");
+  const sourceSystem = "synthetic-m04-par";
+  const origin = legacyM04PairOrigin(legacyM04RowOrigin("conta_corrente", "7", sourceSystem),
+    legacyM04RowOrigin("conta_corrente", "9", sourceSystem));
+  const obligation = { origin, effect: "obligation", account: "banco-01", month: "2020-01",
+    status: "paid", currency: "BRL", cents: "10000" } as const;
+  const payment = { ...obligation, effect: "settlement" } as const;
+  const allocation = (settledCents: string) => reconcileM04MoneyAllocation({
+    ...paid, ...lotePar, sourceSystem, prepared: settled, importBatchId: "00000000-0000-4000-8000-000000000011",
+  }, settled.units.flat().map(({ origin: entry, record }) => ({
+    ...entry, payload: readM04PrivatePayload(rows, record.sourceTable, record.payloadSchemaVersion, record.payload),
+    retentionReasons: [],
+  })), { source: [obligation, payment], target: [obligation, { ...payment, cents: settledCents }] });
+  const exact = allocation("10000");
+  assert.deepEqual(exact.totals.map(({ sourceCents, importedCents, differenceCents }) => [
+    sourceCents, importedCents, differenceCents,
+  ]), [["10000", "10000", "0"], ["10000", "10000", "0"]]);
+  assert.equal(exact.unexplained, 0);
+  const mismatched = allocation("9999");
+  assert.equal(mismatched.unexplained, 1);
+  assert.equal(mismatched.totals.find(({ group }) => JSON.parse(group).at(-1) === "settlement")?.differenceCents, "-1");
+  assert.equal(mismatched.totals.find(({ group }) => JSON.parse(group).at(-1) === "BRL")?.differenceCents, "0");
+
+  await t.test("G1: baixa repetida ou inesperada entra inteira na conciliação do par", async (ledgerTest) => {
+    const { PrismaLegacyImportRepository } = await import("../src/modules/legacy-import/legacy-import-prisma.repository.js");
+    const { Prisma } = await import("@prisma/client");
+    const { reconcileM04Money } = await import("../src/modules/legacy-import/reconciliation.engine.js");
+    const date = new Date("2020-01-03T00:00:00Z");
+    const title = {
+      id: "titulo", amount: new Prisma.Decimal("100.00"), account_id: "banco-01",
+      currency: "BRL", status: "paid", competencia: "2020-01", direction: "receivable",
+      issue_date: date, due_date: date,
+    };
+    const recordedPayment = {
+      id: "baixa-original", amount: new Prisma.Decimal("100.00"), account_id: "banco-01", currency: "BRL",
+      competencia: "2020-01", direction: "in", occurred_at: date, reversal_of: null,
+      client_action_id: legacyM04OriginActionId(origin, "settlement"),
+    };
+    const readLedger = async (
+      projection: typeof paid, prepared: typeof settled, open: boolean, count: number, extraTitle = false,
+      reversal?: { tenantId: string; deletedAt: Date | null },
+    ) => {
+      const payments = Array.from({ length: count }, (_, index) =>
+        index === 0 && (!open || reversal) ? recordedPayment : {
+          ...recordedPayment, id: "baixa-" + index, client_action_id: "inesperada-" + index,
+        });
+      type LedgerSelection = { select: { titles: { select: { financial_entries: { take?: number } } } } };
+      type ReversalFilter = { tenant_id?: string; deleted_at?: null; reversal_of: { in: string[] } };
+      const tx = {
+        legacyRecordMap: { findMany: async () => [{ target_id: "banco-01" }] },
+        financialAccount: { findFirst: async () => ({ id: "banco-01", currency: "BRL" }) },
+        financialEntry: { findMany: async ({ where }: { where: ReversalFilter }) => {
+          if (!reversal) return [];
+          const counter = {
+            tenant_id: reversal.tenantId, title_id: null, deleted_at: reversal.deletedAt,
+            reversal_of: recordedPayment.id,
+          };
+          return (where.tenant_id === undefined || counter.tenant_id === where.tenant_id)
+            && (where.deleted_at === undefined || counter.deleted_at === where.deleted_at)
+            && where.reversal_of.in.includes(counter.reversal_of) ? [counter] : [];
+        } },
+        financialTitleLaunch: { findUnique: async ({ select }: LedgerSelection) => {
+          const financialEntries = payments.slice(0, select.titles.select.financial_entries.take);
+          const firstTitle = { ...title, status: open ? "open" : "paid", financial_entries: financialEntries };
+          return { titles: extraTitle ? [
+            { ...firstTitle, financial_entries: financialEntries.slice(0, 1) },
+            { ...firstTitle, id: "segundo-titulo", financial_entries: financialEntries.slice(1) },
+          ] : [firstTitle] };
+        } },
+      } as unknown as import("@prisma/client").Prisma.TransactionClient;
+      const input = { ...projection, ...lotePar, sourceSystem, prepared, importBatchId: tenantPar };
+      const repository = new PrismaLegacyImportRepository(tx as unknown as import("@prisma/client").PrismaClient);
+      const evidence = await repository["readM04BatchLedgerEvidence"](tx, tenantPar, input);
+      const archive = prepared.units.flat().map(({ origin: entry, record }) => ({
+        ...entry, payload: readM04PrivatePayload(rows, record.sourceTable, record.payloadSchemaVersion, record.payload),
+        retentionReasons: [],
+      }));
+      return { report: reconcileM04Money(evidence.source, evidence.target),
+        allocation: reconcileM04MoneyAllocation(input, archive, evidence) };
+    };
+
+    for (const [open, targetCount] of [[false, 2], [true, 1], [false, 3]] as const) {
+      const { report, allocation } = open
+        ? await readLedger({ ...pacote, financialMoney: true }, { ...settled, units }, true, targetCount)
+        : await readLedger(paid, settled, false, targetCount);
+      const sourceCount = open ? 0 : 1;
+      const sourceCents = String(sourceCount * 10000);
+      const targetCents = String(targetCount * 10000);
+      const differenceCents = String((targetCount - sourceCount) * 10000);
+      const group = report.totals.find(({ group }) => JSON.parse(group).at(-1) === "settlement");
+      assert.equal(group?.targetCents, targetCents);
+      assert.equal(group?.sourceCents, sourceCents);
+      assert.equal(group?.differenceCents, differenceCents);
+      assert.equal(group?.sourceCount, sourceCount);
+      assert.equal(group?.targetCount, targetCount);
+      assert.equal(report.status, "blocked");
+      assert.deepEqual(report.originDifferences, [{
+        originRef: legacyM04OriginActionId(origin, "settlement"),
+        sourceCount, targetCount, sourceCents, targetCents, differenceCents,
+      }]);
+      assert.equal(allocation.unexplained, 1);
+      const allocated = allocation.totals.find(({ group }) => JSON.parse(group).at(-1) === "settlement");
+      assert.equal(allocated?.sourceCents, sourceCents);
+      assert.equal(allocated?.importedCents, targetCents);
+      assert.equal(allocated?.differenceCents, differenceCents);
+    }
+
+    const ambiguous = await readLedger(paid, settled, false, 2, true);
+    const addedPayments = ambiguous.report.totals.find(({ group }) => JSON.parse(group).at(-1) === "settlement");
+    assert.equal(addedPayments?.targetCents, "20000");
+    assert.equal(addedPayments?.targetCount, 2);
+    assert.equal(addedPayments?.differenceCents, "10000");
+    assert.equal(ambiguous.report.status, "blocked");
+    assert.equal(ambiguous.report.originDifferences.length, 2, "falta um titulo inequivoco e sobra uma baixa");
+
+    await ledgerTest.test("G1: conciliação publica apenas as baixas líquidas após estorno", async () => {
+      const scenarios = [
+        { name: "ativa", open: false, count: 1, net: 1, status: "ready" },
+        { name: "estornada e reaberta", open: true, count: 1, net: 0, status: "blocked", tenantId: tenantPar },
+        { name: "estornada e refeita", open: false, count: 2, net: 1, status: "blocked", tenantId: tenantPar },
+        { name: "contrapartida de outra organização", open: false, count: 1, net: 1, status: "ready",
+          tenantId: "00000000-0000-4000-8000-000000000002" },
+        { name: "contrapartida apagada", open: false, count: 1, net: 1, status: "ready", tenantId: tenantPar, deletedAt: date },
+      ];
+      for (const scenario of scenarios) {
+        const reversal = scenario.tenantId
+          ? { tenantId: scenario.tenantId, deletedAt: scenario.deletedAt ?? null } : undefined;
+        const { report } = await readLedger(paid, settled, scenario.open, scenario.count, false, reversal);
+        const settlements = report.totals.filter(({ group }) => JSON.parse(group).at(-1) === "settlement");
+        const totals = settlements.reduce((total, group) => ({
+          sourceCount: total.sourceCount + group.sourceCount,
+          targetCount: total.targetCount + group.targetCount,
+          sourceCents: total.sourceCents + BigInt(group.sourceCents),
+          targetCents: total.targetCents + BigInt(group.targetCents),
+        }), { sourceCount: 0, targetCount: 0, sourceCents: 0n, targetCents: 0n });
+        assert.deepEqual(
+          [totals.sourceCount, totals.targetCount, totals.sourceCents, totals.targetCents,
+            totals.targetCents - totals.sourceCents, report.status],
+          [1, scenario.net, 10000n, BigInt(scenario.net * 10000), BigInt((scenario.net - 1) * 10000), scenario.status],
+          scenario.name,
+        );
+      }
+    });
+  });
 });

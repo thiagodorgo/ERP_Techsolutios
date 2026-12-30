@@ -1,3 +1,5 @@
+import { ImpoundPaymentError, type PublicPaymentAction } from "../impound-payments/impound-payment.types.js";
+import { parseClientActionId } from "../impound-payments/impound-payment.validators.js";
 import { isValidCnpj, isValidCpf } from "../parties/party.validators.js";
 import type { OwnerPortalPayer } from "./owner-portal.party.types.js";
 
@@ -134,4 +136,24 @@ export function parsePayerRequest(body: unknown): OwnerPortalPayer {
       state,
     },
   };
+}
+
+export function parseOwnerPaymentAction(body: unknown): PublicPaymentAction {
+  const invalid = () => new OwnerPortalBadRequestError("invalid_field", "Dados da intenção de pagamento inválidos.");
+  if (typeof body !== "object" || body === null || Array.isArray(body)) throw invalid();
+  const fields = body as RawRecord;
+  const keys = Object.keys(fields);
+  if (keys.length !== 2 || keys.some(key => key !== "method" && key !== "client_action_id")) throw invalid();
+  const { method, client_action_id } = fields;
+  if (method !== "pix" && method !== "credit_card") throw invalid();
+
+  let clientActionId: string | undefined;
+  try {
+    clientActionId = parseClientActionId(client_action_id);
+  } catch (error) {
+    if (error instanceof ImpoundPaymentError && error.reason === "client_action_id_invalid") throw invalid();
+    throw error;
+  }
+  if (!clientActionId) throw invalid();
+  return { method, clientActionId };
 }

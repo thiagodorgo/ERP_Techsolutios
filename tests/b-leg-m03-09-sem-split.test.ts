@@ -189,6 +189,32 @@ function formatReach(reach: SplitReach): string {
   return `${reach.arquivo}:${reach.linha} [${reach.forma}] ${reach.trecho}`;
 }
 
+const DISPATCHER = "src/modules/payouts/payout-outbox.dispatcher.ts";
+const DISPATCHER_FACTORY = "src/modules/payouts/payout-outbox-dispatch-prisma.repository.ts";
+
+function splitOutsideDormantDispatcher(reaches: readonly SplitReach[]) {
+  return reaches.filter((reach) => reach.arquivo !== DISPATCHER);
+}
+
+function dispatcherBindings(analysis: Analysis): readonly string[] {
+  const bindings: string[] = [];
+  for (const source of analysis.program.getSourceFiles()) {
+    if (!analysis.fileNames.has(posix(source.fileName))) continue;
+    const file = relative(source.fileName);
+    const visit = (node: ts.Node): void => {
+      if (ts.isIdentifier(node) && ["PayoutOutboxDispatcher", "createPrismaPayoutOutboxDispatcher"].includes(node.text)) {
+        bindings.push(`${file} [${ts.SyntaxKind[node.parent.kind]}] ${node.text}`);
+      }
+      if (ts.isStringLiteralLike(node) && /(?:^|[/\\])payout-outbox(?:\.dispatcher|-dispatch-prisma\.repository)(?:\.[cm]?[jt]s)?$/.test(node.text)) {
+        bindings.push(`${file} [${ts.SyntaxKind[node.parent.kind]}] ${node.text}`);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  return bindings.sort();
+}
+
 test("nenhum codigo de producao chama operacao de split no MVP", () => {
   const analysis = realAnalysis();
   assert.ok(analysis.fileNames.size >= 1000, `universo TypeScript inesperado: ${analysis.fileNames.size} arquivos`);
@@ -197,7 +223,40 @@ test("nenhum codigo de producao chama operacao de split no MVP", () => {
   console.log(`[T-F2B-01] programa: ${analysis.fileNames.size} arquivos, ${analysis.ms} ms`);
   console.log(`[E-CHAMADA-CALCULADA] ${Object.values(escapes).reduce((sum, count) => sum + count, 0)} ocorrencias ${JSON.stringify(escapes)}`);
   assert.deepEqual(escapes, ESCAPE_CHAMADA_CALCULADA, "E-CHAMADA-CALCULADA mudou; o teto literal so pode descer");
-  assert.deepEqual(reaches.map(formatReach), [], reaches.map(formatReach).join("\n"));
+  const outside = splitOutsideDormantDispatcher(reaches).map(formatReach);
+  assert.deepEqual(outside, [], outside.join("\n"));
+
+  // Só o despachante da fila pode preparar/envia/reconsultar split. A fábrica Prisma
+  // contém a única construção, mas não pode ser importada nem chamada no produto.
+  assert.deepEqual(dispatcherBindings(analysis), [
+    `${DISPATCHER} [ClassDeclaration] PayoutOutboxDispatcher`,
+    `${DISPATCHER_FACTORY} [ImportDeclaration] ./payout-outbox.dispatcher.js`,
+    `${DISPATCHER_FACTORY} [ImportDeclaration] ./payout-outbox.dispatcher.js`,
+    `${DISPATCHER_FACTORY} [ImportSpecifier] PayoutOutboxDispatcher`,
+    `${DISPATCHER_FACTORY} [FunctionDeclaration] createPrismaPayoutOutboxDispatcher`,
+    `${DISPATCHER_FACTORY} [NewExpression] PayoutOutboxDispatcher`,
+  ].sort());
+});
+
+test("T-8 · a porta direta de veículos só envia titular, cobrança e margem autorizados", () => {
+  const direct = path.join(ROOT, "src/modules/impound-payments/vehicle-direct-charge.service.ts");
+  const source = ts.createSourceFile(direct, readFileSync(direct, "utf8"), ts.ScriptTarget.Latest, true);
+  const fees: string[] = [];
+  const accounts: string[] = [];
+  const forbidden: string[] = [];
+  const scan = (node: ts.Node): void => {
+    if (ts.isPropertyAssignment(node)) {
+      const key = node.name.getText(source).replace(/^['"]|['"]$/g, "");
+      if (key === "application_fee_amount") fees.push(node.initializer.getText(source));
+      if (key === "stripeAccount") accounts.push(node.initializer.getText(source));
+      if (key === "transfer_data" || key === "transfer_group" || key === "on_behalf_of") forbidden.push(key);
+    }
+    ts.forEachChild(node, scan);
+  };
+  scan(source);
+  assert.deepEqual(fees, ["attempt.marginCents"]);
+  assert.deepEqual(accounts, ["attempt.accountId", "attempt.accountId"]);
+  assert.deepEqual(forbidden, []);
 });
 
 test("evento pago confirmado sem aplicador fica pendente e nunca aplicado", async () => {
@@ -221,7 +280,7 @@ test("evento pago confirmado sem aplicador fica pendente e nunca aplicado", asyn
 
 test("contrato declara conta unica sem split e PAN mascarado por decisao do dono", () => {
   const contract = readFileSync(path.join(ROOT, "API_CONTRACTS.md"), "utf8");
-  const clause = "  - **Repasse no MVP — conta Stripe única, sem split (B-LEG-M03-09b).** A cobrança on-line do pátio entra numa única conta Stripe da organização, sem Stripe Connect e sem divisão no provedor. A parte do pátio, a da gestora e a margem ficam só no livro interno de cada intenção, como registro para conferência; receber no Stripe não é repasse feito. Nenhum estado, campo ou resposta declara dinheiro repassado ou dividido enquanto o repasse externo não existir (bloco futuro).";
+  const clause = "  - **Repasse no MVP — conta Stripe única, sem split (B-LEG-M03-09b).** A cobrança on-line do pátio entra numa única conta Stripe da organização, sem Stripe Connect e sem divisão no provedor. O livro da cobrança sem divisão registra o valor do serviço e a tarifa do provedor, com margem zero. O rateio interno usa o valor do serviço. Receber no Stripe não confirma o repasse. Se uma guia pendente antiga contém margem, a fila comum bloqueia o envio e preserva o livro original. A nova emissão após vencimento usa a regra vigente na data da nova guia.";
   assert.ok(contract.includes(clause), "clausula exata de repasse sem split ausente");
   assert.ok(contract.includes("Decisão do dono (21/12, Q-893-PAN-TEXTO): mascarar e aceitar."));
   assert.ok(!contract.includes("decisão pendente entre *mascarar e aceitar*"));
@@ -241,6 +300,7 @@ test("detector de split reconhece cada forma e poupa o campo booleano", () => {
   for (const [file, [source, expected]] of Object.entries(fixtures)) {
     const analysis = fixtureAnalysis({ [file]: source });
     const found = findSplitReaches(analysis.program, analysis.checker, analysis.fileNames);
-    assert.deepEqual(found.map((reach) => reach.forma).sort(), [...expected].sort(), `${file}: ${found.map(formatReach).join("\n")}`);
+    assert.deepEqual(splitOutsideDormantDispatcher(found).map((reach) => reach.forma).sort(),
+      [...expected].sort(), `${file}: ${found.map(formatReach).join("\n")}`);
   }
 });

@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { SingleDesignNotice } from "../../../appearance";
 import { FiscalDailyChart } from "./FiscalDailyChart";
 import { FiscalBlocking, FiscalHeader, FiscalKpis, FiscalListPanel, FiscalStates, isBlocking, type FiscalDocumentsViewModel } from "./fiscal-documents.shared";
 
@@ -13,6 +14,7 @@ export function FiscalDocumentsViewA(model: FiscalDocumentsViewModel) {
   return (
     <div data-aparencia="A" style={{ color: "var(--text-strong)" }}>
       <FiscalHeader model={model} filtersOpen={filtersOpen} onToggleFilters={() => setFiltersOpen((open) => !open)} />
+      <SingleDesignNotice screenKey="documentos-fiscais" />
       <FiscalStates model={model} />
       {isBlocking(model) ? (
         <FiscalBlocking model={model} />

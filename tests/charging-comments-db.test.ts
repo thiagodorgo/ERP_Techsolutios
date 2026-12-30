@@ -37,6 +37,14 @@ if (!connectionString) {
     assert.equal(check.length, 1);
     assert.match(check[0]!.definition.replace(/\s+/g, " "), /char_length\(body\).*>= 1.*char_length\(body\).*<= 2000/);
 
+    const chargeProcess = await admin.$queryRaw<Array<{ name: string; definition: string }>>`
+      SELECT conname AS name, pg_get_constraintdef(oid) AS definition FROM pg_constraint
+      WHERE conrelid = 'public.process_charge_comments'::regclass AND conname = 'process_charge_comments_charge_process_fkey'`;
+    assert.deepEqual(chargeProcess, [{
+      name: "process_charge_comments_charge_process_fkey",
+      definition: "FOREIGN KEY (tenant_id, process_id, charge_id) REFERENCES process_charges(tenant_id, process_id, id) ON UPDATE CASCADE ON DELETE RESTRICT",
+    }]);
+
     const tenantIds: string[] = [];
     let role: Awaited<ReturnType<typeof createEphemeralRole>> | undefined;
     try {
@@ -85,6 +93,29 @@ if (!connectionString) {
       assert.equal(listed.find((item) => item.id === old.id)?.body, "antigo **** **** **** 1111");
       assert.equal(listed.find((item) => item.id === withCard.id)?.body, safe);
       assert.equal(await storedBody(old.id), "antigo 4111 1111 1111 1111");
+      const source = await admin.impoundProcess.findUniqueOrThrow({ where: { id: a.processId } });
+      const otherProcess = await admin.impoundProcess.create({ data: {
+        tenant_id: a.tenantId, profile_id: source.profile_id, origin_authority: "Autoridade",
+        vehicle_unidentified: true, unidentified_reason: "Aguardando vistoria", status: "IN_REMOVAL",
+        regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10,
+        regime_auction_eligible_day: 60, regime_auction_edict_business_days: 15,
+        regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: [],
+      } });
+      const charge = await admin.processCharge.create({ data: {
+        tenant_id: a.tenantId, process_id: otherProcess.id, kind: "ADDITIONAL",
+        unit_amount: "7.00", total_amount: "7.00",
+      } });
+      await assert.rejects(admin.$executeRaw`
+        INSERT INTO process_charge_comments (tenant_id, process_id, author_user_id, body, charge_id)
+        VALUES (${a.tenantId}::uuid, ${a.processId}::uuid, ${a.userId}::uuid, 'Observação', ${charge.id}::uuid)
+      `, (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /23503/);
+        assert.match(error.message, /process_charge_comments_charge_process_fkey/);
+        return true;
+      });
+      const matching = await service.create(actor, otherProcess.id, { body: "Observação", chargeId: charge.id });
+      assert.equal(matching.chargeId, charge.id);
       const directCross = await role.client.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT set_config('app.current_tenant_id', ${b.tenantId}, true)`;
         return tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM process_charge_comments WHERE tenant_id = ${a.tenantId}::uuid`;
@@ -99,7 +130,7 @@ if (!connectionString) {
       for (const tenantId of tenantIds) {
         await admin.$transaction(async (tx) => {
           await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
-          for (const table of ["process_charge_comments", "impound_processes", "jurisdiction_profiles", "user_access_scopes", "users"]) {
+          for (const table of ["process_charge_comments", "process_charges", "impound_processes", "jurisdiction_profiles", "user_access_scopes", "users"]) {
             await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);
           }
           await tx.$executeRaw`DELETE FROM tenants WHERE id = ${tenantId}::uuid`;

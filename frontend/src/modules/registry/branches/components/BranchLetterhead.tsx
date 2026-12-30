@@ -1,4 +1,3 @@
-import type { CSSProperties } from "react";
 
 import { textWidth } from "../../../../lib/metrica-helvetica";
 import { formatBranchAddress, formatCnpj } from "../branches.adapter";
@@ -11,9 +10,6 @@ import type { IssuingBranchState, IssuingLogoState } from "../useIssuingBranch";
 // Componente PURO (SSR-testável): quem chama resolve a filial com `useIssuingBranch`.
 // Filial indisponível (403, sem pátio, falha) → o nome da organização, quando houver; nunca a marca de outra filial.
 
-const wrap: CSSProperties = { display: "flex", alignItems: "center", gap: 12, paddingBottom: 10, marginBottom: 12, borderBottom: "1px solid var(--impresso-timbre-fio)" };
-const nameStyle: CSSProperties = { fontSize: 15, fontWeight: 800, color: "var(--impresso-timbre)", margin: 0 };
-const metaStyle: CSSProperties = { fontSize: 11, color: "var(--impresso-timbre-2)", margin: "1px 0 0" };
 
 export function branchDisplayName(branch: BranchItem): string {
   return branch.tradeName?.trim() || branch.name;
@@ -251,31 +247,31 @@ export function BranchLetterhead({
   if (!source) {
     if (printedLogoUrl) {
       return (
-        <div style={wrap} data-doc-letterhead="organizacao">
+        <div className="timbre-impresso__linha" data-doc-letterhead="organizacao">
           <img src={printedLogoUrl} alt="Logo do emitente" width={120} height={48} style={{ objectFit: "contain", maxHeight: 48 }} data-branch-logo="" />
-          {fallbackName ? <p style={nameStyle}>{fallbackName}</p> : null}
+          {fallbackName ? <p className="timbre-impresso__nome">{fallbackName}</p> : null}
         </div>
       );
     }
     if (!fallbackName) return null;
     return (
-      <div style={wrap} data-doc-letterhead="organizacao">
-        <p style={nameStyle}>{fallbackName}</p>
+      <div className="timbre-impresso__linha" data-doc-letterhead="organizacao">
+        <p className="timbre-impresso__nome">{fallbackName}</p>
       </div>
     );
   }
   const logoUrl = printLogo ? printedLogoUrl : state.status === "ready" ? state.logoUrl : null;
   const { name, cnpj, address, contact } = padraoLetterheadLines(source);
   return (
-    <div style={wrap} data-doc-letterhead="filial">
+    <div className="timbre-impresso__linha" data-doc-letterhead="filial">
       {logoUrl ? (
         <img src={logoUrl} alt={`Logo de ${name}`} width={120} height={48} style={{ objectFit: "contain", maxHeight: 48 }} data-branch-logo="" />
       ) : null}
       <div>
-        <p style={nameStyle}>{name}</p>
-        {cnpj ? <p style={metaStyle}>CNPJ {cnpj}</p> : null}
-        {address ? <p style={metaStyle}>{address}</p> : null}
-        {contact ? <p style={metaStyle}>{contact}</p> : null}
+        <p className="timbre-impresso__nome">{name}</p>
+        {cnpj ? <p className="timbre-impresso__dados">CNPJ {cnpj}</p> : null}
+        {address ? <p className="timbre-impresso__dados">{address}</p> : null}
+        {contact ? <p className="timbre-impresso__dados">{contact}</p> : null}
       </div>
     </div>
   );

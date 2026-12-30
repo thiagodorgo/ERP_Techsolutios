@@ -85,7 +85,7 @@ export class ChargeCommentsService {
       ? bodyValue as Record<string, unknown> : {};
     const text = typeof body.body === "string" ? body.body.trim() : "";
     if (!text) throw new ChargeError(400, "CHARGE_INVALID", "required_field", "body is required.");
-    if (text.length > 2000) throw new ChargeError(400, "CHARGE_INVALID", "field_too_long", "body exceeds 2000 characters.");
+    if ([...text].length > 2000) throw new ChargeError(400, "CHARGE_INVALID", "field_too_long", "body exceeds 2000 characters.");
     if (body.alert !== undefined && typeof body.alert !== "boolean") {
       throw new ChargeError(400, "CHARGE_INVALID", "invalid_alert", "alert must be boolean.");
     }

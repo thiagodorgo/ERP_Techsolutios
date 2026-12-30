@@ -35,7 +35,7 @@ async function fixture(t: TestContext) {
   const account = await getMemoryFinancialAccountRepositoryForTests().create({
     tenantId, name: "Conta do pátio", kind: "bank", currency: "BRL", openingBalance: 0, status: "active",
   });
-  const process = await impound.openFromRemovalAtomic({
+  const process = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId, profileId, serviceOrderId: randomUUID(), originAuthority: "Autoridade",
     unidentifiedReason: "Aguardando vistoria", completedAt: now, actorId: undefined,
   });

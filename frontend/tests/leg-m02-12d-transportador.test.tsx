@@ -44,8 +44,10 @@ class ControlledImage {
 let timeline: string[] = [];
 /** O que estava na folha no instante de cada `window.print()`. */
 let printedSheets: string[] = [];
+let printWasArmed = false;
 (dom.win as unknown as { print: () => void }).print = () => {
   timeline.push("PRINT");
+  printWasArmed = dom.doc.body.getAttribute("data-imprimindo-termo") !== null;
   printedSheets.push(elements(dom.doc.body, (el) => el.getAttribute("data-exit-folha") !== null).map((el) => text(el)).join("|"));
 };
 
@@ -387,3 +389,61 @@ for (const [what, processId, context] of [
     dom.doc.body.removeChild(container);
   });
 }
+
+test("T-12D-03 — reimprime a versão selecionada, mesmo com uma versão posterior", async () => {
+  installFetch({ authorized: 1, issued: true });
+  const baseFetch = globalThis.fetch;
+  let returnedVersion: number | undefined;
+  globalThis.fetch = async (input, init) => {
+    if (init?.method !== "POST") {
+      if (String(input).endsWith("/documents")) {
+        const { payload: _payload, ...metadata } = row(PID);
+        return json(200, { items: [
+          { ...metadata, version: 2, issuedAt: "2026-12-21T15:00:00.000Z" },
+          { ...metadata, version: 1 },
+        ] });
+      }
+      return baseFetch(input, init);
+    }
+    const body = JSON.parse(String(init.body));
+    bodies.push(body);
+    const version = returnedVersion ?? body.version ?? 2;
+    const raw = row(PID);
+    const fields = raw.payload.documentFields;
+    fields.process.vehiclePlate = version === 1 ? "ANT1A11" : "NOV2B22";
+    return json(201, { data: {
+      document: { ...raw, version },
+      qrCode: "codigo-opaco-da-fixture",
+      print: { id: "print-historico", processId: PID, documentType: "TRANSPORT_AUTHORIZATION", printedBy: "u" },
+    } });
+  };
+  const mounted = await mount(h(ExitDocumentPrint, {
+    processId: PID,
+    documentType: "TRANSPORT_AUTHORIZATION",
+    context: CONTEXT,
+    canVersionTransport: true,
+    initialDocumentId: `doc-${PID}`,
+    ...{ initialDocumentVersion: 1 },
+    onClose: () => undefined,
+  }));
+  try {
+    await settle();
+    await press(byAria(mounted.container, "Imprimir autorização de transporte"), "Reimprimir a versão 1");
+    assert.deepEqual(bodies, [{ documentId: `doc-${PID}`, version: 1 }]);
+    assert.equal(prints(), 1);
+    assert.match(printedSheets[0], /ANT1A11/);
+    assert.match(printedSheets[0], /Versão 1/);
+    assert.equal(printWasArmed, true, "o papel só fica disponível durante a impressão registrada");
+    assert.equal(dom.doc.body.getAttribute("data-imprimindo-termo"), null);
+    assert.ok(byAria(mounted.container, "Código da autorização de transporte"));
+    assert.doesNotMatch(printedSheets[0], /codigo-opaco-da-fixture/);
+    assert.doesNotMatch(printedSheets[0], /NOV2B22/);
+    returnedVersion = 2;
+    await press(byAria(mounted.container, "Imprimir autorização de transporte"), "Resposta com outra versão");
+    assert.equal(prints(), 1, "uma resposta de outra versão não imprime");
+    assert.match(text(mounted.container), /Não foi possível confirmar a impressão/);
+  } finally {
+    await mounted.unmount();
+    globalThis.fetch = baseFetch;
+  }
+});

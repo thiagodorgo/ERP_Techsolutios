@@ -298,6 +298,9 @@ test("T-2 portão de implantação mantém emissor padrão fechado", async () =>
   assert.equal(f.requests.length, 0);
 });
 
+// A nota legada só é consultada pela conexão que a emitiu.
+const legacyStamp = { connectionId: randomUUID(), provider: "focusnfe", environment: "sandbox" } as const;
+
 async function reserveUncertainLegacyNote(f: Awaited<ReturnType<typeof fixture>>) {
   await f.setLink(f.classification.id);
   const { document } = await f.service.issue(f.actor, f.target, f.attempt);
@@ -306,7 +309,9 @@ async function reserveUncertainLegacyNote(f: Awaited<ReturnType<typeof fixture>>
     providerCode: null, providerContractVersion: null, dpsId: null, dpsNumber: null, dpsSeries: null,
     serviceSnapshot: { ...row.serviceSnapshot, municipalServiceCode: undefined },
     issueIdentityVersion: undefined, issueReissue: undefined,
+    providerConnectionId: legacyStamp.connectionId, provider: legacyStamp.provider,
   }));
+  Object.assign(f.repo, { readProviderStamp: async () => legacyStamp });
   return document.id;
 }
 

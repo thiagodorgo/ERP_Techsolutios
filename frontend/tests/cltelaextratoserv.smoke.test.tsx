@@ -546,3 +546,22 @@ test("serviços: o serviço que cobra a diária não se desativa; o aviso cita o
     await tela.fechar();
   }
 });
+
+test("D-BUSCA-PADRAO: Serviços abre o detalhe pela busca lateral", async () => {
+  const { act } = await import("react");
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const tela = await montar(SERVICOS);
+  try {
+    assert.equal(tela.all((el) => el.localName === "input" && (el.getAttribute("type") === "search" || el.getAttribute("placeholder")?.startsWith("Buscar") === true)).length, 0);
+    const found = await findPaletteItems("guincho pesado");
+    assert.deepEqual(found.map((result) => result.id), ["s2"]);
+    await act(() => found[0]!.open());
+    await tela.esperar();
+    assert.deepEqual(tela.rowKeys(), ["s2"]);
+    assert.equal(tela.row("s2")?.getAttribute("aria-expanded"), "true");
+    await tela.clicar(tela.all((el) => el.getAttribute("aria-label") === "Limpar filtro")[0]!);
+    assert.equal(tela.rowKeys().length, 4);
+  } finally {
+    await tela.fechar();
+  }
+});

@@ -166,7 +166,9 @@ test("T-U7: granularidade por minuto — o minuto corrente é aceito, o seguinte
   await assert.rejects(() => service.create(a, withVehicleType(a, minimumEntry({ entered_at: nextMinute }))), isError(422, "entry_date_in_future", "enteredAt"));
 });
 
-test("T-U8: IN_REMOVAL→RECEPTION usa a data declarada; sem declaração, o horário do evento", async () => {
+test("T-U8: IN_REMOVAL→RECEPTION usa a data declarada; sem declaração, o horário do evento", async (t) => {
+  // À meia-noite civil, o início do minuto ainda pertence ao mesmo dia.
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-05T03:00:30.000Z") });
   const service = freshService();
   const a = actor();
   const declared = currentMinute();
@@ -175,10 +177,10 @@ test("T-U8: IN_REMOVAL→RECEPTION usa a data declarada; sem declaração, o hor
   assert.equal(recebido.enteredAt?.toISOString(), declared.toISOString());
 
   const semDeclaracao = await service.create(a, withVehicleType(a, minimumEntry({ vehicle_plate: "XYZ9K87" })));
-  const antes = Date.now();
+  const horarioDaRecepcao = new Date("2026-12-05T03:01:15.000Z");
+  t.mock.timers.setTime(horarioDaRecepcao.getTime());
   const recebido2 = await service.transition(a, semDeclaracao.id, { to: "RECEPTION" });
-  assert.ok(recebido2.enteredAt, "a recepção grava a entrada");
-  assert.ok(recebido2.enteredAt.getTime() >= antes, "sem declaração, a entrada é o horário do evento de recepção");
+  assert.equal(recebido2.enteredAt?.toISOString(), horarioDaRecepcao.toISOString(), "sem declaração, a entrada é o horário do evento de recepção");
   const events = await getMemoryImpoundRepositoryForTests().listEvents(a.tenantId, semDeclaracao.id);
   assert.equal(recebido2.enteredAt.toISOString(), events.at(-1)?.occurredAt.toISOString());
 });

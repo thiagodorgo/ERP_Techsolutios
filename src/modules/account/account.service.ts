@@ -290,7 +290,9 @@ export class PrismaAccountStore implements AccountStore, AccountSecurityStore {
       // UM `UPDATE` só: junta as chaves novas à chave `account` e tira as que voltam ao padrão, sem ler antes. Duas
       // gravações ao mesmo tempo se enfileiram na linha e a segunda refaz a conta em cima da primeira: nenhuma apaga
       // a outra (CA-02). Coluna vazia ou com JSON `null` parte de `{}`.
-      const setJson = JSON.stringify(patch.set);
+      const { listColumns, ...set } = patch.set;
+      const setJson = JSON.stringify(set);
+      const listColumnsJson = listColumns === undefined ? null : JSON.stringify(listColumns);
       const removeJson = JSON.stringify(patch.remove);
       const rows = await tx.$queryRaw<Array<{ account: unknown }>>`
         UPDATE users
@@ -300,6 +302,14 @@ export class PrismaAccountStore implements AccountStore, AccountSecurityStore {
               (
                 CASE WHEN jsonb_typeof(ui_preferences -> 'account') = 'object' THEN ui_preferences -> 'account' ELSE '{}'::jsonb END
                 || ${setJson}::jsonb
+                || CASE WHEN ${listColumnsJson}::jsonb IS NULL THEN '{}'::jsonb ELSE
+                  jsonb_build_object(
+                    'listColumns',
+                    CASE WHEN jsonb_typeof(ui_preferences -> 'account' -> 'listColumns') = 'object'
+                      THEN ui_preferences -> 'account' -> 'listColumns' ELSE '{}'::jsonb END
+                    || ${listColumnsJson}::jsonb
+                  )
+                END
               ) - ARRAY(SELECT jsonb_array_elements_text(${removeJson}::jsonb)),
               true
             ),

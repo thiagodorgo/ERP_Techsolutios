@@ -2,9 +2,11 @@ import { Download, Filter, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { ApiError } from "../../../../services/api/client";
 import { usePermissions } from "../../../../providers/PermissionProvider";
-import { cancelAuctionEvent, createAuctionEvent, getAuctionEvent, listAuctionLots, updateAuctionEvent } from "../auction.service";
+import { cancelAuctionEvent, createAuctionEvent, getAuctionEvent, listAuctionEvents, listAuctionLots, updateAuctionEvent } from "../auction.service";
 import type { FunnelQuery } from "../useAuctionEvents";
 import { useAuctionEvents } from "../useAuctionEvents";
 import { NO_PICKUP_FILTERS, readPickupQuery, samePickupFilters, writePickupQuery } from "../auction-pickups.adapter";
@@ -19,6 +21,7 @@ import { createLotDispatch, LotDispatchActionError, resendLotDispatch, sendLotDi
 import { useLotDispatches } from "../useLotDispatches";
 import { AUCTION_RELEASED_PAGE_SIZE } from "../auction.service";
 import type {
+  AuctionApiContext,
   AuctionEventFilters,
   AuctionEventListItem,
   CancelAuctionEventInput,
@@ -36,6 +39,8 @@ import { LeiloesViewB } from "./views/LeiloesViewB";
 // estado navegável na querystring (`?aba=`, `?etapa=`, `?aptos=`, `?q=`; é o que deixa um atalho abrir a tela já
 // recortada), monta UM modelo e entrega a uma view PURA. As 4 janelas de ação moram aqui; o backend é a autoridade
 // (manda `expectedVersion`, delega 409/403). Nenhum número é fabricado (D-007).
+
+type StoredEventDetail = OpenEventDetail & { readonly context: AuctionApiContext };
 
 type ModalState =
   | { readonly kind: "novo"; readonly seq: number }
@@ -59,8 +64,9 @@ export function LeiloesPage() {
 
   const [filter, setFilter] = useState<ActiveFilter | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [chosenEvent, setChosenEvent] = useState<{ readonly id: string; readonly name: string; readonly context: AuctionApiContext } | null>(null);
   const [releasedPage, setReleasedPage] = useState(1);
-  const [detail, setDetail] = useState<OpenEventDetail | null>(null);
+  const [loadedDetail, setDetail] = useState<StoredEventDetail | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [modal, setModal] = useState<ModalState>(null);
   const [modalBusy, setModalBusy] = useState(false);
@@ -84,6 +90,7 @@ export function LeiloesPage() {
 
   const result = useAuctionEvents(apiFilters, funnelQuery);
   const { summary, events, eventsTotal, funnel, funnelProcesses, funnelProcessesTotal, status, loading, stale, lastUpdatedAt, canManage, canSendLot, canRecordResult, canWithdrawLot, context, refresh } = result;
+  const selectedAuction = chosenEvent?.id === q && chosenEvent.context === context && status !== "forbidden" ? chosenEvent : null;
   useAutoRefresh(refresh, { enabled: Boolean(context.tenantId) });
 
   // A aba "Liberados por leilão" só consulta quando está ativa; a paginação é do servidor (20 por página).
@@ -94,6 +101,7 @@ export function LeiloesPage() {
   }, [tab, releasedPage, releasedResult.loading, releasedResult.status, releasedResult.rows.length, releasedResult.total]);
 
   // Os envios ao leiloeiro acompanham o leilão aberto; a recusa explicada pertence ao leilão em que aconteceu.
+  const detail = loadedDetail?.context === context ? loadedDetail : null;
   const envio = useLotDispatches(context, tab === "ativos" || tab === "cancelados" ? openId : null);
   const [envioNotice, setEnvioNotice] = useState<{ readonly eventId: string; readonly title: string; readonly message: string } | null>(null);
 
@@ -107,48 +115,54 @@ export function LeiloesPage() {
   const pickupsResult = useAuctionPickups(tab === "retirados", pickupQuery, pickupsToday);
 
   // O detalhe do leilão (trilha + lote) é buscado ao abrir a linha de UM leilão (não na aba do funil, cuja linha
-  // mostra o processo). Troca de aba ou de leilão aberto refaz; a falha deixa o detalhe vazio, sem derrubar a tela.
+  // mostra o processo). Uma falha no histórico não elimina a lista de veículos e vice-versa.
   useEffect(() => {
     if (!openId || tab === "veiculos" || tab === "liberados" || tab === "retirados") {
       setDetail(null);
       return;
     }
     let cancelled = false;
-    const empty = { eventId: openId, changes: [], lots: [], lotsTotal: 0, lotsPage: 1, loadingMore: false, moreFailed: false };
+    const empty = { context, eventId: openId, changes: [], lots: [], lotsTotal: 0, lotsPage: 1, loadingMore: false, moreFailed: false, historyFailed: false, lotsError: null };
     setDetail({ ...empty, loading: true });
-    void (async () => {
-      try {
-        const [event, lots] = await Promise.all([getAuctionEvent(context, openId), listAuctionLots(context, openId)]);
-        if (cancelled) return;
-        setDetail({ ...empty, changes: event?.changes ?? [], lots: lots.items, lotsTotal: lots.total, loading: false });
-      } catch {
-        if (cancelled) return;
-        setDetail({ ...empty, loading: false });
-      }
-    })();
+    void Promise.allSettled([getAuctionEvent(context, openId), listAuctionLots(context, openId)]).then(([event, lots]) => {
+      if (cancelled) return;
+      const lotsError = lots.status === "fulfilled" ? null
+        : lots.reason instanceof ApiError && (lots.reason.status === 403 || lots.reason.status === 404) ? "forbidden" : "error";
+      setDetail({
+        ...empty,
+        changes: event.status === "fulfilled" ? event.value?.changes ?? [] : [],
+        historyFailed: event.status === "rejected",
+        lots: lots.status === "fulfilled" ? lots.value.items : [],
+        lotsTotal: lots.status === "fulfilled" ? lots.value.total : 0,
+        lotsError,
+        loading: false,
+      });
+    });
     return () => {
       cancelled = true;
     };
   }, [openId, tab, context, lotsVersion]);
 
+  const onRetryLots = useCallback(() => setLotsVersion((value) => value + 1), []);
+
   // A próxima página do lote entra no fim, sem repetir veículo. Se outro leilão foi aberto, a resposta é descartada.
   const onMoreLots = useCallback(() => {
-    if (!detail || detail.loading || detail.loadingMore) return;
+    if (!detail || detail.loading || detail.lotsError || detail.loadingMore) return;
     const { eventId, lotsPage } = detail;
-    const same = (current: OpenEventDetail | null): current is OpenEventDetail => current?.eventId === eventId && current.lotsPage === lotsPage && !current.loading;
-    setDetail({ ...detail, loadingMore: true, moreFailed: false });
+    const loadingDetail = { ...detail, loadingMore: true, moreFailed: false };
+    setDetail(loadingDetail);
     void (async () => {
       try {
         const next = await listAuctionLots(context, eventId, lotsPage + 1);
         setDetail((current) => {
-          if (!same(current)) return current;
+          if (current !== loadingDetail) return current;
           const seen = new Set(current.lots.map((lot) => lot.id));
           const added = next.items.filter((lot) => !seen.has(lot.id));
-          // Página sem nada novo: não há mais o que ler, o botão sai.
-          return { ...current, lots: [...current.lots, ...added], lotsTotal: added.length > 0 ? next.total : current.lots.length, lotsPage: lotsPage + 1, loadingMore: false };
+          if (added.length === 0) return { ...current, loadingMore: false, moreFailed: true };
+          return { ...current, lots: [...current.lots, ...added], lotsTotal: next.total, lotsPage: lotsPage + 1, loadingMore: false };
         });
       } catch {
-        setDetail((current) => (same(current) ? { ...current, loadingMore: false, moreFailed: true } : current));
+        setDetail((current) => (current === loadingDetail ? { ...current, loadingMore: false, moreFailed: true } : current));
       }
     })();
   }, [detail, context]);
@@ -167,6 +181,28 @@ export function LeiloesPage() {
     [setSearchParams],
   );
 
+  const paletteSource = useCallback(async (search: string) => {
+    // O servidor aplica a busca antes de paginar, no mesmo recorte da lista.
+    const { items } = await listAuctionEvents(context, { ...apiFilters, search, limit: 8 });
+    return items.map(({ id, name }) => ({
+      id,
+      label: name,
+      open: () => {
+        setChosenEvent({ id, name, context });
+        setOpenId(id);
+        writeParams((params) => {
+          if (tab !== "cancelados") params.delete("aba");
+          params.delete("etapa");
+          params.delete("aptos");
+          writePickupQuery(params, null);
+          // A lista encontra um UUID mesmo quando o registro está fora da página atual.
+          params.set("q", id);
+        });
+      },
+    }));
+  }, [apiFilters, context, tab, writeParams]);
+  usePaletteSource(can("impound:read") && context.tenantId && status !== "forbidden" ? paletteSource : null);
+
   const onTab = useCallback(
     (next: LeiloesTab) => {
       setOpenId(null);
@@ -178,9 +214,10 @@ export function LeiloesPage() {
         writePickupQuery(params, null);
         params.delete("etapa");
         params.delete("aptos");
+        if (selectedAuction) params.delete("q");
       });
     },
-    [writeParams],
+    [selectedAuction, writeParams],
   );
 
   const onFilter = useCallback(
@@ -191,15 +228,17 @@ export function LeiloesPage() {
         params.delete("aba");
         params.delete("etapa");
         params.delete("aptos");
+        if (selectedAuction) params.delete("q");
       });
     },
-    [writeParams],
+    [selectedAuction, writeParams],
   );
 
   const onClearFilter = useCallback(() => {
     setFilter(null);
+    if (selectedAuction) setOpenId(null);
     writeParams((params) => params.delete("q"));
-  }, [writeParams]);
+  }, [selectedAuction, writeParams]);
 
   const onFunnelStage = useCallback(
     (stage: string | null) => {
@@ -207,22 +246,24 @@ export function LeiloesPage() {
       writeParams((params) => {
         params.set("aba", "veiculos");
         params.delete("aptos");
+        if (selectedAuction) params.delete("q");
         if (stage) params.set("etapa", stage);
         else params.delete("etapa");
       });
     },
-    [writeParams],
+    [selectedAuction, writeParams],
   );
 
   const onAptos = useCallback(() => {
     setOpenId(null);
     writeParams((params) => {
       params.set("aba", "veiculos");
+      if (selectedAuction) params.delete("q");
       params.delete("etapa");
       params.set("aptos", aptosActive ? "0" : "1");
       if (aptosActive) params.delete("aptos");
     });
-  }, [writeParams, aptosActive]);
+  }, [writeParams, aptosActive, selectedAuction]);
 
   const onPickupQuery = useCallback(
     (next: AuctionPickupQuery) => {
@@ -301,9 +342,16 @@ export function LeiloesPage() {
   const headerActions = (
     <>
       {/* Sem acesso à aba não há o que filtrar. */}
-      {tab === "retirados" && pickupsResult.status !== "forbidden" ? <button type="button" className={!samePickupFilters(pickupQuery.filters, NO_PICKUP_FILTERS) ? "pat-btn pat-btn--engaged" : "pat-btn"} aria-expanded={filtersOpen} aria-controls={filtersOpen ? "leiloes-filtros" : undefined} onClick={() => setFiltersOpen((open) => !open)}>
+      {status !== "forbidden" && (tab === "ativos" || (tab === "retirados" && pickupsResult.status !== "forbidden")) ? (
+        <button
+          type="button"
+          className={(tab === "retirados" ? !samePickupFilters(pickupQuery.filters, NO_PICKUP_FILTERS) : filter?.filters.branchId) ? "pat-btn pat-btn--engaged" : "pat-btn"}
+          aria-expanded={filtersOpen} aria-controls={filtersOpen ? "leiloes-filtros" : undefined}
+          onClick={() => setFiltersOpen((open) => !open)}
+        >
           <Filter size={15} aria-hidden="true" /> Filtrar
-        </button> : null}
+        </button>
+      ) : null}
       {tab === "retirados" ? null : <button type="button" className="pat-btn" disabled={!exportEnabled} style={exportEnabled ? undefined : { opacity: 0.55, cursor: "not-allowed" }} title={exportHint} onClick={() => exportAuctionsCsv(events, today)}>
         <Download size={15} aria-hidden="true" /> Exportar
       </button>}
@@ -338,9 +386,26 @@ export function LeiloesPage() {
     onRetry: () => void pickupsResult.refresh(),
   };
 
-  const filterCard = filtersOpen && tab === "retirados" && pickups.status !== "forbidden"
-    ? <RetiradosFilterCard key={JSON.stringify(pickupQuery.filters)} id="leiloes-filtros" pickups={pickups} />
-    : null;
+  let filterCard = null;
+  if (filtersOpen && status !== "forbidden" && tab === "retirados" && pickups.status !== "forbidden") {
+    filterCard = <RetiradosFilterCard key={JSON.stringify(pickupQuery.filters)} id="leiloes-filtros" pickups={pickups} />;
+  } else if (filtersOpen && status !== "forbidden" && tab === "ativos") {
+    filterCard = (
+      <div id="leiloes-filtros" className="leiloes-filtro-card">
+        <label className="leiloes-field">
+          <span className="leiloes-field__label">Filial</span>
+          <select value={filter?.filters.branchId ?? ""} onChange={(change) => {
+            const branch = pickups.branches.find(({ id }) => id === change.target.value);
+            if (branch) onFilter({ key: `filial-${branch.id}`, label: branch.name, filters: { branchId: branch.id } });
+            else onClearFilter();
+          }}>
+            <option value="">Todas as filiais</option>
+            {pickups.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+          </select>
+        </label>
+      </div>
+    );
+  }
 
   const model: LeiloesViewModel = {
     status,
@@ -372,12 +437,16 @@ export function LeiloesPage() {
     today,
     now,
     tab,
-    filter,
+    filter: selectedAuction
+      ? { key: filter?.key ?? "", filters: filter?.filters ?? {}, label: filter ? `${filter.label} · ${selectedAuction.name}` : selectedAuction.name }
+      : filter,
     funnelStage,
     aptosActive,
     openId,
+    selectedAuctionId: selectedAuction?.id,
     detail,
     onMoreLots,
+    onRetryLots,
     envio: {
       status: envio.status,
       dispatches: envio.dispatches,
@@ -387,7 +456,7 @@ export function LeiloesPage() {
       onRetry: () => void envio.refresh(envio.status === "ready"),
     },
     access: { manage: canManage, sendLot: canSendLot },
-    lotAccess: { context, canRecordResult, canWithdraw: canWithdrawLot, onChanged: () => setLotsVersion((value) => value + 1) },
+    lotAccess: { context, canRecordResult, canWithdraw: canWithdrawLot, onChanged: onRetryLots },
     headerActions,
     filterCard,
     exportEnabled,

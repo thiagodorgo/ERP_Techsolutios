@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
 import {
@@ -122,14 +122,19 @@ export class PrismaYardRepository implements YardRepository {
       // J1154-G1 — o pátio que atende órgão com acesso ativo não é desativado. Primeiro prende o pátio (espera o pedido do
       // órgão que já o escolheu), e só no comando seguinte conta: num comando só, a conta seria a de antes da espera.
       if (input.active === false) {
-        const [current] = await this.client.$queryRaw<Array<{ active: boolean }>>`SELECT active FROM yards WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.yardId}::uuid FOR NO KEY UPDATE`;
+        const [current] = await this.client.$queryRaw<Array<{ active: boolean; branch_id: string }>>`SELECT active, branch_id FROM yards WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.yardId}::uuid FOR NO KEY UPDATE`;
+        if (input.expectedBranchId !== undefined && current?.branch_id !== input.expectedBranchId) return undefined;
         const serving = current?.active
           ? await this.client.$queryRaw<Array<{ id: string }>>`SELECT c.id FROM authority_credentials c JOIN authority_units u ON u.tenant_id = c.tenant_id AND u.id = c.authority_unit_id WHERE c.tenant_id = ${input.tenantId}::uuid AND c.status = 'ACTIVE' AND u.default_yard_id = ${input.yardId}::uuid LIMIT 1`
           : [];
         if (serving.length > 0) throw new YardError(409, "YARD_CONFLICT", "yard_serves_authority_units", "Este pátio atende unidades de órgãos com acesso ativo. Troque o pátio delas ou suspenda as credenciais em Credenciais da autoridade antes de desativar."); // CHAMADO-PATIO:desativar
       }
       const updated = await this.client.yard.updateManyAndReturn({
-        where: { tenant_id: input.tenantId, id: input.yardId },
+        where: {
+          tenant_id: input.tenantId,
+          id: input.yardId,
+          ...(input.expectedBranchId === undefined ? {} : { branch_id: input.expectedBranchId }),
+        },
         data: compact({
           branch_id: input.branchId,
           yard_group_id: input.yardGroupId,
@@ -430,12 +435,13 @@ async function checkAccountLink(
   current: LockedAccountTarget,
   accountId: string | null,
   { actorUserId, confirmShared }: YardAccountLink,
+  previewLinks?: readonly LinkedYardRow[],
 ): Promise<AccountCheck | undefined> {
   if (accountId === current.financial_account_id) return; // conta igual
 
   if (!anyUuid.test(actorUserId)) throw yardNotFound();
   const users = await tx.$queryRaw<Array<{ id: string }>>`
-    SELECT id FROM users WHERE tenant_id = ${tenantId}::uuid AND id = ${actorUserId}::uuid FOR SHARE /* patio-conta scope-lock */
+    SELECT id FROM users WHERE tenant_id = ${tenantId}::uuid AND id = ${actorUserId}::uuid ${previewLinks ? Prisma.empty : Prisma.sql`FOR SHARE /* patio-conta scope-lock */`}
   `;
   if (users.length === 0) throw yardNotFound();
   const scope = await resolveActorAccessScope(
@@ -475,14 +481,14 @@ async function checkAccountLink(
   const accounts = await tx.$queryRaw<Array<{ status: string; is_active: boolean }>>`
     SELECT status, is_active FROM financial_accounts
     WHERE tenant_id = ${tenantId}::uuid AND id = ${accountId}::uuid
-    FOR NO KEY UPDATE /* patio-conta account-lock */
+    ${previewLinks ? Prisma.empty : Prisma.sql`FOR NO KEY UPDATE /* patio-conta account-lock */`}
   `;
   const linked = await tx.$queryRaw<LinkedYardRow[]>`
     SELECT id, branch_id, name FROM yards
     WHERE tenant_id = ${tenantId}::uuid AND financial_account_id = ${accountId}::uuid
     ORDER BY name, id
   `;
-  const others = linked.filter((yard) => yard.id !== current.id);
+  const others = [...linked, ...(previewLinks ?? [])].filter((yard) => yard.id !== current.id);
   // O restrito só usa conta que já serve a um pátio dele. Alheia, sem pátio, de outra organização e inexistente recebem a
   // MESMA resposta, antes de qualquer outra conferência: a recusa não conta nada sobre a conta.
   const servesScope = scope.organizationWide || others.some((yard) => canSeeYard(scope, yard));
@@ -561,14 +567,28 @@ function accountCheckMissing(): YardError {
   return new YardError(500, "YARD_ACCOUNT_CHECK_MISSING", "account_check_missing", "The yard financial account cannot be written without its check.");
 }
 
-/** Cria com as conferências e a auditoria do pátio na transação do chamador. */
-export async function createYardInTransaction(tx: Prisma.TransactionClient, input: CreateYardInput): Promise<Yard> {
-  // A trava dura até o INSERT (e eventual auditoria) terminar na mesma transação.
+async function checkYardCreationGroup(tx: Prisma.TransactionClient, input: CreateYardInput, lock: boolean) {
   if (input.yardGroupId) {
     const groups = await tx.$queryRaw<Array<{ active: boolean }>>`
-      SELECT active FROM yard_groups WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.yardGroupId}::uuid FOR SHARE`;
+      SELECT active FROM yard_groups WHERE tenant_id = ${input.tenantId}::uuid AND id = ${input.yardGroupId}::uuid ${lock ? Prisma.sql`FOR SHARE` : Prisma.empty}`;
     if (!groups[0]?.active) throw new YardError(422, "YARD_GROUP_NOT_AVAILABLE", "yard_group_not_available", "The yard group is not available.");
   }
+}
+
+export async function inspectYardCreationInTransaction(
+  tx: Prisma.TransactionClient, input: CreateYardInput, projectedLinks: readonly LinkedYardRow[],
+) {
+  await checkYardCreationGroup(tx, input, false);
+  if (input.financialAccountId !== undefined && !input.accountLink) throw accountCheckMissing();
+  if (input.accountLink) {
+    const target = { id: null, branch_id: input.branchId, financial_account_id: null, active: false };
+    await checkAccountLink(tx, input.tenantId, target, input.financialAccountId ?? null, input.accountLink, projectedLinks);
+  }
+}
+
+/** Cria com as conferências e a auditoria do pátio na transação do chamador. */
+export async function createYardInTransaction(tx: Prisma.TransactionClient, input: CreateYardInput): Promise<Yard> {
+  await checkYardCreationGroup(tx, input, true);
   return withAccountCheck(tx, input, { branchId: input.branchId }, () => new PrismaYardRepository(tx).createYard(input));
 }
 

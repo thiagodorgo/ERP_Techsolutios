@@ -46,6 +46,8 @@ export type LegacyM04ProjectionInput = Omit<
   /** Habilita bancos, pessoas e auto_socorro com prova de origem no executor M04. */
   readonly financialAccountsAndParties?: true;
   readonly financialMoney?: true;
+  /** Solicita a conferência técnica junto do fechamento do lote. */
+  readonly reconciliation?: true;
 };
 
 export type LegacyImportBatchIdentity = {
@@ -138,6 +140,7 @@ export type ResumeLegacyImportBatchInput = LegacyImportBatchIdentity & {
   readonly m08LinkPassRan?: boolean;
   readonly actorUserId?: string | null;
   readonly finishedAt?: Date | null;
+  readonly m04Reconciliation?: M04ArchiveProjectionInput;
 };
 
 export type PutLegacyRecordMapInput = {
@@ -411,6 +414,7 @@ export interface LegacyImportRepository {
     sourceKey: string,
   ): Promise<readonly LegacyRecordMap[]>;
   countOpenBlockingIssues(tenantId: string, batchId: string, sourceSnapshot?: string): Promise<number>;
+  countOpenM04BlockingHolds?(tenantId: string): Promise<number>;
   /** Lê o acervo e as esperas confirmados para fechar um lote recortado, inclusive na retomada. */
   readYardArchiveOutcomes?(
     tenantId: string,
@@ -432,11 +436,24 @@ export interface LegacyImportRepository {
   /** B-LEG-IMPRESSOS-F2d — modelo do termo da empresa antiga 2; só sobe do comum para o da PRF, nunca rebaixa. */
   projectTermTemplates?(tenantId: string, input: ProjectLegacyTermTemplatesInput, lease?: LegacyImportLeaseIdentity): Promise<void>;
   /** Persiste pátios e esperas depois do acervo, devolvendo o destino (ou espera) por chave de origem. */
+  previewYards?(
+    tenantId: string,
+    input: Omit<ProjectLegacyYardsInput, "importBatchId">,
+  ): Promise<{
+    readonly destinations: ReadonlyMap<string, string | null>;
+    readonly summary: import("./importers/yard-creation.js").LegacyYardCreationPreview;
+  }>;
   projectYards?(
     tenantId: string,
     input: ProjectLegacyYardsInput,
     lease: LegacyImportLeaseIdentity,
   ): Promise<ReadonlyMap<string, string | null>>;
+  /** Consulta os desfechos dos usuários pela ordem recebida, sem gravar. */
+  previewCutoverUsers?(
+    tenantId: string,
+    rows: readonly Omit<LegacyCutoverUserInput, "importBatchId">[],
+    batchId?: string,
+  ): Promise<readonly LegacyCutoverUserOutcome[]>;
   /** Aplica o desfecho F10d com a mesma lease da carga e devolve o que de fato foi persistido. */
   persistCutoverUser?(
     tenantId: string,

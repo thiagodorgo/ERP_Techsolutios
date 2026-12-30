@@ -7,6 +7,7 @@ import type {
   FieldDispatchEvent,
   FieldDispatchEventType,
   FieldDispatchStatus,
+  FieldDispatchSummary,
   ListFieldDispatchesInput,
   ListFieldDispatchesResult,
   OperatorAtFixTime,
@@ -19,7 +20,8 @@ import type {
   FindFieldDispatchByIdempotencyKeyInput,
   TransitionFieldDispatchInput,
 } from "./field-dispatch.types.js";
-import { FIELD_DISPATCH_SYNC_RECEIPT_KEYS, FieldDispatchError, FieldDispatchIdempotencyKeyTakenError } from "./field-dispatch.types.js";
+import { WORK_ORDER_PRIORITIES } from "../work-orders/work-order.types.js";
+import { FIELD_DISPATCH_GROUP_STATUSES, FIELD_DISPATCH_SYNC_RECEIPT_KEYS, FieldDispatchError, FieldDispatchIdempotencyKeyTakenError } from "./field-dispatch.types.js";
 
 // B-O6R-09 (R-A12 ii do plano v2; R2-06 da crítica r2) — os 4 tipos de evento OBRIGATÓRIOS só nascem na transação que
 // muda o estado do despacho (`createWithEvent`/`transitionWithEvent`). `createEvent` sobra para a auditoria
@@ -204,24 +206,44 @@ export class InMemoryFieldDispatchRepository implements FieldDispatchRepository 
   }
 
   async list(input: ListFieldDispatchesInput): Promise<ListFieldDispatchesResult> {
-    let filtered = this.sortedDispatches()
+    const candidates = this.sortedDispatches()
       .filter((dispatch) => dispatch.tenantId === input.tenantId)
       .filter((dispatch) => !input.status || dispatch.status === input.status)
       .filter((dispatch) => !input.workOrderId || dispatch.workOrderId === input.workOrderId)
-      .filter((dispatch) => !input.operatorUserId || dispatch.operatorUserId === input.operatorUserId)
-      .filter((dispatch) => matchesSearch(dispatch, input.search));
-    // B-WO-LEITURA — a OS do despacho ainda é do ator (o join do Prisma; aqui, pela OS em memória, o precedente do
-    // painel em memória). Import dinâmico, para este arquivo não importar work-orders estaticamente.
-    if (input.workOrderAssignedOperatorIn) {
-      const { getMemoryWorkOrderRepositoryForTests } = await import("../work-orders/work-order.service.js");
-      const ordens = getMemoryWorkOrderRepositoryForTests();
-      const aceitos = new Set(input.workOrderAssignedOperatorIn);
-      const manter: FieldDispatch[] = [];
-      for (const dispatch of filtered) {
-        const workOrder = await ordens.findById(input.tenantId, dispatch.workOrderId);
-        if (workOrder?.assignedOperatorId !== undefined && aceitos.has(workOrder.assignedOperatorId)) manter.push(dispatch);
+      .filter((dispatch) => !input.operatorUserId || dispatch.operatorUserId === input.operatorUserId);
+
+    const needsOrders = input.workOrderAssignedOperatorIn || input.readWorkOrderFields;
+    const orders = needsOrders
+      ? (await import("../work-orders/work-order.service.js")).getMemoryWorkOrderRepositoryForTests()
+      : undefined;
+    const assignedOperators = input.workOrderAssignedOperatorIn && new Set(input.workOrderAssignedOperatorIn);
+    const eligible: ListFieldDispatchesResult["items"][number][] = [];
+    for (const dispatch of candidates) {
+      const order = orders ? await orders.findById(input.tenantId, dispatch.workOrderId) : undefined;
+      if (assignedOperators && (!order?.assignedOperatorId || !assignedOperators.has(order.assignedOperatorId))) continue;
+      const workOrder = input.readWorkOrderFields && order
+        ? { code: order.code, title: order.title, priority: order.priority }
+        : undefined;
+      const knownPriority = WORK_ORDER_PRIORITIES.find((priority) => priority === workOrder?.priority);
+      if (input.priority && input.priority !== (knownPriority ?? "unknown")) continue;
+      if (!matchesSearch(dispatch, input.search, workOrder)) continue;
+      eligible.push({ ...dispatch, workOrder });
+    }
+
+    const group = input.group;
+    const filtered = group === "urgent"
+      ? eligible.filter((dispatch) => dispatch.workOrder?.priority === "urgent")
+      : group ? eligible.filter((dispatch) => (FIELD_DISPATCH_GROUP_STATUSES[group] as readonly FieldDispatchStatus[]).includes(dispatch.status))
+      : eligible;
+    let summary: FieldDispatchSummary | undefined;
+    if (input.includeSummary) {
+      const byStatus = new Map<string, number>();
+      let urgent = 0;
+      for (const dispatch of eligible) {
+        byStatus.set(dispatch.status, (byStatus.get(dispatch.status) ?? 0) + 1);
+        if (dispatch.workOrder?.priority === "urgent") urgent += 1;
       }
-      filtered = manter;
+      summary = summarizeFieldDispatches(byStatus, urgent);
     }
 
     return {
@@ -229,6 +251,7 @@ export class InMemoryFieldDispatchRepository implements FieldDispatchRepository 
       total: filtered.length,
       limit: input.limit,
       offset: input.offset,
+      summary,
     };
   }
 
@@ -378,11 +401,29 @@ function buildEvent(dispatch: FieldDispatch, draft: FieldDispatchEventDraft, now
   };
 }
 
-function matchesSearch(dispatch: FieldDispatch, search: string | undefined): boolean {
+export function summarizeFieldDispatches(byStatus: ReadonlyMap<string, number>, urgent: number): FieldDispatchSummary {
+  const count = (group: keyof typeof FIELD_DISPATCH_GROUP_STATUSES) =>
+    FIELD_DISPATCH_GROUP_STATUSES[group].reduce<number>((sum, status) => sum + (byStatus.get(status) ?? 0), 0);
+  return {
+    total: [...byStatus.values()].reduce((sum, value) => sum + value, 0),
+    assigned: count("assigned"),
+    inRoute: count("inRoute"),
+    inService: count("inService"),
+    completed: count("completed"),
+    cancelled: count("cancelled"),
+    urgent,
+  };
+}
+
+function matchesSearch(
+  dispatch: FieldDispatch,
+  search: string | undefined,
+  workOrder: ListFieldDispatchesResult["items"][number]["workOrder"],
+): boolean {
   if (!search) return true;
   const normalized = search.toLowerCase();
 
-  return [dispatch.id, dispatch.workOrderId, dispatch.operatorUserId, dispatch.observation, dispatch.reason]
+  return [dispatch.id, dispatch.workOrderId, dispatch.operatorUserId, dispatch.observation, dispatch.reason, workOrder?.code, workOrder?.title]
     .filter(Boolean)
     .some((value) => String(value).toLowerCase().includes(normalized));
 }

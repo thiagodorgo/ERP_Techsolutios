@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/leilao-envio-unico-migration-drill-db.test.ts",
+  "destination": "postgres",
+  "reason": "O drill mede o diagnóstico SQL da migração com dados duplicados e confirma a atomicidade do índice."
+}

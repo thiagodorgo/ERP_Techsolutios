@@ -3,6 +3,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import type { NfseStatusResult } from "../src/modules/fiscal/nfse-issuer.port.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -138,6 +139,7 @@ if (!connectionString) {
       assert.equal(cancelling.number, "NF-TEST-1");
       const jobClaim = await repository.claimNextDueRefresh(tenant.id, new Date(at.getTime() + 2), 30_000);
       assert.equal(jobClaim?.id, ids.documentId);
+      let providerStatus: NfseStatusResult = { kind: "confirmed", number: "NF-TEST-1" };
       const service = new FiscalDocumentService(
         repository,
         { resolveDocumentIssuer: async (_tenant: string, settingId: string) => ({
@@ -148,11 +150,28 @@ if (!connectionString) {
         { issue: async () => ({ kind: "unknown" }), lookup: async () => ({ found: false }),
           queryStatus: async (context: { issuerSettingId: string }) => {
             assert.equal(context.issuerSettingId, jobClaim!.issuerSettingId);
-            return { kind: "cancelled" };
+            return providerStatus;
           } } as never,
       );
-      const cancelled = await service.refreshClaimed(tenant.id, jobClaim!, null);
+      await t.test("P-NFSE-CANCELLING-CONCLUIDO -db: confirmar a nota não conclui o cancelamento nem grava evento", async () => {
+        const pending = await service.refreshClaimed(tenant.id, jobClaim!, null);
+        assert.equal(pending.status, "CANCELLING");
+        const stored = await repository.findById(tenant.id, ids.documentId);
+        assert.equal(stored?.status, "CANCELLING");
+        assert.equal(stored.cancelledAt, null);
+        assert.equal(stored.cancelReason, "Motivo persistido");
+        const events = await withTenantRls(role!.client, tenant.id, (tx) => tx.fiscalDocumentEvent.count({
+          where: { tenant_id: tenant.id, document_id: ids.documentId },
+        }));
+        assert.equal(events, 1);
+      });
+
+      providerStatus = { kind: "cancelled" };
+      const retryClaim = await repository.claimRefresh(tenant.id, ids.documentId, new Date(), 30_000);
+      assert.ok(retryClaim);
+      const cancelled = await service.refreshClaimed(tenant.id, retryClaim, null);
       assert.equal(cancelled.status, "CANCELLED");
+      assert.ok(cancelled.cancelledAt);
       assert.equal(cancelled.cancelReason, "Motivo persistido");
       assert.equal(cancelled.number, "NF-TEST-1");
       const events = await withTenantRls(role.client, tenant.id, (tx) => tx.fiscalDocumentEvent.count({

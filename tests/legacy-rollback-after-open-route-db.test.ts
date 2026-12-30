@@ -156,8 +156,8 @@ test("CA-2912-07 / T-17 · rota congela com o ledger e a repetição não duplic
   app.use(createLegacyRollbackRouter(async () => service, {
     async resolveAuthorization({ userId }) {
       return userId === financeUserId
-        ? { roles: ["finance"], permissions: ["legacy_import:read"], source: "persistent_rbac" }
-        : { roles: ["platform_admin"], permissions: ["platform:legacy-import:run", "legacy_import:read"], source: "persistent_rbac" };
+        ? { roles: ["finance"], permissions: ["legacy_import:read", "screen:tenant.legacyRollback"], source: "persistent_rbac" }
+        : { roles: ["platform_admin"], permissions: ["platform:legacy-import:run", "legacy_import:read", "screen:tenant.legacyRollback"], source: "persistent_rbac" };
     },
   }));
   const server = app.listen(0, "127.0.0.1");
@@ -287,7 +287,7 @@ test("CA-2912-07 / T-17 · rota congela com o ledger e a repetição não duplic
   assert.deepEqual(await state(), covered);
 
   tamperReport = false;
-  assert.deepEqual(await finalize(), { status: 200, body: { phase: "AFTER_OPEN", status: "FINALIZED" } });
+  assert.deepEqual(await finalize(), { status: 200, body: { data: { phase: "AFTER_OPEN", status: "FINALIZED" } } });
   const finalized = await state();
   assert.deepEqual(finalized.policy, frozen.policy);
   assert.deepEqual(finalized.events.slice(-2).map(({ event_type }) => event_type), ["RECONCILED", "FINALIZED"]);

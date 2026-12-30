@@ -36,8 +36,8 @@ export async function listVehicleTypesFromApi(
   }
 }
 
-export async function getVehicleType(context: VehicleTypesApiContext, id: string): Promise<VehicleTypeItem | null> {
-  const response = await apiRequest<unknown>(`/vehicle-types/${id}`, context);
+export async function getVehicleType(context: VehicleTypesApiContext, id: string, signal?: AbortSignal): Promise<VehicleTypeItem | null> {
+  const response = await apiRequest<unknown>(`/vehicle-types/${encodeURIComponent(id)}`, { ...context, signal });
   return adaptVehicleTypeResponse(response);
 }
 

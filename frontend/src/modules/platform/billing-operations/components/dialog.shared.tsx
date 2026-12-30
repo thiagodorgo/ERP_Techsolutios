@@ -33,7 +33,7 @@ export function NoticeBox({ notice }: { readonly notice: Notice | null }) {
  * A moldura das janelas: ao abrir, o foco vai ao campo marcado `data-autofoco` (ou ao "Fechar" do cabeçalho); Escape
  * fecha (menos enquanto envia); ao fechar, o foco volta a quem abriu.
  */
-export function DialogFrame({ title, onClose, children, footer, busy = false }: { readonly title: string; readonly onClose: () => void; readonly children: ReactNode; readonly footer: ReactNode; readonly busy?: boolean }) {
+export function DialogFrame({ title, onClose, children, footer, busy = false, size = "md" }: { readonly title: string; readonly onClose: () => void; readonly children: ReactNode; readonly footer: ReactNode; readonly busy?: boolean; readonly size?: "md" | "lg" }) {
   const frame = useRef<HTMLDivElement | null>(null);
   const close = useRef(onClose);
   close.current = busy ? () => undefined : onClose;
@@ -56,7 +56,7 @@ export function DialogFrame({ title, onClose, children, footer, busy = false }: 
     };
   }, []);
   return (
-    <Modal title={title} open onClose={() => close.current()} size="md">
+    <Modal title={title} open onClose={() => close.current()} size={size}>
       <div className="cb-dialog" ref={frame}>
         {children}
         <div className="cb-dialog__footer">{footer}</div>

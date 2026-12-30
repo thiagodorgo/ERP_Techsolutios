@@ -325,22 +325,30 @@ if (!connectionString) {
     for (let volta = 0; volta < 10; volta += 1) {
       const os = await novaOs({ yard_id: norte });
       const chamado = await novaChamado(os, { yardId: norte, status: "OPEN" });
+      const [{ updated_at: versao }] = await admin.$queryRawUnsafe<[{ updated_at: Date }]>(
+        "SELECT updated_at FROM authority_removal_requests WHERE tenant_id=$1::uuid AND id=$2::uuid", org, chamado,
+      );
 
       const emVoo: Array<Promise<unknown>> = [];
       await admin.$transaction(
         async (tx) => {
+          const esperar = async () => {
+            for (let i = 0; ; i += 1) {
+              const [{ total }] = await admin.$queryRawUnsafe<[{ total: number }]>(
+                `SELECT count(*)::int AS total FROM pg_stat_activity WHERE usename = $1 AND wait_event_type = 'Lock'`,
+                h.role.roleName,
+              );
+              if (total >= emVoo.length) break;
+              assert.ok(i < 150, `volta ${volta}: ${emVoo.length} pedidos deveriam estar esperando (há ${total})`);
+              await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+          };
           await tx.$queryRawUnsafe("SELECT id FROM authority_removal_requests WHERE id = $1::uuid FOR UPDATE", chamado);
-          emVoo.push(service.receive({ tenantId: org, userId: empresa.userId }, chamado));
+          // O aceite exige a versão vista: entra primeiro na espera, porque a troca muda a versão do chamado.
+          emVoo.push(service.receive({ tenantId: org, userId: empresa.userId }, chamado, versao));
+          await esperar();
           emVoo.push(trocar(empresa, os, sul, norte, "motivo"));
-          for (let i = 0; ; i += 1) {
-            const [{ total }] = await admin.$queryRawUnsafe<[{ total: number }]>(
-              `SELECT count(*)::int AS total FROM pg_stat_activity WHERE usename = $1 AND wait_event_type = 'Lock'`,
-              h.role.roleName,
-            );
-            if (total >= emVoo.length) break;
-            assert.ok(i < 150, `volta ${volta}: ${emVoo.length} pedidos deveriam estar esperando (há ${total})`);
-            await new Promise((resolve) => setTimeout(resolve, 10));
-          }
+          await esperar();
           // Quem troca tem de esperar o chamado antes de travar a OS. A ordem inversa torna este NOWAIT vermelho.
           await tx.$queryRawUnsafe("SELECT id FROM work_orders WHERE id = $1::uuid FOR UPDATE NOWAIT", os);
         },

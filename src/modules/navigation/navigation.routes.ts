@@ -1,6 +1,6 @@
 import { Router } from "express";
 
-import { createDefaultAuthorityUnitService } from "../authority/authority-unit.service.js";
+import { canReachWholeOrganization } from "../core-saas/access-scope/user-target-reach.js";
 import { resolveRequestActor } from "../auth/middleware/authenticated-actor.middleware.js";
 import {
   createPersistentRbacContextMiddleware,
@@ -12,7 +12,7 @@ import type { ICoreSaasService } from "../core-saas/services/core-saas-service.i
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { normalizeModuleKeys } from "../platform/platform-modules.service.js";
 import { getGovernedNavigationPaths, getMenuForCurrentUser, isNavigationScope } from "./navigation.service.js";
-import { composeEffectiveScreenPermissions, getAllowedScreenIds } from "./screen-access.registry.js";
+import { composeEffectiveScreenPermissions, getAllowedScreenIds, getNavigationScreenRoutes } from "./screen-access.registry.js";
 import type { NavigationScope } from "./navigation.types.js";
 
 type NavigationRouterOptions = {
@@ -52,16 +52,17 @@ export function createNavigationRouter(
       const tenantId = resolvedTenantId === "platform" ? undefined : resolvedTenantId;
       const enabledModules = await resolveEnabledModules(service, tenantId);
       const roles = tenantContext?.roles ?? actor.roles;
+      const deniedPermissions = readDeniedPermissions(tenantContext);
       const permissions = composeEffectiveScreenPermissions(
         tenantContext?.permissions ?? [],
         enabledModules,
-        readDeniedPermissions(tenantContext),
+        deniedPermissions,
       );
       const userId = actor.userId;
-      const organizationWide = tenantId && userId && permissions.includes("authority_units:read")
-        ? await createDefaultAuthorityUnitService()
-          .then((units) => units.canConfigureYards({ tenantId, userId }))
-          .catch(() => false)
+      const requiresOrganizationReach = permissions.includes("authority_units:read")
+        || permissions.includes("legacy_import:read");
+      const organizationWide = tenantId && userId && requiresOrganizationReach
+        ? await canReachWholeOrganization(tenantId, userId).catch(() => false)
         : false;
       const menu = getMenuForCurrentUser({
         organizationWide,
@@ -69,6 +70,7 @@ export function createNavigationRouter(
         tenantId,
         roles,
         permissions,
+        deniedPermissions,
         enabledModules,
         ...(scope ? { scope } : {}),
       });
@@ -82,7 +84,8 @@ export function createNavigationRouter(
           // Ω-ACESSO — conjunto governado pelo registry, para o gating dinâmico do sidebar.
           governedPaths: getGovernedNavigationPaths(),
           enabledModules: normalizeModuleKeys(enabledModules),
-          allowedScreenIds: getAllowedScreenIds(permissions),
+          allowedScreenIds: getAllowedScreenIds(permissions, enabledModules ?? []),
+          screenRoutes: getNavigationScreenRoutes(deniedPermissions),
           // B-TELAS-PERMISSAO-POR-USUARIO-b — as CHAVES de tela efetivas (`screen:*`), já com deny aplicado e a
           // derivação por módulo+ação. É o que a web usa para decidir `can("screen:X")`: os ids de
           // `allowedScreenIds` não são bijeção com as chaves que as guardas antigas usam (ex.: `screen:billing_catalog`

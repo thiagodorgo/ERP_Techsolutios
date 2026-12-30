@@ -273,6 +273,7 @@ function seedProcess(tenantId: string, overrides: Partial<ImpoundProcess> = {}):
 async function createParty(api: Api, who: Who, body: Json): Promise<Json> {
   const response = await requestJson(api.baseUrl, "/api/v1/parties", { method: "POST", who, body: { contacts: [contatoEmail()], ...body } });
   assert.equal(response.status, 201, JSON.stringify(response.body));
+  contaAcessosDoCadastro(response.body.data.id);
   return response.body.data;
 }
 
@@ -293,6 +294,7 @@ async function createTransporter(api: Api, who: Who, name: string, document: str
     },
   });
   assert.equal(response.status, 201, JSON.stringify(response.body));
+  contaAcessosDoCadastro(response.body.data.id);
   return response.body.data;
 }
 
@@ -398,7 +400,11 @@ async function exitForRepair(tenantId: string, processId: string) {
   return release.startForRepair(who, processId, {});
 }
 
-const accessesOf = (partyId: string) => getMemoryPartyRepositoryForTests().accesses.filter((row) => row.partyId === partyId);
+// O próprio cadastro registra o acesso de quem o criou; aqui interessa o que veio depois dele.
+const cadastroAccesses = new Map<string, number>();
+const allAccessesOf = (partyId: string) => getMemoryPartyRepositoryForTests().accesses.filter((row) => row.partyId === partyId);
+const contaAcessosDoCadastro = (partyId: string) => { cadastroAccesses.set(partyId, allAccessesOf(partyId).length); };
+const accessesOf = (partyId: string) => allAccessesOf(partyId).slice(cadastroAccesses.get(partyId) ?? 0);
 async function printsOf(tenantId: string, processId: string) {
   const result = await getMemoryProcessDocumentPrintRepositoryForTests().listByProcess({ tenantId, processId, limit: 100 });
   return result.rows;
@@ -899,6 +905,7 @@ test("T-U12 — pessoa indicada sem o kind, inativa ou fundida não afeta a Auto
     const inactive = await createTransporter(api, who, "Transportador Sintético Inativo", "30639151060");
     const patched = await requestJson(api.baseUrl, `/api/v1/parties/${inactive.id}`, { method: "PATCH", who, body: { is_active: false } });
     assert.equal(patched.status, 200, JSON.stringify(patched.body));
+    contaAcessosDoCadastro(inactive.id);
     const inactiveResponse = await emit(inactive.id);
     assert.equal(inactiveResponse.status, 200, JSON.stringify(inactiveResponse.body));
     assert.equal(inactiveResponse.body.data.party, null);
@@ -942,7 +949,7 @@ test("T-U14 — a lista sai em printed_at DESC id DESC, respeita limit e before 
     assert.equal(all.body.meta.limit, 20);
     const stamps = all.body.data.map((row: Json) => row.printedAt);
     assert.deepEqual(stamps, [...stamps].sort().reverse(), "printed_at decrescente");
-    for (const row of all.body.data) assert.deepEqual(Object.keys(row).sort(), [...PRINT_DTO_KEYS].sort());
+    for (const row of all.body.data) assert.deepEqual(Object.keys(row).sort(), [...PRINT_DTO_KEYS, "term"].sort());
     const serialized = JSON.stringify(all.body);
     assert.ok(!serialized.includes("Condutor Sintético"), "o nome da pessoa não entra na lista");
     assert.ok(!serialized.includes("Usuário Sintético"), "o nome de quem imprimiu não entra na lista");
@@ -1094,8 +1101,12 @@ test("T-U16 — nenhuma resposta nova carrega tenant, token, path, bucket, stora
     // O registro de impressão não guarda nome, documento nem contato da pessoa (§2.8 / A10).
     const stored = await printsOf(tenantId, process.id);
     assert.equal(stored.length, 1);
+    const { getMemoryImpoundDocumentRepositoryForTests } = await import("../src/modules/impound/impound.document.service.js");
+    const [snapshot] = await getMemoryImpoundDocumentRepositoryForTests().listDocumentsForProcess(tenantId, process.id);
+    assert.ok(snapshot, "o retrato avulso ficou no armazenamento de versões");
     for (const row of stored) {
       assert.doesNotMatch(JSON.stringify(row.partyId), /Condutor/);
+      assert.equal(row.versionedDocumentId, snapshot.id);
       assert.deepEqual(Object.keys(row).sort(), [
         "documentType",
         "id",
@@ -1106,6 +1117,8 @@ test("T-U16 — nenhuma resposta nova carrega tenant, token, path, bucket, stora
         "printedBy",
         "processId",
         "tenantId",
+        "term",
+        "versionedDocumentId",
         "withPersonalData",
       ]);
     }
@@ -1420,5 +1433,33 @@ test("T-JUNTA-01: POST antigo recusa os dois termos, mas conserva a autorizaçã
     const transport = await requestJson(api.baseUrl, `${documentRoute(own.id, "transport-authorization")}/prints`, { method: "POST", who });
     assert.equal(transport.status, 201, JSON.stringify(transport.body));
     assert.equal(await printCount(tenantId, own.id), 1);
+  });
+});
+
+test("T04C-AVULSA: reimprimir a autorização depois de corrigir a placa repete a folha original", async () => {
+  await withApi(async (api) => {
+    const who = admin(api);
+    const tenantId = api.seed.tenantA.id;
+    const process = seedProcess(tenantId, { vehiclePlate: "OLD1B23" });
+    const path = documentRoute(process.id, "transport-authorization");
+    const first = await requestJson(api.baseUrl, path + "/prints", { method: "POST", who });
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+    const id = first.body.data.id;
+    const readPrint = (printId: string) => requestJson(api.baseUrl, path + "?print_id=" + printId, { who });
+    const original = await readPrint(id);
+    assert.equal(original.status, 200, JSON.stringify(original.body));
+    assert.equal(original.body.data.process.vehiclePlate, "OLD1B23");
+    assert.equal(original.body.data.party, null);
+    getMemoryImpoundRepositoryForTests().seedProcessForTests({ ...process, vehiclePlate: "NEW4D56" });
+    const current = await requestJson(api.baseUrl, path, { who });
+    assert.equal(current.body.data.process.vehiclePlate, "NEW4D56");
+    assert.deepEqual((await readPrint(id)).body.data, original.body.data);
+    const second = await requestJson(api.baseUrl, path + "/prints", { method: "POST", who, body: { print_id: id } });
+    assert.equal(second.status, 201, JSON.stringify(second.body));
+    assert.notEqual(second.body.data.id, id);
+    assert.deepEqual((await readPrint(second.body.data.id)).body.data, original.body.data);
+    assert.equal(await printCount(tenantId, process.id), 2);
+    const history = await requestJson(api.baseUrl, `/api/v1/impound-processes/${process.id}/exit-documents/prints`, { who });
+    assert.equal(history.body.meta.snapshotPrintIds.length, 2);
   });
 });

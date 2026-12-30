@@ -1,15 +1,18 @@
-import { Filter, ListChecks, ShieldCheck, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Filter, ListChecks, ShieldCheck } from "lucide-react";
+import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ProportionBars } from "../../components/charts/ProportionBars";
 import { DenseTable } from "../../components/dense-list/DenseTable";
 import type { DenseColumn } from "../../components/dense-list/types";
 import {
-  DetailProp, FilterChip, KpiStatCard, PageHeader, StatePanel, StatePanelAction, StatusPill, TablePager,
+  DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill, TablePager,
 } from "../../components/patterns";
+import { Skeleton } from "../../components/ui";
 import type { RollbackRow, RollbackView } from "./legacy-rollback.service";
+import { canConfirmDestination, rollbackSteps, type RollbackStep } from "./rollback-actions";
+import { RollbackActionWindow } from "./RollbackActionWindow";
+import { RollbackDialog } from "./RollbackDialog";
 import { useCurrentRollback } from "./useCurrentRollback";
-import "./legacy-rollback.css";
 
 const tabs = [
   { key: "all", label: "Todos" },
@@ -40,28 +43,35 @@ const columns: readonly DenseColumn<RollbackRow>[] = [
 
 export function LegacyRollbackPage() {
   const { tenantId, result, refresh } = useCurrentRollback();
-  if (result.status === "ready") {
-    return <RollbackDashboard key={tenantId} view={result.view} stale={result.stale} />;
+  const [requesting, setRequesting] = useState(false);
+  if (tenantId && result.status === "ready" && result.view.rollbackId !== null) {
+    return <RollbackDashboard key={tenantId} tenantId={tenantId} view={result.view} stale={result.stale} onRetry={() => void refresh()} />;
   }
+  const requestable = result.status === "ready" ? result.view : null;
   return (
     <div className="legacy-rollback" data-aparencia="A">
       <PageHeader kicker="ADMINISTRAÇÃO" title="Volta ao sistema antigo" subtitle="Acompanhe a situação e as evidências da volta." />
-      {result.status === "loading" && <p role="status" className="legacy-rollback__notice">Consultando a volta…</p>}
-      {result.status === "empty" && <StatePanel tone="empty" title="Nenhuma volta registrada" detail="O lote corrente ainda não tem uma solicitação de volta." />}
-      {result.status === "error" && (
-        <StatePanel tone={result.forbidden ? "forbidden" : "error"} title={result.forbidden ? "Acesso não permitido" : "Consulta indisponível"}
-          detail={result.message}
-          actions={!result.forbidden && <StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />} />
+      {result.status === "loading" && <div role="status" aria-label="Consultando a volta"><Skeleton /></div>}
+      {(result.status === "empty" || requestable) && <StatePanel tone="empty" title="Nenhuma volta registrada"
+        detail="O lote corrente ainda não tem uma solicitação de volta."
+        actions={requestable?.actions.includes("REQUEST") && <StatePanelAction label={rollbackSteps.REQUEST.label} onClick={() => setRequesting(true)} />} />}
+      {requesting && requestable && tenantId && <RollbackActionWindow tenantId={tenantId} view={requestable} step="REQUEST"
+        onClose={() => setRequesting(false)} onDone={() => { setRequesting(false); void refresh(); }} />}
+      {result.status === "error" && (result.forbidden
+        ? <StatePanel tone="forbidden" title="Acesso não permitido" detail={result.message} />
+        : <StatePanel tone="error" title="Consulta indisponível" detail={result.message}
+            actions={<StatePanelAction label="Tentar de novo" onClick={() => void refresh()} />} />
       )}
     </div>
   );
 }
 
-function RollbackDashboard({ view, stale }: { view: RollbackView; stale: boolean }) {
+export function RollbackDashboard({ tenantId, view, stale, onRetry }: { tenantId: string; view: RollbackView; stale: boolean; onRetry: () => void }) {
   const [search, setSearch] = useSearchParams();
   const [expanded, setExpanded] = useState<string | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [windowKind, setWindowKind] = useState<WindowKind | null>(null);
+  const [action, setAction] = useState<{ step: RollbackStep; row?: RollbackRow } | null>(null);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
   const tab = tabs.find(({ key }) => key === search.get("aba")) ?? tabs[0];
@@ -104,6 +114,8 @@ function RollbackDashboard({ view, stale }: { view: RollbackView; stale: boolean
     { key: "confirmed", label: "Confirmados", value: view.confirmed, displayValue: String(view.confirmed), color: "var(--tela-ok-marca)" },
     { key: "pending", label: "Pendentes", value: pending, displayValue: String(pending), color: "var(--tela-aviso-marca)" },
   ];
+  // O destino se confirma registro a registro, na linha dele.
+  const nextSteps = view.actions.filter((step) => step !== "CONFIRM_DESTINATION");
   return (
     <div className="legacy-rollback" data-aparencia="A">
       <PageHeader kicker="ADMINISTRAÇÃO" title="Volta ao sistema antigo"
@@ -113,7 +125,11 @@ function RollbackDashboard({ view, stale }: { view: RollbackView; stale: boolean
             <Filter size={15} /> Filtrar
           </button>
           <button type="button" className="pat-btn" onClick={() => setWindowKind("stamps")}><ShieldCheck size={15} /> Carimbos</button>
-          <button type="button" className="pat-btn pat-btn--primary" onClick={() => setWindowKind("reconciliation")}><ListChecks size={15} /> Conciliação</button>
+          <button type="button" className="pat-btn" onClick={() => setWindowKind("reconciliation")}><ListChecks size={15} /> Conciliação</button>
+          {nextSteps.map((step, index) => (
+            <button key={step} type="button" className={index === nextSteps.length - 1 ? "pat-btn pat-btn--primary" : "pat-btn"}
+              onClick={() => setAction({ step })}>{rollbackSteps[step].label}</button>
+          ))}
         </>}
       />
       {filtersOpen && (
@@ -124,7 +140,7 @@ function RollbackDashboard({ view, stale }: { view: RollbackView; stale: boolean
           {invalidPeriod && <span role="alert">A data de início deve vir antes da data final.</span>}
         </div>
       )}
-      {stale && <p role="status" className="legacy-rollback__notice">Dados desatualizados. Exibindo a última consulta concluída.</p>}
+      {stale && <StaleDataBanner lastUpdatedAt={null} onRetry={onRetry} />}
       <div className="pat-kpi-row pat-kpi-row--4 legacy-rollback__kpis">
         {kpis.map((kpi) => (
           <KpiStatCard key={kpi.label} value={kpi.count} label={kpi.label} hint={kpi.hint}
@@ -177,6 +193,11 @@ function RollbackDashboard({ view, stale }: { view: RollbackView; stale: boolean
                 </div>
                 {row.category !== "progress" && (
                   <div className="pat-ab-detail-actions">
+                    {canConfirmDestination(view, row) && (
+                      <button type="button" className="pat-btn pat-btn--primary" onClick={() => setAction({ step: "CONFIRM_DESTINATION", row })}>
+                        {rollbackSteps.CONFIRM_DESTINATION.label}
+                      </button>
+                    )}
                     <button type="button" className="pat-btn" onClick={() => setWindowKind(row.category === "stamps" ? "stamps" : "reconciliation")}>
                       {row.category === "stamps" ? "Ver carimbos" : "Ver conciliação"}
                     </button>
@@ -187,7 +208,9 @@ function RollbackDashboard({ view, stale }: { view: RollbackView; stale: boolean
         )}
         {visible.length > pageSize && <TablePager pageSize={pageSize} pageSizeOptions={[15, 30, 50]} onPageSize={(size) => { setPageSize(size); setPage(1); }} rangeLabel={String(start + 1) + "–" + Math.min(start + pageSize, visible.length) + " de " + visible.length} canPrev={effectivePage > 1} canNext={start + pageSize < visible.length} onPrev={() => setPage(effectivePage - 1)} onNext={() => setPage(effectivePage + 1)} />}
       </section>
-      {windowKind && <RollbackWindow kind={windowKind} view={view} stamps={stamps} onClose={() => setWindowKind(null)} />}
+      {windowKind && <RollbackWindow key={windowKind} kind={windowKind} view={view} stamps={stamps} onClose={() => setWindowKind(null)} />}
+      {action && <RollbackActionWindow tenantId={tenantId} view={view} step={action.step} row={action.row}
+        onClose={() => setAction(null)} onDone={() => { setAction(null); onRetry(); }} />}
     </div>
   );
 }
@@ -195,28 +218,11 @@ function RollbackDashboard({ view, stale }: { view: RollbackView; stale: boolean
 function RollbackWindow({ kind, view, stamps, onClose }: {
   kind: WindowKind; view: RollbackView; stamps: RollbackRow[]; onClose: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const closeButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const previousFocus = document.activeElement;
-    const element = dialog.current;
-    element?.showModal();
-    closeButton.current?.focus();
-    return () => {
-      element?.close();
-      if (previousFocus instanceof HTMLElement) previousFocus.focus();
-    };
-  }, []);
   const reconciliation = [...view.rows].reverse().find(({ kind }) => kind === "RECONCILED");
   const title = kind === "stamps" ? "Carimbos da volta" : "Conciliação da volta";
   return (
-    <dialog ref={dialog} className="legacy-rollback__dialog" aria-labelledby="rollback-window-title"
-      onCancel={onClose} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <header>
-        <h2 id="rollback-window-title">{title}</h2>
-        <button type="button" className="pat-btn" aria-label="Fechar janela" onClick={onClose}><X size={16} /></button>
-      </header>
-      <div className="legacy-rollback__dialog-body">
+    <RollbackDialog title={title} onClose={onClose}
+      footer={<button type="button" className="pat-btn pat-btn--primary" data-foco-inicial onClick={onClose}>Fechar</button>}>
         <div className="legacy-rollback__dialog-grid">
           {kind === "stamps" ? [
             { label: "Plataforma", stampKind: "PLATFORM_APPROVED" },
@@ -234,8 +240,6 @@ function RollbackWindow({ kind, view, stamps, onClose }: {
         <p className="legacy-rollback__help">
           {view.pending ?? (kind === "stamps" ? "Os horários mostram o último carimbo registrado em cada etapa." : "A conciliação é registrada depois da confirmação de todos os destinos.")}
         </p>
-      </div>
-      <footer><button ref={closeButton} type="button" className="pat-btn pat-btn--primary" onClick={onClose}>Fechar</button></footer>
-    </dialog>
+    </RollbackDialog>
   );
 }

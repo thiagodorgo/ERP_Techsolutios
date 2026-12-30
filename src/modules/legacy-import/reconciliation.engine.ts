@@ -12,6 +12,7 @@ import {
 } from "./importers/m04.js";
 import { isM03StatementCurrency } from "./m03-payment-statement.service.js";
 import {
+  LEGACY_RECONCILIATION_M04_VERSION,
   LEGACY_RECONCILIATION_M06_VERSION,
   LEGACY_RECONCILIATION_MONEY_FIELDS,
   type LegacyMoneyAmounts,
@@ -91,43 +92,56 @@ export function reconcileM04Money(
 ) {
   const version = "m04_money_parity@1";
   const wanted = indexM04Effects(source);
-  const actual = indexM04Effects(target);
-  const groups = new Map<string, { source: bigint; target: bigint }>();
-  for (const [side, effects] of [["source", wanted], ["target", actual]] as const) {
-    for (const effect of effects.values()) {
-      const amounts = groups.get(effect.group) ?? { source: 0n, target: 0n };
-      amounts[side] += effect.cents;
-      groups.set(effect.group, amounts);
+  const actual = indexM04Effects(target, true);
+  const groups = new Map<string, { source: bigint; target: bigint; sourceCount: number; targetCount: number }>();
+  for (const [side, count, effects] of [["source", "sourceCount", wanted], ["target", "targetCount", actual]] as const) {
+    for (const originEffects of effects.values()) {
+      for (const effect of originEffects) {
+        const amounts = groups.get(effect.group) ?? { source: 0n, target: 0n, sourceCount: 0, targetCount: 0 };
+        amounts[side] += effect.cents;
+        amounts[count]++;
+        groups.set(effect.group, amounts);
+      }
     }
   }
-  const totals = [...groups.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([group, cents]) => ({
-    group,
-    sourceCents: cents.source.toString(),
-    targetCents: cents.target.toString(),
-    differenceCents: (cents.target - cents.source).toString(),
+  const totals = [...groups.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([group, amounts]) => ({
+    group, ...m04ComparedAmounts(amounts.source, amounts.target, amounts.sourceCount, amounts.targetCount),
   }));
-  let differences = 0;
-  for (const key of new Set([...wanted.keys(), ...actual.keys()])) {
-    const left = wanted.get(key);
-    const right = actual.get(key);
-    if (!left || !right || left.group !== right.group || left.cents !== right.cents
-      || left.process !== right.process || left.yard !== right.yard || left.branch !== right.branch) differences++;
+  const originDifferences = [];
+  for (const originRef of [...new Set([...wanted.keys(), ...actual.keys()])].sort()) {
+    const left = wanted.get(originRef) ?? [];
+    const right = actual.get(originRef) ?? [];
+    if (isDeepStrictEqual(left, right)) continue;
+    originDifferences.push({
+      originRef,
+      ...m04ComparedAmounts(left.reduce((sum, effect) => sum + effect.cents, 0n),
+        right.reduce((sum, effect) => sum + effect.cents, 0n), left.length, right.length),
+    });
   }
+  const differences = originDifferences.length;
   const status = differences === 0 && wanted.size > 0 ? "ready" : "blocked";
   const blockers = status === "ready" ? [] : [wanted.size + actual.size === 0
     ? "M04_MONEY_NOT_COMPARED" : "M04_MONEY_UNEXPLAINED"];
-  const report = { version, status, sourceEffects: wanted.size, targetEffects: actual.size, totals, differences, blockers };
-  // Commit to the compared facts, including nominal identity and links, without exposing them in the report.
+  const report = { version, status, sourceEffects: source.length, targetEffects: target.length,
+    totals, differences, originDifferences, blockers };
+  // A ordem em que o banco devolve baixas da mesma origem não muda a evidência.
   const compared = [wanted, actual].map((effects) => [...effects.entries()].sort(([a], [b]) =>
-    a < b ? -1 : a > b ? 1 : 0).map(([key, effect]) => [key, { ...effect, cents: effect.cents.toString() }]));
+    a < b ? -1 : a > b ? 1 : 0).map(([key, rows]) => [
+      key, rows.map((effect) => stableStringify({ ...effect, cents: effect.cents.toString() })).sort(),
+    ]));
   return { ...report, integritySha256: legacyReconciliationIntegrity([report, compared]) };
 }
 
-function indexM04Effects(rows: readonly M04ReconciliationMoneyEffect[]) {
+function m04ComparedAmounts(source: bigint, target: bigint, sourceCount: number, targetCount: number) {
+  return { sourceCount, targetCount, sourceCents: source.toString(), targetCents: target.toString(),
+    differenceCents: (target - source).toString() };
+}
+
+function indexM04Effects(rows: readonly M04ReconciliationMoneyEffect[], destination = false) {
   const effects = new Map<string, {
-    group: string; cents: bigint; process: string | null; yard: string | null; branch: string | null;
-  }>();
-  const members = new Set<string>();
+    group: string; cents: bigint; process: string | null; yard: string | null; branch: string | null; direction?: string;
+  }[]>();
+  const members = new Map<string, string>();
   for (const row of rows) {
     const cents = parseCents(row.cents, "unsigned");
     if ((row.effect !== "obligation" && row.effect !== "settlement")
@@ -142,15 +156,22 @@ function indexM04Effects(rows: readonly M04ReconciliationMoneyEffect[]) {
       if (first[0] !== "conta_corrente" || second[0] !== first[0]) invalid("m04_money_pair");
       origin = legacyM04PairOrigin(firstOrigin, legacyM04RowOrigin(...second, row.origin.sourceSystem));
     }
+    const originKey = legacyM04OriginActionId(origin, row.effect);
     for (const member of origin.members) {
       const key = legacyM04OriginActionId(legacyM04RowOrigin(...member, origin.sourceSystem), row.effect);
-      if (members.has(key)) invalid("m04_money_duplicate_origin");
-      members.add(key);
+      const previous = members.get(key);
+      if (previous && !(destination && row.effect === "settlement" && previous === originKey)) {
+        invalid("m04_money_duplicate_origin");
+      }
+      members.set(key, originKey);
     }
     const group = JSON.stringify([opaqueM04Ref(row.account), row.month, row.status, row.currency, row.effect]);
-    effects.set(legacyM04OriginActionId(origin, row.effect), {
+    const originEffects = effects.get(originKey) ?? [];
+    originEffects.push({
       group, cents, process: row.process ?? null, yard: row.yard ?? null, branch: row.branch ?? null,
+      ...(row.direction === undefined ? {} : { direction: row.direction }),
     });
+    effects.set(originKey, originEffects);
   }
   return effects;
 }
@@ -547,6 +568,8 @@ export type M04CensusSnapshot = {
   readonly entries: Parameters<typeof compileLegacyM04EntryPlan>[0];
   readonly source: readonly M04CensusEvidence[];
   readonly target: readonly M04CensusEvidence[];
+  readonly retentions?: readonly { readonly reason: string; readonly count: number }[];
+  readonly archiveIntegritySha256?: string;
 };
 
 /** Reconcilia leituras independentes e retorna somente o inventário público e seus deltas. */
@@ -580,9 +603,13 @@ export function reconcileM04Fields(snapshot: M04CensusSnapshot) {
 
   const fields = columnPlan.map(({ itemId, targetModel }) => compare(itemId, targetModel));
   const entries = entryPlan.map(({ id, description }) => compare(id, description));
-  const status = [...fields, ...entries].some(({ missingEvidence, differences }) => missingEvidence || differences > 0)
+  const status = snapshot.retentions?.length || [...fields, ...entries].some(({ missingEvidence, differences }) => missingEvidence || differences > 0)
     ? "blocked" : "ready";
-  const report = { version: "m04_census_parity@1", status, fields, entries };
+  const report = {
+    version: "m04_census_parity@1", status, fields, entries,
+    ...(snapshot.retentions?.length ? { retentions: snapshot.retentions.map(({ reason, count }) => ({ reason, count })) } : {}),
+    ...(snapshot.archiveIntegritySha256 ? { archiveIntegritySha256: snapshot.archiveIntegritySha256 } : {}),
+  };
   return { ...report, integritySha256: legacyReconciliationIntegrity(report) };
 }
 
@@ -608,6 +635,8 @@ function indexM04Census(items: readonly M04CensusEvidence[], ids: ReadonlySet<st
 }
 
 export type M04ReconciliationSnapshot = M04CensusSnapshot & {
+  readonly incompleteBatch?: boolean;
+  readonly allocation?: ReturnType<typeof import("./importers/m04.import.js").reconcileM04MoneyAllocation>;
   readonly money: {
     readonly source: readonly M04ReconciliationMoneyEffect[];
     readonly target: readonly M04ReconciliationMoneyEffect[];
@@ -616,8 +645,16 @@ export type M04ReconciliationSnapshot = M04CensusSnapshot & {
 
 export function reconcileM04Report(snapshot: M04ReconciliationSnapshot) {
   const census = reconcileM04Fields(snapshot);
-  const money = reconcileM04Money(snapshot.money.source, snapshot.money.target);
-  const status = census.status === "ready" && money.status === "ready" ? "ready" : "blocked";
-  const report = { version: "m04_reconciliation@1", status, census, money };
+  const compared = reconcileM04Money(snapshot.money.source, snapshot.money.target);
+  const allocation = snapshot.allocation;
+  const money = allocation ? {
+    ...compared, allocation,
+    ...(allocation.unexplained ? {
+      status: "blocked" as const, blockers: [...compared.blockers, "M04_MONEY_ALLOCATION_UNEXPLAINED"],
+    } : {}),
+    integritySha256: legacyReconciliationIntegrity([compared.integritySha256, allocation]),
+  } : compared;
+  const status = !snapshot.incompleteBatch && census.status === "ready" && money.status === "ready" ? "ready" : "blocked";
+  const report = { version: LEGACY_RECONCILIATION_M04_VERSION, status, census, money } as const;
   return { ...report, integritySha256: legacyReconciliationIntegrity(report) };
 }

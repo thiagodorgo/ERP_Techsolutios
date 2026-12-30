@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  COMPLETO, desmontarMundoTriagem, linhasDa, montarMundoTriagem, noConsole, novaCredencial, novaPlaca, pedir, pessoa,
+  aceitarRevisado, COMPLETO, desmontarMundoTriagem, linhasDa, montarMundoTriagem, noConsole, novaCredencial, novaPlaca, pedir, pessoa,
 } from "./helpers/triagem-mundo.js";
 
 const connectionString = process.env.DATABASE_URL;
@@ -62,7 +62,7 @@ if (!connectionString) {
     assert.equal(reordenado.data[0].id, antigo.id);
     assert.deepEqual(reordenado.alarm.newIds, []);
 
-    const recebido = await noConsole(m, m.gestor, "POST", `/${antigo.id}/receive`);
+    const recebido = await aceitarRevisado(m, m.gestor, antigo.id);
     assert.equal(recebido.status, 200, JSON.stringify(recebido.body));
     assert.equal(recebido.body.data.status, "RECEIVED");
     const aposAceite = await novidades(reordenado.alarm.cursor);

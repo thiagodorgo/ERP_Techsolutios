@@ -4,6 +4,7 @@ import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js
 import { FieldDispatchError } from "../field-dispatch/field-dispatch.types.js";
 import { parseOptionalIdempotencyKey } from "../field-dispatch/field-dispatch.validators.js";
 import { AUTHORITY_REMOVAL_STATUSES, type AuthorityRemovalStatus } from "./authority-removal.types.js";
+import { isRemovalTextBlank } from "./authority-removal-text.js";
 import { readRemovalPlate, stripUnstorableText } from "./authority-removal.validators.js";
 import { parseRemovalAlarmCursor } from "./authority-removal-queue-alarm.js";
 import type { AuthorityRemovalQueueService } from "./authority-removal-queue.service.js";
@@ -205,19 +206,20 @@ function parseTriage(body: RawRecord): AuthorityRemovalTriagePatch {
   };
 }
 
-// Ausente = não mexe; nulo ou só espaço = esvazia.
+// Ausente = não mexe; nulo ou texto invisível = esvazia.
 function text(body: RawRecord, name: string, max: number): string | null | undefined {
   const value = body[name];
   if (value === undefined || value === null) return value;
   if (typeof value !== "string") throw invalid(`${name}_invalid`, `${name} must be text.`);
   const trimmed = stripUnstorableText(value).trim();
+  if (isRemovalTextBlank(trimmed)) return null;
   if (trimmed.length > max) throw invalid(`${name}_too_long`, `${name} is too long.`);
-  return trimmed === "" ? null : trimmed;
+  return trimmed;
 }
 
 function plate(value: unknown): string | null | undefined {
   if (value === undefined || value === null) return value;
-  if (typeof value === "string" && value.trim() === "") return null;
+  if (typeof value === "string" && isRemovalTextBlank(value)) return null;
   const read = readRemovalPlate(value);
   if (read === undefined) throw invalid("plate_invalid", "plate is invalid.");
   return read;

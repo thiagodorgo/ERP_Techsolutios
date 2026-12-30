@@ -9,7 +9,7 @@ import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen"
 import { StaleDataBanner } from "../../../../components/patterns/StaleDataBanner";
 import { StatePanel, StatePanelAction } from "../../../../components/patterns/StatePanel";
 import { PeriodFields } from "../../yard-stamps/YardStampsFilters";
-import { FISCAL_SITUATION, LISTED_STATUSES, RECIPIENT_LABEL, formatBrl, formatCents, formatDateTime, formatDay, situationOf, type FiscalSituation } from "../fiscal-documents.labels";
+import { FISCAL_SITUATION, LISTED_STATUSES, LISTED_STATUS_HELP, RECIPIENT_LABEL, formatBrl, formatCents, formatDateTime, formatDay, situationOf, type FiscalSituation } from "../fiscal-documents.labels";
 import type { FiscalDocument, FiscalDocumentDetail, FiscalDocumentDetailWithCapabilities, FiscalDocumentStatus, FiscalSort } from "../fiscal-documents.types";
 import { appliedPeriod, EMPTY_FISCAL_FILTER, fiscalPeriodProblem, UUID, type FiscalFilter } from "../fiscal-filter";
 import { periodText } from "../fiscal-report";
@@ -275,6 +275,7 @@ export function StatusBlocks({ model }: { readonly model: FiscalDocumentsViewMod
             type="button"
             className="financeiro-bc__block"
             aria-pressed={pressed}
+            title={LISTED_STATUS_HELP[status]}
             aria-label={`${FISCAL_SITUATION[status].label}: ${count ?? "carregando"} — filtrar a lista`}
             onClick={() => model.onFilter({ ...model.filter, status: pressed ? null : status })}
           >

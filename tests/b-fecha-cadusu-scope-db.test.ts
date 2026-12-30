@@ -51,7 +51,7 @@ if (!databaseUrl) {
     await admin?.$disconnect();
   });
 
-  const call = async (method: string, pathName: string, body: Record<string, unknown>): Promise<Reply> => {
+  const call = async (method: string, pathName: string, body?: Record<string, unknown>): Promise<Reply> => {
     const response = await fetch(`${baseUrl}/api/v1${pathName}`, {
       method,
       headers: { authorization: `Bearer ${seed.tokenA}`, "content-type": "application/json" },
@@ -59,8 +59,15 @@ if (!databaseUrl) {
     });
     return { status: response.status, body: await response.text() };
   };
-  const putScope = (...teamIds: string[]) =>
-    call("PUT", `/users/${seed.alvo}/access-scope`, { scopes: teamIds.map((id) => ({ scope_type: "TEAM", resource_id: id })) });
+  const putScope = async (...teamIds: string[]) => {
+    const path = `/users/${seed.alvo}/access-scope`;
+    const read = await call("GET", path);
+    assert.equal(read.status, 200, read.body);
+    return call("PUT", path, {
+      expected_scopes: JSON.parse(read.body).data.scopes,
+      scopes: teamIds.map((id) => ({ scope_type: "TEAM", resource_id: id })),
+    });
+  };
   const patchTeam = (teamId: string, body: Record<string, unknown> = { type: "administrative" }) => call("PATCH", `/teams/${teamId}`, body);
   const errorOf = (reply: Reply) => {
     const { code, reason } = (JSON.parse(reply.body) as { error?: { code?: string; reason?: string } }).error ?? {};

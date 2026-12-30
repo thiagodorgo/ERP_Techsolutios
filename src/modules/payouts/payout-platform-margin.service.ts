@@ -21,12 +21,14 @@ export type PlatformMarginSnapshot = {
 export function resolvePlatformMarginSnapshot(
   rules: readonly PayoutPlatformMarginRule[],
   businessDate: Date,
+  options: { includeArchived?: boolean } = {},
 ): PlatformMarginSnapshot {
   if (!(businessDate instanceof Date) || Number.isNaN(businessDate.getTime())) {
     throw new PayoutError(422, "invalid_business_date", "invalid_business_date");
   }
   const eligible = rules.filter((rule) =>
-    rule.status === "ACTIVE" &&
+    (rule.status === "ACTIVE" ||
+      (options.includeArchived && rule.status === "ARCHIVED" && rule.validTo !== null)) &&
     // 0% explícito vale sem aprovação contratual (a taxa ativa pode ser zero de propósito);
     // taxa maior que zero exige contrato aprovado. Sem taxa vigente, o id volta nulo e a cobrança é recusada.
     (rule.contractApprovedAt != null || Number(rule.percentage) === 0) &&

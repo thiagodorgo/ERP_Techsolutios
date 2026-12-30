@@ -205,3 +205,30 @@ test("B-PLAT-SIDEBAR-BUSCA T-05: no ERP a busca não mostra item do console", ()
     assert.ok(paths.every((p) => !p.startsWith("/platform")), `sem destino do console para ${roles[0]}`);
   }
 });
+
+test("J1-BUSCA: a sugestão exibida sai quando a fonte deixa a tela", { timeout: 5000 }, async () => {
+  const { registerPaletteSource } = await import("../src/components/command-palette/sources");
+  seed();
+  const view = await mount();
+  let removeSource = () => {};
+  let onQuery!: () => void;
+  const queried = new Promise<void>((resolve) => { onQuery = resolve; });
+  await act(async () => {
+    removeSource = registerPaletteSource(() => {
+      onQuery();
+      return [{ id: "payout-plate", label: "Repasses · ABC1D · R$ 11,25", open() {} }];
+    });
+  });
+  try {
+    await act(async () => botao(view.container).click());
+    await act(async () => (propsOf(campo(view.container)).onChange as (event: unknown) => void)({ target: { value: "ABC1D" } }));
+    await act(async () => { await queried; });
+    assert.deepEqual(opcoes(view.container), ["Repasses · ABC1D · R$ 11,25"]);
+    await act(async () => removeSource());
+    assert.equal(dialogo(view.container).length, 1);
+    assert.deepEqual(opcoes(view.container), []);
+  } finally {
+    await view.unmount();
+    removeSource();
+  }
+});

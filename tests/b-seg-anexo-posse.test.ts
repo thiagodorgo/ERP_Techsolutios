@@ -44,7 +44,8 @@ test("T-ANX-02 ao alcance sem chave continua 403", async () => {
   const authorized = { tenantId, userId: randomUUID(), roles: [], permissions: ["maintenance_orders:read", "maintenance_orders:update"] } as never;
   await assert.rejects(() => service.getAttachmentDownload(authorized, item.id), (e: { statusCode: number; reason: string }) => e.statusCode === 409 && e.reason === "attachment_not_ready");
   const removed = await service.deleteAttachment(authorized, item.id);
-  assert.ok(removed.deletedAt);
+  assert.ok(removed.purgeRequestedAt);
+  assert.equal(removed.deletedAt, undefined);
   assert.equal(await repository.findById(tenantId, item.id), undefined);
 });
 
@@ -180,7 +181,8 @@ test("T-ANX-02 com as chaves baixa o arquivo e depois exclui", async () => {
     else for await (const chunk of download.body) chunks.push(Buffer.from(chunk));
     assert.deepEqual(Buffer.concat(chunks), PNG_BYTES);
     const removed = await service.deleteAttachment(actor, item.id);
-    assert.ok(removed.deletedAt);
+    assert.ok(removed.purgeRequestedAt);
+    assert.equal(removed.deletedAt, undefined);
     assert.equal(await repository.findById(tenantId, item.id), undefined);
   } finally {
     resetAttachmentScannerForTests();
@@ -315,6 +317,7 @@ test("T-ANX-08 · CA-11: escrita em pessoa visível e não gerida é 403 target_
     const intacto = await f.repository.findById(f.tenant.id, anexoAmplo.id);
     assert.ok(intacto);
     assert.equal(intacto.deletedAt, undefined);
+    assert.equal(intacto.purgeRequestedAt, undefined);
     // a própria pessoa restrita: lê a si mesma (T-ANX-06), mas quem grava é quem gere → 403, nada gravado
     assert.deepEqual(await errorShape(() => f.service.createUploadedAttachment(f.gestor, entityType, f.ator.id, {} as never)), esperado403);
     assert.deepEqual(await f.repository.listAttachments(f.tenant.id, entityType, f.ator.id), []);
@@ -345,7 +348,8 @@ test("T-ANX-08b · CA-11: administrador da organização inteira grava e apaga p
       });
       assert.equal(criado.status, "stored");
       const removido = await f.service.deleteAttachment(f.gestor, criado.id);
-      assert.ok(removido.deletedAt);
+      assert.ok(removido.purgeRequestedAt);
+      assert.equal(removido.deletedAt, undefined);
     } finally {
       resetAttachmentScannerForTests();
     }

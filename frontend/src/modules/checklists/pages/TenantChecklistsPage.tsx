@@ -548,7 +548,7 @@ export function TenantChecklistsPage({
     { key: "updated", header: "Atualizado", sortable: true, tabular: true, width: 100, sortValue: (checklist) => Date.parse(checklist.updatedAt) || 0, render: (checklist) => formatChecklistUpdatedAt(checklist.updatedAt) },
   ];
   // CA-I: na janela estreita, a coluna que também está no detalhe sai da linha.
-  const tight = useNarrowScreen("(max-width: 800px)");
+  const tight = useNarrowScreen("(max-width: 1100px)");
   const dense = useDenseList<TenantChecklist>({ items: filteredChecklists, columns, filter: keepAll });
 
   const hasData = checklists.length > 0;
@@ -755,6 +755,13 @@ export function TenantChecklistsPage({
           <div className="pat-ab-detail-col">
             <h3 className="ckl-detail-title">No campo</h3>
             <p className="ckl-detail-note">{checklistFieldNote(checklist)}</p>
+            {tight ? (
+              <>
+                <DetailProp label="Campos">{checklist.components.length}</DetailProp>
+                <DetailProp label="Versão">{checklist.publishedAt ? `v${checklist.version}` : "—"}</DetailProp>
+                <DetailProp label="Atualizado">{formatChecklistUpdatedAt(checklist.updatedAt)}</DetailProp>
+              </>
+            ) : null}
           </div>
         </div>
         <div className="pat-ab-detail-actions">

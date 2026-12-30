@@ -9,6 +9,10 @@ import { financialYardSlice } from "../financial-entries/financial-yard-scope.js
 import { PrismaFuelLogRepository } from "../fuel-logs/fuel-log-prisma.repository.js";
 import { FuelLogService } from "../fuel-logs/fuel-log.service.js";
 import { FuelLogError } from "../fuel-logs/fuel-log.types.js";
+import { MaintenanceOrderService } from "../maintenance-orders/maintenance-order.service.js";
+import { MaintenanceOrderError } from "../maintenance-orders/maintenance-order.types.js";
+import { PrismaMaintenanceOrderRepository } from "../maintenance-orders/maintenance-order-prisma.repository.js";
+import { listVehicleTraccarOdometerSamplesPrisma } from "../maintenance-orders/maintenance-order.fleet-odometer.js";
 import {
   SyncActionAlreadyClaimedError,
   findCompatibleSyncReceipts,
@@ -41,8 +45,9 @@ import type {
   MobileActionReceipt,
   UpdateExpenseReportInput,
 } from "./expense-management.types.js";
-import { ExpenseManagementError, expenseReportBalance } from "./expense-management.types.js";
-import { expensePolicyNotFound, expensePolicySuperseded } from "./expense-management.repository.js";
+import { ExpenseManagementError, expenseReportBalance, FIELD_EXPENSE_ORIGINS } from "./expense-management.types.js";
+import { expenseAmountInWholeCents, sumExpenseItemAmounts } from "./expense-management.validators.js";
+import { expensePolicyNotFound, expensePolicySuperseded, hashExpensePayload } from "./expense-management.repository.js";
 import type {
   ExpenseManagementRepository,
   ExpenseSyncTransactionRepository,
@@ -141,28 +146,51 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
     const visibleYards = yardId === undefined ? yardIds : yardIds?.filter((id) => id === yardId) ?? [yardId];
     const where: Prisma.ExpenseItemWhereInput = {
       tenant_id: tenantId,
-      category_key: "fuel",
-      ...(visibleYards === undefined ? {} : {
-        report: { work_order: { yard_id: { in: [...visibleYards] } } },
-      }),
+      id: input.fieldItemId,
+      ...(input.fieldMaintenanceOrderId ? { fleet_effect_kind: "maintenance_order", fleet_effect_id: input.fieldMaintenanceOrderId } : {}),
+      category_key: input.fieldCategories ? { in: [...input.fieldCategories] } : "fuel",
+      report: {
+        ...(input.fieldCategories ? { origin: { in: [...FIELD_EXPENSE_ORIGINS] } } : {}),
+        ...(visibleYards === undefined ? {} : { work_order: { yard_id: { in: [...visibleYards] } } }),
+      },
     };
     const [rows, total] = await Promise.all([
       this.client.expenseItem.findMany({
         where,
-        orderBy: [{ spent_at: "desc" }, { id: "asc" }],
+        orderBy: [{ spent_at: input.fieldDateOrder ?? "desc" }, { id: "asc" }],
         skip: offset,
         take: limit,
         select: {
           id: true, report_id: true, spent_at: true, amount: true, currency: true,
-          report: { select: { work_order: { select: { yard_id: true } } } },
+          category_key: true,
+          vehicle: { select: { plate: true } },
+          report: { select: { status: true, work_order: { select: { yard_id: true } } } },
+          receipts: { where: { upload_status: "uploaded", file_key: { not: null } }, select: { id: true }, take: 1 },
         },
       }),
       this.client.expenseItem.count({ where }),
     ]);
+    const eventHash = (row: typeof rows[number]) => hashExpensePayload({ itemId: row.id, amount: row.amount.toNumber() });
+    const actors = input.fieldCategories && rows.length > 0 ? await this.client.expenseEvent.findMany({
+      where: {
+        tenant_id: tenantId, event_type: "expense_item.created",
+        aggregate_id: { in: [...new Set(rows.map((row) => row.report_id))] },
+        payload_hash: { in: rows.map(eventHash) },
+      },
+      select: { aggregate_id: true, payload_hash: true, actor_user: { select: { name: true } } },
+    }) : [];
+    const nameByEvent = new Map(actors.map((event) => [
+      `${event.aggregate_id}/${event.payload_hash}`, event.actor_user?.name ?? null,
+    ]));
     return {
       items: rows.map((row) => ({
         id: row.id, reportId: row.report_id, spentAt: row.spent_at,
         amount: row.amount.toNumber(), currency: row.currency, yardId: row.report.work_order?.yard_id ?? null,
+        category: row.category_key === "maintenance" ? "maintenance" : "fuel",
+        plate: row.vehicle?.plate ?? null,
+        employeeName: nameByEvent.get(`${row.report_id}/${eventHash(row)}`) ?? null,
+        reportStatus: row.report.status,
+        hasReceipt: row.receipts.length > 0,
       })),
       total, limit, offset,
     };
@@ -259,6 +287,7 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
         fuel_liters: input.fuelLiters ?? null,
         odometer_km: input.odometerKm ?? null,
         damage_description: input.damageDescription ?? null,
+        maintenance_description: input.maintenanceDescription ?? null,
       },
     });
 
@@ -484,11 +513,14 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
   private async recalculatePersistedReport(tenantId: string, reportId: string): Promise<void> {
     const report = await this.getReport({ tenantId, reportId });
     if (!report) return;
-    await this.recalculateReport(report);
+    const totalAmount = expenseAmountInWholeCents(sumExpenseItemAmounts(report.items), "totalAmount");
+    await this.recalculateReport(report, totalAmount);
   }
 
-  private async recalculateReport(report: ExpenseReport): Promise<ExpenseReport> {
-    const totalAmount = report.items.reduce((sum, item) => sum + item.amount, 0);
+  private async recalculateReport(
+    report: ExpenseReport,
+    totalAmount = sumExpenseItemAmounts(report.items).toNumber(),
+  ): Promise<ExpenseReport> {
     const { reimbursementAmount } = expenseReportBalance(totalAmount, report.advanceAmount);
     const updated = await this.client.expenseReport.update({
       where: { tenant_id_id: { tenant_id: report.tenantId, id: report.id } },
@@ -657,13 +689,13 @@ async function routeExpenseDestination(
   const modules = tenant?.modules ?? [];
   const hasVehicles = modules.includes("vehicles");
   const expenseOnly = item;
-  if (!hasVehicles) return expenseOnly;
-  if (input.categoryKey !== "fuel" && input.categoryKey !== "damage") return expenseOnly;
+  const isMaintenance = input.categoryKey === "maintenance";
+  if (!isMaintenance && (!hasVehicles || (input.categoryKey !== "fuel" && input.categoryKey !== "damage"))) return expenseOnly;
 
-  // Sem viatura escolhida (ex.: lista de viaturas indisponível offline), o gasto fica só no RDV: a despesa do
-  // campo nunca é recusada por falta do destino de Frota.
+  // Sem viatura escolhida, o gasto fica no RDV. Manutenção também aplica o alcance da OS
+  // quando o gasto de campo não tem destino na Frota.
   const vehicleId = input.vehicleId;
-  if (!vehicleId) return expenseOnly;
+  if (!vehicleId && !isMaintenance) return expenseOnly;
   const report = await tx.expenseReport.findFirst({
     where: { tenant_id: input.tenantId, id: input.reportId },
     select: { work_order_id: true },
@@ -696,7 +728,8 @@ async function routeExpenseDestination(
     }
   }
 
-  let fleetEffect: { readonly kind: "fuel_log" | "damage"; readonly id: string };
+  if (!hasVehicles || !vehicleId) return expenseOnly;
+  let fleetEffect: { readonly kind: NonNullable<ExpenseItem["fleetEffectKind"]>; readonly id: string };
   if (input.categoryKey === "fuel") {
     if (!input.fuelLiters || !input.odometerKm) {
       throw new ExpenseManagementError(422, "EXPENSE_INVALID", "fuel_fields_required", "fuelLiters and odometerKm are required for a fleet fuel expense.");
@@ -739,6 +772,40 @@ async function routeExpenseDestination(
       throw error;
     }
     fleetEffect = { kind: "fuel_log", id: fuelLog.id };
+  } else if (isMaintenance) {
+    if (!input.maintenanceDescription) {
+      throw new ExpenseManagementError(422, "EXPENSE_INVALID", "maintenance_description_required", "Informe o serviço realizado.");
+    }
+    const orders = new MaintenanceOrderService(new PrismaMaintenanceOrderRepository(tx), {
+      resolveVehicle: async (actor, id) => (await tx.vehicle.findFirst({
+        where: { tenant_id: actor.tenantId, id }, select: { id: true },
+      })) !== null,
+      maxFuelLogOdometer: (actor, id) => new PrismaFuelLogRepository(tx).maxOdometerForVehicle(actor.tenantId, id),
+      enabledModulesForTenant: async () => modules,
+      listTraccarOdometerSamples: (actor, id) => listVehicleTraccarOdometerSamplesPrisma(tx, actor.tenantId, id),
+    });
+    try {
+      const order = await orders.createFromExpenseReport(
+        { tenantId: input.tenantId, userId: input.actorUserId, roles: [], permissions: [] },
+        {
+          itemId: item.id, vehicleId,
+          description: input.maintenanceDescription,
+          spentAt: input.spentAt, amount: input.amount, supplier: input.vendorName,
+          odometer: input.odometerKm === undefined ? undefined : Number(input.odometerKm),
+        },
+      );
+      fleetEffect = { kind: "maintenance_order", id: order.id };
+    } catch (error) {
+      if (error instanceof MaintenanceOrderError) {
+        if (error.reason === "invalid_vehicle_reference") {
+          throw new ExpenseManagementError(404, "EXPENSE_NOT_FOUND", "not_found", "Expense resource was not found.");
+        }
+        if (error.reason === "odometer_regressive") {
+          throw new ExpenseManagementError(error.statusCode, "FUEL_LOG_INVALID", error.reason, error.message);
+        }
+      }
+      throw error;
+    }
   } else {
     if (!input.damageDescription) {
       throw new ExpenseManagementError(422, "EXPENSE_INVALID", "damage_description_required", "damageDescription is required for a fleet damage expense.");
@@ -845,6 +912,7 @@ function mapItemRecord(record: Prisma.ExpenseItemGetPayload<Record<string, never
     fuelLiters: record.fuel_liters?.toString(),
     odometerKm: record.odometer_km?.toString(),
     damageDescription: record.damage_description ?? undefined,
+    maintenanceDescription: record.maintenance_description ?? undefined,
     fleetEffectKind: (record.fleet_effect_kind as ExpenseItem["fleetEffectKind"]) ?? undefined,
     fleetEffectId: record.fleet_effect_id ?? undefined,
     createdAt: record.created_at,

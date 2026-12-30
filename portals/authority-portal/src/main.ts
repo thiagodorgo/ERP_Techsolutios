@@ -1607,7 +1607,14 @@ const REPAIR_POSITIONS = Array.from({ length: 18 }, (_, index) => ({
   label: `Reparo ${index + 1}`,
 }));
 
+const REPAIR_UPLOAD_BLOCKED = {
+  forbidden: "Sua credencial não permite enviar fotos. Fale com a empresa do pátio.",
+  closed: "Esta reapresentação já foi encerrada. Não é possível enviar mais fotos.",
+} as const;
+
 type RepairFilter = "all" | "sent" | "missing";
+
+type RepairUploadAttempt = { readonly file: File; readonly clientActionId: string; error?: string };
 
 type RepairView = {
   readonly target: RepairTarget;
@@ -1616,10 +1623,9 @@ type RepairView = {
   readonly nav: NavKey;
   readonly back: () => void;
   photos: readonly RepairPhoto[];
-  /** Motivo da última recusa de cada posição, só enquanto a tela está aberta. */
-  readonly refused: Map<string, string>;
-  /** Número do envio de cada arquivo escolhido: a tela se redesenha, o número não muda. */
-  readonly attempts: WeakMap<File, string>;
+  /** Arquivo e identificador do envio ficam juntos enquanto a pessoa está neste reparo. */
+  readonly attempts: Map<string, RepairUploadAttempt>;
+  uploading: boolean;
   /** Por que não se envia mais nada nesta tela (credencial sem permissão ou reapresentação encerrada). */
   blocked: string;
   filter: RepairFilter;
@@ -1634,8 +1640,8 @@ function renderRepairPhotos(meta: PortalQueueMeta, item: PortalPresentationItem,
     nav: `queue:${meta.id}`,
     back,
     photos: [],
-    refused: new Map(),
-    attempts: new WeakMap(),
+    attempts: new Map(),
+    uploading: false,
     blocked: "",
     filter: "all",
     notice: "",
@@ -1682,7 +1688,9 @@ function loadRepairPhotos(view: RepairView, openPosition = ""): void {
   void listRepairPhotos(session, view.target).then((outcome) => {
     if (seq !== viewSeq) return;
     if (outcome.kind === "ok") {
-      view.photos = outcome.value;
+      view.photos = outcome.photos;
+      view.blocked = outcome.uploadAvailability === "allowed" ? "" : REPAIR_UPLOAD_BLOCKED[outcome.uploadAvailability];
+      if (view.blocked) view.attempts.clear();
       drawRepairPhotos(view, openPosition);
       return;
     }
@@ -1745,22 +1753,28 @@ function repairRow(view: RepairView, position: { readonly code: string; readonly
   const last = photos[photos.length - 1];
   // Motivo gravado (foto recusada depois do aceite) vem do servidor na última foto; o Map local cobre só a
   // recusa do envio corrente, que ainda não foi persistida.
-  const persistedReason = last && last.status === "invalidated" ? last.rejectionReason ?? null : null;
-  const reason = persistedReason ?? (view.refused.get(position.code) ?? null);
+  const refused = view.attempts.get(position.code)?.error;
+  const invalidated = last?.status === "invalidated";
+  const reason = refused ?? (invalidated ? last.rejectionReason : null);
+  const rejected = Boolean(refused || invalidated);
   const storedCount = photos.filter((photo) => photo.status !== "invalidated").length;
-  const situation = reason ? "Recusada" : storedCount > 0 ? "Enviada" : "Sem foto";
+  const situation = rejected ? "Recusada" : storedCount > 0 ? "Enviada" : "Sem foto";
   const sentAt = last ? formatDate(last.capturedAt, false) : "—";
   return {
     cells: [position.label, sentAt],
-    badge: { text: situation, tone: reason ? "danger" : storedCount > 0 ? "ok" : "neutral" },
+    badge: { text: situation, tone: rejected ? "danger" : storedCount > 0 ? "ok" : "neutral" },
     summary: `${position.label}, ${situation}`,
     details: [
       ["Posição", position.label],
-      ["Situação", reason ? "O último envio foi recusado." : storedCount > 0 ? `${storedCount} ${storedCount === 1 ? "foto enviada" : "fotos enviadas"}.` : "Nenhuma foto enviada."],
+      ["Situação", rejected ? "O último envio foi recusado." : storedCount > 0 ? `${storedCount} ${storedCount === 1 ? "foto enviada" : "fotos enviadas"}.` : "Nenhuma foto enviada."],
       ...(last ? [["Última foto", formatDate(last.capturedAt, true)] as const] : []),
       ...(reason ? [["Motivo", reason] as const] : []),
     ],
-    extra: () => [...photos.map((photo, index) => repairThumb(view, photo, `${position.label}, foto ${index + 1}`)), ...(view.blocked ? [] : repairUpload(view, position))],
+    extra: () => [
+      ...(view.blocked ? [] : repairUpload(view, position)),
+      ...(photos.length ? [el("div", { class: "repair-photo-strip", tabIndex: 0, role: "region", ariaLabel: `Fotos de ${position.label}` },
+        photos.map((photo, index) => repairThumb(view, photo, `${position.label}, foto ${index + 1}`)).reverse())] : []),
+    ],
   };
 }
 
@@ -2549,16 +2563,26 @@ function repairUpload(view: RepairView, position: { readonly code: string; reado
   const inputId = `foto-${position.code}`;
   const input = el("input", { class: "field-input", id: inputId, type: "file", accept: "image/jpeg,image/png,image/webp" });
   input.setAttribute("aria-label", `Foto de ${position.label}`);
-  const error = el("p", { class: "form-error", role: "alert" });
-  const send = el("button", { class: "btn-primary", type: "button" }, ["Enviar foto"]);
+  const previous = view.attempts.get(position.code);
+  const fileHint = previous ? el("p", { class: "field-hint" }, [`Arquivo selecionado: ${previous.file.name}`]) : null;
+  const error = el("p", { class: "form-error repair-upload-error", role: "alert" });
+  const send = el("button", { class: "btn-primary", type: "button", disabled: view.uploading }, [previous ? "Reenviar foto" : "Enviar foto"]);
+  input.disabled = view.uploading;
+  input.addEventListener("change", () => {
+    const selected = input.files?.[0];
+    send.textContent = selected || !previous ? "Enviar foto" : "Reenviar foto";
+    if (fileHint) fileHint.hidden = Boolean(selected);
+    error.textContent = "";
+  });
   send.addEventListener("click", () => {
     const session = authoritySession;
     if (!session) {
       renderLogin();
       return;
     }
-    if (send.disabled) return;
-    const file = input.files?.[0];
+    if (view.uploading || view.blocked) return;
+    const selected = input.files?.[0];
+    const file = selected ?? previous?.file;
     if (!file) {
       error.textContent = "Escolha a foto antes de enviar.";
       return;
@@ -2567,18 +2591,21 @@ function repairUpload(view: RepairView, position: { readonly code: string; reado
       error.textContent = "Você está sem internet. Conecte-se e toque em Enviar foto de novo.";
       return;
     }
-    // Reenviar o mesmo arquivo usa o mesmo número: não cria foto em dobro.
-    const clientActionId = view.attempts.get(file) ?? crypto.randomUUID();
-    view.attempts.set(file, clientActionId);
+    // O reenvio após perda de resposta reutiliza os mesmos bytes e o mesmo identificador.
+    const attempt = previous?.file === file ? previous : { file, clientActionId: crypto.randomUUID() };
+    view.attempts.set(position.code, attempt);
+    view.uploading = true;
     error.textContent = "";
+    input.disabled = true;
     send.disabled = true;
     send.textContent = "Enviando…";
     const seq = viewSeq;
-    void uploadRepairPhoto(session, view.target, { position: position.code, clientActionId, file }).then((outcome) => {
+    void uploadRepairPhoto(session, view.target, { position: position.code, clientActionId: attempt.clientActionId, file }).then((outcome) => {
       if (seq !== viewSeq) return;
+      view.uploading = false;
       view.notice = "";
       if (outcome.kind === "created") {
-        view.refused.delete(position.code);
+        view.attempts.delete(position.code);
         view.notice = `Foto de ${position.label} enviada.`;
         loadRepairPhotos(view, position.code);
         return;
@@ -2586,17 +2613,18 @@ function repairUpload(view: RepairView, position: { readonly code: string; reado
       if (outcome.kind === "session_expired") return expireSession();
       if (outcome.kind === "notice_required") return evaluateLocationGate();
       if (outcome.kind === "not_found") return repairMessage(view, "Acesso não permitido", "Só quem pediu a remoção deste veículo vê e envia as fotos do reparo.", null);
-      if (outcome.kind === "forbidden") {
-        view.blocked = "Sua credencial não permite enviar fotos. Fale com a empresa do pátio.";
-      } else if (outcome.kind === "closed") {
-        view.blocked = "Esta reapresentação já foi encerrada. Não é possível enviar mais fotos.";
+      if (outcome.kind === "forbidden" || outcome.kind === "closed") {
+        view.blocked = REPAIR_UPLOAD_BLOCKED[outcome.kind];
       } else if (outcome.kind === "refused") {
-        view.refused.set(position.code, outcome.message);
+        attempt.error = outcome.message;
       }
+      if (view.blocked) view.attempts.clear();
       drawRepairPhotos(view, position.code);
+      root?.querySelector<HTMLElement>(`#${inputId}`)?.focus({ preventScroll: true });
     });
   });
-  return [el("label", { class: "field-label", htmlFor: inputId }, ["Nova foto"]), input, error, send];
+  const picker = [el("label", { class: "field-label", htmlFor: inputId }, ["Nova foto"]), input, error];
+  return fileHint ? [fileHint, send, ...picker] : [...picker, send];
 }
 
 function signOut(): void {

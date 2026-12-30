@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { DenseTable } from "../../../../components/dense-list";
 import type { DenseColumn } from "../../../../components/dense-list/types";
 import { StatusPill, TablePager } from "../../../../components/patterns";
+import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 import type { FinancialAccount } from "../../accounts/financial-accounts.types";
 import type { FinancialSummary } from "../../dashboard/financial-summary.types";
 import { CHEQUE_ACTION_LABELS, CHEQUE_STATUS_LABELS, CHEQUE_STATUS_TONES, directionLabel } from "../cheque-actions";
@@ -137,11 +138,12 @@ export function ChequesTable({
   readonly renderDetail: (cheque: Cheque) => ReactNode;
   readonly withDirection: boolean;
 }) {
+  const narrow = useNarrowScreen();
   const columns: DenseColumn<Cheque>[] = [
     {
       key: "number",
       header: "Nº · BANCO",
-      width: "20%",
+      width: narrow ? "25%" : "20%",
       render: (c) => (
         <>
           {withDirection ? <DirectionIcon cheque={c} /> : null}
@@ -168,7 +170,7 @@ export function ChequesTable({
     {
       key: "due",
       header: "BOM PARA",
-      width: "14%",
+      width: narrow ? "18%" : "14%",
       render: (c) => {
         const tag = dueTag(c);
         return (
@@ -179,20 +181,20 @@ export function ChequesTable({
         );
       },
     },
-    { key: "account", header: "CONTA", width: "16%", render: (c) => <AccountName accounts={accounts} id={c.accountId} loading={accountsLoading} /> },
+    { key: "account", header: "CONTA", width: narrow ? "17%" : "16%", render: (c) => <AccountName accounts={accounts} id={c.accountId} loading={accountsLoading} /> },
     {
       key: "amount",
       header: "VALOR",
-      width: "13%",
+      width: narrow ? "19%" : "13%",
       align: "right",
       tabular: true,
       render: (c) => <b style={{ color: c.direction === "received" ? "var(--tela-ok-marca)" : "var(--tela-perigo)" }}>{formatMoney(c.amount)}</b>,
     },
-    { key: "status", header: "SITUAÇÃO", width: "13%", render: (c) => <StatusChip status={c.status} /> },
+    { key: "status", header: "SITUAÇÃO", width: narrow ? "18%" : "13%", render: (c) => <StatusChip status={c.status} /> },
   ];
   return (
     <DenseTable
-      columns={columns}
+      columns={narrow ? columns.filter(({ key }) => key !== "title") : columns}
       rows={rows}
       keyForRow={(c) => c.id}
       sort={null}

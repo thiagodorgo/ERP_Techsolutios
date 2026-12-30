@@ -60,6 +60,12 @@ import {
 } from "./platform-payout-share.service.js";
 
 import type { CreatePlatformTenantDto } from "./platform.types.js";
+import {
+  createDefaultPlatformVehicleConnectService,
+  mapVehicleConnectChangeError,
+  readVehicleConnectScope,
+  type PlatformVehicleConnectService,
+} from "./platform-vehicle-connect.http.js";
 
 import { createVehicleMarginReportRepository, type VehicleMarginReportReader } from "../impound-payments/vehicle-margin-report.prisma.js";
 
@@ -134,6 +140,7 @@ export function createPlatformRouter(
   resolveAccountSecurityService: () => Promise<AccountSecurityService> = getAccountSecurityService,
   resolveFleetAccessService: PlatformFleetAccessServiceResolver = createDefaultPlatformFleetAccessService,
   resolvePayoutShareStore: () => Promise<PlatformPayoutShareStore> = createDefaultPlatformPayoutShareStore,
+  resolveVehicleConnectService: () => Promise<PlatformVehicleConnectService> = createDefaultPlatformVehicleConnectService,
 ): Router {
   const router = Router();
 
@@ -482,6 +489,31 @@ export function createPlatformRouter(
       const body = parsePlatformPayoutShareActivateBody(request.body as unknown);
       const result = await activatePlatformPayoutShareVersion(store, shareContext(request), readShareRateId(request), body);
       response.status(result.status).json({ data: result.data });
+    }),
+  );
+
+  const connectConfig = "/tenants/:tenantId/vehicle-connect/:environment";
+
+  router.get(
+    connectConfig,
+    requireShareManage,
+    requirePlatformAdminOnly,
+    handleAsyncRoute(async (request, response) => {
+      const scope = readVehicleConnectScope(request, readShareTenantId(request));
+      const [rates, connect] = await Promise.all([resolvePayoutShareStore(), resolveVehicleConnectService()]);
+      response.json({ data: await connect.read(rates, scope) });
+    }),
+  );
+
+  router.post(
+    connectConfig + "/test-connection",
+    requireShareManage,
+    requirePlatformAdminOnly,
+    handleAsyncRoute(async (request, response) => {
+      const { tenantId, actorUserId } = shareContext(request);
+      const scope = readVehicleConnectScope(request, tenantId);
+      const connect = await resolveVehicleConnectService();
+      response.json({ data: await mapVehicleConnectChangeError(connect.testConnection(scope, actorUserId)) });
     }),
   );
 

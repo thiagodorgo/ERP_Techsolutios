@@ -113,6 +113,19 @@ export function adaptBackendNavigationMenu(response: BackendNavigationMenuRespon
   return normalizeBackendItems(response.data ?? response.items ?? []);
 }
 
+export function adaptNavigationAccess(response: BackendNavigationMenuResponse) {
+  const metadata = response.metadata;
+  return {
+    items: adaptBackendNavigationMenu(response),
+    hasMetadata: Object.keys(metadata ?? {}).length > 0,
+    governedPaths: metadata?.governedPaths ?? [],
+    enabledModules: metadata?.enabledModules ?? [],
+    allowedScreenIds: metadata?.allowedScreenIds ?? [],
+    screenRoutes: metadata?.screenRoutes ?? [],
+    allowedScreenPermissions: metadata?.allowedScreenPermissions ?? [],
+  };
+}
+
 export function normalizeBackendItems(items: readonly BackendNavigationItem[]): NavigationItem[] {
   return [...items]
     .filter((item) => Boolean(item.id?.trim()) && Boolean(item.path?.trim()))

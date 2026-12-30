@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { LegacyReconciliationResult, Prisma } from "@prisma/client";
 
-import { LEGACY_RECONCILIATION_M06_VERSION, type LegacyReconciliationReport } from "./reconciliation.types.js";
+import {
+  LEGACY_RECONCILIATION_M04_VERSION, LEGACY_RECONCILIATION_M06_VERSION, type PersistableLegacyReconciliationReport,
+} from "./reconciliation.types.js";
 
 export type LegacyBatchReconciliationRows = {
   readonly rows: readonly LegacyReconciliationResult[];
@@ -18,7 +20,7 @@ export interface LegacyReconciliationRepository {
     readonly summary: ReturnType<typeof import("./legacy-import-issues.service.js").summarizeLegacyBatchIssues>;
   } | undefined>;
   geographicComparisons?(tenantId: string, batchId: string, projection?: import("./importers/geographic.js").LegacyGeographyProjection): Promise<NonNullable<import("./reconciliation.types.js").LegacyReconciliationSnapshot["geography"]>>;
-  save(tenantId: string, actorUserId: string | null, report: LegacyReconciliationReport): Promise<void>;
+  save(tenantId: string, actorUserId: string | null, report: PersistableLegacyReconciliationReport): Promise<void>;
   list(tenantId: string, batchId: string): Promise<readonly LegacyReconciliationResult[]>;
 }
 
@@ -27,6 +29,7 @@ const LEGACY_DIMENSIONS_BY_VERSION = {
   "legacy_reconciliation@1": LEGACY_DIMENSIONS,
   "legacy_reconciliation@2": [...LEGACY_DIMENSIONS, "geography"],
   [LEGACY_RECONCILIATION_M06_VERSION]: LEGACY_DIMENSIONS,
+  [LEGACY_RECONCILIATION_M04_VERSION]: ["money", "parity"],
 } as const;
 
 type LegacyDimension = (typeof LEGACY_DIMENSIONS_BY_VERSION)["legacy_reconciliation@2"][number];
@@ -57,7 +60,11 @@ export function readMeasuredVersion(stored: string): { readonly version: string;
   return match ? { version: match[1]!, measurement: Number(match[2]) } : { version: stored, measurement: 0 };
 }
 
-export function reconciliationDimensionResult(report: LegacyReconciliationReport, dimension: LegacyDimension) {
+export function reconciliationDimensionResult(report: PersistableLegacyReconciliationReport, dimension: LegacyDimension) {
+  if (report.version === LEGACY_RECONCILIATION_M04_VERSION) {
+    if (dimension !== "money" && dimension !== "parity") throw new Error("reconciliation_version_mismatch");
+    return { data: dimension === "money" ? report.money : report.census, blockers: [] };
+  }
   return {
     data: report[dimension],
     blockers: report.blockers.filter(({ dimension: blocked }) => blocked === dimension || blocked.startsWith(`${dimension}.`)),
@@ -67,7 +74,7 @@ export function reconciliationDimensionResult(report: LegacyReconciliationReport
 export class InMemoryLegacyReconciliationRepository implements LegacyReconciliationRepository {
   private readonly batches = new Map<string, LegacyReconciliationResult[]>();
 
-  async save(tenantId: string, actorUserId: string | null, report: LegacyReconciliationReport): Promise<void> {
+  async save(tenantId: string, actorUserId: string | null, report: PersistableLegacyReconciliationReport): Promise<void> {
     const dimensions = requireLegacyReconciliationDimensions(report.version);
     const key = JSON.stringify([tenantId, report.batchId]);
     const rows = this.batches.get(key) ?? [];

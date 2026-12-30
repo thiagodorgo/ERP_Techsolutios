@@ -189,7 +189,7 @@ test("T5 · leitura da volta usa a sessão e só descreve indisponibilidade ao o
   }), {
     async resolveAuthorization({ userId }) {
       return { roles: [userId === users.operator ? "platform_admin" : "finance"],
-        permissions: userId === users.noRead ? [] : ["legacy_import:read", "platform:legacy-import:run"],
+        permissions: userId === users.noRead ? [] : ["legacy_import:read", "screen:tenant.legacyRollback", "platform:legacy-import:run"],
         source: "persistent_rbac" };
     },
   }));

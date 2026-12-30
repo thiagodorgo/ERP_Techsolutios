@@ -8,6 +8,7 @@ import type {
   ChecklistTemplateComponent,
 } from "./checklist.types.js";
 import { isCollectionExceptionRun } from "./checklist.types.js";
+import { collectionInstrument, supplementalCollectionAnswers } from "./collection-instruments.js";
 
 export function toChecklistTemplateDto(template: ChecklistTemplate) {
   return {
@@ -56,6 +57,8 @@ function toMobileChoiceOptions(component: ChecklistTemplate["components"][number
 }
 
 function toMobileComponentMetadata(component: ChecklistTemplate["components"][number]): Record<string, string> | undefined {
+  const instrument = collectionInstrument(component);
+  if (instrument) return { collectionInstrument: instrument };
   if (component.type !== "signature") return undefined;
   const signatureRole = (component.config as Record<string, unknown>).signatureRole;
   return typeof signatureRole === "string" && signatureRole.length > 0 ? { signatureRole } : undefined;
@@ -124,8 +127,10 @@ export function toChecklistTemplateComponentDto(component: ChecklistTemplateComp
   // for resolvido (hoje o parser do envelope de /render estoura e o app cai no fallback de seeds — pré-existente,
   // afeta TODOS os tipos). Este é o DTO correto para plumbar; o fechamento fim-a-fim é da PR de render mobile.
   const options = toMobileChoiceOptions(component);
+  const instrument = collectionInstrument(component);
   return {
     id: component.id,
+    ...(instrument ? { metadata: { collectionInstrument: instrument } } : {}),
     tenantId: component.tenantId,
     templateId: component.templateId,
     componentKey: component.componentKey,
@@ -205,6 +210,13 @@ export function toChecklistRunAnswerDto(answer: ChecklistRunAnswer) {
     createdAt: answer.createdAt.toISOString(),
     updatedAt: answer.updatedAt.toISOString(),
   };
+}
+
+export function toChecklistRunAnswersDto(run: ChecklistRun, stored: readonly ChecklistRunAnswer[]) {
+  return [
+    ...stored.map(toChecklistRunAnswerDto),
+    ...supplementalCollectionAnswers(run).map((answer) => toChecklistRunAnswerDto({ ...answer, metadata: {} })),
+  ];
 }
 
 /** O arquivo está guardado aqui e a rota de download o serve; senão só há o registro. */

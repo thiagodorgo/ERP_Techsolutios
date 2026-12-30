@@ -36,7 +36,8 @@ if (!connectionString) {
     try {
       const service = new AuthorityRemovalQueueService(role.client);
       const actor = { tenantId: tenant.id, userId: seeded.userId, canReceive: true, canReadPersonal: false };
-      const results = await Promise.allSettled([service.receive(actor, seeded.callId), service.receive(actor, seeded.callId)]);
+      const version = new Date((await service.get(actor, seeded.callId)).updatedAt);
+      const results = await Promise.allSettled([service.receive(actor, seeded.callId, version), service.receive(actor, seeded.callId, version)]);
       assert.deepEqual(results.map((result) => (result.status === "fulfilled" ? result.value.status : result.reason.reason)).sort(), ["RECEIVED", "call_already_received"]);
       const [state] = await admin.$queryRawUnsafe<Array<{ status: string; received_by: string; audits: number }>>(
         `SELECT r.status,r.received_by,(SELECT count(*)::int FROM audit_logs a WHERE a.tenant_id=r.tenant_id AND a.entity_id=r.id::text) audits

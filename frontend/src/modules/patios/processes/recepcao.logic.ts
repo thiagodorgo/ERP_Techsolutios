@@ -1,3 +1,4 @@
+import { evaluationError, evaluationValues, FUEL_OPTIONS, PLATE_OPTIONS, type EvaluationField } from "./evaluation.logic";
 import { entryDateInputValue, entryDateToIso } from "./processes.adapter";
 import type { EntrySuggestion, ImpoundStatus, InspectionData, InspectionPhotoPositionDescriptor, InspectionPhotoStage, InspectionView, SignatureStatus } from "./processes.types";
 
@@ -6,6 +7,7 @@ import type { EntrySuggestion, ImpoundStatus, InspectionData, InspectionPhotoPos
 // rascunho e a mensagem de cada recusa. Nenhum nome técnico chega à tela: o rótulo da foto é o do servidor.
 
 export type ReceptionField =
+  | EvaluationField
   | "inspectedAt"
   | "agentName"
   | "bodyworkState"
@@ -27,6 +29,9 @@ export type ReceptionFieldSpec = {
   readonly required: boolean;
   readonly maxLength?: number;
   readonly quickAnswer?: string;
+  readonly assessment?: true;
+  readonly options?: readonly { readonly value: string; readonly label: string }[];
+  readonly inputMode?: "numeric" | "decimal";
 };
 
 export const RECEPTION_FIELDS: readonly ReceptionFieldSpec[] = [
@@ -41,6 +46,12 @@ export const RECEPTION_FIELDS: readonly ReceptionFieldSpec[] = [
   { key: "signatureStatus", label: "Assinatura do condutor", bodyKey: "signature_status", required: false },
   { key: "signerName", label: "Nome de quem assinou", bodyKey: "signer_name", required: false, maxLength: 160 },
   { key: "observations", label: "Observações", bodyKey: "observations", required: false, maxLength: 2000 },
+  { key: "door_count", label: "Quantidade de portas", bodyKey: "door_count", required: false, assessment: true, inputMode: "numeric" },
+  { key: "manufacture_year", label: "Ano de fabricação", bodyKey: "manufacture_year", required: false, assessment: true, inputMode: "numeric" },
+  { key: "plate_condition", label: "Placa", bodyKey: "plate_condition", required: false, assessment: true, options: PLATE_OPTIONS },
+  { key: "fuel_type", label: "Combustível", bodyKey: "fuel_type", required: false, assessment: true, options: FUEL_OPTIONS.map((value) => ({ value, label: value })) },
+  { key: "fuel_quantity", label: "Quantidade de combustível (litros)", bodyKey: "fuel_quantity", required: false, assessment: true, inputMode: "decimal" },
+  { key: "has_key", label: "Tem chave", bodyKey: "has_key", required: false, assessment: true, options: [{ value: "true", label: "Sim" }, { value: "false", label: "Não" }] },
 ];
 
 /** Os cinco dados do estado do veículo (a data nasce preenchida e não entra na conta do resumo). */
@@ -113,6 +124,7 @@ export function receptionValuesOf(inspection: InspectionData): ReceptionValues {
     observations: inspection.observations ?? "",
     signerName: inspection.signerName ?? "",
     signatureStatus: inspection.signatureStatus,
+    ...evaluationValues(inspection),
   };
 }
 
@@ -134,6 +146,13 @@ export function receptionFieldError(field: ReceptionField, value: string, now: D
     if (!value || Number.isNaN(date.getTime())) return "Informe a data e a hora da vistoria.";
     if (date.getTime() > now.getTime()) return "A data da vistoria não pode ser no futuro.";
   }
+  if (field === "door_count" || field === "manufacture_year" || field === "fuel_quantity") {
+    return evaluationError(
+      { door_count: "", manufacture_year: "", plate_condition: "", fuel_type: "", fuel_quantity: "", has_key: "", [field]: value },
+      { [field]: value },
+      now.getUTCFullYear(),
+    );
+  }
   return null;
 }
 
@@ -141,11 +160,12 @@ export function receptionFieldError(field: ReceptionField, value: string, now: D
  * O corpo do salvamento: só o que mudou em relação ao que está gravado. Campo apagado vai como texto VAZIO, que o servidor
  * entende como limpar; `null` ele trata como "não mexer", e o texto antigo voltaria.
  */
-export function draftPatch(savedValues: ReceptionValues, currentValues: ReceptionValues, now: Date = new Date()): Record<string, string> {
+export function draftPatch(savedValues: ReceptionValues, currentValues: ReceptionValues, now: Date = new Date(), canAssess = false): Record<string, string> {
   const patch: Record<string, string> = {};
   const saved = trimmed(savedValues);
   const values = trimmed(currentValues);
-  for (const { key: field, bodyKey } of RECEPTION_FIELDS) {
+  for (const { key: field, bodyKey, assessment } of RECEPTION_FIELDS) {
+    if (assessment && !canAssess) continue;
     if (values[field] === saved[field]) continue;
     if (receptionFieldError(field, values[field], now)) continue;
     if (field === "inspectedAt") patch[bodyKey] = entryDateToIso(values[field]) ?? "";
@@ -275,9 +295,10 @@ export type FieldSuggestion = {
   readonly blocked: string | null;
 };
 
-export function fieldSuggestions(suggestion: EntrySuggestion): Readonly<Partial<Record<ReceptionField, FieldSuggestion>>> {
+export function fieldSuggestions(suggestion: EntrySuggestion, values?: ReceptionValues): Readonly<Partial<Record<ReceptionField, FieldSuggestion>>> {
   const result: Partial<Record<ReceptionField, FieldSuggestion>> = {};
   for (const [key, source] of SUGGESTION_FIELDS) {
+    if (key === "odometerKm" && suggestion.hodometroOrigem === "coleta" && values?.odometerKm.trim()) continue;
     const raw = suggestion[source]?.trim();
     if (!raw) continue;
     const number = key === "odometerKm" ? parseOdometerInput(raw) : null;

@@ -272,11 +272,7 @@ if (!connectionString) {
     }
   });
 
-  // merge main → B-LEG-M10-04b: a revisão opaca do rascunho precisa incluir os 6 campos da ficha (B-LEG-M02-13a).
-  // Sem isso, uma mudança SÓ em um deles (ex.: fuel_type) não muda o digest e o rascunho offline sobrescreve
-  // silenciosamente a escrita concorrente. Fica VERMELHO se entryDraftRevision/entryDraftContentMatches não
-  // carregarem os 6 campos.
-  test("T04B-draft-db — INSERT cria com os 6 campos e revisão sem os 6 conflita em 409 entry_draft_conflict", async () => {
+  test("T04B-draft-db / P-PR886-DELTA P2 — INSERT grava os seis campos antes de qualquer UPDATE e revisão antiga conflita", async () => {
     const { client, service } = await bootstrap(connectionString);
     const ctx = await seedTenant(client, `e${Date.now()}-${randomUUID().slice(0, 8)}`);
     try {
@@ -293,8 +289,15 @@ if (!connectionString) {
       }));
       await service.transition(ctx.actor, process.id, { to: "RECEPTION" });
 
-      // Primeira escrita: cria o laudo pelo raw SQL INSERT do ramo 04b, já com os 6 campos.
+      // Uma revisão arbitrária só é aceita se a linha recém-inserida já bater com todos os campos.
+      // Se algum valor faltar no INSERT, o 409 ocorre antes de o UPDATE poder completar a linha.
+      const { withTenantRls } = await import("../src/database/rls.js");
+      const before = await withTenantRls(client, ctx.tenantId, (tx) =>
+        tx.intakeInspection.count({ where: { tenant_id: ctx.tenantId, process_id: process.id } }),
+      );
+      assert.equal(before, 0, "o processo novo ainda depende do INSERT");
       await service.saveInspection(ctx.actor, process.id, {
+        expected_draft_revision: "0".repeat(64),
         signature_status: "ABSENT",
         door_count: 4,
         manufacture_year: 2018,

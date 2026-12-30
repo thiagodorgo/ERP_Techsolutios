@@ -15,16 +15,15 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test, { after, before } from "node:test";
 
-const TETO_LEGADO = 577;
+const TETO_LEGADO = 575;
 
-// Medidas sem ator em 19/12 (bate de scripts/plat-perm-censo.mjs, app em memória). Portão herdado da entidade no serviço
-// (comentário de src/modules/attachments/attachment.routes.ts); revisão na pendência P-SEG-ROTAS-ANEXOS-SEM-ATOR.
-const SEM_ATOR_FORA_401_403: ReadonlyArray<readonly [string, number, string]> = [
-  ["DELETE /api/v1/attachments/:attachmentId", 400, "invalid_request"],
-  ["GET /api/v1/attachments", 400, "invalid_request"],
-  ["GET /api/v1/attachments/:attachmentId/download", 400, "invalid_request"],
-  ["POST /api/v1/attachments", 400, "invalid_request"],
-];
+const SEM_ATOR_FORA_401_403: ReadonlyArray<readonly [string, number, string]> = [];
+const ANEXOS_SEM_ATOR = [
+  ["DELETE /api/v1/attachments/:attachmentId", 401, "authentication_required"],
+  ["GET /api/v1/attachments", 401, "authentication_required"],
+  ["GET /api/v1/attachments/:attachmentId/download", 401, "authentication_required"],
+  ["POST /api/v1/attachments", 401, "authentication_required"],
+] as const;
 
 const PATIO_PLANILHA = "src/modules/price-tables/yard-price-sheet.service.ts#canAccessScopedResource";
 const PATIO_FISCAL = "src/modules/fiscal/fiscal.service.ts#canAccessScopedResource";
@@ -112,6 +111,8 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     motivo: "SESSAO_PROPRIA: telefone do usuário da sessão",
   });
   const rotasPatioDosTrens = [
+    "PATCH /api/v1/yards/:yardId",
+    "PUT /api/v1/parties/legal-entities/branches/:targetId/:partyId",
     // Y: provedor por pátio; leitura e troca só no alcance de quem pede (tests/b-prov-f3-assignments-db.test.ts).
     "GET /api/v1/provider-assignments",
     "POST /api/v1/provider-assignments",
@@ -232,6 +233,11 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "POST /api/v1/expense-reports/:reportId/manager-approval", // alcance do gestor sobre o solicitante
     "GET /api/v1/checklist-runs/overview", // painel de vistorias: tests/checklist-overview-db.test.ts
     "GET /api/v1/checklist-runs/:runId/overview",
+    // Repasses do trem AD: a sessão e o registro do repasse determinam o pátio.
+    "POST /api/v1/payouts/charges/:chargeId/refunds",
+    "POST /api/v1/payouts/duplicate-refund-cases/:caseId/confirm",
+    "POST /api/v1/payouts/holds/:holdId/releases",
+    "POST /api/v1/payouts/reconciliation/:intentId",
   ];
   for (const rota of rotasPatioDosTrens) assert.equal(instantaneo[rota]?.escopo, "PATIO", `${rota}: escopo de pátio`);
   const patio = Object.values(instantaneo).filter((valor) => valor.escopo === "PATIO");
@@ -292,12 +298,14 @@ test("SEG-ROTAS C07 · rotas sem ator fora de 401/403: só as da lista fechada, 
     .map(([rota, r]) => linhaSemAtor([rota, r.status, String(r.reason)]))
     .sort();
   assert.deepEqual(medidas, SEM_ATOR_FORA_401_403.map(linhaSemAtor).sort(), "lista fechada nos dois sentidos");
-  for (const [rota] of SEM_ATOR_FORA_401_403) {
+  for (const [rota, status, reason] of [...SEM_ATOR_FORA_401_403, ...ANEXOS_SEM_ATOR]) {
     const espaco = rota.indexOf(" ");
     const metodo = rota.slice(0, espaco);
     const url = amb.base + walk.preencherParametros(rota.slice(espaco + 1), () => "0b9f6a2e-1c3d-4e5f-8a7b-9c0d1e2f3a4b");
     const resposta = await fetch(url, { method: metodo, headers: { "content-type": "application/json" }, body: metodo === "GET" ? undefined : "{}" });
-    const corpo = (await resposta.json().catch(() => ({}))) as Record<string, unknown>;
-    assert.equal(Object.hasOwn(corpo, "data"), false, `${rota}: corpo sem dado`);
+    assert.equal(resposta.status, status, `${rota}: status sem ator`);
+    const corpo = (await resposta.json()) as { error?: { reason?: string }; data?: unknown };
+    assert.deepEqual(Object.keys(corpo), ["error"], `${rota}: corpo contém somente o erro`);
+    assert.equal(corpo.error?.reason, reason, `${rota}: motivo sem ator`);
   }
 });

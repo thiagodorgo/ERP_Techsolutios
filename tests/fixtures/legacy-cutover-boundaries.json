@@ -1,11 +1,97 @@
 {
-  "publicWrites": [
-    ["src/modules/authority/authority-mobile.routes.ts", "runPublicCutoverWork(tenantId,", "removals.requestRemovalFromApp("],
-    ["src/modules/authority/authority-mobile.routes.ts", "runPublicCutoverWork(session.tenantId,", "upload = await parseRemovalPhotoUpload(request)"],
-    ["src/modules/external-vehicle-status/external-status.routes.ts", "runPublicCutoverWork(tenantId,", "service.query(credential,"]
+ "publicWrites": [
+  [
+   "src/modules/authority/authority-mobile.routes.ts",
+   "runPublicCutoverWork(tenantId,",
+   "removals.requestRemovalFromApp("
   ],
-  "candidates":
-[
+  [
+   "src/modules/authority/authority-mobile.routes.ts",
+   "runPublicCutoverWork(session.tenantId,",
+   "upload = await parseRemovalPhotoUpload(request)"
+  ],
+  [
+   "src/modules/external-vehicle-status/external-status.routes.ts",
+   "runPublicCutoverWork(tenantId,",
+   "service.query(credential,"
+  ],
+  [
+   "src/modules/owner-portal/owner-portal.routes.ts",
+   "runPortalWrite(env.PORTAL_TENANT_ID,",
+   "write((request) => controller.releaseRequest(request))"
+  ],
+  [
+   "src/modules/owner-portal/owner-portal.routes.ts",
+   "runPortalWrite(env.PORTAL_TENANT_ID,",
+   "write((request) => controller.payer(request))"
+  ],
+  [
+   "src/modules/owner-portal/owner-portal.routes.ts",
+   "runPortalWrite<unknown>(paymentOptions.tenantId,",
+   "writePayment((request, response) => payment.create(request, response))"
+  ],
+  [
+   "src/modules/owner-portal/owner-portal.routes.ts",
+   "runPortalWrite<unknown>(paymentOptions.tenantId,",
+   "writePayment((request, response) => payment.handoff(request, response))"
+  ],
+  [
+   "src/modules/owner-portal/owner-portal.routes.ts",
+   "runPortalWrite<unknown>(paymentOptions.tenantId,",
+   "writePayment((form, reply) => payment.checkout(form, reply))"
+  ],
+  [
+   "src/modules/authority/authority-portal.routes.ts",
+   "runPortalWrite<T | typeof PORTAL_PAUSED>(env.PORTAL_TENANT_ID,",
+   "write((request) => controller.redeemAccessLink(request))"
+  ],
+  [
+   "src/modules/authority/authority-portal.routes.ts",
+   "runPortalWrite<T | typeof PORTAL_PAUSED>(env.PORTAL_TENANT_ID,",
+   "write((request) => controller.acceptLocationNotice(request))"
+  ],
+  [
+   "src/modules/authority/authority-portal.routes.ts",
+   "runPortalWrite<T | typeof PORTAL_PAUSED>(env.PORTAL_TENANT_ID,",
+   "write((request) => custodyDocumentController.upload(request))"
+  ],
+  [
+   "src/modules/authority/authority-portal.routes.ts",
+   "runPortalWrite<T | typeof PORTAL_PAUSED>(env.PORTAL_TENANT_ID,",
+   "write((request) => repairPhotoController.upload(request))"
+  ],
+  [
+   "src/modules/authority/authority-portal.routes.ts",
+   "runPortalWrite<T | typeof PORTAL_PAUSED>(env.PORTAL_TENANT_ID,",
+   "write((request) => controller.requestRemoval(request))"
+  ],
+  [
+   "src/modules/authority/authority-portal.routes.ts",
+   "runPortalWrite<T | typeof PORTAL_PAUSED>(env.PORTAL_TENANT_ID,",
+   "write((request) => callsController.confirmArrival(request))"
+  ],
+  [
+   "src/modules/authority/authority-portal.routes.ts",
+   "runPortalWrite<T | typeof PORTAL_PAUSED>(env.PORTAL_TENANT_ID,",
+   "write((request) => approvalController.decide(request))"
+  ],
+  [
+   "src/modules/authority/authority-portal.routes.ts",
+   "runPortalWrite<T | typeof PORTAL_PAUSED>(env.PORTAL_TENANT_ID,",
+   "write((request) => reportController.monthlyInformation(request, \"export\"))"
+  ],
+  [
+   "src/modules/auction/auction-lot-public.routes.ts",
+   "runPortalWrite<boolean | null>(resolved.tenantId,",
+   "repository.countDownload(resolved.tenantId"
+  ],
+  [
+   "src/modules/auction/auction-lot-public.routes.ts",
+   "const confirmed = await runPortalWrite<boolean | null>(resolved.tenantId,",
+   "repository.confirm(resolved.tenantId"
+  ]
+ ],
+ "candidates": [
   "src/app.ts app.use(\"/api/v1\", (_request, response) => {",
   "src/app.ts app.use(\"/api/v1\", attachAuthenticatedActor(), createAccountRouter());",
   "src/app.ts app.use(\"/api/v1\", attachAuthenticatedActor(), createAttachmentsRouter(undefined, resolveUserName));",
@@ -355,7 +441,7 @@
   "src/modules/authority/authority-removal-queue.routes.ts router.post \"/authority-removals/:callId/merge\"",
   "src/modules/authority/authority-removal-queue.routes.ts router.post \"/authority-removals/:callId/receive\"",
   "src/modules/authority/authority-removal-queue.routes.ts router.put \"/authority-removals/preferences\"",
-  "src/modules/authority/authority-removal-queue.routes.ts router.use(createPersistentRbacContextMiddleware());",
+  "src/modules/authority/authority-removal-queue.routes.ts router.use(createPersistentRbacContextMiddleware({ resolveAuthorization }));",
   "src/modules/authority/authority-removal-queue.routes.ts router.use(tenantContextMiddleware);",
   "src/modules/authority/authority-unit.routes.ts router.get \"/authority-units\"",
   "src/modules/authority/authority-unit.routes.ts router.get \"/authority-units/:unitId\"",
@@ -687,6 +773,7 @@
   "src/modules/fines/fine.routes.ts router.use(",
   "src/modules/fines/fine.routes.ts router.use(createPersistentRbacContextMiddleware());",
   "src/modules/fines/fine.routes.ts router.use(tenantContextMiddleware);",
+  "src/modules/fiscal/cte-dispatch.jobs.ts issuer.issue { stableKey }",
   "src/modules/fiscal/fiscal-document.controller.ts service.issue actor",
   "src/modules/fiscal/fiscal.routes.ts documentController.issue request",
   "src/modules/fiscal/fiscal.routes.ts router.get \"/fiscal/configuration\"",
@@ -701,11 +788,13 @@
   "src/modules/fiscal/fiscal.routes.ts router.get \"/impound-processes/:processId/charges/:chargeId/nfse\"",
   "src/modules/fiscal/fiscal.routes.ts router.get \"/impound-processes/:processId/charges/:chargeId/nfse/eligibility\"",
   "src/modules/fiscal/fiscal.routes.ts router.get \"/impound-processes/:processId/charges/:chargeId/nfse/pdf\"",
+  "src/modules/fiscal/fiscal.routes.ts router.get \"/impound-processes/:processId/cte\"",
   "src/modules/fiscal/fiscal.routes.ts router.get \"/impound-processes/:processId/fiscal-documents\"",
   "src/modules/fiscal/fiscal.routes.ts router.get \"/impound-processes/:processId/manual-fiscal-documents\"",
   "src/modules/fiscal/fiscal.routes.ts router.get \"/impound-processes/:processId/manual-fiscal-documents/:documentId/files\"",
   "src/modules/fiscal/fiscal.routes.ts router.get \"/impound-processes/:processId/manual-fiscal-documents/:documentId/files/:attachmentId\"",
   "src/modules/fiscal/fiscal.routes.ts router.get \"/impound-processes/:processId/nfse\"",
+  "src/modules/fiscal/fiscal.routes.ts router.post \"/fiscal/cte-sequences\"",
   "src/modules/fiscal/fiscal.routes.ts router.post \"/fiscal/documents/:documentId/archive\"",
   "src/modules/fiscal/fiscal.routes.ts router.post \"/fiscal/documents/:documentId/cancel\"",
   "src/modules/fiscal/fiscal.routes.ts router.post \"/fiscal/documents/:documentId/refresh\"",
@@ -762,6 +851,7 @@
   "src/modules/impound-payments/impound-payment.routes.ts router.use(createPersistentRbacContextMiddleware(resolveAuthorization ? { resolveAuthorization } : {}));",
   "src/modules/impound-payments/impound-payment.routes.ts router.use(tenantContextMiddleware);",
   "src/modules/impound-payments/impound-payment.service.ts scope.enqueue {",
+  "src/modules/impound-payments/vehicle-connect-notice.http.ts router.post \"/\"",
   "src/modules/impound/impound.document-prisma.repository.ts service.issue actor",
   "src/modules/impound/impound.document.repository.ts service.issue actor",
   "src/modules/impound/impound.notifications.controller.ts service.issue actor",
@@ -854,6 +944,7 @@
   "src/modules/impound/impound.routes.ts router.post \"/impound-processes/:processId/spot/move\"",
   "src/modules/impound/impound.routes.ts router.post \"/impound-processes/:processId/transitions\"",
   "src/modules/impound/impound.routes.ts router.post \"/impound-processes/:processId/void\"",
+  "src/modules/impound/impound.routes.ts router.post \"/impound-processes/:processId/yard-exit-checklist\"",
   "src/modules/impound/impound.routes.ts router.post \"/impound-processes/:processId/yard-transfers/:transferId/cancel\"",
   "src/modules/impound/impound.routes.ts router.post \"/impound-processes/:processId/yard-transfers/:transferId/receive\"",
   "src/modules/impound/impound.routes.ts router.put \"/impound-processes/:processId/inspection\"",
@@ -1033,11 +1124,20 @@
   "src/modules/owner-portal/owner-portal.photo-worker.ts process.send result",
   "src/modules/owner-portal/owner-portal.routes.ts router.get \"/dossier\"",
   "src/modules/owner-portal/owner-portal.routes.ts router.get \"/payer/cep/:cep\"",
+  "src/modules/owner-portal/owner-portal.routes.ts router.get \"/payment-intent\"",
+  "src/modules/owner-portal/owner-portal.routes.ts router.get \"/payment-projection\"",
   "src/modules/owner-portal/owner-portal.routes.ts router.get \"/photos/:opaqueRef\"",
   "src/modules/owner-portal/owner-portal.routes.ts router.post \"/challenge\"",
   "src/modules/owner-portal/owner-portal.routes.ts router.post \"/lookup\"",
   "src/modules/owner-portal/owner-portal.routes.ts router.post \"/payer\"",
+  "src/modules/owner-portal/owner-portal.routes.ts router.post \"/payment-intent\"",
+  "src/modules/owner-portal/owner-portal.routes.ts router.post \"/payment-intent/checkout\"",
+  "src/modules/owner-portal/owner-portal.routes.ts router.post \"/payment-intent/checkout-handoff\"",
+  "src/modules/owner-portal/owner-portal.routes.ts router.post \"/qr-session\"",
   "src/modules/owner-portal/owner-portal.routes.ts router.post \"/release-request\"",
+  "src/modules/owner-portal/owner-portal.routes.ts router.use(\"/payment-intent\", noStore);",
+  "src/modules/owner-portal/owner-portal.routes.ts router.use(\"/payment-projection\", noStore);",
+  "src/modules/owner-portal/owner-portal.routes.ts router.use(\"/qr-session\", noStore);",
   "src/modules/parties/merge/party-merge.routes.ts router.get \"/parties/duplicates\"",
   "src/modules/parties/merge/party-merge.routes.ts router.get \"/parties/merges\"",
   "src/modules/parties/merge/party-merge.routes.ts router.post \"/parties/:partyId/unmerge\"",
@@ -1082,6 +1182,7 @@
   "src/modules/platform/platform.routes.ts router.get \"/tenants/:tenantId/modules\"",
   "src/modules/platform/platform.routes.ts router.get \"/vehicle-margins\"",
   "src/modules/platform/platform.routes.ts router.get `${payoutShareRate}/versions`",
+  "src/modules/platform/platform.routes.ts router.get connectConfig",
   "src/modules/platform/platform.routes.ts router.get payoutShareRate",
   "src/modules/platform/platform.routes.ts router.patch \"/tenants/:tenantId\"",
   "src/modules/platform/platform.routes.ts router.patch \"/tenants/:tenantId/modules\"",
@@ -1092,6 +1193,7 @@
   "src/modules/platform/platform.routes.ts router.post `${payoutShareRate}/versions/:rateId/activate`",
   "src/modules/platform/platform.routes.ts router.post `${payoutShareRate}/versions/:rateId/contract-approval`",
   "src/modules/platform/platform.routes.ts router.post `${payoutShareRate}/versions`",
+  "src/modules/platform/platform.routes.ts router.post connectConfig + \"/test-connection\"",
   "src/modules/platform/platform.routes.ts router.put \"/tenants/:tenantId/fleet-access/:userId\"",
   "src/modules/platform/platform.routes.ts router.use(\"/billing\", createSubscriptionBillingPlatformRouter());",
   "src/modules/platform/platform.routes.ts router.use(\"/cloud-cost-allocations\", createCloudCostAllocationPlatformRouter());",
@@ -1250,7 +1352,7 @@
   "src/modules/reports/report.routes.ts router.get \"/reports/removals/exports/:exportJobId\"",
   "src/modules/reports/report.routes.ts router.get \"/reports/scopes\"",
   "src/modules/reports/report.routes.ts router.get \"/reports/stock\"",
-  "src/modules/reports/report.routes.ts router.use(createPersistentRbacContextMiddleware());",
+  "src/modules/reports/report.routes.ts router.use(createPersistentRbacContextMiddleware({ resolveAuthorization }));",
   "src/modules/reports/report.routes.ts router.use(tenantContextMiddleware);",
   "src/modules/reports/report.service.ts jobs.enqueue actor.tenantId",
   "src/modules/service-catalog/service-catalog.routes.ts router.get \"/service-catalog\"",
@@ -1535,5 +1637,5 @@
   "src/routes/health.routes.ts healthRouter.get \"/health\"",
   "src/routes/health.routes.ts healthRouter.get \"/health/ready\"",
   "src/routes/health.routes.ts healthRouter.get \"/health/worker\""
-]
+ ]
 }

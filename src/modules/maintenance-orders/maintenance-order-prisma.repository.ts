@@ -34,6 +34,8 @@ export class PrismaMaintenanceOrderRepository implements MaintenanceOrderReposit
         tenant_id: input.tenantId,
         vehicle_id: input.vehicleId,
         damage_id: input.damageId ?? null,
+        expense_item_id: input.expenseItemId ?? null,
+        ...(input.workshopStatus ? { workshop_status: input.workshopStatus } : {}),
         type: input.type,
         status: input.status,
         scheduled_for: input.scheduledFor ?? null,
@@ -267,6 +269,7 @@ function mapMaintenanceOrderRecord(record: {
   readonly tenant_id: string;
   readonly vehicle_id: string;
   readonly damage_id: string | null;
+  readonly expense_item_id: string | null;
   readonly type: string;
   readonly status: string;
   readonly scheduled_for: Date | null;
@@ -293,6 +296,7 @@ function mapMaintenanceOrderRecord(record: {
     tenantId: record.tenant_id,
     vehicleId: record.vehicle_id,
     damageId: record.damage_id ?? undefined,
+    expenseItemId: record.expense_item_id ?? undefined,
     workshopStatus: (record.workshop_status ?? "scheduled") as WorkshopStatus,
     vehicleStoppedAt: record.vehicle_stopped_at ?? undefined,
     vehicleRestoredAt: record.vehicle_restored_at ?? undefined,

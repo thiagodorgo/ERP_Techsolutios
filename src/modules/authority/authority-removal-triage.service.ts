@@ -1,6 +1,7 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
+import { hasRemovalLocation, isRemovalTextBlank } from "./authority-removal-text.js";
 import { pendingFieldsOf } from "./authority-removal-queue.dto.js";
 import { canReadJoinedEntry } from "./authority-removal-queue.repository.js";
 import {
@@ -39,7 +40,10 @@ function assertOpen(row: LockedRemoval): void {
 }
 
 function assertVersion(row: LockedRemoval, expectedUpdatedAt: Date | undefined): void {
-  if (expectedUpdatedAt !== undefined && row.updatedAt.getTime() !== expectedUpdatedAt.getTime()) throw requestChanged();
+  if (expectedUpdatedAt === undefined) {
+    throw new AuthorityRemovalQueueError(400, "AUTHORITY_REMOVAL_INVALID", "expected_updated_at_required", "Review the removal request before submitting the action.");
+  }
+  if (row.updatedAt.getTime() !== expectedUpdatedAt.getTime()) throw requestChanged();
 }
 
 async function assertNoOtherActive(unit: RemovalUnit, plate: string, callId: string, scope: EffectiveUserAccessScope | undefined): Promise<void> {
@@ -52,8 +56,13 @@ async function assertNoOtherActive(unit: RemovalUnit, plate: string, callId: str
 export class AuthorityRemovalTriageService {
   constructor(private readonly prismaClient: PrismaClient) {}
 
-  async triage(actor: AuthorityRemovalQueueActor, callId: string, patch: AuthorityRemovalTriagePatch): Promise<void> {
-    await runRemovalUnit(this.prismaClient, actor.tenantId, async (unit) => {
+  async triage<T>(
+    actor: AuthorityRemovalQueueActor,
+    callId: string,
+    patch: AuthorityRemovalTriagePatch,
+    readSaved: (tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    return runRemovalUnit(this.prismaClient, actor.tenantId, async (unit, tx) => {
       const before = await unit.peek(callId);
       if (!before) throw removalNotFound();
       const plate = patch.plate === undefined ? before.plate : patch.plate;
@@ -96,6 +105,7 @@ export class AuthorityRemovalTriageService {
       // Só os NOMES dos campos que mudaram: nenhum valor vai à auditoria.
       const changedFields = (Object.keys(columns) as Array<keyof RemovalTriageColumns>).filter((name) => columns[name] !== row[name]);
       await unit.audit({ actorUserId: actor.userId, action: "authority_removal.triaged", callId, metadata: { changedFields } });
+      return readSaved(tx);
     });
   }
 
@@ -196,7 +206,7 @@ async function acceptCall(
       ...row,
       yardReady: row.yardId !== null && activeYardIds.has(row.yardId),
       serviceReady: row.serviceCatalogId !== null && (await unit.isRemovalService(row.serviceCatalogId)),
-      hasLocation: true, // o local avisa na tela e não trava
+      hasLocation: hasRemovalLocation(row.address, row.locationNote, row.latitude, row.longitude),
     });
     if (missing.length > 0) {
       throw new AuthorityRemovalQueueError(422, "AUTHORITY_REMOVAL_INVALID", "triage_incomplete", "The removal request is incomplete.", { pendingFields: missing });
@@ -206,7 +216,7 @@ async function acceptCall(
       plate: row.plate!,
       serviceCatalogId: row.serviceCatalogId!,
       yardId: row.yardId,
-      serviceAddress: row.address ?? row.locationNote ?? undefined,
+      serviceAddress: [row.address, row.locationNote].find((value) => !isRemovalTextBlank(value)) ?? undefined,
       serviceCity: row.city ?? undefined,
       serviceState: row.state ?? undefined,
       serviceLatitude: row.latitude ?? undefined,

@@ -218,7 +218,13 @@ const DIRECTION_TABS: readonly { readonly id: ChequeDirection | null; readonly l
   { id: null, label: "Todos" },
 ];
 
-export function ChequeListPanel({ model, title, withDirection }: { readonly model: ChequesViewModel; readonly title?: string; readonly withDirection: boolean }) {
+export function ChequeListPanel({ model, title, withDirection, showDirectionTabs = !title, localFilter }: {
+  readonly model: ChequesViewModel;
+  readonly title?: string;
+  readonly withDirection: boolean;
+  readonly showDirectionTabs?: boolean;
+  readonly localFilter?: { readonly label: string; readonly clear: () => void };
+}) {
   const [openKey, setOpenKey] = useState<string | null>(null);
   const toggle = (cheque: Cheque) => {
     setOpenKey((current) => (current === cheque.id ? null : cheque.id));
@@ -232,7 +238,7 @@ export function ChequeListPanel({ model, title, withDirection }: { readonly mode
     <section className="financeiro-bc__panel" aria-label={title ?? "Lista de cheques"}>
       <div className="financeiro-bc__toolbar">
         {title ? <b style={{ fontSize: 14 }}>{title}</b> : null}
-        {!title ? (
+        {showDirectionTabs ? (
           <div className="pat-os-tabs" role="tablist" aria-label="Direção">
             {DIRECTION_TABS.map((tab) => {
               const active = model.filter.direction === tab.id;
@@ -259,13 +265,21 @@ export function ChequeListPanel({ model, title, withDirection }: { readonly mode
       </div>
       {!title ? <StatusBlocks model={model} /> : null}
       <FilterChipBar model={model} />
+      {localFilter ? (
+        <div className="pat-filtro-chip-bar">
+          <span className="pat-filtro-chip">
+            {localFilter.label}
+            <button type="button" aria-label="Limpar o prazo dos cheques" onClick={localFilter.clear}>×</button>
+          </span>
+        </div>
+      ) : null}
       <PendingCaption list={model.list} filter={model.filter} />
       <div style={{ marginTop: 10 }}>
-        <ListStates model={model} emptyText={filterLabel(model.filter) ? "Nenhum cheque com este filtro." : "Nenhum cheque registrado ainda."}>
+        <ListStates model={model} emptyText={localFilter || filterLabel(model.filter) ? "Nenhum cheque com este filtro." : "Nenhum cheque registrado ainda."}>
           <ChequesTable rows={model.list.items} accounts={model.accounts} accountsLoading={model.accountsLoading} openKey={openKey} onToggle={toggle} withDirection={withDirection} renderDetail={(cheque) => <ChequeDetail model={model} cheque={cheque} />} />
         </ListStates>
       </div>
-      {model.filter.status !== "pending" && !model.list.loading && shown > 0 ? <ServerPager model={model} shown={shown} /> : null}
+      {!localFilter && model.filter.status !== "pending" && !model.list.loading && shown > 0 ? <ServerPager model={model} shown={shown} /> : null}
     </section>
   );
 }

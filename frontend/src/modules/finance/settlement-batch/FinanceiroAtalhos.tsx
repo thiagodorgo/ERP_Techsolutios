@@ -1,4 +1,4 @@
-import { FilePlus2, Layers, Wallet } from "lucide-react";
+import { ChevronDown, FilePlus2, Layers, Wallet } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -42,11 +42,11 @@ function cashText(line: YardCashLine): string {
 
 export type FinanceShortcutLink = { readonly to: string; readonly label: string };
 
-/** Faixa abaixo do cabeçalho do Financeiro: as subtelas próprias, a baixa agrupada e a situação do caixa de cada pátio. */
-export function FinanceiroAtalhos({ board, onBatch, onNewPayable, onCash, links = [] }: { readonly board: FinanceCashBoard; readonly onBatch?: () => void; readonly onNewPayable?: () => void; readonly onCash: (yardId?: string) => void; readonly links?: readonly FinanceShortcutLink[] }) {
+/** Subtelas do Financeiro, baixa agrupada e situação do caixa dos pátios. */
+export function FinanceiroAtalhos({ board, onBatch, onNewPayable, onCash, links = [], inHeader = false }: { readonly board: FinanceCashBoard; readonly onBatch?: () => void; readonly onNewPayable?: () => void; readonly onCash: (yardId?: string) => void; readonly links?: readonly FinanceShortcutLink[]; readonly inHeader?: boolean }) {
   if (!onBatch && !onNewPayable && !board.enabled && links.length === 0) return null;
   const lines = [...board.lines].sort((a, b) => Number(b.current !== null) - Number(a.current !== null));
-  return (
+  const actions = (
     <div className="baixa-agrupada-atalhos" role="group" aria-label="Atalhos do Financeiro">
       {links.map((link) => (
         <Link key={link.to} className="financeiro-bc__block" to={link.to}>
@@ -82,5 +82,23 @@ export function FinanceiroAtalhos({ board, onBatch, onNewPayable, onCash, links 
         </>
       ) : null}
     </div>
+  );
+  if (!inHeader) return actions;
+  return (
+    <details className="financeiro-atalhos-menu" onKeyDown={(event) => {
+      if (event.key === "Escape" && event.currentTarget.open) {
+        event.currentTarget.open = false;
+        event.currentTarget.querySelector("summary")?.focus();
+      }
+    }}>
+      <summary className="pat-btn">Atalhos <ChevronDown size={15} aria-hidden="true" /></summary>
+      <div onClick={(event) => {
+        if (event.target instanceof Element && event.target.closest("a, button")) {
+          event.currentTarget.closest("details")?.removeAttribute("open");
+        }
+      }}>
+        {actions}
+      </div>
+    </details>
   );
 }

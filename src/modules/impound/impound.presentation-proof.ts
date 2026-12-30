@@ -36,7 +36,7 @@ export async function requireStoredPresentationProofTx(
     WHERE tenant_id = ${tenantId}::uuid AND id = ${proofId}::uuid
       AND ((entity_type = ${target.entityType} AND entity_id = ${target.entityId}::uuid)
         OR (entity_type = ${PRESENTATION_PROOF_ENTITY} AND entity_id = ${presentationId ?? null}::uuid))
-      AND status = 'stored' AND deleted_at IS NULL
+      AND status = 'stored' AND deleted_at IS NULL AND purge_requested_at IS NULL
     FOR SHARE
   `;
   if (!row) throw invalidProof();

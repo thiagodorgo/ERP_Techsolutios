@@ -455,6 +455,22 @@ test("T-B-05: contas loading, empty, error e sem acesso não permitem confirmar 
     await clear.unmount();
   });
 
+  await t.test("P-DIARIA: atraso com tarifa vigente não pede cadastro", async () => {
+    const dailyPending = { code: "DAILY_POSTING_PENDING", message: "As diárias atrasadas ainda serão lançadas." };
+    previews = [preview({ ...PREVIEW, dailyPending }), preview({ ...NOTHING, dailyPending: null })];
+    settles = [ok(settled())];
+    const view = await mountPanel();
+    await open(view.container);
+    assert.match(said(view.container), /As diárias atrasadas ainda serão lançadas/);
+    assert.doesNotMatch(said(view.container), /após o cadastro|depois do cadastro/);
+    await change(method(view.container, "pix"), "pix");
+    await change(dateField(view.container), PREVIEW.today);
+    await submitTimes(view.container);
+    assert.match(said(view.container), /Quitação registrada/);
+    assert.doesNotMatch(said(view.container), /Há diárias que ainda não foram lançadas/);
+    await view.unmount();
+  });
+
   await t.test("nada em aberto e pátio sem conta: explica e não deixa enviar", async () => {
     previews = [preview(NOTHING)];
     const nothing = await mountPanel();

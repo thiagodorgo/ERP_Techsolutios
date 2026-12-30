@@ -1,5 +1,7 @@
 // B-LEG-M11-06b — tipos da tela Perfis de acesso (catálogo fixo, só leitura).
 
+import type { RoleUsage } from "./users.types";
+
 export type ProfileKind = "principal" | "complement" | "standard" | "platform";
 
 export type EnrichedRole = {
@@ -7,18 +9,19 @@ export type EnrichedRole = {
   readonly label: string;
   readonly kind: ProfileKind;
   readonly permissions: readonly string[];
+  readonly userCount?: number;
+  readonly adjustedUserCount?: number;
 };
 
 export type ProfilesTab = "todos" | "principais" | "complementos" | "gerais";
 
-// Só os filtros que a tela cumpre com o dado que o servidor devolve. "Em uso", "sem ninguém", "com ajuste individual"
-// e "do sistema antigo sem par" dependem de leituras que ainda não existem (pendências do bloco).
-export type ProfileFilter = "todos" | "amplo";
+export type ProfileFilter = "todos" | "amplo" | "em-uso" | "sem-ninguem" | "ajustes" | "legado-sem-par";
 
 export type ProfilesView = "painel" | "matriz" | "comparar" | "antigo";
 
 export type ProfilesData = {
   readonly roles: readonly EnrichedRole[];
+  readonly usage?: RoleUsage;
   readonly source: "api" | "mock" | "fallback" | "forbidden";
   readonly forbidden?: boolean;
 };

@@ -6,6 +6,7 @@ import { env } from "../../config/env.js";
 import { isDurableStorageConfig } from "../../config/storage-durability.js";
 import { ChecklistError } from "../checklists/checklist.types.js";
 import { createChecklistStorageProviderByName, readChecklistStorageConfig } from "../checklists/storage/checklist-storage.factory.js";
+import { FIELD_EXPENSE_ORIGINS } from "./expense-management.types.js";
 import type {
   ChecklistStorageObjectBody,
   ChecklistStorageProvider,
@@ -588,6 +589,14 @@ export class ExpenseReceiptService {
       itemId: input.itemId,
     });
     if (!item) throw notFound();
+    if (FIELD_EXPENSE_ORIGINS.includes(report.origin) && report.employeeUserId !== actor.userId &&
+        (item.categoryKey === "fuel" || item.categoryKey === "maintenance")) {
+      const visible = await this.repository.listFuelExpenses({
+        tenantId: actor.tenantId, userId: actor.userId, fieldItemId: item.id,
+        fieldCategories: [item.categoryKey], limit: 1, offset: 0,
+      });
+      if (visible.total === 0) throw notFound();
+    }
     const receipt = await this.repository.findLatestStoredExpenseReceipt({ tenantId: actor.tenantId, itemId: item.id });
     if (!receipt) throw notFound();
     return { receipt };

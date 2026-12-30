@@ -226,6 +226,48 @@ if (!connectionString) {
       await client.$disconnect();
     }
   });
+  test("T04C-MODELO-DB guarda o modelo 2 sem alterar as execuções concluídas", async () => {
+    const { client, repo } = await bootstrap(connectionString);
+    const ctx = await seedTenant(client);
+    try {
+      const component = { componentKey: "estado", type: "single_choice" as const, label: "Estado original",
+        required: false, config: { options: ["S", "A"] }, validationRules: {}, visibilityRules: {} };
+      const draft = await repo.createTemplate({
+        tenantId: ctx.tenantId, actorUserId: ctx.userId, name: "Modelo de custódia",
+        type: "custom", schema: {}, components: [component],
+      });
+      const publication = await repo.publishTemplate(ctx.tenantId, draft.id, ctx.userId);
+      assert.ok(publication);
+      assert.equal(publication.version, 2);
+      const processId = randomUUID();
+      const runs = await Promise.all(["custody_yard", "custody_exit"].map((role) => client.checklistRun.create({
+        data: {
+          tenant_id: ctx.tenantId, template_id: draft.id, template_version: 2, role, status: "completed",
+          related_entity_type: "impound_process", related_entity_id: processId, completed_at: new Date(),
+        },
+      })));
+      assert.ok(runs.every(({ template_snapshot }) => template_snapshot === null));
+      const edit = await repo.updateTemplate({
+        tenantId: ctx.tenantId, actorUserId: ctx.userId, checklistId: draft.id, expectedUpdatedAt: publication.updatedAt,
+        components: [{ ...component, label: "Estado alterado", config: { options: ["S", "A", "N"] } }],
+      });
+      assert.equal(edit?.version, 3);
+      assert.equal(edit?.components[0]?.label, "Estado alterado");
+
+      for (const run of runs) {
+        const frozen = await repo.getTemplateForRun(ctx.tenantId, draft.id, { id: run.id, templateVersion: 2 });
+        assert.equal(frozen?.version, 2);
+        assert.equal(frozen?.components[0]?.label, "Estado original");
+        const stored = await client.checklistRun.findUniqueOrThrow({ where: { id: run.id } });
+        assert.deepEqual({ ...stored, template_snapshot: null }, run);
+        assert.ok(stored.template_snapshot);
+      }
+    } finally {
+      await teardown(client, ctx.tenantId);
+      await client.$disconnect();
+    }
+  });
+
 }
 
 // ── infra ────────────────────────────────────────────────────────────────────

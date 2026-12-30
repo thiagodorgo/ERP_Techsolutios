@@ -211,7 +211,7 @@ async function scenario(options: ScenarioOptions = {}): Promise<Ctx> {
   const impound = getMemoryImpoundRepositoryForTests();
   const profileId = randomUUID();
   const enteredAt = options.enteredAt ?? new Date(Date.now() - (options.days ?? 90) * MS_PER_DAY - (options.extraMs ?? 2 * HOUR));
-  const opened = await impound.openFromRemovalAtomic({
+  const opened = await impound.openFromRemovalAtomic({ ownerName: "Pessoa proprietária", vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata",
     tenantId,
     serviceOrderId: randomUUID(),
     profileId,
