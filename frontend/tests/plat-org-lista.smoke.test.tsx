@@ -345,3 +345,9 @@ test("LH4 primeira carga que falha é erro, não dado desatualizado", async () =
   assert.doesNotMatch(text(page.container), /Organização A|Dados desatualizados/);
   await page.unmount();
 });
+
+test("A lista não duplica a busca da barra lateral", async () => {
+  const page = await mount();
+  assert.equal(elements(page.container, (element) => element.localName === "input").length, 0);
+  await page.unmount();
+});

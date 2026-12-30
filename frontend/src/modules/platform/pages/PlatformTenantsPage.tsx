@@ -1,4 +1,4 @@
-import { Building2, CircleAlert, Plus, Search, Users } from "lucide-react";
+import { Building2, CircleAlert, Plus, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { useSearchParams } from "react-router-dom";
 
@@ -83,7 +83,6 @@ export type PlatformTenantsViewProps = {
   readonly expandedId?: string | null;
   readonly canCreate?: boolean;
   readonly onCreate?: () => void;
-  readonly onQueryChange?: (value: string) => void;
   readonly onGroupChange?: (value: string) => void;
   readonly onStatusFilterChange?: (value: OrganizationStatusFilter) => void;
   readonly onOrderChange?: (value: "usuarios" | null) => void;
@@ -105,7 +104,6 @@ export function PlatformTenantsView({
   expandedId = null,
   canCreate = false,
   onCreate = () => undefined,
-  onQueryChange = () => undefined,
   onGroupChange = () => undefined,
   onStatusFilterChange = () => undefined,
   onOrderChange = () => undefined,
@@ -170,7 +168,6 @@ export function PlatformTenantsView({
       <div className="platform-organizations__list-card">
         <div className="platform-organizations__list-head"><strong>{visible.length} de {rows.length} organizações</strong></div>
         <div className="platform-organizations__filters">
-          <label className="platform-organizations__search"><Search size={14} aria-hidden="true" /><span className="sr-only">Buscar organização ou grupo</span><input aria-label="Buscar organização ou grupo" value={query} onChange={(event) => onQueryChange(event.target.value)} placeholder="Buscar organização ou grupo…" /></label>
           <label><span className="sr-only">Grupo</span><select aria-label="Filtrar por grupo" value={groupId} onChange={(event) => onGroupChange(event.target.value)}><option value="">Todos os grupos</option>{groupOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}<option value="__sem">Sem grupo</option></select></label>
         </div>
         {statusFilter !== "all" ? <span className="pat-filtro-chip">Filtro: {statusFilter === "active" ? "Ativas" : statusFilter === "suspended" ? "Suspensas" : "Cadastro incompleto"}<button type="button" aria-label={`Tirar o filtro ${statusFilter === "active" ? "Ativas" : statusFilter === "suspended" ? "Suspensas" : "Cadastro incompleto"}`} onClick={() => onStatusFilterChange("all")}>×</button></span> : null}
@@ -220,7 +217,7 @@ export function PlatformTenantsPage() {
   const returnSearch = params.toString() ? `?${params.toString()}` : "";
 
   return <>
-    <PlatformTenantsView rows={organizations.rows} status={organizations.status} stale={organizations.stale} density={table.density} sectionRef={table.sectionRef} query={query} groupId={groupId} statusFilter={statusFilter} order={order} expandedId={expandedId} canCreate={has("platform:tenants:create")} onCreate={() => setCreateOpen(true)} onQueryChange={(value) => write("q", value)} onGroupChange={(value) => write("grupo", value)} onStatusFilterChange={(value) => write("situacao", value === "all" ? "" : value)} onOrderChange={(value) => write("ordem", value ?? "")} onExpandedIdChange={changeExpanded} onRetry={() => void organizations.refresh(false)} renderDetail={(row) => <OrganizationDetailPanel organization={row} returnSearch={returnSearch} permissions={actionPermissions} onRefreshList={() => void organizations.refresh(false)} />} />
+    <PlatformTenantsView rows={organizations.rows} status={organizations.status} stale={organizations.stale} density={table.density} sectionRef={table.sectionRef} query={query} groupId={groupId} statusFilter={statusFilter} order={order} expandedId={expandedId} canCreate={has("platform:tenants:create")} onCreate={() => setCreateOpen(true)} onGroupChange={(value) => write("grupo", value)} onStatusFilterChange={(value) => write("situacao", value === "all" ? "" : value)} onOrderChange={(value) => write("ordem", value ?? "")} onExpandedIdChange={changeExpanded} onRetry={() => void organizations.refresh(false)} renderDetail={(row) => <OrganizationDetailPanel organization={row} returnSearch={returnSearch} permissions={actionPermissions} onRefreshList={() => void organizations.refresh(false)} />} />
     {createOpen ? <NewOrganizationDialog onClose={() => setCreateOpen(false)} onCreated={() => void organizations.refresh(false)} permissions={actionPermissions} /> : null}
   </>;
 }
