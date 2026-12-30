@@ -73,3 +73,17 @@ test("T-20 · período fechado ou valor diverso recusa antes de lançar", async 
   await assert.rejects(recordPayoutCounterEntryInUnit(open.ctx, { ...binding, amountCents: 7359 }), { reason: "payout_counter_mismatch" });
   assert.deepEqual(open.entries, [original]);
 });
+
+test("T-20 · valida a contrapartida antes de autorizar o envio do estorno", async () => {
+  const { checkPayoutCounterEntryInUnit } = await import("../src/modules/financial-entries/financial-entry.service.js");
+  const closed = ledger(true);
+  await assert.rejects(checkPayoutCounterEntryInUnit(closed.ctx, binding), { reason: "period_closed" });
+  assert.deepEqual(closed.entries, [original]);
+  const open = ledger();
+  await assert.rejects(checkPayoutCounterEntryInUnit(open.ctx, { ...binding, accountId: "manager-account" }), {
+    reason: "payout_counter_mismatch",
+  });
+  await checkPayoutCounterEntryInUnit(open.ctx, binding);
+  assert.deepEqual(open.entries, [original]);
+  assert.equal(open.calls.includes("create"), false);
+});

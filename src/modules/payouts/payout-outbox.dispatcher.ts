@@ -48,6 +48,7 @@ export type PayoutDispatchResult =
 export interface PayoutDispatchStore {
   claim(tenantId: string, targets: readonly string[], now: Date): Promise<PayoutDispatchLease | undefined>;
   readCommand(lease: PayoutDispatchLease): Promise<PayoutDispatchCommand | undefined>;
+  checkRefundCounters(lease: PayoutDispatchLease, command: Extract<PayoutDispatchCommand, { kind: "refund" }>): Promise<void>;
   finish(lease: PayoutDispatchLease, command: PayoutDispatchCommand | undefined, result: PayoutDispatchResult, now: Date): Promise<boolean>;
 }
 
@@ -166,6 +167,11 @@ export class PayoutOutboxDispatcher {
         !funding.parts.some((part) => part.role === debit.role && part.recipientRef === debit.recipientRef &&
           part.providerRef === ref && part.status === "CREDITED")))) {
       return { status: "FAILED", reason: "recipient_debit_unconfirmed" };
+    }
+    try {
+      await this.deps.store.checkRefundCounters(lease, command);
+    } catch {
+      return { status: "PENDING", reason: "refund_counter_not_ready" };
     }
     const result = await port.refundSplit({ tenantId: lease.tenantId, chargeId: command.chargeRef, refundCents, idempotencyKey });
     return verifiedRecovery(command.debits, result);

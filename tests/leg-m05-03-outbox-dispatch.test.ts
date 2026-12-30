@@ -48,6 +48,7 @@ function fixture(command: PayoutDispatchCommand, enabled?: boolean) {
       open = false;
       return command;
     },
+    async checkRefundCounters() {},
     async finish(current, input, result) {
       assert.equal(open, false);
       assert.equal(current, lease);
@@ -76,7 +77,7 @@ function fixture(command: PayoutDispatchCommand, enabled?: boolean) {
       return port;
     },
   });
-  return { port, results, dispatcher, resolved: () => resolved };
+  return { port, store, results, dispatcher, resolved: () => resolved };
 }
 
 test("A-08 · a fila fica desligada por padrão, sem resolver o provedor", async () => {
@@ -189,4 +190,15 @@ test("T-11-R2 · 429 mantém a dívida pendente até a janela informada pelo pro
   assert.deepEqual(results[0], {
     status: "PENDING", reason: "provider_rate_limited", operationFingerprint: undefined, retryAt: new Date(start.getTime() + 93_000),
   });
+});
+
+test("T-20 · competência fechada impede a chamada de estorno ao provedor", async () => {
+  const { dispatcher, port, store, results } = fixture(refund, true);
+  let sends = 0;
+  port.getSplitStatus = async (id) => ({ chargeId: id, status: "paid", parts: [funding, credit] });
+  store.checkRefundCounters = async () => { throw new Error("period_closed"); };
+  port.refundSplit = async () => { sends++; return recovered; };
+  assert.equal(await dispatcher.dispatchOne("org"), "PENDING");
+  assert.equal(sends, 0);
+  assert.equal(results[0]?.status === "PENDING" && results[0].reason, "refund_counter_not_ready");
 });

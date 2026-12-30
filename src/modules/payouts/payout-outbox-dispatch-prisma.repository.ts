@@ -10,7 +10,7 @@ import type {
   PayoutDebit, PayoutDispatchDeps, PayoutDispatchCommand, PayoutDispatchLease, PayoutDispatchResult, PayoutDispatchStore,
 } from "./payout-outbox.dispatcher.js";
 
-import { recordPayoutRefundCounters, type ResolvePayoutCounterEntries } from "./payout-refund-counters.js";
+import { checkPayoutRefundCounters, recordPayoutRefundCounters, type ResolvePayoutCounterEntries } from "./payout-refund-counters.js";
 
 const leaseLostAfterCounters = Symbol("payout_dispatch_lease_lost_after_counters");
 
@@ -140,6 +140,13 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
         counterEntries: { occurredAt: payment.occurred_at, bindings: [...bindings].sort((a, b) => a.entryId.localeCompare(b.entryId)) },
       } as const;
     });
+  }
+
+  async checkRefundCounters(lease: PayoutDispatchLease, command: Extract<PayoutDispatchCommand, { kind: "refund" }>) {
+    const counters = command.counterEntries;
+    if (!counters) throw new Error("payout_counter_binding_missing");
+    await withTenantRls(this.client, lease.tenantId, (tx) =>
+      checkPayoutRefundCounters(tx, lease.tenantId, counters.occurredAt, counters.bindings));
   }
 
   finish(lease: PayoutDispatchLease, command: PayoutDispatchCommand | undefined, result: PayoutDispatchResult, now: Date) {

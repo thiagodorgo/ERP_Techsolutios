@@ -1473,10 +1473,10 @@ export type PayoutCounterEntryInput = {
 };
 
 /** The binding identifies the actual posted entry and its account in the same financial unit. */
-export async function recordPayoutCounterEntryInUnit(
+export async function checkPayoutCounterEntryInUnit(
   ctx: FinancialUowContext,
   input: PayoutCounterEntryInput,
-): Promise<FinancialEntry> {
+) {
   const competencia = deriveCompetencia(input.occurredAt);
   await ctx.assertPeriodOpenShared(competencia, periodClosedError);
   const original = await ctx.entries.findByIdForUpdate(input.tenantId, input.entryId);
@@ -1489,6 +1489,15 @@ export async function recordPayoutCounterEntryInUnit(
       "O contra-lançamento precisa corresponder ao lançamento avulso original do repasse.");
   }
   const previous = await ctx.entries.findActiveReversalOf(input.tenantId, input.entryId);
+  if (!previous) assertEntryMutable(original);
+  return { competencia, previous };
+}
+
+export async function recordPayoutCounterEntryInUnit(
+  ctx: FinancialUowContext,
+  input: PayoutCounterEntryInput,
+): Promise<FinancialEntry> {
+  const { competencia, previous } = await checkPayoutCounterEntryInUnit(ctx, input);
   if (previous) return previous;
   const { counter } = await reverseEntryInUnit(ctx, { ...input, competencia, withoutCashSession: true });
   return counter;
