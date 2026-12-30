@@ -50,7 +50,11 @@ async function montar(qual: Qual, cenario: { profissional?: null; responder?: ()
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = String(input);
     pedidos.push(url);
-    if (url.startsWith("/api/v1/operator-profiles")) return json({ items: profissionais, pagination: { limit: 200, offset: 0, total: 1 } });
+    if (url.startsWith("/api/v1/operator-profiles")) {
+      const limit = Number(new URL(url, "http://localhost").searchParams.get("limit"));
+      if (limit < 1 || limit > 100) return json({ error: { message: "Limite inválido." } }, 400);
+      return json({ items: profissionais, pagination: { limit, offset: 0, total: 1 } });
+    }
     if (url.startsWith(ROTA[qual])) {
       const resposta = estado.responder();
       if (resposta.espera) await resposta.espera;
@@ -133,6 +137,18 @@ async function montar(qual: Qual, cenario: { profissional?: null; responder?: ()
   };
   return { all, byClass, botao, rows, card, cardValue, bar, state, clicar, tecla, limpar, atualizarEmSegundoPlano, html: () => serialize(container), texto: () => container.textContent, fechar, pedidos, estado };
 }
+
+test("P-TELEMETRIA-LIMITE-200: o seletor pede profissionais com limite aceito pelo servidor", async () => {
+  const tela = await montar("quilometragem", { profissional: null });
+  try {
+    const pedido = tela.pedidos.find((url) => url.startsWith("/api/v1/operator-profiles"));
+    assert.ok(pedido);
+    assert.equal(new URL(pedido, "http://localhost").searchParams.get("limit"), "100");
+    assert.match(tela.texto(), new RegExp(ANA));
+  } finally {
+    await tela.fechar();
+  }
+});
 
 const TOTAL = { quilometragem: 4, dispositivos: 4, rastreamento: 4 } as const;
 const VALORES = (tela: Awaited<ReturnType<typeof montar>>) => tela.byClass("pat-kpi__value").map((el) => el.textContent);

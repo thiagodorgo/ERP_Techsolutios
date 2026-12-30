@@ -34,7 +34,7 @@ export function ProfessionalPicker({ value, onChange }: { value: string; onChang
     let active = true;
     if (!activeContext) return undefined;
     setLoading(!isMockMode());
-    void listOperatorProfilesFromApi(context, { isActive: "active", limit: 200 }).then((result) => {
+    void listOperatorProfilesFromApi(context, { isActive: "active", limit: 100 }).then((result) => {
       if (!active) return;
       setOptions(
         result.items.map((item) => ({ id: item.id, name: getOperatorProfileDisplayName(item) })).filter((option) => option.name !== "—"),
