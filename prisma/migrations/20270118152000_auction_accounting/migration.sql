@@ -4,7 +4,7 @@ BEGIN;
 SET LOCAL lock_timeout='5s';
 ALTER TABLE process_charges ADD COLUMN paid_amount NUMERIC(12,2) NOT NULL DEFAULT 0;
 ALTER TABLE process_charges ADD CONSTRAINT process_charges_paid_amount_bounds
-  CHECK (paid_amount >= 0 AND paid_amount <= GREATEST(total_amount,0));
+  CHECK (paid_amount >= 0 AND paid_amount <= 9999999999.99);
 CREATE TABLE auction_accounting_receipts (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(), tenant_id UUID NOT NULL, process_id UUID NOT NULL,
   sale_id UUID NOT NULL, client_action_id UUID NOT NULL, statement_reference TEXT NOT NULL,
@@ -25,14 +25,15 @@ CREATE TABLE auction_accounting_receipts (
   CONSTRAINT auction_accounting_reference_chk CHECK (length(trim(statement_reference)) BETWEEN 1 AND 120 AND statement_reference=upper(trim(statement_reference))),
   CONSTRAINT auction_accounting_amounts_chk CHECK (received_cents > 0 AND received_cents <= 999999999999
     AND debt_before_cents <= 9007199254740991 AND debt_before_cents >= received_cents AND remaining_debt_cents=debt_before_cents-received_cents),
-  CONSTRAINT auction_accounting_snapshot_chk CHECK (snapshot ?& ARRAY['id','tenantId','processId','saleId','receivedCents','debtBeforeCents','remainingDebtCents','allocations','fingerprint','clientActionId','statementReference','accountId','titleId','entryId','actorId','currency']
+  CONSTRAINT auction_accounting_snapshot_chk CHECK (COALESCE((snapshot ?& ARRAY['id','tenantId','processId','saleId','receivedCents','debtBeforeCents','remainingDebtCents','allocations','fingerprint','clientActionId','statementReference','accountId','titleId','entryId','actorId','currency','receivedAt','recordedAt']
     AND snapshot->>'id'=id::text AND snapshot->>'tenantId'=tenant_id::text AND snapshot->>'processId'=process_id::text
     AND snapshot->>'clientActionId'=client_action_id::text AND snapshot->>'statementReference'=statement_reference
     AND snapshot->>'accountId'=account_id::text AND snapshot->>'titleId'=title_id::text AND snapshot->>'entryId'=entry_id::text AND snapshot->>'actorId'=recorded_by::text
+    AND (snapshot->>'recordedAt')::timestamptz=recorded_at AND (snapshot->>'receivedAt')::timestamptz IS NOT NULL
     AND snapshot->>'saleId'=sale_id::text AND (snapshot->>'receivedCents')::numeric=received_cents
     AND (snapshot->>'debtBeforeCents')::numeric=debt_before_cents AND (snapshot->>'remainingDebtCents')::numeric=remaining_debt_cents
     AND snapshot->>'fingerprint' ~ '^[0-9a-f]{64}$' AND jsonb_typeof(snapshot->'allocations')='array'
-    AND jsonb_array_length(snapshot->'allocations') BETWEEN 1 AND 10000)
+    AND jsonb_array_length(snapshot->'allocations') BETWEEN 1 AND 10000),false))
 );
 CREATE INDEX auction_accounting_process_idx ON auction_accounting_receipts(tenant_id,process_id,recorded_at);
 ALTER TABLE auction_accounting_receipts ENABLE ROW LEVEL SECURITY;
@@ -56,7 +57,7 @@ BEGIN
     END IF;
     IF NOT EXISTS (SELECT 1 FROM financial_entries e JOIN financial_titles f ON f.tenant_id=e.tenant_id AND f.id=e.title_id
       WHERE e.tenant_id=NEW.tenant_id AND e.id=NEW.entry_id AND e.account_id=NEW.account_id AND e.title_id=NEW.title_id
-        AND e.currency=NEW.snapshot->>'currency' AND f.currency=e.currency AND e.direction='in' AND e.amount*100=NEW.received_cents AND e.deleted_at IS NULL AND e.reversal_of IS NULL
+        AND e.occurred_at=(NEW.snapshot->>'receivedAt')::timestamptz AND e.currency=NEW.snapshot->>'currency' AND f.currency=e.currency AND e.direction='in' AND e.amount*100=NEW.received_cents AND e.deleted_at IS NULL AND e.reversal_of IS NULL
         AND f.source_type='auction_accounting' AND f.source_id::text=NEW.id::text AND f.amount*100=NEW.received_cents
         AND f.paid_amount*100=NEW.received_cents AND f.status='paid') THEN
       RAISE EXCEPTION 'auction accounting money does not match receipt' USING ERRCODE='check_violation';
@@ -82,6 +83,16 @@ BEGIN
   IF TG_OP='INSERT' THEN
     IF NEW.paid_amount=0 AND NEW.adjustment_of_charge_id IS NULL THEN RETURN NEW; END IF;
   ELSIF TG_OP='UPDATE' THEN
+    IF (NEW.currency,NEW.kind,NEW.client_action_id,NEW.adjustment_of_charge_id) IS DISTINCT FROM
+       (OLD.currency,OLD.kind,OLD.client_action_id,OLD.adjustment_of_charge_id)
+       AND (NEW.paid_amount>0 OR OLD.paid_amount>0) THEN
+      RAISE EXCEPTION 'funded charge terms are immutable' USING ERRCODE='restrict_violation';
+    END IF;
+    IF NEW.adjustment_of_charge_id IS DISTINCT FROM OLD.adjustment_of_charge_id AND EXISTS (
+      SELECT 1 FROM process_charges p WHERE p.tenant_id=OLD.tenant_id AND p.process_id=OLD.process_id
+        AND p.id=OLD.adjustment_of_charge_id AND p.paid_amount>0) THEN
+      RAISE EXCEPTION 'funded adjustment binding is immutable' USING ERRCODE='restrict_violation';
+    END IF;
     IF (NEW.tenant_id,NEW.process_id,NEW.id) IS DISTINCT FROM (OLD.tenant_id,OLD.process_id,OLD.id)
       AND (NEW.paid_amount>0 OR OLD.paid_amount>0) THEN
       RAISE EXCEPTION 'funded charge identity is immutable' USING ERRCODE='restrict_violation';

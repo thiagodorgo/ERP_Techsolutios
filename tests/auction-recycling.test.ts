@@ -477,3 +477,17 @@ test("recusa final da reciclagem restaura diarias e congelamento legado", async 
   assert.equal(JSON.stringify(await impound.findProcessById(tenantId, ctx.processId)), beforeProcess);
   assert.equal(JSON.stringify(await impound.listEvents(tenantId, ctx.processId)), beforeEvents);
 });
+
+test("entrada corrigida depois da leitura inicial e conferida antes de lancar diarias", async () => {
+  const tenantId=await reset(),ctx=await makeActiveCustodyProcess(tenantId),repo=getMemoryAuctionRepositoryForTests(),impound=getMemoryImpoundRepositoryForTests();
+  const original=repo.reclassifyUnrecoverableAtomic,charges=getMemoryChargeRepositoryForTests();
+  const book=JSON.stringify(await charges.listCharges({tenantId,processId:ctx.processId}));
+  const events=JSON.stringify(await impound.listEvents(tenantId,ctx.processId)),correctedEntry=new Date(Date.now()-MS_PER_DAY);
+  repo.reclassifyUnrecoverableAtomic=async function(input){const process=(await impound.findProcessById(tenantId,ctx.processId))!;impound.seedProcessForTests({...process,enteredAt:correctedEntry});return original.call(this,input);};
+  try {await assert.rejects(createMemoryAuctionService().reclassifyUnrecoverable(actor(tenantId),ctx.processId,{legal_basis:"OVER_ONE_YEAR",classification:"UNRECOVERABLE",reason:"Laudo de teste"}),{reason:"recycling_term_not_reached"});}
+  finally{repo.reclassifyUnrecoverableAtomic=original;}
+  assert.equal(JSON.stringify(await charges.listCharges({tenantId,processId:ctx.processId})),book);
+  assert.equal(JSON.stringify(await impound.listEvents(tenantId,ctx.processId)),events);
+  assert.equal((await impound.findProcessById(tenantId,ctx.processId))?.enteredAt?.getTime(),correctedEntry.getTime());
+  assert.equal((await impound.findProcessById(tenantId,ctx.processId))?.status,"ACTIVE_CUSTODY");
+});

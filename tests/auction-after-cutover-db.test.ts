@@ -34,7 +34,7 @@ if (!process.env.DATABASE_URL) {
       const user = await db.user.create({ data: { tenant_id: tenant.id, name: "Atendente de teste", email: `auction-${mark}@example.invalid`, status: "active" } });
       const role = await db.role.create({ data: { tenant_id: tenant.id, key: "manager", name: "Gestão de teste", scope: "tenant" } });
       roleIds.push(role.id);
-      for (const key of ["impound:read", "impound:notify", "impound:transition", "auction:record_result"]) {
+      for (const key of ["impound:read", "impound:notify", "impound:transition", "auction:record_result", "auction:pickup", "auction:send_lot"]) {
         const permission = await ensurePermission(db, key);
         await db.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
       }
@@ -45,7 +45,8 @@ if (!process.env.DATABASE_URL) {
       const profile = await db.jurisdictionProfile.create({ data: { tenant_id: tenant.id, name: "Perfil de teste", scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", required_photo_sets: [] } });
       const enteredAt = new Date(Date.now() - 90 * 86_400_000), sentAt = new Date(enteredAt.getTime() + 86_400_000), returnedAt = new Date(sentAt.getTime() + 86_400_000);
       const process = await db.impoundProcess.create({ data: { tenant_id: tenant.id, profile_id: profile.id, yard_id: yard.id, origin_authority: "Autoridade municipal", vehicle_unidentified: false, vehicle_plate: "ABC1D23", status: "AUCTION_CLOSED", entered_at: enteredAt, frozen_at: new Date(), custody_seq_head: 0 } });
-      const sale = await db.auctionAttempt.create({ data: { tenant_id: tenant.id, process_id: process.id, round_number: 1, outcome: "SOLD", winner_ref: "Arrematante de teste", sold_amount: "5000.00", recorded_by: user.id } });
+      const seller = await db.user.create({ data: { tenant_id: tenant.id, name: "Conferente da venda", email: `seller-${mark}@example.invalid`, status: "active" } });
+      const sale = await db.auctionAttempt.create({ data: { tenant_id: tenant.id, process_id: process.id, round_number: 1, outcome: "SOLD", winner_ref: "Arrematante de teste", sold_amount: "5000.00", recorded_by: seller.id } });
       const firstParty = await db.party.create({ data: { tenant_id: tenant.id, kind: "PERSON", display_name: "Arrematante A", document_type: "CPF", document_key: "00000000191", is_active: true } });
       const secondParty = await db.party.create({ data: { tenant_id: tenant.id, kind: "PERSON", display_name: "Arrematante B", document_type: "CPF", document_key: "00000000272", is_active: true } });
       const notice = await db.processNotification.create({ data: { tenant_id: tenant.id, process_id: process.id, kind: "OWNER_INITIAL", status: "ISSUED", channel: "POSTAL", due_at: sentAt, issued_at: sentAt } });
@@ -58,6 +59,11 @@ if (!process.env.DATABASE_URL) {
         const reply = await fetch(`${base}${path}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "x-screen-path": "/patios/leiloes" }, body: JSON.stringify(body) });
         return { status: reply.status, body: await reply.json() as { data?: { id: string; previousId?: string | null; interrupted?: boolean; rows?: { status: string; reason: string | null }[] }; error?: { reason?: string } } };
       };
+      const missingWinner = await post(`/impound-processes/${process.id}/auction/pickup-authorization`, { winner_party_id: firstParty.id, collector_party_id: firstParty.id });
+      assert.equal(missingWinner.status, 409, JSON.stringify(missingWinner.body));
+      assert.equal(missingWinner.body.error?.reason, "sale_winner_party_missing");
+      assert.equal(await db.auctionPickupAuthorization.count({where:{tenant_id:tenant.id,process_id:process.id}}),0);
+      assert.equal(await db.processPartyRole.count({where:{tenant_id:tenant.id,process_id:process.id}}),0);
       const winnerPath = `/impound-processes/${process.id}/auction/winner`;
       const first = await post(winnerPath, { winner_party_id: firstParty.id, reason: "Conferencia do retorno" });
       assert.equal(first.status, 201, JSON.stringify(first.body));
@@ -92,6 +98,22 @@ if (!process.env.DATABASE_URL) {
       assert.equal(facts.ownerNotified, true);
       assert.equal(facts.ownerArAt?.toISOString(), returnedAt.toISOString());
       assert.equal(assertRecyclingTerm(facts, { legalBasis: "UNRECOVERABLE", authorityReference: "Ato de destinação de teste" }, new Date()), "UNRECOVERABLE");
+      const { PrismaLotNoticeTx } = await import("../src/modules/auction/auction-lot-notice.prisma.js");
+      const event = await db.auctionEvent.create({data:{tenant_id:tenant.id,branch_id:branchId,name:"Leilao de teste",auction_on:new Date(),status:"PUBLISHED",created_by:user.id,updated_by:user.id,client_action_id:randomUUID()}});
+      const auctioneer = await db.officialAuctioneer.create({data:{tenant_id:tenant.id,name:"Destinatario de teste",created_by:user.id,updated_by:user.id}});
+      const dispatchNotice = await db.auctionLotDispatch.create({data:{tenant_id:tenant.id,branch_id:branchId,event_id:event.id,auctioneer_id:auctioneer.id,recipient_email:"fixture@example.invalid",status:"CONFIRMED",created_by:user.id,updated_by:user.id}});
+      const oldNotice = await db.auctionLotDispatchOutbox.create({data:{tenant_id:tenant.id,dispatch_id:dispatchNotice.id,idempotency_key:`${dispatchNotice.id}:withdrawal`,event_type:"auction.lot_dispatch.manual_withdrawal_notice_requested",status:"FAILED",created_at:new Date(Date.now()-25*3600000),payload:{title:"Veiculo retirado",message:"Retire o veiculo do leilao."}}});
+      const retryInput={client_action_id:randomUUID(),reason:"Conferido com o destinatario",repeat_acknowledged:true};
+      const retryPath=`/auction-events/${event.id}/lot-notices/${oldNotice.id}/retry`;
+      const auditsBefore=await db.auditLog.count({where:{tenant_id:tenant.id}}), insertNotice=PrismaLotNoticeTx.prototype.insert;
+      PrismaLotNoticeTx.prototype.insert=async function(row,actorId,reason){await insertNotice.call(this,row,actorId,reason);if(row.dispatchId===dispatchNotice.id)throw Object.assign(new Error("falha sintetica depois da tentativa e auditoria"),{code:"ECONNRESET"});};
+      try{assert.equal((await post(retryPath,retryInput)).status,500);}finally{PrismaLotNoticeTx.prototype.insert=insertNotice;}
+      assert.equal(await db.auctionLotDispatchOutbox.count({where:{tenant_id:tenant.id,dispatch_id:dispatchNotice.id}}),1);
+      assert.equal(await db.auditLog.count({where:{tenant_id:tenant.id}}),auditsBefore);
+      assert.equal((await post(retryPath,retryInput)).status,201);
+      assert.equal((await post(retryPath,retryInput)).status,200);
+      assert.equal(await db.auctionLotDispatchOutbox.count({where:{tenant_id:tenant.id,dispatch_id:dispatchNotice.id}}),2);
+      assert.equal((await db.auctionLotDispatchOutbox.findFirstOrThrow({where:{tenant_id:tenant.id,id:oldNotice.id}})).status,"FAILED");
       const indexes = await db.$queryRaw<Array<{ indexname: string; indexdef: string }>>`SELECT indexname,indexdef FROM pg_indexes WHERE schemaname='public' AND indexname IN ('auction_winner_versions_root_key','auction_winner_versions_successor_key') ORDER BY indexname`;
       assert.deepEqual(indexes.map((row) => ({ ...row, indexdef: row.indexdef.replace(/\s+/g, " ").trim() })), [
         { indexname: "auction_winner_versions_root_key", indexdef: "CREATE UNIQUE INDEX auction_winner_versions_root_key ON public.auction_sale_winner_versions USING btree (tenant_id, sale_id) WHERE (previous_id IS NULL)" },

@@ -1,3 +1,4 @@
+import { AuctionPaymentBatchAction } from "../components/AuctionPaymentBatchAction";
 import { ArrowLeft, CheckCheck, CircleDollarSign, Clock, Gavel, PackageX, Undo2, UserCheck, X } from "lucide-react";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -113,6 +114,7 @@ export function RetornoLeilaoPage({ eventId }: { readonly eventId: string }) {
           })}
         </div>
       ) : null}
+      {data && data.held && !data.event.cancelled ? <AuctionPaymentBatchAction key={`${context.tenantId}:${context.branchId}:${eventId}:${page}:${situation}`} context={context} eventId={eventId} items={data.items} onChanged={() => refresh(true)} /> : null}
       <div className="pat-table" data-retorno-leilao={status}>
         <Corpo status={status} data={data} situation={situation} openId={openId} onOpen={setOpenId} onGo={go} onAction={start} onRetry={() => void refresh()} />
       </div>

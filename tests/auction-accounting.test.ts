@@ -76,6 +76,15 @@ test("L17: repasse parcial entra no financeiro, abate a dívida e preserva a dif
     assert.equal(title?.status, "paid");
     assert.equal(title?.amount, 333.33);
     assert.deepEqual((await call(body)).body.data, first.body.data);
+    const upperReplay=await call({...body,client_action_id:body.client_action_id.toUpperCase()});
+    assert.equal(upperReplay.status,200);assert.deepEqual(upperReplay.body.data,first.body.data);
+    const { getMemoryFinancialPeriodCloseRepositoryForTests } = await import("../src/modules/financial-titles/financial-title.service.js");
+    const { deriveCompetencia } = await import("../src/config/business-time.js");
+    const periods = getMemoryFinancialPeriodCloseRepositoryForTests(), month = deriveCompetencia(new Date());
+    periods.setPeriodStatus(tenantId, month, "closed");
+    try { const replay = await call(body); assert.equal(replay.status, 200); assert.deepEqual(replay.body.data, first.body.data); }
+    finally { periods.setPeriodStatus(tenantId, month, "reopened"); }
+
     assert.equal((await call({ ...body, client_action_id: randomUUID() })).status, 409);
     assert.equal((await entries()).items.length, 1);
     assert.equal((await call({ ...body, received_cents: 33334 })).status, 409);
@@ -86,6 +95,11 @@ test("L17: repasse parcial entra no financeiro, abate a dívida e preserva a dif
     const store = getMemoryAuctionAccountingStoreForTests(), originalInsert = store.insert;
     const beforeEvents = (await impound.listEvents(tenantId, processId)).length;
     const remaining = { ...body, client_action_id: randomUUID(), statement_reference: "PRESTACAO-TESTE-2", received_cents: 66667 };
+    store.insert = async function (input) { await originalInsert.call(this, input); throw Object.assign(new Error("colisao sintetica na chave"), { code: "P2002" }); };
+    try { assert.equal((await call(remaining)).status, 409); }
+    finally { store.insert = originalInsert; }
+    assert.equal(publicDueCents(await book()), 66667);
+    assert.equal((await entries()).items.length, 1);
     store.insert = async function (input) { await originalInsert.call(this, input); throw Object.assign(new Error("falha sintética depois de registrar a prestação"), { code: "ECONNRESET" }); };
     let failed: Awaited<ReturnType<typeof call>>;
     try { failed = await call(remaining); } finally { store.insert = originalInsert; }

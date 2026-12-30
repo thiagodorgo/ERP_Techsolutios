@@ -1477,6 +1477,25 @@
     }
   },
   "internos": {
+    "auctionLotNoticeRetry": {
+      "classe": "INTERNO",
+      "exige": [
+        "client_action_id",
+        "reason",
+        "repeat_acknowledged"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auction-lot-notice.service.ts",
+        "funcao": "retry"
+      },
+      "tela": "frontend/src/modules/patios/auction/components/AuctionLotNotices.tsx",
+      "teste": "tests/auction-lot-notices.test.ts",
+      "rotas": [
+        "POST /api/v1/auction-events/:eventId/lot-notices/:noticeId/retry"
+      ],
+      "falta": null,
+      "motivo": "Nova tentativa conserva o aviso anterior; motivo e confirmacao explicita obrigatorios. Nao envia diretamente nem altera concessoes."
+    },
     "auctionAccountingReceipt": {
       "classe": "INTERNO",
       "exige": [

@@ -1,3 +1,4 @@
+import { createDefaultAuctionLotNoticeService } from "./auction-lot-notice.service.js";
 import { createDefaultAuctionAccountingService } from "./auction-accounting.service.js";
 import type { ChargeActorContext } from "../charging/charge.types.js";
 import { Router, type NextFunction, type Request, type Response } from "express";
@@ -195,6 +196,16 @@ export function createAuctionRouter(
     handleAsyncRoute(async (request, response) => {
       const data = await (await resolveService()).confirmPayments(requireTenantContext(request), readRouteParam(request.params.eventId), request.body ?? {});
       sendResult(response, { body: data });
+    }));
+  router.get("/auction-events/:eventId/lot-notices", eventScreen, eventRead,
+    handleAsyncRoute(async (request, response) => {
+      const data = await (await createDefaultAuctionLotNoticeService()).list(requireTenantContext(request), readRouteParam(request.params.eventId), request.query.page ?? 1);
+      response.setHeader("Cache-Control", "private, no-store"); sendResult(response, { body: data });
+    }));
+  router.post("/auction-events/:eventId/lot-notices/:noticeId/retry", eventScreen, eventRead, sendLot,
+    handleAsyncRoute(async (request, response) => {
+      const result = await (await createDefaultAuctionLotNoticeService()).retry(requireTenantContext(request), readRouteParam(request.params.eventId), readRouteParam(request.params.noticeId), request.body ?? {});
+      sendResult(response, { status: result.created ? 201 : 200, body: { id: result.id } });
     }));
   // B-LEG-M06-07 — retorno do leilão. Ler: tela + impound:read. Lançar, conferir e devolver: tela + record_return + transition.
   const recordReturn = requirePermission(AUCTION_PERMISSIONS.recordReturn);

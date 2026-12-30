@@ -569,7 +569,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
       metadata: { legalBasis, authorityReference: typeof input.legalAct.authorityReference === "string" ? input.legalAct.authorityReference.trim() : null, reason: input.legalAct.reason ?? null, occurredAt: input.occurredAt.toISOString() },
     } });
     await this.client.impoundProcess.update({
-      where: { id: input.processId },
+      where: { tenant_id_id: { tenant_id: input.tenantId, id: input.processId } },
       data: { status: "DIRECT_RECYCLING", frozen_at: unrecoverableFrozenAt },
     });
     await this.appendEventTx(input.tenantId, input.processId, locked, {

@@ -1,4 +1,7 @@
 {
+  "POST /api/v1/auction-events/:eventId/payments/confirm": "{patios}",
+  "GET /api/v1/auction-events/:eventId/lot-notices": "{patios}",
+  "POST /api/v1/auction-events/:eventId/lot-notices/:noticeId/retry": "{patios}",
  "GET /api/v1/auction-receipt-imports": "{patios}",
  "GET /api/v1/auction-receipt-imports/:importId": "{patios}",
  "POST /api/v1/auction-receipt-imports": "{patios}",

@@ -979,14 +979,14 @@ export class AuctionService {
 
   async confirmPayments(actor: AuctionActorContext, eventId: string, body: RawRecord) {
     assertPickupPermissions(actor, ["impound:read", "auction:record_result", "impound:transition"]);
-    const id = parseRequiredUuid(eventId, "eventId");
+    const id = parseRequiredUuid(eventId, "eventId").toLowerCase();
     const event = await this.requireEventInScope(actor, id);
-    if (event.status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "O leilao foi cancelado.");
+    if (event.status === "CANCELLED") throw new AuctionError(409, "AUCTION_CONFLICT", "event_cancelled", "O leilão foi cancelado.");
     if (body.payment_confirmed !== true || Object.keys(body).some(key => !["process_ids", "payment_confirmed"].includes(key)) || !Array.isArray(body.process_ids) || body.process_ids.length === 0 || body.process_ids.length > 100) {
-      throw new AuctionError(422, "AUCTION_INVALID", "payment_batch_invalid", "Confirme o recebimento e selecione de 1 a 100 veiculos.");
+      throw new AuctionError(422, "AUCTION_INVALID", "payment_batch_invalid", "Confirme o recebimento e selecione de 1 a 100 veículos.");
     }
-    const processIds = body.process_ids.map(value => parseRequiredUuid(value, "process_id"));
-    if (new Set(processIds).size !== processIds.length) throw new AuctionError(422, "AUCTION_INVALID", "payment_batch_invalid", "Selecione cada veiculo uma unica vez.");
+    const processIds = body.process_ids.map(value => parseRequiredUuid(value, "process_id").toLowerCase());
+    if (new Set(processIds).size !== processIds.length) throw new AuctionError(422, "AUCTION_INVALID", "payment_batch_invalid", "Selecione cada veículo uma única vez.");
     const rows: { processId: string; status: "APPLIED" | "REPLAYED" | "WAITING"; reason?: string }[] = [];
     let interrupted = false;
     for (const processId of processIds) {

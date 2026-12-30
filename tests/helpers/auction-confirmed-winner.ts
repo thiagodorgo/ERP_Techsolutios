@@ -18,7 +18,7 @@ export async function seedDbConfirmedWinner(tx: Prisma.TransactionClient, tenant
   const process = await tx.impoundProcess.findFirst({ where: { tenant_id: tenantId, id: processId }, select: { status: true } });
   if (!process || !["AUCTIONED", "AUCTION_CLOSED"].includes(process.status)) return;
   const rows = await tx.auctionAttempt.findMany({ where: { tenant_id: tenantId, process_id: processId } });
-  const sale = findActiveSale(rows.map(a => ({ id: a.id, roundNumber: a.round_number, outcome: a.outcome, defaultedSaleRound: a.defaulted_sale_round ?? undefined })) as Parameters<typeof findActiveSale>[0]);
+  const sale = findActiveSale(rows.map(a => ({ id: a.id, tenantId, processId, roundNumber: a.round_number, outcome: a.outcome as import("../../src/modules/auction/auction.types.js").AuctionOutcome, defaultedSaleRound: a.defaulted_sale_round ?? undefined, createdAt: a.created_at, updatedAt: a.updated_at })));
   if (!sale) return;
   const recorder = await tx.user.create({ data: { tenant_id: tenantId, name: "Conferente da fixture", email: `winner-${randomUUID()}@example.invalid`, status: "active" } });
   await writeWinnerVersionTx(tx, { tenantId, processId, partyId, actorId: recorder.id, occurredAt: new Date(), reason: "Conferencia inicial da fixture", scope: scopeFromPersistedRows([{ scope_type: "ORGANIZATION" }]) }, sale.id);

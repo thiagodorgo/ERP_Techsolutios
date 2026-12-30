@@ -56,6 +56,27 @@ if (!process.env.DATABASE_URL) {
         return { status: reply.status, body: await reply.json() as { data?: { remainingDebtCents: number }; error?: { reason: string } } };
       };
       const original = PrismaAuctionAccountingStore.prototype.insert;
+      let rejectedSnapshot: unknown;
+      PrismaAuctionAccountingStore.prototype.insert = async function(receipt) {
+        const actualTx = (this as unknown as { tx: import("@prisma/client").Prisma.TransactionClient }).tx;
+        const proxy = new Proxy(actualTx, { get(target, key) {
+          if (key === "$executeRaw") return async (strings: TemplateStringsArray, ...values: unknown[]) => {
+            const snapshot = JSON.parse(String(values.at(-1))) as Record<string,unknown>;
+            values[values.length-1] = JSON.stringify({ ...snapshot, receivedCents: null });
+            return target.$executeRaw(strings,...values);
+          };
+          return Reflect.get(target,key);
+        } });
+        try { await original.call(new PrismaAuctionAccountingStore(proxy),receipt); }
+        catch(error) { rejectedSnapshot=error; throw error; }
+      };
+      try { const refused=await post(); assert.ok(refused.status>=400 && refused.status<600,JSON.stringify(refused.body)); }
+      finally { PrismaAuctionAccountingStore.prototype.insert=original; }
+      assert.match(String(rejectedSnapshot),/auction_accounting_snapshot_chk/);
+      assert.equal(await db.financialEntry.count({where:{tenant_id:tenant.id}}),0);
+      assert.equal(await db.financialTitle.count({where:{tenant_id:tenant.id}}),0);
+      assert.equal((await db.processCharge.findFirstOrThrow({where:{tenant_id:tenant.id,id:charge.id}})).paid_amount.toFixed(2),"0.00");
+
       PrismaAuctionAccountingStore.prototype.insert = async function (receipt) { await original.call(this, receipt); if (receipt.processId === process.id) throw Object.assign(new Error("falha sintética após o recibo"), { code: "ECONNRESET" }); };
       try { assert.equal((await post()).status, 500); } finally { PrismaAuctionAccountingStore.prototype.insert = original; }
       assert.equal(await db.financialEntry.count({ where: { tenant_id: tenant.id } }), 0);
@@ -68,12 +89,22 @@ if (!process.env.DATABASE_URL) {
       assert.equal((await post()).status, 200);
       assert.equal(await db.financialEntry.count({ where: { tenant_id: tenant.id } }), 1);
       assert.equal((await db.processCharge.findFirstOrThrow({ where: { tenant_id: tenant.id, id: charge.id } })).paid_amount.toFixed(2), "333.33");
+      await assert.rejects(withTenantRls(db, tenant.id, tx => tx.$executeRaw`UPDATE process_charges SET currency='USD' WHERE tenant_id=${tenant.id}::uuid AND id=${charge.id}::uuid`));
+      await db.processCharge.create({ data: { tenant_id: tenant.id, process_id: process.id, kind: "ADJUSTMENT", adjustment_of_charge_id: charge.id, quantity: "1.00", unit_amount: "100.00", total_amount: "100.00", currency: "BRL" } });
+      input.client_action_id = randomUUID(); input.statement_reference = "PRESTACAO-COMPLEMENTAR"; input.received_cents = 76667;
+      const completed = await post();
+      assert.equal(completed.status, 201, JSON.stringify(completed.body));
+      assert.equal(completed.body.data?.remainingDebtCents, 0);
+      const fullyPaid = await db.processCharge.findFirstOrThrow({ where: { tenant_id: tenant.id, id: charge.id } });
+      assert.equal(fullyPaid.paid_amount.toFixed(2), "1100.00");
+      assert.equal(fullyPaid.total_amount.toFixed(2), "1000.00");
+      assert.equal(await db.financialEntry.count({ where: { tenant_id: tenant.id } }), 2);
       const functions = await db.$queryRaw<Array<{ proname: string; prosrc: string }>>`SELECT proname,prosrc FROM pg_proc WHERE proname='auction_accounting_check_credit' AND pronamespace='public'::regnamespace`;
-      const source = readFileSync(new URL("../prisma/migrations/20270118152000_auction_accounting/migration.sql", import.meta.url), "utf8");
+      const source = readFileSync(new URL("../prisma/migrations/20270118152000_auction_accounting/migration.sql", import.meta.url), "utf8").replace(/\r\n/g, "\n");
       const body = source.split("CREATE FUNCTION auction_accounting_check_credit() RETURNS trigger LANGUAGE plpgsql AS $$\n")[1]?.split("\n$$;")[0];
       assert.ok(body);
       assert.equal(functions.length, 1);
-      assert.equal(functions[0].prosrc.trim(), body.trim(), "o nome e o predicado inteiro da regra diferida conferem");
+      assert.equal(functions[0].prosrc.replace(/\r\n/g, "\n").trim(), body.trim(), "o nome e o predicado inteiro da regra diferida conferem");
     } finally {
       if (server) await new Promise<void>((resolve, reject) => server!.close((error) => error ? reject(error) : resolve()));
       try { await db.$transaction(async (tx) => { await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'"); await sweepTenant(tx, tenant.id, roleIds); }, { timeout: 120_000 }); }

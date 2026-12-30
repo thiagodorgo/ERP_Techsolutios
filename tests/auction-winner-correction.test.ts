@@ -10,13 +10,13 @@ import { getMemoryPartyRepositoryForTests, resetPartyRuntimeForTests } from "../
 import { getMemoryProcessPartyRoleRepositoryForTests, resetProcessPartyRuntimeForTests } from "../src/modules/parties/process-party.service.js";
 import { getMemoryUserAccessScopeStoreForTests } from "../src/modules/core-saas/services/user-access-scope.service.js";
 
-async function fixture() {
+async function fixture(sellerIsActor = false) {
   resetImpoundRuntimeForTests(); resetAuctionRuntimeForTests(); resetPartyRuntimeForTests(); resetProcessPartyRuntimeForTests();
   const tenantId = randomUUID(), processId = randomUUID(), actorId = randomUUID(), otherId = randomUUID(), saleId = randomUUID();
   const now = new Date();
   const impound = getMemoryImpoundRepositoryForTests();
   impound.seedProcessForTests({ id: processId, tenantId, vehicleUnidentified: false, profileId: randomUUID(), status: "AUCTION_CLOSED", originAuthority: "Autoridade municipal", enteredAt: new Date(now.getTime() - 90 * 86_400_000), frozenAt: now, custodySeqHead: 0, createdAt: now, updatedAt: now });
-  getMemoryAuctionRepositoryForTests().seedAttemptForTests({ id: saleId, tenantId, processId, roundNumber: 1, outcome: "SOLD", soldAmount: "5000.00", recordedBy: randomUUID(), createdAt: now, updatedAt: now });
+  getMemoryAuctionRepositoryForTests().seedAttemptForTests({ id: saleId, tenantId, processId, roundNumber: 1, outcome: "SOLD", soldAmount: "5000.00", recordedBy: sellerIsActor ? actorId : randomUUID(), createdAt: now, updatedAt: now });
   for (const userId of [actorId, otherId]) await getMemoryUserAccessScopeStoreForTests().replace({ tenantId, userId, actorUserId: userId, scopes: [{ scopeType: "ORGANIZATION", resourceId: null }] });
   const parties = getMemoryPartyRepositoryForTests();
   const makeParty = (displayName: string, documentKey: string) => parties.create({ tenantId, kind: "PERSON", displayName, documentType: "CPF", documentKey, isActive: true, identityConfidence: "CONFIRMED", documents: [], contacts: [], kinds: [] });
@@ -110,4 +110,21 @@ test("venda legada sem pessoa confirmada nao permite autorizar retirada", async 
     assert.equal((await getMemoryAuctionRepositoryForTests().getPickupState(ctx.tenantId, ctx.processId)).authorization, undefined);
     assert.equal((await getMemoryProcessPartyRoleRepositoryForTests().listByProcess(ctx.tenantId, ctx.processId)).length, 0);
   } finally { await ctx.close(); }
+});
+
+test("duas pessoas bastam: autor da venda confirma a pessoa informada pela outra", async () => {
+  const ctx=await fixture(true);
+  const actor=(userId:string)=>({tenantId:ctx.tenantId,userId,roles:["manager"] as const,permissions:["impound:read","impound:transition","auction:record_result","auction:pickup"] as const});
+  const body={winner_party_id:ctx.first.id,collector_party_id:ctx.first.id};
+  try {
+    const informed=await ctx.service.recordWinner(actor(ctx.otherId),ctx.processId,{winner_party_id:ctx.first.id,reason:"Conferencia do retorno"});
+    await assert.rejects(ctx.service.authorizePickup(actor(ctx.otherId),ctx.processId,body),{reason:"self_pickup_forbidden"});
+    const confirmed=await ctx.service.recordWinner(actor(ctx.actorId),ctx.processId,{winner_party_id:ctx.first.id,reason:"Confirmacao da pessoa informada"});
+    assert.equal(confirmed.created,true);
+    assert.equal(confirmed.winner.previousId,informed.winner.id);
+    assert.equal(confirmed.winner.recordedBy,ctx.actorId);
+    const authorization=await ctx.service.authorizePickup(actor(ctx.otherId),ctx.processId,body);
+    assert.equal(authorization.created,true);
+    assert.equal(authorization.authorization.winnerPartyId,ctx.first.id);
+  } finally {await ctx.close();}
 });

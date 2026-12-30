@@ -32,7 +32,7 @@ export class AuctionAccountingService {
   constructor(private readonly runner: SettlementUnitRunner, private readonly clock: () => Date = () => new Date()) {}
   async get(actor: ChargeActorContext, processId: string) {
     requirePermissions(actor, false);
-    const id = parseRequiredUuid(processId, "process_id");
+    const id = parseRequiredUuid(processId, "process_id").toLowerCase();
     return this.runner.run(actor.tenantId, async (unit) => {
       const process = await unit.findProcessForUpdate(actor.tenantId, id);
       if (!process) refuse(404, "process_not_found", "Processo não encontrado.");
@@ -49,7 +49,7 @@ export class AuctionAccountingService {
   }
   async receive(actor: ChargeActorContext, processId: string, body: Record<string, unknown>) {
     requirePermissions(actor, true);
-    const id = parseRequiredUuid(processId, "process_id"), actionId = parseRequiredUuid(body.client_action_id, "client_action_id");
+    const id = parseRequiredUuid(processId, "process_id").toLowerCase(), actionId = parseRequiredUuid(body.client_action_id, "client_action_id").toLowerCase();
     if (Object.keys(body).some((key) => !["client_action_id", "statement_reference", "received_cents", "received_at", "note"].includes(key))) refuse(422, "accounting_input_invalid", "Confira os campos da prestação de contas.");
     const reference = typeof body.statement_reference === "string" ? body.statement_reference.normalize("NFKC").trim().toUpperCase() : "";
     const receivedCents = body.received_cents;
@@ -60,13 +60,18 @@ export class AuctionAccountingService {
     if (receivedAt > now) refuse(422, "accounting_input_invalid", "A data do recebimento não pode estar no futuro.");
     const fingerprint = createHash("sha256").update(JSON.stringify({ processId: id, reference, receivedCents, receivedAt: body.received_at ?? null, note })).digest("hex");
     return this.runner.run(actor.tenantId, async (unit) => {
-      if (await unit.observeManualCutover()) refuse(409, "cutover_in_progress", "Aguarde o encerramento da virada.");
       const competencia = deriveCompetencia(receivedAt);
-      await assertTitlePaymentPeriodInUnit(unit.fin, competencia);
+      const store = storeOf(unit), observed = await store.findByAction(actor.tenantId, actionId);
+      // Repeticao imutavel nao recebe dinheiro. A escrita nova mantem periodo antes de qualquer row lock.
+      if (!observed) {
+        if (await unit.observeManualCutover()) refuse(409, "cutover_in_progress", "Aguarde o encerramento da virada.");
+        await assertTitlePaymentPeriodInUnit(unit.fin, competencia);
+      }
+
       const process = await unit.findProcessForUpdate(actor.tenantId, id);
       if (!process) refuse(404, "process_not_found", "Processo não encontrado.");
-      const yard = await requireAccountingScope(unit, actor, process), store = storeOf(unit);
-      const prior = await store.findByAction(actor.tenantId, actionId);
+      const yard = await requireAccountingScope(unit, actor, process);
+      const prior = observed ?? await store.findByAction(actor.tenantId, actionId);
       if (prior) {
         if (prior.processId !== id || prior.fingerprint !== fingerprint) refuse(409, "accounting_action_conflict", "Este envio já foi usado para outra prestação.");
         return { receipt: publicAccountingReceipt(prior), created: false };
@@ -104,6 +109,10 @@ export class AuctionAccountingService {
       const receipt: AuctionAccountingReceipt = { id: receiptId, tenantId: actor.tenantId, processId: id, saleId: sale.id, clientActionId: actionId, fingerprint, statementReference: reference, actorId: actor.userId, receivedAt: receivedAt.toISOString(), recordedAt: now.toISOString(), receivedCents, debtBeforeCents, remainingDebtCents, currency: account.currency, accountId: account.id, titleId: title.id, entryId: entry.id, allocations, note };
       await store.insert(receipt);
       return { receipt: publicAccountingReceipt(receipt), created: true };
+    }).catch((error: unknown) => {
+      const failure = error as { code?: string; meta?: { code?: string; driverAdapterError?: { cause?: { originalCode?: string } } } } | null;
+      if (failure?.code === "P2002" || (failure?.code === "P2010" && (failure.meta?.code === "23505" || failure.meta?.driverAdapterError?.cause?.originalCode === "23505"))) refuse(409, "accounting_action_conflict", "Esta prestação já foi registrada. Atualize a lista antes de tentar novamente.");
+      throw error;
     });
   }
 }

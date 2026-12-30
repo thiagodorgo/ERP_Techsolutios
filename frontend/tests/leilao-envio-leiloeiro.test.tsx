@@ -76,12 +76,14 @@ type Call = { readonly method: string; readonly url: string; readonly body: unkn
 let calls: Call[] = [];
 let listDispatches: (eventId: string) => Response | Promise<Response>;
 let auctioneers: () => Response;
+let lotNotices: () => Response;
 let lotsResponse: (eventId: string, page: string | null) => Response;
 let action: (call: Call) => Response | Promise<Response>;
 
 function installFetch() {
   calls = [];
   listDispatches = () => json(200, { items: [] });
+  lotNotices = () => json(200, { items: [], total: 0, page: 1, limit: 25 });
   auctioneers = () => json(200, { data: AUCTIONEERS });
   lotsResponse = (id) => json(200, eventLots(id));
   action = () => json(202, { attempt_id: "tentativa-1", status: "queued" });
@@ -90,6 +92,7 @@ function installFetch() {
     const call = { method: init?.method ?? "GET", url, body: init?.body ? JSON.parse(String(init.body)) : undefined };
     calls.push(call);
     const id = /^\/auction-events\/([^/?]+)/.exec(url)?.[1];
+    if (id && /\/lot-notices/.test(url)) return call.method === "GET" ? lotNotices() : action(call);
     if (id && /\/lot-dispatches/.test(url)) return call.method === "GET" ? listDispatches(id) : action(call);
     if (url === "/letter-cadastros/auctioneers") return auctioneers();
     if (url === "/auction-events/summary") return json(200, AUCTION_SUMMARY);
@@ -643,4 +646,28 @@ test("L8c: recusa do pacote antigo permite montar outro com os veiculos restante
     await open(container);
     assert.equal(button(container, "Refazer pacote com os restantes"), undefined);
   }, () => { listDispatches = () => json(200, { items: [dispatch("SENT")] }); });
+});
+
+test("L8c aviso atrasado tem destaque e reenvio manual exige motivo e confirmacao", async () => {
+ await withPage(SEND,async container=>{
+  await open(container);
+  assert.match(text(panel(container)),/24 horas/);
+  await press(elements(panel(container),el=>el.getAttribute("data-row-key")==="aviso-1")[0]);
+  await press(button(container,"Solicitar reenvio do aviso"));
+  const reason=elements(dialog(container)!,el=>el.localName==="input" && propsOf(el).type!=="checkbox")[0]!;
+  const ack=elements(dialog(container)!,el=>el.localName==="input" && propsOf(el).type==="checkbox")[0]!;
+  await act(async()=>{(propsOf(reason).onChange as Function)({target:{value:"Conferido com o destinatario"}});});
+  await submit(container);assert.equal(posts().length,0);
+  await act(async()=>{(propsOf(ack).onChange as Function)({target:{checked:true}});});
+  await submit(container);
+  const request=posts().at(-1)!;assert.equal(request.url,"/auction-events/evt-draft/lot-notices/aviso-1/retry");
+  assert.equal((request.body as Record<string,unknown>).reason,"Conferido com o destinatario");
+  assert.equal((request.body as Record<string,unknown>).repeat_acknowledged,true);
+  assert.match(String((request.body as Record<string,unknown>).client_action_id),/^[0-9a-f-]{36}$/);
+  assert.match(text(panel(container)),/Reenvio solicitado/);
+ },()=>{
+  listDispatches=()=>json(200,{items:[dispatch("SENT",{attempts:[{attemptNo:1,status:"SENT",createdAt:"2026-02-20T13:00:00Z"}]})]});
+  lotNotices=()=>json(200,{items:[{id:"aviso-1",title:"Veiculo retirado",message:"Retire o veiculo do leilao.",status:"FAILED",requestedAt:"2026-02-20T13:00:00Z",attemptedAt:null,overdue:true,canRetry:true}],total:1,page:1,limit:25});
+  action=()=>json(201,{id:"aviso-2"});
+ });
 });
