@@ -3340,6 +3340,19 @@
       "falta": null,
       "motivo": "cancela a chave vigente de um leiloeiro, registra o motivo e não cria cadastro"
     },
+    "auctioneer_portal_accesses": {
+      "classe": "INTERNO",
+      "exige": ["tenant_id", "key_id"],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auctioneer-portal.repository.ts",
+        "funcao": "recordUse"
+      },
+      "tela": null,
+      "teste": "tests/auctioneer-portal-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "trilha gravada pelo servidor a cada entrada, download ou confirmação no portal do leiloeiro; não cria cadastro"
+    },
     "externalConsultationCredentialRevoke": {
       "classe": "INTERNO",
       "exige": ["reason"],
