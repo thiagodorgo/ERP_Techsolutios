@@ -58,7 +58,7 @@ if (!connectionString) {
       import("../src/modules/auth/services/jwt.service.js"),
     ]);
     signAccessToken = jwt.signAccessToken;
-    permissions = [...catalog.ROLE_PERMISSIONS.tenant_admin, "impound:yard_exit_checklist_execute"];
+    permissions = [...catalog.ROLE_PERMISSIONS.tenant_admin];
     server = createApp(new PrismaCoreSaasService(new PrismaCoreSaasStore(role.client), role.client)).listen(0, "127.0.0.1");
     baseUrl = await getBaseUrl(server);
   });
