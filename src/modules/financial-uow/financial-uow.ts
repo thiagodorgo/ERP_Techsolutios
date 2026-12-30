@@ -89,6 +89,8 @@ export interface FinancialUowContext {
   /** Posse da conta, lida na transação corrente, sem conceder acesso à Frota. */
   isFleetManagedFuelLog(sourceId: string): Promise<boolean>;
   findActiveCostCenterIdByName?(name: string): Promise<string | undefined>;
+  /** B-FROTA-INTERLIGADA F3 — o pátio de base que a viatura tinha no dia do gasto. */
+  vehicleBaseYardOn?(vehicleId: string, day: Date): Promise<string | undefined>;
   readonly classificationActions: ClassificationActionRepository;
   readonly validateClassification?: (centerId: string, originId: string) => Promise<{ center: boolean; origin: boolean }>;
   readonly titles: FinancialTitleRepository;
@@ -195,6 +197,10 @@ export class MemoryFinancialUnitOfWork implements FinancialUnitOfWork {
           const { findMemoryCostCenterByName } = await import("../registry/financial-classifications/financial-classifications.service.js");
           const center = await findMemoryCostCenterByName(tenantId, name);
           return center?.isActive ? center.id : undefined;
+        },
+        vehicleBaseYardOn: async (vehicleId, day) => {
+          const { getMemoryVehicleRepositoryForTests } = await import("../vehicles/vehicle.service.js");
+          return getMemoryVehicleRepositoryForTests().baseYardOn(tenantId, vehicleId, day);
         },
         classificationActions: {
           findByKey: async (tenant, actor, key) => findAction(tenant, actor, key),

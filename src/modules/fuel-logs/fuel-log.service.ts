@@ -4,10 +4,12 @@ import { canSeeFinancialRow } from "../financial-entries/financial-yard-scope.js
 import { accountInactiveError, currencyMismatchError } from "../financial-entries/financial-entry.repository.js";
 import { periodClosedError, titleNotFoundError } from "../financial-titles/financial-title.repository.js";
 import { FinancialTitleError, type FinancialTitle } from "../financial-titles/financial-title.types.js";
-import { reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
+import { assertFleetTitleUnsettled, reconcileFleetCostInUnit } from "../fleet-finance/fleet-cost-link.js";
 import {
   confirmReviewedPayable, fleetPayableSnapshot, isFleetPayableReviewPending, parseFleetPayableSelection, requireFleetPayableReview,
 } from "../fleet-finance/fleet-payable-review.js";
+import { fleetCardDueDate } from "../fleet-cards/fleet-card.rules.js";
+import type { FleetCard } from "../fleet-cards/fleet-card.types.js";
 import type { FleetCost } from "../fleet-finance/fleet-cost.types.js";
 import { parseBusinessDate } from "../../config/business-time.js";
 import { registerMemoryFuelOwnerReader } from "../fleet-finance/fleet-cost-owner.js";
@@ -80,6 +82,7 @@ function readFuelLogFilters(actor: FuelLogActorContext, query: RawRecord): FuelL
   }
   return {
     tenantId: actor.tenantId,
+    visibleTo: actor.userId,
     vehicleId: parseOptionalUuid(query.vehicle_id ?? query.vehicleId, "vehicleId"),
     station: parseOptionalStation(query.station),
     paymentMode: paymentMode as FuelPaymentMode | undefined,
@@ -112,7 +115,10 @@ export type FuelLogStockExitInput = {
 export type FuelLogUnit = {
   readonly fuelLogs: FuelLogRepository;
   readonly finance?: FinancialUowContext;
-  readonly readVehicleBaseYard?: (vehicleId: string) => Promise<string | undefined>;
+  /** O pátio de base que a viatura tinha no dia do gasto. */
+  readonly readVehicleBaseYard?: (vehicleId: string, day: Date) => Promise<string | undefined>;
+  /** O cartão da frota, preso até o fim do ato: a regra que calculou o vencimento é a que valia na gravação. */
+  readonly lockFleetCard?: (fleetCardId: string) => Promise<FleetCard | undefined>;
   readonly requireOpenDrawer?: (yardId: string, accountId: string) => Promise<void>;
   readonly validatePaymentAccount?: (accountId: string, currency: string) => Promise<void>;
   /** Apenas no dublê em memória: verifica chave antes de baixar. Prisma trava estoque primeiro. */
@@ -133,7 +139,8 @@ export type FuelLogReferenceResolvers = {
   readonly unit?: FuelLogUnitOfWork;
   readonly isActiveOperator?: (actor: FuelLogActorContext, id: string) => Promise<boolean>;
   readonly resolveVehicle?: (actor: FuelLogActorContext, id: string) => Promise<boolean>;
-  readonly readVehicleBaseYard?: (actor: FuelLogActorContext, id: string) => Promise<string | undefined>;
+  readonly readVehicleBaseYard?: (actor: FuelLogActorContext, id: string, day: Date) => Promise<string | undefined>;
+  readonly readFleetCard?: (actor: FuelLogActorContext, id: string) => Promise<FleetCard | undefined>;
   /**
    * Ω4C PR-05 — resolve o fornecedor no tenant do ator (espelha resolveVehicle). Devolve o registro
    * (id+nome) quando existe no tenant, ou `null` (cross-tenant / inexistente) → 400 na fronteira.
@@ -388,14 +395,17 @@ export class FuelLogService {
 
     const fuelLogId = randomUUID();
     const fueledAt = parseFueledAt(body.fueled_at ?? body.fueledAt);
+    const fleetCardId = parseOptionalUuid(body.fleet_card_id ?? body.fleetCardId, "fleetCardId")?.toLowerCase();
     const effectivePaymentMode = (internalPaymentMode ?? body.payment_mode ?? body.paymentMode ?? (resolved.stationType === "internal" ? "internal" : "on_account")) as import("./fuel-log.types.js").FuelPaymentMode;
     if (!internalPaymentMode && ((resolved.stationType === "external" && effectivePaymentMode === "internal") || (resolved.stationType === "internal" && effectivePaymentMode !== "internal"))) {
       throw new FuelLogError(422, "FUEL_LOG_INVALID", "payment_mode_station_conflict", "A forma de pagamento não corresponde ao tipo de posto.");
     }
+    if (effectivePaymentMode === "fleet_card" && !fleetCardId) throw fleetCardRequiredError();
+    if (effectivePaymentMode !== "fleet_card" && fleetCardId) throw fleetCardModeError();
     const operatorId = internalPaymentMode
       ? actor.userId
       : parseOptionalUuid(body.operator_id ?? body.operatorId, "operatorId")?.toLowerCase();
-    const input: CreateFuelLogInput = {
+    const requested: CreateFuelLogInput = {
       id: fuelLogId,
       tenantId: actor.tenantId,
       vehicleId,
@@ -410,6 +420,7 @@ export class FuelLogService {
       stationType: resolved.stationType,
       paymentMode: effectivePaymentMode,
       paymentDueDate: effectivePaymentMode === "paid_now" ? deriveBusinessDate(fueledAt) : (body.payment_due_date ?? body.paymentDueDate ?? deriveBusinessDate(fueledAt)) as string,
+      fleetCardId,
       supplierId: resolved.supplierId ?? undefined,
       stockItemId,
       ...key,
@@ -444,20 +455,20 @@ export class FuelLogService {
         : undefined;
 
     const now = new Date();
-    const businessDay = deriveBusinessDate(now);
+    const dueDate = (body.payment_due_date ?? body.paymentDueDate) as string | undefined;
     const { fuelLog, accountingPosting } = await (this.references.unit
       ? this.references.unit.run(actor, async (unit) => {
-          // A base corrente comprova o pátio do dia. Uma data retroativa precisa do histórico de base.
-          const isCurrentDayPayable = unit.finance && input.isActive && input.stationType === "external" &&
-            input.paymentMode !== "expense_report" && input.totalValue > 0 &&
-            deriveBusinessDate(input.fueledAt) === businessDay;
+          const input = await withFleetCard(requested, dueDate, unit.lockFleetCard);
+          // O pátio é o de base da viatura no dia do gasto, também quando o lançamento é retroativo.
+          const isPayable = unit.finance && input.isActive && input.stationType === "external" &&
+            input.paymentMode !== "expense_report" && input.totalValue > 0;
           const settleNow = unit.finance && input.isActive && input.paymentMode === "paid_now" &&
             input.totalValue > 0 && actor.permissions.includes("financial_entries:create");
           if (settleNow && !payment) throw fuelPaymentRequired();
           if (payment && !settleNow) {
             throw new FuelLogError(422, "FUEL_LOG_INVALID", "fuel_payment_unavailable", "A baixa exige abastecimento ativo e Financeiro habilitado.");
           }
-          const yardId = isCurrentDayPayable ? await unit.readVehicleBaseYard?.(vehicleId) : undefined;
+          const yardId = isPayable ? await unit.readVehicleBaseYard?.(vehicleId, input.fueledAt) : undefined;
           if (unit.finance && (yardId || settleNow)) await assertFuelPaymentReach(unit.finance, actor, yardId);
           // A baixa PRIMEIRO: ela trava o item do estoque. Gravar o abastecimento antes deixaria dois lançamentos do mesmo
           // tanque, cada um com a trava leve da referência ao item, esperando um pelo outro (impasse).
@@ -488,7 +499,7 @@ export class FuelLogService {
           }
           return { fuelLog: created, accountingPosting };
         })
-      : this.createWithCompensation(actor, input, exit).then((fuelLog) => ({ fuelLog, accountingPosting: undefined })));
+      : withFleetCard(requested, dueDate, (id) => this.readFleetCard(actor, id)).then((input) => this.createWithCompensation(actor, input, exit)).then((fuelLog) => ({ fuelLog, accountingPosting: undefined })));
 
     return { ...await this.withEfficiency(actor, fuelLog), accountingPosting };
   }
@@ -602,6 +613,7 @@ export class FuelLogService {
     const { roundMoney } = await import("../financial-titles/financial-title.validators.js");
     const work = async (unit: FuelLogUnit) => {
       if (!unit.finance) throw new FinancialTitleError(403, "FINANCIAL_TITLE_FORBIDDEN", "module_not_enabled", "Financeiro não habilitado.");
+      const scope = await unit.finance.lockActorYardScope(actor.userId);
       const period = deriveCompetencia(observed.fueledAt);
       await unit.finance.assertPeriodOpenShared(period, periodClosedError);
       const locked = await unit.fuelLogs.findByIdForUpdate(actor.tenantId, fuelLogId);
@@ -617,10 +629,14 @@ export class FuelLogService {
       if (!locked.isActive || locked.stationType === "internal" || locked.paymentMode === "internal" || locked.paymentMode === "expense_report" || locked.totalValue <= 0) {
         throw new FinancialTitleError(422, "FINANCIAL_TITLE_INVALID", "fuel_log_not_payable", "Este abastecimento não gera conta.");
       }
+      // A base do dia decide o pátio; o pedido só vale quando ela é desconhecida.
+      const baseYardId = await unit.readVehicleBaseYard?.(locked.vehicleId, locked.fueledAt);
+      if (baseYardId && !canSeeFinancialRow(scope, baseYardId)) throw new FuelLogError(404, "FUEL_LOG_NOT_FOUND", "not_found", "Fuel log was not found.");
+      if (locked.fleetCardId && dueDate !== locked.paymentDueDate) throw fleetCardDueDateError();
       const saved = await unit.fuelLogs.update({ tenantId: actor.tenantId, fuelLogId, paymentDueDate: locked.paymentMode === "paid_now" ? deriveBusinessDate(locked.fueledAt) : dueDate, updatedBy: actor.userId });
       if (!saved) throw new FuelLogError(404, "FUEL_LOG_NOT_FOUND", "fuel_log_not_found", "Abastecimento não encontrado.");
       const supplier = saved.supplierId ? await unit.finance.suppliers.findById(actor.tenantId, saved.supplierId) : undefined;
-      await reconcileFleetCostInUnit(unit.finance, actor, toFuelCost(saved, supplier?.name, { launchLegacy: true, yardId }));
+      await reconcileFleetCostInUnit(unit.finance, actor, toFuelCost(saved, supplier?.name, { launchLegacy: true, yardId: baseYardId ?? yardId }));
       const title = await unit.finance.titles.findActiveBySource(actor.tenantId, "fuel_log", fuelLogId, "payable");
       if (!title) throw new FinancialTitleError(409, "FINANCIAL_TITLE_CONFLICT", "source_not_launched", "Conta não criada.");
       return title;
@@ -679,9 +695,13 @@ export class FuelLogService {
         ((effectiveStation === "external" && effectiveMode === "internal") || (effectiveStation === "internal" && effectiveMode !== "internal"))) {
       throw new FuelLogError(422, "FUEL_LOG_INVALID", "payment_mode_station_conflict", "A forma de pagamento não corresponde ao tipo de posto.");
     }
+    const requestedCardId = parseOptionalUuid(body.fleet_card_id ?? body.fleetCardId, "fleetCardId")?.toLowerCase();
+    if (requestedCardId && effectiveMode !== "fleet_card") throw fleetCardModeError();
+    // Compra no cartão anterior ao cadastro segue editável sem escolher cartão; quem muda para cartão escolhe um.
+    if (effectiveMode === "fleet_card" && existing.paymentMode !== "fleet_card" && !requestedCardId) throw fleetCardRequiredError();
     const rawFueledAt = body.fueled_at ?? body.fueledAt;
     const changedFueledAt = rawFueledAt === undefined ? undefined : parseFueledAt(rawFueledAt);
-    const input: UpdateFuelLogInput = {
+    const requested: UpdateFuelLogInput = {
       tenantId: actor.tenantId,
       fuelLogId: parseRequiredUuid(fuelLogId, "fuelLogId"),
       operatorId: parseOptionalUuid(body.operator_id ?? body.operatorId, "operatorId"),
@@ -703,8 +723,9 @@ export class FuelLogService {
     };
     const unitOfWork = this.references.unit ?? this.unitWithoutTransaction;
     const updated = await unitOfWork.run(actor, async (unit) => {
+      let input = requested;
       // O período precede a linha do gasto nas alterações que podem afetar a conta.
-      const financialChange = input.fueledAt !== undefined || input.totalValue !== undefined || input.supplierId !== undefined || input.stationType !== undefined || input.paymentMode !== undefined || input.paymentDueDate !== undefined || input.isActive !== undefined;
+      const financialChange = input.fueledAt !== undefined || input.totalValue !== undefined || input.supplierId !== undefined || input.stationType !== undefined || input.paymentMode !== undefined || input.paymentDueDate !== undefined || input.isActive !== undefined || requestedCardId !== undefined;
       const scope = unit.finance && financialChange ? await unit.finance.lockActorYardScope(actor.userId) : undefined;
       const assertTitleAccess = (title: FinancialTitle, log: FuelLog): void => {
         if (canSeeFinancialRow(scope, title.yardId)) return;
@@ -738,12 +759,18 @@ export class FuelLogService {
       // Trava a linha antes de decidir, sem gravar antes da conferência financeira.
       const locked = await unit.fuelLogs.findByIdForUpdate(actor.tenantId, existing.id);
       if (!locked) return undefined;
+      input = await this.withFleetCardChange(input, locked, requestedCardId, due as string | undefined, unit.lockFleetCard);
       if (locked.paymentMode === "expense_report" && input.totalValue !== undefined && input.totalValue !== locked.totalValue) {
         throw new FuelLogError(409, "FUEL_LOG_CONFLICT", "fuel_payment_mode_reserved", "Corrija o valor no relatório de despesas.");
       }
       if (unit.finance && financialChange) {
         const activeTitle = await unit.finance.titles.findActiveBySource(actor.tenantId, "fuel_log", existing.id, "payable");
         if (activeTitle) assertTitleAccess(activeTitle, locked);
+        // Trocar o cartão muda a compra de fatura, mesmo com igual vencimento e valor: conta já paga não troca.
+        if (activeTitle && input.fleetCardId !== undefined && (input.fleetCardId ?? undefined) !== locked.fleetCardId) {
+          const title = await unit.finance.titles.findByIdForUpdate(actor.tenantId, activeTitle.id);
+          if (title) await assertFleetTitleUnsettled(unit.finance, actor.tenantId, title);
+        }
         if (previousPosting && (activeTitle?.id !== previousPosting.id || activeTitle.competencia !== previousPosting.competencia ||
             locked.fueledAt.getTime() !== existing.fueledAt.getTime())) throw fuelLogChanged();
       }
@@ -786,12 +813,46 @@ export class FuelLogService {
     return this.withEfficiency(actor, updated);
   }
 
+  private async readFleetCard(actor: FuelLogActorContext, fleetCardId: string): Promise<FleetCard | undefined> {
+    return this.references.readFleetCard?.(actor, fleetCardId);
+  }
+
+  /** O vínculo com o cartão na edição, decidido com a linha do abastecimento travada. */
+  private async withFleetCardChange(
+    input: UpdateFuelLogInput,
+    locked: FuelLog,
+    requestedCardId: string | undefined,
+    due: string | undefined,
+    lockFleetCard: FuelLogUnit["lockFleetCard"],
+  ): Promise<UpdateFuelLogInput> {
+    const mode = input.paymentMode ?? locked.paymentMode;
+    if (mode !== "fleet_card") return locked.fleetCardId ? { ...input, fleetCardId: null } : input;
+    const fleetCardId = requestedCardId ?? locked.fleetCardId;
+    if (!fleetCardId) {
+      if (locked.paymentMode !== "fleet_card") throw fleetCardRequiredError();
+      return input;
+    }
+    const fueledAt = input.fueledAt ?? locked.fueledAt;
+    const sameCard = fleetCardId === locked.fleetCardId;
+    // Sem trocar cartão nem dia, o vencimento gravado fica: mudar a regra do cartão não reescreve compra antiga.
+    if (sameCard && deriveBusinessDate(fueledAt) === deriveBusinessDate(locked.fueledAt)) {
+      if (due !== undefined && due !== locked.paymentDueDate) throw fleetCardDueDateError();
+      return { ...input, paymentDueDate: undefined };
+    }
+    const card = await lockFleetCard?.(fleetCardId);
+    if (!card || (!card.isActive && !sameCard)) throw fleetCardUnavailableError();
+    const paymentDueDate = fleetCardDueDate(fueledAt, card);
+    if (due !== undefined && due !== paymentDueDate) throw fleetCardDueDateError();
+    return { ...input, fleetCardId, paymentDueDate };
+  }
+
   /** Modo em memória: os mesmos passos, sobre os resolvedores de estoque injetados (sem transação para desfazer). */
   private readonly unitWithoutTransaction: FuelLogUnitOfWork = {
     run: (actor, work) =>
       work({
         fuelLogs: this.repository,
-        readVehicleBaseYard: (id) => this.references.readVehicleBaseYard?.(actor, id) ?? Promise.resolve(undefined),
+        readVehicleBaseYard: (id, day) => this.references.readVehicleBaseYard?.(actor, id, day) ?? Promise.resolve(undefined),
+        lockFleetCard: (id) => this.readFleetCard(actor, id),
         postExit: (input) => this.postStockExit(actor, input),
         reverseExit: (fuelLogId) => this.reverseStockExit(actor, fuelLogId),
         // Abastecimento com item de estoque sempre nasceu com baixa: sem baixa ATIVA, ela já foi devolvida.
@@ -825,7 +886,7 @@ export class FuelLogService {
   }
 
   private async getEntity(actor: FuelLogActorContext, fuelLogId: string, repo = this.repository): Promise<FuelLog> {
-    const fuelLog = await repo.findById(actor.tenantId, parseRequiredUuid(fuelLogId, "fuelLogId"));
+    const fuelLog = await repo.findById(actor.tenantId, parseRequiredUuid(fuelLogId, "fuelLogId"), actor.userId);
 
     if (!fuelLog) {
       throw new FuelLogError(404, "FUEL_LOG_NOT_FOUND", "not_found", "Fuel log was not found.");
@@ -1044,6 +1105,37 @@ export class FuelLogService {
   }
 }
 
+/** A compra no cartão guarda o cartão e o vencimento da fatura em que caiu, calculado aqui e nunca digitado. */
+async function withFleetCard(
+  input: CreateFuelLogInput,
+  due: string | undefined,
+  lockFleetCard: FuelLogUnit["lockFleetCard"],
+): Promise<CreateFuelLogInput> {
+  if (!input.fleetCardId) return input;
+  const card = await lockFleetCard?.(input.fleetCardId);
+  if (!card?.isActive) throw fleetCardUnavailableError();
+  const paymentDueDate = fleetCardDueDate(input.fueledAt, card);
+  if (due !== undefined && due !== paymentDueDate) throw fleetCardDueDateError();
+  return { ...input, paymentDueDate };
+}
+
+function fleetCardRequiredError(): FuelLogError {
+  return new FuelLogError(422, "FUEL_LOG_INVALID", "fleet_card_required", "Escolha o cartão da frota.", "fleetCardId");
+}
+
+function fleetCardModeError(): FuelLogError {
+  return new FuelLogError(422, "FUEL_LOG_INVALID", "fleet_card_mode_conflict", "O cartão da frota só vale na forma de pagamento com cartão.", "fleetCardId");
+}
+
+/** Cartão inexistente, de outra organização ou desativado: a mesma resposta. */
+function fleetCardUnavailableError(): FuelLogError {
+  return new FuelLogError(422, "FUEL_LOG_INVALID", "fleet_card_unavailable", "Escolha um cartão da frota ativo.", "fleetCardId");
+}
+
+function fleetCardDueDateError(): FuelLogError {
+  return new FuelLogError(422, "FUEL_LOG_INVALID", "fleet_card_due_date_mismatch", "O vencimento é o da fatura do cartão. Atualize e confira.", "paymentDueDate");
+}
+
 function fuelLogChanged(): FuelLogError {
   return new FuelLogError(409, "FUEL_LOG_CONFLICT", "fuel_log_changed", "O abastecimento mudou; tente novamente.");
 }
@@ -1092,6 +1184,7 @@ function readClientActionKey(actor: FuelLogActorContext, body: RawRecord, paymen
       isActive: readOptionalBoolean(body.is_active ?? body.isActive) ?? true,
       paymentMode: paymentMode === defaultPaymentMode ? undefined : paymentMode as string | undefined,
       paymentDueDate: dueDate === defaultDueDate ? undefined : dueDate as string | undefined,
+      fleetCardId: parseOptionalUuid(body.fleet_card_id ?? body.fleetCardId, "fleetCardId"),
       paymentAccountId: payment?.accountId,
       settlementMethod: payment?.paymentMethod,
     }),
@@ -1205,7 +1298,14 @@ function createDefaultReferenceResolvers(core?: ICoreSaasService): FuelLogRefere
         return false;
       }
     },
-    readVehicleBaseYard: async (actor, id) => (await (await createDefaultVehicleService()).get(actor, id)).baseYardId,
+    readVehicleBaseYard: async (actor, id, day) => {
+      const { getMemoryVehicleRepositoryForTests } = await import("../vehicles/vehicle.service.js");
+      return getMemoryVehicleRepositoryForTests().baseYardOn(actor.tenantId, id, day);
+    },
+    readFleetCard: async (actor, id) => {
+      const { getMemoryFleetCardRepositoryForTests } = await import("../fleet-cards/fleet-card.repository.js");
+      return getMemoryFleetCardRepositoryForTests().findById(actor.tenantId, id);
+    },
     // Ω4C PR-05 — resolve o fornecedor via SupplierService.get (tenant-scoped, sem gate próprio, igual
     // ao resolver de veículo). Em memória compartilha o singleton do módulo suppliers.
     resolveSupplier: async (actor, id) => {

@@ -14,6 +14,7 @@ const VEHICLES = [
   { id: uuid(12), plate: "XYZ9K88", model: "Guincho Dois", active: true },
 ];
 const SUPPLIER = { id: uuid(21), name: "Posto Modelo", active: true };
+const CARD = uuid(61);
 const log = (over: Record<string, unknown>) => ({
   id: uuid(31), vehicleId: VEHICLES[0].id, fueledAt: "2026-12-01T12:00:00.000Z", fuelType: "diesel", liters: 20,
   totalValue: 100, odometer: 1000, stationType: "external", supplierId: SUPPLIER.id, supplierName: SUPPLIER.name,
@@ -51,6 +52,10 @@ const respond = (call: Call) => {
     logs = logs.map((item) => item.id === uuid(31) ? { ...item, ...call.body } : item);
     return json(200, { data: logs.find((item) => item.id === uuid(31)) });
   }
+  if (call.path === "/fleet-cards/options") {
+    const dueDate = (call.query.get("fueled_at") ?? "") < "2026-12-16" ? "2027-01-05" : "2027-02-05";
+    return json(200, { items: [{ id: CARD, label: "Cartão azul", operatorName: "Operadora Modelo", lastDigits: "1234", isActive: true, dueDate }] });
+  }
   if (call.path === `/fuel-logs/${uuid(32)}/payable`) return json(200, { data: { id: uuid(41), amount: 300, dueDate: "2027-01-05T00:00:00.000Z" } });
   return undefined;
 };
@@ -73,7 +78,9 @@ test("[CA-13/CA-14] salvar atualiza cartão, gráfico e tabela; o formulário n�
   await change(mode(), { value: "paid_now" });
   assert.equal(byId(form, "fuel-field-payment-due"), undefined, "pago na hora não pede vencimento");
   await change(mode(), { value: "fleet_card" });
-  await change(byId(form, "fuel-field-payment-due"), { value: "2027-01-05" });
+  assert.equal(byId(form, "fuel-field-payment-due"), undefined, "no cartão, o vencimento é o da fatura");
+  await change(byId(form, "fuel-field-fueled-at"), { value: "2026-12-10T10:00" });
+  const invoiceDue = () => (byId(form, "fuel-field-invoice-due") as unknown as { value: string } | undefined)?.value;
 
   await change(byId(form, "fuel-field-vehicle"), { value: VEHICLES[1].id });
   await change(byId(form, "fuel-field-supplier"), { value: SUPPLIER.id });
@@ -81,11 +88,20 @@ test("[CA-13/CA-14] salvar atualiza cartão, gráfico e tabela; o formulário n�
   await change(byId(form, "fuel-field-total-value"), { value: "300,00" });
   await change(byId(form, "fuel-field-odometer"), { value: "2000" });
   await submit(form);
+  assert.match(plain(form), /Escolha o cartão da frota\./, "sem cartão não envia");
+  assert.equal(calls.some((call) => call.method !== "GET"), false);
+  await change(byId(form, "fuel-field-fleet-card"), { value: CARD });
+  assert.equal(invoiceDue(), "05/01/2027");
+  await change(byId(form, "fuel-field-fueled-at"), { value: "2026-12-20T10:00" });
+  assert.equal(invoiceDue(), "05/02/2027", "mudar o dia muda a fatura");
+  await change(byId(form, "fuel-field-fueled-at"), { value: "2026-12-10T10:00" });
+  await submit(form);
 
   const writes = calls.filter((call) => call.method !== "GET");
   assert.deepEqual(writes.map((call) => `${call.method} ${call.path}`), ["POST /fuel-logs"], "uma chamada só: a conta nasce no servidor");
   assert.equal(writes[0].body.paymentMode, "fleet_card");
-  assert.equal(writes[0].body.paymentDueDate, "2027-01-05");
+  assert.equal(writes[0].body.fleetCardId, CARD);
+  assert.equal("paymentDueDate" in writes[0].body, false, "o vencimento é do servidor");
 
   assert.match(card(), /R\$ 400,00/);
   assert.equal(rows(container).length, 2);
@@ -113,6 +129,31 @@ test("[CA-14] editar sem mexer no pagamento não reenvia forma nem vencimento; p
   assert.equal(byId(dialog(container)!, "fuel-field-payment-mode"), undefined);
   assert.equal(byId(dialog(container)!, "fuel-field-stock-item"), undefined);
   assert.equal(calls.some((call) => call.path === "/inventory-items"), false);
+  await screen.unmount();
+});
+
+test("[F3-11] compra no cartão: edição mostra o vencimento gravado; compra antiga sem cartão segue editável", async () => {
+  logs = [log({ paymentMode: "fleet_card", fleetCardId: CARD, paymentDueDate: "2027-03-09" })];
+  let screen = await mount(AbastecimentoPage, { url: "/fleet/fuel", permissions: PERMISSIONS, respond });
+  await press(rows(screen.container)[0]);
+  await press(button(screen.container, "Editar"));
+  let form = dialog(screen.container)!;
+  assert.equal((byId(form, "fuel-field-invoice-due") as unknown as { value: string }).value, "09/03/2027", "regra nova do cartão não muda conta antiga");
+  await change(byId(form, "fuel-field-liters"), { value: "21,00" });
+  await submit(form);
+  let patch = calls.find((call) => call.method === "PATCH")!;
+  assert.deepEqual(Object.keys(patch.body), ["liters"]);
+  await screen.unmount();
+
+  logs = [log({ paymentMode: "fleet_card" })];
+  screen = await mount(AbastecimentoPage, { url: "/fleet/fuel", permissions: PERMISSIONS, respond });
+  await press(rows(screen.container)[0]);
+  await press(button(screen.container, "Editar"));
+  form = dialog(screen.container)!;
+  await change(byId(form, "fuel-field-payment-due"), { value: "2026-12-28" });
+  await submit(form);
+  patch = calls.find((call) => call.method === "PATCH")!;
+  assert.deepEqual(patch.body, { paymentDueDate: "2026-12-28" });
   await screen.unmount();
 });
 

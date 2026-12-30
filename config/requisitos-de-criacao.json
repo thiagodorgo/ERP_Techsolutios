@@ -1,6 +1,9 @@
 {
   "schemaVersion": 1,
   "rotulos": {
+    "operator_name": "Operadora",
+    "closing_day": "Dia de fechamento",
+    "due_day": "Dia de vencimento",
     "cost_or_budget_due_date": "Custo ou prazo de orçamento",
     "workshop": "Oficina ou prestador",
     "client_action_id": "Identificador da operação",
@@ -63,6 +66,7 @@
     "cheque_number único por conta": "Número único por conta",
     "instance_key": "Instância do rastreador",
     "kind": "Tipo",
+    "card_label": "Apelido",
     "label": "Nome da conexão",
     "leader_user_id": "Líder",
     "model": "Modelo",
@@ -1236,6 +1240,24 @@
       ],
       "falta": null,
       "naoCobrados": []
+    },
+    "fleetCard": {
+      "classe": "CADASTRO",
+      "exige": [
+        "card_label",
+        "operator_name",
+        "closing_day",
+        "due_day"
+      ],
+      "conferidoEm": {
+        "arquivo": "src/modules/fleet-cards/fleet-card.service.ts",
+        "funcao": "create"
+      },
+      "tela": null,
+      "teste": "tests/b-frota-interligada-f3.test.ts",
+      "rotas": [
+        "POST /api/v1/fleet-cards"
+      ]
     },
     "fuelLog": {
       "classe": "CADASTRO",

@@ -1612,6 +1612,7 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/fuel-logs",
       "GET /api/v1/fuel-logs/:fuelLogId",
       "PATCH /api/v1/fuel-logs/:fuelLogId",
+      "GET /api/v1/fleet-cards/options",
     ],
   },
   {
@@ -1835,6 +1836,12 @@ export const NAVIGATION_REGISTRY: readonly NavigationItem[] = [
       "POST /api/v1/financial-titles/installments/preview",
       "GET /api/v1/financial-titles/:financialTitleId",
       "POST /api/v1/financial-titles/:financialTitleId/pay",
+      // B-FROTA-INTERLIGADA F3 — cartões da frota e faturas (subtela do Financeiro).
+      "GET /api/v1/fleet-cards",
+      "POST /api/v1/fleet-cards",
+      "PATCH /api/v1/fleet-cards/:fleetCardId",
+      "GET /api/v1/fleet-cards/invoices",
+      "GET /api/v1/fleet-cards/invoices/titles",
     ],
   },
   // Núcleo (P2(a) do dono): Usuários, Acessos e Sessões nunca se desligam por plano — sem `requiredModules`.

@@ -157,6 +157,13 @@ export const ODOMETER_REGRESSIVE_MESSAGE =
 // O pedido com esta chave já foi gravado com outros dados (a resposta se perdeu e a pessoa mudou algo antes de reenviar).
 export const FUEL_LOG_ALREADY_SAVED_MESSAGE = "Este abastecimento já foi gravado. Confira na lista.";
 
+const FLEET_CARD_MESSAGES: Readonly<Record<string, string>> = {
+  fleet_card_required: "Escolha o cartão da frota.",
+  fleet_card_unavailable: "Este cartão não está mais disponível. Escolha outro.",
+  fleet_card_mode_conflict: "O cartão da frota só vale para o posto externo pago com cartão da frota.",
+  fleet_card_due_date_mismatch: "O vencimento é o da fatura do cartão. Escolha o cartão de novo.",
+};
+
 export type FuelLogSubmitFeedback = {
   readonly field?: FuelLogFieldError["field"];
   readonly message: string;
@@ -170,6 +177,11 @@ export function interpretFuelLogSubmitError(error: unknown): FuelLogSubmitFeedba
   }
   if (reason === "fuel_operator_invalid") {
     return { field: "operatorId", message: "Informe um operador ativo da organização que você possa selecionar." };
+  }
+  const cardMessage = reason ? FLEET_CARD_MESSAGES[reason] : undefined;
+  if (cardMessage) return { field: "fleetCardId", message: cardMessage };
+  if (reason === "fleet_cost_already_paid") {
+    return { message: "A conta deste abastecimento já tem pagamento. Estorne a baixa antes de mudar o cartão ou o vencimento." };
   }
   if (readErrorStatus(error) === 422) {
     return { field: "odometer", message: ODOMETER_REGRESSIVE_MESSAGE };
@@ -351,6 +363,7 @@ function adaptFuelLog(input: unknown): FuelLog | null {
     supplierName: readNullableString(item, ["supplierName", "supplier_name"]),
     paymentMode: readPaymentMode(item),
     paymentDueDate: readNullableString(item, ["paymentDueDate", "payment_due_date"]),
+    fleetCardId: readNullableString(item, ["fleetCardId", "fleet_card_id"]),
     notes: readNullableString(item, ["notes"]),
     isActive: readBoolean(item, ["isActive", "is_active"]) ?? true,
     // Derivados read-only: passam direto do DTO; `null` preservado (baseline).

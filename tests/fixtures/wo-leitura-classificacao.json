@@ -370,6 +370,18 @@
   "GET /api/v1/fiscal/yards/:yardId/charge-service-links": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/fleet-cards": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/fleet-cards/invoices": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/fleet-cards/invoices/titles": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/fleet-cards/options": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/fuel-logs": {
     "classe": "NAO-ALCANCADA"
   },

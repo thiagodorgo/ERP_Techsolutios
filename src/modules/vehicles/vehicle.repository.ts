@@ -9,6 +9,7 @@ import type {
   VehicleReader,
 } from "./vehicle.types.js";
 import { VehicleError } from "./vehicle.types.js";
+import { startOfNextBusinessDay } from "./vehicle-base-yard-history.js";
 
 /** Conferência na própria gravação: recebe a viatura atual (travada) e a pergunta "este pátio cabe no alcance?". */
 export type VehicleWriteCheck = (current: Vehicle, canUseYard: (yardId: string, requireActive?: boolean) => Promise<boolean>) => Promise<void>;
@@ -27,6 +28,8 @@ export interface VehicleRepository {
 
 export class InMemoryVehicleRepository implements VehicleRepository {
   private readonly vehicles = new Map<string, Vehicle>();
+  // B-FROTA-INTERLIGADA F3 — o mesmo histórico que o gatilho grava no banco.
+  private readonly baseYards = new Map<string, Array<{ readonly yardId?: string; readonly effectiveAt: number }>>();
 
   async create(input: CreateVehicleInput): Promise<Vehicle> {
     if (this.hasPlate(input.tenantId, input.plate)) {
@@ -44,6 +47,7 @@ export class InMemoryVehicleRepository implements VehicleRepository {
     };
 
     this.vehicles.set(vehicle.id, vehicle);
+    if (vehicle.baseYardId) this.recordBaseYard(vehicle);
 
     return vehicle;
   }
@@ -93,12 +97,27 @@ export class InMemoryVehicleRepository implements VehicleRepository {
       updatedAt: new Date(),
     };
     this.vehicles.set(updated.id, updated);
+    if ((updated.baseYardId ?? undefined) !== (current.baseYardId ?? undefined)) this.recordBaseYard(updated);
 
     return updated;
   }
 
+  async baseYardOn(tenantId: string, vehicleId: string, day: Date): Promise<string | undefined> {
+    if (this.vehicles.get(vehicleId)?.tenantId !== tenantId) return undefined;
+    const limit = startOfNextBusinessDay(day).getTime();
+    return this.baseYards.get(vehicleId)?.filter(({ effectiveAt }) => effectiveAt < limit).at(-1)?.yardId;
+  }
+
   reset(): void {
     this.vehicles.clear();
+    this.baseYards.clear();
+  }
+
+  private recordBaseYard(vehicle: Vehicle): void {
+    this.baseYards.set(vehicle.id, [
+      ...(this.baseYards.get(vehicle.id) ?? []),
+      { yardId: vehicle.baseYardId ?? undefined, effectiveAt: vehicle.updatedAt.getTime() },
+    ]);
   }
 
   private hasPlate(tenantId: string, plate: string): boolean {

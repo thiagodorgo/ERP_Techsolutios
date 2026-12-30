@@ -77,7 +77,8 @@ export async function confirmReviewedPayable(
     if (
       title.amount === roundMoney(cost.amount) && title.issueDate.getTime() === cost.incurredAt.getTime() &&
       title.dueDate.getTime() === cost.dueDate.getTime() && title.partyId === cost.partyId &&
-      title.partyName === cost.partyName && title.description === cost.description && title.yardId === cost.yardId
+      title.partyName === cost.partyName && title.description === cost.description &&
+      (cost.yardId === undefined || title.yardId === cost.yardId)
     ) return { id: cost.sourceId, titleId: title.id };
     throw changedReview(reviewed.sourceType);
   }

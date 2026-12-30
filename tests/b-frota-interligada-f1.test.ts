@@ -40,7 +40,8 @@ function fixture(scope?: typeof NO_FINANCIAL_REACH) {
   } as unknown as FinancialUowContext;
   const unit: FuelLogUnitOfWork = {
     run: async (_actor, work) => work({
-      fuelLogs, finance, readVehicleBaseYard: async () => flags.baseYardId,
+      fuelLogs, finance, // A base conhecida vale a partir de 10/07 (São Paulo); antes disso, a viatura não tinha base registrada.
+      readVehicleBaseYard: async (_vehicleId: string, day: Date) => day >= new Date("2026-07-10T03:00:00Z") ? flags.baseYardId : undefined,
       postExit: async () => {}, reverseExit: async (id) => { events.push(`reverse:${id}`); }, hasReversedExit: async () => false,
     } as Parameters<typeof work>[0]),
   };

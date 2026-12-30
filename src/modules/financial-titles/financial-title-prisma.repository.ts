@@ -660,7 +660,7 @@ function buildWhere(input: ListFinancialTitleInput): Prisma.FinancialTitleWhereI
   };
 }
 
-function mapRecord(record: {
+export function mapRecord(record: {
   readonly id: string;
   readonly tenant_id: string;
   readonly direction: string;

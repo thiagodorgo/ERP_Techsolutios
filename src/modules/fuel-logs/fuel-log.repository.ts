@@ -20,7 +20,8 @@ export interface FuelLogRepository {
   create(input: CreateFuelLogInput): Promise<FuelLog>;
   list(input: ListFuelLogsInput): Promise<ListFuelLogsResult>;
   summarize(input: FuelLogFilters): Promise<FuelLogSummary>;
-  findById(tenantId: string, fuelLogId: string): Promise<FuelLog | undefined>;
+  /** Com `visibleTo`, o abastecimento fora do alcance da pessoa responde como inexistente. Em memória não há alcance. */
+  findById(tenantId: string, fuelLogId: string, visibleTo?: string): Promise<FuelLog | undefined>;
   findByIdForUpdate(tenantId: string, fuelLogId: string): Promise<FuelLog | undefined>;
   update(input: UpdateFuelLogInput): Promise<FuelLog | undefined>;
   /** R1.2 — highest odometer already recorded for a vehicle (all logs, active or not). */
@@ -120,12 +121,13 @@ export class InMemoryFuelLogRepository implements FuelLogRepository {
     if (!current) return undefined;
 
     // supplierId/stockItemId são tratados à parte: `null` limpa, `undefined` mantém o valor atual.
-    const { supplierId, stockItemId, ...rest } = input;
+    const { supplierId, stockItemId, fleetCardId, ...rest } = input;
     const updated: FuelLog = {
       ...current,
       ...definedFields(rest),
       ...(supplierId !== undefined ? { supplierId: supplierId ?? undefined } : {}),
       ...(stockItemId !== undefined ? { stockItemId: stockItemId ?? undefined } : {}),
+      ...(fleetCardId !== undefined ? { fleetCardId: fleetCardId ?? undefined } : {}),
       updatedAt: new Date(),
     };
     this.fuelLogs.set(updated.id, updated);

@@ -18,6 +18,8 @@ export type FleetCost = {
   readonly launchLegacy?: boolean;
   readonly recreateAfterReactivation?: boolean;
   readonly yardId?: string;
+  /** B-FROTA-INTERLIGADA F3 — a conta nova nasce com o pátio de base que esta viatura tinha em `incurredAt`. */
+  readonly vehicleId?: string;
   readonly preserveExisting?: {
     readonly amount: boolean;
     readonly dueDate: boolean;

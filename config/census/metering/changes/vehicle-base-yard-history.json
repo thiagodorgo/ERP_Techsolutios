@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "vehicle-base-yard-history",
+  "reason": "Histórico do pátio de base das viaturas com organização obrigatória e RLS forçada.",
+  "decisionRef": "prisma/migrations/20270118100000_vehicle_base_yard_history/migration.sql",
+  "operations": [
+    {
+      "kind": "include",
+      "table": "vehicle_base_yard_history"
+    }
+  ]
+}

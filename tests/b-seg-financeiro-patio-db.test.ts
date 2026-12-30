@@ -108,6 +108,7 @@ if (!connectionString) {
     app.use("/api/v1", classifications.createFinancialClassificationRouter());
     app.use("/api/v1", accounts.createFinancialAccountRouter());
     app.use("/api/v1", periods.createFinancialPeriodCloseRouter());
+    app.use("/api/v1", (await import("../src/modules/fleet-cards/fleet-card.routes.js")).createFleetCardRouter());
     // A fábrica de produção das contas a pagar por origem, uma por módulo. A posse da fonte é do módulo dela e não é o que
     // se prova aqui: a fonte existe na organização e quem pede a vê.
     for (const source of SOURCES) {
@@ -1066,6 +1067,20 @@ if (!connectionString) {
     const title = await w.title(w.y2);
     return ok(await call(w.org, "POST", batchesRoute, batchInput(w.y2, title, w.a2)), 201).id;
   };
+  /** Compra no cartão da frota cuja conta é do pátio 2: a fatura inteira é dele. */
+  async function otherInvoice(w: World): Promise<string> {
+    const tenant_id = w.tenantId;
+    const card = await admin.fleetCard.create({ data: {
+      tenant_id, label: `Sonda ${randomUUID()}`, label_key: randomUUID(), operator_name: "Operadora", closing_day: 10, due_day: 20,
+    } });
+    const vehicle = await admin.vehicle.create({ data: { tenant_id, plate: randomUUID().slice(0, 7).toUpperCase(), model: "Sonda" } });
+    const log = await admin.fuelLog.create({ data: {
+      tenant_id, vehicle_id: vehicle.id, operator_id: w.org.userId, fueled_at: new Date("2026-07-01T12:00:00Z"), fuel_type: "diesel",
+      liters: 10, total_value: 100, odometer: 1000, payment_mode: "fleet_card", payment_due_date: new Date("2026-07-20"), fleet_card_id: card.id,
+    } });
+    await w.title(w.y2, 100, { direction: "payable", source_type: "fuel_log", source_id: log.id });
+    return card.id;
+  }
   let payoutPlate = 1000;
   async function otherPayout(w: World) {
     const tenant_id = w.tenantId;
@@ -1088,6 +1103,18 @@ if (!connectionString) {
     return charge.chargeId;
   }
   const SONDAS: Record<string, Probe> = {
+    "GET /api/v1/fleet-cards/invoices": async (w) => {
+      const missing = await call(w.only1, "GET", "/fleet-cards/invoices");
+      await otherInvoice(w);
+      assert.ok(ok(await call(w.org, "GET", "/fleet-cards/invoices")).items.some((row: { yardId: string }) => row.yardId === w.y2));
+      return [await call(w.only1, "GET", "/fleet-cards/invoices"), missing];
+    },
+    "GET /api/v1/fleet-cards/invoices/titles": async (w) => {
+      const card = await otherInvoice(w);
+      const path = (yard: string) => `/fleet-cards/invoices/titles?fleet_card_id=${card}&due_date=2026-07-20&yard_id=${yard}`;
+      assert.equal(ok(await call(w.org, "GET", path(w.y2))).items.length, 1);
+      return [await call(w.only1, "GET", path(w.y2)), await call(w.only1, "GET", path(randomUUID()))];
+    },
     "GET /api/v1/payouts": listProbe("/payouts", otherPayout),
     "GET /api/v1/payouts/summary": listProbe("/payouts/summary", otherPayout),
     "GET /api/v1/payouts/:payoutId": byId("GET", (id) => `/payouts/${id}`, otherPayout),
