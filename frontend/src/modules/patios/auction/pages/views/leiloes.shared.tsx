@@ -576,7 +576,7 @@ export function EventsTable({ model, rows }: { readonly model: LeiloesViewModel;
   const reveal = Boolean(selectedAuctionId && selectedAuctionId === model.openId && rows.some((row) => row.id === selectedAuctionId));
   useEffect(() => {
     if (!reveal) return;
-    table.current?.querySelector?.(":scope > table > tbody > tr[aria-expanded='true']")?.scrollIntoView?.({ block: "start" });
+    table.current?.querySelector("tr.pat-ab-row[aria-expanded='true']")?.scrollIntoView?.({ block: "start" });
   }, [reveal, selectedAuctionId]);
   return (
     <div className="leiloes-event-table" ref={table}>
