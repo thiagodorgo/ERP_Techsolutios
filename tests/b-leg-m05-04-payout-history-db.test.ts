@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
+import type { Permission } from "../src/modules/core-saas/permissions/catalog.js";
 import { RlsUserAccessScopeRepository } from "../src/modules/core-saas/repositories/user-access-scope.repository.js";
 import { PrismaLegacyArchiveReadRepository } from "../src/modules/legacy-archive/legacy-archive-prisma.repository.js";
 import { parseLegacyArchiveListInput } from "../src/modules/legacy-archive/legacy-archive.validators.js";
@@ -107,6 +108,67 @@ test("T-13/T-15: a mesma transação antiga em duas organizações não se mistu
   await assert.rejects(service().get(a.actor, inB), { statusCode: 404 });
   await assert.rejects(service().get(a.actor, randomUUID()), { statusCode: 404 });
   assert.deepEqual(await count(), before);
+});
+
+test("T-15: rota de erro nao muda banco — 400, 403 e 404 pela rota, com auditoria e fila de saída no retrato", async () => {
+  const [{ default: express }, { createLegacyArchiveRouter }, { attachAuthenticatedActor }, { signAccessToken }] = await Promise.all([
+    import("express"), import("../src/modules/legacy-archive/index.js"),
+    import("../src/modules/auth/middleware/authenticated-actor.middleware.js"), import("../src/modules/auth/services/jwt.service.js"),
+  ]);
+  const [a, b] = [await seedOrganization(), await seedOrganization()];
+  for (const org of [a, b]) await org.grant({ scope_type: "ORGANIZATION" });
+  const inA = await a.pair(901);
+  const inB = await b.pair(901);
+  // Uma linha em cada trilha, para o retrato não comparar apenas conjuntos vazios.
+  for (const org of [a, b]) {
+    await admin.auditLog.create({ data: {
+      tenant_id: org.tenantId, actor_user_id: org.userId, action: "payout.refund.requested", entity: "payout_charge", entity_id: randomUUID(), metadata: { amountCents: 100 },
+    } });
+    await admin.payoutOutboxEvent.create({ data: {
+      tenant_id: org.tenantId, aggregate_type: "refund", aggregate_id: randomUUID(), event_type: "fixture", target: "stripe",
+      idempotency_key: `fixture-${org.tenantId}`, payload: {}, occurred_at: new Date("2026-01-01T00:00:00Z"), next_attempt_at: new Date("2030-01-01T00:00:00Z"),
+    } });
+  }
+  const snapshot = async () => {
+    const where = { where: { tenant_id: { in: [a.tenantId, b.tenantId] } }, orderBy: { id: "asc" as const } };
+    return {
+      records: await admin.historicalRecord.findMany(where), maps: await admin.legacyRecordMap.findMany(where),
+      links: await admin.historicalLink.findMany(where), audit: await admin.auditLog.findMany(where),
+      payoutOutbox: await admin.payoutOutboxEvent.findMany(where), impoundOutbox: await admin.impoundOutboxEvent.findMany(where),
+      billingOutbox: await admin.billingOutbox.findMany(where), entries: await admin.financialEntry.findMany(where),
+    };
+  };
+
+  let permissions: readonly Permission[] = ["legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"];
+  const app = express();
+  app.use(express.json());
+  app.use("/api/v1", attachAuthenticatedActor(), createLegacyArchiveRouter(undefined, undefined, async () => service(),
+    async () => ({ source: "persistent_rbac", roles: ["finance"], permissions: [...permissions] })));
+  const token = await signAccessToken({ user_id: a.userId, tenant_id: a.tenantId, email: `${a.tenantId}@example.invalid`, roles: ["finance"] });
+  const server = app.listen(0, "127.0.0.1");
+  try {
+    await new Promise<void>((resolve, reject) => { server.once("listening", resolve); server.once("error", reject); });
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const call = async (path: string) => {
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/v1/legacy-archive/payouts${path}`, { headers: { Authorization: `Bearer ${token}` } });
+      return { status: response.status, text: await response.text() };
+    };
+    const before = await snapshot();
+    assert.ok(before.audit.length >= 2 && before.payoutOutbox.length >= 2 && before.records.length > 0);
+    assert.equal((await call(`/${inA}`)).status, 200, "a mesma rota lê o que é da organização");
+    for (const path of ["?limit=0", "?cursor=x", `?tenant_id=${b.tenantId}`, "/nao-e-um-id", `/${inA}?tenantId=${b.tenantId}`]) {
+      const { status, text } = await call(path);
+      assert.equal(status, 400, `${path}: ${text}`);
+    }
+    for (const path of [`/${inB}`, `/${randomUUID()}`]) assert.equal((await call(path)).status, 404, path);
+    permissions = ["legacy_archive:read", "legacy_archive:read_yard"];
+    for (const path of ["", `/${inA}`]) assert.equal((await call(path)).status, 403, path);
+    assert.deepEqual(await snapshot(), before);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
 });
 
 test("T-14: cada consulta do repositório só devolve a organização pedida, mesmo com o identificador da outra", async () => {
