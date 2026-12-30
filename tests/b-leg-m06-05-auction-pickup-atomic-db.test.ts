@@ -461,6 +461,7 @@ if (!connectionString) {
     const actor = actorOf(ctx.tenantId, ctx.userId);
     const legit = await service.authorizePickup(actor, ctx.processId, selfBody(ctx));
     const other = await seedProcess(ctx.tenantId, ctx.profileId, ctx.userId);
+    await withTenantRls(admin, ctx.tenantId, (tx) => seedDbConfirmedWinner(tx, ctx.tenantId, other.processId, ctx.winnerId));
     const ownerOnOther = await admin.processPartyRole.create({ data: { tenant_id: ctx.tenantId, process_id: other.processId, party_id: ctx.winnerId, role: "OWNER", snapshot: { version: 1 }, source: "MANUAL", created_by: ctx.userId } });
     const winnerOfThird = await admin.processPartyRole.create({ data: { tenant_id: ctx.tenantId, process_id: other.processId, party_id: ctx.thirdId, role: "AUCTION_WINNER", snapshot: { version: 1 }, source: "MANUAL", created_by: ctx.userId } });
     const legitRow = await admin.auctionPickupAuthorization.findFirstOrThrow({ where: { id: legit.authorization.id } });
@@ -487,6 +488,7 @@ if (!connectionString) {
       await teardownAuthorization(ctx.tenantId, id);
     }
     const third = await seedProcess(ctx.tenantId, ctx.profileId, ctx.userId);
+    await withTenantRls(admin, ctx.tenantId, (tx) => seedDbConfirmedWinner(tx, ctx.tenantId, third.processId, ctx.winnerId));
     await service.authorizePickup(actor, third.processId, thirdBody(ctx));
     assert.equal((await service.recordPickup(actor, third.processId)).created, true, "terceiro RECIPIENT válido passa");
     assert.equal((await service.recordPickup(actor, ctx.processId)).created, true, "vencedor que retira passa");
