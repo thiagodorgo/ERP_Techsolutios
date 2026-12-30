@@ -126,6 +126,7 @@ async function buildPortalHarness(options: PortalHarnessOptions) {
   );
   const accessLog = new InMemoryPortalAccessLogRepository();
   const service = new AuthorityRepairPhotoService({
+    currentProcessAccess: async () => true,
     tenantId: options.tenantId,
     credentials,
     approvals: {

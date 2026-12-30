@@ -13,6 +13,12 @@ import express, { type Request } from "express";
 
 import { createAuthorityPortalRouter } from "../src/modules/authority/authority-portal.routes.js";
 import { AuthorityRepairPhotoController } from "../src/modules/authority/authority-repair-photo.controller.js";
+import { AuthorityCustodyDocumentService } from "../src/modules/authority/authority-custody-document.service.js";
+import { InMemoryAttachmentRepository } from "../src/modules/attachments/attachment.repository.js";
+import { InMemoryAuthorityPortalQueueRepository } from "../src/modules/authority/authority-portal-queue.repository.js";
+import { createAuthorityCurrentProcessAccess } from "../src/modules/authority/authority-portal-read-context.js";
+import { AuthorityPortalQueueService } from "../src/modules/authority/authority-portal-queue.service.js";
+import { getMemoryImpoundRepositoryForTests } from "../src/modules/impound/impound.service.js";
 import { AuthorityRepairPhotoService } from "../src/modules/authority/authority-repair-photo.service.js";
 import { FakeEvidenceScanner } from "../src/modules/evidence/evidence-storage.js";
 import { InMemoryImpoundRepository } from "../src/modules/impound/impound.repository.js";
@@ -59,9 +65,28 @@ async function setup() {
     process.id,
   );
   const accessLog = new InMemoryPortalAccessLogRepository();
+  const originalUnit = randomUUID();
+  const childUnit = randomUUID();
+  const otherUnit = randomUUID();
+  const credential = { status: "ACTIVE", canUploadPhotos: true, authorityUnitId: originalUnit, authorityName: "Autoridade de teste" };
+  const credentials = {
+    findById: async (candidateTenantId: string, candidateCredentialId: string) =>
+      candidateTenantId === tenantId && [credentialId, otherCredentialId].includes(candidateCredentialId) ? credential : undefined,
+  };
+  const units = {
+    descendantUnitIds: async (_tenant: string, root: string) => root === originalUnit ? [root, childUnit] : [root],
+  };
+  const queue = new InMemoryAuthorityPortalQueueRepository();
+  queue.linkServiceOrderToUnit(process.serviceOrderId!, childUnit);
+  const dependencies = {
+    tenantId, credentials, units, accessLog, logSecret, sessionSecret, minLatencyMs: 0,
+  };
+  getMemoryImpoundRepositoryForTests().seedProcessForTests(process);
+  const currentProcessAccess = createAuthorityCurrentProcessAccess(tenantId, units, queue);
   const service = new AuthorityRepairPhotoService({
     tenantId,
-    credentials: { findById: async (candidateTenantId, candidateCredentialId) => candidateTenantId === tenantId && [credentialId, otherCredentialId].includes(candidateCredentialId) ? { status: "ACTIVE", canUploadPhotos: true } : undefined },
+    credentials,
+    currentProcessAccess,
     approvals: { findLinkedRelease: async (candidateTenantId, candidateCredentialId, candidateProcessId) => candidateTenantId === tenantId && candidateCredentialId === credentialId && candidateProcessId === process.id ? { releaseId, alreadyApproved: true } : undefined },
     presentations: presentationRepository,
     impound,
@@ -73,12 +98,82 @@ async function setup() {
   });
   return {
     service, process, presentation, accessLog, presentations, tenantId, impound,
+    credential, credentialId, originalUnit, otherUnit, queue, dependencies, currentProcessAccess,
     session: await signAuthoritySession({ credentialId }, { secret: sessionSecret }),
     otherSession: await signAuthoritySession({ credentialId: otherCredentialId }, { secret: sessionSecret }),
   };
 }
 
 test.afterEach(resetAttachmentScannerForTests);
+
+test("T-APORTAL-UNIDADE: mesma sessão acompanha a unidade atual nas filas, fotos e documentos", async () => {
+  const h = await setup();
+  const antiAbuse = () => new AntiAbuse(AUTHORITY_ANTI_ABUSE_DEFAULTS);
+  const queue = new AuthorityPortalQueueService({ ...h.dependencies, queue: h.queue, antiAbuse: antiAbuse() });
+  const attachments = new InMemoryAttachmentRepository();
+  const documents = new AuthorityCustodyDocumentService({
+    ...h.dependencies,
+    currentProcessAccess: h.currentProcessAccess,
+    attachments,
+    scope: {
+      hasProcessAccess: async (tenant, credentialId, processId) =>
+        tenant === h.tenantId && credentialId === h.credentialId && processId === h.process.id,
+    },
+    antiAbuse: antiAbuse(),
+  });
+  const ctx = { authorization: `Bearer ${h.session}`, ip: "127.0.0.1", processId: h.process.id, presentationId: h.presentation.id };
+  const photoFile = { position: "PHOTO_01", file: uploadFile(JPEG_BYTES, "reparo.jpg", "image/jpeg") };
+  const documentFile = { entityType: "custody_document", entityId: h.process.id, documentType: "trv", file: uploadFile(PDF_BYTES, "guia.pdf", "application/pdf") };
+  const photo = await h.service.upload({ ...ctx, loadUpload: async () => photoFile });
+  const document = await documents.upload({ ...ctx, loadUpload: async () => documentFile });
+  assert.ok(photo.kind === "created" && document.kind === "ok", "prepara foto e documento pela sessão ativa");
+  const photoId = photo.photo.opaqueRef;
+  const attachmentId = document.value.id;
+  const read = async () => {
+    const listed = await queue.listQueue({ ...ctx, pagination: { limit: 20, offset: 0 } }, "released");
+    const photos = await h.service.list(ctx);
+    const docs = await documents.list(ctx);
+    const photoDownload = await h.service.download({ ...ctx, opaqueRef: photoId });
+    const docDownload = await documents.download({ ...ctx, attachmentId });
+    return [
+      listed.kind === "ok" ? listed.value.items.map(item => item.processId) : listed.kind,
+      photos.kind === "ok" ? photos.photos.map(item => item.opaqueRef) : photos.kind,
+      docs.kind === "ok" ? docs.value.map(item => item.id) : docs.kind,
+      photoDownload.kind,
+      docDownload.kind,
+    ];
+  };
+  const reachable = [[h.process.id], [photoId], [attachmentId], "download", "ok"];
+  assert.deepEqual(await read(), reachable);
+
+  h.credential.authorityUnitId = h.otherUnit;
+  const outsideScope = [[], "not_found", "not_found", "not_found", "not_found"];
+  assert.deepEqual(await read(), outsideScope);
+  const missing = { ...ctx, processId: randomUUID() };
+  assert.deepEqual(await h.service.list(missing), { kind: "not_found" });
+  assert.deepEqual(await documents.list(missing), { kind: "not_found" });
+  for (const denied of [
+    await h.service.upload({ ...ctx, loadUpload: async () => { throw new Error("multipart fora da unidade"); } }),
+    await documents.upload({ ...ctx, loadUpload: async () => { throw new Error("multipart fora da unidade"); } }),
+  ]) assert.equal(denied.kind, "not_found");
+
+  h.credential.authorityUnitId = h.originalUnit;
+  assert.deepEqual(await read(), reachable);
+  h.credential.status = "SUSPENDED";
+  assert.deepEqual(await read(), Array(5).fill("session_invalid"));
+  for (const denied of [
+    await h.service.upload({ ...ctx, loadUpload: async () => { throw new Error("multipart com sessão suspensa"); } }),
+    await documents.upload({ ...ctx, loadUpload: async () => { throw new Error("multipart com sessão suspensa"); } }),
+  ]) assert.equal(denied.kind, "session_invalid");
+  h.credential.status = "ACTIVE";
+  assert.deepEqual(await read(), reachable);
+  const access = h.accessLog.readForTests();
+  assert.ok(access.filter(row => row.outcome === "NOT_FOUND").every(row => !row.processId));
+  const uploads = access.filter(row => row.outcome === "AUTHORIZED" && row.action.endsWith("_UPLOADED"));
+  assert.deepEqual(uploads.map(row => [row.action, row.processId]), [
+    ["REPAIR_PHOTO_UPLOADED", h.process.id], ["CUSTODY_DOCUMENT_UPLOADED", h.process.id],
+  ]);
+});
 
 test("autoridade só envia e lista fotos na reapresentação que originou", async () => {
   const { service, process, presentation, session, otherSession } = await setup();

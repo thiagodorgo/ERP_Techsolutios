@@ -20,7 +20,8 @@ import { createDefaultAuthorityPortalQueueService } from "./authority-portal-que
 import { createDefaultAuthorityReportService } from "./authority-report.runtime.js";
 import { monthlyResponseHeaders, sendMonthlyExport } from "../reports/monthly-authority.routes.js";
 import { createDefaultAuthorityPortalService } from "./authority-portal.runtime.js";
-import { authorPhotoReadHandler } from "./authority-removal-photo-read.js";
+import { createDefaultAuthorityUnitService } from "./authority-unit.service.js";
+import { portalAuthorPhotoReadHandler } from "./authority-removal-photo-read.js";
 import { createDefaultAuthorityRemovalCallsService } from "./authority-removal-calls.service.js";
 import { createDefaultAuthorityRemovalService } from "./authority-removal.runtime.js";
 import { createDefaultAuthorityRemovalTrackingService } from "./authority-removal-tracking.service.js";
@@ -155,9 +156,9 @@ export function createAuthorityPortalRouter(
     "/removals/:callId/arrival-confirmation",
     handle((request) => callsController.confirmArrival(request)),
   );
-  const readPhoto = authorPhotoReadHandler(async (request, response) => {
-    const service = await resolveService();
-    const principal = await service.authenticatePhotoAuthor(request.get("authorization"));
+  const readPhoto = portalAuthorPhotoReadHandler(async (request, response) => {
+    const [service, units] = await Promise.all([resolveService(), createDefaultAuthorityUnitService()]);
+    const principal = await service.authenticatePhotoAuthor(request.get("authorization"), units);
     if (!principal) {
       response.status(401).json({
         error: { code: "SESSION_INVALID", message: "Sua sessão expirou por segurança. Entre novamente." },

@@ -187,6 +187,7 @@ if (!connectionString) {
     } as unknown as AuthorityRepairPhotoDeps["impound"];
 
     const service = new AuthorityRepairPhotoService({
+      currentProcessAccess: async () => { throw new Error("alcance não deve ser consultado sem a concessão de envio"); },
       tenantId: org.tenantId,
       credentials,
       approvals: {

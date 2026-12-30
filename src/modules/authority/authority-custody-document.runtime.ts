@@ -14,6 +14,7 @@ import {
   InMemoryAuthorityCustodyDocumentScopeRepository,
   PrismaAuthorityCustodyDocumentScopeRepository,
 } from "./authority-custody-document.repository.js";
+import { createDefaultAuthorityCurrentProcessAccess } from "./authority-portal-queue.service.js";
 import { AuthorityCustodyDocumentService } from "./authority-custody-document.service.js";
 import type { AuthorityCustodyDocumentScopeRepository } from "./authority-custody-document.types.js";
 import type { AuthorityCredentialConsumptionReader } from "./authority-removal.repository.js";
@@ -57,15 +58,17 @@ async function buildAccessLog(): Promise<PortalAccessLogRepository> {
 
 export async function createDefaultAuthorityCustodyDocumentService(): Promise<AuthorityCustodyDocumentService> {
   singleton ??= (async () => {
-    const [credentials, scope, attachments, accessLog] = await Promise.all([
+    const [credentials, scope, attachments, accessLog, currentProcessAccess] = await Promise.all([
       buildCredentials(),
       buildScope(),
       buildAttachments(),
       buildAccessLog(),
+      createDefaultAuthorityCurrentProcessAccess(),
     ]);
     return new AuthorityCustodyDocumentService({
       tenantId: env.PORTAL_TENANT_ID,
       credentials,
+      currentProcessAccess,
       scope,
       attachments,
       accessLog,

@@ -11,6 +11,7 @@ import {
 import { getMemoryAuthorityCredentialRepository } from "./authority-credential.repository.js";
 import { getMemoryAuthorityRemovalRepositoryForTests } from "./authority-removal.runtime.js";
 import { InMemoryAuthorityReleaseApprovalRepository, PrismaAuthorityReleaseApprovalRepository } from "./authority-release-approval.repository.js";
+import { createDefaultAuthorityCurrentProcessAccess } from "./authority-portal-queue.service.js";
 import { AuthorityRepairPhotoService } from "./authority-repair-photo.service.js";
 
 const MIN_LATENCY_MS = 200;
@@ -18,6 +19,7 @@ let singleton: Promise<AuthorityRepairPhotoService> | undefined;
 
 export async function createDefaultAuthorityRepairPhotoService(): Promise<AuthorityRepairPhotoService> {
   singleton ??= (async () => {
+    const currentProcessAccess = await createDefaultAuthorityCurrentProcessAccess();
     if (env.CORE_SAAS_PERSISTENCE === "prisma") {
       const [{ prisma }, credentials, impound, presentations] = await Promise.all([
         import("../../database/prisma.js"),
@@ -28,6 +30,7 @@ export async function createDefaultAuthorityRepairPhotoService(): Promise<Author
       return new AuthorityRepairPhotoService({
         tenantId: env.PORTAL_TENANT_ID,
         credentials,
+        currentProcessAccess,
         approvals: new PrismaAuthorityReleaseApprovalRepository(prisma),
         presentations,
         impound,
@@ -41,6 +44,7 @@ export async function createDefaultAuthorityRepairPhotoService(): Promise<Author
     return new AuthorityRepairPhotoService({
       tenantId: env.PORTAL_TENANT_ID,
       credentials: getMemoryAuthorityCredentialRepository(),
+      currentProcessAccess,
       approvals: new InMemoryAuthorityReleaseApprovalRepository(
         getMemoryAuthorityRemovalRepositoryForTests(),
         getMemoryImpoundRepositoryForTests(),

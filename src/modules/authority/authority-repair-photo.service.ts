@@ -14,6 +14,7 @@ import {
   type PortalAction,
   type PortalOutcome,
 } from "../portal-shared/index.js";
+import type { AuthorityCurrentProcessAccess } from "./authority-portal-read-context.js";
 import { resolveAuthoritySession } from "./authority-portal.session.js";
 
 type CredentialReader = {
@@ -24,7 +25,7 @@ type CredentialReader = {
   findById(
     tenantId: string,
     credentialId: string,
-  ): Promise<{ readonly status: string; readonly canUploadPhotos?: boolean | null } | undefined>;
+  ): Promise<{ readonly status: string; readonly authorityUnitId?: string | null; readonly canUploadPhotos?: boolean | null } | undefined>;
 };
 
 export type AuthorityRepairPhotoUpload = {
@@ -36,6 +37,7 @@ export type AuthorityRepairPhotoUpload = {
 export type AuthorityRepairPhotoDeps = {
   readonly tenantId: string;
   readonly credentials: CredentialReader;
+  readonly currentProcessAccess: AuthorityCurrentProcessAccess;
   readonly approvals: Pick<AuthorityReleaseApprovalRepository, "findLinkedRelease">;
   readonly presentations: Pick<PresentationRepository, "findById">;
   readonly impound: ImpoundService;
@@ -58,6 +60,7 @@ type RequestContext = {
 
 type AuthorizedContext = {
   readonly credentialId: string;
+  readonly authorityUnitId: string | null | undefined;
   readonly ip: string;
   readonly ua?: string;
   readonly credKey: string;
@@ -108,7 +111,7 @@ export class AuthorityRepairPhotoService {
     const startMs = this.clock();
     const access = await this.authorize(ctx, "REPAIR_PHOTO_LISTED");
     if ("kind" in access) return this.settle(startMs, access);
-    const linked = await this.linkedPresentation(access.credentialId, ctx.processId, ctx.presentationId);
+    const linked = await this.linkedPresentation(access, ctx.processId, ctx.presentationId);
     if (!linked) {
       await this.log("REPAIR_PHOTO_LISTED", "NOT_FOUND", undefined, access);
       return this.settle(startMs, { kind: "not_found" });
@@ -152,7 +155,7 @@ export class AuthorityRepairPhotoService {
       await this.log("REPAIR_PHOTO_UPLOADED", "FORBIDDEN", undefined, access);
       return this.settle(startMs, { kind: "forbidden" });
     }
-    const linked = await this.linkedPresentation(access.credentialId, ctx.processId, ctx.presentationId);
+    const linked = await this.linkedPresentation(access, ctx.processId, ctx.presentationId);
     if (!linked) {
       await this.log("REPAIR_PHOTO_UPLOADED", "NOT_FOUND", undefined, access);
       return this.settle(startMs, { kind: "not_found" });
@@ -182,7 +185,7 @@ export class AuthorityRepairPhotoService {
     const startMs = this.clock();
     const access = await this.authorize(ctx, "REPAIR_PHOTO_DOWNLOADED");
     if ("kind" in access) return this.settle(startMs, access);
-    const linked = await this.linkedPresentation(access.credentialId, ctx.processId, ctx.presentationId);
+    const linked = await this.linkedPresentation(access, ctx.processId, ctx.presentationId);
     if (!linked) {
       await this.log("REPAIR_PHOTO_DOWNLOADED", "NOT_FOUND", undefined, access);
       return this.settle(startMs, { kind: "not_found" });
@@ -250,7 +253,7 @@ export class AuthorityRepairPhotoService {
     }
     // B-LEG-M10-01p — flag decidida DEPOIS do status (SUSPENDED/REVOKED segue SESSION_INVALID; precedência do T-P9).
     // canUploadPhotos ausente/nulo → false (fail-closed, EMX-3). Âncora MP-2: `=== true` vira `true`.
-    return { ...authorized, canUploadPhotos: credential.canUploadPhotos === true };
+    return { ...authorized, authorityUnitId: credential.authorityUnitId, canUploadPhotos: credential.canUploadPhotos === true };
   }
 
   private async log(
@@ -272,9 +275,10 @@ export class AuthorityRepairPhotoService {
     });
   }
 
-  private async linkedPresentation(credentialId: string, processId: string, presentationId: string) {
+  private async linkedPresentation(access: AuthorizedContext, processId: string, presentationId: string) {
+    if (!(await this.deps.currentProcessAccess(processId, access.authorityUnitId))) return undefined;
     const [release, presentation] = await Promise.all([
-      this.deps.approvals.findLinkedRelease(this.deps.tenantId, credentialId, processId),
+      this.deps.approvals.findLinkedRelease(this.deps.tenantId, access.credentialId, processId),
       this.deps.presentations.findById(this.deps.tenantId, processId, presentationId),
     ]);
     if (!release || !presentation || presentation.releaseId !== release.releaseId) return undefined;
