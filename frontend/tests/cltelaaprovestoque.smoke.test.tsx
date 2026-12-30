@@ -492,6 +492,21 @@ test("item: sem acesso ao custo, o cartão mostra um traço e não filtra", asyn
   await tela.fechar();
 });
 
+test("P-ESTOQUE-CUSTO-MOTIVO: custo indisponível após falha de leitura tem explicação de atualização", async () => {
+  const tela = await montar("item");
+  try {
+    assert.match(tela.cardValue("Custo médio un."), /12,50/);
+    tela.estado.responder = ({ url }) => PRINCIPAL.item.test(url) ? { status: 500 } : undefined;
+    await tela.segundoPlano();
+    assert.equal(tela.cardValue("Custo médio un."), "—");
+    const custo = tela.card("Custo médio un.").textContent;
+    assert.match(custo, /Dados desatualizados/i);
+    assert.doesNotMatch(custo, /sem acesso ao custo/i);
+  } finally {
+    await tela.fechar();
+  }
+});
+
 // ── Os estados, iguais nas quatro telas ─────────────────────────────────────────────────────────
 
 const DADO: Record<Rota, string> = { fila: "Vistoria reaberta", aprovacao: "Cancelamento pedido em campo", estoque: "Material 3", item: "Material 1" };
