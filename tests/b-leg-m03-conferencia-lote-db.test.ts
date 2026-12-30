@@ -63,7 +63,7 @@ if (!url) {
   }
 
   async function seedWithEvidence(
-    evidence: Record<string, unknown> | undefined,
+    evidence: Prisma.InputJsonObject | undefined,
     paidOn: string | null = null,
     dailyModel: "ROLLING_24H" | "CALENDAR" = "ROLLING_24H",
     key: string = randomUUID(),
@@ -126,6 +126,10 @@ if (!url) {
   after(async () => {
     try { await role?.drop(); } finally { await admin.$disconnect(); }
   });
+
+  function checkRequest(org: Org, processId: string, body: unknown): Request {
+    return { params: { processId }, body, tenantContext: org.actor } as unknown as Request;
+  }
 
   const checks = (processId: string) => admin.legacyBilledPeriodCheck.findMany({ where: { impound_process_id: processId }, orderBy: { seq: "asc" } });
   const chargesOf = (processId: string) => admin.processCharge.findMany({ where: { process_id: processId }, orderBy: { created_at: "asc" } });
@@ -191,9 +195,6 @@ if (!url) {
       ...(expectedCheckId === null ? {} : { note: "Valor atualizado pela recarga do sistema antigo" }),
     });
     const controller = new LegacyBilledPeriodCheckController(async () => service);
-    const request = (processId: string, payload: unknown) => ({
-      params: { processId }, body: payload, tenantContext: own.actor,
-    } as Request);
 
     await load("12.35", "61.75");
     const open = await read(openId);
@@ -210,11 +211,11 @@ if (!url) {
     assert.equal(latest.evidence?.settledAmount, "61.80");
     assert.notEqual(latest.evidence?.hash, open.evidence!.hash);
     const staleItem = { process_id: openId, evidence_hash: open.evidence!.hash };
-    const staleBatch = await controller.batch(request(openId, { items: [staleItem], acknowledged_count: 1 }));
+    const staleBatch = await controller.batch(checkRequest(own, openId, { items: [staleItem], acknowledged_count: 1 }));
     assert.equal(staleBatch.status, 409);
     assert.equal(staleBatch.body.data.results[0]?.statusCode, 409);
     assert.equal(staleBatch.body.data.results[0]?.currentSettledAmount, "61.80");
-    const staleIndividual = await controller.register(request(openId, body(open.evidence!.hash)));
+    const staleIndividual = await controller.register(checkRequest(own, openId, body(open.evidence!.hash)));
     assert.equal(staleIndividual.status, 409);
     const conflict = staleIndividual.body.error;
     assert.ok(conflict && "currentSettledAmount" in conflict);
@@ -362,23 +363,19 @@ if (!url) {
         const reviewed = (await service.queue(org.actor, { status: "confirmed", limit: "100" })).data.find(({ processId }) => processId === decidedId);
         assert.equal(reviewed?.needsEvidenceReview, true);
         const controller = new LegacyBilledPeriodCheckController(async () => service);
-        const refused = await controller.batch({
-          params: { processId: openId }, tenantContext: org.actor,
-          body: { items: [{ process_id: openId, evidence_hash: opened.evidence.hash }], acknowledged_count: 1 },
-        } as Request);
+        const refused = await controller.batch(checkRequest(org, openId, {
+          items: [{ process_id: openId, evidence_hash: opened.evidence.hash }], acknowledged_count: 1,
+        }));
         assert.equal(refused.status, 409);
         const item = refused.body.data.results[0];
         assert.ok(item && !item.accepted);
         assert.equal(item.reason, "legacy_billed_period_evidence_changed");
         const expectedAmount = scenario.after === "no-rows" ? "0.00" : scenario.next;
         assert.equal(item.currentSettledAmount, expectedAmount);
-        const individual = await controller.register({
-          params: { processId: openId }, tenantContext: org.actor,
-          body: {
-            status: "confirmed", legacy_billed_through: "2026-06-14", other_charges: { answer: "none" },
-            expected_check_id: null, evidence_hash: opened.evidence.hash,
-          },
-        } as Request);
+        const individual = await controller.register(checkRequest(org, openId, {
+          status: "confirmed", legacy_billed_through: "2026-06-14", other_charges: { answer: "none" },
+          expected_check_id: null, evidence_hash: opened.evidence.hash,
+        }));
         assert.equal(individual.status, 409);
         const conflict = individual.body.error;
         assert.ok(conflict && "currentSettledAmount" in conflict);
@@ -724,7 +721,7 @@ if (!url) {
         assert.equal(typeof summary["Execution Time"], "number");
         t.diagnostic(`EXPLAIN da fila (${label}): ${JSON.stringify(explained)}`);
       }
-    }, { timeout: 30_000 });
+    }, { isolationLevel: "ReadCommitted", timeout: 30_000 });
     assert.ok(median <= 500, `a mediana da fila foi ${median.toFixed(1)} ms; a meta é 500 ms`);
   });
 }
