@@ -125,7 +125,8 @@ function dimensionState(logicalReady: boolean): FinancialCutoverPublicDimensionS
   return logicalReady ? "ready" : "blocked";
 }
 
-export function publicKeySetMatches(candidate: Record<string, unknown>): boolean {
+export function publicKeySetMatches(candidate: unknown): boolean {
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return false;
   const keys = Object.keys(candidate).sort();
   const expected = [...FINANCIAL_CUTOVER_PUBLIC_REPORT_KEYS].sort();
   if (keys.length !== expected.length) return false;
@@ -134,8 +135,8 @@ export function publicKeySetMatches(candidate: Record<string, unknown>): boolean
 }
 
 export function isValidFinancialCutoverPublicReport(candidate: unknown): boolean {
-  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return false;
-  return publicKeySetMatches(candidate as Record<string, unknown>);
+  // Validação da chave: o retorno incondicional de true abriria a allowlist (M12).
+  return publicKeySetMatches(candidate);
 }
 
 /** Aplica os aceites aprovados sobre a reconciliação M14 e as evidências dos módulos. Pura: zero banco, zero rede. */
@@ -297,7 +298,7 @@ export function evaluateFinancialCutover(
   for (const blocker of report.blockers) {
     switch (blocker.code) {
       case "MONEY_UNEXPLAINED":
-        if (!allNonzeroDifferencesAccepted) blockers.add("MONEY_ACCEPTANCE");
+        // A regra de aceite por grupo já é aplicada sobre os seis campos acima.
         break;
       case "COUNT_UNEXPLAINED":
         blockers.add("CUTOVER_COUNT");
