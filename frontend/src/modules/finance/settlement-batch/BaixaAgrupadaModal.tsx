@@ -615,9 +615,9 @@ export function BaixaAgrupadaModal({
         </label>
       ),
     },
-    { key: "parcela", header: "PARCELA", width: "50%", render: titleLabel },
-    { key: "vencimento", header: "VENCIMENTO", width: "18%", tabular: true, render: (title) => `${formatDueDate(title.dueDate)}${title.overdue ? " · vencida" : ""}` },
-    { key: "saldo", header: "SALDO", width: "20%", align: "right", tabular: true, render: (title) => formatBRL(title.openBalance) },
+    { key: "parcela", header: "Parcela", width: "50%", render: titleLabel },
+    { key: "vencimento", header: "Vencimento", width: "18%", tabular: true, render: (title) => `${formatDueDate(title.dueDate)}${title.overdue ? " · vencida" : ""}` },
+    { key: "saldo", header: "Saldo", width: "20%", align: "right", tabular: true, render: (title) => formatBRL(title.openBalance) },
   ];
   const failed = list.source === "fallback" && list.items.length === 0;
 

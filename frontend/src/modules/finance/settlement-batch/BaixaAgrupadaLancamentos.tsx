@@ -32,13 +32,13 @@ type LancamentosProps = {
 export function BaixaAgrupadaLancamentos({ entries, statusOf, labelOf, accountName, reverseFor, onReversed }: LancamentosProps) {
   const [openId, setOpenId] = useState<string | null>(null);
   const columns: readonly DenseColumn<FinancialEntry>[] = [
-    { key: "parcela", header: "PARCELA", width: "38%", render: (entry) => labelOf(entry.titleId) },
-    { key: "meio", header: "MEIO", width: "16%", render: (entry) => paymentMethodLabel(entry.paymentMethod) },
-    { key: "conta", header: "CONTA", width: "20%", render: (entry) => accountName(entry.accountId) },
-    { key: "valor", header: "VALOR", width: "14%", align: "right", tabular: true, render: (entry) => formatBRL(entry.amount) },
+    { key: "parcela", header: "Parcela", width: "38%", render: (entry) => labelOf(entry.titleId) },
+    { key: "meio", header: "Meio", width: "16%", render: (entry) => paymentMethodLabel(entry.paymentMethod) },
+    { key: "conta", header: "Conta", width: "20%", render: (entry) => accountName(entry.accountId) },
+    { key: "valor", header: "Valor", width: "14%", align: "right", tabular: true, render: (entry) => formatBRL(entry.amount) },
     {
       key: "situacao",
-      header: "SITUAÇÃO",
+      header: "Situação",
       width: "12%",
       render: (entry) => {
         const status = statusOf(entry.id);
@@ -256,20 +256,20 @@ export function BaixasAgrupadasFeitas({
   }
 
   const columns: readonly DenseColumn<Batch>[] = [
-    { key: "data", header: "DATA", width: "12%", tabular: true, render: (batch) => partialStatement ? "—" : formatDueDate(batch.entries[0]?.occurredAt ?? batch.cheques[0].createdAt) },
-    { key: "patio", header: "PÁTIO", width: "36%", render: (batch) => yardName(batch.entries[0]?.yardId ?? batch.cheques[0]?.yardId ?? null) },
+    { key: "data", header: "Data", width: "12%", tabular: true, render: (batch) => partialStatement ? "—" : formatDueDate(batch.entries[0]?.occurredAt ?? batch.cheques[0].createdAt) },
+    { key: "patio", header: "Pátio", width: "36%", render: (batch) => yardName(batch.entries[0]?.yardId ?? batch.cheques[0]?.yardId ?? null) },
     {
-      key: "tipo", header: "TIPO", width: "16%",
+      key: "tipo", header: "Tipo", width: "16%",
       render: (batch) => {
         const entry = batch.entries[0];
         const received = entry ? entry.direction === "in" : batch.cheques[0].direction === "received";
         return received ? "Recebimento" : "Pagamento";
       },
     },
-    { key: "quantos", header: "LANÇAMENTOS", width: "18%", render: (batch) => partialStatement ? "—" : (batch.entries.length === 1 ? "1 lançamento" : `${batch.entries.length} lançamentos`) },
+    { key: "quantos", header: "Lançamentos", width: "18%", render: (batch) => partialStatement ? "—" : (batch.entries.length === 1 ? "1 lançamento" : `${batch.entries.length} lançamentos`) },
     {
       key: "situacao",
-      header: "SITUAÇÃO",
+      header: "Situação",
       width: "18%",
       render: (batch) => {
         const registered = batch.status === "Registrada";
