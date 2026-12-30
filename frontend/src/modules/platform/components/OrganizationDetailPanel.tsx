@@ -1,5 +1,6 @@
+if (typeof window !== "undefined" && import.meta.env?.MODE) void import("./organization-setup.css");
 import { AlertTriangle } from "lucide-react";
-import { useState, type CSSProperties } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import { StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
@@ -44,20 +45,18 @@ export function OrganizationActionBar({ organization, permissions, actionsAllowe
   </div>;
 }
 
-const SETUP_NOTICE: CSSProperties = { flexDirection: "column", alignItems: "stretch", gap: 4, background: "color-mix(in srgb, var(--color-status-warning) 10%, var(--surface-panel))", borderColor: "color-mix(in srgb, var(--color-status-warning) 40%, var(--surface-panel))", color: "var(--color-status-warning)" };
-const SETUP_ROW: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, minHeight: 36 };
 
 export function OrganizationSetupMissing({ organization, permissions, actionsAllowed, onAction }: OrganizationActionsProps) {
   if (organization.system || organization.setup.complete || organization.setup.missing.length === 0) return null;
   const can = (permission: string) => permissions.includes(permission);
   const canCompleteBilling = can("platform:billing:manage") && can("platform:billing:read");
   // Aviso compacto do padrão (pat-banner), âmbar por token: uma linha por item, com a ação à direita.
-  return <section className="pat-banner pat-banner--warning platform-organizations__setup-missing" style={SETUP_NOTICE} aria-label="Cadastro incompleto">
+  return <section className="pat-banner pat-banner--warning platform-organizations__setup-missing" aria-label="Cadastro incompleto">
     <h3 style={{ margin: 0, display: "flex", alignItems: "center", gap: 8, fontSize: 13, fontWeight: 800 }}><AlertTriangle size={14} aria-hidden="true" />Cadastro incompleto</h3>
     <ul style={{ margin: 0, padding: 0, listStyle: "none" }}>
-      {organization.setup.missing.includes("plan") ? <li style={SETUP_ROW}><span>Plano</span> {actionsAllowed && canCompleteBilling ? <button type="button" className="pat-btn" onClick={() => onAction("setup-plan")}>Escolher plano</button> : can("platform:billing:manage") && !can("platform:billing:read") ? <span>Seu perfil não consulta a assinatura; o plano não pode ser ligado por esta tela.</span> : null}</li> : null}
-      {organization.setup.missing.includes("admin") ? <li style={SETUP_ROW}><span>Administrador</span> {actionsAllowed && can("platform:users:create_admin") ? <OrganizationAdminAction organization={organization} onOpen={() => onAction("admin")} /> : null}</li> : null}
-      {organization.setup.missing.includes("profile") ? <li style={SETUP_ROW}><span>Perfil</span> {actionsAllowed && canCompleteBilling ? <button type="button" className="pat-btn" onClick={() => onAction("setup-profile")}>Preencher</button> : null}</li> : null}
+      {organization.setup.missing.includes("plan") ? <li style={{ justifyContent: "space-between" }}><span>Plano</span> {actionsAllowed && canCompleteBilling ? <button type="button" className="pat-btn" onClick={() => onAction("setup-plan")}>Escolher plano</button> : can("platform:billing:manage") && !can("platform:billing:read") ? <span>Seu perfil não consulta a assinatura; o plano não pode ser ligado por esta tela.</span> : null}</li> : null}
+      {organization.setup.missing.includes("admin") ? <li style={{ justifyContent: "space-between" }}><span>Administrador</span> {actionsAllowed && can("platform:users:create_admin") ? <OrganizationAdminAction organization={organization} onOpen={() => onAction("admin")} /> : null}</li> : null}
+      {organization.setup.missing.includes("profile") ? <li style={{ justifyContent: "space-between" }}><span>Perfil</span> {actionsAllowed && canCompleteBilling ? <button type="button" className="pat-btn" onClick={() => onAction("setup-profile")}>Preencher</button> : null}</li> : null}
     </ul>
   </section>;
 }

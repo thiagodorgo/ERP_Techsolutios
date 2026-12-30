@@ -120,7 +120,17 @@
   text-align: right;
 }
 
-.platform-detail-21 {
+.pat-table__row.platform-detail-21 {
+  width: 100%;
+  min-height: 44px;
+  height: 44px;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  background: var(--surface-panel);
+  cursor: pointer;
+  border: 0;
+  border-bottom: 1px solid var(--surface-panel-muted);
   grid-template-columns: minmax(0,2fr) minmax(0,1.4fr) minmax(0,.7fr);
   padding-block: 4px;
 }
@@ -194,3 +204,13 @@
 }
 
 [data-uso]:last-child { border-bottom: none; }
+
+.platform-fleet-hint {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+legend.platform-fleet-hint {
+  margin-bottom: 6px;
+}

@@ -88,6 +88,11 @@ export function PlatformTenantDetailView({ detail, usage = null, fleet = null, o
   const isSystemOrg = organization?.system ?? detail.slug === PLATFORM_SYSTEM_ORG_SLUG;
   const actionsAllowed = organization ? !organization.system && !stale : false;
   const userCount = detail.users.length;
+  const [activeOnly, setActiveOnly] = useState(false);
+  const [enabledOnly, setEnabledOnly] = useState(false);
+  const [openEmail, setOpenEmail] = useState<string | null>(null);
+  const users = activeOnly ? detail.users.filter((user) => user.status === "active") : detail.users;
+  const modules = enabledOnly ? detail.modules.filter((item) => item.enabled) : detail.modules;
 
   return (
     <div className="platform-detail-2">
@@ -128,7 +133,12 @@ export function PlatformTenantDetailView({ detail, usage = null, fleet = null, o
           iconColor="var(--color-status-success)"
           value={String(userCount)}
           label="Usuários"
-          hint="cadastrados na organização"
+          pressed={activeOnly}
+          onClick={() => {
+            setActiveOnly((current) => !current);
+            setOpenEmail(null);
+          }}
+          hint={activeOnly ? "Exibindo apenas ativos" : "cadastrados na organização"}
         />
         <KpiStatCard
           icon={Boxes}
@@ -136,6 +146,8 @@ export function PlatformTenantDetailView({ detail, usage = null, fleet = null, o
           iconColor="var(--color-status-info)"
           value={`${detail.modules.filter((m) => m.enabled).length} de ${detail.modules.length}`}
           label="Módulos habilitados"
+          pressed={enabledOnly}
+          onClick={() => setEnabledOnly((current) => !current)}
           hint="do catálogo disponível"
         />
         {/* Selo §7: receita e disponibilidade não têm fonte real ainda — sem número fabricado no lugar. */}
@@ -155,11 +167,12 @@ export function PlatformTenantDetailView({ detail, usage = null, fleet = null, o
       <div className="platform-detail-13">
         <section className="pat-card">
           <h2 className="pat-card__title platform-detail-14">Módulos contratados</h2>
-          {detail.modules.length === 0 ? (
-            <div className="platform-detail-15">Nenhum módulo cadastrado para esta organização.</div>
+          {enabledOnly ? <button type="button" className="pat-link" onClick={() => setEnabledOnly(false)}>Mostrar todos os módulos</button> : null}
+          {modules.length === 0 ? (
+            <div className="platform-detail-15">{enabledOnly ? "Nenhum módulo habilitado." : "Nenhum módulo cadastrado para esta organização."}</div>
           ) : (
             <div className="platform-detail-16">
-              {detail.modules.map((module) => (
+              {modules.map((module) => (
                 <span key={module.key} title={module.enabled ? "Habilitado" : "Não habilitado"} className="platform-detail-17">
                   {module.enabled ? (
                     <StatusPill label={module.label} bg={tint("--color-status-success")} fg="var(--color-status-success)" />
@@ -181,8 +194,9 @@ export function PlatformTenantDetailView({ detail, usage = null, fleet = null, o
         <div className="pat-table__topbar">
           <div className="pat-table__title">Usuários</div>
         </div>
-        {userCount === 0 ? (
-          <div className="platform-detail-18">Nenhum usuário cadastrado nesta organização.</div>
+        {activeOnly ? <button type="button" className="pat-link" onClick={() => setActiveOnly(false)}>Mostrar todos os usuários</button> : null}
+        {users.length === 0 ? (
+          <div className="platform-detail-18">{activeOnly ? "Nenhum usuário ativo." : "Nenhum usuário cadastrado nesta organização."}</div>
         ) : (
           <>
             <div className="pat-table__head platform-detail-19">
@@ -190,21 +204,36 @@ export function PlatformTenantDetailView({ detail, usage = null, fleet = null, o
               <span>PERFIL</span>
               <span className="platform-detail-20">STATUS</span>
             </div>
-            {detail.users.map((user) => {
+            {users.map((user) => {
               const userStatus = userStatusView(user.status);
+              const expanded = openEmail === user.email;
               return (
-                <div key={user.email} className="pat-table__row platform-detail-21">
-                  <div className="platform-detail-22">
-                    <InitialsAvatar name={user.name} />
-                    <div className="platform-detail-5">
-                      <div title={user.name} className="platform-detail-23">{user.name}</div>
-                      <div title={user.email} className="platform-detail-24">{user.email}</div>
-                    </div>
+                <div key={user.email}>
+                  <button
+                    type="button"
+                    aria-expanded={expanded}
+                    className="pat-table__row platform-detail-21"
+                    onClick={() => setOpenEmail(expanded ? null : user.email)}
+                  >
+                    <span className="platform-detail-22">
+                      <InitialsAvatar name={user.name} />
+                      <span className="platform-detail-5">
+                        <span title={user.name} className="platform-detail-23">{user.name}</span>
+                        <span title={user.email} className="platform-detail-24">{user.email}</span>
+                      </span>
+                    </span>
+                    <span className="platform-detail-25">{user.roleLabel ?? "—"}</span>
+                    <span className="platform-detail-20">
+                      <StatusPill sm label={userStatus.label} {...pillColors(userStatus.token)} />
+                    </span>
+                </button>
+                {expanded ? (
+                  <div className="pat-ab-detail-grid">
+                    <div>Nome completo · {user.name}</div>
+                    <div>E-mail · {user.email}</div>
+                    <div>Perfil · {user.roleLabel ?? "—"}</div>
                   </div>
-                  <span className="platform-detail-25">{user.roleLabel ?? "—"}</span>
-                  <span className="platform-detail-20">
-                    <StatusPill sm label={userStatus.label} {...pillColors(userStatus.token)} />
-                  </span>
+                ) : null}
                 </div>
               );
             })}
@@ -262,7 +291,7 @@ export function PlatformTenantDetailContent({ data, loading, usage = null, onRet
   }
 
   // Populado: dado REAL → composição rica (stats reais + selo honesto + módulos + usuários).
-  return <PlatformTenantDetailView detail={detail} usage={usage} />;
+  return <PlatformTenantDetailView key={detail.id} detail={detail} usage={usage} />;
 }
 
 // B-ASS-10b (T5, F10) — "Uso medido" no detalhe da organização. Rótulos das métricas e das unidades vieram da tela de
@@ -365,7 +394,7 @@ export function PlatformTenantDetailPage() {
     });
   };
   return <div className="platform-organizations page-stack">
-    <PlatformTenantDetailView detail={detail} organization={organization} usage={usage} fleet={fleet} permissions={actionPermissions} stale={detailState.stale} onAction={openAction} onRetry={() => void detailState.refresh(true)} />
+    <PlatformTenantDetailView key={detail.id} detail={detail} organization={organization} usage={usage} fleet={fleet} permissions={actionPermissions} stale={detailState.stale} onAction={openAction} onRetry={() => void detailState.refresh(true)} />
     {action === "edit" ? <OrganizationEditNameDialog organization={organization} onClose={close} onConfirm={async (name) => { await updatePlatformTenant(organization.id, { name }); await done(); }} /> : null}
     {action === "status" ? <OrganizationStatusDialog organization={organization} detail={detailState.data} onClose={close} onRefresh={async () => { await detailState.refresh(false); }} onConfirm={async (input) => { await updatePlatformTenantStatus(organization.id, input); await done(); }} /> : null}
     {action === "admin" ? <OrganizationAdminDialog organization={organization} onClose={close} onConfirm={async (input) => createTenantAdminUser(organization.id, input)} onDone={() => void done()} /> : null}

@@ -32,6 +32,7 @@ function TenantModulesScreen({ tenantId }: { readonly tenantId: string }) {
   const canManageModules = permissions.includes("platform:modules:manage");
   const [tenant, setTenant] = useState<PlatformTenant | null>(null);
   const [modules, setModules] = useState<PlatformModule[]>([]);
+  const [openModule, setOpenModule] = useState<string | null>(null);
   const [enabledModules, setEnabledModules] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -133,7 +134,7 @@ function TenantModulesScreen({ tenantId }: { readonly tenantId: string }) {
     void detailState.refresh();
   };
   if (refused || detailState.data.forbidden) {
-    return <ModulesState tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem permissão para consultar os módulos desta organização." />;
+    return <ModulesState tone="forbidden" title="Sem acesso aos módulos" detail="Seu perfil não tem permissão para consultar os módulos desta organização." />;
   }
   if (error || !tenant) {
     return <ModulesState tone="error" title="Módulos não encontrados" detail={error ?? "Não foi possível carregar os módulos."} onRetry={retry} />;
@@ -180,14 +181,19 @@ function TenantModulesScreen({ tenantId }: { readonly tenantId: string }) {
             {items.map((module) => (
               <article key={module.key} className="platform-module-card">
                 <header>
-                  <div>
+                  <button
+                    type="button"
+                    className="pat-link"
+                    aria-expanded={openModule === module.key}
+                    onClick={() => setOpenModule((current) => current === module.key ? null : module.key)}
+                  >
                     <strong>{module.name}</strong>
-                    <p>{module.description}</p>
-                  </div>
+                  </button>
                   <Badge tone={!module.availableInPlan ? "danger" : enabledModules.includes(module.key) ? "success" : "default"}>
                     {!module.availableInPlan ? "bloqueado" : enabledModules.includes(module.key) ? "habilitado" : "desabilitado"}
                   </Badge>
                 </header>
+                {openModule === module.key ? <p>{module.description || "Descrição indisponível."}</p> : null}
                 {canManageModules ? (
                   <Checkbox
                     label={module.availableInPlan ? "Habilitar módulo" : "Bloqueado pelo plano"}
