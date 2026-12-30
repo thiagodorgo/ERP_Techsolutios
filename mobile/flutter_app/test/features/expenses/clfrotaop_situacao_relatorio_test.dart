@@ -412,7 +412,9 @@ void main() {
       final db = AppDatabase.openInMemory();
       addTearDown(db.close);
       final s = await _Scene.submitted(store: DriftExpenseLocalStore(db));
+      await s.repository.markItemSynced(s.reportId, s.itemId, 'srv-item');
       await expectLater(s.withdraw(), throwsStateError, reason: 'enviado');
+      expect(total(s), 50, reason: 'enviado: nada sai do relatório');
       await s.returned();
       await expectLater(s.withdraw(reason: '  '), throwsStateError);
       expect(await s.actions(ExpenseSyncActionTypes.itemWithdraw), isEmpty);
