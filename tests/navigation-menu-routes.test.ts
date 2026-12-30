@@ -4,7 +4,6 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 
 import express from "express";
-import { AuthorityUnitService } from "../src/modules/authority/authority-unit.service.js";
 
 import { attachAuthenticatedActor } from "../src/modules/auth/middleware/authenticated-actor.middleware.js";
 import type { PersistentAuthorizationResolver } from "../src/modules/core-saas/middleware/persistent-rbac-context.middleware.js";
@@ -202,6 +201,7 @@ async function withNavigationApi(
   callback: (context: NavigationApiContext) => Promise<void>,
   resolveAuthorization?: PersistentAuthorizationResolver,
   extraModules: string[] = [],
+  reachesWholeOrganization?: (tenantId: string, userId: string) => Promise<boolean>,
 ): Promise<void> {
   process.env.LOG_LEVEL = "silent";
   process.env.JWT_SECRET = "dev-only-change-me";
@@ -212,7 +212,7 @@ async function withNavigationApi(
   const seed = seedCoreSaas(registry, extraModules);
   const service = new MemoryCoreSaasAdapter(registry);
   const app = resolveAuthorization
-    ? express().use("/api/v1/navigation", attachAuthenticatedActor(), createNavigationRouter(service, { resolveAuthorization }))
+    ? express().use("/api/v1/navigation", attachAuthenticatedActor(), createNavigationRouter(service, { resolveAuthorization, reachesWholeOrganization }))
     : createApp(service);
   const server = app.listen(0, "127.0.0.1");
   const baseUrl = await getBaseUrl(server);
@@ -306,7 +306,7 @@ async function closeServer(server: Server): Promise<void> {
 }
 
 test("T-58: menu HTTP conserva as demais telas quando a consulta de alcance falha", async (t) => {
-  const scope = t.mock.method(AuthorityUnitService.prototype, "canConfigureYards", async () => true);
+  const reach = t.mock.fn(async (_tenantId: string, _userId: string) => true);
   await withNavigationApi(async ({ baseUrl, seed }) => {
     async function menuFor(user: User) {
       const token = await signAccessToken({
@@ -329,13 +329,13 @@ test("T-58: menu HTTP conserva as demais telas quando a consulta de alcance falh
     assert.ok(entry);
     assert.equal("requiredAccessScope" in entry, false);
     assert.ok(allowed.data.some((item: { id: string }) => item.id === "tenant.checklists"));
-    scope.mock.mockImplementation(async () => { throw new Error("alcance indisponível"); });
+    reach.mock.mockImplementation(async () => { throw new Error("alcance indisponível"); });
     const fallback = await menuFor(seed.adminA);
-    assert.equal(scope.mock.callCount(), 2);
+    assert.equal(reach.mock.callCount(), 2);
     assert.deepEqual(fallback.data, allowed.data.filter((item: { id: string }) => item.id !== id));
   }, async () => ({
     source: "persistent_rbac",
     roles: ["viewer"],
     permissions: ["tenant_checklists:read", "authority_units:read", "screen:patios.authorityUnitYards"],
-  }), ["patios"]);
+  }), ["patios"], reach);
 });

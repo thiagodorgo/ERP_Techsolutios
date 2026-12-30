@@ -1,4 +1,4 @@
-import { Router, type Request, type Response } from "express";
+import { Router, type Request, type RequestHandler, type Response } from "express";
 import { withTenantRls } from "../../database/rls.js";
 import { handleAsyncRoute, readRouteParam } from "../core-saas/routes/http.js";
 import { requirePlatformPermission, resolvePlatformWriteContext } from "../platform/platform-permissions.js";
@@ -42,14 +42,15 @@ async function execute(
 
 export function createPlatformProviderChangeConfirmerRouter() {
   const router = Router();
-  router.use("/tenants/:tenantId/provider-change-confirmers", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
-  router.get("/tenants/:tenantId/provider-change-confirmers", requirePlatformPermission("platform:tenants:read"), handleAsyncRoute(async (req, res) => {
+  // Por rota, e não numa camada `use`: sob /platform toda camada com caminho começa pela permissão (plat-perm-censo).
+  const noStore: RequestHandler = (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); };
+  router.get("/tenants/:tenantId/provider-change-confirmers", noStore, requirePlatformPermission("platform:tenants:read"), handleAsyncRoute(async (req, res) => {
     await execute(req, res, 200, service => service.list(req.query.status));
   }));
-  router.post("/tenants/:tenantId/provider-change-confirmers", resolvePlatformWriteContext, requirePlatformPermission("platform:users:create_admin"), handleAsyncRoute(async (req, res) => {
+  router.post("/tenants/:tenantId/provider-change-confirmers", noStore, resolvePlatformWriteContext, requirePlatformPermission("platform:users:create_admin"), handleAsyncRoute(async (req, res) => {
     await execute(req, res, 201, (service, actor) => service.designate(actor, req.body ?? {}));
   }));
-  router.post("/tenants/:tenantId/provider-change-confirmers/:confirmerId/revoke", resolvePlatformWriteContext, requirePlatformPermission("platform:users:create_admin"), handleAsyncRoute(async (req, res) => {
+  router.post("/tenants/:tenantId/provider-change-confirmers/:confirmerId/revoke", noStore, resolvePlatformWriteContext, requirePlatformPermission("platform:users:create_admin"), handleAsyncRoute(async (req, res) => {
     await execute(req, res, 200, (service, actor) => service.revoke(actor, readRouteParam(req.params.confirmerId), req.body ?? {}));
   }));
   return router;

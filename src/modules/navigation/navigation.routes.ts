@@ -17,6 +17,7 @@ import type { NavigationScope } from "./navigation.types.js";
 
 type NavigationRouterOptions = {
   readonly resolveAuthorization?: PersistentAuthorizationResolver;
+  readonly reachesWholeOrganization?: typeof canReachWholeOrganization;
 };
 
 export function createNavigationRouter(
@@ -61,7 +62,7 @@ export function createNavigationRouter(
       const requiresOrganizationReach = permissions.includes("authority_units:read")
         || permissions.includes("legacy_import:read");
       const organizationWide = tenantId && userId && requiresOrganizationReach
-        ? await canReachWholeOrganization(tenantId, userId).catch(() => false)
+        ? await (options.reachesWholeOrganization ?? canReachWholeOrganization)(tenantId, userId).catch(() => false)
         : false;
       const menu = getMenuForCurrentUser({
         organizationWide,
