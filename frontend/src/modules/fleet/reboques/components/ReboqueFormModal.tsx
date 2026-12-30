@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../../components/dense-list";
-import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
+import { StatePanel } from "../../../../components/patterns";
+import { Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useSuppliers } from "../../../registry/suppliers/useSuppliers";
 import type { SuppliersFilters } from "../../../registry/suppliers/suppliers.types";
@@ -139,11 +140,7 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
     <Modal size="lg" open title={isEdit ? "Editar reboque" : "Novo reboque"} onClose={onClose}>
       <form onSubmit={submit} noValidate className="page-stack fleet-registration-form">
         {error ? (
-          <div role="alert">
-            <Alert title="Não foi possível salvar" tone="danger">
-              {error}
-            </Alert>
-          </div>
+          <StatePanel embedded tone="error" title="Não foi possível salvar" detail={error} />
         ) : null}
         <div className="pat-reboques-fields">
           <Input id="reboque-plate" label="Placa *" value={plate} maxLength={12} autoComplete="off" onChange={(event) => setPlate(event.target.value)} />

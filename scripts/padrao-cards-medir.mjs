@@ -33,6 +33,7 @@ export const ROTAS = [
   ["1A", "cidades", "/cadastros/cidades"],
   ["1A", "pontos", "/cadastros/pontos-interesse"],
   ["1B", "viaturas", "/cadastros/viaturas"],
+  ["1B", "reboques", "/cadastros/reboques"],
   ["1B", "servicos", "/cadastros/servicos"],
   ["1B", "profissionais", "/cadastros/profissionais"],
   ["1D", "abastecimento", "/fleet/fuel"],
@@ -115,6 +116,7 @@ function montarApi() {
   const a = dubles("padrao-ondas-onda1a.smoke.test.tsx");
   const ab = dubles("padrao-ondas-onda1ab.smoke.test.tsx");
   const b = dubles("padrao-ondas-onda1b.smoke.test.tsx");
+  const reboques = dubles("reboques.smoke.test.tsx");
   const d = dubles("padrao-ondas-onda1d.smoke.test.tsx");
   const e = dubles("padrao-ondas-onda1e.smoke.test.tsx");
   const mm = dubles("cltelamanutmultas.smoke.test.tsx");
@@ -201,6 +203,7 @@ function montarApi() {
         if (caminho.endsWith("/occupancy")) return data({ summary: { total: 0, free: 0, occupied: 0, blocked: 0 }, items: [] });
         return { data: yards.YARDS, pagination: lista(yards.YARDS).pagination };
       }
+      case "provider-vehicles": return id ? reboques.PROVIDER_VEHICLE_SINGLE : lista([reboques.PROVIDER_VEHICLE_SINGLE]);
       case "vehicles": return id ? data(b.vehicles[0]) : lista(nome === "viaturas" ? b.vehicles : mm.vehicles);
       case "operator-profiles":
         if (id) return data(b.profiles[0]);

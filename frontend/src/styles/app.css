@@ -11513,6 +11513,15 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 @media (max-width: 1180px) {
   .reboques-table-scroll .pat-ab-table { min-width: 515px; }
 }
+@media (max-width: 1100px) {
+  .reboques-table-scroll .pat-ab-table thead th,
+  .reboques-table-scroll .pat-ab-table .pat-ab-row td {
+    padding-inline: var(--space-6);
+  }
+}
+@media (max-width: 820px) {
+  .reboques-table-scroll .pat-ab-table { min-width: 0; }
+}
 
 .process-report-detail-actions { grid-column: 1 / -1; }
 
