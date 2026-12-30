@@ -36,10 +36,11 @@ const WORK_ORDERS = DISPATCHES.map((item, index) => ({
 
 const WRITE = ["field_dispatch:create", "field_dispatch:update", "field_dispatch:cancel", "field_dispatch:reassign"];
 const READ = ["field_dispatch:read", "work_orders:read"];
+const PICKER_READ = "users.read";
 const CONSOLE = [...READ, "dashboard:read", "field_location:read"];
 type Mode = "ok" | "hang" | number;
 
-async function montar(cenario: { page?: "despachos" | "console"; permissions?: readonly string[]; mode?: Mode; url?: string; items?: typeof DISPATCHES } = {}) {
+async function montar(cenario: { page?: "despachos" | "console"; permissions?: readonly string[]; peopleStatus?: number; mode?: Mode; url?: string; items?: typeof DISPATCHES } = {}) {
   const server = {
     mode: cenario.mode ?? ("ok" as Mode),
     detail: "ok" as Mode,
@@ -100,10 +101,21 @@ async function montar(cenario: { page?: "despachos" | "console"; permissions?: r
         summary: calculateDispatchesSummary(base),
       });
     }
-    if (url.endsWith("/users/options")) {
-      return json({ data: Object.entries(OPERATOR_NAMES).map(([id, name]) => ({ id, name, active: true, hasTeam: false })) });
+    const path = new URL(url, "http://erp.invalid");
+    if (path.pathname.endsWith("/users/options")) {
+      if (cenario.peopleStatus) return json({ error: { message: "recusado" } }, cenario.peopleStatus);
+      const term = path.searchParams.get("search")?.toLowerCase() ?? "";
+      return json({ data: Object.entries(OPERATOR_NAMES)
+        .filter(([, name]) => name.toLowerCase().includes(term))
+        .map(([id, name]) => ({ id, name, active: true, hasTeam: false })) });
     }
-    if (url.includes("/work-orders")) return json({ items: WORK_ORDERS, pagination: { limit: 100, offset: 0, total: WORK_ORDERS.length } });
+    if (path.pathname.endsWith("/work-orders")) {
+      const term = path.searchParams.get("dispatchSearch")?.toLowerCase();
+      const items = !term ? WORK_ORDERS : WORK_ORDERS.filter((item) =>
+        item.code.toLowerCase().includes(term) || (term === "abc1d23" && item.id === "wo-1"),
+      );
+      return json({ items, pagination: { limit: 20, offset: 0, total: items.length } });
+    }
     if (url.includes("/dashboard/summary")) return json({ data: { workOrders: { total: 10, byStatus: { open: 7 }, overdue: 0 } } });
     if (url.includes("/field-locations/latest")) return json({ items: [] });
     return json({ data: null });
@@ -122,7 +134,7 @@ async function montar(cenario: { page?: "despachos" | "console"; permissions?: r
     ? (await import("../src/modules/dispatch/pages/DispatchConsolePage")).DispatchConsolePage
     : (await import("../src/modules/operations/dispatches/pages/OperationsDispatchesPage")).OperationsDispatchesPage;
 
-  const permissions = [...(cenario.permissions ?? [...READ, ...WRITE])];
+  const permissions = [...(cenario.permissions ?? [...READ, ...WRITE, PICKER_READ])];
   window.localStorage.clear();
   setStoredSessionPermissions(mockSessionForEmail("gestor.web@techsolutions.example"), permissions);
   window.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify({
@@ -157,7 +169,14 @@ async function montar(cenario: { page?: "despachos" | "console"; permissions?: r
   const estado = (name: string) => all((el) => el.getAttribute("data-state") === name).length;
   const clicar = async (alvo: MiniDomElement | undefined) => {
     assert.ok(alvo, "o alvo do clique existe");
-    await act(async () => { alvo.click(); });
+    await act(async () => {
+      if (alvo.getAttribute("type") === "submit") {
+        const submit = propsOf(alvo.closest("form")!).onSubmit as (event: { preventDefault(): void }) => void;
+        if (!propsOf(alvo).disabled) submit({ preventDefault() {} });
+      } else {
+        alvo.click();
+      }
+    });
     await esperar();
   };
   const segundoPlano = async (mode: Mode) => {
@@ -170,18 +189,24 @@ async function montar(cenario: { page?: "despachos" | "console"; permissions?: r
     const input = elements(field, (el) => ["input", "select", "textarea"].includes(el.localName))[0]!;
     await act(async () => { (propsOf(input).onChange as (e: unknown) => void)({ target: { value } }); });
   };
+  const busca = async (rotulo: string, termo: string) => {
+    await mudar(rotulo, termo);
+    await act(async () => { await new Promise<void>((resolve) => window.setTimeout(resolve, 0)); });
+    await esperar();
+  };
   const cliqueDuplo = async (alvo: MiniDomElement) => {
+    assert.equal(propsOf(alvo).disabled, false);
     await act(async () => {
-      const enviar = propsOf(alvo).onClick as () => void;
-      enviar();
-      enviar();
+      const enviar = propsOf(alvo.closest("form")!).onSubmit as (event: { preventDefault(): void }) => void;
+      enviar({ preventDefault() {} });
+      enviar({ preventDefault() {} });
     });
   };
   const fechar = async () => {
     await act(async () => { root.unmount(); });
     doc.body.removeChild(container);
   };
-  return { all, byClass, botao, cards, ids, abrir, kpi, valor, detalhes, estado, clicar, segundoPlano, mudar, cliqueDuplo, esperar, fechar, server, texto: () => container.textContent };
+  return { all, byClass, botao, cards, ids, abrir, kpi, valor, detalhes, estado, clicar, segundoPlano, mudar, busca, cliqueDuplo, esperar, fechar, server, texto: () => container.textContent };
 }
 
 test("despachos: cabeçalho, quatro números e um cartão por despacho com a trilha, como na referência", async () => {
@@ -304,17 +329,20 @@ test("despachos: atribuir, trocar e cancelar com clique duplo enviam um pedido s
   };
 
   await tela.clicar(tela.botao("Novo despacho"));
-  await tela.mudar("OS", "wo-1");
-  await tela.mudar("Operador", "op-z");
+  await tela.busca("Ordem de serviço", "ABC1D23");
+  await tela.mudar("Escolher ordem de serviço", "wo-1");
+  await tela.busca("Operador", "Zeta");
+  await tela.mudar("Escolher operador", "op-z");
   await enviarUmaVez("Criar despacho", { method: "POST", url: /\/operations\/dispatches$/, body: { workOrderId: "wo-1", operatorUserId: "op-z", status: "assigned" } });
 
   await tela.clicar(tela.abrir("d-1"));
   await tela.clicar(tela.botao("Reatribuir"));
-  await tela.mudar("Novo operador", "op-novo");
+  await tela.busca("Novo operador", "Nova pessoa");
+  await tela.mudar("Escolher operador", "op-novo");
   await enviarUmaVez("Reatribuir despacho", { method: "PATCH", url: /\/dispatches\/d-1\/reassign$/, body: { operatorUserId: "op-novo" } });
   assert.match(tela.detalhes()[0]!.textContent, /Nova pessoa operadora/);
   assert.doesNotMatch(tela.detalhes()[0]!.textContent, /op-novo/);
-  assert.equal(tela.byClass("work-order-inline-panel").length, 0, "a janela fecha depois de gravar");
+  assert.equal(tela.all((el) => el.getAttribute("role") === "dialog").length, 0, "a janela fecha depois de gravar");
 
   await tela.clicar(tela.botao("Alterar situação"));
   await tela.mudar("Nova situação", "cancelled");
@@ -325,17 +353,81 @@ test("despachos: atribuir, trocar e cancelar com clique duplo enviam um pedido s
   await tela.fechar();
 });
 
+test("despachos: a busca de criação consulta número, placa e nome, e só aceita escolhas retornadas", async () => {
+  const tela = await montar();
+  try {
+    await tela.clicar(tela.botao("Novo despacho"));
+    await tela.busca("Ordem de serviço", "OS-100");
+    assert.match(tela.texto(), /OS-100 · Remoção 0/);
+    await tela.mudar("Escolher ordem de serviço", "wo-1");
+    await tela.busca("Ordem de serviço", "ABC1D23");
+    const criar = tela.botao("Criar despacho")!;
+    assert.equal(propsOf(criar).disabled, true, "editar o termo invalida a seleção anterior");
+    await tela.mudar("Escolher ordem de serviço", "wo-1");
+    await tela.busca("Operador", "Zeta");
+    assert.match(tela.texto(), /Selecione um resultadoPessoa operadora Zeta/);
+    assert.equal(propsOf(criar).disabled, true, "o texto da busca não é uma escolha");
+    assert.ok(tela.server.reads.some((url) => url.includes("/work-orders?dispatchSearch=OS-100&limit=20")));
+    assert.ok(tela.server.reads.some((url) => url.includes("/work-orders?dispatchSearch=ABC1D23&limit=20")));
+    assert.ok(tela.server.reads.some((url) => url.includes("/users/options?search=Zeta&purpose=dispatch")));
+    assert.equal(tela.server.writes.length, 0);
+  } finally {
+    await tela.fechar();
+  }
+});
+
+test("despachos: sem ler pessoas, Criar e Reatribuir explicam e bloqueiam o envio sem consultar nomes", async () => {
+  const tela = await montar({ permissions: [...READ, ...WRITE], url: "/operations/dispatches?workOrderId=wo-1&operatorUserId=op-a" });
+  try {
+    assert.match(tela.texto(), /Seu perfil não tem permissão para consultar pessoas/);
+    const criar = tela.botao("Criar despacho")!;
+    assert.equal(propsOf(criar).disabled, true);
+    await tela.clicar(criar);
+    await tela.clicar(tela.botao("Voltar"));
+    await tela.clicar(tela.abrir("d-1"));
+    await tela.clicar(tela.botao("Reatribuir"));
+    assert.match(tela.texto(), /Seu perfil não tem permissão para consultar pessoas/);
+    const reatribuir = tela.all((el) => el.localName === "button" && el.textContent === "Reatribuir despacho")[0]!;
+    assert.equal(propsOf(reatribuir).disabled, true);
+    await tela.clicar(reatribuir);
+    assert.deepEqual(tela.server.reads.filter((url) => url.includes("/users/options")), []);
+    assert.deepEqual(tela.server.writes, []);
+    assert.equal(tela.all((el) => el.getAttribute("placeholder")?.includes("Identificador") ?? false).length, 0);
+  } finally {
+    await tela.fechar();
+  }
+});
+
+test("despachos: se a consulta de pessoas é recusada pelo servidor, o formulário explica e bloqueia Criar", async () => {
+  const tela = await montar({ peopleStatus: 403 });
+  try {
+    await tela.clicar(tela.botao("Novo despacho"));
+    await tela.busca("Ordem de serviço", "OS-100");
+    await tela.mudar("Escolher ordem de serviço", "wo-1");
+    await tela.busca("Operador", "Zeta");
+    assert.match(tela.texto(), /Seu perfil não tem permissão para consultar pessoas/);
+    const criar = tela.botao("Criar despacho")!;
+    assert.equal(propsOf(criar).disabled, true);
+    await tela.clicar(criar);
+    assert.deepEqual(tela.server.writes, []);
+  } finally {
+    await tela.fechar();
+  }
+});
+
 test("despachos: a gravação recusada mostra o motivo, guarda o que foi digitado e deixa tentar de novo", async () => {
   const tela = await montar();
   tela.server.writeStatus = 409;
   await tela.clicar(tela.botao("Novo despacho"));
-  await tela.mudar("OS", "wo-1");
-  await tela.mudar("Operador", "op-z");
+  await tela.busca("Ordem de serviço", "ABC1D23");
+  await tela.mudar("Escolher ordem de serviço", "wo-1");
+  await tela.busca("Operador", "Zeta");
+  await tela.mudar("Escolher operador", "op-z");
   const criar = () => tela.all((el) => el.localName === "button" && el.textContent.trim() === "Criar despacho").at(-1)!;
   await tela.clicar(criar());
   assert.match(tela.texto(), /não permite esta alteração/);
   assert.doesNotMatch(tela.texto(), /corpo cru/);
-  assert.ok(tela.all((el) => el.localName === "input" && propsOf(el).value === "op-z").length > 0);
+  assert.ok(tela.all((el) => el.localName === "select" && propsOf(el).value === "op-z").length > 0);
   tela.server.writeStatus = 200;
   await tela.clicar(criar());
   assert.equal(tela.server.writes.length, 2);
@@ -373,7 +465,6 @@ test("despachos: carregando, vazio, erro e sem permissão nos componentes do pad
 test("despachos: queda na recarga mantém os dados com o aviso; recusa tira lista, números e janelas", async () => {
   for (const status of [401, 403]) {
     const tela = await montar();
-    await tela.clicar(tela.botao("Novo despacho"));
     await tela.clicar(tela.abrir("d-1"));
     await tela.clicar(tela.botao("Reatribuir"));
     await tela.segundoPlano(503);
@@ -384,7 +475,7 @@ test("despachos: queda na recarga mantém os dados com o aviso; recusa tira list
     await tela.segundoPlano(status);
     assert.equal(tela.estado("forbidden"), 1, String(status));
     assert.equal(tela.estado("stale"), 0);
-    assert.equal(tela.cards().length + tela.detalhes().length + tela.byClass("pat-kpi").length + tela.byClass("work-order-inline-panel").length, 0);
+    assert.equal(tela.cards().length + tela.detalhes().length + tela.byClass("pat-kpi").length + tela.all((el) => el.getAttribute("role") === "dialog").length, 0);
     assert.doesNotMatch(tela.texto(), /OS-10|Criar despacho/);
     // Depois da recusa, a queda de rede não ressuscita o que saiu.
     await tela.segundoPlano(503);
@@ -470,9 +561,10 @@ test("despachos: a barra lateral e o operador encontram registros além da pági
 
     await tela.clicar(tela.botao("Filtrar"));
     await tela.clicar(tela.botao("Limpar"));
-    const operator = tela.all((el) => el.getAttribute("id") === "despachos-operador")[0]!;
-    assert.ok(elements(operator, (el) => el.textContent === OPERATOR_NAMES["op-z"]).length > 0);
-    await act(async () => { (propsOf(operator).onChange as (event: unknown) => void)({ target: { value: "op-z" } }); });
+    assert.doesNotMatch(tela.texto(), /Código do operador/);
+    await tela.busca("Operador", "Zeta");
+    assert.match(tela.texto(), /Pessoa operadora Zeta/);
+    await tela.mudar("Escolher operador", "op-z");
     await tela.esperar();
     assert.deepEqual(tela.ids(), ["d-31"]);
     await tela.clicar(tela.kpi("Aguardando saída"));

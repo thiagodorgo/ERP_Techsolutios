@@ -204,12 +204,12 @@ export function ApprovalsQueueContent({
         return <StatusPill sm label={age.label} bg={AGE_COLOR[age.tone].bg} fg={AGE_COLOR[age.tone].fg} />;
       },
     },
-    { key: "requestedAt", header: "Solicitado em", width: "19%", sortable: true, tabular: true, sortValue: (approval) => Date.parse(approval.requestedAt) || null, render: (approval) => formatApprovalDate(approval.requestedAt) },
+    { key: "requestedAt", header: "Solicitado em", sortable: true, tabular: true, sortValue: (approval) => Date.parse(approval.requestedAt) || null, render: (approval) => formatApprovalDate(approval.requestedAt) },
   ];
   const visibleColumns = compact
     ? columns.filter(({ key }) => key === "reason" || key === "age").map((column) => ({
         ...column,
-        width: column.key === "reason" ? "70%" : "30%",
+        width: column.key === "reason" ? "70%" : undefined,
       }))
     : columns;
   const dense = useDenseList<OperationalApproval>({
@@ -314,7 +314,7 @@ export function ApprovalsQueueContent({
 
       <FilterChip label={filter ? filterText(filter) : null} onClear={() => applyFilter(null)} />
 
-      <Card title="Aprovações pendentes" action={<span style={countStyle}>{noData ? "" : `${dense.total} registro(s)`}</span>}>
+      <Card title="Aprovações pendentes" action={<span style={countStyle}>{noData ? "" : `${dense.total} ${dense.total === 1 ? "registro" : "registros"}`}</span>}>
         {loading && received.length === 0 ? <Skeleton lines={6} /> : null}
 
         {!loading && loadError ? (

@@ -131,10 +131,17 @@ export async function listUsersFromApi(context: UsersApiContext, params: Partial
 
 // B-USUARIOS-POR-PATIO F2 — GET /users/options (perm users.read): seletor enxuto de pessoas. 403 vira `forbidden`,
 // erro vira `fallback`, e o mock devolve vazio (D-007: nunca fabricar).
-export async function listUserOptions(context: UsersApiContext): Promise<UserOptionsData> {
+export async function listUserOptions(
+  context: UsersApiContext,
+  search?: string,
+  purpose?: "dispatch",
+): Promise<UserOptionsData> {
   if (isMockMode()) return { items: [], source: "mock" };
   try {
-    const response = await apiRequest<unknown>("/users/options", context);
+    const query = new URLSearchParams();
+    if (search) query.set("search", search);
+    if (purpose) query.set("purpose", purpose);
+    const response = await apiRequest<unknown>(`/users/options${query.size ? `?${query}` : ""}`, context);
     return { items: adaptUserOptionsResponse(response), source: "api" };
   } catch (error) {
     if (error instanceof ApiError && (error.status === 401 || error.status === 403)) return { items: [], source: "forbidden" };

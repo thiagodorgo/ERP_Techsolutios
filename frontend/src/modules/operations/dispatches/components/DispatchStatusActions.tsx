@@ -1,61 +1,58 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
-import { Button, Select } from "../../../../components/ui";
+import { Select } from "../../../../components/ui";
 import { getDispatchStatusLabel } from "../dispatches.adapter";
 import { DISPATCH_STATUSES, type DispatchStatus } from "../dispatches.types";
+import { DispatchActionDialog } from "./DispatchActionDialog";
 
 export function DispatchStatusActions({
-  currentStatus,
-  canCancel,
-  disabled,
-  onSubmit,
+  currentStatus, canCancel, close, issue, onSubmit,
 }: {
   readonly currentStatus: DispatchStatus;
   readonly canCancel: boolean;
-  readonly disabled?: boolean;
+  readonly close: () => void;
+  readonly issue: ReactNode;
   readonly onSubmit: (payload: { status: DispatchStatus; observation: string; reason?: string }) => Promise<void>;
 }) {
   const [status, setStatus] = useState<DispatchStatus>(currentStatus);
   const [observation, setObservation] = useState("Situação atualizada pela operação.");
   const [reason, setReason] = useState("");
-  const [saving, setSaving] = useState(false);
   const options = DISPATCH_STATUSES.filter((item) => item !== "cancelled" || canCancel);
+  const cancelled = status === "cancelled";
+  const blocked = !options.includes(status) || (cancelled && !reason.trim());
 
   async function submit() {
-    setSaving(true);
-    try {
-      await onSubmit({
-        status,
-        observation,
-        ...(status === "cancelled" ? { reason } : {}),
-      });
-    } catch {
-      // A página mostra o motivo; o que foi digitado fica para a nova tentativa.
-    } finally {
-      setSaving(false);
-    }
+    if (blocked) return;
+    await onSubmit({ status, observation, ...(cancelled ? { reason } : {}) });
   }
 
   return (
-    <div className="work-order-action-form">
-      <Select label="Nova situação" value={status} onChange={(event) => setStatus(event.target.value as DispatchStatus)} disabled={disabled}>
-        {options.map((item) => (
-          <option key={item} value={item}>{getDispatchStatusLabel(item)}</option>
-        ))}
+    <DispatchActionDialog
+      title="Alterar situação"
+      submitLabel={cancelled ? "Cancelar despacho" : "Alterar situação"}
+      busyLabel="Atualizando…"
+      close={close}
+      issue={issue}
+      blocked={blocked}
+      submit={submit}
+    >
+      <div className="dispatch-lookup">
+        <strong>Situação atual</strong>
+        <p>{getDispatchStatusLabel(currentStatus)}</p>
+      </div>
+      <Select label="Nova situação" value={status} onChange={(event) => setStatus(event.target.value as DispatchStatus)}>
+        {options.map((item) => <option key={item} value={item}>{getDispatchStatusLabel(item)}</option>)}
       </Select>
       <label className="ui-field">
         <span>Observação</span>
-        <textarea value={observation} onChange={(event) => setObservation(event.target.value)} disabled={disabled} />
+        <textarea rows={2} value={observation} onChange={(event) => setObservation(event.target.value)} />
       </label>
-      {status === "cancelled" ? (
-        <label className="ui-field">
+      {cancelled ? (
+        <label className="ui-field dispatch-action-fields__wide">
           <span>Motivo do cancelamento</span>
-          <textarea value={reason} onChange={(event) => setReason(event.target.value)} disabled={disabled} />
+          <textarea rows={2} value={reason} onChange={(event) => setReason(event.target.value)} />
         </label>
       ) : null}
-      <Button type="button" onClick={submit} disabled={disabled || saving || (status === "cancelled" && !reason.trim())}>
-        {saving ? "Atualizando..." : status === "cancelled" ? "Cancelar despacho" : "Alterar situação"}
-      </Button>
-    </div>
+    </DispatchActionDialog>
   );
 }

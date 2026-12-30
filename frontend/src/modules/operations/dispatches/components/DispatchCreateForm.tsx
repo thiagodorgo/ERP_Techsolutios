@@ -1,72 +1,50 @@
-import { useEffect, useState } from "react";
+import { useState, type ReactNode } from "react";
 
-import { Alert, Button, Input, Select } from "../../../../components/ui";
-import { validateDispatchCreate } from "../dispatches.adapter";
+import { Select } from "../../../../components/ui";
+import type { DispatchesApiContext } from "../dispatches.types";
+import { DispatchActionDialog } from "./DispatchActionDialog";
+import { DispatchLookup, type DispatchOption } from "./DispatchLookup";
 
 export function DispatchCreateForm({
-  disabled,
-  initialWorkOrderId = "",
-  initialOperatorUserId = "",
-  onSubmit,
+  context, canReadWorkOrders, canReadUsers, close, issue, onSubmit,
 }: {
-  readonly disabled?: boolean;
-  readonly initialWorkOrderId?: string;
-  readonly initialOperatorUserId?: string;
+  readonly context: DispatchesApiContext;
+  readonly canReadWorkOrders: boolean;
+  readonly canReadUsers: boolean;
+  readonly close: () => void;
+  readonly issue: ReactNode;
   readonly onSubmit: (payload: { workOrderId: string; operatorUserId: string; status: "draft" | "assigned"; observation: string }) => Promise<void>;
 }) {
-  const [workOrderId, setWorkOrderId] = useState(initialWorkOrderId);
-  const [operatorUserId, setOperatorUserId] = useState(initialOperatorUserId);
+  const [workOrder, setWorkOrder] = useState<DispatchOption | null>(null);
+  const [operator, setOperator] = useState<DispatchOption | null>(null);
   const [status, setStatus] = useState<"draft" | "assigned">("assigned");
   const [observation, setObservation] = useState("");
-  const [errors, setErrors] = useState<string[]>([]);
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    setWorkOrderId(initialWorkOrderId);
-  }, [initialWorkOrderId]);
-
-  useEffect(() => {
-    setOperatorUserId(initialOperatorUserId);
-  }, [initialOperatorUserId]);
 
   async function submit() {
-    const nextErrors = validateDispatchCreate({ workOrderId, operatorUserId });
-    setErrors(nextErrors);
-    if (nextErrors.length) return;
-
-    setSaving(true);
-    try {
-      await onSubmit({ workOrderId, operatorUserId, status, observation });
-      setWorkOrderId("");
-      setOperatorUserId("");
-      setObservation("");
-    } catch {
-      // A página mostra o motivo; o que foi digitado fica para a nova tentativa.
-    } finally {
-      setSaving(false);
-    }
+    if (!canReadWorkOrders || !canReadUsers || !workOrder || !operator) return;
+    await onSubmit({ workOrderId: workOrder.id, operatorUserId: operator.id, status, observation });
   }
 
   return (
-    <div className="work-order-action-form">
-      {errors.length ? (
-        <Alert title="Revise o despacho" tone="warning">
-          {errors.join(" ")}
-        </Alert>
-      ) : null}
-      <Input label="OS" value={workOrderId} onChange={(event) => setWorkOrderId(event.target.value)} disabled={disabled} placeholder="Identificador da ordem de serviço" />
-      <Input label="Operador" value={operatorUserId} onChange={(event) => setOperatorUserId(event.target.value)} disabled={disabled} placeholder="Identificador do operador" />
-      <Select label="Situação inicial" value={status} onChange={(event) => setStatus(event.target.value as "draft" | "assigned")} disabled={disabled}>
+    <DispatchActionDialog
+      title="Criar despacho"
+      submitLabel="Criar despacho"
+      busyLabel="Criando…"
+      close={close}
+      issue={issue}
+      blocked={!canReadWorkOrders || !canReadUsers || !workOrder || !operator}
+      submit={submit}
+    >
+      <DispatchLookup kind="order" context={context} allowed={canReadWorkOrders} label="Ordem de serviço" selected={workOrder} onSelect={setWorkOrder} />
+      <DispatchLookup kind="operator" dispatchTarget context={context} allowed={canReadUsers} label="Operador" selected={operator} onSelect={setOperator} />
+      <Select label="Situação inicial" value={status} onChange={(event) => setStatus(event.target.value === "draft" ? "draft" : "assigned")}>
         <option value="assigned">Atribuído</option>
         <option value="draft">Rascunho</option>
       </Select>
-      <label className="ui-field">
+      <label className="ui-field dispatch-action-fields__wide">
         <span>Observação</span>
-        <textarea value={observation} onChange={(event) => setObservation(event.target.value)} disabled={disabled} />
+        <textarea rows={2} value={observation} onChange={(event) => setObservation(event.target.value)} />
       </label>
-      <Button type="button" onClick={submit} disabled={disabled || saving}>
-        {saving ? "Criando..." : "Criar despacho"}
-      </Button>
-    </div>
+    </DispatchActionDialog>
   );
 }

@@ -6,16 +6,15 @@ import { useSearchParams } from "react-router-dom";
 import { usePaletteSource } from "../../../../components/command-palette/sources";
 import { DenseListPagination } from "../../../../components/dense-list";
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
-import { Card } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
-import { listUserOptions, listUsersFromApi } from "../../../users/users.service";
-import type { UserOption } from "../../../users/users.types";
+import { listUsersFromApi } from "../../../users/users.service";
 import { DispatchCard } from "../components/DispatchCard";
 import { DispatchCreateForm } from "../components/DispatchCreateForm";
 import { DispatchDetailPanel, type DispatchPanel } from "../components/DispatchDetailPanel";
+import type { DispatchOption } from "../components/DispatchLookup";
 import { DispatchReassignForm } from "../components/DispatchReassignForm";
 import { DispatchStatusActions } from "../components/DispatchStatusActions";
 import { DispatchTrackingPanel, isTrackableDispatch } from "../components/DispatchTrackingPanel";
@@ -65,7 +64,7 @@ function DispatchesScreen() {
   const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[0]);
   const [group, setGroup] = useState<DispatchGroup>("all");
   const [showFilters, setShowFilters] = useState(false);
-  const [userOptions, setUserOptions] = useState<readonly UserOption[]>([]);
+  const [filterOperator, setFilterOperator] = useState<DispatchOption | null>(null);
   const [showCreate, setShowCreate] = useState(Boolean(initialWorkOrderId && initialOperatorUserId));
   const [openId, setOpenId] = useState<string | null>(() => searchParams.get("dispatchId"));
   const [panel, setPanel] = useState<DispatchPanel | null>(null);
@@ -88,18 +87,6 @@ function DispatchesScreen() {
   const counts = summary && { ...summary, all: summary.total };
   const canReadPriority = permissions.includes("work_orders:read");
   const canReadUsers = permissions.includes("users.read");
-  useEffect(() => {
-    if (!showFilters || !canReadUsers || denied) return;
-    let active = true;
-    void listUserOptions(context).then((result) => {
-      if (active) setUserOptions(result.items);
-    });
-    return () => { active = false; };
-  }, [showFilters, canReadUsers, denied, context]);
-  const operatorOptions = useMemo(
-    () => canReadUsers ? [...userOptions].sort((a, b) => a.name.localeCompare(b.name, "pt-BR")) : [],
-    [canReadUsers, userOptions],
-  );
   const displayedPage = 1 + Math.floor(pagination.offset / pagination.limit);
   const totalPages = Math.max(1, Math.ceil(pagination.total / pagination.limit));
 
@@ -270,7 +257,7 @@ function DispatchesScreen() {
                 {activeFilters > 0 ? <span className="pat-btn__count">{activeFilters}</span> : null}
               </button>
               {canCreate ? (
-                <button type="button" className="pat-btn pat-btn--primary" aria-expanded={showCreate} onClick={() => setShowCreate((value) => !value)}>
+                <button type="button" className="pat-btn pat-btn--primary" aria-expanded={showCreate} onClick={() => { setWriteError(null); setPanel(null); setShowCreate(true); }}>
                   <Send size={15} aria-hidden="true" /> Novo despacho
                 </button>
               ) : null}
@@ -313,7 +300,13 @@ function DispatchesScreen() {
           {showFilters ? (
             <DispatchesFilters
               filters={filters}
-              operatorOptions={operatorOptions}
+              context={context}
+              canReadUsers={canReadUsers}
+              selectedOperator={filterOperator?.id === filters.operatorUserId ? filterOperator : null}
+              onOperator={(option) => {
+                setFilterOperator(option);
+                changeFilters({ ...filters, operatorUserId: option?.id ?? "" });
+              }}
               canReadPriority={canReadPriority}
               onChange={changeFilters}
               onClear={clearFilters}
@@ -321,25 +314,23 @@ function DispatchesScreen() {
           ) : null}
 
           {showCreate && canCreate ? (
-            <div style={{ marginBottom: "var(--space-16)" }}>
-              <Card title="Criar despacho">
-                {errorFor("create")}
-                <DispatchCreateForm
-                  initialWorkOrderId={initialWorkOrderId}
-                  initialOperatorUserId={initialOperatorUserId}
-                  onSubmit={(payload) =>
-                    send(
-                      "create",
-                      () => createDispatch(context, { ...payload, idempotencyKey: dispatchIntent.keyFor(payload) }),
-                      () => {
-                        dispatchIntent.succeeded();
-                        setShowCreate(false);
-                      },
-                    )
-                  }
-                />
-              </Card>
-            </div>
+            <DispatchCreateForm
+              context={context}
+              canReadWorkOrders={canReadPriority}
+              canReadUsers={canReadUsers}
+              close={() => { setShowCreate(false); setWriteError(null); }}
+              issue={errorFor("create")}
+              onSubmit={(payload) =>
+                send(
+                  "create",
+                  () => createDispatch(context, { ...payload, idempotencyKey: dispatchIntent.keyFor(payload) }),
+                  () => {
+                    dispatchIntent.succeeded();
+                    setShowCreate(false);
+                  },
+                )
+              }
+            />
           ) : null}
 
           {showCalls ? (
@@ -369,7 +360,7 @@ function DispatchesScreen() {
             onClear={() => changeFilters({ ...filters, priority: "all" })}
           />
           <FilterChip
-            label={filters.operatorUserId ? operatorOptions.find((option) => option.id === filters.operatorUserId)?.name ?? "Operador selecionado" : null}
+            label={filters.operatorUserId ? (canReadUsers && filterOperator?.id === filters.operatorUserId ? filterOperator.label : "Operador selecionado") : null}
             clearLabel="Limpar operador"
             onClear={() => changeFilters({ ...filters, operatorUserId: "" })}
           />
@@ -418,7 +409,6 @@ function DispatchesScreen() {
                       }}
                       onRetry={() => setDetailAttempt((value) => value + 1)}
                     >
-                      {errorFor(`${item.id}:${panel}`)}
                       {panel === "tracking" && canTrack && isTrackableDispatch(item.status) ? (
                         <DispatchTrackingPanel
                           key={`${item.id}|${item.operatorUserId}`}
@@ -429,24 +419,27 @@ function DispatchesScreen() {
                           canSeeWorkOrder={can("work_orders:read")}
                         />
                       ) : null}
-                      {panel === "status" && canStatus ? (
-                        <section className="work-order-inline-panel" aria-label="Alterar situação">
-                          <DispatchStatusActions
-                            key={item.id}
-                            currentStatus={item.status}
-                            canCancel={canCancel}
-                            onSubmit={(payload) => send(`${item.id}:status`, () => updateDispatchStatus(context, item.id, payload), () => closePanel(item.id))}
-                          />
-                        </section>
+                      {panel === "status" && canStatus && !showCreate ? (
+                        <DispatchStatusActions
+                          key={item.id}
+                          currentStatus={item.status}
+                          canCancel={canCancel}
+                          close={() => closePanel(item.id)}
+                          issue={errorFor(`${item.id}:status`)}
+                          onSubmit={(payload) => send(`${item.id}:status`, () => updateDispatchStatus(context, item.id, payload), () => closePanel(item.id))}
+                        />
                       ) : null}
-                      {panel === "reassign" && canReassign ? (
-                        <section className="work-order-inline-panel" aria-label="Reatribuir">
-                          <DispatchReassignForm
-                            key={item.id}
-                            currentOperatorUserId={item.operatorUserId}
-                            onSubmit={(payload) => send(`${item.id}:reassign`, () => reassignDispatch(context, item.id, payload), () => closePanel(item.id))}
-                          />
-                        </section>
+                      {panel === "reassign" && canReassign && !showCreate ? (
+                        <DispatchReassignForm
+                          key={item.id}
+                          context={context}
+                          canReadUsers={canReadUsers}
+                          currentOperatorUserId={item.operatorUserId}
+                          currentOperatorName={(detail?.id === item.id ? detail.value?.operatorName : undefined) ?? item.operatorName}
+                          close={() => closePanel(item.id)}
+                          issue={errorFor(`${item.id}:reassign`)}
+                          onSubmit={(payload) => send(`${item.id}:reassign`, () => reassignDispatch(context, item.id, payload), () => closePanel(item.id))}
+                        />
                       ) : null}
                     </DispatchDetailPanel>
                   ) : null}
