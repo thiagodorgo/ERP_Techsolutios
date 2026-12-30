@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
 
-import { calls, json, mount, plain, uuid } from "./helpers/finance-live";
+import { calls, json, link, mount, plain, uuid } from "./helpers/finance-live";
 import { GeneralInfoTab } from "../src/modules/work-orders/components/tabs/GeneralInfoTab";
 import type { WorkOrderDetail } from "../src/modules/work-orders/work-orders.types";
 
@@ -41,6 +41,7 @@ test("[CA-F6-CUSTO-OS] leitor de OS vê o total da sua ordem e o detalhe exige a
       assert.match(plain(screen.container), /190,50/);
       assert.equal(/3 abastecimentos sem preço/u.test(plain(screen.container)), fleetAccess);
       assert.equal(/Abastecimento vinculado/u.test(plain(screen.container)), fleetAccess);
+      assert.equal(link(screen.container, "Abastecimento vinculado")?.getAttribute("href"), fleetAccess ? `/fleet/fuel?record=${uuid(52)}` : undefined);
     } finally {
       await screen.unmount();
     }

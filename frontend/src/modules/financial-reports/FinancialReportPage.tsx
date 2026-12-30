@@ -292,7 +292,7 @@ function financialColumns(view: FinancialView): DenseColumn<FinancialRow>[] {
   const paid = isPaidView(view);
   const text = (key: string) => (row: FinancialRow) => cellText(row, key, view);
   return [
-    { key: "document", header: "Documento", width: "110px", render: (row) => <span className="pat-mono">{cellText(row, "document", view)}</span> },
+    { key: "document", header: "Documento", width: "110px", render: (row) => cellText(row, "document", view) },
     { key: "installment", header: "Parcela", width: "70px", render: text("installment") },
     { key: "date", header: paid ? "Pagamento" : "Vencimento", width: "104px", tabular: true, render: text("date") },
     { key: "party", header: receivable ? "Cliente/Parceiro" : "Fornecedor", render: text("party") },

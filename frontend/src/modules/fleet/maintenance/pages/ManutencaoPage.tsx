@@ -598,7 +598,7 @@ export function ManutencaoPage() {
         title="Manutenções"
         action={
           <span style={countStyle}>
-            {dense.total} registro(s)
+            {dense.total} {dense.total === 1 ? "registro" : "registros"}
             {windowNote ? ` · ${windowNote}` : ""}
           </span>
         }
