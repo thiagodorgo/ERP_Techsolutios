@@ -364,3 +364,35 @@ test("T-40/T-47: a reconciliação M04 persiste só agregados e repete sem dupli
   assert.equal(blocked.money.totals[0]?.differenceCents, "1");
   assert.deepEqual((await repository.list(tenantId, blockedBatchId)).map(({ status }) => status), ["blocked", "blocked"]);
 });
+
+test("G2: lote incompleto sem origens não herda esperas da organização", async () => {
+  const { PrismaLegacyImportRepository } = await import("../src/modules/legacy-import/legacy-import-prisma.repository.js");
+  const { inventory, entries } = m04CensusFixture();
+  const checkpoint = { m04: { identity: "fixture", applied: 0, replayed: 0, retained: 0, nextUnitIndex: 0 } };
+  const batch = {
+    id: "lote", state: "failed", checkpoint, source_snapshot: "fixture",
+    extractor_version: "1", transformer_version: "1", dictionary_version: "1", scope: "finance",
+  };
+  const saved: { dimension: string; result: { data: { retentions: unknown } } }[] = [];
+  const tx = {
+    $executeRaw: async () => 1, $queryRaw: async () => [{ locked: 1 }],
+    legacyImportBatch: { findFirst: async () => batch, update: async () => batch },
+    legacyImportIssue: { groupBy: async () => [{ reason: "m04_status_desconhecido", _count: { _all: 3 } }] },
+    legacyReconciliationResult: {
+      findFirst: async () => null,
+      upsert: async ({ create }: { create: typeof saved[number] }) => saved.push(create),
+    },
+  };
+  const client = { $transaction: async (run: (transaction: typeof tx) => Promise<unknown>) => run(tx) };
+  const repository = new PrismaLegacyImportRepository(client as unknown as import("@prisma/client").PrismaClient);
+  const args = {
+    sourceSnapshot: "fixture", extractorVersion: "1", transformerVersion: "1", dictionaryVersion: "1",
+    scope: "finance", state: "failed", checkpoint, counters: {},
+    m04Reconciliation: { inventory, entries, sourceSystem, rows: {}, prepared: { units: [] } },
+  };
+  await repository.finishBatchAndReleaseLease("org", batch.id, args as unknown as
+    Parameters<typeof repository.finishBatchAndReleaseLease>[2], { batchId: batch.id, ownerToken: "fixture", generation: 1n });
+  const parity = saved.find(({ dimension }) => dimension === "parity");
+  assert.ok(parity);
+  assert.equal(Object.hasOwn(parity.result.data, "retentions"), false);
+});
