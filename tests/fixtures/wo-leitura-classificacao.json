@@ -118,6 +118,10 @@
     "classe": "OS·LEITURA-ESCOPO",
     "marcador": "id:run"
   },
+  "GET /api/v1/checklist-runs/:runId/print": {
+    "classe": "OS·LEITURA-ESCOPO",
+    "marcador": "id:run"
+  },
   "GET /api/v1/checklist-runs/overview": {
     "classe": "LISTA·FILTRO-SERVIDOR",
     "marcador": "id:run"

@@ -151,10 +151,9 @@ type PageRecord = {
   total: number;
 };
 
-type DetailRecord = {
-  run_id: string;
+type DetailRecord = Omit<PageRecord, "sort_micros" | "answered" | "total"> & {
   related_entity_type: string | null;
-  work_order_id: string | null;
+  yard_id: string | null;
   service_details: Record<string, unknown> | null;
   vehicle_plate: string | null;
   vehicle_brand: string | null;
@@ -238,7 +237,9 @@ export class RlsPrismaChecklistOverviewRepository implements ChecklistOverviewRe
   async findVisible(tenantId: string, scope: OverviewScope, runId: string): Promise<OverviewDetailRow | undefined> {
     if (!isWorkOrderUuid(runId)) return undefined;
     const [record] = await withTenantRls(this.client, tenantId, (tx) => tx.$queryRaw<DetailRecord[]>(Prisma.sql`
-      SELECT run.id AS run_id, run.related_entity_type, wo.id AS work_order_id, wo.service_details,
+      SELECT run.id AS run_id, run.related_entity_type, template.name AS checklist_name, template.type, run.status, run.started_at,
+             run.completed_at, wo.id AS work_order_id, wo.code AS work_order_code, wo.service_details, yard.id AS yard_id,
+             yard.name AS yard_name, COALESCE(profile.full_name, person.name) AS technician_name,
              process.vehicle_plate, process.vehicle_brand, process.vehicle_model, process.vehicle_color
       ${SOURCE}
       WHERE run.tenant_id = ${tenantId}::uuid AND run.id = ${runId}::uuid AND run.status <> 'cancelled' AND ${visibleSql(scope)}
@@ -250,7 +251,16 @@ export class RlsPrismaChecklistOverviewRepository implements ChecklistOverviewRe
     return {
       runId: record.run_id,
       subject,
+      checklistName: record.checklist_name,
+      type: record.type,
+      status: record.status,
+      startedAt: record.started_at,
+      completedAt: record.completed_at ?? undefined,
       workOrderId: record.work_order_id ?? undefined,
+      workOrderCode: record.work_order_code ?? undefined,
+      yardId: record.yard_id ?? undefined,
+      yardName: record.yard_name ?? undefined,
+      technicianName: record.technician_name ?? undefined,
       serviceDetails: record.service_details ?? undefined,
       ...(subject === "custody"
         ? {

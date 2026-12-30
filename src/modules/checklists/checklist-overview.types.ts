@@ -116,10 +116,10 @@ export type OverviewCubeCell = {
 
 export type OverviewVehicle = { readonly plate: string | null; readonly model: string | null; readonly color: string | null };
 
-export type OverviewDetailRow = {
-  readonly runId: string;
-  readonly subject: OverviewSubject;
-  readonly workOrderId?: string;
+export type OverviewDetailRow = Pick<
+  OverviewRow,
+  "runId" | "subject" | "checklistName" | "type" | "status" | "startedAt" | "completedAt" | "workOrderId" | "workOrderCode" | "yardId" | "yardName" | "technicianName"
+> & {
   readonly serviceDetails?: Readonly<Record<string, unknown>>;
   readonly custodyVehicle?: { readonly plate?: string; readonly brand?: string; readonly model?: string; readonly color?: string };
 };

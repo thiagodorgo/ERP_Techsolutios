@@ -2048,6 +2048,7 @@ export const YARD_AREAS: readonly YardArea[] = [
   }, [
     "GET /checklist-runs/overview",
     "GET /checklist-runs/:runId/overview",
+    "GET /checklist-runs/:runId/print",
   ]),
   // As OS do painel e as aprovações com OS. As contagens de cadastro e a aprovação sem OS são da organização.
   ...area({

@@ -156,6 +156,16 @@ export function createChecklistRouter(
     }),
   );
 
+  // A folha impressa da vistoria de OS: mesma permissão e mesmo alcance do detalhe acima.
+  router.get(
+    "/checklist-runs/:runId/print",
+    requireChecklistPermission(CHECKLIST_PERMISSIONS.readRuns),
+    handleAsyncRoute(async (request, response) => {
+      const service = await resolveOverviewService();
+      sendResult(response, { data: await service.readRunPrint(requireTenantContext(request), readRouteParam(request.params.runId)) });
+    }),
+  );
+
   // D-CHK-DISPATCH-CREATE — o guincheiro baixa a(s) run(s) pré-criada(s) da OS despachada (server_run_id) para
   // então responder/concluir/assinar. Gated `checklist_runs:read` (que o field_technician passa a ter no PR-A);
   // tenant-scoped. Declarado ANTES das rotas `/mobile/checklist-runs/:runId/...` (path distinto, sem conflito).

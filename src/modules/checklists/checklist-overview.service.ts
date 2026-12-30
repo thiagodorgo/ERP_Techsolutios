@@ -11,8 +11,11 @@ import { actorReadsAssignedOnly, type WorkOrderActorContext } from "../work-orde
 import { countAnswers, readPhotos, readSignature } from "./checklist-overview.answers.js";
 import { readCollectionInstruments } from "./collection-instruments.js";
 import { InMemoryChecklistOverviewRepository } from "./checklist-overview.repository.js";
+import type { ReleaseTermReaders } from "../release/release.types.js";
+import { PRINT_STATUS_LABELS, readRunPrintBody, type RunLetterhead, type RunPrint } from "./checklist-run-print.js";
 import {
   facetsFromCube,
+  OVERVIEW_TYPE_LABELS,
   overviewWindow,
   toOverviewStatus,
   visiblePlate,
@@ -30,9 +33,10 @@ import { ChecklistError } from "./checklist.types.js";
 
 export type ChecklistOverviewDependencies = {
   readonly overview: ChecklistOverviewRepository;
-  readonly checklists: Pick<ChecklistRepository, "getRun" | "getTemplateForRun">;
+  readonly checklists: Pick<ChecklistRepository, "getRun" | "getTemplateForRun" | "findCollectionAuthorName">;
   readonly resolveWorkOrderService: () => Promise<Pick<WorkOrderService, "readScopeFor" | "yardReadScopeFor">>;
   readonly accessScopes: UserAccessScopeReader;
+  readonly readLetterhead?: (tenantId: string, yardId: string | undefined) => Promise<RunLetterhead>;
 };
 
 /** Painel de vistorias: contadores, gráfico, tipos e lista pelo mesmo recorte; e a vistoria aberta na linha. */
@@ -59,14 +63,7 @@ export class ChecklistOverviewService {
   }
 
   async readRunOverview(actor: WorkOrderActorContext, runId: string) {
-    const scope = await this.scopeFor(actor);
-    const row = await this.dependencies.overview.findVisible(actor.tenantId, scope, runId);
-    const details = row && (await this.dependencies.checklists.getRun(actor.tenantId, runId));
-    const template = details && (await this.dependencies.checklists.getTemplateForRun(actor.tenantId, details.run.templateId));
-    if (!row || !details || !template) {
-      // O mesmo erro para a que não existe e a que a pessoa não alcança.
-      throw new ChecklistError(404, "CHECKLIST_RUN_NOT_FOUND", "checklist_run_not_found", "Checklist run not found.");
-    }
+    const { scope, row, details, template } = await this.visibleRun(actor, runId);
     const collectionInstruments = readCollectionInstruments(details.run, template.components, details.answers);
     return {
       runId: row.runId,
@@ -77,8 +74,51 @@ export class ChecklistOverviewService {
       ...readSignature(template.components, details),
       photos: readPhotos(template.components, details),
       canOpen: details.run.role !== "custody_exit" && actor.permissions.includes(CHECKLIST_PERMISSIONS.readRuns),
+      canPrint: row.subject !== "custody",
       workOrderId: row.workOrderId ?? null,
     };
+  }
+
+  /** A folha impressa. A vistoria da custódia tem os termos de entrada e de saída no dossiê e não sai por aqui. */
+  async readRunPrint(actor: WorkOrderActorContext, runId: string): Promise<RunPrint> {
+    const { scope, row, details, template } = await this.visibleRun(actor, runId);
+    if (row.subject === "custody") {
+      throw new ChecklistError(409, "CUSTODY_RUN_PRINTED_IN_DOSSIER", "custody_run_printed_in_dossier", "Custody inspections are printed from the process dossier.");
+    }
+    const { checklists, readLetterhead } = this.dependencies;
+    const people = [...new Set(details.acknowledgements.map((item) => item.acknowledgedBy))];
+    const [letterhead, names] = await Promise.all([
+      readLetterhead?.(actor.tenantId, row.yardId),
+      Promise.all(people.map(async (id) => [id, await checklists.findCollectionAuthorName?.(actor.tenantId, id)] as const)),
+    ]);
+    const known = new Map(names.flatMap(([id, name]) => (name ? [[id, name] as const] : [])));
+    return {
+      runId: row.runId,
+      checklistName: row.checklistName,
+      typeLabel: OVERVIEW_TYPE_LABELS[row.type],
+      statusLabel: PRINT_STATUS_LABELS[row.status],
+      workOrderCode: row.workOrderCode ?? null,
+      yardName: row.yardName ?? null,
+      inspectorName: row.technicianName ?? null,
+      startedAt: row.startedAt.toISOString(),
+      completedAt: row.completedAt?.toISOString() ?? null,
+      letterhead: letterhead ?? { yardId: row.yardId ?? null, legalName: "", document: "", address: "", phone: "", email: "" },
+      vehicle: toVehicle(row, scope),
+      instruments: readCollectionInstruments(details.run, template.components, details.answers) ?? null,
+      ...readRunPrintBody(template.components, details, known),
+    };
+  }
+
+  private async visibleRun(actor: WorkOrderActorContext, runId: string) {
+    const scope = await this.scopeFor(actor);
+    const row = await this.dependencies.overview.findVisible(actor.tenantId, scope, runId);
+    const details = row && (await this.dependencies.checklists.getRun(actor.tenantId, runId));
+    const template = details && (await this.dependencies.checklists.getTemplateForRun(actor.tenantId, details.run.templateId));
+    if (!row || !details || !template) {
+      // O mesmo erro para a que não existe e a que a pessoa não alcança.
+      throw new ChecklistError(404, "CHECKLIST_RUN_NOT_FOUND", "checklist_run_not_found", "Checklist run not found.");
+    }
+    return { scope, row, details, template };
   }
 
   /** O alcance vem das funções que já recortam a lista de OS, a vistoria por OS e a custódia; nada é decidido aqui. */
@@ -139,6 +179,32 @@ function toVehicle(row: OverviewDetailRow, scope: OverviewScope): OverviewVehicl
   };
 }
 
+type LetterheadReaders = {
+  readonly yards: Pick<ReleaseTermReaders["yards"], "findYardById">;
+  readonly branches: Pick<ReleaseTermReaders["branches"], "findById">;
+  readonly parties: Pick<ReleaseTermReaders["parties"], "findLegalParty">;
+};
+
+/** As mesmas fontes dos termos: a empresa é o cadastro jurídico da organização; o contato, o da unidade (ou do pátio sem unidade). */
+export async function readRunLetterhead(readers: LetterheadReaders, tenantId: string, yardId: string | undefined): Promise<RunLetterhead> {
+  const [yard, company] = await Promise.all([
+    yardId ? readers.yards.findYardById(tenantId, yardId) : undefined,
+    readers.parties.findLegalParty(tenantId, { type: "ORGANIZATION" }),
+  ]);
+  const branch = yard?.branchId ? await readers.branches.findById(tenantId, yard.branchId) : undefined;
+  const address = branch
+    ? [[branch.street, branch.number], branch.district, branch.city, branch.state]
+    : [[yard?.street, yard?.addressNumber], yard?.addressNeighborhood, yard?.addressCity, yard?.addressState];
+  return {
+    yardId: yardId ?? null,
+    legalName: company?.displayName ?? "",
+    document: company?.documentKey ?? "",
+    address: address.map((part) => (Array.isArray(part) ? part.filter(Boolean).join(", ") : part)).filter(Boolean).join(" - "),
+    phone: (branch ?? yard)?.phone ?? "",
+    email: (branch ? branch.companyEmail : yard?.email) ?? "",
+  };
+}
+
 let defaultServicePromise: Promise<ChecklistOverviewService> | undefined;
 
 export async function createDefaultChecklistOverviewService(): Promise<ChecklistOverviewService> {
@@ -153,28 +219,39 @@ async function resolveWorkOrderService(): Promise<WorkOrderService> {
 }
 
 async function createPrismaChecklistOverviewService(): Promise<ChecklistOverviewService> {
-  const [{ prisma }, { RlsPrismaChecklistOverviewRepository }, { RlsPrismaChecklistRepository }, { RlsUserAccessScopeRepository }] =
+  const [{ prisma }, { RlsPrismaChecklistOverviewRepository }, { RlsPrismaChecklistRepository }, { RlsUserAccessScopeRepository }, { buildPrismaReleaseTermReaders }] =
     await Promise.all([
       import("../../database/prisma.js"),
       import("./checklist-overview-prisma.repository.js"),
       import("./checklist-prisma.repository.js"),
       import("../core-saas/repositories/user-access-scope.repository.js"),
+      import("../release/release.service.js"),
     ]);
+  const letterhead = buildPrismaReleaseTermReaders(prisma);
   return new ChecklistOverviewService({
     overview: new RlsPrismaChecklistOverviewRepository(prisma),
     checklists: new RlsPrismaChecklistRepository(prisma),
     resolveWorkOrderService,
     accessScopes: new RlsUserAccessScopeRepository(prisma),
+    readLetterhead: (tenantId, yardId) => readRunLetterhead(letterhead, tenantId, yardId),
   });
 }
 
 /** Sem banco (teste e desenvolvimento) não há alcance gravado: vale a organização inteira, como nas outras rotas de vistoria. */
 async function createMemoryChecklistOverviewService(): Promise<ChecklistOverviewService> {
-  const [{ getMemoryWorkOrderRepositoryForTests }, { getMemoryImpoundRepositoryForTests }, { getMemoryOperatorProfileRepositoryForTests }] = await Promise.all([
+  const [{ getMemoryWorkOrderRepositoryForTests }, { getMemoryImpoundRepositoryForTests }, { getMemoryOperatorProfileRepositoryForTests }, yards, branches, parties] = await Promise.all([
     import("../work-orders/work-order.service.js"),
     import("../impound/impound.service.js"),
     import("../operator-profiles/operator-profile.service.js"),
+    import("../yard/yard.service.js"),
+    import("../branches/branch.service.js"),
+    import("../parties/party.service.js"),
   ]);
+  const letterhead = {
+    yards: yards.getMemoryYardRepositoryForTests(),
+    branches: branches.getMemoryBranchRepositoryForTests(),
+    parties: parties.getMemoryPartyRepositoryForTests(),
+  };
   const checklists = getMemoryChecklistRepositoryForTests();
   const profiles = getMemoryOperatorProfileRepositoryForTests();
   return new ChecklistOverviewService({
@@ -188,5 +265,6 @@ async function createMemoryChecklistOverviewService(): Promise<ChecklistOverview
     checklists,
     resolveWorkOrderService,
     accessScopes: { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] },
+    readLetterhead: (tenantId, yardId) => readRunLetterhead(letterhead, tenantId, yardId),
   });
 }

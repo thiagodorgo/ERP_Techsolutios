@@ -119,6 +119,7 @@ export const R_ROTAS: readonly RotaNumerada[] = [
   { r: "R22", chave: "GET /api/v1/checklist-runs/overview", query: "" },
   { r: "R23", chave: "GET /api/v1/checklist-runs/:runId/overview", query: "" },
   { r: "R24", chave: CUSTO_FROTA, query: "" },
+  { r: "R25", chave: "GET /api/v1/checklist-runs/:runId/print", query: "" },
 ];
 export const rotulosDe = (chave: string): string[] => R_ROTAS.filter((x) => x.chave === chave).map((x) => x.r);
 const rotulo = (chave: string): string => rotulosDe(chave).join(",") || "—";
