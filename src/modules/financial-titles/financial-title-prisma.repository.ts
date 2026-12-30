@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import type { PrismaClient } from "@prisma/client";
 
-import { BUSINESS_TIMEZONE, deriveBusinessDate, parseBusinessDate } from "../../config/business-time.js";
+import { BUSINESS_TIMEZONE, deriveBusinessDate, endOfBusinessDay, parseBusinessDate } from "../../config/business-time.js";
 import { acquirePeriodLockShared } from "../../database/financial-period-lock.js";
 import { withTenantRls } from "../../database/rls.js";
 import type {
@@ -604,6 +604,18 @@ function buildWhere(input: ListFinancialTitleInput): Prisma.FinancialTitleWhereI
   if (input.documentTypeId !== undefined) and.push({ document_type_id: input.documentTypeId });
   if (input.dueFrom !== undefined) and.push({ due_date: { gte: input.dueFrom } });
   if (input.dueTo !== undefined) and.push({ due_date: { lte: input.dueTo } });
+  // Como em civilDueDate, a meia-noite UTC de um vencimento antigo pertence ao dia gravado.
+  if (input.dueCivilFrom !== undefined) {
+    const utcMidnight = new Date(input.dueCivilFrom);
+    const businessMidnight = parseBusinessDate(input.dueCivilFrom);
+    and.push({ OR: [{ due_date: utcMidnight }, { due_date: { gte: businessMidnight } }] });
+  }
+  if (input.dueCivilTo !== undefined) {
+    const nextUtcMidnight = new Date(input.dueCivilTo);
+    nextUtcMidnight.setUTCDate(nextUtcMidnight.getUTCDate() + 1);
+    const businessEnd = endOfBusinessDay(parseBusinessDate(input.dueCivilTo));
+    and.push({ due_date: { lte: businessEnd, not: nextUtcMidnight } });
+  }
   // B-LEG-M04-03a (R9) — overdue DERIVADO pela data CIVIL do vencimento: vencido = civil(due_date) antes
   // de hoje no fuso do negócio, com status não-final. Espelha isTitleOverdue (InMemory). Em filtro de
   // instante: `due < Y` (meia-noite BR de hoje) E `due <> X` (meia-noite UTC de hoje) — X é o único

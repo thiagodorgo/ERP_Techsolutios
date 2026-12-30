@@ -322,10 +322,19 @@ export function parseListSourceTypes(value: unknown): readonly string[] | undefi
 }
 
 // Filtro de data (from/to do due_date) — LENIENTE: data inválida vira undefined (não 400).
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
 export function parseOptionalFilterDate(value: unknown): Date | undefined {
-  if (value === undefined || value === null || value === "") return undefined;
-  const date = new Date(String(value));
+  const raw = optionalString(value);
+  if (raw === undefined || DATE_ONLY.test(raw)) return undefined;
+  const date = new Date(raw);
   return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
+export function parseOptionalCivilFilterDate(value: unknown): string | undefined {
+  const raw = optionalString(value);
+  if (raw === undefined || !DATE_ONLY.test(raw)) return undefined;
+  return Number.isNaN(parseBusinessDate(raw).getTime()) ? undefined : raw;
 }
 
 // B-LEG-M04-03a (§5.1) — `view` é ESTRITO: fora da lista fechada é erro de contrato (400), não filtro

@@ -64,6 +64,20 @@ if (!connectionString) {
     expectRefused(reply);
   });
 
+  test("P-TITULO-QUITACAO-ACEITA-AUMENTO: mudar o valor pela rota não descola o título do recibo", async () => {
+    const h = await harness();
+    const org = await h.organization("title-amount");
+    const s = await h.settledVehicle(org);
+    const before = await h.moneyState(org, s);
+    assert.deepEqual([before.titles[0]?.status, before.titles[0]?.paid], ["paid", "150.00"]);
+
+    const reply = await h.call(org, "PATCH", `/financial-titles/${s.titleId}`, { amount: 300 });
+    assert.deepEqual([reply.status, reply.body?.error?.reason], [422, "yard_settlement_title_amount_immutable"]);
+    assert.deepEqual(await h.moneyState(org, s), before);
+    const title = await h.call(org, "GET", `/financial-titles/${s.titleId}`);
+    assert.equal(title.body.data.amount, 150);
+  });
+
   test("quitacao: a baixa comum continua estornando e reabrindo o titulo", async () => {
     const h = await harness();
     const org = await h.organization("t04");

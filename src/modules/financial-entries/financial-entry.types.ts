@@ -174,6 +174,7 @@ export type AggregateFinancialEntryInput = {
 
 export type FinancialEntryAggregateItem = {
   readonly bucket: string | null;
+  readonly currency?: string;
   readonly count: number;
   readonly inflow: number;
   readonly outflow: number;
@@ -182,7 +183,7 @@ export type FinancialEntryAggregateItem = {
 
 export type FinancialEntryAggregate = {
   readonly groupBy: FinancialEntryAggregateGroup;
-  readonly currency: "BRL";
+  readonly currency: string | null;
   readonly timezone: string;
   readonly items: readonly FinancialEntryAggregateItem[];
 };

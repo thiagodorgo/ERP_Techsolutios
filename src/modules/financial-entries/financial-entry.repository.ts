@@ -48,7 +48,7 @@ export interface FinancialEntryRepository {
 // relatório, não membro da unidade de trabalho (o journal da UoW classifica só o contrato). Implementado pelo
 // InMemory e pelo Rls Prisma; no Prisma a soma é SQL sobre Decimal(12,2), `Number` só na borda + roundMoney.
 export interface FinancialEntryAggregateReader {
-  aggregate(input: AggregateFinancialEntryInput): Promise<readonly FinancialEntryAggregateItem[]>;
+  aggregate(input: AggregateFinancialEntryInput): Promise<readonly (FinancialEntryAggregateItem & { readonly currency: string })[]>;
 }
 
 // B-LEG-M04-03c (R6.2) — leitor do detentor da chave de idempotência da baixa. FORA do contrato
@@ -519,8 +519,8 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
 
   // B-SAN3-12a (§4.5) — buckets no FUSO DO NEGÓCIO: mês = `competencia` (derivada no fuso ao gravar), dia =
   // deriveBusinessDate(occurred_at). Filtro de datas = datas civis do negócio, inclusivas. Só lançamentos ATIVOS.
-  async aggregate(input: AggregateFinancialEntryInput): Promise<readonly FinancialEntryAggregateItem[]> {
-    const buckets = new Map<string, { count: number; inflow: number; outflow: number }>();
+  async aggregate(input: AggregateFinancialEntryInput) {
+    const buckets = new Map<string, { bucket: string | null; currency: string; count: number; inflow: number; outflow: number }>();
     for (const entry of this.entries.values()) {
       if (entry.tenantId !== input.tenantId || entry.deletedAt != null) continue;
       if (input.accountId !== undefined && entry.accountId !== input.accountId) continue;
@@ -531,16 +531,17 @@ export class InMemoryFinancialEntryRepository implements FinancialEntryRepositor
       const day = deriveBusinessDate(entry.occurredAt);
       if (input.fromDate !== undefined && day < input.fromDate) continue;
       if (input.toDate !== undefined && day > input.toDate) continue;
-      const key = input.groupBy === "none" ? "" : input.groupBy === "month" ? entry.competencia : day;
-      const bucket = buckets.get(key) ?? { count: 0, inflow: 0, outflow: 0 };
+      const period = input.groupBy === "none" ? null : input.groupBy === "month" ? entry.competencia : day;
+      const key = JSON.stringify([period, entry.currency]);
+      const bucket = buckets.get(key) ?? { bucket: period, currency: entry.currency, count: 0, inflow: 0, outflow: 0 };
       bucket.count += 1;
       if (entry.direction === "in") bucket.inflow += entry.amount;
       else if (entry.direction === "out") bucket.outflow += entry.amount;
       buckets.set(key, bucket);
     }
-    return [...buckets.entries()]
-      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-      .map(([key, bucket]) => toAggregateItem(input.groupBy === "none" ? null : key, bucket.count, bucket.inflow, bucket.outflow));
+    return [...buckets.values()]
+      .sort((left, right) => (left.bucket ?? "").localeCompare(right.bucket ?? "") || left.currency.localeCompare(right.currency))
+      .map(({ bucket, currency, count, inflow, outflow }) => ({ ...toAggregateItem(bucket, count, inflow, outflow), currency }));
   }
 
   // B-LEG-M04-04 F1 (A2) — extrato com saldo corrente por linha. UMA passada cronológica (occurred_at ASC,

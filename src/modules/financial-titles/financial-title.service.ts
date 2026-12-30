@@ -106,6 +106,7 @@ import {
   parseOptionalClientActionId,
   parseOptionalDescription,
   parseOptionalDocument,
+  parseOptionalCivilFilterDate,
   parseOptionalFilterDate,
   parseOptionalUuid,
   parsePartyName,
@@ -200,6 +201,8 @@ export function buildFinancialTitleListInput(actor: FinancialTitleActorContext, 
       ...(directions.length < 2 ? { directions } : {}),
       dueFrom: parseOptionalFilterDate(query.from ?? query.dueFrom),
       dueTo: parseOptionalFilterDate(query.to ?? query.dueTo),
+      dueCivilFrom: parseOptionalCivilFilterDate(query.from ?? query.dueFrom),
+      dueCivilTo: parseOptionalCivilFilterDate(query.to ?? query.dueTo),
     };
   }
 
@@ -1050,6 +1053,12 @@ export class FinancialTitleService {
         await assertNotFleetManaged(ctx, locked);
       }
       if (amount !== undefined && amount !== locked.amount) {
+        if (locked.sourceType === "impound_process") {
+          throw new FinancialTitleError(
+            422, "FINANCIAL_TITLE_UNPROCESSABLE", "yard_settlement_title_amount_immutable",
+            "O valor do título deve permanecer igual ao do recibo de quitação do pátio.",
+          );
+        }
         await assertNoPendingCheque(ctx.cheques, actor.tenantId, locked.id);
       }
       const bridge = new RepoPartyBridge(ctx.customers, ctx.suppliers);

@@ -12,7 +12,6 @@ import type {
   AggregateFinancialEntryInput,
   CreateFinancialEntryInput,
   FinancialEntry,
-  FinancialEntryAggregateItem,
   FinancialStatementInput,
   FinancialStatementPage,
   ListFinancialEntryInput,
@@ -324,7 +323,7 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
   // mês = a coluna `competencia` (derivada no fuso ao gravar — idêntica ao `cashFlow` do resumo por construção); dia =
   // `(occurred_at AT TIME ZONE BUSINESS_TIMEZONE)::date`. O nome do fuso vem de BUSINESS_TIMEZONE (nunca literal).
   // Roda na transação recebida (o Rls abaixo abre `withTenantRls`): fora dela a RLS não filtraria (R-res-5).
-  async aggregate(input: AggregateFinancialEntryInput): Promise<readonly FinancialEntryAggregateItem[]> {
+  async aggregate(input: AggregateFinancialEntryInput) {
     const businessDay = Prisma.sql`((occurred_at AT TIME ZONE ${BUSINESS_TIMEZONE})::date)`;
     const bucket =
       input.groupBy === "none"
@@ -340,17 +339,21 @@ export class PrismaFinancialEntryRepository implements FinancialEntryRepository,
     if (input.yardIds !== undefined) filters.push(yardFilter(input.yardIds));
     if (input.fromDate !== undefined) filters.push(Prisma.sql`${businessDay} >= ${input.fromDate}::date`);
     if (input.toDate !== undefined) filters.push(Prisma.sql`${businessDay} <= ${input.toDate}::date`);
-    const rows = await this.client.$queryRaw<Array<{ bucket: string | null; count: number; inflow: string; outflow: string }>>`
+    const rows = await this.client.$queryRaw<Array<{ bucket: string | null; currency: string; count: number; inflow: string; outflow: string }>>`
       SELECT ${bucket} AS bucket,
+             currency,
              COUNT(*)::int AS count,
              COALESCE(SUM(amount) FILTER (WHERE direction = 'in'), 0)::text AS inflow,
              COALESCE(SUM(amount) FILTER (WHERE direction = 'out'), 0)::text AS outflow
         FROM financial_entries
        WHERE ${Prisma.join(filters, " AND ")}
-       GROUP BY 1
-       ORDER BY 1
+       GROUP BY 1, 2
+       ORDER BY 1, 2
     `;
-    return rows.map((row) => toAggregateItem(row.bucket, row.count, Number(row.inflow), Number(row.outflow)));
+    return rows.map((row) => ({
+      ...toAggregateItem(row.bucket, row.count, Number(row.inflow), Number(row.outflow)),
+      currency: row.currency,
+    }));
   }
 
   async sumByAccount(tenantId: string, accountId: string): Promise<{ readonly inflow: number; readonly outflow: number }> {
@@ -625,7 +628,7 @@ export class RlsPrismaFinancialEntryRepository implements FinancialEntryReposito
   sumByAccount(tenantId: string, accountId: string): Promise<{ readonly inflow: number; readonly outflow: number }> {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaFinancialEntryRepository(tx).sumByAccount(tenantId, accountId));
   }
-  aggregate(input: AggregateFinancialEntryInput): Promise<readonly FinancialEntryAggregateItem[]> {
+  aggregate(input: AggregateFinancialEntryInput) {
     return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaFinancialEntryRepository(tx).aggregate(input));
   }
 }

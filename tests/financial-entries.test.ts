@@ -1749,3 +1749,84 @@ test("estorno financeiro de saída após fechamento continua recusado", async ()
   assert.equal(accountReserved, false);
   assert.equal(reserved, undefined);
 });
+
+test("P-EXTRATO-DATA-PURA-UTC: considera o dia inteiro de São Paulo e preserva filtros por instante", async () => {
+  const { entries, accounts } = setup();
+  const ctx = actor();
+  const account = await activeAccount(accounts, ctx);
+  const dates = ["2026-07-01T02:59:59.999Z", "2026-07-01T03:00:00.000Z", "2026-07-02T02:59:59.999Z", "2026-07-02T03:00:00.000Z"];
+  const saved = [];
+  for (const occurred_at of dates) {
+    saved.push(await entries.create(ctx, { account_id: account.id, direction: "in", amount: 10, payment_method: "pix", occurred_at }));
+  }
+  const civil = await entries.list(ctx, { from: "2026-07-01", to: "2026-07-01" });
+  assert.deepEqual(civil.items.map(({ id }) => id).sort(), [saved[1]!.id, saved[2]!.id].sort());
+  const instant = await entries.list(ctx, { from: dates[0], to: dates[0] });
+  assert.deepEqual(instant.items.map(({ id }) => id), [saved[0]!.id]);
+});
+
+test("P-FIN-DATA-FUTURA: recusa baixa e lançamento avulso no futuro sem gravar", async () => {
+  const { entries, accounts, titles } = setup();
+  const ctx = actor();
+  const account = await activeAccount(accounts, ctx);
+  const title = await titles.create(ctx, receivableBody({ account_id: account.id }));
+  const body = { account_id: account.id, amount: 10, payment_method: "pix", occurred_at: "2099-01-01" };
+  const future = (error: unknown) => isDomainError(error, 422, "settlement_date_in_future");
+
+  await assert.rejects(() => entries.create(ctx, { ...body, direction: "in" }), future);
+  await assert.rejects(() => entries.payTitle(ctx, title.id, body), future);
+  assert.equal((await entries.list(ctx, {})).total, 0);
+  assert.equal((await titles.get(ctx, title.id)).paidAmount, 0);
+});
+
+test("P-TITULO-QUITACAO-ACEITA-AUMENTO: editar o valor do título quitado pelo pátio não o reabre", async () => {
+  const { entries, accounts, titles } = setup();
+  const ctx = actor();
+  const account = await activeAccount(accounts, ctx);
+  const day = new Date("2026-08-10T00:00:00Z");
+  const title = await getMemoryFinancialTitleRepositoryForTests().create({
+    tenantId: ctx.tenantId, sourceType: "impound_process", sourceId: randomUUID(),
+    direction: "receivable", partyType: "other", partyName: "Parte sintética",
+    amount: 150, currency: "BRL", status: "open", issueDate: day, dueDate: day, competencia: "2026-08",
+    accountId: account.id, createdBy: ctx.userId, updatedBy: ctx.userId,
+  });
+  await entries.payTitle(ctx, title.id, { amount: 150, account_id: account.id, payment_method: "pix" });
+  await assert.rejects(() => titles.update(ctx, title.id, { amount: 300 }),
+    (error: unknown) => isDomainError(error, 422, "yard_settlement_title_amount_immutable"));
+  const stored = await titles.get(ctx, title.id);
+  assert.deepEqual([stored.amount, stored.paidAmount, stored.status], [150, 150, "paid"]);
+  assert.equal((await entries.list(ctx, {})).total, 1);
+});
+
+test("P-900-N1/N2/N3/N7: quitação com abatimento valida centavos e repete a baixa após o estorno", async () => {
+  const { entries, accounts, titles } = setup();
+  const ctx = actor();
+  const account = await activeAccount(accounts, ctx);
+  const title = await titles.create(ctx, receivableBody({ amount: 100, account_id: account.id }));
+  const action = {
+    amount: 60, abatement_amount: 40, abatement_reason: "Acordo de teste",
+    account_id: account.id, payment_method: "pix", client_action_id: randomUUID(),
+  };
+  for (const [amount, reason] of [
+    ["60.001", "invalid_amount_precision"],
+    ["-60", "invalid_amount"],
+    ["6e1", "invalid_amount"],
+  ]) {
+    await assert.rejects(() => entries.payTitle(ctx, title.id, { ...action, amount }),
+      (error: unknown) => isDomainError(error, 400, reason!));
+  }
+  assert.equal((await entries.list(ctx, {})).total, 0);
+  const payment = await entries.payTitle(ctx, title.id, action);
+  for (const reversed of [false, true]) {
+    if (reversed) await entries.reverse(ctx, payment.id);
+    await assert.rejects(() => entries.payTitle(ctx, title.id, action), (error: unknown) => {
+      assert.ok(error instanceof FinancialEntryError);
+      assert.equal(error.reason, "duplicate_payment");
+      assert.equal(error.details?.replayed, true);
+      assert.equal(error.details?.reversed, reversed);
+      assert.equal((error.details?.entry as { id?: string } | undefined)?.id, payment.id);
+      return true;
+    });
+  }
+  assert.equal((await entries.list(ctx, {})).total, 2);
+});

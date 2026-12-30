@@ -108,6 +108,7 @@ import {
   parseDirection,
   parseFilterToken,
   parseLimit,
+  assertOccurredAtNotInFuture,
   parseOccurredAt,
   parseOffset,
   parseOptionalCategory,
@@ -395,8 +396,8 @@ export class FinancialEntryService {
       paymentMethod: parseFilterToken(query.payment_method ?? query.paymentMethod),
       reconciled: parseOptionalFilterBoolean(query.reconciled),
       divergenceType: parseFilterToken(query.divergence_type ?? query.divergenceType),
-      occurredFrom: parseOptionalFilterDate(query.from ?? query.occurredFrom),
-      occurredTo: parseOptionalFilterDate(query.to ?? query.occurredTo),
+      occurredFrom: parseOptionalFilterDate(query.from ?? query.occurredFrom, "from"),
+      occurredTo: parseOptionalFilterDate(query.to ?? query.occurredTo, "to"),
       limit: parseLimit(query.limit),
       offset: parseOffset(query.offset),
     };
@@ -425,6 +426,8 @@ export class FinancialEntryService {
       await this.resolveActiveHistoryCategory(actor.tenantId, financialCategoryId);
     }
     const yardId = await this.resolveEntryYard(actor, account.id, parseOptionalUuid(body.yard_id ?? body.yardId, "yardId"));
+
+    assertOccurredAtNotInFuture(occurredAt);
 
     // CHOKEPOINT (D-Ω4-A3) — toda escrita de lançamento atravessa ANTES de gravar (competência fechada
     // → 422 period_closed). Mesma tabela financial_period_closes do título (chokepoint reusado).
@@ -819,7 +822,11 @@ export class FinancialEntryService {
       toDate: windowTo,
     };
     const reader = this.extras.aggregateReader ?? (this.repository as unknown as FinancialEntryAggregateReader);
-    return { groupBy, currency: "BRL", timezone: BUSINESS_TIMEZONE, items: await reader.aggregate(input) };
+    const groupedItems = await reader.aggregate(input);
+    const currencies = new Set(groupedItems.map(({ currency }) => currency));
+    const currency = currencies.size > 1 ? null : (groupedItems[0]?.currency ?? "BRL");
+    const items = currency === null ? groupedItems : groupedItems.map(({ currency: _currency, ...item }) => item);
+    return { groupBy, currency, timezone: BUSINESS_TIMEZONE, items };
   }
 
   // LIQUIDAÇÃO (Ω4-4 → Título; B-O6R-02 F3, Ω6R-DIN-001 — fecha P-Ω4-4-LIQUID-ATOMIC) — TUDO-OU-NADA:
@@ -874,6 +881,7 @@ export class FinancialEntryService {
       await this.classifyPaymentReplayBeforePayability(actor, attempt);
     }
 
+    assertOccurredAtNotInFuture(occurredAt);
     await this.assertAccountReachable(actor, accountId); // antes de dizer situação ou moeda da conta
     const account = await this.resolveActiveAccount(actor.tenantId, accountId);
 

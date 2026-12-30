@@ -75,7 +75,7 @@ test("T-07A-02: a baixa exige a tela do lado da conta", async () => {
     const settle = (screen: Permission) => requestJson(baseUrl, `/api/v1/financial-titles/${payable}/pay`, {
       method: "POST",
       headers: permissionHeaders(tenantA, "legacy_finance", [screen, "financial_entries:create", "financial_titles:read"]),
-      body: { account_id: accountId, amount: 100, payment_method: "pix", occurred_at: "2027-03-10" },
+      body: { account_id: accountId, amount: 100, payment_method: "pix", occurred_at: "2026-03-10" },
     });
     assert.equal((await settle("screen:finance.receivables")).status, 403);
     assert.equal((await settle("screen:finance.payables")).status, 201);
@@ -92,7 +92,7 @@ test("T-TOP-03: as cinco rotas exigem a tela do lado efetivo do título", async 
       const deniedId = await createTitle(baseUrl, tenantA, denied);
       const allowedBody = await titleBody(tenantA, allowed);
       const deniedBody = await titleBody(tenantA, denied);
-      const payment = { account_id: allowedBody.account_id, amount: 100, payment_method: "pix", occurred_at: "2027-03-10" };
+      const payment = { account_id: allowedBody.account_id, amount: 100, payment_method: "pix", occurred_at: "2026-03-10" };
       const routes = (side: string, id: string, body: typeof allowedBody) => [
         ["GET", `/financial-titles?view=${side}_open`, undefined, 200],
         ["GET", `/financial-titles/next-document?direction=${side}`, undefined, 200],
@@ -529,7 +529,7 @@ async function titleBody(tenant: Tenant, direction: "receivable" | "payable") {
     party_type: direction === "receivable" ? "customer" : "supplier",
     party_name: direction === "receivable" ? "Cliente 02a" : "Fornecedor 02a",
     amount: 100,
-    due_date: "2027-03-10",
+    due_date: "2026-03-10",
     issue_date: "2027-01-10",
   };
 }

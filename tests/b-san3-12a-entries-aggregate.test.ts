@@ -228,3 +228,24 @@ test("A14/A15 (HTTP): GET /financial-entries/aggregate responde {groupBy,currenc
     resetAll();
   }
 });
+
+test("Financeiro: o agregado conserva o total de cada moeda", async () => {
+  const s = await setup();
+  const repository = getMemoryFinancialEntryRepositoryForTests();
+  const occurredAt = new Date("2026-10-10T15:00:00Z");
+  for (const [accountId, currency, amount] of [[s.account.id, "BRL", 12], [s.other.id, "USD", 5]] as const) {
+    await repository.create({
+      tenantId: s.ctx.tenantId, accountId, direction: "in", currency, amount,
+      paymentMethod: "pix", occurredAt, competencia: deriveCompetencia(occurredAt), createdBy: s.ctx.userId,
+    });
+  }
+  const mixed = await s.entries.aggregate(s.ctx, {});
+  assert.equal(mixed.currency, null);
+  assert.deepEqual(mixed.items, [
+    { currency: "BRL", bucket: null, count: 1, inflow: 12, outflow: 0, net: 12 },
+    { currency: "USD", bucket: null, count: 1, inflow: 5, outflow: 0, net: 5 },
+  ]);
+  const single = await s.entries.aggregate(s.ctx, { account_id: s.other.id });
+  assert.equal(single.currency, "USD");
+  assert.deepEqual(single.items, [{ bucket: null, count: 1, inflow: 5, outflow: 0, net: 5 }]);
+});
