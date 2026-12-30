@@ -104,9 +104,8 @@ test("T-RF-1 · mantém cadência síncrona, visibilidade e callback mais recent
   const initial = () => {
     calls.push("callback substituído");
   };
-  const latest = (background?: boolean) => {
-    calls.push(background);
-  };
+  // Um callback declarado void também pode devolver um valor síncrono em execução.
+  const latest: (background?: boolean) => void = (background) => calls.push(background);
 
   try {
     await act(async () => root.render(h(Probe, { refresh: initial })));

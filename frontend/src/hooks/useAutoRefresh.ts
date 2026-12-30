@@ -45,7 +45,7 @@ export function useAutoRefresh(refresh: RefreshFn, options?: UseAutoRefreshOptio
 
       try {
         const result = savedRefresh.current(true);
-        if (result) {
+        if (result && typeof result.then === "function") {
           void result.then(release, release);
         } else {
           release();
