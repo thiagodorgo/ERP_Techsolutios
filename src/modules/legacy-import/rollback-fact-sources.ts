@@ -360,6 +360,31 @@ function statusAtOpening(amountCents: number, abatementCents: number, settledCen
 }
 
 /**
+ * Centavos de abatimento que mudaram a partir da abertura, por título: soma o que foi dado depois e tira o que foi
+ * desfeito depois. O título guarda só o abatimento de agora; menos esta mudança, ele volta ao que valia na abertura.
+ */
+async function readAbatementChanges(
+  tx: FactTx, { tenantId }: Scope, titleIds: readonly string[], opening: number,
+): Promise<ReadonlyMap<string, number> | undefined> {
+  const changes = new Map<string, number>();
+  if (titleIds.length === 0) return changes;
+  const rows = await tx.financialTitleAbatement.findMany({
+    where: { tenant_id: tenantId, title_id: { in: [...titleIds] } },
+    select: { id: true, title_id: true, amount: true, reverses_abatement_id: true, created_at: true },
+  });
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  for (const row of rows) {
+    if (row.created_at.getTime() < opening) continue;
+    // A reversão vale os centavos do abatimento que ela desfaz.
+    const given = row.reverses_abatement_id === null ? row : byId.get(row.reverses_abatement_id);
+    const cents = given && decimalToCents(given.amount);
+    if (cents === undefined || !Number.isSafeInteger(cents)) return undefined;
+    changes.set(row.title_id, (changes.get(row.title_id) ?? 0) + (given === row ? cents : -cents));
+  }
+  return changes;
+}
+
+/**
  * Remede o dinheiro do lote NO PRÓPRIO ERP — títulos, baixas, estornos e saldos da organização e do
  * lote certos, vinculados pelo mapa de correspondência da carga — por grupo e em centavos, com a
  * MESMA régua do corte financeiro: uma linha de paridade por grupo (a soma total nunca compensa a
@@ -416,6 +441,8 @@ async function remeasureLotMoney(
     where: { tenant_id: scope.tenantId, deleted_at: null, reversal_of: { in: lotEntryIds } },
     select: { id: true, reversal_of: true, amount: true, created_at: true },
   });
+  const abatementChanges = await readAbatementChanges(tx, scope, titles.map(({ id }) => id), opening);
+  if (!abatementChanges) return undefined;
   const parity: MoneyRemeasure["parity"] = [];
   const reversedOriginals = new Set<string>();
   const reversedAfterOpening = new Set<string>();
@@ -469,7 +496,8 @@ async function remeasureLotMoney(
       loadedEntries.push({ entry, cents });
       settledAtOpening += cents;
     }
-    const status = touchedAfterOpening ? statusAtOpening(amountCents, abatementCents, settledAtOpening) : title.status;
+    const abatementAtOpening = abatementCents - (abatementChanges.get(title.id) ?? 0);
+    const status = touchedAfterOpening ? statusAtOpening(amountCents, abatementAtOpening, settledAtOpening) : title.status;
     if (title.account_id) {
       addEffect(m04MoneyGroupKey(title.account_id, title.competencia, status, title.currency, "obligation"), amountCents);
     }

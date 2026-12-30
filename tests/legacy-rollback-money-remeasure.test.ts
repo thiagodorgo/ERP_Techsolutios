@@ -81,7 +81,7 @@ const mapRow = (target_model: string, target_id: string, over: Record<string, un
 
 type World = {
   reports: object[]; records: { source_table: string }[]; issues: { source_table: string }[]; facts: AfterOpenFact[]; sent: object[];
-  maps: object[]; titles: object[]; entries: object[];
+  maps: object[]; titles: object[]; entries: object[]; abatements?: object[];
 };
 /** Mundo financeiro mínimo: um título pago de 100,00 com a baixa do lote, medido pela carga. */
 const paidEffects = [effect("c1", "obligation", "paid", "2026-11", "10000"), effect("c1", "settlement", "paid", "2026-11", "10000")];
@@ -135,6 +135,10 @@ function sources(state: World) {
       if (where.id) return rows.filter((row) => (where.id.in as string[]).includes(row.id));
       if (where.reversal_of) return rows.filter((row) => row.reversal_of !== null && (where.reversal_of.in as string[]).includes(row.reversal_of));
       assert.fail("leitura de lançamento sem filtro reconhecido");
+    } },
+    financialTitleAbatement: { async findMany({ where }: { where: Record<string, any> }) {
+      assert.equal(where.tenant_id, scope.tenantId, "o abatimento é lido na organização da volta");
+      return ((state.abatements ?? []) as any[]).filter((row) => row.tenant_id === where.tenant_id && where.title_id.in.includes(row.title_id));
     } },
   };
   const base = { async readFacts() { return state.facts; }, async readReconciliation() { return undefined; } };
@@ -340,4 +344,44 @@ test("o que nasceu depois de abrir não entra na linha de base: o grupo volta ao
   // A mesma baixa, gravada antes de abrir, não é operação: é um efeito a mais na carga.
   const extra = { ...world(), reports: load("open"), maps: [mapRow("FinancialTitle", "t1")], entries: [old("n1")] };
   assert.equal((await measure(extra))?.status, "blocked");
+});
+
+test("abatimento mudado depois de abrir: a situação da abertura usa o abatimento que valia nela", async () => {
+  const effects = (status: string, cents: string) => [...rowsFor(countsOnly), ...m04Rows(baselineOf([
+    effect("c1", "obligation", status, "2026-11", "10000"), effect("c1", "settlement", status, "2026-11", cents)]))];
+  const abatement = (id: string, over = {}) => ({
+    id, tenant_id: scope.tenantId, title_id: "t1", settlement_entry_id: "e1", amount: "10.00", reverses_abatement_id: null, created_at: before, ...over,
+  });
+  const settled = entry("e1", "t1", { amount: "90.00", created_at: before });
+  const undone: Partial<World> = {
+    // Quitado com 90,00 e 10,00 de abatimento; a baixa e o abatimento foram desfeitos depois de abrir.
+    reports: effects("paid", "9000"), titles: [title("t1", { status: "open", paid_amount: "0.00", abatement_amount: "0.00" })],
+    entries: [settled, entry("r1", null, { amount: "90.00", reversal_of: "e1", created_at: after })],
+    abatements: [abatement("a1"), abatement("a2", { settlement_entry_id: "r1", reverses_abatement_id: "a1", created_at: after })],
+  };
+  const given: Partial<World> = {
+    // Pago em parte na abertura; o resto foi quitado com abatimento depois.
+    reports: effects("partially_paid", "9000"), titles: [title("t1", { paid_amount: "95.00", abatement_amount: "5.00" })],
+    entries: [settled, entry("n1", "t1", { amount: "5.00", created_at: after })],
+    abatements: [abatement("a1", { amount: "5.00", settlement_entry_id: "n1", created_at: after })],
+  };
+  const redone: Partial<World> = {
+    // Desfeito e dado de novo depois de abrir: vale o de antes, não a soma.
+    ...undone, titles: [title("t1", { paid_amount: "90.00", abatement_amount: "10.00" })],
+    entries: [...undone.entries!, entry("n1", "t1", { amount: "90.00", created_at: after })],
+    abatements: [...undone.abatements!, abatement("a3", { settlement_entry_id: "n1", created_at: after })],
+  };
+  for (const [name, change] of [["desfeito", undone], ["dado", given], ["refeito", redone]] as const) {
+    const report = await measure({ ...world(), ...change });
+    assert.deepEqual([report?.status, report?.blockers], ["ready", []], name);
+  }
+  // Desfeito antes de abrir não valia na abertura: a carga que o dizia quitado aparece como diferença.
+  const old = { ...world(), ...undone, abatements: [abatement("a1"), abatement("a2", { reverses_abatement_id: "a1" })] };
+  assert.equal((await measure(old))?.status, "blocked");
+  // Abatimento de outra organização não entra na conta.
+  const foreign = { ...world(), ...undone, abatements: (undone.abatements as any[]).map((row) => ({ ...row, tenant_id: otherTenantId })) };
+  assert.equal((await measure(foreign))?.status, "blocked");
+  // Reversão que aponta um abatimento desconhecido: não se sabe medir.
+  const orphan = { ...world(), ...undone, abatements: [abatement("a2", { reverses_abatement_id: "outro", created_at: after })] };
+  assert.equal(await measure(orphan), undefined);
 });
