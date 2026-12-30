@@ -122,7 +122,7 @@ function Comparison({ data, context, runs }: { readonly data: YardExitComparison
 
       {filter === "proof" ? (
         <div className="pat-ab-detail-content">
-          <div className="pat-ab-detail-grid">
+          <div className="pat-ab-detail-grid pat-detalhe-fluido">
             <div className="pat-ab-detail-col">
               <DetailProp label="Situação">{PROOF_LABELS[data.proof]}</DetailProp>
               <DetailProp label="Quem retira">{data.recipientName ?? (data.hasRelease ? "Ainda não informado" : "Sem liberação aberta")}</DetailProp>
