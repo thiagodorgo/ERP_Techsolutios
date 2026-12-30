@@ -251,20 +251,34 @@ export function FinanceiroViewA({
 
   const hasFleet = Boolean(model.summary.fleet && !model.summaryLoading && model.summaryAllowed !== false && access.readPayables);
   const header = (
-    <>
     <PageHeader
       kicker="FINANCEIRO"
       title="Baixas, contas e conciliação"
       subtitle="Registre recebimentos e pagamentos, acompanhe o saldo de cada conta e concilie com o extrato do banco."
       actions={
         <>
-          {model.onExpenses ? <button type="button" className="pat-btn" onClick={model.onExpenses}>Despesas</button> : null}
           {model.report ? <FinanceiroReportButton link={model.report.link("")} onOpen={model.report.open} /> : null}
           <YardStampsEntryLink />
-          {model.shortcuts ? (
-            <details className="financeiro-atalhos-menu">
+          {model.shortcuts || model.onExpenses || access.createAccount || hasFleet ? (
+            <details className="financeiro-atalhos-menu" onKeyDown={(event) => {
+              if (event.key === "Escape" && event.currentTarget.open) {
+                event.currentTarget.open = false;
+                event.currentTarget.querySelector("summary")?.focus();
+              }
+            }}>
               <summary className="pat-btn">Mais ações</summary>
-                      </details>
+              <div className="financeiro-atalhos-menu__painel">
+                {model.onExpenses ? <button type="button" className="pat-btn" onClick={model.onExpenses}>Despesas</button> : null}
+                {access.createAccount ? (
+                  <button type="button" className="pat-btn" onClick={model.onNewAccount}>
+                    <Plus size={15} aria-hidden="true" />
+                    Nova conta
+                  </button>
+                ) : null}
+                {model.shortcuts}
+                {hasFleet ? <FleetCard model={model} /> : null}
+              </div>
+            </details>
           ) : null}
           {access.createEntry ? (
             <button type="button" className="pat-btn pat-btn--primary" onClick={model.onNewEntry}>
@@ -272,17 +286,9 @@ export function FinanceiroViewA({
               Lançamento avulso
             </button>
           ) : null}
-          {access.createAccount ? (
-            <button type="button" className="pat-btn" onClick={model.onNewAccount}>
-              <Plus size={15} aria-hidden="true" />
-              Nova conta
-            </button>
-          ) : null}
         </>
       }
     />
-    {model.shortcuts}
-    </>
   );
 
   if (model.failed) {

@@ -10702,6 +10702,7 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   border-radius: 10px;
   box-shadow: var(--tela-sombra-menu);
 }
+.financeiro-atalhos-menu:not([open]) > .financeiro-atalhos-menu__painel { display: none; }
 .financeiro-atalhos-menu__painel .baixa-agrupada-atalhos { display: grid; margin: 0; }
 .financeiro-lista-barra, .financeiro-lista-barra .pat-os-tabs { flex-wrap: wrap; }
 .financeiro-filtros-rapidos { display: flex; flex-wrap: wrap; gap: var(--space-4); }
