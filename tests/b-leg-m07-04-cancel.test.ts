@@ -6,6 +6,7 @@ import { seedActiveRemovalClassification } from "./helpers/fiscal-classification
 import { FiscalDocumentService } from "../src/modules/fiscal/fiscal-document.service.js";
 import { InMemoryFiscalDocumentRepository, type FiscalDocumentLedger, type ReserveFiscalDocumentInput } from "../src/modules/fiscal/fiscal-document.repository.js";
 import { ClosedNfseIssuer, type NfseIssuerPort } from "../src/modules/fiscal/nfse-issuer.port.js";
+import { toFiscalDocumentReadDto } from "../src/modules/fiscal/fiscal.dto.js";
 
 async function fixture(issuer: NfseIssuerPort, skipDispatch = false) {
   const tenantId = randomUUID();
@@ -111,4 +112,21 @@ test("T-16 cancelamento exige despacho externo real e admite nota externa", asyn
   });
   assert.equal(result.document.status, "CANCELLING");
   assert.equal(calls, 1);
+});
+
+test("T-20 cancelReason autorizado no DTO de leitura (nunca só no storage)", async () => {
+  const issuer = {
+    issue: async () => ({ kind: "unknown" }), lookup: async () => ({ found: false }),
+    cancel: async ({ onConnected }) => { onConnected?.(); return { kind: "accepted" }; },
+  } as NfseIssuerPort;
+  const { actor, repository, documentId, service } = await fixture(issuer);
+  const cancel = (who: typeof actor, id: string, body: unknown) =>
+    (service as unknown as { cancel: (who: typeof actor, id: string, body: unknown) => Promise<{ document: { status: string } }> }).cancel(who, id, body);
+  await cancel(actor, documentId, { client_action_id: randomUUID(), reason: "Motivo estável válido" });
+
+  const stored = await repository.findById(actor.tenantId, documentId);
+  assert.equal(stored?.cancelReason, "Motivo estável válido");
+  const dto = toFiscalDocumentReadDto(stored!);
+  assert.equal(dto.cancelReason, "Motivo estável válido", "a leitura autorizada devolve o motivo do cancelamento");
+  assert.equal(dto.status, "CANCELLING");
 });
