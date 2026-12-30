@@ -18,6 +18,7 @@ const drills = {
   "20270111050100_add_legacy_cutover_admissions": ["legacy_cutover_admissions"],
   "20270111050200_add_legacy_cutover_preparation": ["legacy_cutover_states"],
   "20270111080000_add_legacy_cutover_notices": ["legacy_cutover_notices"],
+  "20270112000000_add_purchase_order_received_status": ["purchase_orders"],
   [collectionGrantRepair]: ["roles", "permissions", "role_permissions", "user_permission_grants"],
 } as const;
 
