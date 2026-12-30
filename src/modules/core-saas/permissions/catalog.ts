@@ -269,6 +269,9 @@ export const PERMISSION_CATALOG = [
   // composição a herda, nem os três admins); só concessão individual vigente e explícita, deny prevalece.
   "auction:pickup_authorization_revoke",
   "auction:pickup_report_export",
+  // B-LEG-M06-07 — retorno do leilão: lançar o valor da venda e conferir o lançamento de OUTRA pessoa. Vai aos mesmos
+  // papéis de auction:record_result; a segunda pessoa é regra do serviço e do banco, não da permissão.
+  "auction:record_return",
   // Ω-VID PR-04 (D-Ω-VID-01) — merge manual de ThirdPartyVehicleIdentity: fundir 2 identidades de veículo de
   // terceiro (irreversível na prática — move ImpoundProcess.identity_id + marca a origem MERGED). EIXO PRÓPRIO,
   // NÃO coberto por impound:update (mesmo padrão de release:approve/auction:appraise: ato de peso maior que
@@ -1100,12 +1103,13 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|B-LEG-M04-07a|8e01d80f6|decisoes-dono\.md:(491|722|3767|1186|1206|1212|1216|1217|1393|1386|1437|1579|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2916|2996|3424|3429))$/;
+const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|B-LEG-M04-07a|8e01d80f6|decisoes-dono\.md:(491|722|3767|1186|1206|1212|1216|1217|1393|1386|1437|1579|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2848|2916|2996|3424|3429))$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "platform:payout-share:manage", roles: ["super_admin", "platform_admin"], decisionRef: "decisoes-dono.md:491" },
   { permission: "checklist_runs:execute_collection_exception", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:3767" },
   { permission: "auction:pickup_report_export", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:3424" },
+  { permission: "auction:record_return", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:2848" },
   ...Object.keys(FINANCE_SUBSCREEN_READ).map((permission) => ({
     permission, roles: ALL_ADMIN_ROLES, decisionRef: "B-LEG-M04-07a",
   })),
@@ -1410,6 +1414,7 @@ const BASE_ROLE_PERMISSIONS = {
     "auction:manage",
     "auction:pickup",
     "auction:record_result",
+    "auction:record_return",
     "auction:reclaim",
     // B-PERM-LEILAO-ENVIO-ADMIN — decisão 18 + R1 (gestor envia)
     "auction:send_lot",

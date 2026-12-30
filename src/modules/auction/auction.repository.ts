@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import type { AuctionEligibilityCandidateData } from "./auction.service.js";
 import { buildAccrualParams, computeDuePeriods, localDateStr, type AccrualSuspension } from "../charging/charge.accrual.js";
 import { AUCTION_DAILY_REVERSAL_TEXT, dailyNetCents, type ChargeRepository } from "../charging/charge.repository.js";
@@ -946,7 +947,18 @@ export function assertSaleDailiesAccrued(result: AccrueProcessResult): void {
 }
 
 export type AuctionSaleAccrualCheck = typeof assertSaleDailiesAccrued;
-export type AuctionSaleWriteInput = RecordSaleInput & { readonly checkLegalRestrictions?: boolean };
+export type AuctionSaleWriteInput = RecordSaleInput & {
+  readonly checkLegalRestrictions?: boolean;
+  /** Autor da venda quando não é quem grava: no retorno do leilão, quem lançou o valor. */
+  readonly recordedBy?: string;
+  /** Roda na MESMA transação da venda nova. Se lançar, nada fica gravado. */
+  readonly onSold?: (tx: Prisma.TransactionClient | undefined, saleId: string) => Promise<void>;
+};
+
+/** Venda que nasce de um lançamento conferido nunca se apoia numa venda que já existia. */
+export function assertNoStandingSale(input: Pick<AuctionSaleWriteInput, "onSold">): void {
+  if (input.onSold) throw new AuctionError(409, "AUCTION_CONFLICT", "auction_round_already_sold", "Este lote já tem uma venda registrada.");
+}
 
 export function assertAuctionRestrictions(restrictions: readonly { type: string }[]): void {
   const [reason] = auctionRestrictionReasons(restrictions);
@@ -1783,6 +1795,7 @@ export class InMemoryAuctionRepository implements AuctionRepository {
     const existing = this.attemptForRound(input.tenantId, input.processId, input.roundNumber);
     if (existing) {
       if (existing.outcome === "SOLD") {
+        assertNoStandingSale(input);
         assertSameSale(existing, this.attemptsFor(input.tenantId, input.processId), input);
         if (input.auctionOn !== undefined && input.auctionOn !== existing.auctionedOn) {
           const linkedEvent = input.eventId ?? edict?.eventId;
@@ -1840,16 +1853,17 @@ export class InMemoryAuctionRepository implements AuctionRepository {
       auctionedOn,
       debtSnapshotAmount,
       debtSnapshotAt: input.occurredAt,
-      recordedBy: input.actorId,
+      recordedBy: input.recordedBy ?? input.actorId,
       createdAt: now,
       updatedAt: now,
     };
     try {
       if (input.winner && input.actorId) {
         await this.winners.save(undefined, {
-          ...input.winner, tenantId: input.tenantId, saleId: attempt.id, recordedBy: input.actorId,
+          ...input.winner, tenantId: input.tenantId, saleId: attempt.id, recordedBy: input.recordedBy ?? input.actorId,
         });
       }
+      await input.onSold?.(undefined, attempt.id);
       // B-LEG-M06-04 §2.2: fecha a suspensão AUCTION no arremate (espelha o repo Prisma recordSaleAtomic) — a diária
       // deixa de ser suspensa no mesmo instante em que a dívida congela (não no fechamento).
       const suspensions = await this.impound.listDailySuspensions(input.tenantId, input.processId);

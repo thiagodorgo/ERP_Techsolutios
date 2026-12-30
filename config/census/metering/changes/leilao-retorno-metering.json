@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "leilao-retorno-metering",
+  "reason": "O lançamento do retorno do leilão nasce com RLS forçado e tenant_id obrigatório, elegível pelo critério R-MED-9.",
+  "decisionRef": "R-MED-9",
+  "operations": [
+    { "kind": "include", "table": "auction_return_entries" }
+  ]
+}

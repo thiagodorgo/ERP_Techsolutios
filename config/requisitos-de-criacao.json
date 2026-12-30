@@ -2145,6 +2145,19 @@
       "falta": null,
       "motivo": "Enfileira o aviso para um despacho de leilão existente na mesma transação em que a restrição é gravada."
     },
+    "auction_return_entries": {
+      "classe": "INTERNO",
+      "exige": ["tenant_id", "event_id", "dispatch_item_id", "client_action_id", "sale_amount", "created_by"],
+      "conferidoEm": {
+        "arquivo": "src/modules/auction/auction-return-prisma.repository.ts",
+        "funcao": "launch"
+      },
+      "tela": null,
+      "teste": "tests/auction-return.test.ts",
+      "rotas": ["POST /api/v1/auction-events/:eventId/return/entries", "POST /api/v1/auction-events/:eventId/return/entries/:entryId/confirm", "POST /api/v1/auction-events/:eventId/return/entries/:entryId/send-back"],
+      "falta": null,
+      "motivo": "Guarda o valor lançado para um lote já enviado ao leiloeiro, à espera da conferência de outra pessoa."
+    },
     "auction_sale_winners": {
       "classe": "INTERNO",
       "exige": ["tenant_id", "sale_id", "name", "document_type", "document_number", "recorded_by"],

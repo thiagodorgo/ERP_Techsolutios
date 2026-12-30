@@ -30,6 +30,7 @@ import type {
 } from "../auction.types";
 import { EnviarLoteModal, MontarLoteModal } from "./EnvioLeiloeiroModais";
 import { LeilaoCadastroModal, LeilaoCancelarModal, LeilaoCorrigirModal } from "./LeilaoModais";
+import { RetornoLeilaoPage } from "./RetornoLeilaoPage";
 import { formatDateBr, todayInSaoPaulo } from "./views/leiloes.shared";
 import type { ActiveFilter, EnvioRequest, LeiloesTab, LeiloesViewModel, OpenEventDetail } from "./views/leiloes.view-model";
 import { LeiloesViewB } from "./views/LeiloesViewB";
@@ -53,7 +54,14 @@ function readTab(raw: string | null): LeiloesTab {
   return raw === "cancelados" || raw === "veiculos" || raw === "liberados" || raw === "retirados" ? raw : "ativos";
 }
 
+/** `?retorno=<leilão>` abre o retorno daquele leilão no lugar da lista, com a mesma porta de acesso. */
 export function LeiloesPage() {
+  const [searchParams] = useSearchParams();
+  const returnEventId = searchParams.get("retorno");
+  return returnEventId ? <RetornoLeilaoPage key={returnEventId} eventId={returnEventId} /> : <LeiloesListPage />;
+}
+
+function LeiloesListPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { can } = usePermissions();
 

@@ -802,6 +802,16 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /auction-events/:eventId/lot-dispatches/:dispatchId/resend",
   ]),
   ...area({
+    area: "leilao-ja-separado", class: "SEPARA", owner: null,
+    reach: ["auction:record_return", "impound:read", "impound:transition"],
+    evidence: "tests/auction-return-db.test.ts",
+  }, [
+    "GET /auction-events/:eventId/return",
+    "POST /auction-events/:eventId/return/entries",
+    "POST /auction-events/:eventId/return/entries/:entryId/confirm",
+    "POST /auction-events/:eventId/return/entries/:entryId/send-back",
+  ]),
+  ...area({
     area: "tabelas-de-preco", class: "SEPARA", owner: null,
     reach: ["price_tables:create", "price_tables:read", "price_tables:update"],
     evidence: "tests/b-seg-recorte-f02-price-tables-db.test.ts",

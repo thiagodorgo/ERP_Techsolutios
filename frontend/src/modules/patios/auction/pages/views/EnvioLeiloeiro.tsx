@@ -1,5 +1,6 @@
-import { PackagePlus, RotateCw, Send } from "lucide-react";
+import { PackagePlus, RotateCw, Send, Undo2 } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
 
 import { DenseTable, type DenseColumn } from "../../../../../components/dense-list";
 import { StaleDataBanner } from "../../../../../components/patterns";
@@ -47,6 +48,11 @@ export function EnvioLeiloeiro({ model, item, vehicleCount }: { readonly model: 
           <button type="button" className={actions.canResend ? "pat-btn" : "pat-btn pat-btn--primary"} onClick={() => model.onEnvio({ kind: "montar", event: item, vehicleCount })}>
             <PackagePlus size={14} aria-hidden="true" /> {total === 0 ? "Montar lote" : "Montar outro lote"}
           </button>
+        </div>
+      ) : null}
+      {envio.dispatches.some((dispatch) => dispatch.attempts.some((attempt) => attempt.status === "SENT")) ? (
+        <div className="pat-ab-detail-actions">
+          <Link className="pat-btn" to={`/patios/leiloes?retorno=${encodeURIComponent(item.id)}`}><Undo2 size={14} aria-hidden="true" /> Retorno do leilão</Link>
         </div>
       ) : null}
     </section>

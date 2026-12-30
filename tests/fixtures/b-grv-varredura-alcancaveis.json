@@ -13,6 +13,7 @@
     "GET /api/v1/auction-events/:eventId/eligible",
     "GET /api/v1/auction-events/:eventId/lot-dispatches",
     "GET /api/v1/auction-events/:eventId/lots",
+    "GET /api/v1/auction-events/:eventId/return",
     "GET /api/v1/auction-events/summary",
     "GET /api/v1/auction-pickups",
     "GET /api/v1/auth/identity-links",

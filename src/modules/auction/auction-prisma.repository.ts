@@ -30,6 +30,7 @@ import {
   assertAuctionRestrictions,
   assertSecondPerson,
   allowsAuctioneerSale,
+  assertNoStandingSale,
   requireLottedSaleAmount,
   assertSaleChargeContext,
   assertSaleDailiesAccrued,
@@ -884,6 +885,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     if (existingRows.length > 0) {
       const existing = mapAttempt(existingRows[0]);
       if (existing.outcome === "SOLD") {
+        assertNoStandingSale(input);
         assertSameSale(existing, await this.listAttempts(input.tenantId, input.processId), input);
         if (input.auctionOn !== undefined && input.auctionOn !== existing.auctionedOn) {
           const calendar = await this.getSaleCalendar(input.tenantId, input.processId, input.eventId ?? edict?.eventId, true);
@@ -939,7 +941,7 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
           auctioned_on: dateOnly(auctionedOn),
           debt_snapshot_amount: debtSnapshotAmount,
           debt_snapshot_at: input.occurredAt,
-          recorded_by: input.actorId ?? null,
+          recorded_by: input.recordedBy ?? input.actorId ?? null,
         },
       });
     } catch (error) {
@@ -951,9 +953,10 @@ export class PrismaAuctionRepository extends PrismaAuctionSettledWithdrawal impl
     const attempt = mapAttempt(attemptRow);
     if (input.winner && input.actorId) {
       await new PrismaAuctionWinnerRepository().save(this.client, {
-        ...input.winner, tenantId: input.tenantId, saleId: attempt.id, recordedBy: input.actorId,
+        ...input.winner, tenantId: input.tenantId, saleId: attempt.id, recordedBy: input.recordedBy ?? input.actorId,
       });
     }
+    await input.onSold?.(this.client as Prisma.TransactionClient, attempt.id);
     // B-LEG-M06-04 §2.2: fecha suspensão AUCTION e seta frozen_at no arremate (não no fechamento)
     await this.closeDailySuspensionTx(input.tenantId, input.processId, auctionSuspensionEnd(saleStopAt, context.suspensions));
     await this.client.impoundProcess.update({
