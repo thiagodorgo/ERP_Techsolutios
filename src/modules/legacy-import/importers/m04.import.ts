@@ -810,15 +810,19 @@ export function reconcileM04MoneyAllocation(
         ? legacyM04PairOrigin(legacyM04RowOrigin(pair[0].table, pair[0].sourceKey, input.sourceSystem),
           legacyM04RowOrigin(pair[1].table, pair[1].sourceKey, input.sourceSystem))
         : legacyM04RowOrigin(table, sourceKey, input.sourceSystem);
-      const fields = table === "contas"
-        ? [[column, "obligation"], ["ct_valorpago", "settlement"]] as const
-        : [[column, "obligation"]] as const;
+      const pairedSettlement = pair && entry.money?.kind === "ready" && entry.money.settlement !== undefined;
+      const fields: [string, LegacyM04Effect][] = [[column, "obligation"]];
+      if (table === "contas") fields.push(["ct_valorpago", "settlement"]);
+      if (pairedSettlement) fields.push([column, "settlement"]);
       for (const [field, effect] of fields) {
         const action = legacyM04OriginActionId(origin, effect);
         const sourceEffect = sourceEffects.get(action);
-        const group = sourceEffect
-          ? JSON.stringify([table, field, digestM04(sourceEffect.account), sourceEffect.month, sourceEffect.status, sourceEffect.currency])
-          : JSON.stringify([table, field]);
+        const dimensions = sourceEffect
+          ? [table, field, digestM04(sourceEffect.account), sourceEffect.month, sourceEffect.status, sourceEffect.currency]
+          : [table, field];
+        // O par usa cc_valor como valor da obrigação e também como valor da baixa integral.
+        if (pairedSettlement && effect === "settlement") dimensions.push(effect);
+        const group = JSON.stringify(dimensions);
         const actualLedger = ledger.get(action);
         let source: bigint | null = null;
         let preserved: bigint | null = null;

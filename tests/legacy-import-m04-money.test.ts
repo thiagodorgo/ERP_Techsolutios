@@ -899,7 +899,7 @@ test("T-24/T-23 D: par com conta e contraparte comprovadas prepara um único efe
     ...pacotePar(["9", "7"].map((sourceKey) => ({
       sourceKey, row: linhaCorrente({ cc_pago: "S", cc_pagto: "2020-01-03" }), pair: vinculoPar,
     }))),
-    financialMoney: true,
+    financialMoney: true as const,
   };
   const noAuthor = prepare(tenantPar, "synthetic-m04-par", lotePar, paid, read);
   assert.equal(noAuthor.units[0]?.some(({ money }) => money?.kind === "ready"), false);
@@ -910,4 +910,28 @@ test("T-24/T-23 D: par com conta e contraparte comprovadas prepara um único efe
   const settled = prepare(tenantPar, "synthetic-m04-par", lotePar, paid, () => paidProof);
   const settlement = settled.units[0]?.flatMap(({ money }) => money?.kind === "ready" ? [money.settlement] : []);
   assert.deepEqual(settlement, [{ ...paidProof.settlementProof, cents: 10000n, paidOn: "2020-01-03" }]);
+
+  const { reconcileM04MoneyAllocation, readM04PrivatePayload } = await import("../src/modules/legacy-import/importers/m04.import.js");
+  const { legacyM04PairOrigin, legacyM04RowOrigin } = await import("../src/modules/legacy-import/importers/m04.js");
+  const sourceSystem = "synthetic-m04-par";
+  const origin = legacyM04PairOrigin(legacyM04RowOrigin("conta_corrente", "7", sourceSystem),
+    legacyM04RowOrigin("conta_corrente", "9", sourceSystem));
+  const obligation = { origin, effect: "obligation", account: "banco-01", month: "2020-01",
+    status: "paid", currency: "BRL", cents: "10000" } as const;
+  const payment = { ...obligation, effect: "settlement" } as const;
+  const allocation = (settledCents: string) => reconcileM04MoneyAllocation({
+    ...paid, ...lotePar, sourceSystem, prepared: settled, importBatchId: "00000000-0000-4000-8000-000000000011",
+  }, settled.units.flat().map(({ origin: entry, record }) => ({
+    ...entry, payload: readM04PrivatePayload(rows, record.sourceTable, record.payloadSchemaVersion, record.payload),
+    retentionReasons: [],
+  })), { source: [obligation, payment], target: [obligation, { ...payment, cents: settledCents }] });
+  const exact = allocation("10000");
+  assert.deepEqual(exact.totals.map(({ sourceCents, importedCents, differenceCents }) => [
+    sourceCents, importedCents, differenceCents,
+  ]), [["10000", "10000", "0"], ["10000", "10000", "0"]]);
+  assert.equal(exact.unexplained, 0);
+  const mismatched = allocation("9999");
+  assert.equal(mismatched.unexplained, 1);
+  assert.equal(mismatched.totals.find(({ group }) => JSON.parse(group).at(-1) === "settlement")?.differenceCents, "-1");
+  assert.equal(mismatched.totals.find(({ group }) => JSON.parse(group).at(-1) === "BRL")?.differenceCents, "0");
 });
