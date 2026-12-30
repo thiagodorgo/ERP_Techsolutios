@@ -16,7 +16,6 @@ import { renderNationalDanfseFiscalForDrawing } from "../src/modules/fiscal/prov
 import { NfseDispatchClosedError } from "../src/modules/fiscal/nfse-issuer.port.js";
 import { NationalNfseIssuer } from "../src/modules/fiscal/providers/national/national-nfse.issuer.js";
 import { NationalNfseHttpClient } from "../src/modules/fiscal/providers/national/national-nfse.http-client.js";
-import { EVENTO_ACCESS_KEY, eventoIssuer, signedCancelRequestXml } from "./fixtures/national-nfse-eventos-v102.js";
 import type { NationalQueryIssuer } from "../src/modules/fiscal/providers/national/national-nfse.query-envelope.js";
 import {
   FIXTURE_ACCESS_KEY_V102,

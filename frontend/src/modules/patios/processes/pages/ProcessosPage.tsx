@@ -4,7 +4,6 @@ import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
-import { usePaletteSource } from "../../../../components/command-palette/sources";
 import {
   ColumnSelector,
   DenseListPagination,
