@@ -29,9 +29,12 @@ export type OperationalApproval = {
   readonly workOrderId?: string | null;
   readonly status: OperationalApprovalStatus;
   readonly requestedBy: string;
+  readonly requestedByName?: string | null;
+  readonly recordNumber?: string | null;
   readonly requestedAt: string;
   readonly pendingReason: string;
   readonly decidedBy?: string | null;
+  readonly decidedByName?: string | null;
   readonly decidedAt?: string | null;
   readonly note?: string | null;
   readonly reason?: string | null;

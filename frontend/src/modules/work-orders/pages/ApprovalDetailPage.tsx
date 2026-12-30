@@ -6,6 +6,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { DetailProp, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
 import { Card, Skeleton } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
+import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { ApiError } from "../../../services/api/client";
@@ -13,13 +14,13 @@ import { getOperationalApproval } from "../approval.service";
 import { entityTypeLabel } from "../approval.types";
 import type { ApprovalApiContext, OperationalApproval } from "../approval.types";
 import { useApprovalContext } from "../useApprovalsQueue";
-import { ApprovalDecisionPanel, useApprovalDecision } from "./ApprovalDecisionPanel";
-import { AGE_COLOR, APPROVAL_STATUS_PILL, formatApprovalDate, formatPendingAge } from "./ApprovalsPage";
+import { APPROVAL_STATUS_PILL, ApprovalDecisionPanel, useApprovalDecision } from "./ApprovalDecisionPanel";
+import { AGE_COLOR, formatApprovalDate, formatPendingAge } from "./ApprovalsPage";
 
 // "Aprovação · detalhe" (sc_approvalDetail) — Onda 1. Lê o :approvalId REAL da rota (useParams) e consome
 // GET /api/v1/approvals/:approvalId. D-007: SÓ os campos reais do DTO — REMOVIDOS itens do pedido, centro
 // de custo, alçada/threshold, trilha de 3 passos e "Solicitar revisão" (todos fabricados).
-// Quem pediu, quem decidiu e o registro vêm só como código do servidor: sem nome, não aparecem.
+// Quem pediu, quem decidiu e o número do registro são campos opcionais do servidor.
 // B-PADRAO-ONDAS-WEB 3C — o endereço de um registro só: não há lista nem soma, então não há cartão nem gráfico.
 
 const columnsStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
@@ -77,18 +78,25 @@ export function ApprovalDetailView({
       <div style={{ flex: "2 1 420px", minWidth: 0 }}>
         <Card title="Aprovação operacional" action={<StatusPill sm label={status.label} bg={status.bg} fg={status.fg} />}>
           <div className="pat-ab-detail-content">
-            <div className="pat-ab-detail-col">
-              <DetailProp label="Tipo">{entityTypeLabel(approval.entityType)}</DetailProp>
-              <DetailProp label="Pendência">{approval.pendingReason}</DetailProp>
-              <DetailProp label="Solicitado em">{formatApprovalDate(approval.requestedAt)}</DetailProp>
-              {approval.status === "pending_approval" ? (
-                <DetailProp label="Espera">
-                  <StatusPill sm label={age.label} bg={AGE_COLOR[age.tone].bg} fg={AGE_COLOR[age.tone].fg} />
-                </DetailProp>
-              ) : null}
-              {approval.decidedAt ? <DetailProp label="Decidido em">{formatApprovalDate(approval.decidedAt)}</DetailProp> : null}
-              {approval.note ? <DetailProp label="Observação">{approval.note}</DetailProp> : null}
-              {approval.reason ? <DetailProp label="Motivo">{approval.reason}</DetailProp> : null}
+            <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+              <div className="pat-ab-detail-col">
+                <DetailProp label="Tipo">{entityTypeLabel(approval.entityType)}</DetailProp>
+                {approval.recordNumber ? <DetailProp label="Número do registro">{approval.recordNumber}</DetailProp> : null}
+                <DetailProp label="Pendência">{approval.pendingReason}</DetailProp>
+                {approval.note ? <DetailProp label="Observação">{approval.note}</DetailProp> : null}
+                {approval.reason ? <DetailProp label="Motivo">{approval.reason}</DetailProp> : null}
+              </div>
+              <div className="pat-ab-detail-col">
+                {approval.requestedByName ? <DetailProp label="Solicitado por">{approval.requestedByName}</DetailProp> : null}
+                {approval.decidedByName ? <DetailProp label="Decidido por">{approval.decidedByName}</DetailProp> : null}
+                <DetailProp label="Solicitado em">{formatApprovalDate(approval.requestedAt)}</DetailProp>
+                {approval.status === "pending_approval" ? (
+                  <DetailProp label="Espera">
+                    <StatusPill sm label={age.label} bg={AGE_COLOR[age.tone].bg} fg={AGE_COLOR[age.tone].fg} />
+                  </DetailProp>
+                ) : null}
+                {approval.decidedAt ? <DetailProp label="Decidido em">{formatApprovalDate(approval.decidedAt)}</DetailProp> : null}
+              </div>
             </div>
             {approval.workOrderId ? (
               <div className="pat-ab-detail-actions">
@@ -113,9 +121,10 @@ export function ApprovalDetailView({
 
 export function ApprovalDetailPage() {
   const { approvalId } = useParams<{ approvalId: string }>();
+  const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  // Outra aprovação ou outra organização recomeça a tela: nada da anterior fica à vista.
-  return <ApprovalDetailForContext key={`${activeContext?.tenantId ?? ""}|${approvalId ?? ""}`} approvalId={approvalId} />;
+  const scope = JSON.stringify([session?.user.id, activeContext?.tenantId, activeContext?.branchId, approvalId]);
+  return <ApprovalDetailForContext key={scope} approvalId={approvalId} />;
 }
 
 type DetailStatus = "loading" | "ready" | "forbidden" | "not_found" | "error";
@@ -124,8 +133,7 @@ function ApprovalDetailForContext({ approvalId }: { readonly approvalId: string 
   const navigate = useNavigate();
   const context = useApprovalContext();
   const { permissions } = usePermissions();
-  // Paridade EXATA com a fila: decidir = work_orders:cancel OU :approve.
-  const canDecide = permissions.includes("work_orders:cancel") || permissions.includes("work_orders:approve");
+  const canDecide = permissions.includes("work_orders:approve");
 
   const [approval, setApproval] = useState<OperationalApproval | null>(null);
   const [status, setStatus] = useState<DetailStatus>("loading");

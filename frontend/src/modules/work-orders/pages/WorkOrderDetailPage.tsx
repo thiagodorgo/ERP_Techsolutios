@@ -121,7 +121,7 @@ export function WorkOrderDetailView({
   const appearance = useWorkOrderChecklistsAppearance();
   const activeTab = resolveActiveTab(requestedTab, appearance);
   const backToList = onBack ?? (() => navigate("/work-orders"));
-  const canDecide = permissions.includes("work_orders:cancel") || permissions.includes("work_orders:approve");
+  const canDecide = permissions.includes("work_orders:approve");
   const activeTabDef = findTab(activeTab);
   const accessAllowed = canAccessTab(activeTabDef, permissions);
 
@@ -227,6 +227,7 @@ export function WorkOrderDetailView({
           />
         ) : (
           <GeneralInfoTab
+            key={JSON.stringify([currentUserId, context.tenantId, context.branchId, workOrder.id])}
             workOrder={workOrder}
             timeline={timeline}
             timelineUnavailable={timelineUnavailable}

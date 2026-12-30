@@ -8,17 +8,16 @@ import type { DenseColumn } from "../../../components/dense-list";
 import { DenseListPagination, DenseTable, useDenseList } from "../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
 import { Card, Skeleton } from "../../../components/ui";
+import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
+import { useNarrowScreen } from "../../registry/price-tables/useNarrowScreen";
 import { entityTypeLabel } from "../approval.types";
-import type { ApprovalApiContext, OperationalApproval, OperationalApprovalStatus } from "../approval.types";
+import type { ApprovalApiContext, OperationalApproval } from "../approval.types";
 import { useApprovalsQueue, type ApprovalsQueueSource } from "../useApprovalsQueue";
-import { ApprovalDecisionPanel, useApprovalDecision, type ApprovalDecision } from "./ApprovalDecisionPanel";
+import { APPROVAL_STATUS_PILL, ApprovalDecisionPanel, useApprovalDecision, type ApprovalDecision } from "./ApprovalDecisionPanel";
 
-// "Fila de Aprovações" (sc_approvals) — Onda 1. Consome a fonte REAL (GET /api/v1/approvals/pending via
-// useApprovalsQueue). D-007: SÓ os campos reais do DTO (id, tipo, status, pendência, solicitante-UUID,
-// requested_at) — ZERO valor em R$, código "APR-00xx", nome do solicitante, urgência, "acima da alçada",
-// centro de custo, itens do pedido ou abas de histórico (não há endpoint de histórico — só pendentes).
+// GET /api/v1/approvals/pending é a fonte da fila e dos campos opcionais do detalhe.
 // B-PADRAO-ONDAS-WEB 3C — cartões e gráficos que filtram, linha que abre o detalhe com as ações, os cinco estados.
 
 const SUBTITLE = "aprovações operacionais aguardando decisão";
@@ -27,12 +26,6 @@ const PRESSED_TAG = { label: "Filtro ligado", bg: "var(--surface-panel-muted)", 
 const chartRowStyle: CSSProperties = { display: "flex", flexWrap: "wrap", gap: "var(--space-16)", alignItems: "flex-start" };
 const chartStyle: CSSProperties = { flex: "1 1 320px", minWidth: 0 };
 const countStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 };
-
-export const APPROVAL_STATUS_PILL: Record<OperationalApprovalStatus, { label: string; bg: string; fg: string }> = {
-  pending_approval: { label: "Aguardando decisão", bg: "var(--ps-aviso-fundo)", fg: "var(--ps-aviso)" },
-  approved: { label: "Aprovada", bg: "var(--ps-ok-fundo)", fg: "var(--ps-ok)" },
-  rejected: { label: "Reprovada", bg: "var(--ps-perigo-fundo)", fg: "var(--ps-perigo)" },
-};
 
 // Escala de duração PT-BR (minutos → horas → dias). Local ao módulo para não acoplar a fila ao pacote de
 // mapa; mesma intenção do "Último visto há X".
@@ -99,7 +92,6 @@ function filterText(filter: QueueFilter): string {
   return filter.kind === "day" ? "Há 24 horas ou mais" : "Há 72 horas ou mais";
 }
 
-/** O detalhe da linha: as propriedades que têm nome (o servidor só manda o código de quem pediu e do registro) e as ações, com as condições de permissão de sempre. */
 export function ApprovalQueueDetail({
   approval,
   canDecide,
@@ -118,11 +110,14 @@ export function ApprovalQueueDetail({
         <div className="pat-ab-detail-col">
           <DetailProp label="Pendência">{approval.pendingReason}</DetailProp>
           <DetailProp label="Tipo">{entityTypeLabel(approval.entityType)}</DetailProp>
+          {approval.recordNumber ? <DetailProp label="Número do registro">{approval.recordNumber}</DetailProp> : null}
           <DetailProp label="Situação">
             <StatusPill sm label={status.label} bg={status.bg} fg={status.fg} />
           </DetailProp>
         </div>
         <div className="pat-ab-detail-col">
+          {approval.requestedByName ? <DetailProp label="Solicitado por">{approval.requestedByName}</DetailProp> : null}
+          {approval.decidedByName ? <DetailProp label="Decidido por">{approval.decidedByName}</DetailProp> : null}
           <DetailProp label="Solicitado em">{formatApprovalDate(approval.requestedAt)}</DetailProp>
           <DetailProp label="Espera">{formatPendingAge(approval.requestedAt, now).label}</DetailProp>
         </div>
@@ -185,13 +180,15 @@ export function ApprovalsQueueContent({
   const loadError = failed && received.length === 0 && lastUpdatedAt === null;
   const noData = loadError || (loading && received.length === 0);
 
+  const compact = useNarrowScreen("(max-width: 1024px)");
   const columns: DenseColumn<OperationalApproval>[] = [
+    { key: "record", header: "Registro", width: compact ? "22%" : "14%", sortable: true, sortValue: (approval) => approval.recordNumber, render: (approval) => approval.recordNumber ?? "—" },
     { key: "type", header: "Tipo", width: "17%", sortable: true, sortValue: (approval) => entityTypeLabel(approval.entityType), render: (approval) => entityTypeLabel(approval.entityType) },
-    { key: "reason", header: "Pendência", width: "42%", sortable: true, sortValue: (approval) => approval.pendingReason, render: (approval) => <strong>{approval.pendingReason}</strong> },
+    { key: "reason", header: "Pendência", sortable: true, sortValue: (approval) => approval.pendingReason, render: (approval) => approval.pendingReason },
     {
       key: "age",
       header: "Espera",
-      width: "22%",
+      width: compact ? "26%" : "20%",
       sortable: true,
       // Ordem crescente de espera = da solicitação mais nova para a mais antiga.
       sortValue: (approval) => -(Date.parse(approval.requestedAt) || 0),
@@ -202,6 +199,7 @@ export function ApprovalsQueueContent({
     },
     { key: "requestedAt", header: "Solicitado em", width: "19%", sortable: true, tabular: true, sortValue: (approval) => Date.parse(approval.requestedAt) || null, render: (approval) => formatApprovalDate(approval.requestedAt) },
   ];
+  const visibleColumns = compact ? columns.filter(({ key }) => key !== "type" && key !== "requestedAt") : columns;
   const dense = useDenseList<OperationalApproval>({
     items,
     columns,
@@ -304,7 +302,7 @@ export function ApprovalsQueueContent({
 
       <FilterChip label={filter ? filterText(filter) : null} onClear={() => applyFilter(null)} />
 
-      <Card title="Aprovações pendentes" action={<span style={countStyle}>{noData ? "" : `${dense.total} registro(s)`}</span>}>
+      <Card title="Aprovações pendentes" action={<span style={countStyle}>{noData ? "" : `${dense.total} ${dense.total === 1 ? "registro" : "registros"}`}</span>}>
         {loading && received.length === 0 ? <Skeleton lines={6} /> : null}
 
         {!loading && loadError ? (
@@ -335,7 +333,7 @@ export function ApprovalsQueueContent({
             <DenseTable
               rows={dense.visibleItems}
               keyForRow={(approval) => approval.id}
-              columns={columns}
+              columns={visibleColumns}
               cellTitle={(approval, key) => (key === "reason" ? approval.pendingReason : undefined)}
               sort={dense.sort}
               onSort={dense.toggleSort}
@@ -362,16 +360,16 @@ export function ApprovalsQueueContent({
 }
 
 export function ApprovalsPage() {
+  const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  // Trocar de organização recomeça a tela: filtro, detalhe aberto e última leitura não passam de uma para a outra.
-  return <ApprovalsPageForContext key={`${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}`} />;
+  const scope = JSON.stringify([session?.user.id, activeContext?.tenantId, activeContext?.branchId]);
+  return <ApprovalsPageForContext key={scope} />;
 }
 
 function ApprovalsPageForContext() {
   const { items, loading, forbidden, source, refresh, context } = useApprovalsQueue();
   const { permissions } = usePermissions();
-  // Paridade EXATA com WorkOrderDetailPage/ApprovalPanel: decidir = work_orders:cancel OU :approve.
-  const canDecide = permissions.includes("work_orders:cancel") || permissions.includes("work_orders:approve");
+  const canDecide = permissions.includes("work_orders:approve");
 
   // A falha devolve lista vazia: a tela segue com a última leitura boa. A recusa apaga também essa leitura.
   const initial = useRef(items);
