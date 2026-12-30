@@ -99,6 +99,28 @@ if (!connectionString) {
     assert.deepEqual(await rows<object>(`SELECT * FROM third_party_vehicle_identity_merge_events WHERE tenant_id=$1::uuid ORDER BY id`, f.tenantId), beforeEvents);
   });
 
+  test("[V2 sem identidade] consulta preenche a ficha sem criar nem vincular identidade veicular", async () => {
+    const f = await fixture();
+    const before = await rows<{ identity_id: string | null }>(
+      `SELECT identity_id FROM impound_processes WHERE id=$1::uuid`, f.processId,
+    );
+    assert.deepEqual(before, [{ identity_id: null }]);
+
+    const result = await lookup(f);
+
+    assert.equal(result.vehicleApplication, "FILLED");
+    const after = await rows<{ identity_id: string | null; vehicle_model: string }>(
+      `SELECT identity_id, vehicle_model FROM impound_processes WHERE id=$1::uuid`, f.processId,
+    );
+    assert.deepEqual(after, [{ identity_id: null, vehicle_model: providerResult.vehicle.model }]);
+    assert.deepEqual(await rows<object>(
+      `SELECT id FROM third_party_vehicle_identities WHERE tenant_id=$1::uuid`, f.tenantId,
+    ), []);
+    assert.deepEqual(await rows<object>(
+      `SELECT id FROM third_party_vehicle_identity_merge_events WHERE tenant_id=$1::uuid`, f.tenantId,
+    ), []);
+  });
+
   test("[V1 alcance] histórico usa o alcance efetivo do administrador persistido", async () => {
     const f = await fixture();
     const result = await lookup(f);
