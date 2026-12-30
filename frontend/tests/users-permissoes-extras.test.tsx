@@ -4,7 +4,7 @@ import { elements, hasClass, installMiniDom, MiniDomElement, propsOf, text } fro
 
 process.env.VITE_USE_MOCKS = "false";
 const dom = installMiniDom();
-Object.assign(globalThis, { HTMLElement: MiniDomElement });
+Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: MiniDomElement });
 const { act, createElement: h } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router-dom");
