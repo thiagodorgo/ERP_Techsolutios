@@ -1389,6 +1389,8 @@ quantidades. Para essa pessoa:
 
 **Critérios de criação.** `POST /purchase-orders` exige o pátio, com `purchase_orders:create` e `screen:fleet.purchase-orders`. `POST /yard-areas/:areaId/spots` exige classe de veículo explícita, inclusive quando o valor escolhido é `ANY`. Nos dois casos, critério ausente devolve HTTP 422 com `error.code` e `error.reason` iguais a `creation_requirement_missing` e `error.field` igual a `yard_id` ou `vehicle_class`.
 
+`POST /yards/:yardId/areas` exige `yard:create` e o tipo explícito em `kind`. Tipo ausente, em branco ou inválido devolve HTTP 400 com `error.reason` igual a `invalid_kind` antes de criar a área.
+
 **Pedido e cotação de compra: quem não vê o valor não muda o valor.** Em `PATCH /purchase-orders/:purchaseOrderId` e
 `PATCH /purchase-quotes/:quoteId` com `items`, quando `costsVisible` é `false` para quem altera:
 

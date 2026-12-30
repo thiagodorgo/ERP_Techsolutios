@@ -336,14 +336,11 @@
         "funcao": "createArea"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-vaga-classe-criterio.test.ts",
       "rotas": [
         "POST /api/v1/yards/:yardId/areas"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "tipo explícito (linha 6)"
-      }
+      "falta": null
     },
     "yardSpot": {
       "classe": "FILHO",
