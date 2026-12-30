@@ -257,75 +257,77 @@ function TrackResult({
         />
       ) : null}
 
-      {display === "track" || display === "empty" ? (
-        <Card
-          title="Trajeto"
-          action={
-            <span style={countStyle}>
-              {summary.count} ponto(s){isRefreshing ? " · atualizando…" : ""}
-            </span>
-          }
-        >
-          {display === "track" ? (
-            <p style={captionStyle}>
-              {summary.count} ponto(s) · {describePeriod(period)} · precisão média {formatAccuracy(average)}
-            </p>
-          ) : null}
-          <div style={mapWrapStyle}>
-            <TrackMapCanvas points={items} />
-            {display === "empty" ? (
-              <div style={emptyOverlayStyle} role="status">
-                {TRACK_EMPTY_MESSAGE}
-              </div>
-            ) : null}
-          </div>
-        </Card>
-      ) : null}
-
       <FilterChip label={filterLabel} onClear={() => applyFilter(null)} />
 
-      {rows.length > 0 ? (
-        <Card title="Pontos do trajeto" action={<span style={countStyle}>{dense.total} ponto(s)</span>}>
-          {dense.total === 0 ? (
-            <StatePanel tone="empty" embedded title="Nenhum ponto neste filtro" detail="Tire o filtro para ver os outros pontos do período." />
-          ) : (
-            <>
-              <DenseTable
-                rows={dense.visibleItems}
-                keyForRow={(item) => item.key}
-                columns={columns}
-                sort={dense.sort}
-                onSort={dense.toggleSort}
-                onRowClick={(item) => setExpandedKey((current) => (current === item.key ? null : item.key))}
-                expandedKey={expandedKey}
-                renderDetail={(item) => (
-                  <div className="pat-ab-detail-content">
-                    <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
-                      <div className="pat-ab-detail-col">
-                        <DetailProp label="Quando">{formatLastSeen(item.capturedAt)}</DetailProp>
-                      </div>
-                      <div className="pat-ab-detail-col">
-                        <DetailProp label="Precisão">{formatAccuracy(item.accuracyM)}</DetailProp>
+      <div className="telemetry-track-results">
+        {rows.length > 0 ? (
+          <Card title="Pontos do trajeto" action={<span style={countStyle}>{dense.total} ponto(s)</span>}>
+            {dense.total === 0 ? (
+              <StatePanel tone="empty" embedded title="Nenhum ponto neste filtro" detail="Tire o filtro para ver os outros pontos do período." />
+            ) : (
+              <>
+                <DenseTable
+                  rows={dense.visibleItems}
+                  keyForRow={(item) => item.key}
+                  columns={columns}
+                  sort={dense.sort}
+                  onSort={dense.toggleSort}
+                  onRowClick={(item) => setExpandedKey((current) => (current === item.key ? null : item.key))}
+                  expandedKey={expandedKey}
+                  renderDetail={(item) => (
+                    <div className="pat-ab-detail-content">
+                      <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
+                        <div className="pat-ab-detail-col">
+                          <DetailProp label="Quando">{formatLastSeen(item.capturedAt)}</DetailProp>
+                        </div>
+                        <div className="pat-ab-detail-col">
+                          <DetailProp label="Precisão">{formatAccuracy(item.accuracyM)}</DetailProp>
+                        </div>
                       </div>
                     </div>
-                  </div>
-                )}
-              />
-              <DenseListPagination
-                page={dense.page}
-                pageSize={dense.pageSize}
-                pageSizeOptions={dense.pageSizeOptions}
-                total={dense.total}
-                totalPages={dense.totalPages}
-                pageStart={dense.pageStart}
-                pageEnd={dense.pageEnd}
-                onPageChange={dense.setPage}
-                onPageSizeChange={dense.setPageSize}
-              />
-            </>
-          )}
-        </Card>
-      ) : null}
+                  )}
+                />
+                <DenseListPagination
+                  page={dense.page}
+                  pageSize={dense.pageSize}
+                  pageSizeOptions={dense.pageSizeOptions}
+                  total={dense.total}
+                  totalPages={dense.totalPages}
+                  pageStart={dense.pageStart}
+                  pageEnd={dense.pageEnd}
+                  onPageChange={dense.setPage}
+                  onPageSizeChange={dense.setPageSize}
+                />
+              </>
+            )}
+          </Card>
+        ) : null}
+
+        {display === "track" || display === "empty" ? (
+          <Card
+            title="Trajeto"
+            action={
+              <span style={countStyle}>
+                {summary.count} ponto(s){isRefreshing ? " · atualizando…" : ""}
+              </span>
+            }
+          >
+            {display === "track" ? (
+              <p style={captionStyle}>
+                {summary.count} ponto(s) · {describePeriod(period)} · precisão média {formatAccuracy(average)}
+              </p>
+            ) : null}
+            <div style={mapWrapStyle}>
+              <TrackMapCanvas points={items} />
+              {display === "empty" ? (
+                <div style={emptyOverlayStyle} role="status">
+                  {TRACK_EMPTY_MESSAGE}
+                </div>
+              ) : null}
+            </div>
+          </Card>
+        ) : null}
+      </div>
     </>
   );
 }

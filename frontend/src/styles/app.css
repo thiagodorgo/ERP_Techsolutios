@@ -10706,3 +10706,14 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   min-width: 0;
   color: var(--text-secondary);
 }
+
+.telemetry-track-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
+  align-items: start;
+  gap: var(--space-12);
+}
+
+.telemetry-track-results > * {
+  min-width: 0;
+}
