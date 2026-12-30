@@ -10,18 +10,19 @@ import { formatDateTime } from "../processes.adapter";
 import type { ProcessesApiContext, YardTransferView } from "../processes.types";
 import { useYardTransferReach, useYardTransfers } from "../useYardTransfers";
 import { YardTransferCard } from "./YardTransferCard";
+import { YardTransferArrivalModal } from "./YardTransferModals";
 
 const vehicleText = (transfer: YardTransferView) => [transfer.vehicleBrand, transfer.vehicleModel].filter(Boolean).join(" ") || "Não informado";
 const COLUMNS: readonly (DenseColumn<YardTransferView> & { readonly value: (transfer: YardTransferView) => string })[] = (
   [
-    ["plate", "Placa", (transfer) => transfer.vehiclePlate ?? "Sem placa"],
-    ["vehicle", "Veículo", vehicleText],
-    ["from", "De", (transfer) => transfer.fromYardName],
-    ["to", "Para", (transfer) => transfer.toYardName],
-    ["spot", "Vaga", (transfer) => transfer.toSpotCode],
-    ["since", "Desde", (transfer) => formatDateTime(transfer.startedAt)],
-  ] as const satisfies readonly (readonly [string, string, (transfer: YardTransferView) => string])[]
-).map(([key, header, value]) => ({ key, header, value, render: (transfer) => (key === "plate" ? <strong className="pat-mono">{value(transfer)}</strong> : value(transfer)) }));
+    ["plate", "Placa", "12%", (transfer) => transfer.vehiclePlate ?? "Sem placa"],
+    ["vehicle", "Veículo", "17%", vehicleText],
+    ["from", "De", "17%", (transfer) => transfer.fromYardName],
+    ["to", "Para", "17%", (transfer) => transfer.toYardName],
+    ["spot", "Vaga", "8%", (transfer) => transfer.toSpotCode],
+    ["since", "Desde", undefined, (transfer) => formatDateTime(transfer.startedAt)],
+  ] as const satisfies readonly (readonly [string, string, string | undefined, (transfer: YardTransferView) => string])[]
+).map(([key, header, width, value]) => ({ key, header, width, value, render: value }));
 
 /**
  * A lista de chegadas, na tela Processos. É por ela que quem trabalha só no pátio de destino confirma a chegada: até lá a
@@ -30,9 +31,15 @@ const COLUMNS: readonly (DenseColumn<YardTransferView> & { readonly value: (tran
 export function YardTransfersPanel({ context, onChanged }: { readonly context: ProcessesApiContext; readonly onChanged: () => void }) {
   const [open, setOpen] = useState(false);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  // A releitura pode remover a linha enquanto a observação está sendo digitada.
+  const [arrival, setArrival] = useState<{ context: ProcessesApiContext; transfer: YardTransferView } | null>(null);
   const { items, problem, stale, reload } = useYardTransfers(context);
   const reach = useYardTransferReach(context, open && Boolean(items?.length));
   const count = items?.length;
+  const refresh = () => {
+    void reload();
+    onChanged();
+  };
 
   return (
     <div data-painel="trocas-de-patio" style={{ marginBottom: "var(--space-12)" }}>
@@ -78,10 +85,8 @@ export function YardTransfersPanel({ context, onChanged }: { readonly context: P
                     reach={reach}
                     context={context}
                     extra={reach.reachesOrigin(transfer) ? <Link to={`/patios/processos/${encodeURIComponent(transfer.processId)}`} className="pat-btn">Abrir ficha do processo</Link> : null}
-                    onChanged={() => {
-                      void reload();
-                      onChanged();
-                    }}
+                    onArrival={(selected) => setArrival({ context, transfer: selected })}
+                    onChanged={refresh}
                   />
                 )}
               />
@@ -89,6 +94,17 @@ export function YardTransfersPanel({ context, onChanged }: { readonly context: P
           </>
         )}
       </Card>
+      {arrival?.context === context && problem !== "forbidden" ? (
+        <YardTransferArrivalModal
+          key={arrival.transfer.id}
+          transfer={arrival.transfer}
+          context={context}
+          onClose={() => {
+            setArrival(null);
+            refresh();
+          }}
+        />
+      ) : null}
     </div>
   );
 }

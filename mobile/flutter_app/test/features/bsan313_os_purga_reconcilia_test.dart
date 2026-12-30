@@ -505,6 +505,18 @@ void main() {
       },
     );
 
+    test('reabertura em memória retém a foto ainda no aparelho', () async {
+      final store = InMemoryWorkOrderLocalStore([
+        _order('os'),
+        _order('semente'),
+      ]);
+      await store.saveEvidence(_evidence('os', blob: 'arquivo'));
+      await _repo(store: store, allowSeedOrders: false).load();
+      expect(await _ids(store), ['os']);
+      expect(await store.deleteWorkOrderUnlessPending('os'), isFalse);
+      expect((await store.loadEvidence('os')).single.localBlobRef, 'arquivo');
+    });
+
     // F7 (H6) — o padrão do construtor preserva o modo local do b099 6.x: semeia.
     test('F7 — padrão (allowSeedOrders: true) sem API ainda semeia', () async {
       final vazio = InMemoryWorkOrderLocalStore();

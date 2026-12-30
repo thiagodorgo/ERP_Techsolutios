@@ -419,7 +419,17 @@ class _WorkOrderExecuteScreenState
     final source = await showEvidenceSourcePicker(context);
     if (source == null || !mounted) return;
     final picker = ref.read(evidencePickerProvider);
-    final result = await picker.pickImage(source);
+    final EvidencePickerResult? result;
+    try {
+      result = await picker.pickImage(source);
+    } on EvidenceTooLargeException {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text(kEvidenceTooLargeMessage)));
+      }
+      return;
+    }
     if (result == null || !mounted) return;
     try {
       await woRepo.attachEvidence(

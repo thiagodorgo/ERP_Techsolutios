@@ -53,11 +53,12 @@ import { VehicleLookupPanel } from "../components/VehicleLookupPanel";
 import { VincularOsModal } from "../components/VincularOsModal";
 import { YardExitComparisonPanel } from "../components/YardExitComparisonPanel";
 import { InTransitPill, YardTransferCard } from "../components/YardTransferCard";
+import { YardTransferArrivalModal } from "../components/YardTransferModals";
 import type { DossieSections, ProcessoDossieViewProps } from "../components/aparencias/processoDossie.shared";
 import { ProcessoDossieViewC } from "../components/aparencias/ProcessoDossieViewC";
 import { deriveActiveHold, deriveDuplicateOf, deriveReturnProcess, getVehicleLabel } from "../processes.adapter";
 import { receiptSection } from "../recepcao.logic";
-import type { ImpoundStatus, ProcessExitAct } from "../processes.types";
+import type { ImpoundStatus, ProcessExitAct, ProcessesApiContext, YardTransferView } from "../processes.types";
 import { awaitsServiceOrder } from "../service-order-link.service";
 import { useCustodyHistory } from "../useCustodyHistory";
 import { useVehicleType } from "../useVehicleType";
@@ -146,6 +147,8 @@ function ProcessoDossiePageContent() {
   const duplicateOf = useMemo(() => (process?.status === "CANCELLED" ? deriveDuplicateOf(events) : null), [events, process?.status]);
 
   const canChooseSpot = canTouchSpot && (!spotUnread || !canReadYardMap);
+  // A releitura pode remover o cartão enquanto a observação da chegada está sendo digitada.
+  const [arrival, setArrival] = useState<{ context: ProcessesApiContext; transfer: YardTransferView } | null>(null);
   const [moveState, setMoveState] = useState<MoveState>(null);
   useEffect(() => { setMoveState(null); }, [processId, context.tenantId]);
   const [chargeModalOpen, setChargeModalOpen] = useState(false);
@@ -320,6 +323,7 @@ function ProcessoDossiePageContent() {
               transfer={yardTransfer}
               reach={transferReach}
               context={context}
+              onArrival={(transfer) => setArrival({ context, transfer })}
               onChanged={() => {
                 void reload();
                 void reloadStatement();
@@ -586,6 +590,20 @@ function ProcessoDossiePageContent() {
       {shownExit ? <ProcessExitDetail act={shownExit} currency={statement?.currency ?? "BRL"} onClose={() => { setExitAct(null); setExitDismissed(shownExit.processId); }} /> : null}
 
       {view}
+
+      {arrival?.context === context && arrival.transfer.processId === processId && process?.id === processId && !denied && !notFound ? (
+        <YardTransferArrivalModal
+          key={arrival.transfer.id}
+          transfer={arrival.transfer}
+          context={context}
+          transferClosed={yardTransfer?.id !== arrival.transfer.id}
+          onClose={() => {
+            setArrival(null);
+            void reload();
+            void reloadStatement();
+          }}
+        />
+      ) : null}
 
       {exitModalOpen && process ? (
         <ExitProcessModal

@@ -52,6 +52,7 @@ import {
 } from "./impound-exit-authorization.js";
 import { assertPhysicalExitAllowedTx, isPhysicalExit, rethrowPhysicalExit } from "./impound-renajud.js";
 import {
+  assertYardTransferArrival,
   assertYardTransferDestination,
   assertYardTransferOrigin,
   transferDebtSnapshot,
@@ -2850,13 +2851,50 @@ export class PrismaImpoundRepository implements ImpoundRepository {
             AND status IN (${Prisma.join([...OPEN_REMOVAL_CALL_STATUSES])})
           ORDER BY id FOR UPDATE`
       : [];
+    const before = await this.findYardTransfer(input.tenantId, input.processId, input.transferId);
+    if (!before) throw exitNotFound();
+    // A vaga vem antes do processo, na mesma ordem do cancelamento e da alocação.
+    const [reserved] = await this.client.$queryRaw<Array<{ code: string; status: string; current_process_id: string | null }>>`
+      SELECT code, status, current_process_id FROM yard_spots
+      WHERE tenant_id = ${input.tenantId}::uuid AND id = ${before.toSpotId}::uuid
+      FOR UPDATE`;
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) throw exitNotFound();
-    if ((await this.serviceOrderOf(input)) !== serviceOrderId) throw exitRetryError();
     const transfer = await this.lockYardTransfer(input);
     const scope = await this.readExitScopeForShare(input, [transfer.toYardId]);
     if (!canAccessRequiredYard(scope, transfer.toYardId)) throw exitNotFound(); // TRANSFER_RECEIVE_SCOPE
-    if (transfer.status !== "IN_TRANSIT") throw yardTransferClosed();
+    if (transfer.status !== "IN_TRANSIT") {
+      if (transfer.status === "RECEIVED" && transfer.closedBy === input.actorId &&
+          await this.client.custodyEvent.findFirst({
+            where: {
+              tenant_id: input.tenantId, process_id: input.processId, type: "YARD_TRANSFER", actor_id: input.actorId,
+              AND: [
+                { payload: { path: ["phase"], equals: "received" } },
+                { payload: { path: ["transferId"], equals: transfer.id } },
+                { payload: { path: ["clientActionId"], equals: input.clientActionId } },
+              ],
+            },
+            select: { id: true },
+          })) return { transfer, removalCallIds: [], replayed: true };
+      throw yardTransferClosed();
+    }
+
+    if ((await this.serviceOrderOf(input)) !== serviceOrderId) throw exitRetryError();
+    const sameSpot = transfer.toSpotId === before.toSpotId;
+    const spot = sameSpot ? reserved : await this.client.yardSpot.findFirst({
+      where: { tenant_id: input.tenantId, id: transfer.toSpotId },
+      select: { code: true, status: true, current_process_id: true },
+    });
+    const vehicle = await this.client.impoundProcess.findUniqueOrThrow({
+      where: { id: input.processId }, select: { vehicle_plate: true },
+    });
+    assertYardTransferArrival(input, {
+      vehiclePlate: vehicle.vehicle_plate || null,
+      toSpotId: transfer.toSpotId,
+      toSpotCode: spot?.code ?? null,
+      // Se mudou o vínculo, o novo id aparece na resposta e será travado na próxima conferência.
+      available: spot?.status === "OCCUPIED" && spot.current_process_id === input.processId,
+    }, sameSpot);
 
     const closed = await this.client.yardTransfer.update({
       where: { tenant_id_id: { tenant_id: input.tenantId, id: transfer.id } },
@@ -2880,7 +2918,9 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         data: { yard_id: transfer.toYardId },
       });
     }
-    await this.appendYardTransferEvent(input, "received", { from: transfer.fromYardId, to: transfer.toYardId }, input.occurredAt);
+    await this.appendYardTransferEvent(input, "received", {
+      from: transfer.fromYardId, to: transfer.toYardId, transferId: transfer.id, clientActionId: input.clientActionId,
+    }, input.occurredAt);
     return { transfer: mapYardTransfer(closed), removalCallIds };
   }
 
@@ -3005,7 +3045,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   private async appendYardTransferEvent(
     input: { readonly tenantId: string; readonly processId: string; readonly actorId: string },
     phase: "started" | "received" | "cancelled",
-    yards: { readonly from: string; readonly to: string },
+    yards: { readonly from: string; readonly to: string; readonly transferId?: string; readonly clientActionId?: string },
     occurredAt: Date,
   ): Promise<void> {
     const head = await this.lockProcess(input.tenantId, input.processId); // as diárias também gravam na trilha

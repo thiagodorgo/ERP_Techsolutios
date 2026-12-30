@@ -59,6 +59,17 @@ class WorkOrderOperationalMapScreen extends ConsumerWidget {
         final workOrder = workOrderId == null
             ? null
             : repository.findById(workOrderId!);
+        if (workOrder?.serviceType == WorkOrderServiceType.tow ||
+            (workOrder == null && session.screenAccess.towAllowed)) {
+          return const ErpScaffold(
+            title: 'Navegação',
+            body: EmptyState(
+              icon: Icons.navigation_outlined,
+              title: 'Use o GPS do aparelho',
+              message: 'Abra a OS e toque em Abrir no GPS para ver a rota.',
+            ),
+          );
+        }
         return ErpScaffold(
           title: 'Mapa operacional',
           body: ListView(
@@ -127,15 +138,6 @@ class _OperationalLocationCardState
   int? _statusReloadKey;
   Future<DeviceLocationStatus>? _statusFuture;
 
-  Future<void> _acceptConsent() async {
-    await ref.read(locationConsentStoreProvider).acceptManualCapture();
-    if (mounted) {
-      setState(() {
-        _reloadKey++;
-      });
-    }
-  }
-
   Future<void> _openSettings(DeviceLocationStatusReader reader) async {
     await reader.openAppSettings();
     if (mounted) {
@@ -167,15 +169,24 @@ class _OperationalLocationCardState
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                OverflowBar(
+                  spacing: 8,
+                  overflowSpacing: 8,
+                  alignment: MainAxisAlignment.spaceBetween,
+                  overflowAlignment: OverflowBarAlignment.start,
                   children: [
-                    const Icon(Icons.my_location_outlined),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Localização operacional',
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.my_location_outlined),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            'Localização operacional',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                      ],
                     ),
                     OperationalStatusChip(
                       label: _labelFor(latest?.syncStatus),
@@ -195,7 +206,6 @@ class _OperationalLocationCardState
                     final status = statusSnapshot.data;
                     return _LocationPrivacyStatus(
                       status: status,
-                      onAcceptConsent: _acceptConsent,
                       onRetry: () => setState(() => _reloadKey++),
                       onOpenSettings: statusReader == null
                           ? null
@@ -205,9 +215,9 @@ class _OperationalLocationCardState
                 ),
                 const SizedBox(height: 8),
                 if (latest == null)
-                  const Text('Nenhum fix operacional registrado nesta OS.')
+                  const Text('Nenhuma localização registrada nesta OS.')
                 else ...[
-                  Text('Último fix: ${_fmtDate(latest.recordedAt)}'),
+                  Text('Última localização: ${_fmtDate(latest.recordedAt)}'),
                   if (latest.accuracyMeters != null)
                     Text(
                       'Precisão: ${latest.accuracyMeters!.toStringAsFixed(1)} m',
@@ -217,20 +227,24 @@ class _OperationalLocationCardState
                   if (latest.lastSafeError != null)
                     Text('Última falha: ${latest.lastSafeError}'),
                 ],
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size.fromHeight(48),
+                // O guincho usa o GPS do aparelho, inclusive na entrega.
+                if (widget.workOrder.serviceType !=
+                    WorkOrderServiceType.tow) ...[
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(48),
+                      ),
+                      onPressed: () => context.push(
+                        '/field-map?workOrderId=${widget.workOrder.localId}',
+                      ),
+                      icon: const Icon(Icons.map_outlined),
+                      label: const Text('Abrir mapa'),
                     ),
-                    onPressed: () => context.push(
-                      '/field-map?workOrderId=${widget.workOrder.localId}',
-                    ),
-                    icon: const Icon(Icons.map_outlined),
-                    label: const Text('Abrir mapa'),
                   ),
-                ),
+                ],
               ],
             ),
           ),
@@ -253,7 +267,7 @@ class _OperationalLocationCardState
     SyncStatus.conflict => 'Conflito',
     SyncStatus.syncing => 'Sincronizando',
     SyncStatus.local => 'Local',
-    null => 'Sem fix',
+    null => 'Sem registro',
   };
 
   Future<DeviceLocationStatus> _statusFor(DeviceLocationProvider provider) {
@@ -290,13 +304,11 @@ Future<DeviceLocationStatus> _deviceLocationStatus(
 class _LocationPrivacyStatus extends StatelessWidget {
   const _LocationPrivacyStatus({
     required this.status,
-    required this.onAcceptConsent,
     required this.onRetry,
     this.onOpenSettings,
   });
 
   final DeviceLocationStatus? status;
-  final VoidCallback onAcceptConsent;
   final VoidCallback onRetry;
   final VoidCallback? onOpenSettings;
 
@@ -306,6 +318,9 @@ class _LocationPrivacyStatus extends StatelessWidget {
     if (current == null) {
       return const Text('Verificando status de localização...');
     }
+    if (!current.consentAccepted) {
+      return const Text('Confira o aviso de localização ao entrar no app.');
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -314,11 +329,9 @@ class _LocationPrivacyStatus extends StatelessWidget {
           spacing: 8,
           runSpacing: 8,
           children: [
-            OperationalStatusChip(
-              label: current.consentAccepted
-                  ? 'Consentimento ativo'
-                  : 'Consentimento pendente',
-              status: current.consentAccepted ? 'success' : 'warning',
+            const OperationalStatusChip(
+              label: 'Consentimento ativo',
+              status: 'success',
             ),
             OperationalStatusChip(
               label: 'Permissão: ${current.permissionLabel}',
@@ -342,12 +355,6 @@ class _LocationPrivacyStatus extends StatelessWidget {
           spacing: 8,
           runSpacing: 8,
           children: [
-            if (!current.consentAccepted)
-              OutlinedButton.icon(
-                onPressed: onAcceptConsent,
-                icon: const Icon(Icons.privacy_tip_outlined),
-                label: const Text('Aceitar captura manual'),
-              ),
             OutlinedButton.icon(
               onPressed: onRetry,
               icon: const Icon(Icons.refresh_outlined),

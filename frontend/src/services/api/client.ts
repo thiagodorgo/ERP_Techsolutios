@@ -33,6 +33,13 @@ export type ApiErrorChecklistAnswer = {
   readonly current: { readonly value: unknown; readonly version: string } | null;
 };
 
+export type ApiErrorYardTransferArrival = {
+  readonly vehiclePlate: string | null;
+  readonly toSpotId: string;
+  readonly toSpotCode: string | null;
+  readonly available: boolean;
+};
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -51,6 +58,7 @@ export class ApiError extends Error {
     readonly canManageSelectedYard?: boolean,
     readonly auctionRejections?: readonly ApiErrorAuctionRejection[],
     readonly checklistAnswer?: ApiErrorChecklistAnswer,
+    readonly yardTransferArrival?: ApiErrorYardTransferArrival,
   ) {
     super(safeMessage);
     this.name = "ApiError";
@@ -90,7 +98,7 @@ function safeMessageFor(status: number, reason?: string, custodyLink?: ApiErrorC
  * code/reason (comportamento idêntico ao anterior). Consome o body só no caminho de erro (já vamos lançar).
  */
 async function buildApiError(response: Response, call: { readonly method: string; readonly path: string; readonly page: string; readonly suppressScreenRefusal?: boolean }, signal?: AbortSignal): Promise<ApiError> {
-  const { code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard, dailyProfiles, otherDailyProfiles, auctionRejections, checklistAnswer } = await readErrorEnvelope(response);
+  const { code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard, dailyProfiles, otherDailyProfiles, auctionRejections, checklistAnswer, yardTransferArrival } = await readErrorEnvelope(response);
   signal?.throwIfAborted();
   if (response.status === 403 && reason === SCREEN_REFUSED && !call.suppressScreenRefusal) {
     reportScreenRefusal(call);
@@ -98,7 +106,7 @@ async function buildApiError(response: Response, call: { readonly method: string
   if (response.status === 403 && code === "personal_data_restricted") {
     window.dispatchEvent(new Event(personalDataRestrictedEvent));
   }
-  return new ApiError(response.status, safeMessageFor(response.status, reason, custodyLink, dailyProfiles, otherDailyProfiles), code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard, auctionRejections, checklistAnswer);
+  return new ApiError(response.status, safeMessageFor(response.status, reason, custodyLink, dailyProfiles, otherDailyProfiles), code, reason, field, details, sharedAccount, processes, custodyLink, releaseConflict, mixedCharge, canManageSelectedYard, auctionRejections, checklistAnswer, yardTransferArrival);
 }
 
 const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
@@ -240,6 +248,18 @@ function readAuctionRejections(status: number, reason: unknown, items: unknown):
   });
 }
 
+function readYardTransferArrival(status: number, reason: unknown, details: unknown): ApiErrorYardTransferArrival | undefined {
+  if (status !== 409 || reason !== "yard_transfer_arrival_changed" || !details || typeof details !== "object") return;
+  const { current } = details as { current?: unknown };
+  if (!current || typeof current !== "object") return;
+  const { vehiclePlate, toSpotId, toSpotCode, available } = current as Record<string, unknown>;
+  if (vehiclePlate !== null && (typeof vehiclePlate !== "string" || vehiclePlate.length > 16)) return;
+  if (typeof toSpotId !== "string" || !UUID.test(toSpotId)) return;
+  if (toSpotCode !== null && (typeof toSpotCode !== "string" || toSpotCode.length > 120)) return;
+  if (typeof available !== "boolean" || (available && !toSpotCode)) return;
+  return { vehiclePlate, toSpotId, toSpotCode, available };
+}
+
 async function readErrorEnvelope(response: Response): Promise<{
   code?: string;
   reason?: string;
@@ -255,6 +275,7 @@ async function readErrorEnvelope(response: Response): Promise<{
   otherDailyProfiles?: boolean;
   auctionRejections?: readonly ApiErrorAuctionRejection[];
   checklistAnswer?: ApiErrorChecklistAnswer;
+  yardTransferArrival?: ApiErrorYardTransferArrival;
 }> {
   try {
     const body: unknown = await response.json();
@@ -281,6 +302,7 @@ async function readErrorEnvelope(response: Response): Promise<{
           otherDailyProfiles: response.status === 409 && reason === USED_AS_DAILY &&
             (details as { otherProfiles?: unknown } | null | undefined)?.otherProfiles === true,
           releaseConflict: readReleaseConflict(response.status, reason, details),
+          yardTransferArrival: readYardTransferArrival(response.status, reason, details),
           auctionRejections: readAuctionRejections(response.status, reason, (error as { items?: unknown }).items),
           checklistAnswer: readChecklistAnswerConflict(response.status, error),
           mixedCharge: readMixedCharge(response.status, reason, (error as { catalog_services?: unknown }).catalog_services),

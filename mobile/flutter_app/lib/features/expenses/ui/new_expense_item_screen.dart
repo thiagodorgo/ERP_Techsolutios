@@ -327,6 +327,12 @@ class _ExpenseItemFormState extends State<_ExpenseItemForm> {
       if (picked == null) return;
       await repository.saveDamageEvidence(reportId, slot, picked);
       if (mounted) setState(() => _damageEvidence[slot] = picked);
+    } on EvidenceTooLargeException {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text(kEvidenceTooLargeMessage)));
+      }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

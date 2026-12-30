@@ -260,6 +260,66 @@ void main() {
       (await t.prestador.loadMaterials(id)).length,
     ];
 
+    test(
+      'P-APP-RASCUNHO-SOME: reabrir sem vínculo conserva foto pendente',
+      () async {
+        final t = _Terrain();
+        addTearDown(t.db.close);
+        await t.store.saveWorkOrder(_order('os-local'));
+        await t.store.saveWorkOrder(_order('semente'));
+        final photo = WorkOrderEvidence(
+          localId: 'foto-local',
+          workOrderLocalId: 'os-local',
+          tenantId: _tenant,
+          fileName: 'foto.jpg',
+          mimeType: 'image/jpeg',
+          sizeBytes: 10,
+          captureSource: 'camera',
+          syncStatus: SyncStatus.pending,
+          localBlobRef: 'arquivo-local',
+          createdAt: DateTime.utc(2026, 12, 30),
+        );
+        await t.store.saveEvidence(photo);
+        await t.store.saveEvidence(
+          photo.copyWith(
+            localId: 'outra-foto',
+            localBlobRef: 'outro-arquivo',
+            uploadStatus: SyncStatus.failed,
+          ),
+        );
+        final repo = WorkOrderRepository(
+          session: _session,
+          syncQueue: t.queue,
+          actionFactory: SyncActionFactory(),
+          localStore: t.store,
+          allowSeedOrders: false,
+        );
+        await repo.load();
+        expect(await t.ids(), ['os-local']);
+        expect(
+          (await t.store.findEvidence('foto-local'))?.localBlobRef,
+          'arquivo-local',
+        );
+        expect(await t.store.deleteWorkOrderUnlessPending('os-local'), isFalse);
+        expect(await t.ids(), ['os-local']);
+        expect(
+          (await t.store.findEvidence('foto-local'))?.localBlobRef,
+          'arquivo-local',
+        );
+        expect(
+          (await t.store.findEvidence('outra-foto'))?.localBlobRef,
+          'outro-arquivo',
+        );
+        for (final evidence in await t.store.loadEvidence('os-local')) {
+          await t.store.saveEvidence(
+            evidence.copyWith(uploadStatus: SyncStatus.synced),
+          );
+        }
+        expect(await t.store.deleteWorkOrderUnlessPending('os-local'), isTrue);
+        expect(await t.ids(), isEmpty);
+      },
+    );
+
     // F30 — unidade do store: o predicado decide, e as filhas só saem com a linha, só da OS alvo.
     test(
       'F30 — material pending retém; linha pending retém; tudo synced apaga só a alvo',

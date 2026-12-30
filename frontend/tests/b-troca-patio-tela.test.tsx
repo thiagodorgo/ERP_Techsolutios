@@ -41,7 +41,7 @@ const settle = async (rounds = 10) => {
 const PROCESS = "11111111-1111-4111-8111-111111111111";
 const FROM = "yard-saida";
 const TO = "yard-destino";
-const TRANSFER = { id: "troca-1", processId: PROCESS, vehiclePlate: "TRC1A23", vehicleBrand: "Fiat", vehicleModel: "Strada", fromYardId: FROM, fromYardName: "Pátio Norte", toYardId: TO, toYardName: "Pátio Sul", toSpotId: "vaga-1", toSpotCode: "S-01", authorizedByName: "Pessoa Um", startedAt: "2026-12-27T12:00:00.000Z" };
+const TRANSFER = { id: "troca-1", processId: PROCESS, vehiclePlate: "TRC1A23", vehicleBrand: "Fiat", vehicleModel: "Strada", fromYardId: FROM, fromYardName: "Pátio Norte", toYardId: TO, toYardName: "Pátio Sul", toSpotId: "33333333-3333-4333-8333-333333333331", toSpotCode: "S-01", authorizedByName: "Pessoa Um", startedAt: "2026-12-27T12:00:00.000Z" };
 const YARDS = [
   { id: FROM, name: "Pátio Norte", active: true },
   { id: TO, name: "Pátio Sul", active: true },
@@ -378,13 +378,21 @@ test("confirmar a chegada exige a placa conferida e envia a observação", async
     const window = dialog(page)!;
     await submit(window);
     assert.deepEqual(posts(), []);
-    assert.ok(seen(window).includes("Confira a placa antes de confirmar a chegada."));
+    assert.ok(seen(window).includes("Confira a placa e a vaga indicadas antes de confirmar a chegada."));
     await change(campo(window, "plateConfirmed"), { checked: true });
     await change(campo(window, "divergenceNote"), { value: "Retrovisor quebrado" });
-    write = () => refuse(409, "yard_transfer_closed");
+    write = () => json(409, { error: { reason: "yard_transfer_arrival_changed", details: { current: {
+      vehiclePlate: "TRC1A24", toSpotId: TRANSFER.toSpotId, toSpotCode: "B-02", available: true,
+    } } } });
     await submit(window);
-    assert.ok(seen(window).includes("Esta troca já foi encerrada."));
+    assert.match(seen(window), /Os dados da chegada mudaram/);
+    assert.match(seen(window), /TRC1A24/);
+    assert.match(seen(window), /B-02/);
+    assert.equal(propsOf(campo(window, "plateConfirmed")!).checked, false);
     assert.equal(propsOf(campo(window, "divergenceNote")!).value, "Retrovisor quebrado");
+    await submit(window);
+    assert.equal(posts().length, 1, "exige nova conferência antes de reenviar");
+    await change(campo(window, "plateConfirmed"), { checked: true });
     write = () => {
       openTransfer = null;
       return json(200, { data: { ...startedDto, status: "RECEIVED" } });
@@ -392,9 +400,42 @@ test("confirmar a chegada exige a placa conferida e envia a observação", async
     await submit(window);
     const sent = posts().at(-1)!;
     assert.equal(sent.path, `/impound-processes/${PROCESS}/yard-transfers/${TRANSFER.id}/receive`);
-    assert.deepEqual(sent.body, { plate_confirmed: true, divergence_note: "Retrovisor quebrado" });
+    const first = posts()[0]!;
+    assert.match(String(first.body.client_action_id), /^[0-9a-f-]{36}$/);
+    assert.deepEqual(first.body, {
+      plate_confirmed: true, confirmed_plate: TRANSFER.vehiclePlate, confirmed_spot_id: TRANSFER.toSpotId,
+      confirmed_spot_code: TRANSFER.toSpotCode, divergence_note: "Retrovisor quebrado", client_action_id: first.body.client_action_id,
+    });
+    assert.deepEqual(sent.body, {
+      ...first.body, confirmed_plate: "TRC1A24", confirmed_spot_code: "B-02",
+    });
     assert.equal(dialog(page), undefined);
     assert.ok(seen(page).includes("Nenhum veículo a caminho"), "a lista é relida");
+  });
+});
+
+test("a atualização das chegadas não apaga a observação de uma troca encerrada", async () => {
+  reset();
+  openTransfer = TRANSFER;
+  reach = [TO];
+  await withApp("/patios/processos", RECEIVER, async (page) => {
+    const panel = await openArrival(page);
+    await press(panel, "confirmar-chegada");
+    await change(campo(dialog(page)!, "plateConfirmed"), { checked: true });
+    await change(campo(dialog(page)!, "divergenceNote"), { value: "Retrovisor quebrado" });
+    openTransfer = null;
+    await act(async () => { for (const tick of dom.intervals) tick.fn?.(); });
+    await until(panel, "Nenhum veículo a caminho");
+    const window = dialog(page);
+    assert.ok(window, "a atualização automática não fecha a janela");
+    assert.equal(propsOf(campo(window, "divergenceNote")!).value, "Retrovisor quebrado");
+    write = () => refuse(409, "yard_transfer_closed");
+    await submit(window);
+    assert.match(seen(window), /Esta troca já foi encerrada/);
+    assert.equal(propsOf(campo(window, "divergenceNote")!).value, "Retrovisor quebrado");
+    assert.equal(Boolean(propsOf(action(window, "gravar-chegada")!).disabled), true);
+    await submit(window);
+    assert.equal(posts().length, 1);
   });
 });
 
@@ -458,4 +499,40 @@ test("os textos antigos mandam para Registrar saída, Outro pátio da empresa", 
   assert.ok(processExitErrorMessage("yard_transfer_unavailable", 409).includes(phrase));
   assert.ok(messageFor(new ApiError(409, "x", "C", "yard_transfer_unavailable")).includes(phrase));
   for (const [status, reason, expected] of REFUSALS) assert.equal(processExitErrorMessage(reason, status), expected);
+});
+
+test("J1-3 ficha: atualização de troca encerrada preserva a observação da chegada", async () => {
+  reset();
+  openTransfer = TRANSFER;
+  reach = [FROM, TO];
+  await withApp(FICHA, RECEIVER, async (page) => {
+    await until(page, "Em remoção");
+    await settle();
+    await press(page, "confirmar-chegada");
+    const before = dialog(page);
+    assert.ok(before, "a ficha abriu a janela");
+    await change(campo(before, "plateConfirmed"), { checked: true });
+    await change(campo(before, "divergenceNote"), { value: "Retrovisor quebrado" });
+    assert.equal(propsOf(campo(before, "divergenceNote")!).value, "Retrovisor quebrado");
+
+    const dossierReads = () => calls.filter(({ method, path }) => method === "GET" && path === `/impound-processes/${PROCESS}`).length;
+    const beforePoll = dossierReads();
+    openTransfer = null;
+    await act(async () => { for (const tick of dom.intervals) tick.fn?.(); });
+    await settle();
+
+    assert.ok(dossierReads() > beforePoll, "a ficha recebeu a atualização");
+    assert.equal(action(page, "confirmar-chegada"), undefined, "o cartão da troca saiu da ficha");
+    const after = dialog(page);
+    assert.equal(after ? propsOf(campo(after, "divergenceNote")!).value : undefined,
+      "Retrovisor quebrado", "a atualização da ficha deve preservar a observação");
+    assert.ok(after, "a janela continua aberta");
+    assert.match(seen(after), /Esta troca já foi encerrada por outra pessoa/);
+    const note = propsOf(campo(after, "divergenceNote")!);
+    assert.equal(note.readOnly, true, "a observação preservada fica somente para leitura");
+    assert.equal(note.disabled, false, "a observação pode ser selecionada e copiada");
+    assert.equal(propsOf(action(after, "gravar-chegada")!).disabled, true);
+    await submit(after);
+    assert.deepEqual(posts(), [], "a ficha já sabe que a troca encerrou e não envia");
+  });
 });

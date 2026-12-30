@@ -57,15 +57,10 @@ class _FakeTransport implements HttpClientAdapter {
 // A prova entre as três aplicações usa as dependências Node do backend e
 // frontend. Use --dart-define=CA_QR_13_INTEGRATION=true e
 // --dart-define=ERP_WEB_ORIGIN=https://app.example.
-Future<Map<String, dynamic>> _qrBridge([String? code]) async {
+Future<Map<String, dynamic>> _qrBridge() async {
   final result = await Process.run(
     'node',
-    [
-      '--import',
-      'tsx',
-      'test/features/campo/field_vehicle_qr_bridge.mjs',
-      ?code,
-    ],
+    ['--import', 'tsx', 'test/features/campo/field_vehicle_qr_bridge.mjs'],
     environment: {'TSX_TSCONFIG_PATH': '../../frontend/tsconfig.json'},
     stdoutEncoding: utf8,
     stderrEncoding: utf8,
@@ -94,12 +89,25 @@ void main() {
       final label = Uri.parse(printed['label'] as String);
       expect(label.origin, 'https://app.example');
       final statuses = <int>[];
-      final transport = _FakeTransport((request) async {
-        final outcome = await _qrBridge(
-          (request.data as Map)['code'] as String,
-        );
+      final code = label.pathSegments.last;
+      final invalid = printed['invalid'] as String;
+      var operator = 'assigned';
+      final transport = _FakeTransport((request) {
+        final scanned = (request.data as Map)['code'] as String;
+        expect(scanned, anyOf(code, invalid));
+        final outcome =
+            printed[scanned == invalid ? 'tampered' : operator]
+                as Map<String, Object?>;
         final status = outcome['status'] as int;
         statuses.add(status);
+        if (status == 404) {
+          expect(outcome['body'], {
+            'error': {
+              'code': 'FIELD_VEHICLE_NOT_FOUND',
+              'message': 'Este veículo não está em nenhuma OS sua.',
+            },
+          });
+        }
         return _json(status, outcome['body'] as Object);
       });
 
@@ -118,6 +126,19 @@ void main() {
         expect(await reader.resolve(otherLabel), isA<FieldVehicleNotFound>());
       }
       expect(transport.requests.single.uri.origin, 'https://api.example');
+      operator = 'other';
+      expect(
+        await reader.resolve(label.toString()),
+        isA<FieldVehicleNotFound>(),
+      );
+      operator = 'assigned';
+      expect(await reader.resolve(invalid), isA<FieldVehicleNotFound>());
+      expect(statuses, [200, 404, 404]);
+      expect(transport.requests.map((r) => r.data), [
+        {'code': code},
+        {'code': code},
+        {'code': invalid},
+      ]);
     });
   }
 

@@ -278,8 +278,9 @@ void main() {
     final vistos = <List<String?>>[];
     for (final (motivo, etiqueta) in [
       ('assinatura', _qrA),
-      ('outra organização', _qrB),
-      ('', _qrC),
+      ('outra organização', _qrC),
+      ('OS de outro operador', _qrB),
+      ('', _qrA),
     ]) {
       m.transporte.responder = (_) => _json(404, {
         'error': {'code': 'X-$motivo', 'message': 'motivo $motivo'},
@@ -287,11 +288,14 @@ void main() {
       await m.ler(t, etiqueta);
       expect(find.text(_recusa), findsOneWidget);
       expect(find.textContaining('motivo'), findsNothing);
+      expect(find.textContaining('outro operador'), findsNothing);
+      expect(find.text(_placa), findsNothing);
       expect(find.text('Tentar de novo'), findsNothing);
       vistos.add(textos());
     }
     expect(vistos[1], vistos[0]);
     expect(vistos[2], vistos[0]);
+    expect(vistos[3], vistos[0]);
   });
 
   testWidgets('sem internet: avisa e tenta de novo a mesma etiqueta', (
@@ -332,6 +336,27 @@ void main() {
     await m.montar(t);
     await m.ler(t, _qrA);
     expect(find.text('Seu acesso terminou'), findsOneWidget);
+  });
+
+  testWidgets('T-QR-13: retentar da sessão anterior não reenvia a etiqueta', (
+    t,
+  ) async {
+    m.transporte.responder = _semRede;
+    await m.montar(t);
+    await m.ler(t, _qrA);
+    final retentar = t
+        .widget<OutlinedButton>(
+          find.byWidgetPredicate((w) => w is OutlinedButton),
+        )
+        .onPressed!;
+    m.auth.trocar('pessoa-2');
+    await t.pumpAndSettle();
+    retentar();
+    await t.pumpAndSettle();
+    expect(m.transporte.codigos, [_qrA]);
+    expect(find.text(_vazio), findsOneWidget);
+    await m.ler(t, _qrB);
+    expect(m.transporte.codigos, [_qrA, _qrB]);
   });
 
   testWidgets('troca de sessão: some a ficha e a resposta atrasada', (t) async {
@@ -390,6 +415,24 @@ void main() {
 
   // Encaixe em 390×812 nos três temas; com ERP_CAPTURAS_DIR, grava o PNG.
   temasCampo.forEach((tema, criar) {
+    testWidgets('T-QR-13: ficha e recusa a 200% no tema $tema', (t) async {
+      t.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      await m.montar(t, tema: criar());
+      await m.ler(t, _qrA);
+      expect(t.takeException(), isNull);
+      expect(find.text(_placa), findsOneWidget);
+      expect(
+        t.getSize(find.byType(FilledButton)).height,
+        greaterThanOrEqualTo(48),
+      );
+      m.transporte.responder = (_) => _json(404, {});
+      await m.ler(t, _qrB);
+      expect(t.takeException(), isNull);
+      expect(find.text(_recusa), findsOneWidget);
+      expect(find.text(_placa), findsNothing);
+    });
+
     testWidgets('tema $tema: ficha, recusa e sem internet cabem', (t) async {
       if (capturasDir != null) {
         await t.runAsync(loadRoboto);
@@ -402,15 +445,15 @@ void main() {
       );
       await m.ler(t, _qrA);
       expect(t.takeException(), isNull);
-      await capturar(t, 'ficha-$sufixo');
+      await capturar(t, 'eacampo-2812-ficha-$sufixo', pixelRatio: 1);
       m.transporte.responder = (_) => _json(404, {});
       await m.ler(t, _qrB);
       expect(t.takeException(), isNull);
-      await capturar(t, 'recusa-$sufixo');
+      await capturar(t, 'eacampo-2812-recusa-$sufixo', pixelRatio: 1);
       m.transporte.responder = _semRede;
       await m.ler(t, _qrC);
       expect(t.takeException(), isNull);
-      await capturar(t, 'sem-internet-$sufixo');
+      await capturar(t, 'eacampo-2812-sem-internet-$sufixo', pixelRatio: 1);
     });
   });
 }

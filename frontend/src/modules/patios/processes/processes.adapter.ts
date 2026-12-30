@@ -942,8 +942,9 @@ function adaptExitView(item: Record<string, unknown>, processId: string): Pick<P
 
 function adaptYardTransferView(input: unknown): YardTransferView | null {
   const item = readRecord(input);
-  const [id, processId, fromYardId, toYardId, startedAt] = ["id", "processId", "fromYardId", "toYardId", "startedAt"].map((key) => readString(item, [key]));
-  if (!item || !id || !processId || !fromYardId || !toYardId || !startedAt) return null;
+  const [id, processId, fromYardId, toYardId, toSpotId, toSpotCode, startedAt] =
+    ["id", "processId", "fromYardId", "toYardId", "toSpotId", "toSpotCode", "startedAt"].map((key) => readString(item, [key]));
+  if (!item || !id || !processId || !fromYardId || !toYardId || !toSpotId || !toSpotCode || !startedAt) return null;
   return {
     id,
     processId,
@@ -954,7 +955,8 @@ function adaptYardTransferView(input: unknown): YardTransferView | null {
     fromYardName: readString(item, ["fromYardName"]) ?? "Não informado",
     toYardId,
     toYardName: readString(item, ["toYardName"]) ?? "Não informado",
-    toSpotCode: readString(item, ["toSpotCode"]) ?? "Não informada",
+    toSpotId,
+    toSpotCode,
     authorizedByName: readString(item, ["authorizedByName"]) ?? null,
     startedAt,
   };
