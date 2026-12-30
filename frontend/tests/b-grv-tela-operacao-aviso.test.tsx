@@ -64,7 +64,7 @@ async function withShell(path: string, run: (banner: () => string, root: MiniDom
   setPage(path);
   dom.storage.clear();
   const permissions = ["impound:read"];
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["tenant_admin"], permissions } } as typeof mockSession);
+  setStoredAuthSession({ ...mockSession, tenant: { id: "org-exemplo", name: "Organização Exemplo" }, user: { ...mockSession.user, roles: ["tenant_admin"], permissions } } as typeof mockSession);
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-exemplo", tenantName: "Organização Exemplo", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "tenant_admin", permissions, enabledModules: [], scope: "tenant" }));
   const container = dom.doc.createElement("div");
   dom.doc.body.appendChild(container);
