@@ -214,7 +214,7 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
     const failedBatch = await admin.legacyImportBatch.findFirstOrThrow({ where: { ...where, source_snapshot: sourceSnapshot } });
     assert.equal(failedBatch.rows_read, 0n);
     assert.equal(m04CheckpointOf(failedBatch.checkpoint)?.nextUnitIndex, 0);
-    assert.notEqual(failedBatch.state, "paused");
+    assert.equal(failedBatch.state, "failed");
     assert.equal(await admin.legacyImportIssue.count({ where: { ...where, import_batch_id: failedBatch.id } }), 0);
     assert.deepEqual(await countsBefore(), initial);
   });
