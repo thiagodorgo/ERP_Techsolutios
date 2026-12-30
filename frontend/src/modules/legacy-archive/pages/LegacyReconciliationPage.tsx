@@ -101,9 +101,9 @@ function moneyGroup(group: string): { label: string; currency: string } {
 
 const MONEY_COLUMNS: DenseColumn<MoneyComparison>[] = [
   { key: "group", header: "Período e situação", render: ({ group }) => moneyGroup(group).label },
-  { key: "source", header: "Sistema antigo", align: "right", tabular: true, render: ({ sourceCents, group }) => formatCents(sourceCents, moneyGroup(group).currency) },
-  { key: "target", header: "Neste sistema", align: "right", tabular: true, render: ({ targetCents, group }) => formatCents(targetCents, moneyGroup(group).currency) },
-  { key: "difference", header: "Diferença", align: "right", tabular: true, render: ({ differenceCents, group }) => formatCents(differenceCents, moneyGroup(group).currency) },
+  { key: "source", header: "Sistema antigo", width: 112, align: "right", tabular: true, render: ({ sourceCents, group }) => formatCents(sourceCents, moneyGroup(group).currency) },
+  { key: "target", header: "Neste sistema", width: 112, align: "right", tabular: true, render: ({ targetCents, group }) => formatCents(targetCents, moneyGroup(group).currency) },
+  { key: "difference", header: "Diferença", width: 112, align: "right", tabular: true, render: ({ differenceCents, group }) => formatCents(differenceCents, moneyGroup(group).currency) },
 ];
 
 const NAMES = { retention: "Motivos de retenção", comparison: "Registros conferidos", money: "Valores comparados" } as const;
