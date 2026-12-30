@@ -12,6 +12,11 @@ para o lote. A aprovação de conferência contém `identity`, com a referência
 opaca da organização, e `integrity_sha256`. A conferência lê somente os dois
 arquivos. O ensaio seco mantém a abertura bloqueada.
 
+`cutover.sh --verify-authorization <pacote.json> <aprovacao.json> <recibo.json>`
+acrescenta a conferência seca do recibo privado. Confere o objeto, o prazo,
+o registro de uso, a unanimidade e a ordem expressa. A origem auditada
+do recibo e a execução do corte pertencem ao evento operacional.
+
 ## Escritores a conferir antes da abertura
 
 Inventário inicial de F10b. Cada integração deve observar a política de virada no executor que grava, antes de travar processo, período ou lote. As operações de corte e volta precisam da trava exclusiva da mesma organização. A leitura de estado com `FOR UPDATE` no leitor da virada cobre apenas a linha persistida.

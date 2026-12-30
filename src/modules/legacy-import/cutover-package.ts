@@ -211,6 +211,42 @@ export function verifyCutoverPackageForScope(
   }
 }
 
+type AuthorizationBlocker =
+  | "authorization_missing"
+  | "authorization_scope_mismatch"
+  | "authorization_package_mismatch"
+  | "authorization_expired"
+  | "authorization_already_used"
+  | "unanimous_joint_missing"
+  | "owner_order_missing";
+
+/** Confere as condições do recibo privado. O comando seco conserva a abertura bloqueada. */
+export function checkCutoverAuthorization(authorization: unknown, pin: unknown, now: Date): {
+  readonly status: "checked" | "blocked";
+  readonly opening: "blocked";
+  readonly blockers: readonly AuthorizationBlocker[];
+} {
+  if (!isRecord(authorization)) return { status: "blocked", opening: "blocked", blockers: ["authorization_missing"] };
+  const blockers: AuthorizationBlocker[] = [];
+  const receivedScope = readScope(authorization.identity);
+  const expected = isRecord(pin) ? pin : {};
+  const expectedScope = readScope(expected.identity);
+  if (!receivedScope || !expectedScope || !matchesScope(receivedScope, expectedScope)) {
+    blockers.push("authorization_scope_mismatch");
+  }
+  if (!safeString(expected.integrity_sha256, SHA256) || authorization.package_integrity_sha256 !== expected.integrity_sha256) {
+    blockers.push("authorization_package_mismatch");
+  }
+  const expiry = typeof authorization.valid_until_utc === "string" ? Date.parse(authorization.valid_until_utc) : NaN;
+  if (!Number.isFinite(expiry) || !(expiry > now.getTime()) || new Date(expiry).toISOString() !== authorization.valid_until_utc) {
+    blockers.push("authorization_expired");
+  }
+  if (authorization.used_at !== null) blockers.push("authorization_already_used");
+  if (authorization.unanimous_joint !== true) blockers.push("unanimous_joint_missing");
+  if (authorization.owner_order !== true) blockers.push("owner_order_missing");
+  return { status: blockers.length ? "blocked" : "checked", opening: "blocked", blockers };
+}
+
 function frozen<T>(value: T): T {
   if (value !== null && typeof value === "object") {
     for (const child of Object.values(value)) frozen(child);
