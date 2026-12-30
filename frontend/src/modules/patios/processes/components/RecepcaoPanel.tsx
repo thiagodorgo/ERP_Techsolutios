@@ -407,7 +407,7 @@ export function RecepcaoPanel({
       <div className="recepcao__resumo-acao">
         <p>
           {ready
-            ? "A vistoria está pronta. Confira os documentos de entrada para receber o veículo."
+            ? canConfirmReceipt ? "Vistoria e conferência registradas." : "A vistoria está pronta. Confira os documentos de entrada para receber o veículo."
             : completed
               ? (noRequiredPhotos
                   ? "Confira os dados da vistoria antes de ativar a custódia."
@@ -417,7 +417,7 @@ export function RecepcaoPanel({
                 : `Seu perfil só consulta a vistoria. Quem faz a vistoria no pátio completa ${requiredWork}.`}
         </p>
         {canInspect ? (
-          <Button type="button" onClick={() => onOpen(completed ? "conclusao" : "dados")}>
+          <Button type="button" variant={completed ? "secondary" : "primary"} onClick={() => onOpen(completed ? "conclusao" : "dados")}>
             {completed ? "Ver vistoria" : current ? "Continuar vistoria" : "Preencher vistoria"}
           </Button>
         ) : null}
@@ -426,9 +426,11 @@ export function RecepcaoPanel({
       {receiptError ? <div role="alert"><Alert title="Recebimento não confirmado" tone="danger">{receiptError}</Alert></div> : null}
       {receiptDone ? <p role="status">Veículo recebido.</p> : null}
       {canConfirmReceipt && !receiptDone ? (
-        <Button type="button" onClick={() => void receive()} disabled={receiptSaving} aria-busy={receiptSaving}>
-          {receiptSaving ? "Recebendo…" : "Receber veículo"}
-        </Button>
+        <div className="recepcao__resumo-acao" style={{ justifyContent: "flex-end", marginTop: "var(--space-12)" }}>
+          <Button type="button" onClick={() => void receive()} disabled={receiptSaving} aria-busy={receiptSaving}>
+            {receiptSaving ? "Recebendo…" : "Receber veículo"}
+          </Button>
+        </div>
       ) : null}
     </Card>
   );
