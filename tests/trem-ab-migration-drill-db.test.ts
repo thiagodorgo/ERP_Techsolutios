@@ -9,6 +9,7 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withRoleCatalogLock } from "./helpers/auth-identity-fixture.js";
 
 const directory = new URL("../prisma/migrations/", import.meta.url);
+const collectionGrantRepair = "20270114060000_globalize_collection_exception_grant";
 const drills = {
   "20270110150004_fleet_maintenance_damage": ["damages", "maintenance_orders"],
   "20270111030000_d15soc_profile_yard_percentage": ["payout_rules"],
@@ -17,6 +18,8 @@ const drills = {
   "20270111050100_add_legacy_cutover_admissions": ["legacy_cutover_admissions"],
   "20270111050200_add_legacy_cutover_preparation": ["legacy_cutover_states"],
   "20270111080000_add_legacy_cutover_notices": ["legacy_cutover_notices"],
+  "20270112000000_add_purchase_order_received_status": ["purchase_orders"],
+  [collectionGrantRepair]: ["roles", "permissions", "role_permissions", "user_permission_grants"],
 } as const;
 
 async function snapshot(db: Client, tables: readonly string[]) {
@@ -58,10 +61,10 @@ async function snapshot(db: Client, tables: readonly string[]) {
     "checklist_runs_collection_justification_immutable",
   ]])).rows;
   const permission = (await db.query(`
-    SELECT p.key, r.key AS role FROM permissions p
+    SELECT p.key, r.key AS role, r.tenant_id FROM permissions p
     LEFT JOIN role_permissions rp ON rp.permission_id = p.id
     LEFT JOIN roles r ON r.id = rp.role_id
-    WHERE p.key = 'checklist_runs:execute_collection_exception' ORDER BY r.key
+    WHERE p.key = 'checklist_runs:execute_collection_exception' ORDER BY r.key, r.tenant_id
   `)).rows;
   const cutover = tables.includes("legacy_cutover_states")
     ? (await db.query("SELECT to_jsonb(s) AS state FROM public.legacy_cutover_states s ORDER BY tenant_id, import_batch_id")).rows
@@ -136,6 +139,19 @@ test("AB: cada prefixo abortado restaura o catálogo e as concessões", { timeou
               `, [["super_admin", "tenant_admin", "manager", "legacy_unit_manager", "legacy_yard_supervisor", "legacy_unit_authority_manager"]]);
             }
             if (name === "20270111050000_add_legacy_cutover_operational_mode") await seedFrozenCutover(db);
+            if (name === collectionGrantRepair) {
+              const tenantId = randomUUID();
+              await db.query("INSERT INTO tenants (id, name, slug) VALUES ($1, 'Drill coleta', 'drill-grant-coleta')", [tenantId]);
+              await db.query(`
+                WITH local_role AS (
+                  INSERT INTO roles (key, name, scope, tenant_id)
+                  VALUES ('manager', 'Gestor local', 'tenant', $1) RETURNING id
+                )
+                INSERT INTO role_permissions (role_id, permission_id)
+                SELECT local_role.id, p.id FROM local_role CROSS JOIN permissions p
+                WHERE p.key = 'checklist_runs:execute_collection_exception'
+              `, [tenantId]);
+            }
             const baseline = await snapshot(db, tables);
             for (let prefix = 1; prefix <= body.length; prefix++) {
               await db.query("BEGIN");
@@ -158,11 +174,14 @@ test("AB: cada prefixo abortado restaura o catálogo e as concessões", { timeou
                 "legacy_unit_manager", "manager", "super_admin", "tenant_admin",
               ]);
             }
+            if (name === collectionGrantRepair) {
+              assert.deepEqual(committed.permission, baseline.permission.filter(({ tenant_id }) => tenant_id === null));
+            }
           });
         } else {
           await db.query(sql);
         }
-        if (name === "20270111080000_add_legacy_cutover_notices") break;
+        if (name === collectionGrantRepair) break;
       }
     } finally {
       await db.end();

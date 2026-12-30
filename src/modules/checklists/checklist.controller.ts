@@ -18,6 +18,7 @@ import {
   toMobileChecklistTemplateDto,
 } from "./checklist.dto.js";
 import type { ChecklistService } from "./checklist.service.js";
+import { ChecklistAnswerConflictError } from "./checklist.types.js";
 import {
   isMultipartChecklistAttachmentRequest,
   parseMultipartChecklistAttachmentRequest,
@@ -258,23 +259,28 @@ export class ChecklistController {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const runId = readRouteParam(request.params.runId);
     await service.assertRunMutationScope(actor, runId);
-    const details = await service.updateRun(
-      actor,
-      runId,
-      parseUpdateChecklistRunDto(request.body as Record<string, unknown>),
-    );
-
-    return {
-      data: toRunDetailsDto(details),
-    };
+    const input = parseUpdateChecklistRunDto(request.body as Record<string, unknown>);
+    try {
+      const details = await service.updateRun(actor, runId, { ...input, answerChannel: "web" });
+      return { data: toRunDetailsDto(details) };
+    } catch (error) {
+      if (!(error instanceof ChecklistAnswerConflictError)) throw error;
+      return {
+        status: error.statusCode,
+        body: { error: {
+          code: error.code, reason: error.reason, message: error.message,
+          componentId: error.componentId, current: error.current,
+        } },
+      };
+    }
   }
 
   async createChecklistAttachment(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
     const runId = readRouteParam(request.params.runId);
-    await service.assertRunMutationScope(actor, runId);
 
     if (isMultipartChecklistAttachmentRequest(request)) {
+      await service.assertRunAttachmentWrite(actor, runId);
       const attachment = await service.createUploadedAttachment(
         actor,
         runId,
@@ -289,6 +295,7 @@ export class ChecklistController {
       };
     }
 
+    await service.assertRunMutationScope(actor, runId);
     const attachment = await service.createAttachment(
       actor,
       runId,

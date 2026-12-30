@@ -17,10 +17,16 @@ const JUSTIFICATION = { reason: "Aparelho sem bateria no local", justifiedBy: "0
 
 type Opts = {
   permissions: readonly string[];
+  backendRoles?: string[];
   path: string;
   type?: string;
   exception?: boolean;
+  phaseUnidentified?: boolean;
+  reopened?: boolean;
   justification?: typeof JUSTIFICATION | null;
+  loseResponse?: boolean;
+  userId?: string;
+  tenantId?: string;
   refuse?: { status: number; reason: string };
 };
 
@@ -34,6 +40,7 @@ async function montar(opts: Opts) {
     const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
     if (method !== "GET") {
       writes.push({ line: `${method} ${url}`, body });
+      if (opts.loseResponse) throw new TypeError("Network error");
       if (opts.refuse) return json({ error: { code: "X", reason: opts.refuse.reason, message: "cru" } }, opts.refuse.status);
       if (url.endsWith("/collection-justification")) recorded = { ...JUSTIFICATION, reason: String(body.reason) };
       if (url.endsWith("/checklist-runs") && body.collectionJustification) recorded = { ...JUSTIFICATION, reason: String(body.collectionJustification) };
@@ -41,9 +48,15 @@ async function montar(opts: Opts) {
     }
     if (url.includes("/comparison")) {
       return json({ data: {
-        run: { id: "r1", templateId: "a1", status: "in_progress", isCollectionException: opts.exception ?? true, role: "collection", collectionJustification: recorded },
+        run: { id: "r1", templateId: "a1", status: "in_progress", isCollectionException: opts.exception ?? true, role: opts.phaseUnidentified ? null : "collection", phaseUnidentified: opts.phaseUnidentified ?? false, reopenedFromRunId: opts.reopened ? "anterior" : null, reopenReason: opts.reopened ? "Foto fora de foco" : null, collectionJustification: recorded },
         answers: [], attachments: [], markers: [], comparison: { status: "in_progress", divergence: false },
       } });
+    }
+    if (url.includes("/available")) {
+      return json({ data: [
+        { id: "a1", name: "Coleta na via", category: "towing_collection", items: [] },
+        { id: "b1", name: "Vistoria técnica", category: "technical_evidence", items: [] },
+      ] });
     }
     if (url.includes("/render")) {
       return json({ data: { id: "a1", name: "Coleta leve", type, version: 1, schema: {}, components: [{ id: "obs", type: "observation", label: "Observações", required: false, orderIndex: 0, config: {} }] } });
@@ -60,13 +73,15 @@ async function montar(opts: Opts) {
   const { AuthProvider } = await import("../src/providers/AuthProvider");
   const { TenantProvider } = await import("../src/providers/TenantProvider");
   const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+  const { StartChecklistModal } = await import("../src/modules/checklists/components/StartChecklistModal");
   const { ChecklistRuntimePage } = await import("../src/modules/checklists/pages/ChecklistRuntimePage");
 
   const permissions = [...opts.permissions];
   window.localStorage.clear();
-  setStoredSessionPermissions(mockSessionForEmail("gestor.web@techsolutions.example"), permissions);
+  const session = mockSessionForEmail("gestor.web@techsolutions.example");
+  setStoredSessionPermissions({ ...session, user: { ...session.user, id: opts.userId ?? session.user.id, backendRoles: opts.backendRoles } }, permissions);
   window.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify({
-    tenantId: "ten-industrial-01", tenantName: "Organização", tenantStatus: "active", branchId: "fil-sp-01", branchName: "Filial",
+    tenantId: opts.tenantId ?? "ten-industrial-01", tenantName: "Organização", tenantStatus: "active", branchId: "fil-sp-01", branchName: "Filial",
     role: "Gestor Operacional", permissions, enabledModules: ["dashboard", "tenant_checklist"], scope: "branch",
   }));
 
@@ -84,6 +99,9 @@ async function montar(opts: Opts) {
             <Route path="/operations/checklists/:checklistId/run" element={<ChecklistRuntimePage />} />
             <Route path="/operations/checklists/vistoria/:runId" element={<ChecklistRuntimePage />} />
             <Route path="/operations/checklists" element={<div>lista</div>} />
+            <Route path="/selecionar-modelo" element={
+              <StartChecklistModal context={{ tenantId: "ten-industrial-01" }} open onClose={() => {}} canCreate canExecuteCollection={false} />
+            } />
           </Routes>
         </PermissionProvider></TenantProvider></AuthProvider>
       </MemoryRouter>,
@@ -126,10 +144,14 @@ test("coleta nova: justificativa antes de tudo; curta não grava; depois cria co
   await tela.enviar();
   assert.equal(tela.writes.length, 1);
   assert.match(tela.writes[0]!.line, /POST .*\/mobile\/checklist-runs$/);
-  assert.deepEqual(tela.writes[0]!.body, { checklistId: "a1", answers: [], collectionJustification: "Sem sinal no local" });
+  const { clientActionId, ...creation } = tela.writes[0]!.body;
+  assert.match(String(clientActionId), /^[0-9a-f-]{36}$/);
+  assert.deepEqual(creation, { checklistId: "a1", answers: [], collectionJustification: "Sem sinal no local" });
   assert.equal(tela.dialog(), undefined);
   assert.match(tela.html(), /Feita pela web/);
   assert.match(tela.html(), /Motivo: Sem sinal no local/);
+  assert.match(tela.html(), /Esta vistoria não tem campos obrigatórios/);
+  assert.doesNotMatch(tela.html(), /100% preenchido/);
   assert.ok(tela.botao("Concluir checklist"));
   await tela.fechar();
 });
@@ -158,6 +180,29 @@ test("supervisor só consulta: sem botão de ação, com aviso, selo sem código
   assert.doesNotMatch(tela.html(), /0000000000aa/);
   assert.equal(tela.writes.length, 0);
   await tela.fechar();
+});
+
+test("Supervisor com chave individual continua somente em consulta", async () => {
+  const tela = await montar({
+    permissions: [...SUPERVISOR, KEY], backendRoles: ["legacy_yard_supervisor"], path: EXISTENTE,
+  });
+  try {
+    assert.equal(Boolean(tela.dialog()), false, "a justificativa fica oculta");
+    assert.equal(Boolean(tela.botao("Salvar rascunho")), false, "o comando de edição fica oculto");
+    assert.match(tela.html(), /Somente consulta/);
+  } finally {
+    await tela.fechar();
+  }
+});
+
+test("o seletor omite coleta de quem só pode iniciar outros tipos", async () => {
+  const tela = await montar({ permissions: SUPERVISOR, path: "/selecionar-modelo" });
+  try {
+    assert.ok(tela.botao("Vistoria técnica"));
+    assert.equal(tela.botao("Coleta na via"), undefined);
+  } finally {
+    await tela.fechar();
+  }
 });
 
 test("supervisor não inicia coleta; perfil só de leitura não abre as outras vistorias", async () => {
@@ -214,10 +259,84 @@ test("dossiê: o selo aparece na versão feita pela web e só nela", async () =>
   const React = (await import("react")).default;
   const { renderToStaticMarkup } = await import("react-dom/server");
   const base = { templateId: "a1", templateName: "Coleta", templateVersion: 1, status: "completed", startedAt: "2026-12-29T12:00:00.000Z", reopenedFromRunId: null, supersededByRunId: null, currentRunId: null };
-  const runs = adaptChecklistRunsResponse({ data: { items: [{ ...base, id: "web", collectionJustification: JUSTIFICATION }, { ...base, id: "app", collectionJustification: null }] } });
+  const runs = adaptChecklistRunsResponse({ data: { items: [{ ...base, id: "web", collectionJustification: { ...JUSTIFICATION, justifiedByName: "Gestora de demonstração" } }, { ...base, id: "app", collectionJustification: null }] } });
   const html = renderToStaticMarkup(React.createElement(ChecklistRunsPanel, { runs, loading: false, error: null, denied: false, onRetry() {} }));
   assert.equal(html.split("Feita pela web").length - 1, 1);
   assert.match(html, /Aparelho sem bateria no local/);
   assert.match(html, /29\/12\/2026/);
+  assert.match(html, /Gestora de demonstração/);
   assert.doesNotMatch(html, /0000000000aa/);
+});
+
+test("visão legada sem evidência identifica a fase como desconhecida", async () => {
+  const tela = await montar({
+    permissions: SUPERVISOR, path: EXISTENTE, exception: false, phaseUnidentified: true,
+  });
+  try {
+    assert.match(tela.html(), /Fase não identificada/);
+    assert.equal(tela.dialog(), undefined);
+    assert.equal(tela.writes.length, 0);
+  } finally {
+    await tela.fechar();
+  }
+});
+
+test("a correção mostra seu motivo e a versão anterior sem pedir justificativa de novo", async () => {
+  const tela = await montar({ permissions: GESTOR, path: EXISTENTE, reopened: true });
+  try {
+    assert.equal(tela.dialog(), undefined);
+    assert.match(tela.html(), /Motivo da correção: Foto fora de foco/);
+    assert.match(tela.html(), /\/operations\/checklists\/vistoria\/anterior/);
+    assert.equal(tela.writes.length, 0);
+  } finally {
+    await tela.fechar();
+  }
+});
+
+test("coleta nova: recarregar após perder a resposta reaproveita o identificador da criação", async () => {
+  const storage = new Map<string, string>();
+  const original = Object.getOwnPropertyDescriptor(window, "sessionStorage");
+  Object.defineProperty(window, "sessionStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    },
+  });
+  try {
+    const primeira = await montar({ permissions: GESTOR, path: NOVA, loseResponse: true });
+    await primeira.escrever(JUSTIFICATION.reason);
+    await primeira.enviar();
+    const actionId = primeira.writes[0]?.body.clientActionId;
+    await primeira.fechar();
+
+    const otherActionIds = [];
+    for (const scope of [{ userId: "outra-gestora" }, { tenantId: "outra-organizacao" }]) {
+      const outra = await montar({ permissions: GESTOR, path: NOVA, ...scope });
+      await outra.escrever(JUSTIFICATION.reason);
+      await outra.enviar();
+      otherActionIds.push(outra.writes[0]?.body.clientActionId);
+      await outra.fechar();
+    }
+
+    const retomada = await montar({ permissions: GESTOR, path: NOVA });
+    await retomada.escrever(JUSTIFICATION.reason);
+    await retomada.enviar();
+    const replayId = retomada.writes[0]?.body.clientActionId;
+    const concluiu = retomada.html().includes("Feita pela web");
+    await retomada.fechar();
+
+    assert.match(String(actionId), /^[0-9a-f-]{36}$/);
+    assert.equal(replayId, actionId);
+    for (const otherActionId of otherActionIds) {
+      assert.match(String(otherActionId), /^[0-9a-f-]{36}$/);
+      assert.notEqual(otherActionId, actionId);
+    }
+    assert.ok(concluiu);
+    assert.equal(storage.size, 0);
+  } finally {
+    if (original) Object.defineProperty(window, "sessionStorage", original);
+    else Reflect.deleteProperty(window, "sessionStorage");
+  }
 });

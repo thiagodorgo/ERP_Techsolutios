@@ -1426,7 +1426,7 @@ function adaptCollectionJustification(value: unknown): ChecklistRunSummaryItem["
   const reason = record ? readString(record, ["reason"]) : undefined;
   const justifiedAt = record ? readString(record, ["justifiedAt"]) : undefined;
   if (!record || !reason || !justifiedAt) return null;
-  return { reason, justifiedBy: readString(record, ["justifiedBy"]) ?? null, justifiedAt };
+  return { reason, justifiedByName: readString(record, ["justifiedByName"]) ?? null, justifiedAt };
 }
 
 export function adaptYardChecklistComparison(response: unknown): YardChecklistComparison {

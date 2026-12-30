@@ -46,7 +46,7 @@ export function ChecklistRunDetail({
   state,
   canRun,
   canSeeWorkOrder,
-  canRunCollection = false,
+  canReadCollection = false,
   onRetry,
 }: {
   readonly context: ChecklistApiContext;
@@ -55,8 +55,8 @@ export function ChecklistRunDetail({
   /** Quem pode abrir a execução (a rota exige a mesma permissão de iniciar). */
   readonly canRun: boolean;
   readonly canSeeWorkOrder: boolean;
-  /** Gestor de unidade para cima: abre a coleta/entrega mesmo sem a permissão de iniciar as outras vistorias. */
-  readonly canRunCollection?: boolean;
+  /** O detalhe de coleta e entrega também abre em consulta para quem pode ler. */
+  readonly canReadCollection?: boolean;
   readonly onRetry: () => void;
 }) {
   const navigate = useNavigate();
@@ -113,7 +113,7 @@ export function ChecklistRunDetail({
         </div>
       </div>
       <div className="pat-ab-detail-actions">
-        {(data.canOpen && canRun) || (canRunCollection && isCollectionTemplateType(item.type)) ? (
+        {(data.canOpen && canRun) || (canReadCollection && isCollectionTemplateType(item.type)) ? (
           <button type="button" className="pat-btn pat-btn--primary" onClick={() => navigate(checklistRunViewPath(data.runId))}>
             Abrir
           </button>

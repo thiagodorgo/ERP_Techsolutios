@@ -8,7 +8,7 @@ import type {
   ChecklistTemplateComponent,
 } from "./checklist.types.js";
 import { isCollectionExceptionRun } from "./checklist.types.js";
-import { COLLECTION_FUEL, COLLECTION_ODOMETER, collectionInstrument } from "./collection-instruments.js";
+import { collectionInstrument, supplementalCollectionAnswers } from "./collection-instruments.js";
 
 export function toChecklistTemplateDto(template: ChecklistTemplate) {
   return {
@@ -188,12 +188,12 @@ export function toChecklistRunDetailDto(run: ChecklistRun) {
     ...toChecklistRunDto(run),
     role: run.role ?? null,
     isCollectionException: isCollectionExceptionRun(run),
-    // Trio imutável gravado pelo servidor (CHECK/trigger no banco: ou os três, ou nenhum). `justifiedBy` é o
-    // UUID do ator — mesmo dado que `startedBy`/`completedBy` já expõem neste DTO.
+    phaseUnidentified: (run.role == null || run.role === "generic") && run.executionTemplateType == null,
+    // A justificativa só aparece no detalhe autorizado, com o nome funcional de quem a registrou.
     collectionJustification: run.collectionJustifiedAt
       ? {
           reason: run.collectionJustification ?? "",
-          justifiedBy: run.collectionJustifiedBy ?? null,
+          justifiedByName: run.collectionJustifiedByName ?? null,
           justifiedAt: run.collectionJustifiedAt.toISOString(),
         }
       : null,
@@ -213,21 +213,9 @@ export function toChecklistRunAnswerDto(answer: ChecklistRunAnswer) {
 }
 
 export function toChecklistRunAnswersDto(run: ChecklistRun, stored: readonly ChecklistRunAnswer[]) {
-  const supplemental = [
-    [COLLECTION_ODOMETER, run.collectionOdometerKm],
-    [COLLECTION_FUEL, run.collectionFuelLevel],
-  ] as const;
   return [
     ...stored.map(toChecklistRunAnswerDto),
-    ...supplemental.flatMap(([componentId, value]) => value == null ? [] : [{
-      id: `${run.id}/${componentId}`,
-      runId: run.id,
-      componentId,
-      value,
-      metadata: {},
-      createdAt: run.createdAt.toISOString(),
-      updatedAt: run.updatedAt.toISOString(),
-    }]),
+    ...supplementalCollectionAnswers(run).map((answer) => toChecklistRunAnswerDto({ ...answer, metadata: {} })),
   ];
 }
 

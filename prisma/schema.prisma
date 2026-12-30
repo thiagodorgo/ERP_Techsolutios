@@ -1610,6 +1610,8 @@ model ChecklistRun {
   collection_fuel_level String?
   collection_odometer_action_id String?
   collection_fuel_action_id String?
+  collection_odometer_state Json?
+  collection_fuel_state Json?
   // d15colsrv (F1) — justificativa da vistoria de coleta/entrega feita pela WEB (por que não foi feita no
   // local). Os três campos andam juntos (CHECK tudo-nulo ou tudo-preenchido) e, uma vez gravados, são imutáveis
   // (trigger). Autor vem do ator autenticado, hora do servidor/banco — nunca do DTO de escrita.

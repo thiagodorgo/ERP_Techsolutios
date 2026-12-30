@@ -43,6 +43,7 @@ export type ChecklistRunSummary = {
   readonly collectionInstruments?: { readonly odometerKm: number | null; readonly fuelLevel: import("../checklists/collection-instruments.js").CollectionFuelLevel | null };
   readonly collectionJustification?: string;
   readonly collectionJustifiedBy?: string;
+  readonly collectionJustifiedByName?: string;
   readonly collectionJustifiedAt?: Date;
   readonly status: string;
   readonly relatedEntityType?: string;

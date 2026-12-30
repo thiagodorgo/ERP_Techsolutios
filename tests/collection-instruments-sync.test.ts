@@ -11,7 +11,7 @@ import { InMemoryImpoundRepository } from "../src/modules/impound/impound.reposi
 import { ImpoundService } from "../src/modules/impound/impound.service.js";
 import { resetMobileChecklistSyncRuntimeForTests, syncMobileChecklistActions } from "../src/modules/mobile/mobile-checklist-sync.js";
 
-test("Coleta aceita app antigo e conserva as leituras da fila na versão corrigida", async () => {
+test("Coleta aceita app antigo e conserva as leituras da fila na versão corrigida", async (t) => {
   const repository = new InMemoryChecklistRepository();
   const reader = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" as const }] };
   const service = new ChecklistService(repository, undefined, undefined, undefined, reader,
@@ -65,10 +65,38 @@ test("Coleta aceita app antigo e conserva as leituras da fila na versão corrigi
     assert.equal(current?.run.collectionOdometerKm, 58422);
     assert.equal(current?.run.collectionFuelLevel, "full");
     assert.deepEqual(replay.already_applied.map(r => r.server_state?.answers), original.accepted.map(r => r.server_state?.answers));
-    const other = await syncMobileChecklistActions({ ...actor, userId: randomUUID() }, { actions: [first, level] }, async () => service);
+    const other = await syncMobileChecklistActions({ ...actor, userId: randomUUID() }, {
+      actions: [first, level].map((entry) => ({ ...entry, local_created_at: new Date().toISOString() })),
+    }, async () => service);
     assert.equal(other.accepted.length, 2);
     assert.equal((await repository.getRun(actor.tenantId, run.id))?.run.collectionOdometerKm, 58421);
   }
+
+  await t.test("Leituras sem recibo respeitam a versão e preservam o valor local no conflito", async () => {
+    const historical = await create();
+    const reading = (value: number, at: string, expectedVersion?: string | null) => ({
+      ...action("collection-odometer", value),
+      local_created_at: at,
+      payload: { run_id: historical.id, component_id: "collection-odometer", value, expected_version: expectedVersion },
+    });
+    const sync = (entry: ReturnType<typeof reading>) => syncMobileChecklistActions(actor, { actions: [entry] }, async () => service);
+    const old = "2020-01-01T10:00:00.000Z";
+    await repository.updateRun({
+      tenantId: actor.tenantId, runId: historical.id, answers: [], collectionInstruments: { collectionOdometerKm: 58_422 },
+    });
+    const outdated = await sync(reading(58_421, old));
+    assert.equal(outdated.conflicts[0]?.error?.reason, "checklist_answer_conflict");
+    assert.equal((outdated.conflicts[0]?.conflict?.local.payload as { value: number })?.value, 58_421);
+    assert.equal(outdated.conflicts[0]?.conflict?.remote?.value, 58_422);
+    const version = String(outdated.conflicts[0]?.conflict?.remote?.version);
+    assert.equal((await sync(reading(58_421, old, version))).accepted.length, 1);
+    const versionChanged = await sync(reading(58_424, new Date().toISOString(), version));
+    assert.equal(versionChanged.conflicts[0]?.error?.reason, "checklist_answer_conflict");
+    assert.equal((await repository.getRun(actor.tenantId, historical.id))?.run.collectionOdometerKm, 58_421);
+    const fresh = await create();
+    const neverSynced = reading(58_420, old);
+    assert.equal((await sync({ ...neverSynced, payload: { ...neverSynced.payload, run_id: fresh.id } })).accepted.length, 1);
+  });
 
   const denied = await syncMobileChecklistActions(
     { ...actor, tenantId: randomUUID() },
@@ -80,7 +108,8 @@ test("Coleta aceita app antigo e conserva as leituras da fila na versão corrigi
   const successor = await service.reopenRun(actor, run.id, { reason: "Conferir a quilometragem." });
   const updated = await service.updateRun(actor, successor.run.run.id, {
     answers: [{ componentId: "collection-odometer", value: null, metadata: {} }],
-  }, randomUUID());
+    answerChannel: "sync",
+  }, { actionId: randomUUID(), fingerprint: "clear-odometer", capturedAt: new Date().toISOString() });
   assert.deepEqual(readCollectionInstruments(updated.run, template.components, updated.answers), { odometerKm: null, fuelLevel: "quarter" });
   assert.deepEqual(readCollectionInstruments(signed.run, template.components, signed.answers), { odometerKm: 58_421, fuelLevel: "quarter" });
   assert.deepEqual(readCollectionInstruments((await repository.getRun(actor.tenantId, run.id))!.run, template.components, []),

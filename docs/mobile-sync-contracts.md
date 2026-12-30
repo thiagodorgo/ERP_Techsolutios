@@ -197,6 +197,8 @@ Request:
 Tipos implementados:
 
 - `checklist.item_answer`: payload com `run_id`, `component_id`, `value` e `metadata?`.
+  - A fila pode enviar `expected_version` com a data retornada em `updatedAt` para aquela resposta, ou `null` se ela ainda não existir. Uma versão diferente da atual retorna `checklist_answer_conflict`.
+  - Na coleta, o servidor guarda o resultado e a impressão da ação por organização, usuário e `client_action_id`. Repetir a ação devolve o resultado salvo sem escrever de novo. A mesma chave com conteúdo diferente gera conflito. Para KM e combustível, uma ação antiga sem recibo e sem versão que encontre uma leitura mais nova também gera conflito, com a leitura local e a atual para conferência.
   - Na coleta, campos de hodômetro ou nível de combustível presentes no modelo usam seu `component_id` habitual. Se estiverem ausentes, o app usa `collection-odometer` (inteiro em km) e `collection-fuel-level` (`empty`, `quarter`, `half`, `three_quarters` ou `full`). Valor `null` limpa a leitura. A fila usa o mesmo tipo de ação e o mesmo `client_action_id` ao reenviar. A recepção pode sugerir o km da coleta concluída se a vistoria de pátio não tiver km. O nível continua na vistoria em faixas.
 - `checklist.item_note`: payload com `run_id`, `component_id`, `note`, `value?` e `metadata?`; a nota e gravada em `metadata.note` da resposta do componente, preservando o valor existente quando houver.
 - `checklist.complete`: payload com `run_id`, `has_divergence?` e `observation?`.

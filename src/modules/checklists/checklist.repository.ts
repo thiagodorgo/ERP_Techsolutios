@@ -19,6 +19,13 @@ import {
   buildAttachmentUploadUsageEvents,
   buildChecklistRunUsageEvents,
 } from "../cloud-usage/cloud-usage.capture.js";
+import {
+  COLLECTION_ODOMETER,
+  isSupplementalInstrument,
+  parseSupplementalInstrument,
+  supplementalCollectionAnswers,
+  type CollectionInstrumentUpdate,
+} from "./collection-instruments.js";
 import type { ChecklistAuditEvent } from "./checklist.audit.js";
 import {
   assertChecklistRunCompletionTarget,
@@ -42,7 +49,7 @@ import type {
   ChecklistTemplate,
   ChecklistTemplateComponent,
 } from "./checklist.types.js";
-import { ChecklistError } from "./checklist.types.js";
+import { ChecklistAnswerConflictError, ChecklistError, isCollectionExceptionRun } from "./checklist.types.js";
 import type {
   ChecklistComponentInput,
   CreateChecklistAcknowledgementInput,
@@ -110,6 +117,7 @@ export type AfterRunInserted = (
 export type CreateRunData = CreateChecklistRunInput & {
   readonly tenantId: string;
   readonly actorUserId: string;
+  readonly authorizeCreation?: (executionTemplateType: ChecklistTemplate["type"]) => void;
   // CHECKLIST P1 PR-04c (§9) — fase da linha de junção que originou esta run. INTERNA: o parser REST
   // (`parseCreateChecklistRunDto`) não a lê, então nenhum cliente consegue declarar a própria fase; só o
   // despacho a carimba, a partir do conjunto de vistorias da ordem.
@@ -124,23 +132,121 @@ export type CreateRunData = CreateChecklistRunInput & {
 
 export function collectionActionConflictError(): ChecklistError {
   return new ChecklistError(409, "CHECKLIST_COLLECTION_ACTION_CONFLICT", "checklist_collection_action_conflict",
-    "A ação de coleta já pertence a outra vistoria ou não tem resultado confirmado.");
+    "A chave desta ação de coleta já foi usada com outros dados ou não tem resultado confirmado.");
 }
 
 export function collectionReceiptKey(userId: string, actionId: string): string {
   return JSON.stringify(["checklist.collection", userId, actionId]);
 }
 
+export const COLLECTION_START_KEY_PREFIX = "web-collection:";
+
+export function assertCollectionStartReplay(data: CreateRunData, run: ChecklistRun): void {
+  if (!data.collectionStartActionId) return;
+  if (
+    run.startedBy === data.actorUserId &&
+    run.templateId === data.checklistId &&
+    run.relatedEntityType === data.relatedEntityType &&
+    run.relatedEntityId === data.relatedEntityId &&
+    run.collectionJustification === data.collectionJustification
+  ) return;
+  throw new ChecklistError(
+    409,
+    "COLLECTION_START_CONFLICT",
+    "collection_start_conflict",
+    "Já existe uma vistoria para este pedido com outros dados.",
+  );
+}
+
+export type CollectionMobileAction = {
+  readonly actionId: string;
+  readonly fingerprint: string;
+  readonly capturedAt: string;
+  readonly preserveAnswerValue?: boolean;
+};
+
 export type UpdateRunData = {
-  readonly collectionReceipt?: { userId: string; actionId: string };
-  readonly collectionInstruments?: Partial<Pick<ChecklistRun,
-    "collectionOdometerKm" | "collectionFuelLevel" | "collectionOdometerActionId" | "collectionFuelActionId"
-  >>;
+  readonly collectionReceipt?: CollectionMobileAction & { readonly userId: string };
+  readonly collectionInstruments?: CollectionInstrumentUpdate;
+  readonly collectionReadingIds?: ReadonlySet<string>;
+  readonly supplementalAnswers?: readonly UpsertChecklistAnswerInput[];
   readonly tenantId: string;
   readonly runId: string;
   readonly status?: ChecklistRunStatus;
   readonly answers: readonly UpsertChecklistAnswerInput[];
+  readonly answerChannel?: "web" | "sync";
 };
+
+const COLLECTION_WEB_ANSWER = "collection_web_answer";
+const COLLECTION_CAPTURED_AT = "collection_captured_at";
+
+export function prepareChecklistAnswerUpdates(data: UpdateRunData, run: ChecklistRun, answers: readonly ChecklistRunAnswer[]) {
+  const byComponent = new Map(answers.map((answer) => [answer.componentId, answer]));
+  const seen = new Set<string>();
+  const collection = isCollectionExceptionRun(run);
+  return data.answers.map((answer) => {
+    if (seen.has(answer.componentId)) {
+      throw new ChecklistError(400, "CHECKLIST_DUPLICATE_ANSWER", "checklist_duplicate_answer", "Envie apenas uma resposta por componente.");
+    }
+    seen.add(answer.componentId);
+    const current = byComponent.get(answer.componentId);
+    const before = current ? { value: current.value, version: current.updatedAt.toISOString() } : null;
+    const webProtected = collection && current?.metadata[COLLECTION_WEB_ANSWER] === true;
+    const versionChanged = answer.expectedVersion !== undefined && answer.expectedVersion !== (before?.version ?? null);
+    // Clientes de campo legados não enviam a versão. A fila continua aceitando campos independentes,
+    // mas uma resposta que passou pela web precisa de conferência antes de ser substituída.
+    const unversionedSyncOverWeb = answer.expectedVersion === undefined && data.answerChannel === "sync" && webProtected;
+    const retainValue = data.collectionReceipt?.preserveAnswerValue === true && current !== undefined;
+    const capture = !retainValue && answer.expectedVersion === undefined && data.collectionReadingIds?.has(answer.componentId)
+      ? data.collectionReceipt?.capturedAt : undefined;
+    const previousCapture = current?.metadata[COLLECTION_CAPTURED_AT];
+    const currentCaptureTime = typeof previousCapture === "string" ? Date.parse(previousCapture) : NaN;
+    // Legacy rows have only a server write time. On equal timestamps, preserve the legacy value for review.
+    const predatesReading = capture !== undefined && current !== undefined && answer.expectedVersion === undefined &&
+      (Number.isFinite(currentCaptureTime)
+        ? Date.parse(capture) < currentCaptureTime
+        : Date.parse(capture) <= current.updatedAt.getTime());
+    if (versionChanged || unversionedSyncOverWeb || predatesReading) {
+      throw new ChecklistAnswerConflictError(answer.componentId, before);
+    }
+    const metadata = { ...answer.metadata };
+    delete metadata[COLLECTION_WEB_ANSWER];
+    delete metadata[COLLECTION_CAPTURED_AT];
+    if (retainValue && typeof previousCapture === "string") metadata[COLLECTION_CAPTURED_AT] = previousCapture;
+    if (capture) metadata[COLLECTION_CAPTURED_AT] = capture;
+    if (webProtected || (collection && data.answerChannel === "web")) metadata[COLLECTION_WEB_ANSWER] = true;
+    return { ...answer, value: retainValue ? current.value : answer.value, metadata, current };
+  });
+}
+
+export function prepareChecklistRunUpdate(data: UpdateRunData, run: ChecklistRun, stored: readonly ChecklistRunAnswer[]) {
+  const supplemental = data.supplementalAnswers ?? [];
+  const prepared = prepareChecklistAnswerUpdates(
+    { ...data, answers: [...data.answers, ...supplemental] },
+    run,
+    supplemental.length ? [...stored, ...supplementalCollectionAnswers(run)] : stored,
+  );
+  const answers = prepared.slice(0, data.answers.length);
+  let instruments = data.collectionInstruments;
+  for (const answer of prepared.slice(data.answers.length)) {
+    if (!isSupplementalInstrument(answer.componentId)) continue;
+    const capturedAt = answer.metadata[COLLECTION_CAPTURED_AT];
+    const state = {
+      version: nextChecklistAnswerVersion(answer.current, new Date()).toISOString(),
+      ...(typeof capturedAt === "string" ? { capturedAt } : {}),
+    };
+    instruments = {
+      ...instruments,
+      ...parseSupplementalInstrument(answer.componentId, answer.value, data.collectionReceipt?.actionId),
+      ...(answer.componentId === COLLECTION_ODOMETER ? { collectionOdometerState: state } : { collectionFuelState: state }),
+    };
+  }
+  return { answers, instruments };
+}
+
+export function nextChecklistAnswerVersion(current: ChecklistRunAnswer | undefined, now: Date): Date {
+  return current ? new Date(Math.max(now.getTime(), current.updatedAt.getTime() + 1)) : now;
+}
 
 // CHECKLIST P1 PR-03 (D-CHK-P1-RUN-LIFECYCLE) — reabertura de vistoria concluída. A run terminal NÃO é tocada:
 // nasce uma NOVA run vinculada (`reopenedFromRunId`) com as respostas e as marcações de avaria copiadas, para
@@ -317,6 +423,7 @@ export interface ChecklistRepository {
   createRun(data: CreateRunData, template: ChecklistTemplate): Promise<CreateRunResult>;
   listRuns(tenantId: string): Promise<readonly ChecklistRun[]>;
   getRun(tenantId: string, runId: string): Promise<RepositoryRunDetails | null>;
+  findCollectionAuthorName?(tenantId: string, userId: string): Promise<string | undefined>;
   /** Versão terminal vigente da vistoria de saída ligada ao processo, sempre recortada pelo tenant. */
   getCurrentYardExitRun(input: CurrentYardExitRunInput): Promise<RepositoryRunDetails | null>;
   // P0a — lookup durável por chave de idempotência do mobile (local_run_id). tenant-scoped.
@@ -383,7 +490,7 @@ const MEMORY_CHECKLIST_TRANSACTION: ChecklistTransactionToken = { checklistTrans
 export class InMemoryChecklistRepository implements ChecklistRepository {
   readonly applicability = new InMemoryChecklistApplicabilityRepository();
   private readonly templates = new Map<string, ChecklistTemplate>();
-  private readonly collectionReceipts = new Map<string, RepositoryRunDetails>();
+  private readonly collectionReceipts = new Map<string, { fingerprint: string; details: RepositoryRunDetails }>();
   private readonly runs = new Map<string, ChecklistRun>();
   private readonly answers = new Map<string, ChecklistRunAnswer>();
   private readonly attachments = new Map<string, ChecklistAttachment>();
@@ -616,6 +723,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
     if (!currentTemplate || currentTemplate.status !== "published") {
       throw new ChecklistError(409, "CHECKLIST_NOT_PUBLISHED", "checklist_not_published", "Checklist must be published before execution.");
     }
+    data.authorizeCreation?.(currentTemplate.type);
     // P0a — idempotência durável: se já existe uma run com esta client_run_key no tenant, devolve a existente
     // (não cria duplicata). Espelha o unique [tenant_id, client_run_key] do Postgres. `created:false` faz o
     // serviço PULAR audit + publishDomainEvent (não super-conta o faturamento).
@@ -625,6 +733,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
       );
 
       if (existing) {
+        assertCollectionStartReplay(data, existing);
         await data.afterRunInserted?.(existing, false, MEMORY_CHECKLIST_TRANSACTION);
         return { run: existing, created: false };
       }
@@ -655,7 +764,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
 
     // B-LEG-M02-03a — o efeito atômico roda ANTES de a run ficar visível no double: se ele falhar, nada foi
     // gravado aqui — a mesma garantia que o rollback da transação dá no PostgreSQL.
-    await data.afterRunInserted?.(run, true, MEMORY_CHECKLIST_TRANSACTION);
+    if (data.afterRunInserted) await data.afterRunInserted(run, true, MEMORY_CHECKLIST_TRANSACTION);
 
     this.runs.set(run.id, run);
     this.upsertAnswers(data.tenantId, run.id, data.answers, now);
@@ -710,6 +819,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
       );
     }
 
+    assertChecklistRunFieldWritable(run);
     const updated: ChecklistRun = {
       ...run,
       collectionJustification: data.reason,
@@ -779,8 +889,10 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
     const key = receipt && JSON.stringify([data.tenantId, collectionReceiptKey(receipt.userId, receipt.actionId)]);
     const previous = key && this.collectionReceipts.get(key);
     if (previous) {
-      if (previous.run.id !== data.runId) throw collectionActionConflictError();
-      return { ...previous, replayed: true };
+      if (previous.details.run.id !== data.runId || previous.fingerprint !== receipt?.fingerprint) {
+        throw collectionActionConflictError();
+      }
+      return { ...structuredClone(previous.details), replayed: true };
     }
     const existing = this.runs.get(data.runId);
 
@@ -792,20 +904,21 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
     // daqui direto, sem passar pelo serviço, esbarra na mesma recusa 409.
     assertChecklistRunFieldWritable(existing);
     assertChecklistRunStatusTransition(data.status);
+    const { answers, instruments } = prepareChecklistRunUpdate(data, existing, this.buildRunDetails(existing).answers);
 
     const now = new Date();
     const updated: ChecklistRun = {
       ...existing,
       status: data.status ?? existing.status,
-      ...data.collectionInstruments,
+      ...instruments,
       updatedAt: now,
     };
 
     this.runs.set(updated.id, updated);
-    this.upsertAnswers(data.tenantId, updated.id, data.answers, now);
+    this.upsertAnswers(data.tenantId, updated.id, answers, now);
 
     const details = this.buildRunDetails(updated);
-    if (key) this.collectionReceipts.set(key, structuredClone(details));
+    if (key && receipt) this.collectionReceipts.set(key, { fingerprint: receipt.fingerprint, details: structuredClone(details) });
     return details;
   }
 
@@ -1163,7 +1276,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
         value: answer.value,
         metadata: answer.metadata,
         createdAt: existing?.createdAt ?? now,
-        updatedAt: now,
+        updatedAt: nextChecklistAnswerVersion(existing, now),
       };
 
       this.answers.set(record.id, record);

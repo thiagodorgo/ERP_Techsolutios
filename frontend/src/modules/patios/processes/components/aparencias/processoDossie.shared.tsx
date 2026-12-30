@@ -209,6 +209,7 @@ export function ReleaseChecksCard({ release, failed, status }: { readonly releas
 /** Situação das fotos obrigatórias: só o `complete` do servidor (sem a vistoria, nada a afirmar: ela pode não existir ou não ter sido lida). */
 export function photosStatus(inspection: InspectionView): string {
   if (!inspection) return "Sem dados";
+  if (inspection.requiredSets.length === 0) return "Nenhuma foto obrigatória";
   return inspection.complete ? "Completa" : "Incompleta";
 }
 
@@ -220,7 +221,7 @@ export function RequiredSetsCard({ inspection }: { readonly inspection: Inspecti
           <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>A vistoria de recepção ainda não foi registrada.</p>
         </InspectionAbsence>
       ) : inspection.requiredSets.length === 0 ? (
-        <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>O servidor não exige conjunto de fotos para este processo.</p>
+        <p style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>Este processo não exige conjunto de fotos.</p>
       ) : (
         <>
           <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>

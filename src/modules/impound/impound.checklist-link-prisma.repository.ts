@@ -666,9 +666,20 @@ export class RlsPrismaImpoundChecklistLinkRepository implements ImpoundChecklist
   }
 
   listChecklistRunsForProcess(tenantId: string, processId: string): Promise<readonly ChecklistRunSummary[]> {
-    return withTenantRls(this.prismaClient, tenantId, (tx) =>
-      new PrismaImpoundChecklistLinkRepository(tx).listChecklistRunsForProcess(tenantId, processId),
-    );
+    return withTenantRls(this.prismaClient, tenantId, async (tx) => {
+      const runs = await new PrismaImpoundChecklistLinkRepository(tx).listChecklistRunsForProcess(tenantId, processId);
+      const authorIds = [...new Set(runs.flatMap((run) => run.collectionJustifiedBy ? [run.collectionJustifiedBy] : []))];
+      if (authorIds.length === 0) return runs;
+      const authors = await tx.user.findMany({
+        where: { tenant_id: tenantId, id: { in: authorIds } },
+        select: { id: true, name: true },
+      });
+      const names = new Map(authors.map(({ id, name }) => [id, name]));
+      return runs.map((run) => ({
+        ...run,
+        collectionJustifiedByName: run.collectionJustifiedBy ? names.get(run.collectionJustifiedBy) : undefined,
+      }));
+    });
   }
 
   // ── B-LEG-M02-03a ──────────────────────────────────────────────────────────────────────────────────────

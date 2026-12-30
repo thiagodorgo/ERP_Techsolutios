@@ -119,7 +119,10 @@ if (!connectionString) {
       const apply = (actionId: string, collectionOdometerKm: number, collectionFuelLevel: "quarter" | "full") =>
         ctx.repo.updateRun({
           tenantId: seed.tenantId, runId: run.id, answers: [],
-          collectionReceipt: { userId: seed.userId, actionId },
+          collectionReceipt: {
+            userId: seed.userId, actionId, fingerprint: JSON.stringify([collectionOdometerKm, collectionFuelLevel]),
+            capturedAt: new Date().toISOString(),
+          },
           collectionInstruments: { collectionOdometerKm, collectionFuelLevel },
         });
       const first = await apply("A", 58420, "full");
@@ -128,9 +131,33 @@ if (!connectionString) {
       assert.equal(replay?.replayed, true);
       assert.equal(replay?.run.collectionOdometerKm, first?.run.collectionOdometerKm);
       assert.equal(replay?.run.collectionFuelLevel, "full");
+      await assert.rejects(() => apply("A", 58423, "full"), { reason: "checklist_collection_action_conflict" });
       const current = await ctx.repo.getRun(seed.tenantId, run.id);
       assert.equal(current?.run.collectionOdometerKm, 58421);
       assert.equal(current?.run.collectionFuelLevel, "quarter");
+
+      const actionId = randomUUID();
+      const send = (value: unknown) => ctx.repo.updateRun({
+        tenantId: seed.tenantId,
+        runId: run.id,
+        answers: [],
+        answerChannel: "sync",
+        collectionReadingIds: new Set(["collection-odometer"]),
+        collectionReceipt: {
+          userId: seed.userId, actionId, fingerprint: JSON.stringify(value), capturedAt: new Date().toISOString(),
+        },
+        supplementalAnswers: [{
+          componentId: "collection-odometer", value, metadata: {}, expectedVersion: current?.run.updatedAt.toISOString(),
+        }],
+      });
+      await assert.rejects(() => send("inválido"), { reason: "checklist_instrument_invalid" });
+      const results = await Promise.allSettled([send(58423), send(58424)]);
+      const accepted = results.find((result) => result.status === "fulfilled");
+      const conflict = results.find((result) => result.status === "rejected");
+      assert.ok(accepted?.value);
+      assert.equal(conflict?.reason.reason, "checklist_collection_action_conflict");
+      assert.equal((await ctx.repo.getRun(seed.tenantId, run.id))?.run.collectionOdometerKm, accepted.value.run.collectionOdometerKm);
+      await write(run.id, { collectionOdometerKm: 58421 });
       await ctx.repo.completeRun(seed.tenantId, run.id, seed.userId, "completed", { meterCompletion: false });
       await assert.rejects(() => write(run.id, { collectionOdometerKm: 58422 }), { statusCode: 409 });
       const reopened = await ctx.repo.reopenRun({
@@ -613,6 +640,7 @@ async function teardown(
       await tx.checklistApplicabilityRule.deleteMany({ where: { tenant_id: tenantId } });
       await tx.checklistTemplate.deleteMany({ where: { tenant_id: tenantId } });
       await tx.auditLog.deleteMany({ where: { tenant_id: tenantId } });
+      await tx.mobileActionReceipt.deleteMany({ where: { tenant_id: tenantId } });
       await tx.user.deleteMany({ where: { tenant_id: tenantId } });
     });
     await ctx.client.tenant.deleteMany({ where: { id: tenantId } });

@@ -2,9 +2,54 @@ import assert from "node:assert/strict";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import { randomUUID } from "node:crypto";
 
 import type { Tenant, User } from "../src/modules/core-saas/types/core-saas.types.js";
 import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
+
+for (const first of ["app", "web"] as const) {
+  test(`J1-3: ${first} salva primeiro e o outro canal envia uma versão antiga`, async () => {
+    await withChecklistApi(async ({ baseUrl, seed }) => {
+      const headers = authHeaders(seed.tenantA, seed.adminA);
+      const model = await createFieldChecklist(baseUrl, seed.tenantA, seed.adminA);
+      const started = await requestJson(baseUrl, "/api/v1/mobile/checklist-runs", {
+        method: "POST", headers, body: { checklistId: model.id },
+      });
+      assert.equal(started.status, 201, JSON.stringify(started.body));
+      const runId = started.body.data.id;
+      const { signAccessToken } = await import("../src/modules/auth/index.js");
+      const token = await signAccessToken({
+        user_id: seed.adminA.id, tenant_id: seed.tenantA.id, email: seed.adminA.email, roles: ["tenant_admin"],
+      });
+      const path = `/api/v1/mobile/checklist-runs/${runId}`;
+      const web = (value: string) => requestJson(baseUrl, path, {
+        headers, method: "PATCH",
+        body: { answers: [{ componentId: model.observationId, value, expectedVersion: null }] },
+      });
+      const app = (value: string) => requestJson(baseUrl, "/api/v1/mobile/sync/checklist-actions", {
+        headers: { authorization: `Bearer ${token}` }, method: "POST", body: {
+          client_batch_id: randomUUID(), actions: [{
+            client_action_id: randomUUID(), type: "checklist.item_answer", local_created_at: new Date().toISOString(),
+            payload: { run_id: runId, component_id: model.observationId, value, expected_version: null },
+          }],
+        },
+      });
+      const saved = first === "app" ? await app("Primeira resposta") : await web("Primeira resposta");
+      assert.equal(saved.status, 200, JSON.stringify(saved.body));
+      if (first === "app") assert.equal(saved.body.data.summary.accepted, 1, JSON.stringify(saved.body));
+      const stale = first === "app" ? await web("Resposta atrasada") : await app("Resposta atrasada");
+      if (first === "app") {
+        assert.equal(stale.status, 409, JSON.stringify(stale.body));
+        assert.equal(stale.body.error.current.value, "Primeira resposta");
+      } else {
+        assert.equal(stale.status, 200, JSON.stringify(stale.body));
+        assert.equal(stale.body.data.summary.conflicts, 1, JSON.stringify(stale.body));
+      }
+      const current = await requestJson(baseUrl, `${path}/comparison`, { headers });
+      assert.equal(current.body.data.answers[0].value, "Primeira resposta");
+    });
+  });
+}
 
 test("checklist routes cover tenant templates, runs, divergence and acknowledgement", async () => {
   await withChecklistApi(async ({ baseUrl, seed }) => {
@@ -1088,6 +1133,7 @@ async function withChecklistApi(callback: (context: ChecklistApiContext) => Prom
 function seedCoreSaas(service: CoreSaasRegistry): SeedData {
   const tenantA = service.createTenant({
     name: "Tenant Checklist A",
+    modules: ["tenant_checklist"],
   });
   const tenantB = service.createTenant({
     name: "Tenant Checklist B",

@@ -1,4 +1,5 @@
-import { isSupplementalInstrument } from "../checklists/collection-instruments.js";
+import { createHash } from "node:crypto";
+import { isCollectionInspection } from "../checklists/collection-instruments.js";
 import type { AuthenticatedActor } from "../core-saas/types/core-saas.types.js";
 import { publicErrorMessage } from "../../infra/logging/public-error.js";
 import {
@@ -7,6 +8,7 @@ import {
   toChecklistRunDto,
 } from "../checklists/checklist.dto.js";
 import {
+  ChecklistAnswerConflictError,
   ChecklistError,
   type ChecklistRunAnswer,
 } from "../checklists/checklist.types.js";
@@ -211,6 +213,8 @@ const TERMINAL_CONFLICT_NEXT_ACTIONS: Readonly<Record<string, string>> = {
   checklist_run_locked: "stop_retrying_and_request_run_reopen",
   // Vistoria cancelada não se reabre (não é prova de nada): o caminho é abrir outra pela ordem de serviço.
   checklist_run_cancelled: "stop_retrying_and_start_new_run",
+  checklist_answer_conflict: "review_checklist_answer_conflict",
+  checklist_collection_action_conflict: "drop_duplicate_or_create_new_client_action_id",
   // B-LEG-M02-03a — outra ação (ou outro aparelho) já abriu a vistoria desta custódia e fase: NÃO é sucesso
   // falso nem reabertura. O `server_id` do conflito aponta a run que existe e o app a ADOTA (remapeamento
   // local→servidor) para seguir respondendo nela; repetir a criação devolve o mesmo conflito para sempre.
@@ -565,13 +569,8 @@ async function handleAnswer(
   const runId = await resolveRunId(service, actor, action);
   const details = await service.getRunForReplay(actor, runId);
   const componentId = parseRequiredString(readComponentId(action), "component_id");
-  if (canonicalType === "checklist.item_answer" && isSupplementalInstrument(componentId)) {
-    const answer = buildAnswerPayload(action, componentId);
-    const result = await service.updateRun(actor, runId, { answers: [answer] }, action.client_action_id);
-    return result.replayed ? alreadyAppliedResult(action, result) : acceptedResult(action, result);
-  }
-
-  const duplicate = details.answers.find(
+  const collection = isCollectionInspection(details.run);
+  const duplicate = !collection && details.answers.find(
     (answer) =>
       answer.componentId === componentId &&
       readSyncClientActionId(answer.metadata) === action.client_action_id,
@@ -589,9 +588,22 @@ async function handleAnswer(
   const answer = canonicalType === "checklist.item_answer"
     ? buildAnswerPayload(action, componentId)
     : buildNotePayload(action, componentId, existingAnswer);
-  const updated = await service.updateRun(actor, runId, { answers: [answer] });
+  const expectedVersion = action.payload.expected_version;
+  if (expectedVersion !== undefined && expectedVersion !== null &&
+      (typeof expectedVersion !== "string" || !Number.isFinite(Date.parse(expectedVersion)))) {
+    throw routeError(400, "MOBILE_SYNC_INVALID_PAYLOAD", "invalid_payload", "Invalid expected_version.");
+  }
+  const updated = await service.updateRun(actor, runId, {
+    answerChannel: "sync",
+    answers: [{ ...answer, expectedVersion }],
+  }, collection ? {
+    actionId: action.client_action_id,
+    fingerprint: createHash("sha256").update(fingerprintAction(action)).digest("hex"),
+    capturedAt: action.local_created_at,
+    preserveAnswerValue: canonicalType === "checklist.item_note",
+  } : undefined);
 
-  return acceptedResult(action, updated);
+  return updated.replayed ? alreadyAppliedResult(action, updated) : acceptedResult(action, updated);
 }
 
 async function handleMarkerCreate(
@@ -961,6 +973,13 @@ function actionErrorResult(
         conflict_type: error.reason,
         server_id: readRunId(action),
         local: sanitizeActionForConflict(action),
+        ...(error instanceof ChecklistAnswerConflictError && error.current ? {
+          remote: {
+            component_id: error.componentId,
+            version: error.current.version,
+            ...(error.current.value === null ? { value: null } : describeRejectedValue(error.current.value)),
+          },
+        } : {}),
         next_action: terminalNextAction ?? RETRIABLE_CONFLICT_NEXT_ACTION,
         retriable: terminalNextAction === undefined,
         ...(terminalNextAction ? { rejected_content: describeRejectedContent(action) } : {}),
@@ -1199,7 +1218,7 @@ function sanitizeActionForConflict(action: MobileChecklistAction): RawRecord {
   const { value, ...rest } = action.payload;
   return {
     type: action.type,
-    payload: { ...normalizePayload(rest), ...describeRejectedValue(value) },
+    payload: { ...normalizePayload(rest), ...(value === null ? { value: null } : describeRejectedValue(value)) },
     local_created_at: action.local_created_at,
   };
 }

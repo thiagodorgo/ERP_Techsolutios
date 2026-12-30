@@ -3,10 +3,15 @@ import { ChecklistError, type ChecklistRun, type ChecklistRunAnswer, type Checkl
 export const COLLECTION_ODOMETER = "collection-odometer";
 export const COLLECTION_FUEL = "collection-fuel-level";
 export type CollectionFuelLevel = "empty" | "quarter" | "half" | "three_quarters" | "full";
+export type CollectionInstrumentUpdate = Partial<Pick<ChecklistRun,
+  "collectionOdometerKm" | "collectionFuelLevel" | "collectionOdometerActionId" |
+  "collectionFuelActionId" | "collectionOdometerState" | "collectionFuelState"
+>>;
 type Instrument = typeof COLLECTION_ODOMETER | typeof COLLECTION_FUEL;
 
 export function isCollectionInspection(run: { readonly role?: string | null; readonly executionTemplateType?: string | null }): boolean {
-  return run.role == null ? run.executionTemplateType === "towing_collection" : run.role === "collection";
+  if (run.role == null || run.role === "generic") return run.executionTemplateType === "towing_collection";
+  return run.role === "collection";
 }
 
 export function collectionInstrument(component: Pick<ChecklistTemplateComponent, "componentKey" | "label" | "type">): Instrument | undefined {
@@ -42,7 +47,11 @@ export function isSupplementalInstrument(id: string): id is Instrument {
   return id === COLLECTION_ODOMETER || id === COLLECTION_FUEL;
 }
 
-export function parseSupplementalInstrument(id: Instrument, value: unknown, actionId?: string) {
+export function parseSupplementalInstrument(
+  id: Instrument,
+  value: unknown,
+  actionId?: string,
+): CollectionInstrumentUpdate {
   if (id === COLLECTION_ODOMETER) {
     const km = validOdometer(value);
     if (value !== null && km === null) throw invalidInstrument();
@@ -51,6 +60,26 @@ export function parseSupplementalInstrument(id: Instrument, value: unknown, acti
   const level = validFuelLevel(value);
   if (value !== null && level === null) throw invalidInstrument();
   return { collectionFuelLevel: level, collectionFuelActionId: actionId };
+}
+
+export function supplementalCollectionAnswers(run: ChecklistRun): ChecklistRunAnswer[] {
+  const readings = [
+    [COLLECTION_ODOMETER, run.collectionOdometerKm, run.collectionOdometerActionId, run.collectionOdometerState],
+    [COLLECTION_FUEL, run.collectionFuelLevel, run.collectionFuelActionId, run.collectionFuelState],
+  ] as const;
+  return readings.flatMap(([componentId, value, actionId, state]) => {
+    if (value == null && !actionId && !state) return [];
+    return [{
+      id: run.id + "/" + componentId,
+      tenantId: run.tenantId,
+      runId: run.id,
+      componentId,
+      value: value ?? null,
+      metadata: state?.capturedAt ? { collection_captured_at: state.capturedAt } : {},
+      createdAt: run.createdAt,
+      updatedAt: state ? new Date(state.version) : run.updatedAt,
+    }];
+  });
 }
 
 function invalidInstrument() {

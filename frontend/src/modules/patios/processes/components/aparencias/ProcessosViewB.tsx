@@ -6,13 +6,12 @@ import type { ColumnBarTone } from "../../../../../components/charts";
 import { KpiStatCard, kpiRowClass, PageHeader } from "../../../../../components/patterns";
 import { SingleDesignNotice } from "../../../../appearance";
 import { usePatiosDashboardSummary } from "../../../dashboard/usePatiosDashboardSummary";
-import { ageBandFilters, lastSevenDaysFilters, NO_SERVER_DATA, PROCESS_INDICATOR_LABELS, RESTRICTION_TYPE_OPTIONS, YARD_AGE_BANDS } from "../../processes.list";
+import { ageBandFilters, lastSevenDaysFilters, PROCESS_INDICATOR_LABELS, RESTRICTION_TYPE_OPTIONS, YARD_AGE_BANDS } from "../../processes.list";
 import type { ProcessesFilters } from "../../processes.types";
 import { useProcessCounts } from "../../useProcesses";
 import {
   formatCount,
   IndicatorCard,
-  indicatorColumns,
   LIST_INDICATORS,
   listIndicatorCounts,
   PROCESSOS_SUBTITLE,
@@ -24,8 +23,10 @@ import {
 
 // B-LEG-M01-04 (fatia 04b) / B-CONFIGURACOES-USUARIO (F7) — Processos, desenho único: lista com painel analítico.
 // Cada barra é o `pagination.total` de UMA consulta (sem soma nem total tirado das barras); tendência não tem endpoint e
-// mostra "Sem dado do servidor". Da antiga C vieram "Elegíveis a leilão", a ocupação por pátio e a etapa no detalhe
+// mostra "Sem dados neste período". Da antiga C vieram "Elegíveis a leilão", a ocupação por pátio e a etapa no detalhe
 // (a liberação em andamento é uma opção do filtro "Situação").
+
+const NO_PERIOD_DATA = "Sem dados neste período";
 
 const BAND_TONES: readonly ColumnBarTone[] = ["age-recent", "age-week", "age-old", "age-critical", "age-critical"];
 const TYPE_COLORS: Readonly<Record<string, string>> = {
@@ -64,33 +65,35 @@ export function ProcessosViewB(props: ProcessosViewProps) {
   const dashboard = usePatiosDashboardSummary();
   const occupancy = dashboard.summary?.occupancy ?? [];
 
+  const indicator = (item: (typeof LIST_INDICATORS)[number]) => (
+    <IndicatorCard
+      key={item.key}
+      focusKey={item.key}
+      label={PROCESS_INDICATOR_LABELS[item.key]}
+      hint={item.hint}
+      icon={item.icon}
+      tone={item.tone}
+      tag={item.tag}
+      value={counts[item.key]}
+      filters={specs[item.key]}
+      focus={focus}
+      onFocus={onFocus}
+    />
+  );
+
   return (
     <div data-aparencia="B">
       <PageHeader kicker="PÁTIOS" title={PROCESSOS_TITLE} subtitle={PROCESSOS_SUBTITLE} actions={headerActions} />
       <SingleDesignNotice screenKey="processos" />
       <ProcessosBanners {...props} />
-      <div className={kpiRowClass(indicatorColumns(6, props))} aria-live="polite">
+      {props.notices}
+      {props.filters}
+      <div className={kpiRowClass(4)} aria-live="polite">
         {props.leadIndicator}
-        {LIST_INDICATORS.map((indicator) => (
-          <IndicatorCard
-            key={indicator.key}
-            focusKey={indicator.key}
-            label={PROCESS_INDICATOR_LABELS[indicator.key]}
-            hint={indicator.hint}
-            icon={indicator.icon}
-            tone={indicator.tone}
-            tag={indicator.tag}
-            value={counts[indicator.key]}
-            filters={specs[indicator.key]}
-            focus={focus}
-            onFocus={onFocus}
-          />
-        ))}
-        <IndicatorCard focusKey="auction" label={PROCESS_INDICATOR_LABELS.auction} hint="prazo de leilão alcançado" icon={Landmark} tone="violet" value={counts.auction} filters={specs.auction} focus={focus} onFocus={onFocus} />
-        {props.extraIndicator}
+        {LIST_INDICATORS.filter((item) => item.key !== "judicial" && item.key !== "over30").map(indicator)}
       </div>
       <p style={{ margin: "-4px 0 12px", fontSize: 12, color: "var(--text-secondary)" }}>
-        Tendência em relação ao período anterior: <strong>{NO_SERVER_DATA}</strong>
+        Tendência em relação ao período anterior: <strong>{NO_PERIOD_DATA}</strong>
       </p>
 
       <div className="graficos-tres">
@@ -123,7 +126,7 @@ export function ProcessosViewB(props: ProcessosViewProps) {
           {dashboard.denied ? (
             <p style={noDataStyle}>Acesso não permitido.</p>
           ) : occupancy.length === 0 ? (
-            <p style={noDataStyle}>{dashboard.loading || !dashboard.loaded ? "Carregando…" : NO_SERVER_DATA}</p>
+            <p style={noDataStyle}>{dashboard.loading || !dashboard.loaded ? "Carregando…" : NO_PERIOD_DATA}</p>
           ) : (
             <ProportionBars
               ariaLabel="Ocupação de cada pátio — filtrar a lista pelo pátio"
@@ -141,18 +144,6 @@ export function ProcessosViewB(props: ProcessosViewProps) {
               }))}
             />
           )}
-          <div style={{ marginTop: 12 }}>
-            <KpiStatCard
-              icon={LogIn}
-              iconColor="var(--color-status-info)"
-              iconBg="color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))"
-              value={formatCount(counts.last7)}
-              label="Entradas nos últimos 7 dias"
-              hint="pela data de entrada"
-              onClick={() => onFocus({ key: "last7", label: "Entradas nos últimos 7 dias", filters: specs.last7 })}
-              pressed={focus?.key === "last7"}
-            />
-          </div>
         </section>
 
         <section style={cardStyle} aria-label="Restrições ativas por tipo" data-grafico="restricao-por-tipo">
@@ -185,6 +176,23 @@ export function ProcessosViewB(props: ProcessosViewProps) {
           )
         }
       />
+
+      <div className={kpiRowClass(5)} aria-live="polite">
+        {LIST_INDICATORS.filter((item) => item.key === "judicial" || item.key === "over30").map(indicator)}
+        <IndicatorCard focusKey="auction" label={PROCESS_INDICATOR_LABELS.auction} hint="prazo de leilão alcançado" icon={Landmark} tone="violet" value={counts.auction} filters={specs.auction} focus={focus} onFocus={onFocus} />
+        {props.extraIndicator}
+        <KpiStatCard
+          icon={LogIn}
+          iconColor="var(--color-status-info)"
+          iconBg="color-mix(in srgb, var(--color-status-info) 12%, var(--surface-panel))"
+          value={formatCount(counts.last7)}
+          label="Entradas nos últimos 7 dias"
+          hint="pela data de entrada"
+          onClick={() => onFocus({ key: "last7", label: "Entradas nos últimos 7 dias", filters: specs.last7 })}
+          pressed={focus?.key === "last7"}
+        />
+      </div>
+      {props.supplemental}
     </div>
   );
 }

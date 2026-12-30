@@ -287,6 +287,7 @@ export function RecepcaoPanel({
   reading,
   canInspect,
   canTransition,
+  canReceive,
   canRegisterPending = false,
   onOpen,
 }: {
@@ -296,6 +297,7 @@ export function RecepcaoPanel({
   readonly reading: InspectionReading;
   readonly canInspect: boolean;
   readonly canTransition: boolean;
+  readonly canReceive: boolean;
   /** FP-7: resposta do servidor para quem está lendo. */
   readonly canRegisterPending?: boolean;
   readonly onOpen: (target: ReceptionTarget) => void;
@@ -312,8 +314,8 @@ export function RecepcaoPanel({
   const current = reading.view;
   const documents = (
     <>
-      <EntryDocuments key={processId} processId={processId} context={context} canConfirm={canTransition} />
-      {canTransition && canRegisterPending ? <RegistrarPendencia key={`pendencia-${processId}`} processId={processId} context={context} /> : null}
+      <EntryDocuments key={processId} processId={processId} context={context} canConfirm={canReceive} />
+      {canReceive && canRegisterPending ? <RegistrarPendencia key={`pendencia-${processId}`} processId={processId} context={context} /> : null}
     </>
   );
   if (reading.state !== "read") {
@@ -328,11 +330,13 @@ export function RecepcaoPanel({
   const values = current ? receptionValuesOf(current.inspection) : emptyReceptionValues();
   const missingFields = RECEPTION_STATE_FIELDS.filter((field) => !values[field.key].trim());
   const photos = current ? buildRequiredEntryProgress(current) : null;
+  const noRequiredPhotos = current?.requiredSets.length === 0;
   const photosDone = photos !== null && photos.done === photos.required;
   const completed = Boolean(current?.inspection.completedAt);
   const ready = completed && (current?.complete ?? false);
   const open = (target: ReceptionTarget) => (canInspect ? () => onOpen(target) : undefined);
-  const situation = ready ? "Vistoria concluída" : completed ? "Falta foto" : current ? "Vistoria em andamento" : "Vistoria não iniciada";
+  const situation = ready ? "Vistoria concluída" : completed ? (noRequiredPhotos ? "Dados pendentes" : "Falta foto") : current ? "Vistoria em andamento" : "Vistoria não iniciada";
+  const requiredWork = noRequiredPhotos ? "os dados" : "os dados e as fotos";
 
   return (
     <Card title="Recepção do veículo" action={<Chip tone={ready ? "success" : "warning"}>{situation}</Chip>}>
@@ -350,10 +354,10 @@ export function RecepcaoPanel({
         <KpiStatCard
           icon={Camera}
           {...ICON}
-          value={photos ? `${photos.done} de ${photos.required}` : "—"}
-          label="Fotos obrigatórias"
-          hint={photos ? (photosDone ? "Todas enviadas" : `Próxima: ${photos.missingLabels[0] ?? "foto obrigatória"}`) : "Aparecem ao começar a vistoria"}
-          tag={photosDone ? TAG_DONE : TAG_MISSING}
+          value={photos && !noRequiredPhotos ? `${photos.done} de ${photos.required}` : "—"}
+          label={noRequiredPhotos ? "Nenhuma foto obrigatória" : "Fotos obrigatórias"}
+          hint={noRequiredPhotos ? undefined : photos ? (photosDone ? "Todas enviadas" : `Próxima: ${photos.missingLabels[0] ?? "foto obrigatória"}`) : "Aparecem ao começar a vistoria"}
+          tag={noRequiredPhotos ? undefined : photosDone ? TAG_DONE : TAG_MISSING}
           onClick={open("fotos")}
           ariaLabel="Abrir as fotos obrigatórias na vistoria"
         />
@@ -373,14 +377,16 @@ export function RecepcaoPanel({
           {ready
             ? "A vistoria está pronta. Falta ativar a custódia do veículo."
             : completed
-              ? "Uma foto obrigatória está faltando: envie outra no lugar dela para liberar a custódia."
+              ? (noRequiredPhotos
+                  ? "Confira os dados da vistoria antes de ativar a custódia."
+                  : "Uma foto obrigatória está faltando: envie outra no lugar dela para liberar a custódia.")
               : canInspect
-                ? "Complete os dados e as fotos para liberar a custódia do veículo."
-                : "Seu perfil só consulta a vistoria. Quem faz a vistoria no pátio completa os dados e as fotos."}
+                ? `Complete ${requiredWork} para liberar a custódia do veículo.`
+                : `Seu perfil só consulta a vistoria. Quem faz a vistoria no pátio completa ${requiredWork}.`}
         </p>
         {canInspect ? (
           <Button type="button" onClick={() => onOpen(completed ? "conclusao" : "dados")}>
-            {ready && canTransition ? "Ativar custódia" : completed ? "Ver vistoria" : current ? "Continuar vistoria" : "Preencher vistoria"}
+            {ready && canTransition && canReceive ? "Ativar custódia" : completed ? "Ver vistoria" : current ? "Continuar vistoria" : "Preencher vistoria"}
           </Button>
         ) : null}
       </div>
@@ -879,21 +885,25 @@ function ReceptionWindow({
           <section className="recepcao__fotos" aria-label="Fotos obrigatórias">
             <header>
               <h3>Fotos obrigatórias</h3>
-              <Chip tone={donePhotos === rows.length ? "success" : "danger"}>{`${donePhotos} de ${rows.length}`}</Chip>
+              {view.requiredSets.length > 0 ? (
+                <Chip tone={donePhotos === view.requiredSets.length ? "success" : "danger"}>{`${donePhotos} de ${view.requiredSets.length}`}</Chip>
+              ) : null}
             </header>
-            <ul>
-              {rows.map((row) => (
-                <ReceptionPhotoRow
-                  key={row.position.code}
-                  position={row.position}
-                  done={row.photos.length > 0}
-                  state={photos[row.position.code]}
-                  canSend={canSendPhotos}
-                  onChoose={(file) => choosePhoto(row.position.code, file)}
-                  onRetry={(state) => void sendPhoto(row.position.code, state.file, state.actionId)}
-                />
-              ))}
-            </ul>
+            {view.requiredSets.length === 0 ? <p>Nenhuma foto obrigatória</p> : (
+              <ul>
+                {rows.map((row) => (
+                  <ReceptionPhotoRow
+                    key={row.position.code}
+                    position={row.position}
+                    done={row.photos.length > 0}
+                    state={photos[row.position.code]}
+                    canSend={canSendPhotos}
+                    onChoose={(file) => choosePhoto(row.position.code, file)}
+                    onRetry={(state) => void sendPhoto(row.position.code, state.file, state.actionId)}
+                  />
+                ))}
+              </ul>
+            )}
           </section>
         </div>
 

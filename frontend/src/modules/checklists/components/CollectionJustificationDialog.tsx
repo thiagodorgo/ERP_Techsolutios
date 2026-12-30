@@ -30,7 +30,7 @@ export function CollectionJustificationDialog({
 
   return (
     <Modal title="Vistoria pela web: por que não foi feita no local?" open={open} onClose={onCancel} size="lg">
-      <form
+      <form className="ckl-collection-justification"
         onSubmit={(event) => {
           event.preventDefault();
           const problem = justificationError(reason);
@@ -38,7 +38,7 @@ export function CollectionJustificationDialog({
           if (!problem) onSubmit(reason.trim());
         }}
       >
-        <p className="ckl-muted">
+        <p className="ckl-muted" style={{ marginBottom: "var(--space-16)" }}>
           A coleta e a entrega são feitas no aplicativo, pelo guincheiro. A justificativa é obrigatória, fica gravada na vistoria e não pode ser alterada depois.
         </p>
         <CorrectionReasonField
@@ -54,14 +54,14 @@ export function CollectionJustificationDialog({
           placeholder="Ex.: o aparelho do guincheiro ficou sem bateria no local."
         />
         {invalid || error ? <Alert title="Atenção" tone="danger">{invalid ?? error}</Alert> : null}
-        <div className="pat-ab-detail-actions">
-          <Button type="submit" disabled={saving}>
-            {saving ? "Registrando..." : "Registrar e preencher"}
-          </Button>
+        <footer className="pat-ab-detail-actions" style={{ justifyContent: "flex-end", marginTop: "var(--space-16)" }}>
           <Button type="button" variant="secondary" onClick={onCancel} disabled={saving}>
             Voltar
           </Button>
-        </div>
+          <Button type="submit" disabled={saving}>
+            {saving ? "Registrando..." : "Registrar e preencher"}
+          </Button>
+        </footer>
       </form>
     </Modal>
   );

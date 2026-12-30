@@ -248,7 +248,7 @@ export async function acknowledgeMockChecklistRun(
 export async function recordMockCollectionJustification(runId: string, reason: string): Promise<ChecklistRun> {
   await wait();
   const details = findRun(runId);
-  details.run.collectionJustification = { reason, justifiedBy: null, justifiedAt: new Date().toISOString() };
+  details.run.collectionJustification = { reason, justifiedByName: null, justifiedAt: new Date().toISOString() };
   return details.run;
 }
 
