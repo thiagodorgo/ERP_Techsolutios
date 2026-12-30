@@ -816,3 +816,136 @@ test("G1 db · devolução sem resposta na oitava tentativa mantém a fila recup
   assert.deepEqual(await snapshot(), ["SENT", 8, "REFUNDED", ["9.00"]]);
   assert.equal(sends, 1);
 });
+
+for (const action of ["release", "refund"] as const) test(`DIN-01 db · ${action}`, async () => {
+  const org = await seedOrganization();
+  const yardId = await org.yard("Pátio Norte");
+  const ruled = await seedReleaseRule(org, yardId, [0, 1]);
+  const splitRef = "retencao-fixture";
+  const chargeRef = `ch_${randomUUID()}`;
+  const payment = await seedLedgerCharge(admin, role.client, org, yardId, "CNL9A16", start, businessAt, {
+    ...ruled, providerSplitRef: splitRef,
+  });
+  await payment.settle(businessAt.toISOString());
+  const account = await admin.financialAccount.create({ data: {
+    tenant_id: org.tenantId, name: "Conta de retenção", kind: "bank", currency: "BRL",
+    opening_balance: "250.00", created_by: org.actorId, updated_by: org.actorId,
+  } });
+  await admin.financialAccountYard.create({ data: { tenant_id: org.tenantId, account_id: account.id, yard_id: yardId } });
+  await admin.payoutRecipient.update({
+    where: { id: ruled.partners[2]!, tenant_id: org.tenantId },
+    data: { status: "ACTIVE", payment_account_ref: "fixture-2", account_confirmed_at: start },
+  });
+  const cents = 1_860;
+  const { refund, original, hold } = await withTenantRls(role.client, org.tenantId, async (tx) => {
+    await tx.impoundPaymentReceipt.create({ data: {
+      tenant_id: org.tenantId, intent_id: payment.intentId, provider: "asaas", external_charge_id: chargeRef,
+      provider_payment_intent_id: `pi_${chargeRef}`, gross_cents: 10_000n, service_cents: 10_000n,
+      applied_service_cents: 10_000n, provider_paid_at: businessAt,
+    } });
+    const hold = await tx.payoutHold.findFirstOrThrow({ where: {
+      tenant_id: org.tenantId, charge_id: payment.chargeId, due_recipient_id: ruled.partners[2]!,
+    } });
+    const original = await createFinancialUowContextForTx(tx, org.tenantId).entries.create({
+      tenantId: org.tenantId, accountId: account.id, yardId, direction: "out", amount: 18.6, currency: "BRL",
+      paymentMethod: "transfer", occurredAt: businessAt, competencia: "2026-06",
+      createdBy: org.actorId, updatedBy: org.actorId, description: "Saída vinculada à devolução",
+    });
+    const prior = await releasePayoutHoldTx(tx, {
+      tenantId: org.tenantId, holdId: hold.id, target: "asaas",
+      idempotencyKey: "din-original", reason: "Conta confirmada", occurredAt: start,
+    });
+    assert.equal(prior.status, "REQUESTED");
+    const refund = await createPayoutRefundTx(tx, {
+      tenantId: org.tenantId, chargeId: hold.charge_id, intentId: hold.intent_id, processId: hold.process_id,
+      refundRef: "g1-resposta-perdida", reason: "Estorno parcial", target: "asaas", occurredAt: businessAt,
+      parts: [{ kind: "hold", holdId: hold.id, cents: BigInt(cents) }],
+    });
+    return { refund, original, hold };
+  });
+  assert.equal(refund.status, "CREATED");
+  if (refund.status !== "CREATED") throw new Error("Esperava a saída pendente.");
+
+  let now = businessAt;
+  let complete = false;
+  let sends = 0;
+  const createDispatcher = () => createPrismaPayoutOutboxDispatcher(role.client, {
+    enabled: true, targets: ["asaas"], clock: () => now,
+    async resolveRefundCounters(_tx, scope) {
+      assert.deepEqual(scope, { tenantId: org.tenantId, refundId: refund.refundId });
+      return [{ userId: org.actorId, entryId: original.id, accountId: account.id, amountCents: cents, currency: "BRL" }];
+    },
+    resolvePort: () => ({
+      async getRefundStatus(id, key) {
+        assert.deepEqual([id, key], [chargeRef, `payout-refund:${refund.refundId}`]);
+        return [{
+          role: "MANAGER", recipientRef: org.organizationAccountRef, amountCents: cents, holdReductionCents: cents,
+          status: complete ? "FAILED" : "PENDING", recoveredCents: 0,
+        }];
+      },
+      async getSplitStatus(id) {
+        return { chargeId: id, status: "paid", parts: [{
+          role: "MANAGER", recipientRef: org.organizationAccountRef, allocationRef: "hold",
+          amountCents: 1_860, creditedCents: 1_860, status: "CREDITED", providerRef: splitRef,
+        }] };
+      },
+      async refundSplit(input) {
+        assert.deepEqual(input, {
+          tenantId: org.tenantId, chargeId: chargeRef, refundCents: cents, idempotencyKey: `payout-refund:${refund.refundId}`,
+        });
+        sends++;
+        throw new Error("Resposta perdida depois da devolução");
+      },
+      async transferBetweenRecipients() { throw new Error("Transferência inesperada"); },
+    }),
+  });
+  const snapshot = () => withTenantRls(role.client, org.tenantId, async (tx) => {
+    const event = await tx.payoutOutboxEvent.findUniqueOrThrow({ where: { id: refund.outboxEventId, tenant_id: org.tenantId } });
+    const head = await tx.payoutRefund.findUniqueOrThrow({ where: { id: refund.refundId, tenant_id: org.tenantId } });
+    const entries = await tx.financialEntry.findMany({
+      where: { tenant_id: org.tenantId, reversal_of: original.id, deleted_at: null }, select: { amount: true },
+    });
+    return [event.status, event.attempts, head.status, entries.map(({ amount }) => amount.toFixed(2))];
+  });
+
+  const dispatcher = createDispatcher();
+  const balance = () => withTenantRls(role.client, org.tenantId, async (tx) => {
+    const h = await tx.payoutHold.findFirstOrThrow({ where: { id: hold.id, tenant_id: org.tenantId } });
+    return [h.status, h.remaining_amount.toFixed(2)];
+  });
+  const advance = () => { now = new Date(now.getTime() + 60 * 60_000); };
+  assert.equal(await dispatcher.dispatchOne(org.tenantId), "PENDING");
+  assert.deepEqual(await balance(), ["CANCELLED", "0.00"]);
+  await assert.rejects(withTenantRls(role.client, org.tenantId, (tx) => tx.$executeRaw`
+    UPDATE payout_holds SET status = 'DUE', remaining_amount = 18.60
+    WHERE tenant_id = ${org.tenantId}::uuid AND id = ${hold.id}::uuid
+  `), /payout_hold_lifecycle_invalid/);
+  complete = true;
+  advance();
+  assert.equal(await dispatcher.dispatchOne(org.tenantId), "PENDING");
+  assert.deepEqual(await balance(), ["CANCELLED", "0.00"]);
+  advance();
+  const outcomes = await Promise.all([dispatcher.dispatchOne(org.tenantId), createDispatcher().dispatchOne(org.tenantId)]);
+  assert.deepEqual(outcomes.sort(), ["EMPTY", "FAILED"]);
+  assert.deepEqual(await snapshot(), ["FAILED", 3, "FAILED", []]);
+  assert.deepEqual(await balance(), ["DUE", "18.60"]);
+  assert.equal(sends, 0);
+  await withTenantRls(role.client, org.tenantId, async (tx) => {
+    const old = await tx.payoutHoldRelease.findFirstOrThrow({ where: { tenant_id: org.tenantId, hold_id: hold.id } });
+    assert.ok(old.cancelled_at);
+    if (action === "release") {
+      const next = await releasePayoutHoldTx(tx, {
+        tenantId: org.tenantId, holdId: hold.id, target: "asaas",
+        idempotencyKey: "din-next", reason: "Conta confirmada", occurredAt: now,
+      });
+      assert.equal(next.status, "REQUESTED");
+    } else {
+      const next = await createPayoutRefundTx(tx, {
+        tenantId: org.tenantId, chargeId: hold.charge_id, intentId: hold.intent_id, processId: hold.process_id,
+        refundRef: "din-next", reason: "Novo estorno", target: "asaas", occurredAt: now,
+        parts: [{ kind: "hold", holdId: hold.id, cents: BigInt(cents) }],
+      });
+      assert.equal(next.status, "CREATED");
+    }
+  });
+});
