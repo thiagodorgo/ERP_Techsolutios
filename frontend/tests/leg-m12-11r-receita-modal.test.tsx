@@ -85,6 +85,12 @@ test("T-R25/T-R26 consulta com DV, compara valores e envia somente o campo escol
   assert.match(text(container), /Limite mensal.*próximo/i);
   assert.deepEqual(writes, []);
   await invoke(find((node) => node.getAttribute("aria-label") === "Aplicar nome fantasia"), "onChange", { target: { checked: true } });
+  const selectStreet = () => find((node) => node.getAttribute("aria-label") === "Aplicar logradouro");
+  const streetInput = () => find((node) => node.getAttribute("id") === "address-logradouro");
+  await invoke(selectStreet(), "onChange", { target: { checked: true } });
+  assert.equal(propsOf(streetInput()!).value, "Rua Dois");
+  await invoke(selectStreet(), "onChange", { target: { checked: false } });
+  assert.equal(propsOf(streetInput()!).value, "Rua Um");
   await invoke(find((node) => node.getAttribute("aria-label") === "Aplicar situação na Receita"), "onChange", { target: { checked: true } });
   await invoke(find((node) => node.localName === "form"), "onSubmit", { preventDefault() {} });
   assert.deepEqual(writes, [{ tradeName: "Fantasia consultado", receitaLookupId: lookupId }]);

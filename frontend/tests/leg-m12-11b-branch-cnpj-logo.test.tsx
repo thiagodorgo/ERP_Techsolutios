@@ -430,6 +430,29 @@ test("B-LEG-M12-11b: sem branches:read a página mostra 'Acesso não permitido' 
   }
 });
 
+test("T-R28: aviso de situação da Receita abre a filial e mostra a data guardada", async () => {
+  seed();
+  const state = freshState();
+  state.branches[1] = {
+    ...state.branches[1],
+    receitaStatus: "BAIXADA",
+    receitaStatusDate: new Date("2026-12-02T00:00:00Z"),
+    receitaCheckedAt: new Date("2026-12-03T15:00:00Z"),
+  };
+  installFetch(state);
+  const page = await mountPage();
+  try {
+    const warning = all(page.container, (el) => el.localName === "button" && text(el).includes("Baixada"))[0];
+    await press(warning, "aviso de situação na Receita");
+    assert.match(text(detailRows(page.container)[0]), /Baixada · consulta de 03\/12\/2026/);
+    await press(rowForKey(page.container, "fil-a"), "filial sem consulta");
+    assert.equal(detailRows(page.container).length, 1);
+    assert.match(text(detailRows(page.container)[0]), /Sem consulta à Receita/);
+  } finally {
+    await page.unmount();
+  }
+});
+
 test("P-RASCUNHO-NA-RECUSA: lê o detalhe atual e avisa o descarte na atualização que recusa a leitura", async () => {
   seed();
   const state = freshState();

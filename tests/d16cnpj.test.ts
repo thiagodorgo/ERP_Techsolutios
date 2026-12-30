@@ -6,6 +6,32 @@ test("T-R4 invalid DV and T-R7 missing configuration", async () => {
   assert.equal((await lookupReceita({tenantId:"test",userId:"test"}, "00000000000000")).status, 422);
   assert.equal((await lookupReceita({tenantId:"test",userId:"test"}, "11222333000181", {})).status, 503);
 });
+test("T-R7: sem cada configuração exigida o provedor dublado recebe zero chamadas", async () => {
+  const required = ["SERPRO_CNPJ_API_KEY", "SERPRO_CNPJ_BASE_URL"] as const;
+  const previous = required.map((name) => [name, process.env[name]] as const);
+  let calls = 0;
+  try {
+    for (const missing of required) {
+      process.env.SERPRO_CNPJ_API_KEY = "credencial-sintetica";
+      process.env.SERPRO_CNPJ_BASE_URL = "https://example.invalid";
+      delete process.env[missing];
+      const response = await lookupReceita({ tenantId: "test", userId: "test" }, "11222333000181", {
+        provider: async () => { calls += 1; return { status: 503 }; },
+      });
+      assert.deepEqual(response, {
+        status: 503,
+        body: { error: { code: "RECEITA_UNAVAILABLE", reason: "provider_not_configured" } },
+      });
+    }
+    assert.equal(calls, 0);
+  } finally {
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
 test("T-R9 projection and T-R10 threshold", () => {
   assert.deepEqual(project({
     legalName: "Empresa sintética",
