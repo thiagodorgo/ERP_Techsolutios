@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { CutoverIdentity } from "./cutover-origins.js";
 import { isCutoverIdentity, validateRollbackProof } from "./cutover-gates.js";
 
-export const CUTOVER_PACKAGE_VERSION = "cutover_package@2" as const;
+export const CUTOVER_PACKAGE_VERSION = "cutover_package@3" as const;
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const OPAQUE_REF = /^[a-zA-Z0-9_-]{1,80}$/;
@@ -20,11 +20,15 @@ export type CutoverPackageBlocker =
   | "final_manifest_invalid"
   | "window_invalid"
   | "production_authorization_forbidden"
-  // O pacote selado em tempo de PR prova a maquinaria (validação de provas e
-  // integridade), nunca a execução operacional. As duas execuções integrais, o
-  // restore medido e o dry-run final sobre o lote acontecem fora de PR; enquanto
-  // não existirem, o artefato público fica bloqueado com este código.
+  // Sem as medições dos dois ensaios integrais, do restore e do ensaio seco final o
+  // pacote nunca fica pronto; `missing_evidence` nomeia as que faltam.
   | "operational_rehearsal_pending";
+
+const operationalEvidenceNames = [
+  "technical_rehearsal", "acceptance_rehearsal", "measured_restore", "final_dry_run",
+] as const;
+export type OperationalEvidenceName = (typeof operationalEvidenceNames)[number];
+type OperationalDigests = Record<OperationalEvidenceName, string>;
 
 type PackageScope = CutoverIdentity & { readonly organization_ref: string };
 
@@ -50,7 +54,7 @@ type ProofName = keyof typeof proofBlockers;
 type ProofPayload = Record<string, unknown>;
 
 export type CutoverPackageInput = Readonly<
-  { identity: unknown } & Partial<Record<ProofName, unknown>>
+  { identity: unknown; operational_evidence?: unknown } & Partial<Record<ProofName, unknown>>
 >;
 
 export type CutoverPackage = Readonly<{
@@ -58,6 +62,7 @@ export type CutoverPackage = Readonly<{
   sealed: true;
   status: "ready" | "blocked";
   blocker_codes: readonly CutoverPackageBlocker[];
+  missing_evidence: readonly OperationalEvidenceName[];
   identity: Readonly<CutoverIdentity> | null;
   scope_sha256: string;
   acceptance_rehearsal_sha256: string;
@@ -69,6 +74,9 @@ export type CutoverPackage = Readonly<{
   approvals_sha256: string;
   final_manifest_sha256: string;
   window_ms: number;
+  /** Compromisso com as provas; o ensaio seco final tem de citar exatamente este valor. */
+  content_sha256: string;
+  operational_evidence: Readonly<OperationalDigests>;
   integrity_sha256: string;
 }>;
 
@@ -122,8 +130,14 @@ function matchesScope(proof: ProofPayload, scope: PackageScope): boolean {
   return scopeKeys.every((key) => Object.hasOwn(proof, key) && proof[key] === scope[key]);
 }
 
+/** Digest do recibo, só quando ele confere com o próprio conteúdo. */
+function receiptDigest(receipt: ProofPayload): string {
+  const { integrity_sha256, ...content } = receipt;
+  return digestOf(content) === integrity_sha256 ? integrity_sha256 : "";
+}
+
 function passedDigest(proof: ProofPayload): string {
-  return proof.status === "passed" ? safeString(proof.integrity_sha256, SHA256) : "";
+  return proof.status === "passed" ? receiptDigest(proof) : "";
 }
 
 function readWindow(value: unknown): number {
@@ -150,6 +164,67 @@ function publicIdentity(scope: PackageScope | undefined): CutoverIdentity | null
   return identity;
 }
 
+const isPositive = (value: unknown): boolean => typeof value === "number" && Number.isFinite(value) && value > 0;
+
+function utcMillis(value: unknown): number {
+  const millis = typeof value === "string" ? Date.parse(value) : NaN;
+  return Number.isFinite(millis) && new Date(millis).toISOString() === value ? millis : NaN;
+}
+
+/** Comparações com horário inválido (NaN) são sempre falsas e, portanto, recusam. */
+function ranAfter(receipt: ProofPayload, previousEnd: number): boolean {
+  const start = utcMillis(receipt.started_at);
+  return start >= previousEnd && utcMillis(receipt.finished_at) > start;
+}
+
+function measuredRehearsal(receipt: ProofPayload, kind: "technical" | "acceptance"): boolean {
+  return receipt.kind === kind && safeString(receipt.execution_ref, OPAQUE_REF) !== "" &&
+    isPositive(receipt.restore_seconds) && isPositive(receipt.post_open_seconds);
+}
+
+function measuredRestore(receipt: ProofPayload): boolean {
+  const { expected_counts: expected, restored_counts: restored } = receipt;
+  return isPositive(receipt.backup_bytes) && safeString(receipt.backup_sha256, SHA256) !== "" &&
+    receipt.restored_sha256 === receipt.backup_sha256 && isRecord(expected) && isRecord(restored) &&
+    ["tenants", "users", "rls_policies", "tables"].every((key) => Number.isSafeInteger(expected[key]) && isPositive(expected[key])) &&
+    canonicalJson(expected) === canonicalJson(restored);
+}
+
+/** Digest de cada medição operacional aceita; vazio para a que falta ou não confere. */
+function readOperationalEvidence(
+  received: ProofPayload, scope: PackageScope | undefined, proofs: Partial<Record<ProofName, ProofPayload>>, contentSha256: string,
+): OperationalDigests {
+  const digests: OperationalDigests = { technical_rehearsal: "", acceptance_rehearsal: "", measured_restore: "", final_dry_run: "" };
+  const receipt = (name: OperationalEvidenceName): ProofPayload | undefined => {
+    const candidate = received[name];
+    return scope && isRecord(candidate) && matchesScope(candidate, scope) && passedDigest(candidate) ? candidate : undefined;
+  };
+  const accept = (name: OperationalEvidenceName, candidate: ProofPayload) => { digests[name] = receiptDigest(candidate); };
+
+  const technical = receipt("technical_rehearsal");
+  if (technical && measuredRehearsal(technical, "technical") && ranAfter(technical, 0)) accept("technical_rehearsal", technical);
+
+  const acceptance = receipt("acceptance_rehearsal");
+  const approved = proofs.acceptance_rehearsal;
+  if (technical && digests.technical_rehearsal && acceptance && measuredRehearsal(acceptance, "acceptance") &&
+      acceptance.execution_ref !== technical.execution_ref && ranAfter(acceptance, utcMillis(technical.finished_at)) &&
+      approved?.execution_ref === acceptance.execution_ref && approved.integrity_sha256 === acceptance.integrity_sha256) {
+    accept("acceptance_rehearsal", acceptance);
+  }
+
+  const restore = receipt("measured_restore");
+  if (restore && measuredRestore(restore) && proofs.restore?.integrity_sha256 === restore.integrity_sha256) {
+    accept("measured_restore", restore);
+  }
+
+  const dryRun = receipt("final_dry_run");
+  if (acceptance && digests.acceptance_rehearsal && dryRun && dryRun.content_sha256 === contentSha256 &&
+      dryRun.external_effects === 0 && ranAfter(dryRun, utcMillis(acceptance.finished_at))) {
+    accept("final_dry_run", dryRun);
+  }
+  return digests;
+}
+
 /** Seals receipts already obtained from their operational origins. The public
  * package commits to the organization without exposing its private reference. */
 export function sealCutoverPackage(input: CutoverPackageInput): CutoverPackage {
@@ -157,7 +232,8 @@ export function sealCutoverPackage(input: CutoverPackageInput): CutoverPackage {
   const scope = readScope(input.identity);
   const proofs: Partial<Record<ProofName, ProofPayload>> = {};
   if (!scope) blockers.add("identity_invalid");
-  if (hasProductionAuthorization(input) || hasProductionAuthorization(input.identity)) {
+  const received = isRecord(input.operational_evidence) ? input.operational_evidence : {};
+  if ([input, input.identity, received, ...Object.values(received)].some(hasProductionAuthorization)) {
     blockers.add("production_authorization_forbidden");
   }
   for (const name of Object.keys(proofBlockers) as ProofName[]) {
@@ -171,11 +247,7 @@ export function sealCutoverPackage(input: CutoverPackageInput): CutoverPackage {
   }
 
   const proofDigest = (name: ProofName) => safeString(proofs[name]?.integrity_sha256, SHA256);
-  const unsigned = {
-    schema_version: CUTOVER_PACKAGE_VERSION,
-    sealed: true,
-    status: blockers.size === 0 ? "ready" : "blocked",
-    blocker_codes: [...blockers].sort(),
+  const content = {
     identity: publicIdentity(scope),
     scope_sha256: scope ? digestOf(scope) : "",
     acceptance_rehearsal_sha256: proofDigest("acceptance_rehearsal"),
@@ -187,23 +259,46 @@ export function sealCutoverPackage(input: CutoverPackageInput): CutoverPackage {
     approvals_sha256: proofDigest("approvals"),
     final_manifest_sha256: proofDigest("final_manifest"),
     window_ms: readWindow(proofs.window?.window_ms),
+  };
+  const contentSha256 = digestOf(content);
+  const evidence = readOperationalEvidence(received, scope, proofs, contentSha256);
+  const missing = operationalEvidenceNames.filter((name) => !evidence[name]);
+  if (missing.length) blockers.add("operational_rehearsal_pending");
+  const unsigned = {
+    schema_version: CUTOVER_PACKAGE_VERSION,
+    sealed: true,
+    status: blockers.size === 0 ? "ready" : "blocked",
+    blocker_codes: [...blockers].sort(),
+    missing_evidence: missing,
+    ...content,
+    content_sha256: contentSha256,
+    operational_evidence: evidence,
   } as const;
   return frozen({ ...unsigned, integrity_sha256: digestOf(unsigned) });
 }
 
-export function verifyCutoverPackage(pkg: CutoverPackage): { readonly status: "ready" | "blocked" } {
+export type CutoverPackageVerification = Readonly<{
+  status: "ready" | "blocked";
+  /** Presentes só quando o pacote está íntegro e o próprio selo o bloqueia. */
+  blocker_codes?: readonly CutoverPackageBlocker[];
+  missing_evidence?: readonly OperationalEvidenceName[];
+}>;
+
+export function verifyCutoverPackage(pkg: CutoverPackage): CutoverPackageVerification {
   if (pkg.sealed !== true || pkg.schema_version !== CUTOVER_PACKAGE_VERSION) return { status: "blocked" };
   const { integrity_sha256, ...unsigned } = pkg;
   if (digestOf(unsigned) !== integrity_sha256) return { status: "blocked" };
-  return unsigned.status === "ready" && unsigned.blocker_codes.length === 0
+  // O que falta sai dos digests, não da lista declarada: um "pronto" sem medição é recusado.
+  const missing = operationalEvidenceNames.filter((name) => !safeString(unsigned.operational_evidence?.[name], SHA256));
+  return unsigned.status === "ready" && unsigned.blocker_codes.length === 0 && missing.length === 0
     ? { status: "ready" }
-    : { status: "blocked" };
+    : { status: "blocked", blocker_codes: unsigned.blocker_codes, missing_evidence: missing };
 }
 
 /** Verifica um arquivo pelo escopo e pelo digest aprovados fora do próprio pacote. */
 export function verifyCutoverPackageForScope(
   pkg: unknown, pin: unknown,
-): { readonly status: "ready" | "blocked" } {
+): CutoverPackageVerification {
   if (!isRecord(pkg) || !isRecord(pin)) return { status: "blocked" };
   const scope = readScope(pin.identity);
   const approvedDigest = safeString(pin.integrity_sha256, SHA256);

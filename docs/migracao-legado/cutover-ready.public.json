@@ -1,9 +1,19 @@
 {
-  "schema_version": "cutover_package@2",
+  "schema_version": "cutover_package@3",
   "sealed": true,
   "status": "blocked",
   "blocker_codes": [
-    "operational_rehearsal_pending"
+    "approvals_proof_invalid",
+    "counts_proof_invalid",
+    "load_proof_invalid",
+    "operational_rehearsal_pending",
+    "restore_proof_invalid"
+  ],
+  "missing_evidence": [
+    "technical_rehearsal",
+    "acceptance_rehearsal",
+    "measured_restore",
+    "final_dry_run"
   ],
   "identity": {
     "batch_ref": "batch-synthetic",
@@ -18,15 +28,22 @@
   "comparison": {
     "consistent": true
   },
-  "restore_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "restore_sha256": "",
   "rollback": {
     "pre_open": "64d830a54762b019e22053a57a641179dc5e9784004371b63bf27ae0da8202ab",
     "post_open": "f3228ea55a7f7a1c18db5d1090cc69f3f94e7d3947db7cf3cef2f38884e9ce57"
   },
-  "load_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
-  "counts_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
-  "approvals_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+  "load_sha256": "",
+  "counts_sha256": "",
+  "approvals_sha256": "",
   "final_manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
   "window_ms": 5400000,
-  "integrity_sha256": "9c779dd3e31328a34d3a46773410ac7db9d7c93211f5936941f3100eb0595e57"
+  "content_sha256": "6587927d4cd2e0acd634a16d398dc654aafbf2a75535b565bfc3ff6ae059be94",
+  "operational_evidence": {
+    "technical_rehearsal": "",
+    "acceptance_rehearsal": "",
+    "measured_restore": "",
+    "final_dry_run": ""
+  },
+  "integrity_sha256": "49ffc8c2e0b4e2eec41a3ad06a27af0d32ed8b463ab203df7719cf6a445c4005"
 }

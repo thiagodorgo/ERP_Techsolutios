@@ -45,19 +45,30 @@ head `c…40`, `cutover_contract@1`, `transformers@12`. Eles provam a maquinaria
 | `ensaios/ensaio-1.public.json` | Primeiro ensaio, técnico (`rehearsal-1`), restore + `pre_open`/`post_open` passando. | T-10C-01…04 |
 | `ensaios/ensaio-2.public.json` | Segundo ensaio, aceite (`rehearsal-2`), mesma identidade, aceite datado ≥ 22/12/2026. | T-10C-01…04 |
 | `ensaios/comparacao.public.json` | `consistent: true`, `differences: []`, refs `rehearsal-1`/`rehearsal-2`. | T-10C-03 |
-| `cutover-ready.public.json` | Pacote selado `cutover_package@2`, status `blocked` (`operational_rehearsal_pending`), `integrity_sha256` `9c779dd3…95e57`. | T-10D-01, T-10D-02 |
+| `cutover-ready.public.json` | Saída de `sealCutoverPackage` (`cutover_package@3`) para os ensaios sintéticos: `blocked`, com a lista do que falta, `integrity_sha256` `49ffc8c2…c4005`. | T-10D-01, T-10D-02 |
 
 - **T-10C-01** mesmo lote/versões nos dois ensaios; **T-10C-02** segundo é aceite com `execution_ref` próprio;
   **T-10C-03** `compareIntegralRehearsals` sem divergência; **T-10C-04** restore + `validateRollbackProof` pré/pós passam.
-- **T-10D-01** o pacote referencia o ensaio de aceite (`acceptance_rehearsal_sha256` = `integrity_sha256` do ensaio 2),
-  o manifesto final (`b…64`) e as duas provas M14-11 (`rollback.pre/post` = provas do ensaio 2) e a janela; porque as
-  execuções operacionais ainda não aconteceram, ele fica `blocked` com `operational_rehearsal_pending`.
-- **T-10D-02** a maquinaria do selo: um pacote com todas as provas válidas sela `ready` e a adulteração de qualquer
-  hash (`integrity`, `scope`, `acceptance_rehearsal`, `restore`, `load`, `counts`, `approvals`, `final_manifest`,
-  `rollback.pre/post`, `comparison`) devolve `blocked`.
-- Os artefatos são **sintéticos e provam a maquinaria**, não a execução: a origem operacional (recibos privados
-  conferidos) pertence a F10b, e as duas execuções integrais + restore medido + dry-run final são FALTA (abaixo). O
-  gate permanece `blocked` até isso ser executado no evento.
+- **T-10D-01** o pacote público é exatamente a saída do selo para os ensaios sintéticos, sem edição à mão. Ele referencia
+  o ensaio de aceite, o manifesto final (`b…64`), as duas provas de volta do ensaio 2 e a janela, e fica `blocked`.
+- **T-10D-02** hash sintético não vira "pronto". O recibo de restore, carga, contagens ou aprovações cujo hash não sai do
+  próprio conteúdo é recusado; mesmo com esses recibos íntegros, o pacote continua `blocked`
+  (`operational_rehearsal_pending`) enquanto faltar medição, e `missing_evidence` nomeia cada uma. Adulterar qualquer
+  campo quebra o selo.
+- Os artefatos são **sintéticos e provam a maquinaria**, não a execução. O gate permanece `blocked` até as medições
+  abaixo serem feitas no evento.
+
+Para sair de `blocked`, o selo exige em `operational_evidence`, todas do mesmo escopo e com o hash do próprio conteúdo:
+
+| `missing_evidence` | O que a medição precisa trazer |
+|---|---|
+| `technical_rehearsal` | Primeiro ensaio integral: `execution_ref`, início e fim, `restore_seconds` e `post_open_seconds` maiores que zero. |
+| `acceptance_rehearsal` | Segundo ensaio, outra execução, iniciado depois do fim do primeiro; é o mesmo recibo citado pela prova `acceptance_rehearsal`. |
+| `measured_restore` | Bytes e hash da cópia, hash do arquivo restaurado igual, contagens esperadas e restauradas iguais; é o mesmo recibo da prova `restore`. |
+| `final_dry_run` | Ensaio seco depois do aceite, sem efeito externo, citando o `content_sha256` do pacote conferido. Mudou uma prova, ele deixa de valer. |
+
+O selo confere forma, coerência e vínculo; não sabe se alguém inventou os números. A autenticidade das medições é
+conferida pela junta no recibo privado, e a abertura segue bloqueada por fora do pacote.
 
 ### FALTA — ensaio integral (não simulado)
 
