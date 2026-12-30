@@ -405,8 +405,8 @@ test("T-22 busca lateral: descarta resposta e ação antigas na troca de sessão
       ...mockSession, user: { ...mockSession.user, id: "user-2", permissions: ["reports:read"] }, sessionId: "session-2",
     }));
     resolveSearch(json({ ...report, total: 1 }));
-    assert.deepEqual(await lookup, []);
-    assert.deepEqual(await findPaletteItems("NF 7"), []);
+    assert.equal((await lookup).length, 0);
+    assert.equal((await findPaletteItems("NF 7")).length, 0);
     const search = view.currentSearch();
     await act(async () => old.open());
     assert.equal(view.currentSearch(), search);
