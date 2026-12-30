@@ -43,7 +43,7 @@ class _ExpenseItemReceiptsScreenState
     return _load!;
   }
 
-  bool _canReview(ExpenseReport? report, BootstrapSession? session) =>
+  bool _podeEditarComprovante(ExpenseReport? report, BootstrapSession? session) =>
       report != null &&
       session != null &&
       report.tenantId == session.activeTenant.tenantId &&
@@ -59,20 +59,28 @@ class _ExpenseItemReceiptsScreenState
     _ => false,
   };
 
-  bool _reviewStillAllowed(
+  bool _podeEditarNesteItem(
     LocalExpenseRepository repository,
     String reportId,
     String itemId,
-    String receiptId,
   ) {
     if (!mounted || widget.reportId != reportId || widget.itemId != itemId ||
         !identical(ref.read(expenseRepositoryProvider), repository)) {
       return false;
     }
     final session = ref.read(bootstrapSessionProvider).asData?.value;
-    return _canReview(repository.findReport(reportId), session) &&
-        repository.receiptsForItem(reportId, itemId).any((r) => r.localId == receiptId);
+    final report = repository.findReport(reportId);
+    return _podeEditarComprovante(report, session) &&
+        report!.items.any((item) => item.localId == itemId);
   }
+
+  bool _reviewStillAllowed(
+    LocalExpenseRepository repository,
+    String reportId,
+    String itemId,
+    String receiptId,
+  ) => _podeEditarNesteItem(repository, reportId, itemId) &&
+      repository.receiptsForItem(reportId, itemId).any((r) => r.localId == receiptId);
 
   Future<void> _openReview(
     LocalExpenseRepository repository,
@@ -153,25 +161,25 @@ class _ExpenseItemReceiptsScreenState
   }
 
   Future<void> _addReceipt() async {
-    if (_adding) return;
-    setState(() => _adding = true);
     final repository = ref.read(expenseRepositoryProvider);
+    final reportId = widget.reportId;
+    final itemId = widget.itemId;
+    if (_adding || !_podeEditarNesteItem(repository, reportId, itemId)) return;
+    setState(() => _adding = true);
     try {
       final source = await showEvidenceSourcePicker(context);
       if (source == null || !mounted) return;
       final picker = ref.read(evidencePickerProvider);
       final result = await picker.pickImage(source);
-      if (result == null ||
-          !mounted ||
-          !identical(ref.read(expenseRepositoryProvider), repository)) {
+      if (result == null || !_podeEditarNesteItem(repository, reportId, itemId)) {
         return;
       }
       final captureSource = source == EvidenceCaptureSource.camera
           ? ReceiptCaptureSource.camera
           : ReceiptCaptureSource.gallery;
       await repository.attachReceiptPlaceholder(
-            reportLocalId: widget.reportId,
-            itemLocalId: widget.itemId,
+            reportLocalId: reportId,
+            itemLocalId: itemId,
             fileName: result.fileName,
             mimeType: result.mimeType,
             captureSource: captureSource,
@@ -233,21 +241,27 @@ class _ExpenseItemReceiptsScreenState
           widget.itemId,
         );
 
-        final canReview = _canReview(repository.findReport(widget.reportId), session);
+        final podeEditar = _podeEditarComprovante(
+          repository.findReport(widget.reportId),
+          session,
+        );
+        final anexar = podeEditar
+            ? FilledButton.icon(
+                onPressed: _adding ? null : _addReceipt,
+                icon: const Icon(Icons.add_photo_alternate_outlined),
+                label: Text(_adding ? 'Registrando...' : 'Adicionar comprovante'),
+              )
+            : null;
         return ErpScaffold(
           title: 'Comprovantes',
           body: receipts.isEmpty
               ? EmptyState(
                   icon: Icons.receipt_long_outlined,
                   title: 'Sem comprovantes',
-                  message: 'Adicione um comprovante a este item.',
-                  action: FilledButton.icon(
-                    onPressed: _adding ? null : _addReceipt,
-                    icon: const Icon(Icons.add_photo_alternate_outlined),
-                    label: Text(
-                      _adding ? 'Registrando...' : 'Adicionar comprovante',
-                    ),
-                  ),
+                  message: podeEditar
+                      ? 'Adicione um comprovante a este item.'
+                      : 'Nenhum comprovante foi registrado para este item.',
+                  action: anexar,
                 )
               : ListView(
                   padding: const EdgeInsets.all(16),
@@ -255,16 +269,12 @@ class _ExpenseItemReceiptsScreenState
                     for (final receipt in receipts)
                       _ReceiptCard(
                         receipt: receipt,
-                        onReview: canReview ? () => _openReview(repository, receipt) : null,
+                        onReview: podeEditar ? () => _openReview(repository, receipt) : null,
                       ),
-                    const SizedBox(height: 16),
-                    FilledButton.icon(
-                      onPressed: _adding ? null : _addReceipt,
-                      icon: const Icon(Icons.add_photo_alternate_outlined),
-                      label: Text(
-                        _adding ? 'Registrando...' : 'Adicionar comprovante',
-                      ),
-                    ),
+                    if (anexar != null) ...[
+                      const SizedBox(height: 16),
+                      anexar,
+                    ],
                   ],
                 ),
         );

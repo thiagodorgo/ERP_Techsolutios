@@ -367,12 +367,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('nota_fiscal_widget.jpg'), findsOneWidget);
     expect(find.text('Revisar comprovante'), findsNothing);
+    expect(find.text('Adicionar comprovante'), findsNothing);
 
     await tester.pumpWidget(app(podeRevisar: true));
     await tester.pumpAndSettle();
     expect(find.text('nota_fiscal_widget.jpg'), findsOneWidget);
     expect(find.text('Local'), findsOneWidget);
     expect(find.text('Revisar comprovante'), findsOneWidget);
+    expect(find.text('Adicionar comprovante'), findsOneWidget);
     final filaAntes = await sync.load();
     await tester.tap(find.text('Revisar comprovante'));
     await tester.pumpAndSettle();
