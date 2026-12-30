@@ -46,6 +46,8 @@ function adaptAccount(input: unknown): FinancialAccount | null {
   const kind = readString(item, ["kind"]);
   if (!id || !name || !kind || !(KINDS as readonly string[]).includes(kind)) return null;
   const isActive = item?.isActive ?? item?.is_active;
+  const yardIds = Array.isArray(item?.yardIds) ? item.yardIds.filter((id): id is string => typeof id === "string" && id !== "") : undefined;
+  const hasMoreYards = typeof item?.hasMoreYards === "boolean" ? item.hasMoreYards : undefined;
   return {
     id,
     name,
@@ -56,6 +58,8 @@ function adaptAccount(input: unknown): FinancialAccount | null {
     agency: readString(item, ["agency"]) ?? null,
     accountNumber: readString(item, ["accountNumber", "account_number"]) ?? null,
     active: typeof isActive === "boolean" ? isActive : readString(item, ["status"]) !== "inactive",
+    ...(yardIds === undefined ? {} : { yardIds }),
+    ...(hasMoreYards === undefined ? {} : { hasMoreYards }),
     createdAt: readString(item, ["createdAt", "created_at"]) ?? "",
   };
 }

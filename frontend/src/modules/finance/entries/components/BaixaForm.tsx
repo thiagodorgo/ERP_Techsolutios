@@ -10,7 +10,8 @@ import type { HistoryCategory } from "../../classifications/financial-categories
 import type { TitleCheque, UnlinkResult } from "../financial-entries.types";
 import { abatementProblem, BAIXA_PAYMENT_METHODS, formatMoneyInput, parseMoneyInput, newClientActionId, payPayloadFor, suggestedAmount, titleOpenBalance } from "../useFinanceActions";
 import { DesvincularChequeModal } from "./DesvincularChequeModal";
-import { localIsoDate } from "../../pages/financeiro.state";
+import { saoPauloDay } from "../../../../lib/sao-paulo-day";
+import { EntryYardField, entryYardSelectionRequired } from "./EntryYardField";
 
 // B-SAN3-12b — a BAIXA (registrar recebimento/pagamento) de um título, pela rota real POST /financial-titles/:id/pay (F1).
 //   • F2: o `client_action_id` nasce quando o formulário abre e se repete em TODO reenvio dele; formulário novo, id novo.
@@ -60,6 +61,7 @@ export function BaixaForm({
   initialAccountId = null,
   canUnlinkCheque,
   canCancelCheque,
+  canReadYards = false,
   actions,
   history,
   onDone,
@@ -67,6 +69,7 @@ export function BaixaForm({
 }: {
   readonly title: FinancialTitle;
   readonly accounts: readonly FinancialAccount[];
+  readonly canReadYards?: boolean;
   /** Conta sugerida pela aparência B; só é aceita quando continua ativa e pode ser trocada. */
   readonly initialAccountId?: string | null;
   readonly canUnlinkCheque: boolean;
@@ -95,7 +98,9 @@ export function BaixaForm({
   const [balanceChanged, setBalanceChanged] = useState(false);
   const [abatementText, setAbatementText] = useState("");
   const [abatementReason, setAbatementReason] = useState("");
-  const [date, setDate] = useState(() => localIsoDate());
+  const today = saoPauloDay(new Date().toISOString()) ?? "";
+  const [date, setDate] = useState(today);
+  const [yardId, setYardId] = useState("");
   const [method, setMethod] = useState<BaixaPaymentMethod>("pix");
   const [phase, setPhase] = useState<Phase>("form");
   const [message, setMessage] = useState<string | null>(null);
@@ -106,6 +111,9 @@ export function BaixaForm({
   const [copied, setCopied] = useState(false);
 
   const locked = phase === "sending" || phase === "rereading" || phase === "reread_failed";
+  const account = activeAccounts.find((item) => item.id === accountId);
+  const yardIds = account?.yardIds ?? [];
+  const needsYard = !current.yardId && entryYardSelectionRequired(account);
 
   async function reread(): Promise<FinancialTitle | null> {
     try {
@@ -160,12 +168,18 @@ export function BaixaForm({
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (phase !== "form") return;
+    if (needsYard && (!canReadYards || !yardIds.includes(yardId))) {
+      setMessage(canReadYards ? "Escolha o pátio da baixa." : "Seu perfil não permite escolher um pátio para esta conta.");
+      return;
+    }
     const problem = abatementProblem({ amountText, abatementText, abatementReason }, titleOpenBalance(current));
     if (problem) {
       setMessage(problem);
       return;
     }
-    const payload = payPayloadFor({ accountId, amountText, date, method, financialCategoryId, abatementText, abatementReason }, clientActionId);
+    const payload = payPayloadFor({
+      accountId, yardId: needsYard ? yardId : undefined, amountText, date, method, financialCategoryId, abatementText, abatementReason,
+    }, clientActionId);
     if (!payload) {
       setMessage(!accountId ? "Escolha a conta." : !financialCategoryId ? "Escolha o histórico bancário." : "Informe um valor maior que zero e a data.");
       return;
@@ -349,7 +363,7 @@ export function BaixaForm({
         </label>
         <label className="ui-field">
           <span>{receivable ? "Data do recebimento" : "Data do pagamento"}</span>
-          <input className="ui-input" name="data" type="date" value={date} disabled={locked} onChange={(event) => setDate(event.target.value)} />
+          <input className="ui-input" name="data" type="date" max={today} value={date} disabled={locked} onChange={(event) => setDate(event.target.value)} />
         </label>
         <label className="ui-field">
           <span>Histórico bancário</span>
@@ -370,7 +384,10 @@ export function BaixaForm({
         </label>
         <label className="ui-field">
           <span>{receivable ? "Conta que recebeu" : "Conta de saída"}</span>
-          <select className="ui-input" name="conta" value={accountId} disabled={locked} onChange={(event) => setAccountId(event.target.value)}>
+          <select className="ui-input" name="conta" value={accountId} disabled={locked} onChange={(event) => {
+            setAccountId(event.target.value);
+            setYardId("");
+          }}>
             <option value="">Escolha a conta</option>
             {activeAccounts.map((account) => (
               <option key={account.id} value={account.id}>
@@ -379,6 +396,7 @@ export function BaixaForm({
             ))}
           </select>
         </label>
+        {needsYard && canReadYards ? <EntryYardField yardIds={yardIds} value={yardId} disabled={locked} onChange={setYardId} /> : null}
         <label className="ui-field">
           <span>Meio de pagamento</span>
           <select className="ui-input" name="meio" value={method} disabled={locked} onChange={(event) => setMethod(event.target.value as BaixaPaymentMethod)}>

@@ -491,7 +491,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
           iconBg="var(--tela-info-fundo)"
           value={pendingCount ?? "Indisponível"}
           label="Conciliar com o banco"
-          hint={pendingCount === null ? "o servidor não respondeu a contagem" : "entradas e saídas ainda sem conferência"}
+          hint={pendingCount === null ? "a contagem não está disponível" : "entradas e saídas ainda sem conferência"}
           tag={{ label: "Passo 2", bg: "var(--tela-info-fundo)", fg: "var(--tela-info-forte)" }}
           pressed={!scoped && step === "conciliar" && state.target === "conc:pendente"}
           onClick={() => go({ tab: "conc", target: "conc:pendente" })}
@@ -503,7 +503,7 @@ export function FinanceiroViewC(model: FinanceiroViewModel) {
           iconBg="var(--tela-aviso-fundo)"
           value={valueCount !== null && dateCount !== null ? valueCount + dateCount : "Indisponível"}
           label="Revisar ressalvas"
-          hint={valueCount !== null && dateCount !== null ? `${valueCount} de valor · ${dateCount} de data` : "o servidor não respondeu a contagem"}
+          hint={valueCount !== null && dateCount !== null ? `${valueCount} de valor · ${dateCount} de data` : "a contagem não está disponível"}
           tag={{ label: "Passo 3", bg: "var(--tela-info-fundo)", fg: "var(--tela-info-forte)" }}
           pressed={!scoped && step === "ressalvas"}
           onClick={() => go({ tab: "conc", target: "conc:valor" })}

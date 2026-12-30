@@ -209,7 +209,7 @@ export function EntryPanel({
         entry={entry}
         accountName={accountName}
         canReconcile={model.access.reconcile}
-        canUnreconcile={model.policy.canUnreconcile}
+        canUnreconcile={model.access.reconcile && model.policy.canUnreconcile}
         canReverse={model.access.reverse}
         canDelete={model.access.deleteEntry}
         busy={model.entryBusyId === entry.id}

@@ -42,6 +42,7 @@ export type FinancialEntriesSource = "api" | "mock" | "fallback";
 
 export type CreateFinancialEntryPayload = {
   readonly account_id: string;
+  readonly yard_id?: string;
   readonly direction: FinancialEntryDirection;
   readonly amount: number;
   readonly payment_method: string;

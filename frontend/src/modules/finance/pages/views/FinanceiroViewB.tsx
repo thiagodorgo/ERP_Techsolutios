@@ -147,7 +147,7 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
     return {
       key: `mes:${competencia}`,
       label: MONTH_SHORT[Number(competencia.slice(5)) - 1] ?? competencia,
-      ariaLabel: item ? `${name}: entradas ${formatBRL(item.inflow)}, saídas ${formatBRL(item.outflow)} — ver o extrato do mês nesta conta` : `${name}: o servidor não retornou lançamentos nesta conta — ver o extrato do mês`,
+      ariaLabel: item ? `${name}: entradas ${formatBRL(item.inflow)}, saídas ${formatBRL(item.outflow)} — ver o extrato do mês nesta conta` : `${name}: o sistema não apresentou lançamentos nesta conta — ver o extrato do mês`,
       bars: [
         { tone: "inflow" as const, value: item ? item.inflow : null },
         { tone: "outflow" as const, value: item ? item.outflow : null },
@@ -420,7 +420,7 @@ export function FinanceiroViewB(model: FinanceiroViewModel) {
           </div>
           <AnalyticCard className="financeiro-b__months" title="Movimento por mês nesta conta" hint="clique no mês para filtrar o extrato">
             {months === null || months === undefined ? (
-              <StatePanel tone="error" embedded title="Movimento indisponível" detail="O servidor não respondeu a série desta conta." actions={<StatePanelAction label="Tentar novamente" onClick={model.onRetry} />} />
+              <StatePanel tone="error" embedded title="Movimento indisponível" detail="O sistema não conseguiu consultar o movimento desta conta." actions={<StatePanelAction label="Tentar novamente" onClick={model.onRetry} />} />
             ) : (
               <>
                 <ColumnBars ariaLabel="Movimento por mês nesta conta" items={monthColumns} height={96} barHeight={60} pressedKey={model.state.target} onSelect={(target) => go({ tab: "ext", accountId: selected.id, target })} />

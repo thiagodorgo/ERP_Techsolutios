@@ -325,6 +325,7 @@ export function parseListSourceTypes(value: unknown): readonly string[] | undefi
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
 export function parseOptionalFilterDate(value: unknown): Date | undefined {
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? undefined : value;
   const raw = optionalString(value);
   if (raw === undefined || DATE_ONLY.test(raw)) return undefined;
   const date = new Date(raw);

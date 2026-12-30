@@ -325,6 +325,7 @@ function FinanceiroTabs() {
   const onState = (next: FinanceState) => navigate({ search: financeStateSearch(next) });
 
   async function unreconcile(entry: FinancialEntry) {
+    if (!access.reconcile || !policy.canUnreconcile) return;
     setEntryBusyId(entry.id);
     setEntryMessage(null);
     try {
@@ -431,6 +432,7 @@ function FinanceiroTabs() {
       initialAccountId={payInitialAccountId}
       canUnlinkCheque={access.unlinkCheque}
       canCancelCheque={access.cancelCheque}
+      canReadYards={can("yard:read")}
       actions={paymentActions}
       history={historyCategories}
       onDone={() => void refreshAll(true)}
@@ -440,7 +442,7 @@ function FinanceiroTabs() {
 
   const reconcileEntry = reconcileOp?.entry ?? null;
   const reconcileDone = reconcileOp?.done ?? null;
-  const reconcileForm = reconcileEntry ? (
+  const reconcileForm = access.reconcile && reconcileEntry ? (
     <ConciliarForm
       key={reconcileEntry.id}
       entry={reconcileEntry}
@@ -651,6 +653,7 @@ function FinanceiroTabs() {
       {newEntryOpen ? (
         <LancamentoAvulsoForm
           accounts={accounts.items}
+          canReadYards={can("yard:read")}
           history={historyCategories}
           onCreate={actions.createEntry}
           onCreated={() => {
