@@ -907,6 +907,10 @@ body {
   margin-top: 0;
 }
 
+.repair-upload-error:empty {
+  display: none;
+}
+
 .repair-photo-strip {
   display: flex;
   gap: 8px;

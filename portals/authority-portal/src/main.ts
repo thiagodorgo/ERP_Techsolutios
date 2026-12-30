@@ -1771,9 +1771,9 @@ function repairRow(view: RepairView, position: { readonly code: string; readonly
       ...(reason ? [["Motivo", reason] as const] : []),
     ],
     extra: () => [
-      ...(photos.length ? [el("div", { class: "repair-photo-strip", tabIndex: 0, role: "region", ariaLabel: `Fotos de ${position.label}` },
-        photos.map((photo, index) => repairThumb(view, photo, `${position.label}, foto ${index + 1}`)))] : []),
       ...(view.blocked ? [] : repairUpload(view, position)),
+      ...(photos.length ? [el("div", { class: "repair-photo-strip", tabIndex: 0, role: "region", ariaLabel: `Fotos de ${position.label}` },
+        photos.map((photo, index) => repairThumb(view, photo, `${position.label}, foto ${index + 1}`)).reverse())] : []),
     ],
   };
 }
@@ -2565,7 +2565,7 @@ function repairUpload(view: RepairView, position: { readonly code: string; reado
   input.setAttribute("aria-label", `Foto de ${position.label}`);
   const previous = view.attempts.get(position.code);
   const fileHint = previous ? el("p", { class: "field-hint" }, [`Arquivo selecionado: ${previous.file.name}`]) : null;
-  const error = el("p", { class: "form-error", role: "alert" });
+  const error = el("p", { class: "form-error repair-upload-error", role: "alert" });
   const send = el("button", { class: "btn-primary", type: "button", disabled: view.uploading }, [previous ? "Reenviar foto" : "Enviar foto"]);
   input.disabled = view.uploading;
   input.addEventListener("change", () => {
@@ -2623,7 +2623,8 @@ function repairUpload(view: RepairView, position: { readonly code: string; reado
       root?.querySelector<HTMLElement>(`#${inputId}`)?.focus({ preventScroll: true });
     });
   });
-  return [el("label", { class: "field-label", htmlFor: inputId }, ["Nova foto"]), input, ...(fileHint ? [fileHint] : []), error, send];
+  const picker = [el("label", { class: "field-label", htmlFor: inputId }, ["Nova foto"]), input, error];
+  return fileHint ? [fileHint, send, ...picker] : [...picker, send];
 }
 
 function signOut(): void {
