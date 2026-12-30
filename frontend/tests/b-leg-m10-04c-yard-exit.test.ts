@@ -39,13 +39,13 @@ function requests(t: TestContext, replies: Array<() => Response>) {
   return calls;
 }
 
-test("T04C-01 inicia a saída somente após listar, com somente phase exit no POST", async (t) => {
+test("T04C-01 inicia a saída somente após listar, pela rota exclusiva de saída", async (t) => {
   const calls = requests(t, [list([]), created]);
   assert.deepEqual(await service.createYardExitChecklistRun(context, processId), {
     kind: "created", runId: "exit-1", status: "in_progress",
   });
   const path = "/api/v1/impound-processes/process-1/checklist-runs";
-  assert.deepEqual(calls, [{ method: "GET", path, body: undefined }, { method: "POST", path, body: { phase: "exit" } }]);
+  assert.deepEqual(calls, [{ method: "GET", path, body: undefined }, { method: "POST", path: "/api/v1/impound-processes/process-1/yard-exit-checklist", body: undefined }]);
 });
 
 test("T04C-01 reaproveita a versão vigente ativa, concluída ou com divergência sem reabrir", async (t) => {

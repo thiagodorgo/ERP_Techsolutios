@@ -30,6 +30,8 @@ export type YardExitComparison = {
   } | null;
   readonly hasRelease: boolean;
   readonly recipientName: string | null;
+  readonly recipientPartyId: string | null;
+  readonly recipientVersion: number | null;
   readonly proof: YardExitProofStatus;
 };
 
@@ -105,6 +107,9 @@ export function adaptYardExitComparison(response: unknown): YardExitComparison {
       : null,
     hasRelease: textOrNull(data.releaseId) !== null,
     recipientName: textOrNull(data.recipientName),
+    recipientPartyId: textOrNull(data.recipientPartyId),
+    recipientVersion: typeof data.recipientVersion === "number" && Number.isSafeInteger(data.recipientVersion)
+      ? data.recipientVersion : null,
     proof: proof as YardExitProofStatus,
   };
 }

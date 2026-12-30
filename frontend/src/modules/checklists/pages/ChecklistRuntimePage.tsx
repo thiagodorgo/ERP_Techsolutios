@@ -4,10 +4,12 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { StickyActionBar } from "../../../components/erp";
 import { PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
-import { Alert, Button, Skeleton } from "../../../components/ui";
+import { Alert, Button, Checkbox, Select, Skeleton } from "../../../components/ui";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
+import { YardExitComparisonPanel } from "../../patios/processes/components/YardExitComparisonPanel";
+import { getYardExitComparison, type YardExitComparison } from "../../patios/processes/yard-exit-comparison";
 import {
   APP_ONLY_NOTICE,
   allowsCollectionWeb,
@@ -37,6 +39,7 @@ import {
   type ChecklistRuntimeAnswers,
   type ChecklistRuntimeValidationError,
 } from "../checklist-runtime.validation";
+import { ChecklistAttachmentUploader } from "../components/ChecklistAttachmentUploader";
 import { ChecklistRunSummary } from "../components/ChecklistRunSummary";
 import { CollectionJustificationDialog } from "../components/CollectionJustificationDialog";
 import { ChecklistRuntimeRenderer } from "../components/ChecklistRuntimeRenderer";
@@ -52,23 +55,32 @@ import type {
 import { buildChecklistContext, isChecklistRefusal } from "./ChecklistRunsPage";
 
 export function ChecklistRuntimePage() {
-  const { checklistId, runId } = useParams();
+  const { checklistId, runId, processId } = useParams();
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const key = JSON.stringify([session?.user.id, activeContext?.tenantId, activeContext?.branchId, checklistId, runId]);
+  const key = JSON.stringify([session?.user.id, activeContext?.tenantId, activeContext?.branchId, checklistId, runId, processId]);
   return <ChecklistRuntimeContent key={key} />;
 }
 
 function ChecklistRuntimeContent() {
   const navigate = useNavigate();
   // `runId` = abrir uma vistoria que já existe; sem ele, inicia uma nova do checklist escolhido.
-  const { checklistId, runId } = useParams();
+  const { checklistId, runId, processId } = useParams();
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can, permissions } = usePermissions();
   const canException = allowsCollectionWeb(session?.user.backendRoles, permissions);
   const canCreate = can("checklist_runs:create");
+  const canExecuteYardExit = can("impound:yard_exit_checklist_execute");
   const context = useMemo(() => buildChecklistContext(session?.accessToken, activeContext), [activeContext, session?.accessToken]);
+  const [exit, setExit] = useState<YardExitComparison | null>(null);
+  const [observation, setObservation] = useState("");
+  const [photoComponent, setPhotoComponent] = useState("");
+  const [acceptedExit, setAcceptedExit] = useState(false);
+  const [refusalReason, setRefusalReason] = useState("");
+  const [firstWitness, setFirstWitness] = useState("");
+  const [secondWitness, setSecondWitness] = useState("");
+  const [acknowledgingExit, setAcknowledgingExit] = useState(false);
   const [schema, setSchema] = useState<ChecklistRenderSchema | null>(null);
   const [run, setRun] = useState<ChecklistRun | null>(null);
   const [answers, setAnswers] = useState<ChecklistRuntimeAnswers>({});
@@ -101,6 +113,7 @@ function ChecklistRuntimeContent() {
   }, []);
 
   function clearScreen() {
+    setExit(null);
     setSchema(null);
     setRun(null);
     persistedAnswers.current = {};
@@ -140,12 +153,25 @@ function ChecklistRuntimeContent() {
         let recorded: CollectionJustification | null = null;
         let saved: ChecklistRuntimeAnswers = {};
         let initialComparison: ChecklistRunComparison | null = null;
+        let yardExit: YardExitComparison | null = null;
         if (runId) {
           const current = await getRunComparison(context, runId);
           initialComparison = current;
           const exception = current.run.isCollectionException === true;
+          if (processId) {
+            if (!canExecuteYardExit || current.run.role !== "custody_exit" ||
+                current.run.relatedEntityType !== "impound_process" || current.run.relatedEntityId !== processId) {
+              if (active) refuse();
+              return;
+            }
+            yardExit = await getYardExitComparison(context, processId);
+            if (yardExit?.exitRunId !== runId) {
+              if (active) refuse();
+              return;
+            }
+          }
           // Fora da coleta/entrega a porta continua a mesma: só quem pode iniciar execução abre.
-          if (!exception && !canCreate) {
+          if (!exception && !canCreate && !yardExit) {
             if (active) refuse();
             return;
           }
@@ -168,6 +194,7 @@ function ChecklistRuntimeContent() {
         }
 
         if (!active) return;
+        setExit(yardExit);
         setSchema(rendered);
         setComparison(initialComparison);
         setRun(createdRun);
@@ -201,7 +228,7 @@ function ChecklistRuntimeContent() {
     return () => {
       active = false;
     };
-  }, [checklistId, runId, context, attempt, canException, canCreate]);
+  }, [checklistId, runId, processId, context, attempt, canException, canCreate, canExecuteYardExit]);
 
   if (!context) {
     return <StatePanel tone="error" title="Contexto operacional indisponível" detail="Selecione uma organização antes de executar checklists." />;
@@ -216,7 +243,15 @@ function ChecklistRuntimeContent() {
   // para um formulário mudo. A cópia vive em `checklist-run-lock` (a tela de execuções do PR-05 usa a mesma).
   const lock = describeChecklistRunLock(run?.status);
   const consulting = gate === "consult";
-  const locked = lock !== null || gate !== null;
+  const confirmExit = Boolean(exit && run?.status === "pending_acknowledgement");
+  const recipientStamp = exit?.recipientPartyId && exit.recipientVersion !== null
+    ? { recipientPartyId: exit.recipientPartyId, recipientVersion: exit.recipientVersion }
+    : undefined;
+  const locked = lock !== null || gate !== null || (Boolean(exit) && !recipientStamp);
+  const exitRefused = Object.values(answers).some((value) =>
+    typeof value === "object" && value !== null && "role" in value && "status" in value &&
+    value.role === "responsible" && value.status === "refused");
+  const photoComponents = schema?.components.filter(({ type }) => type === "single_choice" || type === "observation") ?? [];
   const progress = schema ? calculateChecklistRuntimeProgress(schema, answers, attachments, markers) : null;
 
   async function handleSave(): Promise<boolean> {
@@ -227,9 +262,12 @@ function ChecklistRuntimeContent() {
     setMessage(null);
 
     try {
-      const changed = toRunAnswers(answers).filter(({ componentId, value }) =>
-        JSON.stringify(persistedAnswers.current[componentId]) !== JSON.stringify(value),
-      );
+      const changed = toRunAnswers(answers)
+        .filter(({ componentId, value }) => JSON.stringify(persistedAnswers.current[componentId]) !== JSON.stringify(value))
+        .map((answer) => recipientStamp && schema?.components.some(({ id, type, config }) =>
+          id === answer.componentId && type === "signature" && config.signatureRole === "responsible")
+          ? { ...answer, metadata: recipientStamp }
+          : answer);
       if (changed.length === 0) return true;
       const details = await updateChecklistRun(context, run.id, { answers: changed });
       if (!mounted.current) return false;
@@ -268,13 +306,15 @@ function ChecklistRuntimeContent() {
     try {
       const saved = await handleSave();
       if (!saved || !mounted.current) return;
-      const details = await completeChecklistRun(context, run.id);
+      const details = await completeChecklistRun(context, run.id, exit ? observation.trim() : undefined);
       if (!mounted.current) return;
       setRun((current) => ({ ...current, ...details.run }));
       setAttachments(details.attachments);
       setMarkers(details.markers);
       await refreshComparison(details.run.id);
-      setMessage("Checklist concluído com sucesso.");
+      setMessage(exit && details.run.status === "pending_acknowledgement"
+        ? "Preenchimento concluído. Registre a ciência de quem retira."
+        : "Vistoria concluída com sucesso.");
     } catch (cause) {
       handleWriteFailure(cause, "Não foi possível concluir o checklist.");
     } finally {
@@ -320,8 +360,14 @@ function ChecklistRuntimeContent() {
     const { run: details } = await acknowledgeRun(context, run.id, {
       message,
       observation,
+      ...(recipientStamp ? { metadata: {
+        ...recipientStamp,
+        refused: exitRefused,
+        ...(exitRefused ? { refusalReason: refusalReason.trim(), witnesses: [firstWitness.trim(), secondWitness.trim()] } : {}),
+      } } : {}),
     }).catch((cause: unknown) => rethrowWriteFailure(cause));
-    setRun(details.run);
+    if (!mounted.current) return;
+    setRun((current) => ({ ...current, ...details.run }));
     setAttachments(details.attachments);
     setMarkers(details.markers);
     await refreshComparison(details.run.id);
@@ -407,13 +453,26 @@ function ChecklistRuntimeContent() {
     setValidationErrors((current) => current.filter((item) => item.componentId !== componentId));
   }
 
+  async function submitExitAcknowledgement() {
+    setAcknowledgingExit(true);
+    setError(null);
+    try {
+      await handleAcknowledgeRun(exitRefused ? "Recusa de ciência registrada." : "Declaro ciência da vistoria de saída.", observation.trim());
+    } catch {
+      // A mensagem da recusa vem de handleWriteFailure.
+    } finally {
+      if (mounted.current) setAcknowledgingExit(false);
+    }
+  }
+
+  const backPath = processId ? `/patios/processos/${encodeURIComponent(processId)}` : "/operations/checklists";
   const header = (
     <PageHeader
       kicker="Operação"
       title={schema?.name ?? "Executar checklist"}
-      subtitle="Execução web de checklists publicados da organização."
+      subtitle={exit ? (exit.recipientName ? `Quem retira: ${exit.recipientName}` : "A liberação precisa identificar quem retira.") : "Execução web de checklists publicados da organização."}
       actions={
-        <Button type="button" variant="secondary" onClick={() => navigate("/operations/checklists")}>
+        <Button type="button" variant="secondary" onClick={() => navigate(backPath)}>
           <RotateCcw size={16} />
           Voltar
         </Button>
@@ -514,6 +573,49 @@ function ChecklistRuntimeContent() {
         <StatePanel tone="empty" title="Checklist indisponível" detail="O checklist publicado não retornou itens para execução." />
       ) : null}
 
+      {processId && exit ? (
+        <YardExitComparisonPanel key={run?.status} processId={processId} context={context} showAction={false} />
+      ) : null}
+
+      {exit && schema && run && !locked && !confirmExit && photoComponents.length > 0 ? (
+        <section aria-label="Fotos da vistoria" className="page-stack">
+          <Select label="Item da vistoria para anexar foto" value={photoComponent} onChange={(event) => setPhotoComponent(event.target.value)}>
+            <option value="">Selecione</option>
+            {photoComponents.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+          </Select>
+          {photoComponent ? <ChecklistAttachmentUploader
+            key={photoComponent} context={context} runId={run.id} componentId={photoComponent}
+            allowedMimeTypes={["image/jpeg", "image/png", "image/webp"]}
+            onUploaded={(attachment) => setAttachments((current) => [...current, attachment])}
+          /> : null}
+        </section>
+      ) : null}
+
+      {exit && run && !locked && (run.status === "in_progress" || confirmExit) ? (
+        <section aria-label={confirmExit ? "Ciência de quem retira" : "Observações da saída"} className="page-stack">
+          <label className="ui-field">
+            <span>Observação sobre a vistoria</span>
+            <textarea className="ui-input" value={observation} onChange={(event) => setObservation(event.target.value)} />
+          </label>
+          {confirmExit ? (
+            <>
+              {exitRefused ? (
+                <>
+                  <label className="ui-field"><span>Motivo da recusa</span><input className="ui-input" value={refusalReason} onChange={(event) => setRefusalReason(event.target.value)} /></label>
+                  <label className="ui-field"><span>Primeira testemunha</span><input className="ui-input" value={firstWitness} onChange={(event) => setFirstWitness(event.target.value)} /></label>
+                  <label className="ui-field"><span>Segunda testemunha</span><input className="ui-input" value={secondWitness} onChange={(event) => setSecondWitness(event.target.value)} /></label>
+                </>
+              ) : <Checkbox label="Quem retira confirmou a ciência da vistoria" checked={acceptedExit} onChange={(event) => setAcceptedExit(event.currentTarget.checked)} />}
+              <Button type="button" onClick={() => void submitExitAcknowledgement()} disabled={acknowledgingExit || (exitRefused
+                ? !refusalReason.trim() || !firstWitness.trim() || !secondWitness.trim() || firstWitness.trim() === secondWitness.trim()
+                : !acceptedExit)}>
+                {acknowledgingExit ? "Registrando…" : "Registrar ciência"}
+              </Button>
+            </>
+          ) : null}
+        </section>
+      ) : null}
+
       {schema && run ? (
         <div className="checklist-runtime-layout">
           <ChecklistRuntimeRenderer
@@ -528,8 +630,8 @@ function ChecklistRuntimeContent() {
             comparisonLoading={comparisonLoading}
             validationErrors={validationErrors}
             saving={saving}
-            completed={locked}
-            readOnly={consulting}
+            completed={locked || confirmExit}
+            readOnly={consulting || confirmExit}
             onAnswerChange={handleAnswerChange}
             onSave={handleSave}
             onAttachmentUploaded={(attachment) => {
@@ -555,7 +657,7 @@ function ChecklistRuntimeContent() {
 
       </div>
 
-      {schema && run && !consulting ? (
+      {schema && run && !consulting && !confirmExit && (!exit || !locked) ? (
         <StickyActionBar>
           <Button type="button" variant="secondary" onClick={handleSave} disabled={saving || locked}>
             {saving ? "Salvando..." : "Salvar rascunho"}

@@ -36,6 +36,7 @@ const COMPARISON = {
   exitProofStatus: "acknowledgement_pending",
 };
 const photo = (id: string, label: string) => ({ id, label, stage: null, status: "available", takenAt: null });
+let exitPhotoUnavailable = false;
 let comparisonStatus = 200;
 let comparisonBody: unknown = COMPARISON;
 let urls: string[] = [];
@@ -46,7 +47,7 @@ globalThis.fetch = (async (input: RequestInfo | URL) => {
   if (url.includes("yard-checklist-comparison")) return json(comparisonStatus === 200 ? { data: comparisonBody } : { error: { message: "interno" } }, comparisonStatus);
   if (url.includes("/download")) return new Response("x", { status: 200, headers: { "Content-Type": "image/png" } });
   if (url.includes("run-e/overview")) return json({ data: { runId: "run-e", photos: [photo("f1", "Frente")] } });
-  return json({ data: { runId: "run-s", photos: [photo("f2", "Traseira"), photo("f3", "Painel")] } });
+  return json({ data: { runId: "run-s", photos: [photo("f2", "Traseira"), { ...photo("f3", "Painel"), status: exitPhotoUnavailable ? "missing" : "available" }] } });
 }) as typeof fetch;
 
 const KEYS = ["impound:read", "checklist_runs:read"];
@@ -107,6 +108,21 @@ test("mostra as diferenças em português, a prova e as fotos das duas vistorias
   assert.deepEqual(captions(view.container), ["Entrada: Frente", "Saída: Traseira", "Saída: Painel"]);
   assert.equal(elements(view.container, (el) => el.localName === "input").length, 0, "nenhuma busca no meio da página");
   await view.unmount();
+});
+
+
+test("esclarece quando a prova está completa, mas há imagem indisponível na galeria", async () => {
+  comparisonStatus = 200;
+  comparisonBody = { ...COMPARISON, exitProofStatus: "satisfied" };
+  exitPhotoUnavailable = true;
+  const view = await mount();
+  try {
+    assert.match(text(button(view.container, /Prova de retirada/)), /Completa/);
+    assert.match(text(view.container), /A prova de retirada está completa\. Há imagens indisponíveis na galeria/);
+  } finally {
+    exitPhotoUnavailable = false;
+    await view.unmount();
+  }
 });
 
 test("indicador filtra a faixa e sai com um clique; a prova abre quem retira", async () => {

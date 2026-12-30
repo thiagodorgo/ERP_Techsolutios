@@ -473,7 +473,7 @@ export async function createYardExitChecklistRun(
       status?: unknown;
       relatedEntityId?: unknown;
       relatedEntityType?: unknown;
-    } }>(path, { ...options, method: "POST", body: { phase: "exit" }, expectedStatus: 201, retryOnUnauthorized: false });
+    } }>(`/impound-processes/${encodeURIComponent(processId)}/yard-exit-checklist`, { ...options, method: "POST", expectedStatus: 201, retryOnUnauthorized: false });
     const run = data?.data;
     if (typeof run?.id !== "string" || !run.id.trim() || run.phase !== "exit" || run.status !== "in_progress" ||
         run.relatedEntityType !== "impound_process" ||
