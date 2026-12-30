@@ -191,7 +191,7 @@ const loss = { kind: "dispute_lost", disputeId: "dp_Exemplo", movementId: "txn_E
 const opening = { kind: "dispute_open", disputeId: loss.disputeId } as const;
 const reversalContext = { ...ledgerContext, occurredAt: new Date("2027-01-03T12:00:00Z") };
 
-function disputeTransaction() {
+function disputeTransaction(legacyDebit?: { movementId: string; margin: bigint }) {
   type Event = { id: string; originId: string; phase: string; details: unknown; observedAt: Date };
   type Obligation = { amount: bigint; state: string; providerReturned: bigint | null; proof: string | null };
   const events: Event[] = [];
@@ -203,6 +203,9 @@ function disputeTransaction() {
       const sql = parts.join("?");
       if (sql.includes("ORDER BY installment")) return [{ id: "original", service: 10000n, margin: 250n }];
       if (sql.includes("SELECT a.service_cents")) return [{ service: 10000n, margin: 250n, method: "credit" }];
+      if (sql.includes("JOIN impound_payment_money_events debit")) {
+        return legacyDebit && values.includes(legacyDebit.movementId) ? [{ margin: legacyDebit.margin }] : [];
+      }
       if (sql.includes("WITH adjustments")) return [{ moves: [], base: 0n, margin: 0n, observed: 0n }];
       if (sql.includes("FROM vehicle_margin_dispute_events")) return events;
       if (sql.includes("GROUP BY adjustment_of_entry_id")) return [];
@@ -226,6 +229,7 @@ function disputeTransaction() {
         }
       } else if (sql.includes("INSERT INTO vehicle_margin_return_requests")) {
         const economicId = values[2] as string;
+        if (legacyDebit && orders.has(economicId)) return 0;
         assert.ok(!orders.has(economicId), "uma obrigação por movimento");
         orders.set(economicId, {
           amount: BigInt(values[3] as number), state: values[6] as string,
@@ -275,4 +279,17 @@ test("CA-9/10 · perda primeiro e prova antes da abertura são concluídas pela 
     assert.deepEqual(ledger, [{ margin: -250n, occurredAt }]);
     assert.deepEqual([...orders.values()], [{ amount: 250n, state: "satisfied", providerReturned: 250n, proof: "prova_previa" }]);
   }
+});
+
+test("CA-10 · prova tardia regulariza perda legada vinculada ao débito confirmado", async () => {
+  const { tx, events, ledger, orders } = disputeTransaction({ movementId: loss.movementId, margin: 250n });
+  events.push({ id: loss.disputeId, originId: "original", phase: "lost", details: null, observedAt: reversalContext.occurredAt });
+  ledger.push({ margin: -250n, occurredAt: reversalContext.occurredAt });
+  const proven = { ...loss, feeReturn: { evidence: "prova_legada", feeAlreadyReturnedCents: 12 } };
+  assert.equal(await recordVehicleMarginReversalInTx(tx, { ...reversalContext, request: proven }), "completed");
+  assert.equal(await recordVehicleMarginReversalInTx(tx, { ...reversalContext, request: { ...proven, movementId: "txn_Outro" } }), "review");
+  assert.equal(orders.size, 1);
+  assert.equal(await recordVehicleMarginReversalInTx(tx, { ...reversalContext, request: proven }), "replay");
+  assert.deepEqual([...orders.values()], [{ amount: 250n, state: "ready", providerReturned: 12n, proof: "prova_legada" }]);
+  assert.equal(ledger.length, 1);
 });

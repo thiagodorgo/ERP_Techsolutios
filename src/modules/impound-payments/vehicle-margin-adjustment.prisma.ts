@@ -58,6 +58,55 @@ async function completeDisputeReturn(tx: Prisma.TransactionClient, input: Revers
   return "completed";
 }
 
+async function insertDisputeReturn(
+  tx: Prisma.TransactionClient, input: ReversalEvidence, request: VehicleDisputeLoss, marginCents: number,
+) {
+  const { tenantId, receiptId, occurredAt } = input;
+  const fee = request.feeReturn;
+  const dispatchState = !fee ? "awaiting_evidence" : fee.feeAlreadyReturnedCents === marginCents ? "satisfied" : "ready";
+  return tx.$executeRaw`
+    INSERT INTO vehicle_margin_return_requests (tenant_id, receipt_id, economic_id, channel, amount_cents,
+      evidence, requested_at, dispatch_state, provider_returned_cents, return_evidence)
+    VALUES (${tenantId}::uuid, ${receiptId}::uuid, ${request.movementId}, 'separate_fee',
+      ${marginCents}::bigint, ${request.disputeId}, ${occurredAt}, ${dispatchState},
+      ${fee?.feeAlreadyReturnedCents ?? null}::bigint, ${fee?.evidence ?? null})
+    ON CONFLICT (tenant_id, receipt_id, economic_id) DO NOTHING
+  `;
+}
+
+async function reconcileLegacyDisputeReturn(
+  tx: Prisma.TransactionClient, input: ReversalEvidence, request: VehicleDisputeLoss, lossAt: Date,
+) {
+  if (!request.feeReturn) return "replay";
+  if (!request.movementId.trim() || request.movementId.length > 190 ||
+      !Number.isSafeInteger(request.returnedServiceCents) || request.returnedServiceCents < 0 ||
+      !Number.isSafeInteger(request.unrecoverableFeeCents) || request.unrecoverableFeeCents < 0) return "review";
+  const { tenantId, receiptId } = input;
+  // Old terminal rows lack a movement reference. Require the original posted debit for the same
+  // receipt and loss instant before attributing any old ledger adjustment to the dispute.
+  const [verified] = await tx.$queryRaw<{ margin: bigint }[]>`
+    SELECT sum(-adjustment.margin_cents)::bigint AS margin
+    FROM impound_payment_receipts receipt
+    JOIN impound_payment_money_events debit
+      ON debit.tenant_id = receipt.tenant_id AND debit.receipt_id = receipt.id
+    JOIN vehicle_margin_ledger_entries adjustment
+      ON adjustment.tenant_id = debit.tenant_id AND adjustment.payment_receipt_id = debit.receipt_id
+      AND adjustment.adjustment_event_ref = debit.provider_movement_id AND adjustment.paid_at = debit.occurred_at
+    WHERE receipt.tenant_id = ${tenantId}::uuid AND receipt.id = ${receiptId}::uuid
+      AND receipt.dispute_id = ${request.disputeId} AND receipt.dispute_result = 'lost'
+      AND debit.kind = 'dispute_debit' AND debit.entry_id IS NOT NULL
+      AND debit.provider_movement_id = ${request.movementId} AND debit.occurred_at = ${lossAt}
+      AND debit.service_cents = ${request.returnedServiceCents}::bigint
+      AND adjustment.adjustment_of_entry_id IS NOT NULL AND adjustment.modality = 'direct_charge_reversal'
+      AND adjustment.evidence->>'route' = 'provider'
+    HAVING count(*) > 0
+  `;
+  if (!verified || !validFeeEvidence(request.feeReturn, Number(verified.margin))) return "review";
+  if (verified.margin === 0n) return "replay";
+  const inserted = await insertDisputeReturn(tx, { ...input, occurredAt: lossAt }, request, Number(verified.margin));
+  return inserted ? "completed" : "replay";
+}
+
 type ReversalResult = "not_applied" | "review" | "replay" | "adjust" | "reserve" | "release" | "await_open" | "completed";
 
 export async function recordVehicleMarginReversalInTx(tx: Prisma.TransactionClient, input: ReversalEvidence): Promise<ReversalResult> {
@@ -116,7 +165,7 @@ export async function recordVehicleMarginReversalInTx(tx: Prisma.TransactionClie
       if (request.kind === "dispute_open") return "replay";
       if (request.kind === "dispute_won") return existing.phase === "won" ? "replay" : "review";
       if (request.kind !== "dispute_lost" || existing.phase !== "lost") return "review";
-      if (!existing.details) return "replay";
+      if (!existing.details) return reconcileLegacyDisputeReturn(tx, input, request, existing.observedAt);
       return sameLoss(existing.details, request) ? completeDisputeReturn(tx, input, request) : "review";
     }
     if (pending && (request.kind === "dispute_won" || (request.kind === "dispute_lost" && !sameLoss(pending.details, request)))) {
@@ -208,16 +257,8 @@ export async function recordVehicleMarginReversalInTx(tx: Prisma.TransactionClie
       marginLeft -= marginDelta;
     }
     if (baseLeft || marginLeft) throw new Error("Direct charge reversal exceeds the original entries.");
-    if (lossFact && decision.returnedMarginCents > 0 && request.kind === "dispute_lost") {
-      await tx.$executeRaw`
-        INSERT INTO vehicle_margin_return_requests (tenant_id, receipt_id, economic_id, channel, amount_cents,
-          evidence, requested_at, dispatch_state, provider_returned_cents, return_evidence)
-        VALUES (${tenantId}::uuid, ${receiptId}::uuid, ${decision.economicId}, 'separate_fee',
-          ${decision.returnedMarginCents}::bigint, ${request.disputeId}, ${occurredAt},
-          ${!feeReturn ? "awaiting_evidence" : feeReturn.feeAlreadyReturnedCents === decision.returnedMarginCents ? "satisfied" : "ready"},
-          ${feeReturn?.feeAlreadyReturnedCents ?? null}::bigint, ${feeReturn?.evidence ?? null})
-        ON CONFLICT (tenant_id, receipt_id, economic_id) DO NOTHING
-      `;
+    if (decision.returnedMarginCents > 0 && request.kind === "dispute_lost") {
+      await insertDisputeReturn(tx, input, request, decision.returnedMarginCents);
     }
     if (instruction) {
       await tx.$executeRaw`
