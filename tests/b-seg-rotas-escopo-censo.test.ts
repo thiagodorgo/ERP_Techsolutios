@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test, { after, before } from "node:test";
 
-const TETO_LEGADO = 576;
+const TETO_LEGADO = 575;
 
 // Medidas sem ator em 19/12 (bate de scripts/plat-perm-censo.mjs, app em memória). Portão herdado da entidade no serviço
 // (comentário de src/modules/attachments/attachment.routes.ts); revisão na pendência P-SEG-ROTAS-ANEXOS-SEM-ATOR.
@@ -113,6 +113,7 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
   });
   const rotasPatioDosTrens = [
     "PATCH /api/v1/yards/:yardId",
+    "PUT /api/v1/parties/legal-entities/branches/:targetId/:partyId",
     // Y: provedor por pátio; leitura e troca só no alcance de quem pede (tests/b-prov-f3-assignments-db.test.ts).
     "GET /api/v1/provider-assignments",
     "POST /api/v1/provider-assignments",

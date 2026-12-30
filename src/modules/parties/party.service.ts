@@ -1,11 +1,18 @@
 import { env } from "../../config/env.js";
+import { BranchError } from "../branches/branch.types.js";
 import { InMemoryPartyRepository, type PartyRepository, type ProcessFiltersPreference } from "./party.repository.js";
 import type { LegalPartyTarget, Party, PartyActor, PartyContact, PartyDocument, PartyRegistryFilter, PartyRegistryPreference } from "./party.types.js";
 import { PartyError } from "./party.types.js";
 import { arrays, assertNewPersonComplete, bool, contacts, document, optional, partyKind, required, strings, uuid } from "./party.validators.js";
 type Raw=Record<string,unknown>;
 export class PartyService {
-  constructor(private readonly repository:PartyRepository){}
+  constructor(
+    private readonly repository: PartyRepository,
+    private readonly assertBranchWritable: (actor: PartyActor, branchId: string) => Promise<void> = async (actor, branchId) => {
+      const { createDefaultBranchService } = await import("../branches/branch.service.js");
+      await (await createDefaultBranchService()).assertWritable(actor, branchId);
+    },
+  ) {}
   async create(actor:PartyActor,body:Raw):Promise<Party>{const doc=document(body.document_type??body.documentType,body.document);const rawContacts=contacts(body.contacts);const absenceReason=optional(body.document_absence_reason??body.documentAbsenceReason,"document_absence_reason");assertNewPersonComplete(doc.type,rawContacts,absenceReason);const parsedContacts=rawContacts.map(toContact);const documents=arrays(body.documents,"documents").map((d,i):Omit<PartyDocument,"id">=>({type:required(d.type,`documents.${i}.type`),value:required(d.value,`documents.${i}.value`),issuer:optional(d.issuer,`documents.${i}.issuer`),source:required(d.source,`documents.${i}.source`)}));return this.repository.create({tenantId:actor.tenantId,kind:partyKind(body.kind),displayName:required(body.display_name??body.displayName,"display_name"),tradeName:optional(body.trade_name??body.tradeName,"trade_name"),documentType:doc.type,documentKey:doc.key,documentCountry:optional(body.document_country??body.documentCountry,"document_country"),identityConfidence:doc.type==="NONE"?"PROVISIONAL":"CONFIRMED",isActive:true,notes:[optional(body.notes,"notes"),doc.type==="NONE"?`Sem documento: ${absenceReason}`:undefined].filter(Boolean).join("\n")||undefined,documents,contacts:parsedContacts,kinds:strings(body.kinds,"kinds"),createdBy:actor.userId,updatedBy:actor.userId});}
   list(actor:PartyActor,query:Raw){const documentKey=optional(query.document,"document");return this.repository.list({tenantId:actor.tenantId,documentKey,search:optional(query.search,"search")});}
   registry(actor:PartyActor,query:Raw){const filter=registryFilter(query.filter);const page=positiveInt(query.page,"page",1,100000);const pageSize=positiveInt(query.page_size??query.pageSize,"page_size",25,100);return this.repository.registry({tenantId:actor.tenantId,search:optional(query.search,"search"),kind:optional(query.kind,"kind"),filter,page,pageSize});}
@@ -20,9 +27,26 @@ export class PartyService {
   canReadPersonal(actor:PartyActor){return actor.permissions.includes("parties:read_personal");}
   async createAuthorizedTransporter(actor:PartyActor,body:Raw):Promise<Party>{const contactsValue=contacts(body.contacts);const kinds=new Set(strings(body.kinds,"kinds"));kinds.add("AUTHORIZED_TRANSPORTER");const next={...body,kind:"PERSON",kinds:[...kinds],contacts:contactsValue};const doc=document(body.document_type??body.documentType,body.document);if(doc.type==="NONE")throw new PartyError(400,"PARTY_VALIDATION_ERROR","document","Owner document is required.");const contactKinds=new Set(contactsValue.map(c=>String(c.kind)));if(!contactKinds.has("PHONE")||!contactKinds.has("EMAIL"))throw new PartyError(400,"PARTY_VALIDATION_ERROR","contacts","Phone and email are required.");return this.create(actor,next);}
   listAuthorizedTransporters(actor:PartyActor,query:Raw){return this.repository.list({tenantId:actor.tenantId,kind:"AUTHORIZED_TRANSPORTER",search:optional(query.search,"search")});}
-  async linkLegalParty(actor:PartyActor,partyIdValue:string,target:LegalPartyTarget):Promise<Party>{const party=await this.get(actor,partyIdValue);assertIssuerParty(party);if(!await this.repository.linkLegalParty(actor.tenantId,party.id,target))throw new PartyError(404,"LEGAL_PARTY_TARGET_NOT_FOUND","not_found","Legal entity target was not found.");return party;}
+  async linkLegalParty(actor: PartyActor, partyIdValue: string, target: LegalPartyTarget): Promise<Party> {
+    if (target.type === "BRANCH") {
+      try {
+        await this.assertBranchWritable(actor, target.id);
+      } catch (error) {
+        if (error instanceof BranchError && error.statusCode === 404) throw legalPartyTargetMissing();
+        throw error;
+      }
+    }
+    const party = await this.get(actor, partyIdValue);
+    assertIssuerParty(party);
+    if (!await this.repository.linkLegalParty(actor.tenantId, party.id, target)) throw legalPartyTargetMissing();
+    return party;
+  }
   async getLegalParty(actor:PartyActor,target:LegalPartyTarget):Promise<Party>{const party=await this.repository.findLegalParty(actor.tenantId,target);if(!party)throw new PartyError(404,"LEGAL_PARTY_NOT_FOUND","not_found","Legal entity was not configured.");return party;}
 }
+function legalPartyTargetMissing(): PartyError {
+  return new PartyError(404, "LEGAL_PARTY_TARGET_NOT_FOUND", "not_found", "Legal entity target was not found.");
+}
+
 function assertIssuerParty(party:Party):void{const current=party.contacts.filter(c=>c.isCurrent);const address=current.find(c=>c.kind==="ADDRESS");if(party.kind!=="COMPANY"||party.documentType!=="CNPJ"||!party.documentKey)throw new PartyError(422,"LEGAL_PARTY_INCOMPLETE","company_document","Legal entity requires a company with CNPJ.");if(!address?.street||!address.city||!address.state||!address.postalCode||!address.ibgeCode)throw new PartyError(422,"LEGAL_PARTY_INCOMPLETE","address","Legal entity requires a complete address with CEP and IBGE code.");if(!current.some(c=>c.kind==="PHONE"&&c.phone)||!current.some(c=>c.kind==="EMAIL"&&c.email))throw new PartyError(422,"LEGAL_PARTY_INCOMPLETE","contacts","Legal entity requires phone and email.");}
 function registryFilter(value:unknown):PartyRegistryFilter{const filter=value??"all";if(!["all","active","inactive","no_document","no_address","with_process"].includes(String(filter)))throw new PartyError(400,"PARTY_VALIDATION_ERROR","filter","filter is invalid.");return filter as PartyRegistryFilter;}
 function positiveInt(value:unknown,field:string,fallback:number,max:number){if(value===undefined)return fallback;const parsed=Number(value);if(!Number.isInteger(parsed)||parsed<1||parsed>max)throw new PartyError(400,"PARTY_VALIDATION_ERROR",field,`${field} is invalid.`);return parsed;}

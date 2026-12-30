@@ -999,7 +999,7 @@
   "PUT /api/v1/impound-processes/:processId/service-order-link": {"escopo":"PATIO","prova":"src/modules/impound/impound-prisma.repository.ts#canAccessRequiredYard"},
   "PUT /api/v1/letter-cadastros/auctioneers/assignments/by-edict": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "PUT /api/v1/parties/external-lookups/limits/:userId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
-  "PUT /api/v1/parties/legal-entities/branches/:targetId/:partyId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
+  "PUT /api/v1/parties/legal-entities/branches/:targetId/:partyId": {"escopo":"PATIO","prova":"src/modules/parties/party.service.ts#assertBranchWritable"},
   "PUT /api/v1/parties/legal-entities/organization/:partyId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "PUT /api/v1/parties/legal-entities/yards/:targetId/:partyId": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "PUT /api/v1/parties/process-filters/preferences": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
