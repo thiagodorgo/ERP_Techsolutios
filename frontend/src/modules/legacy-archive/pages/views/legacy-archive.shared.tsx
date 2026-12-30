@@ -113,14 +113,16 @@ function kpiSkeleton(index: number) {
   );
 }
 
-/** Os 5 indicadores que filtram (`aria-pressed`). Na A só "Registros de teste" leva etiqueta; na B, todos que têm dado. */
+/** Até quatro indicadores; a lista de perfis antigos continua no botão abaixo deles. */
 export function PeopleKpis({ model, withTags }: { readonly model: LegacyArchiveViewModel; readonly withTags: boolean }) {
   if (model.people.state === "loading") {
-    return <div className="pat-kpi-row pat-kpi-row--5">{[0, 1, 2, 3, 4].map(kpiSkeleton)}</div>;
+    return <div className="pat-kpi-row pat-kpi-row--4">{[0, 1, 2, 3].map(kpiSkeleton)}</div>;
   }
+  const profiles = model.people.kpis.find((kpi) => kpi.key === "perfis");
   return (
-    <div className="pat-kpi-row pat-kpi-row--5" aria-live="polite">
-      {model.people.kpis.map((kpi) => {
+    <>
+    <div className="pat-kpi-row pat-kpi-row--4" aria-live="polite">
+      {model.people.kpis.filter((kpi) => kpi.key !== "perfis").map((kpi) => {
         const look = KPI_LOOK[kpi.key];
         const value = kpi.value ?? "—";
         const tag = kpi.tag && (withTags || kpi.key === "teste") ? { label: kpi.tag, bg: look.bg, fg: look.tagFg } : undefined;
@@ -141,6 +143,8 @@ export function PeopleKpis({ model, withTags }: { readonly model: LegacyArchiveV
         );
       })}
     </div>
+    {profiles ? <div className="pat-ab-detail-actions"><button type="button" className="pat-btn" aria-pressed={profiles.pressed} aria-label={`${profiles.label}: ${profiles.value ?? "—"} — abrir a lista de perfis antigos`} onClick={() => model.onKpi("perfis")}>{profiles.label}: {profiles.value ?? "—"}</button></div> : null}
+    </>
   );
 }
 
@@ -366,7 +370,7 @@ export function PeopleListCard({
 export function PeopleSkeleton({ withAnalytics }: { readonly withAnalytics: boolean }) {
   return (
     <>
-      <div className="pat-kpi-row pat-kpi-row--5">{[0, 1, 2, 3, 4].map(kpiSkeleton)}</div>
+      <div className="pat-kpi-row pat-kpi-row--4">{[0, 1, 2, 3].map(kpiSkeleton)}</div>
       {withAnalytics ? (
         <div className="aparos-analitico" aria-hidden="true">
           {[0, 1, 2].map((index) => (

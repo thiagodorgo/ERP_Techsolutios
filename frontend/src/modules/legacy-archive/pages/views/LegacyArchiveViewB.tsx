@@ -1,3 +1,4 @@
+import { useCompactOperationalTable } from "../../../../hooks/useCompactOperationalTable";
 import { AlertTriangle, Archive, ArrowRight, Scale, Send, TrendingDown, TrendingUp, type LucideIcon } from "lucide-react";
 
 import { CategoryDonut, ColumnBars } from "../../../../components/charts";
@@ -175,7 +176,11 @@ function AnalyticStrip({ model }: { readonly model: LegacyArchiveViewModel }) {
 
 export function LegacyArchiveViewB(model: LegacyArchiveViewModel) {
   const withDestination = model.people.destinationBlocks !== null;
-  const columns = visibleUserColumns(model);
+  const compact = useCompactOperationalTable();
+  const selected = visibleUserColumns(model).filter((column) => !compact || ["nome", "email", "perfil"].includes(column.key));
+  const full = withDestination && !compact ? [...selected, DESTINATION_COLUMN] : selected;
+  const widths: Record<string, string | undefined> = compact ? { email: "36%", perfil: "30%" } : { email: "18%", perfil: "15%", lotacao: "10%", situacao: "10%", registro: "10%", destino: "12%" };
+  const columns = full.map((column) => ({ ...column, width: widths[column.key] }));
   return (
     <div data-aparencia="B" className="aparos acervo acervo--b">
       <ArchiveBody model={model} withAnalytics>
@@ -187,7 +192,7 @@ export function LegacyArchiveViewB(model: LegacyArchiveViewModel) {
             <AnalyticStrip model={model} />
             <PeopleListCard
               model={model}
-              userColumns={withDestination ? [...columns, DESTINATION_COLUMN] : columns}
+              userColumns={columns}
               groups={withDestination ? destinationGroups(model.people.records) : undefined}
             />
           </>
