@@ -488,7 +488,7 @@ if (!historicalYardFixture) test("N1: prévia e quitação no Prisma conservam o
   const [daily] = await f.dailyLines();
   assert.ok(daily);
   const discount = await f.addCharge({
-    kind: "ADJUSTMENT", unit_amount: "50.00", total_amount: "-50.00",
+    kind: "ADJUSTMENT", unit_amount: "10.00", total_amount: "-10.00",
     adjustment_of_charge_id: daily.id, description: "Desconto autorizado", client_action_id: randomUUID(),
   });
   assert.equal(discount.status, 201, JSON.stringify(discount.json));
@@ -499,13 +499,13 @@ if (!historicalYardFixture) test("N1: prévia e quitação no Prisma conservam o
   const book = await ledger();
   const preview = await f.preview();
   assert.equal(preview.status, 200, JSON.stringify(preview.json));
-  assert.equal(preview.json.data.amount, "283.00");
+  assert.equal(preview.json.data.amount, "323.00");
   const paid = await f.pay(preview.json.data.amount);
   assert.equal(paid.status, 200, JSON.stringify(paid.json));
   assert.equal(paid.json.data.settlement.amount, preview.json.data.amount);
   const receipt = await f.receipt(paid.json.data.settlement.id);
   assert.equal(receipt.status, 200, JSON.stringify(receipt.json));
-  assert.equal(receipt.json.data.originalAmount, "283.00");
+  assert.equal(receipt.json.data.originalAmount, "323.00");
   assert.deepEqual(await ledger(), book);
   assert.equal((await charge.getReleaseChargeState(f.tenantId, f.process.id, f.now))?.debtsSettled, true);
   assert.ok(await f.stoppedAt());
