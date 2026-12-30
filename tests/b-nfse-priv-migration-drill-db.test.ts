@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import pg from "pg";
 
-const sql = readFileSync(new URL("../prisma/migrations/20261230163000_nfse_private_providers/migration.sql", import.meta.url), "utf8");
+const sql = readFileSync(new URL("../prisma/migrations/20270118140100_nfse_private_providers/migration.sql", import.meta.url), "utf8");
 test("T-MIG seleção privada conserva registros antigos e exige versão imutável", async () => {
   assert.ok(process.env.DATABASE_URL, "Este teste exige o PostgreSQL descartável do CI.");
   const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
