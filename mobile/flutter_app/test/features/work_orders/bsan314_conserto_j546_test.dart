@@ -813,7 +813,12 @@ void main() {
     _tela(t);
     await t.pumpWidget(_app(_towOrder(), repo, picker: picker));
     await t.pumpAndSettle();
-    await t.tap(find.text('Registrar evidência'));
+    final registrar = find.text('Registrar evidência');
+    await t.ensureVisible(registrar);
+    await t.tap(registrar);
+    await t.pumpAndSettle();
+    expect(find.text('Registro de evidência'), findsOneWidget);
+    await t.tap(find.text('Anexar evidência'));
     await t.pumpAndSettle();
     await t.tap(find.text('Galeria'));
     await t.pump(const Duration(milliseconds: 350));
@@ -821,7 +826,7 @@ void main() {
 
     expect(find.text('Use foto JPG ou PNG de até 10 MB'), findsOneWidget);
     final container = ProviderScope.containerOf(
-      t.element(find.byType(WorkOrderExecuteScreen)),
+      t.element(find.byType(WorkOrderExecuteScreen, skipOffstage: false)),
     );
     final orders = container.read(workOrderRepositoryProvider);
     expect(await orders.loadEvidence(_wo), isEmpty);

@@ -243,10 +243,12 @@ void main() {
           await tester.scrollUntilVisible(
             campo,
             160,
-            scrollable: find.descendant(
-              of: find.byKey(const ValueKey('vistoria-parte-1')),
-              matching: find.byType(Scrollable),
-            ),
+            scrollable: find
+                .descendant(
+                  of: find.byKey(const ValueKey('vistoria-parte-1')),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
           );
           await Scrollable.ensureVisible(tester.element(campo), alignment: 0.5);
           await tester.pumpAndSettle();
