@@ -1,6 +1,7 @@
 import { env } from "../../config/env.js";
 import { createDefaultChargeService } from "../charging/charge.service.js";
 import { createDefaultImpoundService } from "../impound/impound.service.js";
+import { createDefaultImpoundPaymentService } from "../impound-payments/impound-payment.service.js";
 import { createDefaultJurisdictionService } from "../jurisdiction/jurisdiction.service.js";
 import { createPrismaPartyRepository } from "../parties/party-prisma.repository.js";
 import { getMemoryPartyRepositoryForTests } from "../parties/party.service.js";
@@ -21,6 +22,7 @@ import { createDefaultCepService } from "../registry/geo/cep.service.js";
 import { createDefaultYardService } from "../yard/yard.service.js";
 import { PhotoConcurrencyGuard } from "./photo-concurrency-guard.js";
 import { PhotoLruCache } from "./owner-portal.photo-cache.js";
+import type { OwnerPortalPaymentOptions } from "./owner-portal.payment.js";
 import { PrismaOwnerPortalPartyRepository } from "./owner-portal.party-prisma.repository.js";
 import { InMemoryOwnerPortalPartyRepository } from "./owner-portal.party.repository.js";
 import { OwnerPortalService, PHOTO_READ_BUCKET_DEFAULT } from "./owner-portal.service.js";
@@ -44,6 +46,24 @@ async function buildAccessLog(): Promise<PortalAccessLogRepository> {
     return createPrismaPortalAccessLogRepository();
   }
   return new InMemoryPortalAccessLogRepository();
+}
+
+export function createDefaultOwnerPortalPaymentOptions(): OwnerPortalPaymentOptions | undefined {
+  if (process.env.OWNER_PORTAL_PAYMENT_ENABLED !== "true") return undefined;
+  let audit: Promise<PortalAccessLogRepository> | undefined;
+  return {
+    tenantId: env.PORTAL_TENANT_ID,
+    sessionSecret: env.PORTAL_SESSION_SECRET,
+    logSecret: env.PORTAL_LOG_SECRET,
+    // O adaptador de Checkout do Stripe ainda não entrega código Pix ao domínio de pátio.
+    supportsPublicPix: false,
+    resolvePayments: createDefaultImpoundPaymentService,
+    resolveCharges: createDefaultChargeService,
+    resolveAudit: () => {
+      audit ??= buildAccessLog().catch(error => { audit = undefined; throw error; });
+      return audit;
+    },
+  };
 }
 
 async function buildReleaseRequests(): Promise<PortalReleaseRequestRepository> {

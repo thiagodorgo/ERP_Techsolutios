@@ -24,6 +24,19 @@ import {
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 const INTERNAL_SESSION_FIELDS = ["credential_id", "credentialid", "process_id", "processid", "tenant_id", "tenantid", "hash", "failed_login_count", "locked_until"];
 
+test("T-R1-01: placa isolada e documento sem dígito não emitem sessão", async () => {
+  const { service, accessLog } = buildHarness();
+  await withApp(service, async baseUrl => {
+    const plateOnly = { plate: "AAA0A00", challengeId: "sintetico", solution: "0" };
+    const absent = await postRaw(baseUrl, "/portal/v1/owner/lookup", plateOnly);
+    const invalid = await postRaw(baseUrl, "/portal/v1/owner/lookup", { ...plateOnly, ownerDocument: "inválido" });
+    assert.equal(absent.status, 400);
+    assert.equal(invalid.status, 400);
+    assert.equal(absent.text, invalid.text);
+    assert.equal(accessLog.readForTests().length, 0);
+  });
+});
+
 function assertOpaqueSession(value: unknown): asserts value is string {
   assert.ok(typeof value === "string", "a sessão pública deve ser uma string opaca");
   const segments = value.split(".");

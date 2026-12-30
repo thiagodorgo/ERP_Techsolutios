@@ -110,28 +110,31 @@ montado em **`/portal/v1/owner/*`** (`app.use("/portal/v1/owner", createOwnerPor
 
 #### Pagamento no portal do proprietário (B-LEG-M03-07, contrato de integração)
 
-A superfície de pagamento aguarda o aceite de B-O6R-10 e a composição do portal. A tabela
-abaixo descreve as rotas planejadas sob `/portal/v1/owner`. O provedor externo permanece
-desligado.
+A publicação aguarda o aceite de B-O6R-10 no GitHub e a ordem do dono. As rotas compostas
+sob `/portal/v1/owner` só são montadas com `OWNER_PORTAL_PAYMENT_ENABLED=true` no servidor.
+O padrão é o mesmo 404 de uma rota inexistente, antes de resolver banco ou provedor.
 
-| Método e caminho | Entrada | Resposta prevista |
+| Método e caminho | Entrada | Resposta |
 |---|---|---|
-| GET `/payment-projection` | Sessão de portal e data `asOf` em AAAA-MM-DD | Itens, valores devidos e estado público, sem gravar cobrança. |
+| GET `/payment-projection` | Sessão de portal e data `asOf` em AAAA-MM-DD | Cotação vigente com `asOf`, `items`, `yardAmountLabel` e `methods`. Forma sem cotação tem valor `null`. Outra data recebe 422 enquanto a projeção datada aguarda a porta pública de cálculo. |
 | POST `/payment-intent` | Sessão de portal e somente `method` e `client_action_id` | Intenção pública. Repetição equivalente devolve a mesma intenção. A chave reutilizada com dados divergentes retorna 409. |
 | GET `/payment-intent` | Sessão de portal | Intenção pública vigente, com situação, validade e forma de pagamento. |
-| POST `/payment-intent/requery` | Sessão de portal e corpo vazio | Situação após reconsulta no mesmo aplicador de pagamento. A confirmação vem da aplicação no servidor. |
+| POST `/payment-intent/requery` | Sessão de portal e corpo vazio | Planejada. Aguarda a porta transacional de reconsulta e aplicação prevista em M25. |
 | POST `/payment-intent/checkout-handoff` | Sessão de portal e corpo vazio | 204 e cookie de 60 segundos, `HttpOnly`, `Secure`, `SameSite=Strict`, restrito ao caminho de checkout. |
 | GET `/payment-intent/checkout` | Cookie válido de handoff | 303 e expiração do cookie. |
-| POST `/qr-session` | Somente `code` opaco válido | Sessão curta vinculada à organização, ao processo e à forma autorizada. Reabrir o mesmo QR dentro da validade retoma o pagamento sem criar outra cobrança. |
+| POST `/qr-session` | Somente `code` opaco válido | Sessão restrita à leitura ou ao encaminhamento da mesma intenção, organização, processo e forma. Reabrir o mesmo QR válido retoma o pagamento. |
 
 A autorização da intenção usa o vínculo ativo do pagador no processo da sessão. A
 projeção separa, para cada forma cotada, o valor devido ao pátio, a taxa da plataforma,
 a tarifa daquela forma e o total fornecido pelo servidor. O portal exibe esses valores em
 centavos convertidos para moeda de apresentação, com a tarifa identificada pela forma
-selecionada. A tarifa e a taxa seguem as fontes vigentes. Para cartão, o servidor precisa de
+selecionada. A confirmação depende de valor aplicado na intenção. `paidAmountLabel` e
+`paidAt` são incluídos somente quando há confirmação e a informação consta na origem.
+A tarifa e a taxa seguem as fontes vigentes. Para cartão, o servidor precisa de
 região e número de parcelas verificados. Sem essas dimensões ou sem cotação válida, o
-portal apresenta a opção sem total disponível. O material Pix só aparece enquanto a
-intenção estiver apta para pagamento. O checkout retorna apenas sua
+portal apresenta a opção sem total disponível. A montagem padrão aguarda código Pix
+público no adaptador Stripe do pátio para oferecer novas intenções Pix. O material Pix
+recebido só aparece enquanto a intenção estiver apta para pagamento. O checkout retorna apenas sua
 disponibilidade no JSON. O endereço de pagamento viaja no redirecionamento 303.
 
 

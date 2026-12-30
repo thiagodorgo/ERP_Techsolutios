@@ -171,10 +171,21 @@ export class ImpoundPaymentService {
     const resolvedYardId = typeof initialYard === "string" ? initialYard : undefined;
 
     const { resolution, intentAccount } = await this.resolveAccount(tenantId, resolvedYardId);
-    return this.createIntent(tenantId, normalizedId, { actorId: actor.userId, body, reissue, resolution, intentAccount, resolvedYardId });
+    return this.createIntent(tenantId, normalizedId, { actorId: actor.userId, body, reissue, resolution, intentAccount, resolvedYardId }, async intent => intent);
   }
 
   async createOrReplayPublic(session: PublicPaymentSession, action: PublicPaymentAction): Promise<ImpoundPaymentIntent> {
+    return this.createPublicIntent(session, action, async intent => intent);
+  }
+
+  async createOrReplayPublicView(session: PublicPaymentSession, action: PublicPaymentAction) {
+    return this.createPublicIntent(session, action, (intent, scope) => this.toPublicView(scope, intent));
+  }
+
+  private async createPublicIntent<T>(
+    session: PublicPaymentSession, action: PublicPaymentAction,
+    present: (intent: ImpoundPaymentIntent, scope: IntentWriteScope) => Promise<T>,
+  ): Promise<T> {
     if (!(await this.gate.isEnabled(session.tenantId))) {
       throw new ImpoundPaymentError(422, "ONLINE_PAYMENT_UNAVAILABLE", "channel_disabled", "Online payment is not enabled.");
     }
@@ -184,7 +195,7 @@ export class ImpoundPaymentService {
     }
     return this.createIntent(session.tenantId, session.processId, {
       action: { method: action.method, clientActionId: clientActionId }, // M26 public replay
-    });
+    }, present);
   }
 
   async projectPublicPayment(session: PublicPaymentSession, method: PublicPaymentMethod) {
@@ -258,11 +269,12 @@ export class ImpoundPaymentService {
     return { resolution, intentAccount };
   }
 
-  private async createIntent(
+  private async createIntent<T>(
     tenantId: string, normalizedId: string,
     request: { actorId: string; body: unknown; reissue: boolean; resolvedYardId?: string } & Awaited<ReturnType<ImpoundPaymentService["resolveAccount"]>>
       | { action: PublicPaymentAction },
-  ): Promise<ImpoundPaymentIntent> {
+    present: (intent: ImpoundPaymentIntent, scope: IntentWriteScope) => Promise<T>,
+  ): Promise<T> {
     const publicAction = "action" in request ? request.action : undefined;
     const internal = "actorId" in request ? request : undefined;
     const reissue = internal?.reissue === true;
@@ -287,7 +299,7 @@ export class ImpoundPaymentService {
     }
     const now = this.clock();
     const write = (confirmed?: PreparedReissue) => this.repository.withProcessLock<
-      ImpoundPaymentIntent | PreparedReissue
+      { value: T } | PreparedReissue
     >(tenantId, normalizedId, async (scope) => {
       // (c0) idempotência (tenant, ator, client_action_id) — fluxo 017. A MESMA chave no MESMO processo devolve a
       // intenção original (replay, sem nova fila/referência); a mesma chave em OUTRO processo é recusada (409). A
@@ -295,7 +307,9 @@ export class ImpoundPaymentService {
       if (internal && internalInput?.clientActionId) {
         const existing = await scope.findByClientAction(tenantId, internal.actorId, internalInput.clientActionId);
         if (existing) {
-          if (existing.processId.toLowerCase() === normalizedId.toLowerCase() && existing.id !== previousId) return existing;
+          if (existing.processId.toLowerCase() === normalizedId.toLowerCase() && existing.id !== previousId) {
+            return { value: await present(existing, scope) };
+          }
           throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "client_action_id_reused", "This client_action_id was already used for another payment request.");
         }
       }
@@ -306,7 +320,9 @@ export class ImpoundPaymentService {
         if (!scope.findPublicByAction) throw ledgerUnavailable("ledger_inputs_unset");
         const existing = await scope.findPublicByAction(payer.id, publicAction.clientActionId);
         if (existing) {
-          if (existing.methods.length === 1 && existing.methods[0] === publicAction.method) return existing;
+          if (existing.methods.length === 1 && existing.methods[0] === publicAction.method) {
+            return { value: await present(existing, scope) };
+          }
           throw new ImpoundPaymentError(409, "ONLINE_PAYMENT_CONFLICT", "duplicate_action", "This payment action has different data.");
         }
       }
@@ -406,7 +422,7 @@ export class ImpoundPaymentService {
         }, snapshot?.payout);
         return intent;
       };
-      if (!reissue) return insertReplacement();
+      if (!reissue) return { value: await present(await insertReplacement(), scope) };
 
       const prior = siblings.find(intent => intent.id === previousId);
       const expiry = scope.expiry;
@@ -441,7 +457,7 @@ export class ImpoundPaymentService {
         if (prior.id !== confirmed.prior.id || checkoutId !== confirmed.checkoutId || prior.status === "pending") {
           throw cancellationUnconfirmed();
         }
-        return replace();
+        return { value: await present(await replace(), scope) };
       }
 
       scope.validateEnqueue?.(snapshot ? [snapshot.ledger] : []);
@@ -465,7 +481,7 @@ export class ImpoundPaymentService {
 
     const prepared = await write();
     if (!prepared) throw notFound();
-    if (!("port" in prepared)) return prepared;
+    if ("value" in prepared) return prepared.value;
     if (!prepared.alreadyCancelled) {
       const { port, checkoutId } = prepared;
       const confirmed = await withinReissueDeadline(async signal => {
@@ -480,7 +496,7 @@ export class ImpoundPaymentService {
     const created = await write(prepared);
     if (!created) throw notFound();
     if ("port" in created) throw cancellationUnconfirmed();
-    return created;
+    return created.value;
   }
 
   // GET /impound-processes/:id/online-payment — a intenção viva (ou nula).
@@ -500,25 +516,50 @@ export class ImpoundPaymentService {
     return intents.filter(row => (LIVE_INTENT_STATUSES as readonly string[]).includes(row.status)).at(-1) ?? intents.at(-1);
   }
 
-  async readPublicPayment(session: PublicPaymentSession) {
+  async readPublicPayment(session: PublicPaymentSession, binding?: { intentId: string; method: PublicPaymentMethod }) {
     const { tenantId, processId } = session;
     if (!await this.gate.isEnabled(tenantId)) throw requeryUnavailable();
     const view = await this.repository.withProcessLock(tenantId, processId, async scope => {
       const intent = await this.findCurrentPublicIntent(scope);
-      const method = intent?.methods[0];
-      if (!intent || intent.methods.length !== 1 || (method !== "pix" && method !== "credit_card")) throw notFound();
-      const amounts = await scope.readPublicAmounts?.(intent.id, method);
-      if (!amounts) throw ledgerUnavailable("ledger_inputs_unset");
-      const payable = intent.status === "pending" && intent.expiresAt > this.clock();
-      const status: ImpoundPaymentIntent["status"] = intent.status === "pending" && !payable ? "expired" : intent.status;
-      return {
-        ...amounts, method, status, expiresAt: intent.expiresAt.toISOString(),
-        ...(payable && method === "pix" && intent.pixCopyPaste ? { pixCopyPaste: intent.pixCopyPaste } : {}),
-        checkoutAvailable: payable && method === "credit_card" && Boolean(intent.payUrl),
-      };
+      if (!intent || (binding && (intent.id !== binding.intentId || intent.methods[0] !== binding.method))) throw notFound();
+      return this.toPublicView(scope, intent);
     });
     if (!view) throw notFound();
     return view;
+  }
+
+  private async toPublicView(scope: IntentWriteScope, intent: ImpoundPaymentIntent) {
+    const method = intent.methods[0];
+    if (intent.methods.length !== 1 || (method !== "pix" && method !== "credit_card")) throw notFound();
+    const amounts = await scope.readPublicAmounts?.(intent.id, method);
+    if (!amounts) throw ledgerUnavailable("ledger_inputs_unset");
+    const payable = intent.status === "pending" && intent.expiresAt > this.clock();
+    const status: ImpoundPaymentIntent["status"] = intent.status === "pending" && !payable ? "expired" : intent.status;
+    return {
+      ...amounts, method, status, expiresAt: intent.expiresAt.toISOString(),
+      ...(payable && method === "pix" && intent.pixCopyPaste ? { pixCopyPaste: intent.pixCopyPaste } : {}),
+      checkoutAvailable: payable && method === "credit_card" && Boolean(intent.payUrl),
+      ...(status === "settled" && intent.appliedCents > 0 ? {
+        paidCents: intent.paidCents,
+        ...(intent.settledAt ? { paidAt: intent.settledAt.toISOString() } : {}),
+      } : {}),
+    };
+  }
+
+  async readPublicCheckout(session: PublicPaymentSession, expectedIntentId?: string) {
+    const { tenantId, processId } = session;
+    if (!await this.gate.isEnabled(tenantId)) throw requeryUnavailable();
+    const checkout = await this.repository.withProcessLock(tenantId, processId, async scope => {
+      const intent = await this.findCurrentPublicIntent(scope);
+      if (!intent || (expectedIntentId !== undefined && intent.id !== expectedIntentId)
+        || intent.methods.length !== 1 || intent.methods[0] !== "credit_card" || intent.status !== "pending"
+        || intent.expiresAt <= this.clock() || intent.provider !== "stripe" || !intent.payUrl) return undefined;
+      const url = URL.canParse(intent.payUrl) ? new URL(intent.payUrl) : undefined;
+      if (!url || url.origin !== "https://checkout.stripe.com" || url.username || url.password) return undefined;
+      return { intentId: intent.id, url: url.href };
+    });
+    if (!checkout) throw notFound();
+    return checkout;
   }
 
   async requeryPublicPayment(session: PublicPaymentSession) {

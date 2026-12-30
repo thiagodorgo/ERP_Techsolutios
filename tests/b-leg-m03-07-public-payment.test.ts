@@ -2,11 +2,56 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-
+import express from "express";
+import { createOwnerPortalRouter } from "../src/modules/owner-portal/owner-portal.routes.js";
+import { localDateStr } from "../src/utils/local-calendar.js";
+import {
+  InMemoryPortalAccessLogRepository, OWNER_ANTI_ABUSE_DEFAULTS, signOwnerPaymentLink, signOwnerSession,
+} from "../src/modules/portal-shared/index.js";
 import { InMemoryImpoundPaymentRepository } from "../src/modules/impound-payments/impound-payment.repository.js";
 import { ImpoundPaymentService } from "../src/modules/impound-payments/impound-payment.service.js";
 import type { ImpoundLedgerInputsPort } from "../src/modules/impound-payments/impound-payment.types.js";
 import type { ProviderTariff } from "../src/modules/subscription-billing/providers/provider-tariff.repository.js";
+
+test("07a: rotas desligadas são inexistentes e não resolvem serviços", async () => {
+  let calls = 0;
+  const forbidden = async (): Promise<never> => {
+    calls++;
+    throw new Error("Nenhum serviço deve ser resolvido");
+  };
+  const app = express();
+  app.use("/off", createOwnerPortalRouter(forbidden));
+  app.use("/on", createOwnerPortalRouter(forbidden, {
+    tenantId: "tenant-de-teste",
+    sessionSecret: "segredo-sintetico",
+    logSecret: "segredo-sintetico-de-log",
+    resolvePayments: forbidden,
+    resolveAudit: forbidden,
+  }));
+  app.use((_request, response) => response.sendStatus(404));
+  const server = app.listen(0, "127.0.0.1");
+  try {
+    await new Promise<void>(resolve => server.once("listening", resolve));
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const url = `http://127.0.0.1:${address.port}`;
+    for (const [method, path] of [
+      ["GET", "/payment-projection"], ["GET", "/payment-intent"], ["POST", "/payment-intent"],
+      ["POST", "/payment-intent/requery"], ["POST", "/payment-intent/checkout-handoff"],
+      ["GET", "/payment-intent/checkout"], ["POST", "/qr-session"],
+    ]) {
+      const absent = await fetch(`${url}/off/does-not-exist`, { method });
+      const result = await fetch(`${url}/off${path}`, { method });
+      assert.equal(result.status, 404);
+      assert.equal(await result.text(), await absent.text());
+    }
+    assert.equal((await fetch(`${url}/on/payment-intent`)).status, 401);
+    assert.equal(calls, 0);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+});
 
 function fixture(tariffSource: { paymentMethod: unknown; fixedFeeCents?: number } = { paymentMethod: "pix" }) {
   const tenantId = randomUUID();
@@ -52,6 +97,149 @@ function fixture(tariffSource: { paymentMethod: unknown; fixedFeeCents?: number 
     moveClock: (next: Date) => { now = next; },
   };
 }
+
+async function withPaymentHttp(
+  fixtureData: ReturnType<typeof fixture>,
+  work: (context: {
+    request: (path: string, options?: RequestInit) => Promise<Response>;
+    audit: InMemoryPortalAccessLogRepository;
+    secret: string;
+    clock: { now: number };
+  }) => Promise<void>,
+) {
+  const { session, service } = fixtureData;
+  const secret = "sessao-sintetica-de-teste";
+  const clock = { now: Date.parse("2026-12-28T15:00:00Z") };
+  const app = express();
+  const audit = new InMemoryPortalAccessLogRepository();
+  app.use(express.json());
+  app.use("/portal/v1/owner", createOwnerPortalRouter(async () => { throw new Error("Serviço não financeiro chamado"); }, {
+    tenantId: session.tenantId,
+    sessionSecret: secret,
+    logSecret: "auditoria-sintetica-de-teste",
+    supportsPublicPix: true,
+    resolvePayments: async () => service,
+    resolveAudit: async () => audit,
+    resolveCharges: async () => ({
+      getPublicItemizedSummary: async () => ({ currency: "BRL", totalDueCents: 10_000, capReached: false,
+        items: [{ kind: "REMOVAL", subtotalCents: 10_000, count: 1 }] }),
+    }),
+    now: () => clock.now,
+  }));
+  const rawFetch = globalThis.fetch;
+  const server = app.listen(0, "127.0.0.1");
+  try {
+    await new Promise<void>(resolve => server.once("listening", resolve));
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const origin = `http://127.0.0.1:${address.port}`;
+    const token = await signOwnerSession({ processId: session.processId }, { secret });
+    globalThis.fetch = () => { throw new Error("Um provedor externo foi chamado no teste"); };
+    await work({ audit, secret, clock, request(path, options) {
+      return rawFetch(`${origin}/portal/v1/owner${path}`, {
+        ...options,
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...options?.headers },
+        redirect: "manual",
+      });
+    } });
+  } finally {
+    globalThis.fetch = rawFetch;
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+}
+
+test("T-R1-02/05/06 e T-R2-04: cotação e replay pela rota, pagador persistido e saída fechada", async () => {
+  const f = fixture({ paymentMethod: "pix", fixedFeeCents: 143 });
+  await withPaymentHttp(f, async ({ request, clock }) => {
+    const asOf = localDateStr(new Date(clock.now), "America/Sao_Paulo");
+    const response = await request(`/payment-projection?asOf=${asOf}`);
+    assert.equal(response.status, 200);
+    const amounts = { yardAmountLabel: "R$ 100,00", platformFeeLabel: "R$ 0,00", providerFeeLabel: "R$ 1,43", totalPayableLabel: "R$ 101,43" };
+    assert.deepEqual((await response.json()).data, {
+      asOf, yardAmountLabel: amounts.yardAmountLabel,
+      items: [{ label: "Remoção", quantity: 1, subtotalLabel: amounts.yardAmountLabel }],
+      methods: { pix: { method: "pix", ...amounts }, credit_card: null },
+    });
+    assert.equal(f.repository.outboxForTests().length, 0);
+    const start = (body: object) => request("/payment-intent", { method: "POST", body: JSON.stringify(body) });
+    const action = { method: "pix", client_action_id: randomUUID() };
+    assert.equal((await start({ ...action, payer: "Pessoa no corpo", amount: 1 })).status, 400);
+    assert.equal(f.repository.allIntentsForTests().length, 0);
+    const [first, replay] = await Promise.all([start(action), start(action)]);
+    assert.equal(first.status, 200);
+    assert.equal(replay.status, 200);
+    const [intent] = f.repository.allIntentsForTests();
+    const firstView = await first.json();
+    assert.deepEqual(await replay.json(), firstView);
+    assert.deepEqual(firstView.data, { method: "pix", status: "pending", expiresAt: intent.expiresAt.toISOString(), ...amounts, checkoutAvailable: false });
+    assert.equal(intent.publicPrincipalId, f.payer.id);
+    assert.equal(f.repository.outboxForTests().length, 1);
+    assert.equal((await start({ ...action, method: "credit_card" })).status, 409);
+  });
+});
+
+test("T-R1-03: handoff cookie permite navegação 303 sem vazar checkout", async () => {
+  const f = fixture({ paymentMethod: "credit_card" });
+  const intent = await f.service.createOrReplayPublic(f.session, { clientActionId: randomUUID(), method: "credit_card" });
+  const checkout = "https://checkout.stripe.com/c/pay/teste";
+  f.repository.seedIntentForTests({ ...intent, payUrl: checkout });
+  await withPaymentHttp(f, async ({ request }) => {
+    assert.equal((await request("/payment-intent/checkout", { headers: { authorization: "" } })).status, 401);
+    const handoff = await request("/payment-intent/checkout-handoff", { method: "POST", body: "{}" });
+    assert.equal(handoff.status, 204);
+    assert.equal(await handoff.text(), "");
+    assert.equal(handoff.headers.get("location"), null);
+    const setCookie = handoff.headers.get("set-cookie") ?? "";
+    assert.match(setCookie, /^owner_checkout=[^;]+; Max-Age=60; Path=\/portal\/v1\/owner\/payment-intent\/checkout;/);
+    for (const attr of ["HttpOnly", "Secure", "SameSite=Strict"]) assert.ok(setCookie.split("; ").includes(attr));
+    const response = await request("/payment-intent/checkout", { headers: { authorization: "", cookie: setCookie.split(";")[0] } });
+    assert.equal(response.status, 303);
+    assert.equal(response.headers.get("location"), checkout);
+    assert.equal(await response.text(), "");
+    assert.match(response.headers.get("set-cookie") ?? "", /^owner_checkout=;/);
+  });
+});
+
+test("T-R1-08: QR retoma a mesma intenção e sessão restrita ao pagamento", async () => {
+  const f = fixture();
+  const intent = await f.service.createOrReplayPublic(f.session, { clientActionId: randomUUID(), method: "pix" });
+  await withPaymentHttp(f, async ({ request, secret }) => {
+    const staleLink = await signOwnerPaymentLink({
+      ...f.session, intentId: intent.id, method: "credit_card", jti: randomUUID(),
+    }, { secret, ttlSeconds: 60 });
+    const stale = await request("/qr-session", { method: "POST", body: JSON.stringify({ code: staleLink }) });
+    assert.equal(stale.status, 404);
+    const link = await signOwnerPaymentLink({ ...f.session, intentId: intent.id, method: "pix", jti: randomUUID() }, { secret, ttlSeconds: 60 });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const exchange = await request("/qr-session", { method: "POST", body: JSON.stringify({ code: link }) });
+      assert.equal(exchange.status, 200);
+      const { data } = await exchange.json();
+      assert.deepEqual(Object.keys(data), ["session"]);
+      const headers = { authorization: `Bearer ${data.session}` };
+      const payment = await request("/payment-intent", { headers });
+      assert.equal(payment.status, 200);
+      assert.equal((await payment.json()).data.method, "pix");
+      assert.equal((await request("/payment-intent", { headers, method: "POST", body: "{}" })).status, 401);
+    }
+    assert.equal(f.repository.outboxForTests().length, 1);
+  });
+});
+
+test("T-R2-09: esgotar leituras da intenção preserva o balde da cotação", async () => {
+  const f = fixture();
+  await withPaymentHttp(f, async ({ request, clock }) => {
+    const limit = OWNER_ANTI_ABUSE_DEFAULTS.readBucket!;
+    for (let attempt = 0; attempt < limit.capacity; attempt++) {
+      assert.equal((await request("/payment-intent")).status, 404);
+    }
+    assert.equal((await request("/payment-intent")).status, 429);
+    const asOf = localDateStr(new Date(clock.now), "America/Sao_Paulo");
+    assert.equal((await request(`/payment-projection?asOf=${asOf}`)).status, 200);
+    clock.now += limit.refillIntervalMs;
+    assert.equal((await request("/payment-intent")).status, 404);
+  });
+});
 
 test("G1: internal single-method creation also refuses a different tariff without writes", async () => {
   const { service, repository, payer, session } = fixture();
