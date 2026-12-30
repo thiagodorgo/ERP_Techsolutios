@@ -30,6 +30,7 @@ import { NotificationsDossierSection } from "../../notifications/components/Noti
 import { ReceivedDocumentsSection } from "../../notifications/components/ReceivedDocumentsSection";
 import { ChecklistRunsPanel } from "../components/ChecklistRunsPanel";
 import { CustodyHistoryPanel } from "../components/CustodyHistoryPanel";
+import { CustodyTrvPanel } from "../components/CustodyTrvPanel";
 import { EncerrarRestricao } from "../components/EncerrarRestricao";
 import { IntegritySeal } from "../components/IntegritySeal";
 import { InspectionSection } from "../components/InspectionSection";
@@ -94,6 +95,8 @@ function ProcessoDossiePageContent() {
   const { processId } = useParams<{ processId: string }>();
   const { session } = useAuth();
   const { can, permissions } = usePermissions();
+  const canReadTrv = permissions.includes("impound:read") && permissions.includes("legacy_archive:read_people");
+  const canUploadTrv = permissions.includes("impound:create");
   const menu = useNavigationMenu();
   const location = useLocation();
   // O endereço da lista de onde a ficha foi aberta (com os filtros); aberta direto, o voltar leva à lista limpa.
@@ -392,6 +395,10 @@ function ProcessoDossiePageContent() {
       ),
       documents: (
         <>
+          {canReadTrv || canUploadTrv ? (
+            <CustodyTrvPanel key={JSON.stringify([context.tenantId, context.branchId, process.id])}
+              context={context} processId={process.id} canRead={canReadTrv} canUpload={canUploadTrv} />
+          ) : null}
           {/* B-LEG-M01-08 — Ofícios recebidos (data, descrição, prazo de resposta e arquivo). Ler: impound:read;
               registrar/anular/anexar: impound:notify (o backend é a autoridade). Anular nunca apaga. */}
           <ReceivedDocumentsSection processId={process.id} context={context} canNotify={canNotify} />

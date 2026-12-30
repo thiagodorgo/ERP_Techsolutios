@@ -404,8 +404,8 @@ test("D1: uma seção por vez; trocar de seção mantém montado o que já foi a
   resetNet();
   const view = await mount({ closed: true });
   try {
-    const row = (id: string) => elements(view.container, (el) => el.localName === "tr" && el.getAttribute("data-row-key") === id)[0];
-    const details = () => elements(view.container, (el) => el.localName === "tr" && (el.getAttribute("class") ?? "") === "pat-ab-detail-row");
+    const row = (id: string) => elements(view.container, (el) => el.localName === "button" && el.getAttribute("data-row-key") === id)[0];
+    const details = () => elements(view.container, (el) => el.localName === "div" && (el.getAttribute("class") ?? "").split(" ").includes("dossie-secoes__detalhe"));
     assert.equal(details().length, 1, "começa só com as restrições");
     await press(row("ident"));
     assert.deepEqual(details().map((el) => el.hasAttribute("hidden")), [true, false], "restrições escondida mas montada; identificação à vista");

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { File } from "node:buffer";
 import test, { after } from "node:test";
 
 import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
@@ -103,13 +104,32 @@ const INSPECTION = {
 };
 
 const TITLE = "Vistoria de saída comparada com a entrada";
-const scenario = { runs: false, exitRequired: false, comparisonStatus: 200 };
+const scenario = { runs: false, exitRequired: false, comparisonStatus: 200, comparable: false };
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
+let trvStored = false;
 function installFetch() {
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(`http://x${String(input).replace(/^.*\/api\/v1/, "")}`).pathname;
     const base = `/impound-processes/${PROCESS_ID}`;
+    if (path === "/attachments") {
+      const trv = { id: "trv-guardado", entityType: "custody_document", entityId: PROCESS_ID, documentType: "trv",
+        status: "stored", fileName: "guia.pdf", contentType: "application/pdf", sizeBytes: 8, storageKey: "marcador-interno" };
+      if (init?.method === "POST") {
+        assert.ok(init.body instanceof FormData);
+        assert.equal(init.body.get("entity_type"), "custody_document");
+        assert.equal(init.body.get("entity_id"), PROCESS_ID);
+        assert.equal(init.body.get("document_type"), "trv");
+        const file = init.body.get("file");
+        assert.ok(file instanceof File);
+        assert.equal(file.name, "guia.pdf");
+        assert.equal(file.type, "application/pdf");
+        assert.equal(await file.text(), "%PDF-1.4");
+        trvStored = true;
+        return json(201, { data: trv });
+      }
+      return json(200, { items: trvStored ? [trv] : [] });
+    }
     if (path === base) return json(200, { data: detail() });
     if (path === `${base}/events`) return json(200, { items: [] });
     if (path === `${base}/inspection`) return json(200, { data: INSPECTION });
@@ -134,8 +154,9 @@ function installFetch() {
       if (scenario.comparisonStatus !== 200) return json(scenario.comparisonStatus, { error: { code: "X", message: "interno" } });
       return json(200, {
         data: {
-          entryRunId: scenario.runs ? "run-e" : null, exitRunId: null, entryStatus: scenario.runs ? "completed" : null, exitStatus: null,
-          state: scenario.runs ? "missing_exit" : "missing_entry", differences: [], acknowledgementStatus: "not_required", releaseId: null, recipientName: null, exitProofStatus: "missing_exit",
+          entryRunId: scenario.runs ? "run-e" : null, exitRunId: scenario.comparable ? "run-s" : null, entryStatus: scenario.runs ? "completed" : null, exitStatus: scenario.comparable ? "completed" : null,
+          state: scenario.comparable ? "comparable" : scenario.runs ? "missing_exit" : "missing_entry",
+          differences: scenario.comparable ? [{ componentKey: "porta", label: "Porta", entryValue: "Íntegra", exitValue: "Riscada" }] : [], acknowledgementStatus: "not_required", releaseId: null, recipientName: null, exitProofStatus: "missing_exit",
         },
       });
     }
@@ -162,7 +183,7 @@ async function mount(permissions: string[] = PERMISSIONS) {
   });
   await settle();
   if (await abrirTodas(container, act)) await settle();
-  return { said: text(container), unmount: async () => { await act(async () => root.unmount()); dom.doc.body.removeChild(container); } };
+  return { container, said: text(container), unmount: async () => { await act(async () => root.unmount()); dom.doc.body.removeChild(container); } };
 }
 
 const PERMISSIONS = ["impound:read", "checklist_runs:read"];
@@ -206,4 +227,53 @@ test("falha e acesso negado aparecem como nos vizinhos; sem a permissão e sem e
   const unallowed = await mount(["impound:read"]);
   assert.ok(!unallowed.said.includes(TITLE));
   await unallowed.unmount();
+});
+
+test("a comparação da vistoria fica fora das tabelas das seções da ficha", async () => {
+  Object.assign(scenario, { runs: true, exitRequired: false, comparisonStatus: 200, comparable: true });
+  const view = await mount();
+  try {
+    const containsComparison = (node: MiniDomNode) => elements(node, (el) =>
+      (el.getAttribute("class") ?? "").split(" ").includes("comparacao-saida"),
+    ).length > 0;
+
+    assert.ok(containsComparison(view.container), "a ficha montou a comparação");
+    assert.match(text(view.container), /Porta\s*Íntegra\s*Riscada/);
+    assert.equal(elements(view.container, (el) => el.localName === "table" && containsComparison(el)).length, 0);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("a ficha envia a guia de recolhimento e mostra o TRV guardado", async () => {
+  scenario.comparable = false;
+  trvStored = false;
+  const view = await mount([...PERMISSIONS, "legacy_archive:read_people", "impound:create"]);
+  try {
+    const input = elements(view.container, (el) => el.getAttribute("aria-label") === "Arquivo da guia de recolhimento")[0];
+    assert.ok(input, "entrada de arquivo da guia de recolhimento");
+    const change = propsOf(input).onChange as (event: unknown) => void;
+    const file = new File(["%PDF-1.4"], "guia.pdf", { type: "application/pdf" });
+    await act(() => change({ currentTarget: { files: [file] } }));
+    const submit = elements(view.container, (el) => el.localName === "button" && text(el).includes("Anexar guia"))[0];
+    assert.ok(submit);
+    await act(() => submit.click());
+    await settle();
+    assert.ok(trvStored);
+    assert.match(text(view.container), /guia\.pdf/);
+    assert.doesNotMatch(text(view.container), /marcador-interno/);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test("ver a guia não concede o gesto de anexar", async () => {
+  trvStored = true;
+  const view = await mount([...PERMISSIONS, "legacy_archive:read_people"]);
+  try {
+    assert.match(text(view.container), /guia\.pdf/);
+    assert.doesNotMatch(text(view.container), /Anexar guia/);
+  } finally {
+    await view.unmount();
+  }
 });

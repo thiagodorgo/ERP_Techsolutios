@@ -1,3 +1,41 @@
+.dossie-secoes__cabecalho,
+.dossie-secoes__linha {
+  display: grid;
+  grid-template-columns: minmax(0, 32%) minmax(0, 1fr) 24px;
+  align-items: center;
+  gap: var(--space-8);
+  width: 100%;
+  padding-inline: var(--space-12);
+  text-align: start;
+  color: var(--tela-texto-2);
+}
+
+.dossie-secoes__cabecalho {
+  min-height: 32px;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  background: var(--surface-panel-muted);
+}
+
+.dossie-secoes__linha {
+  appearance: none;
+  border: 0;
+  border-bottom: 1px solid var(--tela-fio);
+  background: var(--surface-panel);
+  font-family: inherit;
+  font-size: var(--text-xs);
+}
+
+.dossie-secoes__linha > span:not(.pat-chevron-icon) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dossie-secoes__detalhe {
+  padding: var(--space-16);
+}
+
 @media (min-width: 924px) {
   .yard-exit-inspection__comparison .pat-kpi-row--auto {
     grid-template-columns: repeat(4, minmax(0, 1fr));

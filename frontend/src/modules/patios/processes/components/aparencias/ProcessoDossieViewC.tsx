@@ -1,5 +1,5 @@
 import { AlertTriangle, CalendarClock, Camera, ChevronDown, FileText, Link2 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 
 import { KpiStatCard } from "../../../../../components/patterns";
@@ -25,41 +25,38 @@ import {
 
 type SectionId = "restricoes" | "perfil" | "ident" | "custodia" | "vistoria" | "docs" | "liberacao" | "linha";
 
-/** Linha de seção: a mesma marcação do `DenseExpandableRow`, mas o detalhe já aberto fica montado (o rascunho não se perde). */
+/** O detalhe já aberto fica montado para conservar o rascunho. */
 function SectionRow({ id, label, summary, open, visited, onToggle, children }: { readonly id: SectionId; readonly label: string; readonly summary: string; readonly open: boolean; readonly visited: boolean; readonly onToggle: () => void; readonly children: ReactNode }) {
-  const opener = useRef<HTMLTableRowElement>(null);
-  const onKeyDown = (event: Pick<KeyboardEvent<HTMLTableRowElement>, "key" | "preventDefault">) => {
-    if (event.key === "Enter" || event.key === " " || (event.key === "Escape" && open)) {
-      event.preventDefault();
-      onToggle();
-    }
-  };
-  const onDetailKeyDown = (event: KeyboardEvent<HTMLTableCellElement>) => {
-    if (event.key !== "Escape" || event.defaultPrevented) return;
+  const opener = useRef<HTMLButtonElement>(null);
+  const detailId = useId();
+  const onEscape = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.key !== "Escape" || event.defaultPrevented || !open) return;
     event.preventDefault();
     event.stopPropagation();
     opener.current?.focus();
     onToggle();
   };
+
   return (
     <>
-      <tr ref={opener} className="pat-ab-row" tabIndex={0} aria-expanded={open} data-row-key={id} onClick={onToggle} onKeyDown={onKeyDown}>
-        <td>
-          <strong>{label}</strong>
-        </td>
-        <td title={summary}>{summary}</td>
-        <td style={{ textAlign: "right" }}>
-          <span className="pat-chevron-icon" aria-hidden="true">
-            <ChevronDown size={15} />
-          </span>
-        </td>
-      </tr>
+      <button
+        ref={opener}
+        type="button"
+        className="pat-ab-row dossie-secoes__linha"
+        aria-expanded={open}
+        aria-controls={visited ? detailId : undefined}
+        data-row-key={id}
+        onClick={onToggle}
+        onKeyDown={onEscape}
+      >
+        <span>{label}</span>
+        <span title={summary}>{summary}</span>
+        <span className="pat-chevron-icon" aria-hidden="true"><ChevronDown size={15} /></span>
+      </button>
       {visited ? (
-        <tr className="pat-ab-detail-row" hidden={!open}>
-          <td colSpan={3} className="pat-ab-detail-cell" onKeyDown={onDetailKeyDown}>
-            <div className="page-stack">{children}</div>
-          </td>
-        </tr>
+        <div id={detailId} className="pat-ab-detail-row dossie-secoes__detalhe" hidden={!open} onKeyDown={onEscape}>
+          <div className="page-stack">{children}</div>
+        </div>
       ) : null}
     </>
   );
@@ -154,7 +151,7 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
     <div data-aparencia="C" className="page-stack">
       {header}
       {banners}
-      <div className="pat-kpi-row pat-kpi-row--5">
+      <div className="pat-kpi-row pat-kpi-row--4">
         <KpiStatCard icon={AlertTriangle} iconColor="var(--color-status-escalated)" iconBg="var(--surface-panel-muted)" value={active.length} label="Restrições ativas" hint="registradas no sistema" onClick={() => only("restricoes")} pressed={isOnly("restricoes")} />
         <KpiStatCard icon={CalendarClock} iconColor="var(--color-status-info)" iconBg="var(--surface-panel-muted)" value={days === null ? "—" : days} label="Dias no pátio" hint="desde a entrada" onClick={() => only("custodia")} pressed={isOnly("custodia")} />
         <KpiStatCard
@@ -168,7 +165,6 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
           pressed={isOnly("vistoria")}
         />
         <KpiStatCard icon={FileText} iconColor="var(--color-status-info)" iconBg="var(--surface-panel-muted)" value={formatCount(documentsCount)} label="Documentos recebidos" hint="ofícios não anulados" onClick={() => only("docs")} pressed={isOnly("docs")} />
-        <KpiStatCard icon={Link2} iconColor="var(--color-status-audit)" iconBg="var(--surface-panel-muted)" value={process.custodySeqHead} label="Eventos encadeados" hint="registro de custódia" onClick={() => only("linha")} pressed={isOnly("linha")} />
       </div>
 
       <div className="dossie-ficha__mesa">
@@ -180,31 +176,23 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
             </Button>
           }
         >
-          <table className="pat-ab-table">
-            <colgroup>
-              <col style={{ width: "32%" }} />
-              <col />
-              <col style={{ width: 40 }} />
-            </colgroup>
-            <thead>
-              <tr>
-                <th scope="col">Seção</th>
-                <th scope="col">Resumo</th>
-                <th scope="col" aria-label="Abrir seção" />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <SectionRow key={row.id} id={row.id} label={row.label} summary={row.summary} open={open.has(row.id)} visited={visited.has(row.id)} onToggle={() => toggle(row.id)}>
-                  {row.content}
-                </SectionRow>
-              ))}
-            </tbody>
-          </table>
+          <div className="dossie-secoes">
+            <div className="dossie-secoes__cabecalho" aria-hidden="true">
+              <span>Seção</span>
+              <span>Resumo</span>
+            </div>
+            {rows.map((row) => (
+              <SectionRow key={row.id} id={row.id} label={row.label} summary={row.summary}
+                open={open.has(row.id)} visited={visited.has(row.id)} onToggle={() => toggle(row.id)}>
+                {row.content}
+              </SectionRow>
+            ))}
+          </div>
         </Card>
         <aside aria-label="Liberação e integridade" className="page-stack">
           {releaseBox}
           {sections.integrity}
+          <KpiStatCard icon={Link2} iconColor="var(--color-status-audit)" iconBg="var(--surface-panel-muted)" value={process.custodySeqHead} label="Eventos encadeados" hint="registro de custódia" onClick={() => only("linha")} pressed={isOnly("linha")} />
         </aside>
       </div>
     </div>
