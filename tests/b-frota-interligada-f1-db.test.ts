@@ -9,6 +9,7 @@ import type { Permission } from "../src/modules/core-saas/permissions/catalog.js
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { concederOrganizacao } from "./helpers/financeiro-montagem.js";
+import { snapshotRoleLockWaiters } from "./helpers/pg-barrier.js";
 import { sweepTenant } from "./helpers/sweep-tenant.js";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -708,6 +709,171 @@ if (!databaseUrl) {
     assert.deepEqual(own.items.map((row: any) => [row.id, row.status, row.lastDecision.reason, "actorName" in row.lastDecision]),
       [[refused.split("/").at(-1), "returned", "Falta o recibo", false]]);
     assert.deepEqual((await json(200, call(chief, `/expense-reports?view=own&report_ids=${refused.split("/").at(-1)}`))).items, []);
+  });
+
+  /** Relatório devolvido com os gastos pedidos, na Frota de verdade, pelas rotas do aplicativo. */
+  async function returnedReport(...items: Record<string, unknown>[]) {
+    const seeded = await seedTenant(["expense_management"]);
+    const { tenantId, vehicle, seedActor } = seeded;
+    const author = await seedActor("Autor da retirada", [
+      "expense_report:read_own", "expense_report:create", "expense_report:update", "expense_report:submit", "expense_sync:write",
+    ]);
+    const chief = await seedActor("Avaliador", [
+      "expense_report:read", "expense_report:approve_manager", "expense_report:approve_finance", "expense_report:return", ...FROTA, ...FINANCEIRO,
+    ]);
+    await concederOrganizacao(admin, tenantId, chief.userId);
+    const { data: created } = await json(201, call(author, "/expense-reports", "POST", {
+      periodStart: "2026-06-01", periodEnd: "2026-06-30", origin: "field", cost_center: "Operação", advanceAmount: 0,
+    }));
+    const path = `/expense-reports/${created.id}`;
+    const add = async (item: Record<string, unknown>) => String((await json(201, call(author, `${path}/items`, "POST", {
+      spentAt: "2026-06-11T10:00:00Z", vehicleId: vehicle.id, ...item,
+    }))).data.id);
+    const ids: string[] = [];
+    for (const item of items) ids.push(await add(item));
+    await json(200, call(author, `${path}/submit`, "POST"));
+    await json(200, call(chief, `${path}/return`, "POST", { reason: "Corrija o gasto" }));
+    const withdraw = (itemId: string, key: string = randomUUID()) => call(author, "/mobile/sync/expense-actions", "POST", {
+      actions: [{ clientActionId: key, type: "expense_item.withdraw", payload: { report_id: created.id, item_id: itemId, reason: "Valor digitado errado" } }],
+    });
+    const state = async () => {
+      const [report, rows, fuel, damages, orders, titles] = await Promise.all([
+        admin.expenseReport.findUniqueOrThrow({ where: { id: created.id } }),
+        admin.expenseItem.findMany({ where: { tenant_id: tenantId }, orderBy: [{ amount: "asc" }, { id: "asc" }] }),
+        admin.fuelLog.findMany({ where: { tenant_id: tenantId }, orderBy: { id: "asc" } }),
+        admin.damage.findMany({ where: { tenant_id: tenantId }, orderBy: { id: "asc" } }),
+        admin.maintenanceOrder.findMany({ where: { tenant_id: tenantId }, orderBy: { id: "asc" } }),
+        admin.financialTitle.findMany({ where: { tenant_id: tenantId }, orderBy: { id: "asc" } }),
+      ]);
+      return { report, rows, fuel, damages, orders, titles };
+    };
+    return { ...seeded, author, chief, path, reportId: String(created.id), ids, add, withdraw, state };
+  }
+  const fuelItem = { categoryKey: "fuel", amount: 70, fuelLiters: "10", odometerKm: "90000" };
+  const damageItem = { categoryKey: "damage", amount: 80, damageDescription: "Retrovisor quebrado" };
+  const orderItem = { categoryKey: "maintenance", amount: 90, maintenanceDescription: "Conserto de pneu", odometerKm: "90000" };
+
+  test("T-RDV-RETIRADA-db — a retirada desfaz abastecimento, dano e manutenção no mesmo ato, preserva as linhas e aceita a leitura certa", async () => {
+    const scene = await returnedReport(fuelItem, damageItem, orderItem);
+    const { tenantId, author, chief, ids, add, withdraw, state, path } = scene;
+    const consumption = async () => (await json(200, call(chief, "/fuel-logs/fleet-consumption?from=2026-06-01&through=2026-06-30"))).data.costCents;
+    assert.equal(await consumption(), 16_000, "abastecimento e manutenção contam; o dano espera a aprovação");
+
+    for (const id of ids) {
+      const key = randomUUID();
+      const first = (await json(200, withdraw(id, key))).data.results[0];
+      const replay = (await json(200, withdraw(id, key))).data.results[0];
+      assert.deepEqual([first.status, first.resultRef, first.replayed, replay.resultRef, replay.replayed], ["processed", id, false, id, true]);
+      assert.equal((await json(409, withdraw(id))).error.reason, "item_already_withdrawn");
+    }
+
+    const after = await state();
+    assert.deepEqual([after.fuel, after.damages, after.orders].map((rows) => rows.map((row) => row.is_active)), [[false], [false], [false]]);
+    assert.equal(after.rows.length, 3, "a linha do gasto nunca é apagada");
+    for (const row of after.rows) {
+      assert.ok(row.withdrawn_at);
+      assert.deepEqual([row.withdrawn_by, row.withdrawal_reason], [author.userId, "Valor digitado errado"]);
+    }
+    assert.equal(after.report.total_amount.toString(), "0");
+    assert.equal(await consumption(), 0);
+    const audits = await admin.auditLog.findMany({ where: { tenant_id: tenantId, action: "expense_item.withdrawn" } });
+    assert.deepEqual(audits.map((row) => row.entity_id).sort(), [...ids].sort(), "uma auditoria por retirada, nenhuma no reenvio");
+
+    assert.equal((await json(422, call(author, `${path}/submit`, "POST"))).error.reason, "empty_report");
+    await add({ ...fuelItem, amount: 71, odometerKm: "9000" });
+    await add({ ...orderItem, amount: 91, odometerKm: "9000" });
+    const { data: sent } = await json(200, call(author, `${path}/submit`, "POST"));
+    assert.deepEqual([sent.status, sent.totalAmount], ["submitted", 162]);
+  });
+
+  test("T-RDV-RETIRADA-db — quando a Frota ou o Financeiro já avançou, a retirada é recusada e nada muda", async () => {
+    type Scene = Awaited<ReturnType<typeof returnedReport>>;
+    const paidTitle = (source: "fuel_log" | "maintenance_order", amount: number) => async ({ tenantId, state }: Scene) => {
+      const { fuel, orders } = await state();
+      await admin.financialTitle.create({
+        data: {
+          tenant_id: tenantId, direction: "payable", party_type: "other", party_name: "Fornecedor de teste", amount, paid_amount: amount,
+          status: "paid", issue_date: new Date("2026-06-11T10:00:00Z"), due_date: new Date("2026-06-11T10:00:00Z"), competencia: "2026-06",
+          source_type: source, source_id: (source === "fuel_log" ? fuel : orders)[0]!.id,
+        },
+      });
+    };
+    const cases: ReadonlyArray<readonly [string, Record<string, unknown>, (scene: Scene) => Promise<unknown>, string]> = [
+      ["dano com ordem de conserto", damageItem, async ({ tenantId, vehicle, state }) => admin.maintenanceOrder.create({
+        data: { tenant_id: tenantId, vehicle_id: vehicle.id, damage_id: (await state()).damages[0]!.id, type: "corretiva", status: "agendada", description: "Trocar o retrovisor" },
+      }), "fleet_effect_advanced"],
+      ["dano em tratativa", damageItem, ({ tenantId }) => admin.damage.updateMany({ where: { tenant_id: tenantId }, data: { status: "em_tratativa" } }), "fleet_effect_advanced"],
+      ["manutenção com serviço lançado", orderItem, async ({ tenantId, state }) => admin.maintenanceOrderItem.create({
+        data: { tenant_id: tenantId, maintenance_order_id: (await state()).orders[0]!.id, item_type: "service", description: "Mão de obra", quantity: 1, unit_value: 30 },
+      }), "fleet_effect_advanced"],
+      ["conta do abastecimento paga", fuelItem, paidTitle("fuel_log", 70), "fleet_effect_advanced"],
+      ["conta da manutenção paga", orderItem, paidTitle("maintenance_order", 90), "fleet_effect_advanced"],
+      ["período fechado", fuelItem, ({ tenantId, chief }) => admin.financialPeriodClose.create({ data: { tenant_id: tenantId, period: "2026-06", closed_by: chief.userId } }), "period_closed"],
+    ];
+    for (const [label, item, advance, reason] of cases) {
+      const scene = await returnedReport(item);
+      await advance(scene);
+      const before = await scene.state();
+      const { error } = await json(409, scene.withdraw(scene.ids[0]!));
+      assert.equal(error.reason, reason, label);
+      assert.match(error.message, /O gasto não foi retirado; fale com o gestor\./, label);
+      assert.deepEqual(await scene.state(), before, `${label}: nada muda`);
+    }
+  });
+
+  test("T-RDV-RETIRADA-db — retirada × reenvio × aprovação: quem chega depois decide sobre o relatório já atualizado", async () => {
+    /** Segura a linha do relatório, enfileira os pedidos um a um na trava e solta: a ordem é a da fila. */
+    const queued = async (reportId: string, requests: ReadonlyArray<() => Promise<Response>>) => {
+      const pending: Promise<Response>[] = [];
+      await admin.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM expense_reports WHERE id = ${reportId}::uuid FOR UPDATE`;
+        for (const request of requests) {
+          pending.push(request());
+          const deadline = Date.now() + 10_000;
+          while ((await snapshotRoleLockWaiters(admin, role!.roleName)).length < pending.length) {
+            assert.ok(Date.now() < deadline, `o pedido ${pending.length} não chegou à trava do relatório`);
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+        }
+      }, { timeout: 40_000 });
+      return (await Promise.all(pending)).map((response) => response.status);
+    };
+
+    // A retirada chega primeiro: reenvio e aprovação já enxergam o total sem ela.
+    const first = await returnedReport(fuelItem, orderItem);
+    assert.deepEqual(await queued(first.reportId, [
+      () => first.withdraw(first.ids[0]!),
+      () => call(first.author, `${first.path}/submit`, "POST"),
+      () => call(first.chief, `${first.path}/manager-approval`, "POST"),
+    ]), [200, 200, 200]);
+    let after = await first.state();
+    assert.deepEqual([after.report.status, after.report.total_amount.toString(), after.report.reimbursement_amount.toString()], ["approved_manager", "90", "90"]);
+    assert.deepEqual([after.fuel[0]!.is_active, after.orders[0]!.is_active], [false, true]);
+
+    // O reenvio chega primeiro: a retirada é recusada e a Frota fica como estava.
+    const second = await returnedReport(fuelItem, orderItem);
+    assert.deepEqual(await queued(second.reportId, [
+      () => call(second.author, `${second.path}/submit`, "POST"),
+      () => second.withdraw(second.ids[0]!),
+    ]), [200, 409]);
+    after = await second.state();
+    assert.deepEqual([after.report.status, after.report.total_amount.toString(), after.fuel[0]!.is_active], ["submitted", "160", true]);
+
+    // A aprovação chega primeiro.
+    assert.deepEqual(await queued(second.reportId, [
+      () => call(second.chief, `${second.path}/manager-approval`, "POST"),
+      () => second.withdraw(second.ids[0]!),
+    ]), [200, 409]);
+    after = await second.state();
+    assert.deepEqual([after.report.status, after.report.total_amount.toString(), after.fuel[0]!.is_active], ["approved_manager", "160", true]);
+
+    // Sobrou só o gasto retirado: o reenvio que esperava não manda o relatório vazio.
+    const last = await returnedReport(fuelItem);
+    assert.deepEqual(await queued(last.reportId, [
+      () => last.withdraw(last.ids[0]!),
+      () => call(last.author, `${last.path}/submit`, "POST"),
+    ]), [200, 422]);
+    assert.equal((await last.state()).report.status, "returned");
   });
 
   test("[FI-09-db] cada organização vê no resumo apenas seus próprios abastecimentos e títulos", async () => {
