@@ -10,6 +10,7 @@ import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
 import { attachAuthenticatedActor } from "../src/modules/auth/middleware/authenticated-actor.middleware.js";
 import { signAccessToken } from "../src/modules/auth/services/jwt.service.js";
+import { createPrismaCutoverAdmission } from "../src/modules/legacy-import/cutover-admission-prisma.js";
 import { createPrismaLegacyRollbackService, type ResolveAfterOpenRollbackSources } from "../src/modules/legacy-import/rollback-prisma.repository.js";
 import { computeRollbackEventIntegrity } from "../src/modules/legacy-import/rollback.repository.js";
 import { createLegacyRollbackRouter } from "../src/modules/legacy-import/rollback.routes.js";
@@ -22,6 +23,7 @@ test("CA-2912-07 / T-17 · rota congela com o ledger e a repetição não duplic
   const batchId = randomUUID();
   const rollbackId = randomUUID();
   const actorUserId = randomUUID();
+  const pendingAdmissionId = randomUUID();
   const t0 = "2027-01-01T03:42:15.271Z";
 
   await db.tenant.create({ data: { id: tenantId, name: "Organização de ensaio", slug: tenantId } });
@@ -58,6 +60,10 @@ test("CA-2912-07 / T-17 · rota congela com o ledger e a repetição não duplic
       return row;
     });
     await tx.legacyCutoverEvent.createMany({ data: approvalLedger });
+    await tx.$executeRaw`
+      INSERT INTO public.legacy_cutover_admissions (tenant_id, id, edge)
+      VALUES (${tenantId}::uuid, ${pendingAdmissionId}::uuid, 'http')
+    `;
   });
 
   let faultOnAppend = true;
@@ -142,6 +148,12 @@ test("CA-2912-07 / T-17 · rota congela com o ledger e a repetição não duplic
   assert.deepEqual(await state(), frozen);
 
   isDrained = true;
+  const pending = await post("capture-after-open", "capture_1");
+  assert.equal(pending.status, 409);
+  assert.equal(pending.body.error.reason, "legacy_rollback_drain_pending");
+  assert.deepEqual(await state(), frozen);
+  await createPrismaCutoverAdmission(db).complete(tenantId, pendingAdmissionId);
+
   const [captured, repeated] = await Promise.all([
     post("capture-after-open", "capture_1"),
     post("capture-after-open", "capture_1"),

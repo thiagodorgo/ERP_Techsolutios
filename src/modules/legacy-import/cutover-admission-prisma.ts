@@ -52,8 +52,10 @@ function admissionStore(tx: Prisma.TransactionClient): CutoverAdmissionStore {
   };
 }
 
-export function readPrismaCutoverDrain(tx: Prisma.TransactionClient, tenantId: string) {
-  return readCutoverDrain(admissionStore(tx), tenantId);
+export function readPrismaCutoverDrain(
+  tx: Prisma.TransactionClient, tenantId: string, frozenMode?: Parameters<typeof readCutoverDrain>[2],
+) {
+  return readCutoverDrain(admissionStore(tx), tenantId, frozenMode);
 }
 
 export async function assertCutoverLoad(

@@ -2,6 +2,7 @@ import type { LegacyCutoverEvent, Prisma, PrismaClient } from "@prisma/client";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { withTenantRls } from "../../database/rls.js";
+import { readPrismaCutoverDrain } from "./cutover-admission-prisma.js";
 import { validateCutoverEventMetadata, type CutoverEventType, type CutoverPhase } from "./cutover-events.js";
 import {
   computeRollbackEventIntegrity, stableRollbackEvent, type RollbackExecuteContext, type RollbackStamp,
@@ -256,8 +257,13 @@ function runPrismaRollbackAfterOpen(
     const events = ledgerEvents(rows);
     if (replayAfterOpen(rows, scope, action, context)) return { phase: "AFTER_OPEN", status: action.eventType };
     if (rows.length && rows[0]?.phase !== "AFTER_OPEN") throw new LegacyRollbackConflict("legacy_rollback_invalid_transition");
+    const sources = resolve(tx, scope, context.actorUserId);
     return executeAfterOpenRollback({
-      ...resolve(tx, scope, context.actorUserId),
+      ...sources,
+      async verifyDrain(frozenAt) {
+        const drain = await readPrismaCutoverDrain(tx, scope.tenantId, "FROZEN_FOR_ROLLBACK");
+        return drain.ready && await sources.verifyDrain(frozenAt);
+      },
       state: policy ? { mode: policy.operational_mode, phase: policy.phase, batchId: policy.import_batch_id, t0: policy.t0 } : null,
       events,
       async freezeWrites() {
