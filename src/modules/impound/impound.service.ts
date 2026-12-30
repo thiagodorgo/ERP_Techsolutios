@@ -2060,9 +2060,9 @@ export class ImpoundService {
       this.assertPermission(actor, "impound:receive", "reception_forbidden", "Receber o veículo exige a permissão de recepção.");
     }
     const inspectionComplete = receiving ? await this.resolveInspectionComplete(process) : undefined;
-    const [documents, deliveredBy] = inspectionComplete
+    const [receptionDocumentsConfirmed, deliveredBy] = inspectionComplete
       ? await Promise.all([
-        this.repository.readReceptionDocuments({ tenantId: actor.tenantId, processId: process.id, scope }),
+        this.hasConfirmedReceptionDocuments(process, scope),
         this.resolveReceptionDeliveredBy(process),
       ])
       : [];
@@ -2076,7 +2076,7 @@ export class ImpoundService {
     const decision = resolveTransition(process, to, {
       reason,
       inspectionComplete,
-      receptionDocumentsConfirmed: documents?.checkedAt != null,
+      receptionDocumentsConfirmed,
       receptionActorId: actor.userId,
       receptionDeliveredBy: deliveredBy,
       entryCompositionRequired,
@@ -2423,20 +2423,29 @@ export class ImpoundService {
       this.repository.listYardTransfersInTransit({ tenantId: actor.tenantId, processId: process.id }),
       this.repository.findActiveAuctionLot(actor.tenantId, process.id),
     ]);
-    return { process: named, legalRestrictions, operationalProfile, activeAuctionEvent, ...(yardTransfer ? { yardTransfer } : {}), ...(await this.exitView(actor, process)), ...(await this.receptionPendingView(actor, process, scope)) };
+    return { process: named, legalRestrictions, operationalProfile, activeAuctionEvent, ...(yardTransfer ? { yardTransfer } : {}), ...(await this.exitView(actor, process)), ...(await this.receptionActionsView(actor, process, scope)) };
   }
 
-  // O mesmo recorte do ato de registrar a pendência; a tela só esconde o botão, quem decide é o ato.
-  private async receptionPendingView(
+  // A ficha indica quais atos pode oferecer. A escrita volta a conferir as condições vigentes.
+  private async receptionActionsView(
     actor: ImpoundActorContext,
     process: ImpoundProcess,
     scope: EffectiveUserAccessScope,
-  ): Promise<Pick<ImpoundProcessDetail, "canRegisterReceptionPending">> {
+  ): Promise<Pick<ImpoundProcessDetail, "canRegisterReceptionPending" | "canReceiveVehicle">> {
     if (process.status !== "RECEPTION") return {};
-    const allowed = actor.permissions.includes("impound:receive")
+    const canRegisterReceptionPending = actor.permissions.includes("impound:receive")
       && receptionPendingContext(process, scope) === "eligible"
       && isDistinctReceptionActor(await this.resolveReceptionDeliveredBy(process), actor.userId);
-    return { canRegisterReceptionPending: allowed };
+    const canReceiveVehicle = canRegisterReceptionPending
+      && actor.permissions.includes("impound:transition")
+      && await this.resolveInspectionComplete(process)
+      && await this.hasConfirmedReceptionDocuments(process, scope);
+    return { canRegisterReceptionPending, canReceiveVehicle };
+  }
+
+  private async hasConfirmedReceptionDocuments(process: ImpoundProcess, scope: EffectiveUserAccessScope): Promise<boolean> {
+    const documents = await this.repository.readReceptionDocuments({ tenantId: process.tenantId, processId: process.id, scope });
+    return documents?.checkedAt != null;
   }
 
   // O que a ficha mostra da saída a quem a registra (documentos para escolher) e a quem já a vê (o ato gravado). O pátio

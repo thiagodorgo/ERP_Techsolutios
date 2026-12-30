@@ -309,6 +309,7 @@ export type ProcessDetail = ProcessListItem & {
   readonly regimeEntryCompositionRequired: boolean;
   /** FP-7: o servidor diz se quem está lendo pode registrar a pendência do recebimento. */
   readonly canRegisterReceptionPending?: boolean;
+  readonly canReceiveVehicle?: boolean;
 };
 
 export type ProcessAuctionLink = { readonly id: string | null; readonly name: string | null; readonly lotId: string | null };

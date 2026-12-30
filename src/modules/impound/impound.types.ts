@@ -840,6 +840,7 @@ export type ImpoundProcessDetail = {
   readonly yardTransfer?: YardTransferView;
   /** Só em recepção: quem lê pode registrar a pendência do recebimento (permissão e não ter feito a entrega). */
   readonly canRegisterReceptionPending?: boolean;
+  readonly canReceiveVehicle?: boolean;
 };
 
 // Cabeçalho textual usado em impressos do processo. branchId permanece interno para vincular o

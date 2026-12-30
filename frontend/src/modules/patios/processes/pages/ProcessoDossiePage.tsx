@@ -362,6 +362,7 @@ function ProcessoDossiePageContent() {
       inspection: (
         <div id="vistoria-fotos" className="page-stack" style={{ scrollMarginTop: 76 }}>
           <RecepcaoPanel
+            key={process.id}
             processId={process.id}
             context={context}
             status={process.status}
@@ -370,6 +371,11 @@ function ProcessoDossiePageContent() {
             canTransition={canTransition}
             canReceive={canReceive}
             canRegisterPending={process.canRegisterReceptionPending === true}
+            canReceiveVehicle={process.canReceiveVehicle === true}
+            onReceiptChanged={() => {
+              void reload();
+              void reloadStatement();
+            }}
             onOpen={(target) => setReception({ target, processId: process.id, status: process.status, label: getVehicleLabel(process), detail: [process.vehicleBrand, process.vehicleModel, process.vehicleColor, yardName].filter(Boolean).join(" · ") })}
           />
           {/* Leitura recusada ou sem rede não é "não há vistoria": o motivo aparece no lugar das duas seções de leitura. */}
@@ -415,7 +421,7 @@ function ProcessoDossiePageContent() {
               processId={process.id}
               status={process.status}
               inspectionComplete={inspection?.complete ?? false}
-              canTransition={canTransition && (process.status !== "RECEPTION" || canReceive)}
+              canTransition={canTransition && (process.status !== "RECEPTION" || (canReceive && process.canReceiveVehicle === true))}
               holdActive={activeHold !== null}
               eventsUnread={eventsUnread}
               onRetry={() => void reload(true)}
@@ -660,7 +666,7 @@ function ProcessoDossiePageContent() {
           vehicleDetail={reception.detail}
           status={reception.status}
           context={context}
-          canTransition={canTransition && canReceive}
+          canTransition={canTransition && canReceive && process?.id === reception.processId && process.canReceiveVehicle === true}
           initialTarget={reception.target}
           onClose={() => setReception(null)}
           onChanged={() => {

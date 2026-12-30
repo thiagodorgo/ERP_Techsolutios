@@ -675,12 +675,12 @@ const ACTIVE_CONTEXT = {
   scope: "tenant",
 };
 
-async function mountInApp(node: unknown, path = "/", appearance = "A") {
+async function mountInApp(node: unknown, path = "/", appearance = "A", permissions = PERMISSIONS) {
   dom.storage.clear();
   dom.win.localStorage.setItem(`techsol.aparencia.${ACTIVE_CONTEXT.tenantId}.${mockSession.user.id}`, JSON.stringify({ "processo-dossie": appearance, "vistoria-correcao": appearance }));
   dom.intervals.length = 0;
-  setStoredSessionPermissions({ ...mockSession, user: { ...mockSession.user, roles: [] } }, PERMISSIONS);
-  dom.win.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify(ACTIVE_CONTEXT));
+  setStoredSessionPermissions({ ...mockSession, user: { ...mockSession.user, roles: [] } }, permissions);
+  dom.win.localStorage.setItem("erp-techsolutions.active-context", JSON.stringify({ ...ACTIVE_CONTEXT, permissions }));
   const page = await mount(h(MemoryRouter, { initialEntries: [path] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, node)))));
   if (await abrirTodas(page.container, act)) await settle();
   return page;
@@ -691,6 +691,46 @@ async function backgroundRefresh() {
   });
   await settle();
 }
+
+test("F8: confirmar os documentos libera Receber veículo e a ficha mostra o recebimento", async () => {
+  const server = createServer({
+    inspection: { ...COMPLETE_DRAFT, completedAt: "2026-12-20T13:00:00.000Z" },
+    photos: ["FRONT", "ROOF"],
+  });
+  let checked = false;
+  const documents = () => ({
+    version: checked ? 1 : 0,
+    checkedAt: checked ? "2026-12-20T13:30:00.000Z" : null,
+    items: [{ type: "crlv", present: false }, { type: "trv", present: true }],
+    paper: [],
+    missing: ["crlv"],
+  });
+  server.intercept = (method, path) => {
+    if (path === `/impound-processes/${ID}`) {
+      return json(200, { data: { ...processDto(server.status), canReceiveVehicle: checked && server.status === "RECEPTION" } });
+    }
+    if (path.endsWith("/reception-documents")) return json(200, { data: documents() });
+    if (path.endsWith("/reception-documents/confirm") && method === "POST") {
+      checked = true;
+      return json(200, { data: documents() });
+    }
+    return undefined;
+  };
+  const node = h(Routes, null, h(Route, { path: "/patios/processos/:processId", element: h(ProcessoDossiePage) }));
+  const page = await mountInApp(node, `/patios/processos/${ID}?acao=receber`, "A", [...PERMISSIONS, "impound:receive"]);
+  try {
+    assert.equal(buttons(page.container, "Ativar custódia").length, 0, "a vistoria pronta ainda não autoriza o ato");
+    assert.equal(buttons(page.container, "Receber veículo").length, 0);
+    await press(page.container, "Confirmar conferência");
+    await press(page.container, "Receber veículo");
+    assert.equal(server.status, "ACTIVE_CUSTODY");
+    assert.equal(server.log.filter(({ path, method }) => path.endsWith("/transitions") && method === "POST").length, 1);
+    assert.equal(buttons(page.container, "Receber veículo").length, 0);
+    assert.match(visible(page.container), /Em custódia/);
+  } finally {
+    await page.unmount();
+  }
+});
 
 test("A15: modal e página do dossiê montam Pessoas do processo para o mesmo processo", async () => {
   const path = `/patios/processos/${ID}`;
