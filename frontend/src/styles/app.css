@@ -549,7 +549,7 @@ button.fleet-cost-bars__row:focus-visible { background: var(--surface-panel-mute
   padding-block: var(--space-4);
 }
 .work-order-cost-values .pat-ab-detail-val,
-.work-order-cost-line > span:last-child { white-space: nowrap; }
+.work-order-cost-line > span:nth-child(2) { white-space: nowrap; }
 .work-order-cost-line {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

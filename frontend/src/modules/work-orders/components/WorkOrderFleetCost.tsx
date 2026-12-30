@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 
-import { DetailProp, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
+import { DetailProp, StatePanel, StatePanelAction } from "../../../components/patterns";
 import { Card, Skeleton } from "../../../components/ui";
 import { useAuth } from "../../../providers/AuthProvider";
 import { apiRequest } from "../../../services/api/client";
@@ -44,7 +44,7 @@ export function WorkOrderFleetCost({ workOrderId, context, permissions }: {
   readonly permissions: readonly string[];
 }) {
   const { session } = useAuth();
-  const scope = JSON.stringify([context.tenantId, context.branchId, session?.user.id, workOrderId, [...permissions].sort()]);
+  const scope = JSON.stringify([context.tenantId, context.branchId, session?.user.id, session?.sessionId, workOrderId, [...permissions].sort()]);
   const read = useServerRead(scope, async () => {
     const { data } = await apiRequest<{ data: WorkOrderCost }>(`/work-orders/${encodeURIComponent(workOrderId)}/fleet-cost`, context);
     if (!data || !Array.isArray(data.byType) || !Array.isArray(data.lines)) {
@@ -59,9 +59,8 @@ export function WorkOrderFleetCost({ workOrderId, context, permissions }: {
 
   return <Card title={cost && !hasAmounts ? "Composição de frota da ordem" : "Custos de frota da ordem"}>
     {read.status === "loading" ? <Skeleton lines={1} /> : null}
-    {read.status === "error" ? <StatePanel embedded tone="error" title="Não foi possível consultar o custo da ordem"
+    {read.status === "error" || read.stale ? <StatePanel embedded tone="error" title="Não foi possível consultar o custo da ordem"
       detail="Tente consultar novamente." actions={<StatePanelAction label="Tentar novamente" onClick={() => void read.refresh()} />} /> : null}
-    {read.stale && read.lastUpdatedAt ? <StaleDataBanner lastUpdatedAt={read.lastUpdatedAt} onRetry={() => void read.refresh()} /> : null}
     {cost ? <>
       <div className="work-order-cost-values">
         {typeof cost.costCents === "number" ? <DetailProp label="Custo total">{formatBRL(cost.costCents / 100)}</DetailProp> : null}
