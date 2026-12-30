@@ -6,7 +6,7 @@ import { PNG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
 
 // Ω4C PR-01 — anexos genéricos POLIMÓRFICOS (memory service + resolver de posse/RBAC injetável).
 // Cobre: create+list por entityType, cross-tenant 404, posse 404, RBAC herdada 403, soft-delete
-// (some do list + deleteObject chamado), §2.8 (DTO sem campos internos), idempotência 409, download
+// (some do list e o varredor cuida do arquivo), §2.8 (DTO sem campos internos), idempotência 409, download
 // gate 409, entityType inválido 422, AV-scan (infected 422 / failed 503).
 
 type Ownership = ReadonlyMap<string, ReadonlySet<string>>;
@@ -130,19 +130,25 @@ test("RBAC herdada: sem permissão da entidade → 403 (antes da posse)", async 
   }
 });
 
-test("soft-delete: some do list + deleteObject chamado (blob some do storage)", async () => {
+test("T-ANX-05 exclusão aceita oculta o anexo e mantém o arquivo para o varredor", async () => {
   const tenant = randomUUID();
   const entity = randomUUID();
   const s = await setup(ownershipFor(tenant, [entity]));
   try {
     const ctx = actor(tenant);
-    const created = await s.service.createUploadedAttachment(ctx, "maintenance_order", entity, upload(entity));
+    const clientActionId = randomUUID();
+    const created = await s.service.createUploadedAttachment(ctx, "maintenance_order", entity, upload(entity, { clientActionId }));
     const storageKey = created.storageKey as string;
     const removed = await s.service.deleteAttachment(ctx, created.id);
-    assert.ok(removed.deletedAt);
+    assert.ok(removed.purgeRequestedAt);
+    assert.equal(removed.deletedAt, undefined);
     assert.equal((await s.service.listAttachments(ctx, "maintenance_order", entity)).length, 0);
-    // deleteObject foi chamado no soft-delete: o blob não existe mais no provider (getObject rejeita).
-    await assert.rejects(() => s.getObject(storageKey));
+    assert.ok(await s.getObject(storageKey));
+    assert.equal(await s.repository.findActiveByClientActionId(tenant, "maintenance_order", entity, clientActionId), undefined);
+    await assert.rejects(
+      s.service.createUploadedAttachment(ctx, "maintenance_order", entity, upload(entity, { clientActionId })),
+      { statusCode: 409, reason: "already_uploaded" },
+    );
   } finally {
     s.reset();
   }
