@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/diagnostics/diagnostics_screen.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
@@ -9,6 +10,7 @@ import 'package:erp_techsolutions_mobile/core/sync/sync_action_store.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
+import 'package:erp_techsolutions_mobile/features/campo/ui/revisar_leitura_recibo_tela.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_repository.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/domain/expense_models.dart';
@@ -280,7 +282,7 @@ void main() {
   );
 
   // ── 7 ──────────────────────────────────────────────────────────────────────
-  testWidgets('receipts screen renders fileName and upload status chip', (
+  testWidgets('MB-4h: comprovante abre revisão e mantém o mesmo arquivo e fila', (
     tester,
   ) async {
     final receipt = Receipt(
@@ -329,19 +331,81 @@ void main() {
       ],
     );
 
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          expenseLocalStoreProvider.overrideWithValue(store),
-          syncActionStoreProvider.overrideWithValue(InMemorySyncActionStore()),
-        ],
-        child: MaterialApp.router(routerConfig: router),
+    final sync = InMemorySyncActionStore([
+      SyncActionFactory().create(
+        tenantId: 'tenant-demo',
+        type: ExpenseSyncActionTypes.receiptAttach,
+        payload: {
+          'report_local_id': receipt.reportLocalId,
+          'item_local_id': receipt.itemLocalId,
+          'receipt_local_id': receipt.localId,
+          'file_name': receipt.fileName,
+          'mime_type': receipt.mimeType,
+          'size_bytes': receipt.sizeBytes,
+        },
       ),
+    ]);
+    final repo = LocalExpenseRepository(
+      session: _session(),
+      syncQueue: PersistentSyncQueueRepository(sync),
+      actionFactory: SyncActionFactory(),
+      localStore: store,
     );
+    addTearDown(repo.dispose);
+    addTearDown(router.dispose);
+    Widget app({required bool podeRevisar}) => ProviderScope(
+      key: ValueKey(podeRevisar),
+      overrides: [
+        expenseRepositoryProvider.overrideWithValue(repo),
+        bootstrapSessionProvider.overrideWith(
+          (_) async => _session(podeAnexar: podeRevisar),
+        ),
+      ],
+      child: MaterialApp.router(routerConfig: router),
+    );
+    await tester.pumpWidget(app(podeRevisar: false));
     await tester.pumpAndSettle();
+    expect(find.text('nota_fiscal_widget.jpg'), findsOneWidget);
+    expect(find.text('Revisar comprovante'), findsNothing);
 
+    await tester.pumpWidget(app(podeRevisar: true));
+    await tester.pumpAndSettle();
     expect(find.text('nota_fiscal_widget.jpg'), findsOneWidget);
     expect(find.text('Local'), findsOneWidget);
+    expect(find.text('Revisar comprovante'), findsOneWidget);
+    final filaAntes = await sync.load();
+    await tester.tap(find.text('Revisar comprovante'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RevisarLeituraReciboTela), findsOneWidget);
+    for (final (key, value) in [
+      ('valor', '84,90'),
+      ('data', '29/12/2026'),
+      ('estabelecimento', 'Posto Central'),
+    ]) {
+      final field = find.byKey(Key('recibo-$key'));
+      await tester.ensureVisible(field);
+      await tester.enterText(field, value);
+    }
+    await tester.pump();
+    await tester.tap(find.text('Concluir'));
+    await tester.pumpAndSettle();
+
+    final salvo = repo.receiptsForItem('report-r1', 'item-i1').single;
+    expect(salvo.localId, receipt.localId);
+    expect(salvo.fileName, receipt.fileName);
+    expect(salvo.uploadStatus, receipt.uploadStatus);
+    expect(salvo.userReviewedFields, {
+      'amount': '84,90',
+      'date': '29/12/2026',
+      'vendor_name': 'Posto Central',
+    });
+    expect(await sync.load(), filaAntes);
+
+    await tester.tap(find.text('Revisar comprovante'));
+    await tester.pumpAndSettle();
+    expect(find.text('84,90'), findsOneWidget);
+    expect(find.text('29/12/2026'), findsOneWidget);
+    expect(find.text('Posto Central'), findsOneWidget);
   });
 
   // ── 8 ──────────────────────────────────────────────────────────────────────
@@ -403,13 +467,13 @@ void main() {
 
 final _kDate = DateTime.utc(2026, 6, 11);
 
-BootstrapSession _session() {
-  return const BootstrapSession(
-    activeTenant: TenantContext(
+BootstrapSession _session({bool podeAnexar = true}) {
+  return BootstrapSession(
+    activeTenant: const TenantContext(
       tenantId: 'tenant-demo',
       displayName: 'Tenant Demo',
     ),
-    user: AuthenticatedUser(
+    user: const AuthenticatedUser(
       userId: 'employee-1',
       email: 'tecnico@demo.com',
       tenantRole: 'field_technician',
@@ -422,8 +486,9 @@ BootstrapSession _session() {
       'expense_report:read',
       'expense_report:update',
       'expense_report:submit',
+      if (podeAnexar) 'expense_receipt:attach',
     }),
-    expensePolicy: ExpensePolicySnapshot(
+    expensePolicy: const ExpensePolicySnapshot(
       version: 'v1',
       categoryLimits: {'fuel': 150, 'meal': 80},
       receiptRequiredCategories: {'fuel'},

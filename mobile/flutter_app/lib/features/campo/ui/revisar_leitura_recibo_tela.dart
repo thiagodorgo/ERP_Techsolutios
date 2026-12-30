@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../../shared/theme/ps_cores.dart';
@@ -45,6 +47,8 @@ class RevisarLeituraReciboTela extends StatefulWidget {
   const RevisarLeituraReciboTela({
     required this.leitura,
     this.codigoOs = 'OS',
+    this.titulo = 'Revisar leitura',
+    this.subtitulo,
     this.situacao = CampoSituacao.normal,
     this.valor,
     this.data,
@@ -60,6 +64,8 @@ class RevisarLeituraReciboTela extends StatefulWidget {
 
   final LeituraRecibo leitura;
   final String codigoOs;
+  final String titulo;
+  final String? subtitulo;
   final CampoSituacao situacao;
   final CampoLido? valor;
   final CampoLido? data;
@@ -70,7 +76,7 @@ class RevisarLeituraReciboTela extends StatefulWidget {
   final VoidCallback? onTirarOutraFoto;
 
   /// Recebe valor, data e estabelecimento revisados.
-  final void Function(String valor, String data, String estabelecimento)?
+  final FutureOr<void> Function(String valor, String data, String estabelecimento)?
   onConcluir;
   final VoidCallback? onVerFila;
   final VoidCallback? onVoltar;
@@ -85,6 +91,7 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
   late final TextEditingController _valor;
   late final TextEditingController _data;
   late final TextEditingController _estab;
+  bool _salvando = false;
 
   bool get _naoLeu =>
       widget.leitura == LeituraRecibo.naoLeu ||
@@ -117,6 +124,27 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
       _valor.text.trim().isNotEmpty &&
       _data.text.trim().isNotEmpty &&
       _estab.text.trim().isNotEmpty;
+
+  Future<void> _concluir() async {
+    final concluir = widget.onConcluir;
+    if (concluir == null || _salvando || !_completo) return;
+    setState(() => _salvando = true);
+    try {
+      await concluir(
+        _valor.text.trim(),
+        _data.text.trim(),
+        _estab.text.trim(),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Não foi possível salvar a revisão.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _salvando = false);
+    }
+  }
 
   Widget _campo({
     required String id,
@@ -200,13 +228,13 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
                   icone: Icons.pending_actions_outlined,
                 ),
               ),
-            Positioned(
+            if (w.onTirarOutraFoto != null) Positioned(
               right: 8,
               bottom: 8,
               child: IconButton.filled(
                 tooltip: 'Tirar outra foto do recibo',
                 constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                onPressed: w.onTirarOutraFoto ?? () {},
+                onPressed: w.onTirarOutraFoto,
                 icon: const Icon(Icons.photo_camera_outlined),
               ),
             ),
@@ -226,7 +254,7 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
             icone: Icons.warning_amber_outlined,
             destaque: 'Não deu para ler o recibo.',
             texto:
-                'Digite os valores ou tire outra foto, com o papel esticado e com luz.',
+                'Confira o comprovante e preencha os campos.',
           ),
         _campo(
           id: 'valor',
@@ -274,13 +302,9 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
       rodape = CampoRodape(
         nota: nota,
         botao: CampoBotaoPrincipal(
-          rotulo: 'Concluir',
-          onPressed: _completo
-              ? () => w.onConcluir?.call(
-                  _valor.text.trim(),
-                  _data.text.trim(),
-                  _estab.text.trim(),
-                )
+          rotulo: _salvando ? 'Salvando…' : 'Concluir',
+          onPressed: _completo && !_salvando && w.onConcluir != null
+              ? _concluir
               : null,
         ),
       );
@@ -289,8 +313,8 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
     return CampoTela(
       situacao: w.situacao,
       cabecalho: CampoCabecalho(
-        titulo: 'Revisar leitura',
-        subtitulo: 'Recibo · ${w.codigoOs}',
+        titulo: w.titulo,
+        subtitulo: w.subtitulo ?? 'Recibo · ${w.codigoOs}',
         selo: w.situacao.bloqueiaConteudo ? null : seloEnvio(w.situacao),
         rotuloVoltar: 'Voltar para a despesa',
         onVoltar: w.onVoltar,
@@ -302,7 +326,7 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
         CampoTopoSituacao(
           situacao: w.situacao,
           textoSemRede:
-              'Sem conexão. A foto fica guardada no aparelho e a leitura automática acontece quando a internet voltar. Você pode digitar os valores agora.',
+              'Sem conexão. A foto fica guardada no aparelho e você pode digitar os valores agora.',
           textoDesatualizado:
               'O relatório de despesas pode ter mudado na central.',
         ),

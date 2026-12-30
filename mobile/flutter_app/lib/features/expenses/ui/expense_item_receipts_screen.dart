@@ -1,7 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/bootstrap/bootstrap_repository.dart';
+import '../../../core/bootstrap/bootstrap_session.dart';
+import '../../../core/evidence/evidence_blob_store.dart';
 import '../../../core/evidence/evidence_picker.dart';
+import '../../../core/network/api_error.dart';
+import '../../../core/permissions/permission_resolver.dart';
+import '../../campo/ui/revisar_leitura_recibo_tela.dart';
 import '../../../shared/ui/erp_components.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../data/expense_repository.dart';
@@ -25,21 +31,138 @@ class ExpenseItemReceiptsScreen extends ConsumerStatefulWidget {
 class _ExpenseItemReceiptsScreenState
     extends ConsumerState<ExpenseItemReceiptsScreen> {
   bool _adding = false;
+  bool _openingReview = false;
+  LocalExpenseRepository? _loadedRepository;
+  Future<void>? _load;
+
+  Future<void> _loadOnce(LocalExpenseRepository repository) {
+    if (!identical(repository, _loadedRepository)) {
+      _loadedRepository = repository;
+      _load = repository.load();
+    }
+    return _load!;
+  }
+
+  bool _canReview(ExpenseReport? report, BootstrapSession? session) =>
+      report != null &&
+      session != null &&
+      report.tenantId == session.activeTenant.tenantId &&
+      report.employeeId == session.user.userId &&
+      (report.status == ExpenseReportStatus.draft ||
+          report.status == ExpenseReportStatus.returned) &&
+      const PermissionResolver().has(session.permissions, 'expense_receipt:attach');
+
+  bool _reviewStillAllowed(
+    LocalExpenseRepository repository,
+    String reportId,
+    String itemId,
+    String receiptId,
+  ) {
+    if (!mounted || widget.reportId != reportId || widget.itemId != itemId ||
+        !identical(ref.read(expenseRepositoryProvider), repository)) {
+      return false;
+    }
+    final session = ref.read(bootstrapSessionProvider).asData?.value;
+    return _canReview(repository.findReport(reportId), session) &&
+        repository.receiptsForItem(reportId, itemId).any((r) => r.localId == receiptId);
+  }
+
+  Future<void> _openReview(
+    LocalExpenseRepository repository,
+    Receipt receipt,
+  ) async {
+    final reportId = widget.reportId;
+    final itemId = widget.itemId;
+    if (_openingReview || !_reviewStillAllowed(repository, reportId, itemId, receipt.localId)) {
+      return;
+    }
+    _openingReview = true;
+    try {
+      ImageProvider? photo;
+      final reference = receipt.localReference;
+      if (reference != null) {
+        try {
+          final bytes = await ref.read(evidenceBlobStoreProvider).load(reference);
+          if (bytes != null && bytes.isNotEmpty) photo = MemoryImage(bytes);
+        } catch (_) {
+          // O arquivo pode já ter saído do aparelho após o envio.
+        }
+      }
+      if (!_reviewStillAllowed(repository, reportId, itemId, receipt.localId)) {
+        return;
+      }
+      final fields = receipt.ocrExtractedFields ?? const <String, Object?>{};
+      final reviewed = receipt.userReviewedFields ?? const <String, Object?>{};
+      CampoLido? field(String key) {
+        final value = reviewed[key] ?? fields[key];
+        return switch (value) {
+          String() when value.trim().isNotEmpty => CampoLido(valor: value),
+          num() => CampoLido(valor: value.toString()),
+          _ => null,
+        };
+      }
+
+      final value = field('amount');
+      final date = field('date');
+      final vendor = field('vendor_name');
+      final leitura = receipt.ocrStatus == ReceiptOcrStatus.reviewed
+          ? LeituraRecibo.conferida
+          : (value != null || date != null || vendor != null)
+          ? LeituraRecibo.lida
+          : LeituraRecibo.naoLeu;
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (reviewContext) => RevisarLeituraReciboTela(
+            leitura: leitura,
+            titulo: 'Revisar comprovante',
+            subtitulo: receipt.fileName,
+            valor: value,
+            data: date,
+            estabelecimento: vendor,
+            foto: photo,
+            onConcluir: (value, date, vendor) async {
+              if (!_reviewStillAllowed(repository, reportId, itemId, receipt.localId)) {
+                throw StateError('A despesa mudou.');
+              }
+              await repository.markReceiptOcrReviewed(
+                reportId,
+                receipt.localId,
+                reviewedFields: {
+                  ...reviewed,
+                  'amount': value,
+                  'date': date,
+                  'vendor_name': vendor,
+                },
+              );
+              if (reviewContext.mounted) Navigator.of(reviewContext).pop();
+            },
+          ),
+        ),
+      );
+      if (mounted) setState(() {});
+    } finally {
+      _openingReview = false;
+    }
+  }
 
   Future<void> _addReceipt() async {
-    final source = await showEvidenceSourcePicker(context);
-    if (source == null || !mounted) return;
-    final picker = ref.read(evidencePickerProvider);
+    if (_adding) return;
     setState(() => _adding = true);
+    final repository = ref.read(expenseRepositoryProvider);
     try {
+      final source = await showEvidenceSourcePicker(context);
+      if (source == null || !mounted) return;
+      final picker = ref.read(evidencePickerProvider);
       final result = await picker.pickImage(source);
-      if (result == null || !mounted) return;
+      if (result == null ||
+          !mounted ||
+          !identical(ref.read(expenseRepositoryProvider), repository)) {
+        return;
+      }
       final captureSource = source == EvidenceCaptureSource.camera
           ? ReceiptCaptureSource.camera
           : ReceiptCaptureSource.gallery;
-      await ref
-          .read(expenseRepositoryProvider)
-          .attachReceiptPlaceholder(
+      await repository.attachReceiptPlaceholder(
             reportLocalId: widget.reportId,
             itemLocalId: widget.itemId,
             fileName: result.fileName,
@@ -50,7 +173,12 @@ class _ExpenseItemReceiptsScreenState
             bytes: result.bytes,
             sha256: result.sha256,
           );
-      if (mounted) setState(() {});
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Não foi possível anexar o comprovante.')),
+        );
+      }
     } finally {
       if (mounted) setState(() => _adding = false);
     }
@@ -59,9 +187,10 @@ class _ExpenseItemReceiptsScreenState
   @override
   Widget build(BuildContext context) {
     final repository = ref.watch(expenseRepositoryProvider);
+    final session = ref.watch(bootstrapSessionProvider).asData?.value;
 
     return FutureBuilder<void>(
-      future: repository.load(),
+      future: _loadOnce(repository),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const ErpScaffold(
@@ -70,11 +199,34 @@ class _ExpenseItemReceiptsScreenState
           );
         }
 
+        if (snapshot.hasError) {
+          final semAcesso = snapshot.error is ApiUnauthorizedError;
+          return ErpScaffold(
+            title: 'Comprovantes',
+            body: EmptyState(
+              icon: semAcesso ? Icons.lock_outline : Icons.error_outline,
+              title: semAcesso
+                  ? 'Acesso não permitido'
+                  : 'Não foi possível abrir os comprovantes',
+              message: semAcesso
+                  ? 'Fale com o responsável pela sua organização.'
+                  : 'Confira a conexão e tente de novo.',
+              action: semAcesso
+                  ? null
+                  : FilledButton(
+                      onPressed: () => setState(() => _loadedRepository = null),
+                      child: const Text('Tentar de novo'),
+                    ),
+            ),
+          );
+        }
+
         final receipts = repository.receiptsForItem(
           widget.reportId,
           widget.itemId,
         );
 
+        final canReview = _canReview(repository.findReport(widget.reportId), session);
         return ErpScaffold(
           title: 'Comprovantes',
           body: receipts.isEmpty
@@ -94,7 +246,10 @@ class _ExpenseItemReceiptsScreenState
                   padding: const EdgeInsets.all(16),
                   children: [
                     for (final receipt in receipts)
-                      _ReceiptCard(receipt: receipt),
+                      _ReceiptCard(
+                        receipt: receipt,
+                        onReview: canReview ? () => _openReview(repository, receipt) : null,
+                      ),
                     const SizedBox(height: 16),
                     FilledButton.icon(
                       onPressed: _adding ? null : _addReceipt,
@@ -112,22 +267,32 @@ class _ExpenseItemReceiptsScreenState
 }
 
 class _ReceiptCard extends StatelessWidget {
-  const _ReceiptCard({required this.receipt});
+  const _ReceiptCard({required this.receipt, required this.onReview});
 
   final Receipt receipt;
+  final VoidCallback? onReview;
 
   @override
   Widget build(BuildContext context) {
     return Card(
-      child: ListTile(
-        leading: const Icon(Icons.receipt_long_outlined),
-        title: Text(receipt.fileName),
-        subtitle: Text(
-          '${receipt.mimeType} · ${_formatBytes(receipt.sizeBytes)} · ${_captureLabel(receipt.captureSource)}',
-        ),
-        trailing: OperationalStatusChip(
-          label: _uploadLabel(receipt.uploadStatus),
-          status: _uploadTone(receipt.uploadStatus),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(receipt.fileName),
+            Text('${_formatBytes(receipt.sizeBytes)} · ${_captureLabel(receipt.captureSource)}'),
+            const SizedBox(height: 8),
+            OperationalStatusChip(
+              label: _uploadLabel(receipt.uploadStatus),
+              status: _uploadTone(receipt.uploadStatus),
+            ),
+            if (onReview != null) TextButton(
+              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+              onPressed: onReview,
+              child: const Text('Revisar comprovante'),
+            ),
+          ],
         ),
       ),
     );
