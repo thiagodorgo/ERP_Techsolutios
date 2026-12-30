@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
+import { databaseErrorCodes } from "../src/database/transient-db-error.js";
 
 const connectionString = process.env.DATABASE_URL;
 
@@ -185,10 +186,8 @@ if (!connectionString) {
           SET close_reason = 'DESERTED', closed_at = ${actAt}
           WHERE tenant_id = ${tenant.id}::uuid AND id = ${secondLot.id}::uuid
         `),
-        (error: unknown) => {
-          const cause = error as { meta?: { code?: string; message?: string } };
-          return cause.meta?.code === "23514" && Boolean(cause.meta.message?.includes("auction_lots_close_reason_chk"));
-        },
+        (error: unknown) => databaseErrorCodes(error).includes("23514")
+          && String(error).includes("auction_lots_close_reason_chk"),
       );
       await assert.rejects(
         () => repo.desertAfterLotAtomic({ tenantId: tenant.id, processId: seeded.processId, expectedFrom: "LOTTED", roundNumber: 1, expectedCustodySeq: 1, occurredAt: new Date() }),
