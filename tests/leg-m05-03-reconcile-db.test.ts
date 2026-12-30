@@ -502,6 +502,11 @@ async function seedOnlinePayment(org: Organization) {
       VALUES (${tenantId}::uuid, ${yardId}::uuid, ${intent!.id}::uuid, 'charge:pix', 'stripe', ${ledgerReference}, ${resourceId},
         1000, 0, 0, 100, 1100, ${tariff!.id}::uuid, ${chargedAt}, 'pix', 'not_applicable', 0, 100, 0,
         'gross_up_minimum_net_v1', ${chargedAt}, repeat('a', 64), ${actorId}::uuid)`;
+    // O livro nunca existe sem as partes: `writeLedgerInTx` grava os dois na mesma transação, e a conferência lê a divisão congelada.
+    await tx.$executeRaw`
+      INSERT INTO impound_payment_ledger_parts (tenant_id, ledger_id, kind, amount_cents, recipient_ref)
+      SELECT l.tenant_id, l.id, 'YARD', 1000, 'yard' FROM impound_payment_ledgers l
+      WHERE l.tenant_id = ${tenantId}::uuid AND l.intent_id = ${intent!.id}::uuid`;
     const charge = await tx.payoutCharge.create({ data: {
       tenant_id: tenantId, yard_id: yardId, process_id: process!.id, intent_id: intent!.id, rule_business_at: chargedAt,
       service_due_amount: 10, platform_margin_amount: 0, gross_amount: 10, gateway_fee_amount: 0,

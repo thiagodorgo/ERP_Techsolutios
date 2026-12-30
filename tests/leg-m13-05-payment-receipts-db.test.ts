@@ -220,7 +220,18 @@ test("T-RC-07 · estorno reduz a parte devolvida; estorno recusado não reduz; d
   const allocationId = (await residualOf(org, partly)).id;
   await refund(org, partly, [{ kind: "hold", holdId: (await holdOf(org, partly)).id, cents: 4_000n }, { kind: "allocation", allocationId, cents: 300n }]);
   const refused = await refund(org, partly, [{ kind: "allocation", allocationId, cents: 100n }]);
-  await withTenantRls(admin, org.tenantId, (tx) => tx.$executeRaw`UPDATE payout_refunds SET status = 'FAILED' WHERE tenant_id = ${org.tenantId}::uuid AND id = ${refused.refundId}::uuid`);
+  assert.ok(refused.status === "CREATED");
+  // O estorno só vira recusado com a recusa confirmada na segunda consulta (20270114060001): a tentativa em posse e, depois, o encerramento.
+  await withTenantRls(admin, org.tenantId, async (tx) => {
+    assert.equal(await tx.$executeRaw`
+      UPDATE payout_outbox_events SET claim_token = ${randomUUID()}::uuid, lease_until = now() + interval '1 minute',
+        attempts = 2, operation_fingerprint = 'refund_refused_once'
+      WHERE tenant_id = ${org.tenantId}::uuid AND id = ${refused.outboxEventId}::uuid AND status = 'PENDING'`, 1);
+    assert.equal(await tx.$executeRaw`
+      UPDATE payout_outbox_events SET status = 'FAILED', last_error = 'recipient_recovery_refused', claim_token = NULL, lease_until = NULL
+      WHERE tenant_id = ${org.tenantId}::uuid AND id = ${refused.outboxEventId}::uuid`, 1);
+    assert.equal(await tx.$executeRaw`UPDATE payout_refunds SET status = 'FAILED' WHERE tenant_id = ${org.tenantId}::uuid AND id = ${refused.refundId}::uuid`, 1);
+  });
   await refund(org, whole, [{ kind: "hold", holdId: (await holdOf(org, whole)).id, cents: 9_300n }]);
 
   const report = await read(org);
