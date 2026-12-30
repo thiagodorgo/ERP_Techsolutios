@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { act } from "react";
 
-import { calls, dialog, dom, json, mount, plain, press, button, rows, uuid, type Call } from "./helpers/finance-live";
+import { calls, details, dialog, dom, json, mount, plain, press, button, rows, uuid, type Call } from "./helpers/finance-live";
 import { byId, byLabel, change, submit } from "./helpers/fill";
 
 // B-FROTA-INTERLIGADA f2 — CA-13 (salvar atualiza cartão, gráfico e tabela sem recarregar) e CA-14 (a caixa antiga sai;
@@ -212,6 +213,69 @@ test("[CA-13] a busca da barra lateral encontra os abastecimentos da tela", asyn
     assert.deepEqual(matches.map((match) => match.id), [logs[0]!.id]);
     assert.match(matches[0]!.label, /ABC1D23/);
     assert.deepEqual(await findPaletteItems("XYZ9K88"), []);
+  } finally {
+    await screen.unmount();
+  }
+});
+
+test("[G2.1] a busca conserva o resultado remoto de uma viatura fora da página do cadastro", async () => {
+  const target = log({ id: uuid(201), vehicleId: uuid(202) });
+  const registryPage = Array.from({ length: 100 }, (_, index) => ({
+    id: uuid(300 + index), plate: `AAA0A${String(index).padStart(2, "0")}`, model: "Guincho", active: true,
+  }));
+  const screen = await mount(AbastecimentoPage, {
+    url: "/fleet/fuel",
+    permissions: [...PERMISSIONS, "screen:fleet.fuel"],
+    respond: (call) => {
+      if (call.path === "/vehicles") {
+        return json(200, { items: registryPage, pagination: { limit: 100, offset: 0, total: 101 } });
+      }
+      if (call.path === "/fuel-logs" && call.method === "GET") {
+        const items = call.query.get("search") === "ZZZ9Z99" ? [target] : [log({})];
+        return json(200, { items, pagination: { limit: 100, offset: 0, total: 1 } });
+      }
+      return respond(call);
+    },
+  });
+  try {
+    const { findPaletteItems } = await import("../src/components/command-palette/sources");
+    const matches = await findPaletteItems("ZZZ9Z99");
+    assert.ok(calls.some((call) => call.path === "/fuel-logs" && call.query.get("search") === "ZZZ9Z99"));
+    assert.deepEqual(matches.map((match) => match.id), [target.id]);
+  } finally {
+    await screen.unmount();
+  }
+});
+
+test("[G2.3] a busca abre o detalhe lido do servidor para um abastecimento fora da página inicial", async () => {
+  const target = log({ id: uuid(201), vehicleId: VEHICLES[1].id, notes: "Resumo da busca" });
+  const firstPage = Array.from({ length: 100 }, (_, index) => log({ id: uuid(300 + index) }));
+  const screen = await mount(AbastecimentoPage, {
+    url: `/fleet/fuel?q=ABC1D23&vehicle=${VEHICLES[0].id}&page=2`,
+    permissions: [...PERMISSIONS, "screen:fleet.fuel"],
+    respond: (call) => {
+      if (call.path === "/fuel-logs" && call.method === "GET") {
+        const search = call.query.get("search");
+        const items = search === "XYZ9K88" ? [target] : firstPage;
+        return json(200, { items, pagination: { limit: 100, offset: 0, total: search ? 1 : 101 } });
+      }
+      if (call.path === `/fuel-logs/${target.id}` && call.method === "GET") {
+        return json(200, { data: { ...target, notes: "Observação lida no detalhe do servidor" } });
+      }
+      return respond(call);
+    },
+  });
+  try {
+    assert.ok(rows(screen.container).length > 0);
+    assert.ok(rows(screen.container).every((row) => row.getAttribute("data-row-key") !== target.id));
+    const { findPaletteItems } = await import("../src/components/command-palette/sources");
+    const matches = await findPaletteItems("XYZ9K88");
+    assert.deepEqual(matches.map((match) => match.id), [target.id]);
+    await act(async () => { matches[0]!.open(); });
+    const opened = details(screen.container);
+    assert.equal(opened.length, 1);
+    assert.match(plain(opened[0]!), /Observação lida no detalhe do servidor/);
+    assert.equal(calls.filter((call) => call.method === "GET" && call.path === `/fuel-logs/${target.id}`).length, 1);
   } finally {
     await screen.unmount();
   }

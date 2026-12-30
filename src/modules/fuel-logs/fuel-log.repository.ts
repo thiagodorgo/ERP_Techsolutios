@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 
 import { deriveCompetencia } from "../../config/business-time.js";
 import { sortChronologically } from "./fuel-log.efficiency.js";
+import { FUEL_TYPE_LABELS } from "./fuel-log.types.js";
 import type {
   CreateFuelLogInput,
   FuelLog,
@@ -240,7 +241,7 @@ async function matchesSearch(
   if (!search) return true;
   const normalized = search.toLowerCase();
 
-  const fields: (string | undefined)[] = [fuelLog.station, fuelLog.notes, fuelLog.fuelType];
+  const fields: (string | undefined)[] = [fuelLog.station, fuelLog.notes, fuelLog.fuelType, FUEL_TYPE_LABELS[fuelLog.fuelType]];
   if (names?.vehicleName) {
     fields.push(await names.vehicleName(fuelLog.tenantId, fuelLog.vehicleId));
   }

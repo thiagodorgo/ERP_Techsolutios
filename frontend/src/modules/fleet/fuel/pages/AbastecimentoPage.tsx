@@ -6,7 +6,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import { usePaletteSource } from "../../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../../components/dense-list";
-import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
+import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, DENSE_LIST_PARAM, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
 import { Alert, Button, Card, Chip, Input, Modal, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
@@ -50,7 +50,7 @@ const STATUS_TABS: readonly { value: FuelLogsStatusFilter; label: string }[] = [
 ];
 
 // Filtro ligado por um cartão ou por uma barra de gráfico: um de cada vez, com o mesmo chip. Só filtra o que já veio.
-type ListFilter = { readonly kind: "liters" | "value" | "efficiency" } | { readonly kind: "vehicle" | "fuel" | "record"; readonly key: string };
+type ListFilter = { readonly kind: "liters" | "value" | "efficiency" } | { readonly kind: "vehicle" | "fuel"; readonly key: string };
 
 const UNKNOWN_VEHICLE = "nao-identificada";
 // O cartão ligado fica marcado à vista: borda e selo (a biblioteca só publica `aria-pressed`).
@@ -313,7 +313,6 @@ export function AbastecimentoPage() {
       (recordFilter ? linked.data ? [linked.data] : [] : items).filter((log) => {
         if (unpricedOnly && !unpricedSet.has(log.id)) return false;
         if (!listFilter) return true;
-        if (listFilter.kind === "record") return log.id === listFilter.key;
         if (listFilter.kind === "liters") return log.liters > 0;
         if (listFilter.kind === "value") return log.totalValue > 0;
         if (listFilter.kind === "efficiency") return hasEfficiency(log);
@@ -327,22 +326,28 @@ export function AbastecimentoPage() {
   const tight = useNarrowScreen("(max-width: 800px)");
   const dense = useDenseList<FuelLog>({ items: listItems, columns, filter: denseFilter, defaultSort: { key: "fueledAt", dir: "desc" } });
   const searchStatus = dense.status;
-  const setSearch = dense.setSearch;
-  // A busca lateral consulta o SERVIDOR (search) com o alcance da lista, para achar o registro fora da
-  // janela carregada (o 101º tem de aparecer). O filtro local segue junto para viatura/nome.
+  const openPaletteRecord = useCallback((id: string) => {
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      for (const key of ["vehicle", "from", "to", "pricing", DENSE_LIST_PARAM.search, DENSE_LIST_PARAM.status, DENSE_LIST_PARAM.page]) {
+        next.delete(key);
+      }
+      next.set("record", id);
+      return next;
+    }, { replace: true });
+    setListFilter(null);
+    setExpandedId(id);
+  }, [setSearchParams]);
+
+  // A resposta do servidor cobre também viaturas que não vieram na página do cadastro.
   const paletteSource = useCallback(
     async (search: string) => {
       const local = denseFilter(items, { search, isActive: searchStatus });
-      const remote = await listFuelLogsFromApi(context, { search, isActive: searchStatus, limit: 8 }).then(
-        (data) => (data.source === "api" ? data.items : []),
-        () => [],
-      );
-      // A mescla só mostra o resultado do servidor PARA O TERMO PEDIDO: o dublê/servidor nunca deve
-      // empurrar um registro de outra busca para a barra lateral (o filtro da lista é a autoridade).
-      const remoteForTerm = filterFuelLogs(remote, { search, isActive: searchStatus, resolveVehicleName });
+      const response = await listFuelLogsFromApi(context, { search, isActive: searchStatus, limit: 8 });
+      const remote = response.source === "api" ? response.items : [];
       const seen = new Set<string>();
       const merged: FuelLog[] = [];
-      for (const log of [...local, ...remoteForTerm]) {
+      for (const log of [...remote, ...local]) {
         if (seen.has(log.id)) continue;
         seen.add(log.id);
         merged.push(log);
@@ -350,10 +355,10 @@ export function AbastecimentoPage() {
       return merged.slice(0, 8).map((log) => ({
         id: log.id,
         label: `${resolveVehicleName(log.vehicleId) ?? "Viatura"} · ${formatFuelDate(log.fueledAt)}`,
-        open: () => { setSearch(""); setListFilter({ kind: "record", key: log.id }); setExpandedId(log.id); },
+        open: () => openPaletteRecord(log.id),
       }));
     },
-    [context, denseFilter, items, resolveVehicleName, searchStatus, setSearch],
+    [context, denseFilter, items, openPaletteRecord, resolveVehicleName, searchStatus],
   );
   usePaletteSource(source === "api" && can("fuel_logs:read") && can("screen:fleet.fuel") ? paletteSource : null);
 
@@ -394,7 +399,6 @@ export function AbastecimentoPage() {
   }
 
   function filterText(filter: ListFilter): string {
-    if (filter.kind === "record") return "Abastecimento selecionado";
     if (filter.kind === "vehicle") return vehicleLabel(filter.key);
     if (filter.kind === "fuel") return getFuelTypeLabel(filter.key);
     return { liters: "Com litros na soma", value: "Com valor na soma", efficiency: "Com consumo calculado" }[filter.kind];

@@ -91,6 +91,37 @@ test("GET /fuel-logs filtra por viatura e por periodo (fueled_at)", async () => 
   });
 });
 
+test("[G2.2] GET /fuel-logs em memória encontra o combustível pelo rótulo Diesel S10", async () => {
+  await withFuelLogApi(async ({ baseUrl, seed }) => {
+    const vehicleId = await createVehicle(baseUrl, seed.tenantA, seed.managerA, "AAA1A11");
+    const target = await createFuelLog(baseUrl, seed.tenantA, seed.managerA, {
+      vehicle_id: vehicleId,
+      fueled_at: "2026-07-01T10:00:00.000Z",
+      fuel_type: "diesel_s10",
+      liters: 40,
+      total_value: 320,
+      odometer: 1000,
+    });
+    await createFuelLog(baseUrl, seed.tenantA, seed.managerA, {
+      vehicle_id: vehicleId,
+      fueled_at: "2026-07-02T10:00:00.000Z",
+      fuel_type: "diesel",
+      liters: 40,
+      total_value: 320,
+      odometer: 1100,
+    });
+
+    for (const term of ["Diesel S10", "dIeSeL s", "diesel_s10"]) {
+      const result = await requestJson(baseUrl, `/api/v1/fuel-logs?search=${encodeURIComponent(term)}`, {
+        headers: authHeaders(seed.tenantA, seed.managerA, "manager"),
+      });
+      assert.equal(result.status, 200);
+      assert.equal(result.body.pagination.total, 1, term);
+      assert.deepEqual(result.body.items.map((item: { id: string }) => item.id), [target.id], term);
+    }
+  });
+});
+
 test("GET /fuel-logs busca lateral alcança o 101º registro pela placa; outra organização nunca aparece", async () => {
   await withFuelLogApi(async ({ baseUrl, seed }) => {
     const { getMemoryVehicleRepositoryForTests } = await import("../src/modules/vehicles/vehicle.service.js");

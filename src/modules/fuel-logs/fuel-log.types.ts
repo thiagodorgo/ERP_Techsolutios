@@ -11,6 +11,16 @@ export const FUEL_TYPES = [
 
 export type FuelType = (typeof FUEL_TYPES)[number];
 
+// Rótulos exibidos na lista de abastecimentos, também usados na busca do servidor.
+export const FUEL_TYPE_LABELS: Readonly<Record<FuelType, string>> = {
+  gasolina: "Gasolina",
+  etanol: "Etanol",
+  diesel: "Diesel",
+  diesel_s10: "Diesel S10",
+  gnv: "GNV",
+  eletrico: "Elétrico",
+};
+
 export const DEFAULT_FUEL_TYPE: FuelType = "gasolina";
 
 /**
