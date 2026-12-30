@@ -2,7 +2,8 @@ import { AlertTriangle } from "lucide-react";
 import { useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 
-import { Alert, EmptyState, ErrorState, Skeleton } from "../../../components/ui";
+import { StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
+import { Alert, Skeleton } from "../../../components/ui";
 import type { PlatformOrganization } from "../platform.types";
 import type { PlatformTenantDetailData } from "../platform-tenant-detail.types";
 import { createTenantAdminUser, updatePlatformTenant, updatePlatformTenantStatus } from "../platform.service";
@@ -61,16 +62,16 @@ export function OrganizationSetupMissing({ organization, permissions, actionsAll
   </section>;
 }
 
-export function OrganizationDetailPanelView({ organization, data, returnSearch = "", permissions = [], stale = false, showFullLink = true, onAction = () => undefined, onRetry }: { readonly organization: PlatformOrganization; readonly data: PlatformTenantDetailData; readonly returnSearch?: string; readonly permissions?: readonly string[]; readonly stale?: boolean; readonly showFullLink?: boolean; readonly onAction?: (action: Exclude<Action, null>) => void; readonly onRetry?: () => void }) {
-  if (data.forbidden) return <ErrorState title="Acesso não permitido" detail="Seu perfil não consulta o detalhe desta organização." />;
-  if (data.notFound) return <EmptyState title="Organização não encontrada" detail="Atualize a lista para conferir as organizações disponíveis." />;
+export function OrganizationDetailPanelView({ organization, data, returnSearch = "", permissions = [], stale = false, showFullLink = true, onAction = () => undefined, onRetry = () => undefined }: { readonly organization: PlatformOrganization; readonly data: PlatformTenantDetailData; readonly returnSearch?: string; readonly permissions?: readonly string[]; readonly stale?: boolean; readonly showFullLink?: boolean; readonly onAction?: (action: Exclude<Action, null>) => void; readonly onRetry?: () => void }) {
+  if (data.forbidden) return <StatePanel embedded tone="forbidden" title="Acesso não permitido" detail="Seu perfil não consulta o detalhe desta organização." />;
+  if (data.notFound) return <StatePanel embedded tone="not-found" title="Organização não encontrada" detail="Atualize a lista para conferir as organizações disponíveis." />;
   const detail = data.detail;
-  if (!detail) return <Alert title="Não foi possível carregar a organização" tone="warning">Não foi possível carregar a organização. Nenhuma ação está disponível sem uma leitura válida. <button type="button" className="pat-btn" onClick={onRetry}>Tentar novamente</button></Alert>;
+  if (!detail) return <StatePanel embedded tone="error" title="Não foi possível carregar a organização" detail="Nenhuma ação está disponível sem uma leitura válida." actions={<StatePanelAction label="Tentar novamente" onClick={onRetry} />} />;
   const actionsAllowed = !organization.system && !stale;
   const enabledModules = detail.modules.filter((item) => item.enabled);
   return (
     <section className="platform-organizations__detail" aria-label={`Detalhes de ${organization.name}`}>
-      {stale ? <Alert title="Dados desatualizados" tone="warning">Atualize os dados antes de confirmar uma alteração.</Alert> : null}
+      {stale ? <StaleDataBanner lastUpdatedAt={null} onRetry={onRetry} /> : null}
       <div className="platform-organizations__detail-head">
         <div><h2>{organization.name}</h2><p>{organization.system ? "Organização de sistema" : organization.group?.name ?? "Sem grupo cadastrado"}</p></div>
         <strong>{detail.subscription === null ? "Sem plano contratado" : detail.subscription.planName}</strong>

@@ -18,10 +18,6 @@
       "lista-sem-detalhe"
     ],
     "/platform/tenants": [
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "erro",
       "estado-antigo",
       "estilo-local"
     ],

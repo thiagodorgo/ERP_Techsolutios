@@ -4,8 +4,8 @@ import { useSearchParams } from "react-router-dom";
 
 import { DenseTable } from "../../../components/dense-list";
 import type { DenseColumn } from "../../../components/dense-list/types";
-import { KpiStatCard, PageHeader, StatusPill } from "../../../components/patterns";
-import { Alert, EmptyState, ErrorState, Skeleton } from "../../../components/ui";
+import { KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
+import { Skeleton } from "../../../components/ui";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { OrganizationDetailPanel } from "../components/OrganizationDetailPanel";
 import { NewOrganizationDialog } from "../components/NewOrganizationDialog";
@@ -152,14 +152,14 @@ export function PlatformTenantsView({
   );
 
   if (status === "loading") return <section ref={sectionRef} className="platform-organizations page-stack">{pageHeader}<Skeleton lines={7} /></section>;
-  if (status === "forbidden") return <section ref={sectionRef} className="platform-organizations page-stack">{pageHeader}<ErrorState title="Acesso não permitido" detail="Seu perfil não tem permissão para consultar as organizações da plataforma." /></section>;
-  if (status === "error") return <section ref={sectionRef} className="platform-organizations page-stack">{pageHeader}<ErrorState title="Não foi possível carregar as organizações" detail="Tente novamente para consultar a lista completa." /><button type="button" className="pat-btn" onClick={onRetry}>Tentar novamente</button></section>;
-  if (status === "empty") return <section ref={sectionRef} className="platform-organizations page-stack">{pageHeader}<EmptyState title="Nenhuma organização encontrada" detail="Ainda não há organizações cadastradas na plataforma." /></section>;
+  if (status === "forbidden") return <section ref={sectionRef} className="platform-organizations page-stack">{pageHeader}<StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem permissão para consultar as organizações da plataforma." /></section>;
+  if (status === "error") return <section ref={sectionRef} className="platform-organizations page-stack">{pageHeader}<StatePanel tone="error" title="Não foi possível carregar as organizações" detail="Tente novamente para consultar a lista completa." actions={<StatePanelAction label="Tentar novamente" onClick={onRetry} />} /></section>;
+  if (status === "empty") return <section ref={sectionRef} className="platform-organizations page-stack">{pageHeader}<StatePanel tone="empty" title="Nenhuma organização encontrada" detail="Ainda não há organizações cadastradas na plataforma." /></section>;
 
   return (
     <section ref={sectionRef} className="platform-organizations page-stack">
       {pageHeader}
-      {stale ? <Alert title="Dados desatualizados" tone="warning">A última atualização falhou. O último conjunto completo continua visível.</Alert> : null}
+      {stale ? <StaleDataBanner lastUpdatedAt={null} onRetry={() => onRetry?.()} /> : null}
       <div className="platform-organizations__kpis">
         <KpiStatCard icon={Building2} iconColor="var(--color-core-primary)" iconBg="var(--surface-panel-muted)" value={counts.active} label="Organizações ativas" hint="sem a organização de sistema" ariaLabel={`Organizações ativas: ${counts.active}. Sem a organização de sistema`} onClick={() => onStatusFilterChange("active")} pressed={statusFilter === "active"} />
         <KpiStatCard icon={CircleAlert} iconColor="var(--color-status-danger)" iconBg="var(--surface-panel-muted)" value={counts.suspended} label="Organizações suspensas" hint={counts.suspended > 0 ? "acesso cortado" : "nenhuma agora"} ariaLabel={`Organizações suspensas: ${counts.suspended}. ${counts.suspended > 0 ? "Acesso cortado" : "Nenhuma agora"}`} onClick={() => onStatusFilterChange("suspended")} pressed={statusFilter === "suspended"} />
@@ -175,7 +175,7 @@ export function PlatformTenantsView({
         </div>
         {statusFilter !== "all" ? <span className="pat-filtro-chip">Filtro: {statusFilter === "active" ? "Ativas" : statusFilter === "suspended" ? "Suspensas" : "Cadastro incompleto"}<button type="button" aria-label={`Tirar o filtro ${statusFilter === "active" ? "Ativas" : statusFilter === "suspended" ? "Suspensas" : "Cadastro incompleto"}`} onClick={() => onStatusFilterChange("all")}>×</button></span> : null}
         {order === "usuarios" ? <span className="pat-filtro-chip">Ordenado por: usuários<button type="button" aria-label="Tirar a ordem por usuários" onClick={() => onOrderChange(null)}>×</button></span> : null}
-        {visible.length === 0 ? <EmptyState title="Nenhuma organização encontrada" detail="Ajuste a busca ou os filtros para consultar outras organizações." /> : null}
+        {visible.length === 0 ? <StatePanel tone="empty" title="Nenhuma organização encontrada" detail="Ajuste a busca ou os filtros para consultar outras organizações." /> : null}
         {visible.length > 0 ? (
           <DenseTable
             columns={columns}
@@ -192,7 +192,7 @@ export function PlatformTenantsView({
           />
         ) : null}
       </div>
-      {status === "ready" && noCustomers ? <div className="platform-organizations__customer-empty"><EmptyState title="Nenhuma organização cliente ainda" detail="Só existe a organização de sistema. A primeira filial nasce aqui, com o grupo dela." />{canCreate ? <button type="button" className="pat-btn pat-btn--primary" onClick={onCreate}><Plus size={15} aria-hidden="true" />Nova organização</button> : null}</div> : null}
+      {status === "ready" && noCustomers ? <div className="platform-organizations__customer-empty"><StatePanel tone="empty" title="Nenhuma organização cliente ainda" detail="Só existe a organização de sistema. A primeira filial nasce aqui, com o grupo dela." />{canCreate ? <button type="button" className="pat-btn pat-btn--primary" onClick={onCreate}><Plus size={15} aria-hidden="true" />Nova organização</button> : null}</div> : null}
     </section>
   );
 }
