@@ -909,6 +909,7 @@ if (!connectionString) {
     ["DB-3", "livro sem diária", 0, (ctx: Ctx, at: Date) => ({ expectedDailyCount: 3, enteredAt: ctx.enteredAt, frozenAt: at })],
     ["DB-4c", "2 das 3 diárias no livro e o frozenAt da base errado", 2, (ctx: Ctx, at: Date) => ({ expectedDailyCount: 3, enteredAt: ctx.enteredAt, frozenAt: new Date(at.getTime() - HOUR) })],
     ["DB-7c", "2 das 3 diárias no livro e base com expectedDailyCount uma abaixo (2)", 2, (ctx: Ctx, at: Date) => ({ expectedDailyCount: 2, enteredAt: ctx.enteredAt, frozenAt: at })],
+    ["DB-3d", "livro já completo (3 de 3), base com contagem e frozenAt errados, sem lançar diária em dobro", 3, (ctx: Ctx, at: Date) => ({ expectedDailyCount: 2, enteredAt: ctx.enteredAt, frozenAt: new Date(at.getTime() - HOUR) })],
   ] as const) {
     test(`${id} · unrecoverable: ${label}: a base de quem chama não vale; o ato fecha o livro em 3 diárias (120.00), congela no próprio instante e grava um só STATUS_CHANGE`, async () => {
       const occurredAt = new Date();
