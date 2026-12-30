@@ -255,6 +255,7 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "GET /api/v1/auction-events/:eventId/lots/:lotId/sent-outside",
     "POST /api/v1/auction-events/:eventId/lots/:lotId/sent-outside",
     // Correção do resultado decidida por outra pessoa: tests/leilao-correcao-resultado-rota.test.ts.
+    "GET /api/v1/auction-events/:eventId/result-imports",
     "GET /api/v1/auction-events/:eventId/result-differences",
     "POST /api/v1/auction-events/:eventId/result-differences",
     "POST /api/v1/auction-events/:eventId/result-differences/decide",

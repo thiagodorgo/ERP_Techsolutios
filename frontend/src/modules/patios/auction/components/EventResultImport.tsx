@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
+import { StatePanel } from "../../../../components/patterns/StatePanel";
 import { Alert, Button } from "../../../../components/ui";
 import { AUCTION_RETURN_PAUSED } from "../auction-return-paused";
 import { resultOutcomeLabel, type ResultFileLine, type ResultImportReceipt } from "../auction-result-import";
@@ -50,7 +51,7 @@ function ImportForm({ eventId, access }: { readonly eventId: string; readonly ac
       </div>
       {opened ? (
         <div className="pat-ab-detail-content">
-          {state.phase === "forbidden" ? <Alert tone="danger" title="Acesso não permitido">A sua permissão para importar resultados mudou. Recarregue a tela.</Alert> : (
+          {state.phase === "forbidden" ? <StatePanel tone="forbidden" embedded title="Acesso não permitido" detail="A sua permissão para importar resultados mudou. Recarregue a tela." /> : (
             <>
               <label htmlFor={inputId}>Arquivo de resultados (CSV, até 1 MB)</label>
               <input id={inputId} type="file" accept=".csv,text/csv" disabled={busy} onChange={(event) => {

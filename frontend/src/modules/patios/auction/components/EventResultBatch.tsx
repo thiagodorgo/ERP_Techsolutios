@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
+import { StatePanel } from "../../../../components/patterns/StatePanel";
 import { Alert, Button, Select } from "../../../../components/ui";
 import { formatMoney } from "../../charges/charges.adapter";
 import { recordResultBatch, type BatchResultLine, type BatchResultReceipt } from "../auction-result-import";
@@ -64,7 +65,7 @@ function BatchForm({ eventId, lots, access }: { readonly eventId: string; readon
   return <section className="leiloes-lote" aria-label="Resultados manuais em lote" aria-busy={busy || undefined}>
     <div className="pat-ab-detail-actions"><Button size="sm" variant="secondary" disabled={busy} aria-expanded={opened} onClick={() => setOpened(!opened)}>Registrar resultados em lote</Button></div>
     {opened ? <div className="pat-ab-detail-content">
-      {state.kind === "forbidden" ? <Alert tone="danger" title="Acesso não permitido">A sua permissão para registrar resultados mudou. Recarregue a tela.</Alert> : state.kind === "receipt" ? <>
+      {state.kind === "forbidden" ? <StatePanel tone="forbidden" embedded title="Acesso não permitido" detail="A sua permissão para registrar resultados mudou. Recarregue a tela." /> : state.kind === "receipt" ? <>
         <p role="status">Recibo dos resultados: {state.receipt.accepted} confirmado(s), {state.receipt.rejected} recusado(s).</p>
         {state.notice ? <Alert tone="warning" title="Atualizar a lista">{state.notice}</Alert> : null}
         <DenseTable columns={receiptColumns} rows={state.receipt.rows} keyForRow={(row) => String(row.row)} sort={null} onSort={() => undefined} />

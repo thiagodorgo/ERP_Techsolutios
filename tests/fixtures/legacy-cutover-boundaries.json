@@ -233,6 +233,7 @@
     "src/modules/auction/auction.routes.ts router.get \"/auction-events/:eventId/lots\"": "Rota interna, só consulta, atrás da trava central: responde 409 com a organização congelada.",
     "src/modules/auction/auction.routes.ts router.get \"/auction-events/:eventId/lots/:lotId/sent-outside\"": "Rota interna, só consulta, atrás da trava central: responde 409 com a organização congelada.",
     "src/modules/auction/auction.routes.ts router.get \"/auction-events/:eventId/result-differences\"": "Rota interna, só consulta, atrás da trava central: responde 409 com a organização congelada.",
+    "src/modules/auction/auction.routes.ts router.get \"/auction-events/:eventId/result-imports\"": "Rota interna, só consulta, atrás da trava central: responde 409 com a organização congelada.",
     "src/modules/auction/auction.routes.ts router.get \"/auction-events/:eventId/return\"": "Rota interna, só consulta, atrás da trava central: responde 409 com a organização congelada.",
     "src/modules/auction/auction.routes.ts router.get \"/auction-events/summary\"": "Rota interna, só consulta, atrás da trava central: responde 409 com a organização congelada.",
     "src/modules/auction/auction.routes.ts router.get \"/auction-pickups\"": "Rota interna, só consulta, atrás da trava central: responde 409 com a organização congelada.",
