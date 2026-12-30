@@ -29,7 +29,7 @@ if (!connectionString) {
   process.env.JWT_SECRET = process.env.JWT_SECRET || "dev-only-change-me";
 
   type Person = { userId: string; headers: Record<string, string> };
-  type Org = { tenantId: string; profileId: string; yardId: string; a: Person; b: Person };
+  type Org = { tenantId: string; profileId: string; yardId: string; a: Person; b: Person; c: Person };
 
   let harness: SessaoRealHarness | undefined;
   let mounting: Promise<SessaoRealHarness> | undefined;
@@ -39,7 +39,7 @@ if (!connectionString) {
     if (harness) await desmontarSessaoReal(harness);
   });
 
-  // Organização com DUAS pessoas (A envia, B confirma) e os dois no alcance da organização inteira.
+  // Organização com A (envia), B e C (decidem), todos no alcance da organização inteira.
   async function newOrg(label: string): Promise<Org> {
     const h = await mounted();
     const { ROLE_PERMISSIONS } = await import("../src/modules/core-saas/permissions/catalog.js");
@@ -51,7 +51,7 @@ if (!connectionString) {
       await h.admin.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
     }
     const people: Person[] = [];
-    for (const suffix of ["a", "b"]) {
+    for (const suffix of ["a", "b", "c"]) {
       const user = await novoUsuario(h, tenantId, `${label}-${suffix}`, "manager");
       await h.admin.userAccessScope.create({ data: { tenant_id: tenantId, user_id: user.userId, scope_type: "ORGANIZATION", created_by: user.userId, updated_by: user.userId } });
       const session = await entrar(h, { tenantId, email: user.email, password: user.password });
@@ -64,7 +64,7 @@ if (!connectionString) {
       data: { tenant_id: tenantId, name: "Perfil", scope: "PUBLIC_AGREEMENT", daily_model: "ROLLING_24H", daily_cap: "SIX_MONTHS", required_photo_sets: ["FRONT"], daily_service_catalog_id: service.id },
     });
     const yard = await h.admin.yard.create({ data: { tenant_id: tenantId, name: "Pátio", address: "Rua Sintética, 1", timezone: "America/Sao_Paulo" } });
-    return { tenantId, profileId: profile.id, yardId: yard.id, a: people[0]!, b: people[1]! };
+    return { tenantId, profileId: profile.id, yardId: yard.id, a: people[0]!, b: people[1]!, c: people[2]! };
   }
 
   // Veículo há 90 dias no pátio, completo e já em lote na rodada 1 (mesmo molde da V1).
@@ -389,6 +389,62 @@ if (!connectionString) {
     assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
     assert.equal((await attemptOf(org, processId)).sold_amount, "9000.00");
   });
+
+  // Duas pessoas decidem a mesma correção ao mesmo tempo. As duas passam pela conferência inicial (a diferença ainda
+  // pendente) e só então disputam a gravação: a trava do banco escolhe uma, e a outra recebe conflito sem efeito nenhum.
+  for (const other of ["confirm", "reject"] as const) {
+    test(`correcao: dois decisores ao mesmo tempo, um decide e o outro recebe conflito (confirm x ${other})`, async (t) => {
+      const { admin } = await mounted();
+      const { PrismaAuctionResultDifferenceRepository } = await import("../src/modules/auction/auction-result-difference-prisma.repository.js");
+      const org = await newOrg(`v2-corrida-${other}`);
+      const processId = await lottedProcess(org);
+      const eventId = await eventWith(org, [processId]);
+      const line = { process_id: processId, outcome: "SOLD", winner_ref: "Arrematante Um", sale_note_reference: "NF-1" };
+      assert.equal((await importFile(org.a, eventId, csv([{ ...line, sold_amount: "80000.00" }]))).data.status, "COMPLETE");
+      await importFile(org.a, eventId, csv([{ ...line, sold_amount: "8000.00" }]));
+      const [pending] = await listDifferences(org.a, eventId);
+      const id = String(pending!.id);
+      const where = { tenant_id: org.tenantId, process_id: processId };
+      const charges = () => admin.processCharge.findMany({ where, orderBy: { id: "asc" } });
+      const before = await charges();
+
+      const original = PrismaAuctionResultDifferenceRepository.prototype.decideAllTx;
+      let arrived = 0;
+      let open!: () => void;
+      const gate = new Promise<void>((resolve) => { open = resolve; });
+      // Se só um chegar, a corrida não existiu: o prazo solta o que esperava e a contagem reprova o teste.
+      const timer = setTimeout(() => open(), 20_000);
+      const barrier = t.mock.method(PrismaAuctionResultDifferenceRepository.prototype, "decideAllTx", async function (
+        this: InstanceType<typeof PrismaAuctionResultDifferenceRepository>, ...args: Parameters<typeof original>
+      ) {
+        if (++arrived === 2) open();
+        await gate;
+        return original.apply(this, args);
+      });
+      const people = [
+        { userId: org.b.userId, decision: "confirm", answer: decide(org.b, eventId, [id], "confirm", "o leiloeiro retificou o valor") },
+        { userId: org.c.userId, decision: other, answer: decide(org.c, eventId, [id], other, "conferido no documento do leiloeiro") },
+      ];
+      const answers = await Promise.all(people.map(async ({ answer, ...person }) => ({ ...person, ...(await answer) })));
+      clearTimeout(timer);
+      barrier.mock.restore();
+      assert.equal(arrived, 2, "os dois decisores chegaram juntos à gravação");
+
+      const winner = answers.find(({ status }) => status === 200);
+      const loser = answers.find(({ status }) => status === 409);
+      assert.ok(winner && loser, JSON.stringify(answers.map(({ status, body }) => ({ status, body }))));
+      assert.equal((loser.body as { error: { reason: string } }).error.reason, "result_difference_not_pending");
+
+      const confirmed = winner.decision === "confirm";
+      const decided = await admin.$queryRaw<unknown[]>`
+        SELECT status, decided_by::text FROM auction_result_differences WHERE tenant_id = ${org.tenantId}::uuid AND process_id = ${processId}::uuid`;
+      assert.deepEqual(decided, [{ status: confirmed ? "CONFIRMED" : "REJECTED", decided_by: winner.userId }]);
+      assert.equal((await attemptOf(org, processId)).sold_amount, confirmed ? "8000.00" : "80000.00");
+      const corrections = await admin.custodyEvent.findMany({ where: { ...where, type: "AUCTION_RESULT_CORRECTED" }, select: { actor_id: true } });
+      assert.deepEqual(corrections, confirmed ? [{ actor_id: winner.userId }] : [], "um só lançamento, de quem decidiu");
+      assert.deepEqual(await charges(), before, "a cobrança não ganha linha nem muda");
+    });
+  }
 
   // T-E20 · CA-E19 — depois de uma correção confirmada, reenviar o arquivo antigo mostra a diferença; nunca "completo".
   test("correcao: arquivo antigo reenviado mostra a diferenca", async () => {
