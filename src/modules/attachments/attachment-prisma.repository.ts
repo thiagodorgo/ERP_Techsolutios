@@ -158,7 +158,7 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
 
   async listStoredCustodyDocuments(tenantId: string, processId: string, types: readonly CustodyDocumentType[]): Promise<readonly StoredCustodyDocument[]> {
     const rows = await this.client.attachment.findMany({
-      where: { ...storedCustodyDocumentWhere({ tenantId, processId, types }), purge_requested_at: null },
+      where: storedCustodyDocumentWhere({ tenantId, processId, types }),
       select: custodyDocumentListSelect,
     });
     return acceptedCustodyDocumentsWithName(rows, { types });

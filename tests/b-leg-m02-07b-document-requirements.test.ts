@@ -217,10 +217,10 @@ test("anexo posterior satisfaz e só o último documento correspondente removido
   const second = await h.add(tenantId, processId, "oficio");
   assert.equal((await h.view(tenantId, processId)).checks.find(({ code }) => code === "AUTHORITY_RELEASE")?.satisfied, true);
 
-  await h.attachments.deleteAttachment(tenantId, first.id);
+  await h.attachments.requestPurge(tenantId, first.id);
   assert.equal((await h.view(tenantId, processId)).checks.find(({ code }) => code === "AUTHORITY_RELEASE")?.satisfied, true);
 
-  await h.attachments.deleteAttachment(tenantId, second.id);
+  await h.attachments.requestPurge(tenantId, second.id);
   const pending = (await h.view(tenantId, processId)).checks.find(({ code }) => code === "AUTHORITY_RELEASE");
   assert.equal(pending?.satisfied, false);
   assert.equal(pending?.attachmentId, undefined);
@@ -252,8 +252,8 @@ test("concorrência de dois documentos e duas remoções converge para pendente 
   ]);
   assert.equal((await h.view(tenantId, processId)).checks.find(({ code }) => code === "OWNERSHIP_PROOF")?.satisfied, true);
   await Promise.all([
-    h.attachments.deleteAttachment(tenantId, first.id),
-    h.attachments.deleteAttachment(tenantId, second.id),
+    h.attachments.requestPurge(tenantId, first.id),
+    h.attachments.requestPurge(tenantId, second.id),
   ]);
   assert.equal((await h.view(tenantId, processId)).checks.find(({ code }) => code === "OWNERSHIP_PROOF")?.satisfied, false);
 });

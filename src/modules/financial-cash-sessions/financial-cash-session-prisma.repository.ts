@@ -169,7 +169,8 @@ export class PrismaCashOutPaymentUow implements CashOutPaymentUow {
           const rows = await tx.$queryRaw<Array<{ id: string }>>`
             SELECT id FROM attachments WHERE tenant_id = ${tenant}::uuid AND id = ${receipt}::uuid
               AND entity_type = 'financial_cash_session' AND entity_id = ${session}::uuid
-              AND uploaded_by = ${user}::uuid AND deleted_at IS NULL AND status = 'stored' FOR UPDATE
+              AND uploaded_by = ${user}::uuid AND deleted_at IS NULL AND status = 'stored'
+              AND purge_requested_at IS NULL FOR UPDATE
           `;
           if (rows.length !== 1) return false;
           return !!(await tx.cashOutRequest.findFirst({ where: { tenant_id: tenant, id: requestId, receipt_id: receipt, deleted_at: null }, select: { id: true } }));
@@ -192,7 +193,8 @@ export class PrismaCashOutPaymentUow implements CashOutPaymentUow {
           const attachments = await tx.$queryRaw<Array<{ id: string }>>`
             SELECT id FROM attachments WHERE tenant_id = ${tenant}::uuid AND id = ${receipt}::uuid
               AND entity_type = 'financial_cash_session' AND entity_id = ${session}::uuid
-              AND uploaded_by = ${user}::uuid AND deleted_at IS NULL AND status = 'stored' FOR UPDATE
+              AND uploaded_by = ${user}::uuid AND deleted_at IS NULL AND status = 'stored'
+              AND purge_requested_at IS NULL FOR UPDATE
           `;
           if (attachments.length !== 1) return false;
           return !(await tx.cashOutRequest.findFirst({ where: { tenant_id: tenant, receipt_id: receipt }, select: { id: true } }));

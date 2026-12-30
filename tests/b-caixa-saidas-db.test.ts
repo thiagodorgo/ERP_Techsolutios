@@ -227,12 +227,24 @@ test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do
   assert.equal(await admin.cashOutRequest.count({ where: { tenant_id: org.tenantId } }), beforeRequests);
   assert.equal(await admin.financialEntry.count({ where: { tenant_id: org.tenantId } }), beforeEntries);
 
+  const pendingReceipt = await admin.attachment.create({
+    data: { tenant_id: org.tenantId, entity_type: "financial_cash_session", entity_id: session2.id,
+      file_url: "fixture", metadata: {}, uploaded_by: org.userId },
+  });
+  assert.ok(await new RlsPrismaAttachmentRepository(role.client).requestPurge(org.tenantId, pendingReceipt.id));
+  await assert.rejects(
+    service.register(actor, session2.id, { ...expense(randomUUID()), receipt: pendingReceipt.id }),
+    { statusCode: 404, reason: "cash_out_receipt_not_found" },
+  );
+  assert.equal(await admin.cashOutRequest.count({ where: { tenant_id: org.tenantId } }), beforeRequests);
+  assert.equal(await admin.financialEntry.count({ where: { tenant_id: org.tenantId } }), beforeEntries);
+
   // Delete e vínculo disputam a MESMA linha; jamais devem confirmar juntos.
   const concurrentReceipt = await admin.attachment.create({ data: { tenant_id: org.tenantId, entity_type: "financial_cash_session", entity_id: session2.id, file_url: "fixture", metadata: {}, uploaded_by: org.userId } });
   const attachments = new RlsPrismaAttachmentRepository(role.client);
   const concurrent = await Promise.allSettled([
     service.register(actor, session2.id, { ...expense(randomUUID()), receipt: concurrentReceipt.id }),
-    attachments.deleteAttachment(org.tenantId, concurrentReceipt.id),
+    attachments.requestPurge(org.tenantId, concurrentReceipt.id),
   ]);
   const payment = concurrent[0];
   const deletion = concurrent[1];
@@ -240,13 +252,17 @@ test("pagamento atômico, concorrência por gaveta e destino, reenvio e posse do
   if (payment.status === "fulfilled") {
     assert.equal(deletion.status, "rejected");
     if (deletion.status === "rejected") assert.equal(deletion.reason.reason, "attachment_retained_by_cash_out");
-    assert.equal((await admin.attachment.findUniqueOrThrow({ where: { id: concurrentReceipt.id } })).deleted_at, null);
+    const retained = await admin.attachment.findUniqueOrThrow({ where: { id: concurrentReceipt.id } });
+    assert.equal(retained.deleted_at, null);
+    assert.equal(retained.purge_requested_at, null);
     assert.equal(await admin.cashOutRequest.count({ where: { tenant_id: org.tenantId, receipt_id: concurrentReceipt.id } }), 1);
   } else {
     assert.equal(payment.reason.reason, "cash_out_receipt_not_found");
     assert.equal(deletion.status, "fulfilled");
     assert.equal(await admin.cashOutRequest.count({ where: { tenant_id: org.tenantId, receipt_id: concurrentReceipt.id } }), 0);
-    assert.ok((await admin.attachment.findUniqueOrThrow({ where: { id: concurrentReceipt.id } })).deleted_at);
+    const discarded = await admin.attachment.findUniqueOrThrow({ where: { id: concurrentReceipt.id } });
+    assert.ok(discarded.purge_requested_at);
+    assert.equal(discarded.deleted_at, null);
   }
 
   // T-09: movimento e detalhe identificam a saída sem duplicar o lançamento.

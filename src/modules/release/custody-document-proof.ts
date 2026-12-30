@@ -34,7 +34,7 @@ export function storedCustodyDocumentWhere(input: CustodyDocumentScope & { reado
     tenant_id: input.tenantId,
     entity_type: CUSTODY_DOCUMENT_ENTITY_TYPE,
     entity_id: input.processId, // DOCUMENT_OF_THIS_VEHICLE
-    status: "stored", deleted_at: null, // DOCUMENT_STORED_AND_ALIVE
+    status: "stored", deleted_at: null, purge_requested_at: null, // DOCUMENT_STORED_AND_ALIVE
     authorized_releases: { none: { status: { not: "REVOKED" } } }, // DOCUMENT_NOT_USED_BEFORE
   };
 }
@@ -107,7 +107,7 @@ export function selectStoredCustodyDocuments(
 ): readonly StoredCustodyDocument[] {
   return attachments.flatMap((row) => {
     const mine = row.tenantId === input.tenantId && row.entityType === CUSTODY_DOCUMENT_ENTITY_TYPE && row.entityId === input.processId;
-    if (!mine || row.status !== "stored" || row.deletedAt || usedIds.has(row.id)) return [];
+    if (!mine || row.status !== "stored" || row.deletedAt || row.purgeRequestedAt || usedIds.has(row.id)) return [];
     const documentType = acceptedType(row.metadata, input);
     return documentType ? [{ id: row.id, documentType, uploadedAt: row.uploadedAt, uploadedBy: row.uploadedBy, fileName: row.fileName }] : [];
   });

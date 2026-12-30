@@ -1067,6 +1067,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       FROM attachments
       WHERE tenant_id = ${input.tenantId}::uuid AND entity_id = ${input.processId}::uuid
         AND entity_type = ${CUSTODY_DOCUMENT_ENTITY_TYPE} AND status = 'stored' AND deleted_at IS NULL
+        AND purge_requested_at IS NULL
         AND metadata->>'documentType' IN (${Prisma.join(RECEPTION_DOCUMENT_TYPES)})
     `;
     return rows.map(({ type }) => type);
@@ -2110,7 +2111,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       photosByInspection.set(row.entity_id, list);
     }
     const documentRows = await this.client.attachment.findMany({
-      where: { tenant_id: tenantId, entity_type: "custody_document", entity_id: { in: processIds }, status: "stored", deleted_at: null },
+      where: { tenant_id: tenantId, entity_type: "custody_document", entity_id: { in: processIds }, status: "stored", deleted_at: null, purge_requested_at: null },
       select: { entity_id: true, metadata: true },
     });
     const withRemovalDocument = new Set(

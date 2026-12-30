@@ -22,7 +22,7 @@ function repository(options: { closed?: boolean; linked?: boolean } = {}) {
     // A exclusão lógica é um UPDATE só, que reconfere na própria linha se o anexo ainda pode sair.
     $executeRaw: async (parts: TemplateStringsArray, ...values: unknown[]) => {
       const sql = parts.join("?");
-      assert.match(sql, /UPDATE attachments SET deleted_at = \?\s+WHERE tenant_id = \?::uuid AND id = \?::uuid AND deleted_at IS NULL/);
+      assert.match(sql, /UPDATE attachments SET purge_requested_at = \?\s+WHERE tenant_id = \?::uuid AND id = \?::uuid AND deleted_at IS NULL AND purge_requested_at IS NULL/);
       assert.deepEqual(values.slice(1, 3), [tenant, id]);
       calls.push("delete");
       return 1;
@@ -47,10 +47,10 @@ test("insert de comprovante serializa com fechamento e recusa sessão fechada", 
 
 test("descarte serializa com pagamento e nunca apaga comprovante vinculado", async () => {
   const linked = repository({ linked: true });
-  await assert.rejects(linked.repo.deleteAttachment(tenant, id), (e: unknown) => (e as { statusCode?: number; reason?: string }).statusCode === 409 && (e as { reason?: string }).reason === "attachment_retained_by_cash_out");
+  await assert.rejects(linked.repo.requestPurge(tenant, id), (e: unknown) => (e as { statusCode?: number; reason?: string }).statusCode === 409 && (e as { reason?: string }).reason === "attachment_retained_by_cash_out");
   assert.deepEqual(linked.calls, ["read", "receipt-lock", "linked"]);
   const unused = repository();
-  await unused.repo.deleteAttachment(tenant, id);
+  await unused.repo.requestPurge(tenant, id);
   assert.deepEqual(unused.calls, ["read", "receipt-lock", "linked", "delete"]);
 });
 

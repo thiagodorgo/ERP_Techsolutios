@@ -213,6 +213,10 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
       assert.equal((await call("DELETE", `/${file.id}`)).status, 400);
       assert.equal((await row(file.id)).purge_requested_at, null);
       assert.deepEqual(await admin.releaseRequirementCheck.findUniqueOrThrow({ where: { id: check.id } }), check);
+      const { RlsPrismaReleaseRepository } = await import("../src/modules/release/release-prisma.repository.js");
+      const releases = new RlsPrismaReleaseRepository(runtime);
+      const approval = { tenantId: tenant.id, processId: process.id, userId: user.id, documentType: "crlv" } as const;
+      assert.deepEqual((await releases.readApproval(approval)).documents.map((document) => document.id), [file.id]);
       const usable = await repository.listStoredCustodyDocuments(tenant.id, process.id, ["crlv"]);
       assert.deepEqual(usable.map((document) => document.id), [file.id]);
       await admin.attachment.update({ where: { id: file.id }, data: { metadata: { documentType: "crlv" } } });
@@ -226,6 +230,7 @@ test("B-SEG-ANEXO-GENERICO: marca, reconciliação e custo no PostgreSQL", async
       assert.equal(after.checked_by, null);
       assert.equal(after.checked_at, null);
       assert.deepEqual(await repository.listStoredCustodyDocuments(tenant.id, process.id, ["crlv"]), []);
+      assert.deepEqual((await releases.readApproval(approval)).documents, []);
       assert.ok(attachments.has(file.storage_key!));
       await sweepPendingAttachmentPurges(tenant.id, repository);
     });

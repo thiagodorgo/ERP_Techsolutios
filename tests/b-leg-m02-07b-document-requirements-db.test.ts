@@ -87,8 +87,8 @@ if (!connectionString) {
       assert.equal((await readCheck(a.tenantId, a.releaseId)).satisfied, true);
 
       await Promise.all([
-        attachments.deleteAttachment(a.tenantId, first.id),
-        attachments.deleteAttachment(a.tenantId, second.id),
+        attachments.requestPurge(a.tenantId, first.id),
+        attachments.requestPurge(a.tenantId, second.id),
       ]);
       const afterLastDeletion = await readCheck(a.tenantId, a.releaseId);
       assert.equal(afterLastDeletion.satisfied, false);

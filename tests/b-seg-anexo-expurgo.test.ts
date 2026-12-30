@@ -128,3 +128,65 @@ test("R4: o DELETE de nota manual é recusado antes de pedir expurgo", async (t)
   }, id), { statusCode: 409, reason: "attachment_retained_by_manual_document" });
   assert.equal(requestPurge.mock.callCount(), 0);
 });
+
+test("CA-07: a liberação oferece o documento disponível e omite o que aguarda remoção", async () => {
+  const { PrismaReleaseRepository } = await import("../src/modules/release/release-prisma.repository.js");
+  const processId = randomUUID();
+  const tenantId = randomUUID();
+  const active = { id: randomUUID(), metadata: { documentType: "crlv" }, uploaded_at: new Date(), uploaded_by: null };
+  const pending = { ...active, id: randomUUID(), purge_requested_at: new Date() };
+  const repository = new PrismaReleaseRepository({
+    attachment: {
+      findMany: async ({ where }: { where: { purge_requested_at?: null } }) =>
+        where.purge_requested_at === null ? [active] : [active, pending],
+    },
+    legacyBilledPeriodCheck: { findFirst: async () => null },
+  } as never);
+  const result = await repository.readApproval({ tenantId, processId, userId: randomUUID(), documentType: "crlv" });
+  assert.deepEqual(result.documents.map((document) => document.id), [active.id]);
+});
+
+test("CA-07: a apresentação aceita o comprovante ativo e recusa o que aguarda remoção", async () => {
+  const { requireStoredPresentationProofTx, PRESENTATION_PROOF_ENTITY } = await import("../src/modules/impound/impound.presentation-proof.js");
+  const tenantId = randomUUID();
+  const stable = randomUUID();
+  const pending = randomUUID();
+  const target = { entityType: PRESENTATION_PROOF_ENTITY, entityId: randomUUID() } as const;
+  const transaction = {
+    $queryRaw: async (parts: TemplateStringsArray, _tenant: string, id: string) =>
+      id === pending && parts.join("").includes("purge_requested_at IS NULL") ? [] : [{ id }],
+  } as never;
+  await requireStoredPresentationProofTx(transaction, tenantId, stable, target);
+  await assert.rejects(() => requireStoredPresentationProofTx(transaction, tenantId, pending, target), { statusCode: 400, reason: "invalid_presentation_proof" });
+});
+
+test("comprovante do caixa marcado para remoção não serve à solicitação nem à revisão", async () => {
+  const previousUrl = process.env.DATABASE_URL;
+  process.env.DATABASE_URL ??= "postgresql://fixture:fixture@127.0.0.1:1/fixture";
+  const { PrismaCashOutPaymentUow } = await import("../src/modules/financial-cash-sessions/financial-cash-session-prisma.repository.js")
+    .finally(() => {
+      if (previousUrl === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previousUrl;
+    });
+  const tenantId = randomUUID();
+  const sessionId = randomUUID();
+  const userId = randomUUID();
+  const ready = randomUUID();
+  const pending = randomUUID();
+  const requestId = randomUUID();
+  const transaction = {
+    $executeRaw: async () => 1,
+    $queryRaw: async (parts: TemplateStringsArray, _tenant: string, id: string) =>
+      id === pending && parts.join("").includes("purge_requested_at IS NULL") ? [] : [{ id }],
+    cashOutRequest: { findFirst: async ({ where }: { where: { id?: string } }) => where.id === requestId ? { id: requestId } : null },
+  };
+  const unit = new PrismaCashOutPaymentUow({
+    $transaction: async (work: (tx: typeof transaction) => Promise<unknown>) => work(transaction),
+  } as never);
+  await unit.run(tenantId, async (cash) => {
+    assert.equal(await cash.receiptAvailable(tenantId, sessionId, userId, ready), true);
+    assert.equal(await cash.receiptForReview(tenantId, sessionId, userId, ready, requestId), true);
+    assert.equal(await cash.receiptAvailable(tenantId, sessionId, userId, pending), false);
+    assert.equal(await cash.receiptForReview(tenantId, sessionId, userId, pending, requestId), false);
+  });
+});
