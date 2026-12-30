@@ -1,8 +1,8 @@
 import { Copy, FilePlus2, Link2, Link2Off } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
-import { StatePanel, StatePanelAction } from "../../../../components/patterns";
+import { PageHeader, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { Alert, Button, Card, Chip, Input, Modal, Skeleton } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import type { PurchaseOrderContext } from "../purchase-orders.service";
@@ -20,9 +20,10 @@ function failureMessage(cause: unknown): string {
 }
 
 /** Cotações de compra: a linha abre o detalhe, onde se envia o link ao fornecedor, vê a situação e revoga. */
-export function PurchaseQuotesPanel({ context, canShare, permissions = [] }: {
+export function PurchaseQuotesPanel({ context, canShare, permissions = [], navigation }: {
   readonly context: PurchaseOrderContext;
   readonly canShare: boolean;
+  readonly navigation?: ReactNode;
   readonly permissions?: readonly string[];
 }) {
   const [items, setItems] = useState<PurchaseQuoteRow[] | null>(null);
@@ -73,7 +74,9 @@ export function PurchaseQuotesPanel({ context, canShare, permissions = [] }: {
       onEdit={(detail) => setDraft({ current: detail })} onChanged={() => void load(true)}
       onCompare={() => toggleComparison(quote.id)} compared={compareIds.includes(quote.id)} />} />;
   return <>
-    <Card title="Cotações" action={create}>{content}</Card>
+    <PageHeader kicker="FROTA" title="Cotações de compra" actions={create} />
+    {navigation}
+    <Card title="Cotações">{content}</Card>
     {compared.length > 0 ? <QuoteComparison quotes={compared} onToggle={toggleComparison} /> : null}
     {draft ? <PurchaseDraftModal current={draft.current} kind="quote" context={context} permissions={permissions}
       onClose={() => setDraft(null)} onSave={async (payload) => {

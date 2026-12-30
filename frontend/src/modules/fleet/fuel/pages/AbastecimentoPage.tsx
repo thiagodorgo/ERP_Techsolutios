@@ -1,4 +1,4 @@
-import { Ban, Droplets, Fuel, Gauge, Pencil, Plus, Receipt, RotateCcw } from "lucide-react";
+import { Ban, Droplets, Fuel, Gauge, Pencil, Plus, Receipt, RotateCcw, SlidersHorizontal } from "lucide-react";
 import type { CSSProperties } from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -134,6 +134,14 @@ export function AbastecimentoPage() {
   const vehicleFilter = searchParams.get("vehicle") ?? "";
   const fromFilter = searchParams.get("from") ?? "";
   const toFilter = searchParams.get("to") ?? "";
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const advancedFilterCount = [vehicleFilter, fromFilter, toFilter].filter(Boolean).length;
+  function clearAdvancedFilters() {
+    const next = new URLSearchParams(searchParams);
+    for (const key of ["vehicle", "from", "to", "page"]) next.delete(key);
+    setExpandedId(null);
+    setSearchParams(next, { replace: true });
+  }
 
   const setExtraParam = useCallback(
     (key: "vehicle" | "from" | "to", value: string) => {
@@ -378,6 +386,11 @@ export function AbastecimentoPage() {
       actions={
         canRead ? (
           <>
+            <button type="button" className={advancedFilterCount ? "pat-btn pat-btn--engaged" : "pat-btn"}
+              aria-expanded={filtersOpen} aria-controls="fuel-advanced-filters" onClick={() => setFiltersOpen((open) => !open)}>
+              <SlidersHorizontal size={15} aria-hidden /> Filtrar
+              {advancedFilterCount ? <span className="pat-btn__count" aria-label={`${advancedFilterCount} filtros ativos`}>{advancedFilterCount}</span> : null}
+            </button>
             {can("financial_titles:create") ? (
               <ReviewOldExpenses
                 source="fuel-logs"
@@ -430,24 +443,28 @@ export function AbastecimentoPage() {
         </Alert>
       ) : null}
 
-      <div style={filterRowStyle}>
-        <div style={filterFieldStyle}>
-          <Select label="Viatura" value={vehicleFilter} onChange={(event) => setExtraParam("vehicle", event.target.value)}>
-            <option value="">Todas as viaturas</option>
-            {vehicles.map((vehicle) => (
-              <option key={vehicle.id} value={vehicle.id}>
-                {vehicle.plate}
-                {vehicle.model ? ` — ${vehicle.model}` : ""}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <div style={filterFieldStyle}>
-          <Input label="De" type="date" value={fromFilter} max={toFilter || undefined} onChange={(event) => setExtraParam("from", event.target.value)} />
-        </div>
-        <div style={filterFieldStyle}>
-          <Input label="Até" type="date" value={toFilter} min={fromFilter || undefined} onChange={(event) => setExtraParam("to", event.target.value)} />
-        </div>
+      <div id="fuel-advanced-filters" hidden={!filtersOpen}>
+        <Card title="Filtros de abastecimento" action={advancedFilterCount ? <Button variant="secondary" size="sm" onClick={clearAdvancedFilters}>Limpar filtros</Button> : undefined}>
+          <div style={filterRowStyle}>
+            <div style={filterFieldStyle}>
+              <Select label="Viatura" value={vehicleFilter} onChange={(event) => setExtraParam("vehicle", event.target.value)}>
+                <option value="">Todas as viaturas</option>
+                {vehicles.map((vehicle) => (
+                  <option key={vehicle.id} value={vehicle.id}>
+                    {vehicle.plate}
+                    {vehicle.model ? ` — ${vehicle.model}` : ""}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div style={filterFieldStyle}>
+              <Input label="De" type="date" value={fromFilter} max={toFilter || undefined} onChange={(event) => setExtraParam("from", event.target.value)} />
+            </div>
+            <div style={filterFieldStyle}>
+              <Input label="Até" type="date" value={toFilter} min={fromFilter || undefined} onChange={(event) => setExtraParam("to", event.target.value)} />
+            </div>
+          </div>
+        </Card>
       </div>
 
       <div className="pat-kpi-row pat-kpi-row--4 pat-kpi-row--patios" aria-busy={loading || undefined}>
