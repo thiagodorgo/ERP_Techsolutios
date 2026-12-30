@@ -843,21 +843,27 @@ export function createMemoryFiscalDocumentService(): FiscalDocumentService {
   );
 }
 
+export async function createPrismaFiscalDocumentService(
+  issuer: NfseIssuerPort,
+  nationalMunicipality?: NationalMunicipalityEvidence | null,
+): Promise<FiscalDocumentService> {
+  const [{ prisma }, fiscal] = await Promise.all([import("../../database/prisma.js"), createDefaultFiscalService()]);
+  return new FiscalDocumentService(
+    new PrismaFiscalDocumentRepository(prisma),
+    fiscal,
+    new RlsPrismaProcessPartyRoleRepository(prisma),
+    new PrismaFiscalYardAuthorizer(prisma),
+    issuer,
+    new PrismaFiscalDocumentActionRepository(prisma),
+    new FiscalPersonalYardScope(new RlsUserAccessScopeRepository(prisma)),
+    new PrismaFiscalOrgAuthorizer(prisma),
+    new CteCancellationService(new PrismaCteCancelRepository(prisma), new ClosedCTeIssuer()),
+    nationalMunicipality,
+  );
+}
+
 export async function createDefaultFiscalDocumentService(): Promise<FiscalDocumentService> {
   if (env.CORE_SAAS_PERSISTENCE !== "prisma") return createMemoryFiscalDocumentService();
-  prismaService ??= Promise.all([import("../../database/prisma.js"), createDefaultFiscalService()]).then(([{ prisma }, fiscal]) =>
-    new FiscalDocumentService(
-      new PrismaFiscalDocumentRepository(prisma),
-      fiscal,
-      new RlsPrismaProcessPartyRoleRepository(prisma),
-      new PrismaFiscalYardAuthorizer(prisma),
-      new ClosedNfseIssuer(),
-      new PrismaFiscalDocumentActionRepository(prisma),
-      new FiscalPersonalYardScope(new RlsUserAccessScopeRepository(prisma)),
-      new PrismaFiscalOrgAuthorizer(prisma),
-      new CteCancellationService(new PrismaCteCancelRepository(prisma), new ClosedCTeIssuer()),
-      env.NFSE_NATIONAL_ENABLED ? null : undefined,
-    ),
-  );
+  prismaService ??= createPrismaFiscalDocumentService(new ClosedNfseIssuer(), env.NFSE_NATIONAL_ENABLED ? null : undefined);
   return prismaService;
 }

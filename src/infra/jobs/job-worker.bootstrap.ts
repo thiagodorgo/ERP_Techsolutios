@@ -10,6 +10,8 @@ import type { NationalNfseDispatchPorts } from "../../modules/fiscal/national-nf
 import type { NationalNfseRefreshPorts } from "../../modules/fiscal/national-nfse-refresh.job.js";
 import type { NationalNfseCancelPorts } from "../../modules/fiscal/national-nfse-cancel.job.js";
 import type { FiscalDocumentService } from "../../modules/fiscal/fiscal-document.service.js";
+import type { NationalMunicipalityEvidence } from "../../modules/fiscal/fiscal-nfse-issue.js";
+import type { NationalNfseChannelResolver } from "../../modules/fiscal/providers/national/national-nfse.issuer.js";
 import type { JobQueue } from "./job.queue.js";
 import type { JobWorker, JobWorkerOptions } from "./job.worker.js";
 
@@ -52,15 +54,23 @@ export type JobWorkerModules = {
   readonly createAuctionLotOutboxWorkerJobs?: typeof import("../../modules/auction/auction-lot-outbox.job.js").createAuctionLotOutboxWorkerJobs;
 };
 
+type NationalNfseWorkerRuntime = Pick<NationalNfseDispatchPorts, "channelEnabled" | "listActiveOrganizations"> & {
+  readonly fiscalDocuments: Pick<FiscalDocumentService,
+    "refreshNextDue" | "dispatchNextPending" | "resolveStalledDispatch" | "resolveStalledCancel">;
+};
+
+type NationalNfseWorkerChannel = Pick<NationalNfseWorkerRuntime, "channelEnabled" | "listActiveOrganizations"> & {
+  readonly issuer: Omit<NationalNfseChannelResolver, "assertChannelOpen">;
+  readonly municipalityEvidence: NationalMunicipalityEvidence;
+};
+
 export type JobWorkerBootstrapOptions = {
   readonly jobsWorkerEnabled?: boolean;
   readonly coreSaasPersistence?: string;
   readonly nationalNfseEnabled?: boolean;
-  /** Capacidade montada pelo canal homologado. A ausência mantém os ciclos nacionais fechados. */
-  readonly nationalNfseRuntime?: Pick<NationalNfseDispatchPorts, "channelEnabled" | "listActiveOrganizations"> & {
-    readonly fiscalDocuments: Pick<FiscalDocumentService,
-      "refreshNextDue" | "dispatchNextPending" | "resolveStalledDispatch" | "resolveStalledCancel">;
-  };
+  /** O canal homologado informa aptidão e entrega as portas. Sem ele, a flag sozinha é inerte. */
+  readonly resolveNationalNfseChannel?: () => Promise<NationalNfseWorkerChannel | undefined>;
+  readonly nationalNfseRuntime?: NationalNfseWorkerRuntime;
   /** A mesma capacidade nacional confirma disponibilidade e executa consultas; ausente no boot padrão. */
   readonly nationalNfseRefresh?: Omit<NationalNfseRefreshPorts, "scheduleNextCycle">;
   /** Seleção e lease restritos a documentos nacionais. Ausente na composição padrão. */
@@ -239,6 +249,33 @@ async function prepareAuctionLotOutbox(
   return { ...outbox, workerOptions: { ...workerOptions, queue, registry } };
 }
 
+async function composeNationalNfseWorkerRuntime(
+  resolveChannel: NonNullable<JobWorkerBootstrapOptions["resolveNationalNfseChannel"]>,
+): Promise<NationalNfseWorkerRuntime | undefined> {
+  let channel: NationalNfseWorkerChannel | undefined;
+  try {
+    channel = await resolveChannel();
+  } catch {
+    return undefined;
+  }
+  if (!channel) return undefined;
+
+  const { issuer, municipalityEvidence } = channel;
+  const channelEnabled = () => channel.channelEnabled();
+  if (!(await readNationalNfseChannel(channelEnabled))) return undefined;
+
+  const [{ createPrismaFiscalDocumentService }, { NationalNfseIssuer }] = await Promise.all([
+    import("../../modules/fiscal/fiscal-document.service.js"),
+    import("../../modules/fiscal/providers/national/national-nfse.issuer.js"),
+  ]);
+  const fiscalDocuments = await createPrismaFiscalDocumentService(new NationalNfseIssuer({
+    resolveDps: (document) => issuer.resolveDps(document),
+    resolveAction: (context) => issuer.resolveAction(context),
+    assertChannelOpen: () => assertNationalNfseChannelOpen(channelEnabled),
+  }), municipalityEvidence);
+  return { channelEnabled, listActiveOrganizations: () => channel.listActiveOrganizations(), fiscalDocuments };
+}
+
 export async function startJobWorkerIfEnabled(
   options: JobWorkerBootstrapOptions = {},
 ): Promise<JobWorkerBootstrapResult> {
@@ -268,7 +305,10 @@ export async function startJobWorkerIfEnabled(
 
   const modules = options.modules ?? (await loadJobWorkerModules());
   const nationalNfseEnabled = options.nationalNfseEnabled ?? env.NFSE_NATIONAL_ENABLED;
-  const runtime = nationalNfseEnabled ? options.nationalNfseRuntime : undefined;
+  const resolveChannel = options.resolveNationalNfseChannel;
+  const runtime = nationalNfseEnabled
+    ? options.nationalNfseRuntime ?? (resolveChannel ? await composeNationalNfseWorkerRuntime(resolveChannel) : undefined)
+    : undefined;
   const channel = runtime && {
     channelEnabled: () => runtime.channelEnabled(),
     listActiveOrganizations: () => runtime.listActiveOrganizations(),

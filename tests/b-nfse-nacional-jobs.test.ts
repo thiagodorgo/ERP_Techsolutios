@@ -12,6 +12,7 @@ import {
 import { resetWorkerHealthSourceForTests } from "../src/infra/jobs/job.heartbeat.js";
 import { JobQueue } from "../src/infra/jobs/job.queue.js";
 import type { JobWorkerOptions } from "../src/infra/jobs/job.worker.js";
+import { NATIONAL_NFSE_DISPATCH_JOB_NAME } from "../src/modules/fiscal/national-nfse-dispatch.job.js";
 import { JOB_NAMES, type JobEnvelope } from "../src/infra/jobs/job.types.js";
 import { RedisClient } from "../src/infra/redis/redis.client.js";
 import { InMemoryCteCancelRepository } from "../src/modules/fiscal/cte-cancel.repository.js";
@@ -102,6 +103,74 @@ function setup() {
     closeChannel: () => { available = false; },
   };
 }
+
+test("T-NAC-05 · o bootstrap monta o serviço nacional só com canal apto", async () => {
+  let available = false;
+  let resolutions = 0;
+  const issuerCalls: string[] = [];
+  const channel = {
+    channelEnabled: () => available,
+    listActiveOrganizations: async () => {
+      issuerCalls.push("organizações");
+      return [];
+    },
+    issuer: {
+      resolveDps: async () => {
+        issuerCalls.push("emissão");
+        return undefined;
+      },
+      resolveAction: async () => {
+        issuerCalls.push("ação");
+        return undefined;
+      },
+    },
+    municipalityEvidence: {
+      requiredParameterNames: ["issRate"],
+      port: { lookup: async () => null },
+    },
+  };
+  async function bootstrap(overrides = {}) {
+    const harness = setup();
+    const options = {
+      ...harness.options,
+      nationalNfseRefresh: undefined,
+      nationalNfseCancel: undefined,
+      resolveNationalNfseChannel: async () => {
+        resolutions += 1;
+        return channel;
+      },
+      ...overrides,
+    };
+    await startJobWorkerIfEnabled(options);
+    return harness;
+  }
+
+  assert.deepEqual((await bootstrap({ nationalNfseEnabled: false })).redis.jobs, []);
+  assert.deepEqual((await bootstrap({ jobsWorkerEnabled: false })).redis.jobs, []);
+  assert.deepEqual((await bootstrap({ coreSaasPersistence: "memory" })).redis.jobs, []);
+  assert.equal(resolutions, 0);
+
+  const closed = await bootstrap();
+  assert.deepEqual(closed.redis.jobs, []);
+  assert.equal(closed.starts[0]?.registry?.get(NATIONAL_NFSE_CANCEL_JOB_NAME), undefined);
+  assert.equal(resolutions, 1);
+
+  available = true;
+  const open = await bootstrap();
+  assert.deepEqual(open.redis.jobs.map((job) => job.name), [
+    NATIONAL_NFSE_REFRESH_JOB_NAME, NATIONAL_NFSE_DISPATCH_JOB_NAME, NATIONAL_NFSE_CANCEL_JOB_NAME,
+  ]);
+  assert.equal(resolutions, 2);
+  assert.deepEqual(issuerCalls, []);
+  available = false;
+  for (const job of [...open.redis.jobs]) {
+    const handler = open.starts[0]?.registry?.get(job.name);
+    assert.ok(handler);
+    await handler(job.payload, job);
+  }
+  assert.deepEqual(issuerCalls, []);
+  assert.equal(open.redis.jobs.length, 3, "nenhum ciclo é enfileirado depois de fechar o canal");
+});
 
 test("T-NAC-05 · runtime nacional aplica o recorte nos quatro caminhos e fecha sem canal", async () => {
   const { options, starts, redis } = setup();
