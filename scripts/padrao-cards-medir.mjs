@@ -58,6 +58,7 @@ export const ROTAS = [
   ["3C", "item", "/inventory/itm-1", { lista: false }],
   ["3C", "espera-legado", "/legacy-import/holds"],
   ["3D", "liberacoes", "/patios/liberacoes"],
+  ["3D", "patios", "/patios/patios"],
   ["3D", "perfis", "/patios/perfis"],
   ["3D", "painel", "/patios/painel", { lista: false }],
   ["3D", "remuneracoes", "/finance/commissions", { fechar: "Voltar" }],
@@ -126,6 +127,7 @@ function montarApi() {
   const valores = dubles("cltelacadvalor.smoke.test.tsx");
   const cad = dubles("cltelacadequipes.smoke.test.tsx");
   const pf = dubles("cltelapatiofin.smoke.test.tsx");
+  const yards = dubles("aparencia-patios-live.test.tsx");
   const nf = dubles("b-nfse-tela.test.tsx");
   const org = dubles("helpers/plat-org.fixture.ts");
   const lista = (items) => ({ items, pagination: { limit: 100, offset: 0, total: items.length } });
@@ -169,7 +171,7 @@ function montarApi() {
       case "financial-institutions": return lista(cad.financeiras);
       case "impound-processes": return { data: pf.PROCESSES, pagination: lista(pf.PROCESSES).pagination };
       case "jurisdiction-profiles": return { data: pf.PROFILES, pagination: lista(pf.PROFILES).pagination };
-      case "patios": return data(pf.SUMMARY);
+      case "patios": return data(nome === "patios" ? yards.SUMMARY : pf.SUMMARY);
       case "commissions": return caminho.includes("calculations") ? { items: pf.CALCULATIONS, pagination: lista(pf.CALCULATIONS).pagination } : data(pf.PAYEES);
       case "fiscal": return /daily-summary/.test(caminho) ? data({ days: [] }) : nf.PAGE;
       case "parties": {
@@ -184,7 +186,12 @@ function montarApi() {
       case "tags": return { data: ab.TAGS, pagination: lista(ab.TAGS).pagination };
       case "geographic-codes": return { data: ab.CITIES, pagination: lista(ab.CITIES).pagination };
       case "pois": return { data: ab.POIS, pagination: lista(ab.POIS).pagination };
-      case "yards": return lista(b.yards);
+      case "yards": {
+        if (nome !== "patios") return lista(b.yards);
+        if (caminho.endsWith("/areas")) return data({ items: [] });
+        if (caminho.endsWith("/occupancy")) return data({ summary: { total: 0, free: 0, occupied: 0, blocked: 0 }, items: [] });
+        return { data: yards.YARDS, pagination: lista(yards.YARDS).pagination };
+      }
       case "vehicles": return id ? data(b.vehicles[0]) : lista(nome === "viaturas" ? b.vehicles : mm.vehicles);
       case "operator-profiles":
         if (id) return data(b.profiles[0]);

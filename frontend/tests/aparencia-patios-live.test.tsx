@@ -581,6 +581,47 @@ test("B: o KPI 'Pátios em nível crítico' filtra a lista, o filtro aparece e s
   }
 });
 
+test("a busca da barra lateral encontra pátios por endereço e abre o detalhe na lista", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const { container, unmount } = await mount();
+  try {
+    const found = await findPaletteItems("rua b");
+    assert.deepEqual(found.map((result) => result.id), ["yard-norte"]);
+    assert.equal(elements(container, (el) => el.localName === "input" && el.getAttribute("type") === "search").length, 0);
+    await act(async () => found[0]!.open());
+    await settle();
+    assert.equal(rows(container).length, 1);
+    assert.match(text(rows(container)[0]), /Pátio Norte/);
+    assert.equal(rows(container)[0].getAttribute("aria-expanded"), "true");
+    assert.equal(detailRows(container).length, 1);
+    await press(elements(container, (el) => el.getAttribute("aria-label") === "Limpar pátio encontrado")[0]);
+    assert.equal(rows(container).length, 4);
+  } finally {
+    await unmount();
+  }
+});
+
+test("Pátios mostra quatro indicadores e filtra vagas bloqueadas pelo gráfico", async () => {
+  const { container, unmount } = await mount();
+  try {
+    const cards = elements(pageRoot(container), (el) => (el.getAttribute("class") ?? "").split(" ").includes("pat-kpi"));
+    assert.equal(cards.length, 4);
+    const bloqueadas = elements(container, (el) => el.localName === "button" && (el.getAttribute("aria-label") ?? "").startsWith("Vagas bloqueadas:"))[0];
+    assert.ok(bloqueadas, "o gráfico mantém o filtro de vagas bloqueadas");
+    await press(bloqueadas);
+    assert.equal(bloqueadas.getAttribute("aria-pressed"), "true");
+    assert.match(text(container), /Filtro: Com vagas bloqueadas/);
+    const names = rows(container).map((row) => text(row));
+    assert.equal(names.length, 2);
+    assert.ok(names.some((name) => name.includes("Pátio Centro")));
+    assert.ok(names.some((name) => name.includes("Pátio Sul")));
+    await press(bloqueadas);
+    assert.equal(rows(container).length, 4);
+  } finally {
+    await unmount();
+  }
+});
+
 test("B: a linha abre o detalhe embaixo dela, um por vez, e só então busca as vagas daquele pátio", async () => {
   const { container, unmount } = await mount();
   try {
