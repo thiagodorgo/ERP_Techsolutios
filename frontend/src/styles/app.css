@@ -13619,3 +13619,23 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 }
 .recebimentos-lista { overflow-x: auto; contain: inline-size; }
 .recebimentos-lista > .pat-ab-table { min-width: 520px; }
+
+/* Seguro da frota: parcelas a pagar. */
+.seguro-parcelas { display: flex; flex-direction: column; gap: var(--space-10); padding: var(--space-12); border: 1px solid var(--border-subtle); border-radius: var(--radius-8); background: var(--surface-panel); }
+.seguro-parcelas__titulo { display: flex; align-items: center; gap: var(--space-6); }
+.seguro-parcelas__titulo > svg { color: var(--text-secondary); }
+.seguro-parcelas__titulo > h4 { margin: 0; font-size: var(--text-sm); font-weight: 700; }
+.seguro-parcelas__dica { margin: 0; font-size: var(--text-xs); color: var(--text-secondary); }
+.seguro-parcelas__texto { font-size: var(--text-sm); color: var(--text-secondary); }
+.seguro-parcelas__texto > strong { color: var(--text-primary); }
+.seguro-parcelas__texto > svg { vertical-align: -2px; }
+.seguro-parcelas__plano { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--space-10); }
+.seguro-parcelas__acoes { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-8); }
+.seguro-parcelas__lista { display: flex; flex-direction: column; gap: var(--space-6); }
+.seguro-parcelas__formulario { display: flex; flex-direction: column; gap: var(--space-10); }
+.seguro-parcelas__linha { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-8); }
+.seguro-parcelas__linha--total { font-size: var(--text-sm); font-weight: 700; }
+.seguro-parcelas__soma-diferente { color: var(--color-status-danger); }
+.seguro-parcelas__grade { display: grid; grid-template-columns: 64px 1fr 140px; align-items: center; gap: var(--space-8); }
+.seguro-parcelas__grade--cabeca { font-size: var(--text-xs); color: var(--text-secondary); }
+.seguro-parcelas__grade--cabeca > span:last-child { text-align: right; }

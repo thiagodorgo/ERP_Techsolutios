@@ -1782,6 +1782,20 @@
       "falta": null,
       "motivo": "Confirma a seleção de custos existentes de multa, abastecimento ou manutenção. O servidor confere o retrato enviado contra o custo atual antes de criar o título a pagar."
     },
+    "insurancePayableSchedule": {
+      "classe": "INTERNO",
+      "door": "internal",
+      "exige": ["first_due_date", "installment_count", "due_date", "amount"],
+      "conferidoEm": {
+        "arquivo": "src/modules/insurance-policies/insurance-installment-amounts.ts",
+        "funcao": "parseInsuranceScheduleInput"
+      },
+      "tela": null,
+      "teste": "tests/b-frota-seguro-parcelas.test.ts",
+      "rotas": ["POST /api/v1/insurance-policies/:id/payable/installments"],
+      "falta": null,
+      "motivo": "Grava a agenda de parcelas de uma apólice já cadastrada e vigente. O servidor exige datas e valores e recusa a agenda cuja soma difere do prêmio."
+    },
     "expenseReportManagerApproval": {
       "classe": "INTERNO",
       "door": "internal",

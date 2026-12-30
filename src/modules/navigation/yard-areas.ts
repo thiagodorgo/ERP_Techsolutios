@@ -803,6 +803,14 @@ export const YARD_AREAS: readonly YardArea[] = [
   ]),
   ...area({
     area: "leilao-ja-separado", class: "SEPARA", owner: null,
+    reach: ["auction:send_lot", "impound:read"],
+    evidence: "tests/auction-return-db.test.ts",
+  }, [
+    "GET /auction-events/:eventId/lots/:lotId/sent-outside",
+    "POST /auction-events/:eventId/lots/:lotId/sent-outside",
+  ]),
+  ...area({
+    area: "leilao-ja-separado", class: "SEPARA", owner: null,
     reach: ["auction:record_return", "impound:read", "impound:transition"],
     evidence: "tests/auction-return-db.test.ts",
   }, [
