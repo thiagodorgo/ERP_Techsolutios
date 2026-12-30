@@ -168,6 +168,10 @@ function ChecklistRuntimeContent() {
           }
           const current = await getRunComparison(context, runId);
           initialComparison = current;
+          if (current.run.role === "custody_exit" && !processId) {
+            if (active) refuse();
+            return;
+          }
           const exception = current.run.isCollectionException === true;
           if (processId) {
             if (current.run.role !== "custody_exit" ||

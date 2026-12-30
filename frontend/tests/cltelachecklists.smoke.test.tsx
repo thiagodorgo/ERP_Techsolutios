@@ -18,7 +18,7 @@ const dto = (id: string, name: string, category: string) => ({
   is_required: false, category, work_order_type: "", linked_work_order_type: "", module: "", updated_at: AT,
   items: [{ id: `${id}-c1`, label: "Fotos", type: "photo_upload", required: true, order: 0 }],
 });
-const AVAILABLE = [dto("a1", "Coleta leve", "towing_collection"), dto("a2", "Coleta pesada", "towing_collection"), dto("a3", "Laudo", "technical_evidence")];
+const AVAILABLE = [dto("a1", "Coleta leve", "technical_evidence"), dto("a2", "Coleta pesada", "towing_collection"), dto("a3", "Laudo", "technical_evidence")];
 
 const model = (id: string, name: string, type: string, status: string) => ({
   id, tenantId: "t", name, type, status, version: 1, schema: {}, updatedAt: AT,
@@ -230,7 +230,7 @@ test("vistorias: Iniciar escolhe o checklist publicado; a busca lateral pergunta
 
 test("vistorias: sem permissão de iniciar os botões somem; vazio; erro; recusa na recarga; desatualizado", async () => {
   const leitura = await montar({ ...RUNS, permissions: ["checklist_runs:read"] });
-  await leitura.clicar(leitura.row("r1"));
+  await leitura.clicar(leitura.row("r2"));
   assert.equal(leitura.byClass("pat-ab-detail-row").length, 1);
   assert.equal(leitura.botao("Iniciar"), undefined);
   assert.equal(leitura.botao("Abrir"), undefined);

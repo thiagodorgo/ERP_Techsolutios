@@ -73,7 +73,7 @@ export class ChecklistOverviewService {
       damages: details.markers.length,
       ...readSignature(template.components, details),
       photos: readPhotos(template.components, details),
-      canOpen: actor.permissions.includes(CHECKLIST_PERMISSIONS.createRuns),
+      canOpen: details.run.role !== "custody_exit" && actor.permissions.includes(CHECKLIST_PERMISSIONS.createRuns),
       workOrderId: row.workOrderId ?? null,
     };
   }

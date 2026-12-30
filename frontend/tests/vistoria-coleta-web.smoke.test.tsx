@@ -21,6 +21,7 @@ type Opts = {
   path: string;
   type?: string;
   exception?: boolean;
+  custodyExit?: boolean;
   phaseUnidentified?: boolean;
   reopened?: boolean;
   justification?: typeof JUSTIFICATION | null;
@@ -48,7 +49,7 @@ async function montar(opts: Opts) {
     }
     if (url.includes("/comparison")) {
       return json({ data: {
-        run: { id: "r1", templateId: "a1", status: "in_progress", isCollectionException: opts.exception ?? true, role: opts.phaseUnidentified ? null : "collection", phaseUnidentified: opts.phaseUnidentified ?? false, reopenedFromRunId: opts.reopened ? "anterior" : null, reopenReason: opts.reopened ? "Foto fora de foco" : null, collectionJustification: recorded },
+        run: { id: "r1", templateId: "a1", status: "in_progress", isCollectionException: opts.exception ?? true, role: opts.phaseUnidentified ? null : opts.custodyExit ? "custody_exit" : "collection", ...(opts.custodyExit ? { relatedEntityType: "impound_process", relatedEntityId: "process-1" } : {}), phaseUnidentified: opts.phaseUnidentified ?? false, reopenedFromRunId: opts.reopened ? "anterior" : null, reopenReason: opts.reopened ? "Foto fora de foco" : null, collectionJustification: recorded },
         answers: [], attachments: [], markers: [], comparison: { status: "in_progress", divergence: false },
       } });
     }
@@ -130,6 +131,17 @@ async function montar(opts: Opts) {
 
 const NOVA = "/operations/checklists/a1/run";
 const EXISTENTE = "/operations/checklists/vistoria/r1";
+
+test("T04C-ROTA-UNICA a rota genérica não abre o executor de saída", async () => {
+  const tela = await montar({ permissions: SUPERVISOR, path: EXISTENTE, exception: false, custodyExit: true });
+  try {
+    assert.match(tela.html(), /Acesso não permitido/);
+    assert.equal(tela.botao("Salvar rascunho"), undefined);
+    assert.deepEqual(tela.writes, []);
+  } finally {
+    await tela.fechar();
+  }
+});
 
 test("coleta nova: justificativa antes de tudo; curta não grava; depois cria com o motivo", async () => {
   const tela = await montar({ permissions: GESTOR, path: NOVA });
