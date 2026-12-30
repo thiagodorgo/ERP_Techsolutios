@@ -18,32 +18,9 @@
       "lista-sem-detalhe"
     ],
     "/platform/tenants": [
-      "estado-antigo",
       "estilo-local"
     ],
     "/platform/tenants/:tenantId": [
-      "estado-antigo",
-      "estilo-local"
-    ],
-    "/platform/tenants/:tenantId/modules": [
-      "estado-antigo"
-    ],
-    "/platform/cloud-billing": [
-      "header-ausente",
-      "header-copiado",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "estado-antigo",
-      "componente-local"
-    ],
-    "/platform/billing": [
-      "header-copiado",
-      "sem-acesso",
-      "desatualizado",
-      "vazio",
-      "estado-antigo",
-      "componente-local",
       "estilo-local"
     ],
     "/relatorios/margem-veiculos": [
@@ -382,9 +359,8 @@
     ]
   },
   "estiloLocal": {
-    "/platform/tenants": 7,
-    "/platform/tenants/:tenantId": 9,
-    "/platform/billing": 1,
+    "/platform/tenants": 5,
+    "/platform/tenants/:tenantId": 5,
     "/approvals": 3,
     "/approvals/:approvalId": 5,
     "/cadastros/clientes": 3,
