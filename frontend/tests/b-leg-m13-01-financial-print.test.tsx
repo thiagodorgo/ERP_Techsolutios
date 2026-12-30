@@ -21,7 +21,7 @@ const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, Outlet, Route, Routes } = await import("react-router-dom");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
-const { TenantProvider } = await import("../src/providers/TenantProvider");
+const { TenantProvider, useTenantContext } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
 const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
@@ -110,9 +110,22 @@ async function mount(permissions: readonly string[], address = "/tela", screen =
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-1", tenantName: "Organização de Teste", tenantStatus: "active", branchId: "fil-1", branchName: "Matriz", role: "manager", permissions, enabledModules: ["finance"], scope: "tenant" }));
   const root = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const app = createRoot(root as unknown as Element);
-  await act(async () => app.render(h(MemoryRouter, { initialEntries: [address] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, screen))))));
+  let changeOrganization!: () => void;
+  function Organization() {
+    const { activeContext, setActiveContext } = useTenantContext();
+    changeOrganization = () => {
+      assert.ok(activeContext);
+      setActiveContext({ ...activeContext, tenantId: "org-2", tenantName: "Outra organização de teste" });
+    };
+    return null;
+  }
+  await act(async () => app.render(h(MemoryRouter, { initialEntries: [address] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(Organization), screen))))));
   await idle();
-  return { root, close: async () => { await act(async () => app.unmount()); dom.doc.body.removeChild(root); } };
+  return {
+    root,
+    changeOrganization: () => act(async () => changeOrganization()),
+    close: async () => { await act(async () => app.unmount()); dom.doc.body.removeChild(root); },
+  };
 }
 const plain = (el: MiniDomNode) => nbsp(text(el));
 const button = (root: MiniDomNode, label: string) => elements(root, (el) => el.localName === "button" && plain(el).trim() === label)[0] as MiniDomElement | undefined;
@@ -380,6 +393,28 @@ test("#1144 P2: estoque descarta a impressão ao trocar o recorte", async () => 
     assert.ok(calls.some((call) => call.includes("/reports/stock?") && call.includes("limit=200")));
     await click(button(view.root, "Fora do estoque"));
     assert.ok(calls.some((call) => call.includes("recorte=fora_do_estoque") && call.includes("limit=50")));
+    await act(async () => finishPrint(json(stock)));
+    await idle();
+    assert.equal(printCalls, 0);
+  } finally {
+    interceptReport = undefined;
+    finishPrint(json(stock));
+    await view.close();
+  }
+});
+
+test("#1144 P2: estoque descarta a impressão ao trocar de organização", async () => {
+  let finishPrint!: (response: Response) => void;
+  const pendingPrint = new Promise<Response>((resolve) => { finishPrint = resolve; });
+  interceptReport = (url) => {
+    if (url.pathname !== "/reports/stock") return undefined;
+    return url.searchParams.get("limit") === "200" ? pendingPrint : Promise.resolve(json(stock));
+  };
+  const view = await mount(stockPermissions, stockPath, stockScreen);
+  try {
+    await click(button(view.root, "Imprimir"));
+    assert.ok(calls.some((call) => call.includes("/reports/stock?") && call.includes("limit=200")));
+    await view.changeOrganization();
     await act(async () => finishPrint(json(stock)));
     await idle();
     assert.equal(printCalls, 0);
