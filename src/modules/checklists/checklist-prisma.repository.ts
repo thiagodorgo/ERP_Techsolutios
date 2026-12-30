@@ -11,7 +11,7 @@ import {
   type CreateChecklistApplicabilityRuleInput,
   type UpdateChecklistApplicabilityRuleInput,
 } from "./applicability/checklist-applicability.types.js";
-import { missingApplicabilityRules, type DeclaredApplicabilityRule } from "./checklist.repository.js";
+import { missingApplicabilityRules, nextChecklistAnswerVersion, prepareChecklistAnswerUpdates, type DeclaredApplicabilityRule } from "./checklist.repository.js";
 import {
   appendCloudUsageInTx,
   appendChecklistRunUsageInTx,
@@ -954,6 +954,13 @@ export class PrismaChecklistRepository implements ChecklistRepository {
   }
 
   async updateRun(data: UpdateRunData): Promise<RepositoryRunDetails | null> {
+    // A linha da vistoria também protege a primeira resposta, quando ainda não há linha do componente.
+    // A versão de cada componente é conferida após adquirir a trava, antes de qualquer escrita do PATCH.
+    await this.client.$queryRaw`
+      SELECT id FROM checklist_runs
+      WHERE tenant_id = ${data.tenantId}::uuid AND id = ${data.runId}::uuid
+      FOR UPDATE
+    `;
     const existing = await this.getRun(data.tenantId, data.runId);
 
     if (!existing) {
@@ -965,9 +972,8 @@ export class PrismaChecklistRepository implements ChecklistRepository {
     assertChecklistRunFieldWritable(existing.run);
     assertChecklistRunStatusTransition(data.status);
 
-    for (const answer of data.answers) {
-      const current = existing.answers.find((item) => item.componentId === answer.componentId);
-
+    const answers = prepareChecklistAnswerUpdates(data, existing.run, existing.answers);
+    for (const { current, ...answer } of answers) {
       if (current) {
         await this.client.checklistRunAnswer.update({
           where: {
@@ -976,6 +982,7 @@ export class PrismaChecklistRepository implements ChecklistRepository {
           data: {
             value: answer.value,
             metadata: answer.metadata,
+            updated_at: nextChecklistAnswerVersion(current, new Date()),
           },
         });
       } else {

@@ -10622,6 +10622,10 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .ckl-charts > * { min-width: 0; }
 .ckl-muted { margin: 0; font-size: 12.5px; color: var(--tela-texto-3); }
 .ckl-collection-justification .ui-field small { font-weight: 400; }
+.ui-modal--lg:has(> .ui-modal__body > .ckl-answer-conflict__values) { width: min(660px, 96vw); }
+.ckl-answer-conflict__values dt { font-weight: 600; }
+.ckl-answer-conflict__values dd { margin: var(--space-4) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ckl-answer-conflict__actions { justify-content: flex-end; }
 .ckl-progress { display: flex; align-items: center; gap: 8px; }
 .ckl-progress .ui-proportion-bar { flex: 1; min-width: 0; }
 .ckl-progress b { font-size: 12px; font-variant-numeric: tabular-nums; }

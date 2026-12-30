@@ -275,7 +275,7 @@ export type CreateChecklistRunInput = {
 
 export type UpdateChecklistRunInput = {
   status?: ChecklistRunStatus;
-  answers: ChecklistRunAnswer[];
+  answers: (ChecklistRunAnswer & { expectedVersion?: string | null })[];
 };
 
 export type CreateChecklistMarkerInput = {

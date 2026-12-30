@@ -42,7 +42,7 @@ import type {
   ChecklistTemplate,
   ChecklistTemplateComponent,
 } from "./checklist.types.js";
-import { ChecklistError } from "./checklist.types.js";
+import { ChecklistAnswerConflictError, ChecklistError, isCollectionExceptionRun } from "./checklist.types.js";
 import type {
   ChecklistComponentInput,
   CreateChecklistAcknowledgementInput,
@@ -147,7 +147,40 @@ export type UpdateRunData = {
   readonly runId: string;
   readonly status?: ChecklistRunStatus;
   readonly answers: readonly UpsertChecklistAnswerInput[];
+  readonly answerChannel?: "web" | "sync";
 };
+
+const COLLECTION_WEB_ANSWER = "collection_web_answer";
+
+export function prepareChecklistAnswerUpdates(data: UpdateRunData, run: ChecklistRun, answers: readonly ChecklistRunAnswer[]) {
+  const byComponent = new Map(answers.map((answer) => [answer.componentId, answer]));
+  const seen = new Set<string>();
+  const collection = isCollectionExceptionRun(run);
+  return data.answers.map((answer) => {
+    if (seen.has(answer.componentId)) {
+      throw new ChecklistError(400, "CHECKLIST_DUPLICATE_ANSWER", "checklist_duplicate_answer", "Envie apenas uma resposta por componente.");
+    }
+    seen.add(answer.componentId);
+    const current = byComponent.get(answer.componentId);
+    const before = current ? { value: current.value, version: current.updatedAt.toISOString() } : null;
+    const webProtected = collection && current?.metadata[COLLECTION_WEB_ANSWER] === true;
+    const versionChanged = answer.expectedVersion !== undefined && answer.expectedVersion !== (before?.version ?? null);
+    // Clientes de campo legados não enviam a versão. A fila continua aceitando campos independentes,
+    // mas uma resposta que passou pela web precisa de conferência antes de ser substituída.
+    const unversionedSyncOverWeb = answer.expectedVersion === undefined && data.answerChannel === "sync" && webProtected;
+    if (versionChanged || unversionedSyncOverWeb) {
+      throw new ChecklistAnswerConflictError(answer.componentId, before);
+    }
+    const metadata = { ...answer.metadata };
+    delete metadata[COLLECTION_WEB_ANSWER];
+    if (webProtected || (collection && data.answerChannel === "web")) metadata[COLLECTION_WEB_ANSWER] = true;
+    return { ...answer, metadata, current };
+  });
+}
+
+export function nextChecklistAnswerVersion(current: ChecklistRunAnswer | undefined, now: Date): Date {
+  return current ? new Date(Math.max(now.getTime(), current.updatedAt.getTime() + 1)) : now;
+}
 
 // CHECKLIST P1 PR-03 (D-CHK-P1-RUN-LIFECYCLE) — reabertura de vistoria concluída. A run terminal NÃO é tocada:
 // nasce uma NOVA run vinculada (`reopenedFromRunId`) com as respostas e as marcações de avaria copiadas, para
@@ -794,6 +827,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
     // daqui direto, sem passar pelo serviço, esbarra na mesma recusa 409.
     assertChecklistRunFieldWritable(existing);
     assertChecklistRunStatusTransition(data.status);
+    const answers = prepareChecklistAnswerUpdates(data, existing, this.buildRunDetails(existing).answers);
 
     const now = new Date();
     const updated: ChecklistRun = {
@@ -803,7 +837,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
     };
 
     this.runs.set(updated.id, updated);
-    this.upsertAnswers(data.tenantId, updated.id, data.answers, now);
+    this.upsertAnswers(data.tenantId, updated.id, answers, now);
 
     return this.buildRunDetails(updated);
   }
@@ -1159,7 +1193,7 @@ export class InMemoryChecklistRepository implements ChecklistRepository {
         value: answer.value,
         metadata: answer.metadata,
         createdAt: existing?.createdAt ?? now,
-        updatedAt: now,
+        updatedAt: nextChecklistAnswerVersion(existing, now),
       };
 
       this.answers.set(record.id, record);

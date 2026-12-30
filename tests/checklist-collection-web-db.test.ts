@@ -9,6 +9,69 @@ import { regraSemEfeito } from "./helpers/regra-de-publicacao.js";
 
 const connection = process.env.DATABASE_URL;
 
+test("J1-3: web e fila offline preservam a resposta atual e aceitam componentes distintos", { skip: !connection }, async () => {
+  await withPostgresChecklistApi(connection!, async ({ baseUrl, headers }) => {
+    const manager = { ...headers, "x-screen-path": "/operations/checklists" };
+    const model = await requestJson(baseUrl, "/api/v1/tenant/checklists", {
+      headers, method: "POST", body: {
+        name: `Coleta · versões ${suffix()}`, type: "towing_collection", schema: {},
+        components: ["Identificação", "Avarias", "Observações"].map((label) => ({ type: "observation", label, required: false })),
+      },
+    });
+    assert.equal(model.status, 201, JSON.stringify(model.body));
+    const published = await requestJson(baseUrl, `/api/v1/tenant/checklists/${model.body.data.id}/publish`, {
+      headers, method: "POST", body: { expectedUpdatedAt: model.body.data.updatedAt, applicability: regraSemEfeito() },
+    });
+    assert.equal(published.status, 200, JSON.stringify(published.body));
+    const [first, second, third] = published.body.data.components.map(({ id }: { id: string }) => id);
+    const started = await requestJson(baseUrl, "/api/v1/mobile/checklist-runs", {
+      headers: manager, method: "POST", body: {
+        checklistId: model.body.data.id, collectionJustification: "Vistoria realizada sem sinal no local.",
+      },
+    });
+    assert.equal(started.status, 201, JSON.stringify(started.body));
+    const runId = started.body.data.id;
+    const path = `/api/v1/mobile/checklist-runs/${runId}`;
+    const patch = (...answers: { componentId: string; value: string; expectedVersion: string | null }[]) =>
+      requestJson(baseUrl, path, { headers: manager, method: "PATCH", body: { answers } });
+    const app = (componentId: string, value: string) => requestJson(baseUrl, "/api/v1/mobile/sync/checklist-actions", {
+      headers: manager, method: "POST", body: {
+        client_batch_id: randomUUID(), actions: [{
+          client_action_id: randomUUID(), type: "checklist.item_answer", local_created_at: new Date().toISOString(),
+          payload: { run_id: runId, component_id: componentId, value },
+        }],
+      },
+    });
+
+    const simultaneous = await Promise.all([
+      app(first, "Identificação do app"),
+      patch({ componentId: second, value: "Avaria confirmada na web", expectedVersion: null }),
+    ]);
+    assert.equal(simultaneous[0].body.data.summary.accepted, 1);
+    assert.equal(simultaneous[1].status, 200);
+
+    const staleWeb = await patch(
+      { componentId: third, value: "Não pode entrar parcialmente", expectedVersion: null },
+      { componentId: first, value: "Correção sobre retrato antigo", expectedVersion: null },
+    );
+    assert.equal(staleWeb.status, 409);
+    assert.equal(staleWeb.body.error.current.value, "Identificação do app");
+    const staleApp = await app(second, "Avaria em retrato antigo");
+    assert.equal(staleApp.body.data.summary.conflicts, 1);
+    assert.equal(staleApp.body.data.conflicts[0].error.reason, "checklist_answer_conflict");
+    assert.equal(staleApp.body.data.conflicts[0].conflict.retriable, false);
+
+    const current = await requestJson(baseUrl, `${path}/comparison`, { headers: manager });
+    const answers = current.body.data.answers as { componentId: string; value: string; updatedAt: string }[];
+    assert.deepEqual(Object.fromEntries(answers.map(({ componentId, value }) => [componentId, value])), {
+      [first]: "Identificação do app", [second]: "Avaria confirmada na web",
+    });
+    const retry = await patch({ componentId: first, value: "Confirmada após revisão", expectedVersion: staleWeb.body.error.current.version });
+    assert.equal(retry.status, 200);
+    assert.equal(retry.body.data.answers.find(({ componentId }: { componentId: string }) => componentId === first).value, "Confirmada após revisão");
+  });
+});
+
 test("T-01/T-02/T-03/T-05/T-06/T-08: a coleta genérica exige a justificativa nas escritas e a projeta no detalhe", { skip: !connection }, async () => {
   await withPostgresChecklistApi(connection!, async ({ baseUrl, client, headers, tenantId }) => {
     const model = await requestJson(baseUrl, "/api/v1/tenant/checklists", {

@@ -1003,6 +1003,7 @@ export class ChecklistService {
       runId,
       status: input.status,
       answers,
+      answerChannel: input.answerChannel,
     });
 
     if (!run) {

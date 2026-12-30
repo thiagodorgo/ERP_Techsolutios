@@ -111,12 +111,14 @@ export type CreateCollectionJustificationInput = {
 export type UpdateChecklistRunInput = {
   readonly status?: ChecklistRunStatus;
   readonly answers: readonly UpsertChecklistAnswerInput[];
+  readonly answerChannel?: "web" | "sync";
 };
 
 export type UpsertChecklistAnswerInput = {
   readonly componentId: string;
   readonly value: unknown;
   readonly metadata: JsonRecord;
+  readonly expectedVersion?: string | null;
 };
 
 export type CreateChecklistAttachmentInput = {
@@ -348,6 +350,7 @@ const answerSchema = z.object({
   componentId: z.string().trim().min(1),
   value: answerValueSchema,
   metadata: jsonRecordSchema,
+  expectedVersion: z.string().datetime().nullable().optional(),
 });
 
 function normalizeComponents(

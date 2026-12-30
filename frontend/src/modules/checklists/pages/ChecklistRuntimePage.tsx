@@ -8,6 +8,7 @@ import { Alert, Button, Skeleton } from "../../../components/ui";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
+import { ApiError, type ApiErrorChecklistAnswer } from "../../../services/api/client";
 import {
   APP_ONLY_NOTICE,
   allowsCollectionWeb,
@@ -38,6 +39,7 @@ import {
   type ChecklistRuntimeValidationError,
 } from "../checklist-runtime.validation";
 import { ChecklistRunSummary } from "../components/ChecklistRunSummary";
+import { ChecklistAnswerConflictDialog } from "../components/ChecklistAnswerConflictDialog";
 import { CollectionJustificationDialog } from "../components/CollectionJustificationDialog";
 import { ChecklistRuntimeRenderer } from "../components/ChecklistRuntimeRenderer";
 import { WebCollectionSeal } from "../components/WebCollectionSeal";
@@ -93,8 +95,10 @@ function ChecklistRuntimeContent() {
   const collectionStartAction = useRef<string | null>(null);
   const [justifyError, setJustifyError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [answerConflict, setAnswerConflict] = useState<ApiErrorChecklistAnswer | null>(null);
   const mounted = useRef(false);
   const persistedAnswers = useRef<ChecklistRuntimeAnswers>({});
+  const answerVersions = useRef<Record<string, string | null>>({});
   useLayoutEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
@@ -104,6 +108,8 @@ function ChecklistRuntimeContent() {
     setSchema(null);
     setRun(null);
     persistedAnswers.current = {};
+    answerVersions.current = {};
+    setAnswerConflict(null);
     setAnswers({});
     setAttachments([]);
     setMarkers([]);
@@ -172,6 +178,7 @@ function ChecklistRuntimeContent() {
         setComparison(initialComparison);
         setRun(createdRun);
         persistedAnswers.current = saved;
+        answerVersions.current = Object.fromEntries((initialComparison?.answers ?? []).map((answer) => [answer.componentId, answer.updatedAt ?? null]));
         setAnswers(saved);
         setAttachments(createdRun?.attachments ?? []);
         setMarkers(createdRun?.markers ?? []);
@@ -220,7 +227,7 @@ function ChecklistRuntimeContent() {
   const progress = schema ? calculateChecklistRuntimeProgress(schema, answers, attachments, markers) : null;
 
   async function handleSave(): Promise<boolean> {
-    if (!context || !run) return false;
+    if (!context || !run || saving || answerConflict) return false;
 
     setSaving(true);
     setError(null);
@@ -231,12 +238,18 @@ function ChecklistRuntimeContent() {
         JSON.stringify(persistedAnswers.current[componentId]) !== JSON.stringify(value),
       );
       if (changed.length === 0) return true;
-      const details = await updateChecklistRun(context, run.id, { answers: changed });
+      const details = await updateChecklistRun(context, run.id, {
+        answers: changed.map((answer) => ({ ...answer, expectedVersion: answerVersions.current[answer.componentId] ?? null })),
+      });
       if (!mounted.current) return false;
       persistedAnswers.current = {
         ...persistedAnswers.current,
         ...Object.fromEntries(changed.map(({ componentId, value }) => [componentId, value])),
       };
+      const savedIds = new Set(changed.map(({ componentId }) => componentId));
+      for (const answer of details.answers) {
+        if (savedIds.has(answer.componentId)) answerVersions.current[answer.componentId] = answer.updatedAt ?? null;
+      }
       setRun((current) => ({ ...current, ...details.run }));
       setAttachments(details.attachments);
       setMarkers(details.markers);
@@ -244,11 +257,22 @@ function ChecklistRuntimeContent() {
       setMessage("Rascunho salvo com sucesso.");
       return true;
     } catch (cause) {
-      handleWriteFailure(cause, "Não foi possível salvar o rascunho.");
+      if (mounted.current && cause instanceof ApiError && cause.checklistAnswer) setAnswerConflict(cause.checklistAnswer);
+      else handleWriteFailure(cause, "Não foi possível salvar o rascunho.");
       return false;
     } finally {
       setSaving(false);
     }
+  }
+
+  function resolveAnswerConflict(keepDraft: boolean) {
+    if (!answerConflict) return;
+    const { componentId, current } = answerConflict;
+    answerVersions.current[componentId] = current?.version ?? null;
+    persistedAnswers.current[componentId] = current?.value;
+    if (!keepDraft) setAnswers((draft) => ({ ...draft, [componentId]: current?.value }));
+    else setMessage("Sua resposta continua no rascunho. Salve para registrar a alteração.");
+    setAnswerConflict(null);
   }
 
   async function handleComplete() {
@@ -574,6 +598,15 @@ function ChecklistRuntimeContent() {
         onCancel={() => navigate("/operations/checklists")}
         onSubmit={(reason) => void handleJustify(reason)}
       />
+      {answerConflict ? (
+        <ChecklistAnswerConflictDialog
+          componentLabel={schema?.components.find(({ id }) => id === answerConflict.componentId)?.label ?? "Resposta"}
+          currentValue={answerConflict.current?.value}
+          draftValue={answers[answerConflict.componentId]}
+          onClose={() => setAnswerConflict(null)}
+          onResolve={resolveAnswerConflict}
+        />
+      ) : null}
     </div>
   );
 }

@@ -213,6 +213,15 @@ export class ChecklistError extends Error {
   }
 }
 
+export class ChecklistAnswerConflictError extends ChecklistError {
+  constructor(
+    readonly componentId: string,
+    readonly current: { readonly value: unknown; readonly version: string } | null,
+  ) {
+    super(409, "CHECKLIST_ANSWER_CONFLICT", "checklist_answer_conflict", "Esta resposta mudou. Confira o valor atual antes de salvar.");
+  }
+}
+
 /**
  * d15colsrv (F1) — PREDICADO ÚNICO de classificação da vistoria que exige a exceção de escrita da gestão
  * (coleta E entrega no destino, D-DONO-2912-VISTORIA-COLETA-WEB-TRES-REGRAS regra 3). Reusado nas rotas, no
