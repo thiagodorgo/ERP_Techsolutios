@@ -164,13 +164,13 @@ export function FieldExpensesPage() {
           <StatePanel embedded tone="empty" title="Nenhum gasto encontrado" detail={selected || itemId ? "Limpe o filtro para consultar outros gastos." : "Os gastos de campo aparecem aqui quando são lançados."} />
         ) : null}
         {state.kind === "ready" && state.rows.length > 0 ? (
-          <DenseTable<FieldExpense> rows={state.rows} keyForRow={(row) => row.id} sort={{ key: "day", dir: order }} onSort={toggleOrder} detailColumnWidth={28}
+          <DenseTable<FieldExpense> rows={state.rows} keyForRow={(row) => row.id} sort={{ key: "day", dir: order }} onSort={toggleOrder}
             expandedKey={opened} onRowClick={(row) => setOpened(opened === row.id ? null : row.id)}
             columns={[
               { key: "category", header: "Tipo", width: "20%", render: (row) => categories[row.category] },
               { key: "day", header: "Data", width: "14%", sortable: true, tabular: true, render: (row) => day.format(new Date(row.spentAt)) },
               { key: "plate", header: "Viatura", width: "13%", render: (row) => row.plate ?? "—" },
-              { key: "employee", header: "Lançado por", render: (row) => row.employeeName ?? "—" },
+              { key: "employee", header: "Autor", render: (row) => row.employeeName ?? "—" },
               { key: "status", header: "Situação", width: "20%", render: (row) => (
                 <StatusPill sm label={status(row)} bg="var(--surface-panel-muted)" fg="var(--text-strong)" />
               ) },
