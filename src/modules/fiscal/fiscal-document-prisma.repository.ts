@@ -7,6 +7,11 @@ import { readNfseReleasePending } from "./nfse-release-pending.js";
 import { createHash } from "node:crypto";
 
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { env } from "../../config/env.js";
+import { isProviderAdapterAvailable } from "../provider-connections/provider-connections.catalog.js";
+import { createPrismaProviderResolverReader } from "../provider-connections/provider-resolver-prisma.reader.js";
+import { ProviderResolutionError, resolveProviderForYard } from "../provider-connections/provider-resolver.js";
+import { EnvVaultKeyProvider, type VaultKeyProvider } from "../subscription-billing/vault/vault-keys.js";
 
 import { PrismaProcessPartyRoleRepository } from "../parties/process-party-prisma.repository.js";
 import { fiscalMembershipDay, listFiscalConfigurationInTransaction } from "./fiscal-prisma.repository.js";
@@ -83,6 +88,7 @@ export type DocumentRow = {
   provider_code?: string | null;
   provider_connection_id?: string | null;
   provider?: string | null;
+  provider_source?: string | null;
   provider_contract_version?: string | null;
   dps_id?: string | null;
   dps_series?: string | null;
@@ -157,6 +163,7 @@ export function mapDocumentRow(row: DocumentRow): FiscalDocument {
     taxRuleId: row.tax_rule_id,
     providerCode: row.provider_code,
     ...(row.provider_connection_id ? { providerConnectionId: row.provider_connection_id, provider: row.provider } : {}),
+    ...(row.provider_source === "yard" || row.provider_source === "organization_default" ? { providerSource: row.provider_source } : {}),
     providerContractVersion: row.provider_contract_version,
     dpsId: row.dps_id,
     dpsSeries: row.dps_series,
@@ -239,8 +246,24 @@ function fiscalListWhere(tenantId: string, query: FiscalDocumentListQuery) {
   return { universe, filtered: Prisma.sql`${universe} ${statusFilter} ${yardIdFilter} ${issuedFilter} ${searchFilter}` };
 }
 
+type InvoiceProvider = Awaited<ReturnType<typeof resolveProviderForYard>>;
+type PrivateNfseChannels = {
+  readonly hasAdapter: (provider: string) => boolean;
+  readonly isEnabled: (provider: string, environment: InvoiceProvider["environment"]) => boolean;
+  readonly keys: VaultKeyProvider;
+};
+
+const closedPrivateNfseChannels: PrivateNfseChannels = {
+  hasAdapter: isProviderAdapterAvailable,
+  isEnabled: () => false,
+  keys: new EnvVaultKeyProvider(env),
+};
+
 export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository {
-  constructor(private readonly prisma: PrismaClient) {}
+  constructor(
+    private readonly prisma: PrismaClient,
+    private readonly privateChannels: PrivateNfseChannels = closedPrivateNfseChannels,
+  ) {}
 
   async findById(tenantId: string, documentId: string): Promise<FiscalDocument | undefined> {
     return withTenantRls(this.prisma, tenantId, async (tx) => {
@@ -552,6 +575,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         await assertIssueMunicipality(scoped.nationalMunicipality, resolved);
         if (!write) return undefined;
 
+        const provider = await this.resolveReservationProvider(tx, tenantId, yard.id);
         const documents = await tx.fiscalDocument.findMany({
           where: { tenant_id: tenantId, charge_id: scoped.chargeId, document_type: FISCAL_DOCUMENT_TYPE },
           select: { id: true, status: true, created_at: true, archived_at: true },
@@ -561,7 +585,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
           resolved.reissue === true,
         );
         const record = buildFiscalDocumentRecord(resolved, context, true);
-        const document = await this.persistReservation(tx, resolved, record);
+        const document = await this.persistReservation(tx, resolved, record, provider);
         return { document, replayed: false };
       });
     } catch (error) {
@@ -642,7 +666,26 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
     };
   }
 
-  private async persistReservation(tx: Prisma.TransactionClient, input: ReserveFiscalDocumentInput, record: FiscalDocument): Promise<FiscalDocument> {
+  private async resolveReservationProvider(tx: Prisma.TransactionClient, tenantId: string, yardId: string) {
+    const environment = env.NODE_ENV === "production" ? "production" : "sandbox";
+    const scope = { tenantId, yardId, kind: "invoice", environment } as const;
+    const { hasAdapter, isEnabled, keys } = this.privateChannels;
+    try {
+      return await resolveProviderForYard(createPrismaProviderResolverReader(tx, keys, scope), scope, (provider) => {
+        if (!hasAdapter(provider)) return false;
+        if (!isEnabled(provider, environment)) {
+          throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", "private_channel_disabled", "O canal privado de emissão de nota está desligado.");
+        }
+        return true;
+      });
+    } catch (error) {
+      if (!(error instanceof ProviderResolutionError)) throw error;
+      if (error.code === "provider_not_configured") return null;
+      throw new FiscalDocumentError(422, "FISCAL_DOCUMENT_PENDING", error.code, "A conexão de emissão de nota não está disponível.");
+    }
+  }
+
+  private async allocateNationalDps(tx: Prisma.TransactionClient, input: ReserveFiscalDocumentInput) {
     const series = configuredSeries(input.issuerSetting);
     const [counter] = await tx.$queryRaw<Array<{ last_number: bigint }>>`
       INSERT INTO fiscal_dps_sequences (tenant_id, issuer_document, issuer_municipality_code, series, last_number)
@@ -652,7 +695,28 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
       RETURNING last_number
     `;
     if (!counter) throw new Error("DPS sequence allocation did not return a number.");
-    const dps = nationalDps(input.issuerSetting, series, counter.last_number);
+    return nationalDps(input.issuerSetting, series, counter.last_number);
+  }
+
+  private async persistReservation(
+    tx: Prisma.TransactionClient,
+    input: ReserveFiscalDocumentInput,
+    record: FiscalDocument,
+    initialProvider: InvoiceProvider | null,
+  ): Promise<FiscalDocument> {
+    const changed = () => new FiscalDocumentError(409, "FISCAL_DOCUMENT_CONFLICT", "provider_changed", "O provedor de nota mudou durante a reserva.");
+    const provider = await this.resolveReservationProvider(tx, record.tenantId, record.yardId).catch((error: unknown) => {
+      if (error instanceof FiscalDocumentError && error.code === "FISCAL_DOCUMENT_PENDING") throw changed();
+      throw error;
+    });
+    if (provider?.connectionId !== initialProvider?.connectionId || provider?.source !== initialProvider?.source ||
+        provider?.provider !== initialProvider?.provider || provider?.environment !== initialProvider?.environment) throw changed();
+    const identity = provider ? {
+      providerCode: provider.provider,
+      providerConnectionId: provider.connectionId,
+      provider: provider.provider,
+      providerSource: provider.source,
+    } : await this.allocateNationalDps(tx, input);
     await tx.fiscalDocument.create({
       data: {
         id: record.id,
@@ -667,11 +731,17 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         recipient_role: record.recipientRole,
         recipient_snapshot: record.recipientSnapshot as unknown as Prisma.InputJsonValue,
         classification_id: record.classificationId,
-        provider_code: dps.providerCode,
-        provider_contract_version: dps.providerContractVersion,
-        dps_id: dps.dpsId,
-        dps_series: dps.dpsSeries,
-        dps_number: counter.last_number,
+        provider_code: identity.providerCode,
+        ...("providerConnectionId" in identity ? {
+          provider_connection_id: identity.providerConnectionId,
+          provider: identity.provider,
+          provider_source: identity.providerSource,
+        } : {
+          provider_contract_version: identity.providerContractVersion,
+          dps_id: identity.dpsId,
+          dps_series: identity.dpsSeries,
+          dps_number: BigInt(identity.dpsNumber),
+        }),
         tax_rule_id: record.taxRuleId,
         issuer_setting_id: record.issuerSettingId,
         service_snapshot: record.serviceSnapshot as unknown as Prisma.InputJsonValue,
@@ -689,7 +759,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
         updated_by: record.actorId,
       },
     });
-    return { ...record, ...dps };
+    return { ...record, ...identity };
   }
 
   async reserve(input: ReserveFiscalDocumentInput): Promise<ReserveFiscalDocumentResult> {
@@ -740,6 +810,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
             settledAt: charge.settled_at ?? null,
           },
         });
+        const provider = await this.resolveReservationProvider(tx, input.tenantId, process.yard_id!);
         // Uma leitura só (B-NFSE-TELA F5, G-1): notas novas do serviço esperam a trava do processo acima, e nota encerrada não
         // volta a ser viva; então o que esta leitura mostra encerrado continua encerrado até o fim desta transação.
         const chargeDocuments = await tx.fiscalDocument.findMany({
@@ -763,7 +834,7 @@ export class PrismaFiscalDocumentRepository implements FiscalDocumentRepository 
             settledAt: charge.settled_at ?? null,
           },
         });
-        const document = await this.persistReservation(tx, input, record);
+        const document = await this.persistReservation(tx, input, record, provider);
         return { document, replayed: false };
       });
     } catch (error) {
