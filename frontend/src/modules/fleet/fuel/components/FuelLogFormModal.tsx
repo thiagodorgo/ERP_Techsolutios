@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { listFinancialAccounts } from "../../../finance/accounts/financial-accounts.service";
 import type { FinancialAccountsData } from "../../../finance/accounts/financial-accounts.types";
+import { fleetCardName, formatInvoiceDay, listFleetCardOptions, type FleetCardOption } from "../../../finance/fleet-cards/fleet-cards.service";
 import { getPayableForSource } from "../../../finance/payable-source/payable-source.service";
 import type { BaixaPaymentMethod } from "../../../finance/titles/financial-titles.types";
 import { useSuppliers } from "../../../registry/suppliers/useSuppliers";
@@ -35,11 +36,10 @@ const FIELD_ID: Record<string, string> = {
   station: "fuel-field-station",
   stationType: "fuel-field-station-type",
   supplierId: "fuel-field-supplier",
+  fleetCardId: "fuel-field-fleet-card",
   notes: "fuel-field-notes",
 };
 
-// Só estas formas têm vencimento escolhido pela pessoa; "Pago na hora" vence no dia do abastecimento.
-const DUE_DATE_MODES: readonly FuelPaymentMode[] = ["on_account", "fleet_card"];
 const PAYMENT_OPTIONS: readonly { readonly value: FuelPaymentMode; readonly label: string }[] = [
   { value: "on_account", label: "A prazo" },
   { value: "paid_now", label: "Pago na hora" },
@@ -162,6 +162,9 @@ export function FuelLogFormModal({
   const [accountAttempt, setAccountAttempt] = useState(0);
   const loggedDue = log?.paymentDueDate?.slice(0, 10) ?? "";
   const [paymentDueDate, setPaymentDueDate] = useState(loggedDue);
+  const [fleetCardId, setFleetCardId] = useState(log?.fleetCardId ?? "");
+  const [cardOptions, setCardOptions] = useState<{ readonly day: string; readonly items: readonly FleetCardOption[] | null } | null>(null);
+  const [cardAttempt, setCardAttempt] = useState(0);
   const [notes, setNotes] = useState(log?.notes ?? "");
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<FuelLogField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
@@ -206,7 +209,15 @@ export function FuelLogFormModal({
     return () => { current = false; };
   }, [canChooseStock, context, stockAttempt]);
 
-  const needsDueDate = DUE_DATE_MODES.includes(paymentMode);
+  // Compra antiga no cartão, de antes do cadastro de cartões: segue com o vencimento digitado até alguém escolher o cartão.
+  const oldCardPurchase = log?.paymentMode === "fleet_card" && !log.fleetCardId;
+  const onFleetCard = isExternal && paymentMode === "fleet_card";
+  const needsDueDate = paymentMode === "on_account" || (paymentMode === "fleet_card" && oldCardPurchase && !fleetCardId);
+  const fueledDay = fueledAt.slice(0, 10);
+  const cardChoice = cardOptions?.day === fueledDay ? cardOptions.items : undefined;
+  // Sem mexer no cartão nem no dia, vale o vencimento gravado: mudar a regra do cartão não muda conta antiga.
+  const keepsInvoice = Boolean(log?.fleetCardId) && fleetCardId === log?.fleetCardId && fueledDay === toDateTimeLocalValue(log?.fueledAt).slice(0, 10);
+  const invoiceDue = keepsInvoice ? loggedDue : cardChoice?.find((card) => card.id === fleetCardId)?.dueDate ?? "";
   const fromExpenseReport = log?.paymentMode === "expense_report";
   const unitValue = formatUnitValue(parsePtBrNumber(totalValue), parsePtBrNumber(liters));
   const settling = !isEdit && isExternal && paymentMode === "paid_now" && canSettleNow;
@@ -219,6 +230,19 @@ export function FuelLogFormModal({
     void listFinancialAccounts(context).then((result) => { if (current) setAccounts(result); });
     return () => { current = false; };
   }, [accountAttempt, canReadFinancialAccounts, context, settling]);
+
+  // Os cartões e o vencimento da fatura dependem do dia do abastecimento.
+  useEffect(() => {
+    if (!onFleetCard || !fueledDay || Number.isNaN(Date.parse(fueledDay))) return;
+    let current = true;
+    void listFleetCardOptions(context, new Date(fueledAt).toISOString(), log?.fleetCardId ?? undefined).then(
+      (items) => { if (current) setCardOptions({ day: fueledDay, items }); },
+      () => { if (current) setCardOptions({ day: fueledDay, items: null }); },
+    );
+    return () => { current = false; };
+    // Só o dia muda a fatura: a hora não relê.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onFleetCard, fueledDay, context, log?.fleetCardId, cardAttempt]);
 
   function handleStationTypeChange(next: StationType) {
     setStationType(next);
@@ -257,6 +281,9 @@ export function FuelLogFormModal({
     if (!isEdit && !operatorId.trim()) {
       errors.push({ field: "operatorId", message: "Informe quem realizou o abastecimento." });
     }
+    if (onFleetCard && !fleetCardId && !oldCardPurchase) {
+      errors.push({ field: "fleetCardId", message: "Escolha o cartão da frota." });
+    }
     if (errors.length > 0) {
       setFieldErrors(Object.fromEntries(errors.map((error) => [error.field, error.message])) as Partial<Record<FuelLogField, string>>);
       focusField(errors[0].field);
@@ -291,6 +318,7 @@ export function FuelLogFormModal({
       ...(isExternal && needsDueDate && paymentDueDate && (!log || paymentDueDate !== loggedDue || paymentMode !== log.paymentMode)
         ? { paymentDueDate }
         : undefined),
+      ...(onFleetCard && fleetCardId && fleetCardId !== log?.fleetCardId ? { fleetCardId } : undefined),
     };
 
     inFlight.current = true;
@@ -311,6 +339,7 @@ export function FuelLogFormModal({
           ...(payload.notes && payload.notes !== log.notes ? { notes: payload.notes } : {}),
           ...(payload.paymentMode ? { paymentMode: payload.paymentMode } : {}),
           ...(payload.paymentDueDate ? { paymentDueDate: payload.paymentDueDate } : {}),
+          ...(payload.fleetCardId ? { fleetCardId: payload.fleetCardId } : {}),
         };
         const updated = Object.keys(patch).length ? await updateFuelLog(context, log.id, patch) : log;
         if (!mounted.current) return;
@@ -608,6 +637,17 @@ export function FuelLogFormModal({
                   helper="Em branco, vence no dia do abastecimento."
                 />
               ) : null}
+              {onFleetCard ? (
+                <FleetCardChoice
+                  items={cardChoice}
+                  value={fleetCardId}
+                  onChange={setFleetCardId}
+                  onRetry={() => { setCardOptions(null); setCardAttempt((attempt) => attempt + 1); }}
+                  error={fieldErrors.fleetCardId}
+                  required={!oldCardPurchase}
+                  invoiceDue={invoiceDue}
+                />
+              ) : null}
               {settling && !canReadFinancialAccounts ? <p style={mutedNoteStyle}>Seu perfil precisa de acesso às contas para registrar a baixa.</p> : null}
               {settling && canReadFinancialAccounts ? (
                 <>
@@ -675,6 +715,49 @@ export function FuelLogFormModal({
         </footer>
       </form>
     </Modal>
+  );
+}
+
+/** O cartão e, só para leitura, o vencimento da fatura em que a compra cai. */
+function FleetCardChoice({ items, value, onChange, onRetry, error, required, invoiceDue }: {
+  /** `undefined` enquanto consulta; `null` quando a consulta falhou. */
+  readonly items: readonly FleetCardOption[] | null | undefined;
+  readonly value: string;
+  readonly onChange: (id: string) => void;
+  readonly onRetry: () => void;
+  readonly error?: string;
+  readonly required: boolean;
+  readonly invoiceDue: string;
+}) {
+  if (items === undefined) return <p style={mutedNoteStyle} role="status">Consultando os cartões…</p>;
+  if (items === null) {
+    return (
+      <Alert title="Não foi possível consultar os cartões" tone="danger">
+        <Button type="button" variant="secondary" size="sm" onClick={onRetry}>Tentar novamente</Button>
+      </Alert>
+    );
+  }
+  if (items.length === 0) return <p style={mutedNoteStyle} role="status">Nenhum cartão da frota ativo. O cadastro fica no Financeiro, em Cartões da frota.</p>;
+  const id = FIELD_ID.fleetCardId;
+  return (
+    <>
+      <div>
+        <Select
+          id={id}
+          label={required ? "Cartão da frota *" : "Cartão da frota"}
+          value={value}
+          aria-required={required || undefined}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${id}-error` : undefined}
+          onChange={(event) => onChange(event.target.value)}
+        >
+          <option value="">Selecione o cartão…</option>
+          {items.map((card) => <option key={card.id} value={card.id}>{fleetCardName(card)}</option>)}
+        </Select>
+        {error ? <small className="form-error" id={`${id}-error`}>{error}</small> : null}
+      </div>
+      {value ? <Input id="fuel-field-invoice-due" label="Vencimento da fatura" value={invoiceDue ? formatInvoiceDay(invoiceDue) : "—"} readOnly helper="Calculado pelo fechamento do cartão." /> : null}
+    </>
   );
 }
 

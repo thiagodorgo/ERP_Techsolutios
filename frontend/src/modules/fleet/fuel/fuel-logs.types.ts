@@ -29,6 +29,7 @@ export type FuelLog = {
   readonly supplierName: string | null;
   readonly paymentMode?: FuelPaymentMode;
   readonly paymentDueDate?: string | null;
+  readonly fleetCardId?: string | null;
   readonly notes: string | null;
   readonly isActive: boolean;
   // Eficiência derivada entre abastecimentos consecutivos (R1.1). `null` no 1º lançamento (baseline).
@@ -102,6 +103,8 @@ export type FuelLogCreatePayload = {
   readonly stockItemId?: string;
   readonly paymentMode?: FuelPaymentMode;
   readonly paymentDueDate?: string;
+  // Com o cartão, o vencimento é o da fatura em que a compra cai: quem calcula é o servidor.
+  readonly fleetCardId?: string;
   readonly financialAccountId?: string;
   readonly paymentMethod?: BaixaPaymentMethod;
   // Ω4C PR-05 — "desconsiderar último KM": override TRANSIENTE (não persistido) que bypassa o guard
@@ -117,7 +120,7 @@ export type FuelLogCreatePayload = {
 
 export type FuelLogUpdatePayload = Partial<FuelLogCreatePayload>;
 
-export type FuelLogField = keyof FuelLogDraft | "operatorId";
+export type FuelLogField = keyof FuelLogDraft | "operatorId" | "fleetCardId";
 
 export type FuelLogFieldError = {
   readonly field: FuelLogField;

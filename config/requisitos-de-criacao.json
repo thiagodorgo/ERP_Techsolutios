@@ -66,6 +66,7 @@
     "cheque_number único por conta": "Número único por conta",
     "instance_key": "Instância do rastreador",
     "kind": "Tipo",
+    "card_label": "Apelido",
     "label": "Nome da conexão",
     "leader_user_id": "Líder",
     "model": "Modelo",
@@ -1243,7 +1244,7 @@
     "fleetCard": {
       "classe": "CADASTRO",
       "exige": [
-        "label",
+        "card_label",
         "operator_name",
         "closing_day",
         "due_day"

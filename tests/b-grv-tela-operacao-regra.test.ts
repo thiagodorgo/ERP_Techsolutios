@@ -41,6 +41,11 @@ const OPERACOES_771 = new Set<string>([
 
 // A base exigia as ações de #771 e do histórico de Repasse, sem vínculo de tela.
 const SEM_TELA_NA_BASE = new Set<string>([...OPERACOES_771, ...HISTORICO_REPASSE]);
+// B-FROTA-INTERLIGADA F3: rotas que não existiam na base. Não há "antes" para comparar: vale a regra de hoje, permissão e tela ligada.
+const NASCERAM_DEPOIS = new Set([
+  "GET /api/v1/fleet-cards", "POST /api/v1/fleet-cards", "PATCH /api/v1/fleet-cards/:fleetCardId",
+  "GET /api/v1/fleet-cards/invoices", "GET /api/v1/fleet-cards/invoices/titles",
+]);
 const LEITURA_ACERVO = ["legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"];
 
 async function carregarRotas(): Promise<{ readonly todas: readonly RotaComPortoes[]; readonly semCaminho: readonly string[] }> {
@@ -152,6 +157,7 @@ const mesmaPagina = (tela: ScreenAccessEntry, caminho: string) => {
 /** A regra ANTIGA com o melhor cabeçalho possível: algum caminho de página faria esta chamada passar? */
 function passavaAntes(rota: RotaComPortoes, ator: Ator): boolean {
   if (!temAsPermissoes(rota, ator)) return false;
+  if (NASCERAM_DEPOIS.has(rota.operacao)) return rota.telasDepois.some((tela) => ator.permissoes.has(tela.permission));
   if (rota.telasAntes.length === 0 || SEM_TELA_NA_BASE.has(rota.operacao)) return true;
   return rota.telasAntes.some((pagina) => {
     const cabecalho = pagina.path.replace(/:\w+/g, "x");
