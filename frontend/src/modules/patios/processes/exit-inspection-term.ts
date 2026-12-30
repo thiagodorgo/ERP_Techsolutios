@@ -1,19 +1,35 @@
 import { apiRequest } from "../../../services/api/client";
 import type { ExitDocumentsApiContext } from "./exit-documents.types";
 
-type Field = { readonly label: string; readonly value: string | number | null };
-type Photo = { readonly label: string; readonly attachmentId: string };
+type Field = {
+  readonly label: string;
+  readonly value: string | number | null;
+  readonly x?: number;
+  readonly y?: number;
+  readonly valueX?: number;
+};
+type Photo = {
+  readonly label: string;
+  readonly attachmentId: string | null;
+  readonly page?: number;
+  readonly x?: number;
+  readonly y?: number;
+  readonly width?: number;
+  readonly height?: number;
+};
 type Signature = { readonly label: string; readonly name: string | null; readonly status: string | null; readonly attachmentId: string | null };
 
 export type ExitInspectionTerm = {
   readonly documentId: string;
   readonly runId: string;
+  readonly legacyLayout: boolean;
   readonly title: string;
   readonly branchId: string | null;
   readonly logoAttachmentId: string | null;
   readonly company: readonly Field[];
   readonly vehicle: readonly Field[];
   readonly inspection: readonly Field[];
+  readonly observation: string | null;
   readonly photos: readonly Photo[];
   readonly signatures: readonly Signature[];
 };
@@ -23,8 +39,9 @@ function record(value: unknown): Record<string, unknown> {
 }
 const text = (value: unknown) => typeof value === "string" && value.trim() ? value : null;
 const list = (value: unknown) => Array.isArray(value) ? value.map(record) : [];
-const fields = (value: unknown): Field[] => list(value).flatMap(({ label, value: content }) =>
-  typeof label === "string" ? [{ label, value: typeof content === "number" ? content : text(content) }] : []);
+const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : undefined;
+const fields = (value: unknown): Field[] => list(value).flatMap(({ label, value: content, x, y, valueX }) =>
+  typeof label === "string" ? [{ label, value: typeof content === "number" ? content : text(content), x: number(x), y: number(y), valueX: number(valueX) }] : []);
 
 export function adaptExitInspectionTerm(response: unknown): ExitInspectionTerm | null {
   const document = record(record(record(response).data).document);
@@ -46,6 +63,7 @@ export function adaptExitInspectionTerm(response: unknown): ExitInspectionTerm |
   return {
     documentId,
     runId,
+    legacyLayout: print.pages === 2,
     title: text(print.title) ?? "Termo de vistoria de saída",
     branchId: text(header.branchId),
     logoAttachmentId: text(header.logoAttachmentId),
@@ -55,8 +73,11 @@ export function adaptExitInspectionTerm(response: unknown): ExitInspectionTerm |
       label: `Item ${index + 1}`,
       value: typeof value === "number" ? value : text(value),
     })),
-    photos: list(print.photos ?? saved.photos).slice(0, 9).flatMap(({ label, attachmentId }, index) =>
-      typeof attachmentId === "string" ? [{ label: text(label) ?? `Foto ${index + 1}`, attachmentId }] : []),
+    observation: text(record(print.inspection).observation),
+    photos: list(print.photos ?? saved.photos).slice(0, 11).map(({ label, attachmentId, page, x, y, width, height }, index) => ({
+      label: text(label) ?? `Foto ${index + 1}`, attachmentId: text(attachmentId),
+      page: number(page), x: number(x), y: number(y), width: number(width), height: number(height),
+    })),
     signatures: signatures.map(({ label, name, status, attachmentId }) => ({
       label: text(label) ?? "Assinatura", name: text(name), status: text(status), attachmentId: text(attachmentId),
     })),

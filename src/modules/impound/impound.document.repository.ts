@@ -363,10 +363,12 @@ export class InMemoryImpoundDocumentRepository implements ImpoundDocumentReposit
           import("./impound.document-exit-inspection-print.js"), import("../yard/yard.service.js"),
           import("../branches/branch.service.js"), import("./impound.service.js"),
         ]);
-        const process = await getMemoryImpoundRepositoryForTests().findProcessById(tenantId, processId);
+        const impound = getMemoryImpoundRepositoryForTests();
+        const process = await impound.findProcessById(tenantId, processId);
         if (!process || !source) throw new Error("Exit inspection source disappeared during issuance.");
         const print = await buildExitInspectionPrint(process, source, {
           yards: getMemoryYardRepositoryForTests(), branches: getMemoryBranchRepositoryForTests(), checklists,
+          readPlatform: async (tenantId, processId) => (await impound.getOperationalProfile(tenantId, processId))?.removalPlatformType,
           retainLogo: (tenantId, branchId, attachmentId) =>
             stageLogo(tenantId, branchId, attachmentId, EXIT_DOCUMENT_LOGO_RETENTION.EXIT_INSPECTION_TERM),
         });

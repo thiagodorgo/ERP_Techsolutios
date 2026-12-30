@@ -54,6 +54,11 @@ import type {
 } from "../types";
 import { buildChecklistContext, isChecklistRefusal } from "./ChecklistRunsPage";
 
+const EXIT_PHOTO_LABELS = [
+  "Frente", "Traseira", "Lateral esquerda", "Lateral direita", "Teto", "Painel",
+  "Compartimento do motor", "Identificação do chassi", "Hodômetro", "Interior", "Avarias",
+] as const;
+
 export function ChecklistRuntimePage() {
   const { checklistId, runId, processId } = useParams();
   const { session } = useAuth();
@@ -76,6 +81,7 @@ function ChecklistRuntimeContent() {
   const [exit, setExit] = useState<YardExitComparison | null>(null);
   const [observation, setObservation] = useState("");
   const [photoComponent, setPhotoComponent] = useState("");
+  const [photoPosition, setPhotoPosition] = useState("");
   const [acceptedExit, setAcceptedExit] = useState(false);
   const [refusalReason, setRefusalReason] = useState("");
   const [firstWitness, setFirstWitness] = useState("");
@@ -583,9 +589,15 @@ function ChecklistRuntimeContent() {
             <option value="">Selecione</option>
             {photoComponents.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
           </Select>
-          {photoComponent ? <ChecklistAttachmentUploader
-            key={photoComponent} context={context} runId={run.id} componentId={photoComponent}
-            allowedMimeTypes={["image/jpeg", "image/png", "image/webp"]}
+          <Select label="Posição da foto" value={photoPosition} onChange={(event) => setPhotoPosition(event.target.value)}>
+            <option value="">Selecione</option>
+            {EXIT_PHOTO_LABELS.map((label, index) => (
+              <option key={label} value={`PHOTO_${String(index + 1).padStart(2, "0")}`}>{label}</option>
+            ))}
+          </Select>
+          {photoComponent && photoPosition ? <ChecklistAttachmentUploader
+            key={`${photoComponent}:${photoPosition}`} context={context} runId={run.id} componentId={photoComponent}
+            metadata={{ position: photoPosition }} allowedMimeTypes={["image/jpeg", "image/png", "image/webp"]}
             onUploaded={(attachment) => setAttachments((current) => [...current, attachment])}
           /> : null}
         </section>

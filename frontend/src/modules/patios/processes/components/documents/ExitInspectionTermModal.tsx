@@ -71,7 +71,7 @@ function ExitInspectionTermPreview({ term, context }: { readonly term: ExitInspe
     <div className="page-stack">
       <style>{`
         @media print {
-          @page { size: A4; margin: 12mm; }
+          @page { size: A4; margin: 0; }
           body * { visibility: hidden; }
           body:has(.vistoria-saida-impresso) { overflow: visible !important; }
           .vistoria-saida-impresso, .vistoria-saida-impresso * { visibility: visible; }
@@ -80,8 +80,12 @@ function ExitInspectionTermPreview({ term, context }: { readonly term: ExitInspe
           .ui-modal__body:has(.vistoria-saida-impresso) { position: static; display: block; overflow: visible; max-height: none; }
           .vistoria-saida-impresso { position: absolute; inset: 0; width: 100%; }
           .vistoria-saida-impresso figure, .vistoria-saida-impresso__assinaturas { break-inside: avoid; }
+          .vistoria-saida-impresso--a4 { position: static; padding: 0; display: block; }
+          .vistoria-saida-impresso__pagina { display: block; width: 210mm; height: 297mm; break-inside: avoid; }
+          .vistoria-saida-impresso__pagina + .vistoria-saida-impresso__pagina { break-before: page; }
         }
       `}</style>
+      {term.legacyLayout ? <LegacyExitInspectionSheets term={term} logoUrl={logo ? logos[logo.id] : null} sources={sources} /> : (
       <article className="vistoria-saida-impresso" aria-label={term.title}>
         <header>
           {logo && logos[logo.id] ? <img className="vistoria-saida-impresso__logo" src={logos[logo.id] ?? ""} alt="Marca da organização" /> : null}
@@ -96,8 +100,8 @@ function ExitInspectionTermPreview({ term, context }: { readonly term: ExitInspe
         </section>
         <section>
           <h3>Fotos</h3>
-          <div className="vistoria-saida-impresso__fotos">{term.photos.map(({ label, attachmentId }) => (
-            <figure key={attachmentId}>{image(attachmentId, label)}<figcaption>{label}</figcaption></figure>
+          <div className="vistoria-saida-impresso__fotos">{term.photos.map(({ label, attachmentId }, index) => (
+            <figure key={attachmentId ?? index}>{image(attachmentId, label)}<figcaption>{label}</figcaption></figure>
           ))}</div>
         </section>
         <section className="vistoria-saida-impresso__assinaturas" aria-label="Assinaturas">
@@ -108,6 +112,7 @@ function ExitInspectionTermPreview({ term, context }: { readonly term: ExitInspe
           ))}
         </section>
       </article>
+      )}
       <div className="pat-ab-detail-actions vistoria-saida-impresso__acoes"><Button type="button" disabled={loading === true} onClick={() => window.print()}>Imprimir</Button></div>
     </div>
   );
@@ -115,4 +120,79 @@ function ExitInspectionTermPreview({ term, context }: { readonly term: ExitInspe
 
 function TermFields({ fields }: { readonly fields: ExitInspectionTerm["company"] }) {
   return <dl>{fields.map(({ label, value }, index) => <div key={`${index}:${label}`}><dt>{label}</dt><dd>{value ?? "—"}</dd></div>)}</dl>;
+}
+
+
+function LegacyExitInspectionSheets({ term, logoUrl, sources }: {
+  readonly term: ExitInspectionTerm;
+  readonly logoUrl?: string | null;
+  readonly sources: Readonly<Record<string, string | null | undefined>>;
+}) {
+  const date = term.vehicle.find(({ label }) => label === "Data")?.value;
+  const time = term.vehicle.find(({ label }) => label === "Hora")?.value;
+
+  return (
+    <article className="vistoria-saida-impresso vistoria-saida-impresso--a4" aria-label={term.title}>
+      {[1, 2].map((page) => (
+        <svg key={page} className="vistoria-saida-impresso__pagina" viewBox="0 0 595 842" role="img"
+          aria-label={`${term.title}, página ${page} de 2`} fontFamily="Helvetica, Arial, sans-serif" fontSize={8}>
+          <rect width={595} height={842} fill="white" />
+          {logoUrl ? <image href={logoUrl} x={20} y={15} width={70} height={70} /> : null}
+          <text x={530} y={30}>{`Página 0${page}/02`}</text>
+          {term.company.map(({ label, value, x, y }) => (
+            <text key={label} x={x} y={y} fontWeight={label === "Empresa" ? 700 : undefined}>
+              {label === "CNPJ" && value ? `CNPJ: ${value}` : value}
+            </text>
+          ))}
+          <text x={150} y={110} fontSize={16} fontWeight={700}>{term.title}</text>
+          <text x={30} y={135} fontSize={10} fontWeight={700}>Dados do Veículo</text>
+          <PositionedTermFields fields={term.vehicle} />
+          <line x1={20} x2={580} y1={210} y2={210} stroke="currentColor" strokeWidth={0.5} />
+          {page === 1 ? (
+            <>
+              <text x={30} y={225} fontSize={10} fontWeight={700}>Dados do Vistoria</text>
+              <text x={30} y={240}>Legenda S = Sim  |  N = Não  |  A = Avariado</text>
+              <PositionedTermFields fields={term.inspection} />
+              <line x1={20} x2={580} y1={395} y2={395} stroke="currentColor" strokeWidth={0.5} />
+              <rect x={30} y={650} width={540} height={70} rx={7} fill="none" stroke="currentColor" strokeWidth={0.5} />
+              <text x={40} y={665}>Observação:</text>
+              {term.observation ? <foreignObject x={40} y={671} width={520} height={42}><div className="vistoria-saida-impresso__observacao">{term.observation}</div></foreignObject> : null}
+            </>
+          ) : null}
+          {term.photos.filter((photo) => photo.page === page).map(({ label, attachmentId, x, y, width, height }, index) => {
+            const src = attachmentId ? sources[attachmentId] : null;
+            return src ? <image key={index} href={src} x={x} y={y} width={width} height={height} /> : (
+              <g key={index}>
+                <rect x={x} y={y} width={width} height={height} fill="none" stroke="currentColor" strokeWidth={0.5} />
+                <text x={(x ?? 0) + 6} y={(y ?? 0) + 14}>{label} · Sem imagem</text>
+              </g>
+            );
+          })}
+          {page === 2 ? term.signatures.map(({ label, attachmentId, status }, index) => {
+            const x = index ? 320 : 30;
+            const src = attachmentId ? sources[attachmentId] : null;
+            return (
+              <g key={label}>
+                <rect x={x} y={700} width={250} height={90} rx={7} fill="none" stroke="currentColor" strokeWidth={0.5} />
+                <text x={x + 10} y={715}>{label}:</text>
+                {index ? <text x={330} y={730}>RG:________________　 Data: {date}　 Hora: {time}</text> : null}
+                {src ? <image href={src} x={x + (index ? 20 : 15)} y={740} width={200} height={35} /> : null}
+                {status === "refused" ? <text x={x + 15} y={755}>Recusou assinar</text> : null}
+                <line x1={x + 15} x2={x + 215} y1={775} y2={775} stroke="currentColor" strokeWidth={0.5} />
+              </g>
+            );
+          }) : null}
+        </svg>
+      ))}
+    </article>
+  );
+}
+
+function PositionedTermFields({ fields }: { readonly fields: ExitInspectionTerm["vehicle"] }) {
+  return fields.map(({ label, value, x, y, valueX }) => (
+    <g key={label}>
+      <text x={x} y={y}>{label}:</text>
+      <text x={valueX} y={y} fontWeight={700}>{value}</text>
+    </g>
+  ));
 }
