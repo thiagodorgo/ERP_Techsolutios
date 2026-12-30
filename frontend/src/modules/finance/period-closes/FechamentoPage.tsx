@@ -3,12 +3,9 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { Modal } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { usePermissions } from "../../../providers/PermissionProvider";
-import { useScreenAppearance } from "../../appearance";
 import type { CashFlowPoint } from "../dashboard/financial-summary.types";
 import { useFinancialSummary } from "../dashboard/useFinancialSummary";
-import { FechamentoViewA } from "./components/FechamentoViewA";
 import { FechamentoViewB } from "./components/FechamentoViewB";
-import { FechamentoViewC } from "./components/FechamentoViewC";
 import type { FechamentoViewModel, PeriodFilter } from "./components/fechamento.shared";
 import { PeriodCloseConfirm } from "./components/PeriodCloseConfirm";
 import { periodActionsFor, type PermissionSet } from "./period-actions";
@@ -39,7 +36,6 @@ function FechamentoViewBLive({ model, enabled }: { readonly model: FechamentoVie
 
 export function FechamentoPage() {
   const { can } = usePermissions();
-  const { appearance } = useScreenAppearance("fechamento");
   const perms: PermissionSet = useMemo(() => ({ has: (permission: string) => can(permission) }), [can]);
   const canRead = can("financial_period:read");
   const periods = usePeriods({ enabled: canRead });
@@ -50,9 +46,9 @@ export function FechamentoPage() {
   const monthToClose = previousRow && previousRow.status !== "closed" ? previous : currentKey;
   const wanted = useMemo(() => {
     const keys = new Set<string>([monthToClose]);
-    if (appearance === "B") for (const row of rows.filter((item) => item.status === "closed" || item.status === "reopened").slice(0, 12)) keys.add(row.period);
+    for (const row of rows.filter((item) => item.status === "closed" || item.status === "reopened").slice(0, 12)) keys.add(row.period);
     return [...keys];
-  }, [appearance, monthToClose, rows]);
+  }, [monthToClose, rows]);
   const details = usePeriodDetails(wanted, { enabled: canRead });
 
   const [filter, setFilter] = useState<PeriodFilter>("all");
@@ -131,7 +127,7 @@ export function FechamentoPage() {
   const confirmDetail = confirm ? (details.details[confirm.period]?.detail ?? null) : null;
   return (
     <>
-      {appearance === "B" ? <FechamentoViewBLive model={model} enabled={canRead} /> : appearance === "C" ? <FechamentoViewC {...model} /> : <FechamentoViewA {...model} />}
+      <FechamentoViewBLive model={model} enabled={canRead} />
       {confirm ? (
         <Modal title={confirm.action === "close" ? `Fechar ${periodName(confirm.period).toLocaleLowerCase("pt-BR")}` : `Reabrir ${periodName(confirm.period).toLocaleLowerCase("pt-BR")}`} open onClose={() => setConfirm(null)}>
           {confirmDetail ? (

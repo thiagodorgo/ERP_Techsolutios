@@ -1,11 +1,9 @@
 import { useEffect, useState } from "react";
 
-import { PERIOD_STATUS_LABELS, PERIOD_STATUS_TONES } from "../period-actions";
 import type { PeriodRow } from "../period-closes.types";
-import { periodMonthName, periodName } from "../period-keys";
-import { closeTimeText } from "../period-rows";
-import { BlockSkeleton, FechamentoBlocking, FechamentoHeader, FechamentoStates, FilterBlocks, FilterChip, focusedMonth, isBlocking, PeriodsListState, PeriodsTable, rowMatches, type FechamentoViewModel } from "./fechamento.shared";
-import { MonthToCloseCard } from "./FechamentoViewB";
+import { periodName } from "../period-keys";
+import { FechamentoBlocking, FechamentoHeader, FechamentoStates, FilterBlocks, FilterChip, focusedMonth, isBlocking, PeriodsListState, PeriodsTable, rowMatches, type FechamentoViewModel } from "./fechamento.shared";
+import { MonthToCloseCard, PeriodYearMonths } from "./FechamentoViewB";
 
 // B-SAN3-24 (24b) — APARÊNCIA C "O ano e o checklist" (referência aprovada
 // `screen-refs/fechamento-periodo-3opcoes.reference.html`, opção C). Mesma camada de dados e mesmas ações da A. O ano
@@ -35,7 +33,6 @@ export function FechamentoViewC(model: FechamentoViewModel) {
     );
   }
   const year = model.list.currentKey.slice(0, 4);
-  const months = Array.from({ length: 12 }, (_, index) => `${year}-${String(index + 1).padStart(2, "0")}`);
   const target = selected ?? model.monthToClose;
   const rows = model.list.rows.filter((row) => rowMatches(row, model.filter, model.list.currentKey));
   const groups = new Map<string, PeriodRow[]>();
@@ -60,51 +57,7 @@ export function FechamentoViewC(model: FechamentoViewModel) {
           <div style={{ margin: "12px 0" }}>
             <FilterBlocks model={model} />
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8 }} aria-busy={model.list.loading ? true : undefined}>
-            {months.map((period) => {
-              if (model.list.loading) return <BlockSkeleton key={period} height={56} />;
-              const row = model.list.rows.find((item) => item.period === period);
-              const future = period > model.list.currentKey;
-              // J-547 C3-12 — mês que não é linha: neutro ("sem fechamento"), nunca "aberto" sem contar no bloco.
-              const neutral = future || !row;
-              const status = row?.status ?? "open";
-              const tone = PERIOD_STATUS_TONES[status];
-              const label = future ? "ainda não começou" : !row ? "sem fechamento" : period === model.list.currentKey && status === "open" ? "em andamento" : PERIOD_STATUS_LABELS[status].toLocaleLowerCase("pt-BR");
-              const time = neutral || !row ? null : closeTimeText(row, model.list.currentKey);
-              return (
-                <button
-                  key={period}
-                  type="button"
-                  disabled={future}
-                  aria-pressed={target === period}
-                  aria-label={`${periodName(period)}: ${label}${future ? "" : " — abrir o checklist"}`}
-                  onClick={() => choose(period)}
-                  style={{
-                    textAlign: "left",
-                    font: "inherit",
-                    minHeight: 56,
-                    padding: "8px 10px",
-                    borderRadius: 10,
-                    borderTop: `1px solid ${target === period ? "var(--tela-info)" : "var(--tela-fio)"}`,
-                    borderRight: `1px solid ${target === period ? "var(--tela-info)" : "var(--tela-fio)"}`,
-                    borderBottom: `1px solid ${target === period ? "var(--tela-info)" : "var(--tela-fio)"}`,
-                    borderLeft: `3px solid ${neutral ? "var(--tela-fio)" : tone.fg}`,
-                    background: neutral ? "var(--surface-panel-muted)" : "var(--surface-panel)",
-                    color: neutral ? "var(--tela-texto-3)" : "var(--text-strong)",
-                    cursor: future ? "default" : "pointer",
-                  }}
-                >
-                  <b style={{ fontSize: 12.5, display: "block" }}>{periodMonthName(period)}</b>
-                  <small style={{ fontSize: 11, color: neutral ? "var(--tela-texto-3)" : tone.fg, display: "block" }}>{label}</small>
-                  {time && time.text !== "em andamento" && time.text !== "—" ? (
-                    <small style={{ fontSize: 10.5, color: time.tone === "late" ? "var(--tela-perigo)" : time.tone === "slow" ? "var(--tela-aviso)" : "var(--tela-texto-3)", display: "block" }}>
-                      {time.tone === "done" || time.tone === "slow" ? `em ${time.text}` : time.text}
-                    </small>
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
+          <PeriodYearMonths model={model} target={target} onChoose={choose} />
         </article>
         <article style={card}>
           <b style={{ fontSize: 14, display: "block", marginBottom: 12 }}>{model.list.loading ? "Checklist" : `Checklist de ${periodName(target).toLocaleLowerCase("pt-BR")}`}</b>

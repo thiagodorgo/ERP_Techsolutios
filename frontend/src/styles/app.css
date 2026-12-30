@@ -10769,3 +10769,9 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .cheques-agenda__prazos { display: grid; gap: var(--space-8); }
 .cheques-agenda__dias { grid-template-columns: repeat(auto-fit, minmax(70px, 1fr)); }
 .cheques-agenda__prazos { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); margin-top: var(--space-12); }
+
+.period-year-months {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(95px, 1fr));
+  gap: 8px;
+}

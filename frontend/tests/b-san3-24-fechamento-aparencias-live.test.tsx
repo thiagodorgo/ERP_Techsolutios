@@ -171,46 +171,54 @@ async function press(el: MiniDomElement | undefined) {
   await settle();
 }
 
-const OPTIONS = [
-  ["A", "A · Lista de competências"],
-  ["B", "B · Visão analítica"],
-  ["C", "C · O ano e o checklist"],
-] as const;
-
-test("B6 escolher A, B e C no menu real ⇒ a raiz vale a letra escolhida, com as mesmas competências e as mesmas ações", async () => {
+test("B6 o desenho único conserva as competências e ações fora do seletor", async () => {
   const { container, unmount } = await mount();
   try {
-    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "A", "sem nada guardado abre na A");
-    const seen: Record<string, { rows: string[]; actions: string[] }> = {};
-    for (const [letter, label] of OPTIONS) {
-      await press(menuItem(container, label));
-      assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), letter, `escolhi ${label}`);
-      await press(row(container, "2026-07"));
-      seen[letter] = { rows: rowKeys(container), actions: detailActions(container) };
-      await press(row(container, "2026-07"));
-    }
-    assert.ok(seen.A.rows.includes("2026-07"));
-    assert.deepEqual(seen.B, seen.A, "B mostra as mesmas competências e ações da A");
-    assert.deepEqual(seen.C, seen.A, "C mostra as mesmas competências e ações da A");
-    assert.deepEqual(seen.A.actions, ["Fechar julho/2026"]);
+    assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), "B");
+    assert.equal(menuItem(container, "Visão analítica"), undefined);
+    assert.ok(rowKeys(container).includes("2026-07"));
+    await press(row(container, "2026-07"));
+    assert.deepEqual(detailActions(container), ["Fechar julho/2026"]);
+    await press(row(container, "2026-07"));
+    assert.deepEqual(detailActions(container), []);
   } finally {
     await unmount();
   }
 });
 
-test("B6 em cada aparência, fechar julho abre a mesma confirmação de 2 passos, com a trava", async () => {
+test("B6 fechar julho conserva a confirmação e seu primeiro passo não grava", async () => {
   const { container, unmount } = await mount();
   try {
-    for (const [letter, label] of OPTIONS) {
-      await press(menuItem(container, label));
-      assert.equal(pageRoot(container)?.getAttribute("data-aparencia"), letter);
-      await press(row(container, "2026-07"));
-      await press(button(container, "Fechar julho/2026"));
-      assert.match(text(dialog(container)!), /Depois de fechado, nada mais é lançado em 07\/2026/, letter);
-      assert.equal(calls.filter((c) => c.method === "POST").length, 0, `${letter}: o 1º clique não fecha`);
-      await press(button(container, "Voltar"));
-      await press(row(container, "2026-07"));
-    }
+    await press(row(container, "2026-07"));
+    await press(button(container, "Fechar julho/2026"));
+    assert.match(text(dialog(container)!), /Depois de fechado, nada mais é lançado em 07\/2026/);
+    assert.equal(calls.filter((call) => call.method === "POST").length, 0);
+    await press(button(container, "Voltar"));
+    assert.equal(dialog(container), undefined);
+  } finally {
+    await unmount();
+  }
+});
+
+test("CA-14 D3 Fechamento: mês sem fechamento abre suas pendências no cartão Mês a fechar", async (context) => {
+  const RealDate = Date;
+  const now = RealDate.UTC(2026, 11, 15, 12);
+  globalThis.Date = new Proxy(RealDate, {
+    construct: (target, args) => Reflect.construct(target, args.length ? args : [now]),
+  });
+  context.after(() => { globalThis.Date = RealDate; });
+  const { container, unmount } = await mount({ july: { status: "closed", disputes: 0 } });
+  try {
+    const legacyOption = menuItem(container, "B · Visão analítica");
+    if (legacyOption) await press(legacyOption);
+    assert.match(text(container), /Tempo típico: 2 dias/);
+    const january = elements(container, (el) => (el.getAttribute("aria-label") ?? "").startsWith("Janeiro/2026: sem fechamento"))[0];
+    assert.ok(january);
+    await press(january);
+    assert.equal(january.getAttribute("aria-pressed"), "true");
+    assert.ok(calls.some(({ url, method }) => method === "GET" && url === "/financial-periods/2026-01"));
+    assert.match(text(container), /Janeiro\/2026 · contestações/);
+    assert.equal(calls.some(({ method }) => method !== "GET"), false);
   } finally {
     await unmount();
   }

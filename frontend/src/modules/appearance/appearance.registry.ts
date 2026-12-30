@@ -24,17 +24,6 @@ export type AppearanceScreen = {
 };
 
 export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
-  // B-SAN3-24 (24b) — Fechamento do mês (referência `screen-refs/fechamento-periodo-3opcoes.reference.html`, aprovada com as
-  // 3 opções em 11/11).
-  {
-    key: "fechamento",
-    label: "Fechamento do mês",
-    options: [
-      { value: "A", label: "Lista de competências" },
-      { value: "B", label: "Visão analítica" },
-      { value: "C", label: "O ano e o checklist" },
-    ],
-  },
   // B-ASS-10b (T5) — Cloud Billing, no console da plataforma (referência `screen-refs/platform-cloud-billing-3opcoes.reference.html`,
   // "aprovo as telas de custos", 14/11, `D-DONO-1411-T5-TRES-OPCOES`); padrão A, sem entrada em SCREEN_DEFAULT_APPEARANCE.
   {
@@ -92,6 +81,7 @@ export const READY_SCREENS: Readonly<Record<string, Appearance>> = Object.freeze
   "ordens-de-servico": "B",
   "dashboard": "B",
   "os-vistorias": "A",
+  "fechamento": "B",
   "documentos-fiscais": "B",
   "cheques": "B",
   "financeiro": "A",

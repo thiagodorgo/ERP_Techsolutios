@@ -1,9 +1,11 @@
 import { AlertTriangle, CheckCircle2, ClipboardList, Lock } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { ColumnBars, type ColumnBarsItem } from "../../../../components/charts";
 import { periodMonthName, periodName } from "../period-keys";
-import { daysOpen, daysToClose, endedAndNotClosed, SLOW_CLOSE_DAYS } from "../period-rows";
+import { PERIOD_STATUS_LABELS, PERIOD_STATUS_TONES } from "../period-actions";
+import { SingleDesignNotice } from "../../../appearance";
+import { closedDays, closeTimeText, daysOpen, daysToClose, endedAndNotClosed, medianDays, SLOW_CLOSE_DAYS } from "../period-rows";
 import { BlockSkeleton, FechamentoBlocking, FechamentoHeader, FechamentoStates, FilterBlocks, focusedMonth, formatBRL, isBlocking, type FechamentoViewModel } from "./fechamento.shared";
 import { PeriodListPanel } from "./FechamentoViewA";
 
@@ -205,7 +207,68 @@ export function closeDaysColumns(model: Pick<FechamentoViewModel, "list">, today
   return items.sort((a, b) => a.period.localeCompare(b.period)).slice(-12).map((entry) => entry.item);
 }
 
+export function PeriodYearMonths({
+  model,
+  target,
+  onChoose,
+}: {
+  readonly model: FechamentoViewModel;
+  readonly target: string;
+  readonly onChoose: (period: string) => void;
+}) {
+  const year = model.list.currentKey.slice(0, 4);
+  const months = Array.from({ length: 12 }, (_, index) => `${year}-${String(index + 1).padStart(2, "0")}`);
+  return (
+    <div className="period-year-months" aria-busy={model.list.loading ? true : undefined}>
+      {months.map((period) => {
+        if (model.list.loading) return <BlockSkeleton key={period} height={56} />;
+        const row = model.list.rows.find((item) => item.period === period);
+        const future = period > model.list.currentKey;
+        // J-547 C3-12 — mês que não é linha: neutro ("sem fechamento"), nunca "aberto" sem contar no bloco.
+        const neutral = future || !row;
+        const status = row?.status ?? "open";
+        const tone = PERIOD_STATUS_TONES[status];
+        const label = future ? "ainda não começou" : !row ? "sem fechamento" : period === model.list.currentKey && status === "open" ? "em andamento" : PERIOD_STATUS_LABELS[status].toLocaleLowerCase("pt-BR");
+        const time = neutral || !row ? null : closeTimeText(row, model.list.currentKey);
+        return (
+          <button
+            key={period}
+            type="button"
+            disabled={future}
+            aria-pressed={target === period}
+            aria-label={`${periodName(period)}: ${label}${future ? "" : " — abrir o checklist"}`}
+            onClick={() => onChoose(period)}
+            style={{
+              textAlign: "left",
+              font: "inherit",
+              minHeight: 56,
+              padding: "8px 10px",
+              borderRadius: 10,
+              borderTop: `1px solid ${target === period ? "var(--tela-info)" : "var(--tela-fio)"}`,
+              borderRight: `1px solid ${target === period ? "var(--tela-info)" : "var(--tela-fio)"}`,
+              borderBottom: `1px solid ${target === period ? "var(--tela-info)" : "var(--tela-fio)"}`,
+              borderLeft: `3px solid ${neutral ? "var(--tela-fio)" : tone.fg}`,
+              background: neutral ? "var(--surface-panel-muted)" : "var(--surface-panel)",
+              color: neutral ? "var(--tela-texto-3)" : "var(--text-strong)",
+              cursor: future ? "default" : "pointer",
+            }}
+          >
+            <b style={{ fontSize: 12.5, display: "block" }}>{periodMonthName(period)}</b>
+            <small style={{ fontSize: 11, color: neutral ? "var(--tela-texto-3)" : tone.fg, display: "block" }}>{label}</small>
+            {time && time.text !== "em andamento" && time.text !== "—" ? (
+              <small style={{ fontSize: 10.5, color: time.tone === "late" ? "var(--tela-perigo)" : time.tone === "slow" ? "var(--tela-aviso)" : "var(--tela-texto-3)", display: "block" }}>
+                {time.tone === "done" || time.tone === "slow" ? `em ${time.text}` : time.text}
+              </small>
+            ) : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export function FechamentoViewB(model: FechamentoViewModel) {
+  const [selectedMonth, setSelectedMonth] = useState<string | null>(null);
   if (isBlocking(model)) {
     return (
       <div data-aparencia="B" style={{ color: "var(--text-strong)" }}>
@@ -215,6 +278,12 @@ export function FechamentoViewB(model: FechamentoViewModel) {
     );
   }
   const loading = model.list.loading;
+  const month = selectedMonth ?? model.monthToClose;
+  const typical = medianDays(closedDays(model.list.rows));
+  const selectMonth = (period: string) => {
+    setSelectedMonth(period);
+    model.onOpen(period);
+  };
   const focus = focusedMonth(model.filter);
   const open = (period: string) => (focus === period ? model.onFilter("all") : model.onFocusMonth(period));
   const results = loading ? [] : resultColumns(model);
@@ -225,6 +294,7 @@ export function FechamentoViewB(model: FechamentoViewModel) {
   return (
     <div data-aparencia="B" style={{ color: "var(--text-strong)" }}>
       <FechamentoHeader />
+      <SingleDesignNotice screenKey="fechamento" />
       <FechamentoStates model={model} />
       <div style={{ ...card, padding: "12px 16px", marginBottom: 16 }}>
         <FilterBlocks model={model} />
@@ -249,6 +319,11 @@ export function FechamentoViewB(model: FechamentoViewModel) {
           </p>
         </Card>
         <Card title="Dias para fechar depois do fim do mês" hint={`meta sugerida: até ${SLOW_CLOSE_DAYS}`}>
+          {!loading ? (
+            <p className="pat-cell-muted">
+              Tempo típico: {typical === null ? "nenhum mês fechado ainda" : <b>{typical.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} {typical === 1 ? "dia" : "dias"}</b>}
+            </p>
+          ) : null}
           {loading ? (
             <BlockSkeleton height={132} />
           ) : closeDays.length === 0 ? (
@@ -262,8 +337,11 @@ export function FechamentoViewB(model: FechamentoViewModel) {
         </Card>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: 16, marginBottom: 16 }}>
-        <Card title="Mês a fechar" hint="pendências ao vivo">
-          <MonthToCloseCard model={model} period={model.monthToClose} />
+        <Card title={`${model.list.currentKey.slice(0, 4)} mês a mês`}>
+          <PeriodYearMonths model={model} target={month} onChoose={selectMonth} />
+        </Card>
+        <Card title="Mês a fechar" hint={periodName(month)}>
+          <MonthToCloseCard model={model} period={month} />
         </Card>
         <Card title="Exceções" hint="reabertos e fechados mesmo assim">
           {loading ? (
