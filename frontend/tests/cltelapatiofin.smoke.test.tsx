@@ -578,3 +578,22 @@ test("remunerações: a política e o próprio extrato com a permissão de antes
   ok(proprio.state("forbidden") >= 1);
   await proprio.fechar();
 });
+
+test("D-BUSCA-PADRAO: Perfis abre o detalhe pela busca lateral", async () => {
+  const { act } = await import("react");
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const tela = await montar({ tela: "perfis" });
+  try {
+    assert.equal(tela.all((el) => el.localName === "input" && (el.getAttribute("type") === "search" || el.getAttribute("placeholder")?.startsWith("Buscar") === true)).length, 0);
+    const found = await findPaletteItems("contrato gama");
+    assert.deepEqual(found.map((result) => result.id), ["p3"]);
+    await act(() => found[0]!.open());
+    await tela.esperar();
+    assert.deepEqual(tela.rowKeys(), ["p3"]);
+    assert.equal(tela.row("p3")?.getAttribute("aria-expanded"), "true");
+    await tela.clicar(tela.all((el) => el.getAttribute("aria-label") === "Limpar filtro")[0]!);
+    assert.equal(tela.rowKeys().length, 3);
+  } finally {
+    await tela.fechar();
+  }
+});
