@@ -547,7 +547,7 @@ export function FuelLogFormModal({
                 aria-describedby={fieldErrors.supplierId ? `${FIELD_ID.supplierId}-error` : undefined}
                 onChange={(event) => setSupplierId(event.target.value)}
               >
-                <option value="">Selecione o fornecedor…</option>
+                <option value="">Selecione…</option>
                 {supplierOptions.map((option) => (
                   <option key={option.id} value={option.id}>
                     {option.name}

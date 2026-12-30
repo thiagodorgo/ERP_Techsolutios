@@ -149,7 +149,7 @@ export function PurchaseDraftModal({ context, permissions, kind, current, onClos
             <Input id={`purchase-draft-description-${index}`} label="Descrição *" required maxLength={300} value={item.description} onChange={(event) => setItem(index, { description: event.target.value })} />
             <Input id={`purchase-draft-part-${index}`} label="Código" maxLength={80} value={item.partNumber} onChange={(event) => setItem(index, { partNumber: event.target.value })} />
             {inventoryAllowed ? <Select id={`purchase-draft-stock-${index}`} label="Item do estoque" value={item.inventoryItemId} onChange={(event) => setItem(index, { inventoryItemId: event.target.value })}>
-              <option value="">Sem vínculo com o estoque</option>
+              <option value="">Sem vínculo</option>
               {withSelected(inventory, item.inventoryItemId, "Item vinculado").map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
             </Select> : null}
             <Input id={`purchase-draft-quantity-${index}`} label="Quantidade *" required inputMode="decimal" value={item.quantity} onChange={(event) => setItem(index, { quantity: event.target.value })} />
