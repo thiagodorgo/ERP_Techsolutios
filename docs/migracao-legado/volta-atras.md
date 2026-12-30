@@ -71,9 +71,12 @@ com `clientActionId`, `reasonCode` e `reasonNote` por ato.
    **Paridade:** o portão financeiro exige ao menos uma linha, e ela só é relida se o código disser onde está o valor:
    `<tabela>.<coluna>` para a coluna inteira ou `<tabela>.<coluna>.<chave>` para uma linha. As colunas aceitas são as de
    dinheiro de `m10_pagamentos` e `m10_estornos`, `conta_corrente.cc_saldo` e `plataforma_valores.pv_valor`.
-   **Sem releitura:** paridade com outro código (inclusive a dos relatórios `m13-07`, que não guarda período nem recorte),
-   extrato M03 por grupo, mídia, geografia e linhas de teste. Nesses casos a volta continua pendente e a resposta traz
-   `legacy_rollback_remeasure_unavailable:<dimensão>`. O ensaio da volta mostra isso antes de abrir.
+   **O portão não abre** (`ROLLBACK_UNREADABLE`) com o que a volta não relê: paridade com outro código (inclusive a dos
+   relatórios `m13-07`, que não guarda período nem recorte), dinheiro sem linhas de `m10_pagamentos` ou `m10_estornos` no
+   acervo e nota sem linhas de `m10_notas_fiscais` ou `documentos_fiscais`. O portão e a volta consultam a mesma lista
+   (`rollback-readability.ts`), e a conferência financeira traz uma linha `return` com o motivo e o formato aceito.
+   **Abre, mas a volta fica pendente:** mídia, geografia, extrato M03 por grupo e linhas de teste, porque o retrato é
+   obrigado a trazê-los. A conferência avisa, e a volta responde `legacy_rollback_remeasure_unavailable:<dimensão>`.
 
 ### Fontes usadas pelo ERP
 

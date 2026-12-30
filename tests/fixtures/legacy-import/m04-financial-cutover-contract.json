@@ -7,7 +7,7 @@
   "approvedHead": "6938f372eabe912d9230fc775e4ef9f81ee6984c",
   "reconciliationWitness": {
     "batchId": "8f8f8f8f-1111-4111-8111-111111111111",
-    "integritySha256": "69d1819ac4159622e4218beaf1ba477e8cde1de5e4f7f2e3f12556755d310127",
+    "integritySha256": "38a0ec2054e5a386e5d722cb9abac89ead16a911e98936d69136d8783caf30ed",
     "generatedAtMs": 2000,
     "executorId": "executor-opaque",
     "financeDesigneeId": "designee-opaque",
@@ -17,7 +17,7 @@
     "generateOutcome": "committed"
   },
   "approvedInventory": {
-    "sourceTables": ["legacy_fin_contas"],
+    "sourceTables": ["m10_pagamentos"],
     "acceptances": [
       {"module": "M03", "capabilityId": "m03-lote"},
       {"module": "M04", "capabilityId": "m04-lote"},
@@ -31,7 +31,7 @@
     "routes": ["POST /legacy-import/settle"],
     "prints": ["rel-financeiro"],
     "screens": [{"category": "financeiro", "screen": "FinanceiroPage", "action": "view"}],
-    "parityReports": ["rel-1"],
+    "parityReports": ["m10_pagamentos.pag_pago"],
     "fiscalDocuments": [],
     "mediaReferences": [],
     "openCharges": [],
@@ -41,7 +41,7 @@
     "batchId": "8f8f8f8f-1111-4111-8111-111111111111",
     "tables": [
       {
-        "sourceTable": "legacy_fin_contas",
+        "sourceTable": "m10_pagamentos",
         "sourceKeys": ["orig-1", "orig-2"],
         "preservedKeys": ["orig-1"],
         "heldKeys": [],
@@ -73,12 +73,12 @@
     ],
     "fiscal": [],
     "media": [],
-    "parity": [{"reportCode": "rel-1", "sourceCents": "1000", "targetCents": "1000"}]
+    "parity": [{"reportCode": "m10_pagamentos.pag_pago", "sourceCents": "1000", "targetCents": "1000"}]
   },
   "destinations": {
     "tables": [
       {
-        "sourceTable": "legacy_fin_contas",
+        "sourceTable": "m10_pagamentos",
         "sourceKeys": ["orig-1", "orig-2"],
         "workKeys": ["orig-1"],
         "historyKeys": [],
@@ -88,7 +88,7 @@
     ],
     "archive": [
       {
-        "sourceTable": "legacy_fin_contas",
+        "sourceTable": "m10_pagamentos",
         "sourceKey": "orig-1",
         "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
         "verified": true
@@ -298,7 +298,7 @@
   "areaSignoffs": [],
   "parityCompositions": [
     {
-      "reportCode": "rel-1",
+      "reportCode": "m10_pagamentos.pag_pago",
       "contributions": [
         {
           "field": "paid",

@@ -71,9 +71,9 @@ export function deriveMoneyProof(evidence: FinancialCutoverEvidence): void {
     .map((row) => ({ settlementKey: row.settlementKey, patio: "p1", gestor: "g1", titleCount: 1, entryCount: 1, payoutSetCount: 1 }));
   const paid = evidence.moneyGroups.filter((group) => group.field === "paid");
   const total = (side: "sourceCents" | "targetCents") => String(paid.reduce((sum, group) => sum + BigInt(group[side]), 0n));
-  evidence.snapshot.parity = [{ reportCode: "rel-1", sourceCents: total("sourceCents"), targetCents: total("targetCents") }];
+  evidence.snapshot.parity = [{ reportCode: "m10_pagamentos.pag_pago", sourceCents: total("sourceCents"), targetCents: total("targetCents") }];
   evidence.parityCompositions = [{
-    reportCode: "rel-1",
+    reportCode: "m10_pagamentos.pag_pago",
     contributions: paid.map(({ groupRef: _ref, sourceCents: _source, targetCents: _target, ...contribution }) => contribution),
   }];
 }
@@ -120,6 +120,16 @@ export const finalPackage: Change = (evidence) => {
     { area: "group_admin", ownerRef: "admin-grupo", evidenceRef: "ata-grupo", acceptedAt: "2026-12-23T05:00:00.000Z" },
   ];
 };
+
+/** O mesmo retrato sintético, com dinheiro, nota e paridade nas tabelas que a volta depois de abrir sabe reler. */
+export const rereadable = (snapshot: LegacyReconciliationSnapshot): LegacyReconciliationSnapshot => ({
+  ...snapshot,
+  tables: [
+    { ...snapshot.tables[0]!, sourceTable: "m10_pagamentos" },
+    { sourceTable: "m10_notas_fiscais", sourceKeys: ["nota-1"], preservedKeys: ["nota-1"], heldKeys: [], structureOnlyKeys: [] },
+  ],
+  parity: snapshot.parity.map((row) => ({ ...row, reportCode: "m10_pagamentos.pag_pago" })),
+});
 
 /** Evidência completa para outro retrato sintético: todo destino, original, espera e inventário declarado. */
 export function cutoverEvidenceFor(snapshot: LegacyReconciliationSnapshot): FinancialCutoverEvidence {

@@ -114,13 +114,10 @@ test("diferença no que foi relido não conclui: centavo, efeito a mais, grupo a
   for (const [name, change] of cases) assert.deepEqual(await returnThroughRealGate({ change }), blocked, name);
 });
 
-test("o que o portão aprova e não tem chave para ser relido fica indisponível, com a dimensão no motivo", async () => {
+test("o que outro bloco ou decisão exige no retrato abre, e a volta fica indisponível, com a dimensão no motivo", async () => {
   const cases: [string, Case][] = [
     ["archive.unreadable", { change: (archive) => { find(archive, "m10_pagamentos", "1").payload = null; } }],
     ["archive.unreadable", { change: (archive) => { find(archive, "m10_pagamentos", "1").payload.pag_pago = "cem"; } }],
-    ["parity:m10_pagamentos.pag_conta", { parity: [{ reportCode: "m10_pagamentos.pag_conta", sourceCents: "35050", targetCents: "35050" }] }],
-    ["parity:rel-1", { parity: [{ reportCode: "rel-1", sourceCents: "35050", targetCents: "35050" }] }],
-    ["parity:m13-07.result.revenue.total", { parity: [{ reportCode: "m13-07.result.revenue.total", sourceCents: "35050", targetCents: "35050" }] }],
     ["media", { shape: ({ media }) => { media.push({ referenceKey: "foto-1", objectPresent: true, requiredForCutover: true }); } }],
     ["geography", { shape: (snapshot) => { snapshot.geography = [{ sourceTable: "m10_pagamentos", sourceKey: "1", field: "cidade", sourceValue: "a", targetValue: "a" }]; } }],
     ["money.m03", { shape: (snapshot) => {
@@ -132,6 +129,25 @@ test("o que o portão aprova e não tem chave para ser relido fica indisponível
   for (const [dimension, options] of cases) {
     assert.deepEqual(await returnThroughRealGate(options),
       ["failed", "legacy_rollback_reconciliation_pending", `legacy_rollback_remeasure_unavailable:${dimension}`], dimension);
+  }
+});
+
+test("o portão real não abre com o que a volta não relê: paridade fora do formato, dinheiro ou nota sem linha no acervo", async () => {
+  const withoutRows = (table: string) => ({ tables }: LegacyReconciliationSnapshot) => {
+    const [found] = tables.splice(tables.findIndex(({ sourceTable }) => sourceTable === table), 1);
+    tables.push({ ...found!, sourceTable: `outra_${table}` });
+  };
+  const parity = (reportCode: string): Case => ({ parity: [{ reportCode, sourceCents: "35050", targetCents: "35050" }] });
+  const cases: [string, Case][] = [
+    ["rel-1", parity("rel-1")],
+    ["m13-07", parity("m13-07.result.revenue.total")],
+    ["coluna que não é dinheiro", parity("m10_pagamentos.pag_conta")],
+    ["tabela fora da carga", parity("conta_corrente.cc_saldo")],
+    ["nota sem tabela de nota", { shape: withoutRows("m10_notas_fiscais") }],
+  ];
+  for (const [name, options] of cases) {
+    const [status, reason] = await returnThroughRealGate(options);
+    assert.deepEqual([status, reason], ["failed", "cutover_financial_blocked"], name);
   }
 });
 

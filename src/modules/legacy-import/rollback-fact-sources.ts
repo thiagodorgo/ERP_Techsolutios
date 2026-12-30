@@ -21,6 +21,7 @@ import {
   type RollbackCapture,
 } from "./rollback.service.js";
 import type { ResolveAfterOpenRollbackSources } from "./rollback-prisma.repository.js";
+import { rereadableParityCell, unreadableAfterOpening } from "./rollback-readability.js";
 import { readConfirmedImpoundDispatches } from "./rollback-dispatch-prisma.js";
 
 type FactTx = Prisma.TransactionClient;
@@ -200,12 +201,6 @@ function archiveReader(tx: FactTx, { tenantId, importBatchId }: Scope): ArchiveR
   };
 }
 
-/** Colunas do extrato M03 que o acervo guarda em centavos inteiros. */
-const M03_CENTS_COLUMNS: Readonly<Record<string, readonly string[]>> = { conta_corrente: ["cc_saldo"], plataforma_valores: ["pv_valor"] };
-/** Lista fechada: só valor que a carga guardou célula a célula pode ser relido. */
-const isMoneyColumn = (table: string, column: string): boolean =>
-  [LEGACY_M10_MONEY_COLUMNS, M03_CENTS_COLUMNS].some((columns) => Object.hasOwn(columns, table) && columns[table]!.includes(column));
-
 function archivedCents(table: string, column: string, { payload }: ArchivedRow): bigint {
   if (Object.hasOwn(LEGACY_M10_MONEY_COLUMNS, table)) return BigInt(legacyM10CellCents(column, payload));
   const cents = (payload as Record<string, unknown>)[column];
@@ -280,32 +275,21 @@ async function remeasureLegacyFiscal(
   };
 }
 
-/** `<tabela>.<coluna>` soma a coluna; `<tabela>.<coluna>.<chave>` é uma célula. Outro código não diz onde reler. */
-function parityCell(reportCode: string, loadedTables: ReadonlySet<string>) {
-  const [, table, column, key] = /^([a-z0-9_]+)\.([a-z0-9_]+)(?:\.(.+))?$/.exec(reportCode) ?? [];
-  return table && column && loadedTables.has(table) && isMoneyColumn(table, column) ? { table, column, key } : undefined;
-}
-
 /**
  * Relê cada dimensão que o relatório legado da carga afirma. Nada é aceito por estar presente nem copiado dele: o
- * lado do ERP vem sempre do acervo. Dimensão sem chave para ser relida devolve "sem medição", com o nome dela.
+ * lado do ERP vem sempre do acervo. Dimensão sem chave para ser relida devolve "sem medição", com o nome dela, pela
+ * mesma lista que o portão financeiro consulta antes de abrir.
  */
 async function remeasureLegacyReport(
   report: LegacyReconciliationReport, archive: ArchiveReader, unavailable: Unavailable,
 ): Promise<LegacyRemeasure | undefined> {
-  const { money, fiscal, media, parity, geography, counts } = report;
-  if (geography !== undefined) return unavailable("geography");
-  if (media.references !== 0) return unavailable("media");
-  if (money.m03) return unavailable("money.m03");
-  if (money.excludedTestRows !== 0) return unavailable("money.test_rows");
+  const { money, fiscal, parity, counts } = report;
+  const [unreadable] = unreadableAfterOpening(report);
+  if (unreadable) return unavailable(unreadable);
   const loadedTables = new Set(counts.tables.map(({ sourceTable }) => sourceTable));
   const moneyTables = Object.keys(LEGACY_M10_MONEY_COLUMNS).filter((table) => loadedTables.has(table));
-  if (money.uniqueSettlements !== 0 && moneyTables.length === 0) return unavailable("money.settlements");
   const fiscalTables = [LEGACY_M10_FISCAL_TABLE, LEGACY_FISCAL_DOCUMENT_TABLE].filter((table) => loadedTables.has(table));
-  if (fiscal.groups.length !== 0 && fiscalTables.length === 0) return unavailable("fiscal");
-  const cells = parity.map((row) => ({ ...row, cell: parityCell(row.reportCode, loadedTables) }));
-  const unknown = cells.find(({ cell }) => !cell);
-  if (unknown) return unavailable(`parity:${unknown.reportCode}`);
+  const cells = parity.map((row) => ({ ...row, cell: rereadableParityCell(report, row.reportCode)! }));
 
   const result: LegacyRemeasure = { tables: [], parity: [] };
   const include = ({ tables, parity: rows }: LegacyRemeasure) => { result.tables.push(...tables); result.parity.push(...rows); };
@@ -314,7 +298,7 @@ async function remeasureLegacyReport(
     if (fiscal.groups.length !== 0) include(await remeasureLegacyFiscal(report, fiscalTables, archive));
     const found: string[] = [];
     for (const { reportCode, targetCents, cell } of cells) {
-      const { table, column, key } = cell!;
+      const { table, column, key } = cell;
       const rows = (await archive(table)).filter(({ source_key }) => key === undefined || source_key === key);
       if (rows.length) found.push(reportCode);
       const cents = rows.reduce((total, row) => total + archivedCents(table, column, row), 0n);
