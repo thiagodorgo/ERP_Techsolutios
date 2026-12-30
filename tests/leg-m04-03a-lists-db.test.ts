@@ -284,13 +284,15 @@ if (!connectionString) {
     const { tenantId, marca } = await criarOrganizacao(client, "paridade");
     try {
       const ator = atorDe(tenantId);
-      // As três âncoras do MESMO dia civil 2027-03-10 e uma de 2027-03-09:
-      // U1 meia-noite UTC ("só data" do legado), U2 meia-noite BR, U3 instante que no BR ainda é 09/03.
+      // U1 é o dia do legado, U2 a meia-noite de São Paulo e U3/U4 ainda são da véspera.
+      // U5 é a meia-noite UTC do dia seguinte, e U6 é o último ms do dia de São Paulo.
       const dues: Record<string, Date> = {
         U1: new Date("2027-03-10T00:00:00.000Z"),
         U2: new Date("2027-03-10T00:00:00-03:00"),
         U3: new Date("2027-03-10T02:30:00.000Z"),
         U4: new Date("2027-03-09T23:00:00.000Z"),
+        U5: new Date("2027-03-11T00:00:00.000Z"),
+        U6: new Date("2027-03-11T02:59:59.999Z"),
       };
       for (const [chave, due] of Object.entries(dues)) {
         await semearTitulo(client, rls, tempo, tenantId, marca, { chave, amount: 10, due });
@@ -300,7 +302,12 @@ if (!connectionString) {
       const query = { view: "receivable_open", from: "2027-03-10", to: "2027-03-10" };
       const input = tituloService.buildFinancialTitleListInput(ator, query);
       const doSql = await repoSql.list(input);
-      assert.deepEqual(doSql.items.map((item: any) => item.document).sort(), ["U1", "U2"], "SQL: U1 (meia-noite UTC) e U2 (meia-noite BR) são 2027-03-10; U3 e U4 são 2027-03-09");
+      assert.deepEqual(doSql.items.map((item) => item.document).sort(), ["U1", "U2", "U6"]);
+      const comum = await repoSql.list(tituloService.buildFinancialTitleListInput(ator, { from: query.from, to: query.to }));
+      assert.deepEqual(comum.items.map((item) => item.document).sort(), ["U1", "U2", "U6"], "P-EXTRATO-DATA-PURA-UTC: a lista comum usa o mesmo dia civil");
+      const instante = dues.U3!.toISOString();
+      const porInstante = await repoSql.list(tituloService.buildFinancialTitleListInput(ator, { from: instante, to: instante }));
+      assert.deepEqual(porInstante.items.map((item) => item.document), ["U3"], "um limite com horário continua sendo um instante");
 
       // A MESMA consulta na implementação em memória (a função civil dos validadores): paridade TS × SQL.
       const repoMemoria = new tituloRepoModulo.InMemoryFinancialTitleRepository();
