@@ -93,12 +93,15 @@ export function enrichRole(role: string, permissions: readonly string[]): Enrich
   };
 }
 
-export function enrichRoles(raw: readonly { role: string; permissions: readonly string[] }[]): EnrichedRole[] {
-  return raw.map((r) => enrichRole(r.role, r.permissions));
+export function enrichRoles(raw: readonly { role: string; permissions: readonly string[]; userCount?: number }[]): EnrichedRole[] {
+  return raw.map(({ role, permissions, userCount }) => ({
+    ...enrichRole(role, permissions),
+    ...(userCount === undefined ? {} : { userCount }),
+  }));
 }
 
 export function useAccessProfiles(enabled: boolean) {
-  const { data: raw, loading, refresh, stale, lastUpdatedAt } = useRoleDefinitions(enabled);
+  const { data: raw, loading, refresh, stale, lastUpdatedAt } = useRoleDefinitions(enabled, true);
 
   const data = useMemo<ProfilesData>(() => {
     if (raw.source === "forbidden") return { roles: [], source: "forbidden", forbidden: true };

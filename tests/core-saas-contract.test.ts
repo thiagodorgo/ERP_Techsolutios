@@ -56,6 +56,27 @@ test("Core SaaS HTTP contract keeps success envelopes stable in memory runtime",
   });
 });
 
+test("Perfis de acesso informa contagens de pessoas por perfil", async () => {
+  await withContractApi(async ({ baseUrl, seed }) => {
+    const response = await requestJson(baseUrl, "/api/v1/roles?include=userCounts", {
+      headers: authHeaders(seed.tenant, seed.admin, "tenant_admin"),
+    });
+    assert.equal(response.status, 200);
+    const peopleByRole = new Map<string, number>(
+      response.body.data.map(({ role, userCount }: { role: string; userCount: number }) => [role, userCount]),
+    );
+    assert.equal(peopleByRole.get("tenant_admin"), 1, "o servidor conta a pessoa que ocupa o perfil");
+    assert.equal(peopleByRole.get("viewer"), 0);
+
+    const catalogOnly = await requestJson(baseUrl, "/api/v1/roles?include=userCounts", {
+      headers: { ...authHeaders(seed.tenant, seed.admin, "tenant_admin"), "x-permissions": "roles.manage" },
+    });
+    assert.equal(catalogOnly.status, 200);
+    assert.ok(catalogOnly.body.data.every((role: { userCount?: number }) => role.userCount === undefined),
+      "quem só lê o catálogo não recebe contagem de pessoas");
+  });
+});
+
 test("Core SaaS HTTP contract keeps missing tenant error envelope stable", async () => {
   await withContractApi(async ({ baseUrl, seed }) => {
     const response = await requestJson(baseUrl, "/api/v1/users", {

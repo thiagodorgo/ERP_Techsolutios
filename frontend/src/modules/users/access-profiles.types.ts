@@ -7,13 +7,12 @@ export type EnrichedRole = {
   readonly label: string;
   readonly kind: ProfileKind;
   readonly permissions: readonly string[];
+  readonly userCount?: number;
 };
 
 export type ProfilesTab = "todos" | "principais" | "complementos" | "gerais";
 
-// Só os filtros que a tela cumpre com o dado que o servidor devolve. "Em uso", "sem ninguém", "com ajuste individual"
-// e "do sistema antigo sem par" dependem de leituras que ainda não existem (pendências do bloco).
-export type ProfileFilter = "todos" | "amplo";
+export type ProfileFilter = "todos" | "amplo" | "em-uso" | "sem-ninguem";
 
 export type ProfilesView = "painel" | "matriz" | "comparar" | "antigo";
 

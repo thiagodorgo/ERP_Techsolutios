@@ -1,5 +1,6 @@
-import { CheckCircle2, Download, HelpCircle, Key, Layers, Search, Shield, Tag, Users } from "lucide-react";
+import { CheckCircle2, Download, HelpCircle, Key, Layers, Shield, Tag, Users } from "lucide-react";
 import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { DenseExpandableRow } from "../../../components/dense-list/DenseExpandableRow";
 import { KpiStatCard, PageHeader, StatusPill } from "../../../components/patterns";
@@ -25,7 +26,7 @@ import { useAccessProfiles } from "../useAccessProfiles";
 // B-LEG-M11-06b — Perfis de acesso (/controle/usuarios/perfis), só leitura sobre GET /roles. Parte da tela-modelo
 // de lista (WorkOrdersPage) e do padrão de blocos clicáveis (D-PADRAO-BLOCOS-CLICAVEIS): KpiStatCard que filtra com
 // aria-pressed e chip removível, linha de uma altura que abre o detalhe embaixo (DenseExpandableRow), abas
-// .pat-os-tab, busca e Exportar no cabeçalho, estados §7 com StatePanel e StaleDataBanner. Nenhuma chave técnica de
+// .pat-os-tab, busca no menu lateral, Exportar no cabeçalho e estados §7 com StatePanel e StaleDataBanner. Nenhuma chave técnica de
 // permissão chega à tela: o que não tem nome em português vira contagem por área (§3; Q29 = A).
 
 export const TAB_LABELS: Record<ProfilesTab, string> = {
@@ -58,6 +59,8 @@ const VIEW_LABELS: readonly (readonly [ProfilesView, string])[] = [
 
 const FILTER_LABEL: Record<Exclude<ProfileFilter, "todos">, string> = {
   amplo: "Dão acesso amplo",
+  "em-uso": "Perfis em uso",
+  "sem-ninguem": "Perfis sem ninguém",
 };
 
 // Nome em português de cada ação que a tela mostra. Só chaves que EXISTEM no catálogo do servidor (o teste da tela
@@ -223,6 +226,8 @@ export function filterProfiles(
   return roles.filter((role) => {
     if (!KIND_TAB[tab].includes(role.kind)) return false;
     if (filter === "amplo" && !isBroadAccess(role)) return false;
+    if (filter === "em-uso" && (role.userCount ?? 0) === 0) return false;
+    if (filter === "sem-ninguem" && role.userCount !== 0) return false;
     if (!q) return true;
     return (
       role.label.toLowerCase().includes(q) ||
@@ -367,14 +372,16 @@ export function ProfileList({
       />
     );
   }
+  const showUserCounts = roles.some(({ userCount }) => userCount !== undefined);
   return (
     <table className="pat-ab-table" aria-label="Perfis de acesso">
       <thead>
         <tr>
-          <th style={{ width: "38%" }}>Perfil</th>
+          <th style={{ width: showUserCounts ? "30%" : "38%" }}>Perfil</th>
           <th style={{ width: "20%" }}>Tipo</th>
           <th style={{ width: "16%" }} className="dense-col-right">Ações</th>
           <th style={{ width: "18%" }} className="dense-col-right">Telas do menu</th>
+          {showUserCounts ? <th className="dense-col-right">Usuários por perfil</th> : null}
           <th style={{ width: 40 }} aria-label="Abrir" />
         </tr>
       </thead>
@@ -384,7 +391,7 @@ export function ProfileList({
             key={role.role}
             rowKey={role.role}
             expanded={expandedId === role.role}
-            colSpan={5}
+            colSpan={showUserCounts ? 6 : 5}
             onToggle={() => onToggle(role.role)}
             cells={[
               {
@@ -405,6 +412,7 @@ export function ProfileList({
               { key: "tipo", content: KIND_LABEL[role.kind] },
               { key: "acoes", className: "dense-col-right dense-col-tabular", content: actionCount(role) },
               { key: "telas", className: "dense-col-right dense-col-tabular", content: screenCount(role) },
+              ...(showUserCounts ? [{ key: "usuarios", className: "dense-col-right dense-col-tabular", content: role.userCount ?? "—" }] : []),
             ]}
             detail={<ProfileDetail role={role} />}
           />
@@ -578,23 +586,10 @@ const SUBTITLE =
 
 function HeaderActions({ model, disabled }: { readonly model: AccessProfilesViewModel; readonly disabled: boolean }) {
   return (
-    <>
-      <div className="pat-header-search">
-        <Search size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
-        <input
-          type="search"
-          value={model.search}
-          onChange={(event) => model.onSearch(event.target.value)}
-          placeholder="Buscar perfil, ação ou área…"
-          aria-label="Buscar perfil, ação ou área"
-          disabled={disabled}
-        />
-      </div>
-      <button type="button" className="pat-btn" onClick={model.onExport} disabled={disabled} title="Exportar a matriz em planilha">
-        <Download size={15} aria-hidden="true" />
-        Exportar
-      </button>
-    </>
+    <button type="button" className="pat-btn" onClick={model.onExport} disabled={disabled} title="Exportar a matriz em planilha">
+      <Download size={15} aria-hidden="true" />
+      Exportar
+    </button>
   );
 }
 
@@ -644,12 +639,14 @@ export function AccessProfilesView({ model }: { readonly model: AccessProfilesVi
   }
 
   const roles = visibleProfiles(state.roles);
+  const showUserCounts = roles.every(({ userCount }) => userCount !== undefined);
   const broad = roles.filter(isBroadAccess).length;
-  const rows = filterProfiles(roles, { tab: model.tab, filter: model.filter, search: model.search });
+  const activeFilter = !showUserCounts && (model.filter === "em-uso" || model.filter === "sem-ninguem") ? "todos" : model.filter;
+  const rows = filterProfiles(roles, { tab: model.tab, filter: activeFilter, search: model.search });
   const screens = principalScreenCount(roles);
   const twoFinance = roles.some((role) => role.role === "finance") && roles.some((role) => role.role === "legacy_finance");
   const chips =
-    model.filter === "todos" ? [] : [{ id: model.filter, label: FILTER_LABEL[model.filter], onClear: () => model.onFilter("todos") }];
+    activeFilter === "todos" ? [] : [{ id: activeFilter, label: FILTER_LABEL[activeFilter], onClear: () => model.onFilter("todos") }];
 
   return (
     <>
@@ -704,6 +701,21 @@ export function AccessProfilesView({ model }: { readonly model: AccessProfilesVi
                 </button>
               ))}
             </div>
+            {model.view === "painel" && showUserCounts ? (
+              <div role="group" aria-label="Uso dos perfis" style={{ display: "flex", gap: "var(--space-8)", flexWrap: "wrap" }}>
+                {(["em-uso", "sem-ninguem"] as const).map((filter) => (
+                  <button
+                    key={filter}
+                    type="button"
+                    className="pat-btn"
+                    onClick={() => model.onFilter(toggleFilter(model.filter, filter))}
+                    aria-pressed={model.filter === filter}
+                  >
+                    {FILTER_LABEL[filter]} {roles.filter(({ userCount }) => filter === "em-uso" ? (userCount ?? 0) > 0 : userCount === 0).length}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             {model.view === "painel" ? (
               <Select label="Tipo de perfil" value={model.tab} onChange={(event) => model.onTab(event.target.value as ProfilesTab)}>
                 {(Object.keys(TAB_LABELS) as ProfilesTab[]).map((key) => (
@@ -753,7 +765,15 @@ export function AccessProfilesPage() {
   const [tab, setTab] = useState<ProfilesTab>("todos");
   const [filter, setFilter] = useState<ProfileFilter>("todos");
   const [view, setView] = useState<ProfilesView>("painel");
-  const [search, setSearch] = useState("");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const search = searchParams.get("q") ?? "";
+
+  function changeSearch(value: string) {
+    const next = new URLSearchParams(searchParams);
+    if (value.trim()) next.set("q", value);
+    else next.delete("q");
+    setSearchParams(next, { replace: true });
+  }
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const state: AccessProfilesViewState = !canSeeRoles || data.forbidden
@@ -776,7 +796,7 @@ export function AccessProfilesPage() {
         onTab: setTab,
         onFilter: setFilter,
         onView: setView,
-        onSearch: setSearch,
+        onSearch: changeSearch,
         onToggle: (role) => setExpandedId((current) => (current === role ? null : role)),
         onRetry: () => void refresh(state.kind === "data"),
         onExport: () => exportCsv(state.kind === "data" ? visibleProfiles(state.roles) : []),

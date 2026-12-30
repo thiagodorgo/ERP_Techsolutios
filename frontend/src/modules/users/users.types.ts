@@ -192,6 +192,7 @@ export type SecondFactorResetResult = {
 export type RoleDefinition = {
   readonly role: string;
   readonly permissions: readonly string[];
+  readonly userCount?: number;
 };
 
 export type RoleDefinitionsData = {

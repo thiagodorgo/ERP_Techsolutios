@@ -346,10 +346,11 @@ function buildQuery(params: Partial<UsersFilters>): string {
 // B-LEG-M11-06 — GET /roles (perm roles.manage, `src/modules/core-saas/routes/roles.routes.ts`): a definição REAL de cada
 // perfil (perfil + permissões), base da matriz "quem pode o quê" da aparência C. Rota existente; nada é inventado no
 // cliente. Mock → lista vazia; 403 → `forbidden`; erro → `fallback` (a tela diz que a matriz não carregou).
-export async function listRoleDefinitions(context: UsersApiContext): Promise<RoleDefinitionsData> {
+export async function listRoleDefinitions(context: UsersApiContext, withUserCounts = false): Promise<RoleDefinitionsData> {
   if (isMockMode()) return { roles: [], source: "mock" };
   try {
-    const response = await apiRequest<{ data: unknown }>("/roles", context);
+    const path = withUserCounts ? "/roles?include=userCounts" : "/roles";
+    const response = await apiRequest<{ data: unknown }>(path, context);
     return { roles: adaptRoleDefinitions(response.data), source: "api" };
   } catch (error) {
     if (error instanceof ApiError && error.status === 403) return { roles: [], source: "forbidden" };
@@ -364,7 +365,12 @@ function adaptRoleDefinitions(raw: unknown): RoleDefinition[] {
     if (!entry || typeof entry !== "object") continue;
     const row = entry as Record<string, unknown>;
     if (typeof row.role !== "string" || !Array.isArray(row.permissions)) continue;
-    out.push({ role: row.role, permissions: row.permissions.filter((p): p is string => typeof p === "string") });
+    const userCount = row.userCount;
+    out.push({
+      role: row.role,
+      permissions: row.permissions.filter((p): p is string => typeof p === "string"),
+      ...(typeof userCount === "number" && Number.isSafeInteger(userCount) && userCount >= 0 ? { userCount } : {}),
+    });
   }
   return out;
 }
