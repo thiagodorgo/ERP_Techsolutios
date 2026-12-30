@@ -12,7 +12,7 @@ import {
   type ResolveAfterOpenRollbackSources,
 } from "../src/modules/legacy-import/rollback-prisma.repository.js";
 import { computeRollbackEventIntegrity } from "../src/modules/legacy-import/rollback.repository.js";
-import { foldRollbackState, planAfterOpenCapture } from "../src/modules/legacy-import/rollback.service.js";
+import { planAfterOpenCapture } from "../src/modules/legacy-import/rollback.service.js";
 import { readAfterOpenFacts, resolvePrismaAfterOpenFacts } from "../src/modules/legacy-import/rollback-fact-sources.js";
 import { ROLLBACK_T0, seedRollbackAfterOpenFacts } from "./helpers/rollback-after-open-seed.js";
 
