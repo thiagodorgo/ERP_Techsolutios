@@ -285,6 +285,7 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     "POST /api/v1/expense-reports/:reportId/return",
     "GET /api/v1/checklist-runs/overview", // painel de vistorias: tests/checklist-overview-db.test.ts
     "GET /api/v1/checklist-runs/:runId/overview",
+    "GET /api/v1/checklist-runs/:runId/print",
     // Repasses do trem AD: a sessão e o registro do repasse determinam o pátio.
     "POST /api/v1/payouts/charges/:chargeId/refunds",
     "POST /api/v1/payouts/duplicate-refund-cases/:caseId/confirm",

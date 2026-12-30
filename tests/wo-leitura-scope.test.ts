@@ -61,7 +61,7 @@ const ENTRADAS: Entrada[] = R_ROTAS.filter((x) => CLASSES_DO_BLOCO.includes(INST
   marcador: INSTANTANEO[x.chave].marcador ?? "",
 }));
 const DESPACHO = new Set(["R13", "R14", "R15"]);
-const VISTORIA = new Set(["R10a", "R10b", "R11", "R12", "R22", "R23"]);
+const VISTORIA = new Set(["R10a", "R10b", "R11", "R12", "R22", "R23", "R25"]);
 
 type Papel = { readonly nome: string; readonly roles: string };
 const FT: Papel = { nome: "ft", roles: "field_technician" };

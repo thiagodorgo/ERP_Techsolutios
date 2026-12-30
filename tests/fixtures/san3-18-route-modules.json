@@ -71,6 +71,7 @@
  "GET /api/v1/branches/:branchId/logo": "NUCLEO",
  "GET /api/v1/branches/logo-by-yard/:yardId": "NUCLEO",
  "GET /api/v1/checklist-runs/:runId/overview": "{tenant_checklist}",
+ "GET /api/v1/checklist-runs/:runId/print": "{tenant_checklist}",
  "GET /api/v1/checklist-runs/overview": "{tenant_checklist}",
  "GET /api/v1/cheques": "{finance}",
  "GET /api/v1/cheques/:chequeId": "{finance}",

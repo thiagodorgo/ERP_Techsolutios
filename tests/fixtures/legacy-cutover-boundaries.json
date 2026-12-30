@@ -431,6 +431,7 @@
     "src/modules/charging/charge.routes.ts router.use(tenantContextMiddleware);": "Só prepara ou protege a requisição das rotas do arquivo; não grava dado da operação.",
     "src/modules/checklists/checklist.routes.ts router.delete \"/tenant/checklists/:checklistId\"": "Rota interna que grava, atrás da trava central: responde 409 antes do serviço com a organização congelada.",
     "src/modules/checklists/checklist.routes.ts router.get \"/checklist-runs/:runId/overview\"": "Rota interna, só consulta, atrás da trava central: responde 409 com a organização congelada.",
+    "src/modules/checklists/checklist.routes.ts router.get \"/checklist-runs/:runId/print\"": "Rota interna, só consulta, atrás da trava central: responde 409 com a organização congelada.",
     "src/modules/checklists/checklist.routes.ts router.get \"/checklist-runs/overview\"": "Rota interna, só consulta, atrás da trava central: responde 409 com a organização congelada.",
     "src/modules/checklists/checklist.routes.ts router.get \"/mobile/checklist-runs\"": "Rota interna, só consulta, atrás da trava central: responde 409 com a organização congelada.",
     "src/modules/checklists/checklist.routes.ts router.get \"/mobile/checklist-runs/:runId/attachments/:attachmentId/download\"": "Rota interna, só consulta, atrás da trava central: responde 409 com a organização congelada.",

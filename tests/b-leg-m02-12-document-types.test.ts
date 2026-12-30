@@ -506,10 +506,10 @@ test("T-12B-09: nova vistoria de saída não muda o retrato da primeira emissão
     ["Gravação Vidro T. E.", 30, 370, 110],
     ["Lacre Placa", 130, 370, 220],
     ["Motor", 250, 370, 350],
-    ["Cambio", 370, 370, 455],
+    ["Câmbio", 370, 370, 455],
     ["Chave de Roda", 475, 370, 555],
     ["Quant. Combustível", 30, 380, 110],
-    ["Numero do Motor", 250, 380, 350],
+    ["Número do Motor", 250, 380, 350],
   ]);
   assert.deepEqual(print.photos.map(({ position, page, x, y, width, height, attachmentId }) =>
     [position, page, x, y, width, height, attachmentId]), [
@@ -949,10 +949,10 @@ test("T-12D-ENTRADA: retrato projeta os 62 campos fixos pela chave histórica, s
     ["Gravação Vidro T. E.:", 30, 110, 370],
     ["Lacre Placa:", 130, 220, 370],
     ["Motor:", 250, 350, 370],
-    ["Cambio:", 370, 455, 370],
+    ["Câmbio:", 370, 455, 370],
     ["Chave de Roda:", 475, 555, 370],
     ["Quant. Combustível:", 30, 110, 380],
-    ["Numero do Motor:", 250, 350, 380],
+    ["Número do Motor:", 250, 350, 380],
   ]);
   assert.deepEqual(projected.slice(0, 2), [
     { label: "Pneus Dianteiros:", value: "A", x: 30, valueX: 110, y: 260 },
@@ -960,7 +960,7 @@ test("T-12D-ENTRADA: retrato projeta os 62 campos fixos pela chave histórica, s
   ]);
   assert.deepEqual(projected.slice(-2), [
     { label: "Quant. Combustível:", value: "12,5", x: 30, valueX: 110, y: 380 },
-    { label: "Numero do Motor:", value: null, x: 250, valueX: 350, y: 380 },
+    { label: "Número do Motor:", value: null, x: 250, valueX: 350, y: 380 },
   ]);
   assert.equal(print.inspection.items.length, 3);
 });

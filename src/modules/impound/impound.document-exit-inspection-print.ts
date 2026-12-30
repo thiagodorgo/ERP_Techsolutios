@@ -74,10 +74,10 @@ const LEGACY_ITEMS = [
   ["vi_gravacao_vis_vidro_te", "Gravação Vidro T. E.", 30, 370, 110],
   ["vi_placa_lacre", "Lacre Placa", 130, 370, 220],
   ["vi_motor", "Motor", 250, 370, 350],
-  ["vi_cambio", "Cambio", 370, 370, 455],
+  ["vi_cambio", "Câmbio", 370, 370, 455],
   ["vi_chave_roda", "Chave de Roda", 475, 370, 555],
   ["vi_quantcombustivel", "Quant. Combustível", 30, 380, 110],
-  ["vi_nmotor", "Numero do Motor", 250, 380, 350],
+  ["vi_nmotor", "Número do Motor", 250, 380, 350],
 ] as const;
 
 const PHOTO_SLOTS = [
