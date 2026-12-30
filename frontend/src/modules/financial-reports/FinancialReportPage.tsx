@@ -1,10 +1,12 @@
 import { ArrowDownCircle, ArrowUpCircle, CircleCheck, CircleDollarSign, FileText, RefreshCw, type LucideIcon } from "lucide-react";
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { DenseTable, type DenseColumn } from "../../components/dense-list";
+import { ColumnBars } from "../../components/charts/DayBars";
 import { DetailProp, formatClockTime, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../components/patterns";
 import { Button, Skeleton } from "../../components/ui";
+import { canAccessMoneyReports } from "../../layouts/appSidebarNav";
 import { usePermissions } from "../../providers/PermissionProvider";
 import { formatMoney } from "../billing-report/BillingReportPage";
 import { formatDay } from "../process-reports/components/ProcessReportPrint";
@@ -12,6 +14,7 @@ import { ActionAlerts, ActiveFilterChips, ExportButton, FiltersButton, PrintButt
 import { canExportProcessReport } from "../process-reports/process-reports.service";
 import type { ReportActionState } from "../process-reports/process-reports.types";
 import { useOnline } from "../report-common/useOnline";
+import { useReportSessionKey } from "../report-common/useReportSessionKey";
 import { FinancialReportPrintPortal } from "./components/FinancialReportPrint";
 import { FinancialSheetDialog } from "./components/FinancialSheetDialog";
 import { CustomerFilter, SupplierFilter, useRegisteredPartyName } from "./components/PartyFilter";
@@ -23,17 +26,14 @@ import {
 import { guaranteedCurrency, NO_OPTIONS, filtersForView, useFinancialReport, type FinancialOptions, type FinancialStatus, type ViewSummary } from "./useFinancialReport";
 
 export const FINANCIAL_REPORT_ROUTE = "/relatorios/financeiro";
-const REQUIRED = ["reports:read", "reports:money:read"] as const;
-export function canReadFinancialReport(permissions: readonly string[]): boolean {
-  return REQUIRED.every((permission) => permissions.includes(permission));
-}
 
 type FilterPatch = Partial<Omit<FinancialFilters, "limit" | "offset">>;
 
 export function FinancialReportPage() {
   const { permissions } = usePermissions();
-  if (!canReadFinancialReport(permissions)) return <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar as contas." />;
-  return <FinancialReportScreen />;
+  const sessionKey = useReportSessionKey();
+  if (!canAccessMoneyReports(permissions)) return <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar as contas." />;
+  return <FinancialReportScreen key={sessionKey} />;
 }
 
 function FinancialReportScreen() {
@@ -118,9 +118,12 @@ export function FinancialReportContent(props: FinancialReportContentProps) {
   return (
     <section className="page-stack process-reports-page" data-screen="financial-report" style={{ gridTemplateColumns: "minmax(0, 1fr)" }}>
       <ProcessReportStyles />
-      <PageHeader kicker="RELATÓRIOS" title="Contas a receber e a pagar" subtitle="Contas em aberto e quitadas, com os totais calculados no servidor." actions={forbidden ? undefined : actions} />
+      <PageHeader kicker="RELATÓRIOS" title="Contas a receber e a pagar" actions={forbidden ? undefined : actions} />
       {forbidden ? (
-        <StatePanel tone="forbidden" title="Acesso não permitido" detail={props.errorDetail ?? "Seu perfil não pode consultar as contas."} />
+        <StatePanel
+          tone="forbidden" title="Acesso não permitido" detail={props.errorDetail ?? "Seu perfil não pode consultar as contas."}
+          actions={props.errorDetail ? <StatePanelAction label="Limpar filtros" onClick={() => props.onFilters(CLEAR_FILTERS)} /> : undefined}
+        />
       ) : (
         <>
           {!props.online ? <div role="status" className="pat-banner pat-banner--warning" data-sem-conexao=""><span>Sem conexão com a internet. Os valores voltam a atualizar quando ela retornar.</span></div> : null}
@@ -134,6 +137,7 @@ export function FinancialReportContent(props: FinancialReportContentProps) {
             </div>
           ) : null}
           <ActiveFilterChips chips={activeChips(props)} />
+          <ViewCounts {...props} />
           <FinancialList {...props} />
         </>
       )}
@@ -182,6 +186,34 @@ function ViewBlocks({ filters, summaries, onFilters }: FinancialReportContentPro
   );
 }
 
+function ViewCounts({ filters, summaries, onFilters }: FinancialReportContentProps) {
+  if (!summaries) return null;
+  return (
+    <section className="pat-an-card" aria-label="Títulos por situação">
+      <div className="pat-an-card__title"><span>Títulos por situação</span></div>
+      <ColumnBars
+        ariaLabel="Quantidade de títulos por situação"
+        pressedKey={filters.view}
+        onSelect={(key) => {
+          const view = VIEWS.find((item) => item.id === key);
+          if (view) onFilters({ view: view.id });
+        }}
+        items={VIEWS.map((view) => {
+          const count = summaries[view.id]?.total ?? null;
+          const label = count === null ? "quantidade indisponível" : `${integer(count)} ${count === 1 ? "título" : "títulos"}`;
+          return {
+            key: view.id,
+            label: view.short,
+            ariaLabel: `${view.label}, ${label}: ver a lista`,
+            value: count,
+            bars: [{ tone: view.id.startsWith("receivable") ? "inflow" : "outflow", value: count }],
+          };
+        })}
+      />
+    </section>
+  );
+}
+
 const ID_FILTERS: readonly { readonly key: IdFilterKey; readonly id: string; readonly label: string; readonly all: string; readonly options: keyof FinancialOptions }[] = [
   { key: "branchId", id: "con-filial", label: "Filial", all: "Todas as filiais", options: "branches" },
   { key: "yardId", id: "con-patio", label: "Pátio", all: "Todos os seus pátios", options: "yards" },
@@ -195,13 +227,21 @@ const ID_FILTERS: readonly { readonly key: IdFilterKey; readonly id: string; rea
 ];
 
 const partyLabel = (view: FinancialView) => (view.startsWith("receivable") ? "Cliente" : "Fornecedor");
+const CLEAR_FILTERS: FilterPatch = {
+  from: undefined,
+  to: undefined,
+  search: undefined,
+  basis: "due",
+  partyId: undefined,
+  ...Object.fromEntries(ID_FILTERS.map((filter) => [filter.key, undefined])),
+};
 
 function FinancialFilterCard({ filters, options = NO_OPTIONS, permissions, partyName, onPartyName, documentTypesFailed, retryDocumentTypes, onFilters }: FinancialReportContentProps) {
   const receivable = filters.view.startsWith("receivable");
   const PartyFilter = receivable ? CustomerFilter : SupplierFilter;
   const [from, setFrom] = useState(filters.from ?? "");
   const [to, setTo] = useState(filters.to ?? "");
-  const [search, setSearch] = useState(filters.search ?? "");
+  useEffect(() => { setFrom(filters.from ?? ""); setTo(filters.to ?? ""); }, [filters.from, filters.to]);
   const paid = isPaidView(filters.view);
   const apply = (nextFrom: string, nextTo: string) => {
     setFrom(nextFrom);
@@ -210,7 +250,7 @@ function FinancialFilterCard({ filters, options = NO_OPTIONS, permissions, party
     else if (!nextFrom && !nextTo) onFilters({ from: undefined, to: undefined });
   };
   return (
-    <form className="pat-filter-card" role="search" aria-label="Filtros das contas" onSubmit={(event) => { event.preventDefault(); onFilters({ search: search.trim() || undefined }); }}>
+    <div className="pat-filter-card" role="group" aria-label="Filtros das contas">
       <div className="pat-filter-grid">
         <div className="pat-filter-field">
           <label htmlFor="con-data">Data considerada</label>
@@ -220,7 +260,6 @@ function FinancialFilterCard({ filters, options = NO_OPTIONS, permissions, party
         </div>
         <div className="pat-filter-field"><label htmlFor="con-de">De</label><input id="con-de" type="date" value={from} onChange={(event) => apply(event.target.value, to)} /></div>
         <div className="pat-filter-field"><label htmlFor="con-ate">Até</label><input id="con-ate" type="date" value={to} min={from || undefined} onChange={(event) => apply(from, event.target.value)} /></div>
-        <div className="pat-filter-field"><label htmlFor="con-busca">Buscar</label><input id="con-busca" type="search" maxLength={120} placeholder="Nome, documento ou descrição" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
         {permissions.includes(receivable ? "customers:read" : "suppliers:read") ? (
           <PartyFilter key={receivable ? "cliente" : "fornecedor"} value={filters.partyId} valueName={partyName ?? "selecionado"} onChange={(partyId, name) => { if (partyId && name) onPartyName?.(partyId, name); onFilters({ partyId }); }} />
         ) : null}
@@ -228,16 +267,15 @@ function FinancialFilterCard({ filters, options = NO_OPTIONS, permissions, party
           const list = options[filter.options];
           return list.length > 0 ? <FilterSelect key={filter.key} id={filter.id} label={filter.label} all={filter.all} value={filters[filter.key]} options={list} onChange={(value) => onFilters({ [filter.key]: value })} /> : null;
         })}
-        <button type="submit" className="pat-btn" style={{ justifySelf: "start", alignSelf: "end" }}>Buscar</button>
         <button type="button" className="pat-btn" style={{ justifySelf: "start", alignSelf: "end" }} onClick={() => {
-          setFrom(""); setTo(""); setSearch("");
-          onFilters({ from: undefined, to: undefined, search: undefined, basis: "due", partyId: undefined, ...Object.fromEntries(ID_FILTERS.map((filter) => [filter.key, undefined])) });
+          setFrom(""); setTo("");
+          onFilters(CLEAR_FILTERS);
         }}>Limpar filtros</button>
       </div>
       {documentTypesFailed ? (
         <div role="alert" className="pat-banner pat-banner--error" style={{ marginTop: "var(--space-12)" }}><span>Não foi possível carregar os tipos de documento.</span> <button type="button" className="pat-link" onClick={retryDocumentTypes}>Tentar de novo</button></div>
       ) : null}
-    </form>
+    </div>
   );
 }
 
@@ -266,7 +304,11 @@ function FinancialList(props: FinancialReportContentProps) {
       </div>
       {status === "loading" ? <div className="pat-skel" data-state="loading"><Skeleton lines={8} /></div> : null}
       {status === "error" ? <StatePanel embedded tone="error" title={props.online ? "Não foi possível carregar as contas" : "Sem conexão"} detail={props.errorDetail ?? (props.online ? "Tente novamente para consultar os dados do servidor." : "Conecte-se à internet para consultar as contas.")} actions={props.online ? <StatePanelAction label="Tentar novamente" onClick={props.onRetry} /> : undefined} /> : null}
-      {status === "empty" ? <StatePanel embedded tone="empty" title="Nenhum título com estes filtros" detail="Mude o período ou os filtros para consultar outros títulos." /> : null}
+      {status === "empty" ? <StatePanel
+        embedded tone="empty" title={filters.offset > 0 ? "Nenhum título nesta página" : "Nenhum título com estes filtros"}
+        detail="Mude o período ou os filtros para consultar outros títulos."
+        actions={filters.offset > 0 ? <StatePanelAction label="Voltar à primeira página" onClick={() => props.onPage(0)} /> : undefined}
+      /> : null}
       {status === "ready" && list ? (
         <>
           <DenseTable

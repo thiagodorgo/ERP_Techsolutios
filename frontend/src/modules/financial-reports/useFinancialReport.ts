@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "../../providers/AuthProvider";
 import { useTenantContext } from "../../providers/TenantProvider";
 import { ApiError, apiRequest } from "../../services/api/client";
-import { listFinancialAccounts } from "../finance/accounts/financial-accounts.service";
 import { listHistoryCategories } from "../finance/classifications/financial-categories.service";
 import { loadIssuingLogo } from "../registry/branches/useIssuingBranch";
-import { listClassifications } from "../registry/financial-classifications/financial-classifications.service";
+import { buildClassificationListPath } from "../registry/financial-classifications/financial-classifications.service";
 import { collectReportPages, PRINT_MAX_ROWS, saveReportFile } from "../process-reports/process-reports.service";
 import type { ReportActionState } from "../process-reports/process-reports.types";
 import { formatMoney } from "../billing-report/BillingReportPage";
@@ -45,7 +44,8 @@ async function collectForPrint(filters: FinancialFilters, context: Parameters<ty
     const page = await fetchFinancialReport({ ...filters, offset, limit }, context);
     first ??= page;
     if (page.total > PRINT_MAX_ROWS) throw new Error(TOO_LONG);
-    if (page.total !== first.total || page.totalAmount !== first.totalAmount || page.totalPaidAmount !== first.totalPaidAmount) throw new Error(CHANGED);
+    if (page.total !== first.total || page.totalAmount !== first.totalAmount
+      || page.totalPaidAmount !== first.totalPaidAmount || page.pendingReviewCount !== first.pendingReviewCount) throw new Error(CHANGED);
     return page;
   });
   const report = first as FinancialReport | null;
@@ -75,10 +75,9 @@ export function guaranteedCurrency(report: FinancialReport | null): string | nul
   const currencies = new Set(report.items.map((row) => row.currency));
   return currencies.size === 1 ? [...currencies][0] : null;
 }
-/** Cliente não recorta contas a pagar, nem fornecedor as a receber: o bloco do outro lado mostra o que o clique abre. */
+/** O recorte por pessoa pertence à visão em que foi escolhido. Os blocos mostram a consulta que cada clique abre. */
 export function filtersForView(filters: FinancialFilters, view: FinancialView): FinancialFilters {
-  const side = (id: FinancialView) => id.split("_")[0];
-  return { ...filters, view, ...(side(view) === side(filters.view) ? {} : { partyId: undefined }) };
+  return { ...filters, view, partyId: view === filters.view ? filters.partyId : undefined };
 }
 
 const summaryOf = (view: FinancialView, report: FinancialReport): ViewSummary => ({
@@ -104,7 +103,7 @@ export function useFinancialReport(filters: FinancialFilters, online: boolean) {
   );
   const scope = `${tenantId ?? ""}|${activeContext?.branchId ?? ""}`;
   const key = `${scope}|${buildFinancialPath(filters)}`;
-  const summaryKey = `${scope}|${buildFinancialPath({ ...filters, view: "receivable_open", offset: 0 })}`;
+  const summaryKey = `${scope}|${buildFinancialPath({ ...filters, view: filters.partyId ? filters.view : "receivable_open", offset: 0 })}`;
 
   const refresh = useCallback(async () => {
     if (!online) return;
@@ -136,11 +135,11 @@ export function useFinancialReport(filters: FinancialFilters, online: boolean) {
     let alive = true;
     setOptions(NO_OPTIONS);
     const only = <T,>(work: Promise<T>, fallback: T) => work.catch(() => fallback);
-    const classify = (type: "costCenter" | "origin") => listClassifications(context, type, { search: "", status: "active", limit: 100, offset: 0 })
-      .then((list) => list.items.map((item) => ({ id: item.id, name: item.name })));
+    const classify = (type: "costCenter" | "origin") => loadNamedOptions(context, (offset) =>
+      buildClassificationListPath(type, { search: "", status: "active", limit: 100, offset }));
     void Promise.all([
       fetchFinancialScopes(),
-      only(listFinancialAccounts(context).then((data) => data.items.map((account) => ({ id: account.id, name: account.name }))), []),
+      only(loadNamedOptions(context, (offset) => `/financial-accounts?limit=100&offset=${offset}`), []),
       only(listHistoryCategories(context).then((data) => data.items.map((item) => ({ id: item.id, name: item.name }))), []),
       only(classify("costCenter"), []),
       only(classify("origin"), []),
@@ -156,7 +155,7 @@ export function useFinancialReport(filters: FinancialFilters, online: boolean) {
   useEffect(() => {
     let alive = true;
     setTypes(null);
-    loadDocumentTypes(context).then(
+    loadNamedOptions(context, (offset) => `/document-types?limit=100&offset=${offset}`).then(
       (items) => { if (alive) setTypes({ scope, items, failed: false }); },
       (cause) => {
         // Sem a permissão do cadastro o filtro só não aparece; não é falha a tentar de novo.
@@ -171,7 +170,7 @@ export function useFinancialReport(filters: FinancialFilters, online: boolean) {
   const retryDocumentTypes = useCallback(() => setTypesAttempt((value) => value + 1), []);
 
   const activeScope = useRef(scope);
-  useEffect(() => { activeScope.current = scope; setExportState(IDLE); return () => { activeScope.current = ""; }; }, [scope]);
+  useLayoutEffect(() => { activeScope.current = scope; setExportState(IDLE); return () => { activeScope.current = ""; }; }, [scope]);
   const runExport = useCallback(async (format: "csv" | "xlsx") => {
     const asked = scope;
     setExportState({ busy: true, error: null });
@@ -189,13 +188,17 @@ export function useFinancialReport(filters: FinancialFilters, online: boolean) {
   }, [key]);
 
   // A folha vale para o recorte que a pediu (a página da lista não conta). Trocar o recorte ou a organização descarta.
-  const cut = `${scope}|${buildFinancialPath({ ...filters, offset: 0 })}`;
-  const currentCut = useRef(cut);
-  currentCut.current = cut;
-  const printing = useRef<string | null>(null);
-  const [printState, setPrintState] = useState<{ readonly cut: string } & ReportActionState>({ cut, ...IDLE });
-  const [printed, setPrinted] = useState<{ readonly cut: string; readonly mode: PrintMode; readonly print: FinancialPrint } | null>(null);
-  useEffect(() => () => { currentCut.current = ""; }, []);
+  const printPath = buildFinancialPath({ ...filters, offset: 0 });
+  const cut = useMemo(() => Symbol(printPath), [printPath]);
+  const currentCut = useRef<symbol | null>(null);
+  const printing = useRef<symbol | null>(null);
+  const [printState, setPrintState] = useState<{ readonly cut: symbol } & ReportActionState>({ cut, ...IDLE });
+  const [printed, setPrinted] = useState<{ readonly cut: symbol; readonly mode: PrintMode; readonly print: FinancialPrint } | null>(null);
+  useLayoutEffect(() => {
+    currentCut.current = cut;
+    setPrinted(null);
+    return () => { currentCut.current = null; };
+  }, [cut]);
   const runPrint = useCallback(async (mode: PrintMode = "print", partyName?: string) => {
     if (printing.current === cut) return;
     printing.current = cut;
@@ -246,16 +249,16 @@ function refusalMessage(cause: unknown): string | null {
   return null;
 }
 
-async function loadDocumentTypes(context: Parameters<typeof apiRequest>[1]): Promise<ScopeOption[]> {
+async function loadNamedOptions(context: Parameters<typeof apiRequest>[1], pagePath: (offset: number) => string): Promise<ScopeOption[]> {
   const all: ScopeOption[] = [];
   for (let offset = 0; ;) {
-    const page = await apiRequest<{ data?: unknown; items?: unknown; pagination?: { total?: unknown } }>(`/document-types?limit=100&offset=${offset}`, context);
+    const page = await apiRequest<{ data?: unknown; items?: unknown; pagination?: { total?: unknown } }>(pagePath(offset), context);
     const body = (page.data ?? page) as { items?: unknown; pagination?: { total?: unknown } };
     const size = Array.isArray(body.items) ? body.items.length : 0;
     all.push(...namedItems(page));
     offset += size;
     const total = Number(body.pagination?.total ?? 0);
-    if (size === 0 || offset >= total) return all;
+    if (size === 0 || !Number.isFinite(total) || offset >= total) return all;
   }
 }
 
