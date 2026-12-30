@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import { Router, type Request, type RequestHandler } from "express";
+import { Router, type RequestHandler } from "express";
 import type { PrismaClient } from "@prisma/client";
 
 import { env } from "../../config/env.js";
@@ -14,6 +14,9 @@ import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { containSourceFailure, pipeFileToResponse } from "../evidence/serve-verified-file.js";
 import { createDefaultAuctionLotArtifactStore, type AuctionLotArtifactStore } from "./auction-lot-artifact-store.js";
 import { openLotLink } from "./auction-lot-link.js";
+import { requestIpPrefix } from "./auction-lot-public.ip.js";
+import { createAuctioneerPortalRouter } from "./auctioneer-portal-public.routes.js";
+import { PrismaAuctioneerPortalRepository } from "./auctioneer-portal.repository.js";
 
 const logger = createLogger();
 
@@ -106,16 +109,6 @@ function equalHash(left: string, right: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-function ipPrefix(request: Request): string {
-  const ip = request.ip || request.socket.remoteAddress || "";
-  if (ip.includes(":")) {
-    const parts = ip.replace(/^::ffff:/, "").split(":");
-    if (parts.length > 2) return `${parts.slice(0, 4).join(":")}::/56`;
-  }
-  const octets = ip.replace(/^::ffff:/, "").split(".");
-  return octets.length === 4 ? `${octets.slice(0, 3).join(".")}.0/24` : "unknown";
-}
-
 async function resolveToken(repository: AuctionLotPublicRepository, envelope: string): Promise<{ tenantId: string; row: TokenRow } | null> {
   const opened = await openLotLink(envelope, new Date());
   if (!opened) return null;
@@ -189,7 +182,7 @@ export function createAuctioneerLinkRouter(
     const resolved = await resolveToken(repository, request.params.envelope as string);
     if (!resolved || resolved.row.kind !== "CONFIRM") return unavailable(response);
     const confirmed = await runPortalWrite<boolean | null>(resolved.tenantId,
-      () => repository.confirm(resolved.tenantId, resolved.row.token_id, ipPrefix(request)), () => null, () => true, cutoverAdmission);
+      () => repository.confirm(resolved.tenantId, resolved.row.token_id, requestIpPrefix(request)), () => null, () => true, cutoverAdmission);
     if (confirmed === null) return paused(response);
     if (!confirmed) return unavailable(response);
     response.set(SAFE_HEADERS).status(200).json({ status: "confirmed" });
@@ -203,7 +196,15 @@ export function createDefaultAuctioneerLinkRouter(): Router {
   proxy.use((request, response, next) => {
     target ??= import("../../database/prisma.js").then(({ prisma }) => {
       const repository = new PrismaAuctionLotPublicRepository(prisma);
-      return createAuctioneerLinkRouter(repository, createDefaultAuctionLotArtifactStore());
+      const store = createDefaultAuctionLotArtifactStore();
+      const router = createAuctioneerLinkRouter(repository, store);
+      router.use("/acesso", createAuctioneerPortalRouter({
+        tenantId: env.PORTAL_TENANT_ID,
+        enabled: () => env.AUCTIONEER_PORTAL_ENABLED,
+        repository: new PrismaAuctioneerPortalRepository(prisma),
+        store,
+      }));
+      return router;
     });
     void target.then((router) => router(request, response, next)).catch(next);
   });

@@ -164,6 +164,8 @@ model Tenant {
   authority_credentials                     AuthorityCredential[]
   authority_credential_access_links           AuthorityCredentialAccessLink[]
   external_consultation_credentials           ExternalConsultationCredential[]
+  auctioneer_portal_keys AuctioneerPortalKey[]
+  auctioneer_portal_accesses AuctioneerPortalAccess[]
   authority_mobile_sessions                 AuthorityMobileSession[]
   authority_removal_requests                AuthorityRemovalRequest[]
   release_authority_decisions               ReleaseAuthorityDecision[]
@@ -415,6 +417,7 @@ model OfficialAuctioneer {
   branch              Branch?  @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "official_auctioneers_branch_fk")
   edict_assignments   AuctionEdictOfficialAuctioneer[]
   lot_dispatches      AuctionLotDispatch[]
+  portal_keys         AuctioneerPortalKey[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, name], map: "official_auctioneers_tenant_name_idx")
@@ -7256,6 +7259,44 @@ model ExternalConsultationCredential {
   @@map("external_consultation_credentials")
 }
 
+// Chave do portal do leiloeiro: só o hash é guardado; o índice parcial de uma chave vigente por leiloeiro vive na migração.
+model AuctioneerPortalKey {
+  id            String    @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String    @db.Uuid
+  auctioneer_id String    @db.Uuid
+  secret_hash   String
+  expires_at    DateTime  @db.Timestamptz(6)
+  created_by    String    @db.Uuid
+  created_at    DateTime  @default(now()) @db.Timestamptz(6)
+  revoked_by    String?   @db.Uuid
+  revoked_at    DateTime? @db.Timestamptz(6)
+  revoke_reason String?
+  tenant        Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "auctioneer_portal_keys_tenant_fk")
+  auctioneer    OfficialAuctioneer @relation(fields: [tenant_id, auctioneer_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "auctioneer_portal_keys_auctioneer_fk")
+  accesses      AuctioneerPortalAccess[]
+
+  @@id([tenant_id, id])
+  @@map("auctioneer_portal_keys")
+}
+
+model AuctioneerPortalAccess {
+  id          String   @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String   @db.Uuid
+  key_id      String   @db.Uuid
+  dispatch_id String?  @db.Uuid
+  action      String // ENTER|DOWNLOAD|CONFIRM (CHECK na migração)
+  outcome     String // ALLOWED|DENIED (CHECK na migração)
+  ip_hash     String
+  occurred_at DateTime @default(now()) @db.Timestamptz(6)
+  tenant      Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "auctioneer_portal_accesses_tenant_fk")
+  key         AuctioneerPortalKey @relation(fields: [tenant_id, key_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "auctioneer_portal_accesses_key_fk")
+  dispatch    AuctionLotDispatch? @relation(fields: [tenant_id, dispatch_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "auctioneer_portal_accesses_dispatch_fk")
+
+  @@id([tenant_id, id])
+  @@index([tenant_id, key_id, occurred_at(sort: Desc)], map: "auctioneer_portal_accesses_key_idx")
+  @@map("auctioneer_portal_accesses")
+}
+
 model AuthorityCredentialAccessLink {
   id            String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   tenant_id     String              @db.Uuid
@@ -8722,6 +8763,7 @@ model AuctionLotDispatch {
   attempts        AuctionLotDispatchAttempt[]
   tokens          AuctionLotDispatchToken[]
   outboxes        AuctionLotDispatchOutbox[]
+  portal_accesses AuctioneerPortalAccess[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, event_id])
