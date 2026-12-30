@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type CSSProperties, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../../components/dense-list";
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
@@ -16,7 +16,6 @@ import { TransportadorFormModal } from "./TransportadorFormModal";
 
 // Pop-up em PAISAGEM (D-POPUP-PAISAGEM): centralizado, com os campos em colunas e o rodapé de
 // ações sempre à vista, sem rolar a página. Mesmo padrão de AuthorityCredentialFormModal.
-const fields: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "var(--space-16)", alignItems: "start" };
 
 // O fornecedor é escolhido por SELECT populado pela listagem de fornecedores (read). Mesma janela
 // da tela — a busca/paginação client-side não cabe dentro do pop-up; o backend recebe só o `limit`.
@@ -146,7 +145,7 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
             </Alert>
           </div>
         ) : null}
-        <div style={fields}>
+        <div className="pat-reboques-fields">
           <Input id="reboque-plate" label="Placa *" value={plate} maxLength={12} autoComplete="off" onChange={(event) => setPlate(event.target.value)} />
           <Select id="reboque-kind" label="Tipo *" value={kind} onChange={(event) => setKind(event.target.value)}>
             <option value="">Escolha o tipo</option>
