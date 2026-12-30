@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "../../providers/AuthProvider";
 import { useTenantContext } from "../../providers/TenantProvider";
 import { ApiError } from "../../services/api/client";
 import { saveReportFile } from "../process-reports/process-reports.service";
 import type { ReportActionState } from "../process-reports/process-reports.types";
-import { buildBillingPath, chartFilters, downloadBilling, fetchBillingReport, fetchBillingScopes, refusalMessageFor, summaryFilters } from "./billing-report.service";
+import { buildBillingPath, chartFilters, downloadBilling, fetchBillingPrintReport, fetchBillingReport, fetchBillingScopes, refusalMessageFor, summaryFilters } from "./billing-report.service";
 import type { BillingFilters, BillingReport, BillingScopes, BillingStatus } from "./billing-report.types";
 
 type Loaded = { readonly key: string; readonly summaryKey: string; readonly chartKey: string; readonly list: BillingReport; readonly chart: BillingReport; readonly at: string };
@@ -84,12 +84,36 @@ export function useBillingReport(filters: BillingFilters, today: string) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
+  const printSequence = useRef(0);
+  const [printState, setPrintState] = useState<ReportActionState>(IDLE);
+  const [printReport, setPrintReport] = useState<BillingReport | null>(null);
+  const clearPrint = useCallback(() => setPrintReport(null), []);
+  useLayoutEffect(() => {
+    clearPrint();
+    setPrintState(IDLE);
+    return () => { printSequence.current += 1; };
+  }, [key, context, clearPrint]);
+  const runPrint = async () => {
+    const request = ++printSequence.current;
+    setPrintState({ busy: true, error: null });
+    try {
+      const report = await fetchBillingPrintReport(filters, context);
+      if (request !== printSequence.current) return;
+      setPrintReport(report);
+      setPrintState(IDLE);
+    } catch (cause) {
+      if (request !== printSequence.current) return;
+      setPrintState({ busy: false, error: refusalMessageFor(cause) ?? "Não foi possível preparar a impressão. Tente de novo." });
+    }
+  };
+
   const failed = failure?.key === key ? failure : null;
   const list = loaded?.key === key ? loaded.list : null;
   const status: BillingStatus = failed?.forbidden ? "forbidden" : list ? (list.items.length === 0 ? "empty" : "ready") : failed ? "error" : "loading";
   const visible = status !== "forbidden";
   return {
     status, list, exportState, runExport, refresh, scopes,
+    printState, printReport: visible ? printReport : null, runPrint, clearPrint,
     summary: visible && loaded?.summaryKey === summaryKey ? loaded.list : null,
     chart: visible && loaded?.chartKey === chartKey ? loaded.chart : null,
     stale: Boolean(list && failed && !failed.forbidden),

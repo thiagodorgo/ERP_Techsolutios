@@ -32,6 +32,7 @@ export type BillingLine = {
   readonly selected: boolean | null;
   readonly quantity: string | null;
   readonly unitAmount: string | null;
+  readonly days?: number;
   readonly amount: string;
 };
 
@@ -41,6 +42,7 @@ export type BillingItem = {
   readonly plate: string | null;
   readonly brand: string | null;
   readonly model: string | null;
+  readonly vehicleTypeName?: string | null;
   readonly yardId: string | null;
   readonly yardName: string | null;
   readonly branchId: string | null;

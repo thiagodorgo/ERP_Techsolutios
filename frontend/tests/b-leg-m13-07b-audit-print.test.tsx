@@ -47,7 +47,9 @@ test("visão financeira exige audit.read na página de auditoria", () => {
       return html(<MemoryRouter><AuthProvider><TenantProvider><PermissionProvider><AuditTenantPage /></PermissionProvider></TenantProvider></AuthProvider></MemoryRouter>);
     }
     assert.doesNotMatch(renderPage(["audit:read"]), /Exclusões, estornos e cancelamentos/);
+    assert.doesNotMatch(renderPage(["platform:tenants:read"]), /Exclusões, estornos e cancelamentos/);
     assert.match(renderPage(["audit.read"]), /Exclusões, estornos e cancelamentos/);
+    assert.match(renderPage(["platform:tenants:read", "audit.read"]), /Exclusões, estornos e cancelamentos/);
   } finally {
     globalThis.window = previousWindow;
   }
@@ -145,6 +147,6 @@ test("sem permissão não há botão de imprimir; com permissão há", async () 
   assert.doesNotMatch(forbidden, /<button[^>]*>.*Imprimir<\/button>/);
 
   const page = await readFile(new URL("../src/modules/audit/pages/AuditTenantPage.tsx", import.meta.url), "utf8");
-  assert.match(page, /const canPrint = hasAny\(\["audit\.read"\]\);/);
+  assert.match(page, /const canPrint = permissions\.includes\("audit\.read"\);/);
   assert.match(page, /canPrint=\{canPrint\}/);
 });

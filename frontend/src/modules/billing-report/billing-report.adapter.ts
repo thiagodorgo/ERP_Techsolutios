@@ -51,6 +51,7 @@ function adaptItem(input: unknown): BillingItem {
     plate: text(raw.plate),
     brand: text(raw.brand),
     model: text(raw.model),
+    vehicleTypeName: text(raw.vehicleTypeName),
     yardId: text(raw.yardId),
     yardName: text(raw.yardName),
     branchId: text(raw.branchId),
@@ -81,6 +82,7 @@ function adaptLine(input: unknown): BillingLine {
     selected: typeof raw.selected === "boolean" ? raw.selected : null,
     quantity: text(raw.quantity),
     unitAmount: text(raw.unitAmount),
+    ...(raw.days === undefined ? {} : { days: count(raw.days) }),
     amount: money(raw.amount),
   };
 }

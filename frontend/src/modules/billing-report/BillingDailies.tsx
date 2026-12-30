@@ -6,11 +6,12 @@ import { DenseTable, type DenseColumn } from "../../components/dense-list";
 import { formatClockTime, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../components/patterns";
 import { Skeleton } from "../../components/ui";
 import { usePermissions } from "../../providers/PermissionProvider";
-import { ActionAlerts, ActiveFilterChips, ExportButton, FiltersButton, ProcessReportStyles } from "../process-reports/pages/ProcessMovementsPage";
+import { CELL, FinancePrintPortal, HEAD, TABLE } from "../finance/accounts/AccountStatementPrint";
+import { ActionAlerts, ActiveFilterChips, ExportButton, FiltersButton, PrintButton, ProcessReportStyles } from "../process-reports/pages/ProcessMovementsPage";
 import { canExportProcessReport } from "../process-reports/process-reports.service";
 import { useOnline } from "../report-common/useOnline";
 import { FilterSelect, useNarrowScreen } from "../stock-custody/pages/StockCustodyPage";
-import { BillingDetail, BillingMonths, formatMoney, integer, nameOf, vehicleName, vehicles, yardsLabel } from "./BillingReportPage";
+import { BillingDetail, BillingMonths, formatInstantDay, formatMoney, integer, nameOf, vehicleName, vehicles, yardsLabel } from "./BillingReportPage";
 import { BillingViewTabs } from "./BillingServices";
 import { businessToday, dailiesFiltersFromSearch, searchForDailies, searchForServices, searchFromFilters } from "./billing-report.service";
 import type { BillingFilters, BillingItem, BillingReport, BillingScopes, BillingStatus } from "./billing-report.types";
@@ -35,7 +36,7 @@ export function BillingDailiesPage() {
       {...model} online={online} permissions={permissions} filters={filters} today={today} compact={compact} filtersOpen={filtersOpen} expandedKey={expandedKey}
       onFilters={(change) => go({ ...filters, ...change, offset: 0 })} onPage={(offset) => go({ ...filters, offset })}
       onToggleFilters={() => setFiltersOpen((open) => !open)} onExpand={(key) => setExpandedKey((current) => (current === key ? null : key))}
-      onRetry={() => void model.refresh()} onExport={(format) => void model.runExport(format)}
+      onRetry={() => void model.refresh()} onExport={(format) => void model.runExport(format)} onPrint={() => void model.runPrint()}
       onView={(view) => {
         const month = { ...filters, competence: undefined, offset: 0 };
         if (view === "revenue") setParams(searchFromFilters(month, today), { replace: true });
@@ -61,6 +62,10 @@ export type BillingDailiesContentProps = {
   readonly filtersOpen: boolean;
   readonly expandedKey: string | null;
   readonly exportState: ReportActionState;
+  readonly printState: ReportActionState;
+  readonly printReport: BillingReport | null;
+  readonly onPrint: () => void;
+  readonly clearPrint: () => void;
   readonly onFilters: (change: Partial<BillingFilters>) => void;
   readonly onPage: (offset: number) => void;
   readonly onToggleFilters: () => void;
@@ -81,6 +86,7 @@ export function BillingDailiesContent(props: BillingDailiesContentProps) {
         <input type="month" aria-label="Competência" value={filters.competence} max={today.slice(0, 7)} onChange={(event) => { if (event.target.value) props.onFilters({ competence: event.target.value }); }} />
       </label>
       <FiltersButton open={props.filtersOpen} onToggle={props.onToggleFilters} />
+      {props.online ? <PrintButton total={list?.total ?? 0} status={status} state={props.printState} onPrint={props.onPrint} /> : null}
       {canExportProcessReport(props.permissions) && props.online ? <ExportButton total={list?.total ?? 0} status={status} state={props.exportState} onExport={props.onExport} /> : null}
     </div>
   );
@@ -102,7 +108,8 @@ export function BillingDailiesContent(props: BillingDailiesContentProps) {
               </div>
             </div>
           ) : null}
-          <ActionAlerts exportState={props.exportState} />
+          <ActionAlerts exportState={props.exportState} printState={props.printState} />
+          {props.printReport ? <DailiesPrint report={props.printReport} filters={filters} scopes={props.scopes} onDone={props.clearPrint} /> : null}
           {props.stale ? <StaleDataBanner lastUpdatedAt={props.updatedAt} onRetry={props.onRetry} /> : time ? (
             <p style={{ margin: 0, fontSize: 12, color: "var(--text-secondary)" }}>Atualizado às {time} <button type="button" className="pat-link" onClick={props.onRetry}><RefreshCw size={12} aria-hidden="true" /> Atualizar</button></p>
           ) : null}
@@ -159,6 +166,55 @@ function DailiesList(props: BillingDailiesContentProps) {
 }
 
 const COMPACT: ReadonlySet<string> = new Set(["plate", "days", "amount"]);
+
+const DAILIES_PRINT_HEADERS = [
+  "Entrada", "Saída", "Placa", "Marca", "Modelo", "Tipo Veículo", "Val.Unit.", "Dias", "Val.Total",
+];
+
+function DailiesPrint({ report, filters, scopes, onDone }: {
+  readonly report: BillingReport;
+  readonly filters: BillingFilters;
+  readonly scopes: BillingScopes;
+  readonly onDone: () => void;
+}) {
+  const scope = [
+    filters.competence?.split("-").reverse().join("/"),
+    filters.yardId ? "Pátio: " + nameOf(scopes.yards, filters.yardId) : "Todos os seus pátios",
+    filters.branchId ? "Filial: " + nameOf(scopes.branches, filters.branchId) : null,
+  ].filter(Boolean).join(" · ");
+  return (
+    <FinancePrintPortal name="billing-dailies" orientation="landscape" onDone={onDone}>
+      <section aria-label="Folha de diárias do mês">
+        <h1>Faturamento mensal de guarda</h1>
+        <p>{scope}</p>
+        <table style={TABLE}>
+          <thead><tr>{DAILIES_PRINT_HEADERS.map((title) => <th key={title} scope="col" style={{ ...CELL, ...HEAD }}>{title}</th>)}</tr></thead>
+          <tbody>{report.items.map((row) => {
+            const rates = [...new Set(row.lines.flatMap((line) => line.days && line.unitAmount ? [line.unitAmount] : []))];
+            return (
+              <tr key={row.key}>
+                <td style={CELL}>{formatInstantDay(row.enteredAt)}</td>
+                <td style={CELL}>{formatInstantDay(row.exitedAt)}</td>
+                <td style={CELL}>{row.plate ?? "—"}</td>
+                <td style={CELL}>{row.brand ?? "—"}</td>
+                <td style={CELL}>{row.model ?? "—"}</td>
+                <td style={CELL}>{row.vehicleTypeName ?? "—"}</td>
+                <td style={CELL}>{rates.length ? rates.map((rate) => formatMoney(rate, report.currency)).join(" / ") : "—"}</td>
+                <td style={CELL}>{integer(row.days ?? 0)}</td>
+                <td style={CELL}>{formatMoney(row.amount, report.currency)}</td>
+              </tr>
+            );
+          })}</tbody>
+          <tfoot><tr>
+            <th colSpan={7} scope="row" style={CELL}>Totais</th>
+            <td style={CELL}>{integer(report.totals.days ?? 0)}</td>
+            <td style={CELL}>{formatMoney(report.totals.total, report.currency)}</td>
+          </tr></tfoot>
+        </table>
+      </section>
+    </FinancePrintPortal>
+  );
+}
 
 function dailiesColumns(list: BillingReport): DenseColumn<BillingItem>[] {
   const cell = (key: string) => (row: BillingItem) => cellText(row, key, list);
