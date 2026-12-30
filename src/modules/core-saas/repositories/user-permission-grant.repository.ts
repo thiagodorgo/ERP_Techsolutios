@@ -27,6 +27,20 @@ export class UserPermissionGrantRepository {
     });
   }
 
+  async listUsersWithAdjustments(tenantId: string, userIds: readonly string[], at: Date): Promise<readonly string[]> {
+    const groups = await this.client.userPermissionGrant.groupBy({
+      by: ["user_id"],
+      where: {
+        tenant_id: tenantId,
+        user_id: { in: [...userIds] },
+        revoked_at: null,
+        starts_at: { lte: at },
+        OR: [{ expires_at: null }, { expires_at: { gt: at } }],
+      },
+    });
+    return groups.map(({ user_id }) => user_id);
+  }
+
   async upsert(data: UpsertUserPermissionGrantData) {
     await this.assertUserBelongsToTenant(data.user_id, data.tenant_id);
 

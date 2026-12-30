@@ -21,7 +21,8 @@ import type {
 } from "../access-profiles.types";
 import { hasOrganizationView } from "../users.adapter";
 import { UsersFilterChips } from "../components/UsersAccessPanels";
-import { useAccessProfiles } from "../useAccessProfiles";
+import { enrichRole, useAccessProfiles } from "../useAccessProfiles";
+import type { LegacyProfileUsage, RoleUsage } from "../users.types";
 
 // B-LEG-M11-06b — Perfis de acesso (/controle/usuarios/perfis), só leitura sobre GET /roles. Parte da tela-modelo
 // de lista (WorkOrdersPage) e do padrão de blocos clicáveis (D-PADRAO-BLOCOS-CLICAVEIS): KpiStatCard que filtra com
@@ -61,6 +62,8 @@ const FILTER_LABEL: Record<Exclude<ProfileFilter, "todos">, string> = {
   amplo: "Dão acesso amplo",
   "em-uso": "Perfis em uso",
   "sem-ninguem": "Perfis sem ninguém",
+  ajustes: "Com ajuste individual",
+  "legado-sem-par": "Do sistema antigo sem par",
 };
 
 // Nome em português de cada ação que a tela mostra. Só chaves que EXISTEM no catálogo do servidor (o teste da tela
@@ -228,6 +231,7 @@ export function filterProfiles(
     if (filter === "amplo" && !isBroadAccess(role)) return false;
     if (filter === "em-uso" && (role.userCount ?? 0) === 0) return false;
     if (filter === "sem-ninguem" && role.userCount !== 0) return false;
+    if (filter === "ajustes" && (role.adjustedUserCount ?? 0) === 0) return false;
     if (!q) return true;
     return (
       role.label.toLowerCase().includes(q) ||
@@ -563,7 +567,13 @@ export type AccessProfilesViewState =
   | { readonly kind: "loading" }
   | { readonly kind: "forbidden" }
   | { readonly kind: "error" }
-  | { readonly kind: "data"; readonly roles: readonly EnrichedRole[]; readonly stale: boolean; readonly lastUpdatedAt: string | null };
+  | {
+    readonly kind: "data";
+    readonly roles: readonly EnrichedRole[];
+    readonly stale: boolean;
+    readonly lastUpdatedAt: string | null;
+    readonly usage?: RoleUsage;
+  };
 
 export type AccessProfilesViewModel = {
   readonly state: AccessProfilesViewState;
@@ -590,6 +600,30 @@ function HeaderActions({ model, disabled }: { readonly model: AccessProfilesView
       <Download size={15} aria-hidden="true" />
       Exportar
     </button>
+  );
+}
+
+function LegacyProfiles({ items, onlyUnmatched }: { readonly items: readonly LegacyProfileUsage[]; readonly onlyUnmatched: boolean }) {
+  const visible = onlyUnmatched ? items.filter(({ status }) => status === "unmatched") : items;
+  if (visible.length === 0) {
+    return <StatePanel tone="empty" title="Nenhum perfil antigo neste filtro" detail="Escolha outro filtro para ver mais perfis." />;
+  }
+  return (
+    <table className="pat-ab-table" aria-label="Perfis do sistema antigo">
+      <thead>
+        <tr><th>Perfil antigo</th><th>Correspondência atual</th><th className="dense-col-right">Contas</th></tr>
+      </thead>
+      <tbody>
+        {visible.map(({ label, roles, status, accounts }) => (
+          <tr key={JSON.stringify([label, roles, status])} className="pat-ab-row">
+            <td>{label === "Perfil não informado" ? label : `Perfil antigo ${label}`}</td>
+            <td>{status === "mapped" ? roles.map((role) => enrichRole(role, []).label).join(", ")
+              : status === "unmatched" ? "Sem correspondência" : "Em análise"}</td>
+            <td className="dense-col-right dense-col-tabular">{accounts}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -641,7 +675,12 @@ export function AccessProfilesView({ model }: { readonly model: AccessProfilesVi
   const roles = visibleProfiles(state.roles);
   const showUserCounts = roles.every(({ userCount }) => userCount !== undefined);
   const broad = roles.filter(isBroadAccess).length;
-  const activeFilter = !showUserCounts && (model.filter === "em-uso" || model.filter === "sem-ninguem") ? "todos" : model.filter;
+  const { adjustedUsers, legacyProfiles } = state.usage ?? {};
+  const unmatchedAccounts = legacyProfiles?.reduce((total, row) => row.status === "unmatched" ? total + row.accounts : total, 0);
+  const missingCount = !showUserCounts && (model.filter === "em-uso" || model.filter === "sem-ninguem");
+  const missingAdjustments = model.filter === "ajustes" && adjustedUsers === undefined;
+  const missingLegacy = model.filter === "legado-sem-par" && legacyProfiles === undefined;
+  const activeFilter = missingCount || missingAdjustments || missingLegacy ? "todos" : model.filter;
   const rows = filterProfiles(roles, { tab: model.tab, filter: activeFilter, search: model.search });
   const screens = principalScreenCount(roles);
   const twoFinance = roles.some((role) => role.role === "finance") && roles.some((role) => role.role === "legacy_finance");
@@ -682,8 +721,26 @@ export function AccessProfilesView({ model }: { readonly model: AccessProfilesVi
               pressed={model.filter === "amplo"}
               ariaLabel={`Dão acesso amplo — ${broad} perfis. Filtrar a lista`}
             />
-            <KpiStatCard icon={Key} iconColor="var(--tela-violeta)" iconBg="var(--tela-violeta-fundo)" value="—" label="Com ajuste individual" hint="leitura ainda indisponível" />
-            <KpiStatCard icon={Layers} iconColor="var(--tela-aviso)" iconBg="var(--tela-aviso-fundo)" value="—" label="Do sistema antigo sem par" hint="leitura ainda indisponível" />
+            <KpiStatCard
+              icon={Key} iconColor="var(--tela-violeta)" iconBg="var(--tela-violeta-fundo)"
+              value={adjustedUsers ?? "—"} label="Com ajuste individual"
+              hint={adjustedUsers === undefined ? "leitura ainda indisponível" : "pessoas com ajustes ativos"}
+              onClick={adjustedUsers === undefined ? undefined : () => {
+                model.onView("painel");
+                model.onFilter(toggleFilter(model.filter, "ajustes"));
+              }}
+              pressed={model.filter === "ajustes"}
+            />
+            <KpiStatCard
+              icon={Layers} iconColor="var(--tela-aviso)" iconBg="var(--tela-aviso-fundo)"
+              value={unmatchedAccounts ?? "—"} label="Do sistema antigo sem par"
+              hint={unmatchedAccounts === undefined ? "leitura ainda indisponível" : "contas com perfil sem correspondência"}
+              onClick={unmatchedAccounts === undefined ? undefined : () => {
+                model.onView("antigo");
+                model.onFilter(toggleFilter(model.filter, "legado-sem-par"));
+              }}
+              pressed={model.filter === "legado-sem-par"}
+            />
           </div>
 
           {twoFinance ? (
@@ -742,6 +799,11 @@ export function AccessProfilesView({ model }: { readonly model: AccessProfilesVi
             <MatrixView roles={roles} />
           ) : model.view === "comparar" ? (
             <CompareView roles={roles} />
+          ) : legacyProfiles ? (
+            <>
+              <UsersFilterChips chips={model.filter === "legado-sem-par" ? chips : []} />
+              <LegacyProfiles items={legacyProfiles} onlyUnmatched={model.filter === "legado-sem-par"} />
+            </>
           ) : (
             <StatePanel
               tone="empty"
@@ -782,7 +844,7 @@ export function AccessProfilesPage() {
       ? { kind: "loading" }
       : data.source === "fallback"
         ? { kind: "error" }
-        : { kind: "data", roles: data.roles, stale, lastUpdatedAt };
+        : { kind: "data", roles: data.roles, usage: data.usage, stale, lastUpdatedAt };
 
   return (
     <AccessProfilesView
@@ -795,7 +857,10 @@ export function AccessProfilesPage() {
         expandedId,
         onTab: setTab,
         onFilter: setFilter,
-        onView: setView,
+        onView: (next) => {
+          setView(next);
+          if (next !== "antigo" && filter === "legado-sem-par") setFilter("todos");
+        },
         onSearch: changeSearch,
         onToggle: (role) => setExpandedId((current) => (current === role ? null : role)),
         onRetry: () => void refresh(state.kind === "data"),

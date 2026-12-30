@@ -10,6 +10,7 @@ import type {
   FinancialAuditQuery,
   GrantedUserAccess,
   GrantUserAccessInput,
+  LegacyRoleUsage,
   LegacyUserSummary,
   ListTenantOptions,
   LoginCandidate,
@@ -45,6 +46,8 @@ export type ICoreSaasService = {
   // conjunto de ids já visíveis na lista. Devolve só os ids; o status gravado não muda.
   listExpiredInvitationUserIds(tenantId: string, userIds: readonly string[]): Promise<readonly string[]>;
   listLegacyUserSummariesForTenant(tenantId: string): Promise<LegacyUserSummary[]>;
+  listLegacyRoleUsage(tenantId: string, visibleUserIds: readonly string[], wholeCompany: boolean): Promise<readonly LegacyRoleUsage[]>;
+  listUsersWithAdjustments(tenantId: string, visibleUserIds: readonly string[], at: Date): Promise<readonly string[]>;
   // B-GRAVE-M02-404-ENTRE-ORGS — contrato de resolução do usuário-alvo: 404 UNIFORME. Um id sem
   // cadastro e um usuário de OUTRA organização produzem o MESMO erro (404 NOT_FOUND `user_not_found`,
   // mesma forma de mensagem), nos DOIS modos (memória e Prisma), na forma do `updateUser`. Responder

@@ -193,9 +193,23 @@ export type RoleDefinition = {
   readonly role: string;
   readonly permissions: readonly string[];
   readonly userCount?: number;
+  readonly adjustedUserCount?: number;
+};
+
+export type LegacyProfileUsage = {
+  readonly label: string;
+  readonly roles: readonly string[];
+  readonly status: "mapped" | "unmatched" | "pending";
+  readonly accounts: number;
+};
+
+export type RoleUsage = {
+  readonly adjustedUsers?: number;
+  readonly legacyProfiles?: readonly LegacyProfileUsage[];
 };
 
 export type RoleDefinitionsData = {
   readonly roles: readonly RoleDefinition[];
+  readonly usage?: RoleUsage;
   readonly source: "api" | "mock" | "fallback" | "forbidden";
 };

@@ -93,10 +93,16 @@ export function enrichRole(role: string, permissions: readonly string[]): Enrich
   };
 }
 
-export function enrichRoles(raw: readonly { role: string; permissions: readonly string[]; userCount?: number }[]): EnrichedRole[] {
-  return raw.map(({ role, permissions, userCount }) => ({
+export function enrichRoles(raw: readonly {
+  role: string;
+  permissions: readonly string[];
+  userCount?: number;
+  adjustedUserCount?: number;
+}[]): EnrichedRole[] {
+  return raw.map(({ role, permissions, userCount, adjustedUserCount }) => ({
     ...enrichRole(role, permissions),
     ...(userCount === undefined ? {} : { userCount }),
+    ...(adjustedUserCount === undefined ? {} : { adjustedUserCount }),
   }));
 }
 
@@ -106,7 +112,7 @@ export function useAccessProfiles(enabled: boolean) {
   const data = useMemo<ProfilesData>(() => {
     if (raw.source === "forbidden") return { roles: [], source: "forbidden", forbidden: true };
     if (raw.source === "fallback") return { roles: [], source: "fallback" };
-    return { roles: enrichRoles(raw.roles), source: raw.source };
+    return { roles: enrichRoles(raw.roles), usage: raw.usage, source: raw.source };
   }, [raw]);
 
   // Antes da primeira resposta o hook ainda está em { source: "api", roles: [] } sem hora: é carregamento, não vazio.

@@ -350,8 +350,8 @@ export async function listRoleDefinitions(context: UsersApiContext, withUserCoun
   if (isMockMode()) return { roles: [], source: "mock" };
   try {
     const path = withUserCounts ? "/roles?include=userCounts" : "/roles";
-    const response = await apiRequest<{ data: unknown }>(path, context);
-    return { roles: adaptRoleDefinitions(response.data), source: "api" };
+    const response = await apiRequest<{ data: unknown; usage?: RoleDefinitionsData["usage"] }>(path, context);
+    return { roles: adaptRoleDefinitions(response.data), usage: response.usage, source: "api" };
   } catch (error) {
     if (error instanceof ApiError && error.status === 403) return { roles: [], source: "forbidden" };
     return { roles: [], source: "fallback" };
@@ -366,10 +366,12 @@ function adaptRoleDefinitions(raw: unknown): RoleDefinition[] {
     const row = entry as Record<string, unknown>;
     if (typeof row.role !== "string" || !Array.isArray(row.permissions)) continue;
     const userCount = row.userCount;
+    const adjustedUserCount = row.adjustedUserCount;
     out.push({
       role: row.role,
       permissions: row.permissions.filter((p): p is string => typeof p === "string"),
       ...(typeof userCount === "number" && Number.isSafeInteger(userCount) && userCount >= 0 ? { userCount } : {}),
+      ...(typeof adjustedUserCount === "number" && Number.isSafeInteger(adjustedUserCount) && adjustedUserCount >= 0 ? { adjustedUserCount } : {}),
     });
   }
   return out;

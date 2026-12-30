@@ -30,6 +30,13 @@ export type User = {
   readonly createdAt: Date;
 };
 
+export type LegacyRoleUsage = {
+  readonly label: string;
+  readonly roles: readonly string[];
+  readonly status: "mapped" | "unmatched" | "pending";
+  readonly accounts: number;
+};
+
 export type LegacyUserSummary = {
   readonly reference: string;
   readonly userId: string | null;

@@ -34,6 +34,7 @@ import {
   type CreatedUser,
   type GrantedUserAccess,
   type GrantUserAccessInput,
+  type LegacyRoleUsage,
   type LegacyUserSummary,
   type ListTenantOptions,
   type LoginCandidate,
@@ -481,6 +482,36 @@ export class PrismaCoreSaasService {
         nextAction: row.next_action,
       };
     });
+  }
+
+  async listLegacyRoleUsage(tenantId: string, visibleUserIds: readonly string[], wholeCompany: boolean): Promise<readonly LegacyRoleUsage[]> {
+    assertTenantId(tenantId);
+    if (!wholeCompany && visibleUserIds.length === 0) return [];
+    const client = await this.identityPrisma();
+    const { where } = legacyUserReconciliationListQuery(tenantId);
+    const rows = await withTenantRls(client, tenantId, (tx) => tx.legacyUserReconciliation.findMany({
+      where: { ...where, ...(wholeCompany ? {} : { user_id: { in: [...visibleUserIds] } }) },
+      select: { legacy_profile_key: true, permission_mapping_issue: true, mapped_role_keys: true },
+    }));
+
+    const grouped = new Map<string, LegacyRoleUsage>();
+    for (const row of rows) {
+      const label = row.legacy_profile_key ?? "Perfil não informado";
+      const status = row.permission_mapping_issue === "legacy_profile_unmapped" ? "unmatched"
+        : row.permission_mapping_issue === null && row.mapped_role_keys.length > 0 ? "mapped" : "pending";
+      const roles = [...row.mapped_role_keys].sort();
+      const key = JSON.stringify([label, status, roles]);
+      grouped.set(key, { label, status, roles, accounts: (grouped.get(key)?.accounts ?? 0) + 1 });
+    }
+    return [...grouped.values()].sort((first, next) => first.label.localeCompare(next.label, "pt-BR", { numeric: true }));
+  }
+
+  async listUsersWithAdjustments(tenantId: string, visibleUserIds: readonly string[], at: Date): Promise<readonly string[]> {
+    assertTenantId(tenantId);
+    if (visibleUserIds.length === 0) return [];
+    const client = await this.identityPrisma();
+    return withTenantRls(client, tenantId, (tx) =>
+      new UserPermissionGrantRepository(tx).listUsersWithAdjustments(tenantId, visibleUserIds, at));
   }
 
   async getUserForTenant(userId: string, tenantId: string): Promise<User> {
