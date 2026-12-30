@@ -3,6 +3,8 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { withTenantRls } from "../../database/rls.js";
 import { BillingHttpError } from "../subscription-billing/providers/http/billing-errors.js";
 import { PrismaImpoundPaymentRepository } from "../impound-payments/impound-payment-prisma.repository.js";
+import type { TrustedImpoundPayment } from "../impound-payments/impound-payment.types.js";
+import type { ImpoundPayoutConfirmation } from "../impound-payments/impound-payment.provider-event.js";
 import type { LegacyObligationConfirmationPort } from "./payout-legacy-confirmation.port.js";
 import { PrismaPayoutObligationRepository } from "./payout-obligation-prisma.repository.js";
 import type { NewObligationPaymentConfirmation, PayoutObligationReceiptDecision } from "./payout-obligation.types.js";
@@ -206,6 +208,24 @@ export class RlsPrismaPayoutReconciliationWriter {
       expectedCents: target.expectedCents, accumulatedCents: observed.charge.paidCents,
       paymentRef: receipt.paymentRef, obligationKey: receipt.obligationKey, evidenceRef: observed.event.eventId,
       confirmedAt: receipt.confirmedAt, recipientCredits: receipt.recipientCredits,
+    };
+  }
+
+  /** A reconsulta confirma a cobrança. O recibo público não contém a conta de cada crédito,
+   * portanto não pode ser usado para reconstituir um comprovante individual de repasse. */
+  async readPayoutConfirmation(notice: TrustedImpoundPayment): Promise<ImpoundPayoutConfirmation | undefined> {
+    const { tenantId, intentId, stripeCharge } = notice;
+    const reach = { tenantId };
+    const target = await this.findCharge(reach, intentId);
+    if (!target || target.provider !== notice.provider || !stripeCharge?.chargeId) return;
+    const official = await this.readOfficial(reach, intentId, target);
+    if (!official || official.state !== "PAID" || official.paymentRef !== stripeCharge.chargeId ||
+        official.evidenceRef !== notice.externalEventId || official.accumulatedCents !== notice.paidCents ||
+        Date.parse(official.confirmedAt) !== notice.providerPaidAt?.getTime() || official.recipientCredits.length) return;
+    return {
+      payment: { ...official, tenantId, yardId: target.yardId, channel: "NEW", recipientCredits: [] },
+      legacyChargePosition: undefined,
+      legacyConfirmation: this.legacyConfirmation,
     };
   }
 

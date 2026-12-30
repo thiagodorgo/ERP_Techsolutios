@@ -129,6 +129,7 @@ test("G1 · fonte ativa sem evidência deixa pendente e F3 desligada preserva ap
   const active = composePatioSettlement({
     ...deps,
     async projectConfirmedStripe05bFee() {},
+    payoutAllocation: "provider_split" as const,
     async readPayoutConfirmation() {
       sourceReads++;
       return undefined;
@@ -157,17 +158,28 @@ test("CA-07 · sem destino da tarifa, sem forma de repasse ou com cobrança não
   // O tipo já recusa estas composições; o portão também vale para quem chega sem o tipo.
   const compose = (extra: object) => composePatioSettlement({ ...deps, ...extra } as Parameters<typeof composePatioSettlement>[0]);
   const notice = paidNotice(w);
+  // @ts-expect-error O repasse pelo provedor exige o leitor mesmo com a tarifa configurada.
+  const incomplete = composePatioSettlement({ ...deps, ...fee, payoutAllocation: "provider_split" });
+  // @ts-expect-error A confirmação pelo provedor não se aplica ao repasse por fora.
+  const ambiguous = composePatioSettlement({ ...deps, ...fee, ...payout, async readPayoutConfirmation() {} });
   assert.deepEqual({
     semNada: await compose({}).reconcileTrustedImpoundPayment(notice),
     semTarifa: await compose(payout).reconcileTrustedImpoundPayment(notice),
     tarifaDesligada: await compose({ ...payout, persistStripeFee: false }).reconcileTrustedImpoundPayment(notice),
     semRepasse: await compose(fee).reconcileTrustedImpoundPayment(notice),
-    repasseDesconhecido: await compose({ ...fee, payoutAllocation: "provider_split" }).reconcileTrustedImpoundPayment(notice),
+    semLeitor: await incomplete.reconcileTrustedImpoundPayment(notice),
+    repasseDesconhecido: await compose({ ...fee, payoutAllocation: "invalido" }).reconcileTrustedImpoundPayment(notice),
+    leitorSemForma: await compose({ ...fee, async readPayoutConfirmation() {} }).reconcileTrustedImpoundPayment(notice),
+    formaAmbigua: await ambiguous.reconcileTrustedImpoundPayment(notice),
+    semEstado: await compose({
+      ...fee, payoutAllocation: "provider_split", async readPayoutConfirmation() {},
+    }).reconcileTrustedImpoundPayment({ ...notice, chargeStatus: undefined }),
     emAberto: await compose({ ...fee, ...payout }).reconcileTrustedImpoundPayment({ ...notice, chargeStatus: "pending" }),
     estadoDesconhecido: await compose({ ...fee, ...payout }).reconcileTrustedImpoundPayment({ ...notice, chargeStatus: "unknown" }),
   }, {
     semNada: "pending_reconciliation", semTarifa: "pending_reconciliation", tarifaDesligada: "pending_reconciliation",
-    semRepasse: "pending_reconciliation", repasseDesconhecido: "pending_reconciliation",
+    semRepasse: "pending_reconciliation", semLeitor: "pending_reconciliation", repasseDesconhecido: "pending_reconciliation",
+    leitorSemForma: "pending_reconciliation", formaAmbigua: "pending_reconciliation", semEstado: "pending_reconciliation",
     emAberto: "pending_reconciliation", estadoDesconhecido: "pending_reconciliation",
   });
   assert.equal(unitRuns, 0, "nenhuma unidade de baixa foi aberta");
@@ -269,6 +281,7 @@ async function exerciseRequery(withWebhook: boolean, unrelated = false) {
   const settlementDeps = {
     runner: settlementRunner, resolveReference, findIntent: w.intents.findById.bind(w.intents), now: () => now,
     async projectConfirmedStripe05bFee() {},
+    payoutAllocation: "provider_split" as const,
     async readPayoutConfirmation() {
       if (confirmation === "off") return undefined;
       return {
@@ -420,6 +433,7 @@ for (const path of ["settled", "held"] as const) {
       findIntent: w.intents.findById.bind(w.intents),
       now: () => now,
       async projectConfirmedStripe05bFee() {},
+      payoutAllocation: "provider_split" as const,
       async readPayoutConfirmation() {
         return {
           payment: {
@@ -619,6 +633,7 @@ for (const alreadyPaidOnLegacy of [false, true]) test("T-06 F1 · webhook assina
         return work({ ...unit, onlinePayments });
       }, reopenProcessId),
     },
+    payoutAllocation: "provider_split" as const,
     async readPayoutConfirmation(confirmed) {
       assert.equal(confirmed.paidCents, 1100);
       return {
