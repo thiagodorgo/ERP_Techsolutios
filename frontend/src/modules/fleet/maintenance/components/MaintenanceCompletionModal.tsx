@@ -1,7 +1,8 @@
+import { StatePanel } from "../../../../components/patterns";
 import type { FormEvent } from "react";
 import { useState } from "react";
 
-import { Alert, Button, Input, Modal } from "../../../../components/ui";
+import { Button, Input, Modal } from "../../../../components/ui";
 import { interpretMaintenanceSubmitError, parsePtBrNumber, validateCompletion } from "../maintenance-orders.adapter";
 import { updateMaintenanceOrder } from "../maintenance-orders.service";
 import type {
@@ -84,9 +85,7 @@ export function MaintenanceCompletionModal({
     <Modal title="Concluir manutenção" open onClose={onClose}>
       <form onSubmit={handleSubmit} noValidate>
         {serverError ? (
-          <Alert title="Não foi possível concluir" tone="danger">
-            {serverError}
-          </Alert>
+          <StatePanel embedded tone="error" title="Não foi possível concluir" detail={serverError} />
         ) : null}
 
         <p className="pat-maintenance-intro">Informe o custo e a data para registrar a conclusão desta manutenção.</p>

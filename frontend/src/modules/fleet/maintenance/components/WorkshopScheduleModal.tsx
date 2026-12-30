@@ -1,8 +1,8 @@
-import type { CSSProperties } from "react";
+import { StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { ApiError } from "../../../../services/api/client";
 import { useCallback, useEffect, useState, useRef } from "react";
 
-import { Alert, Button, Chip, Modal } from "../../../../components/ui";
+import { Button, Chip, Modal } from "../../../../components/ui";
 import {
   canConfirmWorkshopAppointment,
   canUseWorkshopTransitions,
@@ -34,8 +34,6 @@ import type {
 
 const STEP_ORDER: readonly WorkshopStatus[] = ["scheduled", "confirmed", "in_service", "done"];
 
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)", flexWrap: "wrap" };
-const stepDoneStyle: CSSProperties = { opacity: 0.65 };
 
 const LOAD_FAILED = "Não foi possível carregar o agendamento desta manutenção.";
 
@@ -137,12 +135,7 @@ export function WorkshopScheduleModal({
       {loading ? <p className="pat-maintenance-muted">Carregando o agendamento…</p> : null}
 
       {!loading && loadError ? (
-        <Alert title={shown ? "Não foi possível atualizar" : "Não foi possível carregar"} tone="danger">
-          {loadError}
-          <Button type="button" size="sm" variant="secondary" onClick={() => { setLoading(true); void loadDetail(); }}>
-            Tentar novamente
-          </Button>
-        </Alert>
+        <StatePanel embedded tone="error" title={shown ? "Não foi possível atualizar" : "Não foi possível carregar"} detail={loadError} actions={<StatePanelAction variant="secondary" label="Tentar novamente" onClick={() => { setLoading(true); void loadDetail(); }} />} />
       ) : null}
 
       {!loading && shown ? (
@@ -164,7 +157,7 @@ export function WorkshopScheduleModal({
                 <li
                   key={step}
                   aria-current={isCurrent ? "step" : undefined}
-                  style={isDone ? stepDoneStyle : undefined}
+                  className={isDone ? "pat-maintenance-step-done" : undefined}
                 >
                   <Chip tone={isCurrent ? getWorkshopStatusTone(step) : "default"}>
                     {getWorkshopStatusLabel(step)}
@@ -203,16 +196,14 @@ export function WorkshopScheduleModal({
           ) : null}
 
           {feedback ? (
-            <Alert title={feedback.conflict ? "Conflito: nada foi gravado" : "Ação não concluída"} tone={feedback.conflict ? "warning" : "danger"}>
-              {feedback.message}
-            </Alert>
+            <StatePanel embedded tone="error" title={feedback.conflict ? "Conflito: nada foi gravado" : "Ação não concluída"} detail={feedback.message} />
           ) : null}
 
           {canUseWorkshopTransitions(access) && shown.createdBy != null && shown.createdBy === currentUserId && workshopStatus === "scheduled" ? (
             <p className="pat-maintenance-muted">A confirmação do agendamento é feita por outra pessoa — quem criou a ordem não confirma.</p>
           ) : null}
 
-          <footer style={footerStyle}>
+          <footer className="pat-maintenance-style-9c3c47b8">
             <Button type="button" variant="ghost" onClick={onClose} disabled={busy != null}>
               Fechar
             </Button>
@@ -234,7 +225,7 @@ export function WorkshopScheduleModal({
                   id={`maintenance-workshop-${transition.to}`}
                   variant={transition.to === "canceled" ? "danger" : "primary"}
                   // Cancelar é ação de risco: fica à esquerda, longe da ação principal.
-                  style={transition.to === "canceled" ? { marginRight: "auto", order: -1 } : { order: 1 }}
+                  className={transition.to === "canceled" ? "pat-maintenance-transition-cancel" : "pat-maintenance-transition"}
                   disabled={busy != null || missingDetails || stale}
                   title={missingDetails ? "Salve a oficina e o horário antes de confirmar" : undefined}
                   onClick={() => void applyTransition(transition.to)}

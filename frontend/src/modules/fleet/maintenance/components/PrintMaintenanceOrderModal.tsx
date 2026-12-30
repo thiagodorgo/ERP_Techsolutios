@@ -1,4 +1,3 @@
-import type { CSSProperties } from "react";
 
 import { PrintHoldBanner, type PrintReading } from "../../../../components/patterns";
 import { Button, Modal } from "../../../../components/ui";
@@ -30,13 +29,6 @@ const PRINT_CSS = `
 }
 `;
 
-const introStyle: CSSProperties = { fontSize: 13, color: "var(--tela-texto-2)", marginBottom: 14 };
-
-const printTh: CSSProperties = { fontSize: 10, textAlign: "left", padding: "4px 6px", borderBottom: "1px solid var(--impresso-linha)", textTransform: "uppercase" };
-const printThRight: CSSProperties = { ...printTh, textAlign: "right" };
-const printTd: CSSProperties = { fontSize: 11, padding: "4px 6px", borderBottom: "1px solid var(--impresso-linha-clara)" };
-const printTdRight: CSSProperties = { ...printTd, textAlign: "right" };
-
 export function PrintMaintenanceOrderModal({
   order,
   items,
@@ -63,7 +55,7 @@ export function PrintMaintenanceOrderModal({
 
       <div className="mo-print-hide">
         <PrintHoldBanner reading={reading} />
-        <p style={introStyle}>Confira os dados antes de imprimir a manutenção.</p>
+        <p className="pat-maintenance-style-aaa9ab6d">Confira os dados antes de imprimir a manutenção.</p>
         <footer className="pat-maintenance-footer">
           <Button type="button" variant="ghost" onClick={onClose}>
             Voltar
@@ -76,11 +68,11 @@ export function PrintMaintenanceOrderModal({
 
       {/* Área imprimível: invisível na tela, é o que sai no papel. */}
       {reading.state === "read" ? <div className="mo-print-root">
-        <h1 style={{ fontSize: 16, margin: "0 0 2px" }}>Manutenção · {vehicleLabel}</h1>
-        <div style={{ fontSize: 11, marginBottom: 12 }}>Impressa em {formatMaintenanceDate(new Date().toISOString())}</div>
+        <h1 className="pat-maintenance-style-48b47bd9">Manutenção · {vehicleLabel}</h1>
+        <div className="pat-maintenance-style-92dd82cc">Impressa em {formatMaintenanceDate(new Date().toISOString())}</div>
 
-        <section className="mo-print-section" style={{ marginBottom: 14 }}>
-          <h2 style={{ fontSize: 12.5, margin: "0 0 6px" }}>Informações gerais</h2>
+        <section className="mo-print-section pat-maintenance-style-8d16d0ba" >
+          <h2 className="pat-maintenance-style-0ddcc1ee">Informações gerais</h2>
           <PrintRow label="Viatura" value={vehicleLabel} />
           <PrintRow label="Tipo" value={getMaintenanceTypeLabel(order.type)} />
           <PrintRow label="Situação" value={getMaintenanceStatusLabel(order.status)} />
@@ -91,50 +83,50 @@ export function PrintMaintenanceOrderModal({
           {order.description ? <PrintRow label="Descrição" value={order.description} /> : null}
         </section>
 
-        <section className="mo-print-section" style={{ marginBottom: 14 }}>
-          <h2 style={{ fontSize: 12.5, margin: "0 0 6px" }}>Itens</h2>
+        <section className="mo-print-section pat-maintenance-style-8d16d0ba" >
+          <h2 className="pat-maintenance-style-0ddcc1ee">Itens</h2>
           {items.length === 0 ? (
-            <div style={{ fontSize: 11 }}>Nenhum item cadastrado nesta manutenção.</div>
+            <div className="pat-maintenance-style-55f56057">Nenhum item cadastrado nesta manutenção.</div>
           ) : (
-            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+            <table className="pat-maintenance-style-57761fd3">
               <thead>
                 <tr>
-                  <th style={printTh}>Descrição</th>
-                  <th style={printTh}>Tipo</th>
-                  <th style={printThRight}>Qtd</th>
-                  <th style={printThRight}>Valor unit.</th>
-                  <th style={printThRight}>Total</th>
+                  <th className="pat-maintenance-style-953f5aab">Descrição</th>
+                  <th className="pat-maintenance-style-953f5aab">Tipo</th>
+                  <th className="pat-maintenance-style-646f89d5">Qtd</th>
+                  <th className="pat-maintenance-style-646f89d5">Valor unit.</th>
+                  <th className="pat-maintenance-style-646f89d5">Total</th>
                 </tr>
               </thead>
               <tbody>
                 {items.map((item) => (
                   <tr key={item.id}>
-                    <td style={printTd}>{item.description}</td>
-                    <td style={printTd}>{getMaintenanceItemTypeLabel(item.itemType)}</td>
-                    <td style={printTdRight}>{formatQuantity(item.quantity)}</td>
-                    <td style={printTdRight}>{formatCost(item.unitValue)}</td>
-                    <td style={printTdRight}>{formatCost(item.lineTotal)}</td>
+                    <td className="pat-maintenance-style-0dcf05f4">{item.description}</td>
+                    <td className="pat-maintenance-style-0dcf05f4">{getMaintenanceItemTypeLabel(item.itemType)}</td>
+                    <td className="pat-maintenance-style-66a9d23d">{formatQuantity(item.quantity)}</td>
+                    <td className="pat-maintenance-style-66a9d23d">{formatCost(item.unitValue)}</td>
+                    <td className="pat-maintenance-style-66a9d23d">{formatCost(item.lineTotal)}</td>
                   </tr>
                 ))}
               </tbody>
               <tfoot>
                 <tr>
-                  <td style={{ ...printTd, fontWeight: 700 }} colSpan={4}>
+                  <td className="pat-maintenance-style-7686ee64" colSpan={4}>
                     Total Serviços
                   </td>
-                  <td style={{ ...printTdRight, fontWeight: 700 }}>{formatCost(totals.totalServices)}</td>
+                  <td className="pat-maintenance-style-f0ba55b7">{formatCost(totals.totalServices)}</td>
                 </tr>
                 <tr>
-                  <td style={{ ...printTd, fontWeight: 700 }} colSpan={4}>
+                  <td className="pat-maintenance-style-7686ee64" colSpan={4}>
                     Total Produtos
                   </td>
-                  <td style={{ ...printTdRight, fontWeight: 700 }}>{formatCost(totals.totalProducts)}</td>
+                  <td className="pat-maintenance-style-f0ba55b7">{formatCost(totals.totalProducts)}</td>
                 </tr>
                 <tr>
-                  <td style={{ ...printTd, fontWeight: 700 }} colSpan={4}>
+                  <td className="pat-maintenance-style-7686ee64" colSpan={4}>
                     Total
                   </td>
-                  <td style={{ ...printTdRight, fontWeight: 700 }}>{formatCost(totals.total)}</td>
+                  <td className="pat-maintenance-style-f0ba55b7">{formatCost(totals.total)}</td>
                 </tr>
               </tfoot>
             </table>
@@ -147,8 +139,8 @@ export function PrintMaintenanceOrderModal({
 
 function PrintRow({ label, value }: { readonly label: string; readonly value: string }) {
   return (
-    <div style={{ fontSize: 11, display: "flex", gap: 6, padding: "1px 0" }}>
-      <span style={{ fontWeight: 700, minWidth: 128 }}>{label}:</span>
+    <div className="pat-maintenance-style-c4928af7">
+      <span className="pat-maintenance-style-6439a1ab">{label}:</span>
       <span>{value}</span>
     </div>
   );

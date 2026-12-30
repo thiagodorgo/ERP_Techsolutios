@@ -1,5 +1,4 @@
 import { AlarmClock, Ban, CalendarClock, CheckCircle2, ChevronDown, Pencil, Plus, RotateCcw, Wrench } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
@@ -9,7 +8,7 @@ import { useDenseListPalette } from "../../../../components/dense-list/useDenseL
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import type { KpiStatCardProps } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, Select, Skeleton } from "../../../../components/ui";
+import { Button, Card, Chip, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -88,19 +87,6 @@ const STATUS_FILTER_LABEL: Record<MaintenanceStatus, string> = {
   cancelada: "Canceladas",
 };
 const LATE_LABEL = "Agendadas em atraso";
-
-const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
-
-const menuItemStyle: CSSProperties = {
-  textAlign: "left",
-  padding: "var(--space-6) var(--space-8)",
-  borderRadius: "var(--radius-4)",
-  border: "none",
-  background: "transparent",
-  color: "var(--text-primary)",
-  font: "inherit",
-  cursor: "pointer",
-};
 
 // Mês da agenda no fuso de quem usa, o mesmo da data mostrada na lista.
 function scheduledMonth(order: MaintenanceOrder): string {
@@ -289,7 +275,7 @@ export function ManutencaoPage() {
       width: items.some(isVehicleStoppedByServer) ? 236 : 112,
       sortValue: (order) => getMaintenanceStatusLabel(order.status),
       render: (order) => (
-        <div style={{ display: "flex", alignItems: "center", gap: "var(--space-2)", whiteSpace: "nowrap" }}>
+        <div className="pat-maintenance-style-f95fbca5">
           <Chip tone={getMaintenanceStatusTone(order.status)}>{getMaintenanceStatusLabel(order.status)}</Chip>
           {/* B-FROTA-COMPRAS (d) — selo SÓ com o estado devolvido pelo servidor (DTO lista :69–71). */}
           {isVehicleStoppedByServer(order) ? <Chip tone="danger">Veículo parado</Chip> : null}
@@ -498,9 +484,7 @@ export function ManutencaoPage() {
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
       {actionError ? (
-        <Alert title="Ação não concluída" tone="danger">
-          {actionError}
-        </Alert>
+        <StatePanel embedded tone="error" title="Ação não concluída" detail={actionError} />
       ) : null}
 
       <div className={history ? "pat-kpi-row pat-kpi-row--3" : "pat-kpi-row pat-kpi-row--4 pat-kpi-row--patios"} aria-busy={loading || undefined}>
@@ -897,8 +881,8 @@ function StatusTransitionMenu({
                 ref={index === 0 ? firstItemRef : undefined}
                 type="button"
                 role="menuitem"
-                className="ui-menu-item"
-                style={menuItemStyle}
+                className="ui-menu-item pat-maintenance-style-cad05242"
+
                 onClick={() => {
                   setOpen(false);
                   onPick(transition);

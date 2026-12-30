@@ -1,9 +1,10 @@
+import { StatePanel } from "../../../../components/patterns";
 import { Plus, Printer, Trash2 } from "lucide-react";
-import { useState, type CSSProperties } from "react";
+import { useState } from "react";
 
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
 import { DetailProp, PrintHoldBanner, type PrintReading } from "../../../../components/patterns";
-import { Alert, Button, Chip, Skeleton } from "../../../../components/ui";
+import { Button, Chip, Skeleton } from "../../../../components/ui";
 import { formatCost, formatQuantity, getMaintenanceItemTypeLabel, getMaintenanceItemTypeTone } from "../maintenance-orders.adapter";
 import type { MaintenanceOrderItem, MaintenanceOrderTotals } from "../maintenance-orders.types";
 
@@ -63,16 +64,14 @@ export function MaintenanceItemsSection({
       <PrintHoldBanner reading={printReading} />
 
       {error ? (
-        <Alert title="Não foi possível carregar os itens" tone="warning">
-          {error}
-        </Alert>
+        <StatePanel embedded tone="error" title="Não foi possível carregar os itens" detail={error} />
       ) : null}
 
       {loading && items.length === 0 ? <Skeleton lines={3} /> : null}
 
       {items.length > 0 || (!loading && !error && printReading.state === "read") ? (
         items.length === 0 ? (
-          <p className="pat-maintenance-empty">Nenhum item cadastrado nesta manutenção.</p>
+          <StatePanel embedded tone="empty" title="Nenhum item cadastrado nesta manutenção." detail="Os itens aparecerão aqui quando forem cadastrados." />
         ) : (
           <DenseTable
             columns={COLUMNS}

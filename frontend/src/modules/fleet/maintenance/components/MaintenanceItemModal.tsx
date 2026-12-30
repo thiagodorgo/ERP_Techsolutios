@@ -1,7 +1,8 @@
-import type { CSSProperties, FormEvent } from "react";
+import { StatePanel } from "../../../../components/patterns";
+import type { FormEvent } from "react";
 import { useState } from "react";
 
-import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
+import { Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import {
   MAINTENANCE_ITEM_TYPE_OPTIONS,
   computeLineTotalPreview,
@@ -25,10 +26,6 @@ const FIELD_ID: Record<string, string> = {
   notes: "maintenance-item-notes",
 };
 
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-
-const totalStyle: CSSProperties = { ...fullWidth, margin: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const stockNoteStyle: CSSProperties = { ...fullWidth, margin: 0, fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
 // Diferenciação visual do AutEM: registro-principal (azul) × registro-filho (item = laranja/âmbar). Faixa de
 // destaque no topo do sub-modal, sem tocar o componente Modal compartilhado.
 
@@ -103,9 +100,7 @@ export function MaintenanceItemModal({
 
       <form onSubmit={handleSubmit} noValidate>
         {serverError ? (
-          <Alert title="Não foi possível salvar o item" tone="danger">
-            {serverError}
-          </Alert>
+          <StatePanel embedded tone="error" title="Não foi possível salvar o item" detail={serverError} />
         ) : null}
 
         <div className="pat-form-pair">
@@ -165,22 +160,22 @@ export function MaintenanceItemModal({
           />
 
           {/* Valor Total — preview no cliente; o backend confirma o valor derivado (unit × qty). */}
-          <p style={totalStyle} aria-live="polite">
+          <p className="pat-maintenance-style-fdaccda4" aria-live="polite">
             Valor total: <strong>{totalPreview !== undefined ? formatCost(totalPreview) : "—"}</strong>
           </p>
 
           {itemType === "stock" ? (
-            <p style={stockNoteStyle}>
+            <p className="pat-maintenance-style-fdaccda4">
               O item de estoque é registrado aqui; a baixa na custódia entra na etapa de estoque.
             </p>
           ) : null}
 
-          <label className="ui-field" style={fullWidth}>
+          <label className="ui-field pat-maintenance-style-ce2a0497" >
             <span>Observações</span>
             <textarea
               id={FIELD_ID.notes}
-              className="ui-input"
-              style={{ minHeight: 72, padding: "var(--space-10)", resize: "vertical" }}
+              className="ui-input pat-maintenance-style-df9beb78"
+
               rows={2}
               value={notes}
               maxLength={2000}
@@ -190,7 +185,7 @@ export function MaintenanceItemModal({
         </div>
 
         {!isEdit ? (
-          <div style={{ marginTop: "var(--space-12)" }}>
+          <div className="pat-maintenance-style-f9e9eeac">
             <Checkbox
               label="Continuar cadastrando"
               checked={continueAdding}
