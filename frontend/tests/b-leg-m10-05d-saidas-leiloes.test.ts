@@ -15,6 +15,7 @@ import { act, all, assertSemErroNoConsole, calls, dom, event, h, montar, recusa,
 const { createRoot } = await import("react-dom/client");
 const { LeiloesPage } = await import("../src/modules/patios/auction/pages/LeiloesPage");
 const { LiberacoesPage } = await import("../src/modules/patios/release/pages/LiberacoesPage");
+const { findPaletteItems } = await import("../src/components/command-palette/sources");
 const { OtherDestinationsPage } = await import("../src/modules/patios/processes/pages/OtherDestinationsPage");
 const { JudicialRemovalsPage } = await import("../src/modules/patios/processes/pages/JudicialRemovalsPage");
 const { TermoLiberacaoFolha } = await import("../src/modules/patios/release/components/TermoLiberacaoFolha");
@@ -88,152 +89,165 @@ test("T-05D-02 veículo com processo judicial não entra no leilão: sem caixa d
   await tela.unmount();
 });
 
-const RELEASE_ROWS = [process("lib1", "RELEASE_IN_PROGRESS"), process("lib2", "RELEASE_IN_PROGRESS")];
-const REPAIR_ROWS = [process("rep1", "RELEASED_FOR_REPAIR")];
-
-test("T-05D-03 Liberações pede cada situação ao servidor: a fila não some atrás dos outros processos da organização", async () => {
-  // Contrato do servidor: sem `status`, os primeiros 100 são de quem está em custódia; a liberação está mais atrás.
-  const outros = Array.from({ length: 100 }, (_, index) => process(`cus${index}`, "ACTIVE_CUSTODY"));
-  servidor((call) => {
-    if (call.path === "/yards") return YARDS;
-    if (call.path !== "/impound-processes") return null;
-    const status = call.query.get("status");
-    if (status === "RELEASE_IN_PROGRESS") return page(Number(call.query.get("offset") ?? 0) === 0 ? RELEASE_ROWS : [], 640, call);
-    if (status === "RELEASED_FOR_REPAIR") return page(REPAIR_ROWS, 1, call);
-    return page(outros, 743, call);
+// O servidor dublado responde como o real: um pedido só por leitura, com recorte da fila, busca, filtros, página e
+// totais por situação (`queue_totals`). Os totais acompanham a busca e não acompanham o cartão ligado.
+type FilaRow = ReturnType<typeof process> & { yardId: string | null; originAuthority: string | null; restrictionAlerts: readonly unknown[] };
+const QUEUE = ["RELEASE_IN_PROGRESS", "RELEASED_FOR_REPAIR"];
+const DOIS_PATIOS = { body: { items: [{ id: "yard-1", name: "Pátio Central", active: true }, { id: "yard-2", name: "Pátio Sul", active: true }], pagination: { limit: 100, offset: 0, total: 2 } } };
+const contar = (rows: readonly FilaRow[], field: "yardId" | "originAuthority") =>
+  [...new Set(rows.map((row) => row[field]))].map((key) => ({ [field]: key, count: rows.filter((row) => row[field] === key).length }));
+const filaDoServidor = (rows: readonly FilaRow[]) => (call: Call) => {
+  if (call.path === "/yards") return DOIS_PATIOS;
+  if (call.path !== "/impound-processes") return null;
+  const query = call.query;
+  const term = query.get("search")?.toLowerCase() ?? "";
+  const statuses = query.get("include_eligible") === "true" ? [...QUEUE, "ACTIVE_CUSTODY"] : QUEUE;
+  const queue = rows.filter((row) => (query.get("release_queue") !== "true" || statuses.includes(row.status))
+    && (!term || row.vehiclePlate.toLowerCase().includes(term) || row.originAuthority?.toLowerCase().includes(term)));
+  const found = queue.filter((row) => (!query.get("status") || row.status === query.get("status"))
+    && (!query.get("yard_id") || row.yardId === query.get("yard_id"))
+    && (query.get("authority") === null || row.originAuthority === query.get("authority"))
+    && (!query.get("restriction_type") || row.restrictionAlerts.length > 0));
+  const offset = Number(query.get("offset") ?? 0);
+  const answer = page(found.slice(offset, offset + Number(query.get("limit"))), found.length, call);
+  if (query.get("queue_totals") !== "true") return answer;
+  const queueTotals = statuses.map((status) => {
+    const own = queue.filter((row) => row.status === status);
+    return { status, total: own.length, withRestriction: own.filter((row) => row.restrictionAlerts.length > 0).length, byYard: contar(own, "yardId"), byAuthority: contar(own, "originAuthority") };
   });
-  const tela = await montar({ page: LiberacoesPage, route: "/patios/liberacoes", permissions: ["impound:read"] });
+  return { body: { ...answer.body, queueTotals } };
+};
+const REPAIR_ROWS = [process("rep1", "RELEASED_FOR_REPAIR")] as FilaRow[];
+// 640 liberações em andamento: 500 do Pátio Central e 140 do Pátio Sul, com restrição; a primeira página não traz nenhuma do Sul.
+const FILA = [
+  ...Array.from({ length: 500 }, (_, i) => process(`c${String(i).padStart(3, "0")}`, "RELEASE_IN_PROGRESS")),
+  ...Array.from({ length: 140 }, (_, i) => process(`s${String(i).padStart(3, "0")}`, "RELEASE_IN_PROGRESS", { yardId: "yard-2", originAuthority: "Polícia Militar", restrictionAlerts: [{ type: "JUDICIAL", typeLabel: "Restrição judicial", reason: "Processo 1" }] })),
+  ...REPAIR_ROWS,
+] as FilaRow[];
+const LIBERACOES = { page: LiberacoesPage, route: "/patios/liberacoes", permissions: ["impound:read"] };
+const leituras = () => calls.filter((call) => call.path === "/impound-processes");
+
+test("T-05D-03 Liberações pede a fila ao servidor: ela não some atrás dos outros processos da organização", async () => {
+  const outros = Array.from({ length: 100 }, (_, index) => process(`cus${index}`, "ACTIVE_CUSTODY"));
+  servidor(filaDoServidor([...outros, process("lib1", "RELEASE_IN_PROGRESS"), process("lib2", "RELEASE_IN_PROGRESS"), ...REPAIR_ROWS] as FilaRow[]));
+  const tela = await montar(LIBERACOES);
   assert.deepEqual(tela.rowKeys().sort(), ["lib1", "lib2", "rep1"], "as liberações aparecem");
-  assert.ok(calls.filter((call) => call.path === "/impound-processes").every((call) => call.query.get("status")), "nenhuma leitura sem situação");
-  assert.equal(tela.kpiValue("Liberação em andamento"), "640", "o número é o total do servidor, não as linhas lidas");
-  assert.equal(tela.kpiValue("Liberado para reparo"), "1");
-  assert.match(tela.text(), /nos primeiros 3 de 641/, "a tela diz quanto da fila está à vista");
+  assert.ok(leituras().every((call) => call.query.get("release_queue") === "true"), "nenhuma leitura sem o recorte da fila");
+  assert.equal(tela.kpiValue("Liberação em andamento"), "2");
   await tela.press(tela.kpi("Liberado para reparo"), "Liberado para reparo");
   assert.deepEqual(tela.rowKeys(), ["rep1"]);
   await tela.press(tela.byLabel("Limpar filtro"), "Limpar filtro");
   assert.equal(tela.rowKeys().length, 3);
+  const caixa = all(tela.main(), (el) => el.localName === "input" && propsOf(el).type === "checkbox")[0];
+  await tela.change(caixa, { checked: true });
+  assert.equal(leituras().at(-1)!.query.get("include_eligible"), "true", "a caixa dos elegíveis pede a custódia");
+  assert.equal(tela.kpiValue("Na fila"), "103");
   await tela.unmount();
 });
 
-// 640 liberações em andamento, 500 lidas (todas do Pátio Central); as outras 140 são do Pátio Sul, com restrição.
-const DOIS_PATIOS = { body: { items: [{ id: "yard-1", name: "Pátio Central", active: true }, { id: "yard-2", name: "Pátio Sul", active: true }], pagination: { limit: 100, offset: 0, total: 2 } } };
-const FILA = [
-  ...Array.from({ length: 500 }, (_, i) => process(`c${String(i).padStart(3, "0")}`, "RELEASE_IN_PROGRESS")),
-  ...Array.from({ length: 140 }, (_, i) => process(`s${String(i).padStart(3, "0")}`, "RELEASE_IN_PROGRESS", { yardId: "yard-2", originAuthority: "Polícia Militar", restrictionAlerts: [{ type: "JUDICIAL", typeLabel: "Restrição judicial", reason: "Processo 1" }] })),
-];
-const totaisDaFila = (total = 640) => [{ status: "RELEASE_IN_PROGRESS", total, withRestriction: total - 500, byYard: [{ yardId: "yard-1", count: 500 }, { yardId: "yard-2", count: total - 500 }], byAuthority: [{ originAuthority: "Departamento de Trânsito", count: 500 }, { originAuthority: "Polícia Militar", count: total - 500 }] }];
-const filaGrande = (extra: (call: Call) => ReturnType<typeof page> | null | { body: unknown; status?: number }) => (call: Call) => {
-  const answer = extra(call);
-  if (answer) return answer;
-  if (call.path === "/yards") return DOIS_PATIOS;
-  if (call.path !== "/impound-processes") return null;
-  const status = call.query.get("status");
-  const all = (status === "RELEASE_IN_PROGRESS" ? FILA : status === "RELEASED_FOR_REPAIR" ? REPAIR_ROWS : []).filter((row) =>
-    (!call.query.get("yard_id") || row.yardId === call.query.get("yard_id"))
-    && (!call.query.get("authority") || row.originAuthority.includes(call.query.get("authority")!))
-    && (!call.query.get("restriction_type") || row.restrictionAlerts.length > 0));
-  const offset = Number(call.query.get("offset") ?? 0);
-  return page(all.slice(offset, offset + Number(call.query.get("limit"))), all.length, call);
-};
-const comTotais = (total?: number) => (call: Call) => call.query.get("queue_totals") === "true" ? { body: { items: [], pagination: { limit: 1, offset: 0, total: total ?? 640 }, queueTotals: totaisDaFila(total) } } : null;
-const LIBERACOES = { page: LiberacoesPage, route: "/patios/liberacoes", permissions: ["impound:read"] };
-
-test("T-05D-03 Liberações: fila maior que a leitura conta no servidor por pátio, autoridade e restrição, e o filtro acha o que não foi lido", async () => {
-  servidor(filaGrande(comTotais()));
+test("T-05D-03 Liberações: fila maior que a página conta no servidor por pátio, autoridade e restrição, e o filtro acha o que não foi lido", async () => {
+  servidor(filaDoServidor(FILA));
   const tela = await montar(LIBERACOES);
+  assert.equal(leituras().length, 1, "lista e totais vêm num pedido só");
   assert.equal(tela.kpiValue("Na fila"), "641");
-  assert.equal(tela.kpiValue("Com restrição ativa"), "140", "nenhuma das 500 lidas tem restrição");
+  assert.equal(tela.kpiValue("Liberação em andamento"), "640", "o número é o total do servidor, não as linhas lidas");
+  assert.equal(tela.kpiValue("Com restrição ativa"), "140", "nenhuma das linhas lidas tem restrição");
   assert.match(text(tela.bar("yard-1")!), /Pátio Central501$/, "500 em andamento e 1 em reparo");
   assert.match(text(tela.bar("yard-2")!), /Pátio Sul140$/);
   assert.match(text(tela.bar("Polícia Militar")!), /140$/);
-  assert.doesNotMatch(tela.text(), /contam só o que o seu acesso/);
-  assert.equal(calls.filter((call) => call.query.get("queue_totals")).length, 1, "só a situação cortada pede totais");
   for (const [nome, alvo] of [["pátio", () => tela.bar("yard-2")], ["autoridade", () => tela.bar("Polícia Militar")], ["restrição", () => tela.kpi("Com restrição ativa")]] as const) {
     await tela.press(alvo(), nome);
-    assert.match(tela.text(), /140 registro\(s\)/, nome);
+    assert.match(tela.text(), /140 registros/, nome);
     assert.ok(tela.rowKeys().length > 0 && tela.rowKeys().every((key) => key.startsWith("s")), nome);
+    assert.equal(tela.kpiValue("Na fila"), "641", "os indicadores seguem com a fila inteira");
     await tela.press(tela.byLabel("Limpar filtro"), "Limpar filtro");
   }
-  await tela.press(tela.kpi("Liberação em andamento"), "em andamento");
-  assert.match(tela.text(), /os primeiros 500 de 640/);
   await tela.unmount();
 });
 
-test("T-05D-03 Liberações: filtro cujos processos não chegam não vira \"nenhum processo\", e a nova tentativa os traz", async () => {
+test("T-05D-03 Liberações: filtro cuja leitura falha não vira \"nenhum processo\", e a nova tentativa o traz", async () => {
   let falha = true;
-  servidor(filaGrande((call) => falha && call.query.get("yard_id") ? recusa(500) : comTotais()(call)));
+  const fila = filaDoServidor(FILA);
+  servidor((call) => falha && call.query.get("yard_id") ? recusa(500) : fila(call));
   const tela = await montar(LIBERACOES);
   await tela.press(tela.bar("yard-2"), "pátio");
-  assert.match(tela.text(), /Os processos deste filtro não chegaram.*Há 140 processo/);
+  assert.match(tela.text(), /Não foi possível carregar as liberações/);
   assert.doesNotMatch(tela.text(), /Nenhum processo neste filtro/);
   falha = false;
   await tela.press(tela.button("Tentar de novo"), "Tentar de novo");
-  assert.match(tela.text(), /140 registro\(s\)/);
+  assert.match(tela.text(), /140 registros/);
   await tela.unmount();
 });
 
-test("T-05D-03 Liberações: total recortado pela permissão é dito na tela", async () => {
-  // A lista alcança 640 por setor ou delegacia; o servidor só conta os pátios liberados.
-  servidor(filaGrande(comTotais(600)));
-  let tela = await montar(LIBERACOES);
-  assert.match(tela.text(), /contam só o que o seu acesso alcança.*contam só os pátios liberados para você/);
-  await tela.unmount();
-  servidor(filaGrande((call) => call.path === "/me" ? { body: { data: { accessScope: { organizationWide: false } } } } : comTotais()(call)));
-  tela = await montar(LIBERACOES);
-  assert.match(tela.text(), /contam só o que o seu acesso alcança/);
-  await tela.unmount();
-  servidor(filaGrande((call) => call.path === "/me" ? { body: { data: { accessScope: { organizationWide: true } } } } : comTotais()(call)));
-  tela = await montar(LIBERACOES);
-  assert.doesNotMatch(tela.text(), /contam só o que o seu acesso/);
-  await tela.unmount();
-});
-
-test("T-05D-03 Liberações: sem os totais do servidor, os números das linhas lidas dizem que são parciais", async () => {
-  servidor(filaGrande((call) => call.query.get("queue_totals") ? recusa(500) : null));
-  const tela = await montar(LIBERACOES);
-  assert.match(text(tela.kpi("Com restrição ativa")!), /nos primeiros 501/);
-  assert.match(tela.text(), /Processos por pátio · nos primeiros 501/);
-  await tela.press(tela.bar("yard-1"), "pátio");
-  assert.match(tela.text(), /nos primeiros 501 de 641/);
-  await tela.unmount();
-});
-
-test("T-05D-03 Liberações: a segunda página do servidor entra, e a caixa dos elegíveis pede a custódia", async () => {
-  const cem = Array.from({ length: 100 }, (_, index) => process(`p${String(index).padStart(3, "0")}`, "RELEASE_IN_PROGRESS"));
+test("T-05D-03 Liberações: sem os totais do servidor, a tela diz a falha e não mostra número", async () => {
   servidor((call) => {
     if (call.path === "/yards") return YARDS;
-    if (call.path !== "/impound-processes") return null;
-    const status = call.query.get("status");
-    if (status === "RELEASE_IN_PROGRESS") return page(call.query.get("offset") === "100" ? [process("ultima", "RELEASE_IN_PROGRESS")] : cem, 101, call);
-    if (status === "ACTIVE_CUSTODY") return page([process("cus", "ACTIVE_CUSTODY")], 1, call);
-    return page([], 0, call);
+    return call.path === "/impound-processes" ? page(REPAIR_ROWS, 1, call) : null;
   });
-  const tela = await montar({ page: LiberacoesPage, route: "/patios/liberacoes", permissions: ["impound:read"] });
-  assert.equal(tela.kpiValue("Na fila"), "101");
-  assert.doesNotMatch(tela.text(), /nos primeiros/, "fila lida inteira não leva aviso de corte");
-  assert.equal(calls.filter((call) => call.query.get("status") === "ACTIVE_CUSTODY").length, 0);
-  const caixa = all(tela.main(), (el) => el.localName === "input" && propsOf(el).type === "checkbox")[0];
-  await tela.change(caixa, { checked: true });
-  assert.equal(calls.filter((call) => call.query.get("status") === "ACTIVE_CUSTODY").length, 1);
-  assert.equal(tela.kpiValue("Na fila"), "102");
+  const tela = await montar(LIBERACOES);
+  assert.equal(tela.kpiValue("Na fila"), "—");
+  assert.match(tela.text(), /Não foi possível carregar as liberações/);
+  assert.equal(tela.rows().length, 0);
+  await tela.unmount();
+});
+
+test("T-05D-03 Liberações: acesso recortado é dito na tela, e o da organização inteira não", async () => {
+  const fila = filaDoServidor(FILA);
+  for (const organizationWide of [false, true]) {
+    servidor((call) => call.path === "/me" ? { body: { data: { accessScope: { organizationWide } } } } : fila(call));
+    const tela = await montar(LIBERACOES);
+    assert.equal(/mostram os processos disponíveis para o seu perfil/.test(tela.text()), !organizationWide);
+    await tela.unmount();
+  }
+});
+
+test("T-05D-03 Liberações: a busca da barra lateral consulta o servidor, abre o processo e filtra a lista inteira", async () => {
+  servidor(filaDoServidor(FILA));
+  const tela = await montar(LIBERACOES);
+  assert.ok(!tela.rowKeys().includes("s139"), "o processo procurado está fora da página lida");
+  const [achado, ...outros] = await findPaletteItems("s139");
+  assert.equal(outros.length, 0);
+  assert.match(achado!.label, /S139.*Polícia Militar/);
+  assert.equal(leituras().at(-1)!.query.get("search"), "s139", "o texto digitado foi ao servidor");
+  await act(async () => achado!.open());
+  await settle();
+  assert.equal(tela.address(), "/patios/liberacoes?q=s139");
+  assert.deepEqual(tela.rowKeys(), ["s139"]);
+  assert.equal(leituras().at(-1)!.query.get("search"), "s139", "a lista também é lida com a busca");
+  assert.equal(tela.kpiValue("Na fila"), "1", "os indicadores acompanham a busca");
+  await tela.press(tela.byLabel("Limpar busca"), "Limpar busca");
+  assert.equal(tela.address(), "/patios/liberacoes");
+  assert.equal(tela.kpiValue("Na fila"), "641");
+
+  const porAutoridade = await findPaletteItems("polícia militar");
+  assert.match(porAutoridade[0]!.label, /Mostrar 140 resultados/);
+  await act(async () => porAutoridade[0]!.open());
+  await settle();
+  assert.match(tela.text(), /140 registros/);
+  await tela.unmount();
+  assert.deepEqual(await findPaletteItems("s139"), [], "fora da tela a busca não oferece mais a fila");
+});
+
+test("T-05D-03 Liberações: sem permissão de leitura, a busca da barra lateral não oferece a fila", async () => {
+  servidor(filaDoServidor(FILA));
+  const tela = await montar({ ...LIBERACOES, permissions: [] });
+  assert.deepEqual(await findPaletteItems("s139"), []);
+  assert.equal(leituras().length, 0);
   await tela.unmount();
 });
 
 test("T-05D-03 resposta atrasada da leitura anterior não apaga a fila nova", async () => {
   let soltar: (() => void) | null = null;
   const segura = new Promise<void>((resolve) => { soltar = resolve; });
+  const velha = filaDoServidor([process("velha", "RELEASE_IN_PROGRESS")] as FilaRow[]);
+  const nova = filaDoServidor([process("nova", "RELEASE_IN_PROGRESS")] as FilaRow[]);
   let primeira = true;
   servidor((call) => {
-    if (call.path === "/yards") return YARDS;
-    if (call.path !== "/impound-processes") return null;
-    if (call.query.get("status") !== "RELEASE_IN_PROGRESS") return page([], 0, call);
-    if (primeira) {
-      primeira = false;
-      return segura.then(() => page([process("velha", "RELEASE_IN_PROGRESS")], 1, call));
-    }
-    return page([process("nova", "RELEASE_IN_PROGRESS")], 1, call);
+    if (call.path !== "/impound-processes" || !primeira) return nova(call);
+    primeira = false;
+    return segura.then(() => velha(call)!);
   });
-  const tela = await montar({ page: LiberacoesPage, route: "/patios/liberacoes", permissions: ["impound:read"] });
+  const tela = await montar(LIBERACOES);
   await tela.change(all(tela.main(), (el) => el.localName === "input" && propsOf(el).type === "checkbox")[0], { checked: true });
   assert.deepEqual(tela.rowKeys(), ["nova"]);
   soltar!();
