@@ -229,11 +229,9 @@ function EstoquePageForContext() {
   );
 
   const refreshAll = useCallback(
-    (background = false) => {
-      void refresh(background);
-      void refreshMovements(background);
+    async (background = false) => {
       // B-LEG-M13-08 (fatia 08b) — o ranking recarrega em silêncio junto (sem piscar esqueleto).
-      void loadRanking(true);
+      await Promise.allSettled([refresh(background), refreshMovements(background), loadRanking(true)]);
     },
     [refresh, refreshMovements, loadRanking],
   );

@@ -101,7 +101,9 @@ function FiscalDocumentsContext({ processId, invalid, search }: { readonly proce
   }, [canReadYards, context, invalid]);
 
   const refresh = list.refresh;
-  useAutoRefresh((background) => void refresh(background), { enabled: canRead && !invalid });
+  useAutoRefresh(async (background) => {
+    await refresh(background);
+  }, { enabled: canRead && !invalid });
 
   const [details, setDetails] = useState<Readonly<Record<string, FiscalDetailState>>>({});
   // Só a leitura MAIS NOVA de cada nota vale: a resposta atrasada de uma abertura antiga, que chega depois da releitura

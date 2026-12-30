@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
@@ -89,20 +88,35 @@ export function useAuctionEvents(filters: AuctionEventFilters, funnel: FunnelQue
   const [stale, setStale] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
 
+  const currentRead = useRef<AbortController | undefined>(undefined);
+  const committedReload = useRef<UseAuctionEventsResult["refresh"] | undefined>(undefined);
+
+  useLayoutEffect(() => {
+    setState(EMPTY_STATE);
+    setStale(false);
+    setLastUpdatedAt(null);
+  }, [activeContext, canRead]);
+
   const reload = useCallback(
     async (background = false) => {
+      currentRead.current?.abort();
       if (!activeContext || !canRead) {
         setState({ ...EMPTY_STATE, status: canRead ? "ready" : "forbidden" });
+        setLoading(false);
         return;
       }
+      const read = new AbortController();
+      currentRead.current = read;
+      const { signal } = read;
       if (!background) setLoading(true);
       try {
         const [summary, events, funnelSummary, funnelProcesses] = await Promise.all([
-          getAuctionEventSummary(context),
-          listAuctionEvents(context, filters),
-          getAuctionFunnel(context),
-          listAuctionFunnelProcesses(context, { status: funnel.stage, withoutAuctionLot: funnel.withoutLot }),
+          getAuctionEventSummary(context, signal),
+          listAuctionEvents(context, filters, signal),
+          getAuctionFunnel(context, signal),
+          listAuctionFunnelProcesses(context, { status: funnel.stage, withoutAuctionLot: funnel.withoutLot }, signal),
         ]);
+        if (signal.aborted) return;
         setState({
           summary,
           events: events.items,
@@ -115,6 +129,7 @@ export function useAuctionEvents(filters: AuctionEventFilters, funnel: FunnelQue
         setStale(false);
         setLastUpdatedAt(new Date().toISOString());
       } catch (error) {
+        if (signal.aborted || (error instanceof Error && error.name === "AbortError")) return;
         const outcome = classifyAuctionLoad(error);
         if (background) {
           // Falha em segundo plano: mantém o que está à vista e acende "dados desatualizados".
@@ -123,20 +138,37 @@ export function useAuctionEvents(filters: AuctionEventFilters, funnel: FunnelQue
           setState((current) => ({ ...current, status: outcome.kind }));
         }
       } finally {
-        setLoading(false);
+        if (!signal.aborted) {
+          currentRead.current = undefined;
+          // Uma falha em uma das consultas também encerra as outras da mesma leitura.
+          read.abort();
+          setLoading(false);
+        }
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [context, canRead, activeContext, queryKey],
   );
 
+  useLayoutEffect(() => {
+    committedReload.current = reload;
+    return () => {
+      committedReload.current = undefined;
+      currentRead.current?.abort();
+      currentRead.current = undefined;
+    };
+  }, [reload]);
+
   useEffect(() => {
     void reload();
   }, [reload]);
 
-  useAutoRefresh(reload, { enabled: Boolean(activeContext && canRead) });
+  // Uma ação iniciada antes de trocar o filtro pede a leitura do filtro atual.
+  const refresh = useCallback((background?: boolean) =>
+    committedReload.current?.(background) ?? Promise.resolve(), []);
+  // LeiloesPage já agenda esta recarga periódica.
 
-  return { ...state, loading, stale, lastUpdatedAt, canManage, canSendLot, canRecordResult, canWithdrawLot, context, refresh: reload };
+  return { ...state, loading, stale, lastUpdatedAt, canManage, canSendLot, canRecordResult, canWithdrawLot, context, refresh };
 }
 
 // Classificação do erro de carga: 403 → "acesso não permitido"; qualquer outro → erro. (Âncora da mutação M-01c-05.)
