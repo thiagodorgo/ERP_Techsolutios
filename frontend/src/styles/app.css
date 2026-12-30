@@ -10135,6 +10135,9 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .leiloes-incluir .leiloes-form__footer .pat-btn { min-height: 44px; }
 .leiloes-incluir .pat-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 .leiloes-incluir .leiloes-form__erro ul { margin: var(--space-4) 0 0; max-height: 96px; overflow: auto; }
+@media (min-width: 701px) and (max-height: 620px) {
+  .leiloes-incluir .ui-proportion-bars { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-8); }
+}
 @media (max-width: 700px) {
   .leiloes-incluir__cartoes { grid-template-columns: 1fr; }
   .leiloes-incluir__lista .pat-ab-table { min-width: 860px; }
