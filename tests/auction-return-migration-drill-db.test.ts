@@ -10,19 +10,19 @@ import { DEFAULT_ROLES, ROLE_PERMISSIONS } from "../src/modules/core-saas/permis
 
 const read = (name: string) => readFileSync(new URL(`../prisma/migrations/${name}/migration.sql`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const TABLE = "20270114070000_auction_return_entries";
-const GRANT = "20270114070100_grant_auction_record_return";
+const PERMISSION_MIGRATION = "20270114070100_grant_auction_record_return";
 const KEY = "auction:record_return";
 const granted = DEFAULT_ROLES.filter((role) => (ROLE_PERMISSIONS[role] as readonly string[]).includes(KEY)).sort();
 const connectionString = process.env.DATABASE_URL?.trim();
 const needsDb = { skip: connectionString ? false : "DATABASE_URL do PostgreSQL de teste é necessária" };
 
 test("retorno (estático): as duas migrações são transacionais e a concessão bate com o catálogo", () => {
-  for (const name of [TABLE, GRANT]) {
+  for (const name of [TABLE, PERMISSION_MIGRATION]) {
     assert.ok(name > "20270114060100", "o carimbo vem depois do último da principal");
     assert.match(read(name), /^BEGIN;/m);
     assert.match(read(name), /^COMMIT;/m);
   }
-  const sql = read(GRANT).replace(/^\s*--[^\n]*$/gm, "");
+  const sql = read(PERMISSION_MIGRATION).replace(/^\s*--[^\n]*$/gm, "");
   const listed = [...sql.match(/r\.key IN \(([\s\S]*?)\)/)![1]!.matchAll(/'([^']+)'/g)].map(([, role]) => role).sort();
   assert.deepEqual(listed, granted);
   assert.match(sql, /WHERE r\.tenant_id IS NULL/);
@@ -96,10 +96,10 @@ test("retorno (-db): a concessão grava só os papéis do catálogo e repete sem
     await db.query("INSERT INTO roles (key, name, scope) SELECT key, key, 'system' FROM unnest($1::text[]) AS seed(key)", [DEFAULT_ROLES]);
     const grants = async () => (await db.query(`SELECT r.key AS role, rp.id FROM role_permissions rp JOIN roles r ON r.id = rp.role_id JOIN permissions p ON p.id = rp.permission_id
       WHERE p.key = $1 ORDER BY r.key COLLATE "C"`, [KEY])).rows as Array<{ role: string; id: string }>;
-    await db.query(read(GRANT));
+    await db.query(read(PERMISSION_MIGRATION));
     const first = await grants();
     assert.deepEqual(first.map((row) => row.role), granted);
-    await db.query(read(GRANT));
+    await db.query(read(PERMISSION_MIGRATION));
     assert.deepEqual(await grants(), first);
   } finally {
     await db.end();
