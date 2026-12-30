@@ -12,7 +12,7 @@ Object.assign(globalThis, {
   cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
 });
 
-type Call = { method: string; path: string; body: Record<string, unknown> | null };
+type Call = { method: string; path: string; body: Record<string, unknown> | null; screenOrganization: string | null };
 let calls: Call[] = [];
 let preferences: Record<string, unknown> = {};
 let accountStatus = 200;
@@ -23,7 +23,7 @@ globalThis.fetch = (async (input: unknown, init: RequestInit = {}) => {
   const path = String(input).replace(/^.*\/api\/v1/, "");
   const method = init.method ?? "GET";
   const body = typeof init.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : null;
-  calls.push({ method, path, body });
+  calls.push({ method, path, body, screenOrganization: new Headers(init.headers).get("X-Screen-Organization") });
   if (path === "/me/account") {
     if (accountStatus !== 200) return reply(accountStatus, { error: { code: "X", message: "x" } });
     return reply(200, {
@@ -215,6 +215,23 @@ test("B-CONFIG-USUARIO T-17: a cor da conta entra nos dois shells e a do aparelh
   view = await mount("/minhas-configuracoes");
   await view.unmount();
   assert.deepEqual(patches(), [{ colorScheme: "branca" }], "a escolha pessoal antiga sobe uma vez");
+});
+
+test("CA-17: o console lê a própria conta antes de escolher organização", async () => {
+  for (const context of ["ausente", "antiga"] as const) {
+    seed({ colorScheme: "branca", nickname: "Nina" });
+    if (context === "ausente") window.localStorage.removeItem("erp-techsolutions.active-context");
+    const view = await mount("/platform/minhas-configuracoes", "platform");
+    try {
+      const accountCalls = calls.filter(({ path }) => path === "/me/account");
+      assert.ok(accountCalls.length > 0, context);
+      assert.ok(accountCalls.every(({ screenOrganization }) => screenOrganization === mockSession.tenant?.id), context);
+      assert.equal(rootColor(), "branca");
+      assert.match(text(view.container), /Marina Exemplo/);
+    } finally {
+      await view.unmount();
+    }
+  }
 });
 
 test("B-CONFIG-USUARIO: menu ao entrar recolhido vale ao entrar", async () => {

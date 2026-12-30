@@ -10,7 +10,6 @@ import { Modal, Skeleton } from "../../../components/ui";
 import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { roleSubtitleFor } from "../../../layouts/appSidebarNav";
 import { useAuth } from "../../../providers/AuthProvider";
-import { useTenantContext } from "../../../providers/TenantProvider";
 import { ApiError } from "../../../services/api/client";
 import {
   applyThemeColor,
@@ -26,7 +25,7 @@ import { HelpSection } from "../components/HelpSection";
 import { ProfileSection } from "../components/ProfileSection";
 import { SecuritySection } from "../components/SecuritySection";
 import { WorkSection } from "../components/WorkSection";
-import { useAccount } from "../useAccount";
+import { useAccount, type AccountScope } from "../useAccount";
 
 export type AccountSection = "perfil" | "aparencia" | "seguranca" | "trabalho" | "ajuda";
 
@@ -38,22 +37,29 @@ const SECTIONS: readonly (readonly [AccountSection, string, LucideIcon])[] = [
   ["ajuda", "Ajuda", CircleHelp],
 ];
 
-export type AccountScope = "tenant" | "platform";
+export type { AccountScope } from "../useAccount";
 
 export function AccountSettingsPage({ scope = "tenant", initialSection = "perfil" }: { readonly scope?: AccountScope; readonly initialSection?: AccountSection }) {
-  const { session } = useAuth();
-  const { activeContext } = useTenantContext();
+  const source = useAccount(scope);
   const location = useLocation();
   // Quem volta da troca de senha cai de novo em Segurança.
   const returning = (location.state as { readonly secao?: unknown } | null)?.secao;
   const section = returning === "seguranca" ? "seguranca" : initialSection;
   // Outra pessoa ou outra organização: a tela recomeça, sem rascunho da anterior.
-  return <AccountSettings key={`${session?.user?.id}:${activeContext?.tenantId}`} scope={scope} initialSection={section} />;
+  return <AccountSettings key={source.key} scope={scope} initialSection={section} source={source} />;
 }
 
-function AccountSettings({ scope, initialSection }: { readonly scope: AccountScope; readonly initialSection: AccountSection }) {
+function AccountSettings({
+  scope,
+  initialSection,
+  source,
+}: {
+  readonly scope: AccountScope;
+  readonly initialSection: AccountSection;
+  readonly source: ReturnType<typeof useAccount>;
+}) {
   const { session } = useAuth();
-  const { account, preferences, photoUrl, failure, loadedAt, context, userId, reload } = useAccount();
+  const { account, preferences, photoUrl, failure, loadedAt, context, userId, reload } = source;
   useAutoRefresh(reload, { enabled: Boolean(context.tenantId) });
   const [section, setSection] = useState<AccountSection>(initialSection);
   const [nicknameDraft, setNicknameDraft] = useState<string | null>(null);

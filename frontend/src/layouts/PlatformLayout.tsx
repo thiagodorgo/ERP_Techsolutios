@@ -34,7 +34,7 @@ export function PlatformLayout() {
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
   const { open: paletteOpen, openPalette, closePalette } = useCommandPalette();
-  const { nickname, photoUrl, textSize, listDensity } = useAccountShell(setCollapsed);
+  const { nickname, photoUrl, textSize, listDensity } = useAccountShell(setCollapsed, "platform");
   const PLATFORM_NAV = platformMenuGroups({ roles, permissions });
   const groups: readonly SidebarGroup[] = openableNav(
     PLATFORM_NAV.map((group) => ({
