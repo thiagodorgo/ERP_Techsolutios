@@ -1004,10 +1004,10 @@ type TemplateTableProps = {
 
 const COLUMNS: Readonly<Record<Appearance, readonly { readonly label: string; readonly width: string }[]>> = {
   A: [
-    { label: "MODELO", width: "38%" },
-    { label: "PEDE", width: "30%" },
-    { label: "VERSÃO", width: "8%" },
-    { label: "NESTA OS", width: "20%" },
+    { label: "Modelo", width: "36%" },
+    { label: "Pede", width: "30%" },
+    { label: "Versão", width: "10%" },
+    { label: "Nesta OS", width: "20%" },
   ],
   B: [
     { label: "MODELO", width: "30%" },
