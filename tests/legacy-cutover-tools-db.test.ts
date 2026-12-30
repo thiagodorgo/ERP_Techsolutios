@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
@@ -12,14 +15,28 @@ import { buildReturnProof, keepingOthersUnchanged, readOtherOrganizations, runRe
 import { readExternalEffects, readVolume } from "../scripts/legacy-import/rehearsal-step.js";
 import { openWithoutGates, prepareReturnCopy } from "./helpers/rehearsal-return-copy.js";
 
-test("ferramentas da virada no PostgreSQL: leitura por organização, carga repetida e transição", { timeout: 300_000 }, async (t) => {
+test("ferramentas da virada no PostgreSQL: leitura por organização, carga repetida e transição", { timeout: 600_000 }, async (t) => {
   const connection = process.env.DATABASE_URL;
   assert.ok(connection, "Exige o PostgreSQL migrado do backend-postgres");
-  const db = createPrismaClient(connection);
-  t.after(() => db.$disconnect());
+  // Base pr�pria: a volta compara TODAS as outras organiza��es antes e depois. No banco comum da CI, as su�tes que rodam
+  // ao mesmo tempo mudam as delas nesse intervalo, e a volta seria reprovada pelo dado de outro teste.
+  const url = new URL(connection);
+  const databaseName = `${decodeURIComponent(url.pathname).slice(1)}_virada_${randomUUID().slice(0, 8)}`;
+  assert.match(databaseName, /^[a-z0-9_]{1,63}$/);
+  url.pathname = `/${databaseName}`;
+  const admin = createPrismaClient(connection);
+  const db = createPrismaClient(url.href);
+  t.after(async () => {
+    await db.$disconnect();
+    await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${databaseName}" WITH (FORCE)`);
+    await admin.$disconnect();
+  });
+  await admin.$executeRawUnsafe(`CREATE DATABASE "${databaseName}" TEMPLATE template0`);
+  execFileSync(process.execPath, [createRequire(import.meta.url).resolve("prisma/build/index.js"), "migrate", "deploy"], {
+    cwd: fileURLToPath(new URL("..", import.meta.url)), env: { ...process.env, DATABASE_URL: url.href }, stdio: "pipe",
+  });
   const [tenantId, otherTenantId, batchId] = [randomUUID(), randomUUID(), randomUUID()];
   for (const id of [tenantId, otherTenantId]) await db.tenant.create({ data: { id, name: "Organização de ensaio", slug: id } });
-  const url = new URL(connection);
   const fingerprint = (tenant = tenantId) => readOnlyTenant(url, tenant, (tx) => readLoadFingerprint(tx, tenant));
   const account = await withTenantRls(db, tenantId, (tx) => tx.financialAccount.create({ data: { tenant_id: tenantId, name: "Conta de ensaio" } }));
   const entry = () => withTenantRls(db, tenantId, (tx) => tx.financialEntry.create({ data: {
@@ -52,7 +69,7 @@ test("ferramentas da virada no PostgreSQL: leitura por organização, carga repe
   await t.test("as medidas da semana e do ensaio rodam no esquema real e a leitura não grava", async () => {
     await withTenantRls(db, tenantId, (tx) => tx.historicalAttachment.create({ data: {
       tenant_id: tenantId, source_system: "ensaio", source_table: "fotos", source_key: "1", source_column: "arquivo",
-      piece_role: "original", kind: "photo", status: "missing",
+      piece_role: "photo", kind: "photo", status: "missing",
     } }));
     const until = new Date(Date.now() + 60_000);
     const counts = await readOnlyTenant(url, tenantId, (tx) => readFollowupCounts(tx, tenantId, until));
