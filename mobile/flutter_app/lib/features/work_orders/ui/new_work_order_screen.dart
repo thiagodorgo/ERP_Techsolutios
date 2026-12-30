@@ -103,7 +103,7 @@ class _NewWorkOrderScreenState extends ConsumerState<NewWorkOrderScreen> {
                         controller: _titleCtrl,
                         decoration: const InputDecoration(
                           labelText: 'Título *',
-                          hintText: 'Ex: Instalação de ar-condicionado',
+                          hintText: 'Ex: Reboque de veículo leve',
                         ),
                         validator: (v) => (v == null || v.trim().isEmpty)
                             ? 'Campo obrigatório'

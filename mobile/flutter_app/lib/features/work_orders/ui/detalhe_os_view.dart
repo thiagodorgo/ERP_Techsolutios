@@ -26,9 +26,9 @@ import 'abrir_no_gps_button.dart';
 /// caracteres finais (os que o guincheiro digita na chegada), o modelo e a cor.
 /// Hoje o app não recebe o veículo (a lista não o manda), e o cartão some.
 class DetalheOsVeiculo {
-  const DetalheOsVeiculo({required this.plateMasked, this.model, this.color});
+  const DetalheOsVeiculo({required this.plate, this.model, this.color});
 
-  final String plateMasked;
+  final String plate;
   final String? model;
   final String? color;
 }
@@ -753,7 +753,7 @@ class _Kv extends StatelessWidget {
   );
 }
 
-/// A grade do veículo: placa (sem o fim), modelo e cor. Sem tipo (o servidor
+/// A grade do veículo: placa, modelo e cor. Sem tipo (o servidor
 /// não tem).
 class DetalheOsVeiculoGrade extends StatelessWidget {
   const DetalheOsVeiculoGrade({required this.vehicle, super.key});
@@ -766,7 +766,7 @@ class DetalheOsVeiculoGrade extends StatelessWidget {
     final itens = <Widget>[
       _Kv(
         'Placa',
-        v.plateMasked,
+        v.plate,
         mono: true,
         valueKey: const Key('detalhe-os-placa'),
       ),

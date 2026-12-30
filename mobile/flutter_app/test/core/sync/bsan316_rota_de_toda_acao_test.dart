@@ -290,6 +290,7 @@ void main() {
     expect(envio, {
       ...conjuntosDeReplay,
       InventorySyncActionTypes.materialAdd,
+      InventorySyncActionTypes.materialCorrectQuantity,
       InventorySyncActionTypes.materialRemove,
     }, reason: 'a rota envio tem de ser exatamente o que algum replay envia');
     expect(envio.containsAll(conjuntosDeReplay), isTrue);

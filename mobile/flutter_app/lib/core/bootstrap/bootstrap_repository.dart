@@ -66,6 +66,14 @@ class LocalDevBootstrapRepository implements MobileBootstrapRepository {
       mobilePolicy: devBootstrapSession.mobilePolicy,
       expenseCategories: devBootstrapSession.expenseCategories,
       expensePolicy: devBootstrapSession.expensePolicy,
+      // A demonstração não tem servidor: libera ao técnico de campo o app e as
+      // três telas do guincho, como o servidor de verdade libera ao papel.
+      mobileAppAllowed: true,
+      screenAccess: MobileScreenAccess.fromFields(
+        towAllowed: true,
+        home: MobileScreen.workOrders.id,
+        screens: [for (final screen in MobileScreen.values) screen.id],
+      ),
     );
     // dart format off
     return result.withOwnerKey(sessionKeyOf(session)); // dono: fetch local

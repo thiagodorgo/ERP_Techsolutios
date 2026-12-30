@@ -58,7 +58,7 @@ MaterialUsado materialUsadoOf(WorkOrderMaterial m) => MaterialUsado(
 EquipamentoCliente equipamentoDoPrestador(WorkOrder wo) => EquipamentoCliente(
   nome: wo.attendedVehicleModel ?? wo.title,
   linha: 'Equipamento do cliente',
-  serie: wo.attendedVehiclePlateMasked,
+  placa: wo.attendedVehiclePlateForDisplay,
 );
 
 /// O defeito relatado é o título da OS (não há campo próprio no modelo).

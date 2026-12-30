@@ -11,7 +11,7 @@ void main() {
   const equipamento = EquipamentoCliente(
     nome: 'Quadro elétrico trifásico',
     linha: 'Marca Beta · Linha 250A',
-    serie: 'BT-0000-0000',
+    placa: 'ABC1D23',
   );
   const materiais = [
     MaterialPrestador(

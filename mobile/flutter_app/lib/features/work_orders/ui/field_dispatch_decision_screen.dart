@@ -714,9 +714,9 @@ class _VehicleCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Sem ícone: só os campos (referência aprovada). A placa vem mascarada do servidor.
+    // Sem ícone: só os campos (referência aprovada). Antes da chegada, a placa sai mascarada.
     final fields = <(String, String)>[
-      ('Placa', order.attendedVehiclePlateMasked ?? '—'),
+      ('Placa', order.attendedVehiclePlateForDisplay ?? '—'),
       ('Tipo', order.serviceType?.label ?? '—'),
       ('Modelo', order.attendedVehicleModel ?? '—'),
       ('Cor', order.attendedVehicleColor ?? '—'),
