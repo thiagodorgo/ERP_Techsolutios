@@ -24,8 +24,8 @@ import { useTenantContext } from "../providers/TenantProvider";
 // D-APARENCIA-POR-USUARIO, padrão A por D-APARENCIA-RESPOSTAS (b)), no padrão do `WorkOrdersPage` (#493) e do
 // `FinanceiroPage`: lê a aparência PESSOAL (`useScreenAppearance("dashboard")`), chama cada fonte UMA vez
 // (`useDashboardData` + `useWorkOrderTimeseries(30)`, com a auto-atualização de hoje; trocar de aparência NÃO repete
-// chamada; a B recorta 14 dias da MESMA série), monta UM modelo e entrega a uma view PURA. O que só uma aparência usa
-// é pedido na primeira vez que ela abre e fica guardado aqui: as aprovações pendentes da C e o detalhe da linha da B
+// chamada; a C recorta 14 dias da mesma série), monta um modelo e entrega à vista. As aprovações e as OS da fila
+// são lidas ao abrir B ou C e guardadas aqui. O detalhe da linha crítica da B
 // (`GET /work-orders/:id`, só ao abrir a linha, guardado por id). O estado navegável fica na querystring (`?cartao=`,
 // `?linha=`). Nenhum número é fabricado (D-007): o resumo é fail-closed (`checkDashboardSummary`), o 403 de uma fonte
 // secundária vira "Acesso não permitido" dentro do bloco, e a falha em segundo plano mantém o último bom com a faixa
@@ -35,10 +35,18 @@ const LOCAL_DEFAULTS = { aba: "todas", etapa: null, dia: null, campo: null, bloc
 type LocalState = Pick<DashboardState, "aba" | "etapa" | "dia" | "campo" | "bloco" | "rail">;
 
 export function DashboardPage() {
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
+  const scope = JSON.stringify([session?.user.id, activeContext?.tenantId, activeContext?.branchId]);
+  return <DashboardContent key={scope} />;
+}
+
+function DashboardContent() {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { appearance } = useScreenAppearance("dashboard");
+  const hasPriorityQueue = appearance === "B" || appearance === "C";
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
@@ -81,7 +89,7 @@ export function DashboardPage() {
   const series = useLastGood(timeseries.data, seriesGood);
   const seriesStatus: BlockStatus = !readWorkOrders || series.value.forbidden ? "forbidden" : timeseries.loading && !series.stale ? "loading" : series.value.source === "fallback" ? "error" : "ready";
 
-  // ---- Extras da C: pedidos só na primeira vez que a C abre, por organização; voltar à C não pede de novo. ----
+  // Fontes da fila de prioridades: lidas ao abrir B ou C, com a mesma resposta nas duas vistas.
   // As OS do tipo "OS sem operador" (Emenda 1 ao §2 / Emenda 4): a função VIVA do serviço de OS, `listWorkOrdersFromApi`,
   // SEM `limit` (o serviço de OS é PROIBIDO neste bloco): a primeira página que o servidor devolve, com o total que ele
   // informa. Nunca o repositório legado. Falha ou 403 → o tipo some com o aviso, nunca com zero.
@@ -113,13 +121,13 @@ export function DashboardPage() {
     );
   }, [access.readApprovals, context]);
   useEffect(() => {
-    if (appearance !== "C" || !tenantKey || approvalsFor.current === tenantKey) return;
+    if (!hasPriorityQueue || !tenantKey || approvalsFor.current === tenantKey) return;
     approvalsFor.current = tenantKey;
     setApprovals(null);
     setWorkOrders(null);
     loadApprovals();
     loadWorkOrders();
-  }, [appearance, tenantKey, loadApprovals, loadWorkOrders]);
+  }, [hasPriorityQueue, tenantKey, loadApprovals, loadWorkOrders]);
 
   // ---- Estado navegável: `?cartao=` e `?linha=`; os recortes de B e C ficam aqui (não precisam de link). ----
   const [local, setLocal] = useState<LocalState>(LOCAL_DEFAULTS);
@@ -184,8 +192,8 @@ export function DashboardPage() {
     onRetry: () => {
       void data.refresh();
       if (readWorkOrders) void timeseries.refresh();
-      if (appearance === "C" && approvals && approvals.status !== "ready") loadApprovals();
-      if (appearance === "C" && workOrders && workOrders.status !== "ready") loadWorkOrders();
+      if (hasPriorityQueue && approvals && approvals.status !== "ready") loadApprovals();
+      if (hasPriorityQueue && workOrders && workOrders.status !== "ready") loadWorkOrders();
     },
     onNavigate: (to) => navigate(to),
     // "Abrir OS" leva sempre à PÁGINA da OS, com a volta ao Dashboard (e ao filtro) no estado da navegação.

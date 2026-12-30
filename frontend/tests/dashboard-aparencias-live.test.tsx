@@ -15,7 +15,7 @@ import { APPROVALS_DTO, LOCATIONS_DTO, PAGE_DTOS, PAGE_TOTAL, SERIES_POINTS, SUM
 //   (1) sem nada guardado abre na A (padrão); o menu oferece "Dashboard" com os nomes da referência;
 //   (2) o menu troca A → B → C na página aberta, grava em `techsol.aparencia.<org>.<usuário>`, e o resumo e a série são
 //       pedidos UMA vez em toda a troca;
-//   (3) as aprovações pendentes (extra da C) só são pedidas quando a C abre, e não de novo ao voltar a ela;
+//   (3) as aprovações pendentes são pedidas quando B ou C abre, uma vez para ambas;
 //   (4) B: a linha crítica pede `GET /work-orders/:id` só ao abrir, e abrir de novo não repete;
 //   (5) o cartão abre o painel (não navega); o botão do painel leva à lista de OS já filtrada (`/work-orders?aba=em-campo`);
 //       "Abrir OS" leva à página da OS com a volta ao Dashboard no estado da navegação.
@@ -147,6 +147,7 @@ async function mount(entry = "/dashboard", permissions: readonly string[] = PERM
               h(Routes, null,
                 h(Route, { path: "/dashboard", element: h(DashboardPage) }),
                 h(Route, { path: "/work-orders", element: h("p", null, "lista de OS") }),
+                h(Route, { path: "/operations/dispatches", element: h("p", null, "despachos") }),
                 h(Route, { path: "/work-orders/:id", element: h("p", null, "página do detalhe") })))))),
     );
   });
@@ -194,14 +195,14 @@ test("[DL2] o menu troca A → B → C → A na página aberta, grava na chave d
   }
 });
 
-test("[DL3] os extras da C (aprovações pendentes) só são pedidos quando a C abre, e não de novo ao voltar a ela", async () => {
+test("[DL3] as aprovações pendentes são pedidas quando B ou C abre e mantidas na troca", async () => {
   const { container, unmount } = await mount();
   try {
     assert.equal(countCalls(/^GET \/approvals\/pending/), 0, "a A não pede aprovações");
     await press(menuItem(container, "B · Analítica"));
-    assert.equal(countCalls(/^GET \/approvals\/pending/), 0, "a B também não");
+    assert.equal(countCalls(/^GET \/approvals\/pending/), 1, "a B já fornece a fila");
     await press(menuItem(container, "C · Central de prioridades"));
-    assert.equal(countCalls(/^GET \/approvals\/pending/), 1);
+    assert.equal(countCalls(/^GET \/approvals\/pending/), 1, "a C reaproveita a leitura");
     assert.ok(row(container, "fila:approval-ap1"), "a aprovação entra na fila única");
     await press(menuItem(container, "A · Padrão fiel"));
     await press(menuItem(container, "C · Central de prioridades"));
@@ -261,6 +262,9 @@ test("[DL6] Suporte (só dashboard:read), nas 3 aparências: nenhum GET da séri
       assert.equal(pageRoot(container2)?.getAttribute("data-aparencia"), option[0]);
       assert.equal(buttonText(container2, "Nova OS"), undefined, `${option}: sem Nova OS`);
       assert.equal(buttonText(container2, "Abrir OS"), undefined, `${option}: sem Abrir OS`);
+      assert.equal(buttonText(container2, "Sem sinal"), undefined);
+      assert.equal(buttonText(container2, "Aprovações"), undefined);
+      assert.equal(buttonText(container2, "Sem técnico"), undefined);
     }
     assert.equal(countCalls(/^GET \/operations\/work-orders-timeseries/), 0, JSON.stringify(calls));
     assert.equal(countCalls(/^GET \/approvals\/pending/), 0, JSON.stringify(calls));
@@ -271,7 +275,7 @@ test("[DL6] Suporte (só dashboard:read), nas 3 aparências: nenhum GET da séri
   }
 });
 
-test("[DL7] C em modo real: 'OS sem operador' vem do serviço VIVO (GET /work-orders sem limit, 1×, só ao abrir a C); o legado não é usado", async () => {
+test("[DL7] B e C em modo real: 'OS sem operador' vem do serviço vivo (GET /work-orders sem limit, 1×)", async () => {
   // A aparência escolhida no teste anterior fica na cópia em memória do armazenamento: monta explícito na A.
   const { container, unmount } = await mount("/dashboard", PERMISSIONS, ["Gestor Operacional"], "A");
   try {
@@ -279,7 +283,7 @@ test("[DL7] C em modo real: 'OS sem operador' vem do serviço VIVO (GET /work-or
     const base = countCalls(/^GET \/work-orders$/);
     assert.equal(countCalls(/^GET \/approvals\/pending/), 0, "montou na A");
     await press(menuItem(container, "B · Analítica"));
-    assert.equal(countCalls(/^GET \/work-orders$/), base, "a A e a B não pedem a página de OS da C");
+    assert.equal(countCalls(/^GET \/work-orders$/), base + 1, "a B pede a página de OS da fila");
     await press(menuItem(container, "C · Central de prioridades"));
     assert.equal(countCalls(/^GET \/work-orders$/), base + 1, JSON.stringify(calls));
     // Relógio REAL aqui (não o da maquete): a 0429 (agenda em 14/10) já é atrasada; a 0430, sem agenda, é "sem técnico".
@@ -324,4 +328,41 @@ test("[DL8] guard estático (Emenda 4): nenhum arquivo do bloco usa o repositór
   }
   const container = readFileSync(files[0], "utf8");
   assert.match(container, /listWorkOrdersFromApi\(context, \{\}\)/, "a função viva, sem filtro nem limit");
+});
+
+test("CA-14 D2: a visão analítica reúne os três tipos da fila com detalhes e ações", async () => {
+  const { container, unmount } = await mount(
+    "/dashboard", [...PERMISSIONS, "field_dispatch:create"], ["Gestor Operacional"], "B",
+  );
+  try {
+    const tab = (label: string) => elements(container, (el) =>
+      el.localName === "button" && el.getAttribute("aria-label")?.startsWith(`${label}: `) === true,
+    ).find((el) => el.getAttribute("aria-label")?.endsWith(" — filtrar a fila"));
+
+    await press(tab("Sem sinal"));
+    assert.ok(row(container, "fila:stale-l1"));
+    assert.equal(row(container, "fila:approval-ap1"), undefined);
+    await press(row(container, "fila:stale-l1"));
+    assert.match(text(detailRows(container)[0]), /41% na última posição/);
+    assert.ok(buttonText(detailRows(container)[0], "Abrir mapa"));
+
+    await press(tab("Aprovações"));
+    assert.ok(row(container, "fila:approval-ap1"));
+    assert.equal(row(container, "fila:stale-l1"), undefined);
+    await press(buttonLabel(container, "Em andamento: 17 — ver detalhes"));
+    assert.equal(tab("Aprovações")?.getAttribute("aria-pressed"), "false", "o indicador volta à fila de OS");
+    assert.equal(row(container, "fila:approval-ap1"), undefined);
+
+    await press(tab("Sem técnico"));
+    assert.ok(row(container, "fila:os_sem_operador:OS-2026-0430"));
+    assert.equal(row(container, "fila:approval-ap1"), undefined);
+    assert.match(text(pageRoot(container)!), new RegExp(`OS sem técnico: entre as 11 OS carregadas, de ${PAGE_TOTAL}`));
+    await press(row(container, "fila:os_sem_operador:OS-2026-0430"));
+    await press(buttonText(container, "Despachar"));
+    assert.equal(currentLocation, "/operations/dispatches?workOrderId=wo-0430");
+    assert.equal(countCalls(/^GET \/approvals\/pending/), 1);
+    assert.equal(countCalls(/^GET \/dashboard\/summary/), 1);
+  } finally {
+    await unmount();
+  }
 });

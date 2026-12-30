@@ -4,6 +4,7 @@ import {
   BlockEmpty,
   BlockForbidden,
   BlockTable,
+  buildPriorityQueue,
   CRITICAL_TABS,
   CriticalRows,
   DashHeader,
@@ -26,6 +27,7 @@ import {
   VolumeCard,
 } from "./dashboard.shared";
 import type { DashboardViewModel } from "./dashboard.view-model";
+import { hasPriorityQueueSource, PriorityQueueRows, PriorityQueueUniverse } from "./DashboardPriorityQueue";
 
 // B-APAR-DASH — APARÊNCIA B "Analítica" (referência aprovada `screen-refs/dashboard-3opcoes.reference.html`, `renderB`):
 // mini-gráfico SÓ nos cartões que têm série real (OS hoje = abertas por dia; Concluídas = concluídas por dia); o painel do
@@ -69,7 +71,7 @@ function Carteira({ model }: { readonly model: DashboardViewModel }) {
           className="apardash-etapa-bar"
           aria-pressed={on}
           aria-label={`${etapa.label}: ${n} OS — filtrar a lista`}
-          onClick={() => model.onState({ ...model.state, etapa: on ? null : etapa.key, linha: null })}
+          onClick={() => model.onState({ ...model.state, etapa: on ? null : etapa.key, bloco: "todas", linha: null })}
         >
           <span className="apardash-etapa-bar__rot">{etapa.label}</span>
           <span className="apardash-etapa-bar__trilho" aria-hidden="true">
@@ -112,6 +114,12 @@ function CampoAgora({ model }: { readonly model: DashboardViewModel }) {
   );
 }
 
+const PRIORITY_TABS = [
+  { key: "campo_sem_sinal", label: "Sem sinal" },
+  { key: "aprovacao_pendente", label: "Aprovações" },
+  { key: "os_sem_operador", label: "Sem técnico" },
+] as const;
+
 export function DashboardViewB(model: DashboardViewModel) {
   const header = <DashHeader model={model} kicker="VISÃO GERAL · ANALÍTICA" subtitle="Onde a operação trava, o que vence primeiro e quem está em campo" />;
   if (model.summary.status === "forbidden") {
@@ -150,6 +158,16 @@ export function DashboardViewB(model: DashboardViewModel) {
     .filter((order) => (kpiFilter ? kpiFilter.match(order, model.now) : true))
     .filter((order) => (etapa ? order.status === etapa.key : true));
   const chip = kpiFilter ? kpiFilter.label : etapa ? `Etapa ${etapa.label}` : null;
+  const priorityTabs = PRIORITY_TABS.filter(({ key }) => hasPriorityQueueSource(model, key));
+  const priorityTab = priorityTabs.find(({ key }) => state.bloco === key);
+  const priorities = priorityTabs.length > 0 ? buildPriorityQueue(model).items : [];
+  const priorityRows = priorityTab ? priorities.filter(({ kind }) => kind === priorityTab.key) : [];
+  const cardModel = {
+    ...model,
+    onState: (next: DashboardViewModel["state"]) => model.onState(
+      next.cartao && next.cartao !== state.cartao ? { ...next, bloco: "todas" } : next,
+    ),
+  };
 
   let list;
   if (model.summary.status === "loading") list = <SkeletonRows cols={7} rows={4} />;
@@ -165,7 +183,20 @@ export function DashboardViewB(model: DashboardViewModel) {
         </span>
       </div>
     );
-  else
+  else if (priorityTab) {
+    list = (
+      <>
+        {priorityTab.key === "os_sem_operador" ? <PriorityQueueUniverse model={model} /> : null}
+        <BlockTable widths={[138, null, 140, 40]} head={["Tipo", "Item", "Situação", ""]}>
+          {priorityRows.length > 0 ? <PriorityQueueRows model={model} items={priorityRows} /> : (
+            <tr>
+              <td colSpan={4}><BlockEmpty>Nenhum item neste filtro.</BlockEmpty></td>
+            </tr>
+          )}
+        </BlockTable>
+      </>
+    );
+  } else
     list = (
       <>
         <FilterChip label={chip} onClear={() => model.onState({ ...state, cartao: null, etapa: null })} />
@@ -193,8 +224,8 @@ export function DashboardViewB(model: DashboardViewModel) {
       {header}
       <DashStatusStrip model={model} />
       {model.summary.status === "error" ? <SummaryFailure model={model} /> : null}
-      <DashKpiGrid model={model} footer={sparkFooter} />
-      <RegistryStrip model={model} />
+      <DashKpiGrid model={cardModel} footer={sparkFooter} />
+      <RegistryStrip model={cardModel} />
       <KpiPanel model={model} breakdown filterText={`A lista abaixo está filtrada por este indicador (nas ${all.length} OS críticas).`} />
 
       {model.summary.status === "ready" ? (
@@ -247,16 +278,28 @@ export function DashboardViewB(model: DashboardViewModel) {
                 <button
                   key={entry.key}
                   type="button"
-                  className={entry.key === tab.key ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
-                  aria-pressed={entry.key === tab.key}
-                  onClick={() => model.onState({ ...state, aba: entry.key, linha: null })}
+                  className={!priorityTab && entry.key === tab.key ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
+                  aria-pressed={!priorityTab && entry.key === tab.key}
+                  onClick={() => model.onState({ ...state, aba: entry.key, bloco: "todas", linha: null })}
                 >
                   {entry.label}
                 </button>
               ))}
+              {priorityTabs.map(({ key, label }) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={priorityTab?.key === key ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
+                  aria-pressed={priorityTab?.key === key}
+                  aria-label={`${label}: ${priorities.filter(({ kind }) => kind === key).length} — filtrar a fila`}
+                  onClick={() => model.onState({ ...state, bloco: key, cartao: null, etapa: null, linha: null })}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
           </div>
-          {model.summary.status === "ready" ? <span className="pat-table__count">{`${rows.length !== all.length ? `${rows.length} de ` : ""}${all.length} OS críticas`}</span> : null}
+          {model.summary.status === "ready" ? <span className="pat-table__count">{priorityTab ? `${priorityRows.length} ${priorityRows.length === 1 ? "item" : "itens"}` : `${rows.length !== all.length ? `${rows.length} de ` : ""}${all.length} OS críticas`}</span> : null}
         </div>
         {list}
       </section>
