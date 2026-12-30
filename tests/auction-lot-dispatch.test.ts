@@ -71,7 +71,7 @@ test("remetente assunto e cópia vêm do servidor", async () => {
     createSendAttempt: async (input) => { captured = input; return { attemptId: randomUUID(), attemptNo: 1 }; },
   });
   const service = new AuctionLotDispatchService(repository, SCOPE_READER, { providerAvailable: true, senderDomain: "example.test", portalBaseUrl: "https://portal.example.test" });
-  const result = await service.send(ACTOR, eventId, dispatchId, { cc: "attacker@test.invalid", from: "evil@test.invalid", subject: "evil" });
+  const result = await service.send(ACTOR, eventId, dispatchId);
   assert.equal(result.mail.from, "leilao@example.test");
   assert.deepEqual(result.mail.cc, ["group@test.invalid", "manager@test.invalid"]);
   assert.equal(result.mail.subject, "Lote Leilão 42 — Pátio Central");
@@ -81,6 +81,36 @@ test("remetente assunto e cópia vêm do servidor", async () => {
   const resent = await service.send(ACTOR, eventId, dispatchId, {}, true);
   assert.equal(resent.mail.to, "auctioneer@test.invalid");
   assert.equal((captured as { resend: boolean }).resend, true);
+});
+
+test("T-2-CRIAR · recusa campos fora do contrato antes de montar o lote", async () => {
+  const { AuctionLotDispatchService } = await import("../src/modules/auction/auction-lot-dispatch.service.js");
+  let lookups = 0;
+  const service = new AuctionLotDispatchService(completeRepository({
+    findEvent: async () => { lookups++; return undefined; },
+  }), SCOPE_READER);
+
+  await assert.rejects(
+    () => service.create(ACTOR, randomUUID(), { auctioneer_id: randomUUID(), note: "não pertence ao contrato" }),
+    { statusCode: 400, reason: "invalid_lot_dispatch_body" },
+  );
+  assert.equal(lookups, 0);
+});
+
+test("T-2-ENVIAR · enviar e reenviar recusam campos adicionais antes de buscar o despacho", async () => {
+  const { AuctionLotDispatchService } = await import("../src/modules/auction/auction-lot-dispatch.service.js");
+  let lookups = 0;
+  const service = new AuctionLotDispatchService(completeRepository({
+    findDispatch: async () => { lookups++; return undefined; },
+  }), SCOPE_READER, { providerAvailable: true });
+
+  for (const resend of [false, true]) {
+    await assert.rejects(
+      () => service.send(ACTOR, randomUUID(), randomUUID(), { subject: "não pertence ao contrato" }, resend),
+      { statusCode: 400, reason: "invalid_lot_dispatch_body" },
+    );
+  }
+  assert.equal(lookups, 0);
 });
 
 test("e-mail do lote sai sem anexo nem dado de proprietário", async () => {
