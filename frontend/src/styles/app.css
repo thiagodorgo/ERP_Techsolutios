@@ -10185,6 +10185,20 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 /* B-J4-BAIXA-AGRUPADA-CAIXA (F4) — faixa de atalhos do Financeiro e a janela em paisagem: campos em colunas, listas de uma
    linha que cabem na tela estreita, e mensagem com botões pregados no pé. Só tokens. */
 .baixa-agrupada-atalhos { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); margin-bottom: var(--space-16); }
+.financeiro-atalhos-menu { position: relative; }
+.financeiro-atalhos-menu > div {
+  position: absolute;
+  z-index: 30;
+  inset-inline-end: 0;
+  top: calc(100% + var(--space-8));
+  inline-size: min(16rem, 75vw);
+  padding: var(--space-8);
+  background: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--tela-sombra-menu);
+}
+.financeiro-atalhos-menu .baixa-agrupada-atalhos { display: grid; align-items: stretch; margin: 0; }
 .baixa-agrupada-atalhos svg, .baixa-agrupada .ui-alert svg { flex: none; }
 .baixa-agrupada-atalhos__caixa small { color: var(--text-secondary); font-size: var(--text-xs); font-weight: 600; }
 .baixa-agrupada-atalhos__caixa[data-aberto="true"] small { color: var(--color-status-success); }
