@@ -172,7 +172,10 @@ test("CA-07 · sem destino da tarifa, sem forma de repasse ou com cobrança não
     leitorSemForma: await compose({ ...fee, async readPayoutConfirmation() {} }).reconcileTrustedImpoundPayment(notice),
     formaAmbigua: await ambiguous.reconcileTrustedImpoundPayment(notice),
     semEstado: await compose({
-      ...fee, payoutAllocation: "provider_split", async readPayoutConfirmation() {},
+      ...fee, payoutAllocation: "provider_split",
+      async readPayoutConfirmation() {
+        throw new Error("Consulta indevida sem estado pago");
+      },
     }).reconcileTrustedImpoundPayment({ ...notice, chargeStatus: undefined }),
     emAberto: await compose({ ...fee, ...payout }).reconcileTrustedImpoundPayment({ ...notice, chargeStatus: "pending" }),
     estadoDesconhecido: await compose({ ...fee, ...payout }).reconcileTrustedImpoundPayment({ ...notice, chargeStatus: "unknown" }),
