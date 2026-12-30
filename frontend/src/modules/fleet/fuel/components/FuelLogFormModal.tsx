@@ -1,7 +1,8 @@
-import type { CSSProperties, FormEvent } from "react";
+import type { FormEvent } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
+import { StatePanel } from "../../../../components/patterns";
+import { Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { getPayableForSource } from "../../../finance/payable-source/payable-source.service";
 import { useSuppliers } from "../../../registry/suppliers/useSuppliers";
 import type { SuppliersFilters } from "../../../registry/suppliers/suppliers.types";
@@ -55,20 +56,7 @@ async function payableNotice(context: FuelLogsApiContext, saved: FuelLog): Promi
 // Janela estável de fornecedores ATIVOS para o seletor (evita refetch a cada render do modal).
 const SUPPLIER_FILTERS: SuppliersFilters = { search: "", isActive: "active", limit: 100 };
 
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-
 // O rodapé fica pregado no pé da janela em paisagem: salvar não depende de rolar.
-
-const mutedNoteStyle: CSSProperties = { display: "block", marginTop: "var(--space-4)", fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const sectionTitleStyle: CSSProperties = {
-  ...fullWidth,
-  margin: "var(--space-8) 0 0",
-  paddingTop: "var(--space-8)",
-  borderTop: "1px solid var(--border-subtle)",
-  fontSize: "var(--text-sm)",
-  fontWeight: 700,
-  color: "var(--text-secondary)",
-};
 
 // ISO -> valor de <input type="datetime-local"> (YYYY-MM-DDTHH:mm) na hora local.
 function toDateTimeLocalValue(iso: string | null | undefined): string {
@@ -268,9 +256,7 @@ export function FuelLogFormModal({
     <Modal title={isEdit ? "Editar abastecimento" : "Novo lançamento"} open size="lg" onClose={handleClose}>
       <form onSubmit={handleSubmit} noValidate>
         {serverError ? (
-          <Alert title="Não foi possível salvar" tone="danger">
-            {serverError}
-          </Alert>
+          <StatePanel embedded tone="error" title="Não foi possível salvar" detail={serverError} />
         ) : null}
 
         {/* Os campos travam desde o envio até a resposta. */}
@@ -411,7 +397,7 @@ export function FuelLogFormModal({
             />
           </div>
 
-          <div style={{ gridColumn: "span 3", alignSelf: "center" }}>
+          <div className="pat-fuel-style-022e5334">
             <Checkbox
               label="Desconsiderar último KM"
               checked={ignorePreviousOdometer}
@@ -419,13 +405,13 @@ export function FuelLogFormModal({
               disabled={saving}
               aria-describedby={`${FIELD_ID.odometer}-ignore-help`}
             />
-            <small id={`${FIELD_ID.odometer}-ignore-help`} style={mutedNoteStyle}>
+            <small id={`${FIELD_ID.odometer}-ignore-help`} className="pat-fuel-style-00973b3b">
               Aceita uma leitura menor que a anterior (1º abastecimento ou correção); o consumo (km/L) fica em “—”.
             </small>
           </div>
 
           {/* Seção: Posto e fornecedor. */}
-          <h3 style={sectionTitleStyle}>Posto e fornecedor</h3>
+          <h3 className="pat-fuel-style-3a930584">Posto e fornecedor</h3>
 
           <div>
             <Select
@@ -466,11 +452,11 @@ export function FuelLogFormModal({
                   {fieldErrors.supplierId}
                 </small>
               ) : (
-                <small style={mutedNoteStyle}>Ao salvar, a conta a pagar do fornecedor é criada e acompanha o abastecimento.</small>
+                <small className="pat-fuel-style-00973b3b">Ao salvar, a conta a pagar do fornecedor é criada e acompanha o abastecimento.</small>
               )}
             </div>
           ) : (
-            <p style={{ ...mutedNoteStyle, alignSelf: "center" }}>
+            <p className="pat-fuel-style-4f47e10e">
               Posto próprio da base. A baixa de combustível do estoque entra na etapa de custódia de estoque.
             </p>
           )}
@@ -515,12 +501,12 @@ export function FuelLogFormModal({
             helper="Opcional: nome/rede do posto."
           />
 
-          <label className="ui-field" style={{ gridColumn: "span 3" }}>
+          <label className="ui-field pat-fuel-style-05fdc6fe" >
             <span>Observações</span>
             <textarea
               id={FIELD_ID.notes}
-              className="ui-input"
-              style={{ minHeight: 56, padding: "var(--space-10)", resize: "vertical" }}
+              className="ui-input pat-fuel-style-a5590d7e"
+
               rows={2}
               value={notes}
               maxLength={2000}

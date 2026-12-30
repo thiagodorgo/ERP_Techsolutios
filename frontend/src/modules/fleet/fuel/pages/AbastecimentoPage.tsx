@@ -401,9 +401,7 @@ export function AbastecimentoPage() {
       ) : null}
 
       {actionError ? (
-        <Alert title="Ação não concluída" tone="danger">
-          {actionError}
-        </Alert>
+        <StatePanel embedded tone="error" title="Ação não concluída" detail={actionError} />
       ) : null}
 
       <div className="pat-fuel-filter-row">

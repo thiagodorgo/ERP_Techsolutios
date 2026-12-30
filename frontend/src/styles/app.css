@@ -13517,3 +13517,15 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .pat-insurance-style-d10550e0 { font-variant-numeric: tabular-nums; }
 
 .pat-insurance-vigencia-fill { display: block; height: 100%; border-radius: var(--radius-4); }
+
+.pat-fuel-style-022e5334 { grid-column: span 3; align-self: center; }
+
+.pat-fuel-style-00973b3b { display: block; margin-top: var(--space-4); font-size: var(--text-sm); color: var(--text-secondary); }
+
+.pat-fuel-style-3a930584 { grid-column: 1 / -1; margin: var(--space-8) 0 0; padding-top: var(--space-8); border-top: 1px solid var(--border-subtle); font-size: var(--text-sm); font-weight: 700; color: var(--text-secondary); }
+
+.pat-fuel-style-4f47e10e { display: block; margin-top: var(--space-4); font-size: var(--text-sm); color: var(--text-secondary); align-self: center; }
+
+.pat-fuel-style-05fdc6fe { grid-column: span 3; }
+
+.pat-fuel-style-a5590d7e { min-height: 56px; padding: var(--space-10); resize: vertical; }

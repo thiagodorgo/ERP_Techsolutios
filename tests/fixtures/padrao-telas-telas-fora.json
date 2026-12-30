@@ -150,8 +150,7 @@
       "estilo-local"
     ],
     "/fleet/fuel": [
-      "acoes-na-linha",
-      "estilo-local"
+      "acoes-na-linha"
     ],
     "/fleet/maintenance": [
       "estado-antigo",
@@ -315,7 +314,6 @@
     "/patios/apresentacoes": 18,
     "/patios/leiloes": 2,
     "/patios/tarifas": 9,
-    "/fleet/fuel": 2,
     "/fleet/maintenance": 29,
     "/fleet/fines": 11,
     "/fleet/insurance": 8,
