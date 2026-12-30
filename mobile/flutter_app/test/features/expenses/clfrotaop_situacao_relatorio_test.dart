@@ -13,11 +13,13 @@ import 'package:erp_techsolutions_mobile/core/local_db/drift_expense_local_store
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_error.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
+import 'package:erp_techsolutions_mobile/core/sync/expense_sync_pass.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_factory.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_store.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_queue_repository.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_replay_service.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_repository.dart';
 import 'package:erp_techsolutions_mobile/features/expenses/data/expense_situation_sync.dart';
@@ -186,6 +188,15 @@ void main() {
       s.api.during = s.settle;
       await s.service.refresh(_tenant);
       expect(s.report.status, ExpenseReportStatus.submitted);
+
+      // O reenvio só chega à fila com a consulta já em curso.
+      final resubmit = (await s.actions(
+        ExpenseSyncActionTypes.reportSubmit,
+      )).last;
+      s.api.during = () =>
+          s.queue.update(resubmit.copyWith(status: SyncStatus.pending));
+      await s.service.refresh(_tenant);
+      expect(s.report.status, ExpenseReportStatus.submitted);
     },
   );
 
@@ -282,6 +293,26 @@ void main() {
       );
     },
   );
+
+  test('a passada de despesas termina lendo a situação', () async {
+    final s = await _Scene.submitted();
+    s.serverSays(ExpenseReportStatus.returned, reason: 'Falta o recibo');
+    Future<void> pass(ExpenseSituationSyncService Function() situations) =>
+        runExpenseSyncPass(
+          _tenant,
+          replay: SyncReplayService(
+            queue: s.queue,
+            api: CaptureBatchApi((_) => const []),
+          ),
+          receipts: () => throw StateError('sem envio de foto'),
+          situations: situations,
+        );
+
+    await pass(() => throw StateError('sem leitura'));
+    expect(s.report.status, ExpenseReportStatus.submitted);
+    await pass(() => s.service);
+    expect(s.report.status, ExpenseReportStatus.returned);
+  });
 
   test('aparelho na versão anterior abre com o relatório intacto', () async {
     final dir = await Directory.systemTemp.createTemp('rdv-v30-');

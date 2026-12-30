@@ -701,6 +701,13 @@ if (!databaseUrl) {
     assert.equal((await admin.expenseReport.findUniqueOrThrow({ where: { id: refused.split("/").at(-1)! } })).status, "approved_manager");
     assert.equal((await titles()).length, 1);
     assert.equal(await admin.expenseApprovalStep.count({ where: { tenant_id: tenantId } }), 1);
+
+    // O aplicativo acompanha a situação: só o próprio autor, com o motivo e sem o nome de quem avaliou.
+    await json(200, call(north, `${refused}/return`, "POST", { reason: "Falta o recibo" }));
+    const own = await json(200, call(author, `/expense-reports?view=own&report_ids=${refused.split("/").at(-1)}`));
+    assert.deepEqual(own.items.map((row: any) => [row.id, row.status, row.lastDecision.reason, "actorName" in row.lastDecision]),
+      [[refused.split("/").at(-1), "returned", "Falta o recibo", false]]);
+    assert.deepEqual((await json(200, call(chief, `/expense-reports?view=own&report_ids=${refused.split("/").at(-1)}`))).items, []);
   });
 
   test("[FI-09-db] cada organização vê no resumo apenas seus próprios abastecimentos e títulos", async () => {

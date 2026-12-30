@@ -137,7 +137,7 @@ class ExpenseSituationSyncService {
     String tenantId,
     List<ExpenseReport> reports,
   ) async {
-    // Lida antes e depois da consulta: o reenvio pode sair com a resposta antiga a caminho.
+    // Lida antes e depois: o reenvio pode sair da fila, ou chegar a ela, com a consulta em curso.
     final waiting = await _waiting(tenantId);
     final answer = {
       for (final row in await _api.fetch([

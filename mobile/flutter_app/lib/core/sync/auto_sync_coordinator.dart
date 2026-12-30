@@ -531,10 +531,8 @@ class AutoSyncCoordinator extends Notifier<AutoSyncState> {
         tenantId,
         replay: ref.read(syncReplayServiceProvider),
         receipts: () => ref.read(expenseReceiptSyncServiceProvider),
+        situations: () => ref.read(expenseSituationSyncServiceProvider),
       );
-      if (superseded()) return;
-      // Depois do envio: a situação lida já conta com o que acabou de subir.
-      await ref.read(expenseSituationSyncServiceProvider).refresh(tenantId);
       if (superseded()) return;
 
       state = state.copyWith(
