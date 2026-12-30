@@ -9670,6 +9670,15 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
   .leiloes-event-table > .pat-ab-table > thead > tr > th:is(:first-child, :nth-child(7)),
   .leiloes-event-table > .pat-ab-table > tbody > .pat-ab-row > td:is(:first-child, :nth-child(7)) { padding-inline: var(--space-4); }
   .leiloes-event-table > .pat-ab-table > thead > tr > th:nth-child(3) .dense-sort-btn svg { display: none; }
+  .leiloes-event-name {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-height: 1.2;
+    white-space: normal;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
   .leiloes-data-relativa,
   .leiloes-event-table > .pat-ab-table > colgroup > col:nth-child(6),
   .leiloes-event-table > .pat-ab-table > thead > tr > th:nth-child(6),

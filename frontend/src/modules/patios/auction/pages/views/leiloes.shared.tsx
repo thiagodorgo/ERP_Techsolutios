@@ -304,7 +304,7 @@ export function eventColumns(model: LeiloesViewModel): DenseColumn<AuctionEventL
         );
       },
     },
-    { key: "nome", header: "Nome", sortable: true, sortValue: (item) => item.name, render: (item) => item.name },
+    { key: "nome", header: "Nome", sortable: true, sortValue: (item) => item.name, render: (item) => <span className="leiloes-event-name">{item.name}</span> },
     {
       key: "auctionOn",
       header: "Data do leilão",
