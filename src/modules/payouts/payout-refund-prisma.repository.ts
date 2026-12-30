@@ -5,6 +5,7 @@ export type PayoutRefundHeadRow = {
   readonly tenantId: string;
   readonly chargeId: string;
   readonly refundRef: string;
+  readonly reason: string;
   readonly amountCents: bigint;
   readonly status: string;
 };
@@ -19,15 +20,62 @@ export class PrismaPayoutRefundRepository {
   /** Reenvio com a mesma chave (tenant + cobrança + referência externa) não repete (G3). */
   async findHead(tenantId: string, chargeId: string, refundRef: string): Promise<PayoutRefundHeadRow | undefined> {
     const rows = await this.tx.$queryRaw<Array<{
-      id: string; charge_id: string; refund_ref: string; amount_cents: bigint; status: string;
+      id: string; charge_id: string; refund_ref: string; reason: string; amount_cents: bigint; status: string;
     }>>`
-      SELECT id, charge_id, refund_ref, (amount * 100)::bigint AS amount_cents, status
+      SELECT id, charge_id, refund_ref, reason, (amount * 100)::bigint AS amount_cents, status
       FROM payout_refunds
       WHERE tenant_id = ${tenantId}::uuid AND charge_id = ${chargeId}::uuid AND refund_ref = ${refundRef}
     `;
     const row = rows[0];
     if (!row) return undefined;
-    return { id: row.id, tenantId, chargeId: row.charge_id, refundRef: row.refund_ref, amountCents: row.amount_cents, status: row.status };
+    return { id: row.id, tenantId, chargeId: row.charge_id, refundRef: row.refund_ref, reason: row.reason, amountCents: row.amount_cents, status: row.status };
+  }
+
+  async lockCharge(tenantId: string, chargeId: string, yardIds: string[] | null) {
+    const [charge] = await this.tx.$queryRaw<Array<{
+      id: string; intent_id: string; process_id: string; provider: string; payment_status: string;
+    }>>`
+      SELECT c.id, c.intent_id, c.process_id, i.provider, i.status AS payment_status
+      FROM payout_charges c
+      JOIN impound_payment_intents i ON i.tenant_id = c.tenant_id AND i.id = c.intent_id
+      WHERE c.tenant_id = ${tenantId}::uuid AND c.id = ${chargeId}::uuid
+        AND (${yardIds === null} OR c.yard_id = ANY(${yardIds ?? []}::uuid[]))
+      FOR UPDATE OF c
+    `;
+    return charge;
+  }
+
+  async readLockedAllocations(tenantId: string, chargeId: string) {
+    return this.tx.$queryRaw<Array<{ id: string; kind: string; status: string; remaining_cents: bigint }>>`
+      SELECT a.id, a.kind, a.status,
+        ((COALESCE(s.credited_amount, 0) - COALESCE(refunds.amount, 0)) * 100)::bigint AS remaining_cents
+      FROM payout_allocations a
+      LEFT JOIN payout_settlements s ON s.tenant_id = a.tenant_id AND s.allocation_id = a.id
+      LEFT JOIN LATERAL (
+        SELECT SUM(p.amount) AS amount FROM payout_refund_parts p
+        WHERE p.tenant_id = a.tenant_id AND p.allocation_id = a.id
+      ) refunds ON true
+      WHERE a.tenant_id = ${tenantId}::uuid AND a.charge_id = ${chargeId}::uuid
+        AND a.kind <> 'PLATFORM_MARGIN' AND a.status NOT IN ('CANCELLED', 'REVERSED') AND a.amount > 0
+      ORDER BY a.id FOR UPDATE OF a
+    `;
+  }
+
+  async readLockedHolds(tenantId: string, chargeId: string) {
+    await this.tx.$queryRaw`
+      SELECT id FROM payout_holds
+      WHERE tenant_id = ${tenantId}::uuid AND charge_id = ${chargeId}::uuid
+      ORDER BY id FOR UPDATE
+    `;
+    return this.tx.$queryRaw<Array<{ id: string; status: string; remaining_cents: bigint; release_exists: boolean }>>`
+      SELECT h.id, h.status, (h.remaining_amount * 100)::bigint AS remaining_cents,
+        EXISTS (
+          SELECT 1 FROM payout_hold_releases r WHERE r.tenant_id = h.tenant_id AND r.hold_id = h.id
+        ) AS release_exists
+      FROM payout_holds h
+      WHERE h.tenant_id = ${tenantId}::uuid AND h.charge_id = ${chargeId}::uuid
+      ORDER BY h.id
+    `;
   }
 
   async createHead(input: {
@@ -41,7 +89,7 @@ export class PrismaPayoutRefundRepository {
     `;
     const row = rows[0];
     if (!row) throw new Error("Payout refund head could not be recorded.");
-    return { id: row.id, tenantId: input.tenantId, chargeId: input.chargeId, refundRef: input.refundRef, amountCents: input.amountCents, status: "PENDING" };
+    return { id: row.id, tenantId: input.tenantId, chargeId: input.chargeId, refundRef: input.refundRef, reason: input.reason, amountCents: input.amountCents, status: "PENDING" };
   }
 
   async createPart(input: { tenantId: string; refundId: string; allocationId: string; amountCents: bigint }): Promise<void> {

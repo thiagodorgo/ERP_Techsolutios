@@ -69,6 +69,10 @@ export function createPayoutRouter(
     rejectPlatformIdentities,
     requirePermission("payouts:reconcile"),
   ];
+  router.post("/payouts/charges/:chargeId/refunds", ...payoutWriteAccess, handleAsyncRoute(async (request, response) => {
+    const view = await write.requestRefund(request);
+    response.status(view.replay ? 200 : 202).json(view);
+  }));
   router.post("/payouts/holds/:holdId/releases", ...payoutWriteAccess, handleAsyncRoute(async (request, response) => {
     response.status(201).json(await write.releaseHold(request));
   }));

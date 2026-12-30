@@ -8,6 +8,7 @@ import type { PayoutLedgerReach } from "./payout-ledger.types.js";
 import { appendPayoutOutboxEventTx } from "./payout-outbox-prisma.repository.js";
 import type { NewObligationPaymentConfirmation, PayoutObligationReceiptDecision } from "./payout-obligation.types.js";
 import type { PayoutReconciliationTarget } from "./payout-reconciliation-prisma.repository.js";
+import { requestPayoutRefundTx, type PayoutRefundRequest } from "./payout-refund.service.js";
 import { PayoutError, type PayoutActor } from "./payout.types.js";
 
 // B-LEG-M05-03 (F3) — conferência de um pagamento: o que foi confirmado, o que já foi creditado e onde os fatos
@@ -229,6 +230,15 @@ export class PayoutReconciliationService {
       recipientCredits: official.recipientCredits,
     });
     return toPayoutReconciliationWrite(intentId, decision);
+  }
+
+  async requestRefund(actor: PayoutActor, chargeId: string, input: PayoutRefundRequest) {
+    if (!this.client) throw new PayoutError(503, "unavailable", "Refund requests are not available.");
+    const scope = await this.reachOf({ tenantId: actor.tenantId, actorUserId: actor.userId });
+    return withTenantRls(this.client, actor.tenantId, (tx) => requestPayoutRefundTx(tx, {
+      ...input, tenantId: actor.tenantId, chargeId, yardIds: scope.organizationWide ? null : [...scope.yardIds],
+      occurredAt: this.clock(),
+    }));
   }
 
   /**

@@ -6,7 +6,7 @@ import { createDefaultYardService, type YardService } from "../yard/yard.service
 import { toPayoutRecipientDto, toPayoutRuleDto, toPayoutRuleHistoryDto, toPayoutRuleViewDto } from "./payout.dto.js";
 import { createDefaultPayoutService } from "./index.js";
 import type { PayoutService } from "./payout.service.js";
-import { parseActivationBody, parseConfirmationBody, parseDuplicateCaseConfirmBody, parseEmptyQuery, parseHoldReleaseBody, parseRecipientBody, parseRecipientQuery, parseReconciliationWriteBody, parseRuleBody, parseRuleQuery, parseYardTaxProfileBody } from "./payout.validators.js";
+import { parseActivationBody, parseConfirmationBody, parseDuplicateCaseConfirmBody, parseEmptyQuery, parseHoldReleaseBody, parsePayoutId, parsePayoutRefundBody, parseRecipientBody, parseRecipientQuery, parseReconciliationWriteBody, parseRuleBody, parseRuleQuery, parseYardTaxProfileBody } from "./payout.validators.js";
 import type { PayoutHoldService } from "./payout-hold.service.js";
 import type { PayoutReconciliationService } from "./payout-reconciliation.service.js";
 
@@ -105,7 +105,7 @@ export class PayoutWriteController {
     const actor = requireTenantContext(request);
     parseEmptyQuery(request.query);
     const body = parseReconciliationWriteBody(request.body);
-    return (await this.resolveReconciliation()).reconcile(actor, readRouteParam(request.params.intentId), body);
+    return (await this.resolveReconciliation()).reconcile(actor, parsePayoutId(readRouteParam(request.params.intentId)), body);
   }
 
   async releaseHold(request: Request) {
@@ -113,6 +113,15 @@ export class PayoutWriteController {
     parseEmptyQuery(request.query);
     const body = parseHoldReleaseBody(request.body);
     return (await this.resolveHold()).release(actor, readRouteParam(request.params.holdId), body);
+  }
+
+  async requestRefund(request: Request) {
+    const actor = requireTenantContext(request);
+    parseEmptyQuery(request.query);
+    const chargeId = parsePayoutId(readRouteParam(request.params.chargeId));
+    const body = parsePayoutRefundBody(request.body);
+    const result = await (await this.resolveReconciliation()).requestRefund(actor, chargeId, body);
+    return { refundId: result.refundId, amountCents: result.totalCents.toString(), replay: result.status === "REPLAY" };
   }
 
   async confirmDuplicateRefundCase(request: Request) {

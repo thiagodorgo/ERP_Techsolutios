@@ -49,6 +49,12 @@ export type PayoutRefundPartInput =
   | { kind: "allocation"; allocationId: string; cents: bigint }
   | { kind: "hold"; holdId: string; cents: bigint };
 
+export type PayoutRefundRequest = {
+  readonly amountCents: bigint;
+  readonly refundRef: string;
+  readonly reason: string;
+};
+
 export type PayoutRefundResult =
   | { status: "CREATED"; refundId: string; outboxEventId: string; totalCents: bigint }
   | { status: "REPLAY"; refundId: string; totalCents: bigint };
@@ -62,6 +68,72 @@ export function sumPayoutRefundParts(parts: readonly PayoutRefundPartInput[]): b
     total += part.cents;
   }
   return total;
+}
+
+export async function requestPayoutRefundTx(
+  tx: Prisma.TransactionClient,
+  input: PayoutRefundRequest & {
+    readonly tenantId: string;
+    readonly chargeId: string;
+    readonly yardIds: string[] | null;
+    readonly occurredAt: Date;
+  },
+): Promise<PayoutRefundResult> {
+  const { tenantId, chargeId, yardIds, amountCents, refundRef, reason, occurredAt } = input;
+  const repo = new PrismaPayoutRefundRepository(tx);
+  const charge = await repo.lockCharge(tenantId, chargeId, yardIds);
+  if (!charge) throw new PayoutError(404, "not_found", "Payout resource was not found.");
+
+  const existing = await repo.findHead(tenantId, chargeId, refundRef);
+  if (existing) {
+    if (existing.amountCents !== amountCents || existing.reason !== reason) {
+      throw new PayoutError(409, "refund_request_conflict", "A solicitação de estorno já existe com outros dados.");
+    }
+    return { status: "REPLAY", refundId: existing.id, totalCents: existing.amountCents };
+  }
+
+  if (charge.payment_status !== "settled") {
+    throw new PayoutError(409, "refund_not_settled", "O pagamento precisa estar quitado.");
+  }
+
+  const holds = await repo.readLockedHolds(tenantId, chargeId);
+  if (holds.some((hold) => hold.release_exists)) {
+    throw new PayoutError(409, "refund_requires_recovery", "O acerto do valor retido precisa ser conferido antes do estorno.");
+  }
+  const allocations = await repo.readLockedAllocations(tenantId, chargeId);
+  if (allocations.some((allocation) => allocation.status !== "SETTLED")) {
+    throw new PayoutError(409, "refund_unconfirmed_part", "Há valores de repasse sem crédito confirmado.");
+  }
+
+  const held = holds.filter((hold) => hold.status === "DUE" && hold.remaining_cents > 0n);
+  const credited = allocations.filter((allocation) => allocation.remaining_cents > 0n);
+  const availableCents = [...held, ...credited].reduce((sum, part) => sum + part.remaining_cents, 0n);
+  if (amountCents <= 0n || amountCents > availableCents) {
+    throw new PayoutError(409, "invalid_refund_balance", "Estorno incompatível com o saldo reembolsável.");
+  }
+
+  const parts: PayoutRefundPartInput[] = [
+    ...held.map((hold) => ({ kind: "hold" as const, holdId: hold.id, cents: hold.remaining_cents })),
+    ...credited.map((allocation) => ({ kind: "allocation" as const, allocationId: allocation.id, cents: allocation.remaining_cents })),
+  ];
+  if (amountCents < availableCents) {
+    if (parts.length === 1) {
+      parts[0] = { ...parts[0]!, cents: amountCents };
+    } else if (held.length === 1 && credited.length === 1 && credited[0]!.kind === "RESIDUAL") {
+      const { holdRefundCents, residualRefundCents } = splitRefundBeforePayoutRelease({
+        holdRemainingCents: held[0]!.remaining_cents, residualRemainingCents: credited[0]!.remaining_cents, refundCents: amountCents,
+      });
+      parts[0] = { kind: "hold", holdId: held[0]!.id, cents: holdRefundCents };
+      parts[1] = { kind: "allocation", allocationId: credited[0]!.id, cents: residualRefundCents };
+    } else {
+      throw new PayoutError(409, "refund_requires_review", "O estorno parcial destas partes precisa de conferência.");
+    }
+  }
+  return createPayoutRefundTx(tx, {
+    tenantId, chargeId, intentId: charge.intent_id, processId: charge.process_id,
+    refundRef, reason, target: charge.provider, occurredAt,
+    parts: parts.filter((part) => part.cents > 0n),
+  });
 }
 
 /**
@@ -80,7 +152,7 @@ export async function createPayoutRefundTx(
     readonly refundRef: string;
     readonly reason: string;
     readonly target: string;
-    readonly idempotencyKey: string;
+    readonly idempotencyKey?: string;
     readonly occurredAt: Date;
     readonly parts: readonly PayoutRefundPartInput[];
   },
@@ -107,7 +179,7 @@ export async function createPayoutRefundTx(
   }
   const outboxEventId = await appendPayoutOutboxEventTx(tx, {
     tenantId: input.tenantId, aggregateType: "refund", aggregateId: head.id, eventType: "refund",
-    target: input.target, idempotencyKey: input.idempotencyKey, occurredAt: input.occurredAt,
+    target: input.target, idempotencyKey: input.idempotencyKey ?? `refund:${head.id}`, occurredAt: input.occurredAt,
     payload: { refundId: head.id, chargeId: input.chargeId, refundRef: input.refundRef, totalCents: totalCents.toString(), reason: input.reason },
   });
   return { status: "CREATED", refundId: head.id, outboxEventId, totalCents };

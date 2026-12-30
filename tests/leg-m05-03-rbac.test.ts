@@ -24,7 +24,8 @@ test("T-21 · payouts:reconcile: tenant_admin/finance chegam ao serviço; demais
     import("../src/modules/auth/middleware/authenticated-actor.middleware.js"),
     import("../src/modules/auth/services/jwt.service.js"),
   ]);
-  const tenantId = randomUUID(), userId = randomUUID();
+  const tenantId = randomUUID(), userId = randomUUID(), chargeId = randomUUID();
+  const refunds: unknown[] = [];
   const app = express();
   app.use(express.json());
   app.use("/api/v1", attachAuthenticatedActor(), createPayoutRouter(undefined, undefined, undefined, async () => {
@@ -34,16 +35,24 @@ test("T-21 · payouts:reconcile: tenant_admin/finance chegam ao serviço; demais
         throw new PayoutError(404, "not_found", "stub resolve");
       },
     };
-    return stub as never;
+    return {
+      ...stub,
+      requestRefund: async (_actor: unknown, id: string, input: unknown) => {
+        refunds.push({ id, input });
+        return { status: "CREATED", refundId: chargeId, totalCents: 5000n };
+      },
+    } as never;
   }));
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/payouts/reconciliation/${intentId}`;
-  const post = async (role: Role) => {
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/payouts`;
+  const refund = { refundRef: "pedido-1", reason: "Cancelamento confirmado", amountCents: 5000 };
+  const post = async (role: Role, path = `/reconciliation/${intentId}`, data: unknown = body) => {
     const token = await signAccessToken({ user_id: userId, tenant_id: tenantId, email: "conferencia@example.invalid", roles: [role] });
-    const response = await fetch(url, {
-      method: "POST", headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body),
+    const response = await fetch(url + path, {
+      method: "POST", headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(data),
     });
+    await response.text();
     return response.status;
   };
   try {
@@ -53,6 +62,12 @@ test("T-21 · payouts:reconcile: tenant_admin/finance chegam ao serviço; demais
     for (const role of ["manager", "auditor", "operator", "inventory", "field_technician", "support"] as const) {
       assert.equal(await post(role), 403, `${role} deve ser recusado por faltar payouts:reconcile`);
     }
+    const refundPath = `/charges/${chargeId}/refunds`;
+    assert.equal(await post("operator", refundPath, refund), 403);
+    assert.equal(await post("finance", refundPath, { ...refund, amountCents: 5.5 }), 422);
+    assert.equal(await post("finance", refundPath, { ...refund, parts: [] }), 422);
+    assert.equal(await post("finance", refundPath, refund), 202);
+    assert.deepEqual(refunds, [{ id: chargeId, input: { ...refund, amountCents: 5000n } }]);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
   }

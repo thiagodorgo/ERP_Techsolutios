@@ -174,6 +174,15 @@ export function parseHoldReleaseBody(body: unknown) {
   };
 }
 
+export function parsePayoutRefundBody(body: unknown) {
+  const value = validatedObject(body, ["reason", "refundRef", "amountCents"]);
+  const reason = text(value.reason);
+  const refundRef = text(value.refundRef);
+  const amountCents = cents(value.amountCents);
+  if (reason.length > 500 || refundRef.length > 128 || amountCents > 999_999_999_999) return invalid();
+  return { reason, refundRef, amountCents: BigInt(amountCents) };
+}
+
 /** Confirmação de caso de devolução: motivo e prova externa obrigatórios. */
 export function parseDuplicateCaseConfirmBody(body: unknown) {
   const value = validatedObject(body, ["reason", "evidenceRef"]);
