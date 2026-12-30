@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
 import '../../../shared/ui/campo_kit.dart';
 import '../../checklists/ui/signature_pad.dart';
 
@@ -60,8 +61,12 @@ class RegistroEvidenciaTela extends StatelessWidget {
   Widget _arquivo(BuildContext context, ArquivoEvidencia arquivo) {
     final (rotulo, tom) = _selo(arquivo.envio);
     final salvar = onSalvarDescricao;
+    final selo = CampoChip(rotulo, tom: tom);
+    final fonteGrande =
+        MediaQuery.textScalerOf(context).scale(PsLetra.legenda) > PsLetra.rotulo;
     return CampoCartao(
       key: ValueKey(arquivo.id),
+      padding: EdgeInsets.zero,
       child: InkWell(
         onTap: arquivo.envio == EnvioEvidencia.rascunho && salvar != null
             ? () => showDialog<void>(
@@ -72,8 +77,12 @@ class RegistroEvidenciaTela extends StatelessWidget {
                 ),
               )
             : null,
-        child: ConstrainedBox(
+        child: Container(
           constraints: const BoxConstraints(minHeight: campoAlvoMinimo),
+          decoration: BoxDecoration(
+            border: Border(left: BorderSide(color: campoTom(context, tom).frente, width: 4)),
+          ),
+          padding: const EdgeInsets.all(12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -84,25 +93,22 @@ class RegistroEvidenciaTela extends StatelessWidget {
                       : Icons.photo_camera_outlined),
                   const SizedBox(width: 8),
                   Expanded(child: Text(arquivo.titulo)),
+                  if (!fonteGrande) ...[const SizedBox(width: 8), selo],
                 ],
               ),
               if (arquivo.descricao.trim().isNotEmpty) Text(arquivo.descricao),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  CampoChip(rotulo, tom: tom),
-                  if (arquivo.envio == EnvioEvidencia.falha && onReenviar != null)
-                    TextButton(
-                      style: TextButton.styleFrom(
-                        minimumSize: const Size(campoAlvoMinimo, campoAlvoMinimo),
-                      ),
-                      onPressed: () => onReenviar!(arquivo),
-                      child: const Text('Reenviar'),
+              if (fonteGrande) ...[const SizedBox(height: 6), selo],
+              if (arquivo.envio == EnvioEvidencia.falha && onReenviar != null)
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: TextButton(
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(campoAlvoMinimo, campoAlvoMinimo),
                     ),
-                ],
-              ),
+                    onPressed: () => onReenviar!(arquivo),
+                    child: const Text('Reenviar'),
+                  ),
+                ),
               if (arquivo.envio == EnvioEvidencia.enviando &&
                   arquivo.progresso != null)
                 LinearProgressIndicator(
