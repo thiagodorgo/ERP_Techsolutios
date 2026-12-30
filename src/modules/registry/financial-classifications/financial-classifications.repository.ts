@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { FINANCIAL_TITLE_OPEN_STATUSES, type FinancialTitle } from "../../financial-titles/financial-title.types.js";
+import { titleOpenBalanceCents } from "../../financial-titles/financial-title.dto.js";
 import type {
   ClassificationSuggestionQuery,
   ClassificationUsageQuery,
@@ -76,9 +77,10 @@ function matchesYard(title: FinancialTitle, yardIds: readonly string[] | undefin
 }
 
 // VOLTA-823 — cada valor individual ainda cabe no inteiro seguro (Decimal(12,2)); a conversão para BigInt
-// é por título, e a SOMA acumula em bigint para não perder centavo no agregado.
+// é por título, e a SOMA acumula em bigint para não perder centavo no agregado. Saldo pela MESMA função do
+// recorte (titleOpenBalanceCents): valor − pago − abatimento.
 function openCents(title: FinancialTitle): bigint {
-  return BigInt(Math.round(title.amount * 100)) - BigInt(Math.round(title.paidAmount * 100));
+  return BigInt(titleOpenBalanceCents(title));
 }
 
 function usageRow(

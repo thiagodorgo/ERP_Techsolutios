@@ -73,6 +73,28 @@ test("compute: receivable aberto exclui paid/cancelled; openAmount = amount − 
   assert.equal(s.receivable.overdueAmount, 0); // todos futuros
 });
 
+test("compute: saldo em aberto desconta abatementAmount (título com abatimento não fica aberto)", () => {
+  const s = computeFinancialSummary({
+    titles: [
+      // quitado pelo abatimento: 800 − 500 − 300 = 0 (a conta antiga diria 300)
+      title({ amount: 800, paidAmount: 500, abatementAmount: 300, status: "partially_paid", sourceType: "fine", competencia: "2026-07" }),
+      // parcial com abatimento: 1000 − 200 − 100 = 700 (a conta antiga diria 800)
+      title({ amount: 1000, paidAmount: 200, abatementAmount: 100, status: "open" }),
+    ],
+    entries: [],
+    cheques: [],
+    accounts: [],
+    currency: "BRL",
+    now: NOW,
+  });
+  assert.equal(s.receivable.openAmount, 700);
+  assert.equal(s.receivable.openCount, 2);
+  // summarizeFleet (openCents por fonte): o título quitado via abatimento contribui 0
+  assert.equal(s.fleet.bySource.find((b) => b.sourceType === "fine")?.openAmount, 0);
+  // toRecentTitle: a soma dos openAmount das duas linhas desconta o abatimento
+  assert.equal(s.recentTitles.reduce((sum, t) => sum + t.openAmount, 0), 700);
+});
+
 test("compute: vencido = aberto E due_date < now", () => {
   const s = computeFinancialSummary({
     titles: [

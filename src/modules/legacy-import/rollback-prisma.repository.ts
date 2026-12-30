@@ -78,7 +78,7 @@ function prismaRollbackExecutor(tx: Prisma.TransactionClient, scope: Scope, cont
       const events = await readRollbackEvents(tx, scope);
       const previousHash = events.at(-1)?.integrity_sha256 ?? null;
       const client_action_id = `${scope.rollbackId}:execute:${eventType}`;
-      const eventRef = `${scope.rollbackId}:${eventType}`;
+      const eventRef = `${scope.rollbackId}_${eventType}`;
       const integrity_sha256 = computeRollbackEventIntegrity({
         eventType, eventRef, clientActionId: client_action_id, sourceOccurredAt: now.toISOString(),
         actorUserId: context.actorUserId, reasonCode: context.reasonCode, reasonNote: context.reasonNote,

@@ -7,8 +7,8 @@ import type { ApprovalService } from "../work-orders/approval.service.js";
 import type { ApprovalActorContext, ApprovalAuditContext } from "../work-orders/approval.types.js";
 import { keepHiddenUnitValues, type HiddenValueRefusals } from "./purchase-hidden-value.js";
 import { InMemoryPurchaseOrderRepository, type PurchaseOrderRepository, type PurchaseOrderStore } from "./purchase-order.repository.js";
-import { PurchaseOrderError, purchaseOrderNotFound, purchaseOrderReferenceNotFound, type ListPurchaseOrdersResult, type PurchaseOrder, type PurchaseOrderActorContext, type PurchaseOrderStatus, type UpdatePurchaseOrderDraftInput } from "./purchase-order.types.js";
-import { hasField, parseItems, parseItemsWithHiddenValue, parseLimit, parseOffset, parseOptionalNotes, parseOptionalStatus, parseOptionalUuid, parseRequiredUuid, parseTitle, readField } from "./purchase-order.validators.js";
+import { PurchaseOrderError, purchaseOrderNotFound, purchaseOrderReferenceNotFound, type ListPurchaseOrdersResult, type PurchaseOrder, type PurchaseOrderActorContext, type PurchaseOrderReceipt, type PurchaseOrderStatus, type UpdatePurchaseOrderDraftInput } from "./purchase-order.types.js";
+import { hasField, parseItems, parseItemsWithHiddenValue, parseLimit, parseOffset, parseOptionalNotes, parseOptionalStatus, parseOptionalUuid, parseReceivePurchaseOrderInput, parseRequiredUuid, parseTitle, readField } from "./purchase-order.validators.js";
 
 type RawRecord = Record<string, unknown>;
 export type PurchaseOrderSupplierResolver = (actor: PurchaseOrderActorContext, supplierId: string) => Promise<{ readonly id: string; readonly name: string } | null>;
@@ -53,6 +53,15 @@ export class PurchaseOrderService {
   }
   async approve(actor: PurchaseOrderActorContext, orderId: string, body: RawRecord, context?: ApprovalAuditContext) { return this.decide(actor, orderId, (service, approvalId) => service.approve(actor as ApprovalActorContext, approvalId, body, context)); }
   async reject(actor: PurchaseOrderActorContext, orderId: string, body: RawRecord, context?: ApprovalAuditContext) { return this.decide(actor, orderId, (service, approvalId) => service.reject(actor as ApprovalActorContext, approvalId, body, context)); }
+  async receive(actor: PurchaseOrderActorContext, orderId: string, body: RawRecord): Promise<PurchaseOrderReceipt> {
+    const id = parseRequiredUuid(orderId, "purchaseOrderId");
+    const scope = await this.scopeOf(actor);
+    const parsed = parseReceivePurchaseOrderInput(body ?? {});
+    return this.repository.withTenant(actor.tenantId, async (store) => {
+      const current = await findScoped(store, actor, scope, id);
+      return store.receive({ tenantId: actor.tenantId, orderId: current.id, receivedBy: actor.userId, clientActionId: parsed.clientActionId, nfNumber: parsed.nfNumber, nfSeries: parsed.nfSeries, receivedAt: parsed.receivedAt, dueDate: parsed.dueDate, items: parsed.items });
+    });
+  }
   private async decide(actor: PurchaseOrderActorContext, orderId: string, decision: (service: ApprovalService, approvalId: string) => Promise<unknown>) {
     const current = await this.get(actor, orderId); if (current.status !== "submitted" || !current.approval_id) throw conflict("purchase_order_not_submitted", "Pedido não aguarda decisão.");
     await decision(await this.deps.resolveApprovals(), current.approval_id);

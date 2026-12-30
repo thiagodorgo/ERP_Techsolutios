@@ -1,23 +1,26 @@
-import { ArrowDownCircle, ArrowUpCircle, CircleCheck, CircleDollarSign, RefreshCw, type LucideIcon } from "lucide-react";
-import React, { useMemo, useState } from "react";
+import { ArrowDownCircle, ArrowUpCircle, CircleCheck, CircleDollarSign, FileText, RefreshCw, type LucideIcon } from "lucide-react";
+import React, { useCallback, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { DenseTable, type DenseColumn } from "../../components/dense-list";
 import { DetailProp, formatClockTime, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../components/patterns";
-import { Skeleton } from "../../components/ui";
+import { Button, Skeleton } from "../../components/ui";
 import { usePermissions } from "../../providers/PermissionProvider";
 import { formatMoney } from "../billing-report/BillingReportPage";
 import { formatDay } from "../process-reports/components/ProcessReportPrint";
-import { ActionAlerts, ActiveFilterChips, ExportButton, FiltersButton, ProcessReportStyles } from "../process-reports/pages/ProcessMovementsPage";
+import { ActionAlerts, ActiveFilterChips, ExportButton, FiltersButton, PrintButton, ProcessReportStyles, unavailableReason } from "../process-reports/pages/ProcessMovementsPage";
 import { canExportProcessReport } from "../process-reports/process-reports.service";
 import type { ReportActionState } from "../process-reports/process-reports.types";
 import { useOnline } from "../report-common/useOnline";
+import { FinancialReportPrintPortal } from "./components/FinancialReportPrint";
+import { FinancialSheetDialog } from "./components/FinancialSheetDialog";
+import { CustomerFilter, SupplierFilter, useRegisteredPartyName } from "./components/PartyFilter";
 import { FilterSelect, useNarrowScreen } from "../stock-custody/pages/StockCustodyPage";
 import {
   financialFiltersFromSearch, isPaidView, searchFromFinancialFilters, VIEWS,
   type FinancialFilters, type FinancialReport, type FinancialRow, type FinancialView, type IdFilterKey, type OpenDateBasis,
 } from "./financial-reports.service";
-import { guaranteedCurrency, NO_OPTIONS, useFinancialReport, type FinancialOptions, type FinancialStatus, type ViewSummary } from "./useFinancialReport";
+import { guaranteedCurrency, NO_OPTIONS, filtersForView, useFinancialReport, type FinancialOptions, type FinancialStatus, type ViewSummary } from "./useFinancialReport";
 
 export const FINANCIAL_REPORT_ROUTE = "/relatorios/financeiro";
 const REQUIRED = ["reports:read", "reports:money:read"] as const;
@@ -43,13 +46,28 @@ function FinancialReportScreen() {
   const compact = useNarrowScreen();
   const model = useFinancialReport(filters, online);
   const go = (next: FinancialFilters) => { setExpandedKey(null); setParams(searchFromFinancialFilters(next), { replace: true }); };
+  const { clearPrint } = model;
+  // O nome do cliente/fornecedor vem da escolha; aberto pelo endereço, do título listado; sem título, do cadastro.
+  const [chosen, setChosen] = useState<{ readonly id: string; readonly name: string } | null>(null);
+  const knownName = chosen && chosen.id === filters.partyId ? chosen.name : model.list?.items[0]?.partyName ?? undefined;
+  const receivable = filters.view.startsWith("receivable");
+  const lookup = !knownName && model.status !== "loading" && permissions.includes(receivable ? "customers:read" : "suppliers:read");
+  const registeredName = useRegisteredPartyName(receivable ? "customer" : "supplier", lookup ? filters.partyId : undefined);
+  const partyName = knownName ?? registeredName;
+  const onPrinted = useCallback(() => clearPrint(), [clearPrint]);
   return (
+    <>
     <FinancialReportContent
       {...model} permissions={permissions} filters={filters} online={online} filtersOpen={filtersOpen} expandedKey={expandedKey} compact={compact}
-      onFilters={(change) => go({ ...filters, ...change, offset: 0 })} onPage={(offset) => go({ ...filters, offset })}
+      onFilters={(change) => go({ ...filtersForView(filters, change.view ?? filters.view), ...change, offset: 0 })} onPage={(offset) => go({ ...filters, offset })}
       onToggleFilters={() => setFiltersOpen((open) => !open)} onExpand={(key) => setExpandedKey((current) => (current === key ? null : key))}
-      onRetry={() => void model.refresh()} onExport={(format) => void model.runExport(format)}
+      onRetry={() => void model.refresh()} onExport={(format) => void model.runExport(format)} onPrint={() => void model.runPrint("print", partyName)} onView={() => void model.runPrint("view", partyName)}
+      partyName={partyName} onPartyName={(id, name) => setChosen({ id, name })}
     />
+    {model.print ? (model.printMode === "view"
+      ? <FinancialSheetDialog {...model.print} onPrint={model.printShown} onClose={onPrinted} />
+      : <FinancialReportPrintPortal {...model.print} onDone={onPrinted} />) : null}
+    </>
   );
 }
 
@@ -68,6 +86,13 @@ export type FinancialReportContentProps = {
   readonly filtersOpen: boolean;
   readonly expandedKey: string | null;
   readonly exportState: ReportActionState;
+  readonly printState?: ReportActionState;
+  readonly onPrint?: () => void;
+  readonly onView?: () => void;
+  readonly partyName?: string;
+  readonly onPartyName?: (id: string, name: string) => void;
+  readonly documentTypesFailed?: boolean;
+  readonly retryDocumentTypes?: () => void;
   readonly compact?: boolean;
   readonly onFilters: (change: FilterPatch) => void;
   readonly onPage: (offset: number) => void;
@@ -83,7 +108,11 @@ export function FinancialReportContent(props: FinancialReportContentProps) {
   const actions = (
     <div className="process-report-actions">
       <FiltersButton open={props.filtersOpen} onToggle={props.onToggleFilters} />
-      {canExportProcessReport(props.permissions) && props.online ? <ExportButton total={list?.total ?? 0} status={status === "forbidden" ? "forbidden" : status} state={props.exportState} onExport={props.onExport} /> : null}
+      {canExportProcessReport(props.permissions) && props.online ? <>
+        <ExportButton total={list?.total ?? 0} status={status} state={props.exportState} onExport={props.onExport} />
+        <ViewSheetButton total={list?.total ?? 0} status={status} busy={props.printState?.busy ?? false} onView={() => props.onView?.()} />
+        <PrintButton total={list?.total ?? 0} status={status} state={props.printState ?? { busy: false, error: null }} onPrint={() => props.onPrint?.()} />
+      </> : null}
     </div>
   );
   return (
@@ -96,7 +125,7 @@ export function FinancialReportContent(props: FinancialReportContentProps) {
         <>
           {!props.online ? <div role="status" className="pat-banner pat-banner--warning" data-sem-conexao=""><span>Sem conexão com a internet. Os valores voltam a atualizar quando ela retornar.</span></div> : null}
           {props.filtersOpen ? <FinancialFilterCard {...props} /> : null}
-          <ActionAlerts exportState={props.exportState} />
+          <ActionAlerts exportState={props.exportState} printState={props.printState} />
           {props.stale ? <StaleDataBanner lastUpdatedAt={props.updatedAt} onRetry={props.onRetry} /> : <UpdatedLine at={list ? props.updatedAt : null} onRefresh={props.onRetry} />}
           <ViewBlocks {...props} />
           {list && list.pendingReviewCount > 0 ? (
@@ -110,6 +139,12 @@ export function FinancialReportContent(props: FinancialReportContentProps) {
       )}
     </section>
   );
+}
+
+/** Mesmas condições do Imprimir: a folha na tela é a que iria para o papel. */
+function ViewSheetButton({ total, status, busy, onView }: { readonly total: number; readonly status: FinancialStatus; readonly busy: boolean; readonly onView: () => void }) {
+  const reason = unavailableReason(status, total, "imprimir");
+  return <Button type="button" size="sm" variant="secondary" disabled={reason !== null || busy} title={reason ?? "Ler na tela a folha que será impressa"} onClick={onView}><FileText size={15} aria-hidden="true" /> Ver folha</Button>;
 }
 
 function UpdatedLine({ at, onRefresh }: { readonly at: string | null; readonly onRefresh: () => void }) {
@@ -153,12 +188,17 @@ const ID_FILTERS: readonly { readonly key: IdFilterKey; readonly id: string; rea
   { key: "uopId", id: "con-uop", label: "Unidade operacional", all: "Todas as unidades", options: "uops" },
   { key: "authorityId", id: "con-delegacia", label: "Delegacia", all: "Todas as delegacias", options: "authorities" },
   { key: "accountId", id: "con-conta", label: "Conta ou caixa", all: "Todas as contas", options: "accounts" },
+  { key: "documentTypeId", id: "con-tipo", label: "Tipo de documento", all: "Todos os tipos", options: "documentTypes" },
   { key: "historyCategoryId", id: "con-historico", label: "Histórico", all: "Todos os históricos", options: "histories" },
   { key: "costCenterId", id: "con-centro", label: "Centro de custo", all: "Todos os centros", options: "costCenters" },
   { key: "originCategoryId", id: "con-origem", label: "Origem", all: "Todas as origens", options: "origins" },
 ];
 
-function FinancialFilterCard({ filters, options = NO_OPTIONS, onFilters }: FinancialReportContentProps) {
+const partyLabel = (view: FinancialView) => (view.startsWith("receivable") ? "Cliente" : "Fornecedor");
+
+function FinancialFilterCard({ filters, options = NO_OPTIONS, permissions, partyName, onPartyName, documentTypesFailed, retryDocumentTypes, onFilters }: FinancialReportContentProps) {
+  const receivable = filters.view.startsWith("receivable");
+  const PartyFilter = receivable ? CustomerFilter : SupplierFilter;
   const [from, setFrom] = useState(filters.from ?? "");
   const [to, setTo] = useState(filters.to ?? "");
   const [search, setSearch] = useState(filters.search ?? "");
@@ -181,6 +221,9 @@ function FinancialFilterCard({ filters, options = NO_OPTIONS, onFilters }: Finan
         <div className="pat-filter-field"><label htmlFor="con-de">De</label><input id="con-de" type="date" value={from} onChange={(event) => apply(event.target.value, to)} /></div>
         <div className="pat-filter-field"><label htmlFor="con-ate">Até</label><input id="con-ate" type="date" value={to} min={from || undefined} onChange={(event) => apply(from, event.target.value)} /></div>
         <div className="pat-filter-field"><label htmlFor="con-busca">Buscar</label><input id="con-busca" type="search" maxLength={120} placeholder="Nome, documento ou descrição" value={search} onChange={(event) => setSearch(event.target.value)} /></div>
+        {permissions.includes(receivable ? "customers:read" : "suppliers:read") ? (
+          <PartyFilter key={receivable ? "cliente" : "fornecedor"} value={filters.partyId} valueName={partyName ?? "selecionado"} onChange={(partyId, name) => { if (partyId && name) onPartyName?.(partyId, name); onFilters({ partyId }); }} />
+        ) : null}
         {ID_FILTERS.map((filter) => {
           const list = options[filter.options];
           return list.length > 0 ? <FilterSelect key={filter.key} id={filter.id} label={filter.label} all={filter.all} value={filters[filter.key]} options={list} onChange={(value) => onFilters({ [filter.key]: value })} /> : null;
@@ -188,18 +231,22 @@ function FinancialFilterCard({ filters, options = NO_OPTIONS, onFilters }: Finan
         <button type="submit" className="pat-btn" style={{ justifySelf: "start", alignSelf: "end" }}>Buscar</button>
         <button type="button" className="pat-btn" style={{ justifySelf: "start", alignSelf: "end" }} onClick={() => {
           setFrom(""); setTo(""); setSearch("");
-          onFilters({ from: undefined, to: undefined, search: undefined, basis: "due", ...Object.fromEntries(ID_FILTERS.map((filter) => [filter.key, undefined])) });
+          onFilters({ from: undefined, to: undefined, search: undefined, basis: "due", partyId: undefined, ...Object.fromEntries(ID_FILTERS.map((filter) => [filter.key, undefined])) });
         }}>Limpar filtros</button>
       </div>
+      {documentTypesFailed ? (
+        <div role="alert" className="pat-banner pat-banner--error" style={{ marginTop: "var(--space-12)" }}><span>Não foi possível carregar os tipos de documento.</span> <button type="button" className="pat-link" onClick={retryDocumentTypes}>Tentar de novo</button></div>
+      ) : null}
     </form>
   );
 }
 
-function activeChips({ filters, options = NO_OPTIONS, onFilters }: FinancialReportContentProps) {
+function activeChips({ filters, options = NO_OPTIONS, partyName, onFilters }: FinancialReportContentProps) {
   const chip = (key: string, label: string | null, clear: FilterPatch) => (label === null ? [] : [{ key, label, clear: () => onFilters(clear) }]);
   return [
     ...chip("periodo", filters.from && filters.to ? `${formatDay(filters.from)} a ${formatDay(filters.to)}` : null, { from: undefined, to: undefined }),
     ...chip("busca", filters.search ? `Busca: ${filters.search}` : null, { search: undefined }),
+    ...chip("pessoa", filters.partyId ? `${partyLabel(filters.view)}: ${partyName ?? "selecionado"}` : null, { partyId: undefined }),
     ...ID_FILTERS.flatMap((filter) => chip(filter.key, filters[filter.key] ? `${filter.label}: ${options[filter.options].find((item) => item.id === filters[filter.key])?.name ?? "selecionado"}` : null, { [filter.key]: undefined })),
   ];
 }

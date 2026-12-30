@@ -307,7 +307,7 @@ export async function createPrismaFinancialCategoryRepository(): Promise<RlsFina
 
 // B-LEG-M12-08b-a (§3) — a BASE do agregado: títulos da organização do ator, sem excluídos, nas situações de
 // aberto (pago e cancelado ficam fora) e no conjunto de lados autorizados (VOLTA-823). Saldo em centavos
-// exatos (amount − paid_amount).
+// exatos (amount − paid_amount − abatement_amount).
 // Uma base só para centros e origens: o predicado de organização, a lista de situações e o saldo vivem aqui.
 const USAGE_OPEN_STATUSES: readonly string[] = [...FINANCIAL_TITLE_OPEN_STATUSES];
 
@@ -333,7 +333,7 @@ function openTitleBase(query: ClassificationUsageQuery, keyColumn: Prisma.Sql): 
     ...titleYardsFilter(query), // recorte uso
   ];
   return Prisma.sql`
-    SELECT ${keyColumn} AS classification_id, competencia, created_at, ((amount - paid_amount) * 100)::bigint AS open_cents
+    SELECT ${keyColumn} AS classification_id, competencia, created_at, ((amount - paid_amount - abatement_amount) * 100)::bigint AS open_cents
       FROM financial_titles
      WHERE ${keyColumn} IS NOT NULL AND ${Prisma.join(filters, " AND ")}`;
 }
