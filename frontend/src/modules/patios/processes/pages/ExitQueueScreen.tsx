@@ -460,7 +460,7 @@ function ExitRowDetail({ process, queue, yardName }: { readonly process: Process
   const judicial = exit?.kind === "JUDICIAL";
   return (
     <div className="pat-ab-detail-content" data-detalhe-de={process.id}>
-      <div className="pat-ab-detail-grid" style={{ gridTemplateColumns: "repeat(3, minmax(0, 1fr))" }}>
+      <div className="pat-ab-detail-grid saida-detalhe-grid">
         <div className="pat-ab-detail-col">
           <strong>Veículo</strong>
           {field("Chassi", process.vehicleChassis || "Não informado")}

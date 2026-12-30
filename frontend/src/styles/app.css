@@ -8103,9 +8103,12 @@ button.opmap-os--atd {
 .processos-table-scroll { overflow-x: auto; }
 .saidas-table-scroll { overflow-x: auto; contain: inline-size; }
 .saidas-table-scroll .pat-ab-table { --saida-col-factor: 1; }
+.saida-detalhe-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .saidas-table-scroll .pat-ab-table thead th { letter-spacing: normal; font-weight: 600; white-space: normal; }
 @media (max-width: 1150px) {
   .saidas-table-scroll .pat-ab-table { --saida-col-factor: .58; }
+  .saida-detalhe-grid .pat-ab-detail-field { display: grid; gap: 2px; }
+  .saida-detalhe-grid .pat-ab-detail-label { text-transform: none; letter-spacing: normal; }
   .saidas-table-scroll .pat-ab-table thead th,
   .saidas-table-scroll .pat-ab-table .pat-ab-row td { padding-inline: var(--space-6); }
 }
@@ -9656,6 +9659,11 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .acervo-lista > .pat-ab-table thead th { letter-spacing: normal; font-weight: 600; }
 @media (max-width: 1080px) {
   .acervo-lista { --acervo-col-factor: .48; }
+  .acervo-lista .pat-ab-detail-grid:not(.pat-ab-detail-grid--2) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .acervo-lista .pat-ab-detail-field { display: grid; gap: 2px; }
+  .acervo-lista .pat-ab-detail-label { text-transform: none; letter-spacing: normal; }
+  .acervo-lista .acervo-cred { display: grid; grid-template-columns: 1rem minmax(0, 1fr); }
+  .acervo-lista .acervo-cred__tag { grid-column: 2; justify-self: start; }
   .acervo-lista > .pat-ab-table { min-width: 0; }
   .acervo-lista > .pat-ab-table thead th { white-space: normal; }
   .acervo-lista > .pat-ab-table thead th, .acervo-lista .pat-ab-row td { padding-inline: var(--space-6); }
