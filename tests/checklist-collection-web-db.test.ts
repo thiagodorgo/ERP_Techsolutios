@@ -309,13 +309,22 @@ test("T-04 · CA-04: a fila de coleta sobrevive à reatribuição e ao reinício
     const storedByOldDriver = action("checklist.item_answer", {
       run_id: coleta.run.id, component_id: signatureField.id, value: signed,
     });
-    assert.equal((await sync(legado.headers, [storedByOldDriver])).accepted[0]?.client_action_id, storedByOldDriver.client_action_id);
-
+    const photoQueued = action("checklist_attachment.attach", {
+      run_id: coleta.run.id, field_id: photoField.id, local_att_id: randomUUID(), file_name: "coleta.jpg", mime_type: "image/jpeg",
+    });
+    const first = await sync(legado.headers, [storedByOldDriver, photoQueued]);
+    assert.equal(first.accepted[0]?.client_action_id, storedByOldDriver.client_action_id);
     const runPath = `${runs}/${coleta.run.id}`;
+    const descriptor = first.accepted[1]?.attachment;
+    assert.deepEqual(descriptor, {
+      local_att_id: photoQueued.payload.local_att_id, component_id: photoField.id, file_name: "coleta.jpg",
+      status: "pending_binary_upload", upload_endpoint: `/api/v1${runPath}/attachments`,
+    });
+    assert.equal(await h.admin.checklistAttachment.count({ where: { ...tenant, run_id: coleta.run.id } }), 0);
     const photo = new FormData();
     photo.set("componentId", photoField.id);
     photo.set("file", new Blob([new Uint8Array(JPEG_BYTES)], { type: "image/jpeg" }), "coleta.jpg");
-    const upload = await fetch(`${baseUrl}/api/v1${runPath}/attachments`, {
+    const upload = await fetch(baseUrl + descriptor.upload_endpoint, {
       method: "POST", headers: legado.headers, body: photo,
     });
     assert.equal(upload.status, 201);
