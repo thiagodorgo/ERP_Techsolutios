@@ -6,6 +6,23 @@ import { buildLotPackage } from "../src/modules/auction/auction-lot-package.js";
 
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
 
+test("T-3-FOTOS · a prévia marca só os lotes que ficaram sem foto no ZIP", async () => {
+  const destination = new PassThrough();
+  destination.resume();
+  const { missingPhotoLots } = await buildLotPackage({
+    eventPublicId: "evento",
+    vehicles: [
+      { publicId: "vehicle1", data: { lotNumber: "001" }, photoRefs: ["intake"] },
+      { publicId: "vehicle2", data: { lotNumber: "002" }, photoRefs: [], legacyProcessId: "legacy-with-photo" },
+      { publicId: "vehicle3", data: { lotNumber: "003" }, photoRefs: [], legacyProcessId: "legacy-without-photo" },
+    ],
+  }, async () => JPEG, destination, async function* (processId) {
+    if (processId === "legacy-with-photo") yield JPEG;
+  });
+
+  assert.deepEqual(missingPhotoLots, ["003"]);
+});
+
 test("pacote do lote tem árvore exata e índice sem dado proibido", async () => {
   const destination = new PassThrough();
   const chunks: Buffer[] = [];

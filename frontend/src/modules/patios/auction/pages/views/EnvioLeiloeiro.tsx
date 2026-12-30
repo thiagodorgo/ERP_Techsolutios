@@ -1,9 +1,10 @@
 import { PackagePlus, RotateCw, Send } from "lucide-react";
+import { Fragment, useState } from "react";
 
 import { StaleDataBanner } from "../../../../../components/patterns";
 import { Alert, Chip } from "../../../../../components/ui";
 import type { AuctionEventListItem } from "../../auction.types";
-import { lotDispatchActions, lotDispatchStatusView } from "../../lot-dispatch.adapter";
+import { lotDispatchActions, lotDispatchAttemptLabel, lotDispatchStatusView } from "../../lot-dispatch.adapter";
 import type { LotDispatch } from "../../lot-dispatch.types";
 import { formatCountDash, formatDateTimeBr } from "./leiloes.shared";
 import type { LeiloesViewModel } from "./leiloes.view-model";
@@ -28,7 +29,7 @@ export function EnvioLeiloeiro({ model, item, vehicleCount }: { readonly model: 
         </div>
       ) : null}
       {envio.stale ? <StaleDataBanner lastUpdatedAt={null} onRetry={envio.onRetry} /> : null}
-      <EnvioCorpo model={model} current={actions.current} canPrepare={showActions} noVehicles={noVehicles} />
+      <EnvioCorpo key={item.id} model={model} current={actions.current} canPrepare={showActions} noVehicles={noVehicles} />
       {showActions && (actions.canPrepare || actions.canSend || actions.canResend) ? (
         <div className="pat-ab-detail-actions">
           {actions.current && actions.canSend ? (
@@ -54,6 +55,7 @@ export function EnvioLeiloeiro({ model, item, vehicleCount }: { readonly model: 
 
 function EnvioCorpo({ model, current, canPrepare, noVehicles }: { readonly model: LeiloesViewModel; readonly current: LotDispatch | null; readonly canPrepare: boolean; readonly noVehicles: boolean }) {
   const { envio } = model;
+  const [openDispatch, setOpenDispatch] = useState<string | null>(null);
   if (envio.status === "loading") {
     return <p className="rnota" aria-busy="true" aria-label="Carregando o envio ao leiloeiro"><span className="pat-skel" style={{ width: 220, height: 12 }} /></p>;
   }
@@ -88,15 +90,58 @@ function EnvioCorpo({ model, current, canPrepare, noVehicles }: { readonly model
           <tbody>
             {envio.dispatches.map((dispatch) => {
               const view = lotDispatchStatusView(dispatch);
+              const expanded = openDispatch === dispatch.id;
+              const toggle = () => setOpenDispatch(expanded ? null : dispatch.id);
               return (
-                <tr key={dispatch.id} data-envio-situacao={dispatch.status}>
-                  <td>{names.get(dispatch.auctioneerId) ?? "—"}</td>
-                  <td title={dispatch.recipientEmail ?? undefined}>{dispatch.recipientEmail ?? "—"}</td>
-                  <td>{formatCountDash(dispatch.itemCount)}</td>
-                  <td><Chip tone={view.tone}>{view.label}</Chip></td>
-                  <td className="pat-mono">{formatDateTimeBr(dispatch.createdAt)}</td>
-                  <td className="pat-mono">{formatDateTimeBr(dispatch.updatedAt)}</td>
-                </tr>
+                <Fragment key={dispatch.id}>
+                  <tr
+                    className="pat-ab-row"
+                    data-envio-situacao={dispatch.status}
+                    tabIndex={0}
+                    aria-expanded={expanded}
+                    onClick={toggle}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        toggle();
+                      }
+                    }}
+                  >
+                    <td>{names.get(dispatch.auctioneerId) ?? "—"}</td>
+                    <td title={dispatch.recipientEmail ?? undefined}>{dispatch.recipientEmail ?? "—"}</td>
+                    <td>{formatCountDash(dispatch.itemCount)}</td>
+                    <td><Chip tone={view.tone}>{view.label}</Chip></td>
+                    <td className="pat-mono">{formatDateTimeBr(dispatch.createdAt)}</td>
+                    <td className="pat-mono">{formatDateTimeBr(dispatch.updatedAt)}</td>
+                  </tr>
+                  {expanded ? (
+                    <tr className="pat-ab-detail">
+                      <td colSpan={6}>
+                        <div className="pat-ab-detail-content">
+                          <div className="pat-ab-detail-grid">
+                            <div className="pat-ab-detail-col">
+                              <div className="pat-ab-detail-field">Baixado em {formatDateTimeBr(dispatch.downloadedAt)}</div>
+                              <div className="pat-ab-detail-field">Confirmado em {formatDateTimeBr(dispatch.confirmedAt)}</div>
+                            </div>
+                            <div className="pat-ab-detail-col">
+                              {dispatch.attempts.length === 0 ? (
+                                <p className="rnota">Nenhuma tentativa de envio registrada.</p>
+                              ) : (
+                                <ul>
+                                  {dispatch.attempts.map((attempt) => (
+                                    <li key={attempt.number}>
+                                      Tentativa {attempt.number} · {lotDispatchAttemptLabel(attempt.status)} · {formatDateTimeBr(attempt.date)}
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                    </tr>
+                  ) : null}
+                </Fragment>
               );
             })}
           </tbody>

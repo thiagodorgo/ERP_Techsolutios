@@ -238,6 +238,7 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
           id: string; event_id: string; auctioneer_id: string; recipient_email: string; status: string;
           item_count: number; prepare_error: string | null; created_at: Date; updated_at: Date;
           confirmed_at: Date | null; confirmation_expires_at: Date | null; attempts: AuctionLotDispatchListItem["attempts"];
+          missing_photo_lots: readonly string[] | null;
         }>
       >`
         SELECT d.id::text AS id,
@@ -251,6 +252,7 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
                    AND o.event_type='auction.lot_dispatch.created' AND o.status='FAILED'
                  LIMIT 1) AS prepare_error,
                d.confirmed_at AS confirmed_at,
+               d.missing_photo_lots,
                CASE WHEN d.status = 'SENT' THEN (
                  SELECT max(t.expires_at)
                  FROM auction_lot_dispatch_tokens t
@@ -294,6 +296,7 @@ export class PrismaAuctionLotDispatchRepository implements AuctionLotDispatchRep
         status: projectLotDispatchStatus(row.status, row.confirmation_expires_at, now),
         itemCount: row.item_count,
         confirmedAt: row.confirmed_at,
+        missingPhotoLots: row.missing_photo_lots,
         attempts: row.attempts,
         downloadedAt: downloadedByDispatch.get(row.id) ?? null,
         ...(row.prepare_error ? { prepareError: row.prepare_error } : {}),

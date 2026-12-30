@@ -1,4 +1,4 @@
-import type { AuctioneerOption, LotDispatch, LotDispatchActions, LotDispatchStatus } from "./lot-dispatch.types";
+import type { AuctioneerOption, LotDispatch, LotDispatchActions, LotDispatchAttempt, LotDispatchStatus } from "./lot-dispatch.types";
 
 type RawRecord = Record<string, unknown>;
 
@@ -12,6 +12,35 @@ const list = (response: unknown, key: string): readonly unknown[] => {
   if (!Array.isArray(items)) throw new Error(`Resposta sem a lista "${key}".`);
   return items;
 };
+
+function adaptAttempts(value: unknown): readonly LotDispatchAttempt[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry): LotDispatchAttempt[] => {
+    const attempt = record(entry);
+    const number = attempt.attemptNo;
+    if (typeof number !== "number" || !Number.isInteger(number) || number < 1) return [];
+    return [{
+      number,
+      status: text(attempt.status),
+      date: text(attempt.completedAt) ?? text(attempt.startedAt) ?? text(attempt.createdAt),
+    }];
+  });
+}
+
+function adaptMissingPhotoLots(value: unknown): readonly string[] | null {
+  if (!Array.isArray(value)) return null;
+  if (!value.every((number): number is string => typeof number === "string" && /^\d{1,20}$/.test(number))) return null;
+  return value;
+}
+
+export function lotDispatchAttemptLabel(status: string | null): string {
+  switch (status) {
+    case "PENDING": return "Aguardando conclusão";
+    case "SENT": return "E-mail enviado";
+    case "FAILED": return "Falha no envio";
+    default: return "Situação indisponível";
+  }
+}
 
 export function adaptLotDispatchList(response: unknown): readonly LotDispatch[] {
   return list(response, "items").flatMap((entry): LotDispatch[] => {
@@ -28,6 +57,10 @@ export function adaptLotDispatchList(response: unknown): readonly LotDispatch[] 
         itemCount: typeof raw.itemCount === "number" ? raw.itemCount : null,
         createdAt: text(raw.createdAt),
         updatedAt: text(raw.updatedAt),
+        downloadedAt: text(raw.downloadedAt),
+        confirmedAt: text(raw.confirmedAt),
+        missingPhotoLots: adaptMissingPhotoLots(raw.missingPhotoLots),
+        attempts: adaptAttempts(raw.attempts),
         prepareError: text(raw.prepareError),
       },
     ];

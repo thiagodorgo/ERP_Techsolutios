@@ -263,7 +263,8 @@ async function writePreparedArtifact(
       await assertPreparedArtifact(store, { tenantId, ref: artifact.ref }, bytes);
       const changed = await tx.$executeRaw`
         UPDATE auction_lot_dispatches
-           SET status='READY',artifact_ref=${artifact.ref},artifact_sha256=${sha256},artifact_bytes=${bytes},ready_at=now(),updated_at=now()
+           SET status='READY',artifact_ref=${artifact.ref},artifact_sha256=${sha256},artifact_bytes=${bytes},
+               missing_photo_lots=${JSON.stringify(result.missingPhotoLots)}::jsonb,ready_at=now(),updated_at=now()
          WHERE tenant_id=${tenantId}::uuid AND id=${dispatchId}::uuid AND status='PREPARING' AND version=${version}
       `;
       if (changed !== 1) throw new Error("lot_prepare_state_changed");

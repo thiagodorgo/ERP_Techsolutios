@@ -8472,6 +8472,7 @@ model AuctionLotDispatch {
   artifact_ref    String?
   artifact_sha256 String?
   artifact_bytes  BigInt?
+  missing_photo_lots Json?
   ready_at        DateTime? @db.Timestamptz(6)
   confirmed_at    DateTime? @db.Timestamptz(6)
   confirmed_ip_prefix String?

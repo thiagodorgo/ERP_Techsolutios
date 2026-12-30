@@ -162,6 +162,41 @@ const situations = (container: MiniDomNode) => elements(panel(container), (el) =
 const posts = () => calls.filter((call) => call.method === "POST");
 const reads = () => calls.filter((call) => call.method === "GET" && /\/lot-dispatches$/.test(call.url)).length;
 
+test("T-3-HISTORICO · a linha abre datas e tentativas do envio para quem pode ler", async () => {
+  await withPage(READ, async (container) => {
+    await open(container);
+    const section = panel(container);
+    assert.doesNotMatch(text(section), /Baixado em|Confirmado em|Tentativa 1/);
+    const row = elements(section, (el) => el.getAttribute("data-envio-situacao") === "CONFIRMED")[0];
+    await press(row);
+    const { formatDateTimeBr } = await import("../src/modules/patios/auction/pages/views/leiloes.shared");
+    assert.ok(text(section).includes(`Baixado em ${formatDateTimeBr("2026-02-20T13:08:00.000Z")}`));
+    assert.ok(text(section).includes(`Confirmado em ${formatDateTimeBr("2026-02-20T13:10:00.000Z")}`));
+    assert.match(text(section), /Tentativa 1 · E-mail enviado/);
+    assert.equal(row.getAttribute("aria-expanded"), "true");
+    assert.deepEqual(labels(container), []);
+    await press(row);
+    assert.doesNotMatch(text(section), /Baixado em|Confirmado em|Tentativa 1/);
+  }, () => {
+    listDispatches = () => json(200, { items: [dispatch("CONFIRMED", {
+      downloadedAt: "2026-02-20T13:08:00.000Z",
+      confirmedAt: "2026-02-20T13:10:00.000Z",
+      attempts: [{ attemptNo: 1, status: "SENT", completedAt: "2026-02-20T13:05:00.000Z" }],
+    })] });
+  });
+});
+
+test("T-3-FOTOS-TELA · a janela avisa quais lotes ficaram sem foto antes do envio", async () => {
+  await withPage(SEND, async (container) => {
+    await open(container);
+    await press(button(container, "Enviar ao leiloeiro"));
+    assert.match(text(dialog(container)!), /Lotes sem foto.*002, 003/);
+    assert.equal(posts().length, 0);
+  }, () => {
+    listDispatches = () => json(200, { items: [dispatch("READY", { missingPhotoLots: ["002", "003"] })] });
+  });
+});
+
 test("[EL-01] sem permissão de enviar lotes o histórico aparece e nenhuma ação existe", async () => {
   for (const status of ["READY", "SENT", "FAILED"]) {
     await withPage(READ, async (container) => {

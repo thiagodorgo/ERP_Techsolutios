@@ -46,11 +46,12 @@ export async function buildLotPackage(
   readPhoto: (ref: string) => Promise<Buffer>,
   destination: Writable,
   readLegacyPhotos?: (processId: string) => AsyncIterable<Buffer>,
-): Promise<{ sha256: string; bytes: number; entries: string[] }> {
+): Promise<{ sha256: string; bytes: number; entries: string[]; missingPhotoLots: string[] }> {
   const archive = new ZipArchive({ zlib: { level: 0 } });
   const hash = createHash("sha256");
   let bytes = 0;
   const entries: string[] = [];
+  const missingPhotoLots: string[] = [];
   const meter = new Transform({
     transform(chunk: Buffer, _encoding, callback) {
       bytes += chunk.length;
@@ -79,7 +80,8 @@ export async function buildLotPackage(
       ));
       const field = (key: string) => String(data[key] ?? "");
       const lotNumber = field("lotNumber");
-      const directory = /^\d{1,20}$/.test(lotNumber) ? `${lotNumber}-${publicId}` : publicId;
+      const hasLotNumber = /^\d{1,20}$/.test(lotNumber);
+      const directory = hasLotNumber ? `${lotNumber}-${publicId}` : publicId;
       let photoCount = 0;
       const appendPhoto = async (photo: Buffer) => {
         if (photoCount >= MAX_PHOTOS_PER_VEHICLE) throw new Error("too_many_photos");
@@ -93,6 +95,7 @@ export async function buildLotPackage(
       }
 
       const photos = photoCount === 0 ? "sem foto" : String(photoCount);
+      if (photoCount === 0 && hasLotNumber) missingPhotoLots.push(lotNumber);
       const details = { ...data, photos };
       append(Object.entries(details).map(([key, value]) => `${key}: ${String(value ?? "")}`).join("\n"), `${directory}/dados.txt`);
       append(JSON.stringify(details), `${directory}/dados.json`);
@@ -123,5 +126,5 @@ export async function buildLotPackage(
     archive.destroy();
     throw error;
   }
-  return { sha256: hash.digest("hex"), bytes, entries };
+  return { sha256: hash.digest("hex"), bytes, entries, missingPhotoLots };
 }

@@ -580,7 +580,7 @@ test("T-2812-EXP · GET autenticado usa a última tentativa sem alterar lote, re
       assert.deepEqual(items.map((item) => item.id), [current.id], "mantém o recorte por pátio");
       assert.deepEqual(Object.keys(items[0]).sort(), [
         "attempts", "auctioneerId", "confirmedAt", "createdAt", "downloadedAt", "eventId",
-        "id", "itemCount", "recipientEmail", "status", "updatedAt",
+        "id", "itemCount", "missingPhotoLots", "recipientEmail", "status", "updatedAt",
       ]);
       assert.deepEqual(await snapshot(), before, "ler não altera o despacho, as tentativas, as chaves ou os eventos");
       return items[0];
@@ -637,6 +637,13 @@ test("dispatch só fica READY com artefato verificado", async () => {
       listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }],
     });
     const created = await service.create({ tenantId: org.tenantId, userId: org.userId }, eventId, { auctioneer_id: auctioneerId });
+    await assert.rejects(
+      () => withTenantRls(role.client, org.tenantId, (tx) => tx.$executeRaw`
+        UPDATE auction_lot_dispatches SET missing_photo_lots = '{}'::jsonb
+         WHERE tenant_id = ${org.tenantId}::uuid AND id = ${created.id}::uuid
+      `),
+      /auction_lot_dispatches_missing_photo_lots_array/,
+    );
     let storedBytes = 0;
     const failingStore = {
       retention: "permanent" as const,
@@ -653,12 +660,14 @@ test("dispatch só fica READY com artefato verificado", async () => {
     );
     assert.ok(storedBytes > 0);
     assert.deepEqual(await dispatchArtifactState(role.client, org.tenantId, created.id), { status: "PREPARING", artifactRef: null });
+    assert.equal((await service.list({ tenantId: org.tenantId, userId: org.userId }, eventId))[0]?.missingPhotoLots, null);
 
     const verifiedStore = { ...failingStore, head: async () => ({ bytes: storedBytes }) };
     await createAuctionLotDispatchPrepareJobHandler({ client: role.client, store: verifiedStore })(
       { dispatch_id: created.id }, prepareJob(org.tenantId, created.id),
     );
     assert.deepEqual(await dispatchArtifactState(role.client, org.tenantId, created.id), { status: "READY", artifactRef: `${created.id}/v1.zip` });
+    assert.deepEqual((await service.list({ tenantId: org.tenantId, userId: org.userId }, eventId))[0]?.missingPhotoLots, ["0001"]);
   } finally {
     await role.drop();
     await cleanupDomain(admin, orgs.map((o) => o.tenantId));

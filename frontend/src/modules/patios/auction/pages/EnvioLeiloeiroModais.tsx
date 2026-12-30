@@ -137,6 +137,11 @@ export function EnviarLoteModal({ resend, event, dispatch, auctioneerName, busy,
               <li>Um link para confirmar que recebeu</li>
               {resend ? <li>Os links do envio anterior deixam de valer</li> : null}
             </ul>
+            {dispatch.missingPhotoLots === null ? (
+              <p className="leiloes-form__aviso">A lista de lotes sem foto está indisponível para este pacote.</p>
+            ) : dispatch.missingPhotoLots.length > 0 ? (
+              <p className="leiloes-form__aviso">Lotes sem foto · {dispatch.missingPhotoLots.join(", ")}</p>
+            ) : null}
             <strong>Quem mais recebe</strong>
             <ul>
               <li>Uma cópia vai para quem pode enviar os lotes desta filial</li>
