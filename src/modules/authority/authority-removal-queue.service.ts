@@ -208,8 +208,13 @@ export class AuthorityRemovalQueueService {
     return this.read(actor, callId, false);
   }
 
-  async receive(actor: AuthorityRemovalQueueActor, callId: string, expectedUpdatedAt?: Date): Promise<AuthorityRemovalDetail> {
-    await this.withCurrentState(actor, callId, () => this.writer.receive(actor, callId, expectedUpdatedAt));
+  async receive(
+    actor: AuthorityRemovalQueueActor,
+    callId: string,
+    expectedUpdatedAt?: Date,
+    clientActionId?: string,
+  ): Promise<AuthorityRemovalDetail> {
+    await this.withCurrentState(actor, callId, () => this.writer.receive(actor, callId, expectedUpdatedAt, clientActionId));
     return this.read(actor, callId, false);
   }
 

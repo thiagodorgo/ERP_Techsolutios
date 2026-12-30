@@ -53,6 +53,7 @@ const ITEM_FROM = Prisma.sql`
   FROM authority_removal_requests r ${PROCESS_JOIN}
   LEFT JOIN yards y ON y.tenant_id = r.tenant_id AND y.id = COALESCE(r.yard_id, ip.yard_id)
   LEFT JOIN yards ry ON ry.tenant_id = r.tenant_id AND ry.id = r.yard_id AND ry.active = true
+  LEFT JOIN work_orders wo ON wo.tenant_id = r.tenant_id AND wo.id = r.work_order_id
   LEFT JOIN service_catalog sc ON sc.tenant_id = r.tenant_id AND sc.id = r.service_catalog_id
   LEFT JOIN authority_units au ON au.tenant_id = r.tenant_id AND au.id = r.authority_unit_id
   LEFT JOIN authority_credentials c ON c.tenant_id = r.tenant_id AND c.id = r.credential_id`;
@@ -64,7 +65,7 @@ const ITEM_COLUMNS = Prisma.sql`
   r.id, r.plate, r.owner_name, ${VEHICLE_MODEL} AS vehicle_model, r.vehicle_color, r.status, r.requested_at,
   r.received_at, r.updated_at, r.new_info_at, jsonb_array_length(r.joined_entries) AS joined_count, r.authority_unit_id,
   au.name AS authority_unit_name, c.authority_name, r.tow_type, r.occurrence_type, r.city, r.state, r.address, r.location_note,
-  r.latitude::float8 AS latitude, r.longitude::float8 AS longitude, r.vehicle_quantity, r.work_order_id,
+  r.latitude::float8 AS latitude, r.longitude::float8 AS longitude, r.vehicle_quantity, r.work_order_id, wo.tow_km_to_delivery,
   COALESCE(r.yard_id, ip.yard_id) AS yard_id, y.name AS yard_name, ry.id IS NOT NULL AS yard_ready, ${SERVICE_READY} AS service_ready`;
 
 // A mesma regra de pendingFieldsOf, para o filtro e o total saírem do banco. O teste da fila compara as duas.

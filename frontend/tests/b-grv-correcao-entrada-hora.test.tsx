@@ -38,7 +38,7 @@ const PROCESS = {
 
 type Reply = { readonly status: number; readonly body: unknown };
 
-async function openDialog(reply: Reply = { status: 200, body: { data: PROCESS } }, process: ProcessDetail = PROCESS) {
+async function openDialog(reply: Reply = { status: 200, body: { data: PROCESS } }, process: ProcessDetail = PROCESS, permissions: string[] = ["impound:correct_entry_date"]) {
   const sent: Array<Record<string, unknown>> = [];
   let saved = 0;
   globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -50,7 +50,7 @@ async function openDialog(reply: Reply = { status: 200, body: { data: PROCESS } 
   const container = dom.doc.createElement("div") as MiniDomElement;
   dom.doc.body.appendChild(container);
   const root = createRoot(container as unknown as Element);
-  const context = {};
+  const context = { permissions };
   await act(async () => root.render(React.createElement(EditarProcessoModal, { process, context, onClose: () => undefined, onSaved: () => { saved += 1; } })));
   await settle();
   const field = (label: string): MiniDomElement => {
@@ -62,6 +62,7 @@ async function openDialog(reply: Reply = { status: 200, body: { data: PROCESS } 
     sent,
     savedCount: () => saved,
     screen: () => text(container),
+    disabled: (label: string) => propsOf(field(label)).disabled,
     entry: () => propsOf(field("Entrada no pátio")) as { type: string; value: string },
     type: async (label: string, value: string) => {
       const { onChange } = propsOf(field(label)) as { onChange: (event: unknown) => void };
@@ -139,4 +140,17 @@ test("tela: a recusa por falta de tarifa aparece em portugues", async () => {
   assert.equal(dialog.savedCount(), 0);
   assert.equal(dialog.entry().value, "2026-12-12T00:00", "o que a pessoa digitou continua na tela");
   await dialog.close();
+});
+
+test("data e motivo exigem permissão própria, com a ajuda visível", async () => {
+  for (const allowed of [false, true]) {
+    const dialog = await openDialog(undefined, PROCESS, allowed ? ["impound:correct_entry_date"] : ["impound:update"]);
+    try {
+      assert.equal(Boolean(dialog.disabled("Entrada no pátio")), !allowed);
+      assert.equal(Boolean(dialog.disabled("Motivo da correção")), !allowed);
+      assert.match(dialog.screen(), /exige uma permissão específica/);
+    } finally {
+      await dialog.close();
+    }
+  }
 });

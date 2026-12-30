@@ -15,6 +15,9 @@ export type ProcessDraft = {
   readonly yardId: string;
   readonly branchId: string;
   readonly uopId: string;
+  readonly supplierId: string;
+  readonly towDriverId: string;
+  readonly authorityCredentialId: string;
   readonly plate: string;
   readonly chassis: string;
   readonly renavam: string;
@@ -56,6 +59,9 @@ export const EMPTY_PROCESS_DRAFT: ProcessDraft = {
   yardId: "",
   branchId: "",
   uopId: "",
+  supplierId: "",
+  towDriverId: "",
+  authorityCredentialId: "",
   plate: "",
   chassis: "",
   renavam: "",

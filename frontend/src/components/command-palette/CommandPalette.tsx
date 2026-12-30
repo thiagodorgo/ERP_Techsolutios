@@ -12,7 +12,7 @@ import {
   resolvePaletteKey,
   type CommandDestination,
 } from "./logic";
-import { searchPaletteItems, type PaletteSearchResult } from "./sources";
+import { searchPaletteItems, usePaletteSourceRevision, type PaletteSearchResult } from "./sources";
 
 const LIST_ID = "command-palette-list";
 
@@ -131,29 +131,30 @@ export function CommandPalette({
     [provided, roles, can, reportSession, groupPanelOrganizations],
   );
   const repeated = useMemo(() => repeatedLabels(destinations), [destinations]);
+  const sourceRevision = usePaletteSourceRevision();
   // Itens da tela aberta (vêm antes dos destinos). `for` guarda o texto a que pertencem: resposta atrasada não aparece.
-  const [found, setFound] = useState<(PaletteSearchResult & { readonly for: string }) | null>(null);
+  const [found, setFound] = useState<(PaletteSearchResult & { readonly for: string; readonly revision: number }) | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const searchState = found?.for === query ? (found.failed ? "failed" : "idle") : query.trim().length >= 2 ? "loading" : "idle";
+  const searchState = found?.for === query && found.revision === sourceRevision ? (found.failed ? "failed" : "idle") : query.trim().length >= 2 ? "loading" : "idle";
   useEffect(() => {
     if (!open) return;
     let active = true;
     const timer = setTimeout(() => {
       void searchPaletteItems(query).then((result) => {
-        if (active) setFound({ for: query, ...result });
+        if (active) setFound({ for: query, revision: sourceRevision, ...result });
       });
     }, 200);
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [open, query, attempt]);
+  }, [open, query, attempt, sourceRevision]);
   const results = useMemo<readonly CommandDestination[]>(
     () => [
-      ...(found?.for === query ? found.items.map((item) => ({ label: item.label, path: `item:${item.id}`, group: "", open: item.open })) : []),
+      ...(found?.for === query && found.revision === sourceRevision ? found.items.map((item) => ({ label: item.label, path: `item:${item.id}`, group: "", open: item.open })) : []),
       ...filterDestinations(destinations, query),
     ],
-    [destinations, found, query],
+    [destinations, found, query, sourceRevision],
   );
 
   // Ao abrir: limpa a busca, reseta a seleção e prende o foco no input.

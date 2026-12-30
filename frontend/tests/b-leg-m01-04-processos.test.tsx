@@ -305,6 +305,7 @@ test("T-25 UI filtra por restrição ativa e mantém Lacre opcional, total pagin
 
   const { container, unmount } = await mount();
   try {
+    await press(elements(container, (el) => el.localName === "button" && text(el).trim() === "Filtrar")[0]);
     const select = restrictionSelect(container);
     assert.ok(select, "filtro de restrição na tela");
     const values = elements(select!, (el) => el.localName === "option").map((el) => el.getAttribute("value") ?? "");

@@ -10,7 +10,7 @@ import type {
   LinkUserToTowDriverInput,
 } from "./tow-driver.types.js";
 import { TowDriverError } from "./tow-driver.types.js";
-import type { ChildActor, TowDriverRepository, TowDriverWriteCheck } from "./tow-driver.repository.js";
+import { usualVehiclePatch, type ChildActor, type TowDriverEquipmentCheck, type TowDriverRepository, type TowDriverWriteCheck } from "./tow-driver.repository.js";
 import { resolveSupplierActorAccessInTx } from "../suppliers/supplier-access-scope.repository.js";
 import { buildSupplierChildParentWhere, type SupplierActorAccess } from "../suppliers/supplier-access-scope.js";
 import { canReadBranchResource, canWriteBranchResourcesInTx, type ReadableBranchResourceScope } from "../core-saas/access-scope/branch-resource-scope.js";
@@ -20,7 +20,7 @@ import { canAccessRequiredYard, type EffectiveUserAccessScope } from "../core-sa
 export class PrismaTowDriverRepository implements TowDriverRepository {
   constructor(private readonly client: Prisma.TransactionClient) {}
 
-  async create(input: CreateTowDriverInput): Promise<TowDriver> {
+  async create(input: CreateTowDriverInput, check?: TowDriverEquipmentCheck): Promise<TowDriver> {
     try {
       const actor = { tenantId: input.tenantId, userId: input.createdBy ?? "" };
       const allowed = await canWriteBranchResourcesInTx(this.client, actor, async () => {
@@ -33,6 +33,7 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
         };
       });
       if (!allowed) throw branchWriteForbidden(); // segrecorte:F10b:create predicate
+      await check?.(this.client);
       const driver = await this.client.towDriver.create({
         data: {
           tenant_id: input.tenantId,
@@ -135,7 +136,7 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
     return drivers.map(mapDriverRecord);
   }
 
-  async linkUserToDriver(input: LinkUserToTowDriverInput): Promise<TowDriver> {
+  async linkUserToDriver(input: LinkUserToTowDriverInput, check?: TowDriverEquipmentCheck): Promise<TowDriver> {
     try {
       const actor = { tenantId: input.tenantId, userId: input.createdBy };
       const allowed = await canWriteBranchResourcesInTx(this.client, actor, async () => {
@@ -144,6 +145,7 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
         return { branchIds: [null] };
       });
       if (!allowed) throw branchWriteForbidden(); // segrecorte:F10b:from-user predicate
+      await check?.(this.client);
       // Check for existing active driver with same user (unique partial)
       const existing = await this.findByUserId(input.tenantId, input.userId);
       if (existing) {
@@ -229,7 +231,7 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
           full_name: input.fullName ?? undefined,
           supplier_id: nullable(input.supplierId),
           branch_id: nullable(input.branchId),
-          usual_vehicle_id: nullable(input.usualVehicleId),
+          usual_vehicle_id: usualVehiclePatch(current, input),
           yard_id: nullable(input.yardId),
           is_active: input.isActive,
           updated_by: nullable(input.updatedBy),
@@ -248,8 +250,8 @@ export class PrismaTowDriverRepository implements TowDriverRepository {
 export class RlsPrismaTowDriverRepository implements TowDriverRepository {
   constructor(private readonly prismaClient: PrismaClient) {}
 
-  create(input: CreateTowDriverInput): Promise<TowDriver> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaTowDriverRepository(tx).create(input));
+  create(input: CreateTowDriverInput, check?: TowDriverEquipmentCheck): Promise<TowDriver> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaTowDriverRepository(tx).create(input, check));
   }
 
   list(input: ListTowDriverInput): Promise<ListTowDriverResult> {
@@ -272,8 +274,8 @@ export class RlsPrismaTowDriverRepository implements TowDriverRepository {
     return withTenantRls(this.prismaClient, tenantId, (tx) => new PrismaTowDriverRepository(tx).findActiveByUserId(tenantId, userId));
   }
 
-  linkUserToDriver(input: LinkUserToTowDriverInput): Promise<TowDriver> {
-    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaTowDriverRepository(tx).linkUserToDriver(input));
+  linkUserToDriver(input: LinkUserToTowDriverInput, check?: TowDriverEquipmentCheck): Promise<TowDriver> {
+    return withTenantRls(this.prismaClient, input.tenantId, (tx) => new PrismaTowDriverRepository(tx).linkUserToDriver(input, check));
   }
 
   update(input: UpdateTowDriverInput, check?: TowDriverWriteCheck): Promise<TowDriver | undefined> {

@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
@@ -51,6 +52,8 @@ let gets = 0;
 let writes: string[] = [];
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const menu = fixtureMenuResponse(input, init?.method);
+  if (menu) return menu;
   const path = new URL(String(input).replace(/^.*\/api\/v1/, ""), "http://x").pathname;
   if (init?.method === "POST") {
     writes.push(path);
@@ -72,7 +75,7 @@ async function mount(scene: { permissions?: string[]; credentials?: Json[]; read
   const permissions = scene.permissions ?? ALL;
   credentials = scene.credentials ?? []; reading = scene.reading ?? "ok"; gets = 0; writes = []; confirmAnswer = true;
   dom.storage.clear();
-  setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, roles: ["tenant_admin"], permissions } } as never);
+  setStoredAuthSession({ ...mockSession, tenant: { ...mockSession.tenant, id: "org-a" }, user: { ...mockSession.user, roles: ["tenant_admin"], permissions } } as never);
   dom.storage.set("erp-techsolutions.active-context", JSON.stringify({ tenantId: "org-a", tenantName: "Organização Sintética", tenantStatus: "active", branchId: "", branchName: "", role: "Administração", permissions, enabledModules: [], scope: "tenant" }));
   const container = dom.doc.createElement("div");
   dom.doc.body.appendChild(container);
@@ -151,4 +154,25 @@ test("T-02B-02 — ações e cadastro só existem com a permissão de gerir; sem
   await openRow("Ana Souza");
   assert.equal(all(named("Suspender")).length, 1);
   await comGrant();
+});
+
+test("T-E02 — a matrícula, a unidade e a situação vêm da credencial selecionada na barra lateral", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const unmount = await mount({ credentials: [
+    { ...credential("cred-a", "Pessoa Cadastro"), username: "cadastro", registrationNumber: "M-2701", authorityUnitName: "Delegacia Norte", status: "SUSPENDED" },
+    { ...credential("cred-b", "Pessoa Outra"), username: "cadastro-aux", registrationNumber: "M-2702", authorityUnitName: "Delegacia Sul" },
+  ] });
+  try {
+    const results = await findPaletteItems("Pessoa Cadastro");
+    assert.deepEqual(results.map(({ id }) => id), ["cred-a"]);
+    await act(async () => results[0]!.open());
+    await settle();
+    assert.equal(rows().length, 1);
+    says("MatrículaM-2701");
+    says("UnidadeDelegacia Norte");
+    says("Suspensa");
+    assert.doesNotMatch(text(body()), /M-2702|Matrículacred-a/);
+  } finally {
+    await unmount();
+  }
 });

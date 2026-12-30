@@ -47,8 +47,8 @@ export function GuincheiroFormModal({ guincheiro, context, equipment, onClose, o
     ? equipment.data.items.filter((vehicle) => vehicle.supplierId === supplierId && (vehicle.isActive || vehicle.id === savedVehicleId))
     : [];
   const savedVehicle = equipment.status === "ready" ? equipment.data.items.find((vehicle) => vehicle.id === savedVehicleId) : undefined;
-  // O servidor não retira o equipamento usual, só troca: a tela diz o que continua gravado, sem prometer o contrário.
-  const keepsOtherSupplierVehicle = Boolean(savedVehicle && supplierId && savedVehicle.supplierId !== supplierId && !usualVehicleId);
+  // Trocar de fornecedor solta o equipamento do antigo; o servidor faz o mesmo na gravação, e a tela avisa antes.
+  const dropsSavedVehicle = Boolean(savedVehicle && supplierId && savedVehicle.supplierId !== supplierId && !usualVehicleId);
 
   function chooseSupplier(next: string) {
     setSupplierId(next);
@@ -73,7 +73,7 @@ export function GuincheiroFormModal({ guincheiro, context, equipment, onClose, o
       ...(next.supplierId !== (guincheiro?.supplierId ?? "") ? { supplierId: next.supplierId } : {}),
       ...(next.yardId !== (guincheiro?.yardId ?? "") ? { yardId: next.yardId } : {}),
       ...(next.isActive !== (guincheiro?.isActive ?? true) ? { isActive: next.isActive } : {}),
-      ...(next.usualVehicleId && next.usualVehicleId !== savedVehicleId ? { usualVehicleId: next.usualVehicleId } : {}),
+      ...(equipment.status === "ready" && usualVehicleId !== savedVehicleId ? { usualVehicleId: usualVehicleId || null } : {}),
     };
   }
 
@@ -109,7 +109,7 @@ export function GuincheiroFormModal({ guincheiro, context, equipment, onClose, o
 
   return (
     <Modal size="lg" open title={isEdit ? "Editar guincheiro" : "Novo guincheiro"} onClose={onClose}>
-      <form onSubmit={submit} noValidate className="page-stack">
+      <form onSubmit={submit} noValidate className="page-stack fleet-registration-form">
         {error ? (
           <div role="alert">
             <Alert title="Não foi possível salvar" tone="danger">
@@ -155,25 +155,23 @@ export function GuincheiroFormModal({ guincheiro, context, equipment, onClose, o
           ) : null}
           {equipment.status === "ready" ? (
             <Select id="guincheiro-vehicle" label="Equipamento usual" value={usualVehicleId} disabled={!supplierId} onChange={(event) => setUsualVehicleId(event.target.value)}>
-              {savedVehicleId && usualVehicleId && supplierVehicles.some((vehicle) => vehicle.id === savedVehicleId) ? null : (
-                <option value="">{!supplierId ? "Escolha antes o fornecedor" : supplierVehicles.length === 0 ? "Nenhum deste fornecedor" : keepsOtherSupplierVehicle ? "Escolha o equipamento" : "Sem equipamento usual"}</option>
-              )}
+              <option value="">{!supplierId ? "Escolha antes o fornecedor" : supplierVehicles.length === 0 ? "Nenhum deste fornecedor" : "Sem equipamento usual"}</option>
               {supplierVehicles.map((vehicle) => <option key={vehicle.id} value={vehicle.id}>{equipmentLabel(vehicle)}</option>)}
             </Select>
           ) : null}
           <Checkbox label="Guincheiro ativo" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
         </div>
-        {keepsOtherSupplierVehicle && savedVehicle ? (
-          <p role="note" className="pat-ab-detail-note">O equipamento gravado é de outro fornecedor ({savedVehicle.plate}) e continua ligado até você escolher um deste.</p>
+        {dropsSavedVehicle && savedVehicle ? (
+          <p role="note" className="pat-ab-detail-note">O equipamento gravado ({savedVehicle.plate}) é de outro fornecedor e sai deste guincheiro ao salvar.</p>
         ) : null}
-        <div className="pat-ab-detail-actions">
+        <footer className="pat-ab-detail-actions fleet-form-actions">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>
           <Button type="submit" disabled={saving}>
             {saving ? "Salvando…" : isEdit ? "Salvar alterações" : "Registrar guincheiro"}
           </Button>
-        </div>
+        </footer>
       </form>
     </Modal>
   );

@@ -101,6 +101,8 @@ export function AppShell() {
     "/approvals": { value: pendingApprovals, unit: "pendentes", unitOne: "pendente" },
   };
 
+  const menuPath = location.pathname === "/dispatch/console" ? "/operations/dispatches" : location.pathname;
+
   return (
     <TextSizeFrame textSize={textSize} listDensity={listDensity}>
       <div className="ps-shell">
@@ -108,7 +110,7 @@ export function AppShell() {
           navLabel="Menu principal"
           brand={PATIOSUL_MARCA_CURTA}
           groups={nav}
-          activePath={location.pathname === ACCOUNT_PATH ? ACCOUNT_PATH : activeSidebarPath(nav, location.pathname, location.search)}
+          activePath={location.pathname === ACCOUNT_PATH ? ACCOUNT_PATH : activeSidebarPath(nav, menuPath, location.search)}
           counts={counts}
           userName={nickname ?? session?.user?.name}
           photoUrl={photoUrl}

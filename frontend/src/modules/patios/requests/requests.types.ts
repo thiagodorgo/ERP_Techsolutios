@@ -28,6 +28,8 @@ export type RemovalItem = {
   readonly workOrderId: string | null;
   readonly yardId: string | null;
   readonly yardName: string | null;
+  /** Distância até a entrega gravada na ordem de serviço, em km. */
+  readonly towKmToDelivery: number | null;
 };
 
 export type RemovalContent = {

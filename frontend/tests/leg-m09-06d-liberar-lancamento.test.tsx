@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { elements, installMiniDom, propsOf, text, MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 
 // B-LEG-M09-06d — "Liberar lançamento" na linha aberta do usuário (POST /impound-late-entry-grants). `UsersPage` real,
 // com os provedores e hooks reais no DOM mínimo; a rede é o único dublê.
@@ -9,7 +9,6 @@ process.env.VITE_USE_MOCKS = "false";
 process.env.VITE_API_BASE_URL = "/api/v1";
 
 const dom = installMiniDom();
-Object.assign(globalThis, { HTMLElement: MiniDomElement });
 
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");

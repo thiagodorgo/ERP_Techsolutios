@@ -555,7 +555,9 @@ export function App() {
               path="/cadastros/credenciais-autoridade"
               element={
                 <PermissionGuard permissions={["authority_credentials:manage"]}>
-                  <AuthorityCredentialsPage />
+                  <PermissionGuard permissions={["screen:registry.authorityCredentials"]}>
+                    <AuthorityCredentialsPage />
+                  </PermissionGuard>
                 </PermissionGuard>
               }
             />

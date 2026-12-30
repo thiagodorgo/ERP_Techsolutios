@@ -266,6 +266,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       if (!yard || !profile) throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
     const regime = await this.requireProfileRegime(input.tenantId, input.profileId);
+    await input.checkRemovalParties?.(this.client as Prisma.TransactionClient);
     let created;
     try {
       created = await this.client.impoundProcess.create({
@@ -305,6 +306,9 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           profile_id: input.profileId,
           branch_id: input.branchId ?? null,
           uop_id: input.uopId ?? null,
+          supplier_id: input.supplierId ?? null,
+          tow_driver_id: input.towDriverId ?? null,
+          authority_credential_id: input.authorityCredentialId ?? null,
           regime_scope: regime.scope,
           regime_owner_notif_days: regime.owner_notif_days,
           regime_notice_edict_day: regime.notice_edict_day,
@@ -1228,6 +1232,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   async updateProcess(input: UpdateImpoundProcessInput): Promise<ImpoundProcess | undefined> {
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) return undefined;
+    if (input.checkRemovalParties) await input.checkRemovalParties(this.client as Prisma.TransactionClient, await this.findProcessById(input.tenantId, input.processId));
     try {
       await this.client.impoundProcess.updateMany({
         where: { tenant_id: input.tenantId, id: input.processId },
@@ -1261,6 +1266,9 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           incident_report_number: input.incidentReportNumber,
           legal_basis: input.legalBasis,
           financial_institution_id: input.financialInstitutionId,
+          supplier_id: input.supplierId,
+          tow_driver_id: input.towDriverId,
+          authority_credential_id: input.authorityCredentialId,
           updated_by: input.updatedBy,
         }),
       });
@@ -3830,6 +3838,8 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
         ...(input.profileId !== undefined ? { profile_id: input.profileId } : {}),
         ...(input.branchId !== undefined ? { branch_id: input.branchId } : {}),
         ...(input.uopId !== undefined ? { uop_id: input.uopId } : {}),
+        ...(input.supplierId !== undefined ? { supplier_id: input.supplierId } : {}),
+        ...(input.towDriverId !== undefined ? { tow_driver_id: input.towDriverId } : {}),
         ...(input.vehicleTypeId !== undefined ? { vehicle_type_id: input.vehicleTypeId } : {}),
         ...(input.financialInstitutionId !== undefined ? { financial_institution_id: input.financialInstitutionId } : {}),
         ...(input.financed === true ? { financial_institution_id: { not: null } } : {}),
@@ -3953,6 +3963,9 @@ type ProcessRecord = {
   readonly profile_id: string;
   readonly branch_id?: string | null;
   readonly uop_id?: string | null;
+  readonly supplier_id?: string | null;
+  readonly tow_driver_id?: string | null;
+  readonly authority_credential_id?: string | null;
   readonly regime_scope: string;
   readonly regime_owner_notif_days: number;
   readonly regime_notice_edict_day: number;
@@ -4093,6 +4106,9 @@ function mapProcess(record: ProcessRecord): ImpoundProcess {
     profileId: record.profile_id,
     branchId: record.branch_id ?? undefined,
     uopId: record.uop_id ?? undefined,
+    supplierId: record.supplier_id ?? undefined,
+    towDriverId: record.tow_driver_id ?? undefined,
+    authorityCredentialId: record.authority_credential_id ?? undefined,
     regime: {
       scope: record.regime_scope as NonNullable<ImpoundProcess["regime"]>["scope"],
       ownerNotifDays: record.regime_owner_notif_days,

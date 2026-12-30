@@ -48,6 +48,7 @@ export type RemovalsReport = {
 export type ProcessMovementFilters = {
   readonly from?: string; readonly to?: string; readonly dateType?: string; readonly group?: string; readonly status?: string;
   readonly plate?: string; readonly branchId?: string; readonly yardId?: string; readonly uopId?: string; readonly profileId?: string;
+  readonly supplierId?: string; readonly towDriverId?: string;
   readonly vehicleTypeId?: string; readonly origin?: string; readonly sortBy?: string; readonly sortDir?: string;
   readonly limit: number; readonly offset: number;
 };
@@ -56,9 +57,9 @@ export type ReportScopeOption = { readonly id: string; readonly name: string };
 /** Setores, UOPs e pátios que a pessoa pode filtrar: o servidor já recorta pelo acesso dela. */
 export type ReportScopes = { readonly sectors: readonly ReportScopeOption[]; readonly uops: readonly ReportScopeOption[]; readonly yards: readonly ReportScopeOption[] };
 /** Onde e em que situação: os campos do Filtrar que vão junto do período. */
-export type ReportPlace = Pick<ProcessMovementFilters, "branchId" | "yardId" | "uopId" | "status">;
+export type ReportPlace = Pick<ProcessMovementFilters, "branchId" | "yardId" | "uopId" | "status" | "supplierId" | "towDriverId">;
 
-export type RemovalFilters = Omit<ProcessMovementFilters, "group" | "status" | "plate">;
+export type RemovalFilters = Omit<ProcessMovementFilters, "group" | "status" | "plate" | "supplierId" | "towDriverId">;
 
 /** Listas do servidor para os filtros das Remoções, já no alcance de quem consulta. */
 export type ReportScopeChoice = { readonly id: string; readonly label: string };

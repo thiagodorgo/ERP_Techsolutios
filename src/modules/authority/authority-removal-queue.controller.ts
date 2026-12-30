@@ -1,6 +1,8 @@
 import type { Request } from "express";
 
 import { requireTenantContext } from "../core-saas/middleware/rbac.middleware.js";
+import { FieldDispatchError } from "../field-dispatch/field-dispatch.types.js";
+import { parseOptionalIdempotencyKey } from "../field-dispatch/field-dispatch.validators.js";
 import { AUTHORITY_REMOVAL_STATUSES, type AuthorityRemovalStatus } from "./authority-removal.types.js";
 import { readRemovalPlate, stripUnstorableText } from "./authority-removal.validators.js";
 import { parseRemovalAlarmCursor } from "./authority-removal-queue-alarm.js";
@@ -85,7 +87,12 @@ export class AuthorityRemovalQueueController {
 
   async receive(request: Request) {
     const service = await this.resolveService();
-    return { data: await service.receive(actorOf(request), callIdOf(request), optionalDate(bodyOf(request), "expectedUpdatedAt")) };
+    const body = bodyOf(request);
+    return {
+      data: await service.receive(
+        actorOf(request), callIdOf(request), optionalDate(body, "expectedUpdatedAt"), receiveKey(body.client_action_id),
+      ),
+    };
   }
 
   async merge(request: Request) {
@@ -126,6 +133,15 @@ function bodyOf(request: Request): RawRecord {
   const body: unknown = request.body ?? {};
   if (typeof body !== "object" || Array.isArray(body)) throw invalid("body_invalid", "The request body must be an object.");
   return body as RawRecord;
+}
+
+function receiveKey(value: unknown): string | undefined {
+  try {
+    return parseOptionalIdempotencyKey(value);
+  } catch (error) {
+    if (!(error instanceof FieldDispatchError)) throw error;
+    throw invalid(error.reason, error.message);
+  }
 }
 
 function invalid(reason: string, message: string): AuthorityRemovalQueueError {

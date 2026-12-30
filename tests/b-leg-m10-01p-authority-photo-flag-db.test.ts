@@ -103,7 +103,7 @@ if (!connectionString) {
       }));
 
     // A emissão cria a unidade e o seu vínculo de pátio padrão.
-    for (const key of ["authority_credentials:manage", "authority_units:create", "authority_units:update"]) {
+    for (const key of ["authority_credentials:manage", "screen:registry.authorityCredentials", "authority_units:create", "authority_units:update"]) {
       const permission = await h.admin.permission.upsert({ where: { key }, update: {}, create: { key, description: `Permissão ${key}` } });
       await h.admin.rolePermission.upsert({
         where: { role_id_permission_id: { role_id: role.id, permission_id: permission.id } },

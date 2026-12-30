@@ -47,7 +47,7 @@ const COLUMNS: readonly DenseColumn<RemovalItem>[] = [
     width: "13%",
     render: (item) => (
       <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-        <strong className="pat-mono">{item.plate || "Sem placa"}</strong>
+        <span>{item.plate || "Sem placa"}</span>
         {item.hasNewInfo ? (
           <span title="Informação nova" aria-label="Informação nova" role="img" style={{ display: "inline-flex", color: "var(--color-status-pending)" }}>
             <BellRing size={13} aria-hidden="true" />
@@ -68,7 +68,7 @@ const COLUMNS: readonly DenseColumn<RemovalItem>[] = [
       item.pendingFields.length === 0 ? (
         <span style={{ color: "var(--text-secondary)" }}>—</span>
       ) : (
-        <span style={{ ...ellipsis, color: "var(--color-status-warning)", fontWeight: 700 }} title={`Falta: ${item.pendingFields.map((field) => PENDING_LABELS[field]).join(", ")}`}>
+        <span style={{ ...ellipsis, color: "var(--color-status-warning)" }} title={`Falta: ${item.pendingFields.map((field) => PENDING_LABELS[field]).join(", ")}`}>
           {item.pendingFields.length} {item.pendingFields.length === 1 ? "item" : "itens"}
         </span>
       ),
@@ -85,6 +85,7 @@ const COLUMNS: readonly DenseColumn<RemovalItem>[] = [
 
 export function PedidosAutoridadePage() {
   const { can } = usePermissions();
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [focus, setFocus] = useState<IndicatorKey | null>(null);
   const [status, setStatus] = useState<RemovalStatus | "">("");
   const [yardId, setYardId] = useState("");
@@ -126,7 +127,7 @@ export function PedidosAutoridadePage() {
     setTo("");
   };
 
-  const header = <PageHeader kicker="PÁTIOS" title="Pedidos das autoridades" subtitle="Remoções pedidas pelos órgãos. Complete o que falta e aceite: a ordem de serviço nasce no aceite." />;
+  const header = <PageHeader kicker="PÁTIOS" title="Pedidos das autoridades" subtitle="Remoções pedidas pelos órgãos. Complete o que falta e aceite: a ordem de serviço nasce no aceite." actions={denied ? undefined : <Button type="button" variant="secondary" aria-expanded={filtersOpen} aria-controls="filtros-pedidos" onClick={() => setFiltersOpen((open) => !open)}>Filtrar</Button>} />;
 
   if (denied) {
     return (
@@ -173,22 +174,8 @@ export function PedidosAutoridadePage() {
         })}
       </div>
 
-      <div className="pat-filter-card">
+      {filtersOpen ? <div className="pat-filter-card" id="filtros-pedidos">
         <div className="pat-filter-grid">
-          <div className="pat-filter-field">
-            <label htmlFor="pedidos-situacao">Situação</label>
-            <select
-              id="pedidos-situacao"
-              value={status}
-              onChange={(event) => {
-                setFocus(null);
-                setStatus(event.target.value as RemovalStatus | "");
-              }}
-            >
-              <option value="">Todas</option>
-              {(Object.keys(STATUS_LABELS) as RemovalStatus[]).map((key) => <option key={key} value={key}>{STATUS_LABELS[key]}</option>)}
-            </select>
-          </div>
           <div className="pat-filter-field">
             <label htmlFor="pedidos-patio">Pátio</label>
             <select id="pedidos-patio" value={yardId} onChange={(event) => setYardId(event.target.value)}>
@@ -207,13 +194,29 @@ export function PedidosAutoridadePage() {
           </div>
           <Button type="button" variant="secondary" size="sm" disabled={!hasFilter} onClick={clearAll}>Limpar filtros</Button>
         </div>
-      </div>
+      </div> : null}
 
       {focus ? (
         <FocusChipBar focus={{ key: focus, label: INDICATOR_LABELS[focus], filters: {} }} onClear={() => setFocus(null)} />
       ) : null}
 
       <Card title="Fila de pedidos" action={<span style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)", fontWeight: 700 }}>{loading || error ? "—" : `${filtered.length} pedido(s)`}</span>}>
+        <div className="processos-list-tools">
+          <div className="pat-filter-field">
+            <label htmlFor="pedidos-situacao">Situação</label>
+            <select
+              id="pedidos-situacao"
+              value={status}
+              onChange={(event) => {
+                setFocus(null);
+                setStatus(event.target.value as RemovalStatus | "");
+              }}
+            >
+              <option value="">Todas</option>
+              {(Object.keys(STATUS_LABELS) as RemovalStatus[]).map((key) => <option key={key} value={key}>{STATUS_LABELS[key]}</option>)}
+            </select>
+          </div>
+        </div>
         {loading ? <Skeleton lines={5} /> : null}
         {!loading && error ? (
           <StatePanel

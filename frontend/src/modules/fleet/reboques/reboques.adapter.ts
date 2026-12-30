@@ -85,7 +85,10 @@ function adaptReboque(input: unknown): ReboqueItem | null {
     isActive: readBoolean(item, ["isActive", "is_active"]) ?? true,
     authorizedUntil: readOptionalNullableString(item, ["authorizedUntil", "authorized_until"]),
     authorizationStatus: readAuthorizationStatus(item),
+    brand: readOptionalNullableString(item, ["brand"]),
+    model: readOptionalNullableString(item, ["model"]),
     transporterPartyId: readOptionalNullableString(item, ["transporterPartyId", "transporter_party_id"]),
+    trailerPlate: readOptionalNullableString(item, ["trailerPlate", "trailer_plate"]),
     createdAt: readString(item, ["createdAt", "created_at"]) ?? new Date().toISOString(),
   };
 }
@@ -158,6 +161,7 @@ const ERROR_TEXT_BY_REASON: Record<string, string> = {
   renewal_conflicting_fields: "Não é possível renovar e informar a data ao mesmo tempo.",
   transporter_not_found: "Este transportador não está mais autorizado. Escolha outro.",
   invalid_date: "Data inválida. Informe um dia válido em Autorizado até.",
+  invalid_trailer_plate: "A placa do reboque não está num formato válido.",
   duplicate_plate: "Já existe um reboque ativo com esta placa para este fornecedor.",
   inactive_plate_duplicate: "Já existe um reboque inativo com esta placa. Reative o reboque existente em vez de cadastrar outro.",
 };

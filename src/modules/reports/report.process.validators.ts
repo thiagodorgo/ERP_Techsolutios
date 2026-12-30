@@ -48,6 +48,8 @@ export function parseProcessReportFilters(query: Record<string, unknown>): Proce
   const uopId = optionalUuid(query.uop_id ?? query.uopId, "uop_id_invalid");
   const profileId = optionalUuid(query.profile_id ?? query.profileId, "profile_id_invalid");
   const vehicleTypeId = optionalUuid(query.vehicle_type_id ?? query.vehicleTypeId, "vehicle_type_id_invalid");
+  const supplierId = optionalUuid(query.supplier_id ?? query.supplierId, "supplier_id_invalid");
+  const towDriverId = optionalUuid(query.tow_driver_id ?? query.towDriverId, "tow_driver_id_invalid");
   if (branchId !== undefined && yardId !== undefined) invalid("scope_filter_conflict");
   const origin = parseOrigin(query.origin);
   const sortBy = parseSortBy(query.sort_by ?? query.sortBy);
@@ -65,6 +67,8 @@ export function parseProcessReportFilters(query: Record<string, unknown>): Proce
     ...(uopId !== undefined ? { uopId } : {}),
     ...(profileId !== undefined ? { profileId } : {}),
     ...(vehicleTypeId !== undefined ? { vehicleTypeId } : {}),
+    ...(supplierId !== undefined ? { supplierId } : {}),
+    ...(towDriverId !== undefined ? { towDriverId } : {}),
     ...(origin !== undefined ? { origin } : {}),
     sortBy,
     sortDir,

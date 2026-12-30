@@ -499,6 +499,9 @@ const SERVER_FIELD_MESSAGES: Readonly<Record<ProcessCreateField, string>> = {
   yardId: "Falta o pátio.",
   branchId: "O setor escolhido não vale para este lançamento.",
   uopId: "A UOP escolhida não vale para este pátio.",
+  supplierId: "O prestador escolhido não foi aceito.",
+  towDriverId: "O guincheiro escolhido não foi aceito.",
+  authorityCredentialId: "A credencial da autoridade escolhida não foi aceita.",
   removalCalledTime: "A hora do chamado está em formato inválido.",
   removalArrivalTime: "A hora da chegada está em formato inválido.",
   removalDistanceKm: "O km percorrido está inválido.",
@@ -507,8 +510,20 @@ const SERVER_FIELD_MESSAGES: Readonly<Record<ProcessCreateField, string>> = {
   chargeItems: "Confirme o item de remoção sugerido pelo perfil.",
 };
 
+// B-LEG-M09-06 — recusas do prestador, do guincheiro e da credencial (abertura e correção do processo).
+export const REMOVAL_PARTY_MESSAGES: Readonly<Record<string, string>> = {
+  supplier_not_found: "O prestador escolhido não foi encontrado. Escolha outro.",
+  tow_driver_not_found: "O guincheiro escolhido não foi encontrado. Escolha outro.",
+  authority_credential_not_found: "A credencial da autoridade não foi encontrada. Escolha outra.",
+  supplier_inactive: "O prestador está inativo. Escolha um prestador ativo.",
+  tow_driver_inactive: "O guincheiro está inativo. Escolha um guincheiro ativo.",
+  tow_driver_supplier_mismatch: "O guincheiro não é deste prestador. Escolha um guincheiro do prestador.",
+  authority_credential_inactive: "A credencial da autoridade não está ativa. Escolha uma credencial ativa.",
+};
+
 // B-LEG-M12-12C — recusas do servidor com mensagem própria (o motivo vence a mensagem genérica do campo).
 const SERVER_REASON_MESSAGES: Readonly<Record<string, string>> = {
+  ...REMOVAL_PARTY_MESSAGES,
   entry_date_in_future: "A data de entrada não pode ser no futuro.",
   invalid_date: "A data de entrada está em formato inválido.",
   late_entry_grant_required:
@@ -583,6 +598,9 @@ const STEP_BY_FIELD: Readonly<Record<ProcessCreateField, 0 | 1 | 2>> = {
   yardId: 1,
   branchId: 1,
   uopId: 1,
+  supplierId: 1,
+  towDriverId: 1,
+  authorityCredentialId: 1,
   removalCalledTime: 1,
   removalArrivalTime: 1,
   removalDistanceKm: 1,
@@ -1004,6 +1022,9 @@ function adaptDetail(input: unknown): ProcessDetail | null {
     updatedAt: readString(item, ["updatedAt", "updated_at"]) ?? base.createdAt,
     engineNumber: readString(item, ["engineNumber", "engine_number"]) ?? null,
     driverName: readString(item, ["driverName", "driver_name"]) ?? null,
+    supplierId: readString(item, ["supplierId", "supplier_id"]) ?? null,
+    towDriverId: readString(item, ["towDriverId", "tow_driver_id"]) ?? null,
+    authorityCredentialId: readString(item, ["authorityCredentialId", "authority_credential_id"]) ?? null,
     removalCalledTime: readString(item, ["removalCalledTime", "removal_called_time"]) ?? null,
     removalArrivalTime: readString(item, ["removalArrivalTime", "removal_arrival_time"]) ?? null,
     removalDistanceKm: readString(item, ["removalDistanceKm", "removal_distance_km"]) ?? null,

@@ -239,6 +239,7 @@ export function installMiniDom() {
   const win = {
     document: doc,
     event: undefined as unknown,
+    HTMLElement: MiniDomElement,
     HTMLIFrameElement: class {},
     navigator: { userAgent: "node" },
     location: { href: "http://localhost/", pathname: "/", search: "", hash: "" },
@@ -269,6 +270,7 @@ export function installMiniDom() {
   doc.defaultView = win;
   Object.defineProperty(globalThis, "window", { configurable: true, value: win });
   Object.defineProperty(globalThis, "document", { configurable: true, value: doc });
+  Object.defineProperty(globalThis, "HTMLElement", { configurable: true, value: win.HTMLElement });
   if (typeof (globalThis as { navigator?: unknown }).navigator === "undefined") {
     Object.defineProperty(globalThis, "navigator", { configurable: true, value: win.navigator });
   }

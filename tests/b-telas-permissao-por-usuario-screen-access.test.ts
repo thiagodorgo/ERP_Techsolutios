@@ -11,12 +11,12 @@ import { createUsersRouter } from "../src/modules/core-saas/routes/users.routes.
 import type { ICoreSaasService } from "../src/modules/core-saas/services/core-saas-service.interface.js";
 import { CoreSaasError, type AuthenticatedActor, type User, type UserPermissionGrant } from "../src/modules/core-saas/types/core-saas.types.js";
 import { getGovernedNavigationPaths, getMenuForCurrentUser } from "../src/modules/navigation/navigation.service.js";
-import { composeEffectiveScreenPermissions, getUserScreenPresentation, SCREEN_ACCESS_CATALOG } from "../src/modules/navigation/screen-access.registry.js";
+import { composeEffectiveScreenPermissions, getAllowedScreenIds, getUserScreenPresentation, SCREEN_ACCESS_CATALOG } from "../src/modules/navigation/screen-access.registry.js";
 import { readUserScreenAccess } from "../src/modules/core-saas/routes/users-screen-access.js";
 import { NAVIGATION_REGISTRY } from "../src/modules/navigation/navigation.registry.js";
 import type { NavigationItem } from "../src/modules/navigation/navigation.types.js";
 import { CANONICAL_MODULE_KEYS } from "../src/modules/platform/platform-modules.service.js";
-import { STANDARD_ROLES, resolvePermissionsForRoles } from "../src/modules/core-saas/permissions/catalog.js";
+import { isValidPermission, STANDARD_ROLES, resolvePermissionsForRoles } from "../src/modules/core-saas/permissions/catalog.js";
 import { canOpenFinanceSubscreen, FINANCE_SUBSCREENS } from "../frontend/src/modules/finance/screen-access.js";
 import { canAccessGovernedMenuPath } from "../frontend/src/modules/navigation/report-navigation.access.js";
 import { buildDashboardKpiDetail } from "../frontend/src/modules/dashboard/dashboard-kpi-detail.js";
@@ -33,6 +33,16 @@ test("C-E1: cada gate individual do catálogo pertence a uma única tela da orga
   }
   assert.equal(owners.get("screen:registry.tariffs"), "registry.tariffs");
   assert.equal(owners.get("screen:registry.serviceCatalog"), "registry.serviceCatalog");
+});
+
+test("T-G0-cat: credenciais, unidades e reboques têm concessões independentes", () => {
+  const screens = ["registry.authorityCredentials", "registry.authorityUnits", "registry.providerVehicles"] as const;
+  for (const id of screens) {
+    const key = `screen:${id}` as const;
+    assert.ok(isValidPermission(key), key);
+    assert.deepEqual(SCREEN_ACCESS_CATALOG.find((entry) => entry.id === id)?.gatePermissions, [key]);
+    assert.deepEqual(getAllowedScreenIds([key]), [id]);
+  }
 });
 
 test("T-E1/2/3/5 · diagnóstico, guarda, ajustes, paridade do menu e 404 fixo", async (t) => {

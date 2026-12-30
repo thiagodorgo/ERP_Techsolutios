@@ -55,6 +55,10 @@ export type ReboqueItem = {
   readonly authorizedUntil?: string | null;
   /** Situação calculada pelo servidor; ausente só em resposta antiga. */
   readonly authorizationStatus?: ReboqueAuthorizationStatus;
+  /** Marca e modelo do caminhão e a segunda placa, a do reboque. */
+  readonly brand?: string | null;
+  readonly model?: string | null;
+  readonly trailerPlate?: string | null;
   /** Pessoa dona do equipamento (transportador autorizado). */
   readonly transporterPartyId?: string | null;
   readonly createdAt: string;
@@ -103,6 +107,9 @@ export type ReboqueCreatePayload = {
   readonly yardId: string;
   /** Só vai quando a pessoa escolheu um transportador (e tem a chave para escolher). */
   readonly transporterPartyId?: string;
+  readonly brand?: string;
+  readonly model?: string;
+  readonly trailerPlate?: string;
 };
 
 // Edição: só vão os campos que a pessoa mudou (um campo ausente nunca mexe no que outra pessoa gravou).
@@ -116,6 +123,9 @@ export type ReboqueUpdatePayload = {
   readonly yardId?: string;
   /** `null` retira o vínculo; ausente preserva. */
   readonly transporterPartyId?: string | null;
+  readonly brand?: string | null;
+  readonly model?: string | null;
+  readonly trailerPlate?: string | null;
   readonly renewAuthorization?: true;
   /** A validade que a pessoa viu (`null` = sem data). O servidor recusa se ela já for outra. */
   readonly expectedAuthorizedUntil?: string | null;

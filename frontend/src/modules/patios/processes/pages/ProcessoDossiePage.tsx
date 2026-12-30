@@ -62,6 +62,7 @@ import { awaitsServiceOrder } from "../service-order-link.service";
 import { useCustodyHistory } from "../useCustodyHistory";
 import { useVehicleType } from "../useVehicleType";
 import { releaseRequiresExitInspection } from "../useYardExitComparison";
+import { removalPartyNames, useRemovalPartyOptions } from "../removal-parties";
 import { useProcessChecklistRuns } from "../useProcessChecklistRuns";
 import { useDossieIndicators, useProcessDossie } from "../useProcessDossie";
 import { useYardTransferReach } from "../useYardTransfers";
@@ -157,6 +158,7 @@ function ProcessoDossiePageContent() {
   const [exitAct, setExitAct] = useState<ProcessExitAct | null>(null);
   const [exitDismissed, setExitDismissed] = useState<string | null>(null);
   const vehicleType = useVehicleType(context, process?.vehicleTypeId);
+  const parties = useRemovalPartyOptions(context, permissions, { enabled: Boolean(process?.supplierId || process?.towDriverId) });
   // B-FECHA-RECEPCAO-TELA — a janela da recepção guarda o veículo de quando foi aberta e fica FORA da vista: a releitura
   // de fundo que falha (rede, 401, 403) tira a vista da tela, e o que está sendo digitado não pode ir junto.
   const [reception, setReception] = useState<ReceptionWindow | null>(null);
@@ -336,7 +338,7 @@ function ProcessoDossiePageContent() {
           {canExternalLookup ? (
             <VehicleLookupPanel appearance="C" process={process} context={context} onFichaChanged={() => void reload()} />
           ) : null}
-          <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} spotUnread={spotUnread} vehicleTypeName={vehicleType?.name ?? null} canOpenServiceOrder={canOpenServiceOrder} />
+          <ProcessIdentityCard process={process} yardName={yardName} currentSpot={currentSpot} spotUnread={spotUnread} vehicleTypeName={vehicleType?.name ?? null} canOpenServiceOrder={canOpenServiceOrder} removalParties={removalPartyNames(process, parties)} />
           <ProcessFinancialInstitutionCard process={process} context={context} onChanged={() => void reload()} />
           <ProcessPeopleCard processId={process.id} context={context} canUpdate={canUpdate} onChanged={() => void reload()} appearance="C" financialInstitutionName={process.financialInstitutionName} enteredAt={process.enteredAt} vehiclePlate={process.vehiclePlate} />
         </>

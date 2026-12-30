@@ -1,20 +1,25 @@
+import { useCompactOperationalTable } from "../../../hooks/useCompactOperationalTable";
 import { ArrowDownToLine, CalendarDays, CarFront, Filter, LogIn, LogOut, Printer, Warehouse } from "lucide-react";
 import React from "react";
 import { useCallback, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
+import { usePaletteSource } from "../../../components/command-palette/sources";
 import type { DenseColumn } from "../../../components/dense-list";
 import { ColumnSelector, DenseTable } from "../../../components/dense-list";
 import { ProportionBars } from "../../../components/charts/ProportionBars";
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, TablePager } from "../../../components/patterns";
-import { Button, Card, SearchBar, Skeleton } from "../../../components/ui";
+import { Button, Card, Skeleton } from "../../../components/ui";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
 import { STATUS_OPTIONS } from "../../patios/processes/processes.adapter";
+import { towDriversOf, useRemovalPartyOptions, withSupplier } from "../../patios/processes/removal-parties";
+import type { RemovalPartyOptions } from "../../patios/processes/removal-parties";
+import type { ProcessesApiContext } from "../../patios/processes/processes.types";
 import { formatDate, formatDay, ProcessReportPrintPortal } from "../components/ProcessReportPrint";
-import { canOutputMovements, movementFiltersFromSearch, periodRange, PRINT_MAX_ROWS, todayIso } from "../process-reports.service";
+import { canOutputMovements, fetchProcessMovements, movementFiltersFromSearch, periodRange, PRINT_MAX_ROWS, todayIso } from "../process-reports.service";
 import type { PeriodPreset, ProcessGroup, ProcessMovementsReport, ProcessReportRow, ProcessReportStatus, ReportActionState, ReportPeriod, ReportPlace, ReportScopeOption, ReportScopes } from "../process-reports.types";
-import { useProcessMovements, useReportFileActions, useReportScopes } from "../useProcessReport";
+import { reportActionStatus, useProcessMovements, useReportFileActions, useReportScopes } from "../useProcessReport";
 
 const GROUPS: readonly { key: ProcessGroup; label: string; icon: typeof LogIn }[] = [
   { key: "entered", label: "Entraram", icon: LogIn }, { key: "exited", label: "Saíram", icon: LogOut },
@@ -25,7 +30,13 @@ const NO_PLACE: ReportPlace = {};
 const NO_SCOPES: ReportScopes = { sectors: [], uops: [], yards: [] };
 /** `IN_YARD` é o apelido do servidor para todas as situações de quem ainda está no pátio. */
 const SITUATION_OPTIONS: readonly ReportScopeOption[] = [{ id: "IN_YARD", name: "Em pátio" }, ...STATUS_OPTIONS.map((option) => ({ id: option.value, name: option.label }))];
+/** Os pedidos desta tela usam a sessão aberta; a lista de cadastros também. */
+const SESSION_CONTEXT: ProcessesApiContext = {};
 const IDLE: ReportActionState = { busy: false, error: null };
+
+function normalizeReportPlate(value: string): string {
+  return value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
 
 export const PERIOD_PRESETS: readonly { key: PeriodPreset; label: string }[] = [
   { key: "30d", label: "Últimos 30 dias" }, { key: "7d", label: "Últimos 7 dias" }, { key: "month", label: "Este mês" }, { key: "lastMonth", label: "Mês passado" },
@@ -44,11 +55,10 @@ export function ProcessMovementsPage() {
 }
 
 function ProcessMovements() {
-  const { permissions } = usePermissions();
+  const { can, hasAny, permissions } = usePermissions();
   // O atalho de Processos traz os filtros da lista no endereço; valem só para abrir a tela.
   const [searchParams] = useSearchParams();
   const [initial] = useState(() => movementFiltersFromSearch(searchParams));
-  const [plate, setPlate] = useState("");
   const [group, setGroup] = useState<ProcessGroup | null>(null);
   const [vehicleTypeId, setVehicleTypeId] = useState<string | null>(initial.vehicleTypeId);
   const [period, setPeriod] = useState<ReportPeriod>(() => initial.range ? { ...initialPeriod("auto"), preset: "custom", ...initial.range } : initialPeriod("auto"));
@@ -56,7 +66,9 @@ function ProcessMovements() {
   const scopeOptions = useReportScopes(permissions.includes("reports:read"));
   const scopes = scopeOptions.scopes ?? NO_SCOPES;
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const parties = useRemovalPartyOptions(SESSION_CONTEXT, permissions, { enabled: filtersOpen || Boolean(place.supplierId || place.towDriverId) });
   const [offset, setOffset] = useState(0);
+  const [plate, setPlate] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
   // Com um bloco escolhido, vale a data do bloco: o serviço não manda `date_type` junto de `group` (o servidor recusa).
   const filters = useMemo(() => ({ ...place, plate: plate || undefined, group: group ?? undefined, vehicleTypeId: vehicleTypeId ?? undefined, from: period.from, to: period.to, dateType: period.dateType, limit: 50, offset }), [group, offset, period, place, plate, vehicleTypeId]);
@@ -65,51 +77,84 @@ function ProcessMovements() {
   const data = model.data ?? EMPTY;
   const vehicleTypeName = data.byVehicleType.find((item) => item.vehicleTypeId === vehicleTypeId)?.name ?? null;
   const onPrintDone = useCallback(() => actions.clearPrint(), [actions.clearPrint]);
+  // O cabeçalho do papel traz os nomes escolhidos: enquanto a lista deles carrega, Exportar e Imprimir esperam.
+  const namesLoading = Boolean((place.supplierId || place.towDriverId) && parties.canSuppliers && parties.status === "loading")
+    || Boolean((place.yardId || place.branchId || place.uopId) && !scopeOptions.scopes && !scopeOptions.failed);
+  const printLabel = [
+    periodLabel(period, group), ...placeChips(place, scopes, parties).map((chip) => chip.label),
+    ...(vehicleTypeId ? [`Tipo: ${vehicleTypeName ?? "selecionado"}`] : []),
+    ...(plate ? [`Placa: ${plate}`] : []),
+  ].join(" · ");
   const reset = (next: () => void) => { next(); setOffset(0); setExpandedId(null); };
+  const paletteSource = useCallback(async (search: string) => {
+    const term = normalizeReportPlate(search);
+    if (term.length < 2 || term.length > 10) return [];
+    const visible = data.items.filter((row) => row.plate && normalizeReportPlate(row.plate).includes(term));
+    const matches = visible.length > 0 ? visible : (await fetchProcessMovements({ ...filters, plate: term, limit: 8, offset: 0 })).items;
+    return matches.flatMap((row) => {
+      if (!row.plate) return [];
+      const selectedPlate = normalizeReportPlate(row.plate);
+      return [{
+        id: row.id,
+        label: [row.plate, row.brand, row.model].filter(Boolean).join(" · "),
+        open: () => {
+          setPlate(selectedPlate);
+          setOffset(0);
+          setExpandedId(row.id);
+        },
+      }];
+    });
+  }, [data.items, filters]);
+  const canFindMovements = can("screen:reports.processMovements") && hasAny(["reports:read", "reports:yard_in_out"]);
+  const reportLoaded = model.status === "ready" || model.status === "empty";
+  usePaletteSource(canFindMovements && reportLoaded && !model.reading && !model.stale ? paletteSource : null);
   return (
     <>
       <ProcessMovementsContent
-        status={model.status} data={data} stale={model.stale} reading={model.reading} permissions={permissions} activeGroup={group} selectedVehicleTypeId={vehicleTypeId} selectedVehicleTypeName={vehicleTypeName} expandedId={expandedId} search={plate}
+        status={model.status} data={data} stale={model.stale} reading={model.reading || namesLoading} permissions={permissions} activeGroup={group} selectedVehicleTypeId={vehicleTypeId} selectedVehicleTypeName={vehicleTypeName} expandedId={expandedId}
         period={period} filtersOpen={filtersOpen} onToggleFilters={() => setFiltersOpen((open) => !open)} onPeriod={(next) => reset(() => setPeriod(next))}
-        place={place} scopes={scopes} scopesFailed={scopeOptions.failed} onRetryScopes={scopeOptions.retry} onPlace={(next) => reset(() => setPlace(next))}
+        place={place} scopes={scopes} parties={parties} scopesFailed={scopeOptions.failed} onRetryScopes={scopeOptions.retry} onPlace={(next) => reset(() => setPlace(next))}
+        plate={plate} onClearPlate={() => reset(() => setPlate(""))}
         onClearAll={() => reset(() => { setPlace(NO_PLACE); setGroup(null); setVehicleTypeId(null); setPlate(""); setPeriod(initialPeriod("auto")); })}
-        onSearch={(value) => reset(() => setPlate(value))} onGroup={(next) => reset(() => setGroup(next as ProcessGroup | null))} onVehicleType={(id) => reset(() => setVehicleTypeId(id))}
+        onGroup={(next) => reset(() => setGroup(next as ProcessGroup | null))} onVehicleType={(id) => reset(() => setVehicleTypeId(id))}
         onExpand={(id) => setExpandedId((current) => current === id ? null : id)} onRetry={() => void model.refresh()} onPage={setOffset}
-        exportState={actions.exportState} onExport={(format) => void actions.runExport(format)} printState={actions.printState} onPrint={() => void actions.runPrint()}
+        exportState={actions.exportState} onExport={(format) => void actions.runExport(format)} printState={actions.printState} onPrint={() => void actions.runPrint(printLabel)}
       />
-      {actions.printReport ? <ProcessReportPrintPortal kind="movements" title="Entradas e saídas" rows={actions.printReport.rows} byVehicleType={actions.printReport.byVehicleType} totalVehicles={actions.printReport.totalVehicles} periodLabel={[periodLabel(period, group), ...placeChips(place, scopes).map((chip) => chip.label)].join(" · ")} onDone={onPrintDone} /> : null}
+      {actions.printReport ? <ProcessReportPrintPortal kind="movements" title="Entradas e saídas" rows={actions.printReport.rows} byVehicleType={actions.printReport.byVehicleType} totalVehicles={actions.printReport.totalVehicles} periodLabel={actions.printReport.label} onDone={onPrintDone} /> : null}
     </>
   );
 }
 
 export function ProcessMovementsContent(props: {
   readonly status: ProcessReportStatus; readonly data: ProcessMovementsReport; readonly stale: boolean; readonly permissions: readonly string[];
-  readonly activeGroup: string | null; readonly selectedVehicleTypeId: string | null; readonly selectedVehicleTypeName?: string | null; readonly expandedId: string | null; readonly search?: string;
+  readonly activeGroup: string | null; readonly selectedVehicleTypeId: string | null; readonly selectedVehicleTypeName?: string | null; readonly expandedId: string | null;
   readonly period: ReportPeriod; readonly filtersOpen?: boolean; readonly onToggleFilters?: () => void; readonly onPeriod?: (period: ReportPeriod) => void; readonly onClearAll?: () => void;
-  readonly place?: ReportPlace; readonly scopes?: ReportScopes; readonly scopesFailed?: boolean; readonly onRetryScopes?: () => void; readonly onPlace?: (place: ReportPlace) => void;
-  readonly onSearch?: (value: string) => void; readonly onGroup: (group: string | null) => void; readonly onVehicleType: (id: string | null) => void;
+  readonly place?: ReportPlace; readonly scopes?: ReportScopes; readonly parties?: RemovalPartyOptions; readonly scopesFailed?: boolean; readonly onRetryScopes?: () => void; readonly onPlace?: (place: ReportPlace) => void;
+  readonly plate?: string; readonly onClearPlate?: () => void;
+  readonly onGroup: (group: string | null) => void; readonly onVehicleType: (id: string | null) => void;
   readonly onExpand: (id: string) => void; readonly onRetry: () => void; readonly onPage: (offset: number) => void;
   readonly exportState?: ReportActionState; readonly onExport: (format: "csv" | "xlsx") => void; readonly printState?: ReportActionState; readonly onPrint: () => void;
   /** A lista na tela ainda é a do recorte anterior: Exportar e Imprimir esperam a leitura nova. */
   readonly reading?: boolean;
 }) {
+  const compactTable = useCompactOperationalTable();
   const [visible, setVisible] = useState(["plate", "brand", "model", "drv", "owner", "status", "yard", "entry", "exit"]);
-  const columns = movementColumns().filter((column) => visible.includes(column.key));
+  const columns = movementColumns().filter((column) => visible.includes(column.key) && (!compactTable || ["plate", "model", "status", "entry", "exit"].includes(column.key)));
   const disabled = props.status === "error" || props.status === "forbidden";
-  const actionStatus = props.reading && props.status !== "error" && props.status !== "forbidden" ? (props.stale ? "error" : "loading") : props.status;
+  const actionStatus = reportActionStatus(props.status, props);
   const showList = props.status === "ready" || (props.status !== "error" && props.status !== "forbidden" && props.stale && props.data.items.length > 0);
+  const canOpenDossier = props.permissions.includes("impound:read");
   const place = props.place ?? NO_PLACE;
   const chips = [
-    ...placeChips(place, props.scopes ?? NO_SCOPES).map((chip) => ({ ...chip, clear: () => props.onPlace?.({ ...place, [chip.key]: undefined }) })),
+    ...(props.plate && props.onClearPlate ? [{ key: "plate", label: `Placa: ${props.plate}`, clear: props.onClearPlate }] : []),
+    ...placeChips(place, props.scopes ?? NO_SCOPES, props.parties).map((chip) => ({ ...chip, clear: () => props.onPlace?.({ ...place, [chip.key]: undefined, ...(chip.key === "supplierId" ? { towDriverId: undefined } : {}) }) })),
     ...(props.activeGroup ? [{ key: "group", label: `${GROUPS.find((item) => item.key === props.activeGroup)?.label ?? ""} no período`, clear: () => props.onGroup(null) }] : []),
     ...(props.selectedVehicleTypeId ? [{ key: "type", label: `Tipo: ${props.selectedVehicleTypeName ?? "selecionado"}`, clear: () => props.onVehicleType(null) }] : []),
-    ...(props.search ? [{ key: "plate", label: `Placa: ${props.search.toUpperCase()}`, clear: () => props.onSearch?.("") }] : []),
     ...(!props.activeGroup && props.period.dateType !== "auto" ? [{ key: "date", label: DATE_TYPE_LABELS[props.period.dateType] ?? props.period.dateType, clear: () => props.onPeriod?.({ ...props.period, dateType: "auto" }) }] : []),
   ];
   const actions = (
     <div className="process-report-actions">
       <PeriodSelect period={props.period} onPeriod={props.onPeriod} onCustom={props.onToggleFilters} />
-      <SearchBar value={props.search ?? ""} onChange={props.onSearch ?? (() => undefined)} placeholder="Buscar por placa…" />
       <FiltersButton open={Boolean(props.filtersOpen)} onToggle={props.onToggleFilters} />
       <ColumnSelector options={movementColumns().map((column) => ({ key: column.key, label: column.header, locked: column.key === "plate" }))} visible={visible} onToggle={(key) => setVisible((current) => current.includes(key) ? current.filter((item) => item !== key) : [...current, key])} />
       {canOutputMovements(props.permissions) ? <>
@@ -122,20 +167,20 @@ export function ProcessMovementsContent(props: {
     <section className="page-stack process-reports-page" data-screen="process-movements">
       <ProcessReportStyles />
       <PageHeader kicker="RELATÓRIOS" title="Entradas e saídas" subtitle="Veículos que entraram e saíram do pátio no período." actions={actions} />
-      {props.filtersOpen ? <ReportFilterCard id="rel-filtros-movimentos" period={props.period} dateTypes={["auto", "entry", "exit", "payment"]} lockedByGroup={Boolean(props.activeGroup)} onPeriod={props.onPeriod} onClearAll={props.onClearAll} canClear={chips.length > 0 || props.period.preset !== "30d"}>
-        <PlaceFilters place={place} scopes={props.scopes ?? NO_SCOPES} failed={Boolean(props.scopesFailed)} onRetry={props.onRetryScopes} onPlace={props.onPlace} />
-      </ReportFilterCard> : null}
       <ActionAlerts exportState={props.exportState} printState={props.printState} />
       {props.stale && !disabled ? <StaleDataBanner lastUpdatedAt={null} onRetry={props.onRetry} /> : null}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "var(--space-12)" }}>{GROUPS.map(({ key, label, icon }) => <KpiStatCard key={key} icon={icon} iconColor="var(--color-core-primary)" iconBg="var(--surface-subtle)" value={disabled ? "—" : props.data.groups[key]} label={label} onClick={disabled ? undefined : () => props.onGroup(props.activeGroup === key ? null : key)} pressed={props.activeGroup === key} />)}</div>
+      <div className="pat-kpi-row pat-kpi-row--4">{GROUPS.map(({ key, label, icon }) => <KpiStatCard key={key} icon={icon} iconColor="var(--color-status-info)" iconBg="var(--surface-subtle)" value={disabled ? "—" : props.data.groups[key]} label={label} onClick={disabled ? undefined : () => props.onGroup(props.activeGroup === key ? null : key)} pressed={props.activeGroup === key} />)}</div>
+      {props.filtersOpen ? <ReportFilterCard id="rel-filtros-movimentos" period={props.period} dateTypes={["auto", "entry", "exit", "payment"]} lockedByGroup={Boolean(props.activeGroup)} onPeriod={props.onPeriod} onClearAll={props.onClearAll} canClear={chips.length > 0 || props.period.preset !== "30d"}>
+        <PlaceFilters place={place} scopes={props.scopes ?? NO_SCOPES} parties={props.parties} failed={Boolean(props.scopesFailed)} onRetry={props.onRetryScopes} onPlace={props.onPlace} />
+      </ReportFilterCard> : null}
       <ActiveFilterChips chips={chips} />
       {props.status === "loading" ? <div className="pat-skel"><Skeleton lines={8} /></div> : null}
       {props.status === "forbidden" ? <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar este relatório." /> : null}
       {props.status === "error" ? <StatePanel tone="error" title="Não foi possível carregar o relatório" detail="Tente novamente para consultar os dados do servidor." actions={<StatePanelAction label="Tentar novamente" onClick={props.onRetry} />} /> : null}
       {props.status === "empty" ? <StatePanel tone="empty" title="Nenhum veículo com estes filtros" detail="Ajuste o período ou os filtros para consultar outros veículos." /> : null}
       {showList ? <>
-        <Card title="Veículos por tipo"><ProportionBars kind="filter" ariaLabel="Filtrar por tipo de veículo" pressedKey={props.selectedVehicleTypeId} onSelect={(id) => props.onVehicleType(props.selectedVehicleTypeId === id ? null : id)} items={props.data.byVehicleType.map((item) => ({ key: item.vehicleTypeId ?? item.name, label: item.name, value: item.quantity, displayValue: `${item.quantity} · ${item.percent === null ? "—" : `${item.percent}%`}`, color: "var(--color-core-primary)" }))} /></Card>
-        <Card title="Veículos" action={<span>{props.data.pagination.total} registro(s)</span>}><div className="process-report-table"><DenseTable rows={props.data.items} keyForRow={(row) => row.id} columns={columns} sort={null} onSort={() => undefined} expandedKey={props.expandedId} onRowClick={(row) => props.onExpand(row.id)} cellTitle={(row, key) => String(valueFor(row, key) ?? "—")} renderDetail={(row) => <MovementDetail row={row} />} /></div><Pager pagination={props.data.pagination} onPage={props.onPage} /></Card>
+        <Card title="Veículos por tipo"><ProportionBars kind="filter" ariaLabel="Filtrar por tipo de veículo" pressedKey={props.selectedVehicleTypeId} onSelect={(id) => props.onVehicleType(props.selectedVehicleTypeId === id ? null : id)} items={props.data.byVehicleType.map((item) => ({ key: item.vehicleTypeId ?? item.name, label: item.name, value: item.quantity, displayValue: `${item.quantity} · ${item.percent === null ? "—" : `${item.percent}%`}`, color: "var(--color-status-info)" }))} /></Card>
+        <Card title="Veículos" action={<span>{props.data.pagination.total} registro(s)</span>}><div className="processos-list-tools"><PlaceSelect id="rel-situacao" label="Situação" all="Todas as situações" value={place.status} options={SITUATION_OPTIONS} onChange={(status) => props.onPlace?.({ ...place, status })} /></div><div className="process-report-table"><DenseTable rows={props.data.items} keyForRow={(row) => row.id} columns={columns} sort={null} onSort={() => undefined} expandedKey={props.expandedId} onRowClick={(row) => props.onExpand(row.id)} cellTitle={(row, key) => String(valueFor(row, key) ?? "—")} renderDetail={(row) => <MovementDetail row={row} canOpenDossier={canOpenDossier} />} /></div><Pager pagination={props.data.pagination} onPage={props.onPage} /></Card>
       </> : null}
     </section>
   );
@@ -143,23 +188,28 @@ export function ProcessMovementsContent(props: {
 
 const nameOf = (options: readonly ReportScopeOption[], id: string) => options.find((option) => option.id === id)?.name ?? "escolhido";
 
-function placeChips(place: ReportPlace, scopes: ReportScopes): { key: keyof ReportPlace; label: string }[] {
+function placeChips(place: ReportPlace, scopes: ReportScopes, parties?: RemovalPartyOptions): { key: keyof ReportPlace; label: string }[] {
   return [
     ...(place.branchId ? [{ key: "branchId" as const, label: `Setor: ${nameOf(scopes.sectors, place.branchId)}` }] : []),
     ...(place.yardId ? [{ key: "yardId" as const, label: `Pátio: ${nameOf(scopes.yards, place.yardId)}` }] : []),
     ...(place.uopId ? [{ key: "uopId" as const, label: `UOP: ${nameOf(scopes.uops, place.uopId)}` }] : []),
+    ...(place.supplierId ? [{ key: "supplierId" as const, label: `Prestador: ${nameOf(parties?.suppliers ?? [], place.supplierId)}` }] : []),
+    ...(place.towDriverId ? [{ key: "towDriverId" as const, label: `Guincheiro: ${nameOf(parties?.towDrivers ?? [], place.towDriverId)}` }] : []),
     ...(place.status ? [{ key: "status" as const, label: `Situação: ${nameOf(SITUATION_OPTIONS, place.status)}` }] : []),
   ];
 }
 
-/** Setor, pátio, UOP e situação. O servidor recusa setor e pátio juntos: escolher um tira o outro, e a UOP recomeça. */
-function PlaceFilters({ place, scopes, failed, onRetry, onPlace }: { readonly place: ReportPlace; readonly scopes: ReportScopes; readonly failed: boolean; readonly onRetry?: () => void; readonly onPlace?: (place: ReportPlace) => void }) {
+/** Setor, pátio, UOP, prestador, guincheiro e situação. O servidor recusa setor e pátio juntos: escolher um tira o outro, e a UOP recomeça. */
+function PlaceFilters({ place, scopes, parties, failed, onRetry, onPlace }: { readonly place: ReportPlace; readonly scopes: ReportScopes; readonly parties?: RemovalPartyOptions; readonly failed: boolean; readonly onRetry?: () => void; readonly onPlace?: (place: ReportPlace) => void }) {
   return (
     <>
       {scopes.sectors.length > 0 ? <PlaceSelect id="rel-setor" label="Setor" all="Todos os setores" value={place.branchId} options={scopes.sectors} onChange={(branchId) => onPlace?.({ ...place, branchId, yardId: undefined, uopId: undefined })} /> : null}
       {scopes.yards.length > 0 ? <PlaceSelect id="rel-patio" label="Pátio" all="Todos os seus pátios" value={place.yardId} options={scopes.yards} onChange={(yardId) => onPlace?.({ ...place, yardId, branchId: undefined, uopId: undefined })} /> : null}
       {scopes.uops.length > 0 ? <PlaceSelect id="rel-uop" label="UOP" all="Todas as UOPs" value={place.uopId} options={scopes.uops} onChange={(uopId) => onPlace?.({ ...place, uopId })} /> : null}
-      <PlaceSelect id="rel-situacao" label="Situação" all="Todas as situações" value={place.status} options={SITUATION_OPTIONS} onChange={(status) => onPlace?.({ ...place, status })} />
+      {parties?.canSuppliers ? <PlaceSelect id="rel-prestador" label="Prestador" all={parties.status === "loading" ? "Carregando…" : "Todos os prestadores"} value={place.supplierId} options={parties.suppliers} onChange={(supplierId) => { const next = withSupplier({ supplierId: place.supplierId ?? "", towDriverId: place.towDriverId ?? "" }, supplierId ?? "", parties.towDrivers); onPlace?.({ ...place, supplierId, towDriverId: next.towDriverId || undefined }); }} /> : null}
+      {parties?.canTowDrivers ? <PlaceSelect id="rel-guincheiro" label="Guincheiro" all={parties.status === "loading" ? "Carregando…" : "Todos os guincheiros"} value={place.towDriverId} options={towDriversOf(parties.towDrivers, place.supplierId ?? "")} onChange={(towDriverId) => onPlace?.({ ...place, towDriverId })} /> : null}
+      {parties?.canSuppliers && parties.status === "error" ? <div role="alert" className="pat-filter-field">Prestadores e guincheiros não carregaram. <button type="button" className="pat-link" onClick={parties.retry}>Tentar de novo</button></div> : null}
+
       {failed ? <div role="alert" className="pat-filter-field">Setores, pátios e UOPs não carregaram. <button type="button" className="pat-link" onClick={onRetry}>Tentar de novo</button></div> : null}
     </>
   );
@@ -197,7 +247,7 @@ export function PeriodSelect({ period, onPeriod, onCustom }: { readonly period: 
 }
 
 export function FiltersButton({ open, onToggle }: { readonly open: boolean; readonly onToggle?: () => void }) {
-  return <button type="button" className={`pat-btn${open ? " pat-btn--engaged" : ""}`} style={{ fontSize: "var(--text-sm)" }} aria-expanded={open} aria-controls="rel-filtros" onClick={onToggle}><Filter size={14} aria-hidden="true" />Filtrar</button>;
+  return <Button type="button" size="sm" variant="secondary" style={{ fontSize: "var(--text-sm)" }} aria-expanded={open} aria-controls="rel-filtros" onClick={onToggle}><Filter size={14} aria-hidden="true" />Filtrar</Button>;
 }
 
 /** Card do Filtrar (modelo: card de filtros da Auditoria): data considerada, início e fim do período. `lead` vem numa grade própria, acima; `children` são campos da mesma grade. */
@@ -280,7 +330,7 @@ export function ProcessReportStyles() {
 .process-reports-page { container-type: inline-size; }
 .process-report-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; max-width: 100cqi; }
 .process-report-table { overflow-x: auto; contain: inline-size; }
-.process-report-table > .pat-ab-table { min-width: 860px; }
+.process-report-table > .pat-ab-table { min-width: 520px; }
 `}</style>;
 }
 
@@ -295,5 +345,5 @@ function movementColumns(): DenseColumn<ProcessReportRow>[] {
   return [["plate", "Placa"], ["brand", "Marca"], ["model", "Modelo"], ["drv", "DRV"], ["owner", "Proprietário"], ["status", "Situação"], ["yard", "Pátio"], ["entry", "Entrada"], ["exit", "Saída"]].map(([key, header]) => ({ key, header, width: widths[key], render: (row) => <span title={String(valueFor(row, key) ?? "—")}>{valueFor(row, key) ?? "—"}</span> }));
 }
 function valueFor(row: ProcessReportRow, key: string) { return key === "owner" ? row.ownerName : key === "yard" ? row.yardName : key === "entry" ? formatDate(row.enteredAt) : key === "exit" ? formatDate(row.exitedAt) : row[key as keyof ProcessReportRow] as string | number | null | undefined; }
-function MovementDetail({ row }: { readonly row: ProcessReportRow }) { return <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "var(--space-12)" }}><span><strong>Tipo</strong><br />{row.vehicleTypeName ?? "—"}</span><span><strong>Setor</strong><br />{row.sectorName ?? "—"}</span><span><strong>UOP</strong><br />{row.uopName ?? "—"}</span><span><strong>Delegacia</strong><br />{row.authorityName ?? "—"}</span><span><strong>Origem</strong><br />{row.origin ?? "—"}</span><span><strong>Entradas no período</strong><br />{row.entriesInPeriod ?? "—"}</span><Link to={`/patios/processos/${encodeURIComponent(row.id)}`}>Abrir o dossiê do processo</Link></div>; }
+function MovementDetail({ row, canOpenDossier }: { readonly row: ProcessReportRow; readonly canOpenDossier: boolean }) { return <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "var(--space-12)" }}><span><strong>Tipo</strong><br />{row.vehicleTypeName ?? "—"}</span><span><strong>Setor</strong><br />{row.sectorName ?? "—"}</span><span><strong>UOP</strong><br />{row.uopName ?? "—"}</span><span><strong>Delegacia</strong><br />{row.authorityName ?? "—"}</span><span><strong>Origem</strong><br />{row.origin ?? "—"}</span><span><strong>Entradas no período</strong><br />{row.entriesInPeriod ?? "—"}</span>{canOpenDossier ? <div className="process-report-detail-actions"><Link className="pat-btn" to={`/patios/processos/${encodeURIComponent(row.id)}`}>Abrir o dossiê do processo</Link></div> : null}</div>; }
 function Pager({ pagination, onPage }: { readonly pagination: ProcessMovementsReport["pagination"]; readonly onPage: (offset: number) => void }) { const first = pagination.total ? pagination.offset + 1 : 0; const last = Math.min(pagination.offset + pagination.limit, pagination.total); return <TablePager pageSize={pagination.limit} onPageSize={() => undefined} rangeLabel={`${first}–${last} de ${pagination.total}`} canPrev={pagination.offset > 0} canNext={pagination.offset + pagination.limit < pagination.total} onPrev={() => onPage(Math.max(0, pagination.offset - pagination.limit))} onNext={() => onPage(pagination.offset + pagination.limit)} />; }

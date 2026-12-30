@@ -1,8 +1,10 @@
+import { useCompactOperationalTable } from "../../../../hooks/useCompactOperationalTable";
 import { AlertTriangle, Filter, Landmark, PackageCheck, Plus, Printer, Truck, UserRoundX, X } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
+import { usePaletteSource } from "../../../../components/command-palette/sources";
 import {
   ColumnSelector,
   DenseListPagination,
@@ -68,6 +70,8 @@ import {
 import { getProcessFiltersPreference, listProcessBranchOptions, listProcessesFromApi, saveProcessFiltersPreference } from "../processes.service";
 import type { ImpoundQueueFilter, PersonGap, ProcessBranchOption, ProcessCreateWarning, ProcessListItem, ProcessesFilters, ProcessRestrictionFilter, ProcessStatusFilter } from "../processes.types";
 import { useProcessCounts, useProcesses } from "../useProcesses";
+import { towDriversOf, useRemovalPartyOptions, withSupplier } from "../removal-parties";
+import type { PartyOption } from "../removal-parties";
 import { focusFromCardKey, readProcessListUrl, writeProcessListUrl } from "../processes.url";
 import type { ProcessListUrlState } from "../processes.url";
 
@@ -85,6 +89,17 @@ const COMPACT_PROCESS_COLUMNS = ["model", "status", "yard", "enteredAt"] as cons
 const filterRowStyle: CSSProperties = { display: "flex", alignItems: "flex-end", gap: "var(--space-8)", flexWrap: "wrap", marginBottom: 12 };
 const mutedStyle: CSSProperties = { color: "var(--text-secondary)" };
 const ellipsisStyle: CSSProperties = { display: "inline-flex", alignItems: "center", gap: 6, maxWidth: "100%", overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis" };
+
+/** Filtro com o cadastro inteiro (inativo também: há processo antigo dele). O escolhido nunca some da caixa. */
+function PartyFilterSelect({ label, all, value, status, items, onChange }: { readonly label: string; readonly all: string; readonly value: string; readonly status: "loading" | "ready" | "error"; readonly items: readonly PartyOption[]; readonly onChange: (id: string) => void }) {
+  return (
+    <Select label={label} value={value} onChange={(event) => onChange(event.target.value)}>
+      <option value="">{status === "loading" ? "Carregando…" : status === "error" ? "Lista indisponível" : all}</option>
+      {value && !items.some((item) => item.id === value) ? <option value={value}>{label} escolhido</option> : null}
+      {items.map((item) => <option key={item.id} value={item.id}>{item.active ? item.name : `${item.name} (inativo)`}</option>)}
+    </Select>
+  );
+}
 
 export function ProcessosPage() {
   const navigate = useNavigate();
@@ -105,6 +120,7 @@ export function ProcessosPage() {
   const [yardFilter, setYardFilter] = useState(initial.yardId);
   const [sectorFilter, setSectorFilter] = useState(initial.sectorId);
   const [uopFilter, setUopFilter] = useState(initial.uopId);
+  const [partyFilter, setPartyFilter] = useState({ supplierId: initial.supplierId, towDriverId: initial.towDriverId });
   const [vehicleTypeFilter, setVehicleTypeFilter] = useState(initial.vehicleTypeId);
   const [financialInstitutionFilter, setFinancialInstitutionFilter] = useState(initial.financialInstitutionId);
   const [financedOnly, setFinancedOnly] = useState(initial.financed);
@@ -126,7 +142,7 @@ export function ProcessosPage() {
 
   // Filtro, foco ou ordenação trocados → volta para a primeira página (o servidor é a fonte da página). Na montagem
   // nada foi trocado: a página que veio do endereço fica.
-  const querySignature = JSON.stringify([serverSearch, queueFilter, statusFilter, restrictionFilter, yardFilter, sectorFilter, uopFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, personGap, sort, focus]);
+  const querySignature = JSON.stringify([serverSearch, queueFilter, statusFilter, restrictionFilter, yardFilter, sectorFilter, uopFilter, partyFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, personGap, sort, focus]);
   const lastSignature = useRef(querySignature);
   useEffect(() => {
     if (lastSignature.current === querySignature) return;
@@ -135,7 +151,7 @@ export function ProcessosPage() {
   }, [querySignature]);
 
   const urlState: ProcessListUrlState = {
-    search: serverSearch, queue: queueFilter, status: statusFilter, restriction: restrictionFilter, yardId: yardFilter, sectorId: sectorFilter, uopId: uopFilter,
+    search: serverSearch, queue: queueFilter, status: statusFilter, restriction: restrictionFilter, yardId: yardFilter, sectorId: sectorFilter, uopId: uopFilter, ...partyFilter,
     vehicleTypeId: vehicleTypeFilter, financialInstitutionId: financialInstitutionFilter, financed: financedOnly, authority: authorityFilter,
     periodStart, periodEnd, missingPhotos: missingRequiredEntryPhotos, personGap, sort, page, pageSize,
   };
@@ -144,7 +160,10 @@ export function ProcessosPage() {
     if (listQuery !== searchParams.toString()) setSearchParams(listQuery, { replace: true });
   }, [listQuery, searchParams, setSearchParams]);
   // A ficha recebe o endereço da lista para o "Voltar aos processos" devolver o que estava filtrado.
-  const backState = { lista: listQuery ? `?${listQuery}` : "" };
+  const backState = useMemo(() => ({ lista: listQuery ? `?${listQuery}` : "" }), [listQuery]);
+  const openProcess = useCallback((processId: string) => {
+    navigate(`/patios/processos/${encodeURIComponent(processId)}`, { state: backState });
+  }, [backState, navigate]);
 
   // B-LEG-M01-02 — filtros, PAGINAÇÃO e ORDENAÇÃO vão para o servidor (processes.list.ts monta offset e sort_by).
   const filters = useMemo<ProcessesFilters>(
@@ -157,6 +176,7 @@ export function ProcessosPage() {
           yardId: yardFilter,
           branchId: sectorFilter,
           uopId: uopFilter,
+          ...partyFilter,
           vehicleTypeId: vehicleTypeFilter,
           financialInstitutionId: financialInstitutionFilter || undefined,
           financed: financedOnly ? true : undefined,
@@ -172,7 +192,7 @@ export function ProcessosPage() {
         }),
         focus?.filters ?? null,
       ),
-    [statusFilter, restrictionFilter, yardFilter, sectorFilter, uopFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, queueFilter, serverSearch, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, personGap, sort, page, pageSize, focus],
+    [statusFilter, restrictionFilter, yardFilter, sectorFilter, uopFilter, partyFilter, vehicleTypeFilter, financialInstitutionFilter, financedOnly, queueFilter, serverSearch, authorityFilter, periodStart, periodEnd, missingRequiredEntryPhotos, personGap, sort, page, pageSize, focus],
   );
   const { items, pagination, loading, error, denied, stale, lastUpdatedAt, refresh } = useProcesses(filters);
   // Os números dos cartões são relidos junto com a lista (chegada registrada, transferência, atualização sozinha).
@@ -219,16 +239,17 @@ export function ProcessosPage() {
     }),
     [activeContext, session?.accessToken],
   );
+  const parties = useRemovalPartyOptions(context, permissions);
 
   const paletteSource = useCallback(async (search: string) => {
-    const result = await listProcessesFromApi(context, { search, limit: 8 });
+    const result = await listProcessesFromApi(context, { ...filters, search, offset: 0, limit: 8 });
     if (result.source === "fallback") throw new Error(result.fallbackReason);
     return result.items.map((process) => ({
       id: process.id,
       label: [getVehicleLabel(process), process.vehicleModel].filter(Boolean).join(" · "),
       open: () => navigate(`/patios/processos/${encodeURIComponent(process.id)}`, { state: { lista: listQuery ? `?${listQuery}` : "" } }),
     }));
-  }, [context, listQuery, navigate]);
+  }, [context, filters, listQuery, navigate]);
   usePaletteSource(activeContext && canReadProcess && !denied ? paletteSource : null);
 
   useEffect(() => {
@@ -312,7 +333,7 @@ export function ProcessosPage() {
       sortable: true,
       render: (process) => (
         <span style={ellipsisStyle}>
-          <strong>{getVehicleLabel(process)}</strong>
+          <span title={getVehicleLabel(process)}>{getVehicleLabel(process)}</span>
           {(process.restrictionAlerts ?? []).length > 0 ? <AlertTriangle size={13} color="var(--color-status-escalated)" aria-label="Restrição ativa registrada" /> : null}
         </span>
       ),
@@ -320,7 +341,7 @@ export function ProcessosPage() {
     {
       key: "seal",
       header: "Lacre",
-      render: (process) => (process.sealNumber ? <span className="pat-mono">{process.sealNumber}</span> : <span style={mutedStyle}>Sem lacre</span>),
+      render: (process) => (process.sealNumber ? <span>{process.sealNumber}</span> : <span style={mutedStyle}>Sem lacre</span>),
     },
     {
       key: "chassis",
@@ -447,13 +468,16 @@ export function ProcessosPage() {
   ], [yardNameById, vehicleTypeNameById, today, fiscalSummaries]);
 
   // FP-5b — a fila dos entregues que o pátio ainda não recebeu.
+  const compactTable = useCompactOperationalTable();
   const awaitingReceipt = filters.queue === "awaiting_receipt";
 
   // "Ações" segue no seletor como coluna travada, mas a linha não desenha botão: as ações moram no detalhe.
   const columns = useMemo(() => {
     const visible = new Set(visibleColumns);
     const chosen = allColumns.filter((column) => visible.has(column.key) && ((column.key !== "fiscal" && column.key !== "fiscalAmount") || canReadFiscal));
-    if (!awaitingReceipt) return chosen;
+    if (!awaitingReceipt) return compactTable
+      ? chosen.filter((column) => ["vehicle", "model", "status", "yard", "days"].includes(column.key))
+      : chosen;
     // A entrega vem logo depois da identificação e fica visível qualquer que seja a escolha de colunas do usuário.
     const [vehicle, ...others] = chosen.filter((column) => !AWAITING_RECEIPT_REPLACED_COLUMNS.has(column.key));
     return [{ ...vehicle!, width: "108px" }, ...DELIVERY_COLUMNS, ...others];
@@ -468,7 +492,7 @@ export function ProcessosPage() {
   const pageStart = pagination.total === 0 ? 0 : (page - 1) * pageSize + 1;
   const pageEnd = Math.min(page * pageSize, pagination.total);
 
-  const hasAnyFilter = Boolean(focus) || Boolean(personGap) || serverSearch.trim().length > 0 || queueFilter !== "all" || statusFilter !== "all" || restrictionFilter !== "" || yardFilter.length > 0 || sectorFilter.length > 0 || uopFilter.length > 0 || vehicleTypeFilter.length > 0 || financialInstitutionFilter.length > 0 || financedOnly || authorityFilter.trim().length > 0 || periodStart.length > 0 || periodEnd.length > 0 || missingRequiredEntryPhotos;
+  const hasAnyFilter = Boolean(focus) || Boolean(personGap) || serverSearch.trim().length > 0 || queueFilter !== "all" || statusFilter !== "all" || restrictionFilter !== "" || yardFilter.length > 0 || sectorFilter.length > 0 || uopFilter.length > 0 || partyFilter.supplierId.length > 0 || partyFilter.towDriverId.length > 0 || vehicleTypeFilter.length > 0 || financialInstitutionFilter.length > 0 || financedOnly || authorityFilter.trim().length > 0 || periodStart.length > 0 || periodEnd.length > 0 || missingRequiredEntryPhotos;
 
   const renderDetail = (process: ProcessListItem, extra?: ReactNode) => (
     <ProcessRowDetail
@@ -502,8 +526,19 @@ export function ProcessosPage() {
           <X size={16} aria-hidden /> Limpar busca por {serverSearch}
         </Button>
       ) : null}
+      <ColumnSelector
+        options={columnOptions}
+        visible={visibleColumns}
+        onToggle={(columnKey) => chooseColumns(toggleColumn(visibleColumns, columnOptions, columnKey))}
+        presets={[
+          { label: "Visão principal", columns: PROCESS_DEFAULT_COLUMNS },
+          { label: "Visão alternativa", columns: PROCESS_ALTERNATE_COLUMNS },
+          { label: "Visão compacta", columns: COMPACT_PROCESS_COLUMNS },
+        ]}
+        onPreset={chooseColumns}
+      />
       {canAccessProcessReport(permissions, "movements") ? (
-        <Link className="pat-btn" to={`/relatorios/entradas-saidas${listQuery ? `?${listQuery}` : ""}`} title="Abre Entradas e saídas com o pátio, o setor, a UOP, o tipo, a situação e o período desta lista. Sem período, mostra os últimos 30 dias.">
+        <Link className="pat-btn" to={`/relatorios/entradas-saidas${listQuery ? `?${listQuery}` : ""}`} title="Abre Entradas e saídas com o pátio, o setor, a UOP, o tipo, o prestador, o guincheiro, a situação e o período desta lista. Sem período, mostra os últimos 30 dias.">
           <Printer size={16} aria-hidden /> Imprimir ou exportar
         </Link>
       ) : null}
@@ -529,6 +564,7 @@ export function ProcessosPage() {
     setYardFilter("");
     setSectorFilter("");
     setUopFilter("");
+    setPartyFilter({ supplierId: "", towDriverId: "" });
     setVehicleTypeFilter("");
     setFinancialInstitutionFilter("");
     setFinancedOnly(false);
@@ -594,6 +630,8 @@ export function ProcessosPage() {
             {uopFilter && !yardUops?.items.some((uop) => uop.id === uopFilter) ? <option value={uopFilter}>UOP escolhida</option> : null}
             {(yardUops?.items ?? []).map((uop) => <option key={uop.id} value={uop.id}>{uop.name}</option>)}
           </Select>
+          {parties.canSuppliers ? <PartyFilterSelect label="Prestador" all="Todos os prestadores" value={partyFilter.supplierId} status={parties.status} items={parties.suppliers} onChange={(id) => setPartyFilter((current) => withSupplier(current, id, parties.towDrivers))} /> : null}
+          {parties.canTowDrivers ? <PartyFilterSelect label="Guincheiro" all="Todos os guincheiros" value={partyFilter.towDriverId} status={parties.status} items={towDriversOf(parties.towDrivers, partyFilter.supplierId)} onChange={(id) => setPartyFilter((current) => ({ ...current, towDriverId: id }))} /> : null}
           <Select label="Tipo de veículo" value={vehicleTypeFilter} onChange={(event) => setVehicleTypeFilter(event.target.value)}>
             <option value="">Todos os tipos</option>
             {vehicleTypes.map((item) => (
@@ -611,17 +649,6 @@ export function ProcessosPage() {
             <span>Fotos obrigatórias</span>
             <span><input type="checkbox" checked={missingRequiredEntryPhotos} onChange={(event) => setMissingRequiredEntryPhotos(event.target.checked)} /> Sem foto obrigatória</span>
           </label>
-          <ColumnSelector
-            options={columnOptions}
-            visible={visibleColumns}
-            onToggle={(columnKey) => chooseColumns(toggleColumn(visibleColumns, columnOptions, columnKey))}
-            presets={[
-              { label: "Visão principal", columns: PROCESS_DEFAULT_COLUMNS },
-              { label: "Visão alternativa", columns: PROCESS_ALTERNATE_COLUMNS },
-              { label: "Visão compacta", columns: COMPACT_PROCESS_COLUMNS },
-            ]}
-            onPreset={chooseColumns}
-          />
         </div>
       </Card>
     </div>
@@ -645,6 +672,10 @@ export function ProcessosPage() {
 
   // O filtro de financiados (link do cadastro de financeiras) segue como chip removível, ao lado do foco.
   const extraChips = <>
+    {serverSearch.trim() ? <span className="pat-filtro-chip">
+      {serverSearch}
+      <button type="button" aria-label="Limpar filtro de busca" onClick={() => setServerSearch("")}><X size={11} aria-hidden /></button>
+    </span> : null}
     {financedOnly ? <span className="pat-filtro-chip">
       {financialInstitutionFilter ? `Financiados · ${financialInstitutions.find((item) => item.id === financialInstitutionFilter)?.name ?? "financeira escolhida"}` : "Financiados"}
       <button type="button" aria-label="Limpar o filtro de financiados" onClick={() => { setFinancedOnly(false); setFinancialInstitutionFilter(""); }}><X size={11} aria-hidden /></button>
@@ -680,7 +711,7 @@ export function ProcessosPage() {
         setFocus((current) => current?.key === "financed" ? null : { key: "financed", label: "Financiados", filters: financedSpecs.financed });
       }}
     />;
-  const personGapPanel = <Card title="Pessoas na lista"><div className="pat-kpi-row" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
+  const personGapPanel = <Card title="Pessoas na lista" action={<Button type="button" size="sm" variant="ghost" onClick={() => { setPersonGap(null); void saveProcessFiltersPreference(context, null).catch(() => setPersonPreferenceError("Não foi possível limpar sua preferência.")); }}>Começar do zero</Button>}><div className="pat-kpi-row" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
     <KpiStatCard icon={UserRoundX} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-warning)" value={formatCount(personGapCounts.missingOwner)} label="Sem proprietário" hint="clique para filtrar" pressed={personGap === "missing_owner"} onClick={() => setPersonGap((current) => current === "missing_owner" ? null : "missing_owner")} />
     <KpiStatCard icon={UserRoundX} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-warning)" value={formatCount(personGapCounts.ownerWithoutAddress)} label="Proprietário sem endereço" hint="clique para filtrar" pressed={personGap === "owner_missing_address"} onClick={() => setPersonGap((current) => current === "owner_missing_address" ? null : "owner_missing_address")} />
   </div></Card>;
@@ -776,7 +807,7 @@ export function ProcessosPage() {
         <NovoProcessoModal
           context={context}
           userId={session?.user?.id}
-          onOpenProcess={(processId) => navigate(`/patios/processos/${encodeURIComponent(processId)}`, { state: backState })}
+          onOpenProcess={openProcess}
           onClose={() => setModalOpen(false)}
           onCreated={(created, warnings) => {
             setModalOpen(false);

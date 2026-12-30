@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError } from "../../services/api/client";
-import { downloadExport, fetchAllProcessMovements, fetchAllRemovals, fetchProcessMovements, fetchRemovals, fetchRemovalScopes, fetchReportScopes, saveReportFile } from "./process-reports.service";
+import { downloadExport, fetchAllProcessMovements, fetchAllRemovals, fetchProcessMovements, fetchRemovals, fetchRemovalScopes, fetchReportScopes, saveReportFile, type ReportPrintSnapshot } from "./process-reports.service";
 import type { AuthorityComparison, ProcessMovementFilters, ProcessMovementsReport, ProcessReportKind, ProcessReportStatus, RemovalAuthorityTotal, RemovalFilters, RemovalScopeLists, RemovalsReport, ReportActionState, ReportScopes } from "./process-reports.types";
 
 export function useProcessMovements(filters: ProcessMovementFilters) {
@@ -139,6 +139,9 @@ function useReport<T extends { readonly items: readonly unknown[] }>(load: () =>
 const IDLE: ReportActionState = { busy: false, error: null };
 const NOT_ALLOWED = "Seu perfil não pode gerar este arquivo.";
 
+/** O documento de impressão inteiro: linhas, totais e cabeçalho do mesmo pedido. */
+export type PrintedReport = ReportPrintSnapshot & { readonly label: string };
+
 /**
  * Exportar e Imprimir do relatório (M1 e M3): os dois vão ao servidor com os filtros de agora. Exportar baixa o arquivo
  * CSV/XLSX gerado no servidor; Imprimir busca o conjunto filtrado inteiro e entrega as linhas ao documento de impressão.
@@ -149,7 +152,7 @@ export function useReportFileActions(report: ProcessReportKind, filters: Process
   mayOutput.current = allowed;
   const [exportState, setExportState] = useState<ReportActionState>(IDLE);
   const [printState, setPrintState] = useState<ReportActionState>(IDLE);
-  const [printed, setPrinted] = useState<{ readonly cut: string; readonly report: Awaited<ReturnType<typeof fetchAllRemovals>> } | null>(null);
+  const [printed, setPrinted] = useState<{ readonly cut: string; readonly report: PrintedReport } | null>(null);
   // O recorte sem a página: é o que o arquivo e a folha dizem no cabeçalho.
   const cut = JSON.stringify({ ...filters, limit: undefined, offset: undefined });
   const currentCut = useRef(cut);
@@ -187,7 +190,7 @@ export function useReportFileActions(report: ProcessReportKind, filters: Process
       if (mine === order.current) exporting.current = false;
     }
   }, [cut, filters, report]);
-  const runPrint = useCallback(async () => {
+  const runPrint = useCallback(async (label: string) => {
     if (printing.current) return;
     if (!mayOutput.current) { setPrintState({ busy: false, error: NOT_ALLOWED }); return; }
     printing.current = true;
@@ -195,10 +198,10 @@ export function useReportFileActions(report: ProcessReportKind, filters: Process
     const discarded = () => mine !== order.current || currentCut.current !== cut;
     setPrintState({ busy: true, error: null });
     try {
-      const printReport = report === "movements" ? await fetchAllProcessMovements(filters as ProcessMovementFilters) : await fetchAllRemovals(filters as RemovalFilters);
+      const snapshot = report === "movements" ? await fetchAllProcessMovements(filters as ProcessMovementFilters) : await fetchAllRemovals(filters as RemovalFilters);
       if (discarded()) return;
       if (!mayOutput.current) { setPrintState({ busy: false, error: NOT_ALLOWED }); return; }
-      setPrinted({ cut, report: printReport });
+      setPrinted({ cut, report: { ...snapshot, label } });
       setPrintState(IDLE);
     } catch (cause) {
       if (!discarded()) setPrintState({ busy: false, error: actionMessage(cause, "Não foi possível preparar a impressão. Tente de novo.") });
@@ -209,6 +212,13 @@ export function useReportFileActions(report: ProcessReportKind, filters: Process
   const clearPrint = useCallback(() => setPrinted(null), []);
   const printReport = allowed && printed?.cut === cut ? printed.report : null;
   return { exportState, runExport, printState, runPrint, printReport, clearPrint };
+}
+
+/** Exportar e Imprimir esperam a leitura do recorte de agora e não saem de uma lista que não atualizou. */
+export function reportActionStatus(status: ProcessReportStatus, { stale, reading }: { readonly stale: boolean; readonly reading?: boolean }): ProcessReportStatus {
+  if (status === "error" || status === "forbidden") return status;
+  if (stale) return "error";
+  return reading ? "loading" : status;
 }
 
 function actionMessage(cause: unknown, fallback: string): string {

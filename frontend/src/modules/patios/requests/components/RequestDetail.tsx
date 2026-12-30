@@ -8,7 +8,7 @@ import { CepField, useCepFill } from "../../../../components/patterns/CepField";
 import { Alert, Button, Input, Select, Skeleton } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
 import { formatDateTime } from "../../processes/processes.adapter";
-import { actionMessage, contentEntries, formOf, missingIn, PENDING_LABELS, reasonOf, triagePatch } from "../requests.adapter";
+import { actionMessage, contentEntries, formOf, kmText, missingIn, PENDING_LABELS, reasonOf, triagePatch } from "../requests.adapter";
 import { acceptRemoval, getRemoval, getRemovalOptions, saveTriage } from "../requests.service";
 import type { RemovalDetail, RemovalItem, RemovalOptions, RequestsApiContext, TriageForm } from "../requests.types";
 import { MergeRequestModal } from "./MergeRequestModal";
@@ -170,6 +170,7 @@ export function RequestDetail({
         <Block title="Pedido">
           <Field label="Recebido em" value={formatDateTime(detail.requestedAt)} />
           <Field label="Local" value={[detail.address ?? detail.locationNote, detail.city, detail.state].filter(Boolean).join(", ")} />
+          <Field label="Distância até a entrega" value={kmText(detail.towKmToDelivery)} />
           {detail.receivedAt ? <Field label="Aceito em" value={formatDateTime(detail.receivedAt)} /> : null}
           {!open || !canReceive || !editable ? (
             <>

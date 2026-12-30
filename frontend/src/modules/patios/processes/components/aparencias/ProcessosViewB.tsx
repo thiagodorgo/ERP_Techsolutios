@@ -82,7 +82,7 @@ export function ProcessosViewB(props: ProcessosViewProps) {
   );
 
   return (
-    <div data-aparencia="B">
+    <div data-aparencia="B" className="processos-operacionais">
       <PageHeader kicker="PÁTIOS" title={PROCESSOS_TITLE} subtitle={PROCESSOS_SUBTITLE} actions={headerActions} />
       <SingleDesignNotice screenKey="processos" />
       <ProcessosBanners {...props} />
@@ -146,23 +146,6 @@ export function ProcessosViewB(props: ProcessosViewProps) {
           )}
         </section>
 
-        <section style={cardStyle} aria-label="Restrições ativas por tipo" data-grafico="restricao-por-tipo">
-          <h3 style={titleStyle}>
-            Restrições ativas por tipo<small style={smallStyle}>um veículo pode estar em mais de uma barra</small>
-          </h3>
-          <ProportionBars
-            ariaLabel="Processos em pátio com restrição ativa, por tipo"
-            pressedKey={focus?.key.startsWith("type:") ? focus.key.slice(5) : null}
-            onSelect={(key) => {
-              const type = RESTRICTION_TYPE_OPTIONS.find((item) => item.value === key);
-              if (type) onFocus({ key: `type:${type.value}`, label: `Restrição: ${type.label}`, filters: specs[`type:${type.value}`] });
-            }}
-            items={RESTRICTION_TYPE_OPTIONS.map((type) => {
-              const value = counts[`type:${type.value}`];
-              return { key: type.value, label: type.label, value: value ?? null, displayValue: formatCount(value), color: TYPE_COLORS[type.value] };
-            })}
-          />
-        </section>
       </div>
 
       <ProcessListCard

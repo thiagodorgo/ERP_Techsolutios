@@ -86,6 +86,7 @@ const DETAIL = {
 const calls: Array<{ method: string; url: string; body: Record<string, unknown> | null }> = [];
 let listStatus = 200;
 let triageConflict = false;
+let loseReceiveResponse = false;
 let detailVersion = DETAIL.updatedAt;
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -105,7 +106,13 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     }
     return json(200, { data: { ...DETAIL, ...body, updatedAt: detailVersion } });
   }
-  if (url.includes(`/authority-removals/${CALL}/receive`)) return json(200, { data: { ...DETAIL, status: "RECEIVED", workOrderId: "os-1" } });
+  if (url.includes(`/authority-removals/${CALL}/receive`)) {
+    if (loseReceiveResponse) {
+      loseReceiveResponse = false;
+      throw new TypeError("Resposta do aceite perdida");
+    }
+    return json(200, { data: { ...DETAIL, status: "RECEIVED", workOrderId: "os-1" } });
+  }
   if (url.includes(`/authority-removals/${CALL}`)) return json(200, { data: { ...DETAIL, updatedAt: detailVersion } });
   if (url.includes("/authority-removals?")) {
     if (listStatus !== 200) return json(listStatus, { error: { code: "FORBIDDEN", reason: "permission_required", message: "x" } });
@@ -190,13 +197,25 @@ test("detalhe: o que falta fica destacado, só a contagem do outro pátio aparec
   await fire(control(container, /^Pátio/), "onChange", YARD);
   await fire(control(container, /^Serviço/), "onChange", SERVICE);
   assert.equal(propsOf(button(container, /Aceitar pedido/)).disabled, false);
+  loseReceiveResponse = true;
   await fire(button(container, /Aceitar pedido/), "onClick");
-  const patch = calls.filter((call) => call.method === "PATCH").at(-1)!;
-  assert.deepEqual(patch.body, { expectedUpdatedAt: detailVersion, yardId: YARD, serviceCatalogId: SERVICE, ownerName: "Maria Sintética", vehicleColor: "Prata" });
-  const receive = calls.find((call) => call.method === "POST" && call.url.endsWith("/receive"))!;
-  assert.deepEqual(receive.body, { expectedUpdatedAt: detailVersion }, "o aceite manda a versão vista");
-  assert.match(text(container), /Pedido aceito/);
+  assert.match(text(container), /Dados salvos, mas o pedido não foi aceito/);
+  await fire(button(container, /Aceitar pedido/), "onClick");
+  const confirmation = text(container);
   await unmount();
+  const patches = calls.filter((call) => call.method === "PATCH");
+  assert.equal(patches.length, 2, "o reenvio não repete a triagem já gravada");
+  const patch = patches.at(-1)!;
+  assert.deepEqual(patch.body, { expectedUpdatedAt: detailVersion, yardId: YARD, serviceCatalogId: SERVICE, ownerName: "Maria Sintética", vehicleColor: "Prata" });
+  const attempts = calls.filter((call) => call.method === "POST" && call.url.endsWith("/receive"));
+  const clientActionId = attempts[0]?.body?.client_action_id;
+  assert.equal(typeof clientActionId, "string", "o primeiro aceite envia uma chave");
+  assert.match(String(clientActionId), /^[A-Za-z0-9._:-]{8,128}$/);
+  assert.deepEqual(attempts.map(({ body }) => body), [
+    { expectedUpdatedAt: detailVersion, client_action_id: clientActionId },
+    { expectedUpdatedAt: detailVersion, client_action_id: clientActionId },
+  ], "o reenvio mantém a chave e a versão vista");
+  assert.match(confirmation, /Pedido aceito/);
 });
 
 test("juntar manda a versão vista do pedido e a do pedido de destino", async () => {
