@@ -156,6 +156,7 @@ type DetailRecord = {
   related_entity_type: string | null;
   work_order_id: string | null;
   service_details: Record<string, unknown> | null;
+  process_id: string | null;
   vehicle_plate: string | null;
   vehicle_brand: string | null;
   vehicle_model: string | null;
@@ -239,7 +240,7 @@ export class RlsPrismaChecklistOverviewRepository implements ChecklistOverviewRe
     if (!isWorkOrderUuid(runId)) return undefined;
     const [record] = await withTenantRls(this.client, tenantId, (tx) => tx.$queryRaw<DetailRecord[]>(Prisma.sql`
       SELECT run.id AS run_id, run.related_entity_type, wo.id AS work_order_id, wo.service_details,
-             process.vehicle_plate, process.vehicle_brand, process.vehicle_model, process.vehicle_color
+             process.id AS process_id, process.vehicle_plate, process.vehicle_brand, process.vehicle_model, process.vehicle_color
       ${SOURCE}
       WHERE run.tenant_id = ${tenantId}::uuid AND run.id = ${runId}::uuid AND run.status <> 'cancelled' AND ${visibleSql(scope)}
       LIMIT 1
@@ -254,6 +255,7 @@ export class RlsPrismaChecklistOverviewRepository implements ChecklistOverviewRe
       serviceDetails: record.service_details ?? undefined,
       ...(subject === "custody"
         ? {
+            processId: record.process_id ?? undefined,
             custodyVehicle: {
               plate: record.vehicle_plate ?? undefined,
               brand: record.vehicle_brand ?? undefined,

@@ -109,6 +109,7 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
   const canRunCollection = allowsCollectionWeb(session?.user.backendRoles, permissions);
   const canStartRun = canCreateRun || canRunCollection;
   const canSeeWorkOrder = can("work_orders:read");
+  const canSeeProcess = can("impound:read");
   const canReadRun = permissions.includes("checklist_runs:read");
   const context = useMemo(() => buildChecklistContext(session?.accessToken, activeContext), [activeContext, session?.accessToken]);
   const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}|${session?.user.id ?? ""}`;
@@ -448,6 +449,7 @@ export function ChecklistRunsPage({ tabs = null }: { readonly tabs?: ReactNode }
                       startedLabel={compact ? startLabel(item.startedAt, today) : undefined}
                       canReadRun={canReadRun}
                       canSeeWorkOrder={canSeeWorkOrder}
+                      canSeeProcess={canSeeProcess}
                       onRetry={() => void loadDetail(item.runId)}
                     />
                   )}
