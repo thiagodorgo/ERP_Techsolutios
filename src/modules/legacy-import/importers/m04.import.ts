@@ -16,6 +16,7 @@ import { FinancialClassificationError } from "../../registry/financial-classific
 import { m04ArchivePayloadVersion } from "../m04-financial-report.contract.js";
 import type { LegacyImportIssueDraft } from "../legacy-import-issues.types.js";
 import { legacyIssueKeyRef } from "../legacy-import-issues.service.js";
+import type { M04CensusObservation, M04ReconciliationSnapshot } from "../reconciliation.engine.js";
 import type {
   LegacyImportBatchIdentity,
   LegacyHistoricalRecordInput,
@@ -26,6 +27,7 @@ import {
   classifyLegacyM04Row,
   compileLegacyM04ColumnPlan,
   legacyM04MoneyToCents,
+  legacyM04EntryInventory,
   legacyM04OriginActionId,
   type LegacyM04AccountRowProjection,
   type LegacyM04Effect,
@@ -744,6 +746,58 @@ export function readM04PrivatePayload(
     throw new Error("legacy_m04_private_payload_version_invalid");
   }
   return privateM04Payload(plan, table, payload);
+}
+
+export type M04StoredBatchEvidence = {
+  readonly table: string;
+  readonly sourceKey: string;
+  readonly payload?: Readonly<Record<string, string | null>>;
+  readonly retentionReasons: readonly string[];
+};
+
+/** Lê o extrator e os valores relidos do acervo como lados distintos. */
+export function produceM04BatchEvidence(
+  input: Pick<M04ArchiveInput, "inventory" | "rows" | "sourceSystem"> & {
+    readonly entries?: M04ReconciliationSnapshot["entries"];
+  },
+  archive: readonly M04StoredBatchEvidence[],
+  money: M04ReconciliationSnapshot["money"] = { source: [], target: [] },
+): M04ReconciliationSnapshot {
+  const plan = compileLegacyM04ColumnPlan(input.inventory);
+  const byTable = new Map<string, M04StoredBatchEvidence[]>();
+  const reasonCounts = new Map<string, number>();
+  for (const row of archive) {
+    const revisions = byTable.get(row.table) ?? [];
+    revisions.push(row);
+    byTable.set(row.table, revisions);
+    for (const reason of new Set(row.retentionReasons)) {
+      reasonCounts.set(reason, (reasonCounts.get(reason) ?? 0) + 1);
+    }
+  }
+  const source = plan.flatMap(({ itemId, table, column, targetModel, destination }) => {
+    if (destination === "structure_only") return [];
+    const rows = (input.rows[table] ?? []).filter(({ sourceKey }) => typeof sourceKey === "string" && sourceKey.trim());
+    return [{ itemId, observations: rows.map(({ sourceKey, row }) => ({
+      sourceSystem: input.sourceSystem, sourceKey, value: retainedM04Text(row[column]), destination: targetModel,
+    })) }];
+  });
+  const target = plan.flatMap(({ itemId, table, column, destination, targetModel }) => {
+    if (destination === "structure_only") return [];
+    const observations: M04CensusObservation[] = [];
+    for (const { sourceKey, payload } of byTable.get(table) ?? []) {
+      if (payload && Object.hasOwn(payload, column)) observations.push({
+        sourceSystem: input.sourceSystem, sourceKey, value: payload[column]!, destination: "HistoricalRecord",
+      });
+    }
+    return targetModel === "HistoricalRecord" || observations.length ? [{ itemId, observations }] : [];
+  });
+  const revisions = archive.filter(({ payload }) => payload !== undefined).map(({ table, sourceKey, payload }) =>
+    JSON.stringify([table, sourceKey, Object.entries(payload!).sort(([a], [b]) => a.localeCompare(b))])).sort();
+  return {
+    inventory: input.inventory, entries: input.entries ?? legacyM04EntryInventory(), source, target, money,
+    retentions: [...reasonCounts].sort(([a], [b]) => a.localeCompare(b)).map(([reason, count]) => ({ reason, count })),
+    archiveIntegritySha256: digestM04(revisions),
+  };
 }
 
 export function assertM04UnitPartition(

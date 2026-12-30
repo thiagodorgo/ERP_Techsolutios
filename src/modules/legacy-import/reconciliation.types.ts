@@ -23,6 +23,7 @@ export type M04ReconciliationMoneyEffect = {
   readonly process?: string;
   readonly yard?: string;
   readonly branch?: string;
+  readonly direction?: string;
   readonly cents: string;
 };
 

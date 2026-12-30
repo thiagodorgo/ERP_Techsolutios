@@ -224,3 +224,13 @@ export function compileLegacyM04EntryPlan(entries: readonly { readonly id: strin
     return Object.freeze({ ...entry });
   }));
 }
+
+export function legacyM04EntryInventory() {
+  return LEGACY_M04_ENTRY_IDS.map((id) => ({ id, description: M04_ENTRY_DESCRIPTIONS[id]! }));
+}
+
+export function m04RetentionReasons(reason: string): string[] {
+  return reason.split(";").filter((part) => part.startsWith("m04_"))
+    .flatMap((part) => part.slice(4).split("+"))
+    .filter((motive) => motive === "conflito_de_cadastro" || Object.hasOwn(M04_HOLD_CODES, motive));
+}

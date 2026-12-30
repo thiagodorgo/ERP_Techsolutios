@@ -5,10 +5,10 @@ import { assertM03RecordImage, completeM03Record } from "./importers/m03-physica
 import {
   assertM03TariffSnapshot, m03Cursor, resolveM03Tariff, type M03ArchiveCheckpoint, type M03ArchiveInput, type M03WorkCheckpoint, type M03WorkInput,
 } from "./importers/m03.import.js";
-import { applyLegacyM04Finance, M04OriginClaimConflict, m04CheckpointOf, type M04AccountPartyDecision, type M04ArchiveEntry, type M04ArchiveProjectionInput, type M04InstitutionDecision, type M04ClassificationDecision, type M04ProveSource } from "./importers/m04.import.js";
+import { applyLegacyM04Finance, LEGACY_M04_PAIR_CLAIM_ACTOR_ID, M04OriginClaimConflict, m04CheckpointOf, produceM04BatchEvidence, type M04StoredBatchEvidence, type M04AccountPartyDecision, type M04ArchiveEntry, type M04ArchiveProjectionInput, type M04InstitutionDecision, type M04ClassificationDecision, type M04ProveSource } from "./importers/m04.import.js";
 import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-prisma.js";
 import { runLedgerWrite } from "../financial-entries/ledger-conflict-retry.js";
-import { compareM04Origin, legacyM04PairOrigin, legacyM04RowOrigin, m04HoldDraft } from "./importers/m04.js";
+import { compareM04Origin, legacyM04OriginActionId, legacyM04PairOrigin, legacyM04RowOrigin, m04HoldDraft, m04RetentionReasons } from "./importers/m04.js";
 import { PrismaFinancialInstitutionRepository } from "../financial-institutions/financial-institution-prisma.repository.js";
 import { documentForms } from "../customers/customer.validators.js";
 import { acquireScopedTransactionLock } from "../../database/financial-period-lock.js";
@@ -105,6 +105,10 @@ import {
 } from "./importers/m05.presentations.js";
 import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
 import { PrismaLegacyReconciliationRepository, saveLegacyReconciliationTx } from "./reconciliation-prisma.repository.js";
+import { reconcileM04Report } from "./reconciliation.engine.js";
+import type { M04ReconciliationMoneyEffect } from "./reconciliation.types.js";
+import { FINANCIAL_TITLE_STATUSES, type FinancialTitleStatus } from "../financial-titles/financial-title.types.js";
+import { m04ReportDecimalToCents } from "./m04-financial-report.contract.js";
 import { LegacyReconciliationService } from "./reconciliation.service.js";
 import type { YardPayoutProfile } from "../payouts/payout.types.js";
 import { PrismaPayoutRepository } from "../payouts/payout-store.prisma.js";
@@ -770,9 +774,16 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
           updated_by: input.actorUserId ?? null,
         },
       });
+      if (input.m04Reconciliation) {
+        const projection = input.m04Reconciliation;
+        const evidence = await this.readM04BatchArchiveEvidence(tx, tenantId, projection);
+        const money = await this.readM04BatchLedgerEvidence(tx, tenantId, projection);
+        const report = reconcileM04Report(produceM04BatchEvidence(projection, evidence, money));
+        await saveLegacyReconciliationTx(tx, tenantId, input.actorUserId ?? null, { ...report, batchId });
+      }
       await releaseLeaseOnTx(tx, tenantId, lease);
       return updated;
-    });
+    }, input.m04Reconciliation ? { timeout: 60_000, isolationLevel: "RepeatableRead" } : undefined);
   }
 
   failBatchAndReleaseLease(
@@ -1553,6 +1564,162 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
     if (catalogDecided) return { outcome: held ? "retained" : "applied", held };
     if (candidates.every(({ saved }) => saved)) return { outcome: "replayed", held };
     return { outcome: held ? "retained" : "applied", held };
+  }
+
+  private async readM04BatchArchiveEvidence(
+    tx: Prisma.TransactionClient, tenantId: string, input: M04ArchiveProjectionInput,
+  ): Promise<M04StoredBatchEvidence[]> {
+    const evidence: M04StoredBatchEvidence[] = [];
+    const entries = input.prepared.units.flatMap((unit) => unit.map((entry) => ({ entry, unit })));
+    for (let start = 0; start < entries.length; start += 200) {
+      const chunk = entries.slice(start, start + 200);
+      const maps = await tx.legacyRecordMap.findMany({
+        where: {
+          tenant_id: tenantId, source_system: input.sourceSystem, target_model: LEGACY_HISTORICAL_RECORD_TARGET_MODEL,
+          relation_type: "1:N",
+          OR: chunk.map(({ entry }) => ({ source_table: entry.record.sourceTable, source_key: entry.origin.sourceKey })),
+        },
+        select: { source_table: true, source_key: true, target_id: true },
+      });
+      const revisions = await tx.historicalRecord.findMany({
+        where: { tenant_id: tenantId, source_system: input.sourceSystem, id: { in: maps.map(({ target_id }) => target_id) } },
+        include: { links: { select: {
+          target_entity_type: true, target_entity_id: true, relation: true, match_confidence: true,
+        } } },
+      });
+      const byId = new Map(revisions.map((row) => [row.id, row]));
+      const byOrigin = new Map<string, M04StoredRevision[]>();
+      for (const map of maps) {
+        const saved = byId.get(map.target_id);
+        if (!saved) continue;
+        const key = JSON.stringify([map.source_table, map.source_key]);
+        const rows = byOrigin.get(key) ?? [];
+        rows.push(saved);
+        byOrigin.set(key, rows);
+      }
+      const selected = [];
+      for (const { entry, unit } of chunk) {
+        const { origin, record, yardSourceKey } = entry;
+        const yardId = yardSourceKey ? await this.resolveM04ArchiveYard(tx, tenantId, input.sourceSystem, yardSourceKey) : null;
+        const proofRef = m04ProofRef(entry, unit, yardId);
+        const applicable = byOrigin.get(JSON.stringify([record.sourceTable, origin.sourceKey])) ?? [];
+        const exact = applicable.filter((saved) => sameM04Identity(saved, record, saved.source_key, proofRef, yardId));
+        const revision = exact.length === 1 ? exact[0] : undefined;
+        const issueKey = revision?.source_key ?? `m04conflict:${origin.sourceKey}`;
+        const ref = legacyIssueKeyRef(input.sourceSystem, record.sourceTable, issueKey);
+        selected.push({ origin, revision, sourceTable: record.sourceTable, ref });
+      }
+      const issues = await tx.legacyImportIssue.findMany({
+        where: {
+          tenant_id: tenantId, severity: { in: ["blocking", "review"] }, reason: { startsWith: "m04_" },
+          OR: selected.map(({ sourceTable, ref }) => ({ source_table: sourceTable, source_key_ref: ref })),
+          AND: { OR: [{ import_batch_id: input.importBatchId }, { state: "open" }] },
+        },
+        select: { source_table: true, source_key_ref: true, reason: true },
+      });
+      const reasonsByOrigin = new Map<string, string[]>();
+      for (const issue of issues) {
+        const key = JSON.stringify([issue.source_table, issue.source_key_ref]);
+        const reasons = reasonsByOrigin.get(key) ?? [];
+        reasons.push(...m04RetentionReasons(issue.reason));
+        reasonsByOrigin.set(key, reasons);
+      }
+      for (const { origin, revision, sourceTable, ref } of selected) {
+        const payload = revision?.payload;
+        evidence.push({
+          table: origin.table, sourceKey: origin.sourceKey,
+          ...(payload && typeof payload === "object" && !Array.isArray(payload) ? {
+            payload: payload as Record<string, string | null>,
+          } : {}),
+          retentionReasons: reasonsByOrigin.get(JSON.stringify([sourceTable, ref])) ?? [],
+        });
+      }
+    }
+    return evidence;
+  }
+
+  private async readM04BatchLedgerEvidence(
+    tx: Prisma.TransactionClient, tenantId: string, input: M04ArchiveProjectionInput,
+  ) {
+    const source: M04ReconciliationMoneyEffect[] = [];
+    const target: M04ReconciliationMoneyEffect[] = [];
+    const originOf = ({ table, sourceKey }: M04ArchiveEntry["origin"]) =>
+      legacyM04RowOrigin(table, sourceKey, input.sourceSystem);
+    const whereTenant = { tenant_id: tenantId };
+    for (const unit of input.prepared.units) {
+      const entry = unit.find(({ money }) => money?.kind === "ready");
+      if (!entry || entry.money?.kind !== "ready") continue;
+      const { money } = entry;
+      const pair = money.confirmedPair;
+      const origin = pair ? legacyM04PairOrigin(originOf(pair[0]), originOf(pair[1])) : originOf(entry.origin);
+      const { projection } = money;
+      const accounts = await tx.legacyRecordMap.findMany({
+        where: {
+          ...whereTenant, source_system: input.sourceSystem, source_table: "bancos", source_key: projection.accountSourceKey,
+          target_model: "FinancialAccount", relation_type: "1:1",
+        },
+        select: { target_id: true }, take: 2,
+      });
+      const account = accounts.length === 1 ? await tx.financialAccount.findFirst({
+        where: { ...whereTenant, id: accounts[0]!.target_id }, select: { id: true, currency: true },
+      }) : null;
+      const yard = pair && entry.yardSourceKey ? await this.resolveM04ArchiveYard(tx, tenantId, input.sourceSystem, entry.yardSourceKey) : null;
+      const branch = yard ? await tx.yard.findFirst({ where: { ...whereTenant, id: yard }, select: { branch_id: true } }) : null;
+      const settlement = money.settlement;
+      if (account) {
+        const status = !settlement ? "open" : settlement.cents === projection.cents ? "paid" : "partially_paid";
+        const expected = {
+          origin, account: account.id, currency: account.currency, status,
+          direction: projection.direction, yard: yard ?? undefined, branch: branch?.branch_id ?? undefined,
+        } as const;
+        source.push({ ...expected, effect: "obligation", month: projection.issueDate.slice(0, 7), cents: projection.cents.toString() });
+        if (settlement) source.push({
+          ...expected, effect: "settlement", month: settlement.paidOn.slice(0, 7), cents: settlement.cents.toString(),
+        });
+      }
+      const action = legacyM04OriginActionId(origin, "obligation");
+      const launch = await tx.financialTitleLaunch.findUnique({
+        where: { tenant_id_created_by_client_action_id: {
+          tenant_id: tenantId, created_by: LEGACY_M04_PAIR_CLAIM_ACTOR_ID, client_action_id: action,
+        } },
+        select: {
+          titles: {
+            where: { ...whereTenant, deleted_at: null }, take: 2,
+            select: {
+              id: true, account_id: true, currency: true, status: true, competencia: true, amount: true,
+              direction: true, yard_id: true, yard: { select: { branch_id: true } }, work_order_id: true,
+              financial_entries: {
+                where: { ...whereTenant, deleted_at: null }, take: 2,
+                select: {
+                  account_id: true, currency: true, competencia: true, amount: true, yard_id: true, direction: true,
+                  yard: { select: { branch_id: true } }, reversal_of: true, client_action_id: true,
+                },
+              },
+            },
+          },
+        },
+      });
+      const title = launch?.titles.length === 1 ? launch.titles[0] : undefined;
+      if (!title?.account_id || !FINANCIAL_TITLE_STATUSES.some((status) => status === title.status)) continue;
+      const status = title.status as FinancialTitleStatus;
+      target.push({
+        origin, effect: "obligation", account: title.account_id, status, currency: title.currency,
+        month: title.competencia, cents: m04ReportDecimalToCents(title.amount.toFixed(2)).toString(),
+        direction: title.direction, yard: title.yard_id ?? undefined, branch: title.yard?.branch_id ?? undefined,
+        process: title.work_order_id ?? undefined,
+      });
+      const [payment] = title.financial_entries;
+      if (!payment) continue;
+      const proven = title.financial_entries.length === 1 && !payment.reversal_of
+        && payment.client_action_id === legacyM04OriginActionId(origin, "settlement");
+      target.push({
+        origin, effect: "settlement", account: payment.account_id, status, currency: payment.currency,
+        month: payment.competencia, cents: m04ReportDecimalToCents(payment.amount.toFixed(2)).toString(),
+        direction: proven ? (payment.direction === "in" ? "receivable" : "payable") : "unconfirmed",
+        yard: payment.yard_id ?? undefined, branch: payment.yard?.branch_id ?? undefined,
+      });
+    }
+    return { source, target };
   }
 
   private async persistM04Institution(

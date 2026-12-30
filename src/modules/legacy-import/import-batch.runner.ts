@@ -9,7 +9,7 @@ import {
   m03WorkCheckpointOf, type M03ArchiveCheckpoint, type M03ArchiveSource, type M03CatalogCriteria, type M03TariffCriteria,
 } from "./importers/m03.import.js";
 import { M03_ARCHIVE_FINANCIAL_SOURCES } from "./importers/m03.js";
-import { assertM04Manifest, m04CheckpointOf, prepareM04Archive } from "./importers/m04.import.js";
+import { assertM04Manifest, m04CheckpointOf, prepareM04Archive, type M04ArchiveProjectionInput } from "./importers/m04.import.js";
 import { LEGACY_M05_PRESENTATION_SOURCE_TABLE } from "./importers/m05.presentations.js";
 
 import type { LegacyColumnPlan } from "./legacy-column-plan.js";
@@ -401,19 +401,21 @@ export class LegacyImportBatchRunner {
       if (m04 && safeInput.m04Projection) {
         if (!lease) throw new Error("legacy_m04_archive_lease_required");
         const project = safeInput.m04Projection.financialMoney ? this.repository.projectM04Batch : this.repository.projectM04Archive;
-        const projected = await project!.call(this.repository, safeInput.tenantId, {
+        const projection = {
           ...safeInput,
           ...safeInput.m04Projection,
           importBatchId: batch.id,
           prepared: m04,
           retainMoneyConflict,
-        }, lease);
+        };
+        const projected = await project!.call(this.repository, safeInput.tenantId, projection, lease);
         const counters = countersFromBatch(projected);
         reconcileLegacyImportCounters(counters);
         await heartbeat?.stop();
         return await this.finishBatch(safeInput.tenantId, projected.id, safeInput, {
           ...checkpointFields(projected.checkpoint), nextTableIndex: 0, complete: projected.state !== "paused",
-        }, counters, lease, projected.state === "paused" ? "paused" : "done");
+        }, counters, lease, projected.state === "paused" ? "paused" : "done",
+        safeInput.m04Projection.reconciliation ? projection : undefined);
       }
       assertM03TariffSnapshot(batch.checkpoint, tariffIdentity);
       const checkpoint = checkpointIndex(batch.checkpoint);
@@ -914,6 +916,9 @@ export class LegacyImportBatchRunner {
       throw new Error("legacy_m04_archive_target_missing");
     }
     assertM04Manifest(input.m04Projection);
+    if (input.m04Projection.reconciliation && !this.repository.finishBatchAndReleaseLease) {
+      throw new Error("legacy_m04_reconciliation_target_missing");
+    }
   }
 
   private async projectM05Presentations(
@@ -1104,6 +1109,7 @@ export class LegacyImportBatchRunner {
     counters: LegacyImportCounters,
     lease: LegacyImportLeaseIdentity | undefined,
     state: "done" | "paused" = "done",
+    m04Reconciliation?: M04ArchiveProjectionInput,
   ): Promise<LegacyImportBatch> {
     const resume = {
       ...input,
@@ -1112,6 +1118,7 @@ export class LegacyImportBatchRunner {
       state,
       m08LinkPassRan: input.m01Projection !== undefined,
       finishedAt: new Date(),
+      ...(m04Reconciliation && state === "done" ? { m04Reconciliation } : {}),
     };
     if (this.repository.finishBatchAndReleaseLease && lease) {
       return this.repository.finishBatchAndReleaseLease(tenantId, batchId, resume, lease);

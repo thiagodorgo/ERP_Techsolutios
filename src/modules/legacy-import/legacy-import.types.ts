@@ -46,6 +46,8 @@ export type LegacyM04ProjectionInput = Omit<
   /** Habilita bancos, pessoas e auto_socorro com prova de origem no executor M04. */
   readonly financialAccountsAndParties?: true;
   readonly financialMoney?: true;
+  /** Solicita a conferência técnica junto do fechamento do lote. */
+  readonly reconciliation?: true;
 };
 
 export type LegacyImportBatchIdentity = {
@@ -138,6 +140,7 @@ export type ResumeLegacyImportBatchInput = LegacyImportBatchIdentity & {
   readonly m08LinkPassRan?: boolean;
   readonly actorUserId?: string | null;
   readonly finishedAt?: Date | null;
+  readonly m04Reconciliation?: M04ArchiveProjectionInput;
 };
 
 export type PutLegacyRecordMapInput = {

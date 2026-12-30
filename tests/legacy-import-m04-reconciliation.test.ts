@@ -8,6 +8,7 @@ import { reconcileM04Fields, reconcileM04Money, reconcileM04Report } from "../sr
 import { InMemoryLegacyReconciliationRepository } from "../src/modules/legacy-import/reconciliation.repository.js";
 import { LegacyReconciliationService } from "../src/modules/legacy-import/reconciliation.service.js";
 import type { M04ReconciliationMoneyEffect } from "../src/modules/legacy-import/reconciliation.types.js";
+import * as m04Import from "../src/modules/legacy-import/importers/m04.import.js";
 
 const sourceSystem = "patio_legacy";
 const patio = ["conta_corrente", "origem privada pátio 01"] as const;
@@ -94,6 +95,49 @@ function m04CensusFixture() {
   }));
   return { inventory, entries, ids, source };
 }
+
+test("a evidência do lote confronta o extrator com o acervo e mantém a retenção bloqueante", () => {
+  const { inventory, entries } = m04CensusFixture();
+  const rows = { atendimento_seguradora: [{ sourceKey: "chave privada", row: { at_valor_cliente: "10,00" } }] };
+  const target = [{
+    table: "atendimento_seguradora", sourceKey: "chave privada",
+    payload: { at_valor_cliente: "11,00" }, retentionReasons: ["par_incompleto"],
+  }];
+  const snapshot = m04Import.produceM04BatchEvidence({ inventory, entries, sourceSystem, rows }, target);
+  const report = reconcileM04Report(snapshot);
+
+  assert.equal(report.status, "blocked");
+  assert.deepEqual(report.census.retentions, [{ reason: "par_incompleto", count: 1 }]);
+  assert.equal(report.census.fields.find(({ itemId }) => itemId === "atendimento_seguradora.at_valor_cliente")?.differences, 1);
+  assert.equal(report.census.entries.find(({ itemId }) => itemId === "E-085")?.missingEvidence, true);
+  assert.doesNotMatch(JSON.stringify(report), /chave privada|10,00|11,00/);
+});
+
+test("uma retenção persistida bloqueia a conferência mesmo quando todos os valores coincidem", async () => {
+  const { inventory, entries, source } = m04CensusFixture();
+  const repository = new InMemoryLegacyReconciliationRepository();
+  const access = { listByUserForTenant: async (userId: string) => [{ scope_type: userId === "recortado" ? "YARD" : "ORGANIZATION", yard_id: "pátio" }] };
+  const service = new LegacyReconciliationService(repository, access);
+  const tenantId = "00000000-0000-4000-8000-000000000001";
+  const batchId = "00000000-0000-4000-8000-000000000002";
+  const retentions = [{ reason: "par_incompleto", count: 1 }];
+  const report = await service.generateM04(tenantId, null, batchId, {
+    inventory, entries, source, target: source, money: { source: [base], target: [base] }, retentions,
+  });
+  assert.equal(report.status, "blocked");
+  assert.equal(report.money.status, "ready");
+  assert.ok([...report.census.fields, ...report.census.entries].every(({ differences, missingEvidence }) => !missingEvidence && differences === 0));
+
+  const actor: AuthenticatedActor = {
+    userId: "organização", tenantId, roles: ["finance"], permissions: ["legacy_import:read", "legacy_import:read_reconciliation"],
+    explicitPermissions: true,
+  };
+  const read = await service.get(actor, batchId, report.version);
+  assert.equal(read.status, "blocked");
+  assert.deepEqual(read.dimensions, {});
+  assert.deepEqual("retentions" in read ? read.retentions : undefined, retentions);
+  await assert.rejects(service.get({ ...actor, userId: "recortado" }, batchId, report.version), { statusCode: 404 });
+});
 
 test("T-36/T-37: a conferência M04 inclui os 214 itens nominais na ordem do inventário", () => {
   const { inventory, entries, ids, source } = m04CensusFixture();

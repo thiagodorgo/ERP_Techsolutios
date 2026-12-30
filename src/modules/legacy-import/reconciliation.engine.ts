@@ -112,7 +112,8 @@ export function reconcileM04Money(
     const left = wanted.get(key);
     const right = actual.get(key);
     if (!left || !right || left.group !== right.group || left.cents !== right.cents
-      || left.process !== right.process || left.yard !== right.yard || left.branch !== right.branch) differences++;
+      || left.process !== right.process || left.yard !== right.yard || left.branch !== right.branch
+      || left.direction !== right.direction) differences++;
   }
   const status = differences === 0 && wanted.size > 0 ? "ready" : "blocked";
   const blockers = status === "ready" ? [] : [wanted.size + actual.size === 0
@@ -126,7 +127,7 @@ export function reconcileM04Money(
 
 function indexM04Effects(rows: readonly M04ReconciliationMoneyEffect[]) {
   const effects = new Map<string, {
-    group: string; cents: bigint; process: string | null; yard: string | null; branch: string | null;
+    group: string; cents: bigint; process: string | null; yard: string | null; branch: string | null; direction?: string;
   }>();
   const members = new Set<string>();
   for (const row of rows) {
@@ -151,6 +152,7 @@ function indexM04Effects(rows: readonly M04ReconciliationMoneyEffect[]) {
     const group = JSON.stringify([opaqueM04Ref(row.account), row.month, row.status, row.currency, row.effect]);
     effects.set(legacyM04OriginActionId(origin, row.effect), {
       group, cents, process: row.process ?? null, yard: row.yard ?? null, branch: row.branch ?? null,
+      ...(row.direction === undefined ? {} : { direction: row.direction }),
     });
   }
   return effects;
@@ -548,6 +550,8 @@ export type M04CensusSnapshot = {
   readonly entries: Parameters<typeof compileLegacyM04EntryPlan>[0];
   readonly source: readonly M04CensusEvidence[];
   readonly target: readonly M04CensusEvidence[];
+  readonly retentions?: readonly { readonly reason: string; readonly count: number }[];
+  readonly archiveIntegritySha256?: string;
 };
 
 /** Reconcilia leituras independentes e retorna somente o inventário público e seus deltas. */
@@ -581,9 +585,13 @@ export function reconcileM04Fields(snapshot: M04CensusSnapshot) {
 
   const fields = columnPlan.map(({ itemId, targetModel }) => compare(itemId, targetModel));
   const entries = entryPlan.map(({ id, description }) => compare(id, description));
-  const status = [...fields, ...entries].some(({ missingEvidence, differences }) => missingEvidence || differences > 0)
+  const status = snapshot.retentions?.length || [...fields, ...entries].some(({ missingEvidence, differences }) => missingEvidence || differences > 0)
     ? "blocked" : "ready";
-  const report = { version: "m04_census_parity@1", status, fields, entries };
+  const report = {
+    version: "m04_census_parity@1", status, fields, entries,
+    ...(snapshot.retentions?.length ? { retentions: snapshot.retentions.map(({ reason, count }) => ({ reason, count })) } : {}),
+    ...(snapshot.archiveIntegritySha256 ? { archiveIntegritySha256: snapshot.archiveIntegritySha256 } : {}),
+  };
   return { ...report, integritySha256: legacyReconciliationIntegrity(report) };
 }
 
