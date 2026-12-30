@@ -36,6 +36,7 @@ import {
 } from "../damages.service";
 import type { Damage, DamageApiContext, DamageAttachment, DamageDiscountChargeDraft, DamageStatementDebit } from "../damages.types";
 import { DetailProp } from "../../../../components/patterns";
+import { newActionId } from "../../../../lib/action-id";
 
 const fieldGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "var(--space-12)" };
 const fieldStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-2)" };
@@ -403,19 +404,6 @@ function triggerBrowserDownload(objectUrl: string, fileName: string): void {
 // decide é o servidor (403 registrante/motorista, 409 já decidido, 422 dados). "Proposta" (`discountProposed*`, de
 // quem registrou) e "Lançado" (`statementDebit`, o que entrou no extrato) nunca se confundem.
 
-/** `client_action_id` da decisão: UUID, gerado UMA vez por janela aberta e repetido em todo reenvio dela. */
-function newDecisionActionId(): string {
-  const random = globalThis.crypto?.randomUUID?.();
-  if (random) return random;
-  const bytes = new Uint8Array(16);
-  if (globalThis.crypto?.getRandomValues) globalThis.crypto.getRandomValues(bytes);
-  else for (let index = 0; index < bytes.length; index += 1) bytes[index] = Math.floor(Math.random() * 256);
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-
 function formatDateTime(value: string | null | undefined): string {
   if (!value) return "—";
   const date = new Date(value);
@@ -465,10 +453,11 @@ export function DamageDiscountDecisionPanel({
   const [reason, setReason] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // `client_action_id` da decisão: UUID, gerado UMA vez por janela aberta e repetido em todo reenvio dela.
   const actionIdRef = useRef<string | null>(null);
 
   function open(next: "charge" | "waive") {
-    actionIdRef.current = newDecisionActionId();
+    actionIdRef.current = newActionId();
     setDraft(buildDiscountChargeDraft(damage));
     setReason("");
     setFormError(null);
@@ -488,7 +477,7 @@ export function DamageDiscountDecisionPanel({
       setFormError(invalid);
       return;
     }
-    const actionId = actionIdRef.current ?? newDecisionActionId();
+    const actionId = actionIdRef.current ?? newActionId();
     actionIdRef.current = actionId;
     setSubmitting(true);
     setFormError(null);

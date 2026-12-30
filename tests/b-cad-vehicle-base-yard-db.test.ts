@@ -44,6 +44,7 @@ if (!connectionString) {
   const PERMISSOES = [
     "vehicles:read", "vehicles:create", "vehicles:update", "screen:registry.vehicles",
     "work_orders:read", "work_orders:create", "fuel_logs:read", "fuel_logs:create", "screen:fleet.fuel",
+    "maintenance_orders:read", "maintenance_orders:create", "maintenance_orders:update", "screen:fleet.maintenance",
   ];
 
   const placa = () => `VBY${String(1000 + (sequencia += 1)).slice(-4)}`;
@@ -111,7 +112,7 @@ if (!connectionString) {
 
   after(async () => {
     if (!h) return;
-    for (const tabela of ["fuelLog", "workOrder", "vehicle"] as const) {
+    for (const tabela of ["maintenanceOrder", "fuelLog", "workOrder", "vehicle"] as const) {
       await (h.admin[tabela] as any).deleteMany({ where: { tenant_id: org } });
     }
     await desmontarSessaoReal(h);
@@ -297,5 +298,50 @@ if (!connectionString) {
       vehicle_id: viatura.b, operator_id: deAUserId, odometer: 100, liters: 10, total_value: 50, fueled_at: "2026-12-01T10:00:00.000Z",
     });
     assert.equal(abastecimento.status, 201, JSON.stringify(abastecimento.corpo));
+  });
+
+  test("T-09h: cada pátio vê as manutenções das suas viaturas; a de fora é igual à inexistente e nada é gravado", async () => {
+    const abrir = async (vehicleId: string) => {
+      const aberta = await chamar(amplo, "POST", "/maintenance-orders", {
+        vehicle_id: vehicleId, type: "corretiva", scheduled_for: "2026-12-10T10:00:00.000Z", supplier: "Oficina de teste", cost: 100,
+        description: "Troca de pastilha",
+      });
+      assert.equal(aberta.status, 201, JSON.stringify(aberta.corpo));
+      return aberta.corpo.data.id as string;
+    };
+    const [dele, alheia, semBase] = [await abrir(viatura.a), await abrir(viatura.b), await abrir(viatura.semBase)];
+
+    const lista = await chamar(deA, "GET", "/maintenance-orders?limit=100");
+    assert.equal(lista.status, 200, JSON.stringify(lista.corpo));
+    assert.deepEqual(ids(lista.corpo), [dele, semBase].sort());
+    assert.equal(lista.corpo.pagination.total, 2);
+    const busca = await chamar(deA, "GET", "/maintenance-orders?limit=100&search=pastilha");
+    assert.deepEqual(ids(busca.corpo), [dele, semBase].sort());
+    assert.deepEqual(ids((await chamar(deA, "GET", `/maintenance-orders?vehicle_id=${viatura.b}`)).corpo), []);
+    assert.deepEqual(ids((await chamar(amplo, "GET", "/maintenance-orders?limit=100")).corpo), [dele, alheia, semBase].sort());
+
+    const recusa = ({ status, corpo }: { status: number; corpo: Json }) => [status, corpo.error?.code, corpo.error?.reason, corpo.error?.message];
+    const inexistente = randomUUID();
+    const gravada = () => h!.admin.maintenanceOrder.findFirstOrThrow({ where: { tenant_id: org, id: alheia } });
+    const antes = await gravada();
+    const item = { item_type: "service", description: "Pastilha", quantity: 1, unit_value: 10 };
+    for (const [metodo, sufixo, corpo] of [
+      ["GET", "", undefined], ["PATCH", "", { description: "Mudada por A" }], ["GET", "/items", undefined], ["POST", "/items", item],
+    ] as const) {
+      const fora = await chamar(deA, metodo, `/maintenance-orders/${alheia}${sufixo}`, corpo);
+      assert.equal(fora.status, 404, `${metodo} ${sufixo}: ${JSON.stringify(fora.corpo)}`);
+      assert.deepEqual(recusa(fora), recusa(await chamar(deA, metodo, `/maintenance-orders/${inexistente}${sufixo}`, corpo)));
+    }
+    assert.deepEqual(await gravada(), antes);
+    assert.equal((await chamar(deB, "GET", `/maintenance-orders/${alheia}`)).status, 200);
+    assert.equal((await chamar(deA, "PATCH", `/maintenance-orders/${dele}`, { description: "Mudada por A" })).status, 200);
+
+    // O que a própria pessoa abriu continua à vista dela, mesmo em viatura de outro pátio.
+    const propria = await chamar(deA, "POST", "/maintenance-orders", {
+      vehicle_id: viatura.b, type: "corretiva", scheduled_for: "2026-12-11T10:00:00.000Z", supplier: "Oficina de teste", cost: 100,
+      description: "Socorro na estrada",
+    });
+    assert.equal(propria.status, 201, JSON.stringify(propria.corpo));
+    assert.equal((await chamar(deA, "GET", `/maintenance-orders/${propria.corpo.data.id}`)).status, 200);
   });
 }

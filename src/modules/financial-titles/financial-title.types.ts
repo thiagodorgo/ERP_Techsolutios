@@ -196,11 +196,12 @@ export type UpdateFinancialTitleInput = {
   readonly partyType?: string;
   readonly partyId?: string;
   readonly partyName?: string;
-  readonly document?: string;
-  readonly category?: string;
+  /** `null` apaga o valor gravado; ausente não muda. */
+  readonly document?: string | null;
+  readonly category?: string | null;
   readonly costCenterId?: string;
   readonly financialCategoryId?: string;
-  readonly description?: string;
+  readonly description?: string | null;
   readonly amount?: number;
   /** Uso interno da origem; o PATCH público não aceita emissão/competência. */
   readonly issueDate?: Date;

@@ -12,6 +12,7 @@ import { WORK_ORDER_YARD_REQUIRED_MESSAGE, workOrderYardRefusal } from "../work-
 import { duplicateWorkOrder } from "../work-orders.service";
 import type { WorkOrdersApiContext } from "../work-orders.types";
 import { WorkOrderYardField } from "./WorkOrderForm";
+import { newActionId } from "../../../lib/action-id";
 
 // Ω3F-6b — duplicar a OS (contrato Ω3F-6a: POST /work-orders/:id/duplicate → 201 com a OS nova).
 // C2 (J-Ω3F-6A): NÃO existe "copiar orçamento" aqui — a cópia nasce SEM os valores/preço congelado da
@@ -24,13 +25,6 @@ const columnsStyle: CSSProperties = { display: "grid", gridTemplateColumns: "rep
 const legendStyle: CSSProperties = { fontSize: 12.5, fontWeight: 700, color: "var(--tela-texto)", marginBottom: 8 };
 const noteStyle: CSSProperties = { margin: 0, padding: "10px 13px", background: "var(--surface-panel-muted)", border: "1px solid var(--tela-fio)", borderRadius: 9, fontSize: 12.5, color: "var(--tela-texto-2)" };
 const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 10, paddingTop: 8, position: "sticky", bottom: 0, background: "var(--surface-panel)" };
-
-// Idempotência do duplo-clique: um id por ABERTURA do modal. O backend devolve 409 no replay, então dois
-// cliques no mesmo modal nunca viram duas OS.
-function newClientActionId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
-  return `wo-duplicate-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-}
 
 export function DuplicateWorkOrderModal({
   workOrderId,
@@ -63,7 +57,9 @@ export function DuplicateWorkOrderModal({
   }, []);
   const [copyComments, setCopyComments] = useState(false);
   const [copyChecklist, setCopyChecklist] = useState(false);
-  const [clientActionId] = useState(newClientActionId);
+  // Idempotência do duplo-clique: um id por ABERTURA do modal. O backend devolve 409 no replay, então dois
+  // cliques no mesmo modal nunca viram duas OS.
+  const [clientActionId] = useState(newActionId);
   const [error, setError] = useState<string | null>(null);
   // 409 = replay do mesmo clique. Não é falha do gestor: a cópia já existe. Tom calmo, não vermelho.
   const [alreadyDone, setAlreadyDone] = useState(false);

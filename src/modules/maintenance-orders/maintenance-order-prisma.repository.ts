@@ -1,6 +1,8 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
+import { readEffectiveReachInTx } from "../core-saas/access-scope/effective-reach.js";
+import { NO_FINANCIAL_REACH, UUID_RE } from "../financial-entries/financial-yard-scope.js";
 import type {
   CreateMaintenanceOrderInput,
   ListMaintenanceOrdersInput,
@@ -58,7 +60,7 @@ export class PrismaMaintenanceOrderRepository implements MaintenanceOrderReposit
   }
 
   async list(input: ListMaintenanceOrdersInput): Promise<ListMaintenanceOrdersResult> {
-    const where = buildWhere(input);
+    const where = await this.visibleWhere(input.tenantId, input.visibleTo, buildWhere(input));
     const [items, total] = await Promise.all([
       this.client.maintenanceOrder.findMany({
         where,
@@ -77,15 +79,32 @@ export class PrismaMaintenanceOrderRepository implements MaintenanceOrderReposit
     };
   }
 
-  async findById(tenantId: string, maintenanceOrderId: string): Promise<MaintenanceOrder | undefined> {
+  async findById(tenantId: string, maintenanceOrderId: string, visibleTo?: string): Promise<MaintenanceOrder | undefined> {
     const order = await this.client.maintenanceOrder.findFirst({
-      where: {
-        tenant_id: tenantId,
-        id: maintenanceOrderId,
-      },
+      where: await this.visibleWhere(tenantId, visibleTo, { tenant_id: tenantId, id: maintenanceOrderId }),
     });
 
     return order ? mapMaintenanceOrderRecord(order) : undefined;
+  }
+
+  /**
+   * B-VIATURA-PATIO-BASE — cada pátio vê as manutenções das suas viaturas, como nos abastecimentos: as do alcance e as ainda sem
+   * base. O que a própria pessoa abriu continua à vista dela. `AND`: a busca já traz o seu próprio `OR`.
+   */
+  private async visibleWhere(
+    tenantId: string,
+    visibleTo: string | undefined,
+    where: Prisma.MaintenanceOrderWhereInput,
+  ): Promise<Prisma.MaintenanceOrderWhereInput> {
+    if (visibleTo === undefined) return where;
+    const person = UUID_RE.test(visibleTo);
+    const reach = person ? await readEffectiveReachInTx(this.client as Prisma.TransactionClient, { tenantId, userId: visibleTo }) : NO_FINANCIAL_REACH;
+    if (reach.organizationWide) return where;
+    return { AND: [where, { OR: [
+      { vehicle: { is: { base_yard_id: null } } },
+      { vehicle: { is: { base_yard_id: { in: [...reach.yardIds] } } } },
+      ...(person ? [{ created_by: visibleTo }] : []),
+    ] }] };
   }
 
   async update(input: UpdateMaintenanceOrderInput): Promise<MaintenanceOrder | undefined> {
@@ -200,9 +219,9 @@ export class RlsPrismaMaintenanceOrderRepository implements MaintenanceOrderRepo
     );
   }
 
-  findById(tenantId: string, maintenanceOrderId: string): Promise<MaintenanceOrder | undefined> {
+  findById(tenantId: string, maintenanceOrderId: string, visibleTo?: string): Promise<MaintenanceOrder | undefined> {
     return withTenantRls(this.prismaClient, tenantId, (tx) =>
-      new PrismaMaintenanceOrderRepository(tx).findById(tenantId, maintenanceOrderId),
+      new PrismaMaintenanceOrderRepository(tx).findById(tenantId, maintenanceOrderId, visibleTo),
     );
   }
 

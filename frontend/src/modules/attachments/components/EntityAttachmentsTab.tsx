@@ -11,6 +11,7 @@ import { deleteAttachment, downloadAttachment, revokeAttachmentUrl, uploadAttach
 import type { AttachmentEntityType, AttachmentStatus, AttachmentView, AttachmentsApiContext } from "../attachments.types";
 import { useEntityAttachments } from "../useEntityAttachments";
 import { AttachmentPdfPreview, isPreviewablePdf } from "./AttachmentPdfPreview";
+import { newActionId } from "../../../lib/action-id";
 
 // PR-01 Ω4C — aba "Arquivos" polimórfica: recria o COMPORTAMENTO do AutEM (bloco "Detalhes do
 // Registro" somente-leitura + seção "Arquivos" com toolbar e tabela Data e Hora | Extensão | Tipo)
@@ -111,7 +112,8 @@ export function EntityAttachmentsTab({
       setUploading(true);
       setFeedback(null);
       try {
-        await uploadAttachment(context, entityType, entityId, file, makeClientActionId());
+        // Idempotência do upload (RN-ANEXO-06): id de ação estável por tentativa do cliente.
+        await uploadAttachment(context, entityType, entityId, file, newActionId());
         setFeedback({ tone: "success", text: "Arquivo enviado." });
         await refresh();
       } catch (err) {
@@ -415,13 +417,6 @@ function triggerBrowserDownload(objectUrl: string, fileName: string): void {
   anchor.href = objectUrl;
   anchor.download = fileName;
   anchor.click();
-}
-
-// Idempotência do upload (RN-ANEXO-06): id de ação estável por tentativa do cliente.
-function makeClientActionId(): string {
-  const cryptoObj = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
-  if (cryptoObj?.randomUUID) return cryptoObj.randomUUID();
-  return `att-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
 function uploadErrorMessage(err: unknown): string {
