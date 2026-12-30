@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { FIELD_EXPENSE_ORIGINS } from "./expense-management.types.js";
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
@@ -144,14 +145,14 @@ export class PrismaExpenseManagementRepository implements ExpenseSyncTransaction
       id: input.fieldItemId,
       category_key: input.fieldCategories ? { in: [...input.fieldCategories] } : "fuel",
       report: {
-        ...(input.fieldCategories ? { origin: "field" } : {}),
+        ...(input.fieldCategories ? { origin: { in: [...FIELD_EXPENSE_ORIGINS] } } : {}),
         ...(visibleYards === undefined ? {} : { work_order: { yard_id: { in: [...visibleYards] } } }),
       },
     };
     const [rows, total] = await Promise.all([
       this.client.expenseItem.findMany({
         where,
-        orderBy: [{ spent_at: "desc" }, { id: "asc" }],
+        orderBy: [{ spent_at: input.fieldDateOrder ?? "desc" }, { id: "asc" }],
         skip: offset,
         take: limit,
         select: {
@@ -668,13 +669,13 @@ async function routeExpenseDestination(
   const modules = tenant?.modules ?? [];
   const hasVehicles = modules.includes("vehicles");
   const expenseOnly = item;
-  if (!hasVehicles) return expenseOnly;
-  if (input.categoryKey !== "fuel" && input.categoryKey !== "damage") return expenseOnly;
+  const isMaintenance = input.categoryKey === "maintenance";
+  if (!isMaintenance && (!hasVehicles || (input.categoryKey !== "fuel" && input.categoryKey !== "damage"))) return expenseOnly;
 
-  // Sem viatura escolhida (ex.: lista de viaturas indisponível offline), o gasto fica só no RDV: a despesa do
-  // campo nunca é recusada por falta do destino de Frota.
+  // Sem viatura escolhida, o gasto fica no RDV. Manutenção também aplica o alcance da OS
+  // quando o gasto de campo não tem destino na Frota.
   const vehicleId = input.vehicleId;
-  if (!vehicleId) return expenseOnly;
+  if (!vehicleId && !isMaintenance) return expenseOnly;
   const report = await tx.expenseReport.findFirst({
     where: { tenant_id: input.tenantId, id: input.reportId },
     select: { work_order_id: true },
@@ -712,6 +713,7 @@ async function routeExpenseDestination(
     }
   }
 
+  if (!hasVehicles || !vehicleId || isMaintenance) return expenseOnly;
   let fleetEffect: { readonly kind: "fuel_log" | "damage"; readonly id: string };
   if (input.categoryKey === "fuel") {
     if (!input.fuelLiters || !input.odometerKm) {

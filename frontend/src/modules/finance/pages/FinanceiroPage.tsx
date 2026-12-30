@@ -9,6 +9,7 @@ import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useScreenAppearance } from "../../appearance";
 import { ExpenseManagementModal } from "../expenses/ExpenseManagementModal";
+import { FieldExpensesPage } from "../expenses/FieldExpensesPage";
 import { NovaContaModal } from "../accounts/components/NovaContaModal";
 import { AccountStatementPage } from "../accounts/AccountStatementPage";
 import { AccountsPage } from "../accounts/AccountsPage";
@@ -81,6 +82,9 @@ export function FinanceiroPage() {
   const settlements = settlementViewOf(search);
   if (settlements) return <SettlementsPage view={settlements} />;
   const tab = new URLSearchParams(search).get("aba");
+  if (tab === "gastos-de-campo") return permissions.includes("expense_report:read")
+    ? <FieldExpensesPage />
+    : <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não inclui a consulta de gastos de campo." />;
   const screen = Object.entries(FINANCE_SUBSCREENS).find(([, entry]) => entry.tab === tab || (entry.tab === "extrato" && tab === "ext"));
   if (screen && !canOpenFinanceSubscreen(permissions, screen[0] as keyof typeof FINANCE_SUBSCREENS)) {
     const requiresEntries = screen[0] === "statement" || screen[0] === "reconciliation";
@@ -497,6 +501,7 @@ function FinanceiroTabs() {
 
   const openCash = (yardId?: string) => navigate(yardId ? `${YARD_CASH_PATH}?patio=${encodeURIComponent(yardId)}` : YARD_CASH_PATH);
   const shortcutLinks: FinanceShortcutLink[] = [
+    ...(can("expense_report:read") ? [{ to: "/finance?aba=gastos-de-campo", label: "Gastos de campo" }] : []),
     ...(access.readEntries && canReadTitle("receivable") ? [{ to: "/finance?aba=recebidos", label: "Recebidos" }] : []),
     ...(access.readEntries && canReadTitle("payable") ? [{ to: "/finance?aba=pagos", label: "Pagos" }] : []),
     ...(canOpenFinanceSubscreen(permissions, "accounts") ? [{ to: "/finance?aba=contas", label: "Contas" }] : []),

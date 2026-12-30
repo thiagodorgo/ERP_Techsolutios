@@ -1,6 +1,6 @@
 import { resolveUsersReach, type UsersReach } from "../core-saas/access-scope/user-target-reach.js";
 import { createHash, randomUUID } from "node:crypto";
-import { ExpenseManagementError, expenseReportBalance } from "./expense-management.types.js";
+import { ExpenseManagementError, expenseReportBalance, FIELD_EXPENSE_ORIGINS } from "./expense-management.types.js";
 
 import {
   SyncActionAlreadyClaimedError,
@@ -177,11 +177,12 @@ export class InMemoryExpenseManagementRepository implements ExpenseManagementRep
   async listFuelExpenses(input: ListFuelExpensesInput): Promise<ListResult<FuelExpenseRow>> {
     // O repositório em memória não guarda vínculo de OS com pátio.
     const categories: readonly string[] = input.fieldCategories ?? ["fuel"];
+    const dateDirection = input.fieldDateOrder === "asc" ? 1 : -1;
     const items: FuelExpenseRow[] = input.yardId ? [] : [...this.items.values()]
       .filter((item) => item.tenantId === input.tenantId && categories.includes(item.categoryKey)
         && (!input.fieldItemId || input.fieldItemId === item.id)
-        && (!input.fieldCategories || this.reports.get(item.reportId)?.origin === "field"))
-      .sort((left, right) => right.spentAt.getTime() - left.spentAt.getTime() || left.id.localeCompare(right.id))
+        && (!input.fieldCategories || FIELD_EXPENSE_ORIGINS.includes(this.reports.get(item.reportId)?.origin ?? "")))
+      .sort((left, right) => dateDirection * (left.spentAt.getTime() - right.spentAt.getTime()) || left.id.localeCompare(right.id))
       .map(({ id, reportId, spentAt, amount, currency, categoryKey }) => ({
         id, reportId, spentAt, amount, currency, yardId: null,
         category: categoryKey === "maintenance" ? "maintenance" : "fuel",

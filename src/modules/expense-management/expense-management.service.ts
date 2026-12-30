@@ -125,6 +125,7 @@ export class ExpenseManagementService {
     return this.repository.listFuelExpenses({
       fieldCategories,
       fieldItemId: fieldView ? parseOptionalUuid(query.item_id, "item_id") : undefined,
+      fieldDateOrder: fieldView && query.order === "asc" ? "asc" : undefined,
       tenantId: actor.tenantId,
       userId: actor.userId,
       yardId: parseOptionalUuid(query.yard_id, "yard_id")?.toLowerCase(),

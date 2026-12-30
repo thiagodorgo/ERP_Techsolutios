@@ -173,6 +173,7 @@ export type ListResult<T> = {
 };
 
 export type FieldExpenseCategory = "fuel" | "maintenance";
+export const FIELD_EXPENSE_ORIGINS: readonly string[] = ["field", "mobile"];
 
 export type ListFuelExpensesInput = {
   readonly tenantId: string;
@@ -180,6 +181,7 @@ export type ListFuelExpensesInput = {
   readonly yardId?: string;
   readonly fieldCategories?: readonly FieldExpenseCategory[];
   readonly fieldItemId?: string;
+  readonly fieldDateOrder?: "asc" | "desc";
   readonly limit: number;
   readonly offset: number;
 };

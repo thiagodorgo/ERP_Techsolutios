@@ -151,7 +151,7 @@ test("Manutenção permanece no relatório sem viatura e a descrição participa
 test("Gastos de campo separam manutenção e abastecimento e fecham o alcance sem OS", async () => {
   const service = createMemoryExpenseManagementService();
   const field = await service.createReport(actor, {
-    periodStart: "2026-12-01", periodEnd: "2026-12-31", origin: "field", cost_center: "Operação",
+    periodStart: "2026-12-01", periodEnd: "2026-12-31", origin: "mobile", cost_center: "Operação",
   });
   const office = await service.createReport(actor, {
     periodStart: "2026-12-01", periodEnd: "2026-12-31", origin: "travel", cost_center: "Operação",

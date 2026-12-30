@@ -165,7 +165,19 @@ if (!connectionString) {
       const other = await h.sync(t.tech, [h.itemAction(randomUUID(), standalone, { ...fuel, odometerKm: "2100" })]);
       assert.equal(other[0]?.status, "processed");
 
+      const maintenance = { categoryKey: "maintenance", amount: 234, maintenanceDescription: "Troca de pneu", odometerKm: "2000" };
+      const [linkedMaintenance, standaloneMaintenance] = await h.sync(t.tech, [
+        h.itemAction(randomUUID(), linkedReport, maintenance),
+        h.itemAction(randomUUID(), standalone, maintenance),
+      ]);
+      assert.equal(linkedMaintenance?.status, "processed");
+      assert.equal(standaloneMaintenance?.status, "processed");
+
       const finance = { ...t.tech2, permissions: ["expense_report:read"] };
+      const field = await h.service.listFuelExpenses(finance, { view: "field" });
+      assert.deepEqual(new Set(field.items.map(({ id }) => id)), new Set([linked[0]?.resultRef, linkedMaintenance?.resultRef]));
+      assert.equal(field.total, 2);
+      assert.equal((await h.service.listFuelExpenses(finance, { view: "field", category: "maintenance" })).items[0]?.amount, 234);
       const expected = [{ id: linked[0]?.resultRef, reportId: linkedReport, yardId: yard.id, amount: 125 }];
       for (const query of [{}, { yard_id: yard.id }]) {
         const result: ListResult<FuelExpenseRow> = await h.service.listFuelExpenses(finance, query);
