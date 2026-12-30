@@ -132,8 +132,10 @@ class _ExpenseItemReceiptsScreenState
         fieldId: receipt.localId,
       );
       final edicao = await rascunho.load();
-      if (!_reviewStillAllowed(repository, reportId, itemId, receipt.localId))
+      if (!mounted ||
+          !_reviewStillAllowed(repository, reportId, itemId, receipt.localId)) {
         return;
+      }
       final fields = receipt.ocrExtractedFields ?? const <String, Object?>{};
       final reviewed = receipt.userReviewedFields ?? const <String, Object?>{};
       CampoLido? field(String key) {
