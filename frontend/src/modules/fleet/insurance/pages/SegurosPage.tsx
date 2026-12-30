@@ -1,5 +1,4 @@
 import { Archive, ArchiveRestore, Ban, CalendarClock, CheckCircle2, FileWarning, Pencil, Plus, RotateCcw, ShieldAlert, ShieldCheck } from "lucide-react";
-import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
@@ -9,7 +8,7 @@ import type { DenseColumn } from "../../../../components/dense-list";
 import { useDenseListPalette } from "../../../../components/dense-list/useDenseListPalette";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
-import { Alert, Button, Card, Chip, Select, Skeleton } from "../../../../components/ui";
+import { Button, Card, Chip, Select, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -65,8 +64,6 @@ const NO_INSURER = "sem-seguradora";
 const INCOMPLETE_LABEL = "Apólices incompletas";
 
 // Barra de vigência (progressbar acessível). Track + preenchimento tingido pela proximidade do fim.
-
-const vigenciaFillStyle: CSSProperties = { display: "block", height: "100%", borderRadius: "var(--radius-4)" };
 
 const VIGENCIA_BAR_COLOR: Record<"default" | "warning" | "danger", string> = {
   default: "var(--color-status-success)",
@@ -460,9 +457,7 @@ export function SegurosPage() {
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
       {actionError ? (
-        <Alert title="Ação não concluída" tone="danger">
-          {actionError}
-        </Alert>
+        <StatePanel embedded tone="error" title="Ação não concluída" detail={actionError} />
       ) : null}
 
       <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
@@ -774,7 +769,7 @@ function VigenciaCell({ policy, now }: { readonly policy: InsurancePolicy; reado
   const barColor = VIGENCIA_BAR_COLOR[info.tone];
   return (
     <div className="pat-insurance-vigencia-wrap">
-      <span style={{ fontVariantNumeric: "tabular-nums" }}>
+      <span className="pat-insurance-style-d10550e0">
         {info.start} – {info.end}
       </span>
       <div
@@ -785,7 +780,7 @@ function VigenciaCell({ policy, now }: { readonly policy: InsurancePolicy; reado
         aria-label={info.label}
         className="pat-insurance-vigencia-track"
       >
-        <span style={{ ...vigenciaFillStyle, width: `${info.percent}%`, background: barColor }} />
+        <span className="pat-insurance-vigencia-fill" style={{ width: `${info.percent}%`, background: barColor }} />
       </div>
       {info.tone === "default" ? (
         <span className="pat-maintenance-muted">{info.label}</span>

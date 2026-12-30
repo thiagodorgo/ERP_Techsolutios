@@ -1,6 +1,7 @@
-import type { CSSProperties, FormEvent } from "react";
+import type { FormEvent } from "react";
 import { useState } from "react";
 
+import { StatePanel } from "../../../../components/patterns";
 import { Alert, Button, Chip, Input, Modal, Select } from "../../../../components/ui";
 import { PayableToggle, launchPayable } from "../../../finance/payable-source";
 import type { Vehicle } from "../../../registry/vehicles/vehicles.types";
@@ -30,7 +31,6 @@ const FIELD_ID: Record<string, string> = {
   cobertura: "insurance-field-cobertura",
 };
 
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
 // Pregado no pé da janela: com a tela baixa o corpo rola, o botão fica à vista.
 
 // ISO/date -> valor de <input type="date"> (YYYY-MM-DD).
@@ -155,13 +155,11 @@ export function InsurancePolicyFormModal({
     <Modal title={isEdit ? "Editar apólice" : "Nova apólice"} size="lg" open onClose={onClose}>
       <form onSubmit={handleSubmit} noValidate>
         {serverError ? (
-          <Alert title="Não foi possível salvar" tone="danger">
-            {serverError}
-          </Alert>
+          <StatePanel embedded tone="error" title="Não foi possível salvar" detail={serverError} />
         ) : null}
 
         {isEdit && policy ? (
-          <div style={{ ...fullWidth, marginBottom: "var(--space-12)" }}>
+          <div className="pat-insurance-style-03af0656">
             <span className="pat-maintenance-muted">Situação atual</span>
             <div className="pat-maintenance-read-only-row">
               <Chip tone={getPolicyStatusTone(policy.status)}>{getPolicyStatusLabel(policy.status)}</Chip>
@@ -254,13 +252,12 @@ export function InsurancePolicyFormModal({
             helper="Data de término da cobertura (posterior ao início)."
           />
 
-          <div style={fullWidth}>
+          <div className="pat-insurance-style-ce2a0497">
             <label className="ui-field">
               <span>Cobertura *</span>
               <textarea
                 id={FIELD_ID.cobertura}
-                className="ui-input"
-                style={{ minHeight: 64, padding: "var(--space-10)", resize: "vertical" }}
+                className="ui-input pat-insurance-style-59579b03"
                 rows={2}
                 value={cobertura}
                 maxLength={2000}
