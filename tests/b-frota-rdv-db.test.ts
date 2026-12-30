@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 
 import { toExpenseReportDto } from "../src/modules/expense-management/expense-management.dto.js";
+import { ExpenseReceiptService } from "../src/modules/expense-management/expense-receipt.service.js";
 import type { ExpenseReport, FuelExpenseRow, ListResult } from "../src/modules/expense-management/expense-management.types.js";
 
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
@@ -177,7 +178,22 @@ if (!connectionString) {
       const field = await h.service.listFuelExpenses(finance, { view: "field" });
       assert.deepEqual(new Set(field.items.map(({ id }) => id)), new Set([linked[0]?.resultRef, linkedMaintenance?.resultRef]));
       assert.equal(field.total, 2);
+      const author = await h.admin.user.findUniqueOrThrow({ where: { id: t.tech.userId }, select: { name: true } });
+      assert.deepEqual(field.items.map(({ employeeName }) => employeeName), [author.name, author.name]);
       assert.equal((await h.service.listFuelExpenses(finance, { view: "field", category: "maintenance" })).items[0]?.amount, 234);
+      const receiptService = new ExpenseReceiptService(h.repository);
+      const linkedItemId = linkedMaintenance!.resultRef!;
+      const standaloneItemId = standaloneMaintenance!.resultRef!;
+      for (const itemId of [linkedItemId, standaloneItemId]) {
+        await h.repository.createExpenseReceipt({
+          tenantId: t.tenantId, itemId, actorUserId: t.tech.userId, mimeType: "image/jpeg",
+          localHash: "a".repeat(64), uploadStatus: "uploaded", fileKey: `local:exemplo/${itemId}.jpg`,
+        });
+      }
+      const document = await receiptService.getReceipt(finance, { reportId: linkedReport, itemId: linkedItemId });
+      assert.match(document.downloadUrl, /\/receipt\/file$/);
+      await assert.rejects(() => receiptService.getReceipt(finance, { reportId: standalone, itemId: standaloneItemId }),
+        (error: unknown) => (error as { statusCode?: number }).statusCode === 404);
       const expected = [{ id: linked[0]?.resultRef, reportId: linkedReport, yardId: yard.id, amount: 125 }];
       for (const query of [{}, { yard_id: yard.id }]) {
         const result: ListResult<FuelExpenseRow> = await h.service.listFuelExpenses(finance, query);
