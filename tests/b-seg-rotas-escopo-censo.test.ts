@@ -17,9 +17,13 @@ import test, { after, before } from "node:test";
 
 const TETO_LEGADO = 577;
 
-// P-SEG-ROTAS-ANEXOS-SEM-ATOR (fechada): as 4 rotas de anexo recusam 401 authentication_required sem ator
-// (AttachmentController.resolveServiceWithActor), como toda rota PATIO/ORGANIZACAO. A lista fica vazia.
 const SEM_ATOR_FORA_401_403: ReadonlyArray<readonly [string, number, string]> = [];
+const ANEXOS_SEM_ATOR = [
+  ["DELETE /api/v1/attachments/:attachmentId", 401, "authentication_required"],
+  ["GET /api/v1/attachments", 401, "authentication_required"],
+  ["GET /api/v1/attachments/:attachmentId/download", 401, "authentication_required"],
+  ["POST /api/v1/attachments", 401, "authentication_required"],
+] as const;
 
 const PATIO_PLANILHA = "src/modules/price-tables/yard-price-sheet.service.ts#canAccessScopedResource";
 const PATIO_FISCAL = "src/modules/fiscal/fiscal.service.ts#canAccessScopedResource";
@@ -287,12 +291,14 @@ test("SEG-ROTAS C07 · rotas sem ator fora de 401/403: só as da lista fechada, 
     .map(([rota, r]) => linhaSemAtor([rota, r.status, String(r.reason)]))
     .sort();
   assert.deepEqual(medidas, SEM_ATOR_FORA_401_403.map(linhaSemAtor).sort(), "lista fechada nos dois sentidos");
-  for (const [rota] of SEM_ATOR_FORA_401_403) {
+  for (const [rota, status, reason] of [...SEM_ATOR_FORA_401_403, ...ANEXOS_SEM_ATOR]) {
     const espaco = rota.indexOf(" ");
     const metodo = rota.slice(0, espaco);
     const url = amb.base + walk.preencherParametros(rota.slice(espaco + 1), () => "0b9f6a2e-1c3d-4e5f-8a7b-9c0d1e2f3a4b");
     const resposta = await fetch(url, { method: metodo, headers: { "content-type": "application/json" }, body: metodo === "GET" ? undefined : "{}" });
-    const corpo = (await resposta.json().catch(() => ({}))) as Record<string, unknown>;
-    assert.equal(Object.hasOwn(corpo, "data"), false, `${rota}: corpo sem dado`);
+    assert.equal(resposta.status, status, `${rota}: status sem ator`);
+    const corpo = (await resposta.json()) as { error?: { reason?: string }; data?: unknown };
+    assert.deepEqual(Object.keys(corpo), ["error"], `${rota}: corpo contém somente o erro`);
+    assert.equal(corpo.error?.reason, reason, `${rota}: motivo sem ator`);
   }
 });
