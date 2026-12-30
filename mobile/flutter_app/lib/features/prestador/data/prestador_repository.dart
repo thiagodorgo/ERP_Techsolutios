@@ -222,6 +222,81 @@ class PrestadorRepository extends ChangeNotifier {
     }
   }
 
+  bool get canCorrectMaterialQuantity =>
+      _session.permissions.contains('stock_movements:create');
+
+  Future<void> correctMaterialQuantity({
+    required String workOrderLocalId,
+    required String materialLocalId,
+    required int quantity,
+    required String reason,
+  }) async {
+    if (!canCorrectMaterialQuantity) throw StateError('Acesso não permitido.');
+    if (quantity <= 0 || reason.trim().isEmpty || reason.trim().length > 500) {
+      throw ArgumentError('Informe a quantidade e o motivo da correção.');
+    }
+    final leave = await _enterMaterialLock();
+    try {
+      final tenantId = _session.activeTenant.tenantId;
+      final materials = await _localStore.loadMaterials(workOrderLocalId);
+      final material = materials
+          .where(
+            (row) => row.localId == materialLocalId && row.tenantId == tenantId,
+          )
+          .firstOrNull;
+      if (material == null) throw StateError('Material indisponível.');
+      if (quantity == material.quantity) return;
+      final actions = await _syncQueue.actionsForTenant(tenantId);
+      final related = actions
+          .where(
+            (action) =>
+                action.payload['material_local_id'] == materialLocalId &&
+                action.lastErrorCode != syncDiscardedErrorCode,
+          )
+          .toList();
+      final additions = related
+          .where(
+            (action) => action.type == InventorySyncActionTypes.materialAdd,
+          )
+          .toList();
+      if (additions.isEmpty ||
+          additions.any((action) => action.userId != _session.user.userId) ||
+          related.any(
+            (action) =>
+                action.type ==
+                    InventorySyncActionTypes.materialCorrectQuantity &&
+                action.status != SyncStatus.synced,
+          )) {
+        throw StateError(
+          'Confira os envios pendentes deste material antes de corrigir.',
+        );
+      }
+      final action = _actionFactory.create(
+        tenantId: tenantId,
+        userId: _session.user.userId,
+        type: InventorySyncActionTypes.materialCorrectQuantity,
+        payload: {
+          'work_order_local_id': workOrderLocalId,
+          'material_local_id': materialLocalId,
+          'source_client_action_ids': additions
+              .map((source) => source.clientActionId)
+              .toList(),
+          'quantity': quantity,
+          'reason': reason.trim(),
+        },
+      );
+      await _materialUnit.commit(
+        materials: [
+          material.copyWith(quantity: quantity, syncStatus: SyncStatus.pending),
+        ],
+        actions: [action],
+      );
+      notifyListeners();
+    } finally {
+      leave();
+    }
+  }
+
   /// C2 item 9(c): remover a peça desfaz o que a fila tem dela. A adição já baixada (`synced`
   /// com `result_ref`) ganha um `work_order_material.remove`; a que ainda não terminou é
   /// descartada (marca do 1º PR, nunca mais enviada) e, se pode ter baixado (N3), também ganha o
@@ -316,7 +391,9 @@ class PrestadorRepository extends ChangeNotifier {
       );
       final additions = actions
           .where(
-            (action) => action.type == InventorySyncActionTypes.materialAdd,
+            (action) =>
+                action.type == InventorySyncActionTypes.materialAdd ||
+                action.type == InventorySyncActionTypes.materialCorrectQuantity,
           )
           .where((action) => action.payload['material_local_id'] == localId)
           .toList(growable: false);

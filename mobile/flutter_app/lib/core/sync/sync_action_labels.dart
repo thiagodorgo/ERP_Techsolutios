@@ -38,6 +38,7 @@ const _actionLabels = <String, String>{
   'inventory_entry.create': 'Entrada de estoque',
   'inventory_exit.create': 'Saída de estoque',
   'work_order_material.add': 'Material aplicado na OS',
+  'work_order_material.correct_quantity': 'Correção de quantidade de material',
   'work_order_material.remove': 'Peça retirada da OS',
   'evidence.work_order_photo': 'Foto da OS',
   'evidence.work_order_signature': 'Assinatura da OS',

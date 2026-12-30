@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
 
+import {
+  MATERIAL_QUANTITY_CORRECTION_SOURCE, correctionReplay, materialCorrectionError,
+  materialReversalQuantity, planMaterialQuantityCorrection,
+  type MaterialQuantityCorrectionInput, type MaterialQuantityCorrectionResult,
+  type MaterialCorrectionRecord, type MaterialCorrectionMetadata,
+} from "./material-quantity-correction.js";
+
 import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { withTenantRls } from "../../database/rls.js";
@@ -246,6 +253,42 @@ export class PrismaInventoryRepository implements InventoryRepository {
    * lives inside ONE `$transaction`. B-O6R-04a: o lock do item vem PRIMEIRO; o saldo da custódia, o custo médio
    * e a escrita decidem sob ele (I1, I4) — a saída concorrente espera o commit desta e relê o saldo novo.
    */
+  private async materialCorrectionRecords(tenantId: string, itemId: string, clientActionId?: string): Promise<MaterialCorrectionRecord[]> {
+    type Row = Parameters<typeof mapMovementRecord>[0] & { correction_metadata: MaterialCorrectionMetadata };
+    const rows = await this.client.$queryRaw<Row[]>`
+      SELECT * FROM stock_movements
+       WHERE tenant_id = ${tenantId}::uuid AND source_type = ${MATERIAL_QUANTITY_CORRECTION_SOURCE}
+         AND (item_id = ${itemId}::uuid OR source_id = ${clientActionId ?? null}::uuid)
+    `;
+    return rows.map((row) => ({ movement: mapMovementRecord(row), metadata: row.correction_metadata }));
+  }
+
+  async correctMaterialQuantity(input: MaterialQuantityCorrectionInput): Promise<MaterialQuantityCorrectionResult> {
+    const lock = await this.lockItemForUpdate(input.tenantId, input.itemId);
+    if (!lock) throw materialCorrectionError("material_source_mismatch");
+    const records = await this.materialCorrectionRecords(input.tenantId, input.itemId, input.clientActionId);
+    const replay = correctionReplay(input, records);
+    if (replay) return replay;
+    const sourceRows = await this.client.stockMovement.findMany({ where: {
+      tenant_id: input.tenantId, item_id: input.itemId,
+      source_type: "work_order_material", source_id: { in: [...input.sourceClientActionIds] },
+    } });
+    const sources = sourceRows.map(mapMovementRecord);
+    if (await this.hasReversalOfLocked(lock, sources.map((source) => source.id))) throw materialCorrectionError("material_source_mismatch");
+    const plan = planMaterialQuantityCorrection(input, sources, records, new Set());
+    const balance = await this.saldoOfCustodyLocked(lock, plan.custody);
+    if (wouldOverdraw(balance, plan.signedQuantity)) throw insufficientBalanceError(balance);
+    const movement = await this.insertMovement({ tenantId: input.tenantId, itemId: input.itemId, type: "ajuste",
+      quantidadeSinalizada: plan.signedQuantity, workOrderId: input.workOrderId, reason: input.reason,
+      sourceType: MATERIAL_QUANTITY_CORRECTION_SOURCE, sourceId: input.clientActionId,
+      custody: plan.custody, createdBy: input.userId }, lock);
+    await this.client.$executeRaw`
+      UPDATE stock_movements SET correction_metadata = ${JSON.stringify(plan.metadata)}::jsonb
+       WHERE tenant_id = ${input.tenantId}::uuid AND id = ${movement.id}::uuid
+    `;
+    return { movement, alreadyApplied: false };
+  }
+
   async createMovement(input: CreateStockMovementInput): Promise<StockMovement | undefined> {
     const lock = await this.lockItemForUpdate(input.tenantId, input.itemId);
     if (!lock) return undefined;
@@ -364,7 +407,8 @@ export class PrismaInventoryRepository implements InventoryRepository {
     const movements: StockMovement[] = [];
 
     for (const leg of legs) {
-      const signed = roundToDecimalPrecision(-leg.quantidadeSinalizada);
+      const signed = materialReversalQuantity(leg, leg.sourceType === "work_order_material"
+        ? await this.materialCorrectionRecords(input.tenantId, leg.itemId) : []);
       const custody: StockCustody = {
         custodyType: leg.custodyType,
         custodyOperatorProfileId: leg.custodyOperatorProfileId,
@@ -541,7 +585,8 @@ export class PrismaInventoryRepository implements InventoryRepository {
         tenantId: input.tenantId,
         itemId: exit.itemId,
         type: exit.type,
-        quantidadeSinalizada: roundToDecimalPrecision(-exit.quantidadeSinalizada),
+        quantidadeSinalizada: materialReversalQuantity(exit, exit.sourceType === "work_order_material"
+          ? await this.materialCorrectionRecords(input.tenantId, exit.itemId) : []),
         vehicleId: exit.vehicleId,
         reason: input.reason ?? exit.reason,
         custody: custodyOfMovement(exit),
@@ -928,6 +973,16 @@ export class RlsPrismaInventoryRepository implements InventoryRepository {
   }
 
   /** R7.1 — `withTenantRls` opens the `$transaction`; lock + check + insert + avg update commit or roll back together. */
+  async correctMaterialQuantity(input: MaterialQuantityCorrectionInput): Promise<MaterialQuantityCorrectionResult> {
+    try {
+      return await this.tx(input.tenantId, (repo) => repo.correctMaterialQuantity(input));
+    } catch (error) {
+      if (!isUniqueViolationOf(error, STOCK_MOVEMENT_UNIQUE_INDEXES.sourceActive)) throw error;
+      // O concorrente confirmou a mesma chave; uma transação nova lê o recibo ou recusa conteúdo divergente.
+      return this.tx(input.tenantId, (repo) => repo.correctMaterialQuantity(input));
+    }
+  }
+
   createMovement(input: CreateStockMovementInput): Promise<StockMovement | undefined> {
     return this.tx(input.tenantId, (repo) => repo.createMovement(input));
   }

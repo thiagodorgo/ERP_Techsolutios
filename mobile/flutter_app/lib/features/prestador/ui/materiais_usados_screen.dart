@@ -93,6 +93,48 @@ class _MateriaisUsadosScreenState extends ConsumerState<MateriaisUsadosScreen> {
     await _reloadMaterials();
   }
 
+  Future<void> _corrigirQuantidade(MaterialUsado material) async {
+    final repo = _repo;
+    if (repo == null || !repo.canCorrectMaterialQuantity) return;
+    final target = _materiais
+        .where((row) => row.sku == material.codigo)
+        .firstOrNull;
+    if (target == null) return;
+    try {
+      final values = await showDialog<(int, String)>(
+        context: context,
+        builder: (_) => _QuantityCorrectionDialog(material: target),
+      );
+      if (values == null || !mounted || !identical(repo, _repo)) return;
+      await repo.correctMaterialQuantity(
+        workOrderLocalId: widget.workOrderId,
+        materialLocalId: target.localId,
+        quantity: values.$1,
+        reason: values.$2,
+      );
+      await _reloadMaterials();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Correção guardada para envio. O saldo será conferido no servidor.',
+            ),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Não foi possível guardar a correção. Confira os envios e tente novamente.',
+            ),
+          ),
+        );
+      }
+    }
+  }
+
   void _voltar() {
     if (context.canPop()) {
       context.pop();
@@ -150,8 +192,7 @@ class _MateriaisUsadosScreenState extends ConsumerState<MateriaisUsadosScreen> {
       viatura: viatura,
       materiais: _materiais.map(materialUsadoOf).toList(),
       situacao: materiaisSituacao(_materiais, offline: offline),
-      // Sem escrita de "editar quantidade" nem de leitura de código no
-      // repositório: os botões correspondentes simplesmente não nascem.
+      onEditar: repo.canCorrectMaterialQuantity ? _corrigirQuantidade : null,
       onRemover: (m) => _confirmarRemocao(m, viatura),
       onAdicionar: _openStock,
       maisAcoes: CampoBotaoPrincipal(
@@ -165,4 +206,72 @@ class _MateriaisUsadosScreenState extends ConsumerState<MateriaisUsadosScreen> {
       onAtualizar: _tentarDeNovo,
     );
   }
+}
+
+class _QuantityCorrectionDialog extends StatefulWidget {
+  const _QuantityCorrectionDialog({required this.material});
+  final WorkOrderMaterial material;
+  @override
+  State<_QuantityCorrectionDialog> createState() =>
+      _QuantityCorrectionDialogState();
+}
+
+class _QuantityCorrectionDialogState extends State<_QuantityCorrectionDialog> {
+  late final _quantity = TextEditingController(
+    text: widget.material.quantity.toString(),
+  );
+  final _reason = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _quantity.dispose();
+    _reason.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Corrigir quantidade'),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(widget.material.name),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _quantity,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'Quantidade correta'),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _reason,
+            maxLength: 500,
+            decoration: InputDecoration(
+              labelText: 'Motivo da correção',
+              errorText: _error,
+            ),
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: const Text('Cancelar'),
+      ),
+      FilledButton(
+        onPressed: () {
+          final value = int.tryParse(_quantity.text.trim());
+          if (value == null || value <= 0 || _reason.text.trim().isEmpty) {
+            setState(() => _error = 'Informe a quantidade e o motivo.');
+            return;
+          }
+          Navigator.of(context).pop((value, _reason.text.trim()));
+        },
+        child: const Text('Guardar correção'),
+      ),
+    ],
+  );
 }

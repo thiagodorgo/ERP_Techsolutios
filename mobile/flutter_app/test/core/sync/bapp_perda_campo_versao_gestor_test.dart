@@ -119,6 +119,7 @@ void main() {
         ChecklistSyncActionTypes.divergenceCreate,
         ChecklistSyncActionTypes.acknowledgementCreate,
         ChecklistSyncActionTypes.attachmentAttach,
+        InventorySyncActionTypes.materialCorrectQuantity,
         EntryChargeSyncActionTypes.compositionCreate,
         EvidenceSyncActionTypes.workOrderPhoto,
         EvidenceSyncActionTypes.workOrderSignature,
