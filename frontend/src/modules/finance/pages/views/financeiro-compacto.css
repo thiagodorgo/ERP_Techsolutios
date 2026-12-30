@@ -22,6 +22,17 @@
     --financeiro-espaco-cartao: var(--space-8);
   }
 
+  :is(.financeiro-painel-a, .financeiro-b, .financeiro-c) .pat-page-header__lead,
+  :is(.financeiro-painel-a, .financeiro-b, .financeiro-c) .pat-page-header__actions {
+    min-width: 0;
+    flex-shrink: 1;
+  }
+
+  .financeiro-painel-a .pat-pager,
+  .financeiro-painel-a .pat-pager__nav {
+    flex-wrap: wrap;
+  }
+
   .financeiro-resumo {
     grid-template-columns: minmax(0, 1fr);
   }

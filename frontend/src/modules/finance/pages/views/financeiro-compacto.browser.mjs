@@ -59,7 +59,18 @@ export async function verifyFinance(page, origin) {
   const monthButtons = page.getByRole("group", { name: "Meses do fluxo de caixa" }).getByRole("button");
   assert.equal(await monthButtons.count(), 6);
   assert.ok(chart && aside && aside.y > chart.y + chart.height, `Em 390 px, os painéis estão lado a lado: ${JSON.stringify({ chart, aside })}`);
-  assert.equal(await page.locator(".ps-conteudo__rolagem").evaluate((element) => element.scrollWidth > element.clientWidth), false);
+  const overflow = await page.locator(".ps-conteudo__rolagem").evaluate((element) => {
+    const boundary = element.getBoundingClientRect();
+    return {
+      client: element.clientWidth,
+      scroll: element.scrollWidth,
+      outside: [...element.querySelectorAll("*")]
+        .filter((child) => child.getBoundingClientRect().right > boundary.right + 1)
+        .slice(0, 12)
+        .map((child) => child.getAttribute("class") ?? child.tagName),
+    };
+  });
+  assert.equal(overflow.scroll, overflow.client, JSON.stringify(overflow));
   assert.equal(await page.getByText(/Resumo do servidor/).count(), 0);
   const row = page.getByRole("row", { name: /Oficina Horizonte/ });
   await row.waitFor({ timeout: 7000 });
