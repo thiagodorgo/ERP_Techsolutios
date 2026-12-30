@@ -335,7 +335,7 @@ Color _toneColor(ColorScheme cs, PsCores p, DispatchTone t) => switch (t) {
   DispatchTone.neutral => cs.onSurfaceVariant,
   DispatchTone.info => cs.primary,
   DispatchTone.success => p.sucesso,
-  DispatchTone.danger => cs.error,
+  DispatchTone.danger => p.erro,
 };
 
 Color _toneBackground(ColorScheme cs, PsCores p, DispatchTone t) =>
@@ -829,8 +829,8 @@ class _Footer extends StatelessWidget {
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size.fromHeight(48),
                 shape: shape,
-                foregroundColor: cs.error,
-                side: BorderSide(color: cs.error),
+                foregroundColor: context.psCores.erro,
+                side: BorderSide(color: context.psCores.erro),
                 textStyle: bold,
               ),
               onPressed: busy ? null : onDecline,
@@ -1025,8 +1025,8 @@ class _FieldDispatchDeclineSheetState extends State<FieldDispatchDeclineSheet> {
                   style: FilledButton.styleFrom(
                     minimumSize: const Size.fromHeight(48),
                     shape: shape,
-                    backgroundColor: cs.error,
-                    foregroundColor: cs.onError,
+                    backgroundColor: context.psCores.erro,
+                    foregroundColor: context.psCores.sobreCheio,
                     textStyle: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                   onPressed: _submit,

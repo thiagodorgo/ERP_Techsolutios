@@ -5,6 +5,7 @@ import { useSearchParams } from "react-router-dom";
 import { usePaletteSource } from "../../../../components/command-palette/sources";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { ApiError } from "../../../../services/api/client";
+import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { cancelAuctionEvent, createAuctionEvent, getAuctionEvent, listAuctionEvents, listAuctionLots, updateAuctionEvent } from "../auction.service";
 import type { FunnelQuery } from "../useAuctionEvents";
@@ -64,6 +65,7 @@ export function LeiloesPage() {
 function LeiloesListPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { can } = usePermissions();
+  const { session } = useAuth();
 
   const tab = readTab(searchParams.get("aba"));
   const funnelStage = searchParams.get("etapa");
@@ -464,6 +466,7 @@ function LeiloesListPage() {
       onRetry: () => void envio.refresh(envio.status === "ready"),
     },
     access: { manage: canManage, sendLot: canSendLot },
+    portalAccess: can("authority_credentials:manage") && session?.user.backendRoles?.includes("tenant_admin") ? context : undefined,
     lotAccess: { context, canRecordResult, canWithdraw: canWithdrawLot, onChanged: onRetryLots },
     headerActions,
     filterCard,

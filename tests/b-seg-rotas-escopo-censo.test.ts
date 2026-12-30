@@ -254,6 +254,10 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     // Retorno do leilão e lote enviado por fora, no alcance do pátio do lote: tests/auction-return.test.ts.
     "GET /api/v1/auction-events/:eventId/lots/:lotId/sent-outside",
     "POST /api/v1/auction-events/:eventId/lots/:lotId/sent-outside",
+    // Correção do resultado decidida por outra pessoa: tests/leilao-correcao-resultado-rota.test.ts.
+    "GET /api/v1/auction-events/:eventId/result-differences",
+    "POST /api/v1/auction-events/:eventId/result-differences",
+    "POST /api/v1/auction-events/:eventId/result-differences/decide",
     "GET /api/v1/auction-events/:eventId/return",
     "POST /api/v1/auction-events/:eventId/return/entries",
     "POST /api/v1/auction-events/:eventId/return/entries/:entryId/confirm",

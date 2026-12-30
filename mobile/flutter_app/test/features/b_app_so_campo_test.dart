@@ -177,6 +177,7 @@ Future<_Run> _open(
   List<MobileChecklistAttachmentMetadata> attachments = const [],
   List<YardEntryPhotoDraft> entryPhotos = const [],
   List<RepairPhotoDraft> repairPhotos = const [],
+  String runAuthor = gateUser,
 }) async {
   final world = GateWorld(accepted: true);
   world.signIn();
@@ -193,7 +194,7 @@ Future<_Run> _open(
   }
   final checklists = InMemoryChecklistLocalStore();
   if (attachments.isNotEmpty) {
-    await checklists.saveRun(_checklistRun());
+    await checklists.saveRun(_checklistRun(runAuthor));
     for (final item in attachments) {
       await checklists.saveAttachment(item);
     }
@@ -300,14 +301,14 @@ Future<_Run> _openSharedDevice(WidgetTester tester) {
   );
 }
 
-MobileChecklistRun _checklistRun() => MobileChecklistRun(
+MobileChecklistRun _checklistRun(String author) => MobileChecklistRun(
   localId: 'run-1',
   tenantId: gateTenant,
   checklistId: 'template-1',
   workOrderId: '11111111-2222-4333-8444-555555555555',
   schemaVersion: '1',
   status: MobileChecklistRunStatus.values.first,
-  executedByUserId: gateUser,
+  executedByUserId: author,
   startedAt: DateTime.utc(2026, 12, 25, 8),
   syncStatus: SyncStatus.synced,
   answers: const {},
@@ -322,6 +323,28 @@ const _attachment = MobileChecklistAttachmentMetadata(
   sizeBytes: 3,
   syncStatus: SyncStatus.synced,
   localBlobRef: 'blob-clatt-1',
+);
+
+MobileChecklistAttachmentMetadata _attachmentOf(String id) =>
+    MobileChecklistAttachmentMetadata(
+      localId: id,
+      runId: 'run-1',
+      fieldId: 'foto',
+      fileName: '$id.jpg',
+      mimeType: 'image/jpeg',
+      sizeBytes: 3,
+      syncStatus: SyncStatus.synced,
+      localBlobRef: 'blob-$id',
+    );
+
+SyncAction _attachReceipt(String attachmentId, String userId) => SyncAction(
+  clientActionId: 'anexo-$attachmentId',
+  tenantId: gateTenant,
+  userId: userId,
+  type: ChecklistSyncActionTypes.attachmentAttach,
+  payload: {'local_att_id': attachmentId},
+  status: SyncStatus.synced,
+  createdAt: DateTime.utc(2026, 12, 25, 8),
 );
 
 String _owner() => sessionKeyOf(gateAuthState().session!);
@@ -496,6 +519,49 @@ void main() {
     final run = await _openSharedDevice(tester);
     final pending = await run.container.read(unsentProvider(gateTenant).future);
     expect(pending.count, 1);
+  });
+
+  testWidgets('aparelho dividido: a foto da vistoria conta só para quem a '
+      'anexou, e a sem dono continua contando', (tester) async {
+    final run = await _open(
+      tester,
+      repo: _Repo(cached: _boot(allowed: false).withOwnerKey(_owner())),
+      queued: 0,
+      offline: true,
+      attachments: [
+        for (final id in ['minha', 'de-outra', 'sem-dono', 'sem-recibo'])
+          _attachmentOf(id),
+      ],
+      receipts: [
+        _attachReceipt('minha', gateUser),
+        _attachReceipt('de-outra', 'outra-pessoa'),
+        _attachReceipt('sem-dono', '  '),
+      ],
+    );
+    // Sem recibo vale quem fez a vistoria, que aqui é a pessoa da sessão.
+    expect((await run.container.read(webOnlyPendingProvider.future)).photos, 3);
+    expect(
+      (await run.container.read(unsentProvider(gateTenant).future)).count,
+      3,
+    );
+    expect(find.text('3 itens ainda a enviar'), findsOneWidget);
+  });
+
+  testWidgets('aparelho dividido: sem recibo, a foto da vistoria de outra '
+      'pessoa não conta para esta', (tester) async {
+    final run = await _open(
+      tester,
+      repo: _Repo(cached: _boot(allowed: false).withOwnerKey(_owner())),
+      queued: 0,
+      offline: true,
+      attachments: [_attachmentOf('antiga')],
+      runAuthor: 'outra-pessoa',
+    );
+    expect((await run.container.read(webOnlyPendingProvider.future)).photos, 0);
+    expect(
+      (await run.container.read(unsentProvider(gateTenant).future)).count,
+      0,
+    );
   });
 
   testWidgets('fotos da entrada do pátio entram em "a enviar": só as desta '

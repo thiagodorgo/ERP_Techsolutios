@@ -775,6 +775,9 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /auction-events/:eventId/publish",
     "POST /auction-events/:eventId/results",
     "POST /auction-events/:eventId/result-import",
+    "GET /auction-events/:eventId/result-differences",
+    "POST /auction-events/:eventId/result-differences",
+    "POST /auction-events/:eventId/result-differences/decide",
   ]),
   ...area({
     area: "leilao-ja-separado", class: "SEPARA", owner: null,
@@ -800,6 +803,14 @@ export const YARD_AREAS: readonly YardArea[] = [
     "POST /auction-events/:eventId/lot-dispatches",
     "POST /auction-events/:eventId/lot-dispatches/:dispatchId/send",
     "POST /auction-events/:eventId/lot-dispatches/:dispatchId/resend",
+  ]),
+  ...area({
+    area: "leilao-ja-separado", class: "SEPARA", owner: null,
+    reach: ["auction:send_lot", "impound:read"],
+    evidence: "tests/auction-return-db.test.ts",
+  }, [
+    "GET /auction-events/:eventId/lots/:lotId/sent-outside",
+    "POST /auction-events/:eventId/lots/:lotId/sent-outside",
   ]),
   ...area({
     area: "leilao-ja-separado", class: "SEPARA", owner: null,
@@ -1761,6 +1772,9 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /authority-units/:unitId",
     "PATCH /authority-units/:unitId",
     "GET /external-consultation-credentials",
+    "GET /letter-cadastros/auctioneers/:id/portal-access",
+    "POST /letter-cadastros/auctioneers/:id/portal-access",
+    "POST /letter-cadastros/auctioneers/:id/portal-access/revoke",
     "POST /external-consultation-credentials",
     "POST /external-consultation-credentials/:credentialId/revoke",
     "GET /authority-credentials",

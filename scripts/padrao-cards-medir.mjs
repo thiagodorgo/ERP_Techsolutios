@@ -19,6 +19,14 @@ const PLAT = { plataforma: true };
 
 // fatia, nome, rota; `lista: false` = tela sem lista com detalhe; `cartoes: false` = tela sem linha de cartões.
 export const ROTAS = [
+  ["2B", "tipos", "/cadastros/tipos-veiculo"],
+  ["1C", "tabelas", "/cadastros/tabelas-valores"],
+  ["1C", "tarifas", "/cadastros/tarifas"],
+  ["1C", "orcamentos", "/operations/quotes"],
+  ["M13", "contas-receber", "/relatorios/financeiro"],
+  ["M13", "contas-pagar", "/relatorios/financeiro?vista=pagar"],
+  ["M13", "contas-recebidas", "/relatorios/financeiro?vista=recebidas"],
+  ["M13", "contas-pagas", "/relatorios/financeiro?vista=pagas"],
   ["0B", "financeiras", "/cadastros/financeiras"],
   ["1A", "clientes", "/cadastros/clientes"],
   ["1A", "fornecedores", "/cadastros/fornecedores"],
@@ -101,7 +109,9 @@ function dubles(arquivo) {
 }
 
 /** Resposta da API dublada: (rota, caminho) -> corpo. */
-function montarApi() {
+export function montarApi() {
+  const valor = dubles("cltelacadvalor.smoke.test.tsx");
+  const money = dubles("b-leg-m13-01-financial-print.test.tsx");
   const a = dubles("padrao-ondas-onda1a.smoke.test.tsx");
   const ab = dubles("padrao-ondas-onda1ab.smoke.test.tsx");
   const b = dubles("padrao-ondas-onda1b.smoke.test.tsx");
@@ -150,9 +160,16 @@ function montarApi() {
     joinedCount: 0, requestedAt: AT, receivedAt: AT, updatedAt: AT, authorityName: "Órgão Sintético", yardId: "y1", yardName: "Pátio Norte", workOrderId: `os-${n}`,
   }));
 
-  return (nome, caminho) => {
+  return (nome, caminho, query = new URLSearchParams()) => {
     const [, recurso, id] = caminho.split("/");
     switch (recurso) {
+      case "vehicle-types": return lista(cad.vehicleTypes);
+      case "price-tables": return lista(valor.TABLES);
+      case "tariffs": return lista(valor.TARIFFS);
+      case "service-quotes": return lista(valor.QUOTES);
+      case "reports":
+        if (caminho.endsWith("/scopes")) return data({ branches: [], yards: [], uops: [], authorities: [] });
+        return data({ ...money.report, limit: Number(query.get("limit") ?? 50), offset: Number(query.get("offset") ?? 0) });
       case "financial-institutions": return lista(cad.financeiras);
       case "impound-processes": return { data: pf.PROCESSES, pagination: lista(pf.PROCESSES).pagination };
       case "jurisdiction-profiles": return { data: pf.PROFILES, pagination: lista(pf.PROFILES).pagination };
@@ -166,7 +183,33 @@ function montarApi() {
         if (caminho === "/parties/merges") return data([{ event: { id: "ev-1", reason: "Conferido com a pessoa", movedRoles: 1, createdAt: AT }, target: um1, merged: um2 }]);
         return data({});
       }
-      case "customers": return data(id ? um(a.CUSTOMERS, id) : lista(a.CUSTOMERS));
+      case "customers": {
+        if (id) return data(um(a.CUSTOMERS, id));
+        const term = query.get("search")?.trim().toLocaleLowerCase("pt-BR") ?? "";
+        const rows = a.CUSTOMERS.filter((item) => (!query.has("id") || item.id === query.get("id"))
+          && (!query.has("is_active") || item.isActive === (query.get("is_active") === "true"))
+          && (!query.has("without_document") || !item.document)
+          && (!query.has("without_phone") || !item.phone)
+          && (!query.has("city") || item.city === query.get("city"))
+          && (!query.has("state") || item.state === query.get("state"))
+          && (!term || [item.name, item.document].some((value) => value?.toLocaleLowerCase("pt-BR").includes(term))));
+        const locations = new Map();
+        for (const item of rows) {
+          const key = JSON.stringify([item.city, item.state]);
+          const previous = locations.get(key);
+          locations.set(key, { city: item.city, state: item.state, count: (previous?.count ?? 0) + 1 });
+        }
+        const limit = Number(query.get("limit") ?? 100);
+        const offset = Number(query.get("offset") ?? 0);
+        const summary = query.has("summary") ? {
+          active: rows.filter((item) => item.isActive).length,
+          inactive: rows.filter((item) => !item.isActive).length,
+          noDocument: rows.filter((item) => !item.document).length,
+          noPhone: rows.filter((item) => !item.phone).length,
+          locations: [...locations.values()],
+        } : undefined;
+        return data({ items: rows.slice(offset, offset + limit), summary, pagination: { limit, offset, total: rows.length } });
+      }
       case "suppliers": return data(id ? um(a.SUPPLIERS, id) : lista(a.SUPPLIERS));
       case "tags": return { data: ab.TAGS, pagination: lista(ab.TAGS).pagination };
       case "geographic-codes": return { data: ab.CITIES, pagination: lista(ab.CITIES).pagination };
@@ -228,8 +271,28 @@ function montarApi() {
   };
 }
 
+/** Sessão sintética com o contrato atual do menu, só para medir a forma das telas. */
+export async function menuParaCaptura(plataforma = false) {
+  const { tsImport } = require("tsx/esm/api");
+  const { NAVIGATION_REGISTRY } = await tsImport(pathToFileURL(path.join(RAIZ, "src/modules/navigation/navigation.registry.ts")).href, import.meta.url);
+  const flatten = (items) => items.flatMap((item) => [item, ...flatten(item.children ?? [])]);
+  const items = flatten(NAVIGATION_REGISTRY).filter((item) => plataforma
+    ? item.platformOnly || item.group === "platform"
+    : !item.platformOnly && item.group !== "platform");
+  return {
+    data: items,
+    metadata: {
+      governedPaths: items.map((item) => item.path),
+      enabledModules: [...new Set(items.flatMap((item) => item.requiredModules ?? []))],
+      allowedScreenIds: items.map((item) => item.id),
+      screenRoutes: items.map((item) => ({ id: item.id, paths: [item.path] })),
+      allowedScreenPermissions: [...new Set(items.flatMap((item) => ["screen:" + item.id, ...(item.requiredScreenPermissions ?? [])]))],
+    },
+  };
+}
+
 /** Todas as chaves de permissão citadas no portal: a medição não testa acesso, só a forma. */
-function permissoes() {
+function permissoes(menus) {
   const chaves = new Set();
   const varrer = (pasta) => {
     for (const item of fs.readdirSync(pasta, { withFileTypes: true })) {
@@ -241,7 +304,7 @@ function permissoes() {
     }
   };
   varrer(path.join(RAIZ, "frontend/src"));
-  return [...chaves];
+  return [...new Set([...chaves, ...menus.flatMap((menu) => [...menu.metadata.allowedScreenPermissions, ...menu.data.flatMap((item) => item.requiredPermissions ?? [])])])];
 }
 
 function sessao(chaves, plataforma) {
@@ -319,13 +382,15 @@ async function main(filtros) {
   const escolhidas = ROTAS.filter(([fatia, nome]) => !filtros.length || filtros.includes(fatia) || filtros.includes(nome));
   if (!escolhidas.length) throw new Error(`nenhuma rota para ${filtros.join(" ")}`);
   const api = montarApi();
-  const chaves = permissoes();
+  const menus = [await menuParaCaptura(false), await menuParaCaptura(true)];
+  const chaves = permissoes(menus);
   const front = path.join(RAIZ, "frontend");
   const p = await porta();
   const base = `http://127.0.0.1:${p}`;
   const vite = spawn(process.execPath, [path.join(front, "node_modules/vite/bin/vite.js"), "--port", String(p), "--strictPort", "--host", "127.0.0.1"], {
     cwd: front, env: { ...process.env, VITE_USE_MOCKS: "false", VITE_API_BASE_URL: "/api/v1" }, stdio: "ignore",
   });
+  console.log("VITE_PID=" + vite.pid);
   let falhas = 0;
   let browser;
   try {
@@ -352,7 +417,7 @@ async function main(filtros) {
         const caminho = new URL(route.request().url()).pathname.replace(/^.*\/api\/v1/, "");
         let corpo;
         try {
-          corpo = api(nome, caminho);
+          corpo = caminho === "/navigation/menu" ? menus[plataforma ? 1 : 0] : api(nome, caminho, new URL(route.request().url()).searchParams);
         } catch (e) {
           erros.push(e.message);
           return route.fulfill({ status: 500, contentType: "application/json", body: "{}" });
@@ -408,7 +473,11 @@ async function main(filtros) {
           await page.waitForTimeout(250);
           for (const motivo of await page.evaluate(medirGeometria, janela[0] >= 1280)) falha(nomeJanela(janela), motivo);
           // CAPTURAS=<pasta> grava uma imagem por rota e janela, para conferência visual.
-          if (process.env.CAPTURAS) await page.screenshot({ path: path.join(process.env.CAPTURAS, `${fatia}-${nome}-${janela[0]}x${janela[1]}.png`) });
+          if (process.env.CAPTURAS) {
+            const target = path.join(process.env.CAPTURAS, `${fatia}-${nome}-${janela[0]}x${janela[1]}.png`);
+            console.log("CAPTURA=" + target);
+            await page.screenshot({ path: target });
+          }
         }
       } catch (e) {
         const texto = await page.locator("body").innerText().catch(() => "");

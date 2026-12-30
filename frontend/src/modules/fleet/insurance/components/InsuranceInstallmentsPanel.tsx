@@ -5,8 +5,7 @@
 // UMA VEZ SÓ. A soma das parcelas tem de ser IGUAL ao prêmio (em centavos): o botão de gravar só habilita
 // com a soma exata. Parcela paga não muda; retirar a agenda tira TODAS as não pagas (ou nenhuma).
 // §7: estados loading / acesso não permitido / dados desatualizados + feedback inline (Alert; DS sem toast).
-// Sem import de .css: estilo inline com as variáveis do design system (como o PayableToggle).
-import type { CSSProperties } from "react";
+// Disposição em app.css (.seguro-parcelas); cores e espaços são os do design system.
 import { useState } from "react";
 import { Banknote, CalendarClock, Undo2 } from "lucide-react";
 
@@ -26,27 +25,6 @@ import type {
 } from "../insurance-schedule.types";
 import { useInsuranceSchedule } from "../useInsuranceSchedule";
 import type { InsuranceApiContext } from "../insurance.types";
-
-const wrapStyle: CSSProperties = {
-  border: "1px solid var(--border-subtle)",
-  borderRadius: "var(--radius-8)",
-  background: "var(--surface-panel)",
-  padding: "var(--space-12)",
-  display: "flex",
-  flexDirection: "column",
-  gap: "var(--space-10)",
-};
-const titleRowStyle: CSSProperties = { display: "flex", alignItems: "center", gap: "var(--space-6)" };
-const titleStyle: CSSProperties = { fontSize: "var(--text-sm)", fontWeight: 700, margin: 0 };
-const hintStyle: CSSProperties = { fontSize: "var(--text-xs)", color: "var(--text-secondary)", margin: 0 };
-const detailStyle: CSSProperties = { fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const planGridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "var(--space-10)" };
-const actionsStyle: CSSProperties = { display: "flex", gap: "var(--space-8)", justifyContent: "flex-end", flexWrap: "wrap" };
-const listStyle: CSSProperties = { display: "flex", flexDirection: "column", gap: "var(--space-6)" };
-const rowStyle: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "var(--space-8)", flexWrap: "wrap" };
-const gridHeaderStyle: CSSProperties = { display: "grid", gridTemplateColumns: "64px 1fr 140px", gap: "var(--space-8)", fontSize: "var(--text-xs)", color: "var(--text-secondary)" };
-const gridRowStyle: CSSProperties = { display: "grid", gridTemplateColumns: "64px 1fr 140px", gap: "var(--space-8)", alignItems: "center" };
-const totalRowStyle: CSSProperties = { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "var(--space-8)", fontWeight: 700, fontSize: "var(--text-sm)" };
 
 const STATUS_LABEL: Record<string, string> = {
   open: "Em aberto",
@@ -202,10 +180,10 @@ export function InsuranceInstallmentsPanel({
   }
 
   return (
-    <section style={wrapStyle} aria-label="Parcelas a pagar do seguro">
-      <div style={titleRowStyle}>
-        <CalendarClock size={15} aria-hidden style={{ color: "var(--text-secondary)" }} />
-        <h4 style={titleStyle}>Parcelas a pagar</h4>
+    <section className="seguro-parcelas" aria-label="Parcelas a pagar do seguro">
+      <div className="seguro-parcelas__titulo">
+        <CalendarClock size={15} aria-hidden />
+        <h4>Parcelas a pagar</h4>
       </div>
 
       {feedback ? (
@@ -215,7 +193,7 @@ export function InsuranceInstallmentsPanel({
       ) : null}
 
       {schedule.forbidden ? (
-        <p style={detailStyle} role="status">
+        <p className="seguro-parcelas__texto" role="status">
           Acesso não permitido: você não tem permissão para ver as parcelas a pagar deste seguro.
         </p>
       ) : loading ? (
@@ -223,15 +201,15 @@ export function InsuranceInstallmentsPanel({
       ) : temAgenda ? (
         // AGENDA GRAVADA — estado derivado do backend (D-007). Prêmio total + cada parcela com vencimento,
         // valor e situação. Parcela paga aparece como "Pago" (não muda).
-        <div style={listStyle}>
-          <div style={totalRowStyle}>
-            <span style={detailStyle}>Prêmio total em contas a pagar</span>
+        <div className="seguro-parcelas__lista">
+          <div className="seguro-parcelas__linha seguro-parcelas__linha--total">
+            <span className="seguro-parcelas__texto">Prêmio total em contas a pagar</span>
             <span>{formatBRL(schedule.totalAmountCents / 100)}</span>
           </div>
           {schedule.installments.map((parcela) => (
-            <div key={parcela.titleId} style={rowStyle}>
-              <span style={detailStyle}>
-                <strong style={{ color: "var(--text-primary)" }}>{parcela.label ?? "Parcela"}</strong>
+            <div key={parcela.titleId} className="seguro-parcelas__linha">
+              <span className="seguro-parcelas__texto">
+                <strong>{parcela.label ?? "Parcela"}</strong>
                 {" · vence "}
                 {formatDueDate(parcela.dueDate)}
                 {" · "}
@@ -242,7 +220,7 @@ export function InsuranceInstallmentsPanel({
             </div>
           ))}
           {canRemove ? (
-            <div style={actionsStyle}>
+            <div className="seguro-parcelas__acoes">
               <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void handleRemove()} aria-label="Retirar parcelas não pagas">
                 <Undo2 size={14} aria-hidden /> Retirar não pagas
               </Button>
@@ -251,7 +229,7 @@ export function InsuranceInstallmentsPanel({
         </div>
       ) : formOpen ? (
         // SEM AGENDA + formulário aberto: 1ª data + quantidade → Sugerir → grade corrigível → Gravar.
-        <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-10)" }}>
+        <div className="seguro-parcelas__formulario">
           {error ? (
             <Alert title="Revise os campos" tone="danger">
               {error}
@@ -260,7 +238,7 @@ export function InsuranceInstallmentsPanel({
 
           {!grid ? (
             <>
-              <div style={planGridStyle}>
+              <div className="seguro-parcelas__plano">
                 <Input
                   label="1º vencimento *"
                   type="date"
@@ -276,12 +254,12 @@ export function InsuranceInstallmentsPanel({
                   onChange={(event) => setCount(event.target.value)}
                 />
               </div>
-              <p style={hintStyle}>
+              <p className="seguro-parcelas__dica">
                 Prêmio de {formatBRL(valor)}. Vamos sugerir as datas (dia 29/30/31 cai no último dia do mês
                 curto) e os valores, com o resíduo de centavos nas primeiras parcelas. Você confere e ajusta
                 antes de gravar.
               </p>
-              <div style={actionsStyle}>
+              <div className="seguro-parcelas__acoes">
                 <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={closeForm}>
                   Cancelar
                 </Button>
@@ -292,14 +270,14 @@ export function InsuranceInstallmentsPanel({
             </>
           ) : (
             <>
-              <div style={gridHeaderStyle}>
+              <div className="seguro-parcelas__grade seguro-parcelas__grade--cabeca">
                 <span>Parcela</span>
                 <span>Vencimento</span>
-                <span style={{ textAlign: "right" }}>Valor (R$)</span>
+                <span>Valor (R$)</span>
               </div>
               {grid.map((linha, index) => (
-                <div key={linha.label} style={gridRowStyle}>
-                  <span style={detailStyle}>{linha.label}</span>
+                <div key={linha.label} className="seguro-parcelas__grade">
+                  <span className="seguro-parcelas__texto">{linha.label}</span>
                   <Input
                     aria-label={`Vencimento da parcela ${linha.label}`}
                     type="date"
@@ -315,9 +293,9 @@ export function InsuranceInstallmentsPanel({
                   />
                 </div>
               ))}
-              <div style={totalRowStyle}>
-                <span style={detailStyle}>Soma das parcelas</span>
-                <span style={{ color: somaBate ? "var(--text-primary)" : "var(--danger, #b42318)" }}>
+              <div className="seguro-parcelas__linha seguro-parcelas__linha--total">
+                <span className="seguro-parcelas__texto">Soma das parcelas</span>
+                <span className={somaBate ? undefined : "seguro-parcelas__soma-diferente"}>
                   {formatBRL(somaGradeCentavos / 100)}
                 </span>
               </div>
@@ -327,7 +305,7 @@ export function InsuranceInstallmentsPanel({
                   para liberar a gravação.
                 </Alert>
               )}
-              <div style={actionsStyle}>
+              <div className="seguro-parcelas__acoes">
                 <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setGrid(null)}>
                   Refazer sugestão
                 </Button>
@@ -340,9 +318,9 @@ export function InsuranceInstallmentsPanel({
         </div>
       ) : (
         // SEM AGENDA — CTA para gerar as parcelas (gated financial_titles:create pelo pai).
-        <div style={rowStyle}>
-          <span style={detailStyle}>
-            <Banknote size={13} aria-hidden style={{ verticalAlign: "-2px" }} /> Esta apólice ainda não tem
+        <div className="seguro-parcelas__linha">
+          <span className="seguro-parcelas__texto">
+            <Banknote size={13} aria-hidden /> Esta apólice ainda não tem
             parcelas em contas a pagar.
           </span>
           {canCreate ? (

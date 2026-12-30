@@ -151,6 +151,7 @@ model Tenant {
   auction_lot_dispatch_outboxes AuctionLotDispatchOutbox[]
   auction_result_imports        AuctionResultImport[]
   auction_result_import_rows    AuctionResultImportRow[]
+  auction_result_differences    AuctionResultDifference[]
   impound_daily_suspensions     ImpoundDailySuspension[]
   settlements                   Settlement[]
   settlement_allocations        SettlementAllocation[]
@@ -164,6 +165,8 @@ model Tenant {
   authority_credentials                     AuthorityCredential[]
   authority_credential_access_links           AuthorityCredentialAccessLink[]
   external_consultation_credentials           ExternalConsultationCredential[]
+  auctioneer_portal_keys AuctioneerPortalKey[]
+  auctioneer_portal_accesses AuctioneerPortalAccess[]
   authority_mobile_sessions                 AuthorityMobileSession[]
   authority_removal_requests                AuthorityRemovalRequest[]
   release_authority_decisions               ReleaseAuthorityDecision[]
@@ -415,6 +418,7 @@ model OfficialAuctioneer {
   branch              Branch?  @relation(fields: [tenant_id, branch_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "official_auctioneers_branch_fk")
   edict_assignments   AuctionEdictOfficialAuctioneer[]
   lot_dispatches      AuctionLotDispatch[]
+  portal_keys         AuctioneerPortalKey[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, name], map: "official_auctioneers_tenant_name_idx")
@@ -6607,6 +6611,7 @@ model ImpoundProcess {
   releases               ImpoundRelease[]    // Ω5P PR-10a — liberações do veículo (I5)
   legacy_billed_period_checks LegacyBilledPeriodCheck[]
   auction_attempts       AuctionAttempt[]    // Ω5P PR-12 — contador append-only de rodadas de leilão desertas (I8)
+  auction_result_differences AuctionResultDifference[] // B-LEILAO V2 — diferença de resultado pendente/decidida por outra pessoa
   auction_edicts         AuctionEdict[]      // Ω5P PR-13a — designação de leilão por rodada (projeção mutável; a prova vive na cadeia)
   auction_lots           AuctionLot[]
   impound_daily_suspensions ImpoundDailySuspension[] // E11.2 — períodos sem diária (leilão/legado congelado)
@@ -7265,6 +7270,44 @@ model ExternalConsultationCredential {
 
   @@id([tenant_id, id])
   @@map("external_consultation_credentials")
+}
+
+// Chave do portal do leiloeiro: só o hash é guardado; o índice parcial de uma chave vigente por leiloeiro vive na migração.
+model AuctioneerPortalKey {
+  id            String    @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id     String    @db.Uuid
+  auctioneer_id String    @db.Uuid
+  secret_hash   String
+  expires_at    DateTime  @db.Timestamptz(6)
+  created_by    String    @db.Uuid
+  created_at    DateTime  @default(now()) @db.Timestamptz(6)
+  revoked_by    String?   @db.Uuid
+  revoked_at    DateTime? @db.Timestamptz(6)
+  revoke_reason String?
+  tenant        Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "auctioneer_portal_keys_tenant_fk")
+  auctioneer    OfficialAuctioneer @relation(fields: [tenant_id, auctioneer_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "auctioneer_portal_keys_auctioneer_fk")
+  accesses      AuctioneerPortalAccess[]
+
+  @@id([tenant_id, id])
+  @@map("auctioneer_portal_keys")
+}
+
+model AuctioneerPortalAccess {
+  id          String   @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id   String   @db.Uuid
+  key_id      String   @db.Uuid
+  dispatch_id String?  @db.Uuid
+  action      String // ENTER|DOWNLOAD|CONFIRM (CHECK na migração)
+  outcome     String // ALLOWED|DENIED (CHECK na migração)
+  ip_hash     String
+  occurred_at DateTime @default(now()) @db.Timestamptz(6)
+  tenant      Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction, map: "auctioneer_portal_accesses_tenant_fk")
+  key         AuctioneerPortalKey @relation(fields: [tenant_id, key_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "auctioneer_portal_accesses_key_fk")
+  dispatch    AuctionLotDispatch? @relation(fields: [tenant_id, dispatch_id], references: [tenant_id, id], onDelete: Restrict, onUpdate: NoAction, map: "auctioneer_portal_accesses_dispatch_fk")
+
+  @@id([tenant_id, id])
+  @@index([tenant_id, key_id, occurred_at(sort: Desc)], map: "auctioneer_portal_accesses_key_idx")
+  @@map("auctioneer_portal_accesses")
 }
 
 model AuthorityCredentialAccessLink {
@@ -8585,6 +8628,7 @@ model AuctionEvent {
   lots                        AuctionLot[]
   edicts                      AuctionEdict[]
   result_imports              AuctionResultImport[]
+  result_differences          AuctionResultDifference[]
   lot_dispatches              AuctionLotDispatch[]
   return_entries              AuctionReturnEntry[]
 
@@ -8672,6 +8716,7 @@ model AuctionResultImport {
   tenant         Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
   event          AuctionEvent @relation(fields: [tenant_id, event_id], references: [tenant_id, id], onDelete: Restrict)
   rows           AuctionResultImportRow[]
+  differences  AuctionResultDifference[]
 
   @@unique([tenant_id, id])
   @@unique([tenant_id, event_id, file_sha256], map: "auction_result_imports_file_idem_key")
@@ -8701,6 +8746,46 @@ model AuctionResultImportRow {
   @@unique([tenant_id, import_id, row_number], map: "auction_result_import_rows_row_key")
   @@index([tenant_id, import_id])
   @@map("auction_result_import_rows")
+}
+
+// B-LEILAO-ENVIO-E-RETORNO (V2) — a importação que traz resultado diferente do gravado cria a diferença PENDENTE;
+// outra pessoa confirma ou recusa o conjunto, com motivo. O valor antigo fica aqui e na cadeia (AUCTION_RESULT_CORRECTED).
+// winner_ref é o rótulo minimizado de sempre (nunca CPF/nome). RLS FORCE. Uma pendente por processo+rodada (índice parcial).
+model AuctionResultDifference {
+  id                        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenant_id                 String    @db.Uuid
+  event_id                  String    @db.Uuid
+  process_id                String    @db.Uuid
+  round_number              Int // rodada da venda gravada (>= 1)
+  import_id                 String?   @db.Uuid // importação que criou a diferença (null = reenvio de arquivo antigo/lista)
+  import_row_number         Int? // linha no arquivo (informativo)
+  saved_outcome             String // SOLD|DESERTED|NO_PAYMENT (o que está gravado na venda)
+  saved_sold_amount         Decimal?  @db.Decimal(12, 2)
+  saved_winner_ref          String?
+  saved_sale_note_reference String?
+  proposed_outcome          String // SOLD|DESERTED|NO_PAYMENT (o que o reenvio propõe)
+  proposed_sold_amount      Decimal?  @db.Decimal(12, 2)
+  proposed_winner_ref       String?
+  proposed_sale_note_reference String?
+  changed_fields            String[] // subconjunto de outcome|sold_amount|winner_ref|sale_note_reference
+  status                    String    @default("PENDING") // PENDING|CONFIRMED|REJECTED
+  proposed_by               String?   @db.Uuid // quem reenviou (não decide, salvo gestor do grupo com motivo)
+  proposed_at               DateTime  @default(now()) @db.Timestamptz(6)
+  decided_by                String?   @db.Uuid
+  decided_at                DateTime? @db.Timestamptz(6)
+  decision_reason           String? // motivo obrigatório ao decidir (CHECK na migração)
+  same_person_reason        String? // exceção E2.5: gestor do grupo decidiu a própria proposta, com motivo
+  created_at                DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at                DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  tenant                    Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
+  event                     AuctionEvent @relation(fields: [tenant_id, event_id], references: [tenant_id, id], onDelete: Restrict)
+  process                   ImpoundProcess @relation(fields: [tenant_id, process_id], references: [tenant_id, id], onDelete: Restrict)
+  import                    AuctionResultImport? @relation(fields: [tenant_id, import_id], references: [tenant_id, id], onDelete: Restrict)
+
+  @@unique([tenant_id, id])
+  @@index([tenant_id, event_id, status])
+  @@index([tenant_id, process_id])
+  @@map("auction_result_differences")
 }
 
 // B-LEG-M06-09 (F1) — envio do lote ao leiloeiro. RLS FORCE, tenant-first.
@@ -8733,6 +8818,7 @@ model AuctionLotDispatch {
   attempts        AuctionLotDispatchAttempt[]
   tokens          AuctionLotDispatchToken[]
   outboxes        AuctionLotDispatchOutbox[]
+  portal_accesses AuctioneerPortalAccess[]
 
   @@unique([tenant_id, id])
   @@index([tenant_id, event_id])

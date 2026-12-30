@@ -357,4 +357,5 @@ export async function createDefaultLetterCadastrosService() {
   })();
   return defaultService;
 }
+export const findMemoryAuctioneer = (tenantId: string, id: string) => memoryRepository.findAuctioneer(tenantId, id);
 export function resetLetterCadastrosRuntimeForTests(){memoryRepository.reset();defaultService=undefined;}

@@ -1,4 +1,4 @@
-import { ArrowLeft, CheckCheck, CircleDollarSign, Clock, Gavel, PackageX, Undo2, UserCheck, X } from "lucide-react";
+import { ArrowLeft, CheckCheck, CircleDollarSign, Clock, FilePenLine, Gavel, PackageX, Undo2, UserCheck, X } from "lucide-react";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
@@ -6,9 +6,10 @@ import { DenseListPagination, DenseTable, type DenseColumn } from "../../../../c
 import { KpiStatCard, PageHeader, StaleDataBanner, StatePanel } from "../../../../components/patterns";
 import { Alert, Chip } from "../../../../components/ui";
 import { formatMoney } from "../auction.adapter";
-import { isReturnFormRefusal, returnErrorMessage, type LaunchReturnInput, type ReturnItem, type ReturnPage, type ReturnSituation } from "../auction-return.adapter";
-import { confirmReturn, launchReturn, ReturnActionError, sendBackReturn } from "../auction-return.service";
+import { isReturnFormRefusal, returnErrorMessage, type LaunchReturnInput, type ResultCorrection, type ReturnItem, type ReturnPage, type ReturnSituation } from "../auction-return.adapter";
+import { confirmReturn, decideResultCorrection, launchReturn, requestResultCorrection, ReturnActionError, sendBackReturn } from "../auction-return.service";
 import { useAuctionReturn } from "../useAuctionReturn";
+import { CorrecoesPendentes, CorrigirResultadoModal, DecidirCorrecaoModal, useResultCorrections, type CorrectionDecision, type CorrectionsState } from "./RetornoLeilaoCorrecoes";
 import { ConferirValorModal, DevolverValorModal, LancarValorModal } from "./RetornoLeilaoModais";
 import { Field, formatDateBr, formatDateTimeBr, LeiloesSkeleton, statusTint } from "./views/leiloes.shared";
 
@@ -24,7 +25,7 @@ const SITUATIONS = {
 } as const;
 const ORDER = Object.keys(SITUATIONS) as ReturnSituation[];
 
-type Action = { readonly kind: "lancar" | "conferir" | "devolver"; readonly item: ReturnItem };
+type Action = { readonly kind: "lancar" | "conferir" | "devolver" | "corrigir"; readonly item: ReturnItem };
 type Notice = { readonly tone: "info" | "warning"; readonly title: string; readonly message: string };
 
 const amountOf = (item: ReturnItem): string | null => item.saleAmount ?? (item.entry?.status === "PENDING" ? item.entry.saleAmount : null);
@@ -35,6 +36,8 @@ export function RetornoLeilaoPage({ eventId }: { readonly eventId: string }) {
   const situation = ORDER.find((key) => key === searchParams.get("situacao")) ?? null;
   const page = Math.max(1, Number.parseInt(searchParams.get("pagina") ?? "1", 10) || 1);
   const { status, data, stale, updatedAt, context, refresh } = useAuctionReturn(eventId, situation, page);
+  const corrections = useResultCorrections(context, eventId, updatedAt);
+  const [deciding, setDeciding] = useState<{ readonly decision: CorrectionDecision; readonly item: ResultCorrection } | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [action, setAction] = useState<Action | null>(null);
   const [busy, setBusy] = useState(false);
@@ -61,6 +64,7 @@ export function RetornoLeilaoPage({ eventId }: { readonly eventId: string }) {
     try {
       await work();
       setAction(null);
+      setDeciding(null);
       setNotice(done);
       await refresh(true);
     } catch (failure) {
@@ -71,6 +75,7 @@ export function RetornoLeilaoPage({ eventId }: { readonly eventId: string }) {
         setError(message);
       } else {
         setAction(null);
+        setDeciding(null);
         setNotice({ tone: "warning", title: "Nada foi gravado", message });
         await refresh(true);
       }
@@ -113,8 +118,9 @@ export function RetornoLeilaoPage({ eventId }: { readonly eventId: string }) {
           })}
         </div>
       ) : null}
+      {data ? <CorrecoesPendentes state={corrections} onDecide={(decision, item) => { setNotice(null); setError(null); setDeciding({ decision, item }); }} /> : null}
       <div className="pat-table" data-retorno-leilao={status}>
-        <Corpo status={status} data={data} situation={situation} openId={openId} onOpen={setOpenId} onGo={go} onAction={start} onRetry={() => void refresh()} />
+        <Corpo status={status} data={data} corrections={corrections} situation={situation} openId={openId} onOpen={setOpenId} onGo={go} onAction={start} onRetry={() => void refresh()} />
       </div>
       {action?.kind === "lancar" ? (
         <LancarValorModal
@@ -130,6 +136,22 @@ export function RetornoLeilaoPage({ eventId }: { readonly eventId: string }) {
           onSubmit={(soleReason) => void run(() => confirmReturn(context, eventId, action.item.entry!.id, soleReason), { tone: "info", title: "Venda gravada", message: `Lote ${action.item.lotNumber ?? "sem número"} conferido.` })}
         />
       ) : null}
+      {action?.kind === "corrigir" ? (
+        <CorrigirResultadoModal
+          key={action.item.itemId}
+          item={action.item} busy={busy} error={error} onClose={() => { if (!busy) setAction(null); }}
+          onSubmit={(input) => void run(() => requestResultCorrection(context, eventId, input), { tone: "info", title: "Correção pedida", message: "Falta outra pessoa decidir. A venda continua como estava." })}
+        />
+      ) : null}
+      {deciding ? (
+        <DecidirCorrecaoModal
+          key={deciding.item.id}
+          item={deciding.item} decision={deciding.decision} busy={busy} error={error} onClose={() => { if (!busy) setDeciding(null); }}
+          onSubmit={(reason) => void run(() => decideResultCorrection(context, eventId, deciding.item.id, deciding.decision, reason), deciding.decision === "confirm"
+            ? { tone: "info", title: "Correção confirmada", message: "O resultado foi atualizado e o anterior ficou no histórico." }
+            : { tone: "info", title: "Correção recusada", message: "A venda continua como estava." })}
+        />
+      ) : null}
       {action?.kind === "devolver" ? (
         <DevolverValorModal
           key={action.item.itemId}
@@ -141,9 +163,10 @@ export function RetornoLeilaoPage({ eventId }: { readonly eventId: string }) {
   );
 }
 
-function Corpo({ status, data, situation, openId, onOpen, onGo, onAction, onRetry }: {
+function Corpo({ status, data, corrections, situation, openId, onOpen, onGo, onAction, onRetry }: {
   readonly status: string;
   readonly data: ReturnPage | null;
+  readonly corrections: CorrectionsState;
   readonly situation: ReturnSituation | null;
   readonly openId: string | null;
   readonly onOpen: (id: string | null) => void;
@@ -199,7 +222,7 @@ function Corpo({ status, data, situation, openId, onOpen, onGo, onAction, onRetr
         columns={columns} rows={data.items} keyForRow={(item) => item.itemId} sort={null} onSort={() => undefined}
         expandedKey={openId} onRowClick={(item) => onOpen(openId === item.itemId ? null : item.itemId)}
         cellTitle={(item, key) => titles[key]?.(item)}
-        renderDetail={(item) => <Detalhe item={item} data={data} onAction={onAction} />}
+        renderDetail={(item) => <Detalhe item={item} data={data} corrections={corrections} onAction={onAction} />}
       />
       <DenseListPagination
         page={data.page} pageSize={data.limit} pageSizeOptions={[data.limit]} total={data.total} totalPages={Math.max(1, Math.ceil(data.total / data.limit))}
@@ -209,7 +232,7 @@ function Corpo({ status, data, situation, openId, onOpen, onGo, onAction, onRetr
   );
 }
 
-function Detalhe({ item, data, onAction }: { readonly item: ReturnItem; readonly data: ReturnPage; readonly onAction: (kind: Action["kind"], item: ReturnItem) => void }) {
+function Detalhe({ item, data, corrections, onAction }: { readonly item: ReturnItem; readonly data: ReturnPage; readonly corrections: CorrectionsState; readonly onAction: (kind: Action["kind"], item: ReturnItem) => void }) {
   const { entry } = item;
   const pending = item.situation === "to_review" && entry?.status === "PENDING";
   const open = data.held && !data.event.cancelled;
@@ -218,6 +241,8 @@ function Detalhe({ item, data, onAction }: { readonly item: ReturnItem; readonly
   const canReview = pending && data.canReview && (!entry.isMine || alone) && open;
   const canWithdraw = pending && data.canLaunch && entry.isMine;
   const returned = entry?.status === "RETURNED";
+  const correcting = corrections.data.items.some((row) => row.processId === item.processId);
+  const canCorrect = item.situation === "sold" && item.saleAmount !== null && corrections.data.canCorrect && !correcting && open;
   return (
     <div className="pat-ab-detail-content">
       <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
@@ -238,7 +263,9 @@ function Detalhe({ item, data, onAction }: { readonly item: ReturnItem; readonly
         {canLaunch ? <button type="button" className="pat-btn pat-btn--primary" onClick={() => onAction("lancar", item)}><CircleDollarSign size={14} aria-hidden="true" /> Lançar valor</button> : null}
         {canReview ? <button type="button" className="pat-btn pat-btn--primary" onClick={() => onAction("conferir", item)}><CheckCheck size={14} aria-hidden="true" /> Conferir</button> : null}
         {(canReview && !alone) || canWithdraw ? <button type="button" className="pat-btn" onClick={() => onAction("devolver", item)}><Undo2 size={14} aria-hidden="true" /> {canWithdraw ? "Retirar lançamento" : "Devolver"}</button> : null}
+        {canCorrect ? <button type="button" className="pat-btn" onClick={() => onAction("corrigir", item)}><FilePenLine size={14} aria-hidden="true" /> Corrigir resultado</button> : null}
         <Link className="pat-btn" to={`/patios/processos/${encodeURIComponent(item.processId)}`}>Abrir o processo</Link>
+        {correcting ? <span className="acao-dica">Há uma correção deste resultado à espera de decisão, no alto da página.</span> : null}
         {pending && entry.isMine && !alone ? <span className="acao-dica">Você lançou este valor. Outra pessoa precisa conferir.</span> : null}
         {alone ? <span className="acao-dica">Não há outra pessoa habilitada neste pátio. Você pode conferir, escrevendo o motivo.</span> : null}
         {pending && !entry.isMine && !data.canReview ? <span className="acao-dica">A conferência fica com quem lança o retorno e vê os valores do leilão.</span> : null}

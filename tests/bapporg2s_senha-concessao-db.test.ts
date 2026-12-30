@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import test, { after } from "node:test";
 
-import { ADMIN_RESET_BUDGET } from "../src/modules/auth/services/identity-link.service.js";
-import { USER_CREATION_BUDGET } from "../src/modules/core-saas/store/prisma-core-saas.store.js";
 import { administradorDe, papelGlobal } from "./helpers/users-seg-desativado-sessao.js";
 import {
   call,
@@ -191,6 +189,9 @@ if (!connectionString) {
     // da família no reset) e a prova depende do RESULTADO, não da velocidade da máquina. Sem sleep, sem retry,
     // sem afrouxar asserção e sem mudar o prazo de produção (que volta no finally).
     const prazoDeTeste = { maxWait: 60_000, timeout: 120_000, lockTimeoutMs: 120_000, statementTimeoutMs: 120_000 };
+    // Import tardio: estes módulos leem a configuração e abrem o Prisma global, que só podem nascer depois do arnês.
+    const { ADMIN_RESET_BUDGET } = await import("../src/modules/auth/services/identity-link.service.js");
+    const { USER_CREATION_BUDGET } = await import("../src/modules/core-saas/store/prisma-core-saas.store.js");
     const criacao = USER_CREATION_BUDGET as { maxWait: number; timeout: number; lockTimeoutMs: number; statementTimeoutMs: number };
     const resetOrcamento = ADMIN_RESET_BUDGET as { maxWait: number; timeout: number; lockTimeoutMs: number; statementTimeoutMs: number };
     const antes = { criacao: { ...criacao }, resetOrcamento: { ...resetOrcamento } };

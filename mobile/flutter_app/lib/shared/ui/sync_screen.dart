@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'campo_kit.dart';
 import '../../core/bootstrap/bootstrap_repository.dart';
 import '../../core/evidence/evidence_upload_gate.dart';
 import '../../core/network/api_contracts.dart';
@@ -844,37 +845,29 @@ class _ConflictCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final id = action.clientActionId;
-    return Card(
+    return CampoCartaoTom(
       key: Key('$keyPrefix-card-$id'),
-      color: scheme.errorContainer,
-      child: Padding(
+      tom: CampoTom.erro,
+      builder: (context) => Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                Icon(Icons.warning_amber_outlined, color: scheme.error),
+                const Icon(Icons.warning_amber_outlined),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     title,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      color: scheme.onErrorContainer,
-                    ),
+                    style: Theme.of(context).textTheme.titleSmall,
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 4),
-            Text(
-              body,
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: scheme.onErrorContainer),
-            ),
+            Text(body, style: Theme.of(context).textTheme.bodySmall),
             if (showLeft || showRight) ...[
               const SizedBox(height: 12),
               Row(

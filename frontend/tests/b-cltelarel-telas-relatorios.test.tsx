@@ -185,3 +185,29 @@ test("diárias do mês: pede a competência, mostra os totais do servidor e a li
   assert.equal(rows(view.root).length, 1);
   await view.close();
 });
+
+test("M13 padrão: cartões usam a linha da biblioteca e não há atualizar manual", async () => {
+  handler = financial;
+  const view = await mount(FinancialReportPage as never, MONEY);
+  try {
+    assert.equal(elements(view.root, (el) => (el.getAttribute("class") ?? "").split(/\s+/).includes("pat-kpi-row--4")).length, 1);
+    assert.equal(button(view.root, "Atualizar"), undefined);
+    assert.equal(cards(view.root).length, 4);
+  } finally { await view.close(); }
+});
+
+test("M13 padrão: atualização automática conserva a lista com aviso quando a rede falha", async () => {
+  let failed = false;
+  handler = (path, query) => failed ? json(null, 500) : financial(path, query);
+  const view = await mount(FinancialReportPage as never, MONEY);
+  try {
+    assert.equal(rows(view.root).length, 1);
+    const before = calls.filter((call) => call.startsWith("/reports/financial-titles")).length;
+    failed = true;
+    await act(async () => { for (const interval of dom.intervals) interval.fn?.(); });
+    await idle();
+    assert.ok(calls.filter((call) => call.startsWith("/reports/financial-titles")).length > before, "a própria tela renova a lista");
+    assert.equal(rows(view.root).length, 1, "falha depois da leitura boa conserva a lista");
+    assert.equal(elements(view.root, (el) => el.getAttribute("data-state") === "stale").length, 1);
+  } finally { await view.close(); }
+});

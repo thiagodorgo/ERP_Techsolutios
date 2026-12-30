@@ -68,7 +68,7 @@ class _StepCell extends StatelessWidget {
     switch (step.state) {
       case WorkOrderStepState.done:
         circleBg = context.psCores.sucesso;
-        circleFg = scheme.onTertiary;
+        circleFg = context.psCores.sobreCheio;
         labelColor = context.psCores.sucesso;
       case WorkOrderStepState.active:
         circleBg = scheme.primary;

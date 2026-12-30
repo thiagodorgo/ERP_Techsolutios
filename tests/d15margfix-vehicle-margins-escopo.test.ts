@@ -24,12 +24,35 @@ const report = buildVehicleMarginReport([
   settlement("2026-01-12", "yard-a", 2000),
 ], () => rate);
 
+test("T-GFIMPROV-STRIPE · consolida margem líquida, recebida e em análise no recorte", () => {
+  const direct = (yardId: string, state: "received" | "reconciling" | "disputed") => ({
+    receiptRef: yardId + state, month: "2026-01", yardId, yardName: yardId,
+    serviceCents: 10000, processingFeeCents: 100, ratePercent: "2.500000",
+    originalMarginCents: 250, adjustmentCents: -50, receivedMarginCents: state === "received" ? 200 : 0, state,
+  });
+  const scoped = restrictVehicleMarginReportToYards({ ...report, directRows: [
+    direct("yard-a", "received"), direct("yard-a", "reconciling"),
+    direct("yard-a", "disputed"), direct("yard-b", "received"),
+  ] }, new Set(["yard-a"]));
+  assert.deepEqual(scoped.directScopeTotals?.find(row => row.month === null && row.yardId === null), {
+    month: null, yardId: null, originalMarginCents: 750, netMarginCents: 600,
+    receivedMarginCents: 200, pendingMarginCents: 200, disputedMarginCents: 200,
+  });
+  assert.ok(!("directScopeTotals" in redactVehicleMarginReportValues(scoped)));
+});
+
 test("CA-5 · recorte de pátio restringe linhas e totais ao alcance", () => {
   const restricted = restrictVehicleMarginReportToYards(report, new Set(["yard-a"]));
   assert.deepEqual(restricted.rows.map((r) => r.yardId), ["yard-a"]);
   assert.equal(restricted.totalCount, 2);
   assert.equal(restricted.totalReceivedCents, 12_000);
   assert.equal(restricted.totalEstimatedMarginCents, 300); // 2,5% de 10000 = 250 + 2,5% de 2000 = 50
+  assert.deepEqual(restricted.scopeTotals, [
+    { month: null, yardId: null, receivedCents: 12000, estimatedMarginCents: 300 },
+    { month: "2026-01", yardId: null, receivedCents: 12000, estimatedMarginCents: 300 },
+    { month: null, yardId: "yard-a", receivedCents: 12000, estimatedMarginCents: 300 },
+    { month: "2026-01", yardId: "yard-a", receivedCents: 12000, estimatedMarginCents: 300 },
+  ]);
 
   const none = restrictVehicleMarginReportToYards(report, new Set(["yard-x"]));
   assert.deepEqual(none.rows, []);

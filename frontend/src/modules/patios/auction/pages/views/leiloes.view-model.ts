@@ -6,6 +6,7 @@ import type { AuctionPickupsStatus } from "../../useAuctionPickups";
 import type { AuctionReleasedStatus } from "../../useAuctionReleased";
 import type { AuctionEventsStatus } from "../../useAuctionEvents";
 import type {
+  AuctionApiContext,
   AuctionEventChange,
   AuctionEventFilters,
   AuctionEventListItem,
@@ -95,7 +96,7 @@ export type OpenEventDetail = {
 export type EnvioModel = {
   readonly status: LotDispatchesStatus;
   readonly dispatches: readonly LotDispatch[];
-  readonly auctioneers: readonly { readonly id: string; readonly name: string }[] | null;
+  readonly auctioneers: readonly { readonly id: string; readonly name: string; readonly active: boolean }[] | null;
   readonly stale: boolean;
   readonly notice: { readonly title: string; readonly message: string } | null;
   readonly onRetry: () => void;
@@ -133,6 +134,8 @@ export type LeiloesViewModel = {
   readonly onRetryLots: () => void;
   readonly envio: EnvioModel;
   readonly access: { readonly manage: boolean; readonly sendLot: boolean };
+  /** Quem cuida das chaves do portal do leiloeiro; ausente, a ação não aparece. */
+  readonly portalAccess?: AuctionApiContext;
   readonly lotAccess?: EventLotAccess;
   /** Filtrar · Exportar · Novo leilão, montados no contêiner. */
   readonly headerActions: ReactNode;

@@ -251,6 +251,9 @@ class PsCores extends ThemeExtension<PsCores> {
   /// Cor da letra sobre um bloco cheio de situação.
   Color textoSobreEstado(Color cor) => altoContraste ? sobreAcao : cor;
 
+  /// Texto e ícone sobre um botão ou círculo cheio na cor forte do estado.
+  Color get sobreCheio => altoContraste || _ehEscuro ? sobreAcao : superficie;
+
   /// Texto/ícone sobre [fundoDe], inclusive a alternativa neutra.
   Color textoSobreFundoDe(Color cor) =>
       altoContraste && fundoDe(cor) != superficie2 ? sobreAcao : cor;
