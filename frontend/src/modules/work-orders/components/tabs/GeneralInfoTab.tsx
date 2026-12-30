@@ -220,10 +220,10 @@ export function GeneralInfoTab({
   if (showChecklistsPanel) {
     // B-GUI-02, aparência A — a ordem da referência: a ficha da OS, o painel das vistorias em largura cheia, e o resto.
     return (
-      <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: 16 }}>
+      <div className="os-informacoes">
         <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>{infoCard}</div>
         {approvalPanel}
-        <div style={{ gridColumn: "1 / -1", minWidth: 0 }}>
+        <div className="os-informacoes__vistorias">
           <WorkOrderChecklistsPanel
             workOrder={workOrder}
             timeline={timeline}
@@ -240,7 +240,7 @@ export function GeneralInfoTab({
   }
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: 16 }}>
+    <div className="os-informacoes">
       {/* left */}
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         {infoCard}

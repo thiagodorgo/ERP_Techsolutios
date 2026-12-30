@@ -492,7 +492,7 @@ export function WorkOrderChecklistsPanel({
   }
 
   return (
-    <div data-aparencia="A" style={card}>
+    <div className="vistorias-os" data-aparencia="A" style={card}>
       <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, padding: "16px 18px 12px" }}>
         <div>
           <div style={sectionTitle}>Vistorias desta OS</div>
@@ -506,7 +506,7 @@ export function WorkOrderChecklistsPanel({
           <SkeletonBlocks count={4} columns={4} />
         </div>
       ) : (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10, padding: "0 18px 14px" }}>
+        <div className={`pat-kpi-row pat-kpi-row--${templates.status === "ready" ? 4 : 2} vistorias-os__indicadores`}>
           <KpiBlock
             icon={<Car size={16} />}
             color="var(--tela-info)"
@@ -666,7 +666,7 @@ function KpiBlock({
         {value}
       </div>
       <div className="pat-kpi__label">{label}</div>
-      <div className="pat-kpi__hint" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }} title={hint}>
+      <div className="pat-kpi__hint" title={hint}>
         {hint}
       </div>
     </button>
@@ -674,7 +674,7 @@ function KpiBlock({
 }
 
 const pressedRing: CSSProperties = { borderColor: "var(--tela-info)", boxShadow: "0 0 0 3px var(--tela-info-fundo-2)" };
-const kpiTextValue: CSSProperties = { fontSize: 15, letterSpacing: 0, lineHeight: 1.25, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
+const kpiTextValue: CSSProperties = { fontSize: 15, letterSpacing: 0, lineHeight: 1.25, overflowWrap: "anywhere" };
 
 function MiniKpi({ icon, bg, color, value, label, pressed, onClick }: { readonly icon: ReactNode; readonly bg: string; readonly color: string; readonly value: number; readonly label: string; readonly pressed: boolean; readonly onClick: () => void }) {
   return (
@@ -1003,8 +1003,8 @@ type TemplateTableProps = {
 const COLUMNS: Readonly<Record<Appearance, readonly { readonly label: string; readonly width: string }[]>> = {
   A: [
     { label: "MODELO", width: "38%" },
-    { label: "PEDE", width: "30%" },
-    { label: "VERSÃO", width: "8%" },
+    { label: "PEDE", width: "26%" },
+    { label: "VERSÃO", width: "12%" },
     { label: "NESTA OS", width: "20%" },
   ],
   B: [

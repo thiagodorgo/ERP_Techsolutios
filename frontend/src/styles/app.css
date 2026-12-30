@@ -11338,3 +11338,84 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
   min-width: 0;
   color: var(--text-secondary);
 }
+
+/* Informações gerais e indicadores de vistoria na ficha da OS. */
+
+.os-informacoes {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: var(--space-16);
+}
+
+.os-informacoes__vistorias {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.vistorias-os__indicadores {
+  padding: 0 var(--space-16) var(--space-12);
+  margin-bottom: 0;
+}
+
+.vistorias-os__indicadores .pat-kpi {
+  min-width: 0;
+}
+
+.vistorias-os__indicadores .pat-kpi__head {
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.vistorias-os__indicadores .pat-kpi__hint,
+.vistorias-os__indicadores .pat-kpi__label {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 1024px) {
+  .os-informacoes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.os-abas {
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr);
+  gap: var(--space-20);
+  align-items: start;
+}
+
+.os-abas__menu {
+  background: var(--surface-panel);
+  border: 1px solid var(--tela-fio);
+  border-radius: 14px;
+  padding: var(--space-8);
+  position: sticky;
+  top: var(--space-16);
+}
+
+.os-abas__conteudo {
+  min-width: 0;
+}
+
+.vistorias-os__indicadores .pat-kpi__tag {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+@media (max-width: 1024px) {
+  .os-abas {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .os-abas__menu {
+    position: static;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+    gap: var(--space-4);
+  }
+
+  .vistorias-os__indicadores.pat-kpi-row--4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
