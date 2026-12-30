@@ -144,6 +144,25 @@ test("T-04: diferença monetária exige aceite financeiro por grupo", () => {
   assert.equal(evaluateFinancialCutover(comAceite, CONTEXT).overall, "ready");
 });
 
+test("T-14: evidência de grupo que não reconcilia com o total bloqueia", () => {
+  const inconsistent = evidence({
+    moneyGroups: [
+      {
+        groupRef: "g1",
+        field: "paid",
+        process: "proc-1",
+        account: "conta-1",
+        month: "2026-11",
+        beneficiaryRef: "ben-1",
+        sourceCents: "1",
+        targetCents: "0",
+        differenceCents: "1",
+      },
+    ],
+  });
+  assert.ok(evaluateFinancialCutover(inconsistent, CONTEXT).blockers.includes("GROUP_ATTRIBUTION"));
+});
+
 test("T-05: dupla receita e colisão de assentamento bloqueiam", () => {
   const twoEffects = evidence({
     financialEffects: [
