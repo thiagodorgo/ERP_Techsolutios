@@ -980,6 +980,7 @@ function UsersContent() {
           wholeCompany={viewer?.wholeCompany}
           onClose={closeModal}
           onSaved={(saved, temporaryPassword, invitationStatus) => {
+            if (scopeModal) setNotice("Locais de trabalho atualizados.");
             closeModal();
             // B-SENHA-CONVITE (F4): a provisória só aparece com o envio desligado; nos demais resultados, o do convite.
             if (saved && invitationStatus && invitationStatus !== "disabled") setInvited({ tenantId: activeContext?.tenantId, user: saved, status: invitationStatus, resending: false });

@@ -60,6 +60,7 @@ export function UserAccessScopeField({
   yardsLoading = false,
   onRetry,
   disabled = false,
+  showLegend = true,
 }: {
   readonly id?: string;
   readonly loadState: UserAccessScopeLoadState;
@@ -72,6 +73,7 @@ export function UserAccessScopeField({
   readonly yardsLoading?: boolean;
   readonly onRetry?: () => void;
   readonly disabled?: boolean;
+  readonly showLegend?: boolean;
 }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const hasOrganization = value.some((entry) => entry.scopeType === "ORGANIZATION");
@@ -128,7 +130,7 @@ export function UserAccessScopeField({
       aria-invalid={error ? true : undefined}
       aria-describedby={error && id ? `${id}-error` : undefined}
     >
-      <legend>Onde a pessoa trabalha</legend>
+      <legend className={showLegend ? undefined : "sr-only"}>Onde a pessoa trabalha</legend>
       {loadState === "loading" ? (
         <small role="status" style={infoStyle}>Carregando alcance…</small>
       ) : loadState === "error" ? (

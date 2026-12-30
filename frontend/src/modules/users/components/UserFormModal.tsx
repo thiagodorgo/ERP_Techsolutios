@@ -299,6 +299,7 @@ export function UserFormModal({
       initialAccess={!isEdit}
       yardsLoading={yardOptions.loading}
       disabled={saving}
+      showLegend={!isEdit}
     />
   );
 
