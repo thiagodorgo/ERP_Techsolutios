@@ -319,10 +319,17 @@ if (!connectionString) {
     assert.equal(policy!.com_checagem.replace(/\s+/g, " ").trim(), esperado);
 
     // Gatilho só-inserção: tgtype 27 = ROW (1) + BEFORE (2) + DELETE (8) + UPDATE (16).
-    const [gatilho] = (await db.$queryRawUnsafe(
-      `SELECT tgname, tgtype, pg_get_triggerdef(oid) AS def FROM pg_trigger WHERE tgrelid = $1::regclass AND NOT tgisinternal`,
+    // A tabela tem outro gatilho desde 20270114070100 (guarda dos anexos): os dois são conferidos pelo nome, em ordem.
+    const gatilhos = (await db.$queryRawUnsafe(
+      `SELECT tgname, tgtype, pg_get_triggerdef(oid) AS def FROM pg_trigger WHERE tgrelid = $1::regclass AND NOT tgisinternal ORDER BY tgname`,
       TABLE,
     )) as Array<{ tgname: string; tgtype: number; def: string }>;
+    assert.deepEqual(gatilhos.map((row) => row.tgname), ["attachment_guard_inspection_snapshot", TRIGGER]);
+    const [anexos, gatilho] = gatilhos;
+    assert.equal(
+      anexos!.def.replace(/\s+/g, " ").trim(),
+      `CREATE TRIGGER attachment_guard_inspection_snapshot BEFORE INSERT ON public.${TABLE} FOR EACH ROW EXECUTE FUNCTION attachment_guard_snapshot_references('snapshot')`,
+    );
     assert.equal(gatilho!.tgname, TRIGGER);
     assert.equal(gatilho!.tgtype, 27, "BEFORE UPDATE OR DELETE, linha a linha");
     assert.equal(
