@@ -468,7 +468,7 @@ export function ChecklistRuntimePage() {
     <PageHeader
       kicker="Operação"
       title={schema?.name ?? "Executar checklist"}
-      subtitle="Execução web de checklists publicados da organização."
+      subtitle={yardExit ? "Confira o veículo e registre as condições da retirada." : "Execução web de checklists publicados da organização."}
       actions={
         <Button type="button" variant="secondary" onClick={() => navigate(yardExit && run.relatedEntityId
           ? `/patios/processos/${encodeURIComponent(run.relatedEntityId)}#vistoria-fotos`
@@ -576,7 +576,8 @@ export function ChecklistRuntimePage() {
             validationErrors={validationErrors}
             saving={saving}
             completed={locked}
-            readOnly={consulting || yardExit}
+            readOnly={consulting || (yardExit && locked)}
+            hideInlineSave={yardExit}
             onAnswerChange={(componentId, value) => {
               if (!yardExit || shownScope.current === scope) handleAnswerChange(componentId, value);
             }}
@@ -602,8 +603,6 @@ export function ChecklistRuntimePage() {
           />
         </div>
       ) : null}
-
-      </div>
 
       {yardExit && !yardProof ? (
         <StatePanel tone="error" title="Confirme a vistoria e quem retira o veículo" detail="Atualize a vistoria para consultar a versão vigente."
@@ -643,6 +642,7 @@ export function ChecklistRuntimePage() {
           </div>
         </Card>
       ) : null}
+      </div>
       {schema && run && !consulting && !pendingExitAcknowledgement ? (
         <StickyActionBar>
           {!yardExit || canUpdate ? <Button type="button" variant="secondary" onClick={handleSave} disabled={saving || locked}>

@@ -112,6 +112,37 @@ export function ChecklistRuntimeField({
       );
     }
 
+    if (yardExit && component.type === "single_choice") {
+      const options = Array.isArray(component.config.options)
+        ? component.config.options.filter((option): option is string => typeof option === "string")
+        : [];
+      const configuredLabels = component.config.labels;
+      const labels = configuredLabels && typeof configuredLabels === "object" && !Array.isArray(configuredLabels)
+        ? configuredLabels as Record<string, unknown>
+        : {};
+      const selected = typeof value === "string" && options.includes(value) ? value : "";
+
+      return (
+        <Select
+          label={component.label}
+          aria-required={component.required}
+          value={selected}
+          disabled={disabled}
+          onChange={(event) => onChange(event.currentTarget.value)}
+        >
+          <option value="">Selecione</option>
+          {options.map((option) => {
+            const label = Object.hasOwn(labels, option) ? labels[option] : undefined;
+            return (
+              <option key={option} value={option}>
+                {typeof label === "string" && label.trim() ? label : option}
+              </option>
+            );
+          })}
+        </Select>
+      );
+    }
+
     if (component.type === "vehicle_selector") {
       const options = readVehicleOptions(component.config);
 

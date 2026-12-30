@@ -30,6 +30,7 @@ export function ChecklistRuntimeRenderer({
   saving,
   completed,
   readOnly,
+  hideInlineSave,
   onAnswerChange,
   onSave,
   onAttachmentUploaded,
@@ -51,6 +52,8 @@ export function ChecklistRuntimeRenderer({
   readonly completed?: boolean;
   /** Só consulta: sem botão de ação. */
   readonly readOnly?: boolean;
+  /** A página já oferece o salvamento na barra de ações. */
+  readonly hideInlineSave?: boolean;
   readonly onAnswerChange: (componentId: string, value: unknown) => void;
   readonly onSave: () => Promise<unknown>;
   readonly onAttachmentUploaded: (attachment: ChecklistAttachment) => void;
@@ -93,7 +96,7 @@ export function ChecklistRuntimeRenderer({
           comparison={comparison}
           comparisonLoading={comparisonLoading}
           validationError={validationErrorByComponent.get(component.id)}
-          disabled={completed}
+          disabled={readOnly || completed}
           onChange={(value) => onAnswerChange(component.id, value)}
           onAttachmentUploaded={onAttachmentUploaded}
           onAddMarker={onAddMarker}
@@ -102,7 +105,7 @@ export function ChecklistRuntimeRenderer({
           onAcknowledgeRun={onAcknowledgeRun}
         />
       ))}
-      {readOnly ? null : (
+      {readOnly || hideInlineSave ? null : (
         <div className="checklist-runtime-actions">
           <Button type="button" variant="secondary" onClick={onSave} disabled={saving || completed || !run}>
             <Save size={16} />
