@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { montarSessaoReal, desmontarSessaoReal, novaOrganizacao } from "./helpers/users-seg-desativado-sessao.js";
 import { novaPessoa } from "./helpers/work-order-yard.js";
 import { lookupReceita } from "../src/modules/branches/branch-receita.js";
+import { receitaFields } from "../src/modules/branches/branch-receita-apply.js";
 import { withTenantRls } from "../src/database/rls.js";
 
 const CNPJ = "11222333000181";
@@ -232,6 +233,85 @@ test("T-R2(A2) 404 vira RECEITA_NOT_FOUND bilhetada e A1: consulta não muta bra
       situation: { status: "ATIVA", statusDate: "2026-10-01" },
     });
     assert.deepEqual(ok.body.data?.result, found!.result);
+  } finally {
+    process.env = saved;
+  }
+});
+// T-R9 (A9) — envelope das respostas: 200/404/429/503 nunca expõem tenant/token/path/bucket/base64/custo/QSA/CPF.
+test("T-R9: o JSON das respostas 200/404/429/503 é allowlist sem tenant/token/path/bucket/base64/custo/QSA/CPF", async () => {
+  const h = await sessao();
+  const saved = { ...process.env };
+  try {
+    comProvedor();
+    await zerarUsoGlobal(h);
+    const org = await novaOrganizacao(h, "d16cnpj-envelope");
+    const pessoa = await novaPessoa(h, org.tenantId, "tenant_admin", "empresa");
+    const actor = { tenantId: org.tenantId, userId: pessoa.userId };
+    const forbidden = /tenant[_-]?id|token|path|bucket|base64|custo|qsa|cpf|socios|capitalSocial/i;
+
+    const bodies: string[] = [];
+    const sujo = {
+      cnpj: CNPJ, legalName: "Empresa sintética", qsa: [{ cpf: "fora do contrato" }],
+      capitalSocial: "fora do contrato",
+      address: { street: "Rua Exemplo", bucket: "fora do contrato", path: "fora do contrato", token: "fora do contrato" },
+      situation: { status: "ATIVA", statusDate: "2026-10-01", base64: "fora do contrato" },
+      tenant_id: org.tenantId,
+    };
+
+    const duzentos = await lookupReceita(actor, CNPJ, { limit: 10, ttlHours: 0, provider: async () => ({ status: 200, result: sujo }) });
+    assert.equal(duzentos.status, 200);
+    bodies.push(JSON.stringify(duzentos.body));
+
+    const naoAchou = await lookupReceita(actor, CNPJ, { limit: 10, ttlHours: 0, provider: async () => ({ status: 404 }) });
+    assert.equal(naoAchou.status, 404);
+    bodies.push(JSON.stringify(naoAchou.body));
+
+    // 429: consome a cota mínima e consulta de novo (ttl 0 → nova passagem, sem vaga).
+    await zerarUsoGlobal(h);
+    const primeiro = await lookupReceita(actor, CNPJ, { limit: 1, ttlHours: 0, provider: async () => ({ status: 200, result: sujo }) });
+    assert.equal(primeiro.status, 200);
+    const teto = await lookupReceita(actor, CNPJ, { limit: 1, ttlHours: 0, provider: async () => ({ status: 200, result: sujo }) });
+    assert.equal(teto.status, 429);
+    bodies.push(JSON.stringify(teto.body));
+
+    const indisponivel = await lookupReceita(actor, CNPJ, { limit: 10, ttlHours: 0, provider: async () => ({ status: 503 }) });
+    assert.equal(indisponivel.status, 503);
+    bodies.push(JSON.stringify(indisponivel.body));
+
+    for (const body of bodies) {
+      assert.doesNotMatch(body, forbidden, `resposta vaza dado proibido: ${body}`);
+      assert.equal(body.includes(org.tenantId), false, "tenant_id nunca aparece na resposta");
+    }
+  } finally {
+    process.env = saved;
+  }
+});
+
+// T-R18 (A15) — lookup de OUTRO tenant no apply → 404, sem vazar existência.
+test("T-R18: apply com receitaLookupId de outro tenant devolve 404 e nada muda na filial", async () => {
+  const h = await sessao();
+  const saved = { ...process.env };
+  try {
+    comProvedor();
+    await zerarUsoGlobal(h);
+    const { orgA, orgB, a } = await pessoaDasDuasOrganizacoes(h);
+    // A consulta (FOUND) e guarda a própria lookup.
+    const found = await lookupReceita({ tenantId: orgA.tenantId, userId: a.userId }, CNPJ, {
+      limit: 10, ttlHours: 0,
+      provider: async () => ({ status: 200, result: { cnpj: CNPJ, situation: { status: "ATIVA", statusDate: "2026-10-01" } } }),
+    });
+    assert.equal(found.status, 200);
+    const lookupId = found.body?.data?.lookupId as string;
+    assert.ok(lookupId, "a consulta devolve o id da lookup");
+
+    // Em B, sob RLS de B, a mesma lookup não existe → 404.
+    await assert.rejects(
+      withTenantRls(h.client, orgB.tenantId, async (tx) => receitaFields(tx, orgB.tenantId, lookupId, CNPJ)),
+      { statusCode: 404, reason: "not_found" },
+    );
+    // Em A, a própria lookup aplica (controle positivo do mesmo arnês).
+    const fields = await withTenantRls(h.client, orgA.tenantId, async (tx) => receitaFields(tx, orgA.tenantId, lookupId, CNPJ));
+    assert.equal(fields.receita_status, "ATIVA");
   } finally {
     process.env = saved;
   }

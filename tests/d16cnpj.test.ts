@@ -106,3 +106,33 @@ for (const operation of ["create", "update"] as const) {
     assert.deepEqual(await service.get(actor, original.id), original);
   });
 }
+
+test("T-R20 memória (A17): sem receitaLookupId o comportamento anterior fica byte a byte e as colunas novas são NULL", async () => {
+  const { BranchService } = await import("../src/modules/branches/branch.service.js");
+  const { InMemoryBranchRepository } = await import("../src/modules/branches/branch.repository.js");
+  const { FILIAL_COMPLETA } = await import("./helpers/filial-completa.js");
+  const service = new BranchService(new InMemoryBranchRepository());
+  const actor = { tenantId: "organizacao-sintetica", userId: "pessoa-sintetica", roles: [], permissions: [] };
+
+  const created = await service.create(actor, { ...FILIAL_COMPLETA, name: "Filial legada", code: "LEGADA" });
+  // Campos antigos: round-trip byte a byte (o acréscimo das colunas da Receita não altera o que já existia).
+  assert.equal(created.name, "Filial legada");
+  assert.equal(created.code, "LEGADA");
+  assert.equal(created.cnpj, FILIAL_COMPLETA.cnpj);
+  assert.equal(created.postalCode, FILIAL_COMPLETA.postalCode);
+  assert.equal(created.street, FILIAL_COMPLETA.street);
+  assert.equal(created.city, FILIAL_COMPLETA.city);
+  assert.equal(created.state, FILIAL_COMPLETA.state);
+  // Colunas novas ausentes/neutras na criação sem consulta.
+  assert.ok(created.receitaStatus === undefined || created.receitaStatus === null);
+  assert.ok(created.receitaStatusDate === undefined || created.receitaStatusDate === null);
+  assert.ok(created.receitaCheckedAt === undefined || created.receitaCheckedAt === null);
+
+  // Update sem receitaLookupId também conserva o comportamento anterior.
+  const updated = await service.update(actor, created.id, { name: "Filial renomeada" });
+  assert.equal(updated.name, "Filial renomeada");
+  assert.equal(updated.cnpj, FILIAL_COMPLETA.cnpj);
+  assert.ok(updated.receitaStatus === undefined || updated.receitaStatus === null);
+  assert.ok(updated.receitaStatusDate === undefined || updated.receitaStatusDate === null);
+  assert.ok(updated.receitaCheckedAt === undefined || updated.receitaCheckedAt === null);
+});

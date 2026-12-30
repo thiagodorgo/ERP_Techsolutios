@@ -3,7 +3,8 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import test from "node:test";
+import type { Server } from "node:http";
+import test, { after } from "node:test";
 
 import {
   configureAttachmentScannerForTests,
@@ -15,6 +16,13 @@ import { ImpoundError, type ImpoundActorContext } from "../src/modules/impound/i
 import { JPEG_BYTES, uploadFile } from "./helpers/upload-fixtures.js";
 import { assertEntryInspectionMigration } from "./helpers/entry-inspection-migration-drill.js";
 import { seedVehicleType, withSeededVehicleType } from "./helpers/tipo-de-veiculo-db.js";
+import {
+  closeServer,
+  createEphemeralRole,
+  getBaseUrl,
+  requestJson,
+} from "./helpers/auth-identity-fixture.js";
+import type { ChecklistStorageProviderName } from "../src/modules/checklists/storage/checklist-storage.types.js";
 
 // B-LEG-M10-04b — replay-safe e migração de permissão contra o PostgreSQL REAL.
 // O teste em memória não pega o que só o banco faz: a persistência de client_action_id no Attachment na MESMA
@@ -341,6 +349,434 @@ if (!connectionString) {
       );
     } finally {
       await teardown(client, ctx.tenantId);
+    }
+  });
+
+  test("T04B-xx-db — client_action_id vazio ou acima de 128 falha ANTES do storage (limite 1–128)", async () => {
+    const { client, service } = await bootstrap(connectionString);
+    const ctx = await seedTenant(client, `f${Date.now()}-${randomUUID().slice(0, 8)}`);
+    try {
+      const processId = await openReceptionWithInspection(service, ctx.actor, ctx.profileId, ctx.yardId);
+
+      await assert.rejects(
+        () => uploadEntryPhoto(service, ctx.actor, processId, "", JPEG_BYTES),
+        (error: unknown) => error instanceof ImpoundError && error.statusCode === 400 && error.reason === "invalid_client_action_id",
+        "client_action_id vazio dá 400 invalid_client_action_id",
+      );
+      await assert.rejects(
+        () => uploadEntryPhoto(service, ctx.actor, processId, "x".repeat(129), JPEG_BYTES),
+        (error: unknown) => error instanceof ImpoundError && error.statusCode === 400 && error.reason === "invalid_client_action_id",
+        "client_action_id com 129 caracteres dá 400 invalid_client_action_id",
+      );
+
+      const inspection = await service.getInspection(ctx.actor, processId);
+      assert.equal(inspection.photos.length, 0, "nenhuma foto gravada após recusa");
+      const attCount = await attachmentCount(client, ctx.tenantId, inspection.inspection.id);
+      assert.equal(attCount[0].count, 0, "nenhum Attachment após recusa (falha antes do storage)");
+      const eventCount = await photoSetCount(client, ctx.tenantId, processId);
+      assert.equal(eventCount[0].count, 0, "nenhum PHOTO_SET após recusa");
+    } finally {
+      await teardown(client, ctx.tenantId);
+    }
+  });
+
+  test("T04B-13-db — PUT e foto ENTRY fora do pátio/org/id desconhecido devolvem 404 uniforme (recorte antes de replay/storage)", async () => {
+    const { client, service } = await bootstrap(connectionString);
+    const ctx = await seedTenant(client, `g${Date.now()}-${randomUUID().slice(0, 8)}`);
+    try {
+      const processId = await openReceptionWithInspection(service, ctx.actor, ctx.profileId, ctx.yardId);
+
+      const { RlsPrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
+      const { ImpoundService } = await import("../src/modules/impound/impound.service.js");
+      const repo = new RlsPrismaImpoundRepository(client);
+
+      const outOfScope = (yardIds: readonly string[], authorityIds: readonly string[]) => new ImpoundService(repo, undefined, {
+        readEffectiveReachForTenant: async () => ({
+          organizationWide: false,
+          branchIds: new Set<string>(),
+          yardIds: new Set<string>(yardIds),
+          teamIds: new Set<string>(),
+          authorityIds: new Set<string>(authorityIds),
+        }),
+        listByUserForTenant: async () => [],
+      });
+
+      const body = { agent_name: "Guincho", signature_status: "ABSENT" };
+
+      // pátio fora do escopo na MESMA organização -> 404 uniforme em PUT e foto ENTRY.
+      await assert.rejects(
+        () => outOfScope([randomUUID()], [randomUUID()]).saveInspection(ctx.actor, processId, body),
+        (error: unknown) => error instanceof ImpoundError && error.statusCode === 404 && error.reason === "not_found",
+        "saveInspection fora do pátio dá 404 IMPOUND_NOT_FOUND",
+      );
+      await assert.rejects(
+        () => outOfScope([randomUUID()], [randomUUID()]).addInspectionPhoto(ctx.actor, processId, {
+          stage: "ENTRY",
+          position: "FRONT",
+          clientActionId: "acao-fora-escopo",
+          file: uploadFile(JPEG_BYTES, "f.jpg", "image/jpeg"),
+        }),
+        (error: unknown) => error instanceof ImpoundError && error.statusCode === 404 && error.reason === "not_found",
+        "addInspectionPhoto fora do pátio dá 404 (get roda antes de replay/storage)",
+      );
+
+      // processo de id desconhecido -> mesma resposta pública 404, inclusive num corpo que faria replay no próprio processo.
+      await assert.rejects(
+        () => outOfScope([randomUUID()], [randomUUID()]).saveInspection(ctx.actor, randomUUID(), body),
+        (error: unknown) => error instanceof ImpoundError && error.statusCode === 404,
+        "processId desconhecido dá 404 uniforme",
+      );
+
+      // outra organização -> o tenantId não vê o processo, 404 uniforme.
+      await assert.rejects(
+        () => outOfScope([randomUUID()], [randomUUID()]).saveInspection({ ...ctx.actor, tenantId: randomUUID() }, processId, body),
+        (error: unknown) => error instanceof ImpoundError && error.statusCode === 404,
+        "outra organização dá 404 uniforme",
+      );
+
+      // Controle: o ator com o pátio e a autoridade do processo grava.
+      const saved = await outOfScope([ctx.yardId], [ctx.profileId]).saveInspection(ctx.actor, processId, body);
+      assert.ok(saved.id, "no pátio permitido o PUT grava");
+
+      // Integridade dos alvos recusados: a foto fora do escopo não criou Attachment.
+      const inspection = await service.getInspection(ctx.actor, processId);
+      const attCount = await attachmentCount(client, ctx.tenantId, inspection.inspection.id);
+      assert.equal(attCount[0].count, 0, "nenhum Attachment gravado pelos alvos recusados");
+    } finally {
+      await teardown(client, ctx.tenantId);
+    }
+  });
+
+  // ─── Arnês de ROTA REAL no PostgreSQL (mesmo molde de tests/b-leg-m02-10b-intake-version-db.test.ts) ───
+  // Papel efêmero NOSUPERUSER/Nobypassrls, app inteiro (`createApp`) no modo prisma e ator pelos cabeçalhos
+  // x-tenant-id/x-user-id/x-role. RLS, requirePermission e a auditoria de sucesso do controller só existem aqui.
+  const MODULOS = ["dashboard", "mobile", "tenant_checklist", "field_operations", "impound", "work_orders"];
+
+  // O singleton `src/database/prisma.ts` liga o `prisma` UMA vez, na PRIMEIRA importação. Por isso o app de rota
+  // é montado UMA única vez (setup), com o papel efêmero já no `globalThis.prisma` — montar duas vezes deixaria o
+  // segundo app usando o cliente do primeiro (desconectado).
+  let routeAdmin: BootstrapClient | undefined;
+  let routeRole: Awaited<ReturnType<typeof createEphemeralRole>> | undefined;
+  let routeServer: Server | undefined;
+  let routeBaseUrl = "";
+
+  after(async () => {
+    if (routeServer) await closeServer(routeServer);
+    await routeRole?.drop();
+    await routeAdmin?.$disconnect();
+  });
+
+  test("setup rota real: papel NOSUPERUSER NOBYPASSRLS + app prisma + ator por cabeçalho", async () => {
+    process.env.NODE_ENV = "test";
+    process.env.LOG_LEVEL = "silent";
+    process.env.JWT_SECRET = "dev-only-change-me";
+    process.env.JWT_EXPIRES_IN = "15m";
+    process.env.CORE_SAAS_PERSISTENCE = "prisma";
+
+    const { createPrismaClient } = await import("../src/database/pg-connection.js");
+    routeAdmin = createPrismaClient(connectionString!);
+    routeRole = await createEphemeralRole(routeAdmin, connectionString!, createPrismaClient);
+    const runtime = routeRole.client;
+
+    // Mandato item 3: o papel da aplicação é efêmero, NÃO é superusuário e NÃO ignora o RLS — medido no
+    // próprio teste, na conexão da aplicação (mesma régua do drill B-O6R-06).
+    const [posture] = (await runtime.$queryRaw`SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`) as Array<{ rolsuper: boolean; rolbypassrls: boolean }>;
+    assert.deepEqual(posture, { rolsuper: false, rolbypassrls: false }, "papel de aplicação não é superusuário nem ignora RLS");
+
+    (globalThis as { prisma?: unknown }).prisma = runtime;
+
+    const [{ createApp }, { PrismaCoreSaasService }, { PrismaCoreSaasStore }, impound] = await Promise.all([
+      import("../src/app.js"),
+      import("../src/modules/core-saas/services/prisma-core-saas.service.js"),
+      import("../src/modules/core-saas/store/prisma-core-saas.store.js"),
+      import("../src/modules/impound/impound.service.js"),
+    ]);
+    impound.resetImpoundRuntimeForTests();
+    const appService = new PrismaCoreSaasService(new PrismaCoreSaasStore(runtime), runtime);
+    routeServer = createApp(appService).listen(0, "127.0.0.1");
+    routeBaseUrl = await getBaseUrl(routeServer);
+  });
+
+  const cabecalhos = (tenantId: string, userId: string, papel: string): Record<string, string> => ({
+    "x-tenant-id": tenantId,
+    "x-user-id": userId,
+    "x-role": papel,
+  });
+
+  async function seedRouteTenant(admin: BootstrapClient, tag: string) {
+    const tenant = await admin.tenant.create({
+      data: { name: `Foto Rota ${tag}`, slug: `foto-rota-${tag}`, modules: MODULOS },
+    });
+    const guincho = await admin.user.create({
+      data: { tenant_id: tenant.id, name: "Guincho da rota", email: `guincho-${tag}@rota.invalid`, status: "active" },
+    });
+    const operador = await admin.user.create({
+      data: { tenant_id: tenant.id, name: "Operador de patio", email: `operador-${tag}@rota.invalid`, status: "active" },
+    });
+    for (const userId of [guincho.id, operador.id]) {
+      await admin.userAccessScope.create({
+        data: { tenant_id: tenant.id, user_id: userId, scope_type: "ORGANIZATION", created_by: userId, updated_by: userId },
+      });
+    }
+    const [profile] = (await admin.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO jurisdiction_profiles (tenant_id, name, scope, required_photo_sets)
+      VALUES (${tenant.id}::uuid, 'Perfil da rota', 'PUBLIC_AGREEMENT', '["FRONT"]'::jsonb) RETURNING id::text AS id
+    `);
+    return { tenantId: tenant.id, guinchoId: guincho.id, operadorId: operador.id, profileId: profile!.id };
+  }
+
+  // Processo em custódia com vistoria de recepção. `completed` decide a vistoria ABERTA (salvar/concluir/foto
+  // ENTRY) ou CONCLUÍDA (correção por versão) — para que a recusa seja de PERMISSÃO, nunca de estado.
+  async function seedInspectionProcess(
+    admin: BootstrapClient,
+    tenantId: string,
+    profileId: string,
+    authorId: string,
+    completed: boolean,
+  ) {
+    const plate = `VRS${randomUUID().slice(0, 4).toUpperCase()}`;
+    const [process] = (await admin.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO impound_processes (tenant_id, profile_id, vehicle_plate, origin_authority, status, entered_at)
+      VALUES (${tenantId}::uuid, ${profileId}::uuid, ${plate}, 'Orgao de transito', 'ACTIVE_CUSTODY', now() - interval '1 day')
+      RETURNING id::text AS id
+    `);
+    const inspections = completed
+      ? await admin.$queryRaw<Array<{ id: string }>>`
+          INSERT INTO impound_intake_inspections
+            (tenant_id, process_id, inspected_at, agent_name, bodywork_state, paint_state, tires_state, internal_objects,
+             missing_equipment, observations, signature_status, completed_at, completed_by, created_by, updated_by)
+          VALUES (${tenantId}::uuid, ${process!.id}::uuid, now() - interval '1 day', 'Agente de recepcao', 'Lataria sem avarias',
+                  'Pintura regular', 'Pneus bons', 'Triangulo', 'Nenhum', 'Laudo original', 'SIGNED',
+                  now() - interval '1 day', ${authorId}::uuid, ${authorId}::uuid, ${authorId}::uuid)
+          RETURNING id::text AS id
+        `
+      : await admin.$queryRaw<Array<{ id: string }>>`
+          INSERT INTO impound_intake_inspections
+            (tenant_id, process_id, inspected_at, agent_name, bodywork_state, paint_state, tires_state, internal_objects,
+             missing_equipment, observations, signature_status, created_by, updated_by)
+          VALUES (${tenantId}::uuid, ${process!.id}::uuid, now() - interval '1 day', 'Agente de recepcao', 'Lataria sem avarias',
+                  'Pintura regular', 'Pneus bons', 'Triangulo', 'Nenhum', 'Laudo original', 'ABSENT',
+                  ${authorId}::uuid, ${authorId}::uuid)
+          RETURNING id::text AS id
+        `;
+    return { processId: process!.id, inspectionId: inspections[0]!.id };
+  }
+
+  async function contagens(admin: BootstrapClient, tenantId: string, processId: string, inspectionId: string) {
+    const [att] = await admin.$queryRawUnsafe<Array<{ n: number }>>(
+      `SELECT count(*)::int AS n FROM attachments WHERE tenant_id = $1::uuid AND entity_type = 'impound_intake_inspection' AND entity_id = $2::uuid AND deleted_at IS NULL`,
+      tenantId,
+      inspectionId,
+    );
+    const [ev] = await admin.$queryRawUnsafe<Array<{ n: number }>>(
+      `SELECT count(*)::int AS n FROM custody_events WHERE tenant_id = $1::uuid AND process_id = $2::uuid AND type = 'PHOTO_SET'`,
+      tenantId,
+      processId,
+    );
+    return { attachments: att!.n, photosets: ev!.n };
+  }
+
+  async function versoesCount(admin: BootstrapClient, tenantId: string, processId: string): Promise<number> {
+    const [row] = await admin.$queryRawUnsafe<Array<{ n: number }>>(
+      `SELECT count(*)::int AS n FROM impound_intake_inspection_versions WHERE tenant_id = $1::uuid AND process_id = $2::uuid`,
+      tenantId,
+      processId,
+    );
+    return row!.n;
+  }
+
+  async function successAuditCount(admin: BootstrapClient, tenantId: string): Promise<number> {
+    const [row] = await admin.$queryRawUnsafe<Array<{ n: number }>>(
+      `SELECT count(*)::int AS n FROM audit_logs WHERE tenant_id = $1::uuid AND action IN ('impound.inspection.photo_added','impound.inspection.saved','impound.inspection.completed','impound.inspection.corrected')`,
+      tenantId,
+    );
+    return row!.n;
+  }
+
+  async function projecao(admin: BootstrapClient, tenantId: string, inspectionId: string) {
+    const [row] = await admin.$queryRawUnsafe<Array<{ paint_state: string | null }>>(
+      `SELECT paint_state FROM impound_intake_inspections WHERE tenant_id = $1::uuid AND id = $2::uuid`,
+      tenantId,
+      inspectionId,
+    );
+    return row!;
+  }
+
+  async function uploadEntryPhotoRoute(
+    baseUrl: string,
+    headers: Record<string, string>,
+    processId: string,
+    clientActionId: string,
+    stage = "ENTRY",
+    position = "FRONT",
+  ) {
+    const form = new FormData();
+    form.append("client_action_id", clientActionId);
+    form.append("stage", stage);
+    form.append("position", position);
+    form.append("file", new Blob([Uint8Array.from(JPEG_BYTES)], { type: "image/jpeg" }), "frente.jpg");
+    const response = await fetch(`${baseUrl}/api/v1/impound-processes/${processId}/inspection/photos`, {
+      method: "POST",
+      headers,
+      body: form,
+    });
+    return { status: response.status, body: (await response.json()) as Record<string, any> };
+  }
+
+  async function teardownRoute(admin: BootstrapClient, tenantId: string) {
+    const files = await admin.$queryRawUnsafe<Array<{ storage_key: string | null; storage_provider: ChecklistStorageProviderName | null }>>(
+      `SELECT storage_key, storage_provider FROM attachments WHERE tenant_id = $1::uuid`,
+      tenantId,
+    );
+    for (const file of files) {
+      if (file.storage_key) await deleteStoredAttachmentFile(file.storage_key, file.storage_provider ?? undefined).catch(() => undefined);
+    }
+    await admin.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
+      await tx.$executeRawUnsafe(`DELETE FROM custody_events WHERE tenant_id = '${tenantId}'::uuid`);
+      await tx.$executeRawUnsafe(`DELETE FROM impound_outbox_events WHERE tenant_id = '${tenantId}'::uuid`);
+      await tx.$executeRawUnsafe(`DELETE FROM attachments WHERE tenant_id = '${tenantId}'::uuid`);
+      await tx.$executeRawUnsafe(`DELETE FROM impound_intake_inspection_versions WHERE tenant_id = '${tenantId}'::uuid`);
+      await tx.$executeRawUnsafe(`DELETE FROM impound_intake_inspections WHERE tenant_id = '${tenantId}'::uuid`);
+      await tx.$executeRawUnsafe(`DELETE FROM impound_processes WHERE tenant_id = '${tenantId}'::uuid`);
+      await tx.$executeRawUnsafe(`DELETE FROM user_access_scopes WHERE tenant_id = '${tenantId}'::uuid`);
+      await tx.$executeRawUnsafe(`DELETE FROM vehicle_types WHERE tenant_id = '${tenantId}'::uuid`);
+      await tx.$executeRawUnsafe(`DELETE FROM yards WHERE tenant_id = '${tenantId}'::uuid`);
+      await tx.$executeRawUnsafe(`DELETE FROM branches WHERE tenant_id = '${tenantId}'::uuid`);
+      await tx.$executeRawUnsafe(`DELETE FROM jurisdiction_profiles WHERE tenant_id = '${tenantId}'::uuid`);
+      await tx.$executeRawUnsafe(`DELETE FROM audit_logs WHERE tenant_id = '${tenantId}'::uuid`);
+      await tx.$executeRawUnsafe(`DELETE FROM users WHERE tenant_id = '${tenantId}'::uuid`);
+    });
+    await admin.tenant.deleteMany({ where: { id: tenantId } });
+  }
+
+  test("T04B-10-db — falha injetada no INSERT de PHOTO_SET pela rota real não deixa Attachment/PHOTO_SET/auditoria; repetição com a MESMA chave grava UMA vez", async () => {
+    const admin = routeAdmin!;
+    const baseUrl = routeBaseUrl;
+    const tag = `${Date.now()}-${randomUUID().slice(0, 8)}`;
+    let tenantId = "";
+    try {
+      const world = await seedRouteTenant(admin, tag);
+      tenantId = world.tenantId;
+      const operador = cabecalhos(world.tenantId, world.operadorId, "legacy_yard_operator");
+      const { processId, inspectionId } = await seedInspectionProcess(
+        admin, world.tenantId, world.profileId, world.operadorId, false,
+      );
+      const actionKey = `acao-foto-${randomUUID()}`;
+
+      const { PrismaImpoundRepository } = await import("../src/modules/impound/impound-prisma.repository.js");
+      const prototipo = PrismaImpoundRepository.prototype as any;
+      const original = prototipo.insertEventTx;
+
+      // (1) Injeção: o INSERT do evento PHOTO_SET falha DEPOIS do Attachment, na MESMA transação. Restaurar no MESMO passo.
+      let resposta: Awaited<ReturnType<typeof uploadEntryPhotoRoute>>;
+      try {
+        prototipo.insertEventTx = async function (this: unknown, ...args: unknown[]) {
+          const event = args[4] as { type?: string } | undefined;
+          if (event?.type === "PHOTO_SET") {
+            throw new Error("falha injetada no INSERT de PHOTO_SET");
+          }
+          return original.apply(this, args);
+        };
+        resposta = await uploadEntryPhotoRoute(baseUrl, operador, processId, actionKey);
+      } finally {
+        prototipo.insertEventTx = original;
+      }
+      assert.equal(prototipo.insertEventTx, original, "protótipo restaurado no mesmo passo");
+
+      // O app devolve erro (não 201) e a transação abortada não deixou nada.
+      assert.ok(resposta.status >= 400 && resposta.status !== 201, `erro na resposta: ${resposta.status} ${JSON.stringify(resposta.body)}`);
+      const zero = await contagens(admin, world.tenantId, processId, inspectionId);
+      assert.equal(zero.attachments, 0, "nenhum Attachment após a falha (rollback da transação)");
+      assert.equal(zero.photosets, 0, "nenhum PHOTO_SET após a falha");
+      const [audZero] = await admin.$queryRawUnsafe<Array<{ n: number }>>(
+        `SELECT count(*)::int AS n FROM audit_logs WHERE tenant_id = $1::uuid AND action = 'impound.inspection.photo_added'`,
+        world.tenantId,
+      );
+      assert.equal(audZero!.n, 0, "nenhuma auditoria de sucesso de foto após a falha");
+
+      // (2) Repetição com a MESMA chave, sem falha: grava UMA vez — a falha anterior não deixou resíduo.
+      const retried = await uploadEntryPhotoRoute(baseUrl, operador, processId, actionKey);
+      assert.equal(retried.status, 201, JSON.stringify(retried.body));
+      const uma = await contagens(admin, world.tenantId, processId, inspectionId);
+      assert.equal(uma.attachments, 1, "exatamente UM Attachment após a repetição");
+      assert.equal(uma.photosets, 1, "exatamente UM PHOTO_SET após a repetição");
+    } finally {
+      if (tenantId) await teardownRoute(admin, tenantId);
+    }
+  });
+
+  test("T04B-15-db — guincho preserva os limites: quatro recusas 403 sem efeito pela rota real + controle positivo do operador", async () => {
+    const admin = routeAdmin!;
+    const baseUrl = routeBaseUrl;
+    const tag = `${Date.now()}-${randomUUID().slice(0, 8)}`;
+    let tenantId = "";
+    try {
+      const world = await seedRouteTenant(admin, tag);
+      tenantId = world.tenantId;
+      const guincho = cabecalhos(world.tenantId, world.guinchoId, "field_technician");
+      const operador = cabecalhos(world.tenantId, world.operadorId, "legacy_yard_operator");
+
+      // Vistoria ABERTA (salvar/concluir/foto ENTRY) e vistoria CONCLUÍDA (correção por versão).
+      const aberto = await seedInspectionProcess(admin, world.tenantId, world.profileId, world.guinchoId, false);
+      const concluido = await seedInspectionProcess(admin, world.tenantId, world.profileId, world.guinchoId, true);
+
+      // Retrato antes das mutações (para provar "sem efeito" de cada recusa).
+      const antes = {
+        aberto: await contagens(admin, world.tenantId, aberto.processId, aberto.inspectionId),
+        versoes: await versoesCount(admin, world.tenantId, concluido.processId),
+        auditorias: await successAuditCount(admin, world.tenantId),
+      };
+
+      // 1) salvar (PUT inspection) — 403 permission_required, projeção intacta.
+      const put = await requestJson(baseUrl, `/api/v1/impound-processes/${aberto.processId}/inspection`, {
+        method: "PUT", headers: guincho, body: { agent_name: "Guincho", signature_status: "ABSENT", paint_state: "Riscada" },
+      });
+      assert.equal(put.status, 403, JSON.stringify(put.body));
+      assert.equal((put.body as Record<string, any>).error.reason, "permission_required");
+      const projecaoDepois = await projecao(admin, world.tenantId, aberto.inspectionId);
+      assert.equal(projecaoDepois.paint_state, "Pintura regular", "PUT recusado não muda a projeção");
+
+      // 2) concluir (POST complete) — 403.
+      const complete = await requestJson(baseUrl, `/api/v1/impound-processes/${aberto.processId}/inspection/complete`, {
+        method: "POST", headers: guincho,
+      });
+      assert.equal(complete.status, 403, JSON.stringify(complete.body));
+      assert.equal((complete.body as Record<string, any>).error.reason, "permission_required");
+
+      // 3) enviar ENTRY direto (POST photos) — 403 IMPOUND_PHOTO_FORBIDDEN (etapa, não rota).
+      const foto = await uploadEntryPhotoRoute(baseUrl, guincho, aberto.processId, `acao-${randomUUID()}`);
+      assert.equal(foto.status, 403, JSON.stringify(foto.body));
+      assert.equal(foto.body.error.code, "IMPOUND_PHOTO_FORBIDDEN");
+      assert.equal(foto.body.error.reason, "forbidden");
+
+      // 4) corrigir (POST versions) sobre a recepção CONCLUÍDA — 403.
+      const correcao = await requestJson(baseUrl, `/api/v1/impound-processes/${concluido.processId}/inspection/versions`, {
+        method: "POST", headers: guincho, body: { reason: "O guincho tentou corrigir", expected_version: 1, paint_state: "Riscada" },
+      });
+      assert.equal(correcao.status, 403, JSON.stringify(correcao.body));
+      assert.equal((correcao.body as Record<string, any>).error.reason, "permission_required");
+
+      // Nenhuma das quatro recusas gravou dados.
+      const depois = {
+        aberto: await contagens(admin, world.tenantId, aberto.processId, aberto.inspectionId),
+        versoes: await versoesCount(admin, world.tenantId, concluido.processId),
+        auditorias: await successAuditCount(admin, world.tenantId),
+      };
+      assert.deepEqual(depois, antes, "nenhuma das quatro recusas gravou dados");
+
+      // Controle de identidade: o MESMO perfil lê a vistoria (impound:read) — não é negado em bloco.
+      const leitura = await requestJson(baseUrl, `/api/v1/impound-processes/${aberto.processId}/inspection`, { headers: guincho });
+      assert.equal(leitura.status, 200, JSON.stringify(leitura.body));
+
+      // Controle positivo do papel permitido: o operador (impound:inspect) envia ENTRY e recebe 201.
+      const ok = await uploadEntryPhotoRoute(baseUrl, operador, aberto.processId, `acao-op-${randomUUID()}`);
+      assert.equal(ok.status, 201, JSON.stringify(ok.body));
+      const positivos = await contagens(admin, world.tenantId, aberto.processId, aberto.inspectionId);
+      assert.equal(positivos.attachments, 1, "o envio do operador gravou UM Attachment");
+      assert.equal(positivos.photosets, 1, "o envio do operador encadeou UM PHOTO_SET");
+    } finally {
+      if (tenantId) await teardownRoute(admin, tenantId);
     }
   });
 }
