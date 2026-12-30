@@ -191,8 +191,7 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
         !_naoLeu && (w.leitura == LeituraRecibo.lida || semEstab);
 
     final recibo = Semantics(
-      label:
-          'Foto do recibo${lendo ? ', leitura em andamento' : (_naoLeu ? '' : ' com os campos lidos marcados')}',
+      label: w.foto == null ? 'Foto do recibo indisponível' : 'Foto do recibo',
       child: Container(
         height: 180,
         margin: const EdgeInsets.only(bottom: 16),
@@ -330,6 +329,7 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
       corpo: [
         CampoTopoSituacao(
           situacao: w.situacao,
+          mostrarHorario: false,
           textoSemRede:
               'Sem conexão. A foto fica guardada no aparelho e você pode digitar os valores agora.',
           textoDesatualizado:

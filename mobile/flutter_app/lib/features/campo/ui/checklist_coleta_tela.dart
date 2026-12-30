@@ -48,7 +48,7 @@ class ChecklistColetaTela extends StatelessWidget {
       onTentarDeNovo: onTentarDeNovo,
       onVoltarSemAcesso: onVoltar,
       corpo: [
-        if (progresso != null) progresso!,
+        ?progresso,
         if (campos.isEmpty)
           const CampoVazio(
             icone: Icons.fact_check_outlined,

@@ -107,7 +107,7 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
     await repo.load();
     final schema = await repo.getSchema(checklistId);
     if (schema == null) {
-      throw Exception('Schema não encontrado: ${checklistId}');
+      throw Exception('Schema não encontrado: $checklistId');
     }
     // D-CHK-DISPATCH-CREATE — o guincheiro BAIXA a run pré-criada pelo despacho;
     // não a cria. Lista vazia = aguardando despacho.

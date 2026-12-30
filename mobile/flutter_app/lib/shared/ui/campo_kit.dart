@@ -457,6 +457,7 @@ class CampoTopoSituacao extends StatelessWidget {
     this.minutos = 2,
     this.minutosDesatualizado = 42,
     this.onAtualizar,
+    this.mostrarHorario = true,
     super.key,
   });
 
@@ -466,6 +467,7 @@ class CampoTopoSituacao extends StatelessWidget {
   final int minutos;
   final int minutosDesatualizado;
   final VoidCallback? onAtualizar;
+  final bool mostrarHorario;
 
   @override
   Widget build(BuildContext context) {
@@ -480,7 +482,7 @@ class CampoTopoSituacao extends StatelessWidget {
         return CampoFaixa(
           tom: CampoTom.atencao,
           icone: Icons.warning_amber_outlined,
-          destaque: 'Atualizado há $minutosDesatualizado min.',
+          destaque: mostrarHorario ? 'Atualizado há $minutosDesatualizado min.' : null,
           texto: textoDesatualizado,
           acao: 'Atualizar',
           onAcao: onAtualizar,
@@ -488,7 +490,7 @@ class CampoTopoSituacao extends StatelessWidget {
       case CampoSituacao.atualizando:
         return const CampoLinhaAtualizacao(atualizando: true);
       default:
-        return CampoLinhaAtualizacao(minutos: minutos);
+        return mostrarHorario ? CampoLinhaAtualizacao(minutos: minutos) : const SizedBox.shrink();
     }
   }
 }

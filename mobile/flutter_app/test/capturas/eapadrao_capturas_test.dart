@@ -100,6 +100,20 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
+          if (nome == 'assinatura') {
+            expect(
+              find.descendant(
+                of: find.byType(AssinaturaPaisagemTela),
+                matching: find.byWidgetPredicate(
+                  (widget) => widget is RotatedBox && widget.quarterTurns == 1,
+                ),
+              ),
+              findsOneWidget,
+            );
+          }
+          if (nome == 'recibo' || nome == 'estoque') {
+            expect(find.textContaining('Atualizado há'), findsNothing);
+          }
           if (nome == 'estoque') {
             await tester.tap(find.text('Disjuntor tripolar'));
             await tester.pumpAndSettle();

@@ -238,9 +238,8 @@ class _DescricaoEvidenciaState extends State<_DescricaoEvidencia> {
 /// 37d335d8): quadro grande, "Cliente ausente" (pede o motivo), "Limpar" e
 /// "Confirmar assinatura", apagado até haver assinatura.
 ///
-/// A tela não gira o aparelho sozinha: quem abre a rota trava a orientação
-/// em paisagem. Pendência de backend: "Cliente ausente" como desfecho da
-/// assinatura (motivo no lugar da assinatura).
+/// O quadro usa a largura longa do aparelho sem mudar a orientação das
+/// outras telas. A ausência só aparece quando o fluxo oferece seu registro.
 class AssinaturaPaisagemTela extends StatefulWidget {
   const AssinaturaPaisagemTela({
     this.titulo = 'Assinatura',
@@ -379,7 +378,7 @@ class _AssinaturaPaisagemTelaState extends State<AssinaturaPaisagemTela> {
         ? _motivo.text.trim().isNotEmpty
         : _traco.isNotEmpty;
 
-    return Scaffold(
+    final tela = Scaffold(
       body: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(12),
@@ -480,5 +479,8 @@ class _AssinaturaPaisagemTelaState extends State<AssinaturaPaisagemTela> {
         ),
       ),
     );
+    return MediaQuery.orientationOf(context) == Orientation.portrait
+        ? RotatedBox(quarterTurns: 1, child: tela)
+        : tela;
   }
 }
