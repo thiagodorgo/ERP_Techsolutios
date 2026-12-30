@@ -99,6 +99,7 @@ export function LegacyHoldsTable({
   expandedId,
   onToggle,
   canResolve,
+  canComplete,
   onDecide,
   onOpenArchive,
   canOpenArchive,
@@ -109,6 +110,7 @@ export function LegacyHoldsTable({
   readonly expandedId: string | null;
   readonly onToggle: (issue: LegacyImportIssue) => void;
   readonly canResolve: (issue: LegacyImportIssue) => boolean;
+  readonly canComplete: (issue: LegacyImportIssue) => boolean;
   readonly onComplete?: (issue: LegacyImportIssue) => void;
   readonly onDecide: (issue: LegacyImportIssue, decision: LegacyHoldDecision) => void;
   /** F5 — o vínculo ao arquivo pelo ID opaco; `canOpenArchive` é o predicado de leitura da página (rota do servidor). */
@@ -157,7 +159,7 @@ export function LegacyHoldsTable({
       onRowClick={onToggle}
       expandedKey={expandedId}
       renderDetail={(issue) => (
-        <LegacyHoldDetail issue={issue} canResolve={canResolve(issue)} onDecide={onDecide} onOpenArchive={onOpenArchive} canOpenArchive={canOpenArchive} renderAudit={renderAudit} onComplete={onComplete} />
+        <LegacyHoldDetail issue={issue} canResolve={canResolve(issue)} onDecide={onDecide} onOpenArchive={onOpenArchive} canOpenArchive={canOpenArchive} renderAudit={renderAudit} onComplete={canComplete(issue) ? onComplete : undefined} />
       )}
       cellTitle={(issue, columnKey) => (columnKey === "issueCode" ? (legacyHoldReasonLabel(issue.reason)) : undefined)}
     />

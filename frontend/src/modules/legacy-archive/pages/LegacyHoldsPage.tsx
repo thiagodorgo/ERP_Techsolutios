@@ -150,7 +150,10 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
     setMessage(null);
   };
 
-  const completable = canCompleteHolds && ready && !stale ? rows.filter((issue) => issue.completion && issue.state === "open") : [];
+  const canComplete = (issue: LegacyImportIssue) => canCompleteHolds && issue.state === "open" &&
+    (issue.completion?.kind === "yard" ? permissions.includes("yard:create")
+      : issue.completion?.kind === "user" && permissions.includes("users.manage"));
+  const completable = ready && !stale ? rows.filter(canComplete) : [];
   const canCompleteBatch = groupCompletableLegacyHolds(completable).some((group) => group.length > 1);
   const automaticWindow = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -272,7 +275,8 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
               expandedId={expandedId}
               onToggle={(issue) => setExpandedId((current) => (current === issue.id ? null : issue.id))}
               canResolve={canResolve}
-              onComplete={completable.length ? (issue) => setCompletion({ issues: [issue], batch: false, owner: context }) : undefined}
+              canComplete={(issue) => completable.includes(issue)}
+              onComplete={(issue) => setCompletion({ issues: [issue], batch: false, owner: context })}
               onDecide={onDecide}
               onOpenArchive={(issue) => void openArchive(issue)}
               canOpenArchive={canOpenArchive}
@@ -284,7 +288,7 @@ export function LegacyHoldsPage({ completionBatchId }: { readonly completionBatc
         </div>
       ) : null}
 
-      {completion && completion.owner === context && canCompleteHolds && !forbidden ? (
+      {completion && completion.owner === context && completion.issues.every(canComplete) && !forbidden ? (
         <LegacyCriteriaWindowModal
           context={context}
           issues={completion.issues}

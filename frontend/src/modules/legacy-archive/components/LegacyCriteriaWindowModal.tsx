@@ -14,7 +14,12 @@ export function groupCompletableLegacyHolds(issues: readonly LegacyImportIssue[]
   for (const issue of issues) {
     if (!issue.completion || issue.state !== "open") continue;
     const { kind, fields, yardOptions, profileOptions } = issue.completion;
-    const key = JSON.stringify([kind, [...fields].sort(), yardOptions?.map(({ id }) => id).sort(), profileOptions?.map(({ id }) => id).sort()]);
+    const { yardRef, yardName } = issue.completion;
+    // Uma pendência sem origem identificada só pode ser tratada individualmente.
+    const key = JSON.stringify([
+      issue.importBatchId, yardRef || null, yardRef && yardName && issue.importBatchId ? null : issue.id,
+      kind, [...fields].sort(), yardOptions?.map(({ id }) => id).sort(), profileOptions?.map(({ id }) => id).sort(),
+    ]);
     const group = groups.get(key) ?? [];
     group.push(issue);
     groups.set(key, group);
@@ -43,6 +48,7 @@ export function LegacyCriteriaWindowModal({ context, issues, batch, onClose, onS
   // Preserve the open form and result rows when the page refreshes after a saved record.
   const [initialGroups] = useState(groups);
   const [groupIndex, setGroupIndex] = useState(0);
+  const lots = [...new Set(initialGroups.map(([issue]) => issue?.importBatchId))];
   const group = initialGroups[groupIndex] ?? [];
   const [results, setResults] = useState<ReadonlyMap<string, EntryResult>>(new Map());
   const initialFields = group[0]?.completion?.fields ?? [];
@@ -141,7 +147,7 @@ export function LegacyCriteriaWindowModal({ context, issues, batch, onClose, onS
           <>
             {initialGroups.length > 1 ? (
               <label>
-                Critérios em comum
+                Pátio e critérios
                 <select className="ui-input" value={groupIndex} disabled={busy} onChange={(event) => {
                   const index = Number(event.target.value);
                   setGroupIndex(index);
@@ -150,11 +156,13 @@ export function LegacyCriteriaWindowModal({ context, issues, batch, onClose, onS
                   setConfirm(false);
                 }}>
                   {initialGroups.map((rows, index) => <option key={rows[0]?.id} value={index}>
-                    {rows[0]?.completion?.fields.map(legacyCriteriaLabel).join(", ")}
+                    {rows[0]?.completion?.yardName}
+                    {lots.length > 1 ? " · Lote " + (lots.indexOf(rows[0]?.importBatchId) + 1) : ""}
+                    {" · " + rows[0]?.completion?.fields.map(legacyCriteriaLabel).join(", ")}
                   </option>)}
                 </select>
               </label>
-            ) : null}
+            ) : <span>{group[0]?.completion?.yardName}</span>}
             <label>
               <input type="checkbox" checked={allPicked} disabled={!pending.length || busy}
                 onChange={() => setPicked(new Set(allPicked ? [] : pending.map(({ id }) => id)))} /> Marcar todos
@@ -163,7 +171,10 @@ export function LegacyCriteriaWindowModal({ context, issues, batch, onClose, onS
               <DenseTable columns={columns} rows={group} keyForRow={({ id }) => id} sort={null} onSort={() => {}} />
             </div>
           </>
-        ) : <span>{group[0]?.completion?.label}</span>}
+        ) : <span>
+          {group[0]?.completion?.label}
+          {group[0]?.completion?.kind === "user" && group[0].completion.yardName && " · " + group[0].completion.yardName}
+        </span>}
         {loading ? <Skeleton lines={2} /> : null}
         {optionError ? (
           <Alert tone="warning" title="Não foi possível carregar as opções">
