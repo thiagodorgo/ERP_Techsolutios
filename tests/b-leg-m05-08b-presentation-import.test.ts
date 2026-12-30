@@ -479,3 +479,35 @@ test("M05-08b T-B06: ambiguidade BLOB inválido e data impossível ficam em espe
     assert.ok(issue.reason.length > 0);
   }
 });
+
+
+test("M05-08b CA-09: data civil impossível com horário fica em espera sem criar obrigação", async (t) => {
+  for (const field of ["ve_data_saida", "ve_data_apresentacao", "ve_data_baixa"] as const) {
+    for (const date of ["2021-02-29T12:00:00Z", "2020-02-30 12:00:00", "2020-04-31T23:30:00-03:00"]) {
+      await t.test(`${field}: ${date}`, async () => {
+        const fake = fakeTarget();
+        withCandidate(fake);
+        // Se a data de saída for normalizada para março/maio, o alvo também encontra candidato:
+        // a recusa precisa decorrer da data inválida, antes de tentar resolver o vínculo.
+        withCandidate(fake, "ABC1D23", "1", new Date(date).toISOString().slice(0, 10));
+        const source = record("data-impossivel", payload29({ [field]: date }));
+        const result = await projectLegacyM05Presentations({ ...INPUT, records: [source] }, fake.target);
+        assert.equal(result.projected, 0);
+        assert.equal(fake.persistCalls, 0);
+        assert.deepEqual(fake.issues.map(({ issueCode }) => issueCode), ["M05_E10"]);
+        assert.equal(source.payload[field], date, "o original fica preservado");
+        assert.equal(result.held, 1);
+      });
+    }
+  }
+  for (const date of ["2020-02-29T12:00:00Z", "2020-03-01T23:30:00-03:00"]) {
+    await t.test(`controle válido: ${date}`, async () => {
+      const fake = fakeTarget();
+      withCandidate(fake, "ABC1D23", "1", new Date(date).toISOString().slice(0, 10));
+      const result = await projectLegacyM05Presentations({ ...INPUT, records: [record("valida", payload29({ ve_data_saida: date }))] }, fake.target);
+      assert.equal(result.projected, 1);
+      assert.equal(result.held, 0);
+      assert.equal(fake.persistCalls, 1);
+    });
+  }
+});
