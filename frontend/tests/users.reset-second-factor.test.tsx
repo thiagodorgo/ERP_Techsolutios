@@ -167,7 +167,7 @@ test("T-10 frontend ResetSecondFactorFlow: confirmar->done com contagens, erro e
 
   // (b) erro em Alert role="alert", frase fixa por motivo, sem termo técnico, e dá para tentar de novo
   const cases: [Reply, RegExp][] = [
-    [{ status: 409, reason: "identity_linked_elsewhere" }, /^Este técnico tem conta ligada a outra organização\. Só ele pode trocar o 2º fator\.$/],
+    [{ status: 409, reason: "identity_linked_elsewhere" }, /^Este técnico tem conta ligada a outra organização\. Oriente a pessoa a procurar quem administra os usuários\.$/],
     [{ status: 409, reason: "user_inactive" }, /^Este usuário está inativo neste pátio\. Reative o acesso antes de redefinir o 2º fator\.$/],
     [{ status: 409, reason: "cannot_reset_self" }, /^Para redefinir o seu próprio 2º fator, peça a outro administrador\.$/],
     [{ status: 403, reason: "target_not_manageable" }, /^O 2º fator deste usuário não pode ser redefinido por este pátio\.$/],
@@ -239,7 +239,7 @@ test("T-10 frontend ResetSecondFactorFlow: confirmar->done com contagens, erro e
 // =====================================================================================================================
 test("T-11 frontend interpretSecondFactorResetError: mapeia os reasons, 404, 403 e generica", () => {
   const cases: [number | undefined, string | undefined, string][] = [
-    [409, "identity_linked_elsewhere", "Este técnico tem conta ligada a outra organização. Só ele pode trocar o 2º fator."],
+    [409, "identity_linked_elsewhere", "Este técnico tem conta ligada a outra organização. Oriente a pessoa a procurar quem administra os usuários."],
     [409, "user_inactive", "Este usuário está inativo neste pátio. Reative o acesso antes de redefinir o 2º fator."],
     [409, "cannot_reset_self", "Para redefinir o seu próprio 2º fator, peça a outro administrador."],
     [403, "target_not_manageable", "O 2º fator deste usuário não pode ser redefinido por este pátio."],
