@@ -133,7 +133,7 @@ export class ProcessDocumentService {
   ): Promise<ExitDocumentPayload> {
     if (documentType === "TRANSPORT_AUTHORIZATION" && query.print_id !== undefined) {
       const process = await this.requireProcess(actor, processId);
-      const printId = uuid(query.print_id, "print_id");
+      const printId = uuid(String(query.print_id), "print_id");
       return (await this.standaloneTransportDocuments()).getStandaloneTransportPrint(actor, process.id, printId);
     }
     const resolution = await this.resolve(actor, processId, documentType, query);
@@ -244,9 +244,9 @@ export class ProcessDocumentService {
     }
     const process = await this.requireProcess(actor, processId);
     readPartyId(body);
-    const printId = body.print_id === undefined ? undefined : uuid(body.print_id, "print_id");
+    const printId = body.print_id === undefined ? undefined : uuid(String(body.print_id), "print_id");
     const print = await (await this.standaloneTransportDocuments()).printStandaloneTransport(actor, process.id, printId);
-    return { ...print, documentType };
+    return { ...print, documentType, partyRole: print.partyRole as ProcessDocumentPrint["partyRole"] };
   }
 
   private async standaloneTransportDocuments(): Promise<StandaloneTransportDocuments> {
@@ -420,7 +420,9 @@ const memoryPrintRepository = new InMemoryProcessDocumentPrintRepository(
   async (tenantId, processId) => {
     const { getMemoryImpoundDocumentRepositoryForTests } = await import("../impound/impound.document.service.js");
     return getMemoryImpoundDocumentRepositoryForTests().listPrintRecords(tenantId, processId)
-      .flatMap((print) => isExitDocumentType(print.documentType) ? [{ ...print, documentType: print.documentType }] : []);
+      .flatMap((print) => isExitDocumentType(print.documentType) ? [{
+        ...print, documentType: print.documentType, partyRole: print.partyRole as ProcessDocumentPrint["partyRole"],
+      }] : []);
   },
 );
 let defaultPromise: Promise<ProcessDocumentService> | undefined;

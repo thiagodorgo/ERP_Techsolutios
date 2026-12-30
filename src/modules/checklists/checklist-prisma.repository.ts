@@ -242,7 +242,7 @@ export class PrismaChecklistRepository implements ChecklistRepository {
       const run = await this.client.checklistRun.findFirst({
         where: { tenant_id: tenantId, id: execution.id, template_id: checklistId, template_version: execution.templateVersion },
         select: { template_snapshot: true, template: { include: { components: { orderBy: { order_index: "asc" } } } } },
-      });
+      }) as { template_snapshot: PrismaTypes.JsonValue | null; template: { version: number } } | null;
       if (!run) return null;
       if (run.template_snapshot !== null) return restoreYardTemplate(run.template_snapshot);
       // A leitura relacionada pode ter sido emitida em outro SELECT. Se a edição
@@ -250,7 +250,7 @@ export class PrismaChecklistRepository implements ChecklistRepository {
       const latest = await this.client.checklistRun.findFirst({
         where: { tenant_id: tenantId, id: execution.id },
         select: { template_snapshot: true },
-      });
+      }) as { template_snapshot: PrismaTypes.JsonValue | null } | null;
       if (latest?.template_snapshot != null) return restoreYardTemplate(latest.template_snapshot);
       return run.template.version === execution.templateVersion ? mapTemplateRecord(run.template) : null;
     }
@@ -1121,7 +1121,7 @@ export class PrismaChecklistRepository implements ChecklistRepository {
     const source = await this.client.checklistRun.findFirst({
       where: { tenant_id: data.tenantId, id: data.runId },
       select: { template_id: true },
-    });
+    }) as { template_id: string } | null;
     if (!source) return null;
     const template = await this.lockTemplateForRun(data.tenantId, source.template_id);
 
