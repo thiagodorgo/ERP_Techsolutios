@@ -291,4 +291,112 @@ if (!url) {
       (error: { statusCode?: number; reason?: string }) => error.statusCode === 422 && error.reason === "invalid_acknowledged_count",
     );
   });
+
+  test("fila rápida db: no volume da virada, 25 linhas em até 500 ms na mediana e 8 pessoas sem recusa", async (t) => {
+    const org = await createOrg();
+    const activeVehicles = 10_509;
+    const openInLegacy = 13_378;
+    const archiveRecords = 98_672;
+    const pageSize = 25;
+    const yardName = "Pátio";
+    const through = "2026-06-14";
+    const active = Array.from({ length: activeVehicles }, (_, index) => ({
+      processId: randomUUID(),
+      plate: `TST${index.toString(36).toUpperCase().padStart(4, "0")}`,
+      enteredAt: new Date(ENTRY.getTime() + index * 1_000),
+      sourceKey: String(index + 1),
+      paidOn: index < 41 ? "2026-06-15" : null,
+      status: index < 10 ? "divergent" as const : index < 18 ? "confirmed" as const : "pending" as const,
+    }));
+
+    // Os veículos apagados no antigo e os já encerrados compõem o volume do acervo, sem entrar na fila viva.
+    // O carregamento em blocos fica fora do cronômetro e respeita o limite de parâmetros de cada INSERT.
+    const chunkSize = 500;
+    for (let offset = 0; offset < archiveRecords; offset += chunkSize) {
+      const size = Math.min(chunkSize, archiveRecords - offset);
+      await admin.historicalRecord.createMany({ data: Array.from({ length: size }, (_, i) => {
+        const index = offset + i;
+        return {
+          tenant_id: org.tenantId, source_system: "patio_legacy", source_table: "veiculos", source_key: String(index + 1),
+          record_class: index < activeVehicles ? "work" : "historical",
+          period_state: "historical", import_batch_id: org.batchId, payload_schema_version: "veiculos@1",
+          payload: {
+            ve_data_pagto: active[index]?.paidOn ?? null,
+            ve_apagado: index >= activeVehicles && index < openInLegacy ? "S" : "N",
+            ve_data_saida: index >= openInLegacy ? "2026-05-27" : null,
+          },
+        };
+      }) });
+    }
+    for (let offset = 0; offset < active.length; offset += chunkSize) {
+      const chunk = active.slice(offset, offset + chunkSize);
+      await admin.impoundProcess.createMany({ data: chunk.map((vehicle) => ({
+        id: vehicle.processId, tenant_id: org.tenantId, profile_id: org.profileId, yard_id: org.yardId,
+        origin_authority: "Autoridade", vehicle_plate: vehicle.plate, vehicle_brand: "Marca", vehicle_model: "Modelo",
+        status: "ACTIVE_CUSTODY", entered_at: vehicle.enteredAt, regime_scope: "PUBLIC_AGREEMENT",
+        regime_owner_notif_days: 10, regime_notice_edict_day: 30, regime_auction_eligible_day: 60,
+        regime_auction_edict_business_days: 15, regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS",
+        regime_release_requirements: [],
+      })) });
+      await admin.legacyRecordMap.createMany({ data: chunk.map((vehicle) => ({
+        tenant_id: org.tenantId, source_system: "patio_legacy", source_table: "veiculos", source_key: vehicle.sourceKey,
+        source_key_normalized: vehicle.sourceKey, target_model: "ImpoundProcess", target_id: vehicle.processId,
+        relation_type: "1:1", import_batch_id: org.batchId,
+      })) });
+    }
+
+    await admin.legacyBilledPeriodCheck.createMany({ data: active.filter(({ status }) => status !== "pending").map((vehicle) => ({
+      tenant_id: org.tenantId, impound_process_id: vehicle.processId, status: vehicle.status,
+      legacy_billed_through: vehicle.status === "confirmed" ? new Date(through) : null,
+      checked_at: NOW, checked_by: org.userId, other_charges: vehicle.status === "confirmed" ? "none" : null,
+      note: vehicle.status === "divergent" ? "Recibo divergente" : null,
+    })) });
+
+    const readers = [org.actor, ...Array.from({ length: 7 }, () => actorOf(org.tenantId, randomUUID()))];
+    await admin.user.createMany({ data: readers.slice(1).map(({ userId }) => ({
+      tenant_id: org.tenantId, id: userId, name: "Conferente", email: `fila-${userId}@example.com`,
+    })) });
+    await admin.userAccessScope.createMany({ data: readers.slice(1).map(({ userId }) => ({
+      tenant_id: org.tenantId, user_id: userId, scope_type: "ORGANIZATION", created_by: org.userId, updated_by: org.userId,
+    })) });
+    assert.equal(await admin.historicalRecord.count({ where: { tenant_id: org.tenantId, source_table: "veiculos" } }), archiveRecords);
+
+    const pending = active.filter(({ status }) => status === "pending");
+    const counts = {
+      pending: pending.length, divergent: active.filter(({ status }) => status === "divergent").length,
+      confirmed: active.filter(({ status }) => status === "confirmed").length, promoted: 0,
+    };
+    const queueQuery = { status: "pending", limit: String(pageSize), batch_access: "1" };
+    const expected = {
+      data: pending.slice(0, pageSize).map((vehicle) => ({
+        processId: vehicle.processId, plate: vehicle.plate, vehicle: "Marca Modelo", yardId: org.yardId, yardName,
+        enteredAt: vehicle.enteredAt.toISOString(), status: "pending",
+        legacyBilledThrough: null, checkedAt: null, legacyPaidOn: vehicle.paidOn,
+      })),
+      meta: {
+        total: pending.length, limit: pageSize, offset: 0, counts, canReviewBatch: true,
+        pendingByYard: [{ yardId: org.yardId, yardName, count: pending.length }],
+      },
+    };
+
+    const samples = [];
+    for (let read = 0; read < 7; read += 1) {
+      const start = performance.now();
+      const reply = await service.queue(org.actor, queueQuery);
+      samples.push(performance.now() - start);
+      assert.deepEqual(reply, expected, "paridade de linhas, ordem, datas e contagens com a massa conhecida");
+    }
+    samples.sort((left, right) => left - right);
+    const median = samples[3]!;
+
+    const started = performance.now();
+    const simultaneous = await Promise.allSettled(readers.map((actor) => service.queue(actor, queueQuery)));
+    t.diagnostic(`acervo=${archiveRecords} em-pátio=${activeVehicles} linhas=${pageSize} mediana=${median.toFixed(1)}ms; 8 leitores=${(performance.now() - started).toFixed(1)}ms`);
+    assert.equal(simultaneous.filter(({ status }) => status === "fulfilled").length, readers.length,
+      simultaneous.map((result) => result.status === "rejected" ? String(result.reason) : result.status).join(" | "));
+    for (const result of simultaneous) {
+      if (result.status === "fulfilled") assert.deepEqual(result.value, expected);
+    }
+    assert.ok(median <= 500, `a mediana da fila foi ${median.toFixed(1)} ms; a meta é 500 ms`);
+  });
 }
