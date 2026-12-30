@@ -59,6 +59,7 @@ export type PayoutCalculation = {
   readonly invoiceTax: string;
   readonly municipalTax: string;
   readonly distributableBase: string;
+  readonly yardPercentage: string | null;
   readonly organizationNet: string;
 };
 

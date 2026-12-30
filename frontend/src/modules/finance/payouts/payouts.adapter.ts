@@ -62,7 +62,8 @@ export function adaptPayoutDetail(input: unknown): PayoutDetail {
     id: text(raw.id),
     calculation: {
       gross: money(values.gross), platformMargin: money(values.platformMargin), serviceDue: money(values.serviceDue), gatewayFee: money(values.gatewayFee),
-      invoiceTax: money(values.invoiceTax), municipalTax: money(values.municipalTax), distributableBase: money(values.distributableBase), organizationNet: money(values.organizationNet),
+      invoiceTax: money(values.invoiceTax), municipalTax: money(values.municipalTax), distributableBase: money(values.distributableBase),
+      yardPercentage: optional(values.yardPercentage), organizationNet: money(values.organizationNet),
     },
     parts: list(raw.parts).map((item): PayoutPart => {
       const part = record(item);

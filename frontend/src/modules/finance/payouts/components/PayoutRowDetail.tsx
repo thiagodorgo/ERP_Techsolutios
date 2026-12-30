@@ -67,6 +67,9 @@ function Memory({ detail, currentId }: { readonly detail: PayoutDetail; readonly
       <h3 style={{ margin: "14px 0 8px", fontSize: 13 }}>Memória de cálculo do pagamento</h3>
       <div className="pat-ab-detail-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))" }} data-memoria="">
         {lines.map(([label, value]) => <DetailProp key={label} label={label}>{formatMoney(value)}</DetailProp>)}
+        {calculation.yardPercentage !== null ? (
+          <DetailProp label="Percentual do pátio">{formatPayoutPercentage(calculation.yardPercentage)}</DetailProp>
+        ) : null}
       </div>
       <div style={{ overflowX: "auto", marginTop: 12 }}>
         <table className="ui-table" aria-label="Partes deste pagamento">

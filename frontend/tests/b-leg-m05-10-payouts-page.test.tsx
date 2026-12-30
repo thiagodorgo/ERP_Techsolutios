@@ -72,6 +72,22 @@ test("T-F1-02: os cinco indicadores mostram a soma do servidor e filtram a lista
   await on.close();
 });
 
+test("T-F1-02: indicador, lista e memória preservam os centavos recebidos do servidor", async () => {
+  const amount = "90071992547409.93";
+  const h = await mount({
+    list: adaptPayoutList({ ...RAW_LIST, items: [{ ...share, amount }] }),
+    summary: adaptPayoutSummary({ ...RAW_SUMMARY, toPay: { amount, count: 1 } }),
+    detail: { status: "ready", detail: adaptPayoutDetail({ ...RAW_DETAIL, calculation: { ...RAW_DETAIL.calculation, gross: amount } }) },
+    expandedId: "s1",
+  });
+  try {
+    assert.match(text(h.button(/^A repassar:/)), /90\.071\.992\.547\.409,93/);
+    assert.equal(h.shown().split("90.071.992.547.409,93").length - 1, 3);
+  } finally {
+    await h.close();
+  }
+});
+
 test("T-F1-03: o retido aparece na lista e em destaque, com o motivo e o próximo passo", async () => {
   const h = await mount();
   assert.match(h.shown(), /TST2B22/);
@@ -108,6 +124,47 @@ test("T-F1-05: gráfico por mês filtra, e a página seguinte vem do servidor", 
   assert.deepEqual(h.calls.at(-1), ["filters", { month: "2026-06" }]);
   assert.match(h.shown(), /1–2 de 60/);
   await h.close();
+});
+
+async function assertPlatformMarginInMonthlyChart() {
+  const months = [{ ...RAW_SUMMARY.months[0], platformMargin: "3.15", gross: "70.15" }];
+  const h = await mount({ summary: adaptPayoutSummary({ ...RAW_SUMMARY, months }) });
+  try {
+    const june = h.button(/junho de 2026: R\$\s70,15 cobrados/);
+    assert.match(String(propsOf(june)["aria-label"]), /Margem da plataforma R\$\s3,15/);
+  } finally {
+    await h.close();
+  }
+}
+
+test("A-05: a tela distingue o percentual do pátio e conserva os valores do servidor", async (t) => {
+  await t.test("gráfico mensal conserva a margem da plataforma", assertPlatformMarginInMonthlyChart);
+  await t.test("memória distingue o percentual do pátio da parte de cada recebedor", async () => {
+    const h = await mount({
+      expandedId: "h1",
+      detail: { status: "ready", detail: adaptPayoutDetail({
+        ...RAW_DETAIL,
+        calculation: { ...RAW_DETAIL.calculation, yardPercentage: "25.000000" },
+        parts: [{ ...RAW_DETAIL.parts[0], percentage: "80.000000" }],
+      }) },
+    });
+    try {
+      assert.match(h.shown(), /Percentual do pátio25%/);
+      assert.match(h.shown(), /80%/);
+    } finally {
+      await h.close();
+    }
+  });
+});
+
+test("D-BUSCA-PADRAO: Repasse mantém o filtro recebido por placa sem duplicar a busca da barra lateral", async () => {
+  const h = await mount({ filtersOpen: true, filters: { page: 1, plate: "TST1A11" } });
+  try {
+    assert.match(h.shown(), /Placa: TST1A11/);
+    assert.equal(elements(h.container, (el) => el.localName === "input").length, 0);
+  } finally {
+    await h.close();
+  }
 });
 
 test("T-F1-06: estados — carregando, vazio, erro, sem acesso e desatualizado", async () => {

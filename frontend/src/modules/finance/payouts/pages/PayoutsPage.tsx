@@ -15,7 +15,7 @@ import { ActiveFilterChips, FiltersButton, ProcessReportStyles } from "../../../
 import { FilterSelect, shortMoney } from "../../../stock-custody/pages/StockCustodyPage";
 import { PayoutRowDetail } from "../components/PayoutRowDetail";
 import { HOLD_LABEL, methodLabel, MONTH_PARTS, monthLabel, paidDay, recipientLabel, STATUS_LABEL, STATUS_TONE, VIEW_LABEL } from "../payouts.labels";
-import { filtersFromSearch, normalizePlate, searchFromFilters } from "../payouts.service";
+import { filtersFromSearch, searchFromFilters } from "../payouts.service";
 import type { PayoutDetailState, PayoutFilters, PayoutList, PayoutRow, PayoutsStatus, PayoutSummary, PayoutView } from "../payouts.types";
 import { usePayoutDetail, usePayouts } from "../usePayouts";
 
@@ -168,17 +168,14 @@ function Months({ filters, summary, onFilters }: PayoutsContentProps & { readonl
 }
 
 function PayoutFilterCard({ filters, summary, onFilters }: PayoutsContentProps) {
-  const [plate, setPlate] = useState(filters.plate ?? "");
   const months = [...(summary?.months ?? [])].reverse().map(({ month }) => ({ id: month, name: monthLabel(month, "long") }));
-  const search = () => { const next = normalizePlate(plate) || undefined; if (next !== filters.plate) onFilters({ plate: next }); };
   return (
-    <form className="pat-filter-card" id="rel-filtros" aria-label="Filtros dos repasses" onSubmit={(event) => { event.preventDefault(); search(); }}>
+    <div className="pat-filter-card" id="rel-filtros" role="group" aria-label="Filtros dos repasses">
       <div className="pat-filter-grid">
-        <div className="pat-filter-field"><label htmlFor="rep-placa">Placa</label><input id="rep-placa" value={plate} maxLength={10} autoComplete="off" onChange={(event) => setPlate(event.target.value)} onBlur={search} /></div>
         <FilterSelect id="rep-patio" label="Pátio" all="Todos os seus pátios" value={filters.yardId} options={summary?.yards ?? []} onChange={(yardId) => onFilters({ yardId })} />
         <FilterSelect id="rep-mes" label="Mês do pagamento" all="Todos os meses" value={filters.month} options={months} onChange={(month) => onFilters({ month })} />
       </div>
-    </form>
+    </div>
   );
 }
 
