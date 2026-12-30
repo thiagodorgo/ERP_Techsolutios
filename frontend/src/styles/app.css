@@ -13381,3 +13381,7 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
 .pat-authority-units-chart-row { display: flex; flex-wrap: wrap; gap: var(--space-16); align-items: stretch; }
 
 .pat-authority-units-muted { color: var(--text-secondary); margin: 0; }
+
+.pat-telemetry-field { min-width: 220px; }
+
+.pat-telemetry-note { font-size: var(--text-sm); color: var(--text-secondary); margin-top: var(--space-6); }
