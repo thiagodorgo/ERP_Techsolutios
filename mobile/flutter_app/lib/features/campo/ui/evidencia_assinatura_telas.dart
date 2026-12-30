@@ -63,7 +63,8 @@ class RegistroEvidenciaTela extends StatelessWidget {
     final salvar = onSalvarDescricao;
     final selo = CampoChip(rotulo, tom: tom);
     final fonteGrande =
-        MediaQuery.textScalerOf(context).scale(PsLetra.legenda) > PsLetra.rotulo;
+        MediaQuery.textScalerOf(context).scale(PsLetra.legenda) >
+        PsLetra.rotulo;
     return CampoCartao(
       key: ValueKey(arquivo.id),
       padding: EdgeInsets.zero,
@@ -80,7 +81,9 @@ class RegistroEvidenciaTela extends StatelessWidget {
         child: Container(
           constraints: const BoxConstraints(minHeight: campoAlvoMinimo),
           decoration: BoxDecoration(
-            border: Border(left: BorderSide(color: campoTom(context, tom).frente, width: 4)),
+            border: Border(
+              left: BorderSide(color: campoTom(context, tom).frente, width: 4),
+            ),
           ),
           padding: const EdgeInsets.all(12),
           child: Column(
@@ -88,9 +91,11 @@ class RegistroEvidenciaTela extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Icon(arquivo.documento
-                      ? Icons.description_outlined
-                      : Icons.photo_camera_outlined),
+                  Icon(
+                    arquivo.documento
+                        ? Icons.description_outlined
+                        : Icons.photo_camera_outlined,
+                  ),
                   const SizedBox(width: 8),
                   Expanded(child: Text(arquivo.titulo)),
                   if (!fonteGrande) ...[const SizedBox(width: 8), selo],

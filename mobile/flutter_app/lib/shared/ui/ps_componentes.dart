@@ -349,7 +349,12 @@ class PsSecondaryButton extends StatelessWidget {
 /// nenhuma animação (CORREÇÕES DA BASE, 24/12: no claro as barras de `fundo`
 /// quase sumiam e no alto contraste desapareciam).
 class PsSkeleton extends StatelessWidget {
-  const PsSkeleton({this.rows = 3, this.rowHeight = 64, this.label = 'Carregando', super.key});
+  const PsSkeleton({
+    this.rows = 3,
+    this.rowHeight = 64,
+    this.label = 'Carregando',
+    super.key,
+  });
 
   final int rows;
   final double rowHeight;

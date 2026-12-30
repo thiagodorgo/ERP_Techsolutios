@@ -101,102 +101,114 @@ List<SyncAction> _materialAdd(List<SyncAction> acoes) => acoes
     .toList(growable: false);
 
 void main() {
-  test('MB-4d: reabre SQLite e envia o material uma vez com a mesma ação', () async {
-    const userId = 'tecnico-teste';
-    const serverId = 'os-no-sistema';
-    final directory = await Directory.systemTemp.createTemp('eapadrao-replay-');
-    final file = File('${directory.path}/materiais.sqlite');
-    final factory = SyncActionFactory(currentUserId: () => userId);
-    final firstDb = AppDatabase(NativeDatabase(file));
-    late SyncAction original;
-    try {
-      await DriftWorkOrderLocalStore(firstDb).saveWorkOrder(
-        WorkOrder(
-          localId: _wo,
-          serverId: serverId,
-          tenantId: _tenant,
-          code: 'OS-2880',
-          title: 'Atendimento técnico',
-          customerName: 'Cliente exemplo',
-          serviceAddress: 'Rua das Flores, 20',
-          status: WorkOrderStatus.inService,
-          priority: WorkOrderPriority.normal,
-          syncStatus: SyncStatus.synced,
-          createdAt: DateTime.utc(2026, 12, 29),
-        ),
+  test(
+    'MB-4d: reabre SQLite e envia o material uma vez com a mesma ação',
+    () async {
+      const userId = 'tecnico-teste';
+      const serverId = 'os-no-sistema';
+      final directory = await Directory.systemTemp.createTemp(
+        'eapadrao-replay-',
       );
-      final queue = PersistentSyncQueueRepository(DriftSyncActionStore(firstDb));
+      final file = File('${directory.path}/materiais.sqlite');
+      final factory = SyncActionFactory(currentUserId: () => userId);
+      final firstDb = AppDatabase(NativeDatabase(file));
+      late SyncAction original;
+      try {
+        await DriftWorkOrderLocalStore(firstDb).saveWorkOrder(
+          WorkOrder(
+            localId: _wo,
+            serverId: serverId,
+            tenantId: _tenant,
+            code: 'OS-2880',
+            title: 'Atendimento técnico',
+            customerName: 'Cliente exemplo',
+            serviceAddress: 'Rua das Flores, 20',
+            status: WorkOrderStatus.inService,
+            priority: WorkOrderPriority.normal,
+            syncStatus: SyncStatus.synced,
+            createdAt: DateTime.utc(2026, 12, 29),
+          ),
+        );
+        final queue = PersistentSyncQueueRepository(
+          DriftSyncActionStore(firstDb),
+        );
+        final repo = PrestadorRepository(
+          session: _session,
+          syncQueue: queue,
+          actionFactory: factory,
+          localStore: DriftPrestadorLocalStore(firstDb),
+        );
+        await repo.addSelection(
+          workOrderLocalId: _wo,
+          selection: {_catalogo.first.sku: 2},
+          catalog: _catalogo,
+        );
+        original = (await queue.pendingForTenant(_tenant)).single;
+        repo.dispose();
+      } finally {
+        await firstDb.close();
+      }
+
+      final reopenedDb = AppDatabase(NativeDatabase(file));
+      addTearDown(reopenedDb.close);
+      final queue = PersistentSyncQueueRepository(
+        DriftSyncActionStore(reopenedDb),
+      );
+      final store = DriftPrestadorLocalStore(reopenedDb);
       final repo = PrestadorRepository(
         session: _session,
         syncQueue: queue,
         actionFactory: factory,
-        localStore: DriftPrestadorLocalStore(firstDb),
+        localStore: store,
       );
-      await repo.addSelection(
-        workOrderLocalId: _wo,
-        selection: {_catalogo.first.sku: 2},
-        catalog: _catalogo,
-      );
-      original = (await queue.pendingForTenant(_tenant)).single;
-      repo.dispose();
-    } finally {
-      await firstDb.close();
-    }
+      final pending = (await queue.pendingForTenant(_tenant)).single;
+      expect(pending.type, InventorySyncActionTypes.materialAdd);
+      expect(pending.clientActionId, original.clientActionId);
+      expect(pending.payload, original.payload);
+      expect((await store.loadMaterials(_wo)).single.quantity, 2);
 
-    final reopenedDb = AppDatabase(NativeDatabase(file));
-    addTearDown(reopenedDb.close);
-    final queue = PersistentSyncQueueRepository(DriftSyncActionStore(reopenedDb));
-    final store = DriftPrestadorLocalStore(reopenedDb);
-    final repo = PrestadorRepository(
-      session: _session,
-      syncQueue: queue,
-      actionFactory: factory,
-      localStore: store,
-    );
-    final pending = (await queue.pendingForTenant(_tenant)).single;
-    expect(pending.type, InventorySyncActionTypes.materialAdd);
-    expect(pending.clientActionId, original.clientActionId);
-    expect(pending.payload, original.payload);
-    expect((await store.loadMaterials(_wo)).single.quantity, 2);
-
-    final api = CaptureInventoryBatchApi((actions) {
-      return const InventorySyncCodec().decodeResponse({
-        'data': {
-          'accepted': [
-            for (final action in actions)
-              {'client_action_id': action.clientActionId},
-          ],
-        },
+      final api = CaptureInventoryBatchApi((actions) {
+        return const InventorySyncCodec().decodeResponse({
+          'data': {
+            'accepted': [
+              for (final action in actions)
+                {'client_action_id': action.clientActionId},
+            ],
+          },
+        });
       });
-    });
-    final container = ProviderContainer(
-      overrides: [
-        appDatabaseProvider.overrideWithValue(reopenedDb),
-        syncQueueRepositoryProvider.overrideWithValue(queue),
-        prestadorRepositoryProvider.overrideWithValue(repo),
-        inventorySyncBatchApiProvider.overrideWithValue(api),
-        currentSyncUserIdProvider.overrideWithValue(userId),
-      ],
-    );
-    addTearDown(() {
-      container.dispose();
-      repo.dispose();
-    });
-    final replay = container.read(inventorySyncReplayServiceProvider);
-    await replay.replayTenant(_tenant);
-    await replay.replayTenant(_tenant);
+      final container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(reopenedDb),
+          syncQueueRepositoryProvider.overrideWithValue(queue),
+          prestadorRepositoryProvider.overrideWithValue(repo),
+          inventorySyncBatchApiProvider.overrideWithValue(api),
+          currentSyncUserIdProvider.overrideWithValue(userId),
+        ],
+      );
+      addTearDown(() {
+        container.dispose();
+        repo.dispose();
+      });
+      final replay = container.read(inventorySyncReplayServiceProvider);
+      await replay.replayTenant(_tenant);
+      await replay.replayTenant(_tenant);
 
-    final sent = api.capturedBatches.single.single;
-    expect(sent.type, original.type);
-    expect(sent.clientActionId, original.clientActionId);
-    expect(sent.payload, {...original.payload, 'work_order_id': serverId});
-    final action = (await queue.actionsForTenant(_tenant)).single;
-    expect(action.status, SyncStatus.synced);
-    expect(action.clientActionId, original.clientActionId);
-    expect(action.payload, sent.payload);
-    expect(await queue.pendingForTenant(_tenant), isEmpty);
-    expect((await store.loadMaterials(_wo)).single.syncStatus, SyncStatus.synced);
-  });
+      final sent = api.capturedBatches.single.single;
+      expect(sent.type, original.type);
+      expect(sent.clientActionId, original.clientActionId);
+      expect(sent.payload, {...original.payload, 'work_order_id': serverId});
+      final action = (await queue.actionsForTenant(_tenant)).single;
+      expect(action.status, SyncStatus.synced);
+      expect(action.clientActionId, original.clientActionId);
+      expect(action.payload, sent.payload);
+      expect(await queue.pendingForTenant(_tenant), isEmpty);
+      expect(
+        (await store.loadMaterials(_wo)).single.syncStatus,
+        SyncStatus.synced,
+      );
+    },
+  );
 
   group('B-O6R-11 material do prestador — fila local', () {
     test(

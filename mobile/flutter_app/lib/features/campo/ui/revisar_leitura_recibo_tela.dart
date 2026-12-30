@@ -76,7 +76,11 @@ class RevisarLeituraReciboTela extends StatefulWidget {
   final VoidCallback? onTirarOutraFoto;
 
   /// Recebe valor, data e estabelecimento revisados.
-  final FutureOr<void> Function(String valor, String data, String estabelecimento)?
+  final FutureOr<void> Function(
+    String valor,
+    String data,
+    String estabelecimento,
+  )?
   onConcluir;
   final VoidCallback? onVerFila;
   final VoidCallback? onVoltar;
@@ -130,11 +134,7 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
     if (concluir == null || _salvando || !_completo) return;
     setState(() => _salvando = true);
     try {
-      await concluir(
-        _valor.text.trim(),
-        _data.text.trim(),
-        _estab.text.trim(),
-      );
+      await concluir(_valor.text.trim(), _data.text.trim(), _estab.text.trim());
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -187,8 +187,8 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
     final c = context.psCores;
     final lendo = w.leitura == LeituraRecibo.lendo;
     final semEstab = w.leitura == LeituraRecibo.semEstabelecimento;
-    final mostraLeitura = !_naoLeu &&
-        (w.leitura == LeituraRecibo.lida || semEstab);
+    final mostraLeitura =
+        !_naoLeu && (w.leitura == LeituraRecibo.lida || semEstab);
 
     final recibo = Semantics(
       label:
@@ -230,16 +230,20 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
                   icone: Icons.pending_actions_outlined,
                 ),
               ),
-            if (w.onTirarOutraFoto != null) Positioned(
-              right: 8,
-              bottom: 8,
-              child: IconButton.filled(
-                tooltip: 'Tirar outra foto do recibo',
-                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                onPressed: w.onTirarOutraFoto,
-                icon: const Icon(Icons.photo_camera_outlined),
+            if (w.onTirarOutraFoto != null)
+              Positioned(
+                right: 8,
+                bottom: 8,
+                child: IconButton.filled(
+                  tooltip: 'Tirar outra foto do recibo',
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
+                  onPressed: w.onTirarOutraFoto,
+                  icon: const Icon(Icons.photo_camera_outlined),
+                ),
               ),
-            ),
           ],
         ),
       ),
@@ -255,8 +259,7 @@ class _RevisarLeituraReciboTelaState extends State<RevisarLeituraReciboTela> {
             tom: CampoTom.atencao,
             icone: Icons.warning_amber_outlined,
             destaque: 'Não deu para ler o recibo.',
-            texto:
-                'Confira o comprovante e preencha os campos.',
+            texto: 'Confira o comprovante e preencha os campos.',
           ),
         _campo(
           id: 'valor',

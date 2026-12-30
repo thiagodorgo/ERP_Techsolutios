@@ -193,7 +193,9 @@ Widget _app({
     overrides: [
       bootstrapSessionProvider.overrideWith((_) async => _session),
       checklistLocalStoreProvider.overrideWithValue(store),
-      syncActionStoreProvider.overrideWithValue(fila ?? InMemorySyncActionStore([])),
+      syncActionStoreProvider.overrideWithValue(
+        fila ?? InMemorySyncActionStore([]),
+      ),
       workOrderLocalStoreProvider.overrideWithValue(
         InMemoryWorkOrderLocalStore([os ?? _os()]),
       ),
@@ -304,45 +306,49 @@ void main() {
     final world = GateWorld(accepted: true);
     world.auth.complete(gateAuthState());
     world.bootstrap.complete(_session);
-    final container = ProviderContainer(overrides: [
-      ...world.overrides,
-      ...locationGateOpenOverrides,
-      appEntryKnownProvider.overrideWithValue(true),
-      appWebOnlyProvider.overrideWithValue(false),
-      mobileScreenAccessProvider.overrideWithValue(
-        MobileScreenAccess.fromFields(
-          towAllowed: true,
-          home: 'mobile.workOrders',
-          screens: ['mobile.workOrders', 'mobile.towInspection'],
+    final container = ProviderContainer(
+      overrides: [
+        ...world.overrides,
+        ...locationGateOpenOverrides,
+        appEntryKnownProvider.overrideWithValue(true),
+        appWebOnlyProvider.overrideWithValue(false),
+        mobileScreenAccessProvider.overrideWithValue(
+          MobileScreenAccess.fromFields(
+            towAllowed: true,
+            home: 'mobile.workOrders',
+            screens: ['mobile.workOrders', 'mobile.towInspection'],
+          ),
         ),
-      ),
-      checklistLocalStoreProvider.overrideWithValue(
-        InMemoryChecklistLocalStore(
-          templates: [_template],
-          schemas: [_schema(_campos)],
+        checklistLocalStoreProvider.overrideWithValue(
+          InMemoryChecklistLocalStore(
+            templates: [_template],
+            schemas: [_schema(_campos)],
+          ),
         ),
-      ),
-      workOrderRepositoryProvider.overrideWithValue(
-        WorkOrderRepository(
-          session: _session,
-          syncQueue: world.queue,
-          actionFactory: SyncActionFactory(),
-          localStore: InMemoryWorkOrderLocalStore([_os()]),
+        workOrderRepositoryProvider.overrideWithValue(
+          WorkOrderRepository(
+            session: _session,
+            syncQueue: world.queue,
+            actionFactory: SyncActionFactory(),
+            localStore: InMemoryWorkOrderLocalStore([_os()]),
+          ),
         ),
-      ),
-    ]);
+      ],
+    );
     addTearDown(container.dispose);
     await container.read(authStateProvider.future);
     await container.read(bootstrapSessionProvider.future);
     final router = container.read(appRouterProvider);
     router.go('/checklists/cl-partes/run?workOrderId=wo-partes');
-    await tester.pumpWidget(UncontrolledProviderScope(
-      container: container,
-      child: MaterialApp.router(
-        routerConfig: router,
-        theme: ErpMobileTheme.light(),
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp.router(
+          routerConfig: router,
+          theme: ErpMobileTheme.light(),
+        ),
       ),
-    ));
+    );
     await tester.pumpAndSettle();
 
     expect(find.byType(ChecklistColetaTela), findsOneWidget);
@@ -429,8 +435,9 @@ void main() {
       expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
       expect(find.byType(ChecklistRunScreen), findsOneWidget);
       expect(
-        (await fila.load())
-            .where((acao) => acao.type == ChecklistSyncActionTypes.answerUpsert),
+        (await fila.load()).where(
+          (acao) => acao.type == ChecklistSyncActionTypes.answerUpsert,
+        ),
         pendentes,
       );
     });
@@ -454,7 +461,9 @@ void main() {
       expect(antes.single.payload['field_id'], 'f-km');
       expect(antes.single.payload['text_value'], '58421');
 
-      final router = GoRouter.of(tester.element(find.byType(ChecklistRunScreen)));
+      final router = GoRouter.of(
+        tester.element(find.byType(ChecklistRunScreen)),
+      );
       router.go('/run?modelo=cl-alternativo');
       await tester.pumpAndSettle();
       expect(find.text('Lacre'), findsOneWidget);

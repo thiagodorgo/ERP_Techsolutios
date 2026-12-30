@@ -22,65 +22,76 @@ void main() {
   );
 
   for (final tema in temasCampo.entries) {
-    testWidgets('evidência avulsa com descrição obrigatória no tema ${tema.key}', (
-      tester,
-    ) async {
-      var anexos = 0;
-      String? reenviado;
-      (String, String)? salvo;
-      await montarCampo(
-        tester,
-        RegistroEvidenciaTela(
-          codigoOs: 'OS-2891',
-          arquivos: const [rascunho, recusado],
-          onAnexar: () => anexos++,
-          onReenviar: (arquivo) => reenviado = arquivo.id,
-          onSalvarDescricao: (id, texto) async { salvo = (id, texto); },
-        ),
-        tema: tema.value(),
-        largura: 360,
-      );
-      final anexar = find.widgetWithText(FilledButton, 'Anexar evidência');
-      expect(anexar, findsOneWidget);
-      expect(tester.getSize(anexar).height, greaterThanOrEqualTo(48));
-      await tester.tap(anexar);
-      expect(anexos, 1);
-      expect(find.text('Antes'), findsNothing);
-      expect(find.text('Durante'), findsNothing);
-      expect(find.text('Depois'), findsNothing);
-      expect(find.text('Coletar assinatura'), findsNothing);
-      expect(find.widgetWithText(OutlinedButton, 'Rascunho'), findsNothing);
-      expect(find.text('Falha no envio'), findsOneWidget);
-      await tester.tap(find.text('Reenviar'));
-      expect(reenviado, recusado.id);
+    testWidgets(
+      'evidência avulsa com descrição obrigatória no tema ${tema.key}',
+      (tester) async {
+        var anexos = 0;
+        String? reenviado;
+        (String, String)? salvo;
+        await montarCampo(
+          tester,
+          RegistroEvidenciaTela(
+            codigoOs: 'OS-2891',
+            arquivos: const [rascunho, recusado],
+            onAnexar: () => anexos++,
+            onReenviar: (arquivo) => reenviado = arquivo.id,
+            onSalvarDescricao: (id, texto) async {
+              salvo = (id, texto);
+            },
+          ),
+          tema: tema.value(),
+          largura: 360,
+        );
+        final anexar = find.widgetWithText(FilledButton, 'Anexar evidência');
+        expect(anexar, findsOneWidget);
+        expect(tester.getSize(anexar).height, greaterThanOrEqualTo(48));
+        await tester.tap(anexar);
+        expect(anexos, 1);
+        expect(find.text('Antes'), findsNothing);
+        expect(find.text('Durante'), findsNothing);
+        expect(find.text('Depois'), findsNothing);
+        expect(find.text('Coletar assinatura'), findsNothing);
+        expect(find.widgetWithText(OutlinedButton, 'Rascunho'), findsNothing);
+        expect(find.text('Falha no envio'), findsOneWidget);
+        await tester.tap(find.text('Reenviar'));
+        expect(reenviado, recusado.id);
 
-      await tester.tap(find.text('Rascunho'));
-      await tester.pumpAndSettle();
-      final salvar = find.widgetWithText(FilledButton, 'Salvar');
-      await tester.tap(salvar);
-      await tester.pumpAndSettle();
-      expect(find.text('Informe a descrição da evidência.'), findsOneWidget);
-      expect(salvo, isNull);
-      await tester.enterText(find.byType(TextFormField), '  Etiqueta do bem.  ');
-      await tester.tap(salvar);
-      await tester.pumpAndSettle();
-      expect(salvo, (rascunho.id, 'Etiqueta do bem.'));
-      expect(tester.takeException(), isNull);
-    });
+        await tester.tap(find.text('Rascunho'));
+        await tester.pumpAndSettle();
+        final salvar = find.widgetWithText(FilledButton, 'Salvar');
+        await tester.tap(salvar);
+        await tester.pumpAndSettle();
+        expect(find.text('Informe a descrição da evidência.'), findsOneWidget);
+        expect(salvo, isNull);
+        await tester.enterText(
+          find.byType(TextFormField),
+          '  Etiqueta do bem.  ',
+        );
+        await tester.tap(salvar);
+        await tester.pumpAndSettle();
+        expect(salvo, (rascunho.id, 'Etiqueta do bem.'));
+        expect(tester.takeException(), isNull);
+      },
+    );
   }
 
-  testWidgets('evidência avulsa: vazio, carregando, erro e sem acesso', (tester) async {
+  testWidgets('evidência avulsa: vazio, carregando, erro e sem acesso', (
+    tester,
+  ) async {
     for (final (situacao, texto) in [
       (CampoSituacao.normal, 'Nenhuma evidência ainda'),
       (CampoSituacao.carregando, 'Carregando as evidências'),
       (CampoSituacao.erro, 'Não foi possível carregar as evidências'),
       (CampoSituacao.semAcesso, 'Acesso não permitido'),
     ]) {
-      await montarCampo(tester, RegistroEvidenciaTela(
-        codigoOs: 'OS-2891',
-        arquivos: const [],
-        situacao: situacao,
-      ));
+      await montarCampo(
+        tester,
+        RegistroEvidenciaTela(
+          codigoOs: 'OS-2891',
+          arquivos: const [],
+          situacao: situacao,
+        ),
+      );
       expect(
         situacao == CampoSituacao.carregando
             ? find.bySemanticsLabel(texto)

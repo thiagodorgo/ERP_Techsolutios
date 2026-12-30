@@ -58,24 +58,30 @@ void main() {
   for (final (nome, tema, cores) in [
     ('claro', ErpMobileTheme.light(), PsCores.claro),
     ('escuro', ErpMobileTheme.dark(), PsCores.escuro),
-    ('alto contraste', ErpMobileTheme.highContrast(), PsCores.altoContrasteCores),
+    (
+      'alto contraste',
+      ErpMobileTheme.highContrast(),
+      PsCores.altoContrasteCores,
+    ),
   ]) {
     testWidgets('os selos usam o tom semântico do tema $nome', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           theme: tema,
-          home: Builder(builder: (context) {
-            for (final (tom, frente, fundo) in [
-              (CampoTom.sucesso, cores.sucesso, cores.sucessoFundo),
-              (CampoTom.atencao, cores.atencao, cores.atencaoFundo),
-              (CampoTom.pendente, cores.pendente, cores.pendenteFundo),
-            ]) {
-              final selo = campoTom(context, tom);
-              expect(selo.fundo, fundo);
-              expect(selo.frente, cores.textoSobreEstado(frente));
-            }
-            return const SizedBox.shrink();
-          }),
+          home: Builder(
+            builder: (context) {
+              for (final (tom, frente, fundo) in [
+                (CampoTom.sucesso, cores.sucesso, cores.sucessoFundo),
+                (CampoTom.atencao, cores.atencao, cores.atencaoFundo),
+                (CampoTom.pendente, cores.pendente, cores.pendenteFundo),
+              ]) {
+                final selo = campoTom(context, tom);
+                expect(selo.fundo, fundo);
+                expect(selo.frente, cores.textoSobreEstado(frente));
+              }
+              return const SizedBox.shrink();
+            },
+          ),
         ),
       );
     });

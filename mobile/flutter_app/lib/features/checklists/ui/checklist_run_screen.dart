@@ -479,7 +479,8 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
             (!emPartes ||
                 parte == 0 ||
                 grupos[parte].parte == ParteVistoria.avarias);
-        final coleta = guincho && widget.kind == MobileChecklistRunKind.collection;
+        final coleta =
+            guincho && widget.kind == MobileChecklistRunKind.collection;
         final itens = <Widget>[
           if (emPartes)
             VistoriaParteIndicador(
@@ -523,7 +524,9 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
               : FilledButton.icon(
                   key: const Key('vistoria-avancar'),
                   style: FilledButton.styleFrom(
-                    minimumSize: const Size.fromHeight(PsMedidas.botaoPrincipal),
+                    minimumSize: const Size.fromHeight(
+                      PsMedidas.botaoPrincipal,
+                    ),
                   ),
                   onPressed: () => _irPara(parte + 1),
                   icon: Icon(grupos[parte + 1].parte.icone),
@@ -535,7 +538,8 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                 key: ValueKey('vistoria-parte-$parte'),
                 titulo: titulo,
                 identificacao: identificacao.isEmpty ? null : identificacao,
-                etapaOs: 2 + passoDoGuinchoNaVistoria(veiculo!.status, widget.kind),
+                etapaOs:
+                    2 + passoDoGuinchoNaVistoria(veiculo!.status, widget.kind),
                 onVoltar: () {
                   if (parte > 0) {
                     _irPara(parte - 1);
@@ -569,147 +573,153 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                 rodape: rodapePorParte,
               )
             : ErpScaffold(
-          showAppBar: false,
-          body: Column(
-            children: [
-              MobileScreenHeader(
-                title: titulo,
-                subtitle: guincho
-                    ? (identificacao.isEmpty ? null : identificacao)
-                    : obrigatorios,
-                onBack: () => Navigator.of(context).maybePop(),
-                // Na coleta e na entrega a fase já está no título.
-                trailing: guincho
-                    ? null
-                    : MobilePill(label: widget.kind.label, tone: PillTone.info),
-              ),
-              if (guincho)
-                Container(
-                  color: context.psCores.superficie,
-                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-                  child: MobileShortSteps(
-                    labels: passosDoGuincho,
-                    current: passoDoGuinchoNaVistoria(
-                      veiculo!.status,
-                      widget.kind,
-                    ),
-                  ),
-                ),
-              if (totalRequired > 0)
-                LinearProgressIndicator(
-                  value: answeredRequired / totalRequired,
-                  semanticsLabel: 'Progresso dos campos obrigatórios',
-                ),
-              if (guincho && obrigatorios != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      obrigatorios,
-                      style: TextStyle(
-                        fontSize: PsLetra.rotulo,
-                        color: context.psCores.textoMudo,
-                      ),
-                    ),
-                  ),
-                ),
-              // B-LEG-M02-10c — estados da correção e do offline (pátio):
-              // motivo/versões em PT-BR, aviso honesto de conflito e a marca
-              // de trabalho guardado no aparelho. Sem termo técnico nem UUID.
-              // Só na vistoria de pátio: o layout das fases de OS não muda.
-              if (widget.kind == MobileChecklistRunKind.yardEntry &&
-                  (data.correction != null ||
-                      data.blockedNotice != null ||
-                      data.awaitingSend ||
-                      data.offline))
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (data.correction != null)
-                        _CorrectionBanner(
-                          info: data.correction!,
-                          onReattach: () => _reattachCorrectionWork(repo),
-                        ),
-                      if (data.blockedNotice != null)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: Theme.of(
-                                context,
-                              ).colorScheme.errorContainer,
-                              borderRadius: BorderRadius.circular(12),
+                showAppBar: false,
+                body: Column(
+                  children: [
+                    MobileScreenHeader(
+                      title: titulo,
+                      subtitle: guincho
+                          ? (identificacao.isEmpty ? null : identificacao)
+                          : obrigatorios,
+                      onBack: () => Navigator.of(context).maybePop(),
+                      // Na coleta e na entrega a fase já está no título.
+                      trailing: guincho
+                          ? null
+                          : MobilePill(
+                              label: widget.kind.label,
+                              tone: PillTone.info,
                             ),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Icon(
-                                  Icons.error_outline,
-                                  size: 20,
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onErrorContainer,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    data.blockedNotice!,
-                                    style: TextStyle(
-                                      color: Theme.of(
-                                        context,
-                                      ).colorScheme.onErrorContainer,
-                                    ),
+                    ),
+                    if (guincho)
+                      Container(
+                        color: context.psCores.superficie,
+                        padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                        child: MobileShortSteps(
+                          labels: passosDoGuincho,
+                          current: passoDoGuinchoNaVistoria(
+                            veiculo!.status,
+                            widget.kind,
+                          ),
+                        ),
+                      ),
+                    if (totalRequired > 0)
+                      LinearProgressIndicator(
+                        value: answeredRequired / totalRequired,
+                        semanticsLabel: 'Progresso dos campos obrigatórios',
+                      ),
+                    if (guincho && obrigatorios != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            obrigatorios,
+                            style: TextStyle(
+                              fontSize: PsLetra.rotulo,
+                              color: context.psCores.textoMudo,
+                            ),
+                          ),
+                        ),
+                      ),
+                    // B-LEG-M02-10c — estados da correção e do offline (pátio):
+                    // motivo/versões em PT-BR, aviso honesto de conflito e a marca
+                    // de trabalho guardado no aparelho. Sem termo técnico nem UUID.
+                    // Só na vistoria de pátio: o layout das fases de OS não muda.
+                    if (widget.kind == MobileChecklistRunKind.yardEntry &&
+                        (data.correction != null ||
+                            data.blockedNotice != null ||
+                            data.awaitingSend ||
+                            data.offline))
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (data.correction != null)
+                              _CorrectionBanner(
+                                info: data.correction!,
+                                onReattach: () => _reattachCorrectionWork(repo),
+                              ),
+                            if (data.blockedNotice != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: Container(
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.errorContainer,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Icon(
+                                        Icons.error_outline,
+                                        size: 20,
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.onErrorContainer,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          data.blockedNotice!,
+                                          style: TextStyle(
+                                            color: Theme.of(
+                                              context,
+                                            ).colorScheme.onErrorContainer,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      if (data.awaitingSend || data.offline)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.cloud_off,
-                                size: 16,
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.onSurfaceVariant,
                               ),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  data.offline
-                                      ? 'Sem conexão agora. O trabalho fica salvo no aparelho e é enviado quando a conexão voltar.'
-                                      : 'Trabalho salvo no aparelho — aguardando envio.',
-                                  style: Theme.of(context).textTheme.bodySmall,
+                            if (data.awaitingSend || data.offline)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.cloud_off,
+                                      size: 16,
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.onSurfaceVariant,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        data.offline
+                                            ? 'Sem conexão agora. O trabalho fica salvo no aparelho e é enviado quando a conexão voltar.'
+                                            : 'Trabalho salvo no aparelho — aguardando envio.',
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.bodySmall,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                            ],
-                          ),
+                          ],
                         ),
-                    ],
-                  ),
+                      ),
+                    Expanded(
+                      child: ListView.separated(
+                        // Cada parte começa do topo, com os seus próprios cartões.
+                        key: ValueKey('vistoria-parte-$parte'),
+                        padding: const EdgeInsets.all(16),
+                        itemCount: itens.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 8),
+                        itemBuilder: (_, i) => itens[i],
+                      ),
+                    ),
+                    if (emPartes) rodapePorParte,
+                  ],
                 ),
-              Expanded(
-                child: ListView.separated(
-                  // Cada parte começa do topo, com os seus próprios cartões.
-                  key: ValueKey('vistoria-parte-$parte'),
-                  padding: const EdgeInsets.all(16),
-                  itemCount: itens.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (_, i) => itens[i],
-                ),
-              ),
-              if (emPartes) rodapePorParte,
-            ],
-          ),
-        );
+              );
 
         // "Voltar" (do aparelho ou do topo) volta uma parte antes de sair.
         return PopScope(

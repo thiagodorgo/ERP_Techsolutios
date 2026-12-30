@@ -43,13 +43,19 @@ class _ExpenseItemReceiptsScreenState
     return _load!;
   }
 
-  bool _podeEditarComprovante(ExpenseReport? report, BootstrapSession? session) =>
+  bool _podeEditarComprovante(
+    ExpenseReport? report,
+    BootstrapSession? session,
+  ) =>
       report != null &&
       session != null &&
       report.tenantId == session.activeTenant.tenantId &&
       report.employeeId == session.user.userId &&
       _editavel(report.status) &&
-      const PermissionResolver().has(session.permissions, 'expense_receipt:attach');
+      const PermissionResolver().has(
+        session.permissions,
+        'expense_receipt:attach',
+      );
 
   bool _editavel(ExpenseReportStatus status) => switch (status) {
     ExpenseReportStatus.draft ||
@@ -64,7 +70,9 @@ class _ExpenseItemReceiptsScreenState
     String reportId,
     String itemId,
   ) {
-    if (!mounted || widget.reportId != reportId || widget.itemId != itemId ||
+    if (!mounted ||
+        widget.reportId != reportId ||
+        widget.itemId != itemId ||
         !identical(ref.read(expenseRepositoryProvider), repository)) {
       return false;
     }
@@ -79,8 +87,11 @@ class _ExpenseItemReceiptsScreenState
     String reportId,
     String itemId,
     String receiptId,
-  ) => _podeEditarNesteItem(repository, reportId, itemId) &&
-      repository.receiptsForItem(reportId, itemId).any((r) => r.localId == receiptId);
+  ) =>
+      _podeEditarNesteItem(repository, reportId, itemId) &&
+      repository
+          .receiptsForItem(reportId, itemId)
+          .any((r) => r.localId == receiptId);
 
   Future<void> _openReview(
     LocalExpenseRepository repository,
@@ -88,7 +99,8 @@ class _ExpenseItemReceiptsScreenState
   ) async {
     final reportId = widget.reportId;
     final itemId = widget.itemId;
-    if (_openingReview || !_reviewStillAllowed(repository, reportId, itemId, receipt.localId)) {
+    if (_openingReview ||
+        !_reviewStillAllowed(repository, reportId, itemId, receipt.localId)) {
       return;
     }
     _openingReview = true;
@@ -97,7 +109,9 @@ class _ExpenseItemReceiptsScreenState
       final reference = receipt.localReference;
       if (reference != null) {
         try {
-          final bytes = await ref.read(evidenceBlobStoreProvider).load(reference);
+          final bytes = await ref
+              .read(evidenceBlobStoreProvider)
+              .load(reference);
           if (bytes != null && bytes.isNotEmpty) photo = MemoryImage(bytes);
         } catch (_) {
           // O arquivo pode já ter saído do aparelho após o envio.
@@ -136,7 +150,12 @@ class _ExpenseItemReceiptsScreenState
             estabelecimento: vendor,
             foto: photo,
             onConcluir: (value, date, vendor) async {
-              if (!_reviewStillAllowed(repository, reportId, itemId, receipt.localId)) {
+              if (!_reviewStillAllowed(
+                repository,
+                reportId,
+                itemId,
+                receipt.localId,
+              )) {
                 throw StateError('A despesa mudou.');
               }
               await repository.markReceiptOcrReviewed(
@@ -171,27 +190,30 @@ class _ExpenseItemReceiptsScreenState
       if (source == null || !mounted) return;
       final picker = ref.read(evidencePickerProvider);
       final result = await picker.pickImage(source);
-      if (result == null || !_podeEditarNesteItem(repository, reportId, itemId)) {
+      if (result == null ||
+          !_podeEditarNesteItem(repository, reportId, itemId)) {
         return;
       }
       final captureSource = source == EvidenceCaptureSource.camera
           ? ReceiptCaptureSource.camera
           : ReceiptCaptureSource.gallery;
       await repository.attachReceiptPlaceholder(
-            reportLocalId: reportId,
-            itemLocalId: itemId,
-            fileName: result.fileName,
-            mimeType: result.mimeType,
-            captureSource: captureSource,
-            // B-RDV-COMPROVANTE: com os bytes o comprovante entra na fila e
-            // sobe ao servidor; sem eles ficaria so no aparelho.
-            bytes: result.bytes,
-            sha256: result.sha256,
-          );
+        reportLocalId: reportId,
+        itemLocalId: itemId,
+        fileName: result.fileName,
+        mimeType: result.mimeType,
+        captureSource: captureSource,
+        // B-RDV-COMPROVANTE: com os bytes o comprovante entra na fila e
+        // sobe ao servidor; sem eles ficaria so no aparelho.
+        bytes: result.bytes,
+        sha256: result.sha256,
+      );
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Não foi possível anexar o comprovante.')),
+          const SnackBar(
+            content: Text('Não foi possível anexar o comprovante.'),
+          ),
         );
       }
     } finally {
@@ -249,7 +271,9 @@ class _ExpenseItemReceiptsScreenState
             ? FilledButton.icon(
                 onPressed: _adding ? null : _addReceipt,
                 icon: const Icon(Icons.add_photo_alternate_outlined),
-                label: Text(_adding ? 'Registrando...' : 'Adicionar comprovante'),
+                label: Text(
+                  _adding ? 'Registrando...' : 'Adicionar comprovante',
+                ),
               )
             : null;
         return ErpScaffold(
@@ -269,12 +293,11 @@ class _ExpenseItemReceiptsScreenState
                     for (final receipt in receipts)
                       _ReceiptCard(
                         receipt: receipt,
-                        onReview: podeEditar ? () => _openReview(repository, receipt) : null,
+                        onReview: podeEditar
+                            ? () => _openReview(repository, receipt)
+                            : null,
                       ),
-                    if (anexar != null) ...[
-                      const SizedBox(height: 16),
-                      anexar,
-                    ],
+                    if (anexar != null) ...[const SizedBox(height: 16), anexar],
                   ],
                 ),
         );
@@ -298,17 +321,20 @@ class _ReceiptCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(receipt.fileName),
-            Text('${_formatBytes(receipt.sizeBytes)} · ${_captureLabel(receipt.captureSource)}'),
+            Text(
+              '${_formatBytes(receipt.sizeBytes)} · ${_captureLabel(receipt.captureSource)}',
+            ),
             const SizedBox(height: 8),
             OperationalStatusChip(
               label: _uploadLabel(receipt.uploadStatus),
               status: _uploadTone(receipt.uploadStatus),
             ),
-            if (onReview != null) TextButton(
-              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-              onPressed: onReview,
-              child: const Text('Revisar comprovante'),
-            ),
+            if (onReview != null)
+              TextButton(
+                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                onPressed: onReview,
+                child: const Text('Revisar comprovante'),
+              ),
           ],
         ),
       ),

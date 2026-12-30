@@ -65,10 +65,7 @@ void main() {
             ],
           ),
         ),
-        (
-          'assinatura',
-          AssinaturaPaisagemTela(onConfirmar: (_) {}),
-        ),
+        ('assinatura', AssinaturaPaisagemTela(onConfirmar: (_) {})),
         (
           'recibo',
           RevisarLeituraReciboTela(
@@ -82,7 +79,9 @@ void main() {
           ),
         ),
       ]) {
-        testWidgets('$nome-${modo.name}-${size.width.toInt()}', skip: skip, (tester) async {
+        testWidgets('$nome-${modo.name}-${size.width.toInt()}', skip: skip, (
+          tester,
+        ) async {
           fixarTela(tester, size);
           await tester.pumpWidget(
             RepaintBoundary(
@@ -91,9 +90,9 @@ void main() {
                 debugShowCheckedModeBanner: false,
                 theme: temaDe(modo),
                 builder: (context, child) => MediaQuery(
-                  data: MediaQuery.of(context).copyWith(
-                    textScaler: TextScaler.linear(escala),
-                  ),
+                  data: MediaQuery.of(
+                    context,
+                  ).copyWith(textScaler: TextScaler.linear(escala)),
                   child: child!,
                 ),
                 home: tela,

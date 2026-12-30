@@ -104,11 +104,8 @@ class CampoChip extends StatelessWidget {
   final IconData? icone;
 
   @override
-  Widget build(BuildContext context) => MobilePill(
-    label: texto,
-    tone: _tomSelo(tom),
-    icon: icone,
-  );
+  Widget build(BuildContext context) =>
+      MobilePill(label: texto, tone: _tomSelo(tom), icon: icone);
 }
 
 /// Cabeçalho das telas do fluxo: voltar, título, subtítulo e selo.
@@ -268,7 +265,9 @@ class CampoPassos extends StatelessWidget {
                               : Text(
                                   '${i + 1}',
                                   style: t.labelSmall?.copyWith(
-                                    color: i == atual ? c.superficie : c.textoMudo,
+                                    color: i == atual
+                                        ? c.superficie
+                                        : c.textoMudo,
                                     fontWeight: FontWeight.w700,
                                   ),
                                 ),
@@ -279,7 +278,9 @@ class CampoPassos extends StatelessWidget {
                           textAlign: TextAlign.center,
                           style: t.labelSmall?.copyWith(
                             color: i == atual ? c.texto : c.textoMudo,
-                            fontWeight: i == atual ? FontWeight.w700 : FontWeight.w400,
+                            fontWeight: i == atual
+                                ? FontWeight.w700
+                                : FontWeight.w400,
                           ),
                         ),
                       ],
@@ -697,10 +698,8 @@ class CampoEsqueleto extends StatelessWidget {
   final String rotulo;
 
   @override
-  Widget build(BuildContext context) => PsSkeleton(
-    rows: cartoes,
-    label: rotulo,
-  );
+  Widget build(BuildContext context) =>
+      PsSkeleton(rows: cartoes, label: rotulo);
 }
 
 /// Botão "Tentar de novo" dos estados de erro.

@@ -55,10 +55,7 @@ class ChecklistColetaTela extends StatelessWidget {
             titulo: 'Nenhum campo nesta vistoria',
           ),
         for (final campo in campos)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: campo,
-          ),
+          Padding(padding: const EdgeInsets.only(bottom: 8), child: campo),
       ],
       rodape: rodape,
     );

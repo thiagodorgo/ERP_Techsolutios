@@ -28,7 +28,9 @@ void main() {
               confianca: 'Confira',
               conferido: false,
             ),
-            onConcluir: (v, d, e) { enviado = [v, d, e]; },
+            onConcluir: (v, d, e) {
+              enviado = [v, d, e];
+            },
           ),
           tema: tema.value(),
         );
