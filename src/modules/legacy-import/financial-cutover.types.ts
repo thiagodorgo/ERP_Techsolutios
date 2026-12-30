@@ -47,9 +47,14 @@ const recordClass = z.enum([...countedRecordClass.options, "test"]);
 const amounts = z.object({
   calculatedCents: cents, chargedCents: cents, paidCents: cents, refundedCents: cents, netCents: cents, balanceCents: cents,
 }).strict();
+/** Células do acervo que formam um valor; com elas a volta depois de abrir relê o valor. */
+const cells = z.array(z.object({
+  sourceTable: text, sourceColumn: text, sourceKey: text, negative: z.boolean().optional(),
+}).strict());
 const m03Facts = z.array(z.object({
   obligationKey: text, settlementKey: text, currency: text, process: text, account: text, month: text,
   beneficiary: text, state: text, amounts,
+  cells: z.object({ calculated: cells, charged: cells, paid: cells, refunded: cells, net: cells, balance: cells }).strict().optional(),
 }).strict());
 
 type GeographyRow = NonNullable<LegacyReconciliationSnapshot["geography"]>[number];
@@ -81,7 +86,13 @@ const snapshot = z.object({
     documentKey: text, type: text, series: text, status: text, sourceCount: count, targetCount: count,
   }).strict()),
   media: z.array(z.object({ referenceKey: text, objectPresent: z.boolean(), requiredForCutover: z.boolean() }).strict()),
-  parity: z.array(z.object({ reportCode: text, sourceCents: cents, targetCents: cents }).strict()),
+  parity: z.array(z.object({ reportCode: text, sourceCents: cents, targetCents: cents, cells: cells.optional() }).strict()),
+  /** Copiado do relatório gravado da carga (`counts.carried`). */
+  carried: z.object({
+    media: z.object({ references: count, objects: count, sha256 }).strict().optional(),
+    geography: z.object({ records: count, maps: count, issues: count, sha256 }).strict().optional(),
+    testRows: z.object({ count, sha256 }).strict().optional(),
+  }).strict().optional(),
 }).strict();
 
 /** Coordenada completa de um grupo monetário: o aceite e a composição citam exatamente esta tupla. */
@@ -217,10 +228,13 @@ export const FINANCIAL_CUTOVER_EVIDENCE_SECTIONS = {
     ownerRef: text,
     dueAt: dueDate,
   }).strict()),
-  /** Composição aprovada de cada relatório: os grupos que ele soma, com o sinal de cada diferença. */
+  /**
+   * Composição aprovada de cada relatório: os grupos que ele soma, com o sinal de cada diferença. `negative` diz que o
+   * grupo entra subtraindo, como o custo no lucro; a diferença e o aceite seguem com o sinal do próprio grupo.
+   */
   parityCompositions: z.array(z.object({
     reportCode: text,
-    contributions: z.array(z.object({ ...moneyCoordinates, differenceCents: cents }).strict()),
+    contributions: z.array(z.object({ ...moneyCoordinates, differenceCents: cents, negative: z.literal(true).optional() }).strict()),
   }).strict()),
   /** Pedido aberto para cada mídia ausente. */
   mediaRequests: z.array(z.object({ referenceKey: text, requestRef: text, dueAt: dueDate }).strict()),

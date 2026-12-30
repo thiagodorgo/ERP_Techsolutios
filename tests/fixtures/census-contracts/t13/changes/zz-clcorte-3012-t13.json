@@ -1,13 +1,53 @@
 {
   "schemaVersion": 1,
   "id": "zz-clcorte-3012-t13",
-  "reason": "Releitura do acervo do lote pela conciliação da volta depois de abrir.",
-  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO; T13-autorizacoes.md, 30/12 16:20 (SP), clcorte 5ba4f0866",
+  "reason": "Releitura do acervo do lote pela conciliação da volta depois de abrir e leituras do portão financeiro da abertura.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO; T13-autorizacoes.md, 30/12 16:20 (SP), clcorte 5ba4f0866, e 30/12 16:46 (SP), clcorte a9c54a8e1, e 30/12 17:39 (SP), clcorte d40754d6f, e 30/12 18:50 (SP), leitura do acervo para o retrato do M03, e nona rodada de 30/12, troca da mesma leitura por consulta com só as colunas usadas",
   "operations": [
     {
       "kind": "add",
       "key": "L1\tsrc/modules/legacy-import/rollback-fact-sources.ts\t-.read\ttx.historicalRecord\thistoricalRecord.findMany\thistorical_records\tPARAMETRO(tx)\t×1",
       "reason": "Relê as linhas guardadas do lote filtrando organização, lote e tabela, em páginas, dentro da transação da volta; só leitura."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/carried-parts.ts\t-.readGeography\ttx.geographicCode\tgeographicCode.findMany\tgeographic_codes\tPARAMETRO(tx)\t×1",
+      "reason": "Tabela sem lote: lê só os ids vindos do mapa do lote, da própria organização ou do catálogo nacional; exceção aceita, só leitura."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/carried-parts.ts\t-.readGeography\ttx.historicalRecord\thistoricalRecord.findMany\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "Resume as linhas de endereço do lote filtrando organização, lote e tabela; só leitura."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/carried-parts.ts\t-.readGeography\ttx.legacyImportIssue\tlegacyImportIssue.findMany\tlegacy_import_issues\tPARAMETRO(tx)\t×1",
+      "reason": "Lê as pendências de endereço do lote filtrando organização e lote; só leitura."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/carried-parts.ts\t-.readGeography\ttx.legacyRecordMap\tlegacyRecordMap.findMany\tlegacy_record_maps\tPARAMETRO(tx)\t×1",
+      "reason": "Lê a ligação das linhas do lote com os códigos geográficos filtrando organização e lote; só leitura."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/carried-parts.ts\t-.readMedia\ttx.historicalAttachment\thistoricalAttachment.findMany\thistorical_attachments\tPARAMETRO(tx)\t×1",
+      "reason": "Resume as peças de mídia do lote filtrando organização e lote, em páginas; só leitura."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/carried-parts.ts\t-.readTestRows\ttx.historicalRecord\thistoricalRecord.findMany\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "Resume as linhas de teste do lote filtrando organização e lote, em páginas; só leitura."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-fact-sources.ts\t-.readAbatementChanges\ttx.financialTitleAbatement\tfinancialTitleAbatement.findMany\tfinancial_title_abatements\tPARAMETRO(tx)\t×1",
+      "reason": "Lê os abatimentos dos títulos do lote filtrando organização e título; só leitura."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/m03-archive-reader.ts\t-.read\ttx\tRAW-SQL($queryRaw)\thistorical_records\tPARAMETRO(tx)\t×1",
+      "reason": "Lê só as colunas de dinheiro das linhas guardadas no lote, por organização, lote e tabela, em páginas; só leitura."
     }
   ]
 }

@@ -434,12 +434,14 @@ export function App() {
                 </PermissionGuard>
               }
             />
-            {/* B-LEG-M14-11 (T5) — o acompanhamento da volta: leitura exige `legacy_import:read` (o servidor confere de novo). */}
+            {/* B-LEG-M14-11 (T5) — o acompanhamento da volta: exige as duas chaves que o servidor confere: a leitura e a tela da volta. */}
             <Route
               path="/platform/legacy-cutover"
               element={
                 <PermissionGuard permissions={["legacy_import:read"]}>
-                  <LegacyCutoverPage />
+                  <PermissionGuard permissions={["screen:tenant.legacyRollback"]}>
+                    <LegacyCutoverPage />
+                  </PermissionGuard>
                 </PermissionGuard>
               }
             />

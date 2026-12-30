@@ -32,8 +32,9 @@ Os tempos marcados com "medir" só existem depois do primeiro ensaio com os dado
 ## Como ler os resultados
 
 - **Aviso `return` na conferência.** Diz que parte a volta depois de abrir não consegue conferir de novo. Se o portão
-  recusar por isso, a evidência precisa ser refeita no formato indicado. Se for só aviso (fotos, por exemplo), a abertura
-  é possível, mas a volta depois dela não se conclui sozinha. Decida sabendo disso.
+  recusar por isso, a evidência precisa ser refeita no formato indicado. Se for só aviso, a carga foi
+  feita sem guardar o resumo daquela parte (fotos, por exemplo): a abertura é possível, mas a volta depois dela não se
+  conclui sozinha. O caminho seguro é refazer a carga desde o começo, antes de abrir.
 - **Conferência financeira.** `ready` quer dizer que o portão não achou impedimento. `unexplained` é a quantidade de
   diferenças sem resposta. O relatório completo tem uma linha por diferença: o valor no sistema antigo, o valor no ERP
   e o motivo. Diferença aceita continua na lista, com a justificativa.

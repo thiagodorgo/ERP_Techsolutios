@@ -15,7 +15,9 @@ import {
   LEGACY_RECONCILIATION_M04_VERSION,
   LEGACY_RECONCILIATION_M06_VERSION,
   LEGACY_RECONCILIATION_MONEY_FIELDS,
+  type LegacyCarriedParts,
   type LegacyMoneyAmounts,
+  type LegacyMoneyCell,
   type LegacyMoneyExplanation,
   type LegacyReconciliationBlocker,
   type LegacyReconciliationMoneyField,
@@ -43,7 +45,9 @@ export function reconcileLegacySnapshot(snapshot: LegacyReconciliationSnapshot):
     if (snapshot.m03Money !== undefined) invalid("m06_m03_money");
   }
   const blockers: LegacyReconciliationBlocker[] = [];
-  const counts = reconcileCounts(snapshot.tables, blockers);
+  const { carried } = snapshot;
+  const tableCounts = reconcileCounts(snapshot.tables, blockers);
+  const counts = carried && Object.keys(carried).length ? { ...tableCounts, carried: checkedCarriedParts(carried) } : tableCounts;
   const money = reconcileMoney(snapshot.money, snapshot.moneyExplanations ?? [], blockers);
   const m03 = snapshot.m03Money && reconcileM03Money(snapshot.m03Money, blockers);
   const fiscal = reconcileFiscal(snapshot.fiscal, blockers);
@@ -234,6 +238,35 @@ function reconcileCounts(
   };
 }
 
+function checkedCarriedParts(carried: LegacyCarriedParts): LegacyCarriedParts {
+  for (const part of Object.values(carried)) {
+    for (const [name, value] of Object.entries(part)) {
+      if (name === "sha256" ? !/^[0-9a-f]{64}$/.test(String(value)) : !Number.isSafeInteger(value) || Number(value) < 0) invalid("carried_parts");
+    }
+  }
+  return carried;
+}
+
+/** Referência de uma célula do acervo. A chave da origem não aparece no relatório: a releitura refaz a mesma conta. */
+export function legacyCellRef({ sourceTable, sourceColumn, sourceKey, negative }: LegacyMoneyCell): string {
+  assertCode(sourceTable, "cell_table");
+  assertCode(sourceColumn, "cell_column");
+  return `${negative ? "-" : ""}${sourceTable}.${sourceColumn}:${sha256(JSON.stringify([sourceTable, sourceKey])).slice(0, 32)}`;
+}
+
+/** Só há composição quando todo valor do lado do ERP diz de onde saiu; pela metade, ela não provaria o grupo. */
+function m03Composition(facts: ReadonlyMap<string, M03MoneyFact>): M03ReconciliationMoneyReport["composition"] {
+  const groups = new Map<string, Record<LegacyReconciliationMoneyField, string[]>>();
+  for (const { group, cells } of facts.values()) {
+    if (!cells) return undefined;
+    const merged = groups.get(group) ?? { calculated: [], charged: [], paid: [], refunded: [], net: [], balance: [] };
+    for (const field of LEGACY_RECONCILIATION_MONEY_FIELDS) merged[field].push(...cells[field].map(legacyCellRef));
+    groups.set(group, merged);
+  }
+  return [...groups].sort(([a], [b]) => a < b ? -1 : 1).flatMap(([groupRef, fields]) =>
+    LEGACY_RECONCILIATION_MONEY_FIELDS.map((field) => ({ groupRef, field, cells: fields[field].sort() })));
+}
+
 function reconcileM03Money(
   snapshot: M03ReconciliationMoneySnapshot,
   blockers: LegacyReconciliationBlocker[],
@@ -250,7 +283,7 @@ function reconcileM03Money(
   }
   let mismatchedSettlements = 0;
   for (const key of new Set([...source.facts.keys(), ...target.facts.keys()])) {
-    if (!isDeepStrictEqual(source.facts.get(key), target.facts.get(key))) mismatchedSettlements++;
+    if (!isDeepStrictEqual(comparableM03Fact(source.facts.get(key)), comparableM03Fact(target.facts.get(key)))) mismatchedSettlements++;
   }
   const incompleteFacts = source.incomplete + target.incomplete;
   if (incompleteFacts > 0 || source.facts.size + target.facts.size === 0) {
@@ -259,6 +292,7 @@ function reconcileM03Money(
   if (mismatchedSettlements > 0) {
     blockers.push({ code: "MONEY_UNEXPLAINED", dimension: "money.m03.settlements", differenceCount: mismatchedSettlements });
   }
+  const composition = m03Composition(target.facts);
   return {
     currencies: [...currencies.keys()].sort().map((currency) => ({
       currency, totals: m03MoneyTotals(currencies.get(currency)!, `money.m03.currency.${currency}`, blockers),
@@ -270,15 +304,19 @@ function reconcileM03Money(
     incompleteFacts,
     mismatchedSettlements,
     duplicateSettlementsIgnored: source.duplicates + target.duplicates,
+    ...(composition?.length ? { composition } : {}),
   };
 }
 
-type M03MoneyFact = { currency: string; group: string; amounts: LegacyMoneyAmounts };
+type M03MoneyFact = { currency: string; group: string; amounts: LegacyMoneyAmounts; cells?: M03ReconciliationMoneyFact["cells"] };
 type M03MoneyGroup = {
   currency: string;
   source: Record<LegacyReconciliationMoneyField, bigint>;
   target: Record<LegacyReconciliationMoneyField, bigint>;
 };
+
+/** A composição diz onde reler; não faz parte do fato comparado. */
+const comparableM03Fact = (fact: M03MoneyFact | undefined) => fact && { currency: fact.currency, group: fact.group, amounts: fact.amounts };
 
 function indexM03Money(rows: readonly M03ReconciliationMoneyFact[]) {
   const facts = new Map<string, M03MoneyFact>();
@@ -298,10 +336,10 @@ function indexM03Money(rows: readonly M03ReconciliationMoneyFact[]) {
     }
     const key = stableStringify([row.obligationKey, row.settlementKey, row.currency]);
     const group = sha256(stableStringify([row.currency, row.process, row.obligationKey, row.account, row.month, row.beneficiary, row.state]));
-    const fact = { currency: row.currency, group, amounts };
+    const fact: M03MoneyFact = { currency: row.currency, group, amounts, ...(row.cells ? { cells: row.cells } : {}) };
     const previous = facts.get(key);
     if (previous) {
-      if (!isDeepStrictEqual(previous, fact)) {
+      if (!isDeepStrictEqual(comparableM03Fact(previous), comparableM03Fact(fact))) {
         throw new LegacyReconciliationError("conflicting_duplicate_settlement", opaqueRef(key));
       }
       duplicates++;
@@ -472,7 +510,7 @@ function reconcileParity(
   blockers: LegacyReconciliationBlocker[],
 ): LegacyReconciliationReport["parity"] {
   const seen = new Set<string>();
-  return [...rows].sort((a, b) => a.reportCode.localeCompare(b.reportCode)).map((row) => {
+  return [...rows].sort((a, b) => a.reportCode.localeCompare(b.reportCode)).map(({ cells, ...row }) => {
     assertCode(row.reportCode, "report_code");
     if (seen.has(row.reportCode)) invalid("duplicate_report_code");
     seen.add(row.reportCode);
@@ -482,6 +520,7 @@ function reconcileParity(
     if (difference !== 0n) blockers.push({ code: "PARITY_UNEXPLAINED", dimension: `parity.${row.reportCode}`, differenceCents: difference.toString() });
     return {
       ...row, sourceCents: source.toString(), targetCents: target.toString(), differenceCents: difference.toString(),
+      ...(cells ? { cells: cells.map(legacyCellRef).sort() } : {}),
     };
   });
 }

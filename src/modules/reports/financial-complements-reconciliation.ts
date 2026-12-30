@@ -1,25 +1,33 @@
 import { BUSINESS_TIMEZONE } from "../../config/business-time.js";
-import type { LegacyReconciliationSnapshot } from "../legacy-import/reconciliation.types.js";
+import type { LegacyMoneyCell, LegacyReconciliationSnapshot } from "../legacy-import/reconciliation.types.js";
 import { parseCents } from "./billing/billing.money.js";
+import { financialComplementsCode, type FinancialComplementsScope } from "./financial-complements.code.js";
 import { FINANCIAL_AUDIT_PRINT_MANIFEST, FINANCIAL_COMPLEMENTS_MANIFEST as manifest } from "./financial-complements.manifest.js";
 import type { buildFinancialResult } from "./report.service.js";
 import type { CashFlowProjectionResult } from "./report.types.js";
 
 type TargetAmounts = ReadonlyMap<string, string>;
-const namespace = "m13-07";
 
-/** Acrescenta a paridade monetária ao snapshot já produzido para o mesmo recorte. */
+/**
+ * Acrescenta a paridade monetária ao snapshot já produzido para o mesmo recorte. O código de cada valor leva o período
+ * e o recorte. `cells` diz de quais células do acervo cada valor saiu; valor sem composição não pode ser relido depois
+ * de abrir, e o portão financeiro não abre com ele.
+ */
 export function appendFinancialComplementsParity(
   snapshot: LegacyReconciliationSnapshot,
   sourceCents: ReadonlyMap<string, string>,
   result: ReturnType<typeof buildFinancialResult>,
   flow: CashFlowProjectionResult,
+  scope: FinancialComplementsScope,
+  cells: ReadonlyMap<string, readonly LegacyMoneyCell[]> = new Map(),
 ): LegacyReconciliationSnapshot {
   if (result.status !== "complete" || result.held.count !== 0 || flow.currency !== result.currency) {
     throw new Error("financial_complements_incomplete");
   }
   if (!coversCashFlowPeriod(flow)) throw new Error("financial_complements_incomplete");
 
+  const resultCode = (field: string) => financialComplementsCode("result", result.competence, scope, field);
+  const flowCode = (field: string) => financialComplementsCode("cash_flow", `${flow.period.from}_${flow.period.to}`, scope, field);
   const targetCents = new Map<string, string>();
   const add = (code: string, amount: string) => {
     if (targetCents.has(code)) throw new Error("financial_complements_duplicate_field");
@@ -34,28 +42,29 @@ export function appendFinancialComplementsParity(
   }
   for (const code of manifest.result) {
     if (code === fixedTotal) {
-      for (const fixed of fixedClasses) add(`${namespace}.result.${fixed.code}`, fixed.amount);
+      for (const fixed of fixedClasses) add(resultCode(fixed.code), fixed.amount);
     }
-    add(`${namespace}.result.${code}`, requireField(resultAmounts, code));
+    add(resultCode(code), requireField(resultAmounts, code));
   }
 
   for (const day of flow.days) {
     if (day.projectedBalance === null) {
       throw new Error("financial_complements_incomplete");
     }
-    const prefix = `${namespace}.cash_flow.${day.date}`;
-    for (const { field, key } of manifest.cashFlow) add(`${prefix}.${field}`, day[key]);
-    add(`${prefix}.${manifest.cashFlowBalance}`, day.projectedBalance);
+    for (const { field, key } of manifest.cashFlow) add(flowCode(`${day.date}.${field}`), day[key]);
+    add(flowCode(`${day.date}.${manifest.cashFlowBalance}`), day.projectedBalance);
   }
-  for (const { field, key } of manifest.cashFlow) add(`${namespace}.cash_flow.total.${field}`, flow.totals[key]);
+  for (const { field, key } of manifest.cashFlow) add(flowCode(`total.${field}`), flow.totals[key]);
 
   if (sourceCents.size !== targetCents.size) throw new Error("financial_complements_fields_mismatch");
   const existingCodes = new Set(snapshot.parity.map(({ reportCode }) => reportCode));
+  if ([...cells.keys()].some((code) => !targetCents.has(code))) throw new Error("financial_complements_fields_mismatch");
   const parity = [...targetCents].map(([reportCode, target]) => {
     if (existingCodes.has(reportCode)) throw new Error("financial_complements_duplicate_field");
     const source = requireField(sourceCents, reportCode);
     if (!/^-?\d+$/.test(source)) throw new Error("financial_complements_invalid_cents");
-    return { reportCode, sourceCents: BigInt(source).toString(), targetCents: target };
+    const composition = cells.get(reportCode);
+    return { reportCode, sourceCents: BigInt(source).toString(), targetCents: target, ...(composition ? { cells: composition } : {}) };
   });
   return { ...snapshot, parity: [...snapshot.parity, ...parity] };
 }

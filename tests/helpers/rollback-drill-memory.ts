@@ -15,6 +15,7 @@ export function createRollbackDrillMemory(tenantId: string, batchId: string, fac
   const matches = (row: Row, where: Row) => Object.entries(where).every(([key, value]) => {
     if (value === undefined) return true;
     if (value !== null && typeof value === "object" && "not" in value) return row[key] !== value.not;
+    if (value !== null && typeof value === "object" && "in" in value) return value.in.includes(row[key]);
     return row[key] === value;
   });
   const since = (rows: Row[], field: string) => async ({ where }: Row) =>

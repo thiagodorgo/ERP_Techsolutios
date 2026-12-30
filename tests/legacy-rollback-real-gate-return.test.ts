@@ -8,8 +8,9 @@ import type { PrismaClient } from "@prisma/client";
 
 import { FINGERPRINT_TABLES, type LoadFingerprint } from "../scripts/legacy-import/load-fingerprint.js";
 import { openCopy, runReturn, type ReturnRequest } from "../scripts/legacy-import/rehearsal-returns.js";
+import { carriedPartsOf, readCarriedParts } from "../src/modules/legacy-import/carried-parts.js";
 import { toLegacyM10ReconciliationSnapshot, transformLegacyM10PaymentsFiscal } from "../src/modules/legacy-import/importers/m10.import.js";
-import type { LegacyReconciliationSnapshot } from "../src/modules/legacy-import/reconciliation.types.js";
+import type { LegacyMoneyCell, LegacyReconciliationSnapshot } from "../src/modules/legacy-import/reconciliation.types.js";
 import { finalEvidenceFor } from "./helpers/m04-financial-cutover-evidence.js";
 import { prepareReturnCopy } from "./helpers/rehearsal-return-copy.js";
 import { createRollbackDrillMemory } from "./helpers/rollback-drill-memory.js";
@@ -32,19 +33,39 @@ type Case = {
   readonly parity?: LegacyReconciliationSnapshot["parity"];
   /** O que muda no acervo depois da abertura e antes da remedição. */
   readonly change?: (archive: Row[], add: (row: Row) => void) => void;
-  readonly shape?: (snapshot: LegacyReconciliationSnapshot) => void;
+  readonly shape?: (snapshot: LegacyReconciliationSnapshot, archive: Row[], lot: Lot) => void;
+  /** Relatório novo: a carga resume do banco o que o retrato não detalha. */
+  readonly carried?: boolean;
+  readonly changeLot?: (lot: Lot) => void;
 };
+/** Peças de mídia e ligações de endereço do lote, como o banco as guarda. */
+type Lot = { attachments: Row[]; maps: Row[]; codes: Row[] };
+/** Filtro mínimo do Prisma. Leitura sem organização reprova. */
+const table = (rows: () => Row[]) => ({ async findMany({ where }: Row) {
+  assert.ok(where.tenant_id || where.OR?.some((row: Row) => row.tenant_id), "toda leitura filtra a organização");
+  const fits = (row: Row, filter: Row): boolean => Object.entries(filter).every(([key, value]) => {
+    if (key === "OR") return value.some((option: Row) => fits(row, option));
+    if (value?.in) return value.in.includes(row[key]);
+    if (value?.lt) return row[key] < value.lt;
+    return row[key] === value;
+  });
+  return rows().filter((row) => fits(row, where));
+} });
 /** Abre pelo portão real, com a evidência completa do próprio retrato gravado, e volta depois de abrir. */
-async function returnThroughRealGate({ parity = PAID_COLUMN, change, shape }: Case = {}) {
+async function returnThroughRealGate({ parity = PAID_COLUMN, change, shape, carried, changeLot }: Case = {}) {
   const tenantId = randomUUID();
   const batchId = randomUUID();
   const people = { platform: randomUUID(), group: randomUUID(), finance: randomUUID() };
   const entries: Row[] = [];
+  const lot: Lot = { attachments: [], maps: [], codes: [] };
+  const lotTables = {
+    historicalAttachment: table(() => lot.attachments), legacyRecordMap: table(() => lot.maps), geographicCode: table(() => lot.codes),
+  };
   const memory = createRollbackDrillMemory(tenantId, batchId, { custody: [], payments: [], fiscal: [], dispatches: [] });
   const none = { async findMany() { return []; }, async count() { return 0; } };
   const db = { $transaction: (run: (tx: unknown) => unknown, options?: never) => memory.$transaction((tx) => {
     const known: Row = {
-      custodyEvent: none, impoundPaymentReceipt: none, fiscalDocument: none,
+      ...lotTables, custodyEvent: none, impoundPaymentReceipt: none, fiscalDocument: none,
       legacyCutoverState: { ...tx.legacyCutoverState, findFirst: tx.legacyCutoverState.findFirstOrThrow },
       financialAccount: { async create() { return { id: randomUUID() }; } },
       financialEntry: {
@@ -71,8 +92,13 @@ async function returnThroughRealGate({ parity = PAID_COLUMN, change, shape }: Ca
   }));
   const base = toLegacyM10ReconciliationSnapshot(batchId, load);
   // O portão só aceita as classes dele; a classe não entra no dinheiro nem no selo do relatório.
-  const snapshot = { ...base, money: base.money.map((row) => ({ ...row, recordClass: "historical" })), parity: [...parity] };
-  shape?.(snapshot);
+  const snapshot = { ...base, money: base.money.map((row) => ({ ...row, recordClass: "historical" })), parity: structuredClone(parity) as LegacyReconciliationSnapshot["parity"] };
+  shape?.(snapshot, archive, lot);
+  for (const row of [...lot.attachments, ...lot.maps]) Object.assign(row, { tenant_id: tenantId, import_batch_id: batchId });
+  if (carried) {
+    const tx = { ...lotTables, historicalRecord: table(() => archive), legacyImportIssue: table(() => []) } as never;
+    Object.assign(snapshot, { carried: await readCarriedParts(tx, { tenantId, importBatchId: batchId }, carriedPartsOf(snapshot)) });
+  }
   const evidence = finalEvidenceFor(request.identity, batchId, snapshot);
   await prepareReturnCopy(db, request, batchId, T0, snapshot, archive);
   const readActor = async (_tx: unknown, _tenant: string, userId: string) => (
@@ -84,6 +110,7 @@ async function returnThroughRealGate({ parity = PAID_COLUMN, change, shape }: Ca
     open: async (scope) => {
       await open(scope);
       const extra: Row[] = [];
+      changeLot?.(lot);
       change?.(archive, (row) => extra.push(row));
       if (extra.length) await db.$transaction((tx) => tx.historicalRecord.createMany({ data: extra as never }));
     },
@@ -114,7 +141,7 @@ test("diferença no que foi relido não conclui: centavo, efeito a mais, grupo a
   for (const [name, change] of cases) assert.deepEqual(await returnThroughRealGate({ change }), blocked, name);
 });
 
-test("o que outro bloco ou decisão exige no retrato abre, e a volta fica indisponível, com a dimensão no motivo", async () => {
+test("relatório antigo, sem o que é preciso para reler: abre, e a volta fica indisponível, com a dimensão no motivo", async () => {
   const cases: [string, Case][] = [
     ["archive.unreadable", { change: (archive) => { find(archive, "m10_pagamentos", "1").payload = null; } }],
     ["archive.unreadable", { change: (archive) => { find(archive, "m10_pagamentos", "1").payload.pag_pago = "cem"; } }],
@@ -143,6 +170,8 @@ test("o portão real não abre com o que a volta não relê: paridade fora do fo
     ["m13-07", parity("m13-07.result.revenue.total")],
     ["coluna que não é dinheiro", parity("m10_pagamentos.pag_conta")],
     ["tabela fora da carga", parity("conta_corrente.cc_saldo")],
+    ["complemento sem as células", { parity: [{ reportCode: RESULT, sourceCents: "35050", targetCents: "35050" }] }],
+    ["formato antigo do M13-07, mesmo com as células", { parity: [complement("m13-07.result.revenue.total", "35050", paidCell("1"), paidCell("2"))] }],
     ["nota sem tabela de nota", { shape: withoutRows("m10_notas_fiscais") }],
   ];
   for (const [name, options] of cases) {
@@ -161,4 +190,86 @@ test("a linha só de estrutura não foi gravada pela carga e não vira falta; se
   assert.deepEqual(await returnThroughRealGate({ shape, change: (archive, add) => {
     add({ ...find(archive, "m10_notas_fiscais", "5"), source_key: "6" });
   } }), blocked);
+});
+
+const amountsOf = (cents: string) => ({ calculatedCents: cents, chargedCents: cents, paidCents: cents, refundedCents: "0", netCents: cents, balanceCents: "0" });
+const paidCell = (sourceKey: string): LegacyMoneyCell => ({ sourceTable: "m10_pagamentos", sourceColumn: "pag_pago", sourceKey });
+const piece = (source_key: string, over: Row = {}): Row => ({
+  id: randomUUID(), source_system: "antigo", source_table: "fotos", source_key, source_column: "arquivo", piece_role: "photo", variant: null, status: "stored",
+  checksum_sha256: "e".repeat(64), size_bytes: 10n, integrity_verified_at: new Date("2026-12-01T00:00:00.000Z"), created_at: new Date("2026-12-01T00:00:00.000Z"), ...over,
+});
+const missing = { status: "missing", checksum_sha256: null, size_bytes: null, integrity_verified_at: null };
+/** Duas fotos do lote: uma levada e uma que já faltava na carga, citada como o dono decidiu. */
+const withMedia: NonNullable<Case["shape"]> = (snapshot, _archive, lot) => {
+  lot.attachments.push(piece("1"), piece("2", missing));
+  snapshot.media.push({ referenceKey: "f1", objectPresent: true, requiredForCutover: true }, { referenceKey: "f2", objectPresent: false, requiredForCutover: false });
+};
+const withGeography: NonNullable<Case["shape"]> = (snapshot, archive, lot) => {
+  lot.codes.push({ id: "codigo", tenant_id: null, kind: "MUNICIPIO", code: "2611606", version: "v1", name: "Recife", uf: "PE" });
+  lot.maps.push({ id: "m1", source_table: "cidades", source_key: "7", target_model: "GeographicCode", target_id: "codigo" });
+  archive.push({ ...archive[0]!, source_table: "cidades", source_key: "7", payload: { cid_id: "7", cid_nome: "RECIFE" } });
+  snapshot.tables.push({ sourceTable: "cidades", sourceKeys: ["7"], preservedKeys: ["7"], heldKeys: [], structureOnlyKeys: [] });
+  snapshot.geography = [{ sourceTable: "cidades", sourceKey: "7", field: "cid_nome", sourceValue: "RECIFE", targetValue: "RECIFE" }];
+};
+const withM03: NonNullable<Case["shape"]> = (snapshot) => {
+  const fact = (key: string, cents: string) => {
+    const [cells, none] = [[paidCell(key)], [] as LegacyMoneyCell[]];
+    return {
+      obligationKey: key, settlementKey: key, currency: "BRL", process: `p-${key}`, account: "a", month: "2026-11", beneficiary: "b", state: "paid",
+      amounts: amountsOf(cents), cells: { calculated: cells, charged: cells, paid: cells, refunded: none, net: cells, balance: none },
+    };
+  };
+  const facts = [fact("1", "10000"), fact("2", "25050")];
+  Object.assign(snapshot, { m03Money: { source: structuredClone(facts), target: structuredClone(facts) } });
+};
+const withTestRow: NonNullable<Case["shape"]> = (snapshot, archive) => {
+  find(archive, "m10_pagamentos", "2").record_class = "test";
+  // As linhas do retrato saem na ordem do importador: pagamentos 1 e 2, depois o estorno.
+  snapshot.money[1]!.recordClass = "test";
+  for (const row of snapshot.parity) Object.assign(row, { sourceCents: "10000", targetCents: "10000" });
+};
+const complement = (code: string, targetCents: string, ...cells: LegacyMoneyCell[]) => ({ reportCode: code, sourceCents: targetCents, targetCents, cells });
+const RESULT = "m13_07.result.2026-11.org.revenue.total";
+
+test("relatório novo: mídia, endereços, extrato por grupo, linhas de teste e complementos são relidos e a volta conclui", async () => {
+  const cases: [string, Case][] = [
+    ["mídia", { carried: true, shape: withMedia }],
+    ["endereços", { carried: true, shape: withGeography }],
+    ["extrato por grupo", { shape: withM03 }],
+    ["linhas de teste", { carried: true, shape: withTestRow }],
+    ["complemento do M13-07", { parity: [complement(RESULT, "35050", paidCell("1"), paidCell("2")),
+      complement("m13_07.cash_flow.2026-11-01_2026-11-30.0a1b2c3d.total.confirmed_in", "35050", paidCell("1"), paidCell("2"))] }],
+    ["todas juntas", { carried: true, shape: (...given) => { withMedia(...given); withGeography(...given); withM03(...given); } }],
+    // O que chega depois de abrir é operação, não diferença da carga.
+    ["foto nova e foto que faltava, recebidas depois", { carried: true, shape: withMedia, changeLot: ({ attachments }) => {
+      const later = new Date("2027-01-04T00:00:00.000Z");
+      Object.assign(attachments[1]!, piece("2", { created_at: attachments[1]!.created_at, integrity_verified_at: later }));
+      attachments.push({ ...attachments[0]!, ...piece("3", { created_at: later, integrity_verified_at: later }) });
+    } }],
+  ];
+  for (const [name, options] of cases) assert.deepEqual(await returnThroughRealGate(options), ["passed", null, null], name);
+});
+
+test("relatório novo: qualquer diferença no que foi relido não conclui", async () => {
+  const composed: Case = { parity: [complement(RESULT, "35050", paidCell("1"), paidCell("2"))] };
+  const cent = (archive: Row[]) => { find(archive, "m10_pagamentos", "2").payload.pag_pago = "250.49"; };
+  const cases: [string, Case][] = [
+    ["foto levada que sumiu", { carried: true, shape: withMedia, changeLot: ({ attachments }) => { Object.assign(attachments[0]!, missing); } }],
+    ["foto com outro conteúdo", { carried: true, shape: withMedia, changeLot: ({ attachments }) => { attachments[0]!.checksum_sha256 = "f".repeat(64); } }],
+    ["referência que sumiu", { carried: true, shape: withMedia, changeLot: ({ attachments }) => { attachments.pop(); } }],
+    ["foto de outra organização", { carried: true, shape: withMedia, changeLot: ({ attachments }) => { attachments[0]!.tenant_id = randomUUID(); } }],
+    ["foto de outro lote", { carried: true, shape: withMedia, changeLot: ({ attachments }) => { attachments[0]!.import_batch_id = randomUUID(); } }],
+    ["endereço ligado a outro código", { carried: true, shape: withGeography, changeLot: ({ codes }) => { codes[0]!.code = "2507507"; } }],
+    ["código de outra organização", { carried: true, shape: withGeography, changeLot: ({ codes }) => { codes[0]!.tenant_id = randomUUID(); } }],
+    ["ligação que sumiu", { carried: true, shape: withGeography, changeLot: ({ maps }) => { maps.pop(); } }],
+    ["linha de endereço mudada", { carried: true, shape: withGeography, change: (archive) => { find(archive, "cidades", "7").payload.cid_nome = "OLINDA"; } }],
+    ["um centavo no grupo do extrato", { shape: withM03, change: cent }],
+    ["linha de teste citada como dinheiro no extrato", { carried: true, shape: (...given) => { withM03(...given); withTestRow(...given); } }],
+    ["linha de teste mudada", { carried: true, shape: withTestRow, change: cent }],
+    ["linha de teste que virou dinheiro", { carried: true, shape: withTestRow, change: (archive) => { find(archive, "m10_pagamentos", "2").record_class = "historical"; } }],
+    ["um centavo no complemento", { ...composed, change: cent }],
+    ["célula do complemento que sumiu", { ...composed, change: (archive) => { find(archive, "m10_pagamentos", "2").import_batch_id = randomUUID(); } }],
+    ["composição que não fecha com o valor", { parity: [complement(RESULT, "35050", paidCell("1"))] }],
+  ];
+  for (const [name, options] of cases) assert.deepEqual(await returnThroughRealGate(options), blocked, name);
 });

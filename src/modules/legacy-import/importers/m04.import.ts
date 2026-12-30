@@ -239,7 +239,7 @@ export type M04ArchiveInput = {
 type MutableTableCounts = { readonly sourceTable: string; sourceKeys: string[]; preservedKeys: string[]; heldKeys: string[] };
 
 type M04Origin = { readonly table: string; readonly sourceKey: string };
-type M04SourceProof = {
+export type M04SourceProof = {
   readonly yardSourceKey?: string;
   readonly pair?: M04Origin;
   /** Evidência da função financeira, obtida fora do recorte de 27 colunas de pessoas. */
@@ -1604,7 +1604,14 @@ function prepareM04PairMoney(
   };
 }
 
-function prepareM04Money(
+/** Situação que a conta tem no ERP depois da carga. */
+export function m04MoneyStatus({ projection, settlement }: Extract<M04PreparedMoney, { kind: "ready" }>): "open" | "paid" | "partially_paid" {
+  if (!settlement) return "open";
+  return settlement.cents === projection.cents ? "paid" : "partially_paid";
+}
+
+/** Régua única de `contas`: a carga e o retrato da conferência decidem aqui o que está aberto, pago ou em espera. */
+export function prepareM04Money(
   plan: ReturnType<typeof compileLegacyM04ColumnPlan>, origin: M04Origin,
   row: M04SourceRow["row"], proof: M04SourceProof,
 ): M04PreparedMoney {

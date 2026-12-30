@@ -10,7 +10,7 @@ import { createFinancialUowContextForTx } from "../financial-uow/financial-uow-p
 import { runLedgerWrite } from "../financial-entries/ledger-conflict-retry.js";
 import { compareM04Origin, legacyM04OriginActionId, legacyM04PairOrigin, legacyM04RowOrigin, m04HoldDraft, m04RetentionReasons } from "./importers/m04.js";
 import { LEGACY_M04_SOURCE_TABLES } from "./importers/m04.js";
-import { m04PrivateSourceTable, reconcileM04MoneyAllocation } from "./importers/m04.import.js";
+import { m04MoneyStatus, m04PrivateSourceTable, reconcileM04MoneyAllocation } from "./importers/m04.import.js";
 import { PrismaFinancialInstitutionRepository } from "../financial-institutions/financial-institution-prisma.repository.js";
 import { documentForms } from "../customers/customer.validators.js";
 import { acquireScopedTransactionLock } from "../../database/financial-period-lock.js";
@@ -1742,9 +1742,8 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       const branch = yard ? await tx.yard.findFirst({ where: { ...whereTenant, id: yard }, select: { branch_id: true } }) : null;
       const settlement = money.settlement;
       if (account) {
-        const status = !settlement ? "open" : settlement.cents === projection.cents ? "paid" : "partially_paid";
         const expected = {
-          origin, account: account.id, currency: account.currency, status,
+          origin, account: account.id, currency: account.currency, status: m04MoneyStatus(money),
           direction: projection.direction, yard: yard ?? undefined, branch: branch?.branch_id ?? undefined,
         } as const;
         source.push({ ...expected, effect: "obligation", month: projection.issueDate.slice(0, 7), cents: projection.cents.toString() });
