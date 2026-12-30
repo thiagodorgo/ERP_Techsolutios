@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test, { after, before } from "node:test";
 
-const TETO_LEGADO = 572;
+const TETO_LEGADO = 565;
 
 const SEM_ATOR_FORA_401_403: ReadonlyArray<readonly [string, number, string]> = [];
 const ANEXOS_SEM_ATOR = [
@@ -110,6 +110,14 @@ test("SEG-ROTAS C03 · forma por classe, âncora PATIO, NA PLATAFORMA só em cam
     motivo: "SESSAO_PROPRIA: telefone do usuário da sessão",
   });
   const rotasPatioDosTrens = [
+    // Manutenção pelo pátio de base da viatura (B-VIATURA-PATIO-BASE): tests/b-cad-vehicle-base-yard-db.test.ts.
+    "GET /api/v1/maintenance-orders",
+    "GET /api/v1/maintenance-orders/:maintenanceOrderId",
+    "PATCH /api/v1/maintenance-orders/:maintenanceOrderId",
+    "GET /api/v1/maintenance-orders/:maintenanceOrderId/items",
+    "POST /api/v1/maintenance-orders/:maintenanceOrderId/items",
+    "PATCH /api/v1/maintenance-orders/:maintenanceOrderId/items/:itemId",
+    "DELETE /api/v1/maintenance-orders/:maintenanceOrderId/items/:itemId",
     "PATCH /api/v1/yards/:yardId",
     "PUT /api/v1/parties/legal-entities/branches/:targetId/:partyId",
     // Y: provedor por pátio; leitura e troca só no alcance de quem pede (tests/b-prov-f3-assignments-db.test.ts).

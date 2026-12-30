@@ -31,6 +31,10 @@ test("N8-DB · 36 inclusões da mesma peça persistem 36 itens e 36 baixas", {
           data: { tenant_id: tenantId, name, email: `${slug}-${name}@example.invalid`, status: "active" },
           select: { id: true },
         });
+        // A viatura tem pátio de base: quem inclui peça precisa alcançá-lo.
+        await tx.userAccessScope.create({
+          data: { tenant_id: tenantId, user_id: user.id, scope_type: "ORGANIZATION", created_by: user.id, updated_by: user.id },
+        });
         return { tenantId, userId: user.id, roles: [], permissions: [] };
       }));
       const yard = await tx.yard.create({

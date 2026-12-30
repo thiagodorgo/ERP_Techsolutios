@@ -13,7 +13,8 @@ import { maintenanceDamageNotFound, MaintenanceOrderError } from "./maintenance-
 export interface MaintenanceOrderRepository {
   create(input: CreateMaintenanceOrderInput): Promise<MaintenanceOrder>;
   list(input: ListMaintenanceOrdersInput): Promise<ListMaintenanceOrdersResult>;
-  findById(tenantId: string, maintenanceOrderId: string): Promise<MaintenanceOrder | undefined>;
+  /** Com `visibleTo`, a manutenção fora do alcance da pessoa responde como inexistente. Em memória não há alcance. */
+  findById(tenantId: string, maintenanceOrderId: string, visibleTo?: string): Promise<MaintenanceOrder | undefined>;
   update(input: UpdateMaintenanceOrderInput): Promise<MaintenanceOrder | undefined>;
   transitionWorkshop(tenantId: string, id: string, expected: WorkshopStatus, next: WorkshopStatus, userId: string, expectedSupplierId?: string): Promise<MaintenanceOrder | undefined>;
   /** R1.2 — highest odometer already recorded for a vehicle in maintenance_orders. */
@@ -72,7 +73,7 @@ export class InMemoryMaintenanceOrderRepository implements MaintenanceOrderRepos
     };
   }
 
-  async findById(tenantId: string, maintenanceOrderId: string): Promise<MaintenanceOrder | undefined> {
+  async findById(tenantId: string, maintenanceOrderId: string, _visibleTo?: string): Promise<MaintenanceOrder | undefined> {
     const order = this.orders.get(maintenanceOrderId);
     return order?.tenantId === tenantId ? order : undefined;
   }
