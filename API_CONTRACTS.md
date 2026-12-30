@@ -91,7 +91,7 @@ montado em **`/portal/v1/owner/*`** (`app.use("/portal/v1/owner", createOwnerPor
 **NÃO** usa `attachAuthenticatedActor` e **NÃO** vive em `/api/v1`.
 
 - **Autenticação:** por **posse/sessão de portal** — desafio Proof-of-Work + 2 fatores
-  (placa + Renavam) no `lookup`, que emite uma **JWE de sessão** (audiência `erp-owner-portal`); a
+  (placa + CPF ou CNPJ do proprietário ativo) no `lookup`, que emite uma **JWE de sessão** (audiência `erp-owner-portal`); a
   **sessão é a autorização** dos endpoints seguintes. Sem RBAC de tenant, sem JWT do ERP.
 - **Hardening:** anti-enumeração, rate-limit/CAPTCHA, `PortalAccessLog`, e **superfície minimizada
   §2.8** (DTOs próprios que omitem origem/agente/BO/PII; débitos itemizados só o necessário).
@@ -1704,9 +1704,9 @@ o acervo e para portas internas fora das duas telas.
   - `GET /:origem/:id/payable` com título fora do alcance → `{ data: null }`; `DELETE` → `404 title_not_found`; `POST` segue `409
     source_already_launched`, porque a origem é visível.
 - `GET /api/v1/reports/billing?view=services` inclui `data.totals.quantity` somente na visão Serviços.
-- `GET /api/v1/reports/billing?view=monthly_dailies` inclui `vehicleTypeName` no grupo por veículo, vindo do tipo vinculado ao processo. A folha percorre a paginação da lista e exibe os valores unitários congelados de `lines[].unitAmount` das linhas com `days: 1`. Com mais de um unitário, exibe os valores distintos. O rodapé usa os totais do servidor para o conjunto filtrado.
   É um decimal assinado de duas casas, com `"0.00"` no conjunto vazio. No CSV/XLSX desta visão,
   Valor ocupa a coluna M e Quantidade, a N, com o total no resumo.
+- `GET /api/v1/reports/billing?view=monthly_dailies` inclui `vehicleTypeName` no grupo por veículo, vindo do tipo vinculado ao processo. A folha percorre a paginação da lista e exibe os valores unitários congelados de `lines[].unitAmount` das linhas com `days: 1`. Com mais de um unitário, exibe os valores distintos. O rodapé usa os totais do servidor para o conjunto filtrado.
 
 - **`POST /financial-title-settlement-batches`** — `{ yard_id, client_action_id, occurred_at, direction: "in"|"out", titles: [{
   financial_title_id, parts: [{ amount, payment_method, account_id, financial_category_id?, cheque?: { bank, cheque_number,
