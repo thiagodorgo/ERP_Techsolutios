@@ -111,7 +111,10 @@ test("Correção de apresentação valida o contrato e preserva uma versão appe
     }),
     (error: unknown) => error instanceof PresentationError && error.statusCode === 409 && error.reason === "presentation_version_conflict",
   );
-  await service.complete(user, process.id, created.id, await presentationAct(user.tenantId, created.id, new Date("2026-12-21T13:00:00.000Z")));
+  await service.complete(user, process.id, created.id, {
+    ...await presentationAct(user.tenantId, created.id, new Date("2026-12-21T13:00:00.000Z")),
+    expected_version: corrected.version,
+  });
   await assert.rejects(
     () => service.correct(user, process.id, created.id, {
       due_at: "2026-12-22T12:00:00.000Z",

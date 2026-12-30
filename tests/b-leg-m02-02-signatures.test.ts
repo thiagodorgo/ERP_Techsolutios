@@ -88,7 +88,7 @@ test("B-LEG-M02-02: render mobile recebe o papel da assinatura sem termo técnic
     status: "published",
     version: 1,
     schema: {},
-    components: [{ ...signatureComponent, label: "Assinatura do guincheiro", required: true, orderIndex: 1 }],
+    components: [{ ...signatureComponent, componentKey: "signature", label: "Assinatura do guincheiro", required: true, orderIndex: 1 }],
     updatedAt: new Date("2026-12-04T00:00:00Z"),
   } as ChecklistTemplate;
   const dto = toMobileChecklistTemplateDto(template);

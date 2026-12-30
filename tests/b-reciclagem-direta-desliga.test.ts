@@ -108,7 +108,7 @@ async function vehicle(tenantId: string, overrides: Partial<ImpoundProcess> = {}
   const area = await yards.createArea({ tenantId, yardId: yard.id, kind: "BLOCK", name: "Q1" });
   const spot = await yards.createSpot({ tenantId, areaId: area.id, code: "S1" });
   impound.seedProcessForTests({
-    id, tenantId, vehicleUnidentified: false, vehiclePlate: "ABC1D23", profileId, status: "ACTIVE_CUSTODY", originAuthority: "Autoridade Municipal",
+    id, tenantId, vehicleUnidentified: false, vehiclePlate: "ABC1D23", vehicleModel: "Modelo sintético", vehicleColor: "Prata", profileId, status: "ACTIVE_CUSTODY", originAuthority: "Autoridade Municipal",
     enteredAt: new Date(now.getTime() - 3 * DAY - HOUR), custodySeqHead: 0, createdAt: now, updatedAt: now, ...overrides,
   });
   await impound.assignSpotAtomic({ tenantId, processId: id, spotId: spot.id, occurredAt: now });
