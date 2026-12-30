@@ -452,8 +452,10 @@ export class ImpoundDocumentService {
           const subject = await tx.findRepairPresentationSubject(actor.tenantId, validProcessId, expectedPresentationId);
           // A reimpressão usa a versão congelada da obrigação pedida, inclusive após correções.
           const origin = frozen.payload.sourceAct as { readonly kind?: unknown; readonly id?: unknown; readonly version?: unknown } | undefined;
+          // ACHADO-CONSERTO (clcadast-2812): version é opcional no sujeito; `?? Infinity` preserva EXATAMENTE
+          // o comportamento de antes (comparação com undefined dava false): versão desconhecida não barra a reimpressão.
           if (!subject || origin?.kind !== "REPAIR_PRESENTATION" || origin.id !== subject.id ||
-              typeof origin.version !== "number" || origin.version < 1 || origin.version > subject.version) {
+              typeof origin.version !== "number" || origin.version < 1 || origin.version > (subject.version ?? Infinity)) {
             throw presentationChanged();
           }
         }

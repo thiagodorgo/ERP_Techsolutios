@@ -295,12 +295,10 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
     "GET /api/v1/auction-pickups/exports/:exportJobId",
   ],
   "patios.tariffs": ["GET /api/v1/price-tables/yard-sheets"],
-  "reports.financialTitles": [
-    "GET /api/v1/customers",
-    "GET /api/v1/customers/:customerId",
-    "GET /api/v1/suppliers",
-    "GET /api/v1/suppliers/:supplierId",
-  ],
+  // ACHADO-CONSERTO (clcadast-2812): "reports.financialTitles" entrava duas vezes (colisão de merge do trem);
+  // em tempo de execução a segunda ocorrência (:331, contas+centros de custo) já vencia, então a primeira era
+  // código morto. Removida SEM mudar comportamento; se a tela precisa também de customers/suppliers, o dono
+  // do bloco de relatórios decide a fusão das listas (mexeria em alcance de rota = permissão).
   "patios.processDetail": [
     "GET /api/v1/impound-processes/spot-options",
     "GET /api/v1/fiscal/documents",
