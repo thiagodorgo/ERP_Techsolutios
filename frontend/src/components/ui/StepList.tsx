@@ -63,7 +63,7 @@ export function StepList({ label, steps, compact = false }: { readonly label: st
             <div className="ui-steps__head">
               <span className="ui-steps__num">{step.heading}</span>
               {step.state === "done" && step.doneLabel ? (
-                <span className="ui-steps__done">
+                <span className={compact ? "sr-only" : "ui-steps__done"}>
                   {step.doneLabel}
                   <span className="sr-only">, etapa concluída</span>
                 </span>

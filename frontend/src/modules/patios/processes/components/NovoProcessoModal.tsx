@@ -106,7 +106,9 @@ export function NovoProcessoModal({
   const [branchOptions, setBranchOptions] = useState<ProcessBranchOptions>({ sectors: [], uops: [], defaultBranchId: null, defaultUopId: null });
   const [branchState, setBranchState] = useState<LoadState>("loading");
   const [vehicleSection, setVehicleSection] = useState("vehicle");
-  const [originSection, setOriginSection] = useState("origin");
+  const [originSection, setOriginSection] = useState(() =>
+    removalTimesWarning(form.removalCalledTime, form.removalArrivalTime) ? "route" : "origin",
+  );
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ProcessCreateField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [notice, setNotice] = useState<OpenNotice | null>(null);
@@ -693,6 +695,11 @@ export function NovoProcessoModal({
   );
 
   const bodies = [vehicleStep, originStep, reviewStep];
+  const summaries = [
+    [form.plate || form.chassis || form.renavam, vehicleSummary].filter(Boolean).join(" · "),
+    [form.removalDocumentNumber, yardName, sectorName, uopName].filter(Boolean).join(" · "),
+  ];
+
   return (
     <ProcessFormModal title="Novo processo" onClose={onClose}>
       <form onSubmit={handleSubmit} noValidate>
@@ -708,9 +715,10 @@ export function NovoProcessoModal({
           steps={STEP_NAMES.map((name, index) => ({
             key: name,
             state: index < step ? "done" : index === step ? "current" : "future",
+            doneLabel: index < step ? "feito" : undefined,
             heading: `Passo ${index + 1} de 3 · ${name}`,
             action: index < step ? (
-              <button type="button" className="ui-steps__action" disabled={saving} onClick={() => goTo(index)}>
+              <button type="button" className="ui-steps__action" title={summaries[index] || undefined} disabled={saving} onClick={() => goTo(index)}>
                 Alterar
               </button>
             ) : undefined,

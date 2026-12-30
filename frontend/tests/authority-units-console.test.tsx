@@ -61,6 +61,7 @@ const refusal = (status: number, reason: string) => reply(status, { error: { cod
 let units: Json[] = [];
 let profiles: Json[] = [];
 let wholeCompany = true;
+let allowedScreenPermissions: string[] = [];
 let reading: "ok" | "offline" | 403 = "ok";
 let writes: { method: string; path: string; body: Json }[] = [];
 let onWrite: (method: string, path: string, body: Json) => Response | "offline" = () => refusal(500, "x");
@@ -75,6 +76,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (answer === "offline") throw new TypeError("Failed to fetch");
     return answer;
   }
+  if (path === "/navigation/menu") return reply(200, { data: [], metadata: { allowedScreenPermissions } });
   if (path === "/me") return reply(200, { data: { accessScope: { organizationWide: wholeCompany } } });
   if (path === "/yards") return reply(200, { items: [{ id: NORTH, name: "Pátio Norte", address: "Rua A", active: true }, { id: SOUTH, name: "Pátio Sul", address: "Rua B", active: true }], pagination: { limit: 100, offset: 0, total: 2 } });
   if (path === "/jurisdiction-defaults") return reply(200, { data: profile("x", "x", { scope: url.searchParams.get("scope"), ownerNotifDays: 12 }) });
@@ -90,6 +92,7 @@ const ALL = ["authority_units:read", "authority_units:create", "authority_units:
 type Scene = { readonly permissions?: string[]; readonly url?: string; readonly whole?: boolean; readonly units?: Json[]; readonly profiles?: Json[]; readonly reading?: typeof reading };
 async function mount(scene: Scene = {}) {
   const permissions = scene.permissions ?? ALL;
+  allowedScreenPermissions = permissions.filter((key) => key.startsWith("screen:"));
   writes = []; ticks = [];
   units = scene.units ?? UNITS(); profiles = scene.profiles ?? []; wholeCompany = scene.whole ?? true; reading = scene.reading ?? "ok";
   dom.storage.clear();
@@ -127,23 +130,26 @@ const fillUnit = async () => { await type("unit-name", "Delegacia Nova"); await 
 
 test("T-02B-03 — a lista segue a hierarquia; cartão, gráfico e busca filtram; a linha abre o detalhe", async () => {
   const unmount = await mount();
-  assert.deepEqual(names(), ["Órgão A", "Delegacia Centro", "Setor de Pátio", "Órgão B"]);
-  await openRow("Setor de Pátio");
-  for (const phrase of ["Órgão A › Delegacia Centro", "Pátio que atende", "Pátio Norte", "Inativa", "20/12/2026"]) says(phrase);
-  await click("Inativas");
-  says("Filtro: Inativas");
-  assert.deepEqual(names(), ["Setor de Pátio"]);
-  await click("Limpar filtro");
-  await act(async () => press(one((el) => el.localName === "button" && text(el).startsWith("Órgão2"), "fatia Órgão")));
-  assert.deepEqual(names(), ["Órgão A", "Órgão B"]);
-  await click("Limpar filtro");
-  assert.equal(all((el) => el.localName === "input" && String(el.getAttribute("placeholder")).startsWith("Buscar unidade")).length, 0);
-  const results = await findPaletteItems("patio sul");
-  assert.deepEqual(results.map((item) => item.id), ["u-b"], "a busca lateral encontra a unidade pelo pátio, sem acento");
-  await act(async () => results[0]!.open());
-  await settle();
-  assert.deepEqual(names(), ["Órgão B"], "busca sem acento e pelo pátio");
-  await unmount();
+  try {
+    assert.deepEqual(names(), ["Órgão A", "Delegacia Centro", "Setor de Pátio", "Órgão B"]);
+    await openRow("Setor de Pátio");
+    for (const phrase of ["Órgão A › Delegacia Centro", "Pátio que atende", "Pátio Norte", "Inativa", "20/12/2026"]) says(phrase);
+    await click("Inativas");
+    says("Filtro: Inativas");
+    assert.deepEqual(names(), ["Setor de Pátio"]);
+    await click("Limpar filtro");
+    await act(async () => press(one((el) => el.localName === "button" && text(el).startsWith("Órgão2"), "fatia Órgão")));
+    assert.deepEqual(names(), ["Órgão A", "Órgão B"]);
+    await click("Limpar filtro");
+    assert.equal(all((el) => el.localName === "input" && String(el.getAttribute("placeholder")).startsWith("Buscar unidade")).length, 0);
+    const results = await findPaletteItems("patio sul");
+    assert.deepEqual(results.map((item) => item.id), ["u-b"], "a busca lateral encontra a unidade pelo pátio, sem acento");
+    await act(async () => results[0]!.open());
+    await settle();
+    assert.deepEqual(names(), ["Órgão B"], "busca sem acento e pelo pátio");
+  } finally {
+    await unmount();
+  }
 });
 
 test("T-02B-03 — quem não alcança a organização inteira só consulta, mesmo com as permissões de gravar", async () => {

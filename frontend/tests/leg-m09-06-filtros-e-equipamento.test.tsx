@@ -876,7 +876,7 @@ test("M09-06 Entradas e saídas: o cabeçalho do impresso espera o nome do prest
 test("M09-06 busca lateral encontra registros e abre os detalhes sem uma segunda busca", async () => {
   const { findPaletteItems } = await import("../src/components/command-palette/sources");
   const cases = [
-    { Page: ProcessMovementsPage, permissions: ["reports:read", "screen:reports.processMovements"], term: "ABC1D23", detail: /Abrir o dossiê do processo/ },
+    { Page: ProcessMovementsPage, permissions: ["reports:read", "screen:reports.processMovements", "impound:read"], term: "ABC1D23", detail: /Abrir o dossiê do processo/ },
     { Page: ReboquesPage, permissions: ["provider_vehicles:read", "screen:registry.providerVehicles", "suppliers:read", "yard:read"], term: "AAA1A11", detail: /Placa do reboque/ },
     { Page: GuincheirosPage, permissions: ["tow_drivers:read", "suppliers:read", "yard:read"], term: "Ana Guincheira", detail: /Equipamento usual/ },
   ];
@@ -899,7 +899,7 @@ test("M09-06 busca lateral encontra registros e abre os detalhes sem uma segunda
 test("M09-06 busca lateral no relatório encontra pela placa fora da página atual", async () => {
   const { findPaletteItems } = await import("../src/components/command-palette/sources");
   const page = await mount(ProcessMovementsPage, {
-    permissions: ["reports:read", "screen:reports.processMovements"],
+    permissions: ["reports:read", "screen:reports.processMovements", "impound:read"],
     extra: (path, method, url) => {
       if (path !== "/reports/process-movements" || method !== "GET") return undefined;
       const searched = url.searchParams.get("plate") === "DEF4G56";
