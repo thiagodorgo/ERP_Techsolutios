@@ -295,6 +295,8 @@ export const SCREEN_EMBEDDED_OPERATIONS: Readonly<Record<string, readonly string
     "GET /api/v1/auction-pickups/exports/:exportJobId",
   ],
   "patios.tariffs": ["GET /api/v1/price-tables/yard-sheets"],
+  // Junta trem AE: a entrada compacta (contas/custos) e a entrada antiga (clientes/fornecedores)
+  // colidiram na chave; a união mantém a classificação dos dois lados numa entrada só.
   "reports.financialTitles": [
     FINANCIAL_ACCOUNT_LIST,
     COST_CENTER_OPTIONS,
