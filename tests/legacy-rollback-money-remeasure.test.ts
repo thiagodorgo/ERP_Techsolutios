@@ -42,7 +42,7 @@ function rowsFor(snapshot: LegacyReconciliationSnapshot) {
   }));
 }
 const record = (source_table: string, source_key: string, payload: object = {}) =>
-  ({ source_system: "antigo", source_table, source_key, payload });
+  ({ source_system: "antigo", record_class: "historical", source_table, source_key, payload });
 
 /** Efeitos M04 da régua da carga: obrigação (título) e baixa (liquidação), por grupo em centavos. */
 const effect = (
@@ -384,4 +384,17 @@ test("abatimento mudado depois de abrir: a situação da abertura usa o abatimen
   // Reversão que aponta um abatimento desconhecido: não se sabe medir.
   const orphan = { ...world(), ...undone, abatements: [abatement("a2", { reverses_abatement_id: "outro", created_at: after })] };
   assert.equal(await measure(orphan), undefined);
+});
+
+test("valor composto soma as células com o sinal de cada uma, em centavos", async () => {
+  const tables = [...countsOnly.tables, { sourceTable: "m10_pagamentos", sourceKeys: ["1", "2"], preservedKeys: ["1", "2"], heldKeys: [], structureOnlyKeys: [] }];
+  const cell = (sourceKey: string, negative: boolean) => ({ sourceTable: "m10_pagamentos", sourceColumn: "pag_pago", sourceKey, negative });
+  const parity = [{ reportCode: "m13_07.result.2026-11.org.net_result", sourceCents: "-2001", targetCents: "-2001", cells: [cell("1", false), cell("2", true)] }];
+  const state = (second: string): World => ({
+    ...world(), reports: rowsFor({ ...countsOnly, tables, parity }),
+    records: [...world().records, record("m10_pagamentos", "1", { pag_pago: "10.00" }), record("m10_pagamentos", "2", { pag_pago: second })],
+  });
+  assert.equal((await measure(state("30.01")))?.status, "ready");
+  const [blocker] = (await measure(state("30.02")))!.blockers;
+  assert.deepEqual([blocker?.dimension, blocker?.differenceCents], ["parity.m13_07.result.2026-11.org.net_result", "1"]);
 });

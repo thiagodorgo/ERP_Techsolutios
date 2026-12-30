@@ -27,6 +27,22 @@ export type M04ReconciliationMoneyEffect = {
   readonly cents: string;
 };
 
+/** Célula de dinheiro da origem, guardada no acervo, que entra na composição de um valor do relatório. */
+export type LegacyMoneyCell = {
+  readonly sourceTable: string;
+  readonly sourceColumn: string;
+  readonly sourceKey: string;
+  /** A célula entra subtraindo. */
+  readonly negative?: boolean;
+};
+
+/** O que a carga levou e o retrato não detalha, resumido do banco para a volta depois de abrir reler. */
+export type LegacyCarriedParts = {
+  readonly media?: { readonly references: number; readonly objects: number; readonly sha256: string };
+  readonly geography?: { readonly records: number; readonly maps: number; readonly issues: number; readonly sha256: string };
+  readonly testRows?: { readonly count: number; readonly sha256: string };
+};
+
 export type M03ReconciliationMoneyFact = {
   readonly obligationKey: string;
   readonly settlementKey: string;
@@ -37,6 +53,8 @@ export type M03ReconciliationMoneyFact = {
   readonly beneficiary: string;
   readonly state: string;
   readonly amounts: LegacyMoneyAmounts;
+  /** De quais células do acervo sai cada valor. Sem as seis composições, a volta não relê o grupo. */
+  readonly cells?: Readonly<Record<LegacyReconciliationMoneyField, readonly LegacyMoneyCell[]>>;
 };
 
 export type M03ReconciliationMoneySnapshot = {
@@ -56,6 +74,8 @@ export type M03ReconciliationMoneyReport = {
   readonly duplicateSettlementsIgnored: number;
   readonly mismatchedSettlements: number;
   readonly incompleteFacts: number;
+  /** Referências das células que formam cada valor de cada grupo no ERP. Ausente em relatório antigo. */
+  readonly composition?: readonly { readonly groupRef: string; readonly field: LegacyReconciliationMoneyField; readonly cells: readonly string[] }[];
 };
 
 export type LegacyMoneyExplanation = {
@@ -111,7 +131,9 @@ export type LegacyReconciliationSnapshot = {
     reportCode: string;
     sourceCents: string;
     targetCents: string;
+    readonly cells?: readonly LegacyMoneyCell[];
   }>;
+  readonly carried?: LegacyCarriedParts;
 };
 
 export type LegacyReconciliationBlocker = {
@@ -141,6 +163,8 @@ export type LegacyReconciliationReport = {
     readonly closedTables: number;
     readonly missingKeys: number;
     readonly unexpectedKeys: number;
+    /** Ausente em relatório antigo: a volta segue pendente nessas partes. */
+    readonly carried?: LegacyCarriedParts;
   };
   readonly money: {
     readonly m03?: M03ReconciliationMoneyReport;
@@ -189,6 +213,7 @@ export type LegacyReconciliationReport = {
     readonly sourceCents: string;
     readonly targetCents: string;
     readonly differenceCents: string;
+    readonly cells?: readonly string[];
   }[];
   readonly blockers: readonly LegacyReconciliationBlocker[];
   readonly integritySha256: string;

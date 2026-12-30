@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { LegacyReconciliationResult, Prisma } from "@prisma/client";
 
 import {
-  LEGACY_RECONCILIATION_M04_VERSION, LEGACY_RECONCILIATION_M06_VERSION, type PersistableLegacyReconciliationReport,
+  LEGACY_RECONCILIATION_M04_VERSION, LEGACY_RECONCILIATION_M06_VERSION, type LegacyCarriedParts, type PersistableLegacyReconciliationReport,
 } from "./reconciliation.types.js";
 
 export type LegacyBatchReconciliationRows = {
@@ -20,6 +20,7 @@ export interface LegacyReconciliationRepository {
     readonly summary: ReturnType<typeof import("./legacy-import-issues.service.js").summarizeLegacyBatchIssues>;
   } | undefined>;
   geographicComparisons?(tenantId: string, batchId: string, projection?: import("./importers/geographic.js").LegacyGeographyProjection): Promise<NonNullable<import("./reconciliation.types.js").LegacyReconciliationSnapshot["geography"]>>;
+  carriedParts?(tenantId: string, batchId: string, parts: readonly (keyof LegacyCarriedParts)[]): Promise<LegacyCarriedParts>;
   save(tenantId: string, actorUserId: string | null, report: PersistableLegacyReconciliationReport): Promise<void>;
   list(tenantId: string, batchId: string): Promise<readonly LegacyReconciliationResult[]>;
 }

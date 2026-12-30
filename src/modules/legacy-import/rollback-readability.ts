@@ -1,5 +1,7 @@
 import { LEGACY_FISCAL_DOCUMENT_TABLE } from "./importers/fiscal-documents.js";
 import { LEGACY_M10_FISCAL_TABLE, LEGACY_M10_MONEY_COLUMNS } from "./importers/m10.import.js";
+import { isFinancialComplementsCode } from "../reports/financial-complements.code.js";
+import { LEGACY_RECONCILIATION_MONEY_FIELDS } from "./reconciliation.types.js";
 import type { LegacyReconciliationReport } from "./reconciliation.types.js";
 
 /** Colunas do extrato M03 que o acervo guarda em centavos inteiros. */
@@ -21,6 +23,52 @@ export function rereadableParityCell(report: Report, reportCode: string): Parity
   return archivedTables(report).has(table) ? { table, column, key } : undefined;
 }
 
+export type ArchiveCell = { readonly table: string; readonly column: string; readonly ref: string; readonly negative: boolean };
+
+/** Células que formam um valor. Falta alguma, ou valor sem célula nenhuma: não há como reler. */
+function rereadableCells(report: Report, refs: readonly string[] | undefined, cents: string): readonly ArchiveCell[] | undefined {
+  if (!refs || (refs.length === 0 && cents !== "0")) return undefined;
+  const archived = archivedTables(report);
+  const cells: ArchiveCell[] = [];
+  for (const reference of refs) {
+    const [, sign, table, column, ref] = /^(-?)([a-z0-9_]+)\.([a-z0-9_]+):([0-9a-f]{32})$/.exec(reference) ?? [];
+    if (!table || !column || !ref || !Object.hasOwn(REREADABLE_COLUMNS, table) || !REREADABLE_COLUMNS[table]!.includes(column) ||
+        !archived.has(table)) return undefined;
+    cells.push({ table, column, ref, negative: sign === "-" });
+  }
+  return cells;
+}
+
+/** Relatório complementar do M13-07: só no código com período e recorte, e com as células de onde o valor saiu. */
+export function rereadableComplement(
+  report: Report, { reportCode, cells, targetCents }: Report["parity"][number],
+): readonly ArchiveCell[] | undefined {
+  return isFinancialComplementsCode(reportCode) ? rereadableCells(report, cells, targetCents) : undefined;
+}
+
+export type M03GroupValue = { readonly groupRef: string; readonly field: string; readonly targetCents: string; readonly cells: readonly ArchiveCell[] };
+/** Cada valor de cada grupo do extrato M03 com as suas células; um só sem composição deixa a parte inteira sem releitura. */
+export function rereadableM03Groups(report: Report): readonly M03GroupValue[] | undefined {
+  const { groups = [], composition } = report.money.m03 ?? {};
+  if (!composition) return undefined;
+  const byValue = new Map(composition.map(({ groupRef, field, cells }) => [`${groupRef}.${field}`, cells]));
+  const values: M03GroupValue[] = [];
+  for (const { groupRef, totals } of groups) {
+    for (const field of LEGACY_RECONCILIATION_MONEY_FIELDS) {
+      const { targetCents } = totals[field];
+      const cells = rereadableCells(report, byValue.get(`${groupRef}.${field}`), targetCents);
+      if (!cells) return undefined;
+      values.push({ groupRef, field, targetCents, cells });
+    }
+  }
+  return values;
+}
+
+/** O resumo gravado na carga só serve se fala das mesmas quantidades que o relatório afirma. */
+const mediaCarried = ({ media, counts: { carried } }: Report) =>
+  carried?.media?.references === media.references && carried.media.objects === media.objects;
+const testRowsCarried = ({ money, counts: { carried } }: Report) => carried?.testRows?.count === money.excludedTestRows;
+
 /**
  * Tudo o que o relatório da carga afirma e a volta depois de abrir não tem como reler. Uma lista só: o portão
  * financeiro a usa para não abrir sem saída, e a volta, para nunca concluir sem medir.
@@ -30,19 +78,20 @@ export function unreadableAfterOpening(report: Report): readonly string[] {
   const archived = archivedTables(report);
   const anyArchived = (tables: readonly string[]) => tables.some((table) => archived.has(table));
   return [
-    ...(geography !== undefined ? ["geography"] : []),
-    ...(media.references !== 0 ? ["media"] : []),
-    ...(money.m03 ? ["money.m03"] : []),
-    ...(money.excludedTestRows !== 0 ? ["money.test_rows"] : []),
+    ...(geography !== undefined && !report.counts.carried?.geography ? ["geography"] : []),
+    ...(media.references !== 0 && !mediaCarried(report) ? ["media"] : []),
+    ...(money.m03 && !rereadableM03Groups(report) ? ["money.m03"] : []),
+    ...(money.excludedTestRows !== 0 && !testRowsCarried(report) ? ["money.test_rows"] : []),
     ...(money.uniqueSettlements !== 0 && !anyArchived(Object.keys(LEGACY_M10_MONEY_COLUMNS)) ? ["money.settlements"] : []),
     ...(fiscal.groups.length !== 0 && !anyArchived([LEGACY_M10_FISCAL_TABLE, LEGACY_FISCAL_DOCUMENT_TABLE]) ? ["fiscal"] : []),
-    ...parity.filter(({ reportCode }) => !rereadableParityCell(report, reportCode)).map(({ reportCode }) => `parity:${reportCode}`),
+    ...parity.filter((row) => !rereadableParityCell(report, row.reportCode) && !rereadableComplement(report, row)).map(({ reportCode }) => `parity:${reportCode}`),
   ];
 }
 
 /**
- * Partes exigidas no retrato por decisão do dono ou por outro bloco: o portão não as recusa, e a conferência avisa
- * que a volta depois de abrir fica pendente nelas. Parte que não está aqui impede a abertura.
+ * Partes exigidas no retrato por decisão do dono ou por outro bloco. Quando o relatório da carga não guardou o que é
+ * preciso para relê-las, como o relatório antigo, o portão não as recusa e a conferência avisa que a volta fica pendente.
+ * Parte que não está aqui impede a abertura.
  */
 const REQUIRED_IN_SNAPSHOT: Readonly<Record<string, string>> = {
   geography: "A conferência de endereços é exigida pela carga geográfica.",
@@ -57,10 +106,10 @@ const columnList = Object.entries(REREADABLE_COLUMNS).flatMap(([table, columns])
 /** Motivo em português, com o que é aceito, para quem monta a evidência do corte. */
 export function unreadableReason(dimension: string): string {
   if (!blocksOpening(dimension)) {
-    return `${REQUIRED_IN_SNAPSHOT[dimension]} Não impede a abertura, mas a volta depois de abrir não relê esta parte e fica pendente.`;
+    return `${REQUIRED_IN_SNAPSHOT[dimension]} Este relatório da carga não guardou o que é preciso para reler esta parte. Não impede a abertura, mas a volta depois de abrir fica pendente.`;
   }
   const accepted = dimension === "money.settlements" ? `linhas guardadas de ${Object.keys(LEGACY_M10_MONEY_COLUMNS).join(" ou ")}`
     : dimension === "fiscal" ? `linhas guardadas de ${LEGACY_M10_FISCAL_TABLE} ou ${LEGACY_FISCAL_DOCUMENT_TABLE}`
-    : `<tabela>.<coluna> ou <tabela>.<coluna>.<chave>, com linhas guardadas no acervo, nestas colunas: ${columnList}`;
+    : `<tabela>.<coluna> ou <tabela>.<coluna>.<chave>, com linhas guardadas no acervo, nestas colunas: ${columnList}; ou m13_07.<campo>.<período>.<recorte>.<linha>, com as células de onde o valor saiu`;
   return `A volta depois de abrir não consegue reler esta parte, por isso o portão não abre. Aceito: ${accepted}.`;
 }

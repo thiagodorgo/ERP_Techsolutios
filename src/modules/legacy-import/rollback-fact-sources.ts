@@ -10,10 +10,10 @@ import {
   isLegacyM10RowIntact, LEGACY_M10_FISCAL_TABLE, LEGACY_M10_MONEY_COLUMNS, legacyM10CellCents, remeasureLegacyM10,
 } from "./importers/m10.import.js";
 import { legacyIssueKeyRef } from "./legacy-import-issues.service.js";
-import { legacyReconciliationIntegrity, m04MoneyGroupKey, reconcileLegacySnapshot } from "./reconciliation.engine.js";
+import { legacyCellRef, legacyReconciliationIntegrity, m04MoneyGroupKey, reconcileLegacySnapshot } from "./reconciliation.engine.js";
 import { getLegacyReconciliationDimensions, readMeasuredVersion } from "./reconciliation.repository.js";
 import { LEGACY_RECONCILIATION_M04_VERSION, LEGACY_RECONCILIATION_MONEY_FIELDS } from "./reconciliation.types.js";
-import type { LegacyReconciliationReport, LegacyReconciliationSnapshot } from "./reconciliation.types.js";
+import type { LegacyCarriedParts, LegacyReconciliationReport, LegacyReconciliationSnapshot } from "./reconciliation.types.js";
 import {
   planAfterOpenCapture,
   type AfterOpenFact,
@@ -21,7 +21,10 @@ import {
   type RollbackCapture,
 } from "./rollback.service.js";
 import type { ResolveAfterOpenRollbackSources } from "./rollback-prisma.repository.js";
-import { rereadableParityCell, unreadableAfterOpening } from "./rollback-readability.js";
+import { readCarriedParts } from "./carried-parts.js";
+import {
+  rereadableComplement, rereadableM03Groups, rereadableParityCell, unreadableAfterOpening, type ArchiveCell,
+} from "./rollback-readability.js";
 import { readConfirmedImpoundDispatches } from "./rollback-dispatch-prisma.js";
 
 type FactTx = Prisma.TransactionClient;
@@ -171,7 +174,7 @@ async function rereadCapture(
 
 /** Avisa qual dimensão da carga não tem como ser relida. Sempre devolve "sem medição": nunca aprova. */
 type Unavailable = (dimension: string) => undefined;
-type ArchivedRow = { readonly source_key: string; readonly payload: unknown; readonly integrity_sha256: string | null };
+type ArchivedRow = { readonly source_key: string; readonly record_class: string; readonly payload: unknown; readonly integrity_sha256: string | null };
 type ArchiveReader = (sourceTable: string) => Promise<readonly ArchivedRow[]>;
 type LegacyRemeasure = Pick<LegacyReconciliationSnapshot, "tables" | "parity">;
 
@@ -184,7 +187,7 @@ function archiveReader(tx: FactTx, { tenantId, importBatchId }: Scope): ArchiveR
     for (let after: string | undefined; ;) {
       const page = await tx.historicalRecord.findMany({
         where: { tenant_id: tenantId, import_batch_id: importBatchId, source_table: sourceTable, ...(after ? { id: { gt: after } } : {}) },
-        select: { id: true, source_key: true, payload: true, integrity_sha256: true },
+        select: { id: true, source_key: true, record_class: true, payload: true, integrity_sha256: true },
         orderBy: { id: "asc" }, take: ARCHIVE_PAGE,
       });
       // Linha guardada sem conteúdo não tem o que reler.
@@ -200,6 +203,9 @@ function archiveReader(tx: FactTx, { tenantId, importBatchId }: Scope): ArchiveR
     return rows;
   };
 }
+
+/** Linha de teste fica no arquivo e fora de todo valor, inclusive na releitura. */
+const isTestRow = ({ record_class }: ArchivedRow) => record_class === "test";
 
 function archivedCents(table: string, column: string, { payload }: ArchivedRow): bigint {
   if (Object.hasOwn(LEGACY_M10_MONEY_COLUMNS, table)) return BigInt(legacyM10CellCents(column, payload));
@@ -231,13 +237,13 @@ async function remeasureLegacyMoney(
       seals.expected.push(seal);
       if (isLegacyM10RowIntact(row)) seals.intact.push(seal);
     }
-    money.push(...remeasureLegacyM10(table, rows).money);
+    money.push(...remeasureLegacyM10(table, rows).money.map((row, index) => isTestRow(rows[index]!) ? { ...row, recordClass: "test" } : row));
   }
   const { money: reread } = reconcileLegacySnapshot({ batchId, tables: [], money, fiscal: [], media: [], parity: [] });
   const groupKeys = (groups: typeof loaded.groups) =>
     groups.map(({ processRef, accountRef, month, beneficiaryRef }) => sha256Hex(JSON.stringify([processRef, accountRef, month, beneficiaryRef])));
-  const settlements = ({ uniqueSettlements, duplicateSettlementsIgnored }: typeof loaded) =>
-    [...slots("unico", uniqueSettlements), ...slots("repetido", duplicateSettlementsIgnored)];
+  const settlements = ({ uniqueSettlements, duplicateSettlementsIgnored, excludedTestRows }: typeof loaded) =>
+    [...slots("unico", uniqueSettlements), ...slots("repetido", duplicateSettlementsIgnored), ...slots("teste", excludedTestRows)];
   return {
     tables: [
       comparedTable("legacy_money_groups", groupKeys(loaded.groups), groupKeys(reread.groups)),
@@ -275,13 +281,63 @@ async function remeasureLegacyFiscal(
   };
 }
 
+type CarriedReader = (parts: readonly (keyof LegacyCarriedParts)[]) => Promise<LegacyCarriedParts>;
+
+/** Compara o resumo gravado na carga com o que o banco mostra agora: cada quantidade e o conteúdo. */
+async function remeasureCarriedParts(carried: LegacyCarriedParts, readCarried: CarriedReader): Promise<LegacyRemeasure> {
+  const facts = (parts: LegacyCarriedParts) => Object.entries(parts).flatMap(([part, summary]) =>
+    Object.entries(summary).map(([name, value]) => `${part}.${name}:${value}`));
+  const reread = await readCarried(Object.keys(carried) as (keyof LegacyCarriedParts)[]);
+  return { tables: [comparedTable("legacy_carried", facts(carried), facts(reread))], parity: [] };
+}
+
+/** Soma as células do acervo que formam um valor. Célula que sumiu vira falta, não zero. */
+async function sumArchiveCells(cells: readonly ArchiveCell[], archive: ArchiveReader, index: Map<string, Map<string, ArchivedRow>>) {
+  let cents = 0n;
+  let missing = 0;
+  for (const { table, column, ref, negative } of cells) {
+    let rows = index.get(table);
+    if (!rows) {
+      const cellKey = (sourceKey: string) => legacyCellRef({ sourceTable: table, sourceColumn: column, sourceKey }).split(":")[1]!;
+      rows = new Map((await archive(table)).filter((row) => !isTestRow(row)).map((row) => [cellKey(row.source_key), row]));
+      index.set(table, rows);
+    }
+    const row = rows.get(ref);
+    if (!row) { missing++; continue; }
+    const value = archivedCents(table, column, row);
+    cents += negative ? -value : value;
+  }
+  return { cents: cents.toString(), missing };
+}
+
+/** Relê, em centavos, cada valor que o relatório compôs com células do acervo: grupos do M03 e complementos do M13-07. */
+async function remeasureComposedValues(report: LegacyReconciliationReport, archive: ArchiveReader): Promise<LegacyRemeasure> {
+  const values = [
+    ...(rereadableM03Groups(report) ?? []).map(({ groupRef, field, targetCents, cells }) => ({ reportCode: `m03_grupo:${groupRef}.${field}`, targetCents, cells })),
+    ...report.parity.flatMap((row) => {
+      const cells = rereadableComplement(report, row);
+      return cells ? [{ reportCode: row.reportCode, targetCents: row.targetCents, cells }] : [];
+    }),
+  ];
+  if (values.length === 0) return { tables: [], parity: [] };
+  const index = new Map<string, Map<string, ArchivedRow>>();
+  const found: string[] = [];
+  const parity: LegacyRemeasure["parity"] = [];
+  for (const { reportCode, targetCents, cells } of values) {
+    const { cents, missing } = await sumArchiveCells(cells, archive, index);
+    if (missing === 0) found.push(reportCode);
+    parity.push({ reportCode, sourceCents: targetCents, targetCents: cents });
+  }
+  return { tables: [comparedTable("legacy_composed", values.map(({ reportCode }) => reportCode), found)], parity };
+}
+
 /**
  * Relê cada dimensão que o relatório legado da carga afirma. Nada é aceito por estar presente nem copiado dele: o
  * lado do ERP vem sempre do acervo. Dimensão sem chave para ser relida devolve "sem medição", com o nome dela, pela
  * mesma lista que o portão financeiro consulta antes de abrir.
  */
 async function remeasureLegacyReport(
-  report: LegacyReconciliationReport, archive: ArchiveReader, unavailable: Unavailable,
+  report: LegacyReconciliationReport, archive: ArchiveReader, readCarried: CarriedReader, unavailable: Unavailable,
 ): Promise<LegacyRemeasure | undefined> {
   const { money, fiscal, parity, counts } = report;
   const [unreadable] = unreadableAfterOpening(report);
@@ -289,17 +345,22 @@ async function remeasureLegacyReport(
   const loadedTables = new Set(counts.tables.map(({ sourceTable }) => sourceTable));
   const moneyTables = Object.keys(LEGACY_M10_MONEY_COLUMNS).filter((table) => loadedTables.has(table));
   const fiscalTables = [LEGACY_M10_FISCAL_TABLE, LEGACY_FISCAL_DOCUMENT_TABLE].filter((table) => loadedTables.has(table));
-  const cells = parity.map((row) => ({ ...row, cell: rereadableParityCell(report, row.reportCode)! }));
+  const cells = parity.flatMap((row) => {
+    const cell = rereadableParityCell(report, row.reportCode);
+    return cell ? [{ ...row, cell }] : [];
+  });
 
   const result: LegacyRemeasure = { tables: [], parity: [] };
   const include = ({ tables, parity: rows }: LegacyRemeasure) => { result.tables.push(...tables); result.parity.push(...rows); };
   try {
+    if (counts.carried) include(await remeasureCarriedParts(counts.carried, readCarried));
+    include(await remeasureComposedValues(report, archive));
     if (money.uniqueSettlements !== 0) include(await remeasureLegacyMoney(report, moneyTables, archive));
     if (fiscal.groups.length !== 0) include(await remeasureLegacyFiscal(report, fiscalTables, archive));
     const found: string[] = [];
     for (const { reportCode, targetCents, cell } of cells) {
       const { table, column, key } = cell;
-      const rows = (await archive(table)).filter(({ source_key }) => key === undefined || source_key === key);
+      const rows = (await archive(table)).filter((row) => !isTestRow(row) && (key === undefined || row.source_key === key));
       if (rows.length) found.push(reportCode);
       const cents = rows.reduce((total, row) => total + archivedCents(table, column, row), 0n);
       result.parity.push({ reportCode, sourceCents: targetCents, targetCents: cents.toString() });
@@ -612,9 +673,10 @@ async function measureRealReconciliation(
   const money = moneyBaseline ? await remeasureLotMoney(tx, scope, moneyBaseline, reread.t0) : undefined;
   if (moneyBaseline && !money) return unavailable("m04.money");
   const archive = archiveReader(tx, scope);
+  const readCarried: CarriedReader = (parts) => readCarriedParts(tx, scope, parts, new Date(reread.t0));
   const legacy: LegacyRemeasure = { tables: [], parity: [] };
   for (const loadedReport of countReports) {
-    const remeasured = await remeasureLegacyReport(loadedReport, archive, unavailable);
+    const remeasured = await remeasureLegacyReport(loadedReport, archive, readCarried, unavailable);
     if (!remeasured) return undefined;
     // Dois relatórios que afirmam o mesmo dinheiro não têm como ser separados na releitura.
     if (legacy.tables.length && remeasured.tables.length) return unavailable("money.settlements");
