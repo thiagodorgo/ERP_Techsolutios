@@ -1054,3 +1054,35 @@ test("T-RDV-RETIRADA — só o autor retira gasto de relatório devolvido, com m
     assert.equal((await withdraw("w-late", current.items[0].id)).body.error.reason, "status_not_withdrawable");
   });
 });
+
+test("o valor retirado vem somado do servidor, exato em centavos e fora do total", async () => {
+  await withExpenseApi(async ({ baseUrl, seed }) => {
+    const call = async (path: string, body?: object, role = "technician", user = seed.technicianA) => {
+      const response = await fetch(`${baseUrl}/api/v1/${path}`, {
+        method: body ? "POST" : "GET",
+        headers: jsonHeaders(seed.tenantA, user, role),
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      assert.ok(response.ok, `${path}: ${response.status}`);
+      return ((await response.json()) as Record<string, any>).data;
+    };
+    const mine = `expense-reports/${String((await createReport(baseUrl, seed.tenantA, seed.technicianA, "technician")).id)}`;
+    const add = async (amount: number) =>
+      (await call(`${mine}/items`, { categoryKey: "fuel", spentAt: "2026-06-11T10:00:00Z", amount })).id as string;
+    const wrong = [await add(0.1), await add(0.2)];
+    await add(30);
+    await call(`${mine}/submit`, {});
+    await call(`${mine}/return`, { reason: "Corrija o valor" }, "manager", seed.managerA);
+    const totals = ({ totalAmount, withdrawnAmount }: Record<string, number>) => [totalAmount, withdrawnAmount];
+    assert.deepEqual(totals(await call(mine)), [30.3, 0], "nenhum retirado");
+
+    for (const [index, item_id] of wrong.entries()) {
+      await call("mobile/sync/expense-actions", { actions: [{
+        clientActionId: `w-${index}`, type: "expense_item.withdraw", payload: { report_id: mine.split("/")[1], item_id, reason: "Valor errado" },
+      }] });
+    }
+    assert.notEqual(0.1 + 0.2, 0.3, "em ponto flutuante a soma não fecha");
+    assert.deepEqual(totals(await call(mine)), [30, 0.3]);
+    assert.deepEqual(totals(await call(`${mine}?view=review`, undefined, "manager", seed.managerA)), [30, 0.3]);
+  });
+});

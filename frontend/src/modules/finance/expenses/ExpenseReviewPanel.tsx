@@ -85,7 +85,6 @@ export function ExpenseReviewPanel({ context, reportId, onDecided }: {
 
   const owes = report.reimbursementAmount > 0;
   const withdrawn = report.withdrawnItems ?? [];
-  const withdrawnTotal = withdrawn.reduce((cents, item) => cents + Math.round(item.amount * 100), 0) / 100;
   const labelOf = (key: ExpenseReviewAction) => key === "approve_finance" && owes ? "Aprovar e lançar conta" : actionCopy[key].label;
   const needsDueDate = action === "approve_finance" && owes;
   const needsReason = action === "return" || action === "reject";
@@ -127,7 +126,7 @@ export function ExpenseReviewPanel({ context, reportId, onDecided }: {
         {report.advanceReturnAmount > 0 ? <DetailProp label="A devolver pelo autor">{formatExpenseMoney(report.advanceReturnAmount, report.currency)}</DetailProp> : null}
         {withdrawn.length > 0 ? (
           <DetailProp label="Retirado pelo autor">
-            {withdrawn.length === 1 ? "1 gasto" : `${withdrawn.length} gastos`}, {formatExpenseMoney(withdrawnTotal, report.currency)} fora do total
+            {withdrawn.length === 1 ? "1 gasto" : `${withdrawn.length} gastos`}, {formatExpenseMoney(report.withdrawnAmount, report.currency)} fora do total
           </DetailProp>
         ) : null}
         {report.costCenter ? <DetailProp label="Centro de custo">{report.costCenter}</DetailProp> : null}

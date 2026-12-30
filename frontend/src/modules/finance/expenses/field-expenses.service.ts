@@ -47,6 +47,8 @@ export type ExpenseReportReview = {
   items: ExpenseReviewItem[];
   /** Gastos que o autor retirou depois da devolução: continuam no registro, fora do total. */
   withdrawnItems?: (ExpenseReviewItem & { withdrawal: { reason: string; withdrawnAt: string } })[];
+  /** Soma dos retirados, feita no servidor. */
+  withdrawnAmount: number;
   lastDecision: { decision: string; reason: string | null; actorName: string | null; decidedAt: string | null } | null;
   reimbursement: { titleId: string; amount: number; dueDate: string; status: string } | null;
   /** O que a pessoa pode fazer agora, decidido no servidor. */
