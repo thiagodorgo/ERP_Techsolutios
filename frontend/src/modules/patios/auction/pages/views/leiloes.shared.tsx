@@ -245,9 +245,9 @@ export function LeiloesToolbar({ model }: { readonly model: LeiloesViewModel }) 
         ))}
       </div>
       {model.tab === "ativos" && model.status === "ready" ? (
-        <label className="leiloes-situacao">
-          Situação
-          <select value={model.filter?.filters.situation ?? ""} onChange={(change) => {
+        <div className="leiloes-situacao">
+          <label htmlFor="leiloes-situacao">Situação</label>
+          <select id="leiloes-situacao" value={model.filter?.filters.situation ?? ""} onChange={(change) => {
             const match = KPIS.find((kpi) => kpi.filters?.situation === change.target.value);
             if (match?.key === "prep") model.onFilter({ key: match.key, label: match.label, filters: { situation: "draft" } });
             else if (match?.key === "pub") model.onFilter({ key: match.key, label: match.label, filters: { situation: "published" } });
@@ -257,7 +257,7 @@ export function LeiloesToolbar({ model }: { readonly model: LeiloesViewModel }) 
             <option value="draft">Em preparação</option>
             <option value="published">Lote preparado</option>
           </select>
-        </label>
+        </div>
       ) : null}
       <span className="pat-table__count">{model.loading ? "…" : count}</span>
     </div>
