@@ -9,6 +9,7 @@ import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dar
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_action_factory.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_store.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
@@ -321,8 +322,14 @@ void main() {
           schemas: [_schema(_campos)],
         ),
       ),
-      syncActionStoreProvider.overrideWithValue(InMemorySyncActionStore([])),
-      workOrderLocalStoreProvider.overrideWithValue(InMemoryWorkOrderLocalStore([_os()])),
+      workOrderRepositoryProvider.overrideWithValue(
+        WorkOrderRepository(
+          session: _session,
+          syncQueue: world.queue,
+          actionFactory: SyncActionFactory(),
+          localStore: InMemoryWorkOrderLocalStore([_os()]),
+        ),
+      ),
     ]);
     addTearDown(container.dispose);
     await container.read(authStateProvider.future);
