@@ -8,6 +8,7 @@ export type DrillFacts = { readonly custody: Row[]; readonly payments: Row[]; re
 export function createRollbackDrillMemory(tenantId: string, batchId: string, facts: DrillFacts, reconciledAt?: Date) {
   const batch: Row = { id: batchId, tenant_id: tenantId, state: "planned", dry_run: false, transformer_version: "v2" };
   const events: Row[] = [];
+  const archive: Row[] = [];
   const reconciliations: Row[] = [];
   Object.defineProperty(batch, "reconciliation_results", { get: () => reconciliations });
   let state: Row | undefined;
@@ -65,6 +66,11 @@ export function createRollbackDrillMemory(tenantId: string, batchId: string, fac
         return row;
       },
     },
+    historicalRecord: {
+      async createMany({ data }: Row) { archive.push(...data); return { count: data.length }; },
+      async findMany({ where }: Row) { return archive.filter((row) => matches(row, where)); },
+    },
+    legacyImportIssue: { async findMany() { return []; } },
     custodyEvent: { findMany: since(facts.custody, "occurred_at") },
     impoundPaymentReceipt: { findMany: since(facts.payments, "provider_paid_at") },
     fiscalDocument: { findMany: since(facts.fiscal, "confirmed_at") },

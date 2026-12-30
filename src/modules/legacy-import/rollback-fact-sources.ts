@@ -1,8 +1,9 @@
 import type { LegacyReconciliationResult, Prisma } from "@prisma/client";
 
+import { legacyIssueKeyRef } from "./legacy-import-issues.service.js";
 import { legacyReconciliationIntegrity } from "./reconciliation.engine.js";
 import { getLegacyReconciliationDimensions, readMeasuredVersion } from "./reconciliation.repository.js";
-import type { LegacyReconciliationReport } from "./reconciliation.types.js";
+import type { LegacyReconciliationReport, LegacyReconciliationSnapshot } from "./reconciliation.types.js";
 import {
   planAfterOpenCapture,
   type AfterOpenFact,
@@ -132,13 +133,127 @@ function rebuildReadyReport(
   return { ...unsigned, integritySha256: first.integrity_sha256 } as unknown as LegacyReconciliationReport;
 }
 
+type Scope = { readonly tenantId: string; readonly importBatchId: string; readonly rollbackId: string };
+
+/** Refaz a captura com o que está gravado agora, pela mesma leitura que a captura usou. */
+async function rereadCapture(
+  tx: FactTx, scope: Scope, readFacts: (t0: string) => Promise<readonly AfterOpenFact[]>,
+) {
+  const [state] = await tx.$queryRaw<Array<{ t0: string | null }>>`
+    SELECT t0 FROM public.legacy_cutover_states WHERE tenant_id = ${scope.tenantId}::uuid AND is_current`;
+  return state?.t0 ? planAfterOpenCapture(scope, state.t0, await readFacts(state.t0)) : undefined;
+}
+
+/** Só as contagens guardadas pela carga podem ser relidas; dinheiro, fiscal, mídia e geografia não têm chave aqui. */
+function hasOnlyCounts({ money, fiscal, media, parity, geography }: LegacyReconciliationReport): boolean {
+  return money.uniqueSettlements === 0 && !money.m03 && fiscal.groups.length === 0 && media.references === 0 &&
+    parity.length === 0 && geography === undefined;
+}
+
+/** Linhas da origem que o banco ainda sustenta: o acervo gravado e as que ficaram só na espera. */
+async function readKeptKeys(tx: FactTx, { tenantId, importBatchId }: Scope, sourceTable: string) {
+  const batch = { tenant_id: tenantId, import_batch_id: importBatchId };
+  const issues = await tx.legacyImportIssue.findMany({
+    where: { ...batch, source_table: sourceTable }, select: { source_key_ref: true },
+  });
+  const preserved: string[] = [];
+  const archivedRefs = new Set<string>();
+  if (sourceTable === "veiculos_itens") {
+    // Os itens não têm linha própria: ficam dentro do veículo do leilão.
+    const vehicles = await tx.historicalRecord.findMany({
+      where: { ...batch, source_table: "leilao_veiculos" }, select: { payload: true },
+    });
+    const items = vehicles.flatMap(({ payload }) => (payload as { veiculos_itens?: { vei_id: string }[] } | null)?.veiculos_itens ?? []);
+    // O mesmo veículo em dois leilões repete os itens dele.
+    preserved.push(...new Set(items.map(({ vei_id }) => vei_id)));
+  } else {
+    const records = await tx.historicalRecord.findMany({
+      where: { ...batch, source_table: sourceTable }, select: { source_system: true, source_key: true },
+    });
+    for (const { source_system, source_key } of records) {
+      preserved.push(source_key);
+      // A pendência cita a linha pela chave ou pelo resumo dela, conforme o importador.
+      archivedRefs.add(source_key).add(legacyIssueKeyRef(source_system, sourceTable, source_key));
+    }
+  }
+  const held = [...new Set(issues.map(({ source_key_ref }) => source_key_ref))].filter((ref) => !archivedRefs.has(ref));
+  return { preserved, held };
+}
+
+/**
+ * Mede a organização agora, contra o banco: cada linha que a carga contou na origem continua no acervo ou na
+ * espera, e cada fato da captura continua gravado, com o mesmo total. Nada chega digitado. Sem o relatório
+ * íntegro da carga, ou com dimensão que não dá para reler, não há medição e a volta segue pendente.
+ */
+async function measureRealReconciliation(
+  tx: FactTx, scope: Scope, capture: RollbackCapture, readFacts: (t0: string) => Promise<readonly AfterOpenFact[]>,
+): Promise<LegacyReconciliationSnapshot | undefined> {
+  const rows = await tx.legacyReconciliationResult.findMany({
+    where: { tenant_id: scope.tenantId, import_batch_id: scope.importBatchId },
+    orderBy: [{ report_version: "asc" }, { dimension: "asc" }],
+  });
+  const byVersion = new Map<string, LegacyReconciliationResult[]>();
+  for (const row of rows) {
+    const { version, measurement } = readMeasuredVersion(row.report_version);
+    // A base é sempre a carga: uma remedição não serve de origem para a próxima.
+    if (measurement === 0 && getLegacyReconciliationDimensions(version)) {
+      byVersion.set(version, [...(byVersion.get(version) ?? []), row]);
+    }
+  }
+  const loaded = [...byVersion.values()].map((group) => rebuildReadyReport(group, scope.importBatchId));
+  if (loaded.length === 0 || !loaded.every((report) => report !== undefined && hasOnlyCounts(report))) return undefined;
+
+  const expected = new Map<string, number>();
+  for (const { sourceTable, sourceCount } of loaded.flatMap((report) => report!.counts.tables)) {
+    // A carga divide cada tabela do leilão em recortes; relidos, eles voltam a ser uma tabela só.
+    const name = /^m06:([^:]+):[^:]+$/.exec(sourceTable)?.[1] ?? sourceTable;
+    expected.set(name, (expected.get(name) ?? 0) + sourceCount);
+  }
+  const reread = await rereadCapture(tx, scope, readFacts);
+  if (!reread) return undefined;
+  const tables: LegacyReconciliationSnapshot["tables"] = [];
+  for (const [sourceTable, sourceCount] of expected) {
+    const { preserved, held } = await readKeptKeys(tx, scope, sourceTable);
+    const kept = [...preserved, ...held];
+    // A carga guarda a quantidade, não as chaves: o que falta ou sobra aparece como diferença de contagem.
+    const missing = Array.from({ length: Math.max(0, sourceCount - kept.length) }, (_, index) => `missing:${index}`);
+    tables.push({
+      sourceTable, sourceKeys: [...kept.slice(0, sourceCount), ...missing], preservedKeys: preserved, heldKeys: held, structureOnlyKeys: [],
+    });
+  }
+  tables.push({
+    sourceTable: "rollback_facts", sourceKeys: [...capture.factRefs], preservedKeys: [...reread.factRefs], heldKeys: [], structureOnlyKeys: [],
+  });
+  return {
+    batchId: scope.importBatchId, tables, money: [], fiscal: [], media: [],
+    parity: [{ reportCode: "rollback_total", sourceCents: String(capture.totalCents), targetCents: String(reread.totalCents) }],
+  };
+}
+
+/** Completa as fontes da volta com a conciliação medida e relida no banco, sobre os mesmos fatos da captura. */
+export function withPrismaReconciliation(resolve: ResolveAfterOpenRollbackSources): ResolveAfterOpenRollbackSources {
+  return (tx, scope, actorUserId) => {
+    const sources = resolve(tx, scope, actorUserId);
+    const readFacts = async (t0: string) => [
+      ...await sources.readFacts(t0), ...await readConfirmedImpoundDispatches(tx, scope.tenantId, t0),
+    ];
+    return {
+      ...sources,
+      measureReconciliation: (capture) => measureRealReconciliation(tx, scope, capture, readFacts),
+      // A conferência trazida de fora, quando existir, prevalece sobre a relida aqui.
+      readReconciliation: async (capture) =>
+        await sources.readReconciliation(capture) ?? await readRealAfterOpenReconciliation(tx, scope, capture, readFacts),
+    };
+  };
+}
+
 /** Leitura REAL da conciliação + reativação para a finalização pós-abertura. A
  * reativação relê os fatos desde T0 na mesma unidade RLS e recalcula a captura:
  * contar/digest idênticos ao da captura guardada provam que nenhum fato foi
  * perdido entre a captura e a finalização (`sameReactivation`). */
 async function readRealAfterOpenReconciliation(
   tx: FactTx, scope: { readonly tenantId: string; readonly importBatchId: string; readonly rollbackId: string },
-  capture: RollbackCapture,
+  capture: RollbackCapture, readFacts: (t0: string) => Promise<readonly AfterOpenFact[]>,
 ): Promise<AfterOpenReconciliation | undefined> {
   const rows = await tx.legacyReconciliationResult.findMany({
     where: { tenant_id: scope.tenantId, import_batch_id: scope.importBatchId },
@@ -168,13 +283,9 @@ async function readRealAfterOpenReconciliation(
   }
   if (!report || !measuredAt) return undefined;
 
-  const [state] = await tx.$queryRaw<Array<{ t0: string | null }>>`
-    SELECT t0 FROM public.legacy_cutover_states WHERE tenant_id = ${scope.tenantId}::uuid AND is_current`;
-  const t0 = state?.t0;
-  if (!t0) return undefined;
-
   try {
-    const reactivated = planAfterOpenCapture(scope, t0, await readAfterOpenFacts(tx, scope.tenantId, t0));
+    const reactivated = await rereadCapture(tx, scope, readFacts);
+    if (!reactivated) return undefined;
     return {
       tenantId: scope.tenantId,
       importBatchId: scope.importBatchId,
@@ -207,5 +318,7 @@ export const resolvePrismaAfterOpenFacts: ResolveAfterOpenRollbackSources = (tx,
   verifyDrain: async () => true,
   revalidateApprovals: async () => false,
   verifyReentry: async () => false,
-  readReconciliation: (capture) => readRealAfterOpenReconciliation(tx, scope, capture),
+  readReconciliation: (capture) => readRealAfterOpenReconciliation(
+    tx, scope, capture, (t0) => readAfterOpenFacts(tx, scope.tenantId, t0),
+  ),
 });

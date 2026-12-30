@@ -359,7 +359,7 @@ export type AfterOpenRollbackPorts = {
   verifyReentry(fact: ReentryDecision, destinationRef: string): Promise<boolean>;
   readReconciliation(capture: RollbackCapture): Promise<AfterOpenReconciliation | undefined>;
   /** Mede a organização agora. Sem esta fonte a remedição fica recusada. */
-  measureReconciliation?(capture: RollbackCapture): Promise<LegacyReconciliationSnapshot>;
+  measureReconciliation?(capture: RollbackCapture): Promise<LegacyReconciliationSnapshot | undefined>;
   freezeWrites(): Promise<void>;
   append(
     writes: readonly AfterOpenWrite[], capture?: RollbackCapture, reconciliation?: RollbackReconciliation,

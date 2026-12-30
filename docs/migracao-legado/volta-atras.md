@@ -63,6 +63,9 @@ com `clientActionId`, `reasonCode` e `reasonNote` por ato.
    A conciliação da carga é anterior à abertura e não serve. Com todos os destinos confirmados,
    `remeasureReconciliation` mede de novo e grava uma versão numerada (`<versão>#medicao-N`), sem alterar
    a da carga. Vale sempre a última medição.
+   A medição compara cada tabela da carga com o acervo e as pendências do lote no banco e relê os fatos da captura e o
+   total financeiro; nenhum número é digitado. Linha que falta reprova. Se a carga trouxe dinheiro, fiscal, mídia,
+   paridade ou geografia no relatório, a remedição fica indisponível e a conferência precisa vir de fora.
 
 Sem fontes operacionais de alçada, dreno, fatos, destino ou conciliação, a
 composição de produção responde 503 para os quatro atos.

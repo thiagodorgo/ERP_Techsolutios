@@ -7,7 +7,9 @@ import { withTenantRls } from "../../src/database/rls.js";
 import { createPrismaCutoverTransitions } from "../../src/modules/legacy-import/cutover-state-prisma.repository.js";
 import { saveLegacyReconciliationTx } from "../../src/modules/legacy-import/reconciliation-prisma.repository.js";
 import { reconcileLegacySnapshot } from "../../src/modules/legacy-import/reconciliation.engine.js";
-import { readAfterOpenFacts, resolvePrismaAfterOpenFacts } from "../../src/modules/legacy-import/rollback-fact-sources.js";
+import {
+  readAfterOpenFacts, resolvePrismaAfterOpenFacts, withPrismaReconciliation,
+} from "../../src/modules/legacy-import/rollback-fact-sources.js";
 import { createPrismaLegacyRollbackService } from "../../src/modules/legacy-import/rollback-prisma.repository.js";
 import { planAfterOpenCapture, readStoredAfterOpenCapture } from "../../src/modules/legacy-import/rollback.service.js";
 import { ROLLBACK_T0 } from "./rollback-after-open-seed.js";
@@ -29,8 +31,8 @@ const destinationFor = (factRef: string) => `destino_${factRef.slice(0, 16)}`;
 
 type LedgerRow = { readonly event_type: string; readonly actor_user_id: string };
 
-/** O percurso da virada e da volta pelos serviços do produto. O ensaio só fornece as alçadas, que
- * no produto ainda não têm fonte durável, e aqui valem pela pessoa que assinou cada carimbo no ledger. */
+/** O percurso da virada e da volta pelos serviços do produto. O ensaio só fornece as alçadas, o parecer
+ * financeiro e as confirmações externas; a conciliação é medida no banco, pela fonte do produto. */
 function drillServices(db: PrismaClient, { tenantId, batchId, people }: DrillTarget) {
   const cutover = createPrismaCutoverTransitions(db, {
     async readApproval() {
@@ -40,6 +42,7 @@ function drillServices(db: PrismaClient, { tenantId, batchId, people }: DrillTar
       };
     },
     async readPreviousWork() { return { maximumLifetimeMs: 1, previousJobs: 0, previousDispatches: 0 }; },
+    async readFinancial() { return { overall: "ready", blockers: [] }; },
   });
   const signer = { PLATFORM_APPROVED: people.platform, GROUP_APPROVED: people.group, FINANCE_APPROVED: people.finance } as const;
   const signedBy = (rows: readonly LedgerRow[], stamps: readonly (keyof typeof signer)[]) =>
@@ -51,7 +54,7 @@ function drillServices(db: PrismaClient, { tenantId, batchId, people }: DrillTar
       async revalidateGroupManager(_tx, _scope, actorUserId) { return actorUserId === people.group; },
       async verifyTechnicalConfirmation(_tx, _scope, ref) { return ref === TECHNICAL_CONFIRMATION; },
     },
-    (tx, scope, actor) => ({
+    withPrismaReconciliation((tx, scope, actor) => ({
       // Fatos, dreno, conciliação e releitura são os do produto.
       ...resolvePrismaAfterOpenFacts(tx, scope, actor),
       async revalidateApprovals(financeRequired) {
@@ -60,9 +63,8 @@ function drillServices(db: PrismaClient, { tenantId, batchId, people }: DrillTar
         });
         return signedBy(rows, ["PLATFORM_APPROVED", "GROUP_APPROVED", ...(financeRequired ? ["FINANCE_APPROVED" as const] : [])]);
       },
-      async measureReconciliation(capture) { return measuredSnapshot(batchId, capture.factRefs, capture.totalCents); },
       async verifyReentry({ factRef }, destinationRef) { return destinationRef === destinationFor(factRef); },
-    }),
+    })),
     {
       async revalidateStamp(_tx, _scope, { eventType, actorUserId }) { return signer[eventType] === actorUserId; },
       async readPreOpenRehearsal() { return REHEARSAL_REF; },
@@ -123,18 +125,24 @@ export async function runBeforeOpenDrill<T>(db: PrismaClient, target: DrillTarge
   return { before, after, recoveryMs };
 }
 
-const measuredSnapshot = (batchId: string, factRefs: readonly string[], totalCents: number) => {
-  const total = String(totalCents);
-  return {
-    batchId,
-    tables: [{ sourceTable: "synthetic", sourceKeys: [...factRefs], preservedKeys: [...factRefs], heldKeys: [], structureOnlyKeys: [] }],
-    money: [], fiscal: [], media: [],
-    parity: [{ reportCode: "synthetic_total", sourceCents: total, targetCents: total }],
-  };
-};
+const LOADED_TABLE = "veiculos_apresentar";
+const loadedKeys = ["1", "2"];
 
-async function saveReconciliation(db: PrismaClient, { tenantId, batchId }: DrillTarget, factRefs: readonly string[], totalCents: number) {
-  const report = reconcileLegacySnapshot(measuredSnapshot(batchId, factRefs, totalCents));
+/** O acervo que a carga deixa no banco, e que a medição da volta relê. */
+async function saveArchive(db: PrismaClient, { tenantId, batchId }: DrillTarget) {
+  await withTenantRls(db, tenantId, (tx: Prisma.TransactionClient) => tx.historicalRecord.createMany({
+    data: loadedKeys.map((source_key) => ({
+      tenant_id: tenantId, import_batch_id: batchId, source_system: "drill", source_table: LOADED_TABLE, source_key,
+      record_class: "historical", period_state: "historical", payload: {}, payload_schema_version: "1",
+    })),
+  }));
+}
+
+async function saveReconciliation(db: PrismaClient, { tenantId, batchId }: DrillTarget, keys: readonly string[]) {
+  const report = reconcileLegacySnapshot({
+    batchId, money: [], fiscal: [], media: [], parity: [],
+    tables: [{ sourceTable: LOADED_TABLE, sourceKeys: [...keys], preservedKeys: [...keys], heldKeys: [], structureOnlyKeys: [] }],
+  });
   assert.equal(report.status, "ready");
   await withTenantRls(db, tenantId, (tx: Prisma.TransactionClient) => saveLegacyReconciliationTx(tx, tenantId, null, report));
 }
@@ -145,7 +153,8 @@ export async function runAfterOpenDrill<T>(db: PrismaClient, target: DrillTarget
   const { tenantId, batchId, people } = target;
   const { cutover, service } = await freezeForLoad(db, target);
   // A carga grava a conciliação dela antes da abertura, como no produto.
-  await saveReconciliation(db, target, ["carga"], 0);
+  await saveArchive(db, target);
+  await saveReconciliation(db, target, loadedKeys);
   await cutover.open(cutoverScope(target));
   assert.deepEqual(await readOperationalState(db, target), { mode: "OPEN", phase: "AFTER_OPEN", batch: "planned" });
   const before = await readPreserved();
@@ -181,9 +190,9 @@ export async function runAfterOpenDrill<T>(db: PrismaClient, target: DrillTarget
   }
   await assert.rejects(finalize(), { reason: "legacy_rollback_reconciliation_pending" }, "sem conciliação posterior não conclui");
   // Regravar a versão da carga não resolve: igual não muda a hora, diferente é recusada.
-  await saveReconciliation(db, target, ["carga"], 0);
+  await saveReconciliation(db, target, loadedKeys);
   await assert.rejects(finalize(), { reason: "legacy_rollback_reconciliation_pending" });
-  await assert.rejects(saveReconciliation(db, target, capture.factRefs, capture.totalCents), /reconciliation_integrity_mismatch/);
+  await assert.rejects(saveReconciliation(db, target, capture.factRefs), /reconciliation_integrity_mismatch/);
 
   // A medição tem de ser posterior ao último destino; a espera tira o empate de milissegundo.
   const lastConfirmation = (await ledger()).at(-1)!.source_occurred_at.getTime();
