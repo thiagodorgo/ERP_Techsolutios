@@ -5,7 +5,7 @@ import {
   PayoutOutboxDispatcher, type PayoutDispatchCommand, type PayoutDispatchLease, type PayoutDispatchResult, type PayoutDispatchStore,
 } from "../src/modules/payouts/payout-outbox.dispatcher.js";
 import type { RecoveryPart, SplitPart, SplitPaymentProviderPort } from "../src/modules/subscription-billing/providers/payment/split-payment-provider.port.js";
-import { PAYOUT_SEND_NOT_STARTED, PAYOUT_SEND_OUTCOME_UNKNOWN } from "../src/modules/payouts/payout-outbox.types.js";
+import { PAYOUT_REFUND_RECOVERY_SEEN, PAYOUT_SEND_NOT_STARTED, PAYOUT_SEND_OUTCOME_UNKNOWN } from "../src/modules/payouts/payout-outbox.types.js";
 import { OUTBOX_MAX_ATTEMPTS } from "../src/modules/subscription-billing/outbox/outbox.types.js";
 
 const release: Extract<PayoutDispatchCommand, { kind: "release" }> = {
@@ -62,6 +62,10 @@ function fixture(command: PayoutDispatchCommand, enabled?: boolean, priorAttempt
       return true;
     },
     async checkRefundCounters() {},
+    async noteRecovery(current) {
+      assert.equal(current.id, "event");
+      if (!terminal) fingerprint = PAYOUT_REFUND_RECOVERY_SEEN;
+    },
     async finish(current, input, result) {
       assert.equal(open, false);
       assert.equal(current, lease);
@@ -69,7 +73,7 @@ function fixture(command: PayoutDispatchCommand, enabled?: boolean, priorAttempt
       results.push(result);
       terminal = result.status !== "PENDING";
       if (result.status === "PENDING") {
-        fingerprint = result.operationFingerprint ?? fingerprint ?? PAYOUT_SEND_NOT_STARTED;
+        if (fingerprint !== PAYOUT_REFUND_RECOVERY_SEEN) fingerprint = result.operationFingerprint ?? fingerprint ?? PAYOUT_SEND_NOT_STARTED;
         now = result.retryAt;
       }
       return true;
@@ -416,6 +420,37 @@ test("DIN-01 · débito já confirmado de uma parte impede encerrar o estorno co
   assert.equal(await unsaved.dispatcher.dispatchOne("org"), "PENDING");
   unsaved.port.getRefundStatus = async () => refused;
   for (let round = 0; round < 3; round++) assert.equal(await unsaved.dispatcher.dispatchOne("org"), "PENDING");
+});
+
+test("DIN-02 · devolução vista por quem perdeu a vez continua valendo para o próximo", async () => {
+  const refused: readonly RecoveryPart[] = recovered.map((part) => ({
+    ...part, status: "FAILED", recoveredCents: 0, recoveryRef: undefined,
+  }));
+  const partial = [recovered[0]!, refused[1]!];
+  // A devolução é vista na reconsulta (parcial e inteira) ou na resposta do próprio envio.
+  for (const [first, sent] of [[partial, false], [recovered, false], [partial, true]] as const) {
+    const { dispatcher, port, store } = fixture(refund, true, sent ? 0 : 7);
+    port.getSplitStatus = async (id) => ({ chargeId: id, status: "paid", parts: [funding, credit] });
+    port.refundSplit = async () => first;
+    const { claim, finish } = store;
+    let round = 0;
+    store.claim = async (...args) => {
+      const lease = await claim(...args);
+      if (lease) lease.reclaimed = round === 1;
+      return lease;
+    };
+    store.finish = async (lease, command, result, now) => {
+      if (round++ === 0) return false;
+      if (result.status !== "PENDING") return assert.fail("o estorno não pode encerrar");
+      return finish(lease, command, result, now);
+    };
+    const outcomes: string[] = [];
+    for (const response of [sent ? [] : first, refused, refused, refused]) {
+      port.getRefundStatus = async () => response;
+      outcomes.push(await dispatcher.dispatchOne("org"));
+    }
+    assert.deepEqual(outcomes, ["LEASE_LOST", "PENDING", "PENDING", "PENDING"]);
+  }
 });
 
 test("G1 · transferência explicitamente recusada continua terminal", async () => {

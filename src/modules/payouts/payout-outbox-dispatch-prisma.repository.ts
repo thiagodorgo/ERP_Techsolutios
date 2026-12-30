@@ -6,7 +6,7 @@ import type { ReadLegacyPayoutPosition } from "./payout-legacy-confirmation.port
 import { lockCanonicalObligation } from "./payout-obligation-lock.js";
 import { newPayoutDisposition } from "./payout-settlement.service.js";
 import { PayoutOutboxDispatcher, payoutSendMayHaveStarted } from "./payout-outbox.dispatcher.js";
-import { PAYOUT_DISPATCH_NEEDS_REVIEW, PAYOUT_SEND_NOT_STARTED, PAYOUT_SEND_OUTCOME_UNKNOWN } from "./payout-outbox.types.js";
+import { PAYOUT_DISPATCH_NEEDS_REVIEW, PAYOUT_REFUND_RECOVERY_SEEN, PAYOUT_SEND_NOT_STARTED, PAYOUT_SEND_OUTCOME_UNKNOWN } from "./payout-outbox.types.js";
 import type {
   PayoutDebit, PayoutDispatchDeps, PayoutDispatchCommand, PayoutDispatchLease, PayoutDispatchResult, PayoutDispatchStore,
 } from "./payout-outbox.dispatcher.js";
@@ -171,6 +171,14 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
       checkPayoutRefundCounters(tx, lease.tenantId, counters.occurredAt, counters.bindings));
   }
 
+  /** Sem conferir a concessão, de propósito: o marcador só aumenta a cautela e vale para quem estiver com a vez. */
+  async noteRecovery(lease: PayoutDispatchLease): Promise<void> {
+    await withTenantRls(this.client, lease.tenantId, (tx) => tx.$executeRaw`
+      UPDATE payout_outbox_events SET operation_fingerprint = ${PAYOUT_REFUND_RECOVERY_SEEN}
+      WHERE tenant_id = ${lease.tenantId}::uuid AND id = ${lease.id}::uuid AND event_type = 'refund' AND status = 'PENDING'
+    `);
+  }
+
   finish(lease: PayoutDispatchLease, command: PayoutDispatchCommand | undefined, result: PayoutDispatchResult, now: Date) {
     return withTenantRls(this.client, lease.tenantId, async (tx) => {
       if (result.status === "FAILED" && command?.kind === "refund") {
@@ -196,6 +204,7 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
           last_error = ${result.status === "SENT" ? null : result.reason},
           claim_token = NULL, lease_until = NULL,
           operation_fingerprint = COALESCE(
+            CASE WHEN operation_fingerprint = ${PAYOUT_REFUND_RECOVERY_SEEN} THEN operation_fingerprint END,
             ${result.status === "PENDING" ? result.operationFingerprint ?? null : null},
             operation_fingerprint,
             ${result.status === "PENDING" ? PAYOUT_SEND_NOT_STARTED : null}

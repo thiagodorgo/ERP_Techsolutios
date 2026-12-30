@@ -53,6 +53,8 @@ export interface PayoutDispatchStore {
   readCommand(lease: PayoutDispatchLease): Promise<PayoutDispatchCommand | undefined>;
   beginSend(lease: PayoutDispatchLease, now: Date): Promise<boolean>;
   checkRefundCounters(lease: PayoutDispatchLease, command: Extract<PayoutDispatchCommand, { kind: "refund" }>): Promise<void>;
+  /** Registra a devolução vista mesmo que a concessão já tenha passado a outra execução. */
+  noteRecovery(lease: PayoutDispatchLease): Promise<void>;
   finish(lease: PayoutDispatchLease, command: PayoutDispatchCommand | undefined, result: PayoutDispatchResult, now: Date): Promise<boolean>;
 }
 
@@ -194,6 +196,13 @@ export class PayoutOutboxDispatcher {
     };
   }
 
+  /** A anotação não espera o fechamento: quem perde a concessão não grava o resultado, mas o débito já aconteceu. */
+  private async keepRecovery(lease: PayoutDispatchLease, parts: readonly RecoveryPart[]): Promise<void> {
+    if (lease.operationFingerprint === PAYOUT_REFUND_RECOVERY_SEEN || !parts.some(showsRecovery)) return;
+    // Se a anotação falhar, o fechamento desta mesma execução leva o marcador.
+    await this.deps.store.noteRecovery(lease).catch(() => undefined);
+  }
+
   private async refund(
     lease: PayoutDispatchLease, port: PayoutDispatchProvider, command: Extract<PayoutDispatchCommand, { kind: "refund" }>,
     beginSend: () => Promise<boolean>,
@@ -201,6 +210,7 @@ export class PayoutOutboxDispatcher {
     const idempotencyKey = `payout-refund:${command.refundId}`;
     const recorded = await port.getRefundStatus(command.chargeRef, idempotencyKey);
     if (recorded.length) {
+      await this.keepRecovery(lease, recorded);
       const observation = verifiedRecovery(command.debits, recorded);
       // Dinheiro já devolvido por uma parte não some se o provedor responder "recusado" depois.
       // Sem esta memória, duas recusas posteriores recomporiam uma retenção já debitada.
@@ -241,6 +251,7 @@ export class PayoutOutboxDispatcher {
     }
     if (!await beginSend()) return { status: "LEASE_LOST" };
     const result = await port.refundSplit({ tenantId: lease.tenantId, chargeId: command.chargeRef, refundCents, idempotencyKey });
+    await this.keepRecovery(lease, result);
     const observation = verifiedRecovery(command.debits, result);
     return observation.status === "PENDING" && result.some(showsRecovery)
       ? { ...observation, operationFingerprint: PAYOUT_REFUND_RECOVERY_SEEN }

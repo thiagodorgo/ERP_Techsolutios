@@ -936,10 +936,20 @@ for (const action of ["release", "refund"] as const) test(`DIN-01 db · ${action
   assert.deepEqual(await balance(), ["CANCELLED", "0.00"]);
   assert.equal(await dispatcher.dispatchOne(org.tenantId), "PENDING");
   assert.deepEqual(await balance(), ["CANCELLED", "0.00"]);
+  // DIN-02: quem perdeu a vez ainda registra a devolução vista; a recusa seguinte não a apaga nem encerra o estorno.
+  await store.noteRecovery(expired);
+  advance();
+  assert.equal(await dispatcher.dispatchOne(org.tenantId), "PENDING");
+  assert.deepEqual(await balance(), ["CANCELLED", "0.00"]);
+  const marker = (value: string) => withTenantRls(role.client, org.tenantId, (tx) => tx.payoutOutboxEvent.updateMany({
+    where: { id: refund.outboxEventId, tenant_id: org.tenantId, operation_fingerprint: "refund_recovery_seen" },
+    data: { operation_fingerprint: value },
+  }));
+  assert.equal((await marker("refund_refused_once")).count, 1);
   advance();
   const outcomes = await Promise.all([dispatcher.dispatchOne(org.tenantId), createDispatcher().dispatchOne(org.tenantId)]);
   assert.deepEqual(outcomes.sort(), ["EMPTY", "FAILED"]);
-  assert.deepEqual(await snapshot(), ["FAILED", 5, "FAILED", []]);
+  assert.deepEqual(await snapshot(), ["FAILED", 6, "FAILED", []]);
   assert.deepEqual(await balance(), ["DUE", "18.60"]);
   assert.equal(sends, 0);
   await withTenantRls(role.client, org.tenantId, async (tx) => {
