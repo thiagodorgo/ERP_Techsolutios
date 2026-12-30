@@ -455,6 +455,7 @@ function DossieContent({
             canInspect={canInspect}
             canTransition={canTransition}
             canReceive={context.permissions?.includes("impound:receive") === true}
+            canConfirmDocuments={process.canConfirmReceptionDocuments === true}
             canRegisterPending={process.canRegisterReceptionPending === true}
             canReceiveVehicle={process.canReceiveVehicle === true}
             onReceiptChanged={onReloadAll}

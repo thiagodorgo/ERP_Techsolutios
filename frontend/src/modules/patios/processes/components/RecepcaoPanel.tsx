@@ -269,7 +269,9 @@ function EntryDocuments({ processId, context, canConfirm, onConfirmed }: {
               </li>
             ))}
           </ul>
-          {missing > 0 ? <p>Você pode receber o veículo mesmo assim; o documento que falta se completa no cadastro.</p> : null}
+          {missing > 0 ? (
+            <p>{canConfirm ? "Você pode receber o veículo mesmo assim; o documento que falta se completa no cadastro." : "O documento que falta pode ser completado no cadastro."}</p>
+          ) : null}
           <div className="recepcao__docs-acao">
             <p>
               {data.checkedAt ? `Conferido em ${formatDateTime(data.checkedAt)}${data.checkedBy ? ` por ${data.checkedBy}` : ""}.` : "Ainda não conferido."}
@@ -295,6 +297,7 @@ export function RecepcaoPanel({
   canInspect,
   canTransition,
   canReceive,
+  canConfirmDocuments = false,
   canRegisterPending = false,
   canReceiveVehicle = false,
   onReceiptChanged,
@@ -307,6 +310,7 @@ export function RecepcaoPanel({
   readonly canInspect: boolean;
   readonly canTransition: boolean;
   readonly canReceive: boolean;
+  readonly canConfirmDocuments?: boolean;
   /** FP-7: resposta do servidor para quem está lendo. */
   readonly canRegisterPending?: boolean;
   readonly canReceiveVehicle?: boolean;
@@ -329,7 +333,7 @@ export function RecepcaoPanel({
   const current = reading.view;
   const documents = (
     <>
-      <EntryDocuments key={processId} processId={processId} context={context} canConfirm={canReceive} onConfirmed={onReceiptChanged} />
+      <EntryDocuments key={processId} processId={processId} context={context} canConfirm={canReceive && canConfirmDocuments} onConfirmed={onReceiptChanged} />
       {canReceive && canRegisterPending ? <RegistrarPendencia key={`pendencia-${processId}`} processId={processId} context={context} /> : null}
     </>
   );

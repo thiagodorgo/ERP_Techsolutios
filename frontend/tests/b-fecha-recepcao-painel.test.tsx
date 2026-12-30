@@ -707,7 +707,7 @@ test("F8: confirmar os documentos libera Receber veículo e a ficha mostra o rec
   });
   server.intercept = (method, path) => {
     if (path === `/impound-processes/${ID}`) {
-      return json(200, { data: { ...processDto(server.status), canReceiveVehicle: checked && server.status === "RECEPTION" } });
+      return json(200, { data: { ...processDto(server.status), canConfirmReceptionDocuments: server.status === "RECEPTION", canReceiveVehicle: checked && server.status === "RECEPTION" } });
     }
     if (path.endsWith("/reception-documents")) return json(200, { data: documents() });
     if (path.endsWith("/reception-documents/confirm") && method === "POST") {
@@ -729,6 +729,42 @@ test("F8: confirmar os documentos libera Receber veículo e a ficha mostra o rec
     assert.match(visible(page.container), /Em custódia/);
   } finally {
     await page.unmount();
+  }
+});
+
+test("F8: quem entregou consulta os documentos sem oferecer a confirmação nas duas fichas", async () => {
+  const server = createServer();
+  server.intercept = (_method, path) => {
+    if (path === `/impound-processes/${ID}`) {
+      return json(200, { data: {
+        ...processDto(server.status),
+        canConfirmReceptionDocuments: false,
+        canRegisterReceptionPending: false,
+        canReceiveVehicle: false,
+      } });
+    }
+    if (path.endsWith("/reception-documents")) {
+      return json(200, { data: { version: 0, items: [{ type: "trv", present: true }], paper: [] } });
+    }
+    return undefined;
+  };
+  const permissions = [...PERMISSIONS, "impound:receive"];
+  const entries = [
+    [h(Routes, null, h(Route, { path: "/patios/processos/:processId", element: h(ProcessoDossiePage) })), `/patios/processos/${ID}?acao=receber`],
+    [h(VehicleDossieModal, { processId: ID, onClose: () => undefined }), "/"],
+  ] as const;
+  for (const [node, path] of entries) {
+    const page = await mountInApp(node, path, "A", permissions);
+    try {
+      if (path === "/") await press(page.container, /^Vistorias e correções/);
+      assert.match(visible(page.container), /Guia de recolhimento/);
+      assert.equal(buttons(page.container, "Confirmar conferência").length, 0, path);
+      assert.equal(elements(page.container, (el) => Boolean(el.getAttribute("aria-label")?.includes("veio em papel"))).length, 0, path);
+      assert.equal(buttons(page.container, "Registrar pendência").length, 0, path);
+      assert.equal(buttons(page.container, "Receber veículo").length, 0, path);
+    } finally {
+      await page.unmount();
+    }
   }
 });
 

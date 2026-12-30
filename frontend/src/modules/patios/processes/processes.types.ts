@@ -308,6 +308,7 @@ export type ProcessDetail = ProcessListItem & {
   readonly operationalProfile?: OperationalProfile | null;
   readonly regimeEntryCompositionRequired: boolean;
   /** FP-7: o servidor diz se quem está lendo pode registrar a pendência do recebimento. */
+  readonly canConfirmReceptionDocuments?: boolean;
   readonly canRegisterReceptionPending?: boolean;
   readonly canReceiveVehicle?: boolean;
 };

@@ -2431,16 +2431,18 @@ export class ImpoundService {
     actor: ImpoundActorContext,
     process: ImpoundProcess,
     scope: EffectiveUserAccessScope,
-  ): Promise<Pick<ImpoundProcessDetail, "canRegisterReceptionPending" | "canReceiveVehicle">> {
+  ): Promise<Pick<ImpoundProcessDetail, "canConfirmReceptionDocuments" | "canRegisterReceptionPending" | "canReceiveVehicle">> {
     if (process.status !== "RECEPTION") return {};
-    const canRegisterReceptionPending = actor.permissions.includes("impound:receive")
-      && receptionPendingContext(process, scope) === "eligible"
+    const canConfirmReceptionDocuments = actor.permissions.includes("impound:receive")
+      && canSeeOpenedProcess(scope, process)
       && isDistinctReceptionActor(await this.resolveReceptionDeliveredBy(process), actor.userId);
+    const canRegisterReceptionPending = canConfirmReceptionDocuments
+      && receptionPendingContext(process, scope) === "eligible";
     const canReceiveVehicle = canRegisterReceptionPending
       && actor.permissions.includes("impound:transition")
       && await this.resolveInspectionComplete(process)
       && await this.hasConfirmedReceptionDocuments(process, scope);
-    return { canRegisterReceptionPending, canReceiveVehicle };
+    return { canConfirmReceptionDocuments, canRegisterReceptionPending, canReceiveVehicle };
   }
 
   private async hasConfirmedReceptionDocuments(process: ImpoundProcess, scope: EffectiveUserAccessScope): Promise<boolean> {

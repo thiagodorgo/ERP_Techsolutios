@@ -239,11 +239,12 @@ if (!databaseUrl) {
     where: { tenant_id: tenantId, id },
     select: { status: true, custody_seq_head: true, custody_hash_head: true, entered_at: true, updated_at: true },
   });
-  const readiness = async (id: string, actor = receiver) => {
+  const receptionActions = async (id: string, actor = receiver) => {
     const reply = await requestJson(url, path(id), { headers: actor.headers });
     assert.equal(reply.status, 200, JSON.stringify(reply.body));
-    return (reply.body.data as { canReceiveVehicle?: boolean }).canReceiveVehicle;
+    return reply.body.data as { canConfirmReceptionDocuments?: boolean; canReceiveVehicle?: boolean };
   };
+  const readiness = async (id: string, actor = receiver) => (await receptionActions(id, actor)).canReceiveVehicle;
   const documents = (id: string) => requestJson(url, `${path(id)}/reception-documents`, { headers: receiver.headers });
   const confirmTrv = (id: string) => requestJson(url, `${path(id)}/reception-documents/confirm`, {
     method: "POST", headers: receiver.headers, body: { paper: ["trv"], version: 0 },
@@ -316,8 +317,12 @@ if (!databaseUrl) {
     const confirmed = await confirmTrv(id);
     assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
 
-    assert.equal(await readiness(id, deliverer), false);
-    assert.equal(await readiness(id), true);
+    const authorActions = await receptionActions(id, deliverer);
+    assert.equal(authorActions.canConfirmReceptionDocuments, false);
+    assert.equal(authorActions.canReceiveVehicle, false);
+    const receiverActions = await receptionActions(id);
+    assert.equal(receiverActions.canConfirmReceptionDocuments, true);
+    assert.equal(receiverActions.canReceiveVehicle, true);
     await assertRefused(id, "reception_deliverer_cannot_receive", deliverer);
     assert.deepEqual(await documents(id), confirmed);
     const reply = await receive(id);
@@ -436,7 +441,9 @@ if (!databaseUrl) {
     const body = { reason: "Lacre divergente" };
     const detail = await requestJson(url, path(id), { headers: authorityReader.headers });
     assert.equal(detail.status, 200);
-    assert.equal((detail.body as { data: { canRegisterReceptionPending: boolean } }).data.canRegisterReceptionPending, false);
+    const actions = detail.body.data as { canConfirmReceptionDocuments: boolean; canRegisterReceptionPending: boolean };
+    assert.equal(actions.canConfirmReceptionDocuments, true);
+    assert.equal(actions.canRegisterReceptionPending, false);
     const refused = await recordPending(id, body, authorityReader);
     assert.equal(refused.status, 404);
     assert.equal((await refused.json()).error.reason, "not_found");

@@ -370,6 +370,7 @@ function ProcessoDossiePageContent() {
             canInspect={canInspect}
             canTransition={canTransition}
             canReceive={canReceive}
+            canConfirmDocuments={process.canConfirmReceptionDocuments === true}
             canRegisterPending={process.canRegisterReceptionPending === true}
             canReceiveVehicle={process.canReceiveVehicle === true}
             onReceiptChanged={() => {
