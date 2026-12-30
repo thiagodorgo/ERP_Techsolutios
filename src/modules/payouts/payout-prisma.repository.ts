@@ -30,7 +30,9 @@ export class RlsPrismaPayoutRepository extends PayoutStore {
       if (!yard) return null;
       try {
         const active = await new PrismaPayoutRepository(tx).getActiveRule(rule);
-        const selected = active ? resolveEffectivePayoutRule([active], yardId, rule.priceSheetItemId, at) : null;
+        // O exemplo usa o MESMO seletor do checkout Pix (item sempre nulo): o pagamento real nunca
+        // escolhe regra de item. Para regra de item, `selected` passa a ser o nulo e o exemplo não nasce.
+        const selected = active ? resolveEffectivePayoutRule([active], yardId, null, at) : null;
         if (selected?.id !== rule.id) return null;
 
         const taxPeriod = { valid_from: { lte: at }, OR: [{ valid_to: null }, { valid_to: { gt: at } }] };
@@ -63,7 +65,9 @@ export class RlsPrismaPayoutRepository extends PayoutStore {
         ), at);
         if (platformMarginRuleId === null) return null;
         const yardPercentage = selected.profileId ? selected.yardPercentage ?? "100" : selected.percentage;
-        return yardPercentage === undefined ? null : calculateYardPayoutExample({ ...taxes, platformMarginRate }, tariff, yardPercentage);
+        // O exemplo vem do MESMO cálculo do pagamento real: a cobrança examina o split e a margem
+        // da plataforma entra na conta (CA-4 / D-DONO-2912), por isso `hasPlatformSplit` é verdadeiro.
+        return yardPercentage === undefined ? null : calculateYardPayoutExample({ ...taxes, platformMarginRate }, tariff, yardPercentage, "pix", true);
       } catch (error) {
         if (error instanceof PayoutError || error instanceof ProviderTariffError) return null;
         throw error;

@@ -105,7 +105,9 @@ function ItemRuleExample({ item, yardId, context }: { readonly item: PayoutRuleV
   if (failure) return <StatePanel tone="error" embedded title="Não foi possível carregar o exemplo" detail="Tente novamente para consultar a regra deste item."
     actions={<StatePanelAction label="Tentar de novo" onClick={() => setAttempt((current) => current + 1)} />} />;
   if (example === undefined) return <Skeleton lines={2} />;
-  return example ? <RuleExample example={example} /> : <p className="rp-nota">Exemplo em Pix indisponível para esta regra.</p>;
+  return example ? <RuleExample example={example} /> : (
+    <p className="rp-nota">Esta regra de item não vale no pagamento por Pix: o Pix paga pela regra geral do pátio.</p>
+  );
 }
 
 const reachOf = (item: PayoutRuleVersion) => (item.forItem ? item.itemName ?? "Um item" : "O pátio todo");
