@@ -150,6 +150,46 @@ test("T-01 refresh — mapa completo do emissor", async () => {
   }
 });
 
+test("P-NFSE-CANCELLING-CONCLUIDO: confirmação da nota não conclui cancelamento municipal", async () => {
+  const actor = { tenantId: randomUUID(), userId: randomUUID(), roles: [], permissions: [] };
+  const documentId = randomUUID();
+  let document = {
+    id: documentId, tenantId: actor.tenantId, yardId: randomUUID(), issuerSettingId: randomUUID(),
+    status: "CANCELLING", externalId: "nota-prefeitura", dispatchState: "DONE",
+    cancelledAt: null, refreshGeneration: 0,
+  } as FiscalDocument;
+  const events: unknown[] = [];
+  let providerStatus: NfseStatusResult = { kind: "confirmed", number: "42" };
+  const service = new FiscalDocumentService(
+    {
+      findById: async () => document,
+      claimRefresh: async () => ({ ...document, refreshGeneration: document.refreshGeneration! + 1 }),
+      finishRefresh: async (_tenant: string, _id: string, _generation: number, next: FiscalDocument, event: unknown) => {
+        document = next;
+        if (event) events.push(event);
+        return next;
+      },
+    } as never,
+    { resolveDocumentIssuer: async () => ({ issuerSettingId: document.issuerSettingId }) } as never,
+    {} as never,
+    { assertAccess: async () => {} },
+    { queryStatus: async () => providerStatus } as never,
+  );
+
+  const pending = await service.refresh(actor, documentId);
+  assert.equal(pending.status, "CANCELLING");
+  assert.equal(document.status, "CANCELLING");
+  assert.equal(document.cancelledAt, null);
+  assert.equal(events.length, 0);
+
+  providerStatus = { kind: "cancelled" };
+  const cancelled = await service.refresh(actor, documentId);
+  assert.equal(cancelled.status, "CANCELLED");
+  assert.equal(document.status, "CANCELLED");
+  assert.ok(document.cancelledAt);
+  assert.equal(events.length, 1);
+});
+
 test("T-21 despacho antigo não revalida documento após troca de posse", async () => {
   const tenantId = randomUUID();
   const processId = randomUUID();

@@ -2439,7 +2439,7 @@ A tela canônica é `/finance/documentos-fiscais`; `/finance/invoices` redirecio
 
 | Método | Caminho | Permissão RBAC | Descrição |
 |---|---|---|---|
-| POST | `/fiscal/documents/:documentId/refresh` | `fiscal_documents:refresh` + escopo pessoal do pátio | Consulta o emissor novamente; `200`. |
+| POST | `/fiscal/documents/:documentId/refresh` | `fiscal_documents:refresh` + escopo pessoal do pátio | Consulta o emissor novamente e responde `200`. Para nota municipal em `CANCELLING`, a confirmação de emissão conserva o estado. Só a resposta explícita de cancelamento muda para `CANCELLED` e libera o encargo. |
 | POST | `/fiscal/documents/:documentId/cancel` | `fiscal_documents:cancel` + escopo pessoal do pátio | Solicita cancelamento com `{ client_action_id, reason }`. NFS-e retorna `202`. CT-e confirmado exige motivo de 15 a 255 caracteres e retorna `200` quando cancelado, `202` durante confirmação, `422` por estado, motivo ou recusa do emissor, `409` por conflito de chave ou intenção em aberto e `503` quando o emissor está fechado. O DTO do CT-e inclui `cancelledAt`, `cancelPending` e `replayed`. |
 | POST | `/fiscal/documents/:documentId/archive` | `fiscal_documents:archive_rejected` + escopo pessoal do pátio | Arquiva rejeitada com `{ client_action_id }`; `200`. |
 
