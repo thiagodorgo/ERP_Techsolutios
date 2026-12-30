@@ -417,6 +417,60 @@ test("despachos: se a consulta de pessoas é recusada pelo servidor, o formulár
   }
 });
 
+test("despachos: após revalidar a sessão, uma recusa invalida o operador antes escolhido", async () => {
+  const { default: React, act } = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const { DispatchCreateForm } = await import("../src/modules/operations/dispatches/components/DispatchCreateForm");
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+  const root = createRoot(container as unknown as Element);
+  const originalFetch = globalThis.fetch;
+  const writes: unknown[] = [];
+  globalThis.fetch = async (input, init) => {
+    if (String(input).includes("/users/options")) {
+      return new Headers(init?.headers).get("authorization") === "Bearer renew"
+        ? json({ error: { code: "FORBIDDEN" } }, 403)
+        : json({ data: [{ id: "op-z", name: "Pessoa Zeta", active: true, hasTeam: false }] });
+    }
+    return json({ items: WORK_ORDERS.slice(0, 1), pagination: { limit: 20, offset: 0, total: 1 } });
+  };
+
+  const render = async (token: string) => act(async () => {
+    root.render(<DispatchCreateForm context={{ token }} canReadWorkOrders canReadUsers close={() => {}} issue={null}
+      onSubmit={async (payload) => { writes.push(payload); }} />);
+  });
+  const flushLookup = async () => act(async () => { await new Promise<void>((resolve) => window.setTimeout(resolve, 0)); });
+  const change = async (label: string, value: string) => {
+    const field = elements(container, (el) => el.localName === "label" && el.textContent.startsWith(label))[0]!;
+    const control = elements(field, (el) => el.localName === "input" || el.localName === "select")[0]!;
+    await act(async () => { (propsOf(control).onChange as (event: unknown) => void)({ target: { value } }); });
+    await flushLookup();
+  };
+  const submit = () => elements(container, (el) => el.localName === "button" && el.textContent === "Criar despacho")[0]!;
+
+  try {
+    await render("initial");
+    await change("Ordem de serviço", "OS-100");
+    await change("Escolher ordem de serviço", "wo-1");
+    await change("Operador", "Zeta");
+    await change("Escolher operador", "op-z");
+    assert.equal(propsOf(submit()).disabled, false);
+
+    await render("renew");
+    await flushLookup();
+    await change("Escolher ordem de serviço", "wo-1");
+    assert.match(container.textContent, /Seu perfil não tem permissão para consultar pessoas/);
+    assert.equal(propsOf(submit()).disabled, true);
+    const handle = propsOf(submit().closest("form")!).onSubmit as (event: { preventDefault(): void }) => void;
+    await act(async () => { handle({ preventDefault() {} }); });
+    assert.deepEqual(writes, []);
+  } finally {
+    await act(async () => { root.unmount(); });
+    doc.body.removeChild(container);
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("despachos: a gravação recusada mostra o motivo, guarda o que foi digitado e deixa tentar de novo", async () => {
   const tela = await montar();
   tela.server.writeStatus = 409;

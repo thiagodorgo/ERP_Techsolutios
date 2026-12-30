@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Button, Input, Select } from "../../../../components/ui";
 import { listUserOptions } from "../../../users/users.service";
@@ -53,6 +53,8 @@ export function DispatchLookup({
   const [typed, setTyped] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [read, setRead] = useState<{ term: string; attempt: number; context: DispatchesApiContext; result: LookupResult } | null>(null);
+  const selection = useRef({ selected, onSelect });
+  selection.current = { selected, onSelect };
   const term = typed.trim();
   const result = read?.term === term && read.attempt === attempt && read.context === context ? read.result : null;
   const order = kind === "order";
@@ -66,6 +68,9 @@ export function DispatchLookup({
       void lookup.then((next) => {
         if (!active) return;
         setRead({ term, attempt, context, result: next });
+        // A leitura refeita (sessão renovada, nova tentativa) vale mais que a escolha antiga: o que ela não confirma, sai.
+        const { selected: chosen, onSelect: choose } = selection.current;
+        if (chosen && !next.options?.some((option) => option.id === chosen.id)) choose(null);
       });
     }, 250);
     return () => {
