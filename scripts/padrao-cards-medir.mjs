@@ -34,6 +34,7 @@ export const ROTAS = [
   ["1A", "pontos", "/cadastros/pontos-interesse"],
   ["1B", "viaturas", "/cadastros/viaturas"],
   ["1B", "reboques", "/cadastros/reboques"],
+  ["1B", "guincheiros", "/cadastros/guincheiros"],
   ["1B", "servicos", "/cadastros/servicos"],
   ["1B", "profissionais", "/cadastros/profissionais"],
   ["1D", "abastecimento", "/fleet/fuel"],
@@ -138,6 +139,7 @@ function montarApi() {
   const data = (valor) => ({ data: valor });
   const um = (itens, id) => itens.find((item) => item.id === id) ?? itens[0];
   const modelos = chk.MODELS;
+  const towDriver = { id: "td-1", fullName: "Guincheiro Sintético", userId: null, supplierId: null, yardId: null, isActive: true, createdAt: AT };
   const locais = ["available", "on_route", "on_site", "paused", "offline"].map((status, i) => ({
     id: `loc-${i}`, userId: `op-${i}`, operatorUserId: `op-${i}`, displayName: `Pessoa de Campo ${i + 1}`, teamName: i % 2 ? "Equipe Norte" : "Equipe Sul",
     status, isStale: status === "offline", latitude: -23.5 - i / 100, longitude: -46.6, capturedAt: AT, receivedAt: AT,
@@ -203,6 +205,7 @@ function montarApi() {
         if (caminho.endsWith("/occupancy")) return data({ summary: { total: 0, free: 0, occupied: 0, blocked: 0 }, items: [] });
         return { data: yards.YARDS, pagination: lista(yards.YARDS).pagination };
       }
+      case "tow-drivers": return id ? towDriver : lista([towDriver]);
       case "provider-vehicles": return id ? reboques.PROVIDER_VEHICLE_SINGLE : lista([reboques.PROVIDER_VEHICLE_SINGLE]);
       case "vehicles": return id ? data(b.vehicles[0]) : lista(nome === "viaturas" ? b.vehicles : mm.vehicles);
       case "operator-profiles":

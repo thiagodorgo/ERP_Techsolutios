@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
 
 import { DENSE_LIST_FETCH_LIMIT } from "../../../../components/dense-list";
-import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
+import { StatePanel } from "../../../../components/patterns";
+import { Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { useSuppliers } from "../../../registry/suppliers/useSuppliers";
 import type { SuppliersFilters } from "../../../registry/suppliers/suppliers.types";
 import type { TowDriverEquipment } from "../equipment";
@@ -110,20 +111,14 @@ export function GuincheiroFormModal({ guincheiro, context, equipment, onClose, o
     <Modal size="lg" open title={isEdit ? "Editar guincheiro" : "Novo guincheiro"} onClose={onClose}>
       <form onSubmit={submit} noValidate className="page-stack fleet-registration-form">
         {error ? (
-          <div role="alert">
-            <Alert title="Não foi possível salvar" tone="danger">
-              {error}
-            </Alert>
-          </div>
+          <StatePanel embedded tone="error" title="Não foi possível salvar" detail={error} />
         ) : null}
         {suppliers.error || yards.error ? (
-          <div role="alert">
-            <Alert title="Não foi possível carregar as opções" tone="danger">
+          <StatePanel embedded tone="error" title="Não foi possível carregar as opções" detail={<>
               {suppliers.error ? "A lista de fornecedores não carregou. " : ""}
               {yards.error ? "A lista de pátios não carregou. " : ""}
               Feche e abra de novo para tentar.
-            </Alert>
-          </div>
+          </>} />
         ) : null}
         <div className="pat-reboques-fields">
           <Input id="guincheiro-full-name" label="Nome do guincheiro *" value={fullName} autoComplete="off" onChange={(event) => setFullName(event.target.value)} />
