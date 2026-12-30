@@ -18,12 +18,13 @@ const { InMemoryImpoundRepository } = await import("../src/modules/impound/impou
 
 const ACT = ["impound:read", "impound:transition", "auction:record_result"];
 const MONEY = [...ACT, "charging:read", "charging:settle"];
-type Scope = { scope_type: "ORGANIZATION" | "YARD"; yard_id?: string };
+type Scope = { scope_type: "ORGANIZATION" | "YARD" | "BRANCH"; yard_id?: string; branch_id?: string };
 
 async function scenario(t: TestContext, { conduct = "AUCTIONEER", reserve }: { conduct?: string; reserve?: string } = {}) {
   const tenantId = randomUUID();
   const eventId = randomUUID();
   const yardId = randomUUID();
+  const branchId = randomUUID();
   const processId = randomUUID();
   const people = { ana: randomUUID(), bia: randomUUID() };
   const scopes = new Map<string, Scope[]>();
@@ -31,7 +32,7 @@ async function scenario(t: TestContext, { conduct = "AUCTIONEER", reserve }: { c
   const impound = new InMemoryImpoundRepository();
   const auctions = new InMemoryAuctionRepository(impound, async () => false);
   auctions.getEvent = async (tenant: string, id: string) => (tenant === tenantId && id === eventId
-    ? { id, tenantId, auctionOn: new Date("2026-12-01T00:00:00.000Z"), status: "PUBLISHED" } : undefined) as never;
+    ? { id, tenantId, branchId, auctionOn: new Date("2026-12-01T00:00:00.000Z"), status: "PUBLISHED" } : undefined) as never;
   const at = new Date("2026-11-01T12:00:00.000Z");
   const process = {
     id: processId, tenantId, yardId, profileId: randomUUID(), originAuthority: "Autoridade", vehicleUnidentified: false, vehiclePlate: "ABC1D23",
@@ -77,7 +78,7 @@ async function scenario(t: TestContext, { conduct = "AUCTIONEER", reserve }: { c
   });
   const correct = (value: string) => ({ process_id: processId, outcome: "SOLD", sold_amount: value });
   const decide = (id: string, decision = "confirm") => ({ difference_ids: [id], decision, reason: "Valor trocado no documento" });
-  return { tenantId, processId, yardId, people, scopes, impound, process, call, sale, pending, correct, decide };
+  return { tenantId, processId, yardId, branchId, people, scopes, impound, process, call, sale, pending, correct, decide };
 }
 
 test("correção: pedir não muda a venda; outra pessoa confirma e só então o valor muda", async (t) => {
@@ -154,6 +155,12 @@ test("correção: outro pátio e outra organização respondem como inexistente"
   const row = await s.pending("1800.00");
   assert.equal((await s.call(s.people.bia, MONEY, "", s.correct("1900.00"), randomUUID())).status, 404);
   s.scopes.set(s.people.bia, [{ scope_type: "YARD", yard_id: randomUUID() }]);
+  assert.equal((await s.call(s.people.bia, MONEY, "", s.correct("1900.00"))).status, 404);
+  assert.equal((await s.call(s.people.bia, MONEY, "/decide", s.decide(row.id))).status, 404);
+  // Vê o leilão da filial, mas não o pátio deste veículo: continua inexistente, e a lista não o mostra.
+  s.scopes.set(s.people.bia, [{ scope_type: "BRANCH", branch_id: s.branchId }]);
+  const listed = await s.call(s.people.bia, MONEY);
+  assert.deepEqual([listed.status, listed.body.differences], [200, []]);
   assert.equal((await s.call(s.people.bia, MONEY, "", s.correct("1900.00"))).status, 404);
   assert.equal((await s.call(s.people.bia, MONEY, "/decide", s.decide(row.id))).status, 404);
   assert.equal((await s.sale()).soldAmount, "1500.00");

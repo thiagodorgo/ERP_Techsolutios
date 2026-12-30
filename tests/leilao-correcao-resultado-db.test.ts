@@ -364,6 +364,32 @@ if (!connectionString) {
     assert.deepEqual(await listDifferences(org.a, eventId), [], "nenhuma pendência sobra");
   });
 
+  // O pedido pela tela usa a mesma tabela, o mesmo piso e a mesma segunda pessoa da planilha.
+  test("correcao: pedido pela tela grava uma pendente so e muda a venda depois da decisao", async () => {
+    const { admin } = await mounted();
+    const org = await newOrg("v2-tela");
+    const processId = await lottedProcess(org);
+    const eventId = await eventWith(org, [processId]);
+    await admin.$executeRaw`UPDATE auction_edicts SET event_id = ${eventId}::uuid WHERE tenant_id = ${org.tenantId}::uuid AND process_id = ${processId}::uuid`;
+    const sale = await importFile(org.a, eventId, csv([{ process_id: processId, outcome: "SOLD", sold_amount: "8000.00", winner_ref: "Arrematante Um", sale_note_reference: "NF-1" }]));
+    assert.equal(sale.data.status, "COMPLETE", JSON.stringify(sale.data));
+    const ask = (person: Person, sold_amount: string) =>
+      call(person, "POST", `/auction-events/${eventId}/result-differences`, { process_id: processId, outcome: "SOLD", sold_amount });
+
+    const low = await ask(org.a, "4999.99"); // a reserva da rodada é 5.000,00
+    assert.equal((low.body as { error: { reason: string } }).error.reason, "sale_below_min_bid", JSON.stringify(low.body));
+    // Dois cliques ao mesmo tempo gravam uma linha só.
+    const twice = await Promise.all([ask(org.a, "9000.00"), ask(org.a, "9000.00")]);
+    assert.ok(twice.every(({ status }) => status === 200 || status === 201), JSON.stringify(twice.map(({ body }) => body)));
+    const pending = await listDifferences(org.b, eventId);
+    assert.equal(pending.length, 1, JSON.stringify(pending));
+    assert.equal(pending[0]!.is_mine, false);
+    assert.equal((await attemptOf(org, processId)).sold_amount, "8000.00", "o pedido não muda a venda");
+    const confirmed = await decide(org.b, eventId, [String(pending[0]!.id)], "confirm", "valor trocado no documento");
+    assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+    assert.equal((await attemptOf(org, processId)).sold_amount, "9000.00");
+  });
+
   // T-E20 · CA-E19 — depois de uma correção confirmada, reenviar o arquivo antigo mostra a diferença; nunca "completo".
   test("correcao: arquivo antigo reenviado mostra a diferenca", async () => {
     const org = await newOrg("v2-antigo");
