@@ -4,6 +4,7 @@ import type { BranchActorContext } from "./branch.types.js";
 import { isValidCnpj } from "./branch.validators.js";
 import { SerproCnpjProvider, type SerproCnpjProviderOptions } from "./branch-receita.provider.js";
 import type { ReceitaCnpjAnswer, ReceitaCnpjProvider } from "./branch-receita.types.js";
+import { createSerproCnpjSecretReader } from "./branch-receita.secret.js";
 
 type Fields = Record<string, unknown>;
 function pick(value: unknown, keys: string[]) {
@@ -39,6 +40,8 @@ export function receitaConfig(env: NodeJS.ProcessEnv = process.env,
       baseUrl: env.SERPRO_CNPJ_BASE_URL,
       tokenUrl: env.SERPRO_CNPJ_TOKEN_URL,
       ...dependencies,
+      readSecret: dependencies.readSecret ?? (env.SERPRO_CNPJ_ENABLED === "true"
+        ? createSerproCnpjSecretReader(env.SERPRO_CNPJ_SECRET_FILE) : undefined),
     }),
     limit: Number.isSafeInteger(limit) && limit >= 10 && limit <= 50 ? limit : NaN,
     ttlHours: Number(env.SERPRO_CNPJ_CACHE_TTL_HOURS ?? 0),
