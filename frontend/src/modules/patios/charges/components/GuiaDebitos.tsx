@@ -281,11 +281,11 @@ function GuideBody({
         </span>
       ),
     },
-    ...(printing ? [{
-      key: "cobranca", header: "Cobrança", width: 140,
-      render: (line: ChargeLine) => line.kind === "DAILY" ? `Diária · ${getDailyWindowLabel(model)}` : getBillingModeLabel(line),
-    }] : []),
-    { key: "data", header: "Data", width: 102, tabular: true, render: (line) => (line.kind === "DAILY" ? formatRefDate(line.refDate) : formatDate(line.createdAt)) },
+    {
+      key: "cobranca", header: "Cobrança", width: printing ? 140 : 122,
+      render: (line) => line.kind === "DAILY" ? `Diária · ${getDailyWindowLabel(model)}` : getBillingModeLabel(line),
+    },
+    { key: "data", header: "Data", width: 102, tabular: true, render: (line) => (line.kind === "DAILY" ? `ref. ${formatRefDate(line.refDate)}` : formatDate(line.createdAt)) },
     ...(printing ? ([
       { key: "informada", header: "Informada", width: 82, align: "right", tabular: true, render: (line) => line.informedQuantity ?? "—" },
       { key: "franquia", header: "Franquia", width: 74, align: "right", tabular: true, render: (line) => line.franchiseApplied ?? "—" },
@@ -369,6 +369,7 @@ function GuideBody({
               onRowClick={(line) => onToggle(line.id)}
               expandedKey={expandedId}
               cellTitle={(line, key) => (key === "encargo" ? getLinePrimaryLabel(line) : undefined)}
+              detailColumnWidth={printing ? 40 : 32}
               renderDetail={(line) => (
                 <ChargeLineDetail
                   line={line}
