@@ -8,6 +8,35 @@ import { findSilentTestFiles, parseTapSummary } from "./run-backend-tests.mjs";
 import { loadWeights, partitionFiles, resolvePartArg, weighFile } from "./partition-tests.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const m09RehearsalFile = "tests/leg-m09-07-rehearsal-db.test.ts";
+const m09ReceiptVersion = "m09_rehearsal@1";
+
+export function m09RehearsalReceipts({ file, ok, output }) {
+  if (!ok || file !== m09RehearsalFile) return [];
+  const receipts = [];
+  const prefix = '# {"version":"' + m09ReceiptVersion + '"';
+  for (const line of output.split(/\r?\n/)) {
+    const diagnostic = line.trim();
+    if (!diagnostic.startsWith(prefix)) continue;
+    let receipt;
+    try {
+      receipt = JSON.parse(diagnostic.slice(2));
+    } catch {
+      return [];
+    }
+    const { version, status, executionRef, batchRef, outcomeSha256, snapshotSha256, scopeSha256, elapsedMs } = receipt;
+    const digests = [executionRef, batchRef, outcomeSha256, snapshotSha256, scopeSha256];
+    if (status !== "ready" || !Number.isSafeInteger(elapsedMs) || elapsedMs < 0 ||
+        !digests.every((value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value))) return [];
+    receipts.push({ version, status, executionRef, batchRef, outcomeSha256, snapshotSha256, scopeSha256, elapsedMs });
+  }
+  if (receipts.length !== 2) return [];
+  const [first, second] = receipts;
+  if (first.executionRef === second.executionRef || first.batchRef === second.batchRef ||
+      first.outcomeSha256 !== second.outcomeSha256 || first.snapshotSha256 !== second.snapshotSha256 ||
+      first.scopeSha256 !== second.scopeSha256) return [];
+  return receipts;
+}
 
 export function runPostgresFile(file, options = {}) {
   const timeoutMs = options.timeoutMs ?? Number(process.env.POSTGRES_TEST_FILE_TIMEOUT_MS ?? 900_000);
@@ -48,6 +77,13 @@ export function missingExecutedFiles(selected, results) {
   return selected.filter((file) => !executed.has(file));
 }
 
+export function formatPostgresFailure(failure) {
+  const detail = failure.file === m09RehearsalFile
+    ? "O ensaio M09 não produziu um par de recibos aprovados. Consulte o placar da suíte."
+    : failure.output;
+  return `[postgres-suite-failure] ${failure.file}\n${detail}`;
+}
+
 export async function runPostgresSuites(destination = "postgres", part = null) {
   if (!['postgres', 'postgres-serial'].includes(destination)) throw new Error(`destino inválido: ${destination}`);
   const concurrency = destination === "postgres-serial" ? 1 : Number(process.env.POSTGRES_TEST_CONCURRENCY ?? 4);
@@ -73,6 +109,11 @@ export async function runPostgresSuites(destination = "postgres", part = null) {
       const index = cursor++;
       results[index] = await runPostgresFile(files[index]);
       const item = results[index];
+      if (item.ok && item.file === m09RehearsalFile) {
+        const receipts = m09RehearsalReceipts(item);
+        if (receipts.length === 0) item.ok = false;
+        for (const receipt of receipts) console.log("# " + JSON.stringify(receipt));
+      }
       console.log(`[postgres-suite] ${item.ok ? "ok" : "not ok"} ${item.file} ${item.summary ? JSON.stringify(item.summary) : item.error}`);
     }
   }
@@ -82,7 +123,7 @@ export async function runPostgresSuites(destination = "postgres", part = null) {
     ...results.filter(({ ok }) => !ok),
     ...missing.map((file) => ({ file, ok: false, output: "arquivo selecionado não foi executado" })),
   ];
-  for (const failure of failures) console.error(`[postgres-suite-failure] ${failure.file}\n${failure.output}`);
+  for (const failure of failures) console.error(formatPostgresFailure(failure));
   const totals = results.reduce(
     (sum, item) => {
       for (const key of ["tests", "pass", "fail", "skipped", "cancelled", "todo"]) sum[key] += item.summary?.[key] ?? 0;

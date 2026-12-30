@@ -237,7 +237,8 @@ function checkReconciliation(report: LegacyReconciliationReport | undefined, run
 
   const { tables, closedTables, missingKeys, unexpectedKeys } = report.counts;
   const byTable = new Map(tables.map((row) => [row.sourceTable, row]));
-  if (closedTables !== tables.length || byTable.size !== tables.length || missingKeys !== 0 || unexpectedKeys !== 0 ||
+  if (byTable.size !== REHEARSAL_TABLES.size ||
+      closedTables !== tables.length || byTable.size !== tables.length || missingKeys !== 0 || unexpectedKeys !== 0 ||
       tables.some((row) => !row.closed || row.missingCount !== 0 || row.unexpectedCount !== 0)) return;
 
   for (const table of REHEARSAL_TABLES) {

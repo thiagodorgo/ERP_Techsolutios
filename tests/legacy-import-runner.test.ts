@@ -788,7 +788,15 @@ test("M03 screens every legacy row carrier before any repository call", async ()
   const captures: unknown[][] = [];
   const m05 = async (...args: unknown[]) => {
     captures.push(args);
-    return { archived: 0, held: 0, tables: [], payoutDecisions: [] };
+    assert.ok(base.batch && typeof base.batch.checkpoint === "object" && !Array.isArray(base.batch.checkpoint));
+    base.batch = { ...base.batch, checkpoint: {
+      ...base.batch.checkpoint,
+      m05PayoutSummary: {
+        version: 1, rowsRead: 1, rowsArchived: 1, draftsCreated: 0,
+        issuesByCode: { M05_E01: 0, M05_E02: 0, M05_E03: 0, M05_E04: 0, M05_E05: 0, M05_E06: 0 },
+      },
+    } };
+    return { archived: 1, held: 0, tables: [], payoutDecisions: [] };
   };
   const base = Object.assign(new MemoryRepository(), { projectM05Archive: m05 });
   const observed = new Proxy(base, {

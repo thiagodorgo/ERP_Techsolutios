@@ -2825,6 +2825,18 @@ Versão desconhecida retorna `400 invalid_report_version`. Versão com linhas in
 Ao gravar, um hash divergente para a mesma organização, lote e versão é recusado. A prontidão confere a
 partição de linhas de todas as versões; os totais públicos vêm da primeira versão.
 
+Quando o lote tem um resumo de repasses válido no ponto de retomada, a resposta inclui
+`data.m05PayoutSummary` com `version: 1`, `rowsRead`, `rowsArchived`, `draftsCreated` e
+`issuesByCode` com os contadores de `M05_E01` a `M05_E06`. O resumo pertence ao lote, inclusive na consulta
+por versão. Contagens de leitura e acervo diferentes deixam o relatório `blocked`. Um resumo presente
+sem versão identificável ou com formato inválido na versão 1 fica fora da resposta e bloqueia as duas consultas.
+Um lote antigo sem o campo preserva a prontidão calculada pelos demais controles.
+Uma versão futura ou desconhecida deixa a conferência `blocked` e o resumo fica fora da resposta. O campo
+`data.m05PayoutSummaryBlockReason` traz `"resumo de versão não reconhecida"` quando o resumo está presente sem
+versão reconhecida, no GET padrão e no GET por versão.
+A carga que solicita a projeção de repasses M05 só conclui com um resumo de versão 1 persistido,
+válido e com contagens de leitura e acervo iguais.
+
 
 ## 5-bis. Acervo do sistema velho — resumo e filtros de pessoas (B-LEG-M11-08b-0)
 
@@ -3362,7 +3374,8 @@ Superfície tenant sob `/api/v1/payouts/yards/:yardId`. O módulo `patios` deve 
 - Para ator com alcance restrito, a lista omite `summary`.
 - Quem tem alcance restrito vê e resolve pendências com vínculo único ao seu pátio ou a registro só de filial que alcança diretamente ou por um pátio concedido. Pendências órfãs, ambíguas ou ligadas a processo mapeado sem pátio exigem alcance de organização inteira.
 - `batch_id`, `issue_code` e `state` valem na lista e em `summary.total` e `summary.byCode`. A resposta é `{ data: [...], summary: { total, byCode: [{ issueCode, count }], unidentifiedVehicles, lastLoad } }`. `summary.lastLoad` traz `{ batchId, processes, waiting, excluded }` da última carga concluída da organização — a carga de `batch_id`, quando ele é informado; `processes` soma os processos projetados e os já carregados em retomada do mesmo lote — e vale `null` quando não há carga concluída (inclusive `batch_id` de lote não concluído). `summary.unidentifiedVehicles` conta processos distintos com veículo sem identificação nos pátios alcançados, vinculados por mapa à carga de `summary.lastLoad.batchId`, sem misturar lotes; sem carga concluída, conta zero. Os filtros de estado e código não se aplicam aos processos.
-- A decisão de `M05_E02` exige prova de um único registro original marcado como teste no acervo da organização. O fechamento registra a decisão na auditoria e preserva o original fora dos totais. Sem prova única, retorna 409 `test_recipient_archive_proof_required` e mantém a pendência aberta. Sem `payouts:reconcile`, retorna antes 403 `payouts_reconcile_required`.
+- Decidir `M05_E01`, `M05_E02`, `M05_E03`, `M05_E05`, `M05_E06` ou `M05_E07` também exige `payouts:reconcile`. A falta dessa permissão para uma pendência no alcance do ator retorna 403 `payouts_reconcile_required`. A decisão de `M05_E07` exige perfil de repasse ativo e válido no pátio correspondente. Quando o pátio é identificado e o perfil é inválido ou está ausente, retorna 409 `payout_profile_missing`.
+- A decisão de `M05_E02` exige prova de um único registro original marcado como teste no acervo da organização. O fechamento registra a decisão na auditoria e preserva o original fora dos totais. Sem prova única, retorna 409 `test_recipient_archive_proof_required` e mantém a pendência aberta.
 - Resolução fora do alcance devolve o mesmo 404 `issue_not_found` de um id inexistente. Leitor ausente devolve 503 `scope_reader_unavailable`. A lista e a resolução omitem a chave de origem e seu hash, inclusive o campo `sourceKeyRef`.
 
 ### Aviso de retirada de lote quitado
