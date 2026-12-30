@@ -87,7 +87,7 @@ export function TrackMapCanvas({ points, onInitError }: Props) {
       try {
         const maplibregl = (await import("maplibre-gl")).default;
         await import("maplibre-gl/dist/maplibre-gl.css");
-        const style = await loadOperationalMapStyle();
+        const style = await loadOperationalMapStyle(undefined, "pt");
         if (cancelled || !containerRef.current) return;
 
         map = new maplibregl.Map({
