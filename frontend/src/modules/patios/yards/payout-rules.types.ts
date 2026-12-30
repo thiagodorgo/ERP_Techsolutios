@@ -61,6 +61,8 @@ export type PayoutRuleVersion = {
   readonly inForce: boolean;
   readonly forItem: boolean;
   readonly itemName: string | null;
+  readonly itemScope: { readonly yardPriceSheetId: string; readonly priceSheetItemId: string } | null;
+  readonly yardPercentage: string | null;
   readonly parts: readonly PayoutRulePart[];
   readonly effectiveFrom: string | null;
   readonly effectiveTo: string | null;

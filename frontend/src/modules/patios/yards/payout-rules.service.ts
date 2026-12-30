@@ -33,6 +33,16 @@ export async function getYardPayoutRule(context: YardsApiContext, yardId: string
   return response === null ? null : adaptRule(response);
 }
 
+export async function getYardItemRuleExample(context: YardsApiContext, yardId: string, version: PayoutRuleVersion, signal: AbortSignal) {
+  if (!version.itemScope) return null;
+  const query = new URLSearchParams({ scope: "YARD_ITEM", ...version.itemScope });
+  const response = await apiRequest<unknown>(`${basePath(yardId)}/rules?${query}`, { ...context, signal });
+  if (response === null) return null;
+  const active = adaptRule(response);
+  // Se outra versão entrou em vigor, o exemplo novo não pertence à linha aberta.
+  return active.id === version.id ? active.example ?? null : null;
+}
+
 /**
  * As regras trazidas do sistema antigo, ainda sem vigência. Regra em vigor no mesmo alcance torna a antiga obsoleta: a
  * comparação é por alcance (pátio ou item), e falha em qualquer leitura é falha da lista, nunca "nenhuma pendente".
@@ -67,6 +77,10 @@ export async function listPayoutRuleHistory(context: YardsApiContext, yardId: st
       inForce: item.status === "ACTIVE",
       forItem: item.scope === "YARD_ITEM",
       itemName: adaptItemName(item),
+      itemScope: item.scope === "YARD_ITEM" && typeof item.yardPriceSheetId === "string" && typeof item.priceSheetItemId === "string"
+        ? { yardPriceSheetId: item.yardPriceSheetId, priceSheetItemId: item.priceSheetItemId }
+        : null,
+      yardPercentage: item.yardPercentage == null ? null : adaptPercentage(item.yardPercentage),
       parts,
       effectiveFrom: optionalText(item.effectiveFrom),
       effectiveTo: optionalText(item.effectiveTo),
@@ -122,6 +136,10 @@ function adaptRule(input: unknown): PayoutRule {
   if (!recipientId && optionalText(item.profileId)) return { ...common, share: { kind: "shared", parts: adaptParts(item.shares) } };
   if (!recipientId || typeof item.percentage !== "string" || !SERVER_PERCENTAGE.test(item.percentage)) return unexpected();
   return { ...common, share: { kind: "single", recipientId, percentage: item.percentage } };
+}
+
+function adaptPercentage(value: unknown): string {
+  return typeof value === "string" && SERVER_PERCENTAGE.test(value) ? value : unexpected();
 }
 
 function adaptExample(input: unknown): PayoutRuleExample | null {

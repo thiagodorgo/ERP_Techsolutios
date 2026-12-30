@@ -931,3 +931,39 @@ test("T-F3-05: o exemplo em Pix exibe tarifa, impostos, base, margem e parte dev
     await view.close();
   }
 });
+
+test("T-F3-05 item vigente abre seu próprio exemplo Pix sem repetir a regra geral", async () => {
+  rule = { ...activeRule, percentage: "30.000000" };
+  const item = {
+    ...activeRule, id: OTHER, scope: "YARD_ITEM", yardPriceSheetId: SHEET, priceSheetItemId: ITEM,
+    priceSheetItemName: "Diária", vehicleCategory: "Moto", percentage: "40.000000", reason: "Regra da diária",
+    shares: [{ recipientId: R1, recipientName: "Recebedor Um", percentage: "40.000000" }],
+  };
+  const path = BASE + "/rules?scope=YARD_ITEM&yardPriceSheetId=" + SHEET + "&priceSheetItemId=" + ITEM;
+  let responseRuleId = item.id;
+  read = (call) => call.path.endsWith("/history") ? { data: { items: [item] } }
+    : call.path === path ? { data: { ...item, id: responseRuleId, example: {
+      paymentMethod: "pix", serviceDue: "100.00", gatewayFee: "2.00", invoiceTax: "5.00",
+      municipalTax: "3.00", distributableBase: "90.00", platformMargin: "3.12", gross: "103.12",
+      yardPercentage: "40.000000", yardAmount: "36.00",
+    } } } : undefined;
+  const view = await mount({ manage: false });
+  try {
+    assert.match(text(card(view.container, "Regra em vigor")), /30%/);
+    await click(card(view.container, "Regra em vigor"));
+    assert.match(text(rows(view.container)[0]), /40%.*Diária.*Moto/);
+    assert.equal(calls.some((call) => call.path === path), false);
+    await click(rows(view.container)[0]);
+    assert.ok(calls.some((call) => call.path === path), "a abertura consulta o exemplo do item no servidor");
+    assert.match(text(view.container).replace(/\u00a0/g, " "), /Parte do pátio \(40%\)R\$ 36,00/);
+    await click(rows(view.container)[0]);
+    assert.doesNotMatch(text(view.container), /Parte do pátio \(40%\)/);
+    responseRuleId = RULE;
+    await click(rows(view.container)[0]);
+    assert.match(text(view.container), /Exemplo em Pix indisponível/);
+    assert.doesNotMatch(text(view.container), /Parte do pátio \(40%\)/);
+    assert.deepEqual(writes(), []);
+  } finally {
+    await view.close();
+  }
+});

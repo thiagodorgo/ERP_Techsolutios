@@ -4,9 +4,11 @@ import { DenseTable, type DenseColumn } from "../../../../components/dense-list"
 import { DetailProp, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { Chip, Skeleton } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
-import { formatPayoutDay, formatPayoutPercentage, listPayoutRuleHistory } from "../payout-rules.service";
-import type { PayoutRuleVersion } from "../payout-rules.types";
+import { formatPayoutDay, formatPayoutPercentage, getYardItemRuleExample, listPayoutRuleHistory } from "../payout-rules.service";
+import type { PayoutRuleExample, PayoutRuleVersion } from "../payout-rules.types";
 import type { YardsApiContext } from "../yards.types";
+
+import { RuleExample } from "./PayoutRuleExample";
 
 // B-LEG-M05-10 (F3) — as versões da regra de repasse: qual percentual valeu, de quando até quando, quem confirmou e por
 // quê. Só leitura; a lista é a do servidor, da mais nova para a mais antiga.
@@ -64,6 +66,7 @@ export function PayoutRuleHistory({ yardId, timezone, context }: { readonly yard
             <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
               <div className="pat-ab-detail-col">
                 {item.parts.map((part) => <DetailProp key={part.recipientId} label={part.recipientName}>{formatPayoutPercentage(part.percentage)}</DetailProp>)}
+                {item.yardPercentage !== null ? <DetailProp label="Percentual do pátio">{formatPayoutPercentage(item.yardPercentage)}</DetailProp> : null}
                 <DetailProp label="Vale para">{reachOf(item)}</DetailProp>
               </div>
               <div className="pat-ab-detail-col">
@@ -73,11 +76,36 @@ export function PayoutRuleHistory({ yardId, timezone, context }: { readonly yard
                 <DetailProp label="Motivo">{item.reason}</DetailProp>
               </div>
             </div>
+            {item.inForce && item.itemScope ? (
+              <ItemRuleExample key={item.id} item={item} yardId={yardId} context={context} />
+            ) : null}
           </div>
         )}
       />
     </div>
   );
+}
+
+function ItemRuleExample({ item, yardId, context }: { readonly item: PayoutRuleVersion; readonly yardId: string; readonly context: YardsApiContext }) {
+  const [example, setExample] = useState<PayoutRuleExample | null | undefined>(undefined);
+  const [failure, setFailure] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const request = new AbortController();
+    setExample(undefined);
+    setFailure(false);
+    void getYardItemRuleExample(context, yardId, item, request.signal).then(
+      (result) => { if (!request.signal.aborted) setExample(result); },
+      () => { if (!request.signal.aborted) setFailure(true); },
+    );
+    return () => request.abort();
+  }, [attempt, context, item, yardId]);
+
+  if (failure) return <StatePanel tone="error" embedded title="Não foi possível carregar o exemplo" detail="Tente novamente para consultar a regra deste item."
+    actions={<StatePanelAction label="Tentar de novo" onClick={() => setAttempt((current) => current + 1)} />} />;
+  if (example === undefined) return <Skeleton lines={2} />;
+  return example ? <RuleExample example={example} /> : <p className="rp-nota">Exemplo em Pix indisponível para esta regra.</p>;
 }
 
 const reachOf = (item: PayoutRuleVersion) => (item.forItem ? item.itemName ?? "Um item" : "O pátio todo");

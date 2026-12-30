@@ -4,11 +4,11 @@ import { useState } from "react";
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
-import { formatMoney } from "../../charges/charges.adapter";
 import { formatPayoutDay, formatPayoutPercentage } from "../payout-rules.service";
-import type { PayoutRecipient, PayoutRule, PayoutRuleExample, PayoutRulePart, PendingPayoutRule } from "../payout-rules.types";
+import type { PayoutRecipient, PayoutRule, PayoutRulePart, PendingPayoutRule } from "../payout-rules.types";
 import { usePayoutRules } from "../usePayoutRules";
 import type { YardsApiContext } from "../yards.types";
+import { RuleExample } from "./PayoutRuleExample";
 import { PayoutRuleHistory } from "./PayoutRuleHistory";
 import { PayoutAccountModal, PayoutPendingRuleModal, PayoutRecipientModal, PayoutRuleModal } from "./PayoutRuleModal";
 
@@ -133,7 +133,7 @@ export function PayoutRulePanel({ yardId, timezone, context, canReadRules, canMa
         {notice ? <p role="status" className="rp-aviso">{notice}</p> : null}
 
         <div className={pendingRules.length > 0 ? "rp-cartoes rp-cartoes--4" : "rp-cartoes"}>
-          <KpiStatCard icon={Percent} iconColor="var(--color-status-info)" iconBg="var(--color-neutral-50)" label="Regra em vigor" {...ruleCard(rule, recipients, timezone)} pressed={view === "history"} onClick={() => filter(view === "history" ? "all" : "history")} />
+          <KpiStatCard icon={Percent} iconColor="var(--color-status-info)" iconBg="var(--color-neutral-50)" label="Regra em vigor (geral)" {...ruleCard(rule, recipients, timezone)} pressed={view === "history"} onClick={() => filter(view === "history" ? "all" : "history")} />
           <KpiStatCard icon={Users} iconColor="var(--color-status-info)" iconBg="var(--color-neutral-50)" value={recipients.length} label="Recebedores" hint="Ver todos" pressed={view === "all"} onClick={() => filter("all")} />
           <KpiStatCard icon={ShieldAlert} iconColor={pending.length > 0 ? "var(--color-status-warning)" : "var(--color-status-success)"} iconBg="var(--color-neutral-50)" value={pending.length} label="Contas a conferir" hint={pending.length > 0 ? "Ver só estas" : "Nenhuma pendente"} pressed={view === "accounts"} onClick={() => filter(view === "accounts" ? "all" : "accounts")} />
           {pendingRules.length > 0 ? (
@@ -143,7 +143,7 @@ export function PayoutRulePanel({ yardId, timezone, context, canReadRules, canMa
 
         {rule === null ? (
           <p className="rp-nota">
-            <strong>Este pátio ainda não tem regra de repasse.</strong>{" "}
+            <strong>Este pátio ainda não tem regra de repasse geral.</strong>{" "}
             {eligible.length === 0 ? "Para definir a regra, é preciso ter um recebedor com a conta conferida." : "Sem ela, o valor a repassar fica retido."}
             {waiting.length > 0 ? " Há regra do sistema antigo a confirmar: veja antes de definir outra, porque a nova torna a antiga obsoleta." : null}
           </p>
@@ -283,26 +283,6 @@ function PendingRuleDetail({ pendingRule, recipients, canManageRules, onConfirm 
         </div>
       ) : null}
     </div>
-  );
-}
-
-function RuleExample({ example }: { readonly example: PayoutRuleExample }) {
-  const amounts = [
-    ["Tarifa do Pix", example.gatewayFee],
-    ["Imposto da nota", example.invoiceTax],
-    ["Imposto do município", example.municipalTax],
-    ["Base do repasse", example.distributableBase],
-    ["Margem da plataforma, cobrada do pagador", example.platformMargin],
-    ["Serviços com a margem", example.gross],
-    [`Parte do pátio (${formatPayoutPercentage(example.yardPercentage)})`, example.yardAmount],
-  ] as const;
-  return (
-    <section className="pat-ab-detail-col" aria-label="Exemplo da regra em vigor">
-      <h3 className="pat-table__title">De cada {formatMoney(example.serviceDue)} em serviços pagos por Pix</h3>
-      <div className="pat-ab-detail-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 170px), 1fr))" }}>
-        {amounts.map(([label, value]) => <DetailProp key={label} label={label}>{formatMoney(value)}</DetailProp>)}
-      </div>
-    </section>
   );
 }
 
