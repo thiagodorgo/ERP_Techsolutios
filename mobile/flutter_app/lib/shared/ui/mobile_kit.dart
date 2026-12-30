@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/ps_cores.dart';
 import '../theme/ps_letra.dart';
+import 'ps_componentes.dart';
 
 /// Biblioteca de componentes fiéis ao protótipo (screen-refs/mobile).
 ///
@@ -2237,10 +2238,9 @@ class MobileShortSteps extends StatelessWidget {
 // B-APP-ORG-2 (A2; Emenda 1.8.3.7, Adendo 1) — esqueleto de lista
 // ---------------------------------------------------------------------------
 
-/// O esqueleto de uma lista que ainda está carregando: [rows] cartões brancos
-/// de borda fina (o mesmo cartão do [MobileOsCard]), cada um com [rowHeight]
-/// de altura e duas barras cinza no lugar do texto. Parado, sem animação. Para
-/// quem usa leitor de tela, é um elemento só, com o rótulo [semanticsLabel].
+/// O esqueleto de uma lista que ainda está carregando: o [PsSkeleton] do padrão.
+/// Para quem usa leitor de tela, é um elemento só, com o rótulo
+/// [semanticsLabel].
 class MobileSkeletonList extends StatelessWidget {
   const MobileSkeletonList({
     this.rows = 3,
@@ -2255,55 +2255,6 @@ class MobileSkeletonList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      label: semanticsLabel,
-      excludeSemantics: true,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (var i = 0; i < rows; i++)
-            Container(
-              height: rowHeight,
-              margin: const EdgeInsets.only(bottom: 10),
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              decoration: BoxDecoration(
-                color: context.psCores.superficie,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: context.psCores.borda),
-              ),
-              child: const Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _SkeletonBar(widthFactor: 0.55, height: 12),
-                  SizedBox(height: 8),
-                  _SkeletonBar(widthFactor: 0.35, height: 10),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SkeletonBar extends StatelessWidget {
-  const _SkeletonBar({required this.widthFactor, required this.height});
-
-  final double widthFactor;
-  final double height;
-
-  @override
-  Widget build(BuildContext context) {
-    return FractionallySizedBox(
-      widthFactor: widthFactor,
-      child: Container(
-        height: height,
-        decoration: BoxDecoration(
-          color: context.psCores.fundo,
-          borderRadius: BorderRadius.circular(99),
-        ),
-      ),
-    );
+    return PsSkeleton(rows: rows, rowHeight: rowHeight, label: semanticsLabel);
   }
 }
