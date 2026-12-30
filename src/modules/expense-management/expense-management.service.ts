@@ -1,7 +1,9 @@
+import { parseBusinessDate } from "../../config/business-time.js";
 import { env } from "../../config/env.js";
 import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import { canManageUserTarget, isSamePerson } from "../core-saas/access-scope/user-access-scope.js";
 import type { Permission } from "../core-saas/permissions/catalog.js";
+import { canSeeFinancialRow } from "../financial-entries/financial-yard-scope.js";
 import {
   InMemoryExpenseManagementRepository,
   hashExpensePayload,
@@ -11,12 +13,18 @@ import {
 } from "./expense-management.repository.js";
 import {
   ExpenseManagementError,
+  FIELD_EXPENSE_CATEGORIES,
+  FIELD_EXPENSE_REVIEW_STATUSES,
+  fieldExpenseCategory,
   type CreateExpenseItemInput,
   type CreateExpenseReportInput,
   type ExpenseActorContext,
   type ExpenseCategory,
   type ExpenseItem,
   type ExpenseReport,
+  type ExpenseReportReview,
+  type ExpenseReviewAction,
+  type ExpenseReviewContext,
   type ListResult,
   type SyncExpenseActionResult,
   type SyncExpenseActionsResult,
@@ -52,6 +60,7 @@ import {
 type RawRecord = Record<string, unknown>;
 
 const editableStatuses = new Set(["draft", "returned"]);
+const decidableStatuses = new Set(["submitted", "approved_manager"]);
 const expenseCategories: ExpenseCategory[] = [
   { key: "fuel", label: "Combustível", receiptRequired: true, defaultLimit: 300 },
   { key: "meal", label: "Alimentação", receiptRequired: true, defaultLimit: 150 },
@@ -117,13 +126,20 @@ export class ExpenseManagementService {
     }
     const fieldView = query.view === "field";
     const category = query.category;
-    if (fieldView && category !== undefined && category !== "fuel" && category !== "maintenance") {
+    const fieldCategory = FIELD_EXPENSE_CATEGORIES.find((known) => known === category);
+    if (fieldView && category !== undefined && !fieldCategory) {
       throw new ExpenseManagementError(400, "EXPENSE_INVALID", "invalid_category", "Tipo de gasto inválido.");
     }
+    const reportStatus = fieldView && query.report_status !== undefined
+      ? FIELD_EXPENSE_REVIEW_STATUSES.find((known) => known === query.report_status) : undefined;
+    if (fieldView && query.report_status !== undefined && !reportStatus) {
+      throw new ExpenseManagementError(400, "EXPENSE_INVALID", "invalid_status", "Situação inválida.");
+    }
     const fieldCategories = !fieldView ? undefined
-      : category === "fuel" || category === "maintenance" ? [category] as const : ["fuel", "maintenance"] as const;
+      : expenseCategories.map(({ key }) => key).filter((key) => !fieldCategory || fieldExpenseCategory(key) === fieldCategory);
     return this.repository.listFuelExpenses({
       fieldCategories,
+      fieldReportStatus: reportStatus,
       fieldItemId: fieldView ? parseOptionalUuid(query.item_id, "item_id") : undefined,
       fieldMaintenanceOrderId: fieldView ? parseOptionalUuid(query.maintenance_order_id, "maintenance_order_id") : undefined,
       fieldDateOrder: fieldView && query.order === "asc" ? "asc" : undefined,
@@ -447,6 +463,102 @@ export class ExpenseManagementService {
     }
   }
 
+  /** O relatório inteiro para quem avalia: gastos de toda categoria, última decisão, conta e ações possíveis agora. */
+  async reviewReport(actor: ExpenseActorContext, rawReportId: string): Promise<ExpenseReportReview> {
+    if (!hasPermission(actor, "expense_report:read")) throw reviewForbidden();
+    const reportId = parseRequiredUuid(rawReportId, "reportId");
+    return this.repository.withSyncTransaction(actor.tenantId, async (repository) => {
+      const context = await repository.readReviewContext({ tenantId: actor.tenantId, actorUserId: actor.userId, reportId, lockActor: false });
+      const report = await repository.getReport({ tenantId: actor.tenantId, reportId });
+      if (!context || !report) throw notFound();
+      return this.buildReview(repository, actor, report, context);
+    });
+  }
+
+  /**
+   * O gestor aprova, o Financeiro lança a conta e paga (RODADA-13, item 4). Devolver reabre o relatório para o autor;
+   * recusar encerra. Aprovar no Financeiro grava a situação, o passo e a conta na MESMA transação: ou tudo, ou nada.
+   */
+  async decideReport(actor: ExpenseActorContext, rawReportId: string, decision: "return" | "reject" | "approve_finance", body: RawRecord): Promise<ExpenseReportReview> {
+    if (!hasPermission(actor, "expense_report:read") || !hasPermission(actor, `expense_report:${decision}`)) throw reviewForbidden();
+    const reportId = parseRequiredUuid(rawReportId, "reportId");
+    const reason = optionalString(body.reason, 500);
+    if (decision !== "approve_finance" && !reason) {
+      throw new ExpenseManagementError(422, "EXPENSE_REPORT_INVALID", "reason_required", "Informe o motivo.", "reason");
+    }
+    const dueDate = parseDueDate(body.dueDate ?? body.due_date);
+
+    try {
+      return await this.repository.withSyncTransaction(actor.tenantId, async (repository) => {
+        const context = await repository.readReviewContext({ tenantId: actor.tenantId, actorUserId: actor.userId, reportId, lockActor: true });
+        const report = context && await repository.lockReportForUpdate({ tenantId: actor.tenantId, reportId });
+        if (!context || !report) throw notFound();
+        const reach = await this.readReviewReach(repository, actor, report, context);
+        if (!reach.finance && !(decision === "return" && reach.manager)) throw notFound();
+        if (isOwnReport(actor, report)) {
+          throw new ExpenseManagementError(403, "FORBIDDEN", "self_approval_forbidden", "Você não pode avaliar o próprio relatório de despesas.");
+        }
+
+        const decidedAt = new Date();
+        if (decision !== "approve_finance") {
+          const target = decision === "return" ? "returned" : "rejected";
+          if (report.status === target) return this.buildReview(repository, actor, report, context);
+          if (!decidableStatuses.has(report.status)) throw notDecidable();
+          const stepType = reach.finance ? "finance" as const : "manager" as const;
+          const decided = await repository.recordReportDecision({ report, actorUserId: actor.userId, stepType, decision: target, reason, decidedAt });
+          await this.recordEvent(repository, actor, report.id, `expense_report.${target}`, { status: decided.status });
+          return this.buildReview(repository, actor, decided, context);
+        }
+
+        if (report.status !== "approved_manager" && report.status !== "approved_finance") {
+          throw new ExpenseManagementError(409, "EXPENSE_REPORT_LOCKED", "manager_approval_required", "O gestor precisa aprovar o relatório antes do Financeiro.");
+        }
+        if (!context.financeEnabled) {
+          throw new ExpenseManagementError(403, "FORBIDDEN", "module_not_enabled", "O módulo Financeiro não está habilitado.");
+        }
+        const existing = await repository.findReimbursement({ tenantId: actor.tenantId, reportId });
+        if (report.reimbursementAmount > 0 && !existing) {
+          if (!dueDate) throw new ExpenseManagementError(422, "EXPENSE_REPORT_INVALID", "due_date_required", "Informe o vencimento do reembolso.", "dueDate");
+          await repository.launchReimbursement(report, context, { actorUserId: actor.userId, dueDate, issueDate: decidedAt });
+        }
+        if (report.status === "approved_finance") return this.buildReview(repository, actor, report, context);
+        const approved = await repository.recordReportDecision({ report, actorUserId: actor.userId, stepType: "finance", decision: "approved", decidedAt });
+        await this.recordEvent(repository, actor, report.id, "expense_report.approved_finance", { status: approved.status });
+        return this.buildReview(repository, actor, approved, context);
+      });
+    } catch (error) {
+      throw mapTransientSyncFailure(error);
+    }
+  }
+
+  private async readReviewReach(repository: ExpenseSyncTransactionRepository, actor: ExpenseActorContext, report: ExpenseReport, context: ExpenseReviewContext) {
+    const reach = await repository.readApprovalReach({ tenantId: actor.tenantId, actorUserId: actor.userId, userIds: [report.employeeUserId] });
+    return {
+      finance: hasPermission(actor, "expense_report:approve_finance") && canSeeFinancialRow(context.yardScope, context.yardId),
+      manager: hasPermission(actor, "expense_report:approve_manager") && canManageUserTarget(reach.actorScope, reach.scopeOf(report.employeeUserId), false),
+    };
+  }
+
+  private async buildReview(repository: ExpenseSyncTransactionRepository, actor: ExpenseActorContext, report: ExpenseReport, context: ExpenseReviewContext): Promise<ExpenseReportReview> {
+    const reach = await this.readReviewReach(repository, actor, report, context);
+    if (!reach.finance && !reach.manager && !canSeeFinancialRow(context.yardScope, context.yardId)) throw notFound();
+    const reimbursement = await repository.findReimbursement({ tenantId: actor.tenantId, reportId: report.id });
+    const actions: ExpenseReviewAction[] = [];
+    if (!isOwnReport(actor, report)) {
+      const launchable = report.status === "approved_manager" || (report.status === "approved_finance" && report.reimbursementAmount > 0 && !reimbursement);
+      if (reach.manager && report.status === "submitted") actions.push("approve_manager");
+      if (reach.finance && context.financeEnabled && launchable) actions.push("approve_finance");
+      if (decidableStatuses.has(report.status)) {
+        if ((reach.finance || reach.manager) && hasPermission(actor, "expense_report:return")) actions.push("return");
+        if (reach.finance && hasPermission(actor, "expense_report:reject")) actions.push("reject");
+      }
+    }
+    return {
+      report, employeeName: context.employeeName, reimbursement, actions,
+      lastDecision: await repository.findLastReportDecision({ tenantId: actor.tenantId, reportId: report.id }),
+    };
+  }
+
   private async applySubmitReport(repository: ExpenseSyncTransactionRepository, actor: ExpenseActorContext, reportId: string): Promise<ExpenseReport> {
     // Conserto c1 do #525 (§2(b)3) — a trava primeiro; só então a leitura e o UPDATE de sempre. O `reportSubmit` do
     // lote roda em `withSyncTransaction` e herda a trava.
@@ -536,6 +648,25 @@ function conflict(prepared: PreparedSyncAction, errorCode: ExpenseSyncConflictCo
 
 function hasPermission(actor: ExpenseActorContext, permission: Permission): boolean {
   return actor.permissions.includes(permission);
+}
+
+function isOwnReport(actor: ExpenseActorContext, report: ExpenseReport): boolean {
+  return isSamePerson(report.createdBy, actor.userId) || isSamePerson(report.employeeUserId, actor.userId);
+}
+
+function reviewForbidden(): ExpenseManagementError {
+  return new ExpenseManagementError(403, "FORBIDDEN", "permission_required", "Seu perfil não inclui a avaliação de despesas.");
+}
+
+function notDecidable(): ExpenseManagementError {
+  return new ExpenseManagementError(409, "EXPENSE_REPORT_LOCKED", "status_not_decidable", "A situação do relatório mudou. Atualize e confira de novo.");
+}
+
+function parseDueDate(value: unknown): Date | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const parsed = parseBusinessDate(value);
+  if (Number.isNaN(parsed.getTime())) throw new ExpenseManagementError(422, "EXPENSE_REPORT_INVALID", "invalid_due_date", "Vencimento inválido.", "dueDate");
+  return parsed;
 }
 
 function notFound(): ExpenseManagementError {

@@ -137,6 +137,102 @@ test("T-F5-SALDO — aprovação separa adiantamento a devolver de reembolso a p
   });
 });
 
+test("T-RDV-FIN — o Financeiro avalia: aprova com uma conta só, devolve e recusa com motivo", async () => {
+  await withExpenseApi(async ({ baseUrl, seed }) => {
+    const { getMemoryFinancialTitleRepositoryForTests, resetFinancialTitleRuntimeForTests } = await import("../src/modules/financial-titles/financial-title.service.js");
+    resetFinancialTitleRuntimeForTests();
+    const titles = async () => (await getMemoryFinancialTitleRepositoryForTests().list({ tenantId: seed.tenantA.id, direction: "payable", includeDeleted: false, limit: 50, offset: 0 })).items;
+    const send = async (user: User, role: string, path: string, body?: object) => {
+      const response = await fetch(`${baseUrl}/api/v1/expense-reports/${path}`, {
+        method: body ? "POST" : "GET", headers: jsonHeaders(seed.tenantA, user, role), body: body && JSON.stringify(body),
+      });
+      const payload = await response.json() as { data?: Record<string, any>; error?: { reason?: string } };
+      return { status: response.status, data: payload.data, reason: payload.error?.reason };
+    };
+    const submitted = async (amount = 120, user = seed.technicianA, role = "technician") => {
+      const { id } = await createReport(baseUrl, seed.tenantA, user, role);
+      assert.equal((await send(user, role, `${id}/items`, { categoryKey: "maintenance", maintenanceDescription: "Conserto de pneu", spentAt: "2026-06-11T10:00:00Z", amount })).status, 201);
+      assert.equal((await send(user, role, `${id}/submit`, {})).status, 200);
+      return String(id);
+    };
+    const finance = (path: string, body?: object) => send(seed.financeA, "finance", path, body);
+    const manager = (path: string, body?: object) => send(seed.managerA, "manager", path, body);
+
+    const id = await submitted();
+    assert.deepEqual((await manager(`${id}?view=review`)).data?.actions, ["approve_manager", "return"]);
+    assert.deepEqual((await finance(`${id}?view=review`)).data?.actions, ["return", "reject"]);
+    assert.equal((await finance(`${id}/finance-approval`, { dueDate: "2026-07-10" })).reason, "manager_approval_required");
+    assert.equal((await manager(`${id}/finance-approval`, { dueDate: "2026-07-10" })).status, 403);
+    assert.equal((await send(seed.technicianA, "technician", `${id}/finance-approval`, { dueDate: "2026-07-10" })).status, 403);
+    assert.equal((await manager(`${id}/manager-approval`, {})).status, 200);
+    assert.equal((await finance(`${id}/finance-approval`, {})).reason, "due_date_required");
+    assert.equal((await finance(`${id}/finance-approval`, { dueDate: "2026-02-30" })).reason, "invalid_due_date");
+    assert.deepEqual(await titles(), []);
+
+    const replies = await Promise.all([1, 2].map(() => finance(`${id}/finance-approval`, { dueDate: "2026-07-10" })));
+    for (const reply of replies) {
+      assert.equal(reply.status, 200);
+      assert.equal(reply.data?.status, "approved_finance");
+      assert.deepEqual(reply.data?.actions, []);
+      assert.equal(reply.data?.reimbursement.dueDate, "2026-07-10");
+    }
+    const launched = await titles();
+    assert.deepEqual(launched.map(({ amount, sourceType, sourceId, status }) => [amount, sourceType, sourceId, status]), [[70, "expense_report", id, "open"]]);
+    assert.equal((await finance(`${id}/return`, { reason: "Tarde demais" })).reason, "status_not_decidable");
+
+    const covered = await submitted(30);
+    await manager(`${covered}/manager-approval`, {});
+    assert.equal((await finance(`${covered}/finance-approval`, {})).data?.reimbursement, null);
+    assert.equal((await titles()).length, 1, "adiantamento cobre o gasto: sem conta a pagar");
+
+    const back = await submitted();
+    assert.equal((await manager(`${back}/return`, {})).reason, "reason_required");
+    const returned = await manager(`${back}/return`, { reason: "Falta o recibo" });
+    assert.equal(returned.data?.status, "returned");
+    assert.equal(returned.data?.lastDecision.reason, "Falta o recibo");
+    assert.equal((await send(seed.technicianA, "technician", `${back}/submit`, {})).status, 200, "devolvido volta a ser editável");
+    assert.equal((await manager(`${back}/rejection`, { reason: "Não" })).status, 403);
+    assert.equal((await finance(`${back}/rejection`, { reason: "Gasto pessoal" })).data?.status, "rejected");
+    assert.equal((await finance(`${back}/finance-approval`, { dueDate: "2026-07-10" })).status, 409);
+
+    const own = await submitted(120, seed.adminA, "tenant_admin");
+    assert.deepEqual((await send(seed.adminA, "tenant_admin", `${own}?view=review`)).data?.actions, []);
+    assert.equal((await send(seed.adminA, "tenant_admin", `${own}/return`, { reason: "Eu mesmo" })).reason, "self_approval_forbidden");
+    assert.equal((await titles()).length, 1);
+
+    const foreign = await fetch(`${baseUrl}/api/v1/expense-reports/${id}?view=review`, { headers: authHeaders(seed.tenantB, seed.adminB, "tenant_admin") });
+    assert.equal(foreign.status, 404);
+  });
+});
+
+test("T-RDV-LISTA — Gastos de campo mostram toda categoria e filtram pela situação da avaliação", async () => {
+  await withExpenseApi(async ({ baseUrl, seed }) => {
+    const report = await createReport(baseUrl, seed.tenantA, seed.technicianA, "technician");
+    for (const body of [
+      { categoryKey: "fuel" }, { categoryKey: "maintenance", maintenanceDescription: "Conserto de pneu" },
+      { categoryKey: "damage", damageDescription: "Retrovisor quebrado" }, { categoryKey: "toll" },
+    ]) {
+      const created = await fetch(`${baseUrl}/api/v1/expense-reports/${report.id}/items`, {
+        method: "POST", headers: jsonHeaders(seed.tenantA, seed.technicianA, "technician"),
+        body: JSON.stringify({ ...body, spentAt: "2026-06-11T10:00:00Z", amount: 10 }),
+      });
+      assert.equal(created.status, 201, await created.clone().text());
+    }
+    const list = async (query = "") => {
+      const response = await fetch(`${baseUrl}/api/v1/expense-reports?view=field${query}`, { headers: authHeaders(seed.tenantA, seed.financeA, "finance") });
+      return { status: response.status, body: await response.json() as { items: { category: string }[]; summary: Record<string, number> } };
+    };
+    assert.deepEqual((await list()).body.items.map(({ category }) => category).sort(), ["damage", "fuel", "maintenance", "other"]);
+    assert.deepEqual((await list("&category=damage")).body.items.map(({ category }) => category), ["damage"]);
+    assert.equal((await list("&report_status=submitted")).body.items.length, 0);
+    await fetch(`${baseUrl}/api/v1/expense-reports/${report.id}/submit`, { method: "POST", headers: authHeaders(seed.tenantA, seed.technicianA, "technician") });
+    const waiting = await list("&report_status=submitted");
+    assert.equal(waiting.body.items.length, 4);
+    assert.deepEqual(waiting.body.summary, { submitted: 4, approved_manager: 0, approved_finance: 0 });
+    assert.equal((await list("&report_status=qualquer")).status, 400);
+  });
+});
+
 test("expense routes deny missing permission", async () => {
   await withExpenseApi(async ({ baseUrl, seed }) => {
     const response = await fetch(`${baseUrl}/api/v1/expense-policies`, {
@@ -683,6 +779,7 @@ type SeedData = {
   readonly technicianA: User;
   readonly otherTechnicianA: User;
   readonly viewerA: User;
+  readonly financeA: User;
   readonly managerA: User;
 };
 
@@ -769,7 +866,11 @@ function seedCoreSaas(service: {
     roles: ["manager"],
   });
 
-  return { tenantA, tenantB, adminA, adminB, technicianA, otherTechnicianA, viewerA, managerA };
+  const financeA = service.createUser({
+    tenantId: tenantA.id, name: "Financeiro Despesas A", email: "expense-finance-a@example.com", roles: ["finance"],
+  });
+
+  return { tenantA, tenantB, adminA, adminB, technicianA, otherTechnicianA, viewerA, managerA, financeA };
 }
 
 async function createReport(baseUrl: string, tenant: Tenant, user: User, role: string): Promise<Record<string, unknown>> {

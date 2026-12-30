@@ -1362,6 +1362,16 @@ As seis rotas exigem Financeiro habilitado e alcance de organização inteira. G
 
 `POST /api/v1/expense-reports/:reportId/manager-approval` exige `expense_report:read` e `expense_report:approve_manager`. Só aprova relatório enviado de outra pessoa que o gestor pode administrar. Repetição da aprovação devolve o mesmo relatório em `data`. Fora do alcance recebe 404, aprovação própria recebe 403 e outro estado recebe 409.
 
+Avaliação do relatório pelo Financeiro (`expense-report-review@2026-12-30`). As três rotas exigem `expense_report:read`, valem no pátio da OS do relatório e devolvem o relatório em avaliação:
+
+| Método e caminho | Permissão | Corpo | Efeito |
+|---|---|---|---|
+| `POST /api/v1/expense-reports/:reportId/return` | `expense_report:return` | `{reason}` | Enviado ou aprovado pelo gestor volta ao autor (`returned`). O gestor também devolve, no alcance dele sobre a pessoa. |
+| `POST /api/v1/expense-reports/:reportId/rejection` | `expense_report:reject` | `{reason}` | Encerra o relatório (`rejected`). |
+| `POST /api/v1/expense-reports/:reportId/finance-approval` | `expense_report:approve_finance` | `{dueDate}` | Depois da aprovação do gestor, grava `approved_finance` e uma conta a pagar (`source_type=expense_report`) no valor do reembolso. Repetir não cria outra. Sem reembolso, não há conta nem vencimento. |
+
+`GET /api/v1/expense-reports/:reportId?view=review` acrescenta ao relatório `employeeName`, `lastDecision`, `reimbursement` e `actions` (o que quem consulta pode fazer agora). `GET /api/v1/expense-reports?view=field` aceita `category` (`fuel`, `maintenance`, `damage`, `other`) e `report_status` (`submitted`, `approved_manager`, `approved_finance`) e devolve `summary` com a quantidade de gastos por situação. Motivos: `reason_required`, `due_date_required`, `invalid_due_date` (422), `manager_approval_required`, `status_not_decidable` (409), `self_approval_forbidden`, `module_not_enabled` (403).
+
 
 Fontes: `fuel-logs/`, `maintenance-orders/`, `fines/`, `insurance-policies/`, `damages/`.
 
