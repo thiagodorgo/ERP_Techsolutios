@@ -57,7 +57,7 @@ test("T-15 DB: arquivo legado e fora do escopo recebem 404 uniforme, estado inva
   const headers = portador((await entrar(h, { tenantId, email, password })).accessToken);
 
   async function makeProcess(yard: string, tenant = tenantId) {
-    const profile = await db.jurisdictionProfile.create({ data: { tenant_id: tenant, name: "Perfil " + yard, scope: "PUBLIC_AGREEMENT" } });
+    const profile = await db.jurisdictionProfile.create({ data: { tenant_id: tenant, name: `Perfil ${yard} ${randomUUID()}`, scope: "PUBLIC_AGREEMENT" } });
     const process = await db.impoundProcess.create({ data: {
       tenant_id: tenant, profile_id: profile.id, yard_id: yard, origin_authority: "Autoridade",
       vehicle_unidentified: true, unidentified_reason: "Não identificada", status: "ACTIVE_CUSTODY", entered_at: new Date(),

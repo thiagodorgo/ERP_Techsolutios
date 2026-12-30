@@ -6,6 +6,7 @@ import test, { after, before, type TestContext } from "node:test";
 
 import type { PrismaClient } from "@prisma/client";
 
+import { ROLE_PERMISSIONS } from "../src/modules/core-saas/permissions/catalog.js";
 import { closeServer, createEphemeralRole, getBaseUrl, requestJson, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { ensurePermission } from "./helpers/db-permissions.js";
 import { ensureSharedGlobalRole } from "./helpers/shared-global-roles.js";
@@ -265,13 +266,26 @@ test("T-04W-2 DB: acesso efetivo do Operador fica restrito à saída de seu pát
     data: { tenant_id: ctx.tenantId, branch_id: yard.branch_id, name: "Outro pátio", address: "Rua de teste", timezone: "America/Sao_Paulo" },
   });
   const { signAccessToken } = await import("../src/modules/auth/services/jwt.service.js");
-  const sessionFor = async (key: "legacy_yard_operator" | "field_technician" | "legacy_consultation", yardId: string) => {
+  type RoleKey = "legacy_yard_operator" | "field_technician" | "legacy_consultation";
+  // Papel da organização com as permissões do catálogo: em banco só migrado o papel global não traz todas elas.
+  const roleIds = new Map<RoleKey, string>();
+  const roleFor = async (key: RoleKey) => {
+    const known = roleIds.get(key);
+    if (known) return known;
+    const role = await admin.role.create({ data: { tenant_id: ctx.tenantId, key, name: `Papel ${key}`, scope: "tenant" } });
+    for (const permissionKey of new Set(ROLE_PERMISSIONS[key])) {
+      const permission = await ensurePermission(admin, permissionKey);
+      await admin.rolePermission.create({ data: { role_id: role.id, permission_id: permission.id } });
+    }
+    roleIds.set(key, role.id);
+    return role.id;
+  };
+  const sessionFor = async (key: RoleKey, yardId: string) => {
     const user = await admin.user.create({
       data: { tenant_id: ctx.tenantId, name: "Pessoa de teste", email: `${randomUUID()}@example.invalid`, status: "active" },
     });
-    const { id: roleId } = await ensureSharedGlobalRole(admin, { key });
     await admin.userRoleAssignment.create({ data: {
-      tenant_id: ctx.tenantId, user_id: user.id, role_id: roleId,
+      tenant_id: ctx.tenantId, user_id: user.id, role_id: await roleFor(key),
     } });
     await admin.userAccessScope.create({ data: {
       tenant_id: ctx.tenantId, user_id: user.id, scope_type: "YARD", yard_id: yardId,

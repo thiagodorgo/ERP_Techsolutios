@@ -88,14 +88,16 @@ async function seedOrg(
         source_ref: "fixtures/cte-synthetic.txt:12", created_by: userId,
       },
     });
+    // Número de CT-e emitido não se repete na mesma série (fiscal_cte_documents_issued_number_key): um por documento.
+    const lastNumber = withSecondYard ? 2 : 1;
     await tx.$executeRawUnsafe(
       `INSERT INTO fiscal_sequences (tenant_id, issuer_document, document_type, model, series, environment,
          next_number, confirmed_last_number, confirmed_by)
-       VALUES ($1::uuid,$2,'CTE',57,$3,$4,2,1,$5::uuid)`,
-      tenantId, ISSUER_DOCUMENT, SERIES, ENVIRONMENT, userId,
+       VALUES ($1::uuid,$2,'CTE',57,$3,$4,$6,$7,$5::uuid)`,
+      tenantId, ISSUER_DOCUMENT, SERIES, ENVIRONMENT, userId, lastNumber + 1, lastNumber,
     );
 
-    const makeCte = async (yardId: string, plate: string) => {
+    const makeCte = async (yardId: string, plate: string, number: number) => {
       const [process] = await tx.$queryRaw<Array<{ id: string }>>`
         INSERT INTO impound_processes
           (tenant_id, profile_id, yard_id, branch_id, origin_authority, status, entered_at,
@@ -119,19 +121,19 @@ async function seedOrg(
            issuer_document, document_type, model, series, environment, number, status, total_amount, currency,
            recipient_role, recipient_snapshot, service_snapshot, actor_id, client_action_id, payload_digest,
            dispatch_state, external_id, access_key, confirmed_at)
-         VALUES ($1::uuid,$2::uuid,$3::uuid,1,1,$4,'CTE',57,$5,$6,1,'CONFIRMED',100.00,'BRL',
+         VALUES ($1::uuid,$2::uuid,$3::uuid,1,1,$4,'CTE',57,$5,$6,$14,'CONFIRMED',100.00,'BRL',
            'OWNER',$7::jsonb,$8::jsonb,$9::uuid,$10,$11,'DONE',$12,$13,now())
          RETURNING id`,
         tenantId, process.id, yardId, ISSUER_DOCUMENT, SERIES, ENVIRONMENT,
         JSON.stringify({ role: "OWNER", displayName: "Tomador sintético" }),
         JSON.stringify({}), userId, randomUUID(), "a".repeat(64),
-        `CTE-${accessKey.slice(0, 12)}`, accessKey,
+        `CTE-${accessKey.slice(0, 12)}`, accessKey, number,
       );
       assert.ok(cte);
       return { processId: process.id, cteId: cte.id, yardId, accessKey };
     };
 
-    const first = await makeCte(yard.id, `AAA0A0${tenants.length}`);
+    const first = await makeCte(yard.id, `AAA0A0${tenants.length}`, 1);
     // Escopo pessoal do leitor: SÓ o primeiro pátio — o segundo pátio fica fora do alcance.
     await tx.userAccessScope.create({
       data: { tenant_id: tenantId, user_id: userId, scope_type: "YARD", yard_id: yard.id, created_by: userId, updated_by: userId },
@@ -140,7 +142,7 @@ async function seedOrg(
       return { tenantId, userId, yardId: yard.id, processId: first.processId, cteId: first.cteId, accessKey: first.accessKey };
     }
     const secondYard = await makeYard(`Pátio ${label} 2`);
-    const second = await makeCte(secondYard.id, `BBB0B0${tenants.length}`);
+    const second = await makeCte(secondYard.id, `BBB0B0${tenants.length}`, 2);
     return {
       tenantId, userId, yardId: yard.id, processId: first.processId, cteId: first.cteId, accessKey: first.accessKey,
       second: { yardId: secondYard.id, processId: second.processId, cteId: second.cteId },

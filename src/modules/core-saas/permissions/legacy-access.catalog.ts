@@ -393,7 +393,8 @@ export const LEGACY_FIXED_ACCESS_PROFILES = [
     permissions: [
       ...YARD_WORK.filter((permission) => permission !== "impound:yard_checklist_create" &&
         permission !== "checklist_runs:create" && permission !== "checklist_runs:update" &&
-        permission !== "checklist_runs:complete"),
+        permission !== "checklist_runs:complete" &&
+        permission !== "auction:record_return"), // dinheiro da venda: nenhuma decisão do dono o dá ao Operador de pátio
       "impound:yard_exit_checklist_execute", // D-DONO-2512-OPERADOR-PATIO-SO-WEB (decisoes-dono.md:3135)
       "charging:read", "screen:impound_charges", "charging:entry_items",
     ],

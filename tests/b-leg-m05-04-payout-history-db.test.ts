@@ -139,7 +139,8 @@ test("T-15: rota de erro nao muda banco — 400, 403 e 404 pela rota, com audito
     };
   };
 
-  let permissions: readonly Permission[] = ["legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"];
+  // A lista geral de Repasse exige também a chave da tela (RBAC_MATRIX.md, "Histórico de Repasse").
+  let permissions: readonly Permission[] = ["screen:finance.payouts", "legacy_archive:read", "legacy_archive:read_yard", "legacy_archive:read_financial"];
   const app = express();
   app.use(express.json());
   app.use("/api/v1", attachAuthenticatedActor(), createLegacyArchiveRouter(undefined, undefined, async () => service(),
@@ -162,7 +163,7 @@ test("T-15: rota de erro nao muda banco — 400, 403 e 404 pela rota, com audito
       assert.equal(status, 400, `${path}: ${text}`);
     }
     for (const path of [`/${inB}`, `/${randomUUID()}`]) assert.equal((await call(path)).status, 404, path);
-    permissions = ["legacy_archive:read", "legacy_archive:read_yard"];
+    permissions = ["screen:finance.payouts", "legacy_archive:read", "legacy_archive:read_yard"];
     for (const path of ["", `/${inA}`]) assert.equal((await call(path)).status, 403, path);
     assert.deepEqual(await snapshot(), before);
   } finally {

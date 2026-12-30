@@ -1,5 +1,6 @@
 -- B-LEG-M06-07 — permissão própria do retorno do leilão (lançar o valor e conferir o lançamento de outra pessoa).
--- Vai exatamente aos papéis de sistema que já registram resultado (auction:record_result): ninguém ganha poder novo.
+-- Vai aos papéis de sistema que já registram resultado (auction:record_result), menos o Operador de pátio: ele vê o débito
+-- do veículo e nenhum outro dinheiro.
 -- Só papel de SISTEMA (`tenant_id IS NULL`): o papel próprio de uma organização é dela.
 -- Aditiva e idempotente. ROLLBACK (manual, nunca automático):
 --   DELETE FROM role_permissions rp USING roles r, permissions p
@@ -23,7 +24,6 @@ WHERE r.tenant_id IS NULL
     'platform_admin',
     'tenant_admin',
     'manager',
-    'legacy_yard_operator',
     'legacy_release_operator',
     'legacy_yard_supervisor',
     'legacy_unit_manager',

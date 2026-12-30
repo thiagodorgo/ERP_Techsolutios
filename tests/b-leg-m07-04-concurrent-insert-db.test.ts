@@ -164,6 +164,10 @@ test("A4 PostgreSQL | INSERT concorrente que cai em 23505 devolve o documento ja
     const blockerRowInserted = new Promise<void>((resolve) => { signalBlockerRow = resolve; });
     let blockerId = "";
     const blocker = db.$transaction(async (tx) => {
+      // O produto trava o processo (D7_PROCESS_LOCK) antes do INSERT. Com as chaves estrangeiras ligadas, a linha do
+      // concorrente seguraria o processo e o produto pararia na trava, sem chegar ao indice unico que A4 prova.
+      // Em modo replica ficam desligados as FKs e o gatilho de uso da cobranca; o uso e gravado a mao logo abaixo.
+      await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
       const [row] = await tx.$queryRawUnsafe<Array<{ id: string }>>(
         `INSERT INTO fiscal_documents (tenant_id, process_id, charge_id, yard_id, document_type, status,
            total_amount, currency, recipient_role, recipient_snapshot, classification_id, tax_rule_id,
@@ -178,6 +182,11 @@ test("A4 PostgreSQL | INSERT concorrente que cai em 23505 devolve o documento ja
         input.clientActionId, digest,
       );
       blockerId = row!.id;
+      await tx.$executeRawUnsafe(
+        `INSERT INTO fiscal_charge_uses (tenant_id, charge_id, document_type, document_id)
+         VALUES ($1::uuid, $2::uuid, 'NFSE', $3::uuid)`,
+        tenantId, input.chargeId, blockerId,
+      );
       signalBlockerRow();
       await blockerReleased;
     }, { maxWait: 60_000, timeout: 120_000 });
@@ -192,7 +201,7 @@ test("A4 PostgreSQL | INSERT concorrente que cai em 23505 devolve o documento ja
     try {
       await waitForOwnBlockedStatement(db, {
         applicationName: APPLICATION,
-        fragment: 'INTO "fiscal_documents"',
+        fragment: 'INTO "public"."fiscal_documents"',
         label: "reserva presa no INSERT da nota viva (corrida 23505)",
         timeoutMs: 30_000,
       });
