@@ -19,13 +19,6 @@
 -- financial_titles_tenant_isolation desde 20260810000000) — nenhuma policy nova.
 -- launch_id/installment_number/installment_total NÃO são tocados: financial_titles_installment_chk segue
 -- exigindo os três juntos (lançamento B-LEG-M04-02b); a parcela POR ORIGEM usa source_installment.
---
--- Rollback (ordem reversa; up-only por política — DROP só em rollback manual):
---   DROP INDEX IF EXISTS "financial_titles_source_installment_active_key";
---   DROP INDEX IF EXISTS "financial_titles_source_single_active_key";
---   CREATE UNIQUE INDEX "financial_titles_source_direction_active_key" ON "financial_titles" ("tenant_id", "source_type", "source_id", "direction") WHERE "deleted_at" IS NULL AND "source_id" IS NOT NULL;
---   ALTER TABLE "financial_titles" DROP CONSTRAINT IF EXISTS "financial_titles_source_installment_chk";
---   ALTER TABLE "financial_titles" DROP COLUMN IF EXISTS "source_installment";
 
 BEGIN;
 
@@ -47,3 +40,10 @@ CREATE UNIQUE INDEX "financial_titles_source_installment_active_key"
   WHERE "deleted_at" IS NULL AND "source_id" IS NOT NULL AND "source_installment" IS NOT NULL;
 
 COMMIT;
+
+-- ROLLBACK manual (ordem reversa; up-only por política — DROP só em rollback):
+--   DROP INDEX IF EXISTS "financial_titles_source_installment_active_key";
+--   DROP INDEX IF EXISTS "financial_titles_source_single_active_key";
+--   CREATE UNIQUE INDEX "financial_titles_source_direction_active_key" ON "financial_titles" ("tenant_id", "source_type", "source_id", "direction") WHERE "deleted_at" IS NULL AND "source_id" IS NOT NULL;
+--   ALTER TABLE "financial_titles" DROP CONSTRAINT IF EXISTS "financial_titles_source_installment_chk";
+--   ALTER TABLE "financial_titles" DROP COLUMN IF EXISTS "source_installment";
