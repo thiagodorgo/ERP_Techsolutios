@@ -22,6 +22,12 @@ export type PayoutHoldReleaseRow = {
   readonly releasedCents: bigint;
 };
 
+type PayoutHoldReleaseRuleSnapshot = {
+  version: number;
+  rule: { id: string; status: string; version: number; scope: string; percentage: string | null; yardPercentage: string | null };
+  account: { recipientId: string; paymentAccountRef: string; confirmedAt: string };
+};
+
 /**
  * Repositório tx-local do hold/release (F2). Recebe o client da transação aberta pelo
  * chamador — não abre transação própria, não fala com rede. Valores em centavos inteiros.
@@ -59,7 +65,7 @@ export class PrismaPayoutHoldRepository {
    * nunca do corpo do pedido. Devolve o snapshot a gravar em `payout_hold_releases.rule_snapshot`
    * ou undefined quando a regra não está ACTIVE ou a conta do recebedor não está confirmada.
    */
-  async readConfirmedReleaseRule(tenantId: string, ruleId: string, dueRecipientId: string): Promise<Record<string, unknown> | undefined> {
+  async readConfirmedReleaseRule(tenantId: string, ruleId: string, dueRecipientId: string): Promise<PayoutHoldReleaseRuleSnapshot | undefined> {
     const rows = await this.tx.$queryRaw<Array<{
       rule_id: string; rule_version: number; rule_status: string; rule_scope: string;
       rule_percentage: string | null; rule_yard_percentage: string | null;
@@ -71,7 +77,7 @@ export class PrismaPayoutHoldRepository {
       FROM payout_rules r
       JOIN payout_recipients rec ON rec.tenant_id = r.tenant_id AND rec.id = ${dueRecipientId}::uuid
       WHERE r.tenant_id = ${tenantId}::uuid AND r.id = ${ruleId}::uuid
-        AND r.status = 'ACTIVE'
+        AND r.status = 'ACTIVE' AND r.confirmed_at IS NOT NULL AND r.confirmed_by IS NOT NULL
         AND rec.status = 'ACTIVE' AND rec.payment_account_ref IS NOT NULL AND rec.account_confirmed_at IS NOT NULL
     `;
     const row = rows[0];
@@ -101,13 +107,16 @@ export class PrismaPayoutHoldRepository {
   }
 
   async createRelease(input: {
-    tenantId: string; holdId: string; outboxEventId: string; ruleSnapshot: unknown | null; releasedCents: bigint;
+    tenantId: string; holdId: string; outboxEventId: string; ruleSnapshot: PayoutHoldReleaseRuleSnapshot;
+    releasedCents: bigint; yardCents: bigint; managerResidualCents: bigint;
   }): Promise<PayoutHoldReleaseRow> {
     const rows = await this.tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO payout_hold_releases (tenant_id, hold_id, outbox_event_id, rule_snapshot, released_amount)
+      INSERT INTO payout_hold_releases (
+        tenant_id, hold_id, outbox_event_id, rule_snapshot, released_amount, yard_amount, manager_residual_amount
+      )
       VALUES (${input.tenantId}::uuid, ${input.holdId}::uuid, ${input.outboxEventId}::uuid,
-        ${input.ruleSnapshot == null ? "{}" : JSON.stringify(input.ruleSnapshot)}::jsonb,
-        ${input.releasedCents}::numeric / 100)
+        ${JSON.stringify(input.ruleSnapshot)}::jsonb, ${input.releasedCents}::numeric / 100,
+        ${input.yardCents}::numeric / 100, ${input.managerResidualCents}::numeric / 100)
       RETURNING id
     `;
     const row = rows[0];

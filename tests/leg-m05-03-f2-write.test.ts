@@ -115,3 +115,37 @@ for (const cents of [9300n, 4000n]) {
   test(`T-16 · estorno de ${cents} centavos cancela o acerto pendente antes de reduzir o saldo retido`, () =>
     expectRefundCancelsRelease(cents));
 }
+
+test("T-13 · pedido de acerto de 92,00 com regra 80% grava 73,60 e 18,40 sem reduzir o hold", async () => {
+  const { releasePayoutHoldTx } = await import("../src/modules/payouts/payout-hold.service.js");
+  const writes: Array<{ sql: string; params: unknown[] }> = [];
+  const tx = {
+    async $queryRaw(parts: TemplateStringsArray, ...params: unknown[]) {
+      const sql = parts.join("?");
+      if (sql.includes("FOR UPDATE OF h")) return [{
+        id: "hold", charge_id: "charge", status: "DUE", amount_cents: 9200n, remaining_cents: 9200n,
+        rule_id: "rule", due_recipient_id: "partner",
+      }];
+      if (sql.includes("FROM payout_hold_releases")) return [];
+      if (sql.includes("FROM payout_rules")) return [{
+        rule_id: "rule", rule_version: 2, rule_status: "ACTIVE", rule_scope: "YARD",
+        rule_percentage: "80.000000", rule_yard_percentage: null,
+        recipient_id: "partner", payment_account_ref: "partner-account", account_confirmed_at: new Date(0),
+      }];
+      if (sql.includes("INSERT INTO payout_outbox_events")) return [{ id: "event" }];
+      if (sql.includes("INSERT INTO payout_hold_releases")) {
+        writes.push({ sql, params });
+        return [{ id: "release" }];
+      }
+      throw new Error(sql);
+    },
+  };
+  const result = await releasePayoutHoldTx(tx as never, {
+    tenantId: "org", holdId: "hold", target: "stripe", idempotencyKey: "release-1", reason: "Acerto", occurredAt: new Date(0),
+  });
+  assert.equal(result.status, "REQUESTED");
+  assert.equal(result.status === "REQUESTED" && result.remainingCents, 9_200n);
+  assert.equal(writes.length, 1);
+  assert.match(writes[0]!.sql, /yard_amount, manager_residual_amount/);
+  assert.deepEqual(writes[0]!.params.slice(-3), [9_200n, 7_360n, 1_840n]);
+});

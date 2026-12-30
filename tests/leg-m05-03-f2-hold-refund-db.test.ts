@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import test, { after, before } from "node:test";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
+import { appendPayoutOutboxEventTx } from "../src/modules/payouts/payout-outbox-prisma.repository.js";
 import { releasePayoutHoldTx } from "../src/modules/payouts/payout-hold.service.js";
 import { PrismaPayoutHoldRepository } from "../src/modules/payouts/payout-hold-prisma.repository.js";
 import { createPayoutRefundTx, splitPayoutRefundProportional } from "../src/modules/payouts/payout-refund.service.js";
@@ -372,5 +373,29 @@ test("T-14/T-16 db · estorno parcial cancela um acerto e só um pedido novo con
       [first.releaseId, ["27.90", "CANCELLED"]],
       [next[0].releaseId, ["18.90", "PENDING"]],
     ]));
+  });
+});
+
+test("T-15 db · a falta da parte da gestora reverte pedido e evento no COMMIT", async () => {
+  const org = await seedOrganization();
+  const { hold } = await releasableHold(org, await org.yard("Pátio Norte"), "CNL3A16");
+  let insertReached = false;
+  await assert.rejects(withTenantRls(role.client, org.tenantId, async (tx) => {
+    const eventId = await appendPayoutOutboxEventTx(tx, {
+      tenantId: org.tenantId, aggregateType: "hold_release", aggregateId: hold.id, eventType: "hold_release",
+      payload: {}, target: "asaas", idempotencyKey: "acerto-incompleto", occurredAt: start,
+    });
+    await tx.$executeRaw`
+      INSERT INTO payout_hold_releases (tenant_id, hold_id, outbox_event_id, released_amount, yard_amount)
+      VALUES (${org.tenantId}::uuid, ${hold.id}::uuid, ${eventId}::uuid, 27.90, 22.32)
+    `;
+    insertReached = true;
+  }), /payout_release_incomplete/);
+  assert.equal(insertReached, true);
+  await withTenantRls(role.client, org.tenantId, async (tx) => {
+    assert.equal(await tx.payoutHoldRelease.count({ where: { tenant_id: org.tenantId, hold_id: hold.id } }), 0);
+    assert.equal(await tx.payoutOutboxEvent.count({ where: { tenant_id: org.tenantId, aggregate_id: hold.id } }), 0);
+    const unchanged = await tx.payoutHold.findUniqueOrThrow({ where: { id: hold.id, tenant_id: org.tenantId } });
+    assert.deepEqual([unchanged.status, unchanged.remaining_amount.toFixed(2)], ["DUE", "27.90"]);
   });
 });

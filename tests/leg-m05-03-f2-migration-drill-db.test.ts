@@ -11,6 +11,7 @@ import { splitStatements } from "../scripts/migration-transaction-guard.mjs";
 // e definição completa normalizada, RLS FORCE, triggers diferidos e bloco de DELETE na fila.
 
 const migration = new URL("../prisma/migrations/20270111070000_leg_m05_03_hold_refund_outbox/migration.sql", import.meta.url);
+const releaseCompleteness = new URL("../prisma/migrations/20270113010300_payout_release_completeness/migration.sql", import.meta.url);
 const tables = ["payout_hold_refund_parts", "payout_hold_releases", "payout_outbox_events", "payout_refund_parts", "payout_refunds"];
 const databaseUrl = process.env.DATABASE_URL;
 
@@ -41,6 +42,7 @@ test("T-23 F2 · migração aditiva cria as 5 tabelas com RLS FORCE, UNIQUEs nom
       BEGIN RETURN NEW; END; $$;
     `);
     await client.query(sql);
+    await client.query(await readFile(releaseCompleteness, "utf8"));
 
     const { rows: created } = await client.query(
       "SELECT relname FROM pg_class WHERE relnamespace = $1::regnamespace AND relname = ANY($2) ORDER BY relname",
@@ -71,7 +73,7 @@ test("T-23 F2 · migração aditiva cria as 5 tabelas com RLS FORCE, UNIQUEs nom
 
     const { rows: triggers } = await client.query(`
       SELECT tgname, tgdeferrable, tginitdeferred FROM pg_trigger
-      WHERE tgrelid IN ('payout_refunds'::regclass, 'payout_refund_parts'::regclass, 'payout_hold_refund_parts'::regclass)
+      WHERE tgrelid IN ('payout_refunds'::regclass, 'payout_refund_parts'::regclass, 'payout_hold_refund_parts'::regclass, 'payout_hold_releases'::regclass)
         AND NOT tgisinternal ORDER BY tgname
     `);
     assert.deepEqual(
@@ -80,6 +82,7 @@ test("T-23 F2 · migração aditiva cria as 5 tabelas com RLS FORCE, UNIQUEs nom
         ["payout_hold_draw_cap_trigger", true, true],
         ["payout_refund_completeness_trigger", true, true],
         ["payout_refund_part_teto_trigger", true, true],
+        ["payout_release_completeness_trigger", true, true],
       ],
     );
   } finally {

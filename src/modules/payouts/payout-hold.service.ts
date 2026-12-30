@@ -1,3 +1,4 @@
+import { HUNDRED_PERCENT_SCALED, percentageToScaled } from "./payout-shares.js";
 import type {
   LegacyChargePosition,
   PayoutObligationReceipt,
@@ -138,7 +139,7 @@ async function payout_hold_release_rule_check(
   repo: PrismaPayoutHoldRepository,
   tenantId: string,
   hold: PayoutHoldRow,
-): Promise<Record<string, unknown>> {
+) {
   if (!hold.ruleId || !hold.dueRecipientId) {
     throw new PayoutError(409, "hold_rule_unconfirmed", "Hold requires an active rule and a confirmed account.");
   }
@@ -175,6 +176,12 @@ export async function releasePayoutHoldTx(
   }
   const ruleSnapshot = await payout_hold_release_rule_check(repo, input.tenantId, hold);
   const releasedCents = hold.remainingCents;
+  const percentage = ruleSnapshot.rule.percentage ?? ruleSnapshot.rule.yardPercentage;
+  if (percentage === null) {
+    throw new PayoutError(409, "hold_rule_unconfirmed", "O percentual do acerto precisa estar confirmado.");
+  }
+  const yardCents = (releasedCents * percentageToScaled(percentage) + HUNDRED_PERCENT_SCALED / 2n) / HUNDRED_PERCENT_SCALED;
+  const managerResidualCents = releasedCents - yardCents;
   const outboxEventId = await appendPayoutOutboxEventTx(tx, {
     tenantId: input.tenantId,
     aggregateType: "hold_release",
@@ -186,7 +193,7 @@ export async function releasePayoutHoldTx(
     payload: { holdId: hold.id, chargeId: hold.chargeId, releasedCents: releasedCents.toString(), reason: input.reason },
   });
   const release = await repo.createRelease({
-    tenantId: input.tenantId, holdId: input.holdId, outboxEventId, ruleSnapshot, releasedCents,
+    tenantId: input.tenantId, holdId: input.holdId, outboxEventId, ruleSnapshot, releasedCents, yardCents, managerResidualCents,
   });
   return { status: "REQUESTED", releaseId: release.id, outboxEventId, releasedCents, remainingCents: hold.remainingCents };
 }
