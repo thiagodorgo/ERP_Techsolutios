@@ -90,8 +90,8 @@ try {
     outcomes.push({ endpoint: "Liberação", pass: false, reason: error.message });
   }
   for (const outcome of outcomes) console.log(JSON.stringify(outcome));
-  assert.equal(outcomes.filter((outcome) => !outcome.pass).length, 0);
   if (process.env.ERP_CAPTURE_DIR) await captureScreens(browser, origin, process.env.ERP_CAPTURE_DIR);
+  assert.equal(outcomes.filter((outcome) => !outcome.pass).length, 0);
 } finally {
   await browser?.close();
   await vite.close();
@@ -201,6 +201,8 @@ async function captureScreens(browser, origin, output) {
         await page.getByRole("button", { name: scenario.edit }).click();
         await page.getByRole("dialog").locator(scenario.input).waitFor({ timeout: 4000 });
         await page.screenshot({ path: join(output, "ftelas-2812-" + slug + "-edicao-" + width + ".png") });
+      } catch (error) {
+        console.error(JSON.stringify({ capture: slug, width, error: error.message }));
       } finally {
         await page.close();
       }
@@ -219,11 +221,13 @@ async function captureScreens(browser, origin, output) {
       if (width === 390) await collapseMobileSidebar(page);
       await page.getByRole("row", { name: /FAT-110|Oficina Horizonte/ }).click({ timeout: 12000 });
       await evidence(page, "financeiro", width, output);
+    } catch (error) {
+      console.error(JSON.stringify({ capture: "financeiro", width, error: error.message }));
     } finally {
       await page.close();
     }
   }
-  await captureReference(browser);
+  await captureReference(browser).catch((error) => console.error(JSON.stringify({ capture: "referencia-financeiro", error: error.message })));
   await captureRelease(browser, origin, output);
 }
 
@@ -290,6 +294,8 @@ async function captureRelease(browser, origin, output) {
       await page.goto(new URL("/patios/processos/" + id, origin).href);
       await page.getByText("A liberação está aberta e o sistema ainda não apresentou as conferências.", { exact: true }).scrollIntoViewIfNeeded({ timeout: 12000 });
       await evidence(page, "liberacao", width, output);
+    } catch (error) {
+      console.error(JSON.stringify({ capture: "liberacao", width, error: error.message }));
     } finally {
       await page.close();
     }
