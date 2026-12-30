@@ -158,6 +158,7 @@ if (!connectionString) {
     } finally {
       await db.$executeRawUnsafe(`DELETE FROM authority_mobile_sessions WHERE tenant_id = $1::uuid`, tenantId);
       await db.$executeRawUnsafe(`DELETE FROM authority_credentials WHERE id = $1::uuid`, credential.id);
+      await db.$executeRawUnsafe(`DELETE FROM authority_units WHERE tenant_id = $1::uuid`, tenantId);
       await db.$executeRawUnsafe(`DELETE FROM tenants WHERE id = $1::uuid`, tenantId);
     }
   });

@@ -1380,7 +1380,7 @@ if (!connectionString) {
       for (const table of [
         "impound_settlement_reversals", "impound_manual_settlement_lines", "impound_manual_settlements", "fiscal_documents",
         "financial_title_changes", "financial_entries", "financial_cash_sessions", "financial_titles", "financial_period_closes", "release_requirement_checks",
-        "auction_lots", "auction_events", "release_authority_reversals", "release_authority_decisions", "authority_credentials", "impound_releases", "impound_late_entry_grants", "process_charges", "impound_outbox_events", "custody_events", "impound_reentries", "impound_processes", "attachments",
+        "auction_lots", "auction_events", "release_authority_reversals", "release_authority_decisions", "authority_credentials", "authority_units", "impound_releases", "impound_late_entry_grants", "process_charges", "impound_outbox_events", "custody_events", "impound_reentries", "impound_processes", "attachments",
         "yard_spots", "yard_areas", "yards", "branches", "financial_accounts", "tariffs", "price_tables", "jurisdiction_profiles", "service_catalog", "user_permission_grants", "user_role_assignments", "roles", "user_access_scopes", "users", "audit_logs",
       ]) {
         await tx.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);

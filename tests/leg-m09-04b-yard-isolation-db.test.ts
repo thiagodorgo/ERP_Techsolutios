@@ -170,6 +170,7 @@ async function cleanup(admin: PrismaClient, tenantId: string): Promise<void> {
   await admin.userAccessScope.deleteMany({ where: { tenant_id: tenantId } });
   await admin.team.deleteMany({ where: { tenant_id: tenantId } });
   await admin.authorityCredential.deleteMany({ where: { tenant_id: tenantId } });
+  await admin.authorityUnit.deleteMany({ where: { tenant_id: tenantId } });
   await admin.user.deleteMany({ where: { tenant_id: tenantId } });
   await admin.yard.deleteMany({ where: { tenant_id: tenantId } });
   await admin.branch.deleteMany({ where: { tenant_id: tenantId } });

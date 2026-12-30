@@ -150,6 +150,8 @@ test("T-H1-db escritor M03 resolve UUIDs distintos e mantém pendentes homônimo
         await admin.$executeRaw`DELETE FROM legacy_import_tenant_branch_bindings WHERE tenant_id = ${tenantId}::uuid`;
         await admin.serviceCatalog.deleteMany({ where });
         await admin.branch.deleteMany({ where });
+        await admin.auditLog.deleteMany({ where });
+        await admin.user.deleteMany({ where });
         await admin.tenant.delete({ where: { id: tenantId } });
       }
     } finally {

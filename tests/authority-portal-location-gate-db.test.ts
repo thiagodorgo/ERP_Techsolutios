@@ -71,6 +71,7 @@ if (!connectionString) {
         await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
         await tx.$executeRaw`DELETE FROM portal_access_logs WHERE tenant_id = ANY(${tenantIds}::uuid[])`;
         await tx.$executeRaw`DELETE FROM authority_credentials WHERE tenant_id = ANY(${tenantIds}::uuid[])`;
+        await tx.$executeRaw`DELETE FROM authority_units WHERE tenant_id = ANY(${tenantIds}::uuid[])`;
       });
       await admin.tenant.deleteMany({ where: { id: { in: tenantIds } } });
     }

@@ -155,12 +155,13 @@ async function runLogin(
   return service.login({ ...input, challengeId: challenge.challengeId, solution, ip: "203.0.113.7" });
 }
 
-// Teardown FK-safe: portal_access_logs (trigger append-only → replica) → authority_credentials (mutável) → tenant.
+// Teardown FK-safe: portal_access_logs (trigger append-only → replica) → authority_credentials (mutável) → authority_units → tenant.
 async function teardown(client: BootstrapClient, tenantId: string): Promise<void> {
   await client.$transaction(async (tx) => {
     await tx.$executeRawUnsafe("SET LOCAL session_replication_role = 'replica'");
     await tx.$executeRawUnsafe(`DELETE FROM portal_access_logs WHERE tenant_id = '${tenantId}'::uuid`);
     await tx.$executeRawUnsafe(`DELETE FROM authority_credentials WHERE tenant_id = '${tenantId}'::uuid`);
+    await tx.$executeRawUnsafe(`DELETE FROM authority_units WHERE tenant_id = '${tenantId}'::uuid`);
   });
   await client.tenant.deleteMany({ where: { id: tenantId } });
 }
