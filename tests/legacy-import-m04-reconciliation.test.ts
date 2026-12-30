@@ -139,6 +139,46 @@ test("uma retenção persistida bloqueia a conferência mesmo quando todos os va
   await assert.rejects(service.get({ ...actor, userId: "recortado" }, batchId, report.version), { statusCode: 404 });
 });
 
+test("o produtor distingue estrutura vazia comprovada, preenchimento indevido e revisão ausente", () => {
+  const { inventory, entries } = m04CensusFixture();
+  const input = {
+    inventory, entries, sourceSystem,
+    rows: { bancos: [
+      { sourceKey: "vazio", row: { bc_saldo: "" } },
+      { sourceKey: "preenchido", row: { bc_saldo: "10" } },
+      { sourceKey: "sem-revisao", row: { bc_saldo: null } },
+    ] },
+  };
+  const target = [
+    { table: "bancos", sourceKey: "vazio", payload: {}, retentionReasons: [] },
+    { table: "bancos", sourceKey: "preenchido", payload: {}, retentionReasons: ["campo_estrutural_preenchido"] },
+  ];
+  const report = reconcileM04Report(m04Import.produceM04BatchEvidence(input, target));
+  const field = report.census.fields.find(({ itemId }) => itemId === "bancos.bc_saldo");
+  assert.deepEqual([field?.sourceCount, field?.targetCount, field?.differences, field?.missingEvidence], [3, 2, 2, false]);
+  assert.equal(report.status, "blocked");
+});
+
+test("o produtor compara os cinco campos do razão sem usar a cópia do acervo como destino", () => {
+  const { inventory, entries } = m04CensusFixture();
+  const row = { ct_valor: "12,50", ct_emissao: "2022-01-03", ct_vencto: "2022-02-05", ct_pagto: "2022-02-06", ct_valorpago: "8,25" };
+  const archive = [{ table: "contas", sourceKey: "conta-ficticia", payload: row, retentionReasons: [] }];
+  const evidence = [{
+    sourceKey: "conta-ficticia",
+    title: { amountCents: "1250", issuedOn: "2022-01-03", dueOn: "2022-02-05" },
+    settlement: { amountCents: "824", paidOn: "2022-02-06" },
+  }];
+  const snapshot = m04Import.produceM04BatchEvidence(
+    { inventory, entries, sourceSystem, rows: { contas: [{ sourceKey: "conta-ficticia", row }] } },
+    archive, { source: [], target: [] }, evidence,
+  );
+  const report = reconcileM04Fields(snapshot);
+  assert.deepEqual(report.fields.filter(({ itemId }) => Object.hasOwn(row, itemId.split(".")[1]!))
+    .map(({ itemId, differences }) => [itemId, differences]), [
+    ["contas.ct_emissao", 0], ["contas.ct_vencto", 0], ["contas.ct_valor", 0], ["contas.ct_pagto", 0], ["contas.ct_valorpago", 1],
+  ]);
+});
+
 test("T-36/T-37: a conferência M04 inclui os 214 itens nominais na ordem do inventário", () => {
   const { inventory, entries, ids, source } = m04CensusFixture();
   const input = { inventory, entries, source, target: [...source].reverse() };

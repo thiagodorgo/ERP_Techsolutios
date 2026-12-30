@@ -134,6 +134,15 @@ test("T-41–T-48 e T-53/T-54 negativos: carga M04 fictícia, retenções e dois
     const replay = await runner.run({ ...input, existingBatchId: batch.id }, actor);
     assert.equal(replay.id, result.id);
     assert.deepEqual(await effects(), finished, "T-47: replay usa os mesmos IDs, mapas, espera, acervo e relatório");
+    const anotherBatch = await runner.run({ ...input, sourceSnapshot: "fixture-reapresentado" }, actor);
+    assert.notEqual(anotherBatch.id, result.id);
+    assert.equal(anotherBatch.rows_held, result.rows_held);
+    assert.deepEqual(await effects(), finished, "T-45/T-47: outro lote reaproveita as esperas e as revisões sem criar efeitos");
+    const anotherReport = await reports.list(tenantId, anotherBatch.id);
+    const reportContent = ({ dimension, integrity_sha256, result }: typeof anotherReport[number]) =>
+      ({ dimension, integrity_sha256, result });
+    assert.deepEqual(anotherReport.map(reportContent), finished[6].map(reportContent),
+      "a espera registrada no primeiro lote também bloqueia o relatório da reapresentação");
     return {
       tenantId, batchId: batch.id, userId: operator.id, archive: finished[4].map(({ id: _id, ...row }) => row),
       issues: finished[5].map(({ id: _id, ...row }) => row), counter: [result.rows_read, result.rows_written, result.rows_held],

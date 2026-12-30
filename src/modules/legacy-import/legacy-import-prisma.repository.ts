@@ -107,6 +107,7 @@ import { reconcileLegacySnapshot } from "./reconciliation.engine.js";
 import { PrismaLegacyReconciliationRepository, saveLegacyReconciliationTx } from "./reconciliation-prisma.repository.js";
 import { reconcileM04Report } from "./reconciliation.engine.js";
 import type { M04ReconciliationMoneyEffect } from "./reconciliation.types.js";
+import type { M04StoredLedgerFields } from "./importers/m04.import.js";
 import { FINANCIAL_TITLE_STATUSES, type FinancialTitleStatus } from "../financial-titles/financial-title.types.js";
 import { m04ReportDecimalToCents } from "./m04-financial-report.contract.js";
 import { LegacyReconciliationService } from "./reconciliation.service.js";
@@ -777,8 +778,8 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       if (input.m04Reconciliation) {
         const projection = input.m04Reconciliation;
         const evidence = await this.readM04BatchArchiveEvidence(tx, tenantId, projection);
-        const money = await this.readM04BatchLedgerEvidence(tx, tenantId, projection);
-        const report = reconcileM04Report(produceM04BatchEvidence(projection, evidence, money));
+        const { fields, ...money } = await this.readM04BatchLedgerEvidence(tx, tenantId, projection);
+        const report = reconcileM04Report(produceM04BatchEvidence(projection, evidence, money, fields));
         await saveLegacyReconciliationTx(tx, tenantId, input.actorUserId ?? null, { ...report, batchId });
       }
       await releaseLeaseOnTx(tx, tenantId, lease);
@@ -1643,6 +1644,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
   ) {
     const source: M04ReconciliationMoneyEffect[] = [];
     const target: M04ReconciliationMoneyEffect[] = [];
+    const fields: M04StoredLedgerFields[] = [];
     const originOf = ({ table, sourceKey }: M04ArchiveEntry["origin"]) =>
       legacyM04RowOrigin(table, sourceKey, input.sourceSystem);
     const whereTenant = { tenant_id: tenantId };
@@ -1687,12 +1689,14 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             where: { ...whereTenant, deleted_at: null }, take: 2,
             select: {
               id: true, account_id: true, currency: true, status: true, competencia: true, amount: true,
+              issue_date: true, due_date: true,
               direction: true, yard_id: true, yard: { select: { branch_id: true } }, work_order_id: true,
               financial_entries: {
                 where: { ...whereTenant, deleted_at: null }, take: 2,
                 select: {
                   account_id: true, currency: true, competencia: true, amount: true, yard_id: true, direction: true,
                   yard: { select: { branch_id: true } }, reversal_of: true, client_action_id: true,
+                  occurred_at: true,
                 },
               },
             },
@@ -1702,16 +1706,30 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       const title = launch?.titles.length === 1 ? launch.titles[0] : undefined;
       if (!title?.account_id || !FINANCIAL_TITLE_STATUSES.some((status) => status === title.status)) continue;
       const status = title.status as FinancialTitleStatus;
+      const amountCents = m04ReportDecimalToCents(title.amount.toFixed(2)).toString();
+      const [payment] = title.financial_entries;
+      const proven = payment && title.financial_entries.length === 1 && !payment.reversal_of
+        && payment.client_action_id === legacyM04OriginActionId(origin, "settlement");
+      if (!pair && entry.origin.table === "contas") {
+        fields.push({
+          sourceKey: entry.origin.sourceKey,
+          title: {
+            amountCents, issuedOn: title.issue_date.toISOString().slice(0, 10),
+            dueOn: title.due_date.toISOString().slice(0, 10),
+          },
+          ...(proven ? { settlement: {
+            amountCents: m04ReportDecimalToCents(payment.amount.toFixed(2)).toString(),
+            paidOn: payment.occurred_at.toISOString().slice(0, 10),
+          } } : !payment ? { settlement: null } : {}),
+        });
+      }
       target.push({
         origin, effect: "obligation", account: title.account_id, status, currency: title.currency,
-        month: title.competencia, cents: m04ReportDecimalToCents(title.amount.toFixed(2)).toString(),
+        month: title.competencia, cents: amountCents,
         direction: title.direction, yard: title.yard_id ?? undefined, branch: title.yard?.branch_id ?? undefined,
         process: title.work_order_id ?? undefined,
       });
-      const [payment] = title.financial_entries;
       if (!payment) continue;
-      const proven = title.financial_entries.length === 1 && !payment.reversal_of
-        && payment.client_action_id === legacyM04OriginActionId(origin, "settlement");
       target.push({
         origin, effect: "settlement", account: payment.account_id, status, currency: payment.currency,
         month: payment.competencia, cents: m04ReportDecimalToCents(payment.amount.toFixed(2)).toString(),
@@ -1719,7 +1737,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         yard: payment.yard_id ?? undefined, branch: payment.yard?.branch_id ?? undefined,
       });
     }
-    return { source, target };
+    return { source, target, fields };
   }
 
   private async persistM04Institution(

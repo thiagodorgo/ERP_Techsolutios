@@ -388,6 +388,12 @@ test("T-23/T-30/T-49/T-50/T-58/T-64: contas e baixas atravessam a unidade real e
     const parity = reconciliation.find(({ dimension }) => dimension === "parity");
     assert.deepEqual((parity?.result as { data?: { retentions?: unknown } })?.data?.retentions,
       [{ reason: "valor_invalido", count: 1 }]);
+    const fields = (parity?.result as { data?: {
+      fields?: readonly { itemId: string; sourceCount: number; targetCount: number; differences: number }[];
+    } })?.data?.fields;
+    const amountField = fields?.find(({ itemId }) => itemId === "contas.ct_valor");
+    assert.deepEqual([amountField?.sourceCount, amountField?.targetCount, amountField?.differences], [5, 5, 1],
+      "quatro títulos conferidos no razão; o valor retido aparece como arquivado, sem equivalência operacional");
     const publishedMaps = await admin.legacyRecordMap.findMany({
       where: { ...where, import_batch_id: published.id, target_model: "FinancialTitle" },
       select: { source_key: true, target_id: true },

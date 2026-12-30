@@ -755,6 +755,31 @@ export type M04StoredBatchEvidence = {
   readonly retentionReasons: readonly string[];
 };
 
+export type M04StoredLedgerFields = {
+  readonly sourceKey: string;
+  readonly title?: { readonly amountCents: string; readonly issuedOn: string; readonly dueOn: string };
+  readonly settlement?: { readonly amountCents: string; readonly paidOn: string } | null;
+};
+
+const M04_ACCOUNT_LEDGER_FIELDS: Readonly<Partial<Record<string, (row: M04StoredLedgerFields) => string | null | undefined>>> = {
+  ct_emissao: ({ title }) => title?.issuedOn,
+  ct_vencto: ({ title }) => title?.dueOn,
+  ct_valor: ({ title }) => title?.amountCents,
+  ct_pagto: ({ settlement }) => settlement === null ? null : settlement?.paidOn,
+  ct_valorpago: ({ settlement }) => settlement === null ? null : settlement?.amountCents,
+};
+
+function m04CensusOriginValue(row: M04SourceRow["row"], field: ReturnType<typeof compileLegacyM04ColumnPlan>[number]) {
+  const value = retainedM04Text(row[field.column]);
+  if (field.destination === "structure_only") return value?.trim() ? value : null;
+  if (field.table !== "contas" || (field.column !== "ct_valor" && field.column !== "ct_valorpago")) return value;
+  try {
+    return legacyM04MoneyToCents(value)?.toString() ?? null;
+  } catch {
+    return value;
+  }
+}
+
 /** Lê o extrator e os valores relidos do acervo como lados distintos. */
 export function produceM04BatchEvidence(
   input: Pick<M04ArchiveInput, "inventory" | "rows" | "sourceSystem"> & {
@@ -762,6 +787,7 @@ export function produceM04BatchEvidence(
   },
   archive: readonly M04StoredBatchEvidence[],
   money: M04ReconciliationSnapshot["money"] = { source: [], target: [] },
+  ledger: readonly M04StoredLedgerFields[] = [],
 ): M04ReconciliationSnapshot {
   const plan = compileLegacyM04ColumnPlan(input.inventory);
   const byTable = new Map<string, M04StoredBatchEvidence[]>();
@@ -774,20 +800,34 @@ export function produceM04BatchEvidence(
       reasonCounts.set(reason, (reasonCounts.get(reason) ?? 0) + 1);
     }
   }
-  const source = plan.flatMap(({ itemId, table, column, targetModel, destination }) => {
-    if (destination === "structure_only") return [];
+  const source = plan.map((field) => {
+    const { itemId, table, targetModel } = field;
     const rows = (input.rows[table] ?? []).filter(({ sourceKey }) => typeof sourceKey === "string" && sourceKey.trim());
-    return [{ itemId, observations: rows.map(({ sourceKey, row }) => ({
-      sourceSystem: input.sourceSystem, sourceKey, value: retainedM04Text(row[column]), destination: targetModel,
-    })) }];
+    return { itemId, observations: rows.map(({ sourceKey, row }) => ({
+      sourceSystem: input.sourceSystem, sourceKey, value: m04CensusOriginValue(row, field), destination: targetModel,
+    })) };
   });
   const target = plan.flatMap(({ itemId, table, column, destination, targetModel }) => {
-    if (destination === "structure_only") return [];
     const observations: M04CensusObservation[] = [];
+    const readLedger = table === "contas" ? M04_ACCOUNT_LEDGER_FIELDS[column] : undefined;
+    const observedLedgerKeys = new Set<string>();
+    if (readLedger) {
+      for (const row of ledger) {
+        const value = readLedger(row);
+        if (value === undefined) continue;
+        observations.push({ sourceSystem: input.sourceSystem, sourceKey: row.sourceKey, value, destination: targetModel });
+        observedLedgerKeys.add(row.sourceKey);
+      }
+    }
     for (const { sourceKey, payload } of byTable.get(table) ?? []) {
-      if (payload && Object.hasOwn(payload, column)) observations.push({
-        sourceSystem: input.sourceSystem, sourceKey, value: payload[column]!, destination: "HistoricalRecord",
-      });
+      if (!payload || observedLedgerKeys.has(sourceKey)) continue;
+      if (destination === "structure_only" || Object.hasOwn(payload, column)) {
+        observations.push({
+          sourceSystem: input.sourceSystem, sourceKey,
+          value: Object.hasOwn(payload, column) ? payload[column]! : null,
+          destination: "HistoricalRecord",
+        });
+      }
     }
     return targetModel === "HistoricalRecord" || observations.length ? [{ itemId, observations }] : [];
   });
