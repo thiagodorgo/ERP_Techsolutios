@@ -6,6 +6,12 @@ import { PurchaseOrdersContent } from "../src/modules/fleet/purchasing/pages/Pur
 import { canPurchaseOrderAction, PURCHASE_ORDER_PERMISSIONS } from "../src/modules/fleet/purchasing/permissions";
 
 const order = { id: "po-1", title: "Filtros", supplierName: "Fornecedor", status: "submitted", createdAt: "2026-12-21T00:00:00Z", items: [{ id: "i-1", description: "Filtro", quantity: "2.000", unitValue: "19.90" }] };
+test("pedido de compra vazio usa o painel de estado do padrão", () => {
+  const html = renderToString(<PurchaseOrdersContent items={[]} permissions={[]} />);
+  assert.match(html, /data-state="empty"/);
+  assert.match(html, /Nenhum pedido de compra/);
+});
+
 test("[CA-08] pedidos e ações não aparecem sem a mesma permissão da rota", () => {
   assert.equal(PURCHASE_ORDER_PERMISSIONS.read, "purchase_orders:read");
   assert.equal(canPurchaseOrderAction([], PURCHASE_ORDER_PERMISSIONS.read), false);

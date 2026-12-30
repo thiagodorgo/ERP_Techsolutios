@@ -179,9 +179,6 @@
       "acoes-na-linha",
       "estilo-local"
     ],
-    "/fleet/purchase-orders": [
-      "estado-antigo"
-    ],
     "/fleet/fines": [
       "acoes-na-linha",
       "estilo-local"

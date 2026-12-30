@@ -39,6 +39,7 @@ export const ROTAS = [
   ["1B", "profissionais", "/cadastros/profissionais"],
   ["1D", "abastecimento", "/fleet/fuel"],
   ["1D", "manutencao", "/fleet/maintenance"],
+  ["1D", "pedidos-compra", "/fleet/purchase-orders"],
   ["1D", "multas", "/fleet/fines"],
   ["1E", "seguros", "/fleet/insurance"],
   ["1E", "danos", "/fleet/damages"],
@@ -214,6 +215,7 @@ function montarApi() {
       case "service-catalog": return { ...lista(extr.SERVICES), hasActiveCustodyLink: true };
       case "fuel-logs": return lista(d.logs);
       case "maintenance-orders": return lista(mm.ORDERS);
+      case "purchase-orders": return { items: [{ id: "pedido-1", title: "Filtros para revisão", supplierName: "Fornecedor Sintético", status: "submitted", createdAt: AT, items: [{ id: "filtro-1", description: "Filtro de óleo", quantity: "2", unitValue: "25.00" }] }] };
       case "fines": return lista(mm.FINES);
       case "insurance-policies": return lista(e.POLICIES);
       case "damages": return id ? data(um(danos, id)) : lista(danos);
@@ -281,7 +283,7 @@ function permissoes() {
       const alvo = path.join(pasta, item.name);
       if (item.isDirectory()) varrer(alvo);
       else if (/\.tsx?$/.test(item.name)) {
-        for (const achado of fs.readFileSync(alvo, "utf8").matchAll(/["']([a-z][a-z_-]*(?:[:.][a-zA-Z_]+)+)["']/g)) chaves.add(achado[1]);
+        for (const achado of fs.readFileSync(alvo, "utf8").matchAll(/["']([a-z][a-z_-]*(?:[:.][a-zA-Z_-]+)+)["']/g)) chaves.add(achado[1]);
       }
     }
   };
