@@ -89,10 +89,18 @@ test('T5 pedido do policial entra sempre', async () => {
       await m.h.admin.$executeRawUnsafe(`DROP FUNCTION ${nome}()`);
     }
   }
-  for (const [u, corpo] of [[null, { plate: novaPlaca() }], [null, { freeText: 'sem nada' }], [m.unidade, {}]] as const) { const k = await novaCredencial(m, u); const r = await pedir(m, k, corpo); console.log('T5', JSON.stringify(corpo), r.status, (await linhasDa(m, k)).length); }
+  // F13 (credential_unit_not_null): unidade sem pátio padrão no lugar de "sem unidade". Resultado esperado pelo
+  // código: parseRemovalRequest só recusa corpo que não é record (400); fora isso o pedido entra sempre (200,
+  // received, não juntado — credencial nova) e a linha fica gravada (propriedade do T5).
+  const semPatio = await novaUnidade(m.h.admin, m.org, null);
+  for (const [u, corpo] of [[semPatio, { plate: novaPlaca() }], [semPatio, { freeText: 'sem nada' }], [m.unidade, {}]] as const) {
+    const k = await novaCredencial(m, u); const r = await pedir(m, k, corpo);
+    assert.deepEqual(r, { status: 200, body: { data: { received: true, joined: false } } }, `T5 ${JSON.stringify(corpo)}: ${JSON.stringify(r.body)}`);
+    assert.equal((await linhasDa(m, k)).length, 1, `T5 o pedido entra: ${JSON.stringify(corpo)}`);
+  }
 });
 test('T6 órgão sem pátio padrão, triado para o p1, manda complemento', async () => {
-  const m = await mundo(); const o = await gente(m); const c = await novaCredencial(m, null); const plate = novaPlaca(); await pedir(m, c, { ...COMPLETO, plate }); const p = (await linhasDa(m, c))[0]!;
+  const m = await mundo(); const o = await gente(m); const c = await novaCredencial(m, await novaUnidade(m.h.admin, m.org, null)); const plate = novaPlaca(); await pedir(m, c, { ...COMPLETO, plate }); const p = (await linhasDa(m, c))[0]!;
   const r = await noConsole(m, m.gestor, 'PATCH', `/${p.id}/triage`, { expectedUpdatedAt: p.updated_at.toISOString(), yardId: m.p1 }); assert.equal(r.status, 200);
   await pedir(m, c, { ...COMPLETO, plate, freeText: 'COMPLEMENTO' }); const d = await noConsole(m, o.p1, 'GET', `/${p.id}`); assert.equal(d.status, 200); assert.ok(JSON.stringify(d.body).includes('COMPLEMENTO')); assert.equal(d.body.data.joinedHiddenCount, 0);
 });

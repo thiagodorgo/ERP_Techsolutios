@@ -110,10 +110,12 @@ test("T-10A/B · PostgreSQL projeta o ato real, separa evento divergente e prese
       const inconclusive = await seedCompleted("RELEASED", "STANDARD", yardId, "missing-id");
       // Após estorno com retorno ao pátio, a passagem original permanece RELEASED/COMPLETED.
       const revoked = await seedCompleted("RELEASED", "STANDARD", yardId, "match");
+      // F13 (credential_unit_not_null): credencial só nasce com unidade; unidade sintética é dado de fixture.
+      const unit = await tx.authorityUnit.create({ data: { tenant_id: tenantId, kind: "ORGAO", name: "Unidade da autoridade" } });
       const credential = await tx.authorityCredential.create({
         data: {
           tenant_id: tenantId, username: "autoridade-teste", authority_name: "Autoridade de teste",
-          password_hash: "fixture-sem-login",
+          password_hash: "fixture-sem-login", authority_unit_id: unit.id,
         },
       });
       const decision = await tx.releaseAuthorityDecision.create({

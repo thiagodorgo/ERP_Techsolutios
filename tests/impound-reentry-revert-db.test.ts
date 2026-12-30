@@ -205,9 +205,14 @@ async function seedRevert(): Promise<RevertSeed> {
   const revoker = await admin.user.create({ data: {
     tenant_id: seed.tenantId, name: "Revogador M0105B", email: `${randomUUID()}@example.invalid`,
   } });
+  // F13 (credential_unit_not_null): credencial só nasce com unidade; unidade sintética é dado de fixture.
+  const unit = await admin.authorityUnit.create({ data: {
+    tenant_id: seed.tenantId, kind: "ORGAO", name: "Unidade M0105B",
+  } });
   const credential = await admin.authorityCredential.create({ data: {
     tenant_id: seed.tenantId, authority_name: "Autoridade M0105B",
     username: `m0105b-${randomUUID()}`, password_hash: "scrypt$1024$8$1$c2FsdA$aGFzaA",
+    authority_unit_id: unit.id,
   } });
   const process = await admin.impoundProcess.update({
     where: { id: seed.processId },
@@ -237,9 +242,14 @@ async function seedRevertInTenant(base: RevertSeed): Promise<RevertSeed> {
   const revoker = await admin.user.create({ data: {
     tenant_id: base.tenantId, name: "Outro revogador M0105B", email: `${randomUUID()}@example.invalid`,
   } });
+  // F13 (credential_unit_not_null): credencial só nasce com unidade; unidade sintética é dado de fixture.
+  const unit = await admin.authorityUnit.create({ data: {
+    tenant_id: base.tenantId, kind: "ORGAO", name: "Unidade M0105B (segundo processo)",
+  } });
   const credential = await admin.authorityCredential.create({ data: {
     tenant_id: base.tenantId, authority_name: "Autoridade M0105B",
     username: `m0105b-${randomUUID()}`, password_hash: "scrypt$1024$8$1$c2FsdA$aGFzaA",
+    authority_unit_id: unit.id,
   } });
   const process = await admin.impoundProcess.create({ data: {
     tenant_id: base.tenantId, yard_id: base.yardId, profile_id: base.profileId,

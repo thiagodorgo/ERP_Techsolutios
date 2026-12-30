@@ -208,16 +208,26 @@ if (!connectionString) {
     )) as Array<{ id: string }>;
     beforeTenantId = tenantA!.id;
 
+    // F13 (credential_unit_not_null): o deploy do head já traz a unidade obrigatória; credencial sintética
+    // nasce com vínculo inequívoco (dado de fixture — o drill aqui é da flag de foto, não da nulabilidade).
+    const [unitA] = (await drill.$queryRawUnsafe(
+      `INSERT INTO authority_units (tenant_id, kind, name) VALUES ($1::uuid, 'ORGAO', $2) RETURNING id`,
+      tenantA!.id, `Unidade A ${suffix}`,
+    )) as Array<{ id: string }>;
+    const [unitB] = (await drill.$queryRawUnsafe(
+      `INSERT INTO authority_units (tenant_id, kind, name) VALUES ($1::uuid, 'ORGAO', $2) RETURNING id`,
+      tenantB!.id, `Unidade B ${suffix}`,
+    )) as Array<{ id: string }>;
     const [active] = (await drill.$queryRawUnsafe(
-      `INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, status)
-       VALUES ($1::uuid, $2, $3, $4, 'ACTIVE') RETURNING id`,
-      tenantA!.id, "Órgão Ativo", `ativo-${suffix}`, "scrypt$test$synthetic",
+      `INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, status, authority_unit_id)
+       VALUES ($1::uuid, $2, $3, $4, 'ACTIVE', $5::uuid) RETURNING id`,
+      tenantA!.id, "Órgão Ativo", `ativo-${suffix}`, "scrypt$test$synthetic", unitA!.id,
     )) as Array<{ id: string }>;
     beforeActiveCredentialId = active!.id;
     await drill.$executeRawUnsafe(
-      `INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, status)
-       VALUES ($1::uuid, $2, $3, $4, 'SUSPENDED')`,
-      tenantB!.id, "Órgão Suspenso", `susp-${suffix}`, "scrypt$test$synthetic",
+      `INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, status, authority_unit_id)
+       VALUES ($1::uuid, $2, $3, $4, 'SUSPENDED', $5::uuid)`,
+      tenantB!.id, "Órgão Suspenso", `susp-${suffix}`, "scrypt$test$synthetic", unitB!.id,
     );
 
     const count = async (): Promise<number> =>
@@ -256,10 +266,15 @@ if (!connectionString) {
       `M1001p C ${suffix}`, `m1001p-c-${suffix}`,
     )) as Array<{ id: string }>;
     afterTenantId = tenant!.id;
+    // F13 (credential_unit_not_null): credencial só nasce com unidade; unidade sintética é dado de fixture.
+    const [unitC] = (await drill.$queryRawUnsafe(
+      `INSERT INTO authority_units (tenant_id, kind, name) VALUES ($1::uuid, 'ORGAO', $2) RETURNING id`,
+      tenant!.id, `Unidade C ${suffix}`,
+    )) as Array<{ id: string }>;
     const [row] = (await drill.$queryRawUnsafe(
-      `INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, status)
-       VALUES ($1::uuid, $2, $3, $4, 'ACTIVE') RETURNING id, can_upload_photos`,
-      tenant!.id, "Órgão Novo", `novo-${suffix}`, "scrypt$test$synthetic",
+      `INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, status, authority_unit_id)
+       VALUES ($1::uuid, $2, $3, $4, 'ACTIVE', $5::uuid) RETURNING id, can_upload_photos`,
+      tenant!.id, "Órgão Novo", `novo-${suffix}`, "scrypt$test$synthetic", unitC!.id,
     )) as Array<{ id: string; can_upload_photos: boolean }>;
     afterActiveCredentialId = row!.id;
     assert.equal(row!.can_upload_photos, false, "DEFAULT false vale para INSERT sem a coluna");

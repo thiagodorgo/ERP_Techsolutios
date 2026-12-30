@@ -606,9 +606,11 @@ if (!connectionString) {
     await ok("prepara o reparo", repairStep(repair), 201);
     await oldApproval(repair);
     const portal = await started();
+    // F13 (credential_unit_not_null): credencial só nasce com unidade; unidade sintética é dado de fixture.
     await oldApproval(portal, await one(
-      `INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash) VALUES ($1::uuid, 'Órgão', $2, 'scrypt$x') RETURNING id`,
-      a.tenantId, `orgao-${randomUUID().slice(0, 8)}`));
+      `INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, authority_unit_id) VALUES ($1::uuid, 'Órgão', $2, 'scrypt$x', $3::uuid) RETURNING id`,
+      a.tenantId, `orgao-${randomUUID().slice(0, 8)}`,
+      await one(`INSERT INTO authority_units (tenant_id, kind, name) VALUES ($1::uuid, 'ORGAO', 'Unidade') RETURNING id`, a.tenantId)));
     const fresh = await started();
     await ok("autorização nova", approve(people.supervisor, fresh, { ...number, document_id: await document(fresh) }), 200);
 

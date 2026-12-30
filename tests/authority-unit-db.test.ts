@@ -75,13 +75,14 @@ if (!connectionString) {
       await insertUnit(tenantA.id, "a4", "SETOR", "a1");
       await insertUnit(tenantB.id, "b1", "ORGAO");
 
+      // F13 (credential_unit_not_null): credencial só nasce com unidade — a1/b1 já foram semeadas acima (dado de fixture).
       await admin.$executeRaw`
-        INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash)
-        VALUES (${tenantA.id}::uuid, 'Autoridade A', ${`ua-${suffix}`}, 'scrypt$1024$8$1$c2FsdA$aGFzaA')
+        INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, authority_unit_id)
+        VALUES (${tenantA.id}::uuid, 'Autoridade A', ${`ua-${suffix}`}, 'scrypt$1024$8$1$c2FsdA$aGFzaA', ${unitIds.a1}::uuid)
       `;
       await admin.$executeRaw`
-        INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash)
-        VALUES (${tenantB.id}::uuid, 'Autoridade B', ${`ub-${suffix}`}, 'scrypt$1024$8$1$c2FsdA$aGFzaA')
+        INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, authority_unit_id)
+        VALUES (${tenantB.id}::uuid, 'Autoridade B', ${`ub-${suffix}`}, 'scrypt$1024$8$1$c2FsdA$aGFzaA', ${unitIds.b1}::uuid)
       `;
       await admin.$executeRaw`
         INSERT INTO work_orders (tenant_id, code, title, authority_unit_id)
@@ -152,7 +153,7 @@ if (!connectionString) {
 
   test("B-LEG-M09-02 (T-022-db): RLS authority_credentials - leitura e escrita sob o GUC de A; INSERT cross-tenant recusado", async () => {
     await withUnitsFixture(async (fixture) => {
-      const { tenantA, tenantB, suffix } = fixture;
+      const { tenantA, tenantB, unitIds, suffix } = fixture;
       const role = requireRole(fixture);
       const { withTenantRls } = await import("../src/database/rls.js");
 
@@ -163,8 +164,8 @@ if (!connectionString) {
       assert.deepEqual(visibleCreds.map((row) => row.username), [`ua-${suffix}`]);
       await assert.rejects(
         () => withTenantRls(role.client, tenantA.id, (tx) => tx.$executeRaw`
-          INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash)
-          VALUES (${tenantB.id}::uuid, 'Autoridade B', ${`forjada-${suffix}`}, 'scrypt$1024$8$1$c2FsdA$aGFzaA')
+          INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, authority_unit_id)
+          VALUES (${tenantB.id}::uuid, 'Autoridade B', ${`forjada-${suffix}`}, 'scrypt$1024$8$1$c2FsdA$aGFzaA', ${unitIds.b1}::uuid)
         `),
         /row-level security|42501/i,
       );
@@ -173,15 +174,15 @@ if (!connectionString) {
 
   test("B-LEG-M09-02 (T-023-db): UNIQUE(tenant_id, username) - duplicata recusada pelo indice unico", async () => {
     await withUnitsFixture(async (fixture) => {
-      const { tenantA, suffix } = fixture;
+      const { tenantA, unitIds, suffix } = fixture;
       const role = requireRole(fixture);
       const { withTenantRls } = await import("../src/database/rls.js");
 
       // UNIQUE(tenant_id, username): duplicata rejeitada pelo índice único.
       await assert.rejects(
         () => withTenantRls(role.client, tenantA.id, (tx) => tx.$executeRaw`
-          INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash)
-          VALUES (${tenantA.id}::uuid, 'Autoridade A', ${`ua-${suffix}`}, 'scrypt$1024$8$1$c2FsdA$aGFzaA')
+          INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, authority_unit_id)
+          VALUES (${tenantA.id}::uuid, 'Autoridade A', ${`ua-${suffix}`}, 'scrypt$1024$8$1$c2FsdA$aGFzaA', ${unitIds.a1}::uuid)
         `),
         /authority_credentials_tenant_id_username_key|duplicate key/i,
       );
@@ -190,15 +191,15 @@ if (!connectionString) {
 
   test("B-LEG-M09-02 (T-024-db): CHECK de status - valor INVALIDO recusado pelo predicado do banco", async () => {
     await withUnitsFixture(async (fixture) => {
-      const { tenantA, suffix } = fixture;
+      const { tenantA, unitIds, suffix } = fixture;
       const role = requireRole(fixture);
       const { withTenantRls } = await import("../src/database/rls.js");
 
       // CHECK de status: 'INVALIDO' rejeitado pelo predicado do banco.
       await assert.rejects(
         () => withTenantRls(role.client, tenantA.id, (tx) => tx.$executeRaw`
-          INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, status)
-          VALUES (${tenantA.id}::uuid, 'Autoridade A', ${`uc-${suffix}`}, 'scrypt$1024$8$1$c2FsdA$aGFzaA', 'INVALIDO')
+          INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, status, authority_unit_id)
+          VALUES (${tenantA.id}::uuid, 'Autoridade A', ${`uc-${suffix}`}, 'scrypt$1024$8$1$c2FsdA$aGFzaA', 'INVALIDO', ${unitIds.a1}::uuid)
         `),
         /authority_credentials_status_chk/i,
       );

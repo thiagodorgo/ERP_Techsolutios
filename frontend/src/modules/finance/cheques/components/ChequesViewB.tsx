@@ -88,6 +88,18 @@ export function ChequesViewB(model: ChequesViewModel) {
     setDateFilter(null);
     model.onFilter({ ...EMPTY_FILTER, accountId: filter.accountId, ...next });
   };
+  // F17 (ACHADO-CONSERTO, colisão com o D3) — o número da "Esteira por situação" é contado no recorte de direção e conta
+  // do momento (`useChequeCounts(filter.direction, filter.accountId)`): clicar nele CONSERVA as duas, troca a situação e
+  // tira o "sem bom-para" e o vínculo — como os blocos da lista (`StatusBlocks` da ChequesViewA). O `go` reiniciava a
+  // direção e a lista deixava de bater com o número do bloco; a prova é
+  // `frontend/tests/b-req-cad-f17-filtro-cheques-tela.test.tsx` ("conserva direção, conta e situação"), vermelho na base.
+  const setStatus = (status: ChequeStatus) => {
+    setDateFilter(null);
+    model.onFilter({ ...filter, status, link: null, missingSettlement: false });
+  };
+  // O bloco da esteira vale para qualquer direção (o número já é do recorte): pressionado é "esta situação, sem outros recortes".
+  const statusPressed = (status: ChequeStatus) =>
+    dateFilter === null && !filter.missingSettlement && filter.status === status && filter.link === null;
   const { pending: agenda } = model;
   const today = new Date();
   const todayKey = saoPauloDay(today.toISOString());
@@ -178,9 +190,9 @@ export function ChequesViewB(model: ChequesViewModel) {
                 {CHEQUE_STATUSES.map((status: ChequeStatus) => (
                   <RowButton
                     key={status}
-                    pressed={isPressed({ status })}
+                    pressed={statusPressed(status)}
                     label={`${CHEQUE_STATUS_LABELS[status]}: ${counts[status] ?? "contagem indisponível"} — filtrar a lista`}
-                    onClick={() => go({ status })}
+                    onClick={() => setStatus(status)}
                   >
                     <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 99, background: CHEQUE_STATUS_TONES[status].fg }} />
                     <span style={{ minWidth: 92 }}>{CHEQUE_STATUS_LABELS[status]}</span>

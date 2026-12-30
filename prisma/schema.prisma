@@ -7201,13 +7201,17 @@ model AuthorityCredential {
   // B-LEG-M09-01 — dados do AGENTE importados do velho (aditivos/nullable): matrícula (au_registro) e cartão
   // funcional (au_cart_funcional) impressos no documento; agent_name é dado PESSOAL (nunca na resposta de
   // login, que só expõe authority_name); authority_unit_id liga a unidade da autoridade por id (FK composta).
+  // F13 (B-CADASTROS-DEPOIS · CA-F13-4) — obrigatória: a migração 20270118090000_credential_unit_not_null
+  // fecha NOT NULL sem backfill; havendo linha sem unidade ela PARA com diagnóstico agregado e preserva
+  // todas as linhas e status (nunca inventa unidade nem apaga linha). A escrita já exige unidade com pátio
+  // ativo (requireActiveYard no serviço; o importador M09 segura órfãos), então o NOT NULL só trava o banco.
   registration_number String?
   functional_card     String?
   agent_phone         String?
   agent_email         String?
   access_status       String                     @default("AWAITING_SEND")
   agent_name          String?
-  authority_unit_id   String?                   @db.Uuid
+  authority_unit_id   String                    @db.Uuid
   // B-LEG-M10-01p — "pode lançar foto" por credencial (P-02=A): existentes ficam true (migração); novas nascem
   // false (DEFAULT final). É o default do banco; sem drift. §2.8: entra no DTO de gestão, NUNCA no login.
   can_upload_photos   Boolean                   @default(false)
@@ -7219,7 +7223,7 @@ model AuthorityCredential {
   created_at         DateTime                   @default(now()) @db.Timestamptz(6)
   updated_at         DateTime                   @default(now()) @updatedAt @db.Timestamptz(6)
   tenant             Tenant                     @relation(fields: [tenant_id], references: [id], onDelete: Restrict)
-  authority_unit     AuthorityUnit?             @relation(fields: [tenant_id, authority_unit_id], references: [tenant_id, id], onDelete: Restrict)
+  authority_unit     AuthorityUnit              @relation(fields: [tenant_id, authority_unit_id], references: [tenant_id, id], onDelete: Restrict)
   access_links       AuthorityCredentialAccessLink[]
   removal_requests   AuthorityRemovalRequest[]  @relation("AuthorityRemovalRequester")
   arrival_confirmations AuthorityRemovalRequest[] @relation("AuthorityRemovalArrivalConfirmer")

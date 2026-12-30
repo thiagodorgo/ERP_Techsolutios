@@ -73,8 +73,12 @@ test("04c · tomada e atribuição HTTP preservam chamado, despacho, OS e evento
         data: { ...tenant, branch_id: branchId, name: "Pátio B", address: "Rua B" },
       });
       const supplier = await tx.supplier.create({ data: { ...tenant, name: "Prestador" } });
+      // F13 (credential_unit_not_null): credencial só nasce com unidade; unidade sintética é dado de fixture.
+      const unit = await tx.authorityUnit.create({
+        data: { ...tenant, kind: "ORGAO", name: "Unidade 04c" },
+      });
       const credential = await tx.authorityCredential.create({
-        data: { ...tenant, authority_name: "Órgão 04c", username: label, password_hash: "synthetic" },
+        data: { ...tenant, authority_name: "Órgão 04c", username: label, password_hash: "synthetic", authority_unit_id: unit.id },
       });
       const vehicle = await tx.providerVehicle.create({
         data: {
@@ -408,6 +412,7 @@ async function cleanup(prisma: PrismaClient, tenantId: string): Promise<void> {
     await tx.userAccessScope.deleteMany({ where });
     await tx.userRoleAssignment.deleteMany({ where });
     await tx.authorityCredential.deleteMany({ where });
+    await tx.authorityUnit.deleteMany({ where });
     await tx.yard.deleteMany({ where });
     await tx.branch.deleteMany({ where });
     await tx.user.deleteMany({ where });
