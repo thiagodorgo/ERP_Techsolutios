@@ -1,3 +1,4 @@
+import { Upload } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { StatePanel, StatePanelAction } from "../../../../components/patterns";
@@ -67,11 +68,15 @@ export function CustodyTrvPanel({ context, processId, canRead, canUpload }: {
       <div className="page-stack">
         {canUpload ? (
           <div className="work-orders-actions">
-            <input ref={input} type="file" aria-label="Arquivo da guia de recolhimento" accept=".pdf,.jpg,.jpeg,.png"
+            <input ref={input} type="file" hidden aria-label="Arquivo da guia de recolhimento" accept=".pdf,.jpg,.jpeg,.png"
               disabled={busy} onChange={(event) => {
                 const file = event.currentTarget.files?.[0];
                 setSelected(file ? { file, requestId: globalThis.crypto.randomUUID() } : null);
               }} />
+            <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => input.current?.click()}>
+              <Upload size={14} aria-hidden /> Escolher arquivo
+            </Button>
+            {selected ? <span role="status">{selected.file.name}</span> : null}
             <Button type="button" size="sm" disabled={busy || !selected} onClick={() => void save()}>
               Anexar guia
             </Button>

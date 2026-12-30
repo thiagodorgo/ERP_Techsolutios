@@ -252,6 +252,10 @@ test("a ficha envia a guia de recolhimento e mostra o TRV guardado", async () =>
   try {
     const input = elements(view.container, (el) => el.getAttribute("aria-label") === "Arquivo da guia de recolhimento")[0];
     assert.ok(input, "entrada de arquivo da guia de recolhimento");
+    assert.equal(propsOf(input).hidden, true, "a entrada nativa fica oculta");
+    const chooser = elements(view.container, (el) => el.localName === "button" && text(el).includes("Escolher arquivo"))[0];
+    assert.ok(chooser, "envio usa o botão da biblioteca");
+    assert.equal(typeof propsOf(chooser).onClick, "function");
     const change = propsOf(input).onChange as (event: unknown) => void;
     const file = new File(["%PDF-1.4"], "guia.pdf", { type: "application/pdf" });
     await act(() => change({ currentTarget: { files: [file] } }));

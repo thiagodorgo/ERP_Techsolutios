@@ -193,6 +193,7 @@ function ChecklistRuntimeContent() {
             return;
           }
           rendered = current.template?.components?.length ? current.template : await renderChecklist(context, current.run.templateId);
+          if (yardExit) rendered = { ...rendered, components: rendered.components.filter(({ type }) => type !== "comparison") };
           createdRun = { ...current.run, attachments: current.attachments, markers: current.markers };
           if (exception) {
             recorded = current.run.collectionJustification ?? null;
@@ -323,6 +324,19 @@ function ChecklistRuntimeContent() {
     try {
       const saved = await handleSave();
       if (!saved || !mounted.current) return;
+      if (processId && exit) {
+        const current = await getYardExitComparison(context, processId);
+        if (!mounted.current) return;
+        if (current?.exitRunId !== run.id) {
+          refuse();
+          return;
+        }
+        setExit(current);
+        if (current.state === "comparable" && current.differences.length > 0 && !observation.trim()) {
+          setError("Explique o que mudou entre a entrada e a saída.");
+          return;
+        }
+      }
       const details = await completeChecklistRun(context, run.id, exit ? { observation: observation.trim() } : undefined);
       if (!mounted.current) return;
       setRun((current) => ({ ...current, ...details.run }));
@@ -485,8 +499,8 @@ function ChecklistRuntimeContent() {
   const backPath = processId ? `/patios/processos/${encodeURIComponent(processId)}` : "/operations/checklists";
   const header = (
     <PageHeader
-      kicker="Operação"
-      title={schema?.name ?? "Executar checklist"}
+      kicker={processId ? "Pátios" : "Operação"}
+      title={exit ? "Vistoria de saída" : schema?.name ?? "Executar checklist"}
       subtitle={exit ? (exit.recipientName ? `Quem retira: ${exit.recipientName}` : "A liberação precisa identificar quem retira.") : "Execução web de checklists publicados da organização."}
       actions={
         <Button type="button" variant="secondary" onClick={() => navigate(backPath)}>
