@@ -351,7 +351,6 @@
   "PATCH /api/v1/work-orders/:workOrderId/status",
   "PATCH /api/v1/yard-areas/:areaId",
   "PATCH /api/v1/yard-spots/:spotId",
-  "PATCH /api/v1/yards/:yardId",
   "POST /api/v1/approvals/:approvalId/approve",
   "POST /api/v1/approvals/:approvalId/reject",
   "POST /api/v1/approvals/legacy-archive-promotions",
