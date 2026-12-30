@@ -368,7 +368,6 @@ function ChecklistRuntimeContent() {
       if (!mounted.current) return;
       const conflict = collectionReason(cause);
       if (run && (conflict === "collection_justification_conflict" || conflict === "collection_justification_not_applicable")) {
-        setGate(null);
         handleWriteFailure(cause, "Não foi possível registrar a justificativa.");
       } else setJustifyError(collectionErrorMessage(cause, "Não foi possível registrar a justificativa. Verifique a conexão e tente de novo."));
     } finally {

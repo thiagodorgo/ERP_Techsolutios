@@ -98,8 +98,9 @@ test("T-01/T-02/T-03/T-05/T-08: a coleta genérica exige a justificativa nas esc
     });
     assert.equal(sync.status, 200);
     assert.equal(sync.body.data.summary.accepted, 0);
+    assert.equal(sync.body.data.summary.conflicts, 2);
     assert.deepEqual(
-      sync.body.data.rejected.map(({ error }: { error: { reason: string } }) => error.reason),
+      sync.body.data.conflicts.map(({ error }: { error: { reason: string } }) => error.reason),
       ["collection_justification_required", "collection_justification_required"],
     );
     assert.deepEqual(await client.checklistRun.findUnique({ where: { id: run.id } }), run);
