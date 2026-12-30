@@ -1,7 +1,8 @@
 import { z } from "zod";
 
+import type { LegacyGeographyProjection } from "./importers/geographic.js";
 import { M04_FINANCIAL_REPORT_CONTRACT } from "./m04-financial-report.contract.js";
-import type { LegacyReconciliationReport } from "./reconciliation.types.js";
+import type { LegacyReconciliationReport, LegacyReconciliationSnapshot } from "./reconciliation.types.js";
 
 /**
  * Contrato da catraca financeira. A entrada é fechada em toda a profundidade: campo ausente, vazio,
@@ -51,10 +52,13 @@ const m03Facts = z.array(z.object({
   beneficiary: text, state: text, amounts,
 }).strict());
 
+type GeographyRow = NonNullable<LegacyReconciliationSnapshot["geography"]>[number];
+
 /** Retrato do motor M14, conferido por inteiro antes de o motor recalcular. */
 const snapshot = z.object({
   reportVersion: z.literal("legacy_reconciliation_m06@1").optional(),
-  geographicProjection: z.unknown().optional(),
+  /** Insumo do importador; o motor não o usa na conta e a catraca não decide nada por ele. */
+  geographicProjection: z.custom<LegacyGeographyProjection>((value) => value !== null && typeof value === "object").optional(),
   batchId: text,
   tables: z.array(z.object({
     sourceTable: text, sourceKeys: keys, preservedKeys: keys, heldKeys: keys, structureOnlyKeys: keys,
@@ -68,7 +72,7 @@ const snapshot = z.object({
   }).strict()),
   geography: z.array(z.object({
     sourceTable: text, sourceKey: text, field: text, sourceValue: z.unknown(), targetValue: z.unknown(),
-  }).strict().refine((row) => Object.hasOwn(row, "sourceValue") && Object.hasOwn(row, "targetValue"))).optional(),
+  }).strict().refine((row): row is GeographyRow => Object.hasOwn(row, "sourceValue") && Object.hasOwn(row, "targetValue"))).optional(),
   moneyExplanations: z.array(z.object({
     field: moneyField, originalDifferenceCents: cents, justification: text, acceptedBy: text,
   }).strict()).optional(),

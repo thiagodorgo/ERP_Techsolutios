@@ -38,6 +38,9 @@ const media = (requiredForCutover: boolean): Change => (evidence) => {
   evidence.approvedInventory.mediaReferences = ["m-1"];
   evidence.mediaRequests = [{ referenceKey: "m-1", requestRef: "pedido-1", dueAt: "2027-01-15" }];
 };
+const geography = (targetValue: string): Change => (evidence) => {
+  evidence.snapshot.geography = [{ sourceTable: "patios", sourceKey: "p-1", field: "uf", sourceValue: "SP", targetValue }];
+};
 const fiscal = (targetCount: number): Change => (evidence) => {
   evidence.snapshot.fiscal = [{ documentKey: "nf-1", type: "nfs", series: "S1", status: "ok", sourceCount: 1, targetCount }];
   evidence.approvedInventory.fiscalDocuments = ["nf-1"];
@@ -68,11 +71,7 @@ const CASES: Record<Exclude<FinancialCutoverConditionId, "raw-blockers-known">, 
     },
     also: ["partition-exact"],
   },
-  "geography-closed": {
-    remove: (e) => {
-      e.snapshot.geography = [{ sourceTable: "patios", sourceKey: "p-1", field: "uf", sourceValue: "SP", targetValue: "RJ" }];
-    },
-  },
+  "geography-closed": { base: [geography("SP")], remove: geography("RJ") },
   "fiscal-inventory": { base: [fiscal(1)], remove: (e) => { e.approvedInventory.fiscalDocuments = []; } },
   "fiscal-closed": { base: [fiscal(1)], remove: fiscal(0) },
   "parity-inventory": { remove: (e) => { e.approvedInventory.parityReports.push("rel-2"); } },
@@ -210,7 +209,7 @@ test("toda seção ausente, nula, vazia ou de outro tipo bloqueia", () => {
 });
 
 test("chave a mais em qualquer objeto da entrada bloqueia, e nenhuma chave obrigatória pode faltar", () => {
-  const full = () => cutoverEvidence(finalPackage, oneCent, acceptEveryDifference, holdOrigin(false), charge({}), media(false), fiscal(1));
+  const full = () => cutoverEvidence(finalPackage, oneCent, acceptEveryDifference, holdOrigin(false), charge({}), media(false), fiscal(1), geography("SP"));
   assert.deepEqual(unprovenIds(full()), []);
 
   const paths: (readonly (string | number)[])[] = [];
@@ -229,10 +228,11 @@ test("chave a mais em qualquer objeto da entrada bloqueia, e nenhuma chave obrig
     at(extra, path).chaveExtra = "x";
     assert.ok(unprovenIds(extra).includes("evidence-closed"), `chave extra em ${path.join(".")}`);
     for (const key of Object.keys(at(full(), path))) {
-      if (key === "moneyExplanations") continue; // Única opcional presente; o motor cobra a falta dela.
       const missing = full();
       delete at(missing, path)[key];
-      assert.ok(unprovenIds(missing).includes("evidence-closed"), `falta ${[...path, key].join(".")}`);
+      // As duas opcionais do retrato mudam o relatório do motor: a falta aparece no testemunho.
+      const expected = key === "moneyExplanations" || key === "geography" ? "witness-matches" : "evidence-closed";
+      assert.ok(unprovenIds(missing).includes(expected), `falta ${[...path, key].join(".")}`);
     }
   }
 });
@@ -250,4 +250,94 @@ test("assinaturas das áreas: cada regra do pacote final", () => {
   for (const [name, change] of Object.entries(cases)) {
     assert.deepEqual(unprovenIds(cutoverEvidence(finalPackage, change)), ["areas-signed"], name);
   }
+});
+
+test("cada regra interna de uma condição bloqueia sozinha", () => {
+  type Rule = readonly [name: string, id: FinancialCutoverConditionId, base: readonly Change[], change: Change];
+  const accepted = [oneCent, acceptEveryDifference] as const;
+  const signer = (actorId: string): Change => (e) => { Object.assign(e.moneyAcceptances[0]!, { actorId, acceptedByRef: actorId }); };
+  const secondAcceptance = "acc-m04";
+  const rules: readonly Rule[] = [
+    ["resultado anterior à tentativa", "witness-fresh", [], (e) => { e.reconciliationWitness.generatedAtMs = 999; }],
+    ["resultado posterior à leitura", "witness-fresh", [], (e) => { e.reconciliationWitness.generatedAtMs = 2001; }],
+    ["signatário não designado", "money-differences-accepted", accepted, signer("outra-pessoa")],
+    ["autoaceite do executor designado", "money-differences-accepted", accepted, (e) => {
+      signer("executor-opaque")(e);
+      e.reconciliationWitness.financeDesigneeId = "executor-opaque";
+    }],
+    ["signatário sem permissão no ato", "money-differences-accepted", accepted, (e) => {
+      e.reconciliationWitness.canAcceptFinancialDifferenceAtAct = false;
+    }],
+    ["centavo de origem", "money-groups-match", [], (e) => { e.moneyGroups[0]!.sourceCents = "1001"; }],
+    ["centavo de destino", "money-groups-match", [], (e) => { e.moneyGroups[0]!.targetCents = "1001"; }],
+    ["diferença declarada", "money-groups-match", [], (e) => { e.moneyGroups[0]!.differenceCents = "1"; }],
+    ["duas referências para o mesmo grupo", "money-groups-match", [], (e) => { e.moneyGroups[0]!.groupRef = "g2"; }],
+    ["a mesma referência para dois grupos", "money-groups-match",
+      [withMoney({ process: "p1", field: "net", source: "1", target: "1" }, { process: "p2", field: "net", source: "1", target: "1" })],
+      (e) => { for (const group of e.moneyGroups) group.groupRef = "g1"; }],
+    ["título duplicado", "effects-single", [], (e) => { e.financialEffects[0]!.entryCount = 2; }],
+    ["repasse ausente", "payout-single", [], (e) => { e.financialEffects[0]!.payoutSetCount = 0; }],
+    ["efeito de assentamento desconhecido", "effects-cover-paid", [], (e) => {
+      e.financialEffects.push({ ...e.financialEffects[0]!, settlementKey: "set-9" });
+    }],
+    ["quitada antes do corte e reemitida", "charge-reissued-once", [charge({ balanceCents: "0", reissueLinked: false })],
+      (e) => { e.openChargesAtCutover[0]!.reissueLinked = true; }],
+    ["original de outra tabela", "archive-covered", [], (e) => { e.destinations.archive[0]!.sourceTable = "outra"; }],
+    ["original sobrando", "archive-covered", [], (e) => { e.destinations.archive.push({ ...e.destinations.archive[0]!, sourceKey: "orig-9" }); }],
+    ["aceite repetido com outro identificador", "acceptance-inventory", [], (e) => {
+      e.acceptances.push({ ...e.acceptances[0]!, id: "acc-extra" });
+    }],
+    ["identificador de aceite repetido", "acceptance-inventory", [], (e) => { e.acceptances[0]!.id = secondAcceptance; }],
+    ["módulo exigido fora do inventário", "acceptance-inventory", [], (e) => {
+      e.acceptances.pop();
+      e.approvedInventory.acceptances.pop();
+    }],
+    ["aceite em outro head", "acceptances-at-head", [], (e) => { e.acceptances[0]!.head = "0".repeat(40); }],
+    ["prova do servidor", "screens-proved", [], (e) => { e.screenMatrix[0]!.serverProved = false; }],
+    ["prova da tela", "screens-proved", [], (e) => { e.screenMatrix[0]!.uiProved = false; }],
+    ["textos fixos do impresso", "prints-match", [], (e) => { e.printParity[0]!.titlesAndFixedTextsMatch = false; }],
+    ["disposição do impresso", "prints-match", [], (e) => { e.printParity[0]!.layoutMatch = false; }],
+    ["dois ensaios no modo do primeiro", "rehearsal-count", [], (e) => {
+      e.rehearsals.push({ ...e.rehearsals[0]!, id: "reh-2", environment: "desc-2", startedAt: "2026-12-23T00:00:00.000Z", endedAt: "2026-12-23T01:00:00.000Z" });
+    }],
+    ["mesmo identificador de ensaio", "rehearsals-distinct", [finalPackage], (e) => { e.rehearsals[1]!.id = "reh-1"; }],
+    ["ensaios sobrepostos", "rehearsals-ordered", [finalPackage], (e) => { e.rehearsals[0]!.endedAt = "2026-12-23T00:00:00.001Z"; }],
+    ["ensaio terminado depois do relatório", "rehearsals-timed", [], (e) => { e.rehearsals[0]!.endedAt = "2026-12-30T12:00:00.001Z"; }],
+    ["pós-abertura sem tempo medido", "restore-measured", [], (e) => { e.rehearsals[0]!.postOpenSeconds = 0; }],
+    ["rotação no instante do ensaio", "cloud-key-rotated", [], (e) => { e.legacyCloudKeyRotated.effectiveAt = e.rehearsals[0]!.startedAt; }],
+    ["rotação por outro emissor", "cloud-key-rotated", [], (e) => { e.legacyCloudKeyRotated.emittedByRef = "outra-pessoa"; }],
+    ["versão repetida", "evidence-closed", [], (e) => { e.transformerVersions.push("transformers@1"); }],
+  ];
+  for (const [name, id, base, change] of rules) {
+    assert.deepEqual(unprovenIds(cutoverEvidence(...base)), [], `controle: ${name}`);
+    assert.deepEqual(unprovenIds(cutoverEvidence(...base, change)), [id], name);
+  }
+});
+
+test("assentamento repetido ou divergente na apuração M03 bloqueia", () => {
+  const fact = {
+    obligationKey: "ob-1", settlementKey: "set-1", currency: "BRL", process: "p1", account: "c1", month: "2026-11",
+    beneficiary: "b1", state: "paid",
+    amounts: { calculatedCents: "1", chargedCents: "1", paidCents: "1", refundedCents: "0", netCents: "1", balanceCents: "0" },
+  };
+  const m03 = (source: readonly (typeof fact)[]): Change => (e) => { e.snapshot.m03Money = { source: [...source], target: [fact] }; };
+  assert.deepEqual(unprovenIds(cutoverEvidence(m03([fact]))), []);
+  assert.deepEqual(unprovenIds(cutoverEvidence(m03([fact, fact]))), ["settlements-not-repeated"]);
+  const diverged = { ...fact, amounts: { ...fact.amounts, paidCents: "2" } };
+  assert.deepEqual(unprovenIds(cutoverEvidence(m03([diverged]))), ["money-explained-in-engine"]);
+});
+
+test("duas esperas não compartilham a mesma referência", () => {
+  const two: Change = (e) => {
+    Object.assign(e.snapshot.tables[0]!, { sourceKeys: ["k1", "k2"], preservedKeys: [], heldKeys: ["k1", "k2"], structureOnlyKeys: [] });
+    Object.assign(e.destinations.tables[0]!, { sourceKeys: ["k1", "k2"], workKeys: [], holdKeys: ["k1", "k2"], structureOnlyKeys: [] });
+    const [original] = e.destinations.archive;
+    e.destinations.archive = ["k1", "k2"].map((sourceKey) => ({ ...original!, sourceKey }));
+    e.holds = ["k1", "k2"].map((sourceKey) => ({
+      sourceTable: "legacy_fin_contas", sourceKey, reference: `h-${sourceKey}`, reasonCode: "r1", ownerRef: "resp",
+      dueAt: "2027-01-15", blocksCutover: false,
+    }));
+  };
+  assert.deepEqual(unprovenIds(cutoverEvidence(two)), []);
+  assert.deepEqual(unprovenIds(cutoverEvidence(two, (e) => { e.holds[1]!.reference = "h-k1"; })), ["holds-accounted"]);
 });
