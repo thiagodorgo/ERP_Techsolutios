@@ -358,19 +358,19 @@ export function NfseProcessPanel({
     );
   } else {
     const columns: DenseColumn<NfseRow>[] = [
-      { key: "service", header: "SERVIÇO", render: (row) => row.service },
-      { key: "amount", header: "VALOR", width: "16%", align: "right", tabular: true, render: (row) => <b>{formatBrl(row.amount)}</b> },
+      { key: "service", header: "Serviço", render: (row) => row.service },
+      { key: "amount", header: "Valor", width: "16%", align: "right", tabular: true, render: (row) => formatBrl(row.amount) },
       {
         key: "recipient",
-        header: "EMITIDA PARA",
+        header: "Emitida para",
         width: "21%",
         render: (row) =>
           row.document?.recipientRole ? RECIPIENT_LABEL[row.document.recipientRole] : <span className="pat-cell-muted">{row.situation === "TO_ISSUE" ? "escolhido ao emitir" : "—"}</span>,
       },
-      { key: "status", header: "SITUAÇÃO", width: "19%", render: (row) => <Pill row={row} pending={pendingOf(row)} /> },
+      { key: "status", header: "Situação", width: "19%", render: (row) => <Pill row={row} pending={pendingOf(row)} /> },
       {
         key: "number",
-        header: appearance === "B" ? "ANDAMENTO" : "NÚMERO",
+        header: appearance === "B" ? "Andamento" : "Número",
         width: "18%",
         render: (row) =>
           appearance === "B" ? (

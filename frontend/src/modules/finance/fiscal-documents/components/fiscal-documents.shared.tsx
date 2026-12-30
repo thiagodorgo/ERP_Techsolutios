@@ -1,4 +1,4 @@
-import { AlertTriangle, Ban, CheckCircle2, FileSpreadsheet, FileText, Hourglass, Printer, ReceiptText, XCircle } from "lucide-react";
+import { AlertTriangle, Ban, CheckCircle2, FileSpreadsheet, FileText, Hourglass, ListFilter, Printer, ReceiptText, XCircle } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -62,19 +62,37 @@ export function SituationPill({ situation }: { readonly situation: FiscalSituati
   return <StatusPill sm label={tone.label} bg={tone.bg} fg={tone.fg} />;
 }
 
-export function FiscalHeader({ model }: { readonly model: FiscalDocumentsViewModel }) {
+export function FiscalHeader({ model, filtersOpen, onToggleFilters }: {
+  readonly model: FiscalDocumentsViewModel;
+  readonly filtersOpen: boolean;
+  readonly onToggleFilters: () => void;
+}) {
   const { report } = model;
   return (
     <PageHeader
-      kicker="FINANCEIRO"
+      kicker="GESTÃO"
       title="Documentos fiscais"
-      subtitle="As notas fiscais de serviço dos pátios: o que está emitido, o que espera a prefeitura e o que voltou com recusa. A nota é emitida na ficha do processo."
+      subtitle="Consulte as notas dos pátios. A emissão é feita na ficha do processo."
       actions={
         <>
-          <Link className="pat-btn" to="/patios/processos?aba=liberados">
-            <FileText size={15} aria-hidden="true" />
-            Ir aos processos liberados
-          </Link>
+          {!isBlocking(model) ? (
+            <button
+              type="button"
+              className="pat-btn"
+              aria-expanded={filtersOpen}
+              aria-controls={filtersOpen ? "filtros-avancados-fiscais" : undefined}
+              onClick={onToggleFilters}
+            >
+              <ListFilter size={15} aria-hidden="true" />
+              Filtrar
+            </button>
+          ) : null}
+          {model.canOpenProcess ? (
+            <Link className="pat-btn" to="/patios/processos?aba=liberados">
+              <FileText size={15} aria-hidden="true" />
+              Ir aos processos liberados
+            </Link>
+          ) : null}
           {report ? (
             <>
               <button type="button" className="pat-btn" disabled={report.locked} aria-label="Exportar a lista em planilha" onClick={() => void report.start("export")}>
@@ -247,7 +265,7 @@ export function FiscalKpis({ model, columns = 4 }: { readonly model: FiscalDocum
 export function StatusBlocks({ model }: { readonly model: FiscalDocumentsViewModel }) {
   const summary = model.list.loading ? null : model.list.data?.filteredSummary;
   return (
-    <div className="financeiro-bc__blocks" role="group" aria-label="Situação da nota">
+    <div className="pat-os-tabs" role="group" aria-label="Situação da nota">
       {LISTED_STATUSES.map((status) => {
         const pressed = model.filter.status === status;
         const count = summary?.byStatus[status].count;
@@ -286,7 +304,7 @@ export function YardSelect({ model }: { readonly model: FiscalDocumentsViewModel
   );
 }
 
-/** F5 — "Arquivadas": só as notas arquivadas (o servidor as tira da lista normal). Ao lado do pátio; o chip sai num clique. */
+/** F5 — "Arquivadas": só as notas arquivadas (o servidor as tira da lista normal). O chip sai num clique. */
 export function ArchivedToggle({ model }: { readonly model: FiscalDocumentsViewModel }) {
   const pressed = model.filter.archived;
   return (
@@ -417,17 +435,17 @@ export function FiscalTable({ model, withProgress = false }: { readonly model: F
   const columns: DenseColumn<FiscalDocument>[] = [
     {
       key: "number",
-      header: "NÚMERO",
+      header: "Número",
       width: "15%",
       sortable: true,
-      render: (d) => (d.number ? <b style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 12 }}>{`nº ${d.number}`}</b> : <span className="pat-cell-muted">sem número</span>),
+      render: (d) => (d.number ? `nº ${d.number}` : <span className="pat-cell-muted">sem número</span>),
     },
-    { key: "issued", header: "EMISSÃO", width: "13%", tabular: true, sortable: true, render: (d) => formatDay(d.issuedAt) },
-    { key: "plate", header: "PLACA", width: "11%", render: (d) => d.plate ?? "—" },
-    { key: "name", header: "NOME", render: (d) => d.partyName ?? "—" },
-    { key: "yard", header: "PÁTIO", width: "15%", render: (d) => yardNameOf(model, d.yardId) },
-    { key: "amount", header: "VALOR", width: "13%", align: "right", tabular: true, sortable: true, render: (d) => <b>{formatBrl(d.totalAmount)}</b> },
-    { key: "status", header: "SITUAÇÃO", width: "18%", sortable: true, render: (d) => <SituationPill situation={situationOf(d)} /> },
+    { key: "issued", header: "Emissão", width: "13%", tabular: true, sortable: true, render: (d) => formatDay(d.issuedAt) },
+    { key: "plate", header: "Placa", width: "11%", render: (d) => d.plate ?? "—" },
+    { key: "name", header: "Nome", render: (d) => d.partyName ?? "—" },
+    { key: "yard", header: "Pátio", width: "15%", render: (d) => yardNameOf(model, d.yardId) },
+    { key: "amount", header: "Valor", width: "13%", align: "right", tabular: true, sortable: true, render: (d) => formatBrl(d.totalAmount) },
+    { key: "status", header: "Situação", width: "18%", sortable: true, render: (d) => <SituationPill situation={situationOf(d)} /> },
   ];
   const visibleColumns = narrow ? columns.filter((column) => ["number", "name", "amount", "status"].includes(column.key)).map((column) => ({ ...column, width: "25%" })) : columns;
   const [field, dir] = model.filter.sort.split(":") as [string, "asc" | "desc"];
@@ -499,24 +517,30 @@ export function mostraAvisoForaDasConfirmadas(resumo: Readonly<Partial<Record<Fi
   return FORA_DAS_CONFIRMADAS.some((situacao) => (resumo[situacao]?.count ?? 0) > 0);
 }
 
-export function FiscalListPanel({ model, title, withBlocks = true, withProgress = false }: { readonly model: FiscalDocumentsViewModel; readonly title?: string; readonly withBlocks?: boolean; readonly withProgress?: boolean }) {
+export function FiscalListPanel({ model, filtersOpen }: {
+  readonly model: FiscalDocumentsViewModel;
+  readonly filtersOpen: boolean;
+}) {
   const total = model.list.data?.pagination.totalItems;
   const summary = model.list.loading ? null : model.list.data?.filteredSummary;
   const problem = fiscalPeriodProblem(model.filter);
   const beyondIssued = model.filter.status === null && mostraAvisoForaDasConfirmadas(summary?.byStatus ?? null);
   return (
-    <section className="financeiro-bc__panel" aria-label={title ?? "Lista de notas fiscais"}>
+    <section className="financeiro-bc__panel" aria-label="Lista de notas fiscais">
+      {filtersOpen ? (
+        <div id="filtros-avancados-fiscais" className="financeiro-bc__toolbar" role="group" aria-label="Filtros avançados">
+          <YardSelect model={model} />
+          <PeriodFields value={model.filter} onChange={({ from, to }) => model.onFilter({ ...model.filter, from, to })} hint="Pela data de emissão da nota." />
+        </div>
+      ) : null}
       <div className="financeiro-bc__toolbar">
-        {title ? <b style={{ fontSize: 14 }}>{title}</b> : null}
-        <YardSelect model={model} />
-        <PeriodFields value={model.filter} onChange={({ from, to }) => model.onFilter({ ...model.filter, from, to })} hint="Pela data de emissão da nota." />
         <ArchivedToggle model={model} />
+        <StatusBlocks model={model} />
         <span className="pat-os-count" style={{ marginLeft: "auto" }} aria-busy={model.list.loading ? true : undefined}>
           {model.list.loading || total === undefined ? <CountSkeleton width={64} /> : <>{plural(total, "nota", "notas")} · Total <b data-total-filtrado="">{formatCents(model.list.data?.totalAmountCents)}</b></>}
         </span>
       </div>
       {problem ? <p role="alert" className="fiscal-dias__note" style={{ padding: "8px 18px 0", color: "var(--color-status-danger)" }}>{problem}</p> : null}
-      {withBlocks ? <StatusBlocks model={model} /> : null}
       <FilterChipBar model={model} />
       {beyondIssued ? (
         <p className="fiscal-dias__note" data-aviso-total="" style={{ padding: "8px 18px 0" }}>
@@ -528,7 +552,7 @@ export function FiscalListPanel({ model, title, withBlocks = true, withProgress 
       ) : null}
       <div style={{ marginTop: 10 }}>
         <FiscalListStates model={model}>
-          <FiscalTable model={model} withProgress={withProgress} />
+          <FiscalTable model={model} />
         </FiscalListStates>
       </div>
       <FiscalPager model={model} />

@@ -218,7 +218,7 @@ test("T-V1 12 por página e totais completos na apresentação única, inclusive
       assert.deepEqual(elements(pager, (el) => el.localName === "option").map((el) => text(el).trim()), ["12"]);
       assert.match(text(pager), /1–12 de 13 notas/);
       assert.equal(total(view.container), "R$ 131,30", `${appearance}: 13 notas, não as 12 da página`);
-      assert.deepEqual(elements(view.container, (el) => el.localName === "th").map((el) => text(el).trim()), ["NÚMERO", "EMISSÃO", "PLACA", "NOME", "PÁTIO", "VALOR", "SITUAÇÃO", ""]);
+      assert.deepEqual(elements(view.container, (el) => el.localName === "th").map((el) => text(el).trim()), ["Número", "Emissão", "Placa", "Nome", "Pátio", "Valor", "Situação", ""]);
       assert.match(text(view.container), /Emissões por dia/);
       assert.doesNotMatch(text(view.container), /Sem confirmação|Na fila de envio/, "situação que o servidor conta em outra não vira bloco zerado");
     }
@@ -307,9 +307,9 @@ test("T-V1 o filtro mora no endereço: recarregar mantém, valor desconhecido n�
     await click(byLabel(view.container, /^Limpar o filtro/));
     assert.deepEqual(Object.fromEntries(view.search()), { ordem: "maior-valor" });
     assert.equal(rows(view.container).length, 2);
-    await click(byLabel(view.container, /^Ordenar por EMISSÃO/));
+    await click(byLabel(view.container, /^Ordenar por Emissão/));
     assert.equal(at("").at(-1)!.searchParams.has("sort"), false, "emissão mais nova é a ordem padrão");
-    await click(byLabel(view.container, /^Ordenar por EMISSÃO/));
+    await click(byLabel(view.container, /^Ordenar por Emissão/));
     assert.equal(at("").at(-1)!.searchParams.get("sort"), "issued_at:asc");
     await view.go("?situacao=INEXISTENTE&patio=x&de=2026-02-30&ate=ontem&pagina=-1&ordem=x");
     assert.deepEqual(Object.fromEntries(at("").at(-1)!.searchParams), { page: "1", pageSize: "12" });
@@ -718,4 +718,29 @@ test("regras puras: endereço ida e volta, dias do gráfico e fórmula na planil
   assert.deepEqual(chartPeriod({ from: "2026-09-01", to: "2026-12-01" }, "2026-12-28"), { from: "2026-09-01", to: "2026-12-01" });
   assert.equal(chartPeriod({ from: "2026-09-01", to: "2026-12-02" }, "2026-12-28"), null);
   assert.deepEqual(fiscalReportCsvRows({ organizationName: "", title: "R", scope: [], columns: ["=A", "-1", "+1", "@x", "ok"], rows: [], totals: [] })[3], ["'=A", "'-1", "'+1", "'@x", "ok"]);
+});
+
+test("P2 filtros avançados começam fechados e abrir ou fechar preserva o recorte", async () => {
+  docs = [doc("1"), doc("2")];
+  const view = await mount();
+  const advanced = () => elements(view.container, (el) => el.getAttribute("id") === "filtros-avancados-fiscais");
+  const toggle = () => button(view.container, /^Filtrar$/);
+  try {
+    assert.equal(toggle()?.getAttribute("aria-expanded"), "false");
+    assert.equal(advanced().length, 0);
+    assert.ok(button(view.container, /^Arquivadas$/));
+    await click(toggle());
+    assert.equal(toggle()?.getAttribute("aria-expanded"), "true");
+    assert.equal(advanced().length, 1);
+    assert.match(text(advanced()[0]!), /Todos os pátios/);
+    await click(toggle());
+    assert.equal(advanced().length, 0);
+    assert.equal(rows(view.container).length, 2);
+    const releasedLink = () => elements(view.container, (el) => el.getAttribute("href") === "/patios/processos?aba=liberados");
+    assert.equal(releasedLink().length, 0);
+    await view.toPermissions([...READ, "impound:read"]);
+    assert.equal(releasedLink().length, 1);
+  } finally {
+    await view.unmount();
+  }
 });

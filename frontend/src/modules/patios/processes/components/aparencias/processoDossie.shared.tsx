@@ -25,6 +25,7 @@ export type DossieSections = {
   readonly entryComposition?: ReactNode;
   readonly debts: ReactNode;
   readonly release: ReactNode;
+  readonly fiscal?: ReactNode;
   readonly auction: ReactNode;
 };
 

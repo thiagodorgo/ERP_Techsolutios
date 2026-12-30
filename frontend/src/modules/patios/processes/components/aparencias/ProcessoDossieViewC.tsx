@@ -207,6 +207,11 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
           {sections.integrity}
         </aside>
       </div>
+      {sections.fiscal && visited.has("liberacao") ? (
+        <div hidden={!open.has("liberacao")}>
+          <div className="page-stack">{sections.fiscal}</div>
+        </div>
+      ) : null}
     </div>
   );
 }
