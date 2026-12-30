@@ -754,7 +754,7 @@ void main() {
           ),
         );
         expect(await api.fetchVehicles(), isEmpty);
-        expect(t.gets['/api/v1/vehicles'], 2);
+        expect(t.gets['/api/v1/work-orders/vehicle-options'], 2);
       });
       DioMobileBootstrapRepository bootstrapPelaPorta(Aparelho a, Terreno t) =>
           a.container.read(
