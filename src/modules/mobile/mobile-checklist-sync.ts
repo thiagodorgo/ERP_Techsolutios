@@ -582,6 +582,16 @@ async function handleAnswer(
     return alreadyAppliedResult(action, details);
   }
 
+  const receipt = {
+    actionId: action.client_action_id,
+    fingerprint: createHash("sha256").update(fingerprintAction(action)).digest("hex"),
+    capturedAt: action.local_created_at,
+    preserveAnswerValue: collection && canonicalType === "checklist.item_note",
+  };
+  // Na coleta quem prova a repetição é o recibo do próprio ator (chave, vistoria e conteúdo iguais), não o metadado.
+  const replay = collection ? await service.findCollectionReplay(actor, runId, receipt) : null;
+  if (replay) return alreadyAppliedResult(action, replay);
+
   // B-O6R-07c-b1 (D-07c-IDEMP) — idempotência por `client_action_id` ANTES do escopo (é a mesma ação, já gravada
   // por quem podia); o escopo vem antes de qualquer escrita.
   await service.assertRunMutationScope(actor, runId);
@@ -598,12 +608,7 @@ async function handleAnswer(
   const updated = await service.updateRun(actor, runId, {
     answerChannel: "sync",
     answers: [{ ...answer, expectedVersion }],
-  }, {
-    actionId: action.client_action_id,
-    fingerprint: createHash("sha256").update(fingerprintAction(action)).digest("hex"),
-    capturedAt: action.local_created_at,
-    preserveAnswerValue: collection && canonicalType === "checklist.item_note",
-  });
+  }, receipt);
 
   return updated.replayed ? alreadyAppliedResult(action, updated) : acceptedResult(action, updated);
 }

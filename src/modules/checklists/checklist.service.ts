@@ -827,6 +827,13 @@ export class ChecklistService {
     return details;
   }
 
+  /** D-07c-IDEMP na coleta — a mesma ação do mesmo ator, já gravada, responde o que gravou, ainda que a OS tenha mudado de responsável. */
+  async findCollectionReplay(actor: ActorContext, runId: string, action: CollectionMobileAction): Promise<RepositoryRunDetails | null> {
+    return this.repository.findCollectionReplay(actor.tenantId, runId, {
+      userId: actor.userId, actionId: action.actionId, fingerprint: action.fingerprint,
+    });
+  }
+
   async assertNoCollectionReceipt(actor: ActorContext, actionId: string): Promise<void> {
     if (await this.repository.hasCollectionReceipt(actor.tenantId, actor.userId, actionId)) {
       throw collectionActionConflictError();
