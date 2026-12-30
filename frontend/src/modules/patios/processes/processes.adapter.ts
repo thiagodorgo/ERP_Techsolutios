@@ -48,6 +48,7 @@ import type {
   ProcessesPagination,
   ProcessListItem,
   InspectionCorrectionResult,
+  InspectionAssessmentFields,
   InspectionLaudo,
   InspectionVersionItem,
   InspectionVersionsData,
@@ -1142,13 +1143,7 @@ function adaptInspection(item: Record<string, unknown>): InspectionData | null {
     internalObjects: readString(item, ["internalObjects", "internal_objects"]) ?? null,
     missingEquipment: readString(item, ["missingEquipment", "missing_equipment"]) ?? null,
     odometerKm: readString(item, ["odometerKm", "odometer_km"]) ?? null,
-    // B-LEG-M02-13b — Ficha de Avaliação: o texto fica byte a byte como o servidor devolveu (valor antigo fora da lista).
-    doorCount: readNumber(item, ["doorCount", "door_count"]) ?? null,
-    manufactureYear: readNumber(item, ["manufactureYear", "manufacture_year"]) ?? null,
-    plateCondition: typeof item.plateCondition === "string" && item.plateCondition !== "" ? item.plateCondition : null,
-    fuelType: typeof item.fuelType === "string" && item.fuelType !== "" ? item.fuelType : null,
-    fuelQuantity: readString(item, ["fuelQuantity", "fuel_quantity"]) ?? null,
-    hasKey: readBoolean(item, ["hasKey", "has_key"]) ?? null,
+    ...adaptInspectionAssessment(item),
     observations: readString(item, ["observations"]) ?? null,
     signerName: readString(item, ["signerName", "signer_name"]) ?? null,
     signatureStatus,
@@ -1510,10 +1505,23 @@ function requireVersionString(record: Record<string, unknown>, keys: readonly st
   return value;
 }
 
+function adaptInspectionAssessment(record: Record<string, unknown>): InspectionAssessmentFields {
+  return {
+    doorCount: readNumber(record, ["doorCount", "door_count"]) ?? null,
+    manufactureYear: readNumber(record, ["manufactureYear", "manufacture_year"]) ?? null,
+    // Campos antigos fora da lista conservam o texto original.
+    plateCondition: typeof record.plateCondition === "string" && record.plateCondition !== "" ? record.plateCondition : null,
+    fuelType: typeof record.fuelType === "string" && record.fuelType !== "" ? record.fuelType : null,
+    fuelQuantity: readString(record, ["fuelQuantity", "fuel_quantity"]) ?? null,
+    hasKey: readBoolean(record, ["hasKey", "has_key"]) ?? null,
+  };
+}
+
 function adaptInspectionLaudo(input: unknown): InspectionLaudo {
   const record = readRecord(input);
   if (!record) throw new InspectionVersionContractError("laudo da versão ausente");
   return {
+    ...adaptInspectionAssessment(record),
     inspectedAt: requireVersionString(record, ["inspectedAt", "inspected_at"]),
     agentName: readString(record, ["agentName", "agent_name"]) ?? null,
     bodyworkState: readString(record, ["bodyworkState", "bodywork_state"]) ?? null,

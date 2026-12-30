@@ -16,7 +16,7 @@ import { WebCollectionSeal } from "../../../checklists/components/WebCollectionS
 import {
   changedLaudoFields,
   correctionReasonError,
-  INSPECTION_LAUDO_FIELDS,
+  inspectionLaudoFields,
   InspectionLaudoGrid,
   inspectionVersionAct,
   laudoText,
@@ -616,6 +616,7 @@ export type VistoriasCorrecoesPanelProps = {
   readonly loadedAt: string | null;
   readonly canReopen: boolean;
   readonly legacyRunIds?: ReadonlySet<string>;
+  readonly showAssessment?: boolean;
   readonly canCorrect: boolean;
   readonly locked: boolean;
   readonly focusKey?: string | null;
@@ -659,14 +660,21 @@ function rowActions(
 }
 
 /** A comparação embaixo da linha — campo a campo na recepção; dados da versão no checklist. */
-function ComparisonDetail({ row, chain, rows, actions }: { readonly row: VistoriaRow; readonly chain: readonly InspectionVersionItem[]; readonly rows: readonly VistoriaRow[]; readonly actions: ReactNode }) {
+function ComparisonDetail({ row, chain, rows, actions, showAssessment }: {
+  readonly row: VistoriaRow;
+  readonly chain: readonly InspectionVersionItem[];
+  readonly rows: readonly VistoriaRow[];
+  readonly actions: ReactNode;
+  readonly showAssessment: boolean;
+}) {
   const [all, setAll] = useState(false);
   let body: ReactNode = null;
   if (row.inspection) {
     const previous = previousInspectionVersion(chain, row.inspection);
     if (previous) {
-      const changed = new Set(changedLaudoFields(row.inspection, previous));
-      const fields = INSPECTION_LAUDO_FIELDS.filter((field) => all || changed.has(field.key));
+      const availableFields = inspectionLaudoFields(showAssessment);
+      const changed = new Set(changedLaudoFields(row.inspection, previous, showAssessment));
+      const fields = availableFields.filter((field) => all || changed.has(field.key));
       body = (
         <>
           <table className="ui-table" aria-label={`Comparação da versão ${previous.version} com a versão ${row.version}`}>
@@ -691,12 +699,12 @@ function ComparisonDetail({ row, chain, rows, actions }: { readonly row: Vistori
             </tbody>
           </table>
           <button type="button" className="pat-link" onClick={() => setAll((value) => !value)}>
-            {all ? "Mostrar só o que mudou" : `Mostrar os ${INSPECTION_LAUDO_FIELDS.length} campos`}
+            {all ? "Mostrar só o que mudou" : `Mostrar os ${availableFields.length} campos`}
           </button>
         </>
       );
     } else {
-      body = <InspectionLaudoGrid version={row.inspection} previous={null} />;
+      body = <InspectionLaudoGrid version={row.inspection} previous={null} showAssessment={showAssessment} />;
     }
     body = (
       <>
@@ -900,6 +908,7 @@ export function VistoriasCorrecoesPanel({
   loadedAt,
   canReopen,
   legacyRunIds = NO_LEGACY_RUNS,
+  showAssessment = false,
   canCorrect,
   locked,
   focusKey = null,
@@ -954,7 +963,7 @@ export function VistoriasCorrecoesPanel({
           onSort={() => undefined}
           expandedKey={expanded}
           onRowClick={(row) => setExpanded((current) => (current === row.key ? null : row.key))}
-          renderDetail={(row) => <ComparisonDetail row={row} chain={chain} rows={rows} actions={actionsFor(row)} />}
+          renderDetail={(row) => <ComparisonDetail row={row} chain={chain} rows={rows} actions={actionsFor(row)} showAssessment={showAssessment} />}
           cellTitle={(row, key) =>
             key === "nome" ? row.name : key === "ato" ? (row.reason ? `${row.act} · Motivo: ${row.reason}` : row.act) : key === "quando" ? formatDateTime(row.when) : undefined
           }

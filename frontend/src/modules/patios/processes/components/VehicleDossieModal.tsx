@@ -51,7 +51,7 @@ import { ChecklistReopenDialog, isAwaitingCorrection, VistoriasCorrecoesPanel } 
 import { ChecklistRunsPanel } from "./ChecklistRunsPanel";
 import { CustodyHistoryPanel } from "./CustodyHistoryPanel";
 import { DossiePrintDocument } from "./DossiePrintDocument";
-import { EvaluationSheet } from "./EvaluationSheet";
+import { EVALUATION_PERMISSION, EvaluationSheet } from "./EvaluationSheet";
 import { buildInspectionVersionChain, InspectionCorrectionDialog, InspectionSection, type CorrectionSubmitResult } from "./InspectionSection";
 import { InspectionPhotosPanel } from "./InspectionPhotosPanel";
 import { YardExitComparisonPanel } from "./YardExitComparisonPanel";
@@ -478,6 +478,7 @@ function DossieContent({
             ) : null}
             <VistoriasCorrecoesPanel
               chain={chain}
+              showAssessment={context.permissions?.includes(EVALUATION_PERMISSION)}
               runs={canReadChecklist ? checklistRuns : []}
               loading={checklistLoading || correction.versionsLoading}
               error={correction.versionsError ?? (canReadChecklist ? checklistError : null)}

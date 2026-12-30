@@ -20,7 +20,7 @@ after(() => {
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const sheet = await import("../src/modules/patios/processes/components/EvaluationSheet");
-const { adaptInspectionResponse } = await import("../src/modules/patios/processes/processes.adapter");
+const { adaptInspectionResponse, adaptInspectionVersionsResponse } = await import("../src/modules/patios/processes/processes.adapter");
 
 const act = (React as unknown as { act: (callback: () => Promise<void> | void) => Promise<void> }).act;
 const settle = async () => {
@@ -141,4 +141,65 @@ test("limites e conflito: nada fora do intervalo é enviado; o 409 não fecha a 
   assert.match(text(dom.doc.body), /A vistoria mudou/);
   assert.equal(all(dom.doc.body, "form").length, 1);
   await view.unmount();
+});
+
+test("T-FICHA-03 — versões preservam os seis campos do laudo, inclusive ausência", () => {
+  const version = (version: number, fields: Record<string, unknown>) => ({
+    id: `version-${version}`,
+    version,
+    state: version === 1 ? "ORIGINAL" : "CORRECTION",
+    createdAt: "2026-12-01T12:00:00.000Z",
+    inspection: { inspectedAt: "2026-12-01T12:00:00.000Z", ...fields },
+  });
+  const stored = { ...ANTIGO, fuelType: "  Etanol+GNV improvisado  " };
+  const { items } = adaptInspectionVersionsResponse({
+    data: { currentVersion: 2, items: [version(1, stored), version(2, {})] },
+  });
+  const assessment = ({ doorCount, manufactureYear, plateCondition, fuelType, fuelQuantity, hasKey }: typeof items[number]["laudo"]) =>
+    ({ doorCount, manufactureYear, plateCondition, fuelType, fuelQuantity, hasKey });
+  assert.deepEqual(assessment(items[0].laudo), stored);
+  assert.deepEqual(assessment(items[1].laudo), {
+    doorCount: null, manufactureYear: null, plateCondition: null, fuelType: null, fuelQuantity: null, hasKey: null,
+  });
+});
+
+test("T-FICHA-06 — compara combustível entre versões e oculta os seis campos sem permissão", async () => {
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { VistoriasCorrecoesPanel } = await import("../src/modules/patios/processes/components/ChecklistRunsPanel");
+  const rows = [1, 2].map((version) => ({
+    id: `version-${version}`,
+    version,
+    state: version === 1 ? "ORIGINAL" : "CORRECTION",
+    createdAt: `2026-12-0${version}T12:00:00.000Z`,
+    inspection: {
+      inspectedAt: "2026-12-01T12:00:00.000Z",
+      completedAt: "2026-12-01T13:00:00.000Z",
+      ...ANTIGO,
+      fuelQuantity: version === 1 ? "12.5" : "19.5",
+    },
+  }));
+  const { items } = adaptInspectionVersionsResponse({ data: { currentVersion: 2, items: rows } });
+  const panel = (showAssessment: boolean) => renderToStaticMarkup(React.createElement(VistoriasCorrecoesPanel, {
+    chain: items,
+    runs: [],
+    loading: false,
+    error: null,
+    denied: false,
+    loadedAt: null,
+    canReopen: false,
+    canCorrect: false,
+    locked: false,
+    ...{ showAssessment },
+    focusKey: "recepcao-2",
+    onRetry: () => undefined,
+    onReopen: () => undefined,
+    onCorrect: () => undefined,
+  }));
+
+  const visible = panel(true);
+  assert.match(visible, /Quantidade de combustível/);
+  assert.match(visible, /12,5 litros/);
+  assert.match(visible, /19,5 litros/);
+  const hidden = panel(false);
+  assert.doesNotMatch(hidden, /Quantidade de combustível|12,5 litros|19,5 litros/);
 });
