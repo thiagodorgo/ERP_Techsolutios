@@ -51,7 +51,7 @@ const input: RunLegacyImportInput = {
   },
 };
 
-function completionFixture() {
+function completionFixture(profile: string | null = null, key = "41") {
   const actor: AuthenticatedActor = {
     tenantId, userId: branchId, roles: ["tenant_admin"], explicitPermissions: true,
     permissions: ["legacy_import:run", "legacy_import:hold_resolve", "users.manage"],
@@ -60,7 +60,7 @@ function completionFixture() {
     ...input, reference: "fixture", sourceOrganizationMap: input.sourceOrganizationMap!,
     sourceOrganizationMapVersion: input.sourceOrganizationMapVersion!,
     tables: tables.map((table) => table.name === "usuarios"
-      ? { ...table, rows: table.rows.map((row) => ({ ...row, us_nivel: null })) } : table),
+      ? { ...table, rows: table.rows.map((row) => ({ ...row, us_nivel: profile })) } : table),
     userProjection: {
       ...input.userProjection!,
       profileMap: syntheticLegacyProfileMap([
@@ -74,13 +74,13 @@ function completionFixture() {
   const source = { async findApproval() { return approved; }, async readSnapshot() { return approved; } };
   const issue = {
     id: yardId, source_table: "usuarios", state: "open", severity: "review", reason: "permission_mapping_unresolved",
-    issue_code: "hold_missing_criteria", import_batch_id: batchId, source_key_ref: legacyIssueKeyRef(input.sourceSystem, "usuarios", "41"),
+    issue_code: "hold_missing_criteria", import_batch_id: batchId, source_key_ref: legacyIssueKeyRef(input.sourceSystem, "usuarios", key),
   } as LegacyImportIssue;
   const writes: string[] = [];
   const tx = {
     async $executeRaw() {},
     async $queryRaw(query: TemplateStringsArray) {
-      return query.join("").includes("legacy_import_issues") ? [issue] : [{ source_system: input.sourceSystem, source_key: "41" }];
+      return query.join("").includes("legacy_import_issues") ? [issue] : [{ source_system: input.sourceSystem, source_key: key }];
     },
     legacyImportBatch: { async findUnique() { return {
       id: batchId, target_yard_legacy_id: "7", dry_run: false, source_snapshot: input.sourceSnapshot,
@@ -119,6 +119,19 @@ test("CA-F10-4: concessão fora da alçada é recusada antes de criar ou auditar
     teamIds: new Set<string>(), authorityIds: new Set<string>(),
   };
   await assert.rejects(completeLegacyUserHold(client, source, actor, issue.id, { legacyProfileKey: "P3" }, scope),
+    { statusCode: 403, reason: "legacy_import_user_profile_forbidden" });
+  assert.deepEqual(writes, []);
+});
+
+test("CA-F10-4: corrigir só o e-mail também exige alçada do perfil já mapeado", async () => {
+  const { actor, source, issue, tx, client, writes } = completionFixture("P3", "42");
+  const waiting = { ...issue, reason: "email_invalid" };
+  assert.equal((await readLegacyUserCompletionFields(tx, source, actor, [waiting])).has(waiting.id), false);
+  const scope = {
+    organizationWide: true, yardIds: new Set<string>(), branchIds: new Set<string>(),
+    teamIds: new Set<string>(), authorityIds: new Set<string>(),
+  };
+  await assert.rejects(completeLegacyUserHold(client, source, actor, issue.id, { email: "corrigido@example.invalid" }, scope),
     { statusCode: 403, reason: "legacy_import_user_profile_forbidden" });
   assert.deepEqual(writes, []);
 });

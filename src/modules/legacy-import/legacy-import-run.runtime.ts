@@ -67,10 +67,9 @@ export function createLegacyImportRunOperation(dependencies?: LegacyImportRunDep
 
       const service = new LegacyImportService(runner);
       const batch = await service.run(actor, input, { tables: request.tables });
-      const canComplete = batch.rows_held > 0n && actor.permissions.includes("legacy_import:read")
+      const canComplete = actor.permissions.includes("legacy_import:read")
         && actor.permissions.includes("legacy_import:read_holds")
-        && (canCompleteLegacyCriteria(actor, scope, "yard")
-          || canCompleteLegacyCriteria(actor, scope, "user"));
+        && hasCompletableType(batch, actor, scope);
       response.json({ data: {
         dryRun: false,
         ...(canComplete && { completionPath: "/legacy-import/holds?completar=" + encodeURIComponent(batch.id) }),
@@ -86,6 +85,20 @@ export function createLegacyImportRunOperation(dependencies?: LegacyImportRunDep
       throw publicRunError(error);
     }
   };
+}
+
+function hasCompletableType(batch: LegacyImportBatch, actor: AuthenticatedActor, scope: Pick<EffectiveUserAccessScope, "organizationWide">) {
+  const checkpoint = batch.checkpoint;
+  if (!checkpoint || typeof checkpoint !== "object" || Array.isArray(checkpoint)) return false;
+  const counts = checkpoint.countsByType;
+  if (!Array.isArray(counts)) return false;
+  return counts.some((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+    if (typeof entry.holdCount !== "number" || entry.holdCount <= 0) return false;
+    if (entry.sourceTable === "patios") return canCompleteLegacyCriteria(actor, scope, "yard");
+    if (entry.sourceTable === "usuarios") return canCompleteLegacyCriteria(actor, scope, "user");
+    return false;
+  });
 }
 
 async function requireWholeCompany(actor: AuthenticatedActor, resolveReach: LegacyImportRunDependencies["resolveReach"]) {
