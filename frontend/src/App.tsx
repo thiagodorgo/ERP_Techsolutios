@@ -1043,7 +1043,7 @@ export function App() {
               path="/telemetria/quilometragem"
               element={
                 <PermissionGuard permissions={["telemetry:read"]}>
-                  <QuilometragemPage />
+                  <PermissionGuard permissions={["screen:telemetry.quilometragem"]} requireExplicitPermission><QuilometragemPage /></PermissionGuard>
                 </PermissionGuard>
               }
             />
@@ -1078,7 +1078,7 @@ export function App() {
               path="/telemetria/rastreamento"
               element={
                 <PermissionGuard permissions={["telemetry:read"]}>
-                  <RastreamentoPage />
+                  <PermissionGuard permissions={["screen:telemetry.rastreamento"]} requireExplicitPermission><RastreamentoPage /></PermissionGuard>
                 </PermissionGuard>
               }
             />

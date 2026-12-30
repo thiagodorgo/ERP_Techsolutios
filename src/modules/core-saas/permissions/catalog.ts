@@ -2188,7 +2188,7 @@ for (const role of DEFAULT_ROLES) {
     FINANCE_SUBSCREEN_READ[screen].every((read) => permissions.includes(read)),
   );
   rolePermissions[role] = [...new Set([
-    ...permissions.filter((key) => !Object.hasOwn(FINANCE_SUBSCREEN_READ, key)),
+    ...permissions.filter((key) => !Object.hasOwn(FINANCE_SUBSCREEN_READ, key) && key !== "screen:telemetry.rastreamento" && key !== "screen:telemetry.quilometragem"),
     ...screens,
     ...registryScreenGrants.filter(([action]) => permissions.includes(action)).map(([, screen]) => screen),
   ])];
