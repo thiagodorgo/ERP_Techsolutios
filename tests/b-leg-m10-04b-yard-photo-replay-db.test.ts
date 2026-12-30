@@ -459,8 +459,10 @@ if (!connectionString) {
   let routeRole: Awaited<ReturnType<typeof createEphemeralRole>> | undefined;
   let routeServer: Server | undefined;
   let routeBaseUrl = "";
+  let restaurarPersistencia = () => {};
 
   after(async () => {
+    restaurarPersistencia();
     if (routeServer) await closeServer(routeServer);
     await routeRole?.drop();
     await routeAdmin?.$disconnect();
@@ -472,6 +474,11 @@ if (!connectionString) {
     process.env.JWT_SECRET = "dev-only-change-me";
     process.env.JWT_EXPIRES_IN = "15m";
     process.env.CORE_SAAS_PERSISTENCE = "prisma";
+    // Os testes acima já carregaram a configuração (no job backend, em memória); a rota real precisa do modo prisma.
+    const env = (await import("../src/config/env.js")).env as { CORE_SAAS_PERSISTENCE: "memory" | "prisma" };
+    const persistencia = env.CORE_SAAS_PERSISTENCE;
+    restaurarPersistencia = () => { env.CORE_SAAS_PERSISTENCE = persistencia; };
+    env.CORE_SAAS_PERSISTENCE = "prisma";
 
     const { createPrismaClient } = await import("../src/database/pg-connection.js");
     routeAdmin = createPrismaClient(connectionString!);
