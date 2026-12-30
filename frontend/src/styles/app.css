@@ -8080,7 +8080,6 @@ button.opmap-os--atd {
 @media (max-width: 1180px) { .processos-table-scroll { contain: inline-size; } .processos-table-scroll .pat-ab-table { min-width: 900px; } }
 /* Reboques: abaixo da largura das 6 colunas (placa e selo de autorização inteiros) a tabela rola na horizontal em vez de cortar. */
 .reboques-table-scroll { overflow-x: auto; }
-.reboques-table-scroll .pat-ab-table { min-width: 570px; }
 .pat-ab-row { height: 40px; cursor: pointer; border-bottom: 1px solid var(--tela-neutro-fundo); outline: none; }
 .pat-ab-row:hover { background: var(--surface-panel-muted); }
 .pat-ab-row--static{cursor:default}

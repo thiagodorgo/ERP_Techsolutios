@@ -9,6 +9,7 @@ import { ColumnBars, type ColumnBarsItem } from "../../../../components/charts";
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { useAuth } from "../../../../providers/AuthProvider";
+import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { useSuppliers } from "../../../registry/suppliers/useSuppliers";
@@ -190,13 +191,14 @@ export function ReboquesPage() {
     [activeContext, session?.accessToken],
   );
 
+  const narrowList = useNarrowScreen("(max-width: 1024px)");
   const columns: DenseColumn<ReboqueItem>[] = [
-    { key: "plate", header: "Placa", width: "96px", sortable: true, sortValue: (item) => item.plate, render: (item) => <strong title={item.plate}>{item.plate}</strong> },
+    { key: "plate", header: "Placa", width: narrowList ? "28%" : "96px", sortable: true, sortValue: (item) => item.plate, render: (item) => <strong title={item.plate}>{item.plate}</strong> },
     { key: "kind", header: "Tipo", width: "64px", sortable: true, sortValue: (item) => getProviderVehicleKindLabel(item.kind), render: (item) => <span title={getProviderVehicleKindLabel(item.kind)}>{getProviderVehicleKindLabel(item.kind)}</span> },
     { key: "isActive", header: "Situação", width: "72px", sortable: true, sortValue: (item) => (item.isActive ? 1 : 0), render: (item) => <Chip tone={getReboqueStatusTone(item.isActive)}>{getReboqueStatusLabel(item.isActive)}</Chip> },
     { key: "supplier", header: "Fornecedor", width: "64px", sortable: true, sortValue: (item) => supplierById.get(item.supplierId ?? "") ?? "", render: (item) => <span title={supplierById.get(item.supplierId ?? "")}>{supplierById.get(item.supplierId ?? "") ?? "—"}</span> },
-    { key: "authorizedUntil", header: "Autorizado até", width: "100px", sortable: true, sortValue: (item) => authorizationDay(item.authorizedUntil) ?? "", render: (item) => <span>{formatAuthorizationDay(item.authorizedUntil)}</span> },
-    { key: "authorization", header: "Autorização", width: "142px", sortable: true, sortValue: (item) => getAuthorizationLabel(item.authorizationStatus), render: (item) => (item.isActive ? <Chip tone={getAuthorizationTone(item.authorizationStatus)}>{getAuthorizationLabel(item.authorizationStatus)}</Chip> : <Chip>Inativo</Chip>) },
+    { key: "authorizedUntil", header: "Autorizado até", width: narrowList ? "27%" : "100px", sortable: true, sortValue: (item) => authorizationDay(item.authorizedUntil) ?? "", render: (item) => <span>{formatAuthorizationDay(item.authorizedUntil)}</span> },
+    { key: "authorization", header: "Autorização", width: narrowList ? "30%" : "142px", sortable: true, sortValue: (item) => getAuthorizationLabel(item.authorizationStatus), render: (item) => (item.isActive ? <Chip tone={getAuthorizationTone(item.authorizationStatus)}>{getAuthorizationLabel(item.authorizationStatus)}</Chip> : <Chip>Inativo</Chip>) },
   ];
 
   const dense = useDenseList({
@@ -380,7 +382,7 @@ export function ReboquesPage() {
             <DenseTable
               rows={dense.visibleItems}
               keyForRow={(item) => item.id}
-              columns={columns}
+              columns={narrowList ? columns.filter((column) => ["plate", "authorizedUntil", "authorization"].includes(column.key)) : columns}
               sort={dense.sort}
               onSort={dense.toggleSort}
               onRowClick={(item) => void toggleDetail(item)}

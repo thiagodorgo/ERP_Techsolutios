@@ -9,6 +9,7 @@ import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { isMockMode } from "../../../../config/env";
 import { createLatestRequestGate } from "../../../../hooks/latestRequestGate";
 import { useAuth } from "../../../../providers/AuthProvider";
+import { useNarrowScreen } from "../../../registry/price-tables/useNarrowScreen";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { useSuppliers } from "../../../registry/suppliers/useSuppliers";
@@ -132,11 +133,12 @@ export function GuincheirosPage() {
     };
   }, [activeContext, canCreateTowDriver, canUpdate, context]);
 
+  const narrowList = useNarrowScreen("(max-width: 830px)");
   const columns: DenseColumn<GuincheiroItem>[] = [
     { key: "fullName", header: "Nome", width: "1fr", sortable: true, sortValue: (item) => item.fullName ?? "", render: (item) => <strong title={item.fullName ?? ""}>{item.fullName ?? "—"}</strong> },
     { key: "supplier", header: "Fornecedor", width: "160px", sortable: true, sortValue: (item) => supplierById.get(item.supplierId ?? "") ?? "", render: (item) => <span title={supplierById.get(item.supplierId ?? "")}>{supplierById.get(item.supplierId ?? "") ?? "—"}</span> },
-    { key: "yard", header: "Pátio", width: "120px", sortable: true, sortValue: (item) => yardById.get(item.yardId ?? "") ?? "", render: (item) => <span title={yardById.get(item.yardId ?? "")}>{yardById.get(item.yardId ?? "") ?? "—"}</span> },
-    { key: "isActive", header: "Situação", width: "72px", sortable: true, sortValue: (item) => (item.isActive ? 1 : 0), render: (item) => <Chip tone={getGuincheiroStatusTone(item.isActive)}>{getGuincheiroStatusLabel(item.isActive)}</Chip> },
+    { key: "yard", header: "Pátio", width: narrowList ? "29%" : "120px", sortable: true, sortValue: (item) => yardById.get(item.yardId ?? "") ?? "", render: (item) => <span title={yardById.get(item.yardId ?? "")}>{yardById.get(item.yardId ?? "") ?? "—"}</span> },
+    { key: "isActive", header: "Situação", width: narrowList ? "21%" : "72px", sortable: true, sortValue: (item) => (item.isActive ? 1 : 0), render: (item) => <Chip tone={getGuincheiroStatusTone(item.isActive)}>{getGuincheiroStatusLabel(item.isActive)}</Chip> },
   ];
 
   const dense = useDenseList({
@@ -299,7 +301,7 @@ export function GuincheirosPage() {
             <DenseTable
               rows={dense.visibleItems}
               keyForRow={(item) => item.id}
-              columns={columns}
+              columns={narrowList ? columns.filter((column) => column.key !== "supplier") : columns}
               sort={dense.sort}
               onSort={dense.toggleSort}
               onRowClick={(item) => void toggleDetail(item)}
