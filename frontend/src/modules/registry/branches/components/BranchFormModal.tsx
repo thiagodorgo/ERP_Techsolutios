@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { CepAddressFields } from "../../../../components/patterns";
 import { Alert, Button, Checkbox, Input, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
+import { RefusedFormDraft } from "../../RefusedFormDraft";
 import { SECTOR_PARENT_MESSAGE, TERM_TEMPLATE_OPTIONS, TERM_TEMPLATE_REFUSED_MESSAGE, getBranchKindLabel, branchMissingFields, branchReceitaSummary, isBranchActive, isValidCnpj, maskCnpjInput, validateBranch } from "../branches.adapter";
 import { createBranch, getBranch, removeBranchLogo, updateBranch, uploadBranchLogo } from "../branches.service";
 import type { BranchCompanyFields, BranchCreatePayload, BranchField, BranchItem, BranchKind, BranchUpdatePayload, BranchesApiContext, TermTemplate } from "../branches.types";
@@ -77,6 +78,7 @@ function logoErrorMessage(error: unknown): string {
 
 export function BranchFormModal({
   branch,
+  accessRefused = false,
   context,
   onClose,
   onSaved,
@@ -87,9 +89,10 @@ export function BranchFormModal({
   parentName,
   canLookup = context.permissions?.includes("branches:update") === true,
   canSave = true,
-  onDirtyChange,
 }: {
   readonly branch: BranchItem | null;
+  /** A leitura foi recusada com a janela aberta: só o que a pessoa digitou fica à vista, sem gravar. */
+  readonly accessRefused?: boolean;
   /** F3 — tipo já escolhido ao abrir a criação (a página em Setores abre em Setor). */
   readonly initialKind?: BranchKind;
   readonly canCreateFilial?: boolean;
@@ -100,7 +103,6 @@ export function BranchFormModal({
   readonly context: BranchesApiContext;
   readonly canLookup?: boolean;
   readonly canSave?: boolean;
-  readonly onDirtyChange?: (dirty: boolean) => void;
   readonly onClose: () => void;
   readonly onSaved: (saved?: BranchItem) => void;
   /** B-LEG-M12-11b — a lista recarrega após upload/remoção do logo (o KPI "Sem logo" muda). */
@@ -154,10 +156,8 @@ export function BranchFormModal({
   const lookup = canLookup && legalCompany && receita.state.status === "found" && receita.state.lookup.cnpj === documentDigits
     ? receita.state.lookup : null;
   const mayLookup = canLookup && legalCompany && receita.state.status !== "forbidden";
-  const maySave = canSave && !saveRefused && !savedUnconfirmed;
+  const maySave = canSave && !accessRefused && !saveRefused && !savedUnconfirmed;
   const missing = branch && !isSector ? branchMissingFields(branch) : [];
-  const draftListener = useRef(onDirtyChange);
-  draftListener.current = onDirtyChange;
 
   useEffect(() => () => saveRequest.current?.abort(), []);
   useEffect(() => {
@@ -277,8 +277,6 @@ export function BranchFormModal({
     Object.values(company).some((value) => value !== null),
   );
 
-  useEffect(() => { draftListener.current?.(draftDirty); }, [draftDirty]);
-
   // B-LEG-M12-11b — upload do logo com checagem client honesta; o servidor revalida tamanho/tipo
   // e é a autoridade final (413 logo_too_large / 415 logo_unsupported_type).
   async function handleLogoFile(event: ChangeEvent<HTMLInputElement>) {
@@ -387,6 +385,37 @@ export function BranchFormModal({
       if (saveRequest.current === request) saveRequest.current = null;
       if (!request.signal.aborted) setSaving(false);
     }
+  }
+
+  if (accessRefused) {
+    const typed: readonly (readonly [string, string, string | null | undefined])[] = [
+      ["Nome", name, branch?.name],
+      ["Código", code, branch?.code],
+      ["CNPJ", cnpj, maskCnpjInput(branch?.cnpj ?? "")],
+      ["Nome fantasia", tradeName, branch?.tradeName],
+      ["Inscrição estadual", stateRegistration, branch?.stateRegistration],
+      ["Telefone", phone, branch?.phone],
+      ["E-mail da empresa", companyEmail, branch?.companyEmail],
+      ["CEP", postalCode, branch?.postalCode],
+      ["Rua", street, branch?.street],
+      ["Número", number, branch?.number],
+      ["Complemento", complement, branch?.complement],
+      ["Bairro", district, branch?.district],
+      ["Cidade", city, branch?.city],
+      ["UF", state, branch?.state],
+      ["Contato", contactName, branch?.contactName],
+      ["E-mail do contato", contactEmail, branch?.contactEmail],
+      ["Telefone do contato", contactPhone, branch?.contactPhone],
+      ["Contador", accountantName, branch?.accountantName],
+      ["E-mail do contador", accountantEmail, branch?.accountantEmail],
+      ["Telefone do contador", accountantPhone, branch?.accountantPhone],
+    ];
+    const termLabel = TERM_TEMPLATE_OPTIONS.find((option) => option.value === termTemplate)?.label ?? "";
+    return <RefusedFormDraft onClose={onClose} fields={[
+      ...typed.map(([label, value, original], index) => ({ id: index === 0 ? FIELD_ID.name : `branch-draft-${index}`, label, value, changed: value !== (original ?? "") })),
+      { id: "branch-draft-term", label: "Modelo do termo de liberação", value: termLabel, changed: termTemplate !== (branch ? branch.termTemplate ?? "" : "DEFAULT") },
+      { id: "branch-draft-status", label: "Situação", value: isSector ? (isActive ? "Ativo" : "Inativo") : isActive ? "Ativa" : "Inativa", changed: isActive !== isBranchActive(branch?.status ?? "active") },
+    ]} />;
   }
 
   return (

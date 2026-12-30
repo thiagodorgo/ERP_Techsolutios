@@ -133,9 +133,7 @@ function FiliaisContent() {
   const [selectedResult, setSelectedResult] = useState<{ id: string; search: string } | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const [loadingEdit, setLoadingEdit] = useState(false);
-  const [discardedDraft, setDiscardedDraft] = useState(false);
   const editRequest = useRef<AbortController | null>(null);
-  const dirtyDraft = useRef(false);
   const allowedToEdit = useRef(false);
   allowedToEdit.current = canRead && canUpdate;
 
@@ -144,14 +142,11 @@ function FiliaisContent() {
   useEffect(() => {
     if (canRead) return;
     editRequest.current?.abort();
-    if (dirtyDraft.current) setDiscardedDraft(true);
-    dirtyDraft.current = false;
     setLoadingEdit(false);
     setEditError(null);
     setExpandedKey(null);
     setSelectedResult(null);
-    setModalOpen(false);
-    setEditing(null);
+    // A janela continua montada para mostrar só o que a pessoa digitou.
   }, [canRead]);
 
   // Sem dado (erro ou primeira carga) o cartão mostra "—", nunca um zero fingido.
@@ -232,7 +227,6 @@ function FiliaisContent() {
   }
 
   function closeModal() {
-    dirtyDraft.current = false;
     setModalOpen(false);
     setEditing(null);
   }
@@ -529,12 +523,36 @@ function FiliaisContent() {
     />
   );
 
+  // A chave mantém a janela montada quando a leitura é recusada: o que a pessoa digitou não some.
+  const formModal = modalOpen ? (
+    <BranchFormModal
+      key={editing?.id ?? "new"}
+      branch={editing}
+      accessRefused={!canRead || !(editing ? canUpdate : canCreate)}
+      context={context}
+      initialKind={kindView === "SETOR" ? "SETOR" : "FILIAL"}
+      canCreateFilial={canCreateFilial}
+      parentOptions={activeFiliais}
+      parentName={editing ? parentName(editing) : undefined}
+      onClose={closeModal}
+      canLookup={canUpdate}
+      canSave={editing ? canUpdate : canCreate}
+      onSaved={() => {
+        closeModal();
+        void refresh();
+      }}
+      onLogoChanged={() => {
+        void refresh();
+      }}
+    />
+  ) : null;
+
   if (!canRead) {
     return (
       <section className="page-stack work-orders-page filiais-page">
         {header}
         <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode ver os dados das filiais. Quem cuida é a administração da organização." />
-        {discardedDraft ? <Alert tone="warning" title="Alterações descartadas">O acesso mudou e o rascunho da filial foi descartado.</Alert> : null}
+        {formModal}
       </section>
     );
   }
@@ -752,28 +770,7 @@ function FiliaisContent() {
         ) : null}
       </Card>
 
-      {modalOpen && (editing ? canUpdate : canCreate) ? (
-        <BranchFormModal
-          key={editing?.id ?? "new"}
-          branch={editing}
-          context={context}
-          initialKind={kindView === "SETOR" ? "SETOR" : "FILIAL"}
-          canCreateFilial={canCreateFilial}
-          parentOptions={activeFiliais}
-          parentName={editing ? parentName(editing) : undefined}
-          onClose={closeModal}
-          canLookup={canUpdate}
-          canSave={editing ? canUpdate : canCreate}
-          onDirtyChange={(dirty) => { dirtyDraft.current = dirty; }}
-          onSaved={() => {
-            closeModal();
-            void refresh();
-          }}
-          onLogoChanged={() => {
-            void refresh();
-          }}
-        />
-      ) : null}
+      {formModal}
     </section>
   );
 }

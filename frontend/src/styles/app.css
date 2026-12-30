@@ -12582,3 +12582,131 @@ button.caixa-patio__cartao:focus-visible { outline: 2px solid var(--color-core-a
     flex-wrap: wrap;
   }
 }
+
+/* Financeiro: painel e listas em tela estreita. */
+.financeiro-resumo {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: var(--space-16);
+  margin-bottom: var(--space-16);
+}
+
+.financeiro-resumo__meses {
+  display: flex;
+  gap: var(--space-4);
+  margin-top: var(--space-6);
+}
+
+/* Os seis meses ficam numa linha só, cada um embaixo da sua barra. */
+.financeiro-resumo__meses > .pat-os-tab {
+  min-width: 0;
+  padding-inline: 0;
+}
+
+.financeiro-lista-titulos,
+.financeiro-lista-lancamentos {
+  container: financeiro-lista / inline-size;
+}
+
+@media (max-width: 700px) {
+  .financeiro-painel-a {
+    --financeiro-espaco-cartao: var(--space-8);
+  }
+
+  :is(.financeiro-painel-a, .financeiro-b, .financeiro-c) .pat-page-header__lead,
+  :is(.financeiro-painel-a, .financeiro-b, .financeiro-c) .pat-page-header__actions {
+    min-width: 0;
+    flex-shrink: 1;
+  }
+
+  .financeiro-painel-a .pat-pager,
+  .financeiro-painel-a .pat-pager__nav {
+    flex-wrap: wrap;
+  }
+
+  .financeiro-resumo {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .financeiro-painel-a .pat-kpi {
+    min-width: 0;
+    padding: var(--space-8);
+  }
+
+  .financeiro-painel-a .pat-kpi__value {
+    font-size: var(--text-md);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .financeiro-painel-a .pat-table__topbar,
+  .financeiro-painel-a .pat-table__topbar .pat-os-tabs {
+    flex-wrap: wrap;
+  }
+}
+
+.financeiro-lista-titulos .pat-ab-table > thead th,
+.financeiro-lista-lancamentos .pat-ab-table > thead th {
+  letter-spacing: normal;
+}
+
+.financeiro-lista-titulos .pat-ab-table > thead th.dense-col-right {
+  text-transform: lowercase;
+}
+
+.financeiro-lista-titulos .pat-ab-table > thead th.dense-col-right::first-letter {
+  text-transform: uppercase;
+}
+
+.financeiro-lista-titulos .pat-ab-row > td > b,
+.financeiro-lista-lancamentos .pat-ab-row > td > b {
+  font-weight: inherit;
+}
+
+@container financeiro-lista (max-width: 800px) {
+  .financeiro-lista-titulos .pat-ab-table,
+  .financeiro-lista-lancamentos .pat-ab-table {
+    --financeiro-col-documento: 5.5rem;
+    --financeiro-col-data: 6rem;
+    --financeiro-col-situacao: 6rem;
+    --financeiro-col-valor: 6.5rem;
+  }
+
+  .financeiro-lista-titulos .pat-ab-table > thead th,
+  .financeiro-lista-lancamentos .pat-ab-table > thead th,
+  .financeiro-lista-titulos .pat-ab-row > td,
+  .financeiro-lista-lancamentos .pat-ab-row > td {
+    padding-inline: var(--space-6);
+  }
+
+  .financeiro-lista-titulos .financeiro-prazo {
+    display: none;
+  }
+}
+
+@container financeiro-lista (max-width: 440px) {
+  /* A linha mantém nome e saldo ou descrição e valor. Os demais campos ficam no detalhe. As colunas ficam com largura
+     zero, e não removidas: a linha do detalhe ocupa todas elas, e coluna removida voltaria com largura automática. */
+  .financeiro-lista-titulos .pat-ab-table > colgroup > :is(:nth-child(1), :nth-child(3), :nth-child(4), :nth-child(6)),
+  .financeiro-lista-lancamentos .pat-ab-table > colgroup > :is(:nth-child(1), :nth-child(3), :nth-child(4), :nth-child(6)) {
+    width: 0 !important;
+  }
+
+  .financeiro-lista-titulos .pat-ab-table > thead th:is(:nth-child(1), :nth-child(3), :nth-child(4), :nth-child(6)),
+  .financeiro-lista-titulos .pat-ab-row > td:is(:nth-child(1), :nth-child(3), :nth-child(4), :nth-child(6)),
+  .financeiro-lista-lancamentos .pat-ab-table > thead th:is(:nth-child(1), :nth-child(3), :nth-child(4), :nth-child(6)),
+  .financeiro-lista-lancamentos .pat-ab-row > td:is(:nth-child(1), :nth-child(3), :nth-child(4), :nth-child(6)) {
+    padding: 0;
+    visibility: hidden;
+  }
+
+  .financeiro-lista-titulos .pat-ab-table,
+  .financeiro-lista-lancamentos .pat-ab-table {
+    --financeiro-col-valor: 6.5rem;
+  }
+
+  .financeiro-lista-titulos .pat-ab-detail-grid,
+  .financeiro-lista-lancamentos .pat-ab-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

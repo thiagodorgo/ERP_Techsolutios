@@ -1,13 +1,13 @@
 import { CheckCircle2, CircleOff, Pencil, Plus, Search, Truck } from "lucide-react";
 import type { CSSProperties } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
 
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DenseListPagination, DenseTable, DENSE_LIST_FETCH_LIMIT, useDenseList } from "../../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
-import { Card, Chip, Skeleton } from "../../../../components/ui";
+import { Alert, Card, Chip, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { useKeptList } from "../../../../hooks/useKeptList";
 import { useAuth } from "../../../../providers/AuthProvider";
@@ -21,6 +21,7 @@ import {
   getVehicleTypeStatusTone,
   truncateText,
 } from "../vehicle-types.adapter";
+import { getVehicleType } from "../vehicle-types.service";
 import type { VehicleTypeActiveFilter, VehicleTypeItem, VehicleTypesFilters } from "../vehicle-types.types";
 import { useVehicleTypes } from "../useVehicleTypes";
 
@@ -42,8 +43,9 @@ const descriptionCellStyle: CSSProperties = { maxWidth: 320, display: "inline-bl
 
 // Trocar de organização (ou de filial) remonta a página: filtro, detalhe e janela da anterior não aparecem na nova.
 export function VehicleTypesPage() {
+  const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  return <VehicleTypesContent key={`${activeContext?.tenantId ?? ""}:${activeContext?.branchId ?? ""}`} />;
+  return <VehicleTypesContent key={`${session?.user.id ?? ""}:${activeContext?.tenantId ?? ""}:${activeContext?.branchId ?? ""}`} />;
 }
 
 function VehicleTypesContent() {
@@ -59,21 +61,25 @@ function VehicleTypesContent() {
 
   const [editing, setEditing] = useState<VehicleTypeItem | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  const [openError, setOpenError] = useState<string | null>(null);
+  const openRequest = useRef<AbortController | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
 
-  // O servidor recusou a leitura: nada do que estava na tela fica, nem reabre sozinho se o acesso voltar.
+  // Na recusa, o detalhe da lista fecha. A janela continua montada para mostrar só o rascunho.
   useEffect(() => {
-    if (!refused) return;
-    setExpandedId(null);
-    setModalOpen(false);
-    setEditing(null);
+    if (refused) setExpandedId(null);
   }, [refused]);
 
   const canRead = can("vehicle_types:read") && !refused;
 
   // B-LEG-M12-06 — permissão própria: vehicle_types:manage cobre criar e editar.
   const canManage = can("vehicle_types:manage");
+
+  useLayoutEffect(() => {
+    if (!canRead || !canManage) openRequest.current?.abort();
+    return () => openRequest.current?.abort();
+  }, [canRead, canManage]);
 
   const context = useMemo(
     () => ({
@@ -107,13 +113,26 @@ function VehicleTypesContent() {
   const listed = useMemo(() => (categoryFilter ? items.filter((item) => item.category === categoryFilter) : items), [items, categoryFilter]);
 
   function openCreate() {
+    openRequest.current?.abort();
+    setOpenError(null);
     setEditing(null);
     setModalOpen(true);
   }
 
-  function openEdit(vehicleType: VehicleTypeItem) {
-    setEditing(vehicleType);
-    setModalOpen(true);
+  async function openEdit(vehicleType: VehicleTypeItem) {
+    openRequest.current?.abort();
+    const request = new AbortController();
+    openRequest.current = request;
+    setOpenError(null);
+    try {
+      const fresh = await getVehicleType(context, vehicleType.id, request.signal);
+      if (request.signal.aborted) return;
+      if (!fresh) throw new Error("Tipo de veículo indisponível");
+      setEditing(fresh);
+      setModalOpen(true);
+    } catch {
+      if (!request.signal.aborted) setOpenError("Não foi possível abrir a edição. Confira seu acesso e tente novamente.");
+    }
   }
 
   function closeModal() {
@@ -228,15 +247,6 @@ function VehicleTypesContent() {
     />
   );
 
-  if (!canRead) {
-    return (
-      <section className="page-stack work-orders-page">
-        {header}
-        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso aos tipos de veículo. Peça ao administrador da organização." />
-      </section>
-    );
-  }
-
   const cards = [
     { label: "Total de tipos", value: statusCounts.all, icon: Truck, bg: "var(--surface-panel-muted)", fg: "var(--color-status-info)", pressed: dense.status === "all" && !categoryFilter, onClick: () => { dense.setStatus("all"); setCategoryFilter(null); setExpandedId(null); } },
     { label: "Tipos ativos", value: statusCounts.active, icon: CheckCircle2, bg: "var(--ps-ok-fundo)", fg: "var(--ps-ok)", pressed: dense.status === "active", onClick: () => toggleStatus("active") },
@@ -246,7 +256,12 @@ function VehicleTypesContent() {
   return (
     <section className="page-stack work-orders-page">
       {header}
+      {!canRead ? (
+        <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso aos tipos de veículo. Peça ao administrador da organização." />
+      ) : null}
 
+      {canRead ? <>
+      {openError ? <div role="alert"><Alert title="Edição indisponível" tone="warning">{openError}</Alert></div> : null}
       {kept ? <StaleDataBanner lastUpdatedAt={kept.at} onRetry={() => void refresh()} /> : null}
 
       <div className="pat-kpi-row pat-kpi-row--3" aria-busy={loading || undefined}>
@@ -358,11 +373,13 @@ function VehicleTypesContent() {
           </>
         ) : null}
       </Card>
+      </> : null}
 
       {modalOpen ? (
         <VehicleTypeFormModal
           key={editing?.id ?? "new"}
           vehicleType={editing}
+          accessRefused={!canRead || !canManage}
           context={context}
           onClose={closeModal}
           onSaved={() => {

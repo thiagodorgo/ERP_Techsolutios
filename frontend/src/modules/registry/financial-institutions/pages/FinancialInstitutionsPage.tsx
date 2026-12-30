@@ -1,5 +1,5 @@
-import { Car, CheckCircle2, Landmark, Lock, Pencil, Plus, Tags } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { CheckCircle2, Landmark, Lock, Pencil, Plus, Tags } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { ProportionBars } from "../../../../components/charts/ProportionBars";
@@ -9,12 +9,13 @@ import { DenseListPagination, DenseTable, useDenseList } from "../../../../compo
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../../components/patterns";
 import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
+import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
 import { FinancialInstitutionFormModal } from "../components/FinancialInstitutionFormModal";
 import { describeFinancialInstitutionError } from "../financial-institutions.errors";
 import type { FinancialInstitutionItem } from "../financial-institutions.types";
-import { updateFinancialInstitution } from "../financial-institutions.service";
+import { getFinancialInstitution, updateFinancialInstitution } from "../financial-institutions.service";
 import { useFinancialInstitutions } from "../useFinancialInstitutions";
 
 type KpiFilter = "active" | "inactive" | "aliases" | "global" | "financed";
@@ -22,8 +23,9 @@ const labels: Record<KpiFilter, string> = { active: "Ativas", inactive: "Inativa
 
 // Trocar de organização (ou de filial) remonta a página: lista, filtro, detalhe e janela da anterior não aparecem na nova.
 export function FinancialInstitutionsPage() {
+  const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  return <FinancialInstitutionsContent key={`${activeContext?.tenantId ?? ""}:${activeContext?.branchId ?? ""}`} />;
+  return <FinancialInstitutionsContent key={`${session?.user.id ?? ""}:${activeContext?.tenantId ?? ""}:${activeContext?.branchId ?? ""}`} />;
 }
 
 function FinancialInstitutionsContent() {
@@ -40,13 +42,16 @@ function FinancialInstitutionsContent() {
   const [institutionId, setInstitutionId] = useState<string | null>(null);
   const canRead = can("financial_institutions:read") && !refused;
   const canManage = can("financial_institutions:manage");
+  const openRequest = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    if (!canRead || !canManage) openRequest.current?.abort();
+    return () => openRequest.current?.abort();
+  }, [canRead, canManage]);
 
-  // O servidor recusou a leitura: nada do que estava na tela fica, nem reabre sozinho se o acesso voltar.
+  // A recusa limpa os detalhes e o erro anterior. A janela mantém apenas a digitação da pessoa.
   useEffect(() => {
     if (!refused) return;
     setExpandedId(null);
-    setModalOpen(false);
-    setEditing(null);
     setActionError(null);
   }, [refused]);
   // Sem leitura boa nenhuma: erro. Com leitura boa e falha depois: dados desatualizados.
@@ -113,8 +118,27 @@ function FinancialInstitutionsContent() {
     }));
   usePaletteSource(canRead ? paletteSource : null);
 
-  function openCreate() { setEditing(null); setModalOpen(true); }
-  function openEdit(item: FinancialInstitutionItem) { if (!item.isGlobal) { setEditing(item); setModalOpen(true); } }
+  function openCreate() {
+    openRequest.current?.abort();
+    setActionError(null);
+    setEditing(null);
+    setModalOpen(true);
+  }
+  async function openEdit(item: FinancialInstitutionItem) {
+    if (item.isGlobal) return;
+    openRequest.current?.abort();
+    const request = new AbortController();
+    openRequest.current = request;
+    setActionError(null);
+    try {
+      const fresh = await getFinancialInstitution(context, item.id, request.signal);
+      if (request.signal.aborted) return;
+      setEditing(fresh);
+      setModalOpen(true);
+    } catch (cause) {
+      if (!request.signal.aborted) setActionError(describeFinancialInstitutionError(cause, "Não foi possível abrir a edição."));
+    }
+  }
   const sending = useRef(false);
   async function toggleActive(item: FinancialInstitutionItem) {
     if (sending.current) return;
@@ -122,7 +146,7 @@ function FinancialInstitutionsContent() {
     sending.current = true;
     setActionError(null);
     try {
-      await updateFinancialInstitution(context, item.id, { name: item.name, aliases: item.aliases, is_active: !item.isActive });
+      await updateFinancialInstitution(context, item.id, { is_active: !item.isActive });
       await refresh();
     } catch (cause) {
       setActionError(describeFinancialInstitutionError(cause, "Não foi possível alterar a situação."));
@@ -131,35 +155,37 @@ function FinancialInstitutionsContent() {
     }
   }
 
-  if (!canRead) return <section className="page-stack work-orders-page"><PageHeader kicker="Cadastros" title="Financeiras" subtitle="Bancos e financeiras credoras dos veículos financiados que entram no pátio." /><StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso ao cadastro de financeiras. Peça ao administrador da organização." /></section>;
-
   const financed = items.filter((item) => item.processCount > 0);
   const chosen = items.find((item) => item.id === institutionId);
 
   return (
     <section className="page-stack work-orders-page">
-      <PageHeader kicker="Cadastros" title="Financeiras" subtitle="Bancos e financeiras credoras dos veículos financiados que entram no pátio." actions={canManage ? <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}><Plus size={15} aria-hidden /> Nova financeira</button> : null} />
+      <PageHeader kicker="Cadastros" title="Financeiras" subtitle="Bancos e financeiras credoras dos veículos financiados que entram no pátio." actions={canRead && canManage ? <button type="button" className="pat-btn pat-btn--primary" onClick={openCreate}><Plus size={15} aria-hidden /> Nova financeira</button> : undefined} />
+      {!canRead ? <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não tem acesso ao cadastro de financeiras. Peça ao administrador da organização." /> : null}
+      {canRead ? <>
       {error && lastUpdatedAt ? <StaleDataBanner lastUpdatedAt={lastUpdatedAt} onRetry={() => void refresh()} /> : null}
       {actionError ? <Alert title="Ação não concluída" tone="danger">{actionError}</Alert> : null}
 
-      <div className="pat-kpi-row pat-kpi-row--5" aria-busy={loading || undefined}>
+      <div className="pat-kpi-row pat-kpi-row--4" aria-busy={loading || undefined}>
         <KpiStatCard icon={CheckCircle2} iconBg="var(--ps-ok-fundo)" iconColor="var(--ps-ok)" value={shown(counts.active)} label="Ativas" hint="aparecem na escolha do dossiê" pressed={filter === "active"} onClick={() => toggleFilter("active")} />
         <KpiStatCard icon={Landmark} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={shown(counts.inactive)} label="Inativas" hint="guardadas, fora da escolha" pressed={filter === "inactive"} onClick={() => toggleFilter("inactive")} />
         <KpiStatCard icon={Tags} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={shown(counts.aliases)} label="Com outros nomes" hint="nomes fundidos da migração" pressed={filter === "aliases"} onClick={() => toggleFilter("aliases")} />
         <KpiStatCard icon={Lock} iconBg="var(--ps-superficie-2)" iconColor="var(--text-secondary)" value={shown(counts.global)} label="Comuns a todas" hint="catálogo da plataforma" pressed={filter === "global"} onClick={() => toggleFilter("global")} />
-        <KpiStatCard icon={Car} iconBg="var(--surface-panel-muted)" iconColor="var(--color-status-info)" value={shown(counts.financed)} label="Veículos financiados em pátio" hint={noData ? "sem dado agora" : `em ${financed.length} financeiras`} pressed={filter === "financed"} onClick={() => toggleFilter("financed")} />
       </div>
 
-      {!noData ? <Card title="Veículos financiados em pátio, por financeira">
+      {!noData ? <Card title="Veículos financiados em pátio, por financeira" action={
+        <Button type="button" variant="secondary" size="sm" aria-pressed={filter === "financed"} onClick={() => toggleFilter("financed")}>
+          {counts.financed} {counts.financed === 1 ? "veículo financiado" : "veículos financiados"}
+        </Button>
+      }>
         {financed.length > 0 ? <><ProportionBars ariaLabel="Veículos financiados por financeira" pressedKey={institutionId} onSelect={selectInstitution} items={financed.map((item) => ({ key: item.id, label: item.name, value: item.processCount, displayValue: String(item.processCount), color: "var(--color-status-info)" }))} /><p className="pat-cell-muted">Clique numa barra para filtrar a lista.</p></> : <p className="pat-cell-muted">Nenhum veículo financiado em pátio. O gráfico aparece quando um processo em pátio estiver ligado a uma financeira.</p>}
-        <Alert title="Nomes parecidos" tone="info">Ao cadastrar, a tela avisa quando o nome lembra um que já existe (pelo nome ou pelos outros nomes), para não nascer duplicata.</Alert>
       </Card> : null}
 
       <FilterChip label={dense.search ? `Busca: ${dense.search}` : null} onClear={() => { dense.setSearch(""); setExpandedId(null); }} />
       <FilterChip label={filter ? labels[filter] : null} onClear={() => setFilter(null)} />
       <FilterChip label={chosen ? chosen.name : null} onClear={() => setInstitutionId(null)} />
 
-      <Card title="Financeiras cadastradas" action={<span>{noData ? "—" : `${dense.total} registro(s)`}</span>}>
+      <Card title="Financeiras cadastradas" action={<span>{noData ? "—" : `${dense.total} ${dense.total === 1 ? "registro" : "registros"}`}</span>}>
           <div className="pat-os-tabs" role="tablist" aria-label="Filtrar financeiras por situação">
             {(["all", "active", "inactive"] as const).map((value) => <button key={value} type="button" role="tab" aria-selected={status === value} className={status === value ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"} onClick={() => { setStatus(value); setExpandedId(null); }}>{value === "all" ? "Todas" : value === "active" ? "Ativas" : "Inativas"}</button>)}
           </div>
@@ -168,7 +194,8 @@ function FinancialInstitutionsContent() {
           {!loading && !unavailable && dense.total === 0 ? <StatePanel embedded tone="empty" title={filter || institutionId || dense.search ? "Nenhuma financeira neste filtro" : "Nenhuma financeira cadastrada"} detail={filter || institutionId || dense.search ? "Tire o filtro ou ajuste a busca para ver outras financeiras." : "Cadastre as financeiras usadas pelos veículos do pátio."} /> : null}
           {dense.total > 0 ? <><DenseTable rows={dense.visibleItems} keyForRow={(item) => item.id} columns={columns} sort={dense.sort} onSort={dense.toggleSort} onRowClick={(item) => setExpandedId((current) => current === item.id ? null : item.id)} expandedKey={expandedId} renderDetail={(item) => <Detail item={item} canManage={canManage} onEdit={() => openEdit(item)} onToggle={() => void toggleActive(item)} onProcesses={() => navigate(`/patios/processos?financeira=${item.id}`)} />} /><DenseListPagination page={dense.page} pageSize={dense.pageSize} pageSizeOptions={dense.pageSizeOptions} total={dense.total} totalPages={dense.totalPages} pageStart={dense.pageStart} pageEnd={dense.pageEnd} onPageChange={dense.setPage} onPageSizeChange={dense.setPageSize} /></> : null}
       </Card>
-      {modalOpen ? <FinancialInstitutionFormModal institution={editing} context={context} suggestions={items} onClose={() => setModalOpen(false)} onUseExisting={showInList} onSaved={(saved) => { setModalOpen(false); setExpandedId(saved.id); void refresh(); }} /> : null}
+      </> : null}
+      {modalOpen ? <FinancialInstitutionFormModal accessRefused={!canRead || !canManage} institution={editing} context={context} suggestions={items} onClose={() => setModalOpen(false)} onUseExisting={showInList} onSaved={(saved) => { setModalOpen(false); setExpandedId(saved.id); void refresh(); }} /> : null}
     </section>
   );
 }

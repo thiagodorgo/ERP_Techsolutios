@@ -455,7 +455,7 @@ test("T-R28: aviso de situação da Receita abre a filial e mostra a data guarda
   }
 });
 
-test("P-RASCUNHO-NA-RECUSA: lê o detalhe atual e avisa o descarte na atualização que recusa a leitura", async () => {
+test("P-RASCUNHO-NA-RECUSA: lê o detalhe atual e mostra só o texto digitado quando a atualização recusa a leitura", async () => {
   seed();
   const state = freshState();
   state.freshDetail = { ...FILIAL_A, name: "Nome atualizado no servidor" };
@@ -474,10 +474,13 @@ test("P-RASCUNHO-NA-RECUSA: lê o detalhe atual e avisa o descarte na atualizaç
     await act(async () => refresh());
     await settle();
     assert.match(text(page.container), /Acesso não permitido/);
-    assert.match(text(page.container), /O acesso mudou e o rascunho da filial foi descartado/);
-    assert.doesNotMatch(text(page.container), /Rascunho de quem edita/);
+    assert.match(text(page.container), /Edição interrompida/);
+    assert.match(text(page.container), /O texto que você digitou está aqui para copiar/);
+    const draft = all(page.container, (el) => el.localName === "textarea");
+    assert.deepEqual(draft.map((el) => propsOf(el).value), ["Rascunho de quem edita"], "só o que foi digitado fica à vista");
     assert.equal(rows(page.container).length, 0);
     assert.equal(inputById(page.container, "branch-field-name"), undefined);
+    assert.equal(calls.filter(({ method }) => method === "PATCH").length, 0, "nada foi gravado");
   } finally {
     await page.unmount();
   }
