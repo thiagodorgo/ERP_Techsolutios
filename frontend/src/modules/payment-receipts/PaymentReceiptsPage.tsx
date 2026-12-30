@@ -107,7 +107,7 @@ function Indicators({ filters, byStatus, onFilters }: ViewProps) {
   // Recorte sem parte nenhuma não tem moeda: "0,00" solto pareceria valor sem unidade.
   const money = (value: string | null | undefined) => (totals?.parts === 0 ? "—" : formatMoney(value, currency));
   const primary = "var(--color-core-primary)";
-  const surface = "var(--surface-subtle)";
+  const surface = "var(--surface-panel-muted)";
   // Situação que não aparece no recorte não tem parte nenhuma: zero de verdade, não número que faltou.
   const group = (status: ReceiptStatus) => totals?.byStatus.find((item) => item.key === status) ?? { count: 0, amount: "0.00" };
   const card = (status: ReceiptStatus | undefined) => {

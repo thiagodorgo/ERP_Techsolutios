@@ -107,6 +107,7 @@ test("a tela mostra os números do servidor, sem somar na tela e sem termo técn
   assert.doesNotMatch(content, /990,00/, "soma feita na tela");
   assert.match(content, /R\$ 430,00 em 2 pagamentos recebidos ainda não foram distribuídos/);
   assert.match(content, /Sem forma identificada: R\$ 11,00 em 1 parte/);
+  assert.equal(all(page.root, "button", (el) => /Sem forma identificada/.test(plain(el))).length, 0, "não filtra, então não pode ser botão");
   assert.doesNotMatch(content, /TO_PAY|RECEIVED|RETAINED|NO_RULE|credit_card|tenant|[0-9a-f]{8}-[0-9a-f]{4}/i);
   assert.equal(lines(page.root).length, 5);
   assert.match(plain(lines(page.root)[4]), /R\$ 9,00—Margem/, "margem não tem confirmação própria: não aparece como zero recebido");
