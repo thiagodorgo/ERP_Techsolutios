@@ -2699,6 +2699,17 @@ contratado, a permissão do ato e a permissão `screen:*`; ausência de qualquer
   baixa um valor zerado.
 - **Conta do pátio no pagamento on-line.** `PATCH /yards/:yardId` devolve 422 `YARD_INCOMPLETE` (`yard_incomplete`) ao retirar a conta de um pátio que permaneceria ativo ou reativar um pátio sem conta. Pátios legados sem conta podem atualizar os demais campos. A retirada de conta de pátio inativo com intenção de pagamento viva ou valor retido devolve 409 `YARD_ACCOUNT_IN_USE` (`yard_account_in_use`).
 - `POST /impound-processes/:processId/online-payment` exige que a conta financeira vinculada ao pátio do processo exista, esteja ativa e seja em BRL. Caso contrário, devolve 422 `ONLINE_PAYMENT_UNAVAILABLE` (`yard_account_missing`) com a mesma resposta para todos os casos, antes de gravar intenção, referência ou fila. A repetição idempotente que devolve uma intenção existente continua funcionando.
+- **Reconsulta interna (B-LEG-M03-06c).** `POST /api/v1/impound-processes/:processId/online-payment/requery` exige
+  `impound_payments:requery` e `screen:impound_online_payment`. Aceita chamada sem corpo ou com `{}`. Campos extras
+  recebem 400 `invalid_body` após a conferência do alcance. Processo fora do alcance, inexistente ou sem cobrança
+  a consultar recebe 404 `process_not_found`. A intenção e a referência ao provedor vêm do vínculo persistido.
+  Com a consulta indisponível, retorna 503 `requery_unavailable`.
+  - A resposta é `{ data: { status: "confirmed" | "pending_reconciliation" } }`. A confirmação descreve o fato do
+    provedor. Para saber quanto foi aplicado ao débito, releia a cobrança e confira `appliedCents`. Sem evento
+    autêntico associado à intenção e à conta ou sem prova monetária suficiente, a situação continua pendente.
+  - Um evento original recuperado utiliza o recibo global e o reconciliador do webhook. Se o recibo já existe, a
+    reconsulta e a entrega do webhook reutilizam o mesmo fato. A baixa não se duplica. Se a projeção falhar depois
+    da baixa, a reconciliação permanece retomável.
 - **Reembolso parcial.** O Stripe exige chave de idempotência para um valor parcial. O adaptador consulta o histórico da mesma intenção e reconhece a operação pela marca persistida no reembolso, inclusive depois de o provedor descartar a chave do cabeçalho. O cabeçalho continua protegendo as chamadas concorrentes durante a janela do provedor.
   O Asaas aceita a opção na assinatura. Seu POST de reembolso continua enviando o valor convertido para reais, ou corpo vazio no total, e traduzindo o estado do provedor. A opção não é enviada ao Asaas. A deduplicação de parciais no Asaas permanece sem garantia do adaptador e sem homologação nesta entrega.
 
