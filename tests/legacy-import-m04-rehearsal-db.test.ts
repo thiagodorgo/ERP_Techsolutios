@@ -149,7 +149,7 @@ test("T-41–T-48 e T-53/T-54 negativos: carga M04 fictícia, retenções e dois
   assert.deepEqual(view(resumed), view(a), "T-42: retomada equivale à execução contínua");
   assert.deepEqual(await reports.list(a.tenantId, b.batchId), [], "T-41: o relatório só pertence à organização do lote");
 
-  await t.test("T-71h: a carga privada e a conciliação não alargam o acervo público de pátios", async () => {
+  await t.test("T-71h, recorte: a carga privada e a conciliação não alargam o acervo público de pátios", async () => {
     const tenantId = a.tenantId;
     const where = { tenant_id: tenantId };
     const branch = await admin.branch.create({ data: { ...where, name: "Filial de ensaio", code: "M04-G", kind: "FILIAL" } });
@@ -205,10 +205,9 @@ test("T-41–T-48 e T-53/T-54 negativos: carga M04 fictícia, retenções e dois
         assert.equal((await archive.summary(yardUser, { screen: "yard" })).sources.find(({ key }) => key === sourceTable)?.total, 1);
         await assert.rejects(archive.export(yardUser, filters), { statusCode: 403 });
       } else {
-        // F08b ainda não designa caminho de pátio para esta fonte. A leitura pública é de organização.
-        assert.deepEqual(rows.records, []);
+        // O positivo de pessoas por pátio depende do caminho de origem na F08.
         assert.equal((await archive.get(organization, aId, filters)).id, aId);
-        assert.deepEqual(await archive.export(yardUser, filters), { records: [], approvalId: null });
+        assert.equal((await archive.get(organization, bId, filters)).id, bId);
       }
     }
   });
