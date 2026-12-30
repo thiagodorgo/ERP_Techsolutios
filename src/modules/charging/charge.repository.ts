@@ -216,12 +216,6 @@ export function buildSettlementReversalEventPayload(settlementId: string, charge
   };
 }
 
-// Σ money em centavos (evita float). ADJUSTMENT pode ser negativo ⇒ soma assinada. Espelha charge.service.sumMoney.
-export function sumMoneyStrings(values: readonly string[]): string {
-  const cents = values.reduce((acc, value) => acc + moneyToCents(value), 0);
-  return centsToMoney(cents);
-}
-
 export function assertTransportDiscountWithinNet(
   input: CreateManualChargeInput,
   lines: readonly Pick<ProcessCharge, "id" | "kind" | "totalAmount" | "currency" | "adjustmentOfChargeId">[],
@@ -457,6 +451,14 @@ export function isExigibleCharge(line: ProcessCharge): boolean {
 /** Um ajuste antigo continua assinado no livro. O excedente não abate o saldo de outro encargo. */
 export function chargePayableCents(line: ProcessCharge, book: readonly ProcessCharge[]): number {
   return Math.max(0, dailyNetCents(line.id, book, line.currency));
+}
+
+/** Total do livro no recibo da quitação: a soma das linhas, sem deixar o excedente de um desconto abater outro encargo. */
+export function settledLedgerCents(book: readonly ProcessCharge[]): number {
+  return book.reduce((sum, line) => {
+    const excess = isExigibleCharge(line) ? chargePayableCents(line, book) - dailyNetCents(line.id, book, line.currency) : 0;
+    return sum + moneyToCents(line.totalAmount) + excess;
+  }, 0);
 }
 
 export function summarizeOpenCharges(book: readonly ProcessCharge[], excludedIds?: ReadonlySet<string>) {
@@ -951,10 +953,10 @@ export class InMemoryChargeRepository implements ChargeRepository {
       };
       chargeIds.push(charge.id);
     }
-    // (3) settledTotal = Σ net do ledger APÓS o estorno.
-    const settledTotal = sumMoneyStrings(
-      this.charges.filter((c) => c.tenantId === input.tenantId && c.processId === input.processId).map((c) => c.totalAmount),
-    );
+    // (3) settledTotal = total do livro APÓS o estorno (SETTLED_TOTAL_NO_EXCESS).
+    const settledTotal = centsToMoney(settledLedgerCents(
+      this.charges.filter((c) => c.tenantId === input.tenantId && c.processId === input.processId),
+    ));
     // (4) SETTLEMENT na cadeia hash — só se HOUVE ato (idempotência: re-run sem pendência não duplica evento).
     if (chargeIds.length > 0 || estornoCount > 0) {
       await this.impound.appendEvent({

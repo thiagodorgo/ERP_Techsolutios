@@ -738,14 +738,14 @@ export class ChargeService {
       .map((kind) => {
         const ofKind = lines.filter((line) => line.kind === kind);
         const exigible = kind === "ADJUSTMENT" ? ofKind.filter(isRemovalExitAdjustment) : ofKind;
-        const paidCents = exigible.filter((line) => line.settledAt).reduce((acc, line) => acc + dailyNetCents(line.id, lines), 0);
+        const paidCents = exigible.filter((line) => line.settledAt).reduce((acc, line) => acc + chargePayableCents(line, lines), 0);
         const balanceCents = exigible.filter((line) => !line.settledAt).reduce((acc, line) => acc + chargePayableCents(line, lines), 0);
         return { kind, total: sumMoney(ofKind.map((line) => line.totalAmount)), paid: centsToMoneyString(paidCents), balance: centsToMoneyString(balanceCents) };
       });
     const total = sumMoney(lines.map((line) => line.totalAmount));
     const paidCents = lines
       .filter((line) => (line.kind !== "ADJUSTMENT" || isRemovalExitAdjustment(line)) && line.settledAt)
-      .reduce((acc, line) => acc + dailyNetCents(line.id, lines), 0);
+      .reduce((acc, line) => acc + chargePayableCents(line, lines), 0);
 
     let cap: ChargeStatementCap | undefined;
     const asOfSource: ChargeStatement["asOfSource"] = ctx.frozenAt ? "frozen" : requested ? "requested" : "now";

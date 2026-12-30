@@ -12,7 +12,8 @@ import { getMemoryFinancialAccountRepositoryForTests } from "../src/modules/fina
 import { createMemoryReleaseService, getMemoryReleaseRepositoryForTests } from "../src/modules/release/release.service.js";
 import { recipientForStart } from "./helpers/release-recipient-start.js";
 import { deriveBusinessDate, deriveCompetencia } from "../src/config/business-time.js";
-import { createMemorySettlementUnitRunner } from "../src/modules/charging/charge.repository.js";
+import { getMemoryFinancialTitleRepositoryForTests } from "../src/modules/financial-titles/financial-title.service.js";
+import { createMemorySettlementUnitRunner, dailyNetCents, isExigibleCharge, settledLedgerCents } from "../src/modules/charging/charge.repository.js";
 import { postSettlementMoneyInUnit } from "../src/modules/charging/charge.settlement-core.js";
 import { registerOnlineIngressInUnit } from "../src/modules/impound-payments/impound-payment.online-money.js";
 import { resolveBillableFiscalKeys } from "../src/modules/fiscal/fiscal-charge-link.js";
@@ -478,6 +479,63 @@ for (const origin of ["balcão", "on-line"] as const) {
     assert.ok((await f.context())?.dailyPaidStopAt);
   });
 }
+
+for (const excess of [true, false]) {
+  test(`N1: recibo, evento, título, guia, liberação e estorno batem com o recebido (${excess ? "com" : "sem"} excedente)`, async () => {
+    const f = excess ? await overDiscountedDailyFixture() : await settlementFixture();
+    if (!excess) {
+      await price(f.who.tenantId, f.daily.id, 41, { validFrom: enteredAt });
+      await f.charging.accrueProcess(f.who.tenantId, f.flow.processId, settlementNow);
+      const daily = (await f.lines()).find((line) => line.kind === "DAILY")!;
+      await f.charging.createManual(f.who, f.flow.processId, {
+        kind: "ADJUSTMENT", unit_amount: "0.01", total_amount: "-0.01", adjustment_of_charge_id: daily.id, description: "Desconto parcial",
+      });
+    }
+    const received = excess ? "292.00" : "332.99";
+    const rawCents = (await f.lines()).reduce((sum, line) => sum + Math.round(Number(line.totalAmount) * 100), 0);
+    assert.equal(rawCents, excess ? 28_300 : 33_299);
+    const paid = await f.pay(settlementNow, received);
+    assert.ok(paid.kind === "settlement");
+    assert.equal(paid.receipt.amount, received);
+    assert.equal(paid.receipt.settledTotal, received);
+    const event = (await f.flow.repo.listEvents(f.who.tenantId, f.flow.processId)).find((item) => item.type === "SETTLEMENT");
+    assert.equal((event?.payload as { settledTotal?: string }).settledTotal, received);
+    const title = await getMemoryFinancialTitleRepositoryForTests().findById(f.who.tenantId, paid.receipt.titleId);
+    assert.deepEqual([title?.amount, title?.paidAmount], [Number(received), Number(received)]);
+    assert.equal((await f.charging.getStatement(f.who, f.flow.processId)).paidTotal, received);
+    assert.equal((await f.charging.getReleaseChargeState(f.who.tenantId, f.flow.processId, settlementNow))?.settledTotal, received);
+    const undone = await f.charging.reverseSettlement(f.who, f.flow.processId, paid.receipt.settlementId, {
+      client_action_id: randomUUID(), reason: "Quitação lançada errada",
+    });
+    assert.equal(undone.amount, received);
+    assert.equal((await f.charging.getSettlementPreview(f.who, f.flow.processId, settlementNow)).amount, received);
+  });
+}
+
+test("N1: sem excedente, o total do livro é a soma das linhas, centavo a centavo", async () => {
+  const f = await settlementFixture();
+  const base = (await f.lines())[0]!;
+  const cents = (value: number) => (value / 100).toFixed(2);
+  let seed = 7;
+  const next = (max: number) => (seed = (seed * 48_271) % 2_147_483_647) % max;
+  for (let round = 0; round < 300; round++) {
+    const book: (typeof base)[] = [];
+    for (let index = 0; index < 1 + next(6); index++) {
+      const total = next(50_000);
+      const charge = { ...base, id: randomUUID(), kind: "ADDITIONAL" as const, totalAmount: cents(total), settledAt: next(2) ? settlementNow : undefined };
+      book.push(charge);
+      const adjust = (value: number, extra: Partial<typeof base> = {}) => book.push({
+        ...base, id: randomUUID(), kind: "ADJUSTMENT", adjustmentOfChargeId: charge.id, totalAmount: cents(value), ...extra,
+      });
+      if (next(2)) adjust(-next(total + 1)); // desconto parcial ou estorno inteiro
+      if (next(3) === 0) adjust(next(900)); // acréscimo
+      if (next(4) === 0) adjust(next(900), { clientActionId: randomUUID() }); // reajuste da saída
+      if (next(5) === 0) adjust(-next(900), { adjustmentOfChargeId: undefined }); // ajuste antigo sem alvo
+    }
+    assert.ok(book.filter(isExigibleCharge).every((line) => dailyNetCents(line.id, book) >= 0));
+    assert.equal(settledLedgerCents(book), book.reduce((sum, line) => sum + Math.round(Number(line.totalAmount) * 100), 0));
+  }
+});
 
 test("CA-1a: a prévia avisa quando falta tarifa e a quitação da remoção conserva a conta de diárias", async () => {
   const f = await settlementFixture();
