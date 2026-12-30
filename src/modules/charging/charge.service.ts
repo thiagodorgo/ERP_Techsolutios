@@ -48,7 +48,6 @@ import {
 import {
   countsInDailyQueue,
   createMemorySettlementUnitRunner,
-  assertSettlementDiscounts,
   chargePayableCents,
   dailyNetCents,
   dailyUncoveredPeriodSeqs,
@@ -1965,7 +1964,6 @@ async function readSettlementPreviewInUnit(
   if (!accrual) throw processNotFoundError();
   if (accrual.legacyHold) throw legacyHoldSettlementError(); // LEGACY_HOLD_PREVIEW
   const ledger = await unit.charges.listCharges({ tenantId, processId });
-  assertSettlementDiscounts(ledger);
   return {
     state: computeReleaseChargeState(accrual, ledger, settlementStateAsOf(accrual, now)),
     ledger,
@@ -2010,7 +2008,6 @@ export async function prepareSettlementInUnit(
   // O dinheiro entra no caixa aberto agora, e a gaveta não conta o de outro dia. Também depois da repetição.
   if (input.paymentMethod === "cash" && deriveBusinessDate(input.occurredAt) !== input.today) throw settlementCashDateError(); // CASH_ONLY_TODAY
   const ledger = await unit.charges.listCharges({ tenantId, processId });
-  if (input.today !== undefined) assertSettlementDiscounts(ledger);
   const state = computeReleaseChargeState(accrual, ledger, settlementStateAsOf(accrual, input.occurredAt));
   const selection = selectSettlementLines(state, ledger, input.chargeIds, input.amountCents ?? computeSettleable(state, ledger).totalDueCents);
   // Na parcial nada é estornado: a diária sumiria do devido sem estar no recibo. O ato que cobre tudo faz o acerto.

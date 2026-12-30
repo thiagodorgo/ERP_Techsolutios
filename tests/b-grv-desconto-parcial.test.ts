@@ -541,7 +541,7 @@ test("P-DIARIA: acréscimo manual não reativa uma diária estornada pelo sistem
   assert.deepEqual(await w.lines(), before);
 });
 
-test("T-G02-histórico: a guia conserva o lançamento, e prévia e quitação recusam o excedente", async () => {
+test("T-G02-histórico: guia, termo, prévia e quitação devolvem o mesmo saldo no livro antigo", async () => {
   const w = await frozen(E14, {});
   const daily = await w.daily(D(14));
   const adjustment: ProcessCharge = {
@@ -549,17 +549,22 @@ test("T-G02-histórico: a guia conserva o lançamento, e prévia e quitação re
     unitAmount: "60.00", totalAmount: "-60.00", description: "Desconto antigo",
   };
   (w.repo as unknown as { charges: ProcessCharge[] }).charges.push(adjustment);
-  const before = await w.lines();
   const statement = toChargeStatementDto(await w.guide());
   assert.equal(statement.total, "540.00", "total histórico assinado do livro");
   assert.equal(statement.balance, "550.00", "o excedente não reduz os demais encargos");
   assert.equal((await w.state()).settledTotal, "550.00", "o valor que a nova liberação retrata segue o devido dos encargos");
   assert.equal(statement.lines.find((line) => line.id === adjustment.id)?.totalAmount, "-60.00");
   assert.equal(statement.lines.find((line) => line.id === daily.id)?.paymentNotRequired, true);
-  const refused = { statusCode: 422, reason: "charge_discount_exceeds_net", message: /R\$ 50,00/ };
-  await assert.rejects(w.preview(), refused);
-  await assert.rejects(w.pay("550.00"), refused);
-  assert.deepEqual(await w.lines(), before);
+  // As quatro portas concordam: prévia e quitação devolvem os R$ 550,00 dos outros encargos.
+  assert.equal((await w.preview()).amount, "550.00");
+  const receipt = await w.pay("550.00");
+  assert.equal(receipt.amount, "550.00");
+  // O desconto excedente não passa para outro encargo: a diária descontada não entra no recibo.
+  assert.equal(receipt.lines.find((line) => line.chargeId === daily.id), undefined);
+  // O livro antigo não é reescrito: o desconto histórico permanece intacto.
+  const after = await w.lines();
+  assert.equal(after.find((line) => line.id === adjustment.id)?.totalAmount, "-60.00");
+  assert.equal(after.find((line) => line.id === adjustment.id)?.description, "Desconto antigo");
 });
 
 test("P-DIARIA: estorno do sistema e desconto manual não encobrem líquido negativo", async () => {
