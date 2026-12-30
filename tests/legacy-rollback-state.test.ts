@@ -248,7 +248,10 @@ test("CA-2912-07 · captura aguarda dreno, revalida Financeiro e finaliza só su
       observed.push(financialRequired ? "finance" : "group");
       return !financialRequired || finance;
     },
-    async verifyDrain() { return drained; },
+    async verifyDrain(frozenAt) {
+      assert.equal(frozenAt.toISOString(), "2027-01-01T04:00:00.000Z");
+      return drained;
+    },
     async readFacts(boundary) {
       assert.equal(boundary, t0);
       observed.push("capture");
@@ -344,6 +347,7 @@ test("CA-2912-07 · carimbo financeiro posterior conserva o estado congelado", a
 
 test("CA-2912-07 · fato fiscal na conciliação mantém a volta congelada até Financeiro", async () => {
   const { executeAfterOpenRollback } = await import("../src/modules/legacy-import/rollback.service.js");
+  const { reconcileLegacySnapshot } = await import("../src/modules/legacy-import/reconciliation.engine.js");
   type Ports = import("../src/modules/legacy-import/rollback.service.js").AfterOpenRollbackPorts;
   const scope = { tenantId: "org", importBatchId: "11111111-1111-4111-8111-111111111111", rollbackId: "return" };
   const t0 = "2027-01-01T03:42:15.000Z";
