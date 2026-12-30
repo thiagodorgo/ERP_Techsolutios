@@ -18,6 +18,12 @@ test("T-2912-02 HTTP aceita leitura verificada e recusa escrita, inclusive GET d
   const middleware = createCutoverHttpGuard(blocked);
   for (const [method, path, status] of [
     ["GET", "/roles", 200], ["POST", "/roles", 409], ["GET", "/upload-url", 409], ["PATCH", "/new", 409],
+    ["GET", "/legacy-import/batches/batch/rollback/rollback", 200],
+    ["GET", "/legacy-import/rollback/current", 200], ["POST", "/legacy-import/rollback/current", 409],
+    ["POST", "/legacy-import/batches/batch/rollback/rollback/execute-before-open", 200],
+    ["POST", "/legacy-import/run", 200],
+    ["POST", "/legacy-import/run/other", 409],
+    ["POST", "/legacy-import/batches/batch/rollback/rollback", 409],
   ] as const) {
     let result = 0;
     const res = Object.assign(new EventEmitter(), {
@@ -46,6 +52,40 @@ test("T-2912-02 job recusado antes de mudar a posse ou consumir tentativa", asyn
   const worker = new JobWorker({ registry, queue, admission: blocked, captureJobExecution: async () => {} });
   await assert.rejects(worker.processNextJob(), { reason: "cutover_in_progress" });
   assert.deepEqual(calls, ["ZRANGEBYSCORE", "LINDEX", "GET", "EVAL"]);
+});
+
+test("JP-4 · cotação pública congelada mantém o link e não registra abertura", async () => {
+  const { RlsPrismaPurchaseQuoteRepository } = await import("../src/modules/purchase-quotes/purchase-quote-prisma.repository.js");
+  const tenantId = "00000000-0000-4000-8000-000000000001";
+  const quoteId = "00000000-0000-4000-8000-000000000002";
+  const calls: string[] = [];
+  let open = false;
+  const tx = {
+    async $executeRaw() {},
+    async $queryRaw(query: TemplateStringsArray) {
+      const sql = query.join(" ");
+      if (sql.includes("legacy_cutover_states")) {
+        calls.push("policy");
+        return [{
+          phase: open ? "AFTER_OPEN" : "BEFORE_OPEN",
+          operational_mode: open ? "OPEN" : "FROZEN_FOR_LOAD",
+          t0: "2027-01-01T00:00:00.000Z",
+        }];
+      }
+      if (sql.includes("UPDATE purchase_quotes")) calls.push("consume");
+      return [{ tenant_id: tenantId, id: quoteId, available: true, share_snapshot: {} }];
+    },
+    purchaseQuoteShareAccess: { async create() { calls.push("audit"); } },
+  };
+  const repository = new RlsPrismaPurchaseQuoteRepository({
+    async $transaction(work: (executor: typeof tx) => unknown) { return work(tx); },
+  } as never);
+  await assert.rejects(repository.consumeShare("a".repeat(64), new Date("2027-01-01T00:00:00.000Z"), null),
+    { reason: "cutover_in_progress" });
+  assert.deepEqual(calls, ["policy"]);
+  open = true;
+  await repository.consumeShare("a".repeat(64), new Date("2027-01-01T00:00:00.000Z"), null);
+  assert.deepEqual(calls, ["policy", "policy", "consume", "audit"]);
 });
 
 test("T-2912-04 despacho e resolução recusam antes do lease", async () => {

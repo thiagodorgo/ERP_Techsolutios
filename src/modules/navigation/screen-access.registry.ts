@@ -197,7 +197,12 @@ export const TENANT_SCREEN_PERMISSION_KEYS = SCREEN_ACCESS_CATALOG
 // derivada que estiver em deny), então `deny` continua vencendo. `allow` de tela jamais aparece aqui:
 // só o padrão é derivado — ação e módulo não são concedidos por este caminho.
 // EM-FROTAC-R6 (D-DONO-2112-PEDIDOS-COMPRA-ACESSO-NOMINAL; #921): tela de Frota só por concessão nominal auditada.
-const NOMINAL_ONLY_SCREEN_KEYS: ReadonlySet<string> = new Set<string>([...FLEET_SCREEN_PERMISSION_KEYS, ...Object.keys(FINANCE_SUBSCREEN_READ)]);
+const NOMINAL_ONLY_SCREEN_KEYS: ReadonlySet<string> = new Set<string>([
+  ...FLEET_SCREEN_PERMISSION_KEYS,
+  ...Object.keys(FINANCE_SUBSCREEN_READ),
+  "screen:registry.authorityCredentials",
+  "screen:registry.providerVehicles",
+]);
 export function deriveScreenPermissions(
   permissions: readonly string[],
   activeModules: readonly string[] | undefined | null,

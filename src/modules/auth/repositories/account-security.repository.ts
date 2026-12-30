@@ -26,6 +26,7 @@ import { revokeOpenLoginChallengesForPairs } from "./mfa-login-challenge-revocat
 import { lockOpenLinks, lockUserSecurityFlow, readFamilyPairs, revokeOpenLinks } from "./open-link-revocation.js";
 
 type PasswordConsumptionInput = Parameters<AccountSecurityRepository["consumePasswordRecoveryAndSetPassword"]>[0];
+const EXPIRED_LOGIN_CHALLENGE_BATCH_SIZE = 100;
 
 export class PrismaAccountSecurityRepository implements AccountSecurityRepository {
   constructor(private readonly client: PrismaClient) {}
@@ -389,9 +390,14 @@ export class PrismaAccountSecurityRepository implements AccountSecurityRepositor
   replaceLoginChallenge(input: Parameters<NonNullable<AccountSecurityRepository["replaceLoginChallenge"]>>[0]): Promise<void> {
     return withTenantRls(this.client, input.tenantId, async (tx) => {
       await lockUserSecurityFlow(tx, input.tenantId, input.userId, "mfa-login");
+      const now = new Date();
+      await tx.mfaLoginChallenge.deleteMany({
+        where: { tenant_id: input.tenantId, expires_at: { lte: now } },
+        limit: EXPIRED_LOGIN_CHALLENGE_BATCH_SIZE,
+      });
       await tx.mfaLoginChallenge.updateMany({
         where: { tenant_id: input.tenantId, user_id: input.userId, consumed_at: null, revoked_at: null },
-        data: { revoked_at: new Date() },
+        data: { revoked_at: now },
       });
       const created = await tx.mfaLoginChallenge.create({
         data: {
@@ -588,8 +594,12 @@ async function registerMfaFailureInTx(
 ): Promise<{ failedAttempts: number; lockedUntil: Date | null }> {
   const rows = await tx.$queryRaw<Array<{ failed_attempts: number; locked_until: Date | null }>>`
     UPDATE mfa_enrollments
-    SET failed_attempts = failed_attempts + 1,
+    SET failed_attempts = CASE
+          WHEN locked_until <= ${now}::timestamptz THEN 1
+          ELSE failed_attempts + 1
+        END,
         locked_until = CASE
+          WHEN locked_until <= ${now}::timestamptz THEN NULL
           WHEN failed_attempts + 1 >= ${LOGIN_LOCKOUT_MAX_FAILED_ATTEMPTS}
             THEN ${now}::timestamptz + make_interval(mins => ${LOGIN_LOCKOUT_MINUTES})
           ELSE locked_until

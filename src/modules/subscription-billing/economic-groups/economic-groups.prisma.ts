@@ -210,14 +210,19 @@ export class PrismaEconomicGroupsRepository implements EconomicGroupsRepository 
       applied = await this.client.$transaction(async (tx) => {
         let planned = changes;
         let endedGrants: Awaited<ReturnType<typeof assertMembershipExitAdminCoverage>> = [];
-        if (changes.replacement) {
-          const { groupId, today, tenantIds, auditFor } = changes.replacement;
+        const groupIdsToLock = changes.replacement
+          ? [changes.replacement.groupId]
+          : uniqueSorted(changes.opens.map(({ groupId }) => groupId));
+        for (const groupId of groupIdsToLock) {
           try {
             await lockEconomicGroup(tx, groupId);
           } catch (error) {
             if (error instanceof GroupManagerRepositoryError && error.reason === "group_not_found") throw new MembershipConflictError(null);
             throw error;
           }
+        }
+        if (changes.replacement) {
+          const { groupId, today, tenantIds, auditFor } = changes.replacement;
           const locked = await lockGroupExitMemberships(tx, groupId, today, tenantIds);
           const { closes, opens } = planMembershipReplacement(locked.before, changes.replacement);
           planned = { closes, opens, audit: auditFor(closes, opens) };

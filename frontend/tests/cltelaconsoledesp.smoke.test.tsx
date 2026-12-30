@@ -368,6 +368,10 @@ test("console: despachar e novo despacho só com a permissão de criar", async (
   for (const pode of [true, false]) {
     const tela = await montar({ page: "console", permissions: pode ? [...CONSOLE, "field_dispatch:create"] : CONSOLE, url: "/dispatch/console" });
     assert.equal(Boolean(tela.botao("Novo despacho")), pode);
+    assert.equal(tela.botao("Despachar"), undefined, "a ação fica no detalhe da linha, não na lista");
+    const semTecnico = tela.all((el) => el.localName === "tr" && el.hasAttribute("aria-expanded") && /OS-100/.test(el.textContent))[0];
+    await tela.clicar(semTecnico);
+    assert.ok(tela.botao("Abrir OS"), "o detalhe abriu");
     assert.equal(Boolean(tela.botao("Despachar")), pode);
     assert.ok(tela.botao("Ver mapa"));
     await tela.fechar();

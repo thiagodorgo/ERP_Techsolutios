@@ -1,5 +1,5 @@
 import { isMockMode } from "../../../config/env";
-import { apiRequest } from "../../../services/api/client";
+import { ApiError, apiRequest, type ApiErrorYardTransferArrival } from "../../../services/api/client";
 import { adaptYardTransferOptions, adaptYardTransfersResponse, adaptYardTransferStarted } from "./processes.adapter";
 import { ProcessExitError, otherDestinationExitBody, toProcessExitError } from "./processes.service";
 import type { OtherDestinationExitInput, ProcessesApiContext, YardTransferOption, YardTransferStarted, YardTransferView } from "./processes.types";
@@ -50,19 +50,41 @@ export async function startYardTransfer(
 
 type TransferRef = Pick<YardTransferView, "id" | "processId">;
 
+export class YardTransferArrivalConflict extends ProcessExitError {
+  constructor(readonly current: ApiErrorYardTransferArrival) {
+    super(409, "yard_transfer_arrival_changed");
+  }
+}
+
 async function closeTransfer(context: ProcessesApiContext, transfer: TransferRef, gesture: "receive" | "cancel", body: Record<string, unknown>): Promise<void> {
   if (isMockMode()) throw new ProcessExitError(503, "mock_mode");
   try {
     await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(transfer.processId)}/yard-transfers/${encodeURIComponent(transfer.id)}/${gesture}`, { ...context, method: "POST", body });
   } catch (error) {
+    if (gesture === "receive" && error instanceof ApiError && error.yardTransferArrival) {
+      throw new YardTransferArrivalConflict(error.yardTransferArrival);
+    }
     throw toProcessExitError(error);
   }
 }
 
-/** Chegada: só com a placa conferida; a observação é livre e fica registrada. */
-export function receiveYardTransfer(context: ProcessesApiContext, transfer: TransferRef, divergenceNote: string): Promise<void> {
+/** Chegada vinculada aos dados que a pessoa viu na janela. */
+export function receiveYardTransfer(
+  context: ProcessesApiContext,
+  transfer: TransferRef,
+  confirmed: Pick<ApiErrorYardTransferArrival, "vehiclePlate" | "toSpotId" | "toSpotCode">,
+  clientActionId: string,
+  divergenceNote: string,
+): Promise<void> {
   const note = divergenceNote.trim();
-  return closeTransfer(context, transfer, "receive", { plate_confirmed: true, ...(note ? { divergence_note: note } : {}) });
+  return closeTransfer(context, transfer, "receive", {
+    plate_confirmed: true,
+    confirmed_plate: confirmed.vehiclePlate,
+    confirmed_spot_id: confirmed.toSpotId,
+    confirmed_spot_code: confirmed.toSpotCode,
+    client_action_id: clientActionId,
+    ...(note ? { divergence_note: note } : {}),
+  });
 }
 
 export function cancelYardTransfer(context: ProcessesApiContext, transfer: TransferRef, reason: string): Promise<void> {

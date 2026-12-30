@@ -100,6 +100,8 @@ test("B-LEG-M05-10 (F1): o livro só conta o que foi pago, com organização e p
     [ruled.chargeId, ruled.intentId], [ruled.chargeId, ruled.intentId], [ruled.chargeId, ruled.intentId],
     [unruled.chargeId, unruled.intentId],
   ]);
+  // P-REPASSE-LISTA-SEM-COBRANCA: a lista e o detalhe devolvem o id da cobrança (payout_charges.id).
+  assert.deepEqual(all.rows.map((row) => row.chargeId), [ruled.chargeId, ruled.chargeId, ruled.chargeId, unruled.chargeId]);
   assert.deepEqual(all.rows.map((row) => [row.vehiclePlate, row.kind, row.recipientName, row.percentage, row.amount, row.status, row.holdReason]), [
     ["ABC1D23", "share", "Sócio 1", "50.000000", "46.50", "TO_PAY", null],
     ["ABC1D23", "hold", "Sócio 2", "30.000000", "27.90", "RETAINED", "PENDING_ACCOUNT"],
@@ -128,6 +130,7 @@ test("B-LEG-M05-10 (F1): o livro só conta o que foi pago, com organização e p
 
   const detail = await reader.find(whole, ruled.chargeId);
   assert.equal(detail?.intentId, ruled.intentId);
+  assert.equal(detail?.chargeId, ruled.chargeId);
   assert.equal((await reader.find(whole, unruled.chargeId))?.calculation.yardPercentage, null);
   assert.deepEqual(detail?.calculation, {
     yardPercentage: "100.000000",

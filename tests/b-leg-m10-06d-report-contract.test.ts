@@ -108,14 +108,15 @@ test("T-06D-02: tela, CSV e folha para PDF têm o mesmo conjunto M13 nas duas ro
     });
   }
 
-  await t.test("as duas folhas limitam a impressão a 2.000 linhas com aviso", async () => {
+  await t.test("as duas folhas avisam sobre o teto de 2.000 somente quando há truncamento", async () => {
     const allPlates = Array.from({ length: 2001 }, (_, i) =>
       `ABC${Math.floor(i / 260)}${String.fromCharCode(65 + Math.floor((i % 260) / 10))}0${i % 10}`,
     );
     const latestEntry = Date.parse("2026-12-15T12:00:00Z");
-    getMemoryProcessReportRepositoryForTests().setProcesses(tenantId, allPlates.map((plate, index) =>
+    const processes = allPlates.map((plate, index) =>
       seed(plate, new Date(latestEntry - index * 1000).toISOString()),
-    ));
+    );
+    getMemoryProcessReportRepositoryForTests().setProcesses(tenantId, processes);
 
     for (const [kind, print] of [
       ["movements", fetchAllProcessMovements],
@@ -129,6 +130,18 @@ test("T-06D-02: tela, CSV e folha para PDF têm o mesmo conjunto M13 nas duas ro
         kind, title: "Relatório", ...report,
       }));
       assert.match(html, /Impressão limitada às primeiras 2\.000 linhas\./, kind);
+    }
+
+    getMemoryProcessReportRepositoryForTests().setProcesses(tenantId, processes.slice(0, 2000));
+    for (const [kind, print] of [
+      ["movements", fetchAllProcessMovements],
+      ["removals", fetchAllRemovals],
+    ] as const) {
+      const report = await print(filters);
+      assert.equal(report.rows.length, 2000, kind);
+      assert.equal(report.totalVehicles, 2000, kind);
+      const html = renderToStaticMarkup(createElement(ProcessReportPrint, { kind, title: "Relatório", ...report }));
+      assert.equal(html.includes("Impressão limitada"), false, `${kind}: 2.000 linhas completas não devem mostrar aviso de corte`);
     }
   });
 });

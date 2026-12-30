@@ -1,5 +1,6 @@
 import { X509Certificate } from "node:crypto";
 import type { IncomingMessage } from "node:http";
+import type { Socket } from "node:net";
 import { request as requestHttps, type RequestOptions } from "node:https";
 import { Readable } from "node:stream";
 import { checkServerIdentity, createSecureContext, type SecureContext } from "node:tls";
@@ -28,6 +29,7 @@ type HttpsConnection = (
   onResponse: (response: IncomingMessage) => void,
 ) => {
   once(event: "error" | "close", listener: () => void): unknown;
+  once(event: "socket", listener: (socket: Socket) => void): unknown;
   end(body?: string): unknown;
 };
 
@@ -74,7 +76,7 @@ function streamingResponse(message: IncomingMessage): Response {
 function exchange(
   connect: HttpsConnection,
   options: MtlsRequestOptions,
-  { body }: NationalNfseTransportRequest,
+  { body, onConnected }: NationalNfseTransportRequest,
 ): Promise<Response> {
   return new Promise((resolve, reject) => {
     const fail = () => reject(new NationalNfseMtlsError());
@@ -87,6 +89,9 @@ function exchange(
         fail();
       }
     });
+    if (onConnected) {
+      request.once("socket", (socket) => socket.once("secureConnect", onConnected));
+    }
     request.once("error", fail);
     request.once("close", fail);
     request.end(body);

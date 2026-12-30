@@ -105,6 +105,7 @@ export function MoveGroupDialog({ model, actions, onClose, onDone, tenantId }: D
     <DialogFrame
       title={`Mudar de grupo · ${tenantName}`}
       onClose={onClose}
+      size="lg"
       footer={
         phase === "final" ? (
           <CloseButton onClose={onClose} />
@@ -121,7 +122,7 @@ export function MoveGroupDialog({ model, actions, onClose, onDone, tenantId }: D
       {!groupsReady ? (
         <Sending text="Carregando os grupos…" />
       ) : (
-        <>
+        <div className="cb-dialog__move">
           <label className="ui-field">
             <span>Grupo</span>
             <select className="ui-input" value={current ? "" : target} disabled={phase !== "form"} onChange={(event) => setTarget(event.currentTarget.value)} data-grupo-sel="" data-autofoco="">
@@ -138,13 +139,6 @@ export function MoveGroupDialog({ model, actions, onClose, onDone, tenantId }: D
                 </>
               )}
             </select>
-            {current ? (
-              <small data-explica="">
-                Hoje em {current.groupName}. Uma organização fica em um grupo só. Para passar a outro grupo, tire-a do grupo atual e depois inclua no novo a partir da mesma data.
-              </small>
-            ) : (
-              <small>Hoje sem grupo.</small>
-            )}
           </label>
           <label className="ui-field">
             <span>Vale a partir de</span>
@@ -152,7 +146,17 @@ export function MoveGroupDialog({ model, actions, onClose, onDone, tenantId }: D
             <small>A mudança vale de hoje ({formatDay(model.today)}) em diante; os meses passados não mudam.</small>
             {fieldError ? <span className="form-error" role="alert">{fieldError}</span> : null}
           </label>
-        </>
+          <div className="ui-field">
+            <span>Vínculo atual</span>
+            {current ? (
+              <small data-explica="">
+                Hoje em {current.groupName}. Uma organização fica em um grupo só. Para passar a outro grupo, tire-a do grupo atual e depois inclua no novo a partir da mesma data.
+              </small>
+            ) : (
+              <small>Hoje sem grupo.</small>
+            )}
+          </div>
+        </div>
       )}
       {phase === "sending" ? <Sending text="Salvando o vínculo…" /> : null}
       <NoticeBox notice={notice} />

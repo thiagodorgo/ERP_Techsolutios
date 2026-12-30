@@ -78,7 +78,7 @@ export function lastOrgWideAdminError(): CoreSaasError {
   );
 }
 
-// B-DEVADMUNICO-2412 (item 1-2) — quem ainda é administrador ATIVO com a empresa inteira. Administrador da
+// B-DEVADMUNICO-2412 (item 1-2) — quem ainda pode entrar como administrador da empresa inteira. Administrador da
 // organização SEM alcance gravado vale como empresa inteira (o fallback); com pátio/filial/equipe/autoridade
 // gravados, não. ORGANIZATION explícita também conta. A contagem roda DENTRO da transação que já trava a linha
 // da organização, para duas reduções ao mesmo tempo ficarem em fila e o segundo reler o que o primeiro gravou.
@@ -87,6 +87,7 @@ export async function countOtherActiveOrgWideAdmins(
   tenantId: string,
   excludeUserId: string,
 ): Promise<number> {
+  const now = new Date();
   const [rows] = await tx.$queryRaw<Array<{ count: number }>>`
     SELECT count(DISTINCT u.id)::int AS count
     FROM users u
@@ -95,6 +96,17 @@ export async function countOtherActiveOrgWideAdmins(
     WHERE u.tenant_id = ${tenantId}::uuid
       AND u.status = 'active'
       AND u.id <> ${excludeUserId}::uuid
+      AND EXISTS (
+        SELECT 1 FROM local_auth_credentials c
+        WHERE c.tenant_id = u.tenant_id AND c.user_id = u.id
+          AND c.must_change_password = false
+          AND (c.locked_until IS NULL OR c.locked_until <= ${now}::timestamptz)
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM mfa_enrollments m
+        WHERE m.tenant_id = u.tenant_id AND m.user_id = u.id
+          AND m.status = 'active' AND m.locked_until > ${now}::timestamptz
+      )
       AND (
         NOT EXISTS (SELECT 1 FROM user_access_scopes s WHERE s.tenant_id = u.tenant_id AND s.user_id = u.id)
         OR EXISTS (SELECT 1 FROM user_access_scopes s WHERE s.tenant_id = u.tenant_id AND s.user_id = u.id AND s.scope_type = 'ORGANIZATION')
@@ -146,6 +158,7 @@ export type GroupExitAccount = {
 };
 
 export async function readActiveGroupExitAccounts(tx: Prisma.TransactionClient, tenantId: string): Promise<GroupExitAccount[]> {
+  const now = new Date();
   const users = await tx.user.findMany({
     where: {
       tenant_id: tenantId,
@@ -161,6 +174,14 @@ export async function readActiveGroupExitAccounts(tx: Prisma.TransactionClient, 
         where: { tenant_id: tenantId, role: { key: TENANT_ADMIN_ROLE } },
         select: { role_id: true },
       },
+      local_auth_credentials: {
+        where: { tenant_id: tenantId },
+        select: { must_change_password: true, locked_until: true },
+      },
+      mfa_enrollments: {
+        where: { tenant_id: tenantId, status: "active" },
+        select: { locked_until: true },
+      },
       access_scopes: { where: { tenant_id: tenantId }, select: { scope_type: true } },
       auth_identity_links: {
         where: { tenant_id: tenantId, attached_via: "concessao" }, select: { attached_via: true },
@@ -170,10 +191,15 @@ export async function readActiveGroupExitAccounts(tx: Prisma.TransactionClient, 
   const accounts: GroupExitAccount[] = [];
   for (const user of users) {
     const organizationWide = user.access_scopes.length === 0 || user.access_scopes.some((scope) => scope.scope_type === "ORGANIZATION");
+    // O convite é histórico. Só a credencial escolhida pelo usuário, livre de bloqueio, dá cobertura.
+    const credential = user.local_auth_credentials[0];
+    const canSignIn = credential?.must_change_password === false &&
+      (credential.locked_until === null || credential.locked_until <= now) &&
+      !user.mfa_enrollments.some(({ locked_until }) => locked_until !== null && locked_until > now);
     const grant = user.auth_identity_links.length > 0 ? await readGrantOrigin(tx, tenantId, user.id) : null;
     accounts.push({
       userId: user.id,
-      organizationWideAdmin: user.role_assignments.length > 0 && organizationWide,
+      organizationWideAdmin: user.role_assignments.length > 0 && organizationWide && canSignIn,
       grant: user.auth_identity_links.length === 0 ? null : {
         tenantId: grant?.origin_tenant_id ?? null,
         grantedOn: grant ? todayBusinessDate(grant.created_at) : "",

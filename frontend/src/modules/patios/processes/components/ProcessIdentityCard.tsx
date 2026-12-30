@@ -21,6 +21,7 @@ export function ProcessIdentityCard({
   spotUnread = false,
   vehicleTypeName,
   canOpenServiceOrder = false,
+  removalParties,
 }: {
   readonly process: ProcessDetail;
   readonly yardName: string | null;
@@ -29,6 +30,8 @@ export function ProcessIdentityCard({
   readonly spotUnread?: boolean;
   readonly vehicleTypeName?: string | null;
   readonly canOpenServiceOrder?: boolean;
+  /** Nomes de quem fez a remoção, só para quem lê os cadastros; ausente = não mostra. */
+  readonly removalParties?: readonly { readonly label: string; readonly name: string }[];
 }) {
   return (
     <>
@@ -48,6 +51,7 @@ export function ProcessIdentityCard({
           />
           {process.sealNumber ? <Info label="Lacre" value={process.sealNumber} /> : null}
           {process.engineNumber ? <Info label="Nº do motor" value={process.engineNumber} /> : null}
+          {(removalParties ?? []).map((party) => <Info key={party.label} label={party.label} value={party.name} />)}
           <Info label="Motorista" value={process.driverName ?? "—"} />
           <Info label="Proprietário" value={process.ownerName ?? "—"} />
           <Info label="Endereço do proprietário" value={formatOwnerAddress(process.ownerAddress)} />

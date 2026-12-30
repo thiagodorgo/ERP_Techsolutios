@@ -179,7 +179,10 @@ async function exerciseRequery(withWebhook: boolean, unrelated = false) {
   const obligationKey = `${w.tenantId}:origem:fixture`;
   const settlementRunner: Pick<import("../src/modules/charging/charge.types.js").SettlementUnitRunner, "run"> = {
     run: (tenantId, work, reopenProcessId) => w.runner.run(tenantId, unit => {
-      const onlinePayments: typeof unit.onlinePayments = Object.create(unit.onlinePayments);
+      // A trava fica no protótipo, como no repositório Prisma: a reconsulta tem de levá-la junto.
+      const store: typeof unit.onlinePayments = Object.create(unit.onlinePayments);
+      store.lockPayoutObligation = async (key) => { assert.equal(key, obligationKey); };
+      const onlinePayments: typeof unit.onlinePayments = Object.create(store);
       onlinePayments.recordPayoutCredits = async (notice, binding, facts, mode) => {
         assert.equal(binding.tenantId, w.tenantId);
         assert.equal(binding.yardId, w.yard.id);
@@ -529,6 +532,7 @@ for (const alreadyPaidOnLegacy of [false, true]) test("T-06 F1 · webhook assina
     runner: {
       run: (tenantId, work, reopenProcessId) => w.runner.run(tenantId, unit => {
         const onlinePayments: typeof unit.onlinePayments = Object.create(unit.onlinePayments);
+        onlinePayments.lockPayoutObligation = async (key) => { assert.equal(key, obligationKey); };
         onlinePayments.recordPayoutCredits = (_notice, binding, facts, mode) =>
           settleConfirmedPayoutCredits(binding, facts.payment, facts.legacyChargePosition, {
             legacyConfirmation: facts.legacyConfirmation,

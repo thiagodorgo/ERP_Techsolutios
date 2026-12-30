@@ -22,10 +22,12 @@ type UseAutoRefreshOptions = {
  * Usa uma ref para o callback: o timer NÃO é recriado quando a identidade de `refresh` muda a cada render
  * (deps de `useCallback` como filtros/contexto), evitando resetar o intervalo continuamente. Pausa quando a
  * aba está oculta. Espelha o padrão-ouro de `useOperationsMap`.
+ * Enquanto a Promise de um tick estiver pendente, os próximos ticks são ignorados, mesmo se o timer mudar.
  */
 export function useAutoRefresh(refresh: RefreshFn, options?: UseAutoRefreshOptions): void {
   const { intervalMs = DEFAULT_AUTO_REFRESH_MS, enabled = true, pauseWhenHidden = true } = options ?? {};
   const savedRefresh = useRef(refresh);
+  const pendingTick = useRef<symbol | undefined>(undefined);
   savedRefresh.current = refresh;
 
   useEffect(() => {
@@ -33,7 +35,25 @@ export function useAutoRefresh(refresh: RefreshFn, options?: UseAutoRefreshOptio
 
     const tick = () => {
       if (pauseWhenHidden && typeof document !== "undefined" && document.hidden) return;
-      void savedRefresh.current(true);
+      if (pendingTick.current !== undefined) return;
+
+      const currentTick = Symbol();
+      pendingTick.current = currentTick;
+      const release = () => {
+        if (pendingTick.current === currentTick) pendingTick.current = undefined;
+      };
+
+      try {
+        const result = savedRefresh.current(true);
+        if (result && typeof result.then === "function") {
+          void result.then(release, release);
+        } else {
+          release();
+        }
+      } catch (error) {
+        release();
+        throw error;
+      }
     };
 
     const id = window.setInterval(tick, intervalMs);

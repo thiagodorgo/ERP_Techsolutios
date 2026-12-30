@@ -26,7 +26,6 @@ const { createRoot } = await import("react-dom/client");
 const { MemoryRouter, useNavigate } = await import("react-router-dom");
 const { FiscalDocumentsPage } = await import("../src/modules/finance/pages/InvoicesPage");
 const { NfseProcessPanel } = await import("../src/modules/finance/fiscal-documents/components/NfseProcessPanel");
-const { appearanceStorageKey, writeScreenAppearance } = await import("../src/modules/appearance");
 const { AppearanceChoices } = await import("./helpers/appearance-choices");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
@@ -262,14 +261,11 @@ test("[CA-2] T-2: URL fiscal filtra, recarrega, muda e recusa parâmetros invál
       await settle();
       override = undefined;
       await mounted.navigate(path(`?processId=${a}`));
-      for (const appearance of ["A", "B", "C"] as const) {
-        await act(async () => { writeScreenAppearance(appearanceStorageKey(TENANT_ID, mockSession.user.id), "documentos-fiscais", appearance); });
-        await mounted.navigate(path(`?processId=${b}`));
-        const last = new URL(`http://x${listCalls().at(-1)!.url}`).searchParams;
-        assert.equal(last.get("processId"), b);
-        assert.equal(last.get("page"), "1");
-        await mounted.navigate(path(`?processId=${a}`));
-      }
+      await mounted.navigate(path("?processId=" + b));
+      const resetPage = new URL('http://x' + listCalls().at(-1)!.url).searchParams;
+      assert.equal(resetPage.get("processId"), b);
+      assert.equal(resetPage.get("page"), "1");
+      await mounted.navigate(path("?processId=" + a));
       await mounted.navigate(path(`?processId=${b}`));
       assert.equal(new URL(`http://x${listCalls().at(-1)!.url}`).searchParams.get("processId"), b);
       assert.ok(row(mounted.container, "doc-b"));
@@ -281,7 +277,6 @@ test("[CA-2] T-2: URL fiscal filtra, recarrega, muda e recusa parâmetros invál
         assert.match(text(mounted.container), /Não foi possível carregar as notas fiscais/);
       }
     } finally {
-      await act(async () => { writeScreenAppearance(appearanceStorageKey(TENANT_ID, mockSession.user.id), "documentos-fiscais", "A"); });
       await mounted.unmount();
     }
   }
@@ -1158,115 +1153,99 @@ function loseActionAnswer(kind: ActionKind, apply: ((d: ServerDoc) => void) | nu
   };
   return state;
 }
-/** O item do menu REAL de aparências, do grupo DESTA tela (o menu lista as outras telas também). */
-async function chooseAppearance(container: MiniDomNode, letter: "A" | "B" | "C") {
-  const group = elements(container, (el) => el.getAttribute("role") === "group" && el.getAttribute("aria-labelledby") === "aparencia-documentos-fiscais")[0];
-  assert.ok(group, "o grupo da tela está no menu");
-  await press(elements(group, (el) => el.getAttribute("role") === "menuitemradio" && text(el).includes(`${letter} · `))[0]);
-  assert.equal(elements(container, (el) => el.hasAttribute("data-aparencia"))[0]?.getAttribute("data-aparencia"), letter, `a aparência ${letter} está na tela`);
-}
 const actionPosts = (kind: ActionKind) => POSTS(new RegExp(`/${kind}$`));
 
-test("[CA-55] T-61: a releitura também cai — cancelar, arquivar e atualizar dizem que não deu para confirmar e conferem de novo, nas 3 aparências", async () => {
-  for (const appearance of ["A", "B", "C"] as const) {
-    // Cancelar: o servidor registrou o pedido.
-    resetServer([serverDoc({ id: "doc-ok", number: "2026/77" })], { "doc-ok": ALL });
-    let mounted = await mount(h(FiscalDocumentsPage));
-    try {
-      await chooseAppearance(mounted.container, appearance);
-      const state = loseActionAnswer("cancel", (d) => Object.assign(d, { status: "CANCELLING", cancelReason: "Valor errado" }));
-      state.rereadDown = true;
-      await openCancel(mounted.container);
-      await typeInto(reasonField(mounted.container), "Valor errado");
-      await submitForm(cancelForm(mounted.container));
-      assert.match(cancelResult(mounted.container), /Não deu para confirmar se o pedido de cancelamento foi registrado\. Não use esta nota até conferir de novo\./, appearance);
-      state.rereadDown = false;
-      await press(one(cancelForm(mounted.container)!, /^Conferir de novo$/));
-      assert.match(cancelResult(mounted.container), /Cancelamento enviado\./, appearance);
-      assert.equal(actionPosts("cancel").length, 1, `${appearance}: conferir não reenvia`);
-    } finally {
-      await mounted.unmount();
-    }
-    // Arquivar: o servidor arquivou.
-    resetServer([serverDoc({ id: "doc-rej", status: "REJECTED" })], { "doc-rej": { ...NO_CAPS, canArchive: true } });
-    mounted = await mount(h(FiscalDocumentsPage));
-    try {
-      await chooseAppearance(mounted.container, appearance);
-      const state = loseActionAnswer("archive", (d) => Object.assign(d, { archivedAt: "2026-12-20T10:00:00.000Z" }));
-      state.rereadDown = true;
-      await openDetail(mounted.container, "doc-rej");
-      await press(one(mounted.container, /^Arquivar$/));
-      await press(one(dialogOf(mounted.container)!, /^Arquivar$/));
-      assert.match(text(dialogOf(mounted.container)!), /Não deu para confirmar se a nota foi arquivada\./, appearance);
-      assert.doesNotMatch(text(dialogOf(mounted.container)!), /continua na lista/, `${appearance}: não afirma sem reler`);
-      state.rereadDown = false;
-      await press(one(dialogOf(mounted.container)!, /^Conferir de novo$/));
-      assert.match(text(mounted.container), /Nota arquivada\. Ela sai da lista/, appearance);
-      assert.equal(actionPosts("archive").length, 1);
-    } finally {
-      await mounted.unmount();
-    }
-    // Atualizar: a prefeitura confirmou.
-    resetServer([serverDoc({ id: "doc-proc", status: "PROCESSING" })], { "doc-proc": { ...NO_CAPS, canRefresh: true } });
-    mounted = await mount(h(FiscalDocumentsPage));
-    try {
-      await chooseAppearance(mounted.container, appearance);
-      const state = loseActionAnswer("refresh", (d) => Object.assign(d, { status: "CONFIRMED", number: "2026/90" }));
-      state.rereadDown = true;
-      await openDetail(mounted.container, "doc-proc");
-      await press(one(mounted.container, /^Atualizar situação$/));
-      assert.match(text(mounted.container), /Não deu para confirmar o resultado da consulta à prefeitura/, appearance);
-      state.rereadDown = false;
-      await press(one(mounted.container, /^Conferir de novo$/));
-      assert.match(text(mounted.container), /No nosso servidor a situação é "Emitida"\./, appearance);
-      assert.equal(actionPosts("refresh").length, 1);
-    } finally {
-      await mounted.unmount();
-    }
+test("[CA-55] T-61: a releitura também cai — cancelar, arquivar e atualizar dizem que não deu para confirmar e conferem de novo", async () => {
+  // Cancelar: o servidor registrou o pedido.
+  resetServer([serverDoc({ id: "doc-ok", number: "2026/77" })], { "doc-ok": ALL });
+  let mounted = await mount(h(FiscalDocumentsPage));
+  try {
+    const state = loseActionAnswer("cancel", (d) => Object.assign(d, { status: "CANCELLING", cancelReason: "Valor errado" }));
+    state.rereadDown = true;
+    await openCancel(mounted.container);
+    await typeInto(reasonField(mounted.container), "Valor errado");
+    await submitForm(cancelForm(mounted.container));
+    assert.match(cancelResult(mounted.container), /Não deu para confirmar se o pedido de cancelamento foi registrado\. Não use esta nota até conferir de novo\./);
+    state.rereadDown = false;
+    await press(one(cancelForm(mounted.container)!, /^Conferir de novo$/));
+    assert.match(cancelResult(mounted.container), /Cancelamento enviado\./);
+    assert.equal(actionPosts("cancel").length, 1, "conferir não reenvia");
+  } finally {
+    await mounted.unmount();
+  }
+  // Arquivar: o servidor arquivou.
+  resetServer([serverDoc({ id: "doc-rej", status: "REJECTED" })], { "doc-rej": { ...NO_CAPS, canArchive: true } });
+  mounted = await mount(h(FiscalDocumentsPage));
+  try {
+    const state = loseActionAnswer("archive", (d) => Object.assign(d, { archivedAt: "2026-12-20T10:00:00.000Z" }));
+    state.rereadDown = true;
+    await openDetail(mounted.container, "doc-rej");
+    await press(one(mounted.container, /^Arquivar$/));
+    await press(one(dialogOf(mounted.container)!, /^Arquivar$/));
+    assert.match(text(dialogOf(mounted.container)!), /Não deu para confirmar se a nota foi arquivada\./);
+    assert.doesNotMatch(text(dialogOf(mounted.container)!), /continua na lista/, "não afirma sem reler");
+    state.rereadDown = false;
+    await press(one(dialogOf(mounted.container)!, /^Conferir de novo$/));
+    assert.match(text(mounted.container), /Nota arquivada\. Ela sai da lista/);
+    assert.equal(actionPosts("archive").length, 1);
+  } finally {
+    await mounted.unmount();
+  }
+  // Atualizar: a prefeitura confirmou.
+  resetServer([serverDoc({ id: "doc-proc", status: "PROCESSING" })], { "doc-proc": { ...NO_CAPS, canRefresh: true } });
+  mounted = await mount(h(FiscalDocumentsPage));
+  try {
+    const state = loseActionAnswer("refresh", (d) => Object.assign(d, { status: "CONFIRMED", number: "2026/90" }));
+    state.rereadDown = true;
+    await openDetail(mounted.container, "doc-proc");
+    await press(one(mounted.container, /^Atualizar situação$/));
+    assert.match(text(mounted.container), /Não deu para confirmar o resultado da consulta à prefeitura/);
+    state.rereadDown = false;
+    await press(one(mounted.container, /^Conferir de novo$/));
+    assert.match(text(mounted.container), /No nosso servidor a situação é "Emitida"\./);
+    assert.equal(actionPosts("refresh").length, 1);
+  } finally {
+    await mounted.unmount();
   }
 });
 
-test("[CA-55] T-61: com o filtro ligado, a nota sai da lista e o resultado da ação FICA, nas 3 aparências (P-2)", async () => {
+test("[CA-55] T-61: com o filtro ligado, a nota sai da lista e o resultado da ação FICA (P-2)", async () => {
   const filterBy = async (container: MiniDomNode, label: RegExp) => {
     await press(elements(container, (el) => el.localName === "button" && el.hasAttribute("aria-pressed") && label.test(text(el).trim()) && !/^[ABC]\b/.test(text(el).trim()))[0]);
   };
-  for (const appearance of ["A", "B", "C"] as const) {
-    resetServer([serverDoc({ id: "doc-ok", number: "2026/77" })], { "doc-ok": ALL });
-    let mounted = await mount(h(FiscalDocumentsPage));
-    try {
-      await chooseAppearance(mounted.container, appearance);
-      await filterBy(mounted.container, /Emitida/);
-      override = (call) => {
-        if (call.method !== "POST" || !call.url.endsWith("/cancel")) return null;
-        Object.assign(docs[0]!, { status: "CANCELLING", cancelReason: "Valor errado" });
-        return json(202, actionBody(docs[0]!));
-      };
-      await openCancel(mounted.container);
-      await typeInto(reasonField(mounted.container), "Valor errado");
-      await submitForm(cancelForm(mounted.container));
-      assert.ok(!row(mounted.container, "doc-ok"), `${appearance}: a nota saiu da lista filtrada`);
-      assert.match(cancelResult(mounted.container), /Cancelamento enviado\. A prefeitura ainda vai confirmar\./, `${appearance}: a janela continua com o resultado`);
-    } finally {
-      await mounted.unmount();
-    }
-    // Atualizar: a frase vai para o aviso da página, porque a linha fechou.
-    resetServer([serverDoc({ id: "doc-ok", number: "2026/77" })], { "doc-ok": ALL });
-    mounted = await mount(h(FiscalDocumentsPage));
-    try {
-      await chooseAppearance(mounted.container, appearance);
-      await filterBy(mounted.container, /Emitida/);
-      override = (call) => {
-        if (call.method !== "POST" || !call.url.endsWith("/refresh")) return null;
-        docs[0]!.status = "CANCELLED";
-        return json(200, actionBody(docs[0]!));
-      };
-      await openDetail(mounted.container, "doc-ok");
-      await press(one(mounted.container, /^Atualizar situação$/));
-      assert.ok(!row(mounted.container, "doc-ok"));
-      assert.match(text(mounted.container), /a situação agora é "Cancelada"/, appearance);
-    } finally {
-      await mounted.unmount();
-    }
+  resetServer([serverDoc({ id: "doc-ok", number: "2026/77" })], { "doc-ok": ALL });
+  let mounted = await mount(h(FiscalDocumentsPage));
+  try {
+    await filterBy(mounted.container, /Emitida/);
+    override = (call) => {
+      if (call.method !== "POST" || !call.url.endsWith("/cancel")) return null;
+      Object.assign(docs[0]!, { status: "CANCELLING", cancelReason: "Valor errado" });
+      return json(202, actionBody(docs[0]!));
+    };
+    await openCancel(mounted.container);
+    await typeInto(reasonField(mounted.container), "Valor errado");
+    await submitForm(cancelForm(mounted.container));
+    assert.ok(!row(mounted.container, "doc-ok"), "a nota saiu da lista filtrada");
+    assert.match(cancelResult(mounted.container), /Cancelamento enviado\. A prefeitura ainda vai confirmar\./, "a janela continua com o resultado");
+  } finally {
+    await mounted.unmount();
+  }
+  // Atualizar: a frase vai para o aviso da página, porque a linha fechou.
+  resetServer([serverDoc({ id: "doc-ok", number: "2026/77" })], { "doc-ok": ALL });
+  mounted = await mount(h(FiscalDocumentsPage));
+  try {
+    await filterBy(mounted.container, /Emitida/);
+    override = (call) => {
+      if (call.method !== "POST" || !call.url.endsWith("/refresh")) return null;
+      docs[0]!.status = "CANCELLED";
+      return json(200, actionBody(docs[0]!));
+    };
+    await openDetail(mounted.container, "doc-ok");
+    await press(one(mounted.container, /^Atualizar situação$/));
+    assert.ok(!row(mounted.container, "doc-ok"));
+    assert.match(text(mounted.container), /a situação agora é "Cancelada"/);
+  } finally {
+    await mounted.unmount();
   }
   // Arquivar uma nota que outra pessoa já arquivou: a recusa fica na janela.
   resetServer([serverDoc({ id: "doc-rej", status: "REJECTED" })], { "doc-rej": { ...NO_CAPS, canArchive: true } });

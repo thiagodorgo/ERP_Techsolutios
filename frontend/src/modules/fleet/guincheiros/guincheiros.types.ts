@@ -55,7 +55,8 @@ export type GuincheiroCreatePayload = {
 };
 
 // Edição: só vão os campos que a pessoa mudou.
-export type GuincheiroUpdatePayload = Partial<GuincheiroCreatePayload>;
+// `usualVehicleId: null` retira o equipamento usual.
+export type GuincheiroUpdatePayload = Omit<Partial<GuincheiroCreatePayload>, "usualVehicleId"> & { readonly usualVehicleId?: string | null };
 
 // "Usar como guincheiro" (POST /tow-drivers/from-user): o guincheiro nasce ligado a um usuário. Nada é inferido.
 export type GuincheiroFromUserPayload = {

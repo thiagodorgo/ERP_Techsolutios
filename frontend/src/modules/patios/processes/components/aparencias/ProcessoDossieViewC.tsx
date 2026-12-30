@@ -2,7 +2,7 @@ import { AlertTriangle, CalendarClock, Camera, ChevronDown, FileText, Link2 } fr
 import { useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 
-import { KpiStatCard } from "../../../../../components/patterns";
+import { KpiStatCard, kpiRowClass } from "../../../../../components/patterns";
 import { Button, Card } from "../../../../../components/ui";
 import { formatCount, NO_RESTRICTION_TEXT } from "../../processes.adapter";
 import {
@@ -45,7 +45,7 @@ function SectionRow({ id, label, summary, open, visited, onToggle, children }: {
     <>
       <tr ref={opener} className="pat-ab-row" tabIndex={0} aria-expanded={open} data-row-key={id} onClick={onToggle} onKeyDown={onKeyDown}>
         <td>
-          <strong>{label}</strong>
+          {label}
         </td>
         <td title={summary}>{summary}</td>
         <td style={{ textAlign: "right" }}>
@@ -72,6 +72,8 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
   const [visited, setVisited] = useState<ReadonlySet<SectionId>>(() => new Set([first]));
   const active = activeRestrictions(process, now);
   const days = daysInYard(process, now);
+  const photoStatus = photosStatus(inspection);
+  const noRequiredPhotos = inspection?.requiredSets.length === 0;
   const show = (ids: readonly SectionId[]) => {
     setOpen(new Set(ids));
     setVisited((current) => new Set([...current, ...ids]));
@@ -113,7 +115,7 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
     {
       id: "vistoria",
       label: "Vistoria e fotos",
-      summary: `Fotos obrigatórias: ${photosStatus(inspection)}`,
+      summary: noRequiredPhotos ? photoStatus : `Fotos obrigatórias: ${photoStatus}`,
       content: (
         <>
           <RequiredSetsCard inspection={inspection} />
@@ -135,7 +137,7 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
         </>
       ),
     },
-    { id: "linha", label: "Linha do tempo", summary: `${process.custodySeqHead} evento(s) encadeado(s)`, content: sections.timeline },
+    { id: "linha", label: "Linha do tempo", summary: `${process.custodySeqHead} ${process.custodySeqHead === 1 ? "evento encadeado" : "eventos encadeados"}`, content: sections.timeline },
   ];
 
   // Sem liberação aberta (404 do servidor): o quadro diz isso e não lista nada.
@@ -154,24 +156,24 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
     <div data-aparencia="C" className="page-stack">
       {header}
       {banners}
-      <div className="pat-kpi-row pat-kpi-row--5">
+      <div className="pat-kpi-row pat-kpi-row--4">
         <KpiStatCard icon={AlertTriangle} iconColor="var(--color-status-escalated)" iconBg="var(--surface-panel-muted)" value={active.length} label="Restrições ativas" hint="registradas no sistema" onClick={() => only("restricoes")} pressed={isOnly("restricoes")} />
         <KpiStatCard icon={CalendarClock} iconColor="var(--color-status-info)" iconBg="var(--surface-panel-muted)" value={days === null ? "—" : days} label="Dias no pátio" hint="desde a entrada" onClick={() => only("custodia")} pressed={isOnly("custodia")} />
         <KpiStatCard
           icon={Camera}
           iconColor={inspection?.complete ? "var(--color-status-success)" : "var(--color-status-warning)"}
           iconBg="var(--surface-panel-muted)"
-          value={photosStatus(inspection)}
+          value={noRequiredPhotos ? "—" : photoStatus}
           label="Fotos obrigatórias"
-          hint="situação da vistoria de recepção"
+          hint={noRequiredPhotos ? photoStatus : "situação da vistoria de recepção"}
           onClick={() => only("vistoria")}
           pressed={isOnly("vistoria")}
         />
         <KpiStatCard icon={FileText} iconColor="var(--color-status-info)" iconBg="var(--surface-panel-muted)" value={formatCount(documentsCount)} label="Documentos recebidos" hint="ofícios não anulados" onClick={() => only("docs")} pressed={isOnly("docs")} />
-        <KpiStatCard icon={Link2} iconColor="var(--color-status-audit)" iconBg="var(--surface-panel-muted)" value={process.custodySeqHead} label="Eventos encadeados" hint="registro de custódia" onClick={() => only("linha")} pressed={isOnly("linha")} />
       </div>
 
-      <div className="dossie-ficha__mesa">
+      {sections.vehicleLookup}
+      <div className="page-stack dossie-sections">
         <Card
           title="Seções da ficha"
           action={
@@ -202,11 +204,22 @@ export function ProcessoDossieViewC(props: ProcessoDossieViewProps) {
             </tbody>
           </table>
         </Card>
-        <aside aria-label="Liberação e integridade" className="page-stack">
+        <aside aria-label="Liberação e integridade" className="dossie-section-summary">
           {releaseBox}
           {sections.integrity}
         </aside>
       </div>
+      <details className="processos-more">
+        <summary>Integridade da custódia</summary>
+        <div className={`${kpiRowClass(2)} removals-summary`}>
+          <KpiStatCard icon={Link2} iconColor="var(--color-status-audit)" iconBg="var(--surface-panel-muted)" value={process.custodySeqHead} label="Eventos encadeados" hint="registro de custódia" onClick={() => only("linha")} pressed={isOnly("linha")} />
+        </div>
+      </details>
+      {sections.fiscal && visited.has("liberacao") ? (
+        <div hidden={!open.has("liberacao")}>
+          <div className="page-stack">{sections.fiscal}</div>
+        </div>
+      ) : null}
     </div>
   );
 }

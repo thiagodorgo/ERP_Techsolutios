@@ -432,6 +432,7 @@ test("[06a·C6] todo <button> do console tem handler (AST) e as ações sem dest
   const source = ts.createSourceFile("DispatchConsolePage.tsx", sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const withoutHandler: string[] = [];
   const texts: string[] = [];
+  const buttonTexts: string[] = [];
   const identifiers = new Set<string>();
   let buttons = 0;
   const visit = (node: import("typescript").Node): void => {
@@ -439,6 +440,7 @@ test("[06a·C6] todo <button> do console tem handler (AST) e as ações sem dest
     if (opening && opening.tagName.getText(source) === "button") {
       buttons += 1;
       const hasClick = opening.attributes.properties.some((attr) => ts.isJsxAttribute(attr) && attr.name.getText(source) === "onClick" && attr.initializer !== undefined);
+      buttonTexts.push(node.getText(source));
       if (!hasClick) withoutHandler.push(`l.${source.getLineAndCharacterOfPosition(opening.getStart(source)).line + 1}`);
     }
     // Texto que a tela pode mostrar (JSX e literais) e nomes declarados — os comentários não contam.
@@ -450,9 +452,11 @@ test("[06a·C6] todo <button> do console tem handler (AST) e as ações sem dest
   visit(source);
   assert.ok(buttons >= 8, `contagem de <button> suspeita: ${buttons}`);
   assert.deepEqual(withoutHandler, [], "button sem onClick");
-  for (const removed of ["Alocar reforço", "Reforço solicitado", "Ver rota", "Atribuir OS", "Prioridade", "Filtrar", "Techsolutions Industrial", "OS-2901"]) {
+  for (const removed of ["Alocar reforço", "Reforço solicitado", "Ver rota", "Atribuir OS", "Filtrar", "Techsolutions Industrial", "OS-2901"]) {
     assert.equal(texts.some((text) => text.trim() === removed || text.includes(removed)), false, `"${removed}" ainda é texto do console`);
   }
+  // "Prioridade" hoje é coluna e propriedade do detalhe (padrão de lista aprovado); o que saiu foi o BOTÃO sem ação.
+  assert.deepEqual(buttonTexts.filter((text) => text.includes("Prioridade")), [], "Prioridade não volta como botão");
   for (const removed of ["SlidersHorizontal", "TENANT_NAME", "KPIS", "QUEUE", "TECHS", "ALERTS"]) {
     assert.equal(identifiers.has(removed), false, `identificador ${removed} ainda existe no console`);
   }

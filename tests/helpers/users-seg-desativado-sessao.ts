@@ -246,6 +246,7 @@ export async function novoUsuario(
 export async function administradorDe(
   h: SessaoRealHarness,
   tenantId: string,
+  { senhaPropria = false }: { readonly senhaPropria?: boolean } = {},
 ): Promise<{ readonly userId: string; readonly headers: Record<string, string> }> {
   const { signAccessToken } = await import("../../src/modules/auth/index.js");
   const role =
@@ -278,6 +279,16 @@ export async function administradorDe(
   });
 
   await h.admin.userRoleAssignment.create({ data: { tenant_id: tenantId, user_id: user.id, role_id: role.id } });
+
+  if (senhaPropria) {
+    const { hashPassword } = await import("../../src/modules/auth/services/password.service.js");
+    await h.admin.localAuthCredential.create({
+      data: {
+        tenant_id: tenantId, user_id: user.id, email: user.email,
+        ...await hashPassword("SenhaPropriaDaFixture!2027"),
+      },
+    });
+  }
 
   const token = await signAccessToken({ user_id: user.id, tenant_id: tenantId, email: user.email, roles: ["tenant_admin"] });
 

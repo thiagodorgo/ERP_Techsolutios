@@ -428,6 +428,20 @@ test("T-07B-07: o recibo M09 exige o hash do conteúdo reconciliado pelo M14", (
   }
 });
 
+test("T-07B-07: relatório com tabela fora dos dois ensaios bloqueia a prontidão", () => {
+  const { input, snapshot } = readinessFixture();
+  assert.equal(evaluateM09CutoverReadiness(input).status, "ready");
+  const reconciliation = reconcileLegacySnapshot({
+    ...snapshot,
+    tables: [...snapshot.tables, { ...snapshot.tables[0]!, sourceTable: "tabela_inesperada" }],
+  });
+  assert.equal(reconciliation.status, "ready");
+
+  const result = evaluateM09CutoverReadiness({ ...input, reconciliation });
+  assert.equal(result.status, "blocked");
+  assert.deepEqual(result.blockerCodes, ["reconciliation_invalid"]);
+});
+
 test("T-07A-06 recibo de prontidão contém somente a allowlist", () => {
   const { input, snapshot } = readinessFixture();
   const contaminatedSample = { ...input.sampleChains[0]!, storageKey: "private/bucket", cpf: "CPF-SINTETICO" };

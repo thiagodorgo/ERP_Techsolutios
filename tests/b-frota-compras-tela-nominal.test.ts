@@ -96,7 +96,9 @@ test("[R6] derivação de tela nunca entrega chave de FLEET_SCREEN_PERMISSION_KE
     "screen:finance.archive",
     "screen:finance.reconciliation",
     "screen:finance.statement",
-  ], "somente as quatro telas financeiras ficam fora da derivação além da Frota");
+    "screen:registry.authorityCredentials",
+    "screen:registry.providerVehicles",
+  ], "finanças, credenciais e reboques ficam fora da derivação além da Frota");
 });
 
 test("[R6] resolvedor persistente: nenhum papel recebe tela de Frota sem concessão nominal", async () => {

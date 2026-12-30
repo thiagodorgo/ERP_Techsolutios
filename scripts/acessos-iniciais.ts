@@ -375,7 +375,7 @@ async function readAreaConference(
   const storedGrants = await tx.userPermissionGrant.findMany({
     where: { tenant_id: tenantId, permission: { key: { in: [...PLATFORM_ONLY_SCREEN_KEYS] } } },
     select: {
-      user_id: true, effect: true, created_by_platform: true, starts_at: true, expires_at: true,
+      user_id: true, effect: true, updated_by_platform: true, starts_at: true, expires_at: true,
       revoked_at: true, permission: { select: { key: true } },
     },
   });
@@ -383,7 +383,8 @@ async function readAreaConference(
     if (grant.effect !== "allow" && grant.effect !== "deny") throw new Error("liberacao_ilegivel");
     return {
       personId: grant.user_id, permission: grant.permission.key, effect: grant.effect,
-      fromPlatform: grant.created_by_platform !== null,
+      // Uma nova liberação da plataforma conserva o criador histórico da linha.
+      fromPlatform: grant.updated_by_platform !== null,
       startsAt: grant.starts_at, expiresAt: grant.expires_at, revokedAt: grant.revoked_at,
     };
   });

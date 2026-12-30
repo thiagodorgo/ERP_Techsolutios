@@ -69,6 +69,9 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
           yard_id: input.yardId,
           plate: input.plate,
           kind: input.kind,
+          brand: input.brand ?? null,
+          model: input.model ?? null,
+          trailer_plate: input.trailerPlate ?? null,
           is_active: input.isActive ?? true,
           authorized_until: input.authorizedUntil,
           plate_duplicate_exempt: false,
@@ -201,6 +204,9 @@ export class PrismaProviderVehicleRepository implements ProviderVehicleRepositor
           // Placa nova sai da isenção do legado repetido: a trava única volta a valer para a linha.
           plate_duplicate_exempt: plateChanged ? false : undefined,
           kind: input.kind,
+          brand: input.brand,
+          model: input.model,
+          trailer_plate: input.trailerPlate,
           supplier_id: nullable(input.supplierId),
           transporter_party_id: input.transporterPartyId,
           branch_id: input.yardId !== undefined ? derivedBranch : (input.branchId !== undefined ? nullable(input.branchId) : undefined),
@@ -381,6 +387,9 @@ function mapVehicleRecord(record: {
   readonly yard_id?: string | null;
   readonly plate: string;
   readonly kind: string;
+  readonly brand?: string | null;
+  readonly model?: string | null;
+  readonly trailer_plate?: string | null;
   readonly is_active: boolean;
   readonly authorized_until: Date | null;
   readonly created_by: string | null;
@@ -397,6 +406,9 @@ function mapVehicleRecord(record: {
     yardId: record.yard_id ?? undefined,
     plate: record.plate,
     kind: record.kind as ProviderVehicle["kind"],
+    brand: record.brand ?? undefined,
+    model: record.model ?? undefined,
+    trailerPlate: record.trailer_plate ?? undefined,
     isActive: record.is_active,
     authorizedUntil: record.authorized_until ?? undefined,
     createdBy: record.created_by ?? undefined,

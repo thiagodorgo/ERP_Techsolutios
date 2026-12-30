@@ -161,6 +161,7 @@ const FiscalConfigurationPage = lazy(() => import("./modules/finance/fiscal-conf
 const MySubscriptionPage = lazy(() => import("./modules/settings/subscription/MySubscriptionPage").then((m) => ({ default: m.MySubscriptionPage })));
 const LegacyArchivePage = lazy(() => import("./modules/legacy-archive/pages/LegacyArchivePage").then((m) => ({ default: m.LegacyArchivePage })));
 const LegacyHoldsPage = lazy(() => import("./modules/legacy-archive/pages/LegacyHoldsPage").then((m) => ({ default: m.LegacyHoldsPage })));
+const LegacyRollbackPage = lazy(() => import("./modules/legacy-rollback/LegacyRollbackPage").then((m) => ({ default: m.LegacyRollbackPage })));
 const LegacyReactivationPage = lazy(() => import("./modules/legacy-reactivation/LegacyReactivationPage").then((m) => ({ default: m.LegacyReactivationPage })));
 
 const PlatformCloudBillingPage = lazy(() =>
@@ -555,7 +556,9 @@ export function App() {
               path="/cadastros/credenciais-autoridade"
               element={
                 <PermissionGuard permissions={["authority_credentials:manage"]}>
-                  <AuthorityCredentialsPage />
+                  <PermissionGuard permissions={["screen:registry.authorityCredentials"]}>
+                    <AuthorityCredentialsPage />
+                  </PermissionGuard>
                 </PermissionGuard>
               }
             />
@@ -1265,6 +1268,16 @@ export function App() {
                 <PermissionGuard permissions={["legacy_archive:read_media"]}>
                   <LegacyArchivePage fixedScreen="media" />
                 </PermissionGuard>
+              }
+            />
+            <Route
+              path="/legacy-import/rollback"
+              element={
+                <GovernedMenuRouteGuard path="/legacy-import/rollback">
+                  <PermissionGuard permissions={["legacy_import:read"]}>
+                    <PermissionGuard permissions={["screen:tenant.legacyRollback"]}><LegacyRollbackPage /></PermissionGuard>
+                  </PermissionGuard>
+                </GovernedMenuRouteGuard>
               }
             />
             <Route

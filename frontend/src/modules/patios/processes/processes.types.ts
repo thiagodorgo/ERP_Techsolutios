@@ -228,6 +228,7 @@ export type YardTransferView = {
   readonly fromYardName: string;
   readonly toYardId: string;
   readonly toYardName: string;
+  readonly toSpotId: string;
   readonly toSpotCode: string;
   readonly authorizedByName: string | null;
   readonly startedAt: string;
@@ -259,6 +260,10 @@ export type JudicialExitInput = {
 
 // Detalhe completo (GET /impound-processes/:id — impound.dto.ts toImpoundProcessDto).
 export type ProcessDetail = ProcessListItem & {
+  // B-LEG-M09-06 — prestador, guincheiro e credencial da autoridade da remoção; só no detalhe.
+  readonly supplierId?: string | null;
+  readonly towDriverId?: string | null;
+  readonly authorityCredentialId?: string | null;
   /** Documentos desta passagem para quem registra a saída; ausente = sem acesso (nunca "nenhum documento"). */
   readonly exitDocuments?: readonly CustodyDocumentOption[];
   /** Ato de saída gravado, só para quem já o vê. */
@@ -521,6 +526,9 @@ export type ProcessesFilters = {
   readonly branchId?: string;
   // B-LEG-M09-06 — UOP da entrada (vai ao servidor como uop_id).
   readonly uopId?: string;
+  // B-LEG-M09-06 — quem fez a remoção (supplier_id e tow_driver_id).
+  readonly supplierId?: string;
+  readonly towDriverId?: string;
   readonly vehicleTypeId?: string;
   readonly financialInstitutionId?: string;
   readonly financed?: boolean;
@@ -635,6 +643,9 @@ export type ProcessCreatePayload = {
   // B-LEG-M12-12b — setor/filial e UOP da entrada; lacre, motor e dados da remoção.
   readonly branchId?: string;
   readonly uopId?: string;
+  readonly supplierId?: string;
+  readonly towDriverId?: string;
+  readonly authorityCredentialId?: string;
   readonly sealNumber?: string;
   readonly engineNumber?: string;
   readonly removalCalledTime?: string;
@@ -739,6 +750,9 @@ export type ProcessUpdatePayload = {
   readonly incidentReportNumber?: string | null;
   readonly legalBasis?: string | null;
   readonly financialInstitutionId?: string | null;
+  readonly supplierId?: string | null;
+  readonly towDriverId?: string | null;
+  readonly authorityCredentialId?: string | null;
 };
 
 export type ProcessCreateField =
@@ -756,6 +770,9 @@ export type ProcessCreateField =
   | "yardId"
   | "branchId"
   | "uopId"
+  | "supplierId"
+  | "towDriverId"
+  | "authorityCredentialId"
   | "removalCalledTime"
   | "removalArrivalTime"
   | "removalDistanceKm"
@@ -826,7 +843,7 @@ export type ChecklistRunSummaryItem = {
   readonly currentRunId: string | null;         // fim da cadeia (a que vale hoje); null na própria vigente
   readonly historical?: boolean;                // veio do sistema antigo: só consulta, o servidor recusa reabrir
   // d15colsrv (F4) — vistoria de coleta/entrega preenchida pela web: motivo e data, por versão. null = feita no local.
-  readonly collectionJustification?: { readonly reason: string; readonly justifiedBy: string | null; readonly justifiedAt: string } | null;
+  readonly collectionJustification?: { readonly reason: string; readonly justifiedByName: string | null; readonly justifiedAt: string } | null;
 };
 
 // Ω-VID PR-09 — item do Histórico de Custódias: uma passagem do MESMO veículo (identidade) pelo pátio. §allowlist:
@@ -928,6 +945,7 @@ export type VehicleLookupRestriction = { readonly code: string };
 export type VehicleLookupItem = {
   readonly id: string;
   readonly occurredAt: string;
+  readonly source: string | null;
   readonly status: VehicleLookupStatus;
   readonly failureReason: string | null;
   readonly vehicleApplication: VehicleLookupApplication | null;

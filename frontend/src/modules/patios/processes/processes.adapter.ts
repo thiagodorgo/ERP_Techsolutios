@@ -499,6 +499,9 @@ const SERVER_FIELD_MESSAGES: Readonly<Record<ProcessCreateField, string>> = {
   yardId: "Falta o pátio.",
   branchId: "O setor escolhido não vale para este lançamento.",
   uopId: "A UOP escolhida não vale para este pátio.",
+  supplierId: "O prestador escolhido não foi aceito.",
+  towDriverId: "O guincheiro escolhido não foi aceito.",
+  authorityCredentialId: "A credencial da autoridade escolhida não foi aceita.",
   removalCalledTime: "A hora do chamado está em formato inválido.",
   removalArrivalTime: "A hora da chegada está em formato inválido.",
   removalDistanceKm: "O km percorrido está inválido.",
@@ -507,8 +510,20 @@ const SERVER_FIELD_MESSAGES: Readonly<Record<ProcessCreateField, string>> = {
   chargeItems: "Confirme o item de remoção sugerido pelo perfil.",
 };
 
+// B-LEG-M09-06 — recusas do prestador, do guincheiro e da credencial (abertura e correção do processo).
+export const REMOVAL_PARTY_MESSAGES: Readonly<Record<string, string>> = {
+  supplier_not_found: "O prestador escolhido não foi encontrado. Escolha outro.",
+  tow_driver_not_found: "O guincheiro escolhido não foi encontrado. Escolha outro.",
+  authority_credential_not_found: "A credencial da autoridade não foi encontrada. Escolha outra.",
+  supplier_inactive: "O prestador está inativo. Escolha um prestador ativo.",
+  tow_driver_inactive: "O guincheiro está inativo. Escolha um guincheiro ativo.",
+  tow_driver_supplier_mismatch: "O guincheiro não é deste prestador. Escolha um guincheiro do prestador.",
+  authority_credential_inactive: "A credencial da autoridade não está ativa. Escolha uma credencial ativa.",
+};
+
 // B-LEG-M12-12C — recusas do servidor com mensagem própria (o motivo vence a mensagem genérica do campo).
 const SERVER_REASON_MESSAGES: Readonly<Record<string, string>> = {
+  ...REMOVAL_PARTY_MESSAGES,
   entry_date_in_future: "A data de entrada não pode ser no futuro.",
   invalid_date: "A data de entrada está em formato inválido.",
   late_entry_grant_required:
@@ -583,6 +598,9 @@ const STEP_BY_FIELD: Readonly<Record<ProcessCreateField, 0 | 1 | 2>> = {
   yardId: 1,
   branchId: 1,
   uopId: 1,
+  supplierId: 1,
+  towDriverId: 1,
+  authorityCredentialId: 1,
   removalCalledTime: 1,
   removalArrivalTime: 1,
   removalDistanceKm: 1,
@@ -924,8 +942,9 @@ function adaptExitView(item: Record<string, unknown>, processId: string): Pick<P
 
 function adaptYardTransferView(input: unknown): YardTransferView | null {
   const item = readRecord(input);
-  const [id, processId, fromYardId, toYardId, startedAt] = ["id", "processId", "fromYardId", "toYardId", "startedAt"].map((key) => readString(item, [key]));
-  if (!item || !id || !processId || !fromYardId || !toYardId || !startedAt) return null;
+  const [id, processId, fromYardId, toYardId, toSpotId, toSpotCode, startedAt] =
+    ["id", "processId", "fromYardId", "toYardId", "toSpotId", "toSpotCode", "startedAt"].map((key) => readString(item, [key]));
+  if (!item || !id || !processId || !fromYardId || !toYardId || !toSpotId || !toSpotCode || !startedAt) return null;
   return {
     id,
     processId,
@@ -936,7 +955,8 @@ function adaptYardTransferView(input: unknown): YardTransferView | null {
     fromYardName: readString(item, ["fromYardName"]) ?? "Não informado",
     toYardId,
     toYardName: readString(item, ["toYardName"]) ?? "Não informado",
-    toSpotCode: readString(item, ["toSpotCode"]) ?? "Não informada",
+    toSpotId,
+    toSpotCode,
     authorizedByName: readString(item, ["authorizedByName"]) ?? null,
     startedAt,
   };
@@ -1004,6 +1024,9 @@ function adaptDetail(input: unknown): ProcessDetail | null {
     updatedAt: readString(item, ["updatedAt", "updated_at"]) ?? base.createdAt,
     engineNumber: readString(item, ["engineNumber", "engine_number"]) ?? null,
     driverName: readString(item, ["driverName", "driver_name"]) ?? null,
+    supplierId: readString(item, ["supplierId", "supplier_id"]) ?? null,
+    towDriverId: readString(item, ["towDriverId", "tow_driver_id"]) ?? null,
+    authorityCredentialId: readString(item, ["authorityCredentialId", "authority_credential_id"]) ?? null,
     removalCalledTime: readString(item, ["removalCalledTime", "removal_called_time"]) ?? null,
     removalArrivalTime: readString(item, ["removalArrivalTime", "removal_arrival_time"]) ?? null,
     removalDistanceKm: readString(item, ["removalDistanceKm", "removal_distance_km"]) ?? null,
@@ -1419,7 +1442,7 @@ function adaptCollectionJustification(value: unknown): ChecklistRunSummaryItem["
   const reason = record ? readString(record, ["reason"]) : undefined;
   const justifiedAt = record ? readString(record, ["justifiedAt"]) : undefined;
   if (!record || !reason || !justifiedAt) return null;
-  return { reason, justifiedBy: readString(record, ["justifiedBy"]) ?? null, justifiedAt };
+  return { reason, justifiedByName: readString(record, ["justifiedByName"]) ?? null, justifiedAt };
 }
 
 export function adaptYardChecklistComparison(response: unknown): YardChecklistComparison {
@@ -1656,6 +1679,7 @@ function adaptVehicleLookupItem(input: unknown): VehicleLookupItem | null {
     ...(unitCost !== undefined && currency !== undefined ? { unitCost, currency } : {}),
     id,
     occurredAt,
+    source: readString(record, ["source"]) ?? null,
     status,
     failureReason: status === "FAILED" ? (readString(record, ["failureReason"]) ?? null) : null,
     vehicleApplication: found && application && VEHICLE_LOOKUP_APPLICATIONS.includes(application) ? application : null,
@@ -1671,6 +1695,21 @@ export function adaptVehicleLookupPage(response: unknown): { readonly items: Veh
   const data = readRecord(readRecord(response)?.data);
   const items = (readArray(data?.items) ?? []).map(adaptVehicleLookupItem).filter((item): item is VehicleLookupItem => Boolean(item));
   return { items, nextCursor: readString(data, ["nextCursor"]) ?? null };
+}
+
+export function adaptLatestVehicleLookupSummary(response: unknown) {
+  const items = readArray(readRecord(readRecord(response)?.data)?.items);
+  if (!items) throw new Error("Histórico de consulta inválido.");
+  if (!items.length) return null;
+
+  const item = readRecord(items[0]);
+  const occurredAt = readString(item, ["occurredAt"]);
+  if (!occurredAt) throw new Error("Data da consulta inválida.");
+  return {
+    source: readString(item, ["source"]) ?? null,
+    occurredAt,
+    observedAt: readString(item, ["observedAt"]) ?? null,
+  };
 }
 
 /** Resposta do POST (201): o mesmo item do histórico, sem quem consultou (a tela relê o histórico logo depois). */

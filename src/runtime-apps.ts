@@ -1,10 +1,12 @@
 import type { Express } from "express";
 
-import { createApp } from "./app.js";
+import { createApp, type CreateAppOptions } from "./app.js";
 import { env } from "./config/env.js";
 import { createPortalApp } from "./portal-app.js";
+import { UUID_PATTERN } from "./modules/auth/services/session-liveness.service.js";
 import type { ICoreSaasService } from "./modules/core-saas/services/core-saas-service.interface.js";
 import type { LegacyImportRunDependencies } from "./modules/legacy-import/legacy-import-run.runtime.js";
+import type { ReadApprovedCutoverLoad } from "./modules/legacy-import/cutover-admission-prisma.js";
 import { createAuthorityMobileRouter } from "./modules/authority/index.js";
 import {
   AuthorityMobileAuthService,
@@ -36,6 +38,7 @@ const AUTHORITY_LOCK_THRESHOLD = 5;
 const AUTHORITY_LOCK_DURATION_MS = 15 * 60 * 1000;
 
 export type ComposeRuntimeAppsDeps = {
+  readonly resolveFiscalDocumentService?: CreateAppOptions["resolveFiscalDocumentService"];
   readonly sessionSecret?: string;
   readonly tenantId?: string;
   readonly logSecret?: string;
@@ -53,7 +56,9 @@ export type ComposeRuntimeAppsDeps = {
   readonly now?: () => number;
   readonly resolveRemovalService?: () => Promise<AuthorityRemovalService>;
   readonly resolveMyRequestsService?: () => Promise<AuthorityMyRequestsService>;
-  readonly legacyImportRun?: Omit<LegacyImportRunDependencies, "resolveTarget">;
+  readonly legacyImportRun?: Omit<LegacyImportRunDependencies, "resolveTarget"> & {
+    readonly readCutoverApproval?: ReadApprovedCutoverLoad;
+  };
 };
 
 async function buildAccessLog(deps: ComposeRuntimeAppsDeps): Promise<PortalAccessLogRepository> {
@@ -125,19 +130,38 @@ export function composeRuntimeApps(
   deps: ComposeRuntimeAppsDeps = {},
 ): { app: Express; portalApp: Express } {
   const getAuthorityMobileAuthService = composeMobileAuthServiceGetter(deps);
-  const legacyImportRun = env.CORE_SAAS_PERSISTENCE === "prisma" && deps.legacyImportRun && {
-    ...deps.legacyImportRun,
+  const { readCutoverApproval, ...legacyImportRunOptions } = deps.legacyImportRun ?? {};
+  const legacyImportRun: LegacyImportRunDependencies | undefined = env.CORE_SAAS_PERSISTENCE === "prisma" ? {
+    async resolvePlatformDestination(session) {
+      return session.sessionId && UUID_PATTERN.test(session.tenantId) ? session.tenantId : undefined;
+    },
+    ...legacyImportRunOptions,
     async resolveTarget() {
-      const [{ prisma }, { createPrismaLegacyImportRunTarget }] = await Promise.all([
+      const [{ prisma }, { createPrismaLegacyImportRunTarget }, { readApprovedCutoverLoad }] = await Promise.all([
         import("./database/prisma.js"),
         import("./modules/legacy-import/legacy-import-run-prisma.js"),
+        import("./modules/legacy-import/cutover-admission-prisma.js"),
       ]);
-      return createPrismaLegacyImportRunTarget(prisma);
+      return createPrismaLegacyImportRunTarget(prisma, readCutoverApproval ?? readApprovedCutoverLoad);
     },
-  };
+  } : undefined;
+  // B-LEG-M14-11 · volta antes da abertura — serviço real composto só com persistência Prisma
+  // (fail-closed: sem Prisma o resolver fica ausente e a rota responde 503). A alçada de plataforma
+  // já é guardada pela rota (`platform:legacy-import:run` / `legacy_import:read`).
+  const resolveLegacyRollbackService = env.CORE_SAAS_PERSISTENCE === "prisma"
+    ? async () => {
+      const [{ prisma }, { createPrismaLegacyRollbackService }] = await Promise.all([
+        import("./database/prisma.js"),
+        import("./modules/legacy-import/rollback-prisma.repository.js"),
+      ]);
+      return createPrismaLegacyRollbackService(prisma);
+    }
+    : undefined;
   const app = createApp(coreSaasRuntime, {
     getAuthorityMobileAuthService,
-    legacyImportRun: legacyImportRun || undefined,
+    resolveFiscalDocumentService: deps.resolveFiscalDocumentService,
+    legacyImportRun,
+    resolveLegacyRollbackService,
   });
   const portalApp = createPortalApp({
     authorityMobileRouter: createAuthorityMobileRouter(

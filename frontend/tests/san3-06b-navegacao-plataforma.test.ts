@@ -52,7 +52,7 @@ test("T39 modo demonstração é vazio e só config/env.ts lê o interruptor", a
   }
 });
 
-test("T40 módulos não vaza código interno e inventário registra os 98 endpoints", () => {
+test("T40 módulos não vaza código interno e inventário registra os 101 endpoints", () => {
   const source = readFileSync(path.join(FRONTEND, "src/modules/platform/pages/PlatformTenantModulesPage.tsx"), "utf8");
   assert.match(source, /Módulos não encontrados/);
   assert.match(source, /Plano: \{planName\}/);
@@ -67,7 +67,17 @@ test("T40 módulos não vaza código interno e inventário registra os 98 endpoi
   // 86 → 92, acesso à frota da organização (GET, PUT, DELETE) e serviços adicionais da cobrança (GET, POST, PATCH).
   // B-LEG-M05-01, EF2-06 e EF2-07: 92 → 97 com as cinco rotas de configuração comercial.
   // 97 → 98, a margem por veículo da plataforma (GET `/api/v1/platform/vehicle-margins`, `platform:billing:read`).
-  assert.match(output, /^# endpoints sob \/api\/v1\/platform = 98$/m);
+  // 98 → 101, os confirmadores de troca de provedor da organização (GET, POST e POST de revogação).
+  assert.match(output, /^# endpoints sob \/api\/v1\/platform = 101$/m);
+  const confirmers = output.split(/\r?\n/).filter((line) => line.includes("/provider-change-confirmers")).map((line) => {
+    const [endpoint, permission] = line.split("|");
+    return `${endpoint!.trim().replace(/\s+/g, " ")} | ${permission!.trim()}`;
+  });
+  assert.deepEqual(confirmers, [
+    "GET /api/v1/platform/tenants/:tenantId/provider-change-confirmers | platform:tenants:read",
+    "POST /api/v1/platform/tenants/:tenantId/provider-change-confirmers | platform:users:create_admin",
+    "POST /api/v1/platform/tenants/:tenantId/provider-change-confirmers/:confirmerId/revoke | platform:users:create_admin",
+  ]);
   const rate = "/api/v1/platform/tenants/:tenantId/payout-share-rate";
   const rateRoutes = output.split(/\r?\n/).filter((line) => line.includes(rate)).map((line) => {
     const [endpoint, permission] = line.split("|");

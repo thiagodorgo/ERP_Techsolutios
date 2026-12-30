@@ -1,4 +1,7 @@
+import { useState } from "react";
 import { AlertTriangle, ClipboardList, MapPin, Send, UserRound } from "lucide-react";
+import { useCompactOperationalTable } from "../../../hooks/useCompactOperationalTable";
+import { DenseTable, type DenseColumn } from "../../../components/dense-list";
 import type { CSSProperties, ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 
@@ -185,7 +188,7 @@ export function DispatchConsoleView({ tenantName, summary, workOrders, locations
 
   return (
     <div style={{ color: "var(--text-strong)" }}>
-      <PageHeader kicker="OPERAÇÃO" title="Console Dispatcher" subtitle={subtitle} actions={actions} />
+      <PageHeader kicker="OPERAÇÃO" title="Central de despacho" subtitle={subtitle} actions={actions} />
 
       <ConsoleKpis summary={summary} locations={locations} onRetry={onRetry} />
 
@@ -216,13 +219,11 @@ export function DispatchConsoleView({ tenantName, summary, workOrders, locations
         </section>
       ) : null}
 
-      {incoming}
-
       <div style={{ display: "flex", flexWrap: "wrap", gap: 14, alignItems: "flex-start" }}>
-        <section aria-label="Fila de despacho" data-block="queue" data-state={blockState(workOrders)} style={{ ...card, flex: "999 1 600px" }}>
+        <section aria-label="Fila de despacho" data-block="queue" data-state={blockState(workOrders)} style={{ ...card, flex: "999 1 645px", minWidth: 0 }}>
           <div style={cardHead}>
             <div>
-              <h2 style={cardTitle}>Fila de Despacho</h2>
+              <h2 style={cardTitle}>Fila de despacho</h2>
               <div style={cardSubtitle}>priorize por prioridade e prazo{updatedSuffix(workOrders)}</div>
             </div>
           </div>
@@ -267,6 +268,7 @@ export function DispatchConsoleView({ tenantName, summary, workOrders, locations
           </div>
         </section>
       </div>
+      {incoming ? <div className="dispatch-incoming">{incoming}</div> : null}
     </div>
   );
 }
@@ -345,7 +347,7 @@ function ConsoleKpis({
           </button>
         </div>
       ) : null}
-      <div className="pat-kpi-row pat-kpi-row--4 pat-kpi-row--patios" aria-live="polite">
+      <div className="pat-kpi-row pat-kpi-row--4" aria-live="polite">
         {kpiCard(summary, {
           key: "kpi-queued",
           icon: ClipboardList,
@@ -481,6 +483,8 @@ function QueueBody({
   readonly onDispatch: (id: string) => void;
   readonly onAll: () => void;
 }) {
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const compactTable = useCompactOperationalTable();
   if (block.status === "loading") return <SkeletonRows count={4} />;
   if (block.status === "error" || block.status === "forbidden") {
     return (
@@ -508,77 +512,41 @@ function QueueBody({
   const total = block.data?.total ?? rows.length;
   const loaded = block.data?.items.length ?? rows.length;
   const visible = rows.slice(0, QUEUE_VISIBLE);
+  const columns: readonly DenseColumn<ConsoleQueueRow>[] = [
+    { key: "code", header: "OS", width: "100px", render: (row) => row.code },
+    { key: "service", header: "Serviço", render: (row) => row.service },
+    { key: "priority", header: "Prioridade", width: "100px", render: (row) => <span style={{ color: PRIORITY_TONE[row.priority].fg }}>{WORK_ORDER_PRIORITY_LABEL[row.priority]}</span> },
+    { key: "sla", header: "Prazo", width: "142px", render: (row) => <span title={row.slaLabel} style={{ color: SLA_COLOR[row.slaTone] }}>{row.slaLabel.replace(/^Agendado para /, "")}</span> },
+    { key: "status", header: "Situação", width: "130px", render: (row) => <StatusPill label={WORK_ORDER_STATUS_LABEL[row.status]} {...STATUS_TONE[row.status]} sm /> },
+  ];
   return (
     <>
-      <div style={{ display: "flex", alignItems: "center", padding: "8px 18px", background: "var(--surface-panel-muted)", borderBottom: "1px solid var(--border-subtle)", gap: 10 }} aria-hidden="true">
-        <span style={{ ...colLabel, flex: 1.3 }}>OS · CLIENTE</span>
-        <span style={{ ...colLabel, flex: 1.3 }}>SERVIÇO</span>
-        <span style={{ ...colLabel, flex: 0.7 }}>PRIOR.</span>
-        <span style={{ ...colLabel, flex: 1 }}>PRAZO</span>
-        <span style={{ ...colLabel, flex: 1 }}>TÉCNICO</span>
-        <span style={{ ...colLabel, flex: 0.9, textAlign: "right" }}>SITUAÇÃO</span>
-        <span style={{ ...colLabel, flex: 0.8, textAlign: "right" }}>AÇÃO</span>
-      </div>
-      {visible.map((row) => {
-        const pr = PRIORITY_TONE[row.priority];
-        const st = STATUS_TONE[row.status];
-        return (
-          <div
-            key={row.id}
-            data-row="queue"
-            onClick={() => onOpen(row.id)}
-            style={{ display: "flex", alignItems: "center", padding: "11px 18px", borderBottom: "1px solid var(--border-subtle)", gap: 10, cursor: "pointer" }}
-          >
-            <div style={{ flex: 1.3, minWidth: 0 }}>
-              <button
-                type="button"
-                className="pat-link pat-mono"
-                style={{ fontSize: 12.5 }}
-                aria-label={`Abrir OS ${row.code}`}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onOpen(row.id);
-                }}
-              >
-                {row.code}
-              </button>
-              <div style={{ fontSize: 11.5, color: "var(--text-secondary)", ...ellipsis }}>{row.customerName ?? "Sem cliente vinculado"}</div>
-            </div>
-            <span style={{ flex: 1.3, minWidth: 0, fontSize: 12.5, color: "var(--text-secondary)", ...ellipsis }}>{row.service}</span>
-            <span style={{ flex: 0.7, display: "flex", alignItems: "center", gap: 5, fontSize: 12, fontWeight: 700, color: pr.fg }}>
-              <span style={{ width: 6, height: 6, borderRadius: "50%", background: pr.dot, flexShrink: 0 }} aria-hidden="true" />
-              {WORK_ORDER_PRIORITY_LABEL[row.priority]}
-            </span>
-            <span style={{ flex: 1, fontSize: 12, fontWeight: 700, color: SLA_COLOR[row.slaTone], fontVariantNumeric: "tabular-nums" }}>{row.slaLabel}</span>
-            <span style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: row.assigned ? "var(--text-primary)" : "var(--text-secondary)", ...ellipsis }}>
-              {row.technicianName ?? (row.assigned ? "Atribuído" : "Sem técnico")}
-            </span>
-            <div style={{ flex: 0.9, display: "flex", justifyContent: "flex-end" }}>
-              <StatusPill label={WORK_ORDER_STATUS_LABEL[row.status]} bg={st.bg} fg={st.fg} />
-            </div>
-            <div style={{ flex: 0.8, display: "flex", justifyContent: "flex-end" }}>
+      <DenseTable
+        rows={visible}
+        keyForRow={(row) => row.id}
+        columns={compactTable ? columns.filter((column) => column.key !== "priority") : columns}
+        sort={null}
+        onSort={() => undefined}
+        onRowClick={(row) => setExpanded((current) => current === row.id ? null : row.id)}
+        expandedKey={expanded}
+        renderDetail={(row) => (
+          <div className="pat-ab-detail-content">
+            <dl className="pat-operational-detail-grid">
+              <div><dt>Cliente</dt><dd>{row.customerName ?? "Sem cliente vinculado"}</dd></div>
+              <div><dt>Serviço</dt><dd>{row.service}</dd></div>
+              <div><dt>Técnico</dt><dd>{row.technicianName ?? (row.assigned ? "Atribuído" : "Sem técnico")}</dd></div>
+              <div><dt>Prioridade</dt><dd>{WORK_ORDER_PRIORITY_LABEL[row.priority]}</dd></div>
+              <div><dt>Prazo</dt><dd>{row.slaLabel}</dd></div>
+            </dl>
+            <div className="pat-ab-detail-actions">
+              <button type="button" className="pat-btn" onClick={() => onOpen(row.id)}>Abrir OS</button>
               {!row.assigned && canDispatch ? (
-                <button
-                  type="button"
-                  className="pat-btn pat-btn--primary"
-                  style={smallBtn}
-                  aria-label={`Despachar a OS ${row.code}`}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onDispatch(row.id);
-                  }}
-                >
-                  Despachar
-                </button>
-              ) : (
-                <span style={{ fontSize: 12, color: "var(--border-strong)" }} aria-hidden="true">
-                  —
-                </span>
-              )}
+                <button type="button" className="pat-btn pat-btn--primary" onClick={() => onDispatch(row.id)}>Despachar</button>
+              ) : null}
             </div>
           </div>
-        );
-      })}
+        )}
+      />
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "10px 18px", fontSize: 11.5, color: "var(--text-secondary)", flexWrap: "wrap" }}>
         <span>
           {`Mostrando ${visible.length} de ${rows.length} OS em aberto`}

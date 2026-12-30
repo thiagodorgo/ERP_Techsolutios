@@ -1,3 +1,4 @@
+import { useCompactOperationalTable } from "../../../hooks/useCompactOperationalTable";
 import { Truck } from "lucide-react";
 import React from "react";
 import { useCallback, useMemo, useState } from "react";
@@ -15,7 +16,7 @@ import { useTenantContext } from "../../../providers/TenantProvider";
 import { formatDate, ProcessReportPrintPortal } from "../components/ProcessReportPrint";
 import { canExportProcessReport } from "../process-reports.service";
 import type { AuthorityComparison, ProcessReportRow, ProcessReportStatus, RemovalScope, RemovalsReport, ReportActionState, ReportPeriod, ReportScopeChoice, RemovalScopeLists } from "../process-reports.types";
-import { AUTHORITY_CHART_LIMIT, useRemovals, useRemovalsByAuthority, useReportFileActions, useRemovalScopes } from "../useProcessReport";
+import { AUTHORITY_CHART_LIMIT, reportActionStatus, useRemovals, useRemovalsByAuthority, useReportFileActions, useRemovalScopes } from "../useProcessReport";
 import { ActionAlerts, ActiveFilterChips, DATE_TYPE_LABELS, ExportButton, FiltersButton, initialPeriod, PeriodSelect, periodLabel, PrintButton, ProcessReportStyles, ReportFilterCard } from "./ProcessMovementsPage";
 
 const EMPTY: RemovalsReport = { items: [], pagination: { limit: 50, offset: 0, total: 0 }, totalVehicles: 0 };
@@ -55,13 +56,13 @@ function Removals() {
   return (
     <>
       <RemovalsContent
-        status={model.status} data={data} stale={model.stale} permissions={permissions} expandedId={expandedId}
+        status={model.status} data={data} stale={model.stale} reading={model.reading} permissions={permissions} expandedId={expandedId}
         period={period} filtersOpen={filtersOpen} onToggleFilters={() => setFiltersOpen((open) => !open)} onPeriod={(next) => reset(() => setPeriod(next))} onClearAll={() => reset(() => { setPeriod(initialPeriod(DEFAULT_DATE_TYPE)); setScope(NO_SCOPE); })}
         scopes={choices.scopes} scopesFailed={choices.failed} scopesLoading={choices.loading} onRetryScopes={() => void choices.refresh()} scope={scope} onScope={(next) => reset(() => setScope(next))} byAuthority={byAuthority} accessNarrowed={(choices.scopes?.organizationWide ?? wholeCompany) === false}
         onExpand={(id) => setExpandedId((current) => current === id ? null : id)} onRetry={() => void model.refresh()} onPage={setOffset}
-        exportState={actions.exportState} onExport={(format) => void actions.runExport(format)} printState={actions.printState} onPrint={() => void actions.runPrint()}
+        exportState={actions.exportState} onExport={(format) => void actions.runExport(format)} printState={actions.printState} onPrint={() => void actions.runPrint([periodLabel(period), ...scopeLabels(scope, choices.scopes, authorityNames).map((item) => item.label)].join(" · "))}
       />
-      {actions.printReport ? <ProcessReportPrintPortal kind="removals" title="Remoções e guarda" rows={actions.printReport.rows} totalVehicles={actions.printReport.totalVehicles} periodLabel={[periodLabel(period), ...scopeLabels(scope, choices.scopes, authorityNames).map((item) => item.label)].join(" · ")} onDone={onPrintDone} /> : null}
+      {actions.printReport ? <ProcessReportPrintPortal kind="removals" title="Remoções e guarda" rows={actions.printReport.rows} totalVehicles={actions.printReport.totalVehicles} periodLabel={actions.printReport.label} onDone={onPrintDone} /> : null}
     </>
   );
 }
@@ -78,12 +79,17 @@ export function RemovalsContent(props: {
   readonly period: ReportPeriod; readonly filtersOpen?: boolean; readonly onToggleFilters?: () => void; readonly onPeriod?: (period: ReportPeriod) => void; readonly onClearAll?: () => void;
   readonly onExpand: (id: string) => void; readonly onRetry: () => void; readonly onPage: (offset: number) => void;
   readonly exportState?: ReportActionState; readonly onExport: (format: "csv" | "xlsx") => void; readonly printState?: ReportActionState; readonly onPrint: () => void;
+  /** A lista na tela ainda é a do recorte anterior: Exportar e Imprimir esperam a leitura nova. */
+  readonly reading?: boolean;
 }) {
   const all = removalColumns();
+  const compactTable = useCompactOperationalTable();
   const [visible, setVisible] = useState(all.map((column) => column.key));
-  const columns = all.filter((column) => visible.includes(column.key));
+  const columns = all.filter((column) => visible.includes(column.key) && (!compactTable || ["plate", "model", "yard", "entry", "exit"].includes(column.key)));
   const disabled = props.status === "error" || props.status === "forbidden";
+  const actionStatus = reportActionStatus(props.status, props);
   const showList = props.status === "ready" || (!disabled && props.stale && props.data.items.length > 0);
+  const canOpenDossier = props.permissions.includes("impound:read");
   const scope = props.scope ?? NO_SCOPE;
   const chips = [...scopeLabels(scope, props.scopes, props.scopes?.authorities.length ? props.scopes.authorities : props.byAuthority?.items).map((item) => ({ ...item, clear: () => props.onScope?.({ ...scope, [item.key]: null }) })), ...(props.period.dateType !== DEFAULT_DATE_TYPE ? [{ key: "date", label: DATE_TYPE_LABELS[props.period.dateType] ?? props.period.dateType, clear: () => props.onPeriod?.({ ...props.period, dateType: DEFAULT_DATE_TYPE }) }] : [])];
   // As maiores primeiro; a delegacia escolhida fica sempre à vista, para se poder tirar o filtro na própria barra.
@@ -94,33 +100,33 @@ export function RemovalsContent(props: {
       <PeriodSelect period={props.period} onPeriod={props.onPeriod} onCustom={props.onToggleFilters} />
       <FiltersButton open={Boolean(props.filtersOpen)} onToggle={props.onToggleFilters} />
       <ColumnSelector options={all.map((column) => ({ key: column.key, label: column.header, locked: column.key === "plate" }))} visible={visible} onToggle={(key) => setVisible((current) => current.includes(key) ? current.filter((item) => item !== key) : [...current, key])} />
-      {canExportProcessReport(props.permissions) && props.permissions.includes("reports:read") ? <ExportButton total={props.data.totalVehicles} status={props.status} state={props.exportState ?? IDLE} onExport={props.onExport} /> : null}
-      <PrintButton total={props.data.totalVehicles} status={props.status} state={props.printState ?? IDLE} onPrint={props.onPrint} />
+      {canExportProcessReport(props.permissions) && props.permissions.includes("reports:read") ? <ExportButton total={props.data.totalVehicles} status={actionStatus} state={props.exportState ?? IDLE} onExport={props.onExport} /> : null}
+      <PrintButton total={props.data.totalVehicles} status={actionStatus} state={props.printState ?? IDLE} onPrint={props.onPrint} />
     </div>
   );
   return (
     <section className="page-stack process-reports-page" data-screen="removals">
       <ProcessReportStyles />
       <PageHeader kicker="RELATÓRIOS" title="Remoções e guarda" subtitle="Veículos removidos e guardados no período." actions={actions} />
+      <ActionAlerts exportState={props.exportState} printState={props.printState} />
+      {props.stale && !disabled ? <StaleDataBanner lastUpdatedAt={null} onRetry={props.onRetry} /> : null}
+      <div className="removals-summary"><KpiStatCard icon={Truck} iconColor="var(--color-status-info)" iconBg="var(--surface-subtle)" value={disabled ? "—" : props.status === "loading" ? "…" : props.data.totalVehicles} label="Total de veículos" onClick={disabled ? undefined : () => props.onClearAll?.()} ariaLabel="Total de veículos: mostrar todos" /></div>
+      {props.accessNarrowed && !disabled ? <Alert title="Números do seu acesso">Os números contam só os pátios liberados para você, e não a organização inteira.</Alert> : null}
       {props.filtersOpen ? <ReportFilterCard id="rel-filtros-remocoes" period={props.period} dateTypes={["entry", "exit", "auto", "payment"]} onPeriod={props.onPeriod} onClearAll={props.onClearAll} canClear={chips.length > 0 || props.period.preset !== "30d"} lead={<>
         {props.scopes ? <ScopeFields scopes={props.scopes} scope={scope} onScope={props.onScope} /> : null}
         {props.scopesLoading ? <p role="status">Carregando as listas dos filtros…</p> : null}
         {props.scopesFailed ? <p role="status">As listas de setor, pátio e delegacia não carregaram, nem as de UOP, tipo de veículo e origem. <Button type="button" variant="ghost" onClick={props.onRetryScopes}>Tentar novamente</Button></p> : null}
       </>} /> : null}
-      <ActionAlerts exportState={props.exportState} printState={props.printState} />
-      {props.stale && !disabled ? <StaleDataBanner lastUpdatedAt={null} onRetry={props.onRetry} /> : null}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "var(--space-12)" }}><KpiStatCard icon={Truck} iconColor="var(--color-core-primary)" iconBg="var(--surface-subtle)" value={disabled ? "—" : props.status === "loading" ? "…" : props.data.totalVehicles} label="Total de veículos" onClick={disabled ? undefined : () => props.onClearAll?.()} ariaLabel="Total de veículos: mostrar todos" /></div>
-      {props.accessNarrowed && !disabled ? <Alert title="Números do seu acesso">Os números contam só os pátios liberados para você, e não a organização inteira.</Alert> : null}
       <ActiveFilterChips chips={chips} />
       {!disabled && props.byAuthority ? <Card title="Remoções por delegacia" action={ranked.length > bars.length ? <span>{bars.length} maiores de {ranked.length} delegacias{props.scopes?.authorities.length ? "; as outras estão no Filtrar" : ""}</span> : undefined}>
-        <ProportionBars kind="filter" ariaLabel="Filtrar por delegacia" pressedKey={scope.profileId} onSelect={(id) => props.onScope?.({ ...scope, profileId: scope.profileId === id ? null : id })} items={bars.map((item) => ({ key: item.id, label: item.label, value: item.total, displayValue: item.total === null ? "—" : item.total.toLocaleString("pt-BR"), color: "var(--color-core-primary)" }))} />
+        <ProportionBars kind="filter" ariaLabel="Filtrar por delegacia" pressedKey={scope.profileId} onSelect={(id) => props.onScope?.({ ...scope, profileId: scope.profileId === id ? null : id })} items={bars.map((item) => ({ key: item.id, label: item.label, value: item.total, displayValue: item.total === null ? "—" : item.total.toLocaleString("pt-BR"), color: "var(--color-status-info)" }))} />
         {props.byAuthority.unassigned > 0 ? <p style={{ margin: "var(--space-8) 0 0", fontSize: "var(--text-sm)", color: "var(--text-secondary)" }}>Sem delegacia informada: {props.byAuthority.unassigned.toLocaleString("pt-BR")}</p> : null}
       </Card> : null}
       {props.status === "loading" ? <div className="pat-skel"><Skeleton lines={8} /></div> : null}
       {props.status === "forbidden" ? <StatePanel tone="forbidden" title="Acesso não permitido" detail="Seu perfil não pode consultar este relatório." /> : null}
       {props.status === "error" ? <StatePanel tone="error" title="Não foi possível carregar o relatório" detail="Tente novamente para consultar os dados do servidor." actions={<StatePanelAction label="Tentar novamente" onClick={props.onRetry} />} /> : null}
       {props.status === "empty" ? <StatePanel tone="empty" title="Nenhum veículo com estes filtros" detail="Ajuste o período ou os filtros para consultar outros veículos." /> : null}
-      {showList ? <Card title="Veículos removidos" action={<span>{props.data.pagination.total} registro(s)</span>}><div className="process-report-table"><DenseTable rows={props.data.items} keyForRow={(row) => row.id} columns={columns} sort={null} onSort={() => undefined} expandedKey={props.expandedId} onRowClick={(row) => props.onExpand(row.id)} cellTitle={(row, key) => String(valueFor(row, key) ?? "—")} renderDetail={(row) => <RemovalDetail row={row} />} /></div><Pager pagination={props.data.pagination} onPage={props.onPage} /></Card> : null}
+      {showList ? <Card title="Veículos removidos" action={<span>{props.data.pagination.total} registro(s)</span>}><div className="process-report-table"><DenseTable rows={props.data.items} keyForRow={(row) => row.id} columns={columns} sort={null} onSort={() => undefined} expandedKey={props.expandedId} onRowClick={(row) => props.onExpand(row.id)} cellTitle={(row, key) => String(valueFor(row, key) ?? "—")} renderDetail={(row) => <RemovalDetail row={row} canOpenDossier={canOpenDossier} />} /></div><Pager pagination={props.data.pagination} onPage={props.onPage} /></Card> : null}
     </section>
   );
 }
@@ -156,5 +162,5 @@ function removalColumns(): DenseColumn<ProcessReportRow>[] {
   return [["plate", "Placa"], ["brand", "Marca"], ["model", "Modelo"], ["drv", "DRV"], ["owner", "Proprietário"], ["driver", "Condutor/Responsável"], ["uop", "UOP"], ["yard", "Pátio"], ["entry", "Entrada"], ["exit", "Saída"]].map(([key, header]) => ({ key, header, width: widths[key], render: (row) => <span title={String(valueFor(row, key) ?? "—")}>{valueFor(row, key) ?? "—"}</span> }));
 }
 function valueFor(row: ProcessReportRow, key: string) { return key === "owner" ? row.ownerName : key === "driver" ? row.driverName : key === "uop" ? row.uopName : key === "yard" ? row.yardName : key === "entry" ? formatDate(row.enteredAt) : key === "exit" ? formatDate(row.exitedAt) : row[key as keyof ProcessReportRow] as string | number | null | undefined; }
-function RemovalDetail({ row }: { readonly row: ProcessReportRow }) { return <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "var(--space-12)" }}><span><strong>Condutor/Responsável</strong><br />{row.driverName ?? "—"}</span><span><strong>UOP</strong><br />{row.uopName ?? "—"}</span><span><strong>Pátio</strong><br />{row.yardName ?? "—"}</span><Link to={`/patios/processos/${encodeURIComponent(row.id)}`}>Abrir o dossiê do processo</Link></div>; }
+function RemovalDetail({ row, canOpenDossier }: { readonly row: ProcessReportRow; readonly canOpenDossier: boolean }) { return <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "var(--space-12)" }}><span><strong>Condutor/Responsável</strong><br />{row.driverName ?? "—"}</span><span><strong>UOP</strong><br />{row.uopName ?? "—"}</span><span><strong>Pátio</strong><br />{row.yardName ?? "—"}</span>{canOpenDossier ? <div className="process-report-detail-actions"><Link className="pat-btn" to={`/patios/processos/${encodeURIComponent(row.id)}`}>Abrir o dossiê do processo</Link></div> : null}</div>; }
 function Pager({ pagination, onPage }: { readonly pagination: RemovalsReport["pagination"]; readonly onPage: (offset: number) => void }) { const first = pagination.total ? pagination.offset + 1 : 0; const last = Math.min(pagination.offset + pagination.limit, pagination.total); return <TablePager pageSize={pagination.limit} onPageSize={() => undefined} rangeLabel={`${first}–${last} de ${pagination.total}`} canPrev={pagination.offset > 0} canNext={pagination.offset + pagination.limit < pagination.total} onPrev={() => onPage(Math.max(0, pagination.offset - pagination.limit))} onNext={() => onPage(pagination.offset + pagination.limit)} />; }

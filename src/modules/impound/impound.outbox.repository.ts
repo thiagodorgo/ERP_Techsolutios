@@ -45,6 +45,23 @@ export async function appendOutboxEventTx(client: PrismaExecutor, input: AppendO
   });
 }
 
+// Chamado após a confirmação do destino, dentro da unidade do despachante.
+// Um reenvio não substitui a prova original nem preenche linhas históricas.
+export async function confirmImpoundOutboxDeliveryTx(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  id: string,
+  confirmedAt: Date,
+): Promise<boolean> {
+  if (!Number.isFinite(confirmedAt.getTime())) throw new TypeError("invalid_delivery_confirmation_time");
+  const result = await tx.impoundOutboxEvent.updateMany({
+    where: { tenant_id: tenantId, id, status: { in: ["PENDING", "FAILED"] }, confirmed_at: null },
+    data: { status: "SENT", confirmed_at: confirmedAt, last_error: null },
+  });
+  return result.count === 1;
+}
+
+
 export async function listOutboxEventsTx(
   client: PrismaExecutor,
   tenantId: string,

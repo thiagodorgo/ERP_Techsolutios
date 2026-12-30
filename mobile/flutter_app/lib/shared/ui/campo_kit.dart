@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../theme/ps_cores.dart';
+import '../theme/ps_medidas.dart';
+import '../theme/ps_letra.dart';
+import 'mobile_kit.dart';
+import 'ps_componentes.dart';
 
 /// B-LEG-M10-07 — peças comuns das telas do app de campo (guincho e
 /// prestador) aprovadas pelo dono em 18/12, sobre os PNGs de
@@ -53,22 +57,18 @@ class CampoCores {
   final Color fundo;
 }
 
+PillTone _tomSelo(CampoTom tom) => switch (tom) {
+  CampoTom.neutro => PillTone.neutral,
+  CampoTom.sucesso => PillTone.done,
+  CampoTom.atencao => PillTone.warning,
+  CampoTom.erro => PillTone.danger,
+  CampoTom.informacao => PillTone.info,
+  CampoTom.pendente => PillTone.purple,
+};
+
 CampoCores campoTom(BuildContext context, CampoTom tom) {
-  final c = context.psCores;
-  switch (tom) {
-    case CampoTom.sucesso:
-      return CampoCores(c.superficie, c.informacao);
-    case CampoTom.atencao:
-      return CampoCores(c.texto, c.superficie2);
-    case CampoTom.erro:
-      return CampoCores(c.textoSobreEstado(c.erro), c.erroFundo);
-    case CampoTom.informacao:
-      return CampoCores(c.texto, c.superficie2);
-    case CampoTom.pendente:
-      return CampoCores(c.texto, c.superficie2);
-    case CampoTom.neutro:
-      return CampoCores(c.textoMudo, c.superficie2);
-  }
+  final (fundo, frente) = MobilePill.colorsFor(_tomSelo(tom), context.psCores);
+  return CampoCores(frente, fundo);
 }
 
 /// Selo de situação no cabeçalho (`pill`) ou chip dentro de um cartão.
@@ -89,7 +89,7 @@ CampoSelo? seloEnvio(CampoSituacao s) {
   return null;
 }
 
-const double campoAlvoMinimo = 44;
+const double campoAlvoMinimo = PsMedidas.toqueMinimo;
 
 class CampoChip extends StatelessWidget {
   const CampoChip(
@@ -104,35 +104,8 @@ class CampoChip extends StatelessWidget {
   final IconData? icone;
 
   @override
-  Widget build(BuildContext context) {
-    final cores = campoTom(context, tom);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: cores.fundo,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icone != null) ...[
-            Icon(icone, size: 14, color: cores.frente),
-            const SizedBox(width: 4),
-          ],
-          Flexible(
-            child: Text(
-              texto,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: cores.frente,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      MobilePill(label: texto, tone: _tomSelo(tom), icon: icone);
 }
 
 /// Cabeçalho das telas do fluxo: voltar, título, subtítulo e selo.
@@ -253,52 +226,54 @@ class CampoPassos extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.psCores;
     final t = Theme.of(context).textTheme;
+    final escala = MediaQuery.textScalerOf(context);
+    final grande = escala.scale(PsLetra.legenda) > PsLetra.rotulo;
+    final colunas = grande ? (nomes.length + 1) ~/ 2 : nomes.length;
+    final diametro = escala.scale(PsLetra.legenda) + 12;
     return Semantics(
       label: 'Etapas da OS',
       child: Container(
         color: c.superficie,
         padding: const EdgeInsets.fromLTRB(8, 10, 8, 10),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (var i = 0; i < nomes.length; i++)
-              Expanded(
-                child: Semantics(
-                  label:
-                      '${nomes[i]}, ${i < atual ? 'feita' : (i == atual ? 'atual' : 'a fazer')}',
-                  excludeSemantics: true,
-                  child: Column(
-                    children: [
-                      Container(
-                        width: 24,
-                        height: 24,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: i <= atual ? c.texto : c.superficie,
-                          border: Border.all(
-                            color: i <= atual ? c.texto : c.textoMudo,
-                            width: 1.5,
+        child: LayoutBuilder(
+          builder: (context, constraints) => Wrap(
+            runSpacing: 8,
+            children: [
+              for (var i = 0; i < nomes.length; i++)
+                SizedBox(
+                  width: constraints.maxWidth / colunas,
+                  child: Semantics(
+                    label:
+                        '${nomes[i]}, ${i < atual ? 'feita' : (i == atual ? 'atual' : 'a fazer')}',
+                    excludeSemantics: true,
+                    child: Column(
+                      children: [
+                        Container(
+                          width: diametro,
+                          height: diametro,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: i <= atual ? c.texto : c.superficie,
+                            border: Border.all(
+                              color: i <= atual ? c.texto : c.textoMudo,
+                              width: 1.5,
+                            ),
                           ),
-                        ),
-                        child: i < atual
-                            ? Icon(Icons.check, size: 14, color: c.superficie)
-                            : Text(
-                                '${i + 1}',
-                                style: t.labelSmall?.copyWith(
-                                  color: i == atual
-                                      ? c.superficie
-                                      : c.textoMudo,
-                                  fontWeight: FontWeight.w700,
+                          child: i < atual
+                              ? Icon(Icons.check, size: 14, color: c.superficie)
+                              : Text(
+                                  '${i + 1}',
+                                  style: t.labelSmall?.copyWith(
+                                    color: i == atual
+                                        ? c.superficie
+                                        : c.textoMudo,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
-                              ),
-                      ),
-                      const SizedBox(height: 4),
-                      // Uma palavra por linha, encolhendo se não couber:
-                      // nunca quebra a palavra no meio (360 dp, letra grande).
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
                           nomes[i].replaceAll(' ', '\n'),
                           textAlign: TextAlign.center,
                           style: t.labelSmall?.copyWith(
@@ -308,12 +283,12 @@ class CampoPassos extends StatelessWidget {
                                 : FontWeight.w400,
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -482,6 +457,7 @@ class CampoTopoSituacao extends StatelessWidget {
     this.minutos = 2,
     this.minutosDesatualizado = 42,
     this.onAtualizar,
+    this.mostrarHorario = true,
     super.key,
   });
 
@@ -491,6 +467,7 @@ class CampoTopoSituacao extends StatelessWidget {
   final int minutos;
   final int minutosDesatualizado;
   final VoidCallback? onAtualizar;
+  final bool mostrarHorario;
 
   @override
   Widget build(BuildContext context) {
@@ -505,7 +482,9 @@ class CampoTopoSituacao extends StatelessWidget {
         return CampoFaixa(
           tom: CampoTom.atencao,
           icone: Icons.warning_amber_outlined,
-          destaque: 'Atualizado há $minutosDesatualizado min.',
+          destaque: mostrarHorario
+              ? 'Atualizado há $minutosDesatualizado min.'
+              : null,
           texto: textoDesatualizado,
           acao: 'Atualizar',
           onAcao: onAtualizar,
@@ -513,7 +492,9 @@ class CampoTopoSituacao extends StatelessWidget {
       case CampoSituacao.atualizando:
         return const CampoLinhaAtualizacao(atualizando: true);
       default:
-        return CampoLinhaAtualizacao(minutos: minutos);
+        return mostrarHorario
+            ? CampoLinhaAtualizacao(minutos: minutos)
+            : const SizedBox.shrink();
     }
   }
 }
@@ -704,41 +685,12 @@ class CampoVazio extends StatelessWidget {
   final Widget? botao;
 
   @override
-  Widget build(BuildContext context) {
-    final c = context.psCores;
-    final t = Theme.of(context).textTheme;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 12),
-      child: Column(
-        children: [
-          Container(
-            width: 64,
-            height: 64,
-            decoration: BoxDecoration(
-              color: c.superficie2,
-              shape: BoxShape.circle,
-            ),
-            child: Icon(icone, size: 32, color: c.textoMudo),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            titulo,
-            textAlign: TextAlign.center,
-            style: t.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-          ),
-          if (descricao != null) ...[
-            const SizedBox(height: 6),
-            Text(
-              descricao!,
-              textAlign: TextAlign.center,
-              style: t.bodyMedium?.copyWith(color: c.textoMudo),
-            ),
-          ],
-          if (botao != null) ...[const SizedBox(height: 12), botao!],
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => PsEmptyState(
+    icon: icone,
+    title: titulo,
+    message: descricao,
+    action: botao,
+  );
 }
 
 class CampoEsqueleto extends StatelessWidget {
@@ -752,37 +704,8 @@ class CampoEsqueleto extends StatelessWidget {
   final String rotulo;
 
   @override
-  Widget build(BuildContext context) {
-    final c = context.psCores;
-    Widget barra(double fator, double altura) => FractionallySizedBox(
-      widthFactor: fator,
-      alignment: Alignment.centerLeft,
-      child: Container(
-        height: altura,
-        margin: const EdgeInsets.only(top: 8),
-        decoration: BoxDecoration(
-          color: c.superficie2,
-          borderRadius: BorderRadius.circular(6),
-        ),
-      ),
-    );
-    return Semantics(
-      label: rotulo,
-      liveRegion: true,
-      child: ExcludeSemantics(
-        child: Column(
-          children: [
-            for (var i = 0; i < cartoes; i++)
-              CampoCartao(
-                child: Column(
-                  children: [barra(.4, 14), barra(.75, 18), barra(.9, 14)],
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      PsSkeleton(rows: cartoes, label: rotulo);
 }
 
 /// Botão "Tentar de novo" dos estados de erro.
@@ -830,32 +753,33 @@ class CampoBotaoPrincipal extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (!secundario && !perigo) {
+      return PsPrimaryButton.material(
+        label: rotulo,
+        icon: icone,
+        onPressed: onPressed,
+        expand: expandir,
+      );
+    }
     final c = context.psCores;
     final tamanho = Size(expandir ? double.infinity : campoAlvoMinimo, 52);
     final filho = icone == null
-        ? Text(rotulo, overflow: TextOverflow.ellipsis)
+        ? Text(rotulo, textAlign: TextAlign.center)
         : Row(
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Icon(icone, size: 20),
               const SizedBox(width: 8),
-              Flexible(child: Text(rotulo, overflow: TextOverflow.ellipsis)),
+              Flexible(child: Text(rotulo, textAlign: TextAlign.center)),
             ],
           );
-    if (secundario || perigo) {
-      return OutlinedButton(
-        style: OutlinedButton.styleFrom(
-          minimumSize: tamanho,
-          foregroundColor: perigo ? c.erro : null,
-          side: perigo ? BorderSide(color: c.erro) : null,
-        ),
-        onPressed: onPressed,
-        child: filho,
-      );
-    }
-    return FilledButton(
-      style: FilledButton.styleFrom(minimumSize: tamanho),
+    return OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        minimumSize: tamanho,
+        foregroundColor: perigo ? c.erro : null,
+        side: perigo ? BorderSide(color: c.erro) : null,
+      ),
       onPressed: onPressed,
       child: filho,
     );

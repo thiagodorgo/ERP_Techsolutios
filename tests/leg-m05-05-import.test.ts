@@ -210,7 +210,7 @@ test("B-LEG-M05-05 T-09: resumo divergente bloqueia a conferência publicada em 
   assert.equal((await service.get(actor, blockedSnapshot.batchId)).status, "blocked", "a mídia segue bloqueando");
   summaries.set(snapshot.batchId, { ...summary, version: 2, rowsArchived: 7 });
   const invalid = await service.get(actor, snapshot.batchId);
-  assert.equal(invalid.status, "ready");
+  assert.equal(invalid.status, "blocked", "resumo de versão desconhecida não libera a conferência");
   assert.equal(Object.hasOwn(invalid, "m05PayoutSummary"), false);
 
   for (const rowsArchived of [8, 7, 9]) {
@@ -410,7 +410,7 @@ test("B-LEG-M05-05 T-09 / T-REP-RESUMO-REPLAY: resumo íntegro fecha, uma linha 
   const batchId = randomUUID();
   const summary = { version: 1, rowsRead: 8, rowsArchived: 8, draftsCreated: 3,
     issuesByCode: { M05_E01: 0, M05_E02: 2, M05_E03: 0, M05_E04: 1, M05_E05: 0, M05_E06: 0 } };
-  let projectedSummary = summary;
+  let projectedSummary: unknown = summary;
   let finishes = 0;
   let batch: { id: string; source_organization_map_version: null; checkpoint: Record<string, unknown>;
     rows_read: bigint; rows_written: bigint; rows_held: bigint; rows_skipped_structure_only: bigint } = {
@@ -419,7 +419,11 @@ test("B-LEG-M05-05 T-09 / T-REP-RESUMO-REPLAY: resumo íntegro fecha, uma linha 
   const repository = {
     findBatch: async () => ({ ...batch, target_yard_legacy_id: null, source_snapshot: "snapshot", extractor_version: "1",
       transformer_version: "1", dictionary_version: "1", scope: "archive" }),
-    projectM05Archive: async () => { batch = { ...batch, checkpoint: { ...batch.checkpoint, m05PayoutSummary: projectedSummary } }; },
+    projectM05Archive: async () => {
+      if (projectedSummary !== undefined) {
+        batch = { ...batch, checkpoint: { ...batch.checkpoint, m05PayoutSummary: projectedSummary } };
+      }
+    },
     countOpenBlockingIssues: async () => 0,
     resumeBatch: async (_tenant: string, _batch: string, input: { checkpoint: typeof batch.checkpoint; state: string }) => {
       assert.equal(input.state, "done");
@@ -447,4 +451,17 @@ test("B-LEG-M05-05 T-09 / T-REP-RESUMO-REPLAY: resumo íntegro fecha, uma linha 
   await assert.rejects(runner.run(input), /legacy_m05_archive_count_mismatch/);
   assert.equal(finishes, 2);
   assert.deepEqual(batch.checkpoint, { nextTableIndex: 27, marker: 42, m05PayoutSummary: projectedSummary });
+
+  projectedSummary = { ...summary, rowsArchived: "8" };
+  batch = { ...batch, checkpoint: { nextTableIndex: 27, marker: 42 } };
+  await assert.rejects(runner.run(input), /legacy_m05_archive_count_mismatch/);
+  assert.equal(finishes, 2);
+  assert.deepEqual(batch.checkpoint, { nextTableIndex: 27, marker: 42, m05PayoutSummary: projectedSummary });
+
+  projectedSummary = undefined;
+  const checkpointWithoutPayoutEvidence = { nextTableIndex: 27, marker: 42 };
+  batch = { ...batch, checkpoint: checkpointWithoutPayoutEvidence };
+  await assert.rejects(runner.run(input), /legacy_m05_archive_count_mismatch/);
+  assert.equal(finishes, 2);
+  assert.deepEqual(batch.checkpoint, checkpointWithoutPayoutEvidence);
 });

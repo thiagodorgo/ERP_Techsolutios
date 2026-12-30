@@ -304,6 +304,26 @@ test("A7 rota: resposta e auditoria nunca vazam PII, segredo, chave de storage o
   });
 });
 
+test("T-NAC-05 · a rota de emissão usa o serviço fiscal ligado na composição", async (t) => {
+  let invocations: (() => number) | undefined;
+  await withApi(async ({ baseUrl, tenantA, issuer, processA }) => {
+    const result = await call(
+      baseUrl,
+      nfsePath(processA.processId, processA.chargeIds[0]!),
+      "POST",
+      headers(tenantA, issuer, ISSUE_ROLE),
+      { recipientRole: "OWNER", client_action_id: randomUUID() },
+    );
+    assert.equal(result.status, 202);
+    assert.equal(invocations?.(), 1, "a rota precisa chamar o serviço recebido da composição");
+  }, {
+    observeFiscalDocuments(service) {
+      const issue = t.mock.method(service, "issue");
+      invocations = () => issue.mock.callCount();
+    },
+  });
+});
+
 test("F19 POST NFSe sem classificação vigente retorna 422 antes de reservar", async (t) => {
   await withApi(async ({ baseUrl, tenantA, issuer, processA }) => {
     const { getMemoryFiscalDocumentRepositoryForTests } = await import("../src/modules/fiscal/fiscal-document.service.js");
@@ -411,7 +431,12 @@ test("A8/T-06 GET NFS-e: nota de outro pátio da mesma organização fica oculta
 
 async function withApi(
   callback: (context: Context) => Promise<void>,
-  options: { classificationStartsInFuture?: boolean; scopedFiscalRouter?: boolean; extraRestrictedYard?: boolean } = {},
+  options: {
+    classificationStartsInFuture?: boolean;
+    scopedFiscalRouter?: boolean;
+    extraRestrictedYard?: boolean;
+    observeFiscalDocuments?: (service: import("../src/modules/fiscal/fiscal-document.service.js").FiscalDocumentService) => void;
+  } = {},
 ): Promise<void> {
   process.env.LOG_LEVEL = "silent";
   process.env.CORE_SAAS_PERSISTENCE = "memory";
@@ -492,6 +517,14 @@ async function withApi(
   await seedPartyRole(deps, tenantB.id, processB.processId, "OWNER", { displayName: "Proprietario B" });
 
   let app = createApp(new MemoryCoreSaasAdapter(core));
+  if (options.observeFiscalDocuments) {
+    const { composeRuntimeApps } = await import("../src/runtime-apps.js");
+    const service = fiscalDocumentModule.createMemoryFiscalDocumentService();
+    options.observeFiscalDocuments(service);
+    app = composeRuntimeApps(new MemoryCoreSaasAdapter(core), {
+      resolveFiscalDocumentService: async () => service,
+    }).app;
+  }
   if (options.scopedFiscalRouter) {
     const [{ default: express }, { createFiscalRouter }, fiscalScope, { attachAuthenticatedActor }] = await Promise.all([
       import("express"),

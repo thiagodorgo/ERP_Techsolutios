@@ -880,6 +880,16 @@ jobs:
           docker run --rm erp-techsolutions-api:ci-smoke node --input-type=module -e \
             "import { readCreationRequirements } from './dist/modules/creation-requirements/creation-requirements.js'; readCreationRequirements();"
 
+      - name: Verify isolated owner photos and measure API under photo load
+        timeout-minutes: 2
+        run: |
+          set -eo pipefail
+          docker run --rm --init --network none --no-healthcheck \
+            -e NODE_ENV=test -e CORE_SAAS_PERSISTENCE=memory -e LOG_LEVEL=silent \
+            -e CHECKLIST_STORAGE_PROVIDER=local -e CHECKLIST_STORAGE_LOCAL_DIR=/tmp/ci-owner-photos \
+            -v "$PWD/tests/owner-portal-photo-image-ci.mjs:/app/tests/owner-portal-photo-image-ci.mjs:ro" \
+            erp-techsolutions-api:ci-smoke node /app/tests/owner-portal-photo-image-ci.mjs
+
       - name: Verify metering census inside built image
         run: |
           set -o pipefail

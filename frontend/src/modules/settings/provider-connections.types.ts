@@ -79,4 +79,5 @@ export type ProviderChangeRequest = ProviderChangeReceipt & {
   decidedAt: string | null;
   decisionReason: string | null;
   confirmationAvailability?: "no_confirmer" | "ready";
+  canConfirm: boolean;
 };

@@ -172,3 +172,39 @@ test("F12: equipe em espera guarda o departamento de origem e não duplica no me
     await client.$disconnect();
   }
 });
+
+test("P-DEPTO-REPROJECAO-ESCOPO-db: recarga preserva equipe e escopo na recusa e aceita após retirar o escopo", { skip: !url }, async () => {
+  const { client, tenant, repository, input, user } = await fixtureTwoTeams();
+  const [department] = input.departmentRows;
+  const projection = { ...input, departmentRows: [department!], userRows: [] };
+  try {
+    await repository.projectDepartmentTeams(tenant.id, projection);
+    const team = await client.team.findFirstOrThrow({ where: { tenant_id: tenant.id, name: "Equipe 1" } });
+    const teamKey = { tenant_id_id: { tenant_id: tenant.id, id: team.id } };
+    await client.team.update({ where: teamKey, data: { type: "operational" } });
+
+    const scope = await client.userAccessScope.create({
+      data: {
+        tenant_id: tenant.id, user_id: user.id, team_id: team.id, scope_type: "TEAM",
+        created_by: user.id, updated_by: user.id,
+      },
+    });
+    const update = { ...projection, departmentRows: [{ dt_id: 1, dt_descricao: "Equipe atualizada" }] };
+    await assert.rejects(repository.projectDepartmentTeams(tenant.id, update), {
+      statusCode: 409, reason: "team_in_access_scope",
+    });
+    const select = { name: true, type: true };
+    assert.deepEqual(await client.team.findUniqueOrThrow({ where: teamKey, select }), {
+      name: "Equipe 1", type: "operational",
+    });
+    assert.deepEqual(await client.userAccessScope.findUniqueOrThrow({ where: { id: scope.id } }), scope);
+
+    await client.userAccessScope.delete({ where: { id: scope.id, tenant_id: tenant.id } });
+    await repository.projectDepartmentTeams(tenant.id, update);
+    assert.deepEqual(await client.team.findUniqueOrThrow({ where: teamKey, select }), {
+      name: "Equipe atualizada", type: "administrative",
+    });
+  } finally {
+    await client.$disconnect();
+  }
+});

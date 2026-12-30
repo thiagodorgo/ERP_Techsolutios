@@ -1,6 +1,6 @@
 import { Router } from "express";
 
-import { createDefaultAuthorityUnitService } from "../authority/authority-unit.service.js";
+import { canReachWholeOrganization } from "../core-saas/access-scope/user-target-reach.js";
 import { resolveRequestActor } from "../auth/middleware/authenticated-actor.middleware.js";
 import {
   createPersistentRbacContextMiddleware,
@@ -17,6 +17,7 @@ import type { NavigationScope } from "./navigation.types.js";
 
 type NavigationRouterOptions = {
   readonly resolveAuthorization?: PersistentAuthorizationResolver;
+  readonly reachesWholeOrganization?: typeof canReachWholeOrganization;
 };
 
 export function createNavigationRouter(
@@ -58,10 +59,10 @@ export function createNavigationRouter(
         readDeniedPermissions(tenantContext),
       );
       const userId = actor.userId;
-      const organizationWide = tenantId && userId && permissions.includes("authority_units:read")
-        ? await createDefaultAuthorityUnitService()
-          .then((units) => units.canConfigureYards({ tenantId, userId }))
-          .catch(() => false)
+      const requiresOrganizationReach = permissions.includes("authority_units:read")
+        || permissions.includes("legacy_import:read");
+      const organizationWide = tenantId && userId && requiresOrganizationReach
+        ? await (options.reachesWholeOrganization ?? canReachWholeOrganization)(tenantId, userId).catch(() => false)
         : false;
       const menu = getMenuForCurrentUser({
         organizationWide,

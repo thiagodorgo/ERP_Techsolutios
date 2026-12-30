@@ -407,9 +407,14 @@ test("a tela so oferece o que o servidor aceita (cada recusa explicada)", async 
 test("a tela so oferece o que o servidor aceita (mover vaga so no patio atual)", async () => {
   const { SpotPickerModal, messageFor } = await import("../src/modules/patios/processes/components/SpotPickerModal");
   const { ApiError } = await import("../src/services/api/client");
-  const yards = ["yard-1", "yard-2"].map((id) => ({ id, name: `Pátio ${id}`, status: "ACTIVE", address: "Rua 1" }));
+  const yards = ["yard-1", "yard-2"].map((id) => ({ id, name: `Pátio ${id}` }));
   const offered = async (currentYardId: string | null) => {
-    globalThis.fetch = (async (input: RequestInfo | URL) => json(200, /\/yards(\?|$)/.test(String(input)) ? { items: yards, pagination: { limit: 100, offset: 0, total: 2 } } : { data: { items: [], summary: {} } })) as typeof fetch;
+    // Os pátios vêm da consulta própria da escolha de vaga (impound:allocate), não mais do mapa de pátios (yard:read).
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      assert.match(url, /\/impound-processes\/spot-options(\?|$)/, "a janela só consulta as opções de vaga");
+      return json(200, { data: { yards: url.includes("yard_id=") ? [] : yards, spots: [] } });
+    }) as typeof fetch;
     const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
     const root = createRoot(container as unknown as Element);
     try {

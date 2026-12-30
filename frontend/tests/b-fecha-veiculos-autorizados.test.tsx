@@ -26,7 +26,7 @@ const { createRoot } = await import("react-dom/client");
 const { MemoryRouter } = await import("react-router-dom");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
-const { PermissionProvider } = await import("../src/providers/PermissionProvider");
+const { PermissionSnapshotProvider } = await import("../src/providers/PermissionProvider");
 const { setStoredAuthSession } = await import("../src/modules/auth/auth.storage");
 const { mockSession } = await import("../src/mocks/auth/context");
 const { findPaletteItems } = await import("../src/components/command-palette/sources");
@@ -127,7 +127,7 @@ async function mount(permissions: readonly string[], route = "/cadastros/reboque
       React.createElement(
         MemoryRouter,
         { initialEntries: [route] },
-        React.createElement(AuthProvider, null, React.createElement(TenantProvider, null, React.createElement(PermissionProvider, null, React.createElement(ReboquesPage)))),
+        React.createElement(AuthProvider, null, React.createElement(TenantProvider, null, React.createElement(PermissionSnapshotProvider, { navigation: { allowedScreenPermissions: permissions.filter((key) => key.startsWith("screen:")), loading: false, error: null, refetch: async () => undefined } }, React.createElement(ReboquesPage)))),
       ),
     );
   });
@@ -173,6 +173,7 @@ test("T-10 · CA-09: blocos de validade filtram, linha abre detalhe, renovar cha
   ]);
   const page = await mount(ALL_PERMISSIONS);
   try {
+    await click(buttonWith(page.container, /Autorização de transporte/));
     for (const [label, total] of [["Vigente", "1"], ["Vencendo", "1"], ["Vencida", "1"], ["Sem autorização", "2"]] as const) {
       const block = blockOf(page.container, label);
       assert.ok(block, `bloco ${label} ausente`);
@@ -249,6 +250,7 @@ test("T-14 · CA-12: sem data aparece como Sem autorização, sem Renovar e com 
     const row = bodyRows(page.container).find((el) => text(el).includes("TST0001"));
     assert.ok(row);
     assert.match(text(row), /Sem autorização/, "o selo da coluna");
+    await click(buttonWith(page.container, /Autorização de transporte/));
     assert.match(text(blockOf(page.container, "Sem autorização")!), /1\s*Sem autorização/, "o bloco");
     await openRow(page.container, "TST0001");
     assert.match(text(page.container), /Autorizado até\s*Sem autorização/, "o detalhe");
@@ -265,10 +267,11 @@ test("T-15 · CA-13: bloco Sem autorização usa o total do servidor e o filtro 
   const server = installServer([...many, vehicle(900, addDays(TODAY, 30))]);
   const page = await mount(ALL_PERMISSIONS, "/cadastros/reboques?autorizacao=sem");
   try {
+    await click(buttonWith(page.container, /Autorização de transporte/));
     assert.match(text(blockOf(page.container, "Sem autorização")!), /130\s*Sem autorização/, "o bloco mostra os 130, não os 100 carregados");
     assert.ok(server.listCalls().some((c) => c.url.includes("authorization=none") && c.url.includes("limit=100")), "o endereço abre a lista já filtrada no servidor");
     assert.equal(propsOf(blockOf(page.container, "Sem autorização")!)["aria-pressed"], true);
-    assert.match(text(page.container), /100 registros/, "a janela carregada é a de 100 (a lista pagina no cliente)");
+    assert.equal(text(elements(page.container, (el) => hasClass(el, "fleet-list-note") && text(el).endsWith("registro(s)"))[0]!), "100 registro(s)", "a janela carregada é a de 100 (a lista pagina no cliente)");
   } finally {
     await page.unmount();
   }
@@ -372,7 +375,7 @@ test("T-19 · CA-17: gráfico de vencimentos filtra a lista e some quando a list
 test("A busca lateral abre o detalhe do reboque e a edição lê a validade atual", async () => {
   const first = vehicle(1, addDays(TODAY, 1));
   const server = installServer([first, vehicle(2, null)]);
-  const page = await mount(ALL_PERMISSIONS);
+  const page = await mount([...ALL_PERMISSIONS, "screen:registry.providerVehicles"]);
   try {
     const results = await findPaletteItems("tst0001");
     assert.deepEqual(results.map(({ id }) => id), ["pveh-1"]);

@@ -26,7 +26,7 @@ function inspect() {
 }
 
 test("T-X7-MAPA rejeita a inclusão de rota, job ou envio sem classificação", () => {
-  const expected = JSON.parse(readFileSync("tests/fixtures/legacy-cutover-boundaries.json", "utf8"));
+  const { candidates: expected } = JSON.parse(readFileSync("tests/fixtures/legacy-cutover-boundaries.json", "utf8"));
   const actual = inspect();
   const changes = actual.filter((entry, index) => entry !== expected[index]);
   assert.ok(!changes.length && actual.length === expected.length,
@@ -39,6 +39,7 @@ test("T-X7-MAPA exige a trava antes do primeiro efeito das bordas ligadas", () =
     ["src/infra/jobs/job.worker.ts", 'beginCutoverWork(candidate.tenantId, "job"', "await handler(job.payload, job)"],
     ["src/modules/fiscal/nfse-dispatch.jobs.ts", 'runCutoverWork(tenantId, "dispatch"', "dependencies.repository.leaseNextPending("],
     ["src/modules/legacy-import/legacy-import-prisma.repository.ts", "await this.guardLoad?.(tx, tenantId, batchId);", "const lease = await acquireLeaseOnTx(tx, tenantId, batchId)"],
+    ...JSON.parse(readFileSync("tests/fixtures/legacy-cutover-boundaries.json", "utf8")).publicWrites,
   ];
   for (const [file, guard, effect] of order) {
     const source = readFileSync(file!, "utf8");

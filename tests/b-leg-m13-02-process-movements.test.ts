@@ -310,7 +310,7 @@ test("M13-02 T-13: exportação é a mesma consulta da tela e a auditoria é all
   const metadata = repo.audits[0]?.metadata ?? {};
   assert.deepEqual(Object.keys(metadata).sort(), [
     "report", "group", "date_type", "from", "to_exclusive", "branch_id", "yard_id", "uop_id",
-    "profile_id", "vehicle_type_id", "status", "format", "record_count",
+    "profile_id", "vehicle_type_id", "status", "supplier_id", "tow_driver_id", "format", "record_count",
   ].sort());
   assert.equal(metadata.record_count, 2);
   assert.ok(!Object.hasOwn(metadata, "plate"));

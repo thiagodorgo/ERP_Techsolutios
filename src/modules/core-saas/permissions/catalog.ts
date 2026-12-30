@@ -71,6 +71,7 @@ export const PERMISSION_CATALOG = [
   // inclui contas históricas quando legacy_archive:read_people (declarada acima pelo B-LEG-M14-03) também está presente.
   // B-LEG-M14-06 — área de espera tenant-scoped; leitura/tela separadas do ato de decidir.
   "legacy_import:read",
+  "screen:tenant.legacyRollback",
   "legacy_import:hold_resolve",
   "legacy_import:read_holds",
   "legacy_import:read_reconciliation",
@@ -1096,7 +1097,7 @@ export type AdminExplicitGrant = {
   decisionRef: string;
 };
 
-const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|B-LEG-M04-07a|8e01d80f6|decisoes-dono\.md:(491|3767|1186|1206|1212|1216|1217|1393|1437|1579|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2916|2996|3424|3429))$/;
+const ADMIN_GRANT_REF_REGEX = /^(?:B-PROVEDORES-POR-PATIO-P3|B-LEG-M04-07a|8e01d80f6|decisoes-dono\.md:(491|722|3767|1186|1206|1212|1216|1217|1393|1437|1579|1608|1648-1658|1742|1951|1963|1970|2000|2027|2169|2193|2201-2202|2277-2281|2631|2834|2916|2996|3424|3429))$/;
 
 export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "platform:payout-share:manage", roles: ["super_admin", "platform_admin"], decisionRef: "decisoes-dono.md:491" },
@@ -1110,6 +1111,7 @@ export const ADMIN_EXPLICIT_GRANTS: readonly AdminExplicitGrant[] = [
   { permission: "screen:reports.monthlyAuthority", roles: ALL_ADMIN_ROLES, decisionRef: "8e01d80f6" },
   { permission: "impound:notice_edict", roles: ["tenant_admin"], decisionRef: "decisoes-dono.md:2996" },
   { permission: "impound:receive", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:1579" },
+  { permission: "screen:tenant.legacyRollback", roles: ALL_ADMIN_ROLES, decisionRef: "decisoes-dono.md:722" },
   { permission: "provider_connections:read", roles: ALL_ADMIN_ROLES, decisionRef: "B-PROVEDORES-POR-PATIO-P3" },
   { permission: "provider_connections:manage", roles: ALL_ADMIN_ROLES, decisionRef: "B-PROVEDORES-POR-PATIO-P3" },
   { permission: "screen:tenant.integrations", roles: ALL_ADMIN_ROLES, decisionRef: "B-PROVEDORES-POR-PATIO-P3" },
@@ -1831,6 +1833,7 @@ const BASE_ROLE_PERMISSIONS = {
     "legacy_archive:read_yard",
     "legacy_archive:read_media",
     "legacy_import:read",
+    "screen:tenant.legacyRollback",
     "legacy_import:read_holds",
     "legacy_import:read_reconciliation",
     // B-ASS-04 — RBAC_MATRIX.md:50 (Billing: finance = full; a escrita é da plataforma, então aqui é leitura).
@@ -2152,6 +2155,12 @@ const BASE_ROLE_PERMISSIONS = {
 // Mantém a concessão da tela igual à leitura efetiva do papel, inclusive para o provisionador.
 const rolePermissions: Record<Role, readonly Permission[]> = { ...BASE_ROLE_PERMISSIONS };
 const financeSubscreenKeys = Object.keys(FINANCE_SUBSCREEN_READ) as (keyof typeof FINANCE_SUBSCREEN_READ)[];
+// Provisiona as concessões persistidas para manter os acessos dos perfis padrão de cadastro.
+const registryScreenGrants = [
+  ["authority_credentials:manage", "screen:registry.authorityCredentials"],
+  ["provider_vehicles:read", "screen:registry.providerVehicles"],
+  ["provider_vehicles:create", "screen:registry.providerVehicles"],
+] as const satisfies readonly (readonly [Permission, Permission])[];
 for (const role of DEFAULT_ROLES) {
   const permissions = rolePermissions[role];
   const screens = financeSubscreenKeys.filter((screen) =>
@@ -2160,6 +2169,7 @@ for (const role of DEFAULT_ROLES) {
   rolePermissions[role] = [...new Set([
     ...permissions.filter((key) => !Object.hasOwn(FINANCE_SUBSCREEN_READ, key)),
     ...screens,
+    ...registryScreenGrants.filter(([action]) => permissions.includes(action)).map(([, screen]) => screen),
   ])];
 }
 export const ROLE_PERMISSIONS: Readonly<typeof rolePermissions> = rolePermissions;

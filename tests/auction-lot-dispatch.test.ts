@@ -142,6 +142,31 @@ test("criação sem lotes ativos devolve 409 sem enfileirar preparo", async () =
   assert.match(writes[1], /INSERT INTO auction_lot_dispatch_items/);
 });
 
+test("D27-GRUPO-REMESSA: listagem entrega o alcance efetivo dos pátios ao repositório", async () => {
+  const { AuctionLotDispatchService } = await import("../src/modules/auction/auction-lot-dispatch.service.js");
+  const groupId = randomUUID();
+  const yardId = randomUUID();
+  const eventId = randomUUID();
+  const grants = [{ scope_type: "BRANCH", branch_id: BRANCH_ID }, { scope_type: "YARD_GROUP", yard_group_id: groupId }];
+  const reader = {
+    listByUserForTenant: async () => grants,
+    readEffectiveReachForTenant: async (userId: string, tenantId: string) => {
+      assert.equal(userId, ACTOR.userId);
+      assert.equal(tenantId, ACTOR.tenantId);
+      return scopeFromPersistedRows([...grants, { scope_type: "YARD", yard_id: yardId }]);
+    },
+  };
+  const repository = completeRepository({
+    findEvent: async () => ({ id: eventId, branchId: BRANCH_ID }),
+    listDispatches: async (_tenantId, _eventId, scope) => {
+      assert.deepEqual([...scope.yardIds], [yardId]);
+      return [];
+    },
+  });
+
+  assert.deepEqual(await new AuctionLotDispatchService(repository, reader).list(ACTOR, eventId), []);
+});
+
 const ACTOR = { tenantId: randomUUID(), userId: randomUUID() };
 const BRANCH_ID = randomUUID();
 const SCOPE_READER = { listByUserForTenant: async () => [{ scope_type: "ORGANIZATION" }] };

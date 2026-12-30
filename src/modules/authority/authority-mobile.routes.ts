@@ -4,6 +4,7 @@ import { env } from "../../config/env.js";
 import { createLogger } from "../../infra/logging/logger.js";
 import { isMultipartAttachmentRequest, parseMultipartAttachmentRequest, type AttachmentUpload } from "../attachments/attachment.storage.js";
 import { AttachmentError } from "../attachments/attachment.types.js";
+import { CutoverInProgress, runPublicCutoverWork, sendCutoverConflict, type CutoverAdmission } from "../legacy-import/cutover-work.js";
 import { createDefaultAuthorityAddressService, parsePosition, type AuthorityAddressService } from "./authority-mobile-address.js";
 import type { AuthorityMobileAuthService } from "./authority-mobile-auth.js";
 import { createDefaultAuthorityMyRequestsService, type AuthorityMyRequestsService, type MyRequestDto } from "./authority-mobile-my-requests.js";
@@ -79,6 +80,7 @@ export function createAuthorityMobileRouter(
   resolveRemovalService: () => Promise<AuthorityRemovalService> = createDefaultAuthorityRemovalService,
   resolveMyRequestsService: () => Promise<AuthorityMyRequestsService> = createDefaultAuthorityMyRequestsService,
   resolveAddressService: () => Promise<AuthorityAddressService> = async () => createDefaultAuthorityAddressService(),
+  cutoverAdmission?: CutoverAdmission,
 ): Router {
   const router = Router();
 
@@ -167,8 +169,19 @@ export function createAuthorityMobileRouter(
       return;
     }
     const principal = await service.authenticate(readSessionToken(request));
-    const removals = await resolveRemovalService();
-    const result = await removals.requestRemovalFromApp({ principal, body, ip: readSocketIp(request), userAgent: readUserAgent(request) });
+    const tenantId = principal?.tenantId ?? env.PORTAL_TENANT_ID;
+    let result: Awaited<ReturnType<AuthorityRemovalService["requestRemovalFromApp"]>>;
+    try {
+      result = await runPublicCutoverWork(tenantId, async () => {
+        const removals = await resolveRemovalService();
+        return removals.requestRemovalFromApp({ principal, body, ip: readSocketIp(request), userAgent: readUserAgent(request) });
+      }, cutoverAdmission);
+    } catch (error) {
+      if (!(error instanceof CutoverInProgress)) throw error;
+      if (principal) sendCutoverConflict(response);
+      else response.status(401).json(SESSION_INVALID_BODY);
+      return;
+    }
     if (result.kind === "rate_limited") {
       response.status(429).json(RATE_LIMITED_BODY);
       return;
@@ -229,21 +242,36 @@ export function createAuthorityMobileRouter(
         response.status(404).json(notFound);
         return;
       }
-      const upload = await parseRemovalPhotoUpload(request);
-      const actionId = upload.clientActionId;
-      if (!actionId || !AUTHORITY_PHOTO_UUID.test(actionId)) {
+      const photo = await runPublicCutoverWork(session.tenantId, async () => {
+        let upload: AttachmentUpload;
+        try {
+          upload = await parseRemovalPhotoUpload(request);
+        } catch (error) {
+          if (error instanceof AttachmentError) return { kind: "invalid_upload", error } as const;
+          throw error;
+        }
+        const actionId = upload.clientActionId;
+        if (!actionId || !AUTHORITY_PHOTO_UUID.test(actionId)) return { kind: "invalid_action" } as const;
+        const photoRef = await storeAuthorityRemovalPhoto(prisma, {
+          session, targetRef, removalId, actionId: actionId.toLowerCase(), file: upload.file,
+        });
+        return { kind: "result", photoRef } as const;
+      }, cutoverAdmission);
+      if (photo.kind === "invalid_upload") throw photo.error;
+      if (photo.kind === "invalid_action") {
         response.status(400).json({ error: { code: "invalid_client_action_id" } });
         return;
       }
-      const photoRef = await storeAuthorityRemovalPhoto(prisma, {
-        session, targetRef, removalId, actionId: actionId.toLowerCase(), file: upload.file,
-      });
-      if (!photoRef) {
+      if (!photo.photoRef) {
         response.status(404).json(notFound);
         return;
       }
-      response.status(200).json({ data: { status: "stored", photo_ref: photoRef } });
+      response.status(200).json({ data: { status: "stored", photo_ref: photo.photoRef } });
     } catch (error) {
+      if (error instanceof CutoverInProgress) {
+        sendCutoverConflict(response);
+        return;
+      }
       if (error instanceof AttachmentError) {
         response.status(error.statusCode).json({ error: { code: error.reason } });
         return;

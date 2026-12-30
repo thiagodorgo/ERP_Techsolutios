@@ -6,7 +6,7 @@ import { classifyApiRoute } from "../../src/modules/navigation/route-modules";
 import { screensForOperation } from "../../src/modules/navigation/screen-access.registry";
 import { USER_AS_TOW_DRIVER_REQUESTS } from "../src/modules/users/user-as-tow-driver-access";
 
-import { elements, installMiniDom, propsOf, text, MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
+import { elements, installMiniDom, propsOf, text, type MiniDomElement, type MiniDomNode } from "./helpers/mini-dom";
 
 // B-LEG-M09-06d — "Usar como guincheiro" na linha aberta do usuário (POST /tow-drivers/from-user). `UsersPage` real, com
 // os provedores e hooks reais no DOM mínimo; a rede é o único dublê.
@@ -14,7 +14,6 @@ process.env.VITE_USE_MOCKS = "false";
 process.env.VITE_API_BASE_URL = "/api/v1";
 
 const dom = installMiniDom();
-Object.assign(globalThis, { HTMLElement: MiniDomElement });
 
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");

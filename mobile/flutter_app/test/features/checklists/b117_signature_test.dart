@@ -1,9 +1,17 @@
+import 'dart:io';
+
+import 'package:drift/native.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
 import 'package:erp_techsolutions_mobile/core/evidence/evidence_blob_store.dart';
 import 'package:erp_techsolutions_mobile/core/local_db/app_database.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/database_provider.dart';
 import 'package:erp_techsolutions_mobile/core/local_db/drift_checklist_local_store.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/drift_sync_action_store.dart';
+import 'package:erp_techsolutions_mobile/core/local_db/local_form_draft.dart';
+import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_action_factory.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_store.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
@@ -13,6 +21,7 @@ import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_repo
 import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_models.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_signature_answer.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/domain/signature_strokes.dart';
+import 'package:erp_techsolutions_mobile/features/checklists/domain/signature_image.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/ui/checklist_run_screen.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/ui/signature_pad.dart';
 import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
@@ -67,10 +76,12 @@ const _signatureSchema = MobileChecklistSchema(
 );
 
 Widget _wrapRun(
-  InMemoryChecklistLocalStore store, {
+  ChecklistLocalStore store, {
   ThemeData? theme,
   double scale = 1,
   SyncActionStore? actionStore,
+  AppDatabase? database,
+  BootstrapSession session = _session,
 }) {
   final router = GoRouter(
     initialLocation: '/checklists/cl-b117/run?workOrderId=wo-b117',
@@ -86,7 +97,8 @@ Widget _wrapRun(
   );
   return ProviderScope(
     overrides: [
-      bootstrapSessionProvider.overrideWith((_) async => _session),
+      bootstrapSessionProvider.overrideWith((_) async => session),
+      if (database != null) appDatabaseProvider.overrideWithValue(database),
       checklistLocalStoreProvider.overrideWithValue(store),
       evidenceBlobStoreProvider.overrideWithValue(InMemoryEvidenceBlobStore()),
       syncActionStoreProvider.overrideWithValue(
@@ -220,6 +232,237 @@ void main() {
     });
   });
 
+  testWidgets(
+    'G1: reabre o SQLite, preserva rascunho em erro e confirma uma assinatura',
+    (t) async {
+      final dir = Directory.systemTemp.createTempSync('assinatura-g1-');
+      final file = File.fromUri(dir.uri.resolve('assinatura.sqlite'));
+      const runId = 'run-grave-g1';
+      const fieldId = 'f-sig';
+      const typedName = 'Pessoa de Teste';
+      final initialDb = AppDatabase(NativeDatabase(file));
+      final initialStore = DriftChecklistLocalStore(initialDb);
+      await initialStore.saveTemplate(_template());
+      await initialStore.saveSchema(_signatureSchema);
+      await initialStore.saveRun(
+        MobileChecklistRun(
+          localId: runId,
+          tenantId: _tenant,
+          checklistId: 'cl-b117',
+          workOrderId: 'wo-b117',
+          schemaVersion: 'v1',
+          status: MobileChecklistRunStatus.inProgress,
+          executedByUserId: _session.user.userId,
+          startedAt: DateTime.utc(2026, 7, 1),
+          syncStatus: SyncStatus.pending,
+          answers: const {},
+        ),
+      );
+      Future<void> openName() async {
+        await t.tap(find.byKey(const Key('signature-open')));
+        await t.pumpAndSettle();
+      }
+
+      Future<void> continueToPad() async {
+        await t.tap(find.byKey(const Key('signature-name-confirm')));
+        await t.pumpAndSettle();
+      }
+
+      final name = find.byKey(const Key('signature-name'));
+      final pad = find.byType(SignaturePad);
+      await t.pumpWidget(
+        _wrapRun(
+          initialStore,
+          database: initialDb,
+          actionStore: DriftSyncActionStore(initialDb),
+        ),
+      );
+      await t.pumpAndSettle();
+      await openName();
+      await t.enterText(name, 'Nome anterior');
+      await t.enterText(name, typedName);
+      await t.tap(find.text('Cancelar'));
+      await t.pumpAndSettle();
+      await openName();
+      expect(t.widget<TextFormField>(name).initialValue, typedName);
+      await continueToPad();
+      await t.drag(pad, const Offset(45, 34));
+      await t.drag(pad, const Offset(-26, -18));
+      await t.pumpAndSettle();
+      final strokes = t.widget<SignaturePad>(pad).controller.encode();
+      expect(SignatureStrokes.decode(strokes), hasLength(2));
+
+      await t.pumpWidget(const SizedBox.shrink());
+      await t.pumpAndSettle();
+      expect(await DriftSyncActionStore(initialDb).load(), isEmpty);
+      expect((await initialStore.loadRun(runId))!.answers, isEmpty);
+      await initialDb.close();
+
+      final db = AppDatabase(NativeDatabase(file));
+      addTearDown(db.close);
+      final store = DriftChecklistLocalStore(db);
+      final actions = DriftSyncActionStore(db);
+      LocalFormDraft draft(
+        BootstrapSession session, {
+        String field = fieldId,
+      }) => LocalFormDraft(
+        db,
+        session,
+        form: 'checklist_signature',
+        recordId: runId,
+        fieldId: field,
+      );
+      final expected = {'name': typedName, 'strokes': strokes};
+      expect(await draft(_session).load(), expected);
+      expect(await draft(_session, field: 'outro-campo').load(), isEmpty);
+      final otherUser = BootstrapSession(
+        activeTenant: _session.activeTenant,
+        enabledModules: _session.enabledModules,
+        permissions: _session.permissions,
+        user: AuthenticatedUser(
+          userId: 'outro-usuario',
+          email: _session.user.email,
+          tenantRole: _session.user.tenantRole,
+          tenantRoles: _session.user.tenantRoles,
+          scope: _session.user.scope,
+        ),
+      );
+      final otherTenant = BootstrapSession(
+        activeTenant: const TenantContext(
+          tenantId: 'outra-org',
+          displayName: 'Outra organização',
+        ),
+        enabledModules: _session.enabledModules,
+        permissions: _session.permissions,
+        user: _session.user,
+      );
+      expect(await draft(otherUser).load(), isEmpty);
+      expect(await draft(otherTenant).load(), isEmpty);
+
+      await store.saveRun(
+        MobileChecklistRun(
+          localId: 'run-outro-usuario',
+          tenantId: _tenant,
+          checklistId: 'cl-b117',
+          workOrderId: 'wo-b117',
+          schemaVersion: 'v1',
+          status: MobileChecklistRunStatus.inProgress,
+          executedByUserId: otherUser.user.userId,
+          startedAt: DateTime.utc(2026, 7, 1),
+          syncStatus: SyncStatus.pending,
+          answers: const {},
+        ),
+      );
+      await t.pumpWidget(
+        _wrapRun(store, database: db, actionStore: actions, session: otherUser),
+      );
+      await t.pumpAndSettle();
+      await openName();
+      expect(t.widget<TextFormField>(name).initialValue, isEmpty);
+      expect(find.byType(SignaturePad), findsNothing);
+      await t.pumpWidget(const SizedBox.shrink());
+      await t.pumpAndSettle();
+
+      await t.pumpWidget(_wrapRun(store, database: db, actionStore: actions));
+      await t.pumpAndSettle();
+      await openName();
+      expect(t.widget<TextFormField>(name).initialValue, typedName);
+      await continueToPad();
+      expect(t.widget<SignaturePad>(pad).controller.encode(), strokes);
+
+      final repository = ProviderScope.containerOf(
+        t.element(pad),
+      ).read(checklistRepositoryProvider);
+      final bytes = await t.runAsync(() => SignatureImage.renderPng(strokes));
+      expect(bytes, isNotEmpty);
+      Future<MobileChecklistAnswer> confirm() => repository.confirmSignature(
+        runId: runId,
+        fieldId: fieldId,
+        role: 'inspector',
+        name: typedName,
+        bytes: bytes!,
+      );
+
+      // Falha da fila depois das gravações locais dentro da transação.
+      await db.customStatement('''
+        CREATE TRIGGER reject_signature_action BEFORE INSERT ON sync_actions
+        WHEN NEW.type = 'checklist_attachment.attach'
+        BEGIN SELECT RAISE(ABORT, 'fila indisponível'); END
+      ''');
+      await expectLater(
+        confirm(),
+        throwsA(
+          predicate<Object>(
+            (error) => error.toString().contains('fila indisponível'),
+          ),
+        ),
+      );
+      expect(t.widget<SignaturePad>(pad).controller.encode(), strokes);
+      expect(await draft(_session).load(), expected);
+      expect((await store.loadRun(runId))!.answers, isEmpty);
+      expect(await actions.load(), isEmpty);
+      expect(
+        await db
+            .customSelect('SELECT local_id FROM checklist_attachments')
+            .get(),
+        isEmpty,
+      );
+
+      await db.customStatement('DROP TRIGGER reject_signature_action');
+      final confirmed = await confirm();
+      expect(await draft(_session).load(), isEmpty);
+      final queued = await actions.load();
+      expect(queued.map((action) => action.userId).toSet(), {
+        _session.user.userId,
+      });
+      expect(queued.map((action) => action.type), [
+        'checklist_attachment.attach',
+        ChecklistSyncActionTypes.answerUpsert,
+      ]);
+      final stored = (await store.loadRun(runId))!.answers[fieldId]!;
+      expect(stored.textValue, confirmed.textValue);
+      final signed = MobileChecklistSignatureAnswer.tryDecode(
+        stored.textValue,
+      )!;
+      expect(signed.name, typedName);
+      expect(signed.attachmentId, queued.first.payload['local_att_id']);
+    },
+  );
+
+  test('SQLite v29 abre em v30 com a fila anterior intacta', () async {
+    final dir = await Directory.systemTemp.createTemp('form-draft-v29-');
+    final file = File.fromUri(dir.uri.resolve('erp.sqlite'));
+    final previous = AppDatabase(NativeDatabase(file));
+    final action = SyncActionFactory().create(
+      tenantId: _tenant,
+      type: 'checklist_attachment.attach',
+      payload: {'local_att_id': 'anexo-anterior'},
+    );
+    await DriftSyncActionStore(previous).save([action]);
+    await previous.customStatement('DROP TABLE local_form_drafts');
+    await previous.customStatement('PRAGMA user_version = 29');
+    await previous.close();
+
+    final migrated = AppDatabase(NativeDatabase(file));
+    addTearDown(migrated.close);
+    final actions = await DriftSyncActionStore(migrated).load();
+    expect(actions.single.clientActionId, action.clientActionId);
+    expect(actions.single.payload, action.payload);
+    final revision = await migrated
+        .customSelect('PRAGMA user_version')
+        .getSingle();
+    expect(revision.read<int>('user_version'), 30);
+    final draft = LocalFormDraft(
+      migrated,
+      _session,
+      form: 'checklist_signature',
+      recordId: 'run-grave-g1',
+      fieldId: 'f-sig',
+    );
+    await draft.save({'name': 'Edição posterior'});
+    expect(await draft.load(), {'name': 'Edição posterior'});
+  });
+
   // ── Group 4: render no checklist run ─────────────────────────────────────
   group('B-117 signature field render', () {
     testWidgets('8. campo signature exibe botao "Assinar" quando vazio', (
@@ -235,7 +478,18 @@ void main() {
     testWidgets('9. tocar Assinar abre o coletor aprovado e permite cancelar', (
       t,
     ) async {
-      await t.pumpWidget(_wrapRun(_store()));
+      final database = AppDatabase.openInMemory();
+      addTearDown(database.close);
+      final store = DriftChecklistLocalStore(database);
+      await store.saveTemplate(_template());
+      await store.saveSchema(_signatureSchema);
+      await t.pumpWidget(
+        _wrapRun(
+          store,
+          database: database,
+          actionStore: DriftSyncActionStore(database),
+        ),
+      );
       await t.pumpAndSettle();
 
       await t.tap(find.byKey(const Key('signature-open')));
@@ -258,6 +512,37 @@ void main() {
       await t.tap(find.byKey(const Key('signature-cancel')));
       await t.pumpAndSettle();
       expect(find.text('Assinatura registrada'), findsNothing);
+
+      await t.tap(find.byKey(const Key('signature-open')));
+      await t.pumpAndSettle();
+      expect(
+        t
+            .widget<TextFormField>(find.byKey(const Key('signature-name')))
+            .initialValue,
+        'Pessoa de Teste',
+      );
+      await t.tap(find.byKey(const Key('signature-name-confirm')));
+      await t.pumpAndSettle();
+      expect(
+        t.widget<SignaturePad>(find.byType(SignaturePad)).controller.isNotEmpty,
+        isTrue,
+      );
+      await t.tap(find.byKey(const Key('signature-clear')));
+      await t.pumpAndSettle();
+      expect(
+        t.widget<SignaturePad>(find.byType(SignaturePad)).controller.isEmpty,
+        isTrue,
+      );
+      await t.tap(find.byKey(const Key('signature-cancel')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('signature-open')));
+      await t.pumpAndSettle();
+      expect(
+        t
+            .widget<TextFormField>(find.byKey(const Key('signature-name')))
+            .initialValue,
+        isEmpty,
+      );
     });
 
     testWidgets('MB-4g: assinatura usa três temas e alvos de 48 dp', (t) async {

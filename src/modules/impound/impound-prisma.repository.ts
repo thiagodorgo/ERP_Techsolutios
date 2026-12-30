@@ -52,6 +52,7 @@ import {
 } from "./impound-exit-authorization.js";
 import { assertPhysicalExitAllowedTx, isPhysicalExit, rethrowPhysicalExit } from "./impound-renajud.js";
 import {
+  assertYardTransferArrival,
   assertYardTransferDestination,
   assertYardTransferOrigin,
   transferDebtSnapshot,
@@ -266,6 +267,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
       if (!yard || !profile) throw new ImpoundError(404, "IMPOUND_NOT_FOUND", "not_found", "Custody process was not found.");
     }
     const regime = await this.requireProfileRegime(input.tenantId, input.profileId);
+    await input.checkRemovalParties?.(this.client as Prisma.TransactionClient);
     let created;
     try {
       created = await this.client.impoundProcess.create({
@@ -305,6 +307,9 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           profile_id: input.profileId,
           branch_id: input.branchId ?? null,
           uop_id: input.uopId ?? null,
+          supplier_id: input.supplierId ?? null,
+          tow_driver_id: input.towDriverId ?? null,
+          authority_credential_id: input.authorityCredentialId ?? null,
           regime_scope: regime.scope,
           regime_owner_notif_days: regime.owner_notif_days,
           regime_notice_edict_day: regime.notice_edict_day,
@@ -1228,6 +1233,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   async updateProcess(input: UpdateImpoundProcessInput): Promise<ImpoundProcess | undefined> {
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) return undefined;
+    if (input.checkRemovalParties) await input.checkRemovalParties(this.client as Prisma.TransactionClient, await this.findProcessById(input.tenantId, input.processId));
     try {
       await this.client.impoundProcess.updateMany({
         where: { tenant_id: input.tenantId, id: input.processId },
@@ -1261,6 +1267,9 @@ export class PrismaImpoundRepository implements ImpoundRepository {
           incident_report_number: input.incidentReportNumber,
           legal_basis: input.legalBasis,
           financial_institution_id: input.financialInstitutionId,
+          supplier_id: input.supplierId,
+          tow_driver_id: input.towDriverId,
+          authority_credential_id: input.authorityCredentialId,
           updated_by: input.updatedBy,
         }),
       });
@@ -2842,13 +2851,50 @@ export class PrismaImpoundRepository implements ImpoundRepository {
             AND status IN (${Prisma.join([...OPEN_REMOVAL_CALL_STATUSES])})
           ORDER BY id FOR UPDATE`
       : [];
+    const before = await this.findYardTransfer(input.tenantId, input.processId, input.transferId);
+    if (!before) throw exitNotFound();
+    // A vaga vem antes do processo, na mesma ordem do cancelamento e da alocação.
+    const [reserved] = await this.client.$queryRaw<Array<{ code: string; status: string; current_process_id: string | null }>>`
+      SELECT code, status, current_process_id FROM yard_spots
+      WHERE tenant_id = ${input.tenantId}::uuid AND id = ${before.toSpotId}::uuid
+      FOR UPDATE`;
     const locked = await this.lockProcess(input.tenantId, input.processId);
     if (!locked) throw exitNotFound();
-    if ((await this.serviceOrderOf(input)) !== serviceOrderId) throw exitRetryError();
     const transfer = await this.lockYardTransfer(input);
     const scope = await this.readExitScopeForShare(input, [transfer.toYardId]);
     if (!canAccessRequiredYard(scope, transfer.toYardId)) throw exitNotFound(); // TRANSFER_RECEIVE_SCOPE
-    if (transfer.status !== "IN_TRANSIT") throw yardTransferClosed();
+    if (transfer.status !== "IN_TRANSIT") {
+      if (transfer.status === "RECEIVED" && transfer.closedBy === input.actorId &&
+          await this.client.custodyEvent.findFirst({
+            where: {
+              tenant_id: input.tenantId, process_id: input.processId, type: "YARD_TRANSFER", actor_id: input.actorId,
+              AND: [
+                { payload: { path: ["phase"], equals: "received" } },
+                { payload: { path: ["transferId"], equals: transfer.id } },
+                { payload: { path: ["clientActionId"], equals: input.clientActionId } },
+              ],
+            },
+            select: { id: true },
+          })) return { transfer, removalCallIds: [], replayed: true };
+      throw yardTransferClosed();
+    }
+
+    if ((await this.serviceOrderOf(input)) !== serviceOrderId) throw exitRetryError();
+    const sameSpot = transfer.toSpotId === before.toSpotId;
+    const spot = sameSpot ? reserved : await this.client.yardSpot.findFirst({
+      where: { tenant_id: input.tenantId, id: transfer.toSpotId },
+      select: { code: true, status: true, current_process_id: true },
+    });
+    const vehicle = await this.client.impoundProcess.findUniqueOrThrow({
+      where: { id: input.processId }, select: { vehicle_plate: true },
+    });
+    assertYardTransferArrival(input, {
+      vehiclePlate: vehicle.vehicle_plate || null,
+      toSpotId: transfer.toSpotId,
+      toSpotCode: spot?.code ?? null,
+      // Se mudou o vínculo, o novo id aparece na resposta e será travado na próxima conferência.
+      available: spot?.status === "OCCUPIED" && spot.current_process_id === input.processId,
+    }, sameSpot);
 
     const closed = await this.client.yardTransfer.update({
       where: { tenant_id_id: { tenant_id: input.tenantId, id: transfer.id } },
@@ -2872,7 +2918,9 @@ export class PrismaImpoundRepository implements ImpoundRepository {
         data: { yard_id: transfer.toYardId },
       });
     }
-    await this.appendYardTransferEvent(input, "received", { from: transfer.fromYardId, to: transfer.toYardId }, input.occurredAt);
+    await this.appendYardTransferEvent(input, "received", {
+      from: transfer.fromYardId, to: transfer.toYardId, transferId: transfer.id, clientActionId: input.clientActionId,
+    }, input.occurredAt);
     return { transfer: mapYardTransfer(closed), removalCallIds };
   }
 
@@ -2997,7 +3045,7 @@ export class PrismaImpoundRepository implements ImpoundRepository {
   private async appendYardTransferEvent(
     input: { readonly tenantId: string; readonly processId: string; readonly actorId: string },
     phase: "started" | "received" | "cancelled",
-    yards: { readonly from: string; readonly to: string },
+    yards: { readonly from: string; readonly to: string; readonly transferId?: string; readonly clientActionId?: string },
     occurredAt: Date,
   ): Promise<void> {
     const head = await this.lockProcess(input.tenantId, input.processId); // as diárias também gravam na trilha
@@ -3830,6 +3878,8 @@ function buildWhere(input: ListImpoundProcessInput): Prisma.ImpoundProcessWhereI
         ...(input.profileId !== undefined ? { profile_id: input.profileId } : {}),
         ...(input.branchId !== undefined ? { branch_id: input.branchId } : {}),
         ...(input.uopId !== undefined ? { uop_id: input.uopId } : {}),
+        ...(input.supplierId !== undefined ? { supplier_id: input.supplierId } : {}),
+        ...(input.towDriverId !== undefined ? { tow_driver_id: input.towDriverId } : {}),
         ...(input.vehicleTypeId !== undefined ? { vehicle_type_id: input.vehicleTypeId } : {}),
         ...(input.financialInstitutionId !== undefined ? { financial_institution_id: input.financialInstitutionId } : {}),
         ...(input.financed === true ? { financial_institution_id: { not: null } } : {}),
@@ -3953,6 +4003,9 @@ type ProcessRecord = {
   readonly profile_id: string;
   readonly branch_id?: string | null;
   readonly uop_id?: string | null;
+  readonly supplier_id?: string | null;
+  readonly tow_driver_id?: string | null;
+  readonly authority_credential_id?: string | null;
   readonly regime_scope: string;
   readonly regime_owner_notif_days: number;
   readonly regime_notice_edict_day: number;
@@ -4093,6 +4146,9 @@ function mapProcess(record: ProcessRecord): ImpoundProcess {
     profileId: record.profile_id,
     branchId: record.branch_id ?? undefined,
     uopId: record.uop_id ?? undefined,
+    supplierId: record.supplier_id ?? undefined,
+    towDriverId: record.tow_driver_id ?? undefined,
+    authorityCredentialId: record.authority_credential_id ?? undefined,
     regime: {
       scope: record.regime_scope as NonNullable<ImpoundProcess["regime"]>["scope"],
       ownerNotifDays: record.regime_owner_notif_days,

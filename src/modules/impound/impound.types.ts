@@ -1,4 +1,5 @@
 import type { Permission, Role } from "../core-saas/permissions/catalog.js";
+import type { RemovalPartiesCheck } from "./impound.removal-parties.js";
 import type { YardTransferView } from "./impound-yard-transfer.js";
 import type { DailyCap, DailyModel, ProfileScope, ReleaseRequirement } from "../jurisdiction/jurisdiction.types.js";
 
@@ -259,6 +260,10 @@ export type ImpoundProcess = {
   readonly branchName?: string;
   readonly uopId?: string;
   readonly uopName?: string;
+  // B-LEG-M09-06 (G-CAMPOS) — prestador e guincheiro da remoção, e a credencial da autoridade que pediu.
+  readonly supplierId?: string;
+  readonly towDriverId?: string;
+  readonly authorityCredentialId?: string;
   readonly status: ImpoundStatus;
   readonly enteredAt?: Date;
   // B-LEG-M12-12C — data de entrada INFORMADA na criação (t4-07). NÃO é o t0 do motor de diárias nem do de
@@ -558,6 +563,9 @@ export type CreateImpoundProcessInput = {
   // B-LEG-M12-12 — setor/filial e UOP informados ou herdados do recorte do usuário na entrada manual.
   readonly branchId?: string;
   readonly uopId?: string;
+  readonly supplierId?: string;
+  readonly towDriverId?: string;
+  readonly authorityCredentialId?: string;
   readonly originAgentName?: string;
   readonly authorityCaseNumber?: string;
   readonly incidentReportNumber?: string;
@@ -574,6 +582,7 @@ export type CreateImpoundProcessInput = {
   readonly declaredEnteredAt?: Date;
   // B-GRV-PROCESSO-ENTRADA-REENVIO — chave do envio e impressão digital do pedido; ausente nas portas sem chave.
   readonly openAction?: ImpoundOpenAction;
+  readonly checkRemovalParties?: RemovalPartiesCheck;
   // Evento de abertura (STATUS_CHANGE null→IN_REMOVAL) computado na MESMA tx do INSERT do processo.
   readonly openingEvent: CustodyEventDraft;
   // B-LEG-M12-12C — itens de cobrança da entrada (t4-13), gravados na MESMA tx/unidade do processo, na ordem
@@ -644,6 +653,10 @@ export type UpdateImpoundProcessInput = {
   // B-LEG-M12-07 — vínculo da financeira (id + nome resolvido).
   readonly financialInstitutionId?: string | null;
   readonly financialInstitutionName?: string | null;
+  readonly supplierId?: string | null;
+  readonly towDriverId?: string | null;
+  readonly authorityCredentialId?: string | null;
+  readonly checkRemovalParties?: RemovalPartiesCheck;
   // Prende a data da cobrança; `null` solta; ausente não mexe. Só a correção da entrada usa.
   readonly billingEntryLock?: { readonly lockedAt: Date; readonly enteredAt: Date | null } | null;
   readonly updatedBy?: string;
@@ -709,6 +722,8 @@ export type ListImpoundProcessInput = {
   readonly profileId?: string;
   readonly branchId?: string;
   readonly uopId?: string;
+  readonly supplierId?: string;
+  readonly towDriverId?: string;
   readonly vehicleTypeId?: string;
   readonly financialInstitutionId?: string;
   readonly financed?: boolean;

@@ -56,6 +56,7 @@ test("T-14: o bloco da lista aplica person_gap no servidor e o filtro sai em um 
   await React.act(async () => root.render(h(MemoryRouter, { initialEntries: ["/patios/processos"] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(ProcessosPage)))))));
   const settle = async () => { for (let i = 0; i < 8; i++) await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); }); };
   await settle();
+  assert.doesNotMatch(text(host), /Começar do zero/, "a barra não oferece reset sem filtros");
   const card = elements(host, (element) => element.localName === "button" && element.getAttribute("aria-label") === "Sem proprietário")[0];
   assert.ok(card, text(host));
   await React.act(async () => { (propsOf(card).onClick as () => void)(); });

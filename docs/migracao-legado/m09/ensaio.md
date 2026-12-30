@@ -4,6 +4,8 @@ O job `backend-postgres` roteia `tests/leg-m09-07-rehearsal-db.test.ts` pela con
 
 O TAP produz dois diagnósticos JSON `m09_rehearsal@1`. Cada diagnóstico guarda métricas, versões, códigos e referências opacas. `executionRef` e `batchRef` devem ser distintos. `snapshotSha256`, `scopeSha256`, versões, `outcomeSha256`, partições e códigos devem coincidir. A duração mede cada execução individual. A amostra valida o registro de origem, o mapa, o destino vivo e a entrada no acervo pela mesma organização.
 
+No GitHub, o executor PostgreSQL publica duas linhas JSON após o sucesso da suíte. Cada linha contém a versão e o estado do recibo, as referências opacas de execução e lote, os resumos do resultado, da cópia e do escopo, e a duração. O job falha quando a suíte passa sem produzir os dois recibos ou quando as referências e os resumos são incompatíveis.
+
 A fatia 07c exige duas linhas JSON com `status` igual a `ready` no mesmo head verde do GitHub. Registre o head e o identificador da execução do CI com as duas linhas. O recibo público usa referências opacas. O teste usa os IDs internos dos lotes somente durante a validação. A prontidão final continua sujeita ao cenário ponta a ponta.
 
 ## Situação da primeira prova

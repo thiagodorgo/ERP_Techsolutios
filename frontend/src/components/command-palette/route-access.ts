@@ -39,6 +39,7 @@ const telemetry: Rule = one("telemetry:read");
 
 const ERP_RULES: Readonly<Record<string, Rule>> = {
   "/dashboard": guard(["dashboard:read", "dashboard:view"]),
+  "/legacy-import/rollback": governed("/legacy-import/rollback", screen("legacy_import:read", "screen:tenant.legacyRollback")),
   "/approvals": one("work_orders:read"),
   "/work-orders": one("work_orders:read"),
   "/group": one("financial_entries:read"),
@@ -58,7 +59,7 @@ const ERP_RULES: Readonly<Record<string, Rule>> = {
   "/cadastros/tarifas": withSession((session) => canAccessTariffs(session.menu)),
   "/cadastros/filiais": one("branches:read"),
   "/cadastros/financeiras": screen("financial_institutions:read", "screen:registry.financialInstitutions"),
-  "/cadastros/credenciais-autoridade": one("authority_credentials:manage"),
+  "/cadastros/credenciais-autoridade": screen("authority_credentials:manage", "screen:registry.authorityCredentials"),
   "/cadastros/fornecedores": one("suppliers:read"),
   "/cadastros/tags": one("tags:read"),
   "/cadastros/classificacoes-financeiras": withSession((session) => canAccessFinancialClassifications(session.permissions)),

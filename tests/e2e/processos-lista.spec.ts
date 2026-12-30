@@ -91,15 +91,15 @@ async function buscar(page: Page, termo: string) {
   const resposta = page.waitForResponse(
     (response) => response.url().includes("/api/v1/impound-processes?") && new URL(response.url()).searchParams.get("search") === termo,
   );
-  await page.getByPlaceholder(/Buscar por placa, chassi, RENAVAM/).fill(termo);
+  await page.getByRole("button", { name: "Buscar ou ir para…" }).click();
+  await page.getByRole("combobox", { name: "Buscar destino" }).fill(termo);
   expect((await resposta).status()).toBe(200);
 }
 
 test("aceite 001 — a fila Em pátio mostra o estoque inteiro (180) com o total do servidor, paginado no servidor", async ({ page }) => {
-  await page.goto("/patios/processos?fila=em-patio");
+  await page.goto("/patios/processos?fila=em-patio&q=QXZ");
   await expect(page.getByRole("heading", { level: 1, name: "Processos", exact: true })).toBeVisible();
 
-  await buscar(page, "QXZ");
   await expect(page.getByText(`${EM_PATIO} registro(s)`)).toBeVisible();
   await expect(page.getByText(`1–20 de ${EM_PATIO}`)).toBeVisible();
   for (const coluna of ["Fabricante", "Modelo", "Situação", "Entrada"]) {
@@ -120,7 +120,11 @@ test("aceite 008 — veículo liberado há 2 anos é achado no servidor pelo cha
 
   for (const termo of [CHASSI_ANTIGO, RENAVAM_ANTIGO]) {
     await buscar(page, termo);
-    await expect(page.getByText("1 registro(s)")).toBeVisible();
-    await abrirFichaPelaLinha(page, PLACA_ANTIGA);
+    const resultado = page.getByRole("option", { name: new RegExp(PLACA_ANTIGA, "i") });
+    await expect(resultado).toHaveCount(1);
+    await page.getByRole("combobox", { name: "Buscar destino" }).focus();
+    await resultado.click();
+    await expect(page.getByRole("heading", { level: 1, name: `${PLACA_ANTIGA} Liberado`, exact: true })).toBeVisible();
+    await page.goto("/patios/processos");
   }
 });

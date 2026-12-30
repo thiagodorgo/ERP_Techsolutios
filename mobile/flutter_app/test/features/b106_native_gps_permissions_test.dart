@@ -141,18 +141,27 @@ void main() {
       }
     });
 
-    testWidgets('10. UI mostra politica sem background tracking', (
-      tester,
-    ) async {
-      await tester.pumpWidget(_cardApp());
-      await tester.pumpAndSettle();
+    testWidgets(
+      '10. UI informa a política e mantém o aviso pendente na entrada do app',
+      (tester) async {
+        await tester.pumpWidget(_cardApp());
+        await tester.pumpAndSettle();
 
-      expect(
-        find.textContaining('Se você encerrar o app, o envio para.'),
-        findsOneWidget,
-      );
-      expect(find.text('Aceitar captura manual'), findsOneWidget);
-    });
+        expect(
+          find.textContaining('Se você encerrar o app, o envio para.'),
+          findsOneWidget,
+        );
+        expect(
+          find.text('Confira o aviso de localização ao entrar no app.'),
+          findsOneWidget,
+        );
+        expect(find.text('Aceitar captura manual'), findsNothing);
+        expect(
+          find.textContaining('antes de pedir permissão nativa'),
+          findsNothing,
+        );
+      },
+    );
 
     testWidgets('11. UI nao chama provider ao abrir tela', (tester) async {
       final provider = _CountingDeviceLocationProvider(_fix());

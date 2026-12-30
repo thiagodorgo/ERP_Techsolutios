@@ -259,6 +259,30 @@ if (!connectionString) {
     assert.equal(await h.admin.damage.count({ where: { tenant_id: t.tenantId, work_order_id: t.workOrderAllowed } }), 1);
   });
 
+  test("D27-GRUPO-RDV: despesa vinculada à OS alcança a Frota pelo grupo do pátio", async () => {
+    const t = await h.seedTenant("rdv-grupo", ["vehicles"]);
+    const group = await h.admin.yardGroup.create({ data: { tenant_id: t.tenantId, name: "Grupo do RDV" } });
+    const process = await h.admin.impoundProcess.findFirstOrThrow({
+      where: { tenant_id: t.tenantId, service_order_id: t.workOrderAllowed },
+    });
+    const yard = await h.admin.yard.create({
+      data: { tenant_id: t.tenantId, branch_id: process.branch_id, yard_group_id: group.id, name: "Pátio do RDV", address: "Endereço sintético" },
+    });
+    await h.admin.impoundProcess.update({ where: { id: process.id }, data: { yard_id: yard.id } });
+    await h.admin.userAccessScope.updateMany({
+      where: { tenant_id: t.tenantId, user_id: t.tech.userId },
+      data: { scope_type: "YARD_GROUP", branch_id: null, yard_group_id: group.id },
+    });
+    const reportId = await h.createReport(t, t.tech, t.workOrderAllowed);
+    const [result] = await h.sync(t.tech, [
+      h.itemAction(randomUUID(), reportId, {
+        categoryKey: "damage", amount: 80, vehicleId: t.vehicleId, damageDescription: "Risco",
+      }),
+    ]);
+    assert.equal(result?.status, "processed");
+    assert.equal(await h.admin.damage.count({ where: { tenant_id: t.tenantId, work_order_id: t.workOrderAllowed } }), 1);
+  });
+
   test("[CA-06] retry é idempotente e erro reverte item e efeito", async () => {
     const t = await h.seedTenant("t06", ["vehicles"]);
     const reportId = await h.createReport(t, t.tech);
@@ -465,7 +489,7 @@ async function bootstrap(connection: string) {
         for (const tenantId of tenantIds) {
           for (const table of [
             "damage_attachments", "expense_receipts", "expense_events", "mobile_action_receipts", "expense_items", "expense_reports",
-            "fuel_logs", "damages", "impound_processes", "user_access_scopes", "work_orders", "jurisdiction_profiles", "yards", "branches",
+            "fuel_logs", "damages", "impound_processes", "user_access_scopes", "work_orders", "jurisdiction_profiles", "yards", "yard_groups", "branches",
             "vehicles", "expense_policies", "users",
           ]) {
             await admin.$executeRawUnsafe(`DELETE FROM ${table} WHERE tenant_id = $1::uuid`, tenantId);

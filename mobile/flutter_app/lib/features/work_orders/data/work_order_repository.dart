@@ -13,8 +13,11 @@ import '../../../core/bootstrap/bootstrap_session_match.dart';
 import '../../../core/config/app_config.dart';
 import '../../../core/evidence/evidence_blob_store.dart';
 import '../../../core/local_db/drift_work_order_local_store.dart';
+import '../../../core/local_db/app_database.dart';
 import '../../../core/local_db/database_provider.dart';
+import '../../../core/local_db/local_form_draft.dart';
 import '../../../core/network/api_contracts.dart';
+import '../../../core/permissions/permission_resolver.dart';
 import '../../../core/network/api_error.dart';
 import '../../../core/sync/sync_action_factory.dart';
 import '../../../core/sync/sync_models.dart';
@@ -136,12 +139,6 @@ const workOrderActionReferenceKeys = <String, Set<String>>{
 const _pendingActionStatuses = <SyncStatus>{
   SyncStatus.pending,
   SyncStatus.syncing,
-  SyncStatus.failed,
-  SyncStatus.conflict,
-};
-
-const _blobStillOnDeviceUploadStatuses = <SyncStatus>{
-  SyncStatus.pending,
   SyncStatus.failed,
   SyncStatus.conflict,
 };
@@ -417,7 +414,7 @@ class WorkOrderRepository extends ChangeNotifier {
       final row = await _reloadRow(localId);
       if (row == null) continue;
       final actions = await _syncQueue.actionsForTenant(tenantId);
-      // Ciclo 2 (C2-01, RQ-1): a fabricada sai incondicional (regra de fabricação, C2-04 mantido); a reconciliada
+      // A semente sem foto pendente sai pela regra de fabricação; a reconciliada
       // passa por duas portas — o gancho (ramos 1-5) e o predicado do próprio DELETE (linha e material), atômico.
       // `false` do store não é erro: a linha fica, com o selo, até o próximo pull.
       if (_isFabricated(row, actions)) {
@@ -572,11 +569,7 @@ class WorkOrderRepository extends ChangeNotifier {
     // Ramo 3 — blob de evidência ainda no aparelho e não enviado. Blob ausente (`LOCAL_BLOB_MISSING`) não tem o que
     // perder; evidência sem blob com o metadado já enviado também não.
     for (final evidence in await _localStore.loadEvidence(row.localId)) {
-      if (evidence.localBlobRef != null &&
-          _blobStillOnDeviceUploadStatuses.contains(evidence.uploadStatus) &&
-          evidence.uploadErrorCode != 'LOCAL_BLOB_MISSING') {
-        return true;
-      }
+      if (evidence.hasPendingPhoto) return true;
     }
     // Ramos 4 e 5 — vistoria e materiais do prestador (tabelas de outros módulos, pelo gancho do provider).
     final external = _hasExternalPendingWork;
@@ -702,6 +695,7 @@ class WorkOrderRepository extends ChangeNotifier {
     required String captureSource,
     String? checksum,
     Uint8List? bytes,
+    bool draft = false,
   }) => _serial(
     () => _attachEvidenceLocked(
       workOrderLocalId: workOrderLocalId,
@@ -711,6 +705,7 @@ class WorkOrderRepository extends ChangeNotifier {
       captureSource: captureSource,
       checksum: checksum,
       bytes: bytes,
+      draft: draft,
     ),
   );
 
@@ -1223,6 +1218,7 @@ class WorkOrderRepository extends ChangeNotifier {
     required String captureSource,
     String? checksum,
     Uint8List? bytes,
+    required bool draft,
   }) async {
     final wo = findById(workOrderLocalId);
     if (wo == null) throw StateError('WorkOrder $workOrderLocalId not found');
@@ -1244,6 +1240,10 @@ class WorkOrderRepository extends ChangeNotifier {
       );
     }
 
+    if (draft) _requireEvidencePermission();
+    if (draft && (bytes == null || _evidenceBlobStore == null)) {
+      throw StateError('A foto não está disponível no aparelho.');
+    }
     final now = DateTime.now().toUtc();
     final trimmedChecksum = checksum?.trim();
     final normalizedChecksum =
@@ -1265,40 +1265,189 @@ class WorkOrderRepository extends ChangeNotifier {
       checksum: normalizedChecksum != null && normalizedChecksum.isNotEmpty
           ? normalizedChecksum
           : null,
-      syncStatus: SyncStatus.pending,
-      uploadStatus: SyncStatus.pending,
+      syncStatus: draft ? SyncStatus.local : SyncStatus.pending,
+      uploadStatus: draft ? SyncStatus.local : SyncStatus.pending,
       localBlobRef: localBlobRef,
       createdAt: now,
     );
 
     await _localStore.saveEvidence(evidence);
 
-    final action = _actionFactory.create(
-      tenantId: _session.activeTenant.tenantId,
-      type: EvidenceSyncActionTypes.workOrderPhoto,
-      clientActionId: evidenceLocalId,
-      payload: {
-        'local_evidence_id': evidenceLocalId,
-        // `local_id` aponta a OS enquanto ela ainda não tem id real: o aceite da
-        // criação injeta `work_order_id` e a foto sobe pelo id devolvido (Fatia B).
-        'local_id': workOrderLocalId,
-        if (wo.serverId != null && wo.serverId!.trim().isNotEmpty)
-          'work_order_id': wo.serverId!.trim(),
-        'kind': 'photo',
-        'file_name': fileName,
-        'content_type': mimeType,
-        'size_bytes': sizeBytes,
-        if (normalizedChecksum != null && normalizedChecksum.isNotEmpty)
-          'sha256': normalizedChecksum,
-      },
-    );
-    await _syncQueue.enqueue(action);
+    if (!draft) await _enqueueEvidence(wo, evidence);
     notifyListeners();
     return evidence;
   }
 
-  Future<List<WorkOrderEvidence>> loadEvidence(String workOrderLocalId) =>
-      _localStore.loadEvidence(workOrderLocalId);
+  LocalFormDraft? evidenceDescriptionDraft(
+    String workOrderId,
+    String evidenceId,
+  ) {
+    final db = _creationDatabase;
+    if (db is! AppDatabase) return null;
+    return LocalFormDraft(
+      db,
+      _session,
+      form: 'work_order_evidence',
+      recordId: workOrderId,
+      fieldId: evidenceId,
+    );
+  }
+
+  Future<void> submitEvidenceDraft({
+    required String workOrderLocalId,
+    required String evidenceId,
+    required String caption,
+  }) => _serial(
+    () => _submitEvidenceDraftLocked(
+      workOrderLocalId: workOrderLocalId,
+      evidenceId: evidenceId,
+      caption: caption,
+    ),
+  );
+
+  Future<void> _submitEvidenceDraftLocked({
+    required String workOrderLocalId,
+    required String evidenceId,
+    required String caption,
+  }) async {
+    final description = caption.trim();
+    if (description.isEmpty) throw ArgumentError('Informe a descrição.');
+    final (order, evidence) = await _evidenceForEdit(
+      workOrderLocalId,
+      evidenceId,
+    );
+    if (evidence.syncStatus != SyncStatus.local) return;
+
+    final draft = evidenceDescriptionDraft(workOrderLocalId, evidenceId);
+    final described = evidence.copyWith(caption: description);
+    final pending = described.copyWith(
+      syncStatus: SyncStatus.pending,
+      uploadStatus: SyncStatus.pending,
+    );
+    final action = _evidenceAction(order, pending);
+    final database = _creationDatabase;
+    final queue = _syncQueue;
+    if (database != null &&
+        queue is TransactionalSyncQueue &&
+        queue.canCommitWith(database)) {
+      await _commitWithAction(action, () async {
+        await _localStore.saveEvidence(pending);
+        await draft?.clear();
+      });
+    } else {
+      // Stores sem banco compartilhado preservam o rascunho até a fila
+      // aceitar. A retomada reutiliza a descrição que já entrou na fila.
+      final actions = await queue.actionsForTenant(order.tenantId);
+      final queued = actions
+          .where((a) => a.clientActionId == evidenceId)
+          .firstOrNull;
+      if (queued == null) await queue.enqueue(action);
+      await _localStore.saveEvidence(
+        pending.copyWith(
+          caption: queued?.payload['caption'] as String? ?? description,
+          syncStatus: queued?.status ?? SyncStatus.pending,
+        ),
+      );
+      await draft?.clear();
+    }
+    notifyListeners();
+  }
+
+  Future<(WorkOrder, WorkOrderEvidence)> _evidenceForEdit(
+    String workOrderLocalId,
+    String evidenceId,
+  ) async {
+    _requireEvidencePermission();
+    final order = findById(workOrderLocalId);
+    final evidence = await _localStore.findEvidence(evidenceId);
+    if (order == null ||
+        order.tenantId != _session.activeTenant.tenantId ||
+        evidence == null ||
+        evidence.tenantId != order.tenantId ||
+        evidence.workOrderLocalId != workOrderLocalId) {
+      throw StateError('Evidência indisponível.');
+    }
+    return (order, evidence);
+  }
+
+  void _requireEvidencePermission() {
+    if (!const PermissionResolver().has(
+      _session.permissions,
+      'work_orders:update',
+    )) {
+      throw StateError('Acesso não permitido.');
+    }
+  }
+
+  Future<void> retryEvidence(String workOrderLocalId, String evidenceId) =>
+      _serial(() => _retryEvidenceLocked(workOrderLocalId, evidenceId));
+
+  Future<void> _retryEvidenceLocked(
+    String workOrderLocalId,
+    String evidenceId,
+  ) async {
+    final (_, evidence) = await _evidenceForEdit(workOrderLocalId, evidenceId);
+    final actions = await _syncQueue.actionsForTenant(evidence.tenantId);
+    final action = actions
+        .where(
+          (item) =>
+              item.clientActionId == evidenceId &&
+              item.type == EvidenceSyncActionTypes.workOrderPhoto,
+        )
+        .firstOrNull;
+    if (action?.status == SyncStatus.failed) {
+      await _syncQueue.update(
+        action!.copyWith(
+          status: SyncStatus.pending,
+          retryCount: 0,
+          clearLastErrorCode: true,
+          clearLastSafeError: true,
+        ),
+      );
+    }
+  }
+
+  Future<void> _enqueueEvidence(WorkOrder wo, WorkOrderEvidence evidence) =>
+      _syncQueue.enqueue(_evidenceAction(wo, evidence));
+
+  SyncAction _evidenceAction(WorkOrder wo, WorkOrderEvidence evidence) =>
+      _actionFactory.create(
+        tenantId: evidence.tenantId,
+        type: EvidenceSyncActionTypes.workOrderPhoto,
+        clientActionId: evidence.localId,
+        payload: {
+          'local_evidence_id': evidence.localId,
+          'local_id': evidence.workOrderLocalId,
+          if (wo.serverId != null && wo.serverId!.trim().isNotEmpty)
+            'work_order_id': wo.serverId!.trim(),
+          'kind': 'photo',
+          'file_name': evidence.fileName,
+          'content_type': evidence.mimeType,
+          'size_bytes': evidence.sizeBytes,
+          'sha256': ?evidence.checksum,
+          'caption': ?evidence.caption,
+        },
+      );
+
+  Future<List<WorkOrderEvidence>> loadEvidence(String workOrderLocalId) async {
+    final tenantId = _session.activeTenant.tenantId;
+    final records = (await _localStore.loadEvidence(
+      workOrderLocalId,
+    )).where((item) => item.tenantId == tenantId).toList(growable: false);
+    if (records.isEmpty) return records;
+    final queueStates = {
+      for (final action in await _syncQueue.actionsForTenant(tenantId))
+        if (action.type == EvidenceSyncActionTypes.workOrderPhoto &&
+            action.payload['local_id'] == workOrderLocalId)
+          action.clientActionId: action.status,
+    };
+    // Falhas de transporte ficam na fila mesmo quando o servidor não
+    // conseguiu devolver a resposta que atualiza a fotografia local.
+    return [
+      for (final record in records)
+        record.copyWith(syncStatus: queueStates[record.localId]),
+    ];
+  }
 
   Future<SyncAction> _reportUnableToStartLocked({
     required String localId,

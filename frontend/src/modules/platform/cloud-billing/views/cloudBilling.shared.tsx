@@ -1,5 +1,5 @@
-import { AlertTriangle, Building2, CalendarDays, Clock, Cloud, DollarSign, Layers, Play, Plus, Receipt, RefreshCw, Scale, Search, Server, TrendingUp, Upload, UserCog, Users, X, type LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { AlertTriangle, Building2, CalendarDays, Clock, Cloud, DollarSign, Layers, Play, Plus, Receipt, RefreshCw, Scale, Server, TrendingUp, Upload, UserCog, Users, X, type LucideIcon } from "lucide-react";
+import { useSyncExternalStore, type ReactNode } from "react";
 
 import { MonthSeriesChart, ProportionBar, ProportionBars, type MonthSeriesPoint, type ProportionBarItem } from "../../../../components/charts";
 import { DenseTable, type DenseColumn } from "../../../../components/dense-list";
@@ -58,7 +58,6 @@ export type CloudBillingViewProps = {
   readonly onToggleRow: (rowId: string) => void;
   readonly onClearTarget: () => void;
   readonly onMode: (modo: ListMode) => void;
-  readonly onSearch: (text: string) => void;
   /** Trocar o mês da tela (seletor ou mês do gráfico). */
   readonly onMonth: (month: string) => void;
   readonly onAction: (action: CloudBillingAction) => void;
@@ -1015,8 +1014,24 @@ function parcelColumns(model: CloudBillingView): DenseColumn<Parcel>[] {
   ];
 }
 
-export function ListPanel({ model, access, onTarget, onToggleRow, onClearTarget, onMode, onSearch, onAction, onMonth, showGroupColumn, pctBar }: CloudBillingViewProps & { readonly showGroupColumn: boolean; readonly pctBar: boolean }) {
+const compactListQuery = "(max-width: 1100px)";
+function subscribeCompactList(listener: () => void) {
+  if (typeof window.matchMedia !== "function") return () => {};
+  const query = window.matchMedia(compactListQuery);
+  query.addEventListener("change", listener);
+  return () => query.removeEventListener("change", listener);
+}
+const isCompactList = () => window.matchMedia?.(compactListQuery).matches ?? false;
+const desktopList = () => false;
+
+function compactColumns<T>(columns: DenseColumn<T>[]): DenseColumn<T>[] {
+  const hidden = new Set(["assinatura", "pct", "orgs"]);
+  return columns.filter((column) => !hidden.has(column.key)).map((column) => ({ ...column, width: undefined }));
+}
+
+export function ListPanel({ model, access, onTarget, onToggleRow, onClearTarget, onMode, onAction, onMonth, showGroupColumn, pctBar }: CloudBillingViewProps & { readonly showGroupColumn: boolean; readonly pctBar: boolean }) {
   const ui = model.ui;
+  const compact = useSyncExternalStore(subscribeCompactList, isCompactList, desktopList);
   void onTarget;
   const tabs: { readonly id: ListMode; readonly label: string; readonly rowCount?: number }[] = [
     { id: "tenant", label: "Por organização", rowCount: model.lines.length },
@@ -1032,9 +1047,10 @@ export function ListPanel({ model, access, onTarget, onToggleRow, onClearTarget,
   let body: ReactNode;
   let footer: ReactNode;
   if (ui.modo === "tenant") {
+    const columns = tenantColumns(model, showGroupColumn && !compact, pctBar && !compact);
     body = model.tenantRows.length ? (
       <DenseTable
-        columns={tenantColumns(model, showGroupColumn, pctBar)}
+        columns={compact ? compactColumns(columns) : columns}
         rows={model.tenantRows}
         keyForRow={(line) => `t:${line.tenantId}`}
         sort={null}
@@ -1065,9 +1081,10 @@ export function ListPanel({ model, access, onTarget, onToggleRow, onClearTarget,
       </>
     );
   } else if (ui.modo === "group") {
+    const columns = groupColumns(pctBar && !compact);
     body = model.groupRows.length ? (
       <DenseTable
-        columns={groupColumns(pctBar)}
+        columns={compact ? compactColumns(columns) : columns}
         rows={model.groupRows}
         keyForRow={(row) => row.rowId}
         sort={null}
@@ -1124,11 +1141,6 @@ export function ListPanel({ model, access, onTarget, onToggleRow, onClearTarget,
             </button>
           ))}
         </div>
-        <label className="pat-os-search">
-          <Search size={14} aria-hidden="true" />
-          <span className="sr-only">Buscar organização ou grupo</span>
-          <input type="search" value={ui.busca} placeholder="Buscar organização ou grupo" onChange={(event) => onSearch(event.currentTarget.value)} />
-        </label>
         {ui.modo === "group" && canCreateGroup(access) ? (
           <button type="button" className="pat-btn cb-btn--compact" onClick={() => onAction({ kind: "group-new" })}>
             <Plus size={13} aria-hidden="true" />

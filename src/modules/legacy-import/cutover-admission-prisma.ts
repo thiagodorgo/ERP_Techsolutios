@@ -52,8 +52,10 @@ function admissionStore(tx: Prisma.TransactionClient): CutoverAdmissionStore {
   };
 }
 
-export function readPrismaCutoverDrain(tx: Prisma.TransactionClient, tenantId: string) {
-  return readCutoverDrain(admissionStore(tx), tenantId);
+export function readPrismaCutoverDrain(
+  tx: Prisma.TransactionClient, tenantId: string, frozenMode?: Parameters<typeof readCutoverDrain>[2],
+) {
+  return readCutoverDrain(admissionStore(tx), tenantId, frozenMode);
 }
 
 export async function assertCutoverLoad(
@@ -70,6 +72,29 @@ export async function assertCutoverLoad(
       await admissionStore(tx).count(tenantId) !== 0n) {
     throw new CutoverInProgress();
   }
+}
+
+/** Lê o lote aprovado corrente da organização na mesma unidade da trava compartilhada da
+ * virada. É a fonte que `assertCutoverLoad` exige para admitir a carga na janela congelada:
+ * relê a linha corrente de `legacy_cutover_states` já observada, sem abrir transação própria. */
+export function readApprovedCutoverLoad(
+  tx: Prisma.TransactionClient, tenantId: string, batchId: string,
+): Promise<ApprovedCutoverLoad | undefined> {
+  return readCutoverPolicy(tx, tenantId, "shared").then((state) => {
+    if (!state || state.import_batch_id !== batchId) return undefined;
+    return {
+      tenantId,
+      batchId: state.import_batch_id,
+      identity: {
+        batch_ref: state.batch_ref,
+        snapshot_sha256: state.snapshot_sha256,
+        manifest_sha256: state.manifest_sha256,
+        approved_head: state.approved_head,
+        contract_version: state.contract_version,
+        transformer_version: state.transformer_version,
+      },
+    };
+  });
 }
 
 async function complete(tx: Prisma.TransactionClient, tenantId: string, id: string) {

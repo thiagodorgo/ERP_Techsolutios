@@ -40,6 +40,7 @@ test("F3 · divergência sai só dos fatos gravados e nunca deixa o pagamento co
     [{ receipts: [receipt(), duplicate] }, ["duplicate_payment"]],
     [{ receipts: [receipt({ accumulatedCents: 10_251n })] }, ["paid_above_expected"]],
     [{ settled: false }, ["receipt_without_settled_payment"]],
+    [{ dispatchNeedsReview: true }, ["payout_dispatch_needs_review"]],
     [{ settled: false, receipts: [receipt({ accumulatedCents: 10_300n }), duplicate] }, ["duplicate_payment", "paid_above_expected", "receipt_without_settled_payment"]],
   ];
   for (const [changes, divergences] of cases) {
@@ -124,6 +125,15 @@ test("F3 · inexistente, fora do alcance e identificador inválido respondem o m
     assert.deepEqual([invalid.body.error.code, invalid.body.error.message], [missing.body.error.code, missing.body.error.message]);
     assert.equal((await h.get("finance", `/${intentId}?tenantId=${randomUUID()}`)).status, 422);
     assert.equal(h.reads.length, 1);
+  } finally { await h.close(); }
+});
+
+test("G1 · conferência do pagamento mostra despacho pendente após o limite", async () => {
+  const h = await setup([{ scopeType: "ORGANIZATION" }], facts({ dispatchNeedsReview: true }));
+  try {
+    const { status, body } = await h.get("finance");
+    assert.equal(status, 200);
+    assert.deepEqual([body.state, body.divergences], ["needs_review", ["payout_dispatch_needs_review"]]);
   } finally { await h.close(); }
 });
 

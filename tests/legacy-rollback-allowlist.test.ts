@@ -6,6 +6,7 @@ import {
   isCutoverEventType,
   validateCutoverEventMetadata,
 } from "../src/modules/legacy-import/cutover-events.js";
+import { planAfterOpenCapture } from "../src/modules/legacy-import/rollback.service.js";
 
 test("ledger: vocabulário fechado para cada fase do corte", () => {
   assert.deepEqual(CUTOVER_EVENT_TYPES_BY_PHASE, {
@@ -55,4 +56,20 @@ test("T-10 (ledger): aceita apenas metadados tipados e permitidos para o evento"
   assert.throws(() => validateCutoverEventMetadata("EVENTS_CAPTURED", []));
   assert.throws(() => validateCutoverEventMetadata("EVENTS_CAPTURED", null));
   assert.throws(() => validateCutoverEventMetadata("constructor", {}));
+});
+
+test("A-08 · a captura usa apenas os campos autorizados do fato", () => {
+  const scope = { tenantId: "organization", importBatchId: "batch", rollbackId: "rollback" };
+  const t0 = "2027-01-01T00:00:00.000Z";
+  const payment = {
+    kind: "payment", sourceRef: "synthetic_payment", occurredAt: t0, cents: 720,
+    confirmed: true, decision: "KEEP_ERP_CONFIRMED",
+  } as const;
+  const withPayload = Object.defineProperty({ ...payment }, "payload", {
+    enumerable: true,
+    get() { throw new Error("a captura leu o corpo do domínio"); },
+  });
+  const expected = planAfterOpenCapture(scope, t0, [payment]);
+  assert.deepEqual(planAfterOpenCapture(scope, t0, [payment, withPayload]), expected);
+  assert.deepEqual(planAfterOpenCapture(scope, t0, [{ ...payment, fiscalBody: "synthetic_body" }]), expected);
 });

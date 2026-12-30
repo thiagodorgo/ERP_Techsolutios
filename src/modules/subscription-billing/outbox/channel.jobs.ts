@@ -63,6 +63,7 @@ export type ChannelDeps = {
   readonly impoundPayments?: ImpoundSettlementPort;
   readonly resolvePatioPort?: ReconcileDeps["resolvePatioPort"];
   readonly resolveImpoundPaymentReference?: (ref: string) => Promise<ResolvedImpoundPayment | null>;
+  readonly holdVerifiedNotice?: ReconcileDeps["holdVerifiedNotice"];
   readonly expireImpoundPayments?: (tenantId: string, now: Date) => Promise<void>;
   readonly patioRecovery?: Omit<PatioRecoveryTickDeps, "now" | "reconcile">;
   /** B-ASS-08c2 (plano §4.5, §4.6): as organizações da plataforma (sem a de sistema), para a varredura da nota e o poll da
@@ -90,6 +91,7 @@ function reconcileDepsOf(deps: ChannelDeps): ReconcileDeps {
     ...(deps.resolveKeepInvoice ? { resolveKeepInvoice: deps.resolveKeepInvoice } : {}),
     ...(deps.impoundPayments ? { impoundPayments: deps.impoundPayments } : {}),
     ...(deps.resolveImpoundPaymentReference ? { resolveImpoundPaymentReference: deps.resolveImpoundPaymentReference } : {}),
+    ...(deps.holdVerifiedNotice ? { holdVerifiedNotice: deps.holdVerifiedNotice } : {}),
     ...(deps.now ? { now: deps.now } : {}),
   };
 }

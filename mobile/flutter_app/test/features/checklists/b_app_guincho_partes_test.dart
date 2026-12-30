@@ -2,12 +2,18 @@
 // T2-1 (agrupador), T2-2 (ir e voltar), T2-3 (obrigatória faltando), T2-4
 // (pátio continua em lista), mais veículo da OS, os 3 temas, letra a 200% e
 // alvo de toque. A captura no fim só grava com `ERP_CAPTURAS_DIR`.
+import 'package:erp_techsolutions_mobile/app/router.dart';
+import 'package:erp_techsolutions_mobile/core/auth/auth_notifier.dart';
+import 'package:erp_techsolutions_mobile/core/bootstrap/app_entry_provider.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_repository.dart';
 import 'package:erp_techsolutions_mobile/core/bootstrap/bootstrap_session.dart';
+import 'package:erp_techsolutions_mobile/core/network/api_contracts.dart';
 import 'package:erp_techsolutions_mobile/core/permissions/permission_resolver.dart';
+import 'package:erp_techsolutions_mobile/core/sync/sync_action_factory.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_action_store.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_models.dart';
 import 'package:erp_techsolutions_mobile/core/sync/sync_providers.dart';
+import 'package:erp_techsolutions_mobile/features/campo/ui/checklist_coleta_tela.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_local_store.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/data/checklist_repository.dart';
 import 'package:erp_techsolutions_mobile/features/checklists/domain/checklist_models.dart';
@@ -23,6 +29,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../capturas/captura_helper.dart';
+import '../../support/location_gate_test_support.dart';
 
 const _tenant = 'tenant-partes';
 
@@ -122,10 +129,33 @@ Widget _app({
   WorkOrder? os,
   ThemeData? tema,
   double escala = 1,
+  InMemorySyncActionStore? fila,
+  List<MobileChecklistField>? camposAlternativos,
 }) {
   final store = InMemoryChecklistLocalStore(
-    templates: [_template],
-    schemas: [_schema(campos ?? _campos)],
+    templates: [
+      _template,
+      if (camposAlternativos != null)
+        const MobileChecklistTemplate(
+          id: 'cl-alternativo',
+          tenantId: _tenant,
+          title: 'Modelo alternativo',
+          isRequired: true,
+          schemaVersion: 'v1',
+          status: 'active',
+        ),
+    ],
+    schemas: [
+      _schema(campos ?? _campos),
+      if (camposAlternativos != null)
+        MobileChecklistSchema(
+          id: 'schema-alternativo',
+          checklistId: 'cl-alternativo',
+          version: 'v1',
+          title: 'Modelo alternativo',
+          fields: camposAlternativos,
+        ),
+    ],
   );
   // Sem sinal, a entrega só abre quando a vistoria já está no aparelho.
   if (kind == MobileChecklistRunKind.delivery) {
@@ -151,8 +181,8 @@ Widget _app({
     routes: [
       GoRoute(
         path: '/run',
-        builder: (_, _) => ChecklistRunScreen(
-          checklistId: 'cl-partes',
+        builder: (_, state) => ChecklistRunScreen(
+          checklistId: state.uri.queryParameters['modelo'] ?? 'cl-partes',
           workOrderId: 'wo-partes',
           kind: kind,
         ),
@@ -163,7 +193,9 @@ Widget _app({
     overrides: [
       bootstrapSessionProvider.overrideWith((_) async => _session),
       checklistLocalStoreProvider.overrideWithValue(store),
-      syncActionStoreProvider.overrideWithValue(InMemorySyncActionStore([])),
+      syncActionStoreProvider.overrideWithValue(
+        fila ?? InMemorySyncActionStore([]),
+      ),
       workOrderLocalStoreProvider.overrideWithValue(
         InMemoryWorkOrderLocalStore([os ?? _os()]),
       ),
@@ -268,6 +300,62 @@ void main() {
     });
   });
 
+  testWidgets('MB-4f: a rota de produção abre a vistoria de coleta aprovada', (
+    tester,
+  ) async {
+    final world = GateWorld(accepted: true);
+    world.auth.complete(gateAuthState());
+    world.bootstrap.complete(_session);
+    final container = ProviderContainer(
+      overrides: [
+        ...world.overrides,
+        ...locationGateOpenOverrides,
+        appEntryKnownProvider.overrideWithValue(true),
+        appWebOnlyProvider.overrideWithValue(false),
+        mobileScreenAccessProvider.overrideWithValue(
+          MobileScreenAccess.fromFields(
+            towAllowed: true,
+            home: 'mobile.workOrders',
+            screens: ['mobile.workOrders', 'mobile.towInspection'],
+          ),
+        ),
+        checklistLocalStoreProvider.overrideWithValue(
+          InMemoryChecklistLocalStore(
+            templates: [_template],
+            schemas: [_schema(_campos)],
+          ),
+        ),
+        workOrderRepositoryProvider.overrideWithValue(
+          WorkOrderRepository(
+            session: _session,
+            syncQueue: world.queue,
+            actionFactory: SyncActionFactory(),
+            localStore: InMemoryWorkOrderLocalStore([_os()]),
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    await container.read(authStateProvider.future);
+    await container.read(bootstrapSessionProvider.future);
+    final router = container.read(appRouterProvider);
+    router.go('/checklists/cl-partes/run?workOrderId=wo-partes');
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp.router(
+          routerConfig: router,
+          theme: ErpMobileTheme.light(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ChecklistColetaTela), findsOneWidget);
+    expect(find.text('Quilometragem'), findsOneWidget);
+    expect(find.textContaining('OS-2891'), findsOneWidget);
+  });
+
   group('tela em partes', () {
     for (final kind in [
       MobileChecklistRunKind.collection,
@@ -308,12 +396,14 @@ void main() {
       );
     }
 
-    testWidgets('T2-2 ir e voltar mantém a resposta, e voltar não sai', (
+    testWidgets('T2-2 ir e voltar mantém respostas e ações pendentes', (
       tester,
     ) async {
+      final fila = InMemorySyncActionStore([]);
       await _abrir(
         tester,
         _app(
+          fila: fila,
           campos: [
             ..._campos,
             _campo('f-liga', MobileChecklistFieldType.boolean, 'Liga?', 5),
@@ -321,8 +411,14 @@ void main() {
         ),
       );
       await tester.enterText(find.byType(TextField), '58421');
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byType(Switch));
       await tester.tap(find.byType(Switch));
       await tester.pumpAndSettle();
+      final pendentes = (await fila.load())
+          .where((acao) => acao.type == ChecklistSyncActionTypes.answerUpsert)
+          .toList();
+      expect(pendentes, hasLength(2));
 
       await _avancar(tester);
       await _avancar(tester);
@@ -338,6 +434,48 @@ void main() {
       // O interruptor é desenhado a partir da resposta guardada.
       expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
       expect(find.byType(ChecklistRunScreen), findsOneWidget);
+      expect(
+        (await fila.load()).where(
+          (acao) => acao.type == ChecklistSyncActionTypes.answerUpsert,
+        ),
+        pendentes,
+      );
+    });
+
+    testWidgets('trocar o modelo mantém a resposta na vistoria de origem', (
+      tester,
+    ) async {
+      final fila = InMemorySyncActionStore([]);
+      await _abrir(
+        tester,
+        _app(
+          fila: fila,
+          camposAlternativos: [
+            _campo('f-km', MobileChecklistFieldType.text, 'Lacre', 1),
+          ],
+        ),
+      );
+      await tester.enterText(find.byType(TextField), '58421');
+      await tester.pumpAndSettle();
+      final antes = await fila.load();
+      expect(antes.single.payload['field_id'], 'f-km');
+      expect(antes.single.payload['text_value'], '58421');
+
+      final router = GoRouter.of(
+        tester.element(find.byType(ChecklistRunScreen)),
+      );
+      router.go('/run?modelo=cl-alternativo');
+      await tester.pumpAndSettle();
+      expect(find.text('Lacre'), findsOneWidget);
+      expect(find.text('Quilometragem'), findsNothing);
+      expect(find.text('58421'), findsNothing);
+      expect(await fila.load(), antes);
+
+      router.go('/run');
+      await tester.pumpAndSettle();
+      expect(find.text('Quilometragem'), findsOneWidget);
+      expect(find.text('58421'), findsOneWidget);
+      expect(await fila.load(), antes);
     });
 
     testWidgets('T2-3 obrigatória faltando não conclui e diz o que falta', (
@@ -371,6 +509,7 @@ void main() {
       expect(agruparPartes(campos).last.campos, hasLength(10));
 
       await _abrir(tester, _app(campos: campos));
+      expect(find.byType(ChecklistColetaTela), findsOneWidget);
       await _avancar(tester);
       await tester.scrollUntilVisible(
         find.text('Foto 10'),
@@ -565,30 +704,59 @@ void main() {
     });
 
     for (final tema in AppThemeMode.values) {
-      for (final (kind, nome) in [
-        (MobileChecklistRunKind.collection, 'coleta'),
-        (MobileChecklistRunKind.delivery, 'entrega'),
+      for (final (size, escala) in [
+        (const Size(390, 812), 1.0),
+        (const Size(360, 800), 2.0),
       ]) {
-        testWidgets('$nome-${tema.name}', skip: skip, (tester) async {
-          fixarTela(tester, const Size(390, 812));
+        testWidgets('coleta-${tema.name}-${size.width.toInt()}', skip: skip, (
+          tester,
+        ) async {
+          fixarTela(tester, size);
           await _abrir(
             tester,
             _app(
-              kind: kind,
               tema: _comRoboto(temaDe(tema)),
+              escala: escala,
               os: _os(placa: 'ABC1D**', modelo: 'Nivus', cor: 'prata'),
             ),
           );
           final partes = ['veiculo', 'avarias', 'fotos', 'assinatura'];
+          const soAssinatura = bool.fromEnvironment(
+            'ERP_CAPTURA_COLETA_ASSINATURA',
+          );
           for (var i = 0; i < partes.length; i++) {
-            await capturar(
-              tester,
-              'vistoria-$nome-${i + 1}-${partes[i]}-${tema.name}-390',
-            );
+            if (!soAssinatura || partes[i] == 'assinatura') {
+              await capturar(
+                tester,
+                'eapadrao-2812-coleta-${partes[i]}-${tema.name}-${size.width.toInt()}',
+                pixelRatio: 1,
+              );
+            }
+            expect(tester.takeException(), isNull);
             if (i < partes.length - 1) await _avancar(tester);
           }
         });
       }
+
+      testWidgets('entrega-${tema.name}', skip: skip, (tester) async {
+        fixarTela(tester, const Size(390, 812));
+        await _abrir(
+          tester,
+          _app(
+            kind: MobileChecklistRunKind.delivery,
+            tema: _comRoboto(temaDe(tema)),
+            os: _os(placa: 'ABC1D**', modelo: 'Nivus', cor: 'prata'),
+          ),
+        );
+        final partes = ['veiculo', 'avarias', 'fotos', 'assinatura'];
+        for (var i = 0; i < partes.length; i++) {
+          await capturar(
+            tester,
+            'vistoria-entrega-${i + 1}-${partes[i]}-${tema.name}-390',
+          );
+          if (i < partes.length - 1) await _avancar(tester);
+        }
+      });
     }
   });
 }

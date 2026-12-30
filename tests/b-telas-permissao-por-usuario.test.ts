@@ -20,6 +20,7 @@ import { createPersistentRbacContextMiddleware, type PersistentAuthorizationReso
 import { getRolePermissions, isValidPermission, type Permission } from "../src/modules/core-saas/permissions/catalog.js";
 import type { ICoreSaasService } from "../src/modules/core-saas/services/core-saas-service.interface.js";
 import { PersistentAuthorizationService } from "../src/modules/core-saas/services/persistent-authorization.service.js";
+import { createLegacyRollbackRouter } from "../src/modules/legacy-import/rollback.routes.js";
 import { createNavigationRouter } from "../src/modules/navigation/navigation.routes.js";
 import { getMenuForCurrentUser } from "../src/modules/navigation/navigation.service.js";
 import { deriveScreenPermissions, SCREEN_ACCESS_CATALOG } from "../src/modules/navigation/screen-access.registry.js";
@@ -74,6 +75,55 @@ test("T-01 (CA-01) o catálogo nomeia a fonte do módulo ativo e toda chave deri
         `gatePermission ${gateKey} de ${entry.id} é chave de tela válida (platform ou Permission registrada)`,
       );
     }
+  }
+});
+
+test("T-01 volta da virada exige leitura, tela e alcance da organização", () => {
+  const path = "/legacy-import/rollback";
+  const item = (roles: readonly string[], permissions: readonly string[], organizationWide: boolean) =>
+    getMenuForCurrentUser({ tenantId: TENANT_ID, roles, permissions, organizationWide, enabledModules: [] })
+      .find((entry) => entry.path === path);
+
+  for (const role of ["tenant_admin", "finance"] as const) {
+    const permissions = getRolePermissions(role);
+    assert.equal(item([role], permissions, true)?.id, "tenant.legacyRollback");
+    assert.equal(item([role], permissions, false), undefined);
+    assert.equal(item([role], permissions.filter((key) => key !== "screen:tenant.legacyRollback"), true), undefined);
+    assert.equal(item([role], permissions.filter((key) => key !== "legacy_import:read"), true), undefined);
+  }
+  const legacy = getRolePermissions("legacy_yard_operator");
+  assert.equal(item(["legacy_yard_operator"], legacy, true), undefined);
+  assert.equal(item(["legacy_yard_operator", "finance"], [...legacy, ...getRolePermissions("finance")], true)?.id, "tenant.legacyRollback");
+});
+
+test("T-01 API da volta recusa Financeiro com leitura mas sem chave de tela", async () => {
+  const app = express();
+  let resolves = 0;
+  app.use(attachAuthenticatedActor(), createLegacyRollbackRouter(async () => {
+    resolves += 1;
+    return {
+      async readState() { throw new Error("não usada pela consulta atual"); },
+      async executeBeforeOpen() { throw new Error("não usada pela consulta atual"); },
+    };
+  }, {
+    resolveAuthorization: async () => ({
+      roles: ["finance"], permissions: ["legacy_import:read"], source: "persistent_rbac",
+    }),
+  }));
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  try {
+    const token = await signAccessToken({
+      user_id: `usr-${TENANT_ID}`, tenant_id: TENANT_ID, email: "finance@example.invalid", roles: ["finance"],
+    });
+    const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/legacy-import/rollback/current`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    assert.equal(response.status, 403);
+    assert.equal(resolves, 0);
+    await response.json();
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
   }
 });
 

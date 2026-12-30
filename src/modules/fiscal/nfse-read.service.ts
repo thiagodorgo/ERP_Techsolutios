@@ -62,11 +62,13 @@ export function buildNfseProcessRead(source: Awaited<ReturnType<typeof resolveNf
     lines: source.charges.map((charge, index) => {
       const input = inputs[index]!;
       const document = documents.get(charge.id);
+      const situation = classifyNfseLine(input, now);
       return {
         chargeId: charge.id,
         description: charge.description === null ? null : redactPersonalData(charge.description),
         amount: formatNfseCents(input.amountCents),
-        ...classifyNfseLine(input, now),
+        ...situation,
+        releasePending: !document && situation.situation === "to_issue" && source.pendingChargeIds.has(charge.id),
         fiscalServiceLabel: source.classifications[index]!.label,
         document: document ? toReadDocument(document, source.releasedAt, now) : null,
       };

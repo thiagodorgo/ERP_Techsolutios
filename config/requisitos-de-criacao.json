@@ -1,6 +1,8 @@
 {
   "schemaVersion": 1,
   "rotulos": {
+    "cost_or_budget_due_date": "Custo ou prazo de orçamento",
+    "workshop": "Oficina ou prestador",
     "client_action_id": "Identificador da operação",
     "nf_number": "Número da nota fiscal",
     "received_at": "Data de recebimento",
@@ -137,6 +139,18 @@
     "timezone": "Fuso horário"
   },
   "cadastros": {
+    "maintenanceOrder": {
+      "classe": "CADASTRO",
+      "exige": ["workshop", "cost_or_budget_due_date"],
+      "conferidoEm": {
+        "arquivo": "src/modules/maintenance-orders/maintenance-order.service.ts",
+        "funcao": "create"
+      },
+      "tela": "frontend/src/modules/fleet/maintenance/components/MaintenanceFormModal.tsx",
+      "teste": "tests/maintenance-orders.test.ts",
+      "rotas": ["POST /api/v1/maintenance-orders"],
+      "falta": null
+    },
     "payoutYardTaxProfileDraft": {
       "classe": "CADASTRO",
       "exige": [
@@ -341,14 +355,11 @@
         "funcao": "createArea"
       },
       "tela": null,
-      "teste": null,
+      "teste": "tests/b-cad-vaga-classe-criterio.test.ts",
       "rotas": [
         "POST /api/v1/yards/:yardId/areas"
       ],
-      "falta": {
-        "bloco": "F13",
-        "nota": "tipo explícito (linha 6)"
-      }
+      "falta": null
     },
     "yardSpot": {
       "classe": "FILHO",
@@ -1444,6 +1455,146 @@
     }
   },
   "internos": {
+    "legacyRollbackPreparation": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-import/rollback.routes.ts",
+        "funcao": "createLegacyRollbackRouter"
+      },
+      "tela": null,
+      "teste": "tests/legacy-rollback-before-open-route-db.test.ts",
+      "rotas": [
+        "POST /api/v1/legacy-import/batches/:batchId/rollback/requests",
+        "POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/approvals",
+        "POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/authorize-legacy-reopen",
+        "POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/confirm-legacy-reopen",
+        "POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/finalize-before-open"
+      ],
+      "falta": null,
+      "motivo": "Avança o pedido de volta de um lote existente e grava as aprovações e os comprovantes de reabertura do sistema antigo."
+    },
+    "legacyRollbackAfterOpen": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/legacy-import/rollback.routes.ts",
+        "funcao": "createLegacyRollbackRouter"
+      },
+      "tela": null,
+      "teste": "tests/legacy-rollback-after-open-route-db.test.ts",
+      "rotas": [
+        "POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/freeze-after-open",
+        "POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/capture-after-open",
+        "POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/events/:eventId/confirm-reentry",
+        "POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/finalize-after-open"
+      ],
+      "falta": null,
+      "motivo": "Congela gravações, captura evidência e conclui a volta de um lote existente após a abertura."
+    },
+    "payoutReconciliationActions": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/payouts/payout.controller.ts",
+        "funcao": "PayoutWriteController"
+      },
+      "tela": null,
+      "teste": "tests/leg-m05-03-reconcile-db.test.ts",
+      "rotas": [
+        "POST /api/v1/payouts/duplicate-refund-cases/:caseId/confirm",
+        "POST /api/v1/payouts/reconciliation/:intentId"
+      ],
+      "falta": null,
+      "motivo": "Reconcilia uma intenção de repasse existente ou confirma um caso de devolução baseado em comprovante."
+    },
+    "payout_refunds": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/payouts/payout-refund-prisma.repository.ts",
+        "funcao": "requestPayoutRefundTx"
+      },
+      "tela": null,
+      "teste": "tests/leg-m05-03-f2-hold-refund-db.test.ts",
+      "rotas": [
+        "POST /api/v1/payouts/charges/:chargeId/refunds"
+      ],
+      "falta": null,
+      "motivo": "Registra o estorno de uma cobrança existente no razão do repasse."
+    },
+    "payout_hold_releases": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/payouts/payout-hold-prisma.repository.ts",
+        "funcao": "release"
+      },
+      "tela": null,
+      "teste": "tests/leg-m05-03-f2-hold-refund-db.test.ts",
+      "rotas": [
+        "POST /api/v1/payouts/holds/:holdId/releases"
+      ],
+      "falta": null,
+      "motivo": "Registra a liberação de uma retenção existente no razão do repasse."
+    },
+    "payout_outbox_events": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/payouts/payout-outbox-prisma.repository.ts",
+        "funcao": "appendPayoutOutboxEventTx"
+      },
+      "tela": null,
+      "teste": "tests/leg-m05-03-outbox-dispatch.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Persiste na fila durável os comandos internos do repasse vinculados a um lançamento."
+    },
+    "payout_refund_parts": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/payouts/payout-refund-prisma.repository.ts",
+        "funcao": "requestPayoutRefundTx"
+      },
+      "tela": null,
+      "teste": "tests/leg-m05-03-f2-hold-refund-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Decompõe um estorno já identificado no razão pelo valor da alocação correspondente."
+    },
+    "payout_hold_refund_parts": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/payouts/payout-refund-prisma.repository.ts",
+        "funcao": "requestPayoutRefundTx"
+      },
+      "tela": null,
+      "teste": "tests/leg-m05-03-f2-hold-refund-db.test.ts",
+      "rotas": [],
+      "falta": null,
+      "motivo": "Decompõe um estorno já identificado no razão pelo valor da retenção correspondente."
+    },
+    "provider_change_confirmers": {
+      "classe": "INTERNO",
+      "exige": [],
+      "conferidoEm": {
+        "arquivo": "src/modules/provider-connections/provider-change-confirmers-prisma.repository.ts",
+        "funcao": "confirmerRepository"
+      },
+      "tela": null,
+      "teste": "tests/b-prov-f3b-change-requests-db.test.ts",
+      "rotas": [
+        "POST /api/v1/provider-change-confirmers",
+        "POST /api/v1/provider-change-confirmers/:confirmerId/revoke",
+        "POST /api/v1/platform/tenants/:tenantId/provider-change-confirmers",
+        "POST /api/v1/platform/tenants/:tenantId/provider-change-confirmers/:confirmerId/revoke"
+      ],
+      "falta": null,
+      "motivo": "Designa ou revoga a autoridade de confirmação de um usuário já cadastrado, com motivo e trilha da organização."
+    },
     "legacy_cutover_notices": {
       "classe": "INTERNO",
       "exige": ["origin", "external_id", "kind", "envelope_ref"],
@@ -3472,7 +3623,6 @@
     "MODELO impoundVoidAction",
     "MODELO intakeInspectionVersion",
     "MODELO localAuthCredential",
-    "MODELO maintenanceOrder",
     "MODELO maintenanceOrderItem",
     "MODELO mfaLoginChallenge",
     "MODELO mfaRecoveryCode",
@@ -3674,7 +3824,6 @@
     "ROTA POST /api/v1/legacy-import/media-uploads/:uploadId/abort",
     "ROTA POST /api/v1/legacy-import/media-uploads/:uploadId/complete",
     "ROTA POST /api/v1/legacy-import/media-uploads/:uploadId/parts/:partNumber/presign",
-    "ROTA POST /api/v1/maintenance-orders",
     "ROTA POST /api/v1/maintenance-orders/:id/payable",
     "ROTA POST /api/v1/maintenance-orders/:maintenanceOrderId/items",
     "ROTA POST /api/v1/me/photo",

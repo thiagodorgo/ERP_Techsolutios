@@ -52,15 +52,17 @@ test("Órgãos e unidades: o atalho exige a chave da tela e uma das duas leitura
   assert.equal(finds([screen, "jurisdiction:read"]), true);
 });
 
-test("T-02B-05 / M-02B-01 — Credenciais da autoridade alinha menu, registro, atalho e rota com authority_credentials:manage", () => {
+test("T-02B-05 / M-02B-01 — Credenciais da autoridade alinha menu, registro, atalho e rota com a chave da tela e o ato de gerir", () => {
   const credPath = "/cadastros/credenciais-autoridade";
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
   const route = app.slice(app.indexOf(`path="${credPath}"`), app.indexOf("<AuthorityCredentialsPage />"));
   assert.match(route, /permissions=\{\["authority_credentials:manage"\]\}/);
+  assert.match(route, /permissions=\{\["screen:registry\.authorityCredentials"\]\}/);
 
   const entry = tenantNavigation.find((item) => item.path === credPath);
   assert.ok(entry);
   assert.deepEqual(entry.requiredPermissions, ["authority_credentials:manage"]);
+  assert.deepEqual(entry.requiredAllPermissions, ["screen:registry.authorityCredentials"]);
 
   const navWithout = buildSidebarNav(["Administrador"], new Set([credPath])).some((g) => g.items.some((i) => i.path === credPath));
   const navWith = buildSidebarNav(["Administrador"], new Set()).some((g) => g.items.some((i) => i.path === credPath));
@@ -71,5 +73,31 @@ test("T-02B-05 / M-02B-01 — Credenciais da autoridade alinha menu, registro, a
     buildCommandDestinations(["Administrador"], (key) => permissions.includes(key)).some((item) => item.path === credPath);
   assert.equal(finds([]), false, "sem authority_credentials:manage o atalho não oferece Credenciais da autoridade");
   assert.equal(finds(["yard:read"]), false);
-  assert.equal(finds(["authority_credentials:manage"]), true);
+  const manage = "authority_credentials:manage";
+  const screen = "screen:registry.authorityCredentials";
+  assert.equal(finds([manage]), false);
+  assert.equal(finds([screen]), false);
+  assert.equal(finds([manage, screen]), true);
+  const menu = [{ path: credPath, status: "implemented" }];
+  assert.equal(computeHiddenNavPaths(menu, [credPath], [manage]).has(credPath), true);
+  assert.equal(computeHiddenNavPaths(menu, [credPath], [screen]).has(credPath), true);
+  assert.equal(computeHiddenNavPaths(menu, [credPath], [manage, screen]).has(credPath), false);
+});
+
+test("G0 — as escritas de credenciais exigem o ato e a chave da tela na rota do servidor", () => {
+  const router = readFileSync(new URL("../../src/modules/authority/authority-credential.routes.ts", import.meta.url), "utf8");
+  const operations = [...router.matchAll(/router\.post\(\s*"([^"]+)",([\s\S]*?)handleAsyncRoute/g)];
+  assert.equal(operations.length, 7);
+  for (const [, path, guards] of operations) {
+    assert.match(guards, /requirePermission\(AUTHORITY_CREDENTIAL_PERMISSIONS\.manage\)/, path);
+    assert.match(guards, /requireGrantedScreen\(AUTHORITY_CREDENTIAL_SCREEN\)/, path);
+  }
+  assert.match(router, /AUTHORITY_CREDENTIAL_SCREEN\s*=\s*"screen:registry\.authorityCredentials"/);
+});
+
+test("G0 — cadastrar reboque exige a chave de Reboques e o ato de criar", () => {
+  const router = readFileSync(new URL("../../src/modules/provider-vehicles/provider-vehicle.routes.ts", import.meta.url), "utf8");
+  const operation = router.match(/router\.post\(\s*"\/provider-vehicles",([\s\S]*?)handleAsyncRoute/)?.[1] ?? "";
+  assert.match(operation, /requirePermission\(PROVIDER_VEHICLE_PERMISSIONS\.create\)/);
+  assert.match(operation, /requireGrantedScreen\("screen:registry\.providerVehicles"\)/);
 });

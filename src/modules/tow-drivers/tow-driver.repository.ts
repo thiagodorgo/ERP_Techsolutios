@@ -17,7 +17,7 @@ import type { ReadableBranchResourceScope } from "../core-saas/access-scope/bran
 import type { EffectiveUserAccessScope } from "../core-saas/access-scope/user-access-scope.js";
 
 export interface TowDriverRepository {
-  create(input: CreateTowDriverInput): Promise<TowDriver>;
+  create(input: CreateTowDriverInput, check?: TowDriverEquipmentCheck): Promise<TowDriver>;
   list(input: ListTowDriverInput): Promise<ListTowDriverResult>;
   findById(tenantId: string, driverId: string): Promise<TowDriver | undefined>;
   // B-LEG-M09-03a-v: detalhe por ator, com a visibilidade do prestador pai (462 §3) e o recorte de filial
@@ -27,13 +27,20 @@ export interface TowDriverRepository {
   // B-LEG-M10-01p: TODOS os vínculos ativos do usuário (bootstrap `access.tow` precisa da contagem
   // para decidir entre linked/ambiguous). Diferente de findByUserId, que devolve um só (uniquish).
   findActiveByUserId(tenantId: string, userId: string): Promise<TowDriver[]>;
-  linkUserToDriver(input: LinkUserToTowDriverInput): Promise<TowDriver>;
+  linkUserToDriver(input: LinkUserToTowDriverInput, check?: TowDriverEquipmentCheck): Promise<TowDriver>;
   // `check` roda com o registro atual, na mesma transação da gravação e com a linha travada (quando há banco).
   update(input: UpdateTowDriverInput, check?: TowDriverWriteCheck): Promise<TowDriver | undefined>;
   reset?(): void;
 }
 
 export type TowDriverWriteCheck = (current: TowDriver, tx?: Prisma.TransactionClient) => Promise<void>;
+export type TowDriverEquipmentCheck = (tx?: Prisma.TransactionClient) => Promise<void>;
+
+// O equipamento usual é do fornecedor: mudou o fornecedor e ninguém escolheu outro equipamento, o antigo sai na mesma gravação.
+export function usualVehiclePatch(current: TowDriver, input: UpdateTowDriverInput): string | null | undefined {
+  if (input.usualVehicleId !== undefined) return input.usualVehicleId;
+  return input.supplierId !== undefined && input.supplierId !== current.supplierId && current.usualVehicleId ? null : undefined;
+}
 export type ChildActor = { readonly tenantId: string; readonly userId: string };
 export type SupplierParentFilterResolver = (actor: ChildActor) => Promise<(supplierId: string | undefined) => boolean>;
 
@@ -46,7 +53,8 @@ export class InMemoryTowDriverRepository implements TowDriverRepository {
 
   constructor(private readonly parentFilter: SupplierParentFilterResolver = memorySupplierParentFilter) {}
 
-  async create(input: CreateTowDriverInput): Promise<TowDriver> {
+  async create(input: CreateTowDriverInput, check?: TowDriverEquipmentCheck): Promise<TowDriver> {
+    await check?.();
     const now = new Date();
     const { actorReach: _reach, readable: _readable, ...rest } = input;
     const driver: TowDriver = {
@@ -105,7 +113,8 @@ export class InMemoryTowDriverRepository implements TowDriverRepository {
     );
   }
 
-  async linkUserToDriver(input: LinkUserToTowDriverInput): Promise<TowDriver> {
+  async linkUserToDriver(input: LinkUserToTowDriverInput, check?: TowDriverEquipmentCheck): Promise<TowDriver> {
+    await check?.();
     // Check for existing active driver with same user (unique partial)
     const existing = await this.findByUserId(input.tenantId, input.userId);
     if (existing) {
@@ -141,10 +150,12 @@ export class InMemoryTowDriverRepository implements TowDriverRepository {
     if (!current) return undefined;
     await check?.(current);
 
-    const { actorReach: _reach, readable: _readable, ...rest } = input;
+    const { actorReach: _reach, readable: _readable, usualVehicleId: _usual, ...rest } = input;
+    const usualVehicleId = usualVehiclePatch(current, input);
     const updated: TowDriver = {
       ...current,
       ...definedFields(rest),
+      ...(usualVehicleId === undefined ? {} : { usualVehicleId: usualVehicleId ?? undefined }),
       updatedAt: new Date(),
     };
     this.drivers.set(updated.id, updated);

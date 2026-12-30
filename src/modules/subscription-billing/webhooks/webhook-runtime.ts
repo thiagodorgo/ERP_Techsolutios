@@ -5,9 +5,14 @@
 // padrão. Nunca gravamos `enabled = true` aqui (só se LÊ a configuração).
 
 import type { Request, Router } from "express";
+import { createHash } from "node:crypto";
 
 import { env } from "../../../config/env.js";
+import { withTenantRls } from "../../../database/rls.js";
 import { getDefaultJobQueue } from "../../../infra/jobs/job.queue.js";
+import { receivePrismaCutoverNotice } from "../../legacy-import/cutover-notice-mailbox.prisma.js";
+import { readCutoverPolicy } from "../../legacy-import/cutover-write-gate.js";
+import { statementIdOfInvoiceRef } from "../invoices/invoices.types.js";
 import { billingHttpClientFromEnv } from "../providers/http/billing-http.client.js";
 import { createFocusNfeAdapter } from "../providers/invoice/focusnfe/index.js";
 import { createAsaasAdapter } from "../providers/payment/asaas/index.js";
@@ -16,6 +21,7 @@ import { getProviderCatalogEntry } from "../providers/provider.catalog.js";
 import { createDefaultVaultRuntime } from "../vault/vault.factory.js";
 import { createPatioRecoveryIngress } from "./patio-recovery-ingress.js";
 import { InMemoryWebhookEventRepository, type WebhookEventRepository } from "./webhook-events.repository.js";
+import type { BillingWebhookEvent } from "./webhook-events.types.js";
 import { createWebhookRateLimiter, type WebhookRateLimiter } from "./webhook.rate-limit.js";
 import { createSubscriptionBillingWebhookRouter, webhookClientIp, type WebhookTarget } from "./subscription-billing.webhook.routes.js";
 
@@ -143,6 +149,58 @@ export function createPatioRecoveryIngressForRuntime(
   return createPatioRecoveryIngress({ ...deps, events: new LazyWebhookEventRepository() });
 }
 
+type BillingNoticeOrganization = (event: BillingWebhookEvent) => Promise<string | undefined>;
+type HoldBillingNotice = (tenantId: string, event: BillingWebhookEvent) => Promise<boolean>;
+
+export async function stageVerifiedBillingNotice(
+  event: BillingWebhookEvent, resolveOrganization: BillingNoticeOrganization, hold: HoldBillingNotice,
+): Promise<boolean> {
+  if (event.provenance !== "webhook") return false;
+  if (!event.signatureOk) return true;
+  const tenantId = await resolveOrganization(event);
+  return tenantId ? hold(tenantId, event) : true;
+}
+
+const noticeUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+async function resolveBillingNoticeOrganization(event: BillingWebhookEvent): Promise<string | undefined> {
+  const ref = event.externalReference;
+  if (!ref) return undefined;
+  const { prisma } = await import("../../../database/prisma.js");
+  if (ref.startsWith("patio:")) {
+    if (!noticeUuid.test(ref.slice("patio:".length))) return undefined;
+    const { RlsPrismaImpoundPaymentRepository } = await import("../../impound-payments/impound-payment-prisma.repository.js");
+    return (await new RlsPrismaImpoundPaymentRepository(prisma).resolveImpoundPaymentReference(ref))?.tenantId;
+  }
+  const statementId = event.provider === "focusnfe" ? statementIdOfInvoiceRef(ref) : ref;
+  if (!statementId || !noticeUuid.test(statementId)) return undefined;
+  const { PrismaStatementRefRepository } = await import("./statement-refs.prisma.js");
+  return (await new PrismaStatementRefRepository(prisma).resolve(statementId))?.tenantId;
+}
+
+async function retainBillingNotice(tenantId: string, event: BillingWebhookEvent): Promise<boolean> {
+  const { prisma } = await import("../../../database/prisma.js");
+  return withTenantRls(prisma, tenantId, async (tx) => {
+    const policy = await readCutoverPolicy(tx, tenantId, "shared");
+    if (!policy || policy.operational_mode === "PRE_FREEZE") return false;
+    if (event.status !== "received") return policy.operational_mode !== "OPEN";
+    const invoice = event.provider === "focusnfe";
+    const result = await receivePrismaCutoverNotice(tx, {
+      tenantId,
+      origin: invoice ? "fiscal" : event.provider === "stripe" ? "stripe" : "gateway",
+      kind: invoice ? "invoice" : "payment",
+      externalId: createHash("sha256").update(JSON.stringify(["billing", event.provider, event.externalEventId])).digest("hex"),
+      envelopeRef: "billing_" + event.id,
+    }, event.receivedAt);
+    if (result.status === "rejected") throw new Error("cutover_notice_rejected");
+    return true;
+  }, { isolationLevel: "ReadCommitted" });
+}
+
+export function holdVerifiedBillingNoticeFromRuntime(event: BillingWebhookEvent): Promise<boolean> {
+  return stageVerifiedBillingNotice(event, resolveBillingNoticeOrganization, retainBillingNotice);
+}
+
 /** Composição de produção do router (um limitador por processo). B-ASS-08c-wh (P25): o IP do emissor sai dos saltos
  * confiáveis do proxy (`BILLING_WEBHOOK_TRUSTED_PROXY_HOPS`, lido na montagem), nunca de `trust proxy` no app. */
 export function createSubscriptionBillingWebhookRouterForApp(
@@ -153,6 +211,7 @@ export function createSubscriptionBillingWebhookRouterForApp(
     resolveTarget: (provider) => (targetResolverOverride ?? resolveWebhookTargetFromRuntime)(provider),
     events: new LazyWebhookEventRepository(),
     limiter: options.limiter ?? createWebhookRateLimiter(),
+    holdVerifiedNotice: env.CORE_SAAS_PERSISTENCE === "prisma" ? holdVerifiedBillingNoticeFromRuntime : undefined,
     enqueueReconcile: async (input) => {
       if (enqueueOverride) return enqueueOverride(input);
       await getDefaultJobQueue().enqueue("billing.reconcile-webhook", { provider: input.provider, externalEventId: input.externalEventId });

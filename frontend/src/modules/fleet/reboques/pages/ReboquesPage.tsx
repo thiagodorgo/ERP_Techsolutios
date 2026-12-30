@@ -1,3 +1,4 @@
+import { useCompactOperationalTable } from "../../../../hooks/useCompactOperationalTable";
 import { AlertTriangle, CalendarX, CheckCircle2, Clock, List, PauseCircle, Pencil, Plus, RefreshCw, ShieldAlert, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -8,6 +9,7 @@ import { DENSE_LIST_FETCH_LIMIT, DenseListPagination, DenseTable, useDenseList }
 import { ColumnBars, type ColumnBarsItem } from "../../../../components/charts";
 import { FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../../components/patterns";
 import { Alert, Button, Card, Chip, Skeleton } from "../../../../components/ui";
+import { createLatestRequestGate } from "../../../../hooks/latestRequestGate";
 import { useAuth } from "../../../../providers/AuthProvider";
 import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../../providers/TenantProvider";
@@ -90,9 +92,11 @@ export function ReboquesPage() {
   const suppliers = useSuppliers(STABLE_SUPPLIER_FILTERS);
   const yards = useYards(STABLE_YARD_FILTERS);
 
+  const [foundId, setFoundId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const detailId = useRef(expandedId);
   detailId.current = expandedId;
+  const [authorizationOpen, setAuthorizationOpen] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<ReboqueItem | null>(null);
   const [summaryFilter, setSummaryFilter] = useState<SummaryFilter>("all");
@@ -100,6 +104,10 @@ export function ReboquesPage() {
   const [dayFilter, setDayFilter] = useState<string | null>(null);
   // A renovação em voo e o erro dela pertencem a UM reboque (id) e a uma organização: o detalhe de outra linha não os herda.
   const [renewState, setRenewState] = useState<{ readonly id: string; readonly pending: boolean; readonly error: string | null } | null>(null);
+  // Só a edição pedida por último abre o formulário; detalhe lido antes de uma gravação não volta para a tela.
+  const editRequest = useRef(createLatestRequestGate()).current;
+  const savedVersion = useRef(0);
+  const [editError, setEditError] = useState(false);
   const tenantId = activeContext?.tenantId ?? "";
   const tenantRef = useRef(tenantId);
   tenantRef.current = tenantId;
@@ -108,6 +116,7 @@ export function ReboquesPage() {
     if (lastTenant.current === tenantId) return;
     // Outra organização na mesma sessão: nada da anterior fica de pé (detalhe aberto, cache de detalhes, pop-up, filtros locais).
     lastTenant.current = tenantId;
+    setFoundId(null);
     setExpandedId(null);
     setModalOpen(false);
     setEditing(null);
@@ -115,7 +124,9 @@ export function ReboquesPage() {
     setDayFilter(null);
     setSummaryFilter("all");
     setRenewState(null);
-  }, [tenantId]);
+    setEditError(false);
+    editRequest.invalidate();
+  }, [tenantId, editRequest]);
 
   const supplierById = useMemo(() => new Map(suppliers.items.map((supplier) => [supplier.id, supplier.name])), [suppliers.items]);
   const yardById = useMemo(() => new Map(yards.items.map((yard) => [yard.id, yard.name])), [yards.items]);
@@ -148,6 +159,7 @@ export function ReboquesPage() {
   }), [items, today]);
 
   function selectAuthorization(next: ReboqueAuthorizationFilter | null) {
+    setFoundId(null);
     setSummaryFilter("all");
     setDayFilter(null);
     setExpandedId(null);
@@ -158,6 +170,7 @@ export function ReboquesPage() {
   }
 
   function selectSummary(next: SummaryFilter) {
+    setFoundId(null);
     setDayFilter(null);
     setExpandedId(null);
     setSummaryFilter(next);
@@ -165,6 +178,7 @@ export function ReboquesPage() {
   }
 
   function selectDay(day: string) {
+    setFoundId(null);
     const next = dayFilter === day ? null : day;
     setExpandedId(null);
     setSummaryFilter("all");
@@ -192,15 +206,19 @@ export function ReboquesPage() {
     [activeContext, session?.accessToken],
   );
 
+  const compactTable = useCompactOperationalTable();
   const columns: DenseColumn<ReboqueItem>[] = [
-    { key: "plate", header: "Placa", width: "68px", sortable: true, sortValue: (item) => item.plate, render: (item) => <strong className="pat-mono" title={item.plate}>{item.plate}</strong> },
-    { key: "kind", header: "Tipo", width: "56px", sortable: true, sortValue: (item) => getProviderVehicleKindLabel(item.kind), render: (item) => <span title={getProviderVehicleKindLabel(item.kind)}>{getProviderVehicleKindLabel(item.kind)}</span> },
-    { key: "isActive", header: "Situação", width: "80px", sortable: true, sortValue: (item) => (item.isActive ? 1 : 0), render: (item) => <Chip tone={getReboqueStatusTone(item.isActive)}>{getReboqueStatusLabel(item.isActive)}</Chip> },
-    { key: "supplier", header: "Fornecedor", width: "96px", sortable: true, sortValue: (item) => supplierById.get(item.supplierId ?? "") ?? "", render: (item) => <span title={supplierById.get(item.supplierId ?? "")}>{supplierById.get(item.supplierId ?? "") ?? "—"}</span> },
-    { key: "authorizedUntil", header: "Autorizado até", width: "118px", sortable: true, sortValue: (item) => authorizationDay(item.authorizedUntil) ?? "", render: (item) => <span>{formatAuthorizationDay(item.authorizedUntil)}</span> },
-    { key: "authorization", header: "Autorização", width: "125px", sortable: true, sortValue: (item) => getAuthorizationLabel(item.authorizationStatus), render: (item) => (item.isActive ? <Chip tone={getAuthorizationTone(item.authorizationStatus)}>{getAuthorizationLabel(item.authorizationStatus)}</Chip> : <Chip>Inativo</Chip>) },
+    { key: "plate", header: "Placa", width: "96px", sortable: true, sortValue: (item) => item.plate, render: (item) => <strong title={item.plate}>{item.plate}</strong> },
+    { key: "kind", header: "Tipo", width: "64px", sortable: true, sortValue: (item) => getProviderVehicleKindLabel(item.kind), render: (item) => <span title={getProviderVehicleKindLabel(item.kind)}>{getProviderVehicleKindLabel(item.kind)}</span> },
+    { key: "isActive", header: "Situação", width: "104px", sortable: true, sortValue: (item) => (item.isActive ? 1 : 0), render: (item) => <Chip tone={getReboqueStatusTone(item.isActive)}>{getReboqueStatusLabel(item.isActive)}</Chip> },
+    ...(!compactTable ? [
+      { key: "supplier", header: "Fornecedor", width: "140px", sortable: true, sortValue: (item: ReboqueItem) => supplierById.get(item.supplierId ?? "") ?? "", render: (item: ReboqueItem) => <span title={supplierById.get(item.supplierId ?? "")}>{supplierById.get(item.supplierId ?? "") ?? "—"}</span> },
+    ] : []),
+    { key: "authorizedUntil", header: "Autorizado até", width: "100px", sortable: true, sortValue: (item) => authorizationDay(item.authorizedUntil) ?? "", render: (item) => <span>{formatAuthorizationDay(item.authorizedUntil)}</span> },
+    { key: "authorization", header: "Autorização", width: "142px", sortable: true, sortValue: (item) => getAuthorizationLabel(item.authorizationStatus), render: (item) => (item.isActive ? <Chip tone={getAuthorizationTone(item.authorizationStatus)}>{getAuthorizationLabel(item.authorizationStatus)}</Chip> : <Chip>Inativo</Chip>) },
   ];
 
+  const foundItem = summarizedItems.find((item) => item.id === foundId);
   const searchLabel = useCallback((item: ReboqueItem) =>
     [item.plate, getProviderVehicleKindLabel(item.kind), supplierById.get(item.supplierId ?? "")]
       .filter(Boolean)
@@ -208,7 +226,7 @@ export function ReboquesPage() {
   [supplierById]);
 
   const dense = useDenseList({
-    items: summarizedItems,
+    items: foundItem ? [foundItem] : summarizedItems,
     columns,
     filter: (source, values) => {
       const query = values.search.toLocaleLowerCase("pt-BR").trim();
@@ -224,17 +242,23 @@ export function ReboquesPage() {
   const stale = Boolean(error && items.length > 0);
 
   function openCreate() {
+    editRequest.invalidate();
+    setEditError(false);
     setEditing(null);
     setModalOpen(true);
   }
 
-  async function loadDetail(item: ReboqueItem) {
+  const loadDetail = useCallback(async (item: ReboqueItem, force = false): Promise<ReboqueItem> => {
+    const cached = details[item.id];
+    if (cached && !force) return cached;
     const startedIn = tenantRef.current;
+    const version = savedVersion.current;
     const detail = await getReboque(context, item.id);
-    if (!detail || tenantRef.current !== startedIn) return null;
-    setDetails((current) => ({ ...current, [item.id]: detail }));
-    return detail;
-  }
+    if (force && !detail) return item;
+    const resolved = detail ?? item;
+    if (tenantRef.current === startedIn && savedVersion.current === version) setDetails((current) => ({ ...current, [item.id]: resolved }));
+    return resolved;
+  }, [context, details]);
 
   function refreshAll() {
     void refresh();
@@ -270,10 +294,10 @@ export function ReboquesPage() {
     }
   }
 
-  async function toggleDetail(item: ReboqueItem) {
+  const toggleDetail = useCallback(async (item: ReboqueItem, keepOpen = false) => {
     // Abrir ou fechar a linha descarta o aviso de uma recusa antiga DESTE reboque; renovação em voo continua.
     setRenewState((previous) => (previous !== null && previous.id === item.id && !previous.pending ? null : previous));
-    if (expandedId === item.id) {
+    if (!keepOpen && expandedId === item.id) {
       setExpandedId(null);
       return;
     }
@@ -283,39 +307,50 @@ export function ReboquesPage() {
     } catch {
       // A linha continua utilizável; a validade sinaliza que o detalhe não foi carregado.
     }
-  }
+  }, [expandedId, loadDetail]);
 
   async function openEdit(item: ReboqueItem) {
+    setEditError(false);
+    const ticket = editRequest.begin();
+    const startedIn = tenantRef.current;
+    const isCurrent = () => editRequest.isLatest(ticket) && tenantRef.current === startedIn;
     try {
-      const current = await loadDetail(item);
-      if (!current || detailId.current !== item.id) return;
-      setEditing(current);
+      const detail = await getReboque(context, item.id);
+      if (!isCurrent() || detailId.current !== item.id) return;
+      if (!detail) {
+        setEditError(true);
+        return;
+      }
+      setDetails((current) => ({ ...current, [item.id]: detail }));
+      setEditing(detail);
       setModalOpen(true);
     } catch {
-      // Não abre o formulário com uma validade falsa quando o GET único falha.
+      if (isCurrent()) setEditError(true);
     }
   }
 
   const selectSearchResult = useRef<(item: ReboqueItem) => void>(() => undefined);
+  const canSearch = canRead && can("screen:registry.providerVehicles") && Boolean(activeContext) && !listLoading && !listError;
   selectSearchResult.current = (item) => {
-    if (!canRead || listError || !summarizedItems.some((row) => row.id === item.id)) return;
-    dense.setSearch(item.plate);
-    if (expandedId !== item.id) void toggleDetail(item);
+    if (!canSearch || !summarizedItems.some((row) => row.id === item.id)) return;
+    setFoundId(item.id);
+    dense.setSearch("");
+    void toggleDetail(item, true);
   };
   const paletteSource = useCallback((query: string) => {
     const term = query.toLocaleLowerCase("pt-BR");
     return summarizedItems
-      .map((item) => ({ item, label: searchLabel(item) }))
-      .filter(({ label }) => label.toLocaleLowerCase("pt-BR").includes(term))
-      .map(({ item, label }) => ({
+      .filter((item) => item.plate && [searchLabel(item), item.trailerPlate, item.brand, item.model]
+        .filter(Boolean).join(" ").toLocaleLowerCase("pt-BR").includes(term))
+      .map((item) => ({
         id: item.id,
-        label,
+        label: searchLabel(item),
         open: () => {
           if (tenantRef.current === tenantId) selectSearchResult.current(item);
         },
       }));
   }, [searchLabel, summarizedItems, tenantId]);
-  usePaletteSource(canRead && !listLoading && !listError ? paletteSource : null);
+  usePaletteSource(canSearch ? paletteSource : null);
 
   if (!canRead) {
     return (
@@ -349,30 +384,35 @@ export function ReboquesPage() {
         <KpiStatCard icon={PauseCircle} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={error && !items.length ? "—" : counts.inactive} label="Inativos" hint="fora de operação" pressed={!authorizationFilter && !dayFilter && summaryFilter === "inactive"} onClick={() => selectSummary(summaryFilter === "inactive" ? "all" : "inactive")} />
         <KpiStatCard icon={AlertTriangle} iconBg="var(--ps-aviso-fundo)" iconColor="var(--ps-aviso)" value={error && !items.length ? "—" : counts.incomplete} label="Falta completar" hint="sem fornecedor, pátio ou validade" pressed={!authorizationFilter && !dayFilter && summaryFilter === "incomplete"} onClick={() => selectSummary(summaryFilter === "incomplete" ? "all" : "incomplete")} />
       </div>
-      <div className="pat-kpi-row pat-kpi-row--4" role="group" aria-label="Autorização de transporte (só reboques ativos)">
-        {authorizationBlocks.blocks.map((block) => {
-          const meta = AUTHORIZATION_BLOCK_META[block.filter];
-          return (
-            <KpiStatCard
-              key={block.filter}
-              icon={meta.icon}
-              iconBg={meta.bg}
-              iconColor={meta.fg}
-              value={block.value ?? "—"}
-              label={blockLabel(block.filter, block.value)}
-              hint={meta.hint}
-              pressed={authorizationFilter === block.filter}
-              onClick={() => selectAuthorization(authorizationFilter === block.filter ? null : block.filter)}
-            />
-          );
-        })}
-      </div>
       {showExpiryChart && !loading && !error && items.length > 0 ? (
-        <Card title="Vencimentos nos próximos 7 dias" action={<span className="pat-os-count">Só reboques ativos · clique no dia para filtrar</span>}>
+        <Card title="Vencimentos nos próximos 7 dias" action={<span className="fleet-list-note">só reboques ativos · clique no dia para filtrar</span>}>
           <ColumnBars ariaLabel="Vencimentos nos próximos 7 dias" items={expiryColumns} pressedKey={dayFilter} onSelect={selectDay} />
         </Card>
       ) : null}
-      <Card title="Reboques cadastrados" action={<span className="pat-os-count">{dense.total} {dense.total === 1 ? "registro" : "registros"}</span>}>
+      <Card title="Reboques cadastrados" action={<span className="fleet-list-note">{dense.total} registro(s)</span>}>
+        <Button size="sm" variant="secondary" aria-expanded={authorizationOpen} onClick={() => setAuthorizationOpen((open) => !open)}>Autorização de transporte</Button>
+        {authorizationOpen && (
+          <div className="pat-kpi-row pat-kpi-row--4" role="group" aria-label="Autorização de transporte (só reboques ativos)">
+            {authorizationBlocks.blocks.map((block) => {
+              const meta = AUTHORIZATION_BLOCK_META[block.filter];
+              return (
+                <KpiStatCard
+                  key={block.filter}
+                  icon={meta.icon}
+                  iconBg={meta.bg}
+                  iconColor={meta.fg}
+                  value={block.value ?? "—"}
+                  label={blockLabel(block.filter, block.value)}
+                  hint={meta.hint}
+                  pressed={authorizationFilter === block.filter}
+                  onClick={() => selectAuthorization(authorizationFilter === block.filter ? null : block.filter)}
+                />
+              );
+            })}
+          </div>
+        )}
+        {editError ? <div role="alert"><Alert title="Não foi possível abrir a edição" tone="danger">Tente editar o reboque novamente.</Alert></div> : null}
+        <FilterChip label={foundItem?.plate ?? null} onClear={() => { setFoundId(null); setExpandedId(null); }} />
         <style>{`
           @media (max-width: 1100px) {
             .reboques-table-scroll .pat-ab-table thead th,
@@ -393,7 +433,7 @@ export function ReboquesPage() {
           <StatePanel embedded tone="error" title="Não foi possível carregar os reboques" detail={listError} actions={<StatePanelAction label="Tentar novamente" onClick={() => refreshAll()} />} />
         ) : null}
         {!listLoading && !listError && dense.total === 0 ? (
-          <StatePanel embedded tone="empty" title={dense.search || anyFilter ? "Nenhum reboque neste filtro" : "Nenhum reboque cadastrado"} detail={dense.search || anyFilter ? "Ajuste a busca ou selecione outro resumo." : "Cadastre o primeiro reboque da frota."} />
+          <StatePanel embedded tone="empty" title={anyFilter ? "Nenhum reboque neste filtro" : "Nenhum reboque cadastrado"} detail={anyFilter ? "Selecione outro filtro." : "Cadastre o primeiro reboque da frota."} />
         ) : null}
         {dense.total > 0 ? (
           <>
@@ -416,6 +456,7 @@ export function ReboquesPage() {
       </Card>
       {modalOpen ? (
         <ReboqueFormModal
+          key={`${tenantId}:${editing?.id ?? "novo"}`}
           reboque={editing}
           context={context}
           onClose={() => setModalOpen(false)}
@@ -423,8 +464,12 @@ export function ReboquesPage() {
             if (tenantRef.current !== tenantId) return;
             setModalOpen(false);
             setEditing(null);
+            savedVersion.current += 1;
+            editRequest.invalidate();
             setDetails({});
             setRenewState(null);
+            const row = saved ?? editing;
+            if (row) void loadDetail(row, true).catch(() => undefined);
             refreshAll();
             if (saved && saved.id === detailId.current) void loadDetail(saved).catch(() => undefined);
           }}
@@ -461,6 +506,8 @@ function ReboqueDetail({ item, supplierName, yardName, owner, canUpdate, renewin
       <div className="pat-ab-detail-grid pat-ab-detail-grid--2">
         <div className="pat-ab-detail-col">
           <DetailField label="Placa">{item.plate}</DetailField>
+          <DetailField label="Placa do reboque">{item.trailerPlate ?? "—"}</DetailField>
+          <DetailField label="Marca e modelo">{[item.brand, item.model].filter(Boolean).join(" ") || "—"}</DetailField>
           <DetailField label="Tipo">{getProviderVehicleKindLabel(item.kind)}</DetailField>
           <DetailField label="Situação">{getReboqueStatusLabel(item.isActive)}</DetailField>
         </div>

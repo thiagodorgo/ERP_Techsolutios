@@ -31,6 +31,30 @@ const actor: MaintenanceOrderActorContext = {
   permissions: [],
 };
 
+test("CA-F13-2 manutenção nasce com custo declarado ou prazo para orçamento", async () => {
+  const service = buildService();
+  const input = { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Reparo." };
+  await assert.rejects(
+    () => service.create(actor, { ...input, next_due_at: "2027-03-20" }),
+    { statusCode: 422, reason: "maintenance_budget_required" },
+  );
+  await assert.rejects(
+    () => service.create(actor, { ...input, budget_due_date: "2027-02-30" }),
+    { statusCode: 422, reason: "invalid_budget_due_date" },
+  );
+  await assert.rejects(
+    () => service.create(actor, { ...input, cost: 0, budget_due_date: "2027-02-20" }),
+    { statusCode: 422, reason: "maintenance_budget_conflict" },
+  );
+  const pending = await service.create(actor, { ...input, budget_due_date: "2027-02-20" });
+  assert.equal(pending.cost, undefined);
+  assert.equal(pending.budgetDueDate?.toISOString(), "2027-02-20T00:00:00.000Z");
+  assert.equal((await service.get(actor, pending.id)).budgetDueDate?.toISOString(), "2027-02-20T00:00:00.000Z");
+  const priced = await service.create(actor, { ...input, cost: 0 });
+  assert.equal(priced.cost, 0);
+  assert.equal(priced.budgetDueDate, undefined);
+});
+
 test("[R2.1] MAINTENANCE_STATUS_TRANSITIONS: terminais sem saida; assertMaintenanceStatusTransition lanca 422", () => {
   assert.deepEqual(MAINTENANCE_STATUS_TRANSITIONS.agendada, ["em_execucao", "cancelada"]);
   assert.deepEqual(MAINTENANCE_STATUS_TRANSITIONS.em_execucao, ["concluida", "cancelada"]);
@@ -54,7 +78,7 @@ test("[R2.1] MAINTENANCE_STATUS_TRANSITIONS: terminais sem saida; assertMaintena
 
 test("[R2.1] service.update percorre agendada -> em_execucao -> concluida com custo e data", async () => {
   const service = buildService();
-  const created = await service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Reparo." });
+  const created = await service.create(actor, { budget_due_date: "2027-02-20", supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Reparo." });
 
   const started = await service.update(actor, created.id, { status: "em_execucao" });
   assert.equal(started.status, "em_execucao");
@@ -70,7 +94,7 @@ test("[R2.1] service.update percorre agendada -> em_execucao -> concluida com cu
 
 test("[conclusao] service.update para concluida sem custo/data rejeita com 422", async () => {
   const service = buildService();
-  const created = await service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Sem custo." });
+  const created = await service.create(actor, { budget_due_date: "2027-02-20", supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Sem custo." });
   await service.update(actor, created.id, { status: "em_execucao" });
 
   await assert.rejects(
@@ -86,10 +110,10 @@ test("[conclusao] service.update para concluida sem custo/data rejeita com 422",
 
 test("[R1.2] odometro regressivo dentro de maintenance_orders retorna 422", async () => {
   const service = buildService();
-  await service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Alta.", odometer: 3000 });
+  await service.create(actor, { budget_due_date: "2027-02-20", supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Alta.", odometer: 3000 });
 
   await assert.rejects(
-    () => service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Baixa.", odometer: 2000 }),
+    () => service.create(actor, { budget_due_date: "2027-02-20", supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "corretiva", description: "Baixa.", odometer: 2000 }),
     (error: unknown) => {
       const err = error as { statusCode?: number; reason?: string };
       assert.equal(err.statusCode, 422);
@@ -135,7 +159,7 @@ test("service.create rejeita vehicle_id desconhecido com 400 invalid_vehicle_ref
 
 test("[isolamento] service.get de manutencao de outro tenant retorna 404", async () => {
   const service = buildService();
-  const created = await service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "preventiva", description: "Privada." });
+  const created = await service.create(actor, { budget_due_date: "2027-02-20", supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "preventiva", description: "Privada." });
 
   const otherActor: MaintenanceOrderActorContext = { ...actor, tenantId: OTHER_TENANT };
 
@@ -152,7 +176,7 @@ test("[isolamento] service.get de manutencao de outro tenant retorna 404", async
 
 test("[R2.3] hasActiveMaintenance = true apenas quando em_execucao e ativa", async () => {
   const service = buildService();
-  const created = await service.create(actor, { supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "preventiva", description: "Ativa." });
+  const created = await service.create(actor, { budget_due_date: "2027-02-20", supplier: "Oficina de teste", vehicle_id: VEHICLE_V, type: "preventiva", description: "Ativa." });
 
   assert.equal(await service.hasActiveMaintenance(actor, VEHICLE_V), false);
 

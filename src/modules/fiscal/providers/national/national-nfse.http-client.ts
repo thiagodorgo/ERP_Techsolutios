@@ -24,6 +24,8 @@ export type NationalNfseTransportRequest = {
   readonly redirect: RequestRedirect;
   readonly signal: AbortSignal;
   readonly assertChannelOpen?: AssertNfseChannelOpen;
+  /** Informa a conexão aberta antes que o transporte possa enviar o cancelamento. */
+  readonly onConnected?: () => void;
 };
 
 /** A porta faz uma única tentativa, respeita redirect/signal e entrega o corpo como fluxo. */
@@ -128,10 +130,12 @@ export class NationalNfseHttpClient {
       "/nfse/" + key + "/eventos/" + CANCELLATION_EVENT_TYPE + "/" + Number(CANCELLATION_EVENT_SEQUENCE), undefined, assertChannelOpen);
   }
 
-  async cancel(key: string, body: string): Promise<NationalNfseHttpResult> {
+  async cancel(
+    key: string, body: string, assertChannelOpen?: AssertNfseChannelOpen, onConnected?: () => void,
+  ): Promise<NationalNfseHttpResult> {
     assertValidAccessKey(key);
     assertPayloadWithinLimit(body);
-    return this.#send("cancel", "POST", "/nfse/" + key + "/eventos", body);
+    return this.#send("cancel", "POST", "/nfse/" + key + "/eventos", body, assertChannelOpen, onConnected);
   }
 
   async #send(
@@ -140,6 +144,7 @@ export class NationalNfseHttpClient {
     path: string,
     body?: string,
     assertChannelOpen?: AssertNfseChannelOpen,
+    onConnected?: () => void,
   ): Promise<NationalNfseHttpResult> {
     const requestId = randomUUID();
     const start = performance.now();
@@ -151,11 +156,20 @@ export class NationalNfseHttpClient {
     });
     const timer = setTimeout(() => controller.abort(), this.#timeoutMs);
 
+    let connected = false;
+    const markConnected = onConnected && (() => {
+      if (connected || signal.aborted) return;
+      connected = true;
+      onConnected();
+    });
     const exchange = async (): Promise<NationalNfseHttpResult> => {
       const response = await this.#transport({
         method, url: BASE_URL + path, body, redirect: "manual", signal,
         ...(assertChannelOpen && { assertChannelOpen }),
+        ...(markConnected && { onConnected: markConnected }),
       });
+      // A resposta também confirma o contato em transportes injetados.
+      markConnected?.();
       const { status: received } = response;
       status = received;
       const isResponse = (received >= 200 && received < 300) || (received >= 400 && received < 500);

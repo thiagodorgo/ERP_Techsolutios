@@ -37,6 +37,9 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
 
   // A página resolve o DTO único antes de editar; por isso a vigência atual chega preenchida.
   const [plate, setPlate] = useState(reboque?.plate ?? "");
+  const [brand, setBrand] = useState(reboque?.brand ?? "");
+  const [model, setModel] = useState(reboque?.model ?? "");
+  const [trailerPlate, setTrailerPlate] = useState(reboque?.trailerPlate ?? "");
   const [kind, setKind] = useState(reboque?.kind ?? "");
   const [isActive, setIsActive] = useState<boolean>(reboque?.isActive ?? true);
   // O dia da validade são os 10 primeiros caracteres da data do servidor (nunca reinterpretada no fuso do navegador).
@@ -79,6 +82,9 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
       supplierId: supplierId,
       yardId: yardId,
       ...(canPickTransporter ? { transporterPartyId } : {}),
+      brand: brand.trim(),
+      model: model.trim(),
+      trailerPlate: trailerPlate.trim(),
     };
   }
 
@@ -132,7 +138,7 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
   return (
     <>
     <Modal size="lg" open title={isEdit ? "Editar reboque" : "Novo reboque"} onClose={onClose}>
-      <form onSubmit={submit} noValidate className="page-stack">
+      <form onSubmit={submit} noValidate className="page-stack fleet-registration-form">
         {error ? (
           <div role="alert">
             <Alert title="Não foi possível salvar" tone="danger">
@@ -150,6 +156,9 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
               </option>
             ))}
           </Select>
+          <Input id="reboque-trailer-plate" label="Placa do reboque" helper="A segunda placa, quando houver." value={trailerPlate} maxLength={12} autoComplete="off" onChange={(event) => setTrailerPlate(event.target.value)} />
+          <Input id="reboque-brand" label="Marca" value={brand} maxLength={80} autoComplete="off" onChange={(event) => setBrand(event.target.value)} />
+          <Input id="reboque-model" label="Modelo" value={model} maxLength={80} autoComplete="off" onChange={(event) => setModel(event.target.value)} />
           <Input id="reboque-authorized-until" label="Autorizado até *" helper="Sem data, o reboque não pode retirar veículo." type="date" value={authorizedUntil} onChange={(event) => setAuthorizedUntil(event.target.value)} />
           <Select id="reboque-supplier" label="Fornecedor *" value={supplierId} onChange={(event) => setSupplierId(event.target.value)}>
             <option value="">Escolha o fornecedor</option>
@@ -191,14 +200,14 @@ export function ReboqueFormModal({ reboque, context, onClose, onSaved }: Props) 
           ) : null}
           <Checkbox label="Reboque ativo" checked={isActive} onChange={(event) => setIsActive(event.target.checked)} />
         </div>
-        <div className="pat-ab-detail-actions">
+        <footer className="pat-ab-detail-actions fleet-form-actions">
           <Button type="button" variant="ghost" onClick={onClose} disabled={saving}>
             Cancelar
           </Button>
           <Button type="submit" disabled={saving}>
             {saving ? "Salvando…" : isEdit ? "Salvar alterações" : "Registrar reboque"}
           </Button>
-        </div>
+        </footer>
       </form>
     </Modal>
     {newTransporterOpen && canPickTransporter ? (

@@ -94,6 +94,14 @@ export async function sweepTenant(
     lastErrors = [];
     for (const table of pending) {
       try {
+        if (table === "roles") {
+          // Em `session_replication_role = 'replica'` a cascata não corre: sem isto, as concessões sobrariam órfãs em
+          // `role_permissions` e reprovariam (23503) a migração de concessão que outra suíte ensaia na mesma base.
+          await client.$executeRawUnsafe(
+            "DELETE FROM role_permissions WHERE role_id IN (SELECT id FROM roles WHERE tenant_id = $1::uuid)",
+            tenantId,
+          );
+        }
         await client.$executeRawUnsafe(`DELETE FROM "${table}" WHERE tenant_id = $1::uuid`, tenantId);
       } catch (error) {
         if (isUndefinedTable(error, table)) {

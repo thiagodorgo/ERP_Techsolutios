@@ -4,8 +4,6 @@ import test from "node:test";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
-import { acquireScopedTransactionLock } from "../src/database/financial-period-lock.js";
-import { cutoverLockKey } from "../src/modules/legacy-import/cutover-write-gate.js";
 import {
   appendRollbackEvent,
   createPrismaLegacyRollbackService,
@@ -29,7 +27,7 @@ const APPROVAL_SEQUENCE = [
   ["PREOPEN_READY", { rehearsalRef: "rehearsal_1" }],
 ] as const;
 
-test("T-04/T-05: a rota da volta antes da abertura é atômica e não cruza organização", {
+test("T-04/T-05: executor Prisma da volta preserva o ledger e a política se o lote não puder mudar", {
   timeout: 900_000,
 }, async () => {
   assert.ok(process.env.DATABASE_URL, "DATABASE_URL é necessária no backend-postgres");
@@ -38,7 +36,7 @@ test("T-04/T-05: a rota da volta antes da abertura é atômica e não cruza orga
   const otherTenantId = randomUUID();
   const batchId = randomUUID();
   const rollbackId = randomUUID();
-  const now = new Date("2026-12-29T21:00:00Z");
+  const now = new Date("2027-01-01T04:00:00Z");
   try {
     await client.tenant.create({ data: { id: tenantId, name: `Volta ${randomUUID()}`, slug: `volta-${randomUUID()}` } });
     await client.tenant.create({ data: { id: otherTenantId, name: `Volta outra ${randomUUID()}`, slug: `volta-outra-${randomUUID()}` } });
@@ -59,36 +57,70 @@ test("T-04/T-05: a rota da volta antes da abertura é atômica e não cruza orga
       `;
       let previousHash: string | null = null;
       for (const [eventType, metadata] of APPROVAL_SEQUENCE) {
+        const actorUserId = randomUUID();
         const client_action_id = `${rollbackId}:seed:${eventType}`;
         const integrity_sha256 = computeRollbackEventIntegrity({
           eventType, eventRef: `${rollbackId}_${eventType}`, clientActionId: client_action_id,
-          sourceOccurredAt: now.toISOString(), actorUserId: randomUUID(),
+          sourceOccurredAt: now.toISOString(), actorUserId,
           reasonCode: "legacy_rollback_requested", reasonNote: "fixture", metadata, previousHash,
         });
         await appendRollbackEvent(tx, scope, {
           phase: "BEFORE_OPEN", event_type: eventType, event_ref: `${rollbackId}_${eventType}`,
-          client_action_id, source_occurred_at: now, actor_user_id: randomUUID(),
+          client_action_id, source_occurred_at: now, actor_user_id: actorUserId,
           reason_code: "legacy_rollback_requested", reason_note: "fixture", metadata, integrity_sha256,
         });
         previousHash = integrity_sha256;
       }
     });
 
-    const service = createPrismaLegacyRollbackService(client);
+    const service = createPrismaLegacyRollbackService(client, async () => true);
     const before = await service.readState(tenantId, batchId, rollbackId);
     assert.equal(before.state.status, "PREOPEN_READY");
 
-    const result = await service.executeBeforeOpen(tenantId, batchId, rollbackId, {
+    const context = {
       actorUserId: randomUUID(), reasonCode: "legacy_rollback_executed", reasonNote: "volta aprovada",
+      clientActionId: "execute-rollback",
+    };
+    const withoutApprovals = createPrismaLegacyRollbackService(client);
+    await assert.rejects(withoutApprovals.executeBeforeOpen(tenantId, batchId, rollbackId, context),
+      { reason: "legacy_rollback_not_approved" });
+
+    const invalidBatch = createPrismaLegacyRollbackService(client, async (tx) => {
+      await tx.legacyImportBatch.updateMany({
+        where: { tenant_id: tenantId, id: batchId }, data: { state: "rolled_back" },
+      });
+      return true;
     });
+    await assert.rejects(invalidBatch.executeBeforeOpen(tenantId, batchId, rollbackId, context),
+      { reason: "legacy_rollback_batch_conflict" });
+    await withTenantRls(client, tenantId, async (tx) => {
+      const events = await tx.legacyCutoverEvent.count({ where: { tenant_id: tenantId, import_batch_id: batchId, rollback_id: rollbackId } });
+      assert.equal(events, APPROVAL_SEQUENCE.length);
+      const policy = await tx.legacyCutoverState.findFirst({ where: { tenant_id: tenantId, import_batch_id: batchId } });
+      assert.equal(policy?.operational_mode, "FROZEN_FOR_LOAD");
+      const batch = await tx.legacyImportBatch.findFirst({ where: { tenant_id: tenantId, id: batchId } });
+      assert.ok(batch);
+      assert.notEqual(batch.state, "rolled_back");
+    });
+    const result = await service.executeBeforeOpen(tenantId, batchId, rollbackId, context);
     assert.equal(result.status, "executed");
+    assert.deepEqual(await service.executeBeforeOpen(tenantId, batchId, rollbackId, context), result);
+    await assert.rejects(service.executeBeforeOpen(tenantId, batchId, rollbackId, {
+      ...context, reasonNote: "conteúdo divergente",
+    }), { statusCode: 409, reason: "idempotency_conflict" });
+    assert.equal(await withTenantRls(client, tenantId, (tx) => tx.legacyCutoverEvent.count({
+      where: { tenant_id: tenantId, import_batch_id: batchId, rollback_id: rollbackId, client_action_id: context.clientActionId },
+    })), 1);
 
     const after = await service.readState(tenantId, batchId, rollbackId);
-    assert.equal(after.state.status, "FINALIZED");
+    assert.equal(after.state.status, "PREOPEN_EXECUTED");
 
-    const [stateRow] = await withTenantRls(client, tenantId, (tx) => tx.$queryRaw<Array<{ is_current: boolean }>>`
-      SELECT is_current FROM public.legacy_cutover_states WHERE tenant_id = ${tenantId}::uuid AND import_batch_id = ${batchId}::uuid`);
-    assert.equal(stateRow?.is_current, false, "corte desativado");
+    const stateRow = await withTenantRls(client, tenantId, (tx) => tx.legacyCutoverState.findFirst({
+      where: { tenant_id: tenantId, import_batch_id: batchId },
+    }));
+    assert.equal(stateRow?.is_current, true, "política continua sendo a corrente");
+    assert.equal(stateRow?.operational_mode, "FROZEN_FOR_ROLLBACK");
+    assert.equal(stateRow?.policy_version, 3, "a repetição não atualiza a política");
 
     const [batchRow] = await withTenantRls(client, tenantId, (tx) => tx.$queryRaw<Array<{ state: string }>>`
       SELECT state FROM public.legacy_import_batches WHERE tenant_id = ${tenantId}::uuid AND id = ${batchId}::uuid`);

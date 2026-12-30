@@ -208,11 +208,24 @@ class PsPrimaryButton extends StatelessWidget {
     this.icon,
     this.disabledHint,
     super.key,
-  });
+  }) : _material = false,
+       _expand = true;
+
+  const PsPrimaryButton.material({
+    required this.label,
+    this.onPressed,
+    this.icon,
+    bool expand = true,
+    super.key,
+  }) : disabledHint = null,
+       _material = true,
+       _expand = expand;
 
   final String label;
   final VoidCallback? onPressed;
   final IconData? icon;
+  final bool _material;
+  final bool _expand;
 
   /// Ao desligar, a razão em texto (por que ele não pode ser usado).
   final String? disabledHint;
@@ -224,6 +237,48 @@ class PsPrimaryButton extends StatelessWidget {
     final fg = ativo ? c.sobreAcao : c.texto;
     final bg = ativo ? c.acao : c.superficie2;
     final nota = !ativo ? disabledHint : null;
+    final rotulo = Text(
+      label,
+      maxLines: _material ? null : 1,
+      overflow: _material ? null : TextOverflow.ellipsis,
+      textAlign: TextAlign.center,
+      style: _material
+          ? null
+          : TextStyle(
+              fontSize: PsLetra.corpo,
+              fontWeight: FontWeight.w700,
+              color: fg,
+            ),
+    );
+    final conteudo = _material && icon == null
+        ? rotulo
+        : Row(
+            mainAxisSize: _material ? MainAxisSize.min : MainAxisSize.max,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (icon != null) ...[
+                Icon(
+                  icon,
+                  size: _material ? 20 : 22,
+                  color: _material ? null : fg,
+                ),
+                const SizedBox(width: 8),
+              ],
+              Flexible(child: rotulo),
+            ],
+          );
+    if (_material) {
+      return FilledButton(
+        style: FilledButton.styleFrom(
+          minimumSize: Size(
+            _expand ? double.infinity : PsMedidas.toqueMinimo,
+            PsMedidas.botaoPrincipal,
+          ),
+        ),
+        onPressed: onPressed,
+        child: conteudo,
+      );
+    }
     return PsTouchSurface(
       onTap: onPressed,
       enabled: ativo,
@@ -241,28 +296,7 @@ class PsPrimaryButton extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (icon != null) ...[
-                  Icon(icon, size: 22, color: fg),
-                  const SizedBox(width: 8),
-                ],
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: PsLetra.corpo,
-                      fontWeight: FontWeight.w700,
-                      color: fg,
-                    ),
-                  ),
-                ),
-              ],
-            ),
+            conteudo,
             if (nota != null) ...[
               const SizedBox(height: 2),
               Text(
@@ -349,16 +383,22 @@ class PsSecondaryButton extends StatelessWidget {
 /// nenhuma animação (CORREÇÕES DA BASE, 24/12: no claro as barras de `fundo`
 /// quase sumiam e no alto contraste desapareciam).
 class PsSkeleton extends StatelessWidget {
-  const PsSkeleton({this.rows = 3, this.rowHeight = 64, super.key});
+  const PsSkeleton({
+    this.rows = 3,
+    this.rowHeight = 64,
+    this.label = 'Carregando',
+    super.key,
+  });
 
   final int rows;
   final double rowHeight;
+  final String label;
 
   @override
   Widget build(BuildContext context) {
     final c = context.psCores;
     return Semantics(
-      label: 'Carregando',
+      label: label,
       excludeSemantics: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -423,7 +463,7 @@ class PsEmptyState extends StatelessWidget {
 
   final IconData icon;
   final String title;
-  final String message;
+  final String? message;
   final Widget? action;
 
   @override
@@ -445,12 +485,14 @@ class PsEmptyState extends StatelessWidget {
               color: c.texto,
             ),
           ),
-          const SizedBox(height: 4),
-          Text(
-            message,
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: PsLetra.corpo, color: c.textoMudo),
-          ),
+          if (message != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              message!,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: PsLetra.corpo, color: c.textoMudo),
+            ),
+          ],
           if (action != null) ...[const SizedBox(height: 18), action!],
         ],
       ),

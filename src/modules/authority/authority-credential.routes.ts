@@ -1,7 +1,7 @@
 import { Router, type Response } from "express";
 
 import { createPersistentRbacContextMiddleware } from "../core-saas/middleware/persistent-rbac-context.middleware.js";
-import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
+import { requirePermission, requireGrantedScreen } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute } from "../core-saas/routes/http.js";
 import { AuthorityCredentialController, type AuthorityCredentialServiceResolver } from "./authority-credential.controller.js";
@@ -16,6 +16,8 @@ type ControllerResult = {
 // Ω5P PR-18a — o PROVISIONAMENTO da credencial da autoridade vive sob a permissão NOVA `authority_credentials:manage`
 // (D-Ω5P-AUTH-03). Distribuição: tenant_admin + super_admin/platform_admin (auto pelo filtro não-`platform:` do
 // catálogo); NÃO manager/operator/finance/etc — SoD: quem OPERA o pátio não PROVISIONA a autoridade.
+const AUTHORITY_CREDENTIAL_SCREEN = "screen:registry.authorityCredentials";
+
 export const AUTHORITY_CREDENTIAL_PERMISSIONS = {
   manage: "authority_credentials:manage",
 } as const;
@@ -39,6 +41,7 @@ export function createAuthorityCredentialRouter(
   router.post(
     "/authority-credentials",
     requirePermission(AUTHORITY_CREDENTIAL_PERMISSIONS.manage),
+    requireGrantedScreen(AUTHORITY_CREDENTIAL_SCREEN),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.create(request));
     }),
@@ -46,6 +49,7 @@ export function createAuthorityCredentialRouter(
   router.post(
     "/authority-credentials/:credentialId/access-link",
     requirePermission(AUTHORITY_CREDENTIAL_PERMISSIONS.manage),
+    requireGrantedScreen(AUTHORITY_CREDENTIAL_SCREEN),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.sendAccessLink(request));
     }),
@@ -54,6 +58,7 @@ export function createAuthorityCredentialRouter(
   router.post(
     "/authority-credentials/:credentialId/rotate-password",
     requirePermission(AUTHORITY_CREDENTIAL_PERMISSIONS.manage),
+    requireGrantedScreen(AUTHORITY_CREDENTIAL_SCREEN),
     handleAsyncRoute(async (request) => {
       await controller.rotatePassword(request);
     }),
@@ -61,6 +66,7 @@ export function createAuthorityCredentialRouter(
   router.post(
     "/authority-credentials/:credentialId/suspend",
     requirePermission(AUTHORITY_CREDENTIAL_PERMISSIONS.manage),
+    requireGrantedScreen(AUTHORITY_CREDENTIAL_SCREEN),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.suspend(request));
     }),
@@ -69,6 +75,7 @@ export function createAuthorityCredentialRouter(
   router.post(
     "/authority-credentials/:credentialId/reactivate",
     requirePermission(AUTHORITY_CREDENTIAL_PERMISSIONS.manage),
+    requireGrantedScreen(AUTHORITY_CREDENTIAL_SCREEN),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.reactivate(request));
     }),
@@ -76,6 +83,7 @@ export function createAuthorityCredentialRouter(
   router.post(
     "/authority-credentials/:credentialId/revoke",
     requirePermission(AUTHORITY_CREDENTIAL_PERMISSIONS.manage),
+    requireGrantedScreen(AUTHORITY_CREDENTIAL_SCREEN),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.revoke(request));
     }),
@@ -85,6 +93,7 @@ export function createAuthorityCredentialRouter(
   router.post(
     "/authority-credentials/:credentialId/photo-upload",
     requirePermission(AUTHORITY_CREDENTIAL_PERMISSIONS.manage),
+    requireGrantedScreen(AUTHORITY_CREDENTIAL_SCREEN),
     handleAsyncRoute(async (request, response) => {
       sendResult(response, await controller.photoUpload(request));
     }),

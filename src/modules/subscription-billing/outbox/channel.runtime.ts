@@ -27,7 +27,7 @@ import { StatementSettlementService } from "../statements/statement-settlement.s
 import { createDefaultVaultRuntime, type VaultRuntime } from "../vault/vault.factory.js";
 import type { WebhookEventRepository } from "../webhooks/webhook-events.repository.js";
 import { InMemoryStatementRefRepository, type StatementRefRepository } from "../webhooks/statement-refs.repository.js";
-import { memoryWebhookEvents } from "../webhooks/webhook-runtime.js";
+import { holdVerifiedBillingNoticeFromRuntime, memoryWebhookEvents } from "../webhooks/webhook-runtime.js";
 import { createPatioRecoveryIngress } from "../webhooks/patio-recovery-ingress.js";
 import type { ChannelDeps } from "./channel.jobs.js";
 import { invoiceIntentsNow, invoiceProvidersOn, paymentProviderOn } from "./channel-state.js";
@@ -598,6 +598,7 @@ export async function createChannelRuntime(options: {
     onAudit: env.CORE_SAAS_PERSISTENCE === "prisma"
       ? createPersistedDispatchAuditSink((await import("../../../database/prisma.js")).prisma)
       : async () => {},
+    holdVerifiedNotice: env.CORE_SAAS_PERSISTENCE === "prisma" ? holdVerifiedBillingNoticeFromRuntime : undefined,
     // B-LEG-M03-06a — perna do pátio (fail-closed, só no modo prisma).
     ...(impoundRepository && resolvePatioPort ? {
       impoundPayments,

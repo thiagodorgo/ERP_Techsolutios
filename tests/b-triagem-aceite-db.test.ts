@@ -198,6 +198,35 @@ if (!databaseUrl) {
     assert.deepEqual([relido.status, relido.body], [200, { data: { alarmSound: true } }]);
   });
 
+  test("T-C04-db: reenvio com a mesma chave devolve a mesma OS; outra chave recebe 409", async () => {
+    const m = await mundo();
+    const pedido = await entrar(m);
+    const path = `/${pedido.id}/receive`;
+    const os = await totalDeOs(m);
+    const key = randomUUID();
+    const body = { client_action_id: key, expectedUpdatedAt: pedido.updated_at.toISOString() };
+
+    const first = await noConsole(m, m.gestor, "POST", path, body);
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.ok(first.body.data.workOrderId);
+    const received = await linha(m, pedido.id);
+    assert.equal(received.work_order_id, first.body.data.workOrderId);
+
+    const replay = await noConsole(m, m.gestor, "POST", path, body);
+    assert.equal(replay.status, 200, JSON.stringify(replay.body));
+    assert.equal(replay.body.data.workOrderId, first.body.data.workOrderId);
+    assert.equal(replay.body.data.receivedAt, first.body.data.receivedAt);
+
+    const conflict = await noConsole(m, m.gestor, "POST", path, { ...body, client_action_id: randomUUID() });
+    assert.deepEqual([conflict.status, conflict.body.error.reason], [409, "call_already_received"]);
+    assert.deepEqual(await linha(m, pedido.id), received);
+    assert.equal(await totalDeOs(m), os + 1);
+    const audits = await m.h.admin.auditLog.count({
+      where: { tenant_id: m.org, entity_id: pedido.id, action: "authority_removal.received" },
+    });
+    assert.equal(audits, 1);
+  });
+
   test("TRI aceite: dez pares de aceites simultâneos dão uma OS e um só vencedor", async () => {
     const m = await mundo();
     for (let volta = 0; volta < 10; volta += 1) {

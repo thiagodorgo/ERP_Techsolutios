@@ -148,9 +148,24 @@ export function requireAnyPermission(permissions: readonly Permission[], options
 // não é do sistema antigo não recebe chave de tela gravada, e a dele decorre da ação, como no menu. Negada pelo
 // administrador, a tela fecha para qualquer papel. `appliesTo` deixa de fora o pedido que vem de dentro de outra tela.
 export function requireScreen(screenPermission: Permission, appliesTo: (request: Request) => boolean = () => true) {
+  return requireScreenWith(screenPermission, holdsScreen, appliesTo);
+}
+
+// Credenciais e criação de Reboques exigem concessão da tela no RBAC efetivo.
+export function requireGrantedScreen(screenPermission: Permission) {
+  return requireScreenWith(screenPermission, (actor, permission) =>
+    actor.permissions.includes(permission) && !readDeniedPermissions(actor).includes(permission),
+  );
+}
+
+function requireScreenWith(
+  screenPermission: Permission,
+  holds: (actor: AuthenticatedActor, permission: Permission) => boolean,
+  appliesTo: (request: Request) => boolean = () => true,
+) {
   return async (request: Request, response: Response, next: NextFunction): Promise<void> => {
     const actor = request.tenantContext;
-    if (!appliesTo(request) || (actor?.tenantId && holdsScreen(actor, screenPermission))) {
+    if (!appliesTo(request) || (actor?.tenantId && holds(actor, screenPermission))) {
       next();
       return;
     }

@@ -106,6 +106,13 @@ export const YARD_AREAS: readonly YardArea[] = [
     reach: ["payouts:read", "screen:finance.payouts"],
     reachAlternatives: [["payouts:read", "screen:finance.payouts"]],
     evidence: "tests/leg-m05-03-reconcile-db.test.ts" },
+  ...area({ area: "repasses-da-organizacao", class: "SEPARA", owner: null,
+    reach: ["payouts:reconcile"], evidence: "tests/leg-m05-03-reconcile-db.test.ts" }, [
+    "POST /payouts/charges/:chargeId/refunds",
+    "POST /payouts/duplicate-refund-cases/:caseId/confirm",
+    "POST /payouts/holds/:holdId/releases",
+    "POST /payouts/reconciliation/:intentId",
+  ]),
   // B-LEG-M05-10 (F1): lista, somas e detalhe recortam os pátios da pessoa no banco.
   ...area({ area: "repasses-da-organizacao", class: "SEPARA", owner: null,
     reach: ["payouts:read", "screen:finance.payouts"],
@@ -1422,6 +1429,7 @@ export const YARD_AREAS: readonly YardArea[] = [
       "legacy_import:hold_resolve", "legacy_import:media_upload", "legacy_import:read",
       "legacy_import:run", "platform:legacy-import:run",
       "legacy_import:read_holds", "legacy_import:read_reconciliation", "legacy_import:write",
+      "screen:tenant.legacyRollback",
     ],
     evidence: null,
   }, [
@@ -1437,7 +1445,17 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /legacy-import/batches/:batchId/reconciliation",
     "POST /legacy-import/batches/:batchId/reconciliation/m10",
     "GET /legacy-import/batches/:batchId/rollback/:rollbackId",
+    "GET /legacy-import/rollback/current",
+    "POST /legacy-import/batches/:batchId/rollback/requests",
+    "POST /legacy-import/batches/:batchId/rollback/:rollbackId/approvals",
     "POST /legacy-import/batches/:batchId/rollback/:rollbackId/execute-before-open",
+    "POST /legacy-import/batches/:batchId/rollback/:rollbackId/authorize-legacy-reopen",
+    "POST /legacy-import/batches/:batchId/rollback/:rollbackId/confirm-legacy-reopen",
+    "POST /legacy-import/batches/:batchId/rollback/:rollbackId/finalize-before-open",
+    "POST /legacy-import/batches/:batchId/rollback/:rollbackId/freeze-after-open",
+    "POST /legacy-import/batches/:batchId/rollback/:rollbackId/capture-after-open",
+    "POST /legacy-import/batches/:batchId/rollback/:rollbackId/events/:eventId/confirm-reentry",
+    "POST /legacy-import/batches/:batchId/rollback/:rollbackId/finalize-after-open",
     "POST /legacy-import/media-uploads",
     "GET /legacy-import/media-uploads/:uploadId",
     "POST /legacy-import/media-uploads/:uploadId/abort",
@@ -1460,6 +1478,17 @@ export const YARD_AREAS: readonly YardArea[] = [
     "GET /provider-connections",
     "POST /provider-connections",
     "PUT /provider-connections/:connectionId/credentials",
+  ]),
+  ...area({
+    area: "provedores-de-pagamento-e-nota", class: "FECHADA", owner: "B-PROV-F3b2",
+    reach: ["provider_connections:read"], evidence: null,
+  }, ["GET /provider-change-confirmers"]),
+  ...area({
+    area: "provedores-de-pagamento-e-nota", class: "FECHADA", owner: "B-PROV-F3b2",
+    reach: ["provider_connections:manage"], evidence: null,
+  }, [
+    "POST /provider-change-confirmers",
+    "POST /provider-change-confirmers/:confirmerId/revoke",
   ]),
   // As mudanças da conexão também exigem autoridade sobre a organização inteira.
   ...area({

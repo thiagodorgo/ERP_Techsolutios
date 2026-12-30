@@ -1,6 +1,7 @@
 import type { ChargeLookup } from "../subscription-billing/providers/payment/payment-provider.port.js";
 import { sameAccount } from "../impound-payments/impound-payment.online-apply.js";
 import type { IntentAccount } from "../impound-payments/impound-payment.types.js";
+import { isCanonicalObligationKey } from "./payout-obligation-lock.js";
 import type { LegacyObligationConfirmationPort } from "./payout-legacy-confirmation.port.js";
 import type {
   LegacyChargePosition,
@@ -146,10 +147,6 @@ export async function persistPayoutObligationReceipt(
   const decision = await decidePayoutObligationReceipt(input, context);
   if (decision.status === "NEW_RECEIPT") await context.receipts.save(decision);
   return decision;
-}
-
-function isCanonicalObligationKey(key: unknown): key is string {
-  return hasReference(key) && key === key.trim() && !key.startsWith("stripe05b:");
 }
 
 /** Decide o recibo unitário. O chamador deve manter a trava até registrar a decisão. */

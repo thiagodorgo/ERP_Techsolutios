@@ -71,6 +71,10 @@ export type ProviderVehicle = {
   readonly yardId?: string;
   readonly plate: string;
   readonly kind: ProviderVehicleKind;
+  readonly brand?: string;
+  readonly model?: string;
+  // Segunda placa: a do reboque. `plate` é a do veículo que puxa.
+  readonly trailerPlate?: string;
   readonly isActive: boolean;
   readonly authorizedUntil?: Date;
   readonly createdBy?: string;
@@ -113,6 +117,9 @@ export type CreateProviderVehicleInput = {
   readonly transporterPartyId?: string | null;
   readonly plate: string;
   readonly kind: ProviderVehicleKind;
+  readonly brand?: string;
+  readonly model?: string;
+  readonly trailerPlate?: string;
   readonly supplierId: string;
   readonly yardId: string;
   readonly branchId?: string;
@@ -143,6 +150,10 @@ export type UpdateProviderVehicleInput = Partial<
   readonly tenantId: string;
   readonly vehicleId: string;
   readonly transporterPartyId?: string | null;
+  // Ausente não mexe; nulo limpa.
+  readonly brand?: string | null;
+  readonly model?: string | null;
+  readonly trailerPlate?: string | null;
   // Quem grava: o pátio atual e o de destino precisam estar no alcance dele, com a linha travada.
   readonly actorUserId: string;
   // Ausente: não mexe na validade. Nulo: tira a autorização. Data: grava o fim daquele dia de negócio.

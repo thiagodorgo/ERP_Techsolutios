@@ -228,6 +228,7 @@ test("G2 · trocar de organização não mostra placas da anterior e resposta at
     phase = "troca";
     await changeOrg("org-b");
     assert.doesNotMatch(text(page.container), /AAA0001/, "com a lista da B ainda a caminho, a placa da A não pode aparecer");
+    await click(buttonWith(page.container, /Autorização de transporte/));
     const blockNow = buttons(page.container).find((b) => hasClass(b, "pat-kpi") && /Sem autorização/.test(text(b)));
     assert.match(text(blockNow as MiniDomElement), /—\s*Sem autorização/, "o total da A (2) não pode aparecer no bloco da B: sem resposta da B é '—'");
     slowB.release();
@@ -256,6 +257,7 @@ test("G2 · resposta atrasada da organização anterior não troca a lista nem o
     await settle();
     assert.doesNotMatch(text(page.container), /AAA000/, "a resposta velha da A não pode aparecer na B");
     assert.match(text(page.container), /BBB0001/, "e não apaga a lista da B");
+    await click(buttonWith(page.container, /Autorização de transporte/));
     const block = buttons(page.container).find((b) => hasClass(b, "pat-kpi") && /Sem autorização/.test(text(b)));
     assert.match(text(block as MiniDomElement), /1\s*Sem autorização/, "o bloco é o total da B (1), não o da A (3)");
   } finally {
@@ -302,6 +304,7 @@ test("Concordância · 1 vigente / 5 vigentes, 1 vencida / 2 vencidas, 'vencendo
   installServer({ byTenant: { "org-a": rows, "org-b": [rows[0] as Vehicle, rows[3] as Vehicle] } });
   const page = await mount("/cadastros/reboques");
   try {
+    await click(buttonWith(page.container, /Autorização de transporte/));
     const labelOf = (re: RegExp) => text(buttons(page.container).find((b) => hasClass(b, "pat-kpi") && re.test(text(b))) as MiniDomElement);
     assert.match(labelOf(/Vigentes?/), /3\s*Vigentes/);
     assert.match(labelOf(/Vencidas?/), /2\s*Vencidas/);

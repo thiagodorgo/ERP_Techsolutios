@@ -22,8 +22,12 @@ export async function admitCutoverWork(
 }
 
 /** A carga consulta no mesmo executor que vai gravar e conserva a trava até o commit. */
-export async function readCutoverDrain(store: CutoverAdmissionStore, tenantId: string) {
-  if (await store.readMode(tenantId, "exclusive") !== "FROZEN_FOR_LOAD") {
+export async function readCutoverDrain(
+  store: CutoverAdmissionStore,
+  tenantId: string,
+  frozenMode: "FROZEN_FOR_LOAD" | "FROZEN_FOR_ROLLBACK" = "FROZEN_FOR_LOAD",
+) {
+  if (await store.readMode(tenantId, "exclusive") !== frozenMode) {
     return { ready: false } as const;
   }
   const active = await store.count(tenantId);

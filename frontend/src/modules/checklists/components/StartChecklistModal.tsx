@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { StatePanel, StatePanelAction } from "../../../components/patterns";
@@ -13,31 +13,36 @@ export function StartChecklistModal({
   context,
   open,
   onClose,
-  collectionOnly = false,
+  canCreate,
+  canExecuteCollection,
 }: {
   readonly context: ChecklistApiContext;
   readonly open: boolean;
   readonly onClose: () => void;
-  /** Quem só tem a exceção de coleta/entrega vê apenas esses checklists. */
-  readonly collectionOnly?: boolean;
+  readonly canCreate: boolean;
+  readonly canExecuteCollection: boolean;
 }) {
   const navigate = useNavigate();
   const [items, setItems] = useState<readonly ChecklistAvailableItem[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const request = useRef(0);
 
   const load = useCallback(async () => {
+    const id = ++request.current;
     setFailed(false);
     setItems(null);
     try {
       const available = await listAvailableChecklists(context);
-      setItems(collectionOnly ? available.filter((item) => isCollectionTemplateType(item.type)) : available);
+      if (request.current !== id) return;
+      setItems(available.filter((item) => isCollectionTemplateType(item.type) ? canExecuteCollection : canCreate));
     } catch {
-      setFailed(true);
+      if (request.current === id) setFailed(true);
     }
-  }, [context, collectionOnly]);
+  }, [context, canCreate, canExecuteCollection]);
 
   useEffect(() => {
     if (open) void load();
+    return () => { request.current += 1; };
   }, [open, load]);
 
   return (

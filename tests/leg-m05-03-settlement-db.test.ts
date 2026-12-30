@@ -227,7 +227,7 @@ test("T-01/T-02 F1 / T-20 · parcial não distribui, quitação concorrente e re
   }
 });
 
-test("T-27 confirma em ambas as ordens, consulta o extrato uma vez e preserva recibo e caso no replay", {
+test("T-07/T-27 confirma processos distintos no mesmo pátio em ambas as ordens, consulta o extrato uma vez e preserva recibo e caso no replay", {
   skip: !databaseUrl && "DATABASE_URL ausente",
 }, async () => {
   const db = new PrismaClient({ adapter: createPgAdapter(databaseUrl!) });
@@ -236,7 +236,8 @@ test("T-27 confirma em ambas as ordens, consulta o extrato uma vez e preserva re
       const tenantId = randomUUID();
       const yardId = randomUUID();
       const profileId = randomUUID();
-      const processId = randomUUID();
+      const legacyProcessId = randomUUID();
+      const modernProcessId = randomUUID();
       const obligationKey = `${tenantId}:acervo:titulo-1`;
       await withTenantRls(db, tenantId, async (tx) => {
         await tx.$executeRaw`INSERT INTO tenants (id, name, slug) VALUES (${tenantId}::uuid, 'T-27', ${tenantId})`;
@@ -248,10 +249,10 @@ test("T-27 confirma em ambas as ordens, consulta o extrato uma vez e preserva re
         await tx.$executeRaw`INSERT INTO impound_processes (
           id, tenant_id, yard_id, profile_id, origin_authority, vehicle_unidentified, unidentified_reason, status,
           entered_at, frozen_at, custody_seq_head
-        ) VALUES (
-          ${processId}::uuid, ${tenantId}::uuid, ${yardId}::uuid, ${profileId}::uuid,
+        )
+        SELECT onboarding.process_id, ${tenantId}::uuid, ${yardId}::uuid, ${profileId}::uuid,
           'Autoridade', true, 'Placa ilegível', 'RELEASE_IN_PROGRESS', now(), now(), 0
-        )`;
+        FROM unnest(ARRAY[${legacyProcessId}::uuid, ${modernProcessId}::uuid]) onboarding(process_id)`;
       });
       const scope = { tenantId, yardId, obligationKey };
       const facts = {
@@ -271,9 +272,10 @@ test("T-27 confirma em ambas as ordens, consulta o extrato uma vez e preserva re
           return { ...source, ...facts };
         },
       };
+      const processOf = (payment: PayoutObligationPaymentConfirmation) => payment.channel === "LEGACY" ? legacyProcessId : modernProcessId;
       const confirm = (payment: PayoutObligationPaymentConfirmation, legacyConfirmation = port) =>
         withTenantRls(db, tenantId, (tx) => persistPayoutObligationReceipt(
-          { payment }, { receipts: new PrismaPayoutObligationRepository(tx, processId), legacyConfirmation },
+          { payment }, { receipts: new PrismaPayoutObligationRepository(tx, processOf(payment)), legacyConfirmation },
         ));
       const snapshot = () => withTenantRls(db, tenantId, async (tx) => ({
         receipts: await tx.$queryRaw<Array<{ kind: string; payout: string; obligation_key: string }>>`
@@ -292,7 +294,7 @@ test("T-27 confirma em ambas as ordens, consulta o extrato uma vez e preserva re
       const primaryOnly = await snapshot();
       await assert.rejects(withTenantRls(db, tenantId, async (tx) => {
         const result = await persistPayoutObligationReceipt(
-          { payment: second }, { receipts: new PrismaPayoutObligationRepository(tx, processId), legacyConfirmation: port },
+          { payment: second }, { receipts: new PrismaPayoutObligationRepository(tx, processOf(second)), legacyConfirmation: port },
         );
         assert.equal(result.status, "NEW_RECEIPT");
         throw new Error("fixture: rollback do produtor");

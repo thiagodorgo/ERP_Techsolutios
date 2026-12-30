@@ -160,7 +160,7 @@ if (!connectionString) {
     const own = await a.suppliers.create(a.org, completeSupplier(a.branch, { name: "Oficina da A", isWorkshop: true }));
     const foreign = await b.suppliers.create(b.org, completeSupplier(b.branch, { name: "Oficina da B", isWorkshop: true }));
 
-    const linked = await a.maintenance.create(a.org, { vehicle_id: a.vehicleId, type: "corretiva", description: "Freio", supplierId: own.id });
+    const linked = await a.maintenance.create(a.org, { vehicle_id: a.vehicleId, type: "corretiva", budget_due_date: "2027-02-20", description: "Freio", supplierId: own.id });
     assert.equal(linked.supplierId, own.id);
     const persisted = await admin.maintenanceOrder.findUnique({ where: { id: linked.id } });
     assert.equal(persisted?.supplier_id, own.id);
@@ -211,7 +211,7 @@ if (!connectionString) {
     const inYard = await w.user([{ type: "YARD", resourceId: y1 }]);
     const outYard = await w.user([{ type: "YARD", resourceId: y2 }]);
 
-    const ok = await w.maintenance.create(inYard, { vehicle_id: w.vehicleId, type: "preventiva", description: "Revisão", supplierId: shop.id });
+    const ok = await w.maintenance.create(inYard, { vehicle_id: w.vehicleId, type: "preventiva", budget_due_date: "2027-02-20", description: "Revisão", supplierId: shop.id });
     assert.equal(ok.supplierId, shop.id);
 
     const countBefore = await w.orderCount();
@@ -866,7 +866,7 @@ if (!connectionString) {
       resolveWorkshopVehicle: async (a, id) => a.tenantId === w.tenantId && id === w.vehicleId,
       resolveWorkshopSupplier: async (a, id) => (await w.suppliers.get(a, id)).isWorkshop,
     });
-    const body = { vehicle_id: w.vehicleId, supplier_id: shop.id, scheduled_for: "2027-01-10T10:00:00Z", type: "corretiva", description: "Reparo" };
+    const body = { vehicle_id: w.vehicleId, budget_due_date: "2027-02-20", supplier_id: shop.id, scheduled_for: "2027-01-10T10:00:00Z", type: "corretiva", description: "Reparo" };
     const one = await service.create(w.org, body);
     const two = await service.create(w.org, body);
     const index = await admin.$queryRaw<Array<{ indexdef: string }>>`SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'maintenance_orders_active_workshop_vehicle_key'`;
@@ -906,7 +906,7 @@ if (!connectionString) {
     const outsideShop = await w.suppliers.create(w.org, completeSupplier(w.branch, {
       name: "Oficina fora do alcance", isWorkshop: true, accessScopes: [{ type: "YARD", resourceId: outsideYard }],
     }));
-    const body = { vehicle_id: w.vehicleId, supplier_id: shop.id, scheduled_for: "2027-01-10T10:00:00Z", type: "corretiva", description: "Agendamento" };
+    const body = { vehicle_id: w.vehicleId, budget_due_date: "2027-02-20", supplier_id: shop.id, scheduled_for: "2027-01-10T10:00:00Z", type: "corretiva", description: "Agendamento" };
     const own = await w.maintenance.create(w.org, body);
     const competing = await w.maintenance.create(w.org, body);
     const outside = await w.maintenance.create(w.org, { ...body, vehicle_id: outsideVehicle.id });

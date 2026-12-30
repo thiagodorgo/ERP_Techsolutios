@@ -24,6 +24,7 @@ abstract class WorkOrderLocalStore {
   /// B-SAN3-13 — tira UMA OS do aparelho: a linha e as filhas dela (linha do tempo, evidência e, no Drift, os
   /// materiais do prestador). Só o repositório chama, sob a trava e depois de provar que não há trabalho pendente
   /// (plano v3 §2.3/§4.3). NÃO toca localização, telemetria nem vistoria (pipelines próprios, M24).
+  /// Uma foto ainda por enviar impede a remoção, inclusive na limpeza de sementes.
   Future<void> deleteWorkOrder(String localId);
 
   /// B-SAN3-13 ciclo 2 (C2-01, RQ-1) — o apagar da OS RECONCILIADA (não fabricada): só sai se a linha não está
@@ -140,17 +141,26 @@ class InMemoryWorkOrderLocalStore implements WorkOrderLocalStore {
   /// `DriftWorkOrderLocalStore` apaga `work_order_materials` na mesma operação.
   @override
   Future<void> deleteWorkOrder(String localId) async {
+    if (_hasPendingPhoto(localId)) return;
     _orders.remove(localId);
     _timeline.removeWhere((_, e) => e.workOrderLocalId == localId);
     _evidence.removeWhere((_, e) => e.workOrderLocalId == localId);
   }
+
+  bool _hasPendingPhoto(String localId) => _evidence.values.any(
+    (e) => e.workOrderLocalId == localId && e.hasPendingPhoto,
+  );
 
   /// Retém se a linha está `pending`; senão apaga a linha e as filhas que este store conhece. Materiais: não os
   /// guarda (moram no `PrestadorLocalStore`) — DECLARADO; a janela do material é medida só no Drift.
   @override
   Future<bool> deleteWorkOrderUnlessPending(String localId) async {
     final row = _orders[localId];
-    if (row == null || row.syncStatus == SyncStatus.pending) return false;
+    if (row == null ||
+        row.syncStatus == SyncStatus.pending ||
+        _hasPendingPhoto(localId)) {
+      return false;
+    }
     await deleteWorkOrder(localId);
     return true;
   }

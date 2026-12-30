@@ -68,6 +68,9 @@ const SUPERFICIE: ReadonlyMap<string, Superficie> = new Map([
   [`GET ${P}/cloud-usage/tenants/:tenantId/summary`, S("FORCE-POR-TENANT", ["cloud_usage_events"], "withTenantRls (filtro com tenantId)")],
   [`GET ${P}/cloud-usage/tenants/:tenantId/daily`, S("FORCE-POR-TENANT", ["cloud_usage_daily_aggregates"], "S4 — controle do T11d")],
   [`GET ${P}/overview`, S("FORCE-POR-TENANT", ["users"], "S4 — controle do T11d (listUsersForTenant sob withTenantRls)")],
+  [`GET ${P}/tenants/:tenantId/provider-change-confirmers`, S("FORCE-POR-TENANT", ["provider_change_confirmers"], "lista confirmadores sob withTenantRls na organização alvo")],
+  [`POST ${P}/tenants/:tenantId/provider-change-confirmers`, S("FORCE-POR-TENANT", ["provider_change_confirmers", "users", "audit_logs"], "valida conta ativa, designa e audita sob withTenantRls; tenants e platform_audit_logs são globais")],
+  [`POST ${P}/tenants/:tenantId/provider-change-confirmers/:confirmerId/revoke`, S("FORCE-POR-TENANT", ["provider_change_confirmers", "audit_logs"], "revoga e audita sob withTenantRls; tenants e platform_audit_logs são globais")],
   [`GET ${P}/tenants/:tenantId/detail`, S("FORCE-POR-TENANT", ["users", "tenant_subscriptions", "tenant_subscription_addons"], "usuários e assinatura sob withTenantRls")],
   [`GET ${P}/cloud-cost-allocations/runs/:runId/tenant-allocations`, S("FORCE-POR-TENANT", ["tenant_cloud_cost_allocations"], "S4 — controle do T11d (B-O6R-06)")],
   // B-EVIDENCIA-INDICE (F1): `mobile_evidences` entra na base derivada de storage do rateio (5ª posição de
@@ -1594,6 +1597,72 @@ if (!connectionString) {
             await admin.authSession.deleteMany({ where: pessoa });
             await admin.userPermissionGrant.deleteMany({ where: pessoa });
             await admin.user.delete({ where: { id: alvoFrota.id } });
+          }
+        }
+
+        // Quem confirma a troca de provedor: designar, listar e revogar leem e gravam (FORCE) sob o GUC da organização.
+        // Sem o contexto, o papel efêmero não acharia a pessoa (404) nem gravaria o registro e a trilha.
+        {
+          const tenantId = cenario.tenantA;
+          const alvo = await admin.user.create({
+            data: { tenant_id: tenantId, name: "Pessoa que confirma SAN3-05", email: `confirma-${papel}-${suffix}@san3-05.test`, status: "active" },
+          });
+          const trilha = { tenant_id: tenantId, entity: "provider_change_confirmer" };
+          const rota = `${P}/tenants/${tenantId}/provider-change-confirmers`;
+          const modelo = `${P}/tenants/:tenantId/provider-change-confirmers`;
+          const motivo = "Designação sintética de ensaio";
+          const motivoRevogacao = "Revogação sintética de ensaio";
+          const doAlvo = (corpo: unknown) => {
+            assert.ok(Array.isArray(corpo), JSON.stringify(corpo));
+            return (corpo as Array<Record<string, unknown>>).filter(({ userId }) => userId === alvo.id);
+          };
+          const projetar = (corpo: Record<string, unknown>) => {
+            assert.equal(corpo.userId, alvo.id);
+            assert.ok(corpo.designatedAt);
+            const { designatedBasis, designatedBy, reason, revokedAt, revokedBasis, revokedBy, revokeReason } = corpo;
+            return { designatedBasis, designatedBy, reason, revogada: revokedAt !== null, revokedBasis, revokedBy, revokeReason };
+          };
+          const auditadas = async (id: string, action: string) => ({
+            organizacao: await admin.auditLog.count({ where: { ...trilha, entity_id: id, action } }),
+            plataforma: await admin.platformAuditLog.count({ where: { ...trilha, entity_id: id, action, actor_user_id: atorPlataforma.id } }),
+          });
+          const viva = {
+            designatedBasis: "platform", designatedBy: null, reason: motivo,
+            revogada: false, revokedBasis: null, revokedBy: null, revokeReason: null,
+          };
+          const encerrada = { ...viva, revogada: true, revokedBasis: "platform", revokeReason: motivoRevogacao };
+          try {
+            const designada = await http("POST", rota, { userId: alvo.id, reason: motivo });
+            assert.equal(designada.status, 201, JSON.stringify(designada.body));
+            assert.deepEqual(projetar(designada.body), viva);
+            const id = String(designada.body.id);
+            const trilhaDesignada = await auditadas(id, "provider_change_confirmer.designated");
+            assert.deepEqual(trilhaDesignada, { organizacao: 1, plataforma: 1 });
+            registrarRota(`POST ${modelo}`, { ...projetar(designada.body), trilha: trilhaDesignada });
+
+            const lista = await http("GET", rota);
+            assert.equal(lista.status, 200, JSON.stringify(lista.body));
+            const vivas = doAlvo(lista.body).map(projetar);
+            assert.deepEqual(vivas, [viva]);
+            registrarRota(`GET ${modelo}`, vivas);
+
+            const revogada = await http("POST", `${rota}/${id}/revoke`, { reason: motivoRevogacao });
+            assert.equal(revogada.status, 200, JSON.stringify(revogada.body));
+            assert.deepEqual(projetar(revogada.body), encerrada);
+            const trilhaRevogada = await auditadas(id, "provider_change_confirmer.revoked");
+            assert.deepEqual(trilhaRevogada, { organizacao: 1, plataforma: 1 });
+            const depois = await http("GET", rota);
+            assert.equal(depois.status, 200, JSON.stringify(depois.body));
+            assert.deepEqual(doAlvo(depois.body), [], "a revogada sai da lista das vivas");
+            registrarRota(`POST ${modelo}/:confirmerId/revoke`, { ...projetar(revogada.body), trilha: trilhaRevogada });
+          } finally {
+            const ids = (await admin.providerChangeConfirmer.findMany({
+              where: { tenant_id: tenantId, user_id: alvo.id }, select: { id: true },
+            })).map((row) => row.id);
+            await admin.auditLog.deleteMany({ where: { ...trilha, entity_id: { in: ids } } });
+            await admin.platformAuditLog.deleteMany({ where: { ...trilha, entity_id: { in: ids } } });
+            await admin.providerChangeConfirmer.deleteMany({ where: { tenant_id: tenantId, user_id: alvo.id } });
+            await admin.user.delete({ where: { id: alvo.id } });
           }
         }
 

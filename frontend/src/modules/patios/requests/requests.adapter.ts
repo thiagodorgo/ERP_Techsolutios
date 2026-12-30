@@ -144,6 +144,11 @@ const num = (value: unknown): number | null => (typeof value === "number" && Num
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 
+/** Distância em km, como o servidor gravou (uma casa). Sem valor = travessão. */
+export function kmText(km: number | null): string {
+  return km === null ? "—" : `${km.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} km`;
+}
+
 export function adaptItem(input: unknown): RemovalItem | null {
   const row = record(input);
   const id = text(row.id);
@@ -173,6 +178,7 @@ export function adaptItem(input: unknown): RemovalItem | null {
     workOrderId: text(row.workOrderId),
     yardId: text(row.yardId),
     yardName: text(row.yardName),
+    towKmToDelivery: num(text(row.towKmToDelivery) === null ? null : Number(row.towKmToDelivery)),
   };
 }
 

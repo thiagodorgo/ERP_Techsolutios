@@ -99,6 +99,41 @@ test("T-UI02: carregando, vazio, erro, sem acesso e desatualizado são saídas d
   }
 });
 
+test("T-UI03: clique, Enter e Espaço alternam um único detalhe e atualizam aria-expanded", async () => {
+  const second = { ...group, id: "22222222-2222-4222-8222-222222222222" };
+  const view = await content({ page: service.adaptLegacyPayoutPage({ ...RAW, data: [group, second] }) });
+  const row = (id: string) => {
+    const found = elements(view.container, (item) => item.getAttribute("data-row-key") === id)[0];
+    assert.ok(found);
+    return found;
+  };
+  async function press(id: string, key: string) {
+    const element = row(id);
+    const onKeyDown = propsOf(element).onKeyDown;
+    assert.ok(typeof onKeyDown === "function");
+    let prevented = false;
+    await act(async () => {
+      onKeyDown({ key, preventDefault: () => { prevented = true; } });
+    });
+    assert.equal(prevented, true);
+  }
+  const expanded = () => [group.id, second.id].map((id) => row(id).getAttribute("aria-expanded"));
+  try {
+    assert.equal(propsOf(row(group.id)).tabIndex, 0);
+    assert.deepEqual(expanded(), ["false", "false"]);
+    await view.click(row(group.id));
+    assert.deepEqual(expanded(), ["true", "false"]);
+    await press(second.id, "Enter");
+    assert.deepEqual(expanded(), ["false", "true"]);
+    await press(second.id, " ");
+    assert.deepEqual(expanded(), ["false", "false"]);
+    await press(group.id, " ");
+    assert.deepEqual(expanded(), ["true", "false"]);
+  } finally {
+    await view.close();
+  }
+});
+
 test("T-UI04: o resumo limpa os filtros, o filtro aparece em cima e sai com um clique", async () => {
   const view = await content({ filters: { from: "2019-01-01", status: "Pago" } });
   assert.match(view.shown(), /De 01\/01\/2019/);

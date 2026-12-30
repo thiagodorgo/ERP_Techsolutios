@@ -21,6 +21,8 @@ import 'package:erp_techsolutions_mobile/features/work_orders/data/work_order_re
 import 'package:erp_techsolutions_mobile/features/work_orders/domain/work_order_models.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_detail_screen.dart';
 import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_execute_screen.dart';
+import 'package:erp_techsolutions_mobile/features/work_orders/ui/work_order_operational_map_screen.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
 import 'package:erp_techsolutions_mobile/shared/ui/home_screen.dart';
 import 'package:flutter/material.dart' hide NavigationDestination;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -28,7 +30,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../capturas/captura_helper.dart'
-    show GuinchoRemote, GuinchoRemoteApi, fixarTela;
+    show
+        GuinchoRemote,
+        GuinchoRemoteApi,
+        fixarTela,
+        capturaKey,
+        capturar,
+        capturasDir,
+        loadMaterialIcons,
+        loadRoboto,
+        temaDe;
 import '../../support/mobile_access_test_support.dart';
 
 const _tenant = 'tenant-entrega';
@@ -43,6 +54,7 @@ const _session = BootstrapSession(
     'work_orders:read',
     'work_orders:status',
     'work_orders:update',
+    'field_location:send',
   }),
 );
 
@@ -112,8 +124,10 @@ Future<_Gps> _pump(
   WorkOrder wo,
   String rota, {
   List<MobileChecklistRun> runs = const [],
+  Size size = const Size(800, 4000),
+  ThemeData? tema,
 }) async {
-  fixarTela(t, const Size(800, 4000));
+  fixarTela(t, size);
   final gps = _Gps();
   final store = InMemoryChecklistLocalStore();
   for (final run in runs) {
@@ -152,6 +166,12 @@ Future<_Gps> _pump(
         builder: (_, s) =>
             WorkOrderExecuteScreen(workOrderId: s.pathParameters['id']!),
       ),
+      GoRoute(
+        path: '/field-map',
+        builder: (_, s) => WorkOrderOperationalMapScreen(
+          workOrderId: s.uri.queryParameters['workOrderId'],
+        ),
+      ),
     ],
   );
   await t.pumpWidget(const SizedBox.shrink());
@@ -170,7 +190,14 @@ Future<_Gps> _pump(
         gpsAvailableProvider.overrideWith((_) async => true),
         navigationLauncherProvider.overrideWithValue(gps),
       ],
-      child: MaterialApp.router(routerConfig: router),
+      child: RepaintBoundary(
+        key: capturaKey,
+        child: MaterialApp.router(
+          debugShowCheckedModeBanner: false,
+          theme: tema,
+          routerConfig: router,
+        ),
+      ),
     ),
   );
   await t.pumpAndSettle();
@@ -201,11 +228,52 @@ const _estadosDaEntrega = [
 ];
 
 void main() {
+  testWidgets('guincho: endereço antigo do mapa orienta a usar o GPS', (
+    t,
+  ) async {
+    await _pump(
+      t,
+      _os(WorkOrderStatus.inService),
+      '/field-map?workOrderId=$_wo',
+    );
+    expect(find.text('Use o GPS do aparelho'), findsOneWidget);
+    expect(find.textContaining('Mapa operacional'), findsNothing);
+  });
+
+  if (capturasDir != null) {
+    for (final tema in AppThemeMode.values) {
+      testWidgets('GPS externo no tema ${tema.name}', (t) async {
+        await t.runAsync(loadRoboto);
+        await t.runAsync(loadMaterialIcons);
+        for (final (rota, nome) in [
+          ('/field-map?workOrderId=$_wo', 'gps'),
+          (_detalhe, 'detalhe'),
+        ]) {
+          await _pump(
+            t,
+            _os(WorkOrderStatus.inService),
+            rota,
+            runs: _coletaFeita,
+            tema: temaDe(tema),
+            size: const Size(390, 812),
+          );
+          if (rota == _detalhe) {
+            await t.ensureVisible(find.text('Localização operacional'));
+            await t.pumpAndSettle();
+          }
+          expect(find.text('Abrir mapa'), findsNothing);
+          await capturar(t, 'eacampo-2812-$nome-${tema.name}', pixelRatio: 1);
+        }
+      });
+    }
+  }
+
   for (final (tela, rota) in [('detalhe', _detalhe), ('execução', _execucao)]) {
     for (final status in _estadosDaEntrega) {
       testWidgets('$tela · ${status.name}: o GPS leva ao pátio', (t) async {
         final gps = await _pump(t, _os(status), rota, runs: _coletaFeita);
         expect(_entrega, findsOneWidget);
+        expect(find.text('Abrir mapa'), findsNothing);
         expect(find.text(_patio), findsOneWidget);
         await _tocar(t, _entrega);
         _noPatio(gps);

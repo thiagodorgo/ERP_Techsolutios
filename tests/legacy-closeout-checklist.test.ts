@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -18,6 +19,50 @@ import type { LegacyCloseoutChecklistInput, LegacyCloseoutReceipt } from "../src
 const sha = (ch: string) => ch.repeat(64);
 const digest = sha("a");
 let now = new Date("2027-01-12T10:00:00.000Z");
+
+const syntheticCloseout = JSON.parse(readFileSync(
+  new URL("./fixtures/legacy-closeout-public-receipt.json", import.meta.url), "utf8",
+)) as { receipt: LegacyCloseoutReceipt; evidence: LegacyCloseoutChecklistInput };
+
+test("T-13B-01 · public closeout result matches the audited evidence digest", async () => {
+  const { buildPublicCloseoutResult, verifyPublicCloseoutResult } = await import("../scripts/legacy-import/closeout-public.js");
+  const report = buildPublicCloseoutResult(syntheticCloseout);
+  assert.equal(report.evidence_sha256, syntheticCloseout.receipt.evidenceSha256);
+  assert.equal(report.business_days.length, 5);
+  assert.equal(report.active_flow_count, 89);
+  assert.deepEqual(report.final_confirmations.map(({ role }) => role), ["group_admin", "operations_lead", "finance_lead"]);
+  assert.equal(verifyPublicCloseoutResult(report, syntheticCloseout), true);
+  assert.equal(verifyPublicCloseoutResult({ ...report, closed_at: "2027-01-13T00:00:00.000Z" }, syntheticCloseout), false);
+  assert.throws(() => buildPublicCloseoutResult({
+    ...syntheticCloseout,
+    evidence: { ...syntheticCloseout.evidence, activeFlowReceiptSha256: "f".repeat(64) },
+  }), /closeout_evidence_mismatch/);
+});
+
+test("T-13B-02 · public closeout result contains no forbidden evidence keys", async () => {
+  const { buildPublicCloseoutResult, verifyPublicCloseoutResult } = await import("../scripts/legacy-import/closeout-public.js");
+  const report = buildPublicCloseoutResult(syntheticCloseout);
+  const json = JSON.stringify(report);
+  assert.ok(!json.includes("synthetic_private_responsible") && !json.includes(syntheticCloseout.evidence.clientActionId));
+  assert.deepEqual(report.accepted_pending_codes, ["synthetic_review"]);
+  assert.equal(verifyPublicCloseoutResult({ ...report, tenant_id: "forbidden" }, syntheticCloseout), false);
+  assert.equal(verifyPublicCloseoutResult({
+    ...report,
+    business_days: report.business_days.map((entry) => ({ ...entry, token: "forbidden" })),
+  }, syntheticCloseout), false);
+});
+
+test("T-13B-03 · public closeout result records retain indefinitely and no deletion", async () => {
+  const { buildPublicCloseoutResult, verifyPublicCloseoutResult } = await import("../scripts/legacy-import/closeout-public.js");
+  const report = buildPublicCloseoutResult(syntheticCloseout);
+  assert.deepEqual(report.retention, { mode: "retain_indefinitely", deletion_authorized: false });
+  assert.equal(verifyPublicCloseoutResult({
+    ...report, retention: { mode: "retain_indefinitely", deletion_authorized: true },
+  }, syntheticCloseout), false);
+  assert.throws(() => buildPublicCloseoutResult({
+    ...syntheticCloseout, evidence: { ...syntheticCloseout.evidence, retentionMode: "delete" as never },
+  }), /closeout_evidence_mismatch/);
+});
 
 function validInput(overrides: Partial<LegacyCloseoutChecklistInput> = {}): LegacyCloseoutChecklistInput {
   const domain = { receipts: "passed", transfers: "passed", fiscal: "passed", photos: "passed", queues: "passed" } as const;
@@ -76,6 +121,27 @@ test("closeout rejects receipts from another cutover digest", () => {
 
 test("closeout rejects fewer than five business-day receipts", () => {
   blocked(validInput({ businessDayReceipts: validInput().businessDayReceipts.slice(0, 4) }), "followup_days");
+});
+
+test("A-01 · closeout refuses to count a fifth day that has not arrived", () => {
+  const evaluation = evaluateLegacyCloseout(validInput(), new Date("2027-01-11T23:59:59.999Z"));
+  assert.equal(evaluation.closed, false);
+  assert.ok(evaluation.blockedBy.includes("followup_days"));
+});
+
+test("A-01 · closeout rejects an impossible calendar date even if both inputs agree", () => {
+  const input = validInput();
+  const businessDayUtc = "2027-02-30";
+  const approvedBusinessDaysUtc = [...input.approvedBusinessDaysUtc.slice(0, 4), businessDayUtc];
+  const businessDayReceipts = [
+    ...input.businessDayReceipts.slice(0, 4),
+    { ...input.businessDayReceipts[4]!, businessDayUtc },
+  ];
+  const evaluation = evaluateLegacyCloseout({
+    ...input, approvedBusinessDaysUtc, businessDayReceipts,
+  }, new Date("2027-03-02T00:00:00.000Z"));
+  assert.equal(evaluation.closed, false);
+  assert.ok(evaluation.blockedBy.includes("followup_days"));
 });
 
 test("closeout requires all five post-cutover domains every day", () => {
@@ -156,7 +222,7 @@ test("closeout requires platform role and platform legacy import permission", as
     closedAt: "2027-01-12T10:00:00.000Z", idempotentReplay: false, acceptedPendingCodes: [],
   };
   const recording = { async closeAtomically() { return receipt; } };
-  assert.deepEqual(await new LegacyCloseoutService(recording).close(actor(), input), receipt);
+  assert.deepEqual(await new LegacyCloseoutService(recording, () => now).close(actor(), input), receipt);
 });
 
 test("closeout adapter forbids direct execution and requires authenticated service", async () => {

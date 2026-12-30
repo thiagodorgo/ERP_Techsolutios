@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import 'campo_kit.dart';
+import '../../../shared/ui/campo_kit.dart';
 
 /// Situação de envio de um material lançado na OS.
 enum MaterialEnvio {

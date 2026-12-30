@@ -141,7 +141,8 @@ export class ImpoundController {
         metadata: { processId: process.id, yardId: process.yardId, source: "RECEPTION_WEB" },
       });
       const { custodyHashHead: _hash, custodySeqHead: _seq, financialInstitutionId: _institution,
-        financialInstitutionName: _institutionName, entryRecordOnly: _billingFlag, billingEnteredAt: _billingDate, ...data } = toImpoundProcessDto(process);
+        financialInstitutionName: _institutionName, supplierId: _supplier, towDriverId: _towDriver,
+        authorityCredentialId: _credential, entryRecordOnly: _billingFlag, billingEnteredAt: _billingDate, ...data } = toImpoundProcessDto(process);
       return { status: 201, body: { data: { ...data, preentrySource: "RECEPTION_WEB" }, replayed: false, warnings: [] } };
     }
     // Repetição do mesmo envio: nada foi gravado, então não há ato novo para auditar.
@@ -440,10 +441,17 @@ const showReasons = actor.permissions.includes("release:approve") || actor.permi
 
   async receiveYardTransfer(request: Request) {
     const [service, actor] = await this.resolveServiceWithActor(request);
-    const { transfer, removalCallIds } = await service.receiveYardTransfer(
-      actor, readRouteParam(request.params.processId), readRouteParam(request.params.transferId), request.body ?? {});
-    await this.auditYardTransfer(request, "received", transfer, { removalCallIds });
-    return { data: toYardTransferDto(transfer, actor.permissions.includes("charging:read")) };
+    try {
+      const { transfer, removalCallIds, replayed } = await service.receiveYardTransfer(
+        actor, readRouteParam(request.params.processId), readRouteParam(request.params.transferId), request.body ?? {});
+      if (!replayed) await this.auditYardTransfer(request, "received", transfer, { removalCallIds });
+      return { data: toYardTransferDto(transfer, actor.permissions.includes("charging:read")) };
+    } catch (error) {
+      if (!(error instanceof ImpoundError) || error.reason !== "yard_transfer_arrival_changed") throw error;
+      return { status: 409, body: { error: {
+        code: error.code, reason: error.reason, message: error.message, details: error.details,
+      } } };
+    }
   }
 
   async cancelYardTransfer(request: Request) {

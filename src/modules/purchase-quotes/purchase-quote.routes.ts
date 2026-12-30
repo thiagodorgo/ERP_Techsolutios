@@ -12,6 +12,7 @@ import {
 import { requirePermission } from "../core-saas/middleware/rbac.middleware.js";
 import { tenantContextMiddleware } from "../core-saas/middleware/tenant-context.middleware.js";
 import { handleAsyncRoute, readRouteParam } from "../core-saas/routes/http.js";
+import { CutoverInProgress } from "../legacy-import/cutover-work.js";
 import { PurchaseQuoteController, type PurchaseQuoteServiceResolver } from "./purchase-quote.controller.js";
 import { createDefaultPurchaseQuoteService } from "./purchase-quote.service.js";
 import { PURCHASE_QUOTE_PERMISSIONS } from "./purchase-quote.types.js";
@@ -135,7 +136,11 @@ export function createPublicPurchaseQuoteShareRouter(
       if (!snapshot) { response.status(404).json(SHARE_NOT_FOUND); return; }
       // A abertura já foi consumida. Express send/json pode trocar o 200 por 304 e suprimir o corpo.
       response.status(200).type("json").end(JSON.stringify({ data: snapshot }));
-    } catch {
+    } catch (error) {
+      if (error instanceof CutoverInProgress) {
+        response.status(409).json({ error: { code: "CONFLICT", reason: error.reason, message: "Virada em andamento." } });
+        return;
+      }
       response.status(500).json({ error: { code: "INTERNAL_SERVER_ERROR", reason: "unknown_error", message: "Unexpected error." } });
     }
   });

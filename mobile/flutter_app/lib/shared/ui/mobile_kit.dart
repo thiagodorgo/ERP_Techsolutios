@@ -29,11 +29,13 @@ class MobilePill extends StatelessWidget {
   const MobilePill({
     required this.label,
     this.tone = PillTone.neutral,
+    this.icon,
     super.key,
   });
 
   final String label;
   final PillTone tone;
+  final IconData? icon;
 
   static (Color bg, Color fg) colorsFor(PillTone tone, PsCores c) {
     final (bg, fg) = switch (tone) {
@@ -51,21 +53,31 @@ class MobilePill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (bg, fg) = colorsFor(tone, context.psCores);
+    final text = Text(
+      label,
+      style: TextStyle(
+        fontSize: PsLetra.legenda,
+        fontWeight: FontWeight.w700,
+        color: fg,
+        height: 1.2,
+      ),
+    );
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(99),
       ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: PsLetra.legenda,
-          fontWeight: FontWeight.w700,
-          color: fg,
-          height: 1.2,
-        ),
-      ),
+      child: icon == null
+          ? text
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 14, color: fg),
+                const SizedBox(width: 4),
+                Flexible(child: text),
+              ],
+            ),
     );
   }
 }

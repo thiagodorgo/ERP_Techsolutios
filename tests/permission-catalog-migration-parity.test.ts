@@ -178,7 +178,6 @@ const PERMISSOES_HERDADAS_DO_SEED = new Set<string>([
   "tenant_checklists:update",
   "tenant_checklists:publish",
   "telemetry:read",
-  "authority_credentials:manage",
   "platform:vehicle-identity-unmerge:manage",
 ]);
 

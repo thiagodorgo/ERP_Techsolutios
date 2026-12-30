@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/network/connectivity_repository.dart';
-import '../../campo/ui/campo_kit.dart';
+import '../../../shared/ui/campo_kit.dart';
 import '../../campo/ui/prestador_telas.dart';
 import '../../work_orders/data/work_order_repository.dart';
 import '../../work_orders/domain/work_order_models.dart';

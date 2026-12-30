@@ -76,18 +76,25 @@ export const OPEN_REQUEST_FIELDS: Readonly<Record<string, FieldParser>> = {
   legal_basis: text(240),
   service_order_id: uuid("serviceOrderId"),
   financial_institution_id: uuid("financialInstitutionId"),
+  supplier_id: uuid("supplierId"),
+  tow_driver_id: uuid("towDriverId"),
+  authority_credential_id: uuid("authorityCredentialId"),
   entered_at: (value, parsers) => parsers.enteredAt(value)?.toISOString(),
   entry_date_reason: text(500),
   charge_items: (value, parsers) => parsers.chargeItems(value),
 };
 
+// Campos que nasceram depois da chave do envio: ausentes, ficam FORA do resumo, senão a abertura gravada antes deles
+// não reconheceria o próprio reenvio. Campo novo em `OPEN_REQUEST_FIELDS` entra também aqui.
+const ADDED_AFTER_FIRST_RELEASE: ReadonlySet<string> = new Set(["supplier_id", "tow_driver_id", "authority_credential_id"]);
+
 const camelCase = (field: string): string => field.replace(/_([a-z])/g, (_match, letter: string) => letter.toUpperCase());
 
 export function impoundOpenRequestHash(body: RawRecord, parsers: OpenRequestParsers): string {
-  const normalized = Object.entries(OPEN_REQUEST_FIELDS).map(([field, parse]) => [
-    field,
-    parse(body[field] ?? body[camelCase(field)], parsers) ?? null,
-  ]);
+  const normalized = Object.entries(OPEN_REQUEST_FIELDS).flatMap(([field, parse]) => {
+    const value = parse(body[field] ?? body[camelCase(field)], parsers) ?? null;
+    return value === null && ADDED_AFTER_FIRST_RELEASE.has(field) ? [] : [[field, value]];
+  });
   if (body.entry_mode === "simple_preentry") normalized.push(["entry_mode", "simple_preentry"]);
   return createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
 }

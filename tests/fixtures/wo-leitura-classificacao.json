@@ -731,6 +731,9 @@
   "GET /api/v1/legacy-import/media-uploads/:uploadId": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/legacy-import/rollback/current": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/legacy-import/user-reactivation-acceptance/:batchId": {
     "classe": "NAO-ALCANCADA"
   },
@@ -1083,6 +1086,9 @@
   "GET /api/v1/platform/tenants/:tenantId/payout-share-rate/versions": {
     "classe": "NAO-ALCANCADA"
   },
+  "GET /api/v1/platform/tenants/:tenantId/provider-change-confirmers": {
+    "classe": "NAO-ALCANCADA"
+  },
   "GET /api/v1/platform/vehicle-margins": {
     "classe": "NAO-ALCANCADA"
   },
@@ -1114,6 +1120,9 @@
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/provider-assignments": {
+    "classe": "NAO-ALCANCADA"
+  },
+  "GET /api/v1/provider-change-confirmers": {
     "classe": "NAO-ALCANCADA"
   },
   "GET /api/v1/provider-change-requests": {
@@ -1569,6 +1578,14 @@
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },
   "MIDDLEWARE /api/v1/provider-assignments · tenantContextMiddleware": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
+  "MIDDLEWARE /api/v1/provider-change-confirmers · (anônima)": {
+    "classe": "CAMADA-COM-CAMINHO",
+    "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
+  },
+  "MIDDLEWARE /api/v1/provider-change-confirmers · tenantContextMiddleware": {
     "classe": "CAMADA-COM-CAMINHO",
     "nota": "camada sem rota própria; a resposta vem da rota de mesmo caminho ou do 404"
   },

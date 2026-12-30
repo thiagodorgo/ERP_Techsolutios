@@ -94,16 +94,23 @@ export async function canWriteBranchResourcesInTx(
   return true;
 }
 
-export class RlsYardBranchReader implements YardBranchReader {
-  constructor(private readonly client: PrismaClient) {}
-
-  listYardBranches(yardIds: readonly string[], tenantId: string): Promise<readonly YardBranch[]> {
-    return withTenantRls(this.client, tenantId, async (tx) => {
+/** O mesmo leitor, na transação já aberta por quem chama. */
+export function yardBranchReaderInTx(tx: Prisma.TransactionClient): YardBranchReader {
+  return {
+    async listYardBranches(yardIds, tenantId) {
       const yards = await tx.yard.findMany({
         where: { tenant_id: tenantId, id: { in: [...yardIds] } },
         select: { id: true, branch_id: true },
       });
       return yards.map((yard) => ({ yardId: yard.id, branchId: yard.branch_id }));
-    });
+    },
+  };
+}
+
+export class RlsYardBranchReader implements YardBranchReader {
+  constructor(private readonly client: PrismaClient) {}
+
+  listYardBranches(yardIds: readonly string[], tenantId: string): Promise<readonly YardBranch[]> {
+    return withTenantRls(this.client, tenantId, (tx) => yardBranchReaderInTx(tx).listYardBranches(yardIds, tenantId));
   }
 }

@@ -305,6 +305,7 @@ test("T-25 UI filtra por restrição ativa e mantém Lacre opcional, total pagin
 
   const { container, unmount } = await mount();
   try {
+    await press(elements(container, (el) => el.localName === "button" && text(el).trim() === "Filtrar")[0]);
     const select = restrictionSelect(container);
     assert.ok(select, "filtro de restrição na tela");
     const values = elements(select!, (el) => el.localName === "option").map((el) => el.getAttribute("value") ?? "");
@@ -349,11 +350,11 @@ test("T-32 o indicador de restrição ativa faz uma chamada com ANY e mostra o t
   }
 });
 
-test("T-33 os agregados sem servidor mostram \"Sem dado do servidor\" (Processos)", async () => {
+test("T-33 os agregados ausentes mostram \"Sem dados neste período\" (Processos)", async () => {
   const b = await mount();
   try {
     const all = text(b.container);
-    assert.match(all, /Tendência[^]*?Sem dado do servidor/, "B: tendência sem endpoint");
+    assert.match(all, /Tendência[^]*?Sem dados neste período/, "B: tendência sem endpoint");
     assert.match(all, /84 de 120 vagas/, "ocupação por pátio vem do resumo do servidor, rotulada como vagas");
     // Restrição por tipo: 5 consultas, uma por tipo, barras sem total somado.
     const typed = countCalls().filter((params) => params.has("restriction_type") && params.get("restriction_type") !== "ANY").map((params) => params.get("restriction_type")).sort();

@@ -49,12 +49,14 @@ class SignaturePad extends StatelessWidget {
     required this.controller,
     this.height = 180,
     this.readOnly = false,
+    this.onStrokeEnd,
     super.key,
   });
 
   final SignaturePadController controller;
   final double height;
   final bool readOnly;
+  final VoidCallback? onStrokeEnd;
 
   @override
   Widget build(BuildContext context) {
@@ -83,6 +85,8 @@ class SignaturePad extends StatelessWidget {
           : GestureDetector(
               onPanStart: (d) => controller.startStroke(d.localPosition),
               onPanUpdate: (d) => controller.extendStroke(d.localPosition),
+              onPanEnd: (_) => onStrokeEnd?.call(),
+              onPanCancel: onStrokeEnd,
               child: canvas,
             ),
     );

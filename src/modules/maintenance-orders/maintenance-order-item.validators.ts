@@ -1,3 +1,4 @@
+import { parseDecimalInput } from "../../utils/decimal-input.js";
 import { MaintenanceOrderError } from "./maintenance-order.types.js";
 import { MAINTENANCE_ITEM_TYPES, type MaintenanceItemType } from "./maintenance-order-item.types.js";
 
@@ -65,17 +66,17 @@ export function parseOptionalItemNotes(value: unknown): string | undefined {
 // (Decimal(12,2)); acima do teto da coluna → 400.
 export function parseUnitValue(value: unknown): number {
   if (value === undefined || value === null || value === "") {
-    throw new MaintenanceOrderError(400, "MAINTENANCE_ITEM_INVALID", "required_field", "unit_value is required.");
+    throw new MaintenanceOrderError(400, "MAINTENANCE_ITEM_INVALID", "required_field", "unit_value is required.", "unit_value");
   }
-  const parsed = typeof value === "number" ? value : Number(value);
+  const parsed = parseDecimalInput(value);
   if (!Number.isFinite(parsed)) {
-    throw new MaintenanceOrderError(400, "MAINTENANCE_ITEM_INVALID", "invalid_unit_value", "unit_value must be a number.");
+    throw new MaintenanceOrderError(400, "MAINTENANCE_ITEM_INVALID", "invalid_unit_value", "unit_value must be a number.", "unit_value");
   }
   if (parsed <= 0) {
-    throw new MaintenanceOrderError(422, "MAINTENANCE_ITEM_INVALID", "invalid_unit_value", "unit_value must be greater than zero.");
+    throw new MaintenanceOrderError(422, "MAINTENANCE_ITEM_INVALID", "invalid_unit_value", "unit_value must be greater than zero.", "unit_value");
   }
   if (parsed > MAX_UNIT_VALUE) {
-    throw new MaintenanceOrderError(400, "MAINTENANCE_ITEM_INVALID", "invalid_unit_value", "unit_value is too large.");
+    throw new MaintenanceOrderError(400, "MAINTENANCE_ITEM_INVALID", "invalid_unit_value", "unit_value is too large.", "unit_value");
   }
   return roundTo(parsed, 2);
 }
@@ -89,17 +90,17 @@ export function parseOptionalUnitValue(value: unknown): number | undefined {
 // (Decimal(10,3)); acima do teto da coluna → 400.
 export function parseQuantity(value: unknown): number {
   if (value === undefined || value === null || value === "") {
-    throw new MaintenanceOrderError(400, "MAINTENANCE_ITEM_INVALID", "required_field", "quantity is required.");
+    throw new MaintenanceOrderError(400, "MAINTENANCE_ITEM_INVALID", "required_field", "quantity is required.", "quantity");
   }
-  const parsed = typeof value === "number" ? value : Number(value);
+  const parsed = parseDecimalInput(value);
   if (!Number.isFinite(parsed)) {
-    throw new MaintenanceOrderError(400, "MAINTENANCE_ITEM_INVALID", "invalid_quantity", "quantity must be a number.");
+    throw new MaintenanceOrderError(400, "MAINTENANCE_ITEM_INVALID", "invalid_quantity", "quantity must be a number.", "quantity");
   }
   if (parsed <= 0) {
-    throw new MaintenanceOrderError(422, "MAINTENANCE_ITEM_INVALID", "invalid_quantity", "quantity must be greater than zero.");
+    throw new MaintenanceOrderError(422, "MAINTENANCE_ITEM_INVALID", "invalid_quantity", "quantity must be greater than zero.", "quantity");
   }
   if (parsed > MAX_QUANTITY) {
-    throw new MaintenanceOrderError(400, "MAINTENANCE_ITEM_INVALID", "invalid_quantity", "quantity is too large.");
+    throw new MaintenanceOrderError(400, "MAINTENANCE_ITEM_INVALID", "invalid_quantity", "quantity is too large.", "quantity");
   }
   return roundTo(parsed, 3);
 }

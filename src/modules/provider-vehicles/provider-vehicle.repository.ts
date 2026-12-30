@@ -191,13 +191,16 @@ export class InMemoryProviderVehicleRepository implements ProviderVehicleReposit
       return undefined;
     }
 
-    const { authorizedUntil, transporterPartyId, expectedAuthorizedUntil: _expected, actorUserId: _actor, actorReach: _reach, readable: _readable, ...rest } = input;
+    const { authorizedUntil, transporterPartyId, brand, model, trailerPlate, expectedAuthorizedUntil: _expected, actorUserId: _actor, actorReach: _reach, readable: _readable, ...rest } = input;
     const updated: ProviderVehicle = {
       ...latest,
       ...definedFields(rest),
       branchId: input.yardId !== undefined ? derivedBranch : (input.branchId !== undefined ? input.branchId : latest.branchId),
       authorizedUntil: authorizedUntil === undefined ? latest.authorizedUntil : authorizedUntil ?? undefined,
       transporterPartyId: transporterPartyId === undefined ? latest.transporterPartyId : transporterPartyId ?? undefined,
+      brand: brand === undefined ? latest.brand : brand ?? undefined,
+      model: model === undefined ? latest.model : model ?? undefined,
+      trailerPlate: trailerPlate === undefined ? latest.trailerPlate : trailerPlate ?? undefined,
       updatedAt: new Date(),
     };
     this.vehicles.set(updated.id, updated);

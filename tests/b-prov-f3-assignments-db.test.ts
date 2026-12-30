@@ -89,7 +89,7 @@ test("F3 atribuições HTTP em banco migrado sem seed", { timeout: 600_000 }, as
     ]);
   await provisionMigrationGrants(db, PROVISIONED_GLOBAL_ROLE_KEYS, grantStatements("20261230160100_provider_permissions"));
 
-  async function organization(yardCount: number) {
+  async function organization(yardCount: number, delegateByGroup = false) {
     const tenant_id = randomUUID();
     const yardIds = Array.from({ length: yardCount }, () => randomUUID());
     const oid = randomUUID();
@@ -100,8 +100,11 @@ test("F3 atribuições HTTP em banco migrado sem seed", { timeout: 600_000 }, as
     await withTenantRls(db, tenant_id, async tx => {
       await tx.tenant.create({ data: { id: tenant_id, name: "Organização F3", slug: tenant_id, status: "active" } });
       const fixtureBranchId = await insertFilialSql(tx, tenant_id);
-      await tx.yard.createMany({ data: yardIds.map(id => ({
-        id, tenant_id, branch_id: fixtureBranchId, name: "Pátio F3", address: "Rua de teste", active: true,
+      const groups = delegateByGroup ? await Promise.all(["Grupo do delegado", "Outro grupo"].map(name =>
+        tx.yardGroup.create({ data: { tenant_id, name } }))) : [];
+      await tx.yard.createMany({ data: yardIds.map((id, index) => ({
+        id, tenant_id, branch_id: fixtureBranchId, yard_group_id: groups[index === 0 ? 0 : 1]?.id,
+        name: "Pátio F3", address: "Rua de teste", active: true,
       })) });
       for (const [id, key] of [[oid, "tenant_admin"], [operator, "operator"], [auditor, "auditor"]]) {
         const role = await tx.role.findFirstOrThrow({ where: { tenant_id: null, key } });
@@ -114,7 +117,9 @@ test("F3 atribuições HTTP em banco migrado sem seed", { timeout: 600_000 }, as
         starts_at: new Date(), reason, created_by: oid, updated_by: oid,
       } });
       await tx.userAccessScope.create({ data: {
-        tenant_id, user_id: operator, scope_type: "YARD", yard_id: yardIds[0], created_by: oid, updated_by: oid,
+        tenant_id, user_id: operator, created_by: oid, updated_by: oid,
+        ...(groups[0] ? { scope_type: "YARD_GROUP", yard_group_id: groups[0].id }
+          : { scope_type: "YARD", yard_id: yardIds[0] }),
       } });
       await tx.providerConnection.createMany({ data: [sandboxId, replacementId, productionId].map(id => ({
         id, tenant_id, label: "Stripe F3", kind: "payment", provider: "stripe", status: "active",
@@ -223,6 +228,27 @@ test("F3 atribuições HTTP em banco migrado sem seed", { timeout: 600_000 }, as
     assert.equal(productionList.status, 200);
     assert.ok(Array.isArray(productionList.body));
     assert.deepEqual(productionList.body.map((row: { connectionId: string }) => row.connectionId), [a.productionId]);
+  });
+
+  await t.test("P-GRUPO-DOIS-LEITORES em banco: sessão delegada opera os pátios do seu grupo", async () => {
+    const org = await organization(2, true);
+    const [inScope, outOfScope] = org.yardIds;
+    assert.deepEqual(await assign(org.admin, org.sandboxId, org.yardIds), { status: 200, body: { changed: 2 } });
+
+    const catalog = await requestJson(baseUrl, "/api/v1/provider-connections?includeAuthority=1", {
+      method: "GET", headers: { authorization: "Bearer " + org.delegate },
+    });
+    assert.equal(catalog.status, 200);
+    const { items, manageYardIds } = catalog.body as { items: { id: string }[]; manageYardIds: string[] };
+    assert.deepEqual(manageYardIds, [inScope]);
+    assert.ok(items.some(item => item.id === org.replacementId));
+
+    const scopedList = await list(org.delegate);
+    assert.equal(scopedList.status, 200);
+    assert.ok(Array.isArray(scopedList.body));
+    assert.deepEqual(scopedList.body.map((row: { yardId: string }) => row.yardId), [inScope]);
+    assert.deepEqual(await assign(org.delegate, org.replacementId, [inScope, outOfScope]), missingYard);
+    assert.deepEqual(await assign(org.delegate, org.replacementId, [inScope]), { status: 200, body: { changed: 1 } });
   });
 
   await t.test("T-F3-10: dois lotes concorrentes no mesmo pátio devolvem um 200 e um 409", async () => {

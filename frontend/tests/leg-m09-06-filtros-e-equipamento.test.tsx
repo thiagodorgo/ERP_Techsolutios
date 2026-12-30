@@ -13,7 +13,7 @@ process.env.VITE_API_BASE_URL = "/api/v1";
 const dom = installMiniDom();
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { MemoryRouter, useLocation } = await import("react-router-dom");
+const { MemoryRouter, Route, Routes, useLocation } = await import("react-router-dom");
 const { AuthProvider } = await import("../src/providers/AuthProvider");
 const { TenantProvider } = await import("../src/providers/TenantProvider");
 const { PermissionProvider } = await import("../src/providers/PermissionProvider");
@@ -22,8 +22,13 @@ const { mockSessionForEmail } = await import("../src/mocks/auth/context");
 const { ProcessMovementsPage } = await import("../src/modules/process-reports/pages/ProcessMovementsPage");
 const { ProcessosPage } = await import("../src/modules/patios/processes/pages/ProcessosPage");
 const { GuincheirosPage } = await import("../src/modules/fleet/guincheiros/pages/GuincheirosPage");
-const { EditarProcessoModal } = await import("../src/modules/patios/processes/components/EditarProcessoModal");
+const { ReboquesPage } = await import("../src/modules/fleet/reboques/pages/ReboquesPage");
+const { RemovalsPage } = await import("../src/modules/process-reports/pages/RemovalsPage");
 const { NovoProcessoModal } = await import("../src/modules/patios/processes/components/NovoProcessoModal");
+const { EMPTY_PROCESS_DRAFT, processDraftKey, writeProcessDraft } = await import("../src/modules/patios/processes/processes.draft");
+const { EditarProcessoModal } = await import("../src/modules/patios/processes/components/EditarProcessoModal");
+const { buildProcessCreateBody } = await import("../src/modules/patios/processes/processes.service");
+const { adaptItem, kmText } = await import("../src/modules/patios/requests/requests.adapter");
 
 const h = React.createElement;
 const act = (React as unknown as { act: (cb: () => Promise<void> | void) => Promise<void> }).act;
@@ -49,6 +54,7 @@ const SCOPES = {
 
 type Options = {
   permissions: readonly string[];
+  extra?: (path: string, method: string, url: URL) => Response | Promise<Response> | undefined;
   path?: string;
   detail?: Record<string, unknown>;
   scopesStatus?: number;
@@ -59,7 +65,7 @@ type Options = {
   saveResponse?: () => Response | Promise<Response>;
 };
 
-async function mount(Page: () => React.ReactElement, { permissions, path = "/", detail = {}, scopesStatus = 200, patch, appearance, processes = [], holdSave, saveResponse }: Options) {
+async function mount(Page: () => React.ReactElement, { permissions, path = "/", detail = {}, scopesStatus = 200, patch, appearance, processes = [], holdSave, saveResponse, extra }: Options) {
   const calls: { method: string; url: URL; body?: Record<string, unknown> }[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const menuResponse = fixtureMenuResponse(input, init?.method);
@@ -67,6 +73,8 @@ async function mount(Page: () => React.ReactElement, { permissions, path = "/", 
     const url = new URL(`http://x${String(input).replace(/^.*\/api\/v1/, "")}`);
     const method = init?.method ?? "GET";
     calls.push({ method, url, ...(init?.body ? { body: JSON.parse(String(init.body)) as Record<string, unknown> } : {}) });
+    const own = await extra?.(url.pathname, method, url);
+    if (own) return own;
     if (url.pathname === "/me") return json({ data: { accessScope: { organizationWide: true } } });
     if (url.pathname === "/reports/scopes") return scopesStatus === 200 ? json({ data: SCOPES }) : json({ error: { code: "X" } }, scopesStatus);
     if (url.pathname === "/reports/process-movements") return json({ data: { items: [{ id: "p-1", plate: "ABC1D23", status: "Em pátio", enteredAt: "2026-12-01" }], pagination: { limit: 50, offset: 0, total: 1 }, groups: { entered: 1, exited: 0, still_in_yard: 1, auction_exit: 0 }, byVehicleType: [], totalVehicles: 1 } });
@@ -127,8 +135,8 @@ async function mount(Page: () => React.ReactElement, { permissions, path = "/", 
   if (appearance) {
     dom.storage.set(`techsol.aparencia.org-1.${session.user.id}`, JSON.stringify({ processos: appearance }));
   }
-  let search = "";
-  const Probe = () => { search = useLocation().search; return null; };
+  let location: ReturnType<typeof useLocation>;
+  const Probe = () => { location = useLocation(); return null; };
   const container = dom.doc.body.appendChild(dom.doc.createElement("div"));
   const root = createRoot(container as unknown as Element);
   await act(async () => { root.render(h(MemoryRouter, { initialEntries: [path] }, h(AuthProvider, null, h(TenantProvider, null, h(PermissionProvider, null, h(Probe), h(Page)))))); });
@@ -160,7 +168,8 @@ async function mount(Page: () => React.ReactElement, { permissions, path = "/", 
   const type = (label: string, value: string) => fire(input(label), "onChange", { target: { value } });
   return {
     container, calls, all, click, fire, select, options, choose, last, input, type,
-    search: () => new URLSearchParams(search),
+    search: () => new URLSearchParams(location.search),
+    location: () => location,
     content: () => text(container),
     openRow: (name: string) => fire(all("tr").find((el) => el.hasAttribute("aria-expanded") && text(el).includes(name)), "onClick"),
     submit: () => fire(all("form")[0], "onSubmit"),
@@ -207,6 +216,12 @@ test("M09-06 Entradas e saídas: sem a lista de setores e pátios a tela segue e
 test("M09-06 Processos: a UOP segue o pátio, vai ao servidor, fica no endereço e cai quando o pátio muda", async () => {
   const page = await mount(ProcessosPage, { permissions: ["impound:read", "yard:read"] });
   try {
+    // O painel fica montado e fechado (o botão aponta para ele por aria-controls); fechado é `hidden`.
+    const panel = () => elements(page.container, (el) => el.getAttribute("id") === "processos-filtros")[0]!;
+    assert.equal(elements(panel(), (el) => el === page.select("UOP")).length, 1, "a UOP mora no painel de filtros");
+    assert.equal(propsOf(panel()).hidden, true, "os filtros avançados começam fechados");
+    await page.click("Filtrar");
+    assert.equal(propsOf(panel()).hidden, false, "Filtrar abre o painel");
     assert.ok("disabled" in propsOf(page.select("UOP") as MiniDomElement) && propsOf(page.select("UOP") as MiniDomElement).disabled, "sem pátio não há UOP para escolher");
     await page.choose("Pátio", YARD);
     assert.deepEqual(page.options("UOP"), ["Todas as UOPs", "Posto da Serra"]);
@@ -225,6 +240,7 @@ test("M09-06 Processos: a UOP segue o pátio, vai ao servidor, fica no endereço
 test("M09-06 Processos: a UOP do endereço volta ligada", async () => {
   const page = await mount(ProcessosPage, { permissions: ["impound:read", "yard:read"], path: `/?patio=${YARD}&uop=${UOP}` });
   try {
+    await page.click("Filtrar");
     assert.equal(propsOf(page.select("UOP") as MiniDomElement).value, UOP);
     assert.ok(page.calls.some((call) => call.url.pathname === "/impound-processes" && call.url.searchParams.get("uop_id") === UOP));
   } finally { await page.unmount(); }
@@ -285,19 +301,30 @@ test("M09-06 Guincheiros: editar troca só o equipamento, com os do fornecedor e
   } finally { await page.unmount(); }
 });
 
-test("M09-06 Guincheiros: trocar o fornecedor solta o equipamento e a tela avisa o que continua gravado", async () => {
+test("M09-06 Guincheiros: trocar o fornecedor solta o equipamento, e a tela avisa antes de salvar", async () => {
   const page = await mount(GuincheirosPage, { permissions: TOW });
   try {
     await page.openRow("Ana Guincheira");
     await page.click("Editar");
     await page.choose("Fornecedor *", "sup-2");
     assert.equal(propsOf(page.select("Equipamento usual") as MiniDomElement).value, "");
-    assert.equal(page.options("Equipamento usual")[0], "Escolha o equipamento");
-    assert.match(page.content(), /O equipamento gravado é de outro fornecedor/);
+    assert.equal(page.options("Equipamento usual")[0], "Sem equipamento usual");
+    assert.match(page.content(), /O equipamento gravado \(AAA1A11\) é de outro fornecedor e sai deste guincheiro ao salvar/);
     await page.choose("Equipamento usual", "veh-2");
-    assert.doesNotMatch(page.content(), /O equipamento gravado é de outro fornecedor/);
+    assert.doesNotMatch(page.content(), /é de outro fornecedor/);
     await page.submit();
     assert.deepEqual(page.calls.find((call) => call.method === "PATCH")?.body, { supplierId: "sup-2", usualVehicleId: "veh-2" });
+  } finally { await page.unmount(); }
+});
+
+test("M09-06 Guincheiros: escolher Sem equipamento usual retira o gravado", async () => {
+  const page = await mount(GuincheirosPage, { permissions: TOW });
+  try {
+    await page.openRow("Ana Guincheira");
+    await page.click("Editar");
+    await page.choose("Equipamento usual", "");
+    await page.submit();
+    assert.deepEqual(page.calls.find((call) => call.method === "PATCH")?.body, { usualVehicleId: null });
   } finally { await page.unmount(); }
 });
 
@@ -483,5 +510,517 @@ test("06b: EditarProcessoModal e NovoProcessoModal em paisagem, cascata pátio->
     assert.ok(elements(createPage.container, (el) => el.getAttribute("role") === "dialog")[0], "modal continua aberto após recusa");
   } finally {
     await createPage.unmount();
+  }
+});
+
+// Fechamento do servidor: quem fez a remoção (prestador, guincheiro e credencial) nas telas de processo e no relatório.
+const [SUP, SUP_2, DRV, DRV_2, CRED] = [uuid(11), uuid(12), uuid(13), uuid(14), uuid(15)];
+const parties = (path: string, method: string): Response | undefined => {
+  if (method !== "GET") return undefined;
+  if (path === "/suppliers") return list([{ id: SUP, name: "Prestador Um", isActive: true }, { id: SUP_2, name: "Prestador Dois", isActive: false }]);
+  if (path === "/tow-drivers") return list([{ ...driver, id: DRV, fullName: "Ana", supplierId: SUP }, { ...driver, id: DRV_2, fullName: "Bento", supplierId: SUP_2 }]);
+  if (path === "/authority-credentials") return json({ data: [{ id: CRED, authorityName: "Órgão de Teste", username: "orgao", status: "ACTIVE", accessStatus: "PASSWORD_SET" }] });
+  return undefined;
+};
+const PARTY = ["suppliers:read", "tow_drivers:read"];
+
+test("M09-06 Processos: prestador e guincheiro filtram, ficam no endereço e seguem para Entradas e saídas", async () => {
+  const page = await mount(ProcessosPage, { permissions: ["impound:read", "yard:read", "reports:read", "screen:reports.processMovements", ...PARTY], extra: parties });
+  const query = () => page.calls.filter((call) => call.url.pathname === "/impound-processes" && call.url.searchParams.get("limit") !== "1").at(-1)!.url.searchParams;
+  let target = "";
+  try {
+    await page.click("Filtrar");
+    assert.deepEqual(page.options("Prestador"), ["Todos os prestadores", "Prestador Dois (inativo)", "Prestador Um"]);
+    await page.choose("Prestador", SUP);
+    assert.deepEqual(page.options("Guincheiro"), ["Todos os guincheiros", "Ana"], "só os do prestador");
+    await page.choose("Guincheiro", DRV);
+    assert.deepEqual([query().get("supplier_id"), query().get("tow_driver_id")], [SUP, DRV]);
+    assert.deepEqual([page.search().get("prestador"), page.search().get("guincheiro")], [SUP, DRV]);
+    target = page.all("a").find((el) => text(el).trim() === "Imprimir ou exportar")?.getAttribute("href") ?? "";
+    await page.choose("Prestador", SUP_2);
+    assert.deepEqual([query().get("supplier_id"), query().get("tow_driver_id")], [SUP_2, null], "o guincheiro do outro prestador sai");
+  } finally { await page.unmount(); }
+  const report = await mount(ProcessMovementsPage, { permissions: ["reports:read", ...PARTY], path: target, extra: parties });
+  try {
+    assert.deepEqual(["supplier_id", "tow_driver_id"].map((key) => report.last("/reports/process-movements").get(key)), [SUP, DRV]);
+    assert.match(report.content(), /Prestador: Prestador Um/);
+    assert.match(report.content(), /Guincheiro: Ana/);
+  } finally { await report.unmount(); }
+});
+
+test("M09-06 Processos: sem ler prestadores os filtros não aparecem e nada é pedido", async () => {
+  const page = await mount(ProcessosPage, { permissions: ["impound:read", "yard:read"], extra: parties });
+  try {
+    await page.click("Filtrar");
+    assert.equal(page.select("Prestador"), undefined);
+    assert.equal(page.select("Guincheiro"), undefined);
+    assert.equal(page.calls.some((call) => ["/suppliers", "/tow-drivers", "/authority-credentials"].includes(call.url.pathname)), false);
+  } finally { await page.unmount(); }
+});
+
+const editing = (permissions: readonly string[]) => () => h(EditarProcessoModal, {
+  context: { tenantId: "org-1", permissions }, onClose: () => {}, onSaved: () => {},
+  process: { id: "p1", status: "ACTIVE_CUSTODY", ownerName: "Nome", supplierId: SUP, towDriverId: DRV, authorityCredentialId: null } as never,
+});
+
+test("M09-06 Corrigir processo: vai só o que mudou, e o motivo do servidor aparece no campo", async () => {
+  const permissions = ["impound:update", ...PARTY, "authority_credentials:manage"];
+  const refuse = (path: string, method: string) => (path === "/impound-processes/p1" && method === "PATCH"
+    ? json({ error: { code: "IMPOUND_INVALID", reason: "tow_driver_supplier_mismatch", field: "towDriverId", message: "x" } }, 422) : parties(path, method));
+  const page = await mount(editing(permissions), { permissions, extra: refuse });
+  try {
+    assert.deepEqual(page.options("Guincheiro"), ["Sem guincheiro", "Ana"]);
+    assert.deepEqual(page.options("Credencial da autoridade"), ["Sem credencial", "Órgão de Teste · orgao"]);
+    await page.choose("Credencial da autoridade", CRED);
+    await page.submit();
+    assert.deepEqual(page.calls.find((call) => call.method === "PATCH")?.body, { authority_credential_id: CRED });
+    assert.match(page.content(), /O guincheiro não é deste prestador\. Escolha um guincheiro do prestador\./);
+    await page.choose("Prestador", "");
+    assert.equal(propsOf(page.select("Guincheiro") as MiniDomElement).value, "", "sem o prestador, o guincheiro dele sai junto");
+    await page.submit();
+    assert.deepEqual(page.calls.filter((call) => call.method === "PATCH").at(-1)?.body, { supplier_id: null, tow_driver_id: null, authority_credential_id: CRED });
+  } finally { await page.unmount(); }
+});
+
+test("M09-06 Novo processo: os três ids vão no corpo da abertura, e sem escolha não vão", () => {
+  const input = { profileId: uuid(20), yardId: YARD, originAuthority: "Autoridade", vehiclePlate: "ABC1D23" };
+  const ids = (extra: object) => { const body = JSON.parse(JSON.stringify(buildProcessCreateBody({ ...input, ...extra } as never))) as Record<string, unknown>; return [body.supplier_id, body.tow_driver_id, body.authority_credential_id]; };
+  assert.deepEqual(ids({ supplierId: SUP, towDriverId: DRV, authorityCredentialId: CRED }), [SUP, DRV, CRED]);
+  assert.deepEqual(ids({}), [undefined, undefined, undefined]);
+});
+
+test("M09-06 Equipamentos: o detalhe mostra marca, modelo, as duas placas e o proprietário; editar manda só o que mudou", async () => {
+  const item = { id: "veh-1", plate: "AAA1A11", kind: "RAMPA", supplierId: "sup-1", yardId: "yard-1", isActive: true, brand: "Marca Um", model: "Modelo Um", trailerPlate: "BBB2B22", transporterPartyId: "pes-1", authorizedUntil: null, authorizationStatus: "NONE" };
+  const extra = (path: string): Response | undefined => (path === "/provider-vehicles" ? list([item]) : path === "/provider-vehicles/veh-1" ? json({ data: item }) : path === "/parties/pes-1" ? json({ data: { displayName: "J*** S***" } }) : undefined);
+  const permissions = ["provider_vehicles:read", "provider_vehicles:update", "suppliers:read", "yard:read", "parties:read"];
+  const page = await mount(ReboquesPage, { permissions, extra });
+  try {
+    await page.openRow("AAA1A11");
+    assert.match(page.content(), /Placa do reboqueBBB2B22/);
+    assert.match(page.content(), /Marca Um/);
+    assert.match(page.content(), /Modelo Um/);
+    assert.match(page.content(), /J\*\*\* S\*\*\*/);
+    await page.click("Editar");
+    await page.fire(page.all("input").find((el) => el.getAttribute("id") === "reboque-trailer-plate"), "onChange", { target: { value: "" } });
+    await page.fire(page.all("input").find((el) => el.getAttribute("id") === "reboque-brand"), "onChange", { target: { value: "Marca Dois" } });
+    await page.submit();
+    assert.deepEqual(page.calls.find((call) => call.method === "PATCH")?.body, { brand: "Marca Dois", trailerPlate: null });
+  } finally { await page.unmount(); }
+});
+
+test("M09-06 Chamados: a distância gravada aparece em km, e sem valor vira travessão", () => {
+  const item = { id: "r1", status: "OPEN", requestedAt: "2026-12-01T10:00:00.000Z", receivedAt: "2026-12-01T10:00:00.000Z", updatedAt: "2026-12-01T10:00:00.000Z" };
+  assert.equal(kmText(adaptItem({ ...item, towKmToDelivery: "12.5" })?.towKmToDelivery ?? null), "12,5 km");
+  assert.equal(kmText(adaptItem({ ...item, towKmToDelivery: null })?.towKmToDelivery ?? null), "—");
+});
+
+/** Resposta que só chega quando o teste manda. */
+function held() {
+  let release!: (response: Response) => void;
+  const response = new Promise<Response>((resolve) => { release = resolve; });
+  return { response, release: async (value: Response) => { release(value); await settle(); } };
+}
+const patches = (page: { calls: readonly { method: string; url: URL; body?: Record<string, unknown> }[] }) =>
+  page.calls.filter((call) => call.method === "PATCH").map((call) => [call.url.pathname, call.body]);
+
+test("M09-06 Corrigir processo: o guincheiro que o perfil não vê só muda com a decisão da pessoa", async () => {
+  const permissions = ["impound:update", "suppliers:read"];
+  const extra = (path: string, method: string) => (path === "/suppliers" ? list([{ id: SUP, name: "Prestador Um", isActive: true }, { id: SUP_2, name: "Prestador Dois", isActive: true }])
+    : method === "PATCH" ? json({ data: { id: "p1" } }) : undefined);
+  const page = await mount(editing(permissions), { permissions, extra });
+  try {
+    assert.equal(page.select("Guincheiro"), undefined, "sem a permissão, o campo não aparece");
+    await page.choose("Prestador", SUP_2);
+    assert.deepEqual(page.options("Guincheiro"), ["Sem guincheiro", "Guincheiro gravado"]);
+    assert.equal(propsOf(page.select("Guincheiro") as MiniDomElement).value, DRV, "o gravado segue até a pessoa decidir");
+    assert.match(page.content(), /O guincheiro gravado é do prestador anterior/);
+    await page.submit();
+    assert.deepEqual(patches(page), [], "nada é gravado sem a decisão");
+    assert.match(page.content(), /Decida o que fazer com o guincheiro gravado antes de salvar/);
+    await page.choose("Prestador", SUP);
+    assert.equal(page.select("Guincheiro"), undefined, "de volta ao prestador gravado, nada muda");
+    await page.choose("Prestador", SUP_2);
+    await page.choose("Guincheiro", "");
+    assert.match(page.content(), /sai deste processo ao salvar/);
+    await page.submit();
+    assert.deepEqual(patches(page), [["/impound-processes/p1", { supplier_id: SUP_2, tow_driver_id: null }]]);
+  } finally { await page.unmount(); }
+});
+
+test("M09-06 Corrigir processo: com a lista à vista, a troca do prestador avisa que o guincheiro gravado sai", async () => {
+  const permissions = ["impound:update", ...PARTY];
+  const page = await mount(editing(permissions), { permissions, extra: parties });
+  try {
+    assert.doesNotMatch(page.content(), /sai deste processo/);
+    await page.choose("Prestador", "");
+    assert.match(page.content(), /O guincheiro gravado é do prestador anterior e sai deste processo ao salvar/);
+  } finally { await page.unmount(); }
+});
+
+const PROFILE = uuid(20);
+const TYPE = uuid(21);
+const [DRV_BOTH, SUP_3, DRV_3] = [uuid(16), uuid(17), uuid(18)];
+const entryServer = (path: string, method: string) => {
+  if (path === "/impound-processes/entry-options") return json({ data: { yards: [{ id: YARD, name: "Pátio Central" }, { id: YARD_2, name: "Pátio Sul" }], profiles: [{ id: PROFILE, name: "Convênio" }], vehicleTypes: [{ id: TYPE, name: "Automóvel" }] } });
+  if (path === "/impound-processes/entry-charge-suggestion") return json({ data: { items: [] } });
+  if (path === "/impound-processes" && method === "POST") return json({ data: { id: uuid(30), status: "IN_REMOVAL", warnings: [] } }, 201);
+  // Prestador Um: um guincheiro em cada pátio. Prestador Três: só no Pátio Central.
+  if (path === "/suppliers") return list([{ id: SUP, name: "Prestador Um", isActive: true }, { id: SUP_3, name: "Prestador Três", isActive: true }]);
+  if (path === "/tow-drivers") return list([
+    { ...driver, id: DRV, fullName: "Ana", supplierId: SUP, yardId: YARD }, { ...driver, id: DRV_BOTH, fullName: "Caio", supplierId: SUP, yardId: YARD_2 },
+    { ...driver, id: DRV_3, fullName: "Davi", supplierId: SUP_3, yardId: YARD },
+  ]);
+  return undefined;
+};
+async function opening(draft: Record<string, unknown>, extra?: Options["extra"]) {
+  const permissions = ["impound:create", ...PARTY, ...(extra ? ["authority_credentials:manage"] : [])];
+  // O rascunho entra antes de a janela montar; `mount` limpa o armazenamento.
+  let written = false;
+  const Page = () => {
+    if (!written) {
+      written = true;
+      writeProcessDraft(processDraftKey("org-1", "u"), { ...EMPTY_PROCESS_DRAFT, step: 1, plate: "ABC1D23", brand: "Fabricante", model: "Modelo", color: "Cor", ownerName: "Nome", vehicleTypeId: TYPE, profileId: PROFILE, yardId: YARD, originAuthority: "Autoridade", removalDocumentNumber: "REM-1", ...draft } as never);
+    }
+    const [context] = React.useState({ tenantId: "org-1", permissions });
+    return h(NovoProcessoModal, { context, userId: "u", onClose: () => {}, onCreated: () => {} } as never);
+  };
+  const page = await mount(Page, { permissions, extra: (path, method, url) => extra?.(path, method, url) ?? entryServer(path, method) });
+  const send = async () => {
+    await page.submit();
+    await page.submit();
+    const body = page.calls.find((call) => call.method === "POST")?.body;
+    assert.ok(body, page.content());
+    return [body.yard_id, body.supplier_id, body.tow_driver_id];
+  };
+  return { ...page, send };
+}
+
+test("M09-06 Novo processo: trocar o pátio solta o guincheiro de outro pátio e preserva o prestador escolhido", async () => {
+  const page = await opening({ supplierId: SUP, towDriverId: DRV });
+  try {
+    assert.deepEqual(page.options("Guincheiro"), ["Sem guincheiro", "Ana"], "só os que atendem no pátio");
+    await page.choose("Pátio *", YARD_2);
+    assert.match(page.content(), /O guincheiro não atende neste pátio e saiu/);
+    assert.equal(propsOf(page.select("Prestador") as MiniDomElement).value, SUP, "o prestador atende nos dois");
+    assert.deepEqual(page.options("Guincheiro"), ["Sem guincheiro", "Caio"]);
+    assert.deepEqual(await page.send(), [YARD_2, SUP, undefined]);
+  } finally { await page.unmount(); }
+  const other = await opening({ supplierId: SUP_3, towDriverId: DRV_3 });
+  try {
+    await other.choose("Pátio *", YARD_2);
+    assert.match(other.content(), /O guincheiro não atende neste pátio e saiu/);
+    assert.deepEqual(await other.send(), [YARD_2, SUP_3, undefined]);
+  } finally { await other.unmount(); }
+});
+
+test("M09-06 Novo processo: rascunho com guincheiro de outro pátio não o envia; com o do pátio, envia", async () => {
+  const wrong = await opening({ yardId: YARD_2, supplierId: SUP, towDriverId: DRV });
+  try { assert.deepEqual(await wrong.send(), [YARD_2, SUP, undefined]); } finally { await wrong.unmount(); }
+  const right = await opening({ supplierId: SUP, towDriverId: DRV });
+  try { assert.deepEqual(await right.send(), [YARD, SUP, DRV]); } finally { await right.unmount(); }
+});
+
+test("T-B01 — o submit de Novo processo envia uma vez os nove campos e preserva a chave ao repetir", async () => {
+  const credential = uuid(29);
+  const actionId = "m09-06-entrada-123456";
+  let count = 0;
+  const page = await opening({
+    actionId,
+    supplierId: SUP,
+    towDriverId: DRV,
+    uopId: UOP,
+    authorityCredentialId: credential,
+    removalCalledTime: "08:25",
+    removalArrivalTime: "08:52",
+    removalDistanceKm: "14,5",
+    removalOriginCity: "São Paulo",
+    removalDestinationCity: "Osasco",
+  }, (path, method) => {
+    if (path === "/authority-credentials") return json({ data: [{ id: credential, authorityName: "Órgão", authorityUnitName: "Unidade", username: "agente", status: "ACTIVE", accessStatus: "PASSWORD_SET" }] });
+    if (path === "/impound-processes" && method === "POST" && ++count === 1) return json({ error: { code: "unavailable" } }, 503);
+    return undefined;
+  });
+  const expected = {
+    supplier_id: SUP,
+    tow_driver_id: DRV,
+    uop_id: UOP,
+    authority_credential_id: credential,
+    removal_called_time: "08:25",
+    removal_arrival_time: "08:52",
+    removal_distance_km: "14.5",
+    removal_origin_city: "São Paulo",
+    removal_destination_city: "Osasco",
+    client_action_id: actionId,
+  };
+  const posted = () => page.calls.filter(({ method, url }) => method === "POST" && url.pathname === "/impound-processes");
+  const relevant = (body: Record<string, unknown> | undefined) => Object.fromEntries(
+    Object.keys(expected).map((key) => [key, body?.[key]]),
+  );
+  try {
+    await page.send();
+    assert.equal(posted().length, 1);
+    assert.deepEqual(relevant(posted()[0]?.body), expected);
+    await page.submit();
+    assert.equal(posted().length, 2);
+    assert.deepEqual(relevant(posted()[1]?.body), expected);
+  } finally {
+    await page.unmount();
+  }
+});
+
+const vehicleRow = (id: string, plate: string) => ({ id, plate, kind: "RAMPA", supplierId: "sup-1", yardId: "yard-1", isActive: true, brand: `Marca ${plate}`, model: "Modelo", trailerPlate: null, transporterPartyId: null, authorizedUntil: null, authorizationStatus: "NONE" });
+const TOWED = ["provider_vehicles:read", "provider_vehicles:create", "provider_vehicles:update", "suppliers:read", "yard:read"];
+const fieldValue = (page: { all: (name: string) => MiniDomElement[] }, id: string) => propsOf(page.all("input").find((el) => el.getAttribute("id") === id)!).value;
+
+test("M09-06 Equipamentos: a leitura atrasada de outro equipamento não troca o que está sendo editado", async () => {
+  const slow = held();
+  const extra = (path: string, method: string) => (path === "/provider-vehicles" ? list([vehicleRow("veh-a", "AAA1A11"), vehicleRow("veh-b", "BBB2B22")])
+    : path === "/provider-vehicles/veh-a" ? slow.response.then((response) => response.clone())
+      : path === "/provider-vehicles/veh-b" ? json({ data: vehicleRow("veh-b", "BBB2B22") }) : method === "PATCH" ? json({ data: vehicleRow("veh-b", "BBB2B22") }) : undefined);
+  const page = await mount(ReboquesPage, { permissions: TOWED, extra });
+  try {
+    await page.openRow("AAA1A11");
+    await page.click("Editar");
+    await page.openRow("BBB2B22");
+    await page.click("Editar");
+    assert.equal(fieldValue(page, "reboque-brand"), "Marca BBB2B22");
+    await page.fire(page.all("input").find((el) => el.getAttribute("id") === "reboque-brand"), "onChange", { target: { value: "Marca Nova" } });
+    await slow.release(json({ data: vehicleRow("veh-a", "AAA1A11") }));
+    assert.equal(fieldValue(page, "reboque-plate"), "BBB2B22");
+    await page.submit();
+    assert.deepEqual(patches(page), [["/provider-vehicles/veh-b", { brand: "Marca Nova" }]]);
+  } finally { await page.unmount(); }
+});
+
+test("M09-06 Equipamentos e Guincheiros: a leitura atrasada não transforma um cadastro novo em edição", async () => {
+  const cases = [
+    { Page: ReboquesPage, permissions: TOWED, row: "AAA1A11", path: "/provider-vehicles/veh-a", listPath: "/provider-vehicles", rows: [vehicleRow("veh-a", "AAA1A11")], detail: vehicleRow("veh-a", "AAA1A11"), create: "Novo reboque", field: "reboque-plate" },
+    { Page: GuincheirosPage, permissions: TOW, row: "Ana Guincheira", path: "/tow-drivers/td-1", listPath: "/tow-drivers", rows: [driver], detail: driver, create: "Novo guincheiro", field: "guincheiro-full-name" },
+  ];
+  for (const item of cases) {
+    const slow = held();
+    const page = await mount(item.Page, { permissions: item.permissions, extra: (path) => (path === item.path ? slow.response.then((response) => response.clone()) : path === item.listPath ? list(item.rows) : undefined) });
+    try {
+      await page.openRow(item.row);
+      await page.click("Editar");
+      await page.click(item.create);
+      await page.fire(page.all("input").find((el) => el.getAttribute("id") === item.field), "onChange", { target: { value: "Digitado" } });
+      await slow.release(json({ data: item.detail }));
+      assert.equal(fieldValue(page, item.field), "Digitado", item.create);
+      assert.doesNotMatch(page.content(), /Editar (reboque|guincheiro)/, item.create);
+    } finally { await page.unmount(); }
+  }
+});
+
+test("M09-06 Equipamentos: edição relê a linha aberta e recarrega o detalhe gravado", async () => {
+  const listed = vehicleRow("veh-a", "AAA1A11");
+  let current = listed;
+  const extra = (path: string, method: string) => {
+    if (path === "/provider-vehicles") return list([listed]);
+    if (path !== "/provider-vehicles/veh-a") return undefined;
+    if (method === "PATCH") {
+      current = { ...current, brand: "Marca gravada" };
+      return json({ data: current });
+    }
+    return json({ data: current });
+  };
+  const page = await mount(ReboquesPage, { permissions: TOWED, extra });
+  try {
+    await page.openRow(listed.plate);
+    current = { ...current, brand: "Marca atual" };
+    await page.click("Editar");
+    assert.equal(fieldValue(page, "reboque-brand"), "Marca atual");
+    await page.fire(page.all("input").find((el) => el.getAttribute("id") === "reboque-brand"), "onChange", { target: { value: "Marca gravada" } });
+    await page.submit();
+    assert.deepEqual(page.calls.filter((call) => call.url.pathname === "/provider-vehicles/veh-a").map((call) => call.method), ["GET", "GET", "PATCH", "GET"]);
+    assert.match(page.content(), /Marca gravada/);
+  } finally { await page.unmount(); }
+});
+
+const movement = (id: string, plate: string) => ({ id, plate, status: "Em pátio", enteredAt: "2026-12-01" });
+const report = (rows: unknown[], total: number, types: unknown[] = []) => json({ data: { items: rows, pagination: { limit: 50, offset: 0, total }, groups: { entered: total, exited: 0, still_in_yard: total, auction_exit: 0 }, byVehicleType: types, totalVehicles: total } });
+const button = (page: { all: (name: string) => MiniDomElement[] }, label: string) => propsOf(page.all("button").find((el) => text(el).trim().startsWith(label))!);
+const sheet = () => elements(dom.doc.body, (el) => el.getAttribute("data-print") === "process-report").map((el) => text(el)).join("");
+// O documento de impressão mexe na classe do corpo da página e chama a impressão do navegador no quadro seguinte.
+Object.assign(dom.doc.body, { classList: { add() {}, remove() {} } });
+Object.assign(window, { requestAnimationFrame: () => 1, cancelAnimationFrame() {}, print() {} });
+
+for (const [name, Page, path] of [["Entradas e saídas", ProcessMovementsPage, "/reports/process-movements"], ["Remoções e guarda", RemovalsPage, "/reports/removals"]] as const) {
+  test(`M09-06 ${name}: o impresso é um retrato só, e Imprimir espera a leitura nova e não sai de lista que falhou`, async () => {
+    let answer: (url: URL) => Response | Promise<Response> = () => report([movement("p-1", "ABC1D23")], 1, [{ vehicleTypeId: "t1", name: "Automóvel", quantity: 1, percent: 100 }]);
+    const page = await mount(Page, { permissions: ["reports:read", "reports:export"], extra: (called, _method, url) => (called === path ? answer(url) : undefined) });
+    try {
+      assert.equal(button(page, "Imprimir").disabled, false);
+      // A impressão lê de novo: chegou mais um veículo desde a lista. Linhas e totais têm de ser os dessa leitura.
+      const printing = held();
+      answer = (url) => (url.searchParams.get("limit") === "200" ? printing.response : report([movement("p-1", "ABC1D23")], 1));
+      await page.click("Imprimir");
+      await printing.release(report([movement("p-1", "ABC1D23"), movement("p-2", "DEF4G56")], 2, [{ vehicleTypeId: "t2", name: "Motocicleta", quantity: 2, percent: 100 }]));
+      const paper = sheet();
+      assert.match(paper, /DEF4G56/);
+      assert.match(paper, /Total de Veículos: 2/);
+      if (Page === ProcessMovementsPage) { assert.match(paper, /Motocicleta/); assert.doesNotMatch(paper, /Automóvel/); }
+
+      // Outro período: enquanto a leitura nova não chega, a lista é a do anterior e não se imprime nem exporta.
+      const reading = held();
+      answer = () => reading.response;
+      const period = page.all("select").find((el) => el.getAttribute("aria-label") === "Período");
+      await page.fire(period, "onChange", { target: { value: "7d" } });
+      assert.equal(sheet(), "", "a folha do recorte anterior sai");
+      assert.deepEqual([button(page, "Imprimir").disabled, button(page, "Exportar").disabled], [true, true], "durante a leitura");
+      await reading.release(json({ error: { code: "X" } }, 503));
+      assert.deepEqual([button(page, "Imprimir").disabled, button(page, "Exportar").disabled], [true, true], "depois da falha");
+    } finally { await page.unmount(); }
+  });
+
+  test(`M09-06 ${name}: filtro trocado durante a preparação descarta o impresso e avisa`, async () => {
+    const printing = held();
+    const page = await mount(Page, { permissions: ["reports:read", "reports:export"], extra: (called, _method, url) => (called === path ? (url.searchParams.get("limit") === "200" ? printing.response : report([movement("p-1", "ABC1D23")], 1)) : undefined) });
+    try {
+      await page.click("Imprimir");
+      await page.fire(page.all("select").find((el) => el.getAttribute("aria-label") === "Período"), "onChange", { target: { value: "7d" } });
+      await printing.release(report([movement("p-1", "ABC1D23")], 1));
+      assert.equal(sheet(), "");
+      assert.match(page.content(), /Os filtros mudaram enquanto a impressão era preparada\. Imprima de novo\./);
+    } finally { await page.unmount(); }
+  });
+}
+
+test("M09-06 Entradas e saídas: mostra o prestador da última página quando há mais de 2.000", async () => {
+  const total = 2001;
+  const page = await mount(ProcessMovementsPage, {
+    permissions: ["reports:read", "suppliers:read"],
+    extra: (path, _method, url) => {
+      if (path !== "/suppliers") return undefined;
+      const offset = Number(url.searchParams.get("offset"));
+      const limit = Number(url.searchParams.get("limit"));
+      const items = Array.from({ length: Math.max(0, Math.min(total - offset, limit)) }, (_, index) => ({
+        id: uuid(offset + index + 1),
+        name: "Prestador " + String(offset + index + 1).padStart(4, "0"),
+        isActive: true,
+      }));
+      return json({ items, pagination: { offset, limit, total } });
+    },
+  });
+  try {
+    await page.click("Filtrar");
+    const options = page.options("Prestador");
+    assert.equal(options.length, total + 1);
+    assert.equal(options.at(-1), "Prestador 2001");
+    assert.equal(page.calls.filter((call) => call.url.pathname === "/suppliers").at(-1)?.url.searchParams.get("offset"), "2000");
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("M09-06 Entradas e saídas: o cabeçalho do impresso espera o nome do prestador escolhido", async () => {
+  const names = held();
+  const page = await mount(ProcessMovementsPage, { permissions: ["reports:read", "reports:export", "suppliers:read"], path: `/?prestador=${SUP}`, extra: (path) => (path === "/suppliers" ? names.response : undefined) });
+  try {
+    assert.equal(button(page, "Imprimir").disabled, true);
+    await names.release(list([{ id: SUP, name: "Prestador Um", isActive: true }]));
+    assert.equal(button(page, "Imprimir").disabled, false);
+    await page.click("Imprimir");
+    assert.match(sheet(), /Prestador: Prestador Um/);
+  } finally { await page.unmount(); }
+});
+
+test("M09-06 busca lateral encontra registros e abre os detalhes sem uma segunda busca", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const cases = [
+    { Page: ProcessMovementsPage, permissions: ["reports:read", "screen:reports.processMovements", "impound:read"], term: "ABC1D23", detail: /Abrir o dossiê do processo/ },
+    { Page: ReboquesPage, permissions: ["provider_vehicles:read", "screen:registry.providerVehicles", "suppliers:read", "yard:read"], term: "AAA1A11", detail: /Placa do reboque/ },
+    { Page: GuincheirosPage, permissions: ["tow_drivers:read", "suppliers:read", "yard:read"], term: "Ana Guincheira", detail: /Equipamento usual/ },
+  ];
+  for (const { Page, permissions, term, detail } of cases) {
+    const page = await mount(Page, { permissions });
+    try {
+      const found = await findPaletteItems(term);
+      assert.equal(found.length, 1, term);
+      assert.match(found[0]!.label, new RegExp(term));
+      await act(async () => found[0]!.open());
+      await settle();
+      assert.match(page.content(), detail);
+      assert.equal(page.all("input").some((input) => input.getAttribute("type") === "search"), false);
+    } finally {
+      await page.unmount();
+    }
+  }
+});
+
+test("M09-06 busca lateral no relatório encontra pela placa fora da página atual", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const page = await mount(ProcessMovementsPage, {
+    permissions: ["reports:read", "screen:reports.processMovements", "impound:read"],
+    extra: (path, method, url) => {
+      if (path !== "/reports/process-movements" || method !== "GET") return undefined;
+      const searched = url.searchParams.get("plate") === "DEF4G56";
+      return report([movement(searched ? "p-2" : "p-1", searched ? "DEF4G56" : "ABC1D23")], 1, []);
+    },
+  });
+  try {
+    assert.doesNotMatch(page.content(), /DEF4G56/);
+    const found = await findPaletteItems("def-4g56");
+    assert.equal(found.length, 1);
+    assert.equal(page.last("/reports/process-movements").get("limit"), "8");
+    await act(async () => found[0]!.open());
+    await settle();
+    assert.equal(page.last("/reports/process-movements").get("plate"), "DEF4G56");
+    assert.match(page.content(), /Placa: DEF4G56/);
+    assert.match(page.content(), /Abrir o dossiê do processo/);
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("M09-06 busca lateral de Processos consulta o recorte da lista e leva seu filtro ao dossiê", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const search = `?patio=${YARD}&situacao=ACTIVE_CUSTODY`;
+  const Screen = () => (
+    <Routes>
+      <Route path="/patios/processos" element={<ProcessosPage />} />
+      <Route path="*" element={null} />
+    </Routes>
+  );
+  const page = await mount(Screen, {
+    permissions: ["impound:read", "yard:read"],
+    path: `/patios/processos${search}`,
+    extra: (path, method, url) => path === "/impound-processes" && method === "GET" && url.searchParams.get("search") === "ABC1D23"
+      ? list([{ id: "proc-1", vehiclePlate: "ABC1D23", vehicleBrand: "Fiat", vehicleModel: "Uno" }])
+      : undefined,
+  });
+  try {
+    const found = await findPaletteItems("ABC1D23");
+    assert.equal(found.length, 1);
+    assert.match(found[0]!.label, /ABC1D23 · Fiat · Uno/);
+    const query = page.last("/impound-processes");
+    assert.equal(query.get("yard_id"), YARD);
+    assert.equal(query.get("status"), "ACTIVE_CUSTODY");
+    assert.equal(query.get("limit"), "8");
+    await act(async () => found[0]!.open());
+    assert.equal(page.location().pathname, "/patios/processos/proc-1");
+    const back = new URLSearchParams(page.location().state.lista);
+    assert.equal(back.get("patio"), YARD);
+    assert.equal(back.get("situacao"), "ACTIVE_CUSTODY");
+  } finally {
+    await page.unmount();
+  }
+});
+
+test("M09-06 busca lateral fica sem fonte para telas que a navegação não concedeu", async () => {
+  const { findPaletteItems } = await import("../src/components/command-palette/sources");
+  const cases = [
+    { Page: ReboquesPage, permissions: ["provider_vehicles:read"], term: "AAA1A11" },
+    { Page: ProcessMovementsPage, permissions: ["reports:read"], term: "ABC1D23" },
+  ];
+  for (const { Page, permissions, term } of cases) {
+    const page = await mount(Page, { permissions });
+    try {
+      const requestCount = page.calls.length;
+      assert.deepEqual(await findPaletteItems(term), []);
+      assert.equal(page.calls.length, requestCount);
+    } finally {
+      await page.unmount();
+    }
   }
 });

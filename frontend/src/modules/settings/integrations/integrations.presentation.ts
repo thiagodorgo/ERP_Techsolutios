@@ -72,6 +72,7 @@ const REASONS: Readonly<Record<string, string>> = {
   invalid_transition: "A situação atual da conexão não permite esta ação.",
   connection_not_active: "A conexão precisa estar ativa.",
   connection_retired: "A conexão está aposentada.",
+  webhook_key_confirmation_expired: "A geração da chave venceu ou foi substituída. Feche esta janela e gere outra chave.",
   default_conflict: "O padrão do grupo mudou. Atualize e tente de novo.",
   second_confirmation_required: "Pagamento em produção precisa de pedido com segunda confirmação.",
   same_actor: "Quem pediu não pode confirmar o próprio pedido.",

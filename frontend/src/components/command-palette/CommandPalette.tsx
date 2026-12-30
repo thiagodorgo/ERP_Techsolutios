@@ -12,7 +12,7 @@ import {
   resolvePaletteKey,
   type CommandDestination,
 } from "./logic";
-import { findPaletteItems, type PaletteItem } from "./sources";
+import { searchPaletteItems, usePaletteSourceRevision, type PaletteSearchResult } from "./sources";
 
 const LIST_ID = "command-palette-list";
 
@@ -22,6 +22,7 @@ const LIST_ID = "command-palette-list";
 // estado "Nenhum resultado" sem depender de efeitos de teclado.
 export function CommandPaletteView({
   query,
+  searchState = "idle",
   results,
   activeIndex,
   inputRef,
@@ -32,6 +33,7 @@ export function CommandPaletteView({
   onSelect,
 }: {
   query: string;
+  searchState?: "idle" | "loading" | "failed";
   results: readonly CommandDestination[];
   activeIndex: number;
   inputRef?: RefObject<HTMLInputElement | null>;
@@ -84,9 +86,17 @@ export function CommandPaletteView({
                 </li>
               ))}
             </ul>
-          ) : (
+          ) : searchState === "idle" ? (
             <p className="command-palette__empty">Nenhum resultado</p>
-          )}
+          ) : null}
+          {searchState === "loading" && results.length === 0 ? (
+            <p className="command-palette__empty" role="status">Buscando…</p>
+          ) : null}
+          {searchState === "failed" ? (
+            <p className="command-palette__empty" role="alert">
+              Não foi possível buscar os registros da tela.{results.length === 0 ? " Pressione Enter para tentar de novo." : ""}
+            </p>
+          ) : null}
         </div>
     </div>
   );
@@ -121,27 +131,30 @@ export function CommandPalette({
     [provided, roles, can, reportSession, groupPanelOrganizations],
   );
   const repeated = useMemo(() => repeatedLabels(destinations), [destinations]);
+  const sourceRevision = usePaletteSourceRevision();
   // Itens da tela aberta (vêm antes dos destinos). `for` guarda o texto a que pertencem: resposta atrasada não aparece.
-  const [found, setFound] = useState<{ readonly for: string; readonly items: readonly PaletteItem[] }>({ for: "", items: [] });
+  const [found, setFound] = useState<(PaletteSearchResult & { readonly for: string; readonly revision: number }) | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const searchState = found?.for === query && found.revision === sourceRevision ? (found.failed ? "failed" : "idle") : query.trim().length >= 2 ? "loading" : "idle";
   useEffect(() => {
     if (!open) return;
     let active = true;
     const timer = setTimeout(() => {
-      void findPaletteItems(query).then((items) => {
-        if (active) setFound({ for: query, items });
+      void searchPaletteItems(query).then((result) => {
+        if (active) setFound({ for: query, revision: sourceRevision, ...result });
       });
     }, 200);
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [open, query]);
+  }, [open, query, attempt, sourceRevision]);
   const results = useMemo<readonly CommandDestination[]>(
     () => [
-      ...(found.for === query ? found.items.map((item) => ({ label: item.label, path: `item:${item.id}`, group: "", open: item.open })) : []),
+      ...(found?.for === query && found.revision === sourceRevision ? found.items.map((item) => ({ label: item.label, path: `item:${item.id}`, group: "", open: item.open })) : []),
       ...filterDestinations(destinations, query),
     ],
-    [destinations, found, query],
+    [destinations, found, query, sourceRevision],
   );
 
   // Ao abrir: limpa a busca, reseta a seleção e prende o foco no input.
@@ -194,6 +207,12 @@ export function CommandPalette({
       onClose();
       return;
     }
+    if (event.key === "Enter" && searchState === "failed" && results.length === 0) {
+      event.preventDefault();
+      setFound(null);
+      setAttempt((current) => current + 1);
+      return;
+    }
     const action = resolvePaletteKey(event.key, results, activeIndex);
     if (action.type === "none") return;
     event.preventDefault();
@@ -205,12 +224,16 @@ export function CommandPalette({
   return (
     <CommandPaletteView
       query={query}
+      searchState={searchState}
       results={results}
       activeIndex={activeIndex}
       inputRef={inputRef}
       panelRef={panelRef}
       repeated={repeated}
-      onQueryChange={setQuery}
+      onQueryChange={(value) => {
+        setFound(null);
+        setQuery(value);
+      }}
       onKeyDown={onKeyDown}
       onSelect={go}
     />

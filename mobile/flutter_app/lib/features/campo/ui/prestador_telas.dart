@@ -938,7 +938,7 @@ class _EstoqueTecnicoTelaState extends State<EstoqueTecnicoTela> {
       situacao: situacao,
       cabecalho: CampoCabecalho(
         titulo: 'Estoque do técnico',
-        subtitulo: 'Selecione as peças consumidas no serviço',
+        subtitulo: 'Peças usadas nesta OS',
         selo: situacao.bloqueiaConteudo
             ? null
             : CampoSelo(viatura, CampoTom.informacao),
@@ -967,6 +967,7 @@ class _EstoqueTecnicoTelaState extends State<EstoqueTecnicoTela> {
         CampoTopoSituacao(
           situacao: situacao,
           onAtualizar: widget.onAtualizar,
+          mostrarHorario: false,
           textoSemRede:
               'Sem conexão. Você vê o estoque da última atualização e pode selecionar: o consumo vai quando a internet voltar.',
           textoDesatualizado:
@@ -1202,11 +1203,8 @@ class _CampoDetalhe extends StatelessWidget {
         const SizedBox(height: 2),
         Text(
           valor,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: t.bodyMedium?.copyWith(
+          style: (mono ? t.bodySmall : t.bodyMedium)?.copyWith(
             fontFamily: mono ? 'monospace' : null,
-            fontSize: mono ? PsLetra.legenda : PsLetra.rotulo,
             fontWeight: mono ? FontWeight.w500 : FontWeight.w700,
             color: context.psCores.texto,
           ),

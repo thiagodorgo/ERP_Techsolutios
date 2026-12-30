@@ -362,8 +362,23 @@ export function registerExitTests(group: "fluxos" | "disputas") {
   // ── Troca de pátio: trajeto, chamado do órgão, alcance sob a trava e corridas ─────────────────────────────────────
   const start = (who: Person, processId: string, auth: Record<string, unknown>, toSpot: string, yard = a.yardY) =>
     exit(who, processId, { ...auth, destination_type: "SAME_TENANT_YARD", destination_yard_id: yard, destination_spot_id: toSpot });
-  const receiveTransfer = (who: Person, processId: string, transferId: string) =>
-    call(who, "POST", `/impound-processes/${processId}/yard-transfers/${transferId}/receive`, { plate_confirmed: true });
+  const arrivalBody = async (processId: string, transferId: string) => {
+    const [shown] = await query<{ vehicle_plate: string | null; to_spot_id: string; code: string }>(`
+      SELECT p.vehicle_plate, t.to_spot_id, s.code FROM yard_transfers t
+      JOIN impound_processes p ON p.tenant_id = t.tenant_id AND p.id = t.process_id
+      JOIN yard_spots s ON s.tenant_id = t.tenant_id AND s.id = t.to_spot_id
+      WHERE t.tenant_id = $1::uuid AND t.process_id = $2::uuid AND t.id = $3::uuid
+    `, a.tenantId, processId, transferId);
+    assert.ok(shown);
+    return {
+      plate_confirmed: true, confirmed_plate: shown.vehicle_plate, confirmed_spot_id: shown.to_spot_id,
+      confirmed_spot_code: shown.code, client_action_id: randomUUID(),
+    };
+  };
+  const confirmArrival = (who: Person, processId: string, transferId: string, body: Record<string, unknown>) =>
+    call(who, "POST", `/impound-processes/${processId}/yard-transfers/${transferId}/receive`, body);
+  const receiveTransfer = async (who: Person, processId: string, transferId: string) =>
+    confirmArrival(who, processId, transferId, await arrivalBody(processId, transferId));
   const cancelTransfer = (who: Person, processId: string, transferId: string) =>
     call(who, "POST", `/impound-processes/${processId}/yard-transfers/${transferId}/cancel`, { reason: "Viagem cancelada" });
   const transfersOf = (processId: string) => query<{ id: string; status: string; to_spot_id: string }>(
@@ -459,8 +474,9 @@ export function registerExitTests(group: "fluxos" | "disputas") {
         AND process_id = $2::uuid AND status = 'IN_TRANSIT'`, a.tenantId, processId))[0]!;
       const before = (await query(`SELECT status, entered_at, frozen_at, daily_paid_stop_at, branch_id FROM impound_processes
         WHERE tenant_id = $1::uuid AND id = $2::uuid`, a.tenantId, processId))[0];
-      const receive = (who: Person, plate: boolean) => call(who, "POST",
-        `/impound-processes/${processId}/yard-transfers/${transfer.id}/receive`, { plate_confirmed: plate });
+      const confirmed = await arrivalBody(processId, transfer.id);
+      const receive = (who: Person, plate: boolean) =>
+        confirmArrival(who, processId, transfer.id, { ...confirmed, plate_confirmed: plate });
       assert.deepEqual(reason(await receive(people.supervisor, true)), [404, "not_found"]);
       assert.deepEqual(reason(await receive(people.supervisorY, false)), [422, "plate_confirmation_required"]);
       assert.equal((await query<{ yard_id: string }>(`SELECT yard_id FROM impound_processes WHERE id = $1::uuid`, processId))[0]!.yard_id, a.yardX);
@@ -519,7 +535,7 @@ export function registerExitTests(group: "fluxos" | "disputas") {
       const transfer = (await query<{ id: string }>(`SELECT id FROM yard_transfers WHERE tenant_id = $1::uuid
         AND process_id = $2::uuid AND status = 'IN_TRANSIT'`, a.tenantId, processId))[0]!;
       await renajud(processId);
-      const receive = () => call(people.supervisorY, "POST", `/impound-processes/${processId}/yard-transfers/${transfer.id}/receive`, { plate_confirmed: true });
+      const receive = () => receiveTransfer(people.supervisorY, processId, transfer.id);
       assert.deepEqual(reason(await receive()), [409, "exit_blocked_by_renajud"]);
       assert.deepEqual(await spotOf(toSpot), { status: "OCCUPIED", current_process_id: processId });
       assert.equal((await query<{ yard_id: string }>(`SELECT yard_id FROM impound_processes WHERE id = $1::uuid`, processId))[0]!.yard_id, a.yardX);
@@ -612,8 +628,7 @@ export function registerExitTests(group: "fluxos" | "disputas") {
         assert.equal(await dueCents(processId), beforeDue);
         const transfer = (await query<{ id: string }>(`SELECT id FROM yard_transfers WHERE tenant_id = $1::uuid AND process_id = $2::uuid
           AND status = 'IN_TRANSIT'`, a.tenantId, processId))[0]!;
-        await ok("receber", call(people.supervisorY, "POST", `/impound-processes/${processId}/yard-transfers/${transfer.id}/receive`,
-          { plate_confirmed: true }), 200);
+        await ok("receber", receiveTransfer(people.supervisorY, processId, transfer.id), 200);
         assert.equal(await dueCents(processId), beforeDue);
         assert.deepEqual((await query(`SELECT entered_at, daily_paid_stop_at, daily_paid_stop_recorded_at FROM impound_processes
           WHERE tenant_id = $1::uuid AND id = $2::uuid`, a.tenantId, processId))[0], before);
@@ -640,8 +655,7 @@ export function registerExitTests(group: "fluxos" | "disputas") {
         destination_yard_id: a.yardY, destination_spot_id: toSpot }), 201);
       const transfer = (await query<{ id: string }>(`SELECT id FROM yard_transfers WHERE tenant_id = $1::uuid AND process_id = $2::uuid
         AND status = 'IN_TRANSIT'`, a.tenantId, processId))[0]!;
-      await ok("receber", call(people.supervisorY, "POST", `/impound-processes/${processId}/yard-transfers/${transfer.id}/receive`,
-        { plate_confirmed: true }), 200);
+      await ok("receber", receiveTransfer(people.supervisorY, processId, transfer.id), 200);
       const later = await (await charges()).accrueProcess(a.tenantId, processId, new Date(Date.now() + 3 * DAY), people.supervisor.userId);
       assert.equal(later.errors, 0);
       assert.equal(await count(), 180);
@@ -667,8 +681,7 @@ export function registerExitTests(group: "fluxos" | "disputas") {
         authorization_document_id, authorization_document_kind, authorization_reference, authorization_issuer_name,
         authorization_issuer_body, reason, debt_open_amount, debt_snapshot, created_by FROM yard_transfers WHERE id = $1::uuid`, first.id),
         (error: unknown) => String(error).includes("yard_transfers_one_open_per_process"));
-      await ok("receber primeira", call(people.supervisorY, "POST", `/impound-processes/${processId}/yard-transfers/${first.id}/receive`,
-        { plate_confirmed: true }), 200);
+      await ok("receber primeira", receiveTransfer(people.supervisorY, processId, first.id), 200);
       const closed = (await query(`SELECT status, reason, closed_at, closed_by FROM yard_transfers WHERE id = $1::uuid`, first.id))[0];
       assert.equal(closed.status, "RECEIVED");
       await assert.rejects(() => run(`UPDATE yard_transfers SET reason = 'Alterado' WHERE id = $1::uuid`, first.id));
@@ -709,8 +722,7 @@ export function registerExitTests(group: "fluxos" | "disputas") {
         destination_yard_id: destinationYard, destination_spot_id: toSpot }), 201);
       const transfer = (await query<{ id: string }>(`SELECT id FROM yard_transfers WHERE tenant_id = $1::uuid AND process_id = $2::uuid
         AND status = 'IN_TRANSIT'`, a.tenantId, processId))[0]!;
-      await ok("receber", call(people.admin, "POST", `/impound-processes/${processId}/yard-transfers/${transfer.id}/receive`,
-        { plate_confirmed: true }), 200);
+      await ok("receber", receiveTransfer(people.admin, processId, transfer.id), 200);
       const adjustments = async () => (await query<{ n: number }>(`SELECT count(*)::int AS n FROM process_charges
         WHERE tenant_id = $1::uuid AND process_id = $2::uuid AND kind = 'ADJUSTMENT'`, a.tenantId, processId))[0]!.n;
       assert.equal(await adjustments(), 0);
@@ -754,8 +766,7 @@ export function registerExitTests(group: "fluxos" | "disputas") {
         destination_yard_id: toYard, destination_spot_id: toSpot }), 201);
       const transfer = (await query<{ id: string }>(`SELECT id FROM yard_transfers WHERE tenant_id = $1::uuid AND process_id = $2::uuid
         AND status = 'IN_TRANSIT'`, a.tenantId, processId))[0]!;
-      await ok("receber", call(people.admin, "POST", `/impound-processes/${processId}/yard-transfers/${transfer.id}/receive`,
-        { plate_confirmed: true }), 200);
+      await ok("receber", receiveTransfer(people.admin, processId, transfer.id), 200);
       const later = await (await charges()).accrueProcess(a.tenantId, processId, new Date(entered.getTime() + 73 * 60 * 60 * 1000), people.admin.userId);
       assert.equal(later.errors, 0);
       const rows = await query<{ period_seq: number; ref_date: string }>(`SELECT period_seq, ref_date::text AS ref_date FROM process_charges
@@ -810,8 +821,7 @@ export function registerExitTests(group: "fluxos" | "disputas") {
         destination_yard_id: destination.yardId, destination_spot_id: toSpot }), 201);
       const transfer = (await query<{ id: string }>(`SELECT id FROM yard_transfers WHERE tenant_id = $1::uuid AND process_id = $2::uuid
         AND status = 'IN_TRANSIT'`, a.tenantId, processId))[0]!;
-      await ok("receber", call(people.admin, "POST", `/impound-processes/${processId}/yard-transfers/${transfer.id}/receive`,
-        { plate_confirmed: true }), 200);
+      await ok("receber", receiveTransfer(people.admin, processId, transfer.id), 200);
       const accrued = await (await charges()).accrueProcess(a.tenantId, processId, new Date(entered.getTime() + 25 * HOUR), people.admin.userId);
       assert.equal(accrued.errors, 0);
       assert.equal(accrued.accrued, 1);
@@ -1512,13 +1522,47 @@ export function registerExitTests(group: "fluxos" | "disputas") {
       assert.equal(await deadlocks(), before, "sem impasse");
     });
 
+    test("J1-3 PostgreSQL: vaga corrigida sob trava recusa chegada e a mesma chave recebe uma só vez", async () => {
+      const { processId, toSpot, transferId } = await inTransit();
+      const confirmed = await arrivalBody(processId, transferId);
+      const attempt = { ...confirmed, divergence_note: "Retrovisor danificado" };
+      const before = await snapshot(processId);
+      const transferBefore = await transfersOf(processId);
+      const code = "J-" + randomUUID().slice(0, 8);
+      const receive = (body: typeof attempt) => confirmArrival(people.supervisorY, processId, transferId, body);
+      const [stale] = await whileRowLocked("yard_spots", toSpot, [() => receive(attempt)], (tx) =>
+        tx.$executeRaw`UPDATE yard_spots SET code = ${code} WHERE tenant_id = ${a.tenantId}::uuid AND id = ${toSpot}::uuid`);
+      assert.deepEqual(reason(stale), [409, "yard_transfer_arrival_changed"]);
+      assert.deepEqual(stale.body.error.details.current, {
+        vehiclePlate: confirmed.confirmed_plate, toSpotId: toSpot, toSpotCode: code, available: true,
+      });
+      assert.deepEqual(await snapshot(processId), before);
+      assert.deepEqual(await spotOf(toSpot), { status: "OCCUPIED", current_process_id: processId });
+
+      assert.deepEqual(await transfersOf(processId), transferBefore);
+
+      const reconfirmed = { ...attempt, confirmed_spot_code: code };
+      const replies = await whileSpotLocked(toSpot, [() => receive(reconfirmed), () => receive(reconfirmed)]);
+      assert.deepEqual(replies.map((reply) => reply.status), [200, 200], JSON.stringify(replies.map((reply) => reply.body)));
+      assert.deepEqual(replies[1].body, replies[0].body);
+      assert.deepEqual((await receive(reconfirmed)).body, replies[0].body);
+      assert.equal(replies[0].body.data.divergenceNote, attempt.divergence_note);
+      assert.equal(await yardOf(processId), a.yardY);
+      assert.deepEqual(await heldSpots(processId), [toSpot]);
+      const events = await query<{ phase: string }>(`SELECT payload->>'phase' AS phase FROM custody_events
+        WHERE process_id = $1::uuid AND type = 'YARD_TRANSFER' ORDER BY seq`, processId);
+      assert.deepEqual(events.map((event) => event.phase), ["started", "received"]);
+    });
+
     // T-TP-11 DB
     test("receber e cancelar ao mesmo tempo: um fecho só", async () => {
       const before = await deadlocks();
       for (let round = 0; round < 10; round += 1) {
         const { processId, toSpot, transferId } = await inTransit();
-        const replies = await whileLocked(processId, both(round, [
-          () => receiveTransfer(people.supervisorY, processId, transferId), () => cancelTransfer(people.supervisor, processId, transferId),
+        const confirmed = await arrivalBody(processId, transferId);
+        const replies = await whileSpotLocked(toSpot, both(round, [
+          () => confirmArrival(people.supervisorY, processId, transferId, confirmed),
+          () => cancelTransfer(people.supervisor, processId, transferId),
         ]));
         assert.deepEqual(replies.map((reply) => reply.status).sort(), [200, 409], JSON.stringify(replies.map((reply) => reply.body)));
         assert.equal(replies.find((reply) => reply.status === 409)!.body.error.reason, "yard_transfer_closed");

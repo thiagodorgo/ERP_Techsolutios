@@ -98,6 +98,7 @@ import { createFinancialYardStampRouter } from "./modules/financial-yard-stamps/
 import { createFinancialSummaryRouter } from "./modules/financial-summary/index.js";
 import { createGroupPanelRouter } from "./modules/group-panel/index.js";
 import { createFiscalRouter } from "./modules/fiscal/index.js";
+import type { FiscalDocumentServiceResolver } from "./modules/fiscal/fiscal-document.controller.js";
 import { createTagRouter } from "./modules/tags/index.js";
 import { createGeographicCodeRouter } from "./modules/registry/geographic-codes/index.js";
 import { createCepRouter } from "./modules/registry/geo/index.js";
@@ -149,6 +150,7 @@ import { healthRouter } from "./routes/health.routes.js";
 // no serviço de identidade e ESTE app o serve — a única configuração em que o RLS das transações
 // centrais existe de verdade.
 export type CreateAppOptions = {
+  readonly resolveFiscalDocumentService?: FiscalDocumentServiceResolver;
   readonly receita?: ReceitaConfig;
   readonly resolvePayoutService?: PayoutServiceResolver;
   readonly resolveBillingReportService?: BillingReportServiceResolver;
@@ -472,7 +474,7 @@ export function createApp(service: ICoreSaasService, options: CreateAppOptions =
   // gestor do grupo (passo 0, no serviço); cada pátio é lido no contexto dele, com a permissão do usuário local dali.
   // Nenhuma entrada do cliente escolhe organização. git add src/app.ts, senão CI route_not_found.
   app.use("/api/v1", attachAuthenticatedActor(), createGroupPanelRouter(service));
-  app.use("/api/v1", attachAuthenticatedActor(), createFiscalRouter());
+  app.use("/api/v1", attachAuthenticatedActor(), createFiscalRouter(undefined, options.resolveFiscalDocumentService));
   app.use("/api/v1", attachAuthenticatedActor(), createTagRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createGeographicCodeRouter());
   app.use("/api/v1", attachAuthenticatedActor(), createCepRouter());

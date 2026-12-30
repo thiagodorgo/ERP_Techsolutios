@@ -82,7 +82,8 @@ class _FieldVehicleQrScreenState extends ConsumerState<FieldVehicleQrScreen> {
 
   void _tentarDeNovo() {
     final consultado = _consultado;
-    if (consultado != null) _consultar(consultado.$2);
+    if (consultado == null || consultado.$1 != _controller) return;
+    _consultar(consultado.$2);
   }
 
   void _lerOutro() {
@@ -96,6 +97,7 @@ class _FieldVehicleQrScreenState extends ConsumerState<FieldVehicleQrScreen> {
     if (!canReadFieldVehicleQr(session)) return const SizedBox.shrink();
 
     final controller = ref.watch(fieldVehicleQrControllerProvider);
+    if (_consultado?.$1 != controller) _consultado = null;
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) => _tela(controller),

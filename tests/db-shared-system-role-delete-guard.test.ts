@@ -82,6 +82,7 @@ const ESCRITAS_CONGELADAS: ReadonlyMap<string, { readonly count: number; readonl
   ["persistent-rbac-middleware.test.ts", { count: 1, reason: PAPEL_DE_ORGANIZACAO_PELO_ID }],
   ["san3-05-leituras-de-plataforma-db.test.ts", { count: 1, reason: PAPEL_DE_ORGANIZACAO_PELO_ID }],
   ["san3-04a-menu-com-permissoes-do-banco-db.test.ts", { count: 1, reason: PAPEL_DE_ORGANIZACAO_PELO_ID }],
+  ["checklist-collection-web-migration-drill-db.test.ts", { count: 2, reason: "dois INSERTs em roles temporária da própria sessão, criada com LIKE public.roles; não semeiam papéis globais compartilhados" }],
   ["auction-reclaim-migration-drill-db.test.ts", { count: 1, reason: DRILL_INSERE_SE_FALTAR }],
   ["b-grv-migracao-midia-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],
   ["b-frota-dano-aprovacao-migration-drill-db.test.ts", { count: 1, reason: DRILL_EM_BASE_PROPRIA }],

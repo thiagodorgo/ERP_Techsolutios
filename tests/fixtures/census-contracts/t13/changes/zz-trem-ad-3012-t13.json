@@ -1,0 +1,248 @@
+{
+  "schemaVersion": 1,
+  "id": "zz-trem-ad-3012-t13",
+  "reason": "Acessos autorizados dos vagões do trem AD de 30/12.",
+  "decisionRef": "D-DONO-2612-ACESSOS-BANCO-62-E-DELEGACAO",
+  "operations": [
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/expense-management/expense-management-prisma.repository.ts\t-.routeExpenseDestination\ttx.userAccessScope\tuserAccessScope.findMany\tuser_access_scopes\tPARAMETRO(tx)\t×1",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/fiscal/fiscal-document-prisma.repository.ts\tPrismaFiscalDocumentRepository.persistReservation\ttx\tRAW-SQL($queryRaw)\tfiscal_dps_sequences\tPARAMETRO(tx)\t×1",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/legacy-import/rollback-prisma.repository.ts\t-.deactivateCutover\ttx\tRAW-SQL($executeRaw)\tlegacy_cutover_states\tPARAMETRO(tx)\t×1",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\t-.manager\ttx.economicGroupManager\teconomicGroupManager.findFirst\teconomic_group_managers\tPARAMETRO(tx)\t×1",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\t-.manager\ttx.economicGroupMember\teconomicGroupMember.findMany\teconomic_group_members\tPARAMETRO(tx)\t×1",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\tProviderStore.authorize\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\tProviderStore.authorize\ttx.user\tuser.findFirst.where.role_assignments\tuser_role_assignments\tPARAMETRO(tx)\t×1",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\tProviderStore.list\ttx\tRAW-SQL($queryRaw)\tprovider_connection_credentials\tPARAMETRO(tx de callback de run)\t×1",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\tProviderStore.list\ttx\tRAW-SQL($queryRaw)\tprovider_connections\tPARAMETRO(tx de callback de run)\t×1",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "remove",
+      "key": "L1\tsrc/modules/purchase-quotes/purchase-quote-prisma.repository.ts\tRlsPrismaPurchaseQuoteRepository.consumeShare\ttx\tRAW-SQL($queryRaw)\tpurchase_quotes\t$TRANSACTION-SEM-SETTER-PROVADO\t×2",
+      "reason": "O acesso saiu do código ou mudou de método ou de quantidade; o novo está registrado neste evento quando existe."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/access-scope/branch-resource-scope.ts\t-.listYardBranches\ttx.yard\tyard.findMany\tyards\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: filial de cada pátio, por tenant_id e ids já resolvidos. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/services/tenant-admin-guard.ts\t-.countOtherActiveOrgWideAdmins\ttx\tRAW-SQL($queryRaw)\tlocal_auth_credentials\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: quem ainda pode entrar como administrador da organização, por tenant_id em toda tabela. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/services/tenant-admin-guard.ts\t-.countOtherActiveOrgWideAdmins\ttx\tRAW-SQL($queryRaw)\tmfa_enrollments\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: quem ainda pode entrar como administrador da organização, por tenant_id em toda tabela. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/services/tenant-admin-guard.ts\t-.readActiveGroupExitAccounts\ttx.user\tuser.findMany.select.local_auth_credentials\tlocal_auth_credentials\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: quem ainda pode entrar como administrador da organização, por tenant_id em toda tabela. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/core-saas/services/tenant-admin-guard.ts\t-.readActiveGroupExitAccounts\ttx.user\tuser.findMany.select.mfa_enrollments\tmfa_enrollments\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: quem ainda pode entrar como administrador da organização, por tenant_id em toda tabela. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/fiscal/fiscal-document-prisma.repository.ts\tPrismaFiscalDocumentRepository.allocateNationalDps\ttx\tRAW-SQL($queryRaw)\tfiscal_dps_sequences\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: numeração da nota, por tenant_id na inserção e no conflito. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.outbox.repository.ts\t-.confirmImpoundOutboxDeliveryTx\ttx.impoundOutboxEvent\timpoundOutboxEvent.updateMany\timpound_outbox_events\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: confirmação do envio, por tenant_id e id, só se ainda não confirmado. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.removal-parties-tx.ts\t-.findAuthorityCredentialInTx\ttx\tRAW-SQL($queryRaw)\tauthority_credentials\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: prestador, guincheiro e credencial da remoção, com trava, por tenant_id e alcance do ator. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.removal-parties-tx.ts\t-.findAuthorityCredentialInTx\ttx\tRAW-SQL($queryRaw)\tauthority_units\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: prestador, guincheiro e credencial da remoção, com trava, por tenant_id e alcance do ator. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.removal-parties-tx.ts\t-.findSupplierInTx\ttx\tRAW-SQL($queryRaw)\tsuppliers\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: prestador, guincheiro e credencial da remoção, com trava, por tenant_id e alcance do ator. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.removal-parties-tx.ts\t-.findSupplierInTx\ttx.supplier\tsupplier.findFirst\tsuppliers\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: prestador, guincheiro e credencial da remoção, com trava, por tenant_id e alcance do ator. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.removal-parties-tx.ts\t-.findTowDriverInTx\ttx\tRAW-SQL($queryRaw)\ttow_drivers\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: prestador, guincheiro e credencial da remoção, com trava, por tenant_id e alcance do ator. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/impound/impound.removal-parties-tx.ts\t-.readActorReachInTx\ttx\tRAW-SQL($queryRaw)\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: prestador, guincheiro e credencial da remoção, com trava, por tenant_id e alcance do ator. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-dispatch-prisma.ts\t-.readConfirmedImpoundDispatches\ttx.impoundOutboxEvent\timpoundOutboxEvent.findMany\timpound_outbox_events\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: despachos confirmados na volta da virada, por tenant_id. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-prisma.repository.ts\t-.appendAfterOpenEvents\ttx.legacyCutoverEvent\tlegacyCutoverEvent.createMany\tlegacy_cutover_events\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: volta da virada, por tenant_id e lote do escopo. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/legacy-import/rollback-prisma.repository.ts\t-.deactivateCutover\ttx.legacyCutoverState\tlegacyCutoverState.updateMany\tlegacy_cutover_states\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: volta da virada, por tenant_id e lote do escopo. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/payouts/payout-outbox-prisma.repository.ts\t-.appendPayoutOutboxEventTx\ttx\tRAW-SQL($queryRaw)\tpayout_outbox_events\tPARAMETRO(tx)\t×2",
+      "reason": "Trem AD: fila do repasse na transação do dinheiro, por tenant_id. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/payouts/payout-outbox-prisma.repository.ts\t-.cancelPayoutOutboxEventTx\ttx\tRAW-SQL($executeRaw)\tpayout_outbox_events\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: fila do repasse na transação do dinheiro, por tenant_id. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-change-confirmers-prisma.repository.ts\t-.audit\ttx.auditLog\tauditLog.create\taudit_logs\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: quem confirma troca de provedor, por tenant_id. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-change-confirmers-prisma.repository.ts\t-.designate\ttx\tRAW-SQL($queryRaw)\tprovider_change_confirmers\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: quem confirma troca de provedor, por tenant_id. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-change-confirmers-prisma.repository.ts\t-.find\ttx.providerChangeConfirmer\tproviderChangeConfirmer.findFirst\tprovider_change_confirmers\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: quem confirma troca de provedor, por tenant_id. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-change-confirmers-prisma.repository.ts\t-.list\ttx.providerChangeConfirmer\tproviderChangeConfirmer.findMany\tprovider_change_confirmers\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: quem confirma troca de provedor, por tenant_id. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-change-confirmers-prisma.repository.ts\t-.readUser\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: quem confirma troca de provedor, por tenant_id. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-change-confirmers-prisma.repository.ts\t-.revoke\ttx\tRAW-SQL($queryRaw)\tprovider_change_confirmers\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: quem confirma troca de provedor, por tenant_id. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\t-.recognizedGroup\ttx.economicGroupManager\teconomicGroupManager.findFirst\teconomic_group_managers\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: conta do ator e participação da própria organização no grupo; marca pela identidade autenticada. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\t-.recognizedGroup\ttx.economicGroupMember\teconomicGroupMember.findMany\teconomic_group_members\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: conta do ator e participação da própria organização no grupo; marca pela identidade autenticada. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\tProviderStore.findActiveActor\ttx.user\tuser.findFirst\tusers\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: conta do ator e participação da própria organização no grupo; marca pela identidade autenticada. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-store.ts\tProviderStore.findActiveActor\ttx.user\tuser.findFirst.where.role_assignments\tuser_role_assignments\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: conta do ator e participação da própria organização no grupo; marca pela identidade autenticada. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/provider-connections/provider-webhook-prisma.repository.ts\t-.consumePaymentNotices\ttx.providerWebhookEvent\tproviderWebhookEvent.findFirst\tprovider_webhook_events\tPARAMETRO(tx de callback de consume)\t×1",
+      "reason": "Trem AD: aviso de pagamento aceito, por tenant_id e id. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/purchase-quotes/purchase-quote-prisma.repository.ts\tRlsPrismaPurchaseQuoteRepository.consumeShare\ttx\tRAW-SQL($queryRaw)\tpurchase_quotes\t$TRANSACTION-SEM-SETTER-PROVADO\t×3",
+      "reason": "Trem AD: cotação aberta pelo hash do link, depois presa à organização dela. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L1\tsrc/modules/tow-drivers/tow-driver.service.ts\t-.read\ttx\tRAW-SQL($queryRaw)\tprovider_vehicles\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: viatura usual, com trava, por tenant_id e alcance do ator. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/impound/impound.removal-parties-tx.ts\tnew PrismaTowDriverRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: prestador, guincheiro e credencial da remoção, com trava, por tenant_id e alcance do ator. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/payouts/payout-hold.service.ts\tnew PrismaPayoutHoldRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: valor retido, por tenant_id na transação recebida. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/payouts/payout-refund.service.ts\tnew PrismaPayoutHoldRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: estorno do repasse, por tenant_id na transação recebida. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/payouts/payout-refund.service.ts\tnew PrismaPayoutRefundRepository(tx)\tPARAMETRO(tx)\t×2",
+      "reason": "Trem AD: estorno do repasse, por tenant_id na transação recebida. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/subscription-billing/webhooks/webhook-runtime.ts\tnew PrismaStatementRefRepository(prisma)\tCRU\t×1",
+      "reason": "Trem AD: organização do aviso de assinatura conferida, pelo índice de referência. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/subscription-billing/webhooks/webhook-runtime.ts\tnew RlsPrismaImpoundPaymentRepository(prisma)\tCRU\t×1",
+      "reason": "Trem AD: organização do aviso de assinatura conferida, pelo índice de referência. Autorizado em 30/12."
+    },
+    {
+      "kind": "add",
+      "key": "L2\tsrc/modules/tow-drivers/tow-driver.service.ts\tnew PrismaProviderVehicleRepository(tx)\tPARAMETRO(tx)\t×1",
+      "reason": "Trem AD: viatura usual, com trava, por tenant_id e alcance do ator. Autorizado em 30/12."
+    }
+  ]
+}

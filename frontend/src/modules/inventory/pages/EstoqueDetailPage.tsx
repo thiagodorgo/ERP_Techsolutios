@@ -166,9 +166,8 @@ function EstoqueDetailPageForContext() {
   }, [loadItem]);
   // WS-UI-REFRESH — o item e as movimentações recarregam sozinhos em segundo plano (sem botão "Atualizar").
   const refreshAll = useCallback(
-    (background = false) => {
-      void loadItem(background);
-      void refreshMovements(background);
+    async (background = false) => {
+      await Promise.allSettled([loadItem(background), refreshMovements(background)]);
     },
     [loadItem, refreshMovements],
   );

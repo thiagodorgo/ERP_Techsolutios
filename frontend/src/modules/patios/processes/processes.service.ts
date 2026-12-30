@@ -1,6 +1,7 @@
 import { isMockMode } from "../../../config/env";
 import { ApiError, apiBlobRequest, apiFormDataRequest, apiRequest } from "../../../services/api/client";
 import {
+  adaptLatestVehicleLookupSummary,
   adaptBranchOptionsResponse,
   adaptChecklistRunsResponse,
   adaptYardChecklistComparison,
@@ -595,6 +596,9 @@ export function buildProcessCreateBody(payload: ProcessCreatePayload): Record<st
   if (payload.yardId) body.yard_id = payload.yardId;
   if (payload.branchId) body.branch_id = payload.branchId;
   if (payload.uopId) body.uop_id = payload.uopId;
+  if (payload.supplierId) body.supplier_id = payload.supplierId;
+  if (payload.towDriverId) body.tow_driver_id = payload.towDriverId;
+  if (payload.authorityCredentialId) body.authority_credential_id = payload.authorityCredentialId;
   const removal = {
     sealNumber: "seal_number",
     engineNumber: "engine_number",
@@ -667,6 +671,7 @@ export function toProcessBody(payload: ProcessUpdatePayload): Record<string, unk
     ["originAgentName", "origin_agent_name"], ["authorityCaseNumber", "authority_case_number"],
     ["incidentReportNumber", "incident_report_number"], ["legalBasis", "legal_basis"],
     ["financialInstitutionId", "financial_institution_id"],
+    ["supplierId", "supplier_id"], ["towDriverId", "tow_driver_id"], ["authorityCredentialId", "authority_credential_id"],
   ];
   const body = Object.fromEntries(aliases.filter(([key]) => payload[key] !== undefined).map(([key, alias]) => [alias, payload[key]]));
   if (payload.ownerAddress) {
@@ -689,6 +694,8 @@ export function buildQuery(params: Partial<ProcessesFilters>): string {
   if (params.yardId?.trim()) query.set("yard_id", params.yardId.trim());
   if (params.branchId?.trim()) query.set("branch_id", params.branchId.trim());
   if (params.uopId?.trim()) query.set("uop_id", params.uopId.trim());
+  if (params.supplierId) query.set("supplier_id", params.supplierId);
+  if (params.towDriverId) query.set("tow_driver_id", params.towDriverId);
   if (params.vehicleTypeId?.trim()) query.set("vehicle_type_id", params.vehicleTypeId.trim());
   if (params.financialInstitutionId?.trim()) query.set("financial_institution_id", params.financialInstitutionId.trim());
   if (params.financed !== undefined) query.set("financed", String(params.financed));
@@ -733,6 +740,12 @@ export async function listVehicleLookups(context: ProcessesApiContext, processId
   if (isMockMode()) return [];
   const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/external-vehicle-lookups?limit=${VEHICLE_LOOKUP_PAGE_LIMIT}`, context);
   return adaptVehicleLookupPage(response).items;
+}
+
+export async function getLatestVehicleLookupSummary(context: ProcessesApiContext, processId: string, signal: AbortSignal) {
+  if (isMockMode()) return null;
+  const response = await apiRequest<unknown>(`/impound-processes/${encodeURIComponent(processId)}/external-vehicle-lookups?limit=1`, { ...context, signal });
+  return adaptLatestVehicleLookupSummary(response);
 }
 
 export async function runVehicleLookup(context: ProcessesApiContext, processId: string, clientActionId: string): Promise<VehicleLookupItem | null> {
@@ -781,6 +794,8 @@ const EXIT_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   yard_transfer_closed: "Esta troca já foi encerrada.",
   yard_transfer_forbidden: "Você não trabalha no pátio desta troca. Peça a quem trabalha nele.",
   plate_confirmation_required: "Confira a placa antes de confirmar a chegada.",
+  arrival_confirmation_required: "Confira a placa e a vaga indicadas antes de confirmar a chegada.",
+  yard_transfer_arrival_changed: "Os dados da chegada mudaram. Confira a placa e a vaga atualizadas.",
   cancel_reason_required: "Escreva o motivo do cancelamento, com pelo menos 5 letras.",
   spot_not_free: "Esta vaga acabou de ser ocupada. Escolha outra.",
   destination_yard_not_found: "O pátio de destino não está disponível. Escolha outro.",

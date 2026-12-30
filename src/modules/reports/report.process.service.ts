@@ -138,6 +138,8 @@ export class ProcessReportService {
       uop_id: filters.uopId ?? null,
       profile_id: filters.profileId ?? null,
       vehicle_type_id: filters.vehicleTypeId ?? null,
+      supplier_id: (filters as ProcessMovementFilters).supplierId ?? null,
+      tow_driver_id: (filters as ProcessMovementFilters).towDriverId ?? null,
       status: kind === "process_movements" ? (filters as ProcessMovementFilters).status ?? null : null,
       format,
       record_count: rowCount,
@@ -219,6 +221,8 @@ export class ProcessReportService {
       ...(filters.uopId !== undefined ? { uopId: filters.uopId } : {}),
       ...(filters.profileId !== undefined ? { profileId: filters.profileId } : {}),
       ...(filters.vehicleTypeId !== undefined ? { vehicleTypeId: filters.vehicleTypeId } : {}),
+      ...("supplierId" in filters ? { supplierId: filters.supplierId } : {}),
+      ...("towDriverId" in filters ? { towDriverId: filters.towDriverId } : {}),
       ...(filters.origin !== undefined ? { origin: filters.origin } : {}),
       ...this.scopeSuffix(scope),
     };

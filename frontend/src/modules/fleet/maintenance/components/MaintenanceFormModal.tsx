@@ -17,6 +17,7 @@ import {
   getMaintenanceTypeLabel,
   interpretMaintenanceSubmitError,
   parseIntStrict,
+  parsePtBrNumber,
   validateMaintenanceOrder,
 } from "../maintenance-orders.adapter";
 import {
@@ -53,6 +54,8 @@ const FIELD_ID: Record<string, string> = {
   supplier: "maintenance-field-supplier",
   supplierId: "maintenance-field-supplier-id",
   nextDueAt: "maintenance-field-next-due-at",
+  cost: "maintenance-field-estimated-cost",
+  budgetDueDate: "maintenance-field-budget-date",
   nextDueOdometer: "maintenance-field-next-due-odometer",
 };
 
@@ -74,6 +77,7 @@ const sectionTitleStyle: CSSProperties = {
 };
 const suggestionStyle: CSSProperties = {
   display: "flex",
+  flexWrap: "wrap",
   alignItems: "center",
   gap: "var(--space-8)",
   marginTop: "var(--space-6)",
@@ -140,6 +144,8 @@ export function MaintenanceFormModal({
   const [supplier, setSupplier] = useState(order?.supplier ?? "");
   const [supplierId, setSupplierId] = useState(order?.supplierId ?? "");
   const [supplierOptions, setSupplierOptions] = useState<readonly SupplierItem[]>([]);
+  const [cost, setCost] = useState("");
+  const [budgetDueDate, setBudgetDueDate] = useState("");
   // Ω4C PR-06 — próxima manutenção (por tempo → nextDueAt). A notificação agendada é SEMPRE privada (decidido no
   // backend): não há seletor de visibilidade — broadcast tenant-wide exige notifications:create pela rota do motor.
   const [nextDueAt, setNextDueAt] = useState(toDateValue(order?.nextDueAt));
@@ -263,6 +269,17 @@ export function MaintenanceFormModal({
     event.preventDefault();
     setServerError(null);
 
+    const plannedCost = parsePtBrNumber(cost);
+    const hasCost = cost.trim() !== "";
+    const hasBudgetDate = budgetDueDate !== "";
+    const invalidCost = hasCost && (plannedCost === undefined || !Number.isFinite(plannedCost) || plannedCost < 0);
+    if (!isEdit && (hasCost === hasBudgetDate || invalidCost)) {
+      setServerError(hasCost && hasBudgetDate
+        ? "Informe o custo ou o prazo para orçamento, apenas um deles."
+        : "Informe um custo válido ou o prazo para orçamento.");
+      document.getElementById(hasCost ? FIELD_ID.cost : FIELD_ID.budgetDueDate)?.focus();
+      return;
+    }
     const draft = buildDraft();
     const errors = validateMaintenanceOrder(draft);
     if (errors.length > 0) {
@@ -291,7 +308,11 @@ export function MaintenanceFormModal({
         const updated = await updateMaintenanceOrder(context, order.id, payload);
         onSaved(updated ?? undefined);
       } else {
-        const created = await createMaintenanceOrder(context, payload);
+        const created = await createMaintenanceOrder(context, {
+          ...payload,
+          cost: plannedCost,
+          budgetDueDate: budgetDueDate || undefined,
+        });
         onSaved(created ?? undefined);
       }
     } catch (error) {
@@ -378,9 +399,51 @@ export function MaintenanceFormModal({
   // PayableToggle: amount default = total derivado (Σ itens); fallback ao custo legado quando não há item.
   const payableAmount = totals.total > 0 ? totals.total : order?.cost ?? undefined;
   const showSuggestion = odometerSuggestion !== null && !suggestionDismissed && !odometer.trim();
+  const descriptionField = (
+    <div className={isEdit ? undefined : "maintenance-create__description"} style={isEdit ? fullWidth : undefined}>
+      <label className="ui-field">
+        <span>Descrição *</span>
+        <textarea
+          id={FIELD_ID.description}
+          className="ui-input"
+          style={{ minHeight: isEdit ? 92 : 0, padding: "var(--space-10)", resize: "vertical" }}
+          rows={isEdit ? 3 : 2}
+          value={description}
+          maxLength={2000}
+          aria-required
+          aria-invalid={fieldErrors.description ? true : undefined}
+          aria-describedby={fieldErrors.description ? `${FIELD_ID.description}-error` : undefined}
+          onChange={(event) => setDescription(event.target.value)}
+        />
+        <small>O que será feito (serviço, item, sintoma).</small>
+      </label>
+      {fieldErrors.description ? (
+        <small className="form-error" id={`${FIELD_ID.description}-error`}>
+          {fieldErrors.description}
+        </small>
+      ) : null}
+    </div>
+  );
+  const supplierPicker = canLinkSupplier && supplierOptions.length > 0 ? (
+    <div className={isEdit ? undefined : "maintenance-create__supplier-picker"}>
+      <Select
+        id={FIELD_ID.supplierId}
+        label="Fornecedor do cadastro"
+        value={supplierId}
+        onChange={(event) => handleSupplierLink(event.target.value)}
+      >
+        <option value="">Sem vínculo com o cadastro</option>
+        {supplierOptions.map((item) => (
+          <option key={item.id} value={item.id}>
+            {item.isWorkshop ? `${item.name} (oficina)` : item.name}
+          </option>
+        ))}
+      </Select>
+    </div>
+  ) : null;
 
   return (
-    <Modal title={isEdit ? "Editar manutenção" : "Nova manutenção"} open onClose={onClose}>
+    <Modal title={isEdit ? "Editar manutenção" : "Nova manutenção"} size={isEdit ? "md" : "lg"} open onClose={onClose}>
       {isEdit ? (
         <div style={{ marginBottom: "var(--space-16)" }}>
           <Tabs
@@ -403,7 +466,7 @@ export function MaintenanceFormModal({
           canDelete={canDeleteAttachments}
         />
       ) : (
-        <form onSubmit={handleSubmit} noValidate>
+        <form className={isEdit ? undefined : "maintenance-create"} onSubmit={handleSubmit} noValidate>
         {serverError ? (
           <Alert title="Não foi possível salvar" tone="danger">
             {serverError}
@@ -420,8 +483,8 @@ export function MaintenanceFormModal({
           </div>
         ) : null}
 
-        <div style={gridStyle}>
-          <div style={fullWidth}>
+        <div className={isEdit ? undefined : "maintenance-create__grid"} style={isEdit ? gridStyle : undefined}>
+          <div style={isEdit ? fullWidth : undefined}>
             <Select
               id={FIELD_ID.vehicleId}
               label="Viatura *"
@@ -479,29 +542,7 @@ export function MaintenanceFormModal({
             helper={type === "preventiva" ? "Data prevista da manutenção preventiva." : "Opcional para corretivas."}
           />
 
-          <div style={fullWidth}>
-            <label className="ui-field">
-              <span>Descrição *</span>
-              <textarea
-                id={FIELD_ID.description}
-                className="ui-input"
-                style={{ minHeight: 92, padding: "var(--space-10)", resize: "vertical" }}
-                rows={3}
-                value={description}
-                maxLength={2000}
-                aria-required
-                aria-invalid={fieldErrors.description ? true : undefined}
-                aria-describedby={fieldErrors.description ? `${FIELD_ID.description}-error` : undefined}
-                onChange={(event) => setDescription(event.target.value)}
-              />
-              <small>O que será feito (serviço, item, sintoma).</small>
-            </label>
-            {fieldErrors.description ? (
-              <small className="form-error" id={`${FIELD_ID.description}-error`}>
-                {fieldErrors.description}
-              </small>
-            ) : null}
-          </div>
+          {isEdit ? descriptionField : null}
 
           <div>
             <Field
@@ -536,56 +577,60 @@ export function MaintenanceFormModal({
               </div>
             ) : null}
           </div>
-          {canLinkSupplier && supplierOptions.length > 0 ? (
-            <div>
-              <Select
-                id={FIELD_ID.supplierId}
-                label="Fornecedor do cadastro"
-                value={supplierId}
-                onChange={(event) => handleSupplierLink(event.target.value)}
-              >
-                <option value="">Sem vínculo (só o nome abaixo)</option>
-                {supplierOptions.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.isWorkshop ? `${item.name} (oficina)` : item.name}
-                  </option>
-                ))}
-              </Select>
-            </div>
+          {isEdit ? supplierPicker : null}
+          <div className={isEdit ? undefined : "maintenance-create__supplier"}>
+            <Field
+              id={FIELD_ID.supplier}
+              label={isEdit ? "Fornecedor" : "Oficina ou fornecedor"}
+              value={supplier}
+              onChange={setSupplier}
+              error={fieldErrors.supplier}
+              required={!isEdit}
+              maxLength={160}
+              autoComplete="off"
+              helper={isEdit ? "Oficina ou prestador." : supplierPicker ? undefined : "Informe o nome da oficina ou do prestador."}
+            />
+          </div>
+
+          {!isEdit ? (
+            <>
+              <fieldset className="maintenance-create__budget" aria-describedby="maintenance-budget-help">
+                <legend className="sr-only">Orçamento</legend>
+                <Field id={FIELD_ID.cost} label="Custo previsto (R$)" value={cost} onChange={setCost} inputMode="decimal" />
+                <Field id={FIELD_ID.budgetDueDate} label="Prazo para orçamento" type="date" value={budgetDueDate} onChange={setBudgetDueDate} />
+                <p id="maintenance-budget-help">Preencha um dos dois: custo ou prazo para orçamento.</p>
+              </fieldset>
+              {supplierPicker}
+              {descriptionField}
+            </>
           ) : null}
-          <Field
-            id={FIELD_ID.supplier}
-            label="Fornecedor"
-            value={supplier}
-            onChange={setSupplier}
-            error={fieldErrors.supplier}
-            maxLength={160}
-            autoComplete="off"
-            helper="Oficina/prestador (opcional)."
-          />
-
-          {/* Seção: Próxima manutenção (por tempo). Por-KM (hodômetro-alvo) é PR-16 — não há campo de KM aqui. */}
-          <h3 style={sectionTitleStyle}>Próxima manutenção</h3>
-
-          <Field
-            id={FIELD_ID.nextDueAt}
-            label="Data da próxima manutenção"
-            type="date"
-            value={nextDueAt}
-            onChange={setNextDueAt}
-            error={fieldErrors.nextDueAt}
-            helper="Ao salvar com data, um lembrete privado é agendado para a próxima manutenção."
-          />
-          <Field
-            id={FIELD_ID.nextDueOdometer}
-            label="Próxima manutenção por quilometragem"
-            value={nextDueOdometer}
-            onChange={setNextDueOdometer}
-            error={fieldErrors.nextDueOdometer}
-            inputMode="numeric"
-            maxLength={9}
-            helper="Limiar em km para alertar toda a organização."
-          />
+          <div
+            className={isEdit ? undefined : "maintenance-create__next"}
+            style={isEdit ? { ...gridStyle, ...fullWidth } : undefined}
+            role="group"
+            aria-labelledby="maintenance-next-title"
+          >
+            <h3 id="maintenance-next-title" style={isEdit ? sectionTitleStyle : undefined}>Próxima manutenção</h3>
+            <Field
+              id={FIELD_ID.nextDueAt}
+              label="Data da próxima manutenção"
+              type="date"
+              value={nextDueAt}
+              onChange={setNextDueAt}
+              error={fieldErrors.nextDueAt}
+              helper={isEdit ? "Ao salvar com data, um lembrete privado é agendado para a próxima manutenção." : "Agende um lembrete privado."}
+            />
+            <Field
+              id={FIELD_ID.nextDueOdometer}
+              label="Próxima manutenção por quilometragem"
+              value={nextDueOdometer}
+              onChange={setNextDueOdometer}
+              error={fieldErrors.nextDueOdometer}
+              inputMode="numeric"
+              maxLength={9}
+              helper={isEdit ? "Limiar em km para alertar toda a organização." : "Quilometragem para avisar a organização."}
+            />
+          </div>
         </div>
 
         {isEdit && order ? (

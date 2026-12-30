@@ -19,7 +19,6 @@ test("T-2 PostgreSQL: portas autorizadas, recusa atômica, replay v2, recuperaç
     const { withTenantRls } = await import("../src/database/rls.js");
     const { PrismaFiscalDocumentRepository } = await import("../src/modules/fiscal/fiscal-document-prisma.repository.js");
     const { computePayloadDigest } = await import("../src/modules/fiscal/fiscal-document.repository.js");
-    const { stableNfseDispatchKey } = await import("../src/modules/fiscal/fiscal-document.types.js");
     const { resolveStalledNfseDispatch } = await import("../src/modules/fiscal/nfse-dispatch.jobs.js");
     const { buildPrismaFiscalService } = await import("../src/modules/fiscal/fiscal.service.js");
     const org = await novaOrganizacao(h, "f19-emissao", { roleKey: "manager" });
@@ -325,9 +324,10 @@ test("T-2 PostgreSQL: portas autorizadas, recusa atômica, replay v2, recuperaç
         },
         buildRequest: async () => { throw new Error("a resolução não deveria montar emissão"); },
       };
-      assert.deepEqual(await resolveStalledNfseDispatch(tenantId, deps), { documentId: oldest.id, outcome: "unknown" });
+      assert.deepEqual(await resolveStalledNfseDispatch(tenantId, deps), { documentId: oldest.id, outcome: "closed" });
       assert.deepEqual(await resolveStalledNfseDispatch(tenantId, deps), { documentId, outcome: "confirmed" });
-      assert.deepEqual(lookups, [stableNfseDispatchKey(oldest.id), dpsId]);
+      // Sem o carimbo da conexão que a emitiu, a nota legada não é consultada nem reenviada por outra conta.
+      assert.deepEqual(lookups, [dpsId]);
       assert.equal((await repository.findById(tenantId, oldest.id))?.dispatchState, "UNKNOWN");
       const resolved = await repository.findById(tenantId, documentId);
       assert.equal(resolved?.dispatchState, "DONE");

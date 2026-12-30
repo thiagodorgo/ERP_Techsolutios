@@ -135,6 +135,14 @@
   "classe": "MIDDLEWARE",
   "n": 1
  },
+ "MIDDLEWARE /api/v1/provider-change-confirmers · (anônima)": {
+  "classe": "MIDDLEWARE",
+  "n": 2
+ },
+ "MIDDLEWARE /api/v1/provider-change-confirmers · tenantContextMiddleware": {
+  "classe": "MIDDLEWARE",
+  "n": 1
+ },
  "MIDDLEWARE /api/v1/provider-change-requests · (anônima)": {
   "classe": "MIDDLEWARE",
   "n": 2
@@ -1271,6 +1279,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/legacy-import/rollback/current": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/legacy-import/user-reactivation-acceptance/:batchId": {
   "classe": "LEITURA",
   "n": 1
@@ -1731,6 +1743,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/platform/tenants/:tenantId/provider-change-confirmers": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/platform/vehicle-margins": {
   "classe": "LEITURA",
   "n": 1
@@ -1772,6 +1788,10 @@
   "n": 1
  },
  "ROTA GET /api/v1/provider-assignments": {
+  "classe": "LEITURA",
+  "n": 1
+ },
+ "ROTA GET /api/v1/provider-change-confirmers": {
   "classe": "LEITURA",
   "n": 1
  },
@@ -3435,7 +3455,43 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/approvals": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/authorize-legacy-reopen": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/capture-after-open": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/confirm-legacy-reopen": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/events/:eventId/confirm-reentry": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/execute-before-open": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/finalize-after-open": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/finalize-before-open": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/freeze-after-open": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/batches/:batchId/rollback/requests": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -3659,6 +3715,22 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/payouts/charges/:chargeId/refunds": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/payouts/duplicate-refund-cases/:caseId/confirm": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/payouts/holds/:holdId/releases": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/payouts/reconciliation/:intentId": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/payouts/yards/:yardId/recipients": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3815,6 +3887,14 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/platform/tenants/:tenantId/provider-change-confirmers": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/platform/tenants/:tenantId/provider-change-confirmers/:confirmerId/revoke": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/pois": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
@@ -3840,6 +3920,14 @@
   "n": 1
  },
  "ROTA POST /api/v1/provider-assignments/end": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/provider-change-confirmers": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/provider-change-confirmers/:confirmerId/revoke": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
@@ -4273,7 +4361,7 @@
  },
  "ROTEADOR /api/v1/platform": {
   "classe": "ROTEADOR",
-  "n": 1
+  "n": 2
  },
  "ROTEADOR /api/v1/platform/billing": {
   "classe": "ROTEADOR",

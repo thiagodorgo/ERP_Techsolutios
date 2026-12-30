@@ -565,3 +565,45 @@ test("T-NAC-03 | consulta de eventos exige a identidade do emissor original", as
   });
   assert.deepEqual((await queryCancellationViaTransport(cpfReply())).result, { kind: "unknown" });
 });
+
+test("T-NAC-05 · cancelamento direto revalida o canal depois da assinatura", async () => {
+  let open = true;
+  let resolutions = 0;
+  let signed = 0;
+  let requests = 0;
+  const client = new NationalNfseHttpClient(async () => {
+    requests += 1;
+    return new Response(null, { status: 204 });
+  });
+  const reason = "Erro na emissao da NFS-e sintetica";
+  const now = new Date("2026-12-28T11:00:00Z");
+  const channels = {
+    assertChannelOpen: async () => {
+      if (!open) throw new NfseDispatchClosedError();
+    },
+    resolveDps: async () => undefined,
+    resolveAction: async () => {
+      resolutions += 1;
+      return {
+        ...eventoIssuer, applicationVersion: "fixture", client,
+        signCancellation: async () => {
+          signed += 1;
+          open = false;
+          return signedCancelRequestXml({ reason });
+        },
+      };
+    },
+  };
+  const issuer = new NationalNfseIssuer(channels, () => now);
+  const request = {
+    issuer: {
+      tenantId: "org-fake", document: eventoIssuer.documentKey,
+      municipalityCode: "3550308", credentialSecretRef: "fake-ref",
+    },
+    target: { externalId: EVENTO_ACCESS_KEY }, stableKey: "stable", reason,
+  };
+
+  await assert.rejects(issuer.cancel(request), NfseDispatchClosedError);
+  await assert.rejects(issuer.cancel(request), NfseDispatchClosedError);
+  assert.deepEqual({ resolutions, signed, requests }, { resolutions: 1, signed: 1, requests: 0 });
+});

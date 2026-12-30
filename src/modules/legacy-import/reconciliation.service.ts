@@ -80,9 +80,12 @@ export class LegacyReconciliationService {
       throw new LegacyReconciliationHttpError(404, "reconciliation_not_found");
     }
     const issueReport = await this.repository.batchIssueReport?.(actor.tenantId, batchId);
-    const { summary: m05PayoutSummary, blocked: m05Blocked } = inspectM05PayoutSummary(
-      await this.repository.payoutSummary?.(actor.tenantId, batchId),
-    );
+    const m05 = inspectM05PayoutSummary(await this.repository.payoutSummary?.(actor.tenantId, batchId));
+    const m05Blocked = m05.blocked || m05.unrecognizedVersion;
+    const m05Fields = {
+      ...(m05.summary ? { m05PayoutSummary: m05.summary } : {}),
+      ...(m05.unrecognizedVersion ? { m05PayoutSummaryBlockReason: "resumo de versão não reconhecida" } : {}),
+    };
     if (!primary) {
       if (!issueReport) throw new LegacyReconciliationHttpError(404, "reconciliation_not_found");
       const { complete, updatedAt, summary } = issueReport;
@@ -95,7 +98,7 @@ export class LegacyReconciliationService {
         generatedAt: updatedAt.toISOString(),
         dimensions: {},
         issueSummary: summary,
-        ...(m05PayoutSummary ? { m05PayoutSummary } : {}),
+        ...m05Fields,
       };
     }
     const status = reports.length === 1 ? primary.status : reports.every(({ status }) => status === "ready" || status === "ok") ? "ready" : "blocked";
@@ -106,21 +109,30 @@ export class LegacyReconciliationService {
       status: incomplete || m05Blocked || issueReport?.summary.openBlocking ? "blocked" : status,
       ...(issueReport ? { issueSummary: issueReport.summary } : {}),
       ...(reports.length > 1 ? { reports } : {}),
-      ...(m05PayoutSummary ? { m05PayoutSummary } : {}),
+      ...m05Fields,
     };
   }
 }
 
 export function inspectM05PayoutSummary(value: unknown) {
-  const summary = projectPayoutSummary(value);
-  return { summary, blocked: summary !== undefined && summary.rowsRead !== summary.rowsArchived };
+  if (value === undefined) return { summary: undefined, blocked: false };
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return { summary: undefined, blocked: true, unrecognizedVersion: true };
+  }
+  const source = value as Record<string, unknown>;
+  const version = Object.hasOwn(source, "version") ? source.version : undefined;
+  if (version !== 1) {
+    const declaredFutureVersion = typeof version === "number" && Number.isSafeInteger(version) && version > 1;
+    // A carga mantém a regra de compatibilidade para projeções que não solicitam M05.
+    return { summary: undefined, blocked: !declaredFutureVersion, unrecognizedVersion: true };
+  }
+  const summary = projectPayoutSummary(source);
+  return { summary, blocked: !summary || summary.rowsRead !== summary.rowsArchived };
 }
 
-function projectPayoutSummary(value: unknown) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const source = value as Record<string, unknown>;
+function projectPayoutSummary(source: Record<string, unknown>) {
   const issues = source.issuesByCode;
-  if (source.version !== 1 || !issues || typeof issues !== "object" || Array.isArray(issues)) return undefined;
+  if (!issues || typeof issues !== "object" || Array.isArray(issues)) return undefined;
   const counts = issues as Record<string, unknown>;
   const keys = ["M05_E01", "M05_E02", "M05_E03", "M05_E04", "M05_E05", "M05_E06"] as const;
   const valid = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;

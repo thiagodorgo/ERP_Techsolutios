@@ -36,11 +36,12 @@ if (!connectionString) {
       assert.deepEqual(page.items.map((item) => item.id), [seeded.newerCallId, seeded.olderCallId]);
       assert.deepEqual(Object.keys(page.items[0]).sort(), [
         "address", "authorityName", "authorityUnitId", "authorityUnitName", "city", "hasNewInfo", "id", "joinedCount", "occurrenceType", "ownerName",
-        "pendingFields", "plate", "receivedAt", "requestedAt", "state", "status", "towType", "updatedAt", "vehicleColor", "vehicleModel",
+        "pendingFields", "plate", "receivedAt", "requestedAt", "state", "status", "towKmToDelivery", "towType", "updatedAt", "vehicleColor", "vehicleModel",
         "vehicleQuantity", "workOrderId", "yardId", "yardName",
       ].sort());
       assert.equal(page.items[0].yardId, seeded.yardId);
       assert.equal(page.items[0].yardName, "Pátio 04b");
+      assert.deepEqual(page.items.map((item) => item.towKmToDelivery), ["12.5", null], "a distância gravada na OS; sem OS, nula");
 
       const filtered = await service.list(actor, { status: "OPEN", towType: "GUINCHO", limit: 20, offset: 0 });
       assert.equal(filtered.total, 1);
@@ -99,7 +100,7 @@ async function seed(admin: PrismaClient) {
     `;
     // Aberto antes da triagem, já com OS: é aceito como está.
     const [workOrder] = await tx.$queryRaw<Array<{ id: string }>>`
-      INSERT INTO work_orders (tenant_id,code,title) VALUES (${tenant.id}::uuid,${`04B-${suffix}`},'OS 04b') RETURNING id
+      INSERT INTO work_orders (tenant_id,code,title,tow_km_to_delivery) VALUES (${tenant.id}::uuid,${`04B-${suffix}`},'OS 04b',12.5) RETURNING id
     `;
     const olderCallId = randomUUID();
     const newerCallId = randomUUID();

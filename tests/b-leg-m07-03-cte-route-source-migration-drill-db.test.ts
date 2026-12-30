@@ -146,7 +146,12 @@ test("T-CV-drill atualiza o prefixo com processo legado e confere constraints e 
     assert.equal(before.length, 1);
 
     deploy(target.href);
-    assert.deepEqual((await readProcess()).rows, before);
+    // Migração posterior pode acrescentar coluna opcional: ela nasce vazia, e tudo o que já existia fica igual.
+    const [after] = (await readProcess()).rows as Array<{ snapshot: Record<string, unknown> }>;
+    const original = (before[0] as { snapshot: Record<string, unknown> }).snapshot;
+    const added = Object.keys(after!.snapshot).filter((column) => !Object.hasOwn(original, column)).sort();
+    assert.deepEqual(added, ["authority_credential_id", "supplier_id", "tow_driver_id"]);
+    assert.deepEqual(after!.snapshot, { ...original, authority_credential_id: null, supplier_id: null, tow_driver_id: null });
     assert.deepEqual((await db.query(`SELECT count(*)::int AS count FROM ${TABLE}`)).rows, [{ count: 0 }]);
 
     const insert = (version: number, originIbge: string, processId = process, destinationUf = "RS") =>

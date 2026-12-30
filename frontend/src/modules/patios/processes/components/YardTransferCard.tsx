@@ -7,7 +7,7 @@ import { Button } from "../../../../components/ui";
 import { formatDateTime } from "../processes.adapter";
 import type { ProcessesApiContext, YardTransferView } from "../processes.types";
 import type { YardTransferReach } from "../useYardTransfers";
-import { YardTransferArrivalModal, YardTransferCancelModal } from "./YardTransferModals";
+import { YardTransferCancelModal } from "./YardTransferModals";
 
 const field = (label: string, value: ReactNode) => (
   <div className="pat-ab-detail-field">
@@ -30,23 +30,24 @@ export function YardTransferCard({
   reach,
   context,
   extra,
+  onArrival,
   onChanged,
 }: {
   readonly transfer: YardTransferView;
   readonly reach: YardTransferReach;
   readonly context: ProcessesApiContext;
   readonly extra?: ReactNode;
+  readonly onArrival: (transfer: YardTransferView) => void;
   readonly onChanged: () => void;
 }) {
-  const [gesture, setGesture] = useState<null | "receive" | "cancel">(null);
+  const [cancelOpen, setCancelOpen] = useState(false);
   const canReceive = reach.canReceive(transfer);
   const canCancel = reach.canCancel(transfer);
   // Fechar também relê: a recusa pode ter vindo de outra pessoa que já encerrou a troca.
   const close = () => {
-    setGesture(null);
+    setCancelOpen(false);
     onChanged();
   };
-  const Window = gesture === "receive" ? YardTransferArrivalModal : YardTransferCancelModal;
 
   return (
     <div className="pat-ab-detail-content" data-troca-aberta={transfer.id}>
@@ -66,12 +67,12 @@ export function YardTransferCard({
       </div>
       <div className="pat-ab-detail-actions">
         {canReceive ? (
-          <Button type="button" onClick={() => setGesture("receive")} data-acao="confirmar-chegada">
+          <Button type="button" onClick={() => onArrival(transfer)} data-acao="confirmar-chegada">
             <PackageCheck size={15} aria-hidden /> Confirmar chegada
           </Button>
         ) : null}
         {canCancel ? (
-          <Button type="button" variant="secondary" onClick={() => setGesture("cancel")} data-acao="cancelar-troca">
+          <Button type="button" variant="secondary" onClick={() => setCancelOpen(true)} data-acao="cancelar-troca">
             <Undo2 size={15} aria-hidden /> Cancelar troca
           </Button>
         ) : null}
@@ -85,7 +86,7 @@ export function YardTransferCard({
           <span className="pat-ab-detail-note" style={{ fontSize: "var(--text-sm)", color: "var(--text-secondary)" }}>A chegada é confirmada por quem trabalha no pátio de destino.</span>
         )}
       </div>
-      {gesture ? <Window key={`${transfer.id}:${gesture}`} transfer={transfer} context={context} onClose={close} /> : null}
+      {cancelOpen ? <YardTransferCancelModal transfer={transfer} context={context} onClose={close} /> : null}
     </div>
   );
 }

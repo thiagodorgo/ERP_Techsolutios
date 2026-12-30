@@ -201,6 +201,7 @@ test("T-19 o Admin da Plataforma abre e fecha a Frota de uma pessoa", {
     assert.equal(listed.name, "Pessoa com perfil legado");
     assert.deepEqual(listed.roles, ["legacy_unit_manager"]);
     assert.deepEqual(listed.grantedScreens, []);
+    assert.deepEqual(listed.revocableScreens, [insurance]);
     assert.ok(listed.deniedScreens.includes(maintenance));
     assert.ok(listed.inaccessibleScreens.includes(insurance));
     assert.ok(get.json.data.every((p: { userId: string }) => ![inactive.userId, neighbor.userId].includes(p.userId)));
@@ -297,6 +298,21 @@ test("T-19 o Admin da Plataforma abre e fecha a Frota de uma pessoa", {
     );
     assert.deepEqual(activeAllows.map((row) => row.permission_id).sort(), [...selectedIds].sort());
     assert.deepEqual(afterMulti.grants.find((row) => row.id === oldRows[0].id), oldRows[0]);
+
+    const withDenial = await call("GET", fleetPath(tenantA), operator);
+    assert.equal(withDenial.status, 200, withDenial.text);
+    const withDenialPerson = withDenial.json.data.find((p: { userId: string }) => p.userId === target.userId);
+    assert.deepEqual(withDenialPerson.grantedScreens, [fuel]);
+    assert.deepEqual([...withDenialPerson.revocableScreens].sort(), [fuel, insurance, maintenance].sort());
+    assert.ok(withDenialPerson.deniedScreens.includes(maintenance));
+
+    const removedDenied = await call("DELETE", url(target.userId), operator, { screens: [maintenance], reason: "Revogar liberação que não abre" });
+    assert.equal(removedDenied.status, 204, removedDenied.text);
+    const afterDenial = await call("GET", fleetPath(tenantA), operator);
+    assert.equal(afterDenial.status, 200, afterDenial.text);
+    const afterDenialPerson = afterDenial.json.data.find((p: { userId: string }) => p.userId === target.userId);
+    assert.deepEqual([...afterDenialPerson.revocableScreens].sort(), [fuel, insurance].sort());
+    assert.ok(afterDenialPerson.deniedScreens.includes(maintenance));
   } finally {
     await closeServer(server);
   }

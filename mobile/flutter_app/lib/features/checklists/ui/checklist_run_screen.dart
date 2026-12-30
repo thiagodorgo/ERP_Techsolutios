@@ -1,8 +1,4 @@
-import '../../../shared/theme/ps_cores.dart';
-import '../../../shared/theme/ps_letra.dart';
-import '../../../shared/theme/ps_medidas.dart';
-
-import 'dart:typed_data';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,8 +6,13 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/evidence/evidence_picker.dart';
 import '../../../core/network/api_error.dart';
+import '../../../shared/theme/ps_cores.dart';
+import '../../../shared/theme/ps_letra.dart';
+import '../../../shared/theme/ps_medidas.dart';
+import '../../../shared/ui/campo_kit.dart';
 import '../../../shared/ui/erp_scaffold.dart';
 import '../../../shared/ui/mobile_kit.dart';
+import '../../campo/ui/checklist_coleta_tela.dart';
 import '../../campo/ui/evidencia_assinatura_telas.dart';
 import '../../work_orders/data/work_order_repository.dart';
 import '../../work_orders/domain/work_order_models.dart';
@@ -56,6 +57,17 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
 
   ChecklistRepository? _lastRepo;
   Future<_RunData>? _runFuture;
+  int _loadVersion = 0;
+
+  @override
+  void didUpdateWidget(covariant ChecklistRunScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.checklistId != widget.checklistId ||
+        oldWidget.workOrderId != widget.workOrderId ||
+        oldWidget.kind != widget.kind) {
+      _lastRepo = null;
+    }
+  }
 
   @override
   void dispose() {
@@ -69,26 +81,40 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
     if (_lastRepo != repo) {
       _lastRepo = repo;
       _answers = {};
+      _parte = 0;
+      _completing = false;
       _viuAvarias = false;
       _mapaDaColeta.clear();
-      _runFuture = _doLoad(repo);
+      final antigos = _controllers.values.toList();
+      _controllers.clear();
+      if (antigos.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          for (final controlador in antigos) {
+            controlador.dispose();
+          }
+        });
+      }
+      _runFuture = _doLoad(repo, ++_loadVersion);
     }
     return _runFuture!;
   }
 
-  Future<_RunData> _doLoad(ChecklistRepository repo) async {
+  Future<_RunData> _doLoad(ChecklistRepository repo, int version) async {
+    final checklistId = widget.checklistId;
+    final workOrderId = widget.workOrderId;
+    final kind = widget.kind;
     await repo.load();
-    final schema = await repo.getSchema(widget.checklistId);
+    final schema = await repo.getSchema(checklistId);
     if (schema == null) {
-      throw Exception('Schema não encontrado: ${widget.checklistId}');
+      throw Exception('Schema não encontrado: $checklistId');
     }
     // D-CHK-DISPATCH-CREATE — o guincheiro BAIXA a run pré-criada pelo despacho;
     // não a cria. Lista vazia = aguardando despacho.
     final resolution = await repo.resolveRunForWorkOrder(
-      checklistId: widget.checklistId,
-      workOrderId: widget.workOrderId,
+      checklistId: checklistId,
+      workOrderId: workOrderId,
       schemaVersion: schema.version,
-      kind: widget.kind,
+      kind: kind,
     );
     // B-SAN3-14 (R-R2-02(i)) — sem sinal, a entrega não confirmada não abre.
     if (resolution.isAwaitingDispatch || resolution.isDeliveryUnverified) {
@@ -99,7 +125,21 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
       );
     }
     final run = resolution.run!;
-    if (run.answers.isNotEmpty) {
+    // B-LEG-M02-10c — estados da correção na vistoria de pátio (Q6=A): o
+    // motivo/versão anterior quando a gestão reabriu, o aviso honesto de
+    // conflito e a marca de trabalho guardado no aparelho.
+    YardCorrectionInfo? correction;
+    String? blockedNotice;
+    var awaitingSend = false;
+    if (kind == MobileChecklistRunKind.yardEntry) {
+      correction = await repo.yardCorrectionInfo(run.localId);
+      blockedNotice = await repo.yardRunBlockedNotice(run.localId);
+      awaitingSend = (await repo.localRunIdsWithPendingActions(
+        workOrderId,
+      )).contains(run.localId);
+    }
+    final order = vistoriaUsaPartes(kind) ? await _atendida(workOrderId) : null;
+    if (mounted && version == _loadVersion) {
       _answers = Map.from(run.answers);
       for (final e in run.answers.entries) {
         final ctrl = TextEditingController();
@@ -113,19 +153,6 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
         _controllers[e.key] = ctrl;
       }
     }
-    // B-LEG-M02-10c — estados da correção na vistoria de pátio (Q6=A): o
-    // motivo/versão anterior quando a gestão reabriu, o aviso honesto de
-    // conflito e a marca de trabalho guardado no aparelho.
-    YardCorrectionInfo? correction;
-    String? blockedNotice;
-    var awaitingSend = false;
-    if (widget.kind == MobileChecklistRunKind.yardEntry) {
-      correction = await repo.yardCorrectionInfo(run.localId);
-      blockedNotice = await repo.yardRunBlockedNotice(run.localId);
-      awaitingSend = (await repo.localRunIdsWithPendingActions(
-        widget.workOrderId,
-      )).contains(run.localId);
-    }
     return _RunData(
       schema: schema,
       runId: run.localId,
@@ -133,16 +160,19 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
       correction: correction,
       blockedNotice: blockedNotice,
       awaitingSend: awaitingSend,
-      workOrder: _atendida(),
+      workOrder: order,
     );
   }
 
-  /// A OS já carregada no aparelho, só para mostrar o veículo. Sem ela o cartão
-  /// simplesmente não aparece.
-  WorkOrder? _atendida() {
-    if (!mounted) return null;
+  /// Abrir a vistoria por um atalho também usa a OS guardada no aparelho.
+  Future<WorkOrder?> _atendida(String id) async {
+    if (!mounted || id.isEmpty || widget.workOrderId != id) return null;
     try {
-      return ref.read(workOrderRepositoryProvider).findById(widget.workOrderId);
+      final repo = ref.read(workOrderRepositoryProvider);
+      final cache = repo.findById(id);
+      if (cache != null) return cache;
+      await repo.refreshLocalState();
+      return mounted && widget.workOrderId == id ? repo.findById(id) : null;
     } catch (_) {
       return null;
     }
@@ -156,10 +186,11 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
   /// B-LEG-M02-10c — resolver o conflito e reenviar sem perda: o trabalho que
   /// ficou preso na vistoria anterior volta para a fila endereçado à sucessora.
   Future<void> _reattachCorrectionWork(ChecklistRepository repo) async {
+    final version = _loadVersion;
     final reenviados = await repo.reattachConflictedWorkToCorrection(
       widget.workOrderId,
     );
-    if (!mounted) return;
+    if (!mounted || version != _loadVersion) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -180,11 +211,18 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
     ChecklistRepository repo,
     String runId,
     MobileChecklistAnswer answer,
+    int version,
   ) {
-    setState(() {
-      _answers = Map.from(_answers)..[answer.fieldId] = answer;
-    });
+    _showAnswer(answer, version);
     repo.saveAnswer(runId: runId, answer: answer);
+  }
+
+  void _showAnswer(MobileChecklistAnswer answer, int version) {
+    if (mounted && version == _loadVersion) {
+      setState(() {
+        _answers = Map.from(_answers)..[answer.fieldId] = answer;
+      });
+    }
   }
 
   bool _canComplete(MobileChecklistSchema schema) =>
@@ -207,15 +245,17 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
     String runId,
     MobileChecklistSchema schema,
   ) async {
+    final version = _loadVersion;
+    final answers = _answers.values.toList();
     setState(() => _completing = true);
     try {
-      for (final answer in _answers.values) {
+      for (final answer in answers) {
         await repo.saveAnswer(runId: runId, answer: answer);
       }
       await repo.completeRun(runId: runId, schema: schema);
-      if (mounted) _leaveAfterCompletion();
+      if (mounted && version == _loadVersion) _leaveAfterCompletion();
     } catch (e) {
-      if (mounted) {
+      if (mounted && version == _loadVersion) {
         setState(() => _completing = false);
         ScaffoldMessenger.of(
           context,
@@ -231,7 +271,17 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
     EvidenceCaptureSource source,
   ) async {
     final picker = ref.read(evidencePickerProvider);
-    final result = await picker.pickImage(source);
+    final EvidencePickerResult? result;
+    try {
+      result = await picker.pickImage(source);
+    } on EvidenceTooLargeException {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text(kEvidenceTooLargeMessage)));
+      }
+      return null;
+    }
     if (result == null) return null;
     // Passa os BYTES: o binário é gravado no blob store e sobe por multipart
     // (POST /mobile/checklist-runs/:runId/attachments) quando houver conexão.
@@ -246,21 +296,6 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
       bytes: result.bytes,
     );
   }
-
-  Future<MobileChecklistAttachmentMetadata> _attachSignature(
-    ChecklistRepository repo,
-    String runId,
-    String fieldId,
-    Uint8List bytes,
-  ) => repo.addAttachment(
-    runId: runId,
-    fieldId: fieldId,
-    fileName: 'assinatura.png',
-    mimeType: 'image/png',
-    sizeBytes: bytes.length,
-    captureSource: 'signature_pad',
-    bytes: bytes,
-  );
 
   TextEditingController _ctrl(String fieldId) =>
       _controllers.putIfAbsent(fieldId, () => TextEditingController());
@@ -281,6 +316,17 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
     return FutureBuilder<_RunData>(
       future: _ensureFuture(repo),
       builder: (context, snapshot) {
+        if (snapshot.hasError &&
+            widget.kind == MobileChecklistRunKind.collection) {
+          return ChecklistColetaTela(
+            titulo: 'Checklist de coleta',
+            situacao: snapshot.error is ApiUnauthorizedError
+                ? CampoSituacao.semAcesso
+                : CampoSituacao.erro,
+            onVoltar: () => Navigator.of(context).maybePop(),
+            onTentarDeNovo: () => setState(() => _lastRepo = null),
+          );
+        }
         if (snapshot.hasError) {
           // A-09: sem termo técnico nem UUID visível — mensagem segura em
           // PT-BR por tipo de erro (acesso negado tem a frase do campo).
@@ -301,6 +347,14 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
                 Expanded(child: Center(child: Text(mensagem))),
               ],
             ),
+          );
+        }
+        if (!snapshot.hasData &&
+            widget.kind == MobileChecklistRunKind.collection) {
+          return ChecklistColetaTela(
+            titulo: 'Checklist de coleta',
+            situacao: CampoSituacao.carregando,
+            onVoltar: () => Navigator.of(context).maybePop(),
           );
         }
         if (!snapshot.hasData) {
@@ -372,6 +426,7 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
           ),
         );
 
+        final version = _loadVersion;
         Widget cartaoDoCampo(MobileChecklistField field) => _FieldCard(
           field: field,
           answer: _answers[field.id],
@@ -383,11 +438,11 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
           listarAvarias:
               guincho && widget.kind != MobileChecklistRunKind.delivery,
           vehicleType: vehicleType,
-          onAnswer: (answer) => _onAnswer(repo, runId, answer),
+          onAnswer: (answer) => _onAnswer(repo, runId, answer, version),
           pickAndAttach: (fieldId, source) =>
               _doPickAndAttach(repo, runId, fieldId, source),
-          attachSignature: (fieldId, bytes) =>
-              _attachSignature(repo, runId, fieldId, bytes),
+          signatureRepository: repo,
+          onSignatureConfirmed: (answer) => _showAnswer(answer, version),
         );
 
         final faltando = [
@@ -422,6 +477,8 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
             (!emPartes ||
                 parte == 0 ||
                 grupos[parte].parte == ParteVistoria.avarias);
+        final coleta =
+            guincho && widget.kind == MobileChecklistRunKind.collection;
         final itens = <Widget>[
           if (emPartes)
             VistoriaParteIndicador(
@@ -452,170 +509,215 @@ class _ChecklistRunScreenState extends ConsumerState<ChecklistRunScreen> {
               cor: veiculo.attendedVehicleColor,
             ),
           for (final field in visiveis) cartaoDoCampo(field),
-          if (!emPartes) ...[
+          if (!emPartes && !coleta) ...[
             Padding(padding: const EdgeInsets.only(top: 8), child: concluir),
             if (falta != null) Text(falta),
           ],
         ];
 
-        final tela = ErpScaffold(
-          showAppBar: false,
-          body: Column(
-            children: [
-              MobileScreenHeader(
-                title: titulo,
-                subtitle: guincho
-                    ? (identificacao.isEmpty ? null : identificacao)
-                    : obrigatorios,
-                onBack: () => Navigator.of(context).maybePop(),
-                // Na coleta e na entrega a fase já está no título.
-                trailing: guincho
+        final rodapePorParte = VistoriaRodape(
+          falta: falta,
+          botao: ultima
+              ? concluir
+              : FilledButton.icon(
+                  key: const Key('vistoria-avancar'),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size.fromHeight(
+                      PsMedidas.botaoPrincipal,
+                    ),
+                  ),
+                  onPressed: () => _irPara(parte + 1),
+                  icon: Icon(grupos[parte + 1].parte.icone),
+                  label: Text(grupos[parte + 1].parte.acao),
+                ),
+        );
+        final tela = coleta
+            ? ChecklistColetaTela(
+                key: ValueKey('vistoria-parte-$parte'),
+                titulo: titulo,
+                identificacao: identificacao.isEmpty ? null : identificacao,
+                etapaOs:
+                    2 + passoDoGuinchoNaVistoria(veiculo!.status, widget.kind),
+                onVoltar: () {
+                  if (parte > 0) {
+                    _irPara(parte - 1);
+                  } else {
+                    Navigator.of(context).maybePop();
+                  }
+                },
+                progresso: obrigatorios == null
                     ? null
-                    : MobilePill(label: widget.kind.label, tone: PillTone.info),
-              ),
-              if (guincho)
-                Container(
-                  color: context.psCores.superficie,
-                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-                  child: MobileShortSteps(
-                    labels: passosDoGuincho,
-                    current: passoDoGuinchoNaVistoria(
-                      veiculo!.status,
-                      widget.kind,
-                    ),
-                  ),
-                ),
-              if (totalRequired > 0)
-                LinearProgressIndicator(
-                  value: answeredRequired / totalRequired,
-                  semanticsLabel: 'Progresso dos campos obrigatórios',
-                ),
-              if (guincho && obrigatorios != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      obrigatorios,
-                      style: TextStyle(
-                        fontSize: PsLetra.rotulo,
-                        color: context.psCores.textoMudo,
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          LinearProgressIndicator(
+                            value: answeredRequired / totalRequired,
+                            semanticsLabel: 'Progresso dos campos obrigatórios',
+                          ),
+                          const SizedBox(height: 8),
+                          Text(obrigatorios),
+                        ],
                       ),
+                campos: [
+                  if (data.offline)
+                    const CampoFaixa(
+                      tom: CampoTom.atencao,
+                      icone: Icons.cloud_off_outlined,
+                      destaque: 'Sem conexão',
+                      texto: 'As respostas ficam guardadas no aparelho.',
                     ),
-                  ),
-                ),
-              // B-LEG-M02-10c — estados da correção e do offline (pátio):
-              // motivo/versões em PT-BR, aviso honesto de conflito e a marca
-              // de trabalho guardado no aparelho. Sem termo técnico nem UUID.
-              // Só na vistoria de pátio: o layout das fases de OS não muda.
-              if (widget.kind == MobileChecklistRunKind.yardEntry &&
-                  (data.correction != null ||
-                      data.blockedNotice != null ||
-                      data.awaitingSend ||
-                      data.offline))
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (data.correction != null)
-                        _CorrectionBanner(
-                          info: data.correction!,
-                          onReattach: () => _reattachCorrectionWork(repo),
-                        ),
-                      if (data.blockedNotice != null)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: Theme.of(
-                                context,
-                              ).colorScheme.errorContainer,
-                              borderRadius: BorderRadius.circular(12),
+                  ...itens,
+                ],
+                rodape: rodapePorParte,
+              )
+            : ErpScaffold(
+                showAppBar: false,
+                body: Column(
+                  children: [
+                    MobileScreenHeader(
+                      title: titulo,
+                      subtitle: guincho
+                          ? (identificacao.isEmpty ? null : identificacao)
+                          : obrigatorios,
+                      onBack: () => Navigator.of(context).maybePop(),
+                      // Na coleta e na entrega a fase já está no título.
+                      trailing: guincho
+                          ? null
+                          : MobilePill(
+                              label: widget.kind.label,
+                              tone: PillTone.info,
                             ),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Icon(
-                                  Icons.error_outline,
-                                  size: 20,
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onErrorContainer,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    data.blockedNotice!,
-                                    style: TextStyle(
-                                      color: Theme.of(
-                                        context,
-                                      ).colorScheme.onErrorContainer,
-                                    ),
+                    ),
+                    if (guincho)
+                      Container(
+                        color: context.psCores.superficie,
+                        padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                        child: MobileShortSteps(
+                          labels: passosDoGuincho,
+                          current: passoDoGuinchoNaVistoria(
+                            veiculo!.status,
+                            widget.kind,
+                          ),
+                        ),
+                      ),
+                    if (totalRequired > 0)
+                      LinearProgressIndicator(
+                        value: answeredRequired / totalRequired,
+                        semanticsLabel: 'Progresso dos campos obrigatórios',
+                      ),
+                    if (guincho && obrigatorios != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            obrigatorios,
+                            style: TextStyle(
+                              fontSize: PsLetra.rotulo,
+                              color: context.psCores.textoMudo,
+                            ),
+                          ),
+                        ),
+                      ),
+                    // B-LEG-M02-10c — estados da correção e do offline (pátio):
+                    // motivo/versões em PT-BR, aviso honesto de conflito e a marca
+                    // de trabalho guardado no aparelho. Sem termo técnico nem UUID.
+                    // Só na vistoria de pátio: o layout das fases de OS não muda.
+                    if (widget.kind == MobileChecklistRunKind.yardEntry &&
+                        (data.correction != null ||
+                            data.blockedNotice != null ||
+                            data.awaitingSend ||
+                            data.offline))
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (data.correction != null)
+                              _CorrectionBanner(
+                                info: data.correction!,
+                                onReattach: () => _reattachCorrectionWork(repo),
+                              ),
+                            if (data.blockedNotice != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: Container(
+                                  padding: const EdgeInsets.all(12),
+                                  decoration: BoxDecoration(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.errorContainer,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Icon(
+                                        Icons.error_outline,
+                                        size: 20,
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.onErrorContainer,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          data.blockedNotice!,
+                                          style: TextStyle(
+                                            color: Theme.of(
+                                              context,
+                                            ).colorScheme.onErrorContainer,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      if (data.awaitingSend || data.offline)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: Row(
-                            children: [
-                              Icon(
-                                Icons.cloud_off,
-                                size: 16,
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.onSurfaceVariant,
                               ),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  data.offline
-                                      ? 'Sem conexão agora. O trabalho fica salvo no aparelho e é enviado quando a conexão voltar.'
-                                      : 'Trabalho salvo no aparelho — aguardando envio.',
-                                  style: Theme.of(context).textTheme.bodySmall,
+                            if (data.awaitingSend || data.offline)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.cloud_off,
+                                      size: 16,
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.onSurfaceVariant,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        data.offline
+                                            ? 'Sem conexão agora. O trabalho fica salvo no aparelho e é enviado quando a conexão voltar.'
+                                            : 'Trabalho salvo no aparelho — aguardando envio.',
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.bodySmall,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                            ],
-                          ),
+                          ],
                         ),
-                    ],
-                  ),
+                      ),
+                    Expanded(
+                      child: ListView.separated(
+                        // Cada parte começa do topo, com os seus próprios cartões.
+                        key: ValueKey('vistoria-parte-$parte'),
+                        padding: const EdgeInsets.all(16),
+                        itemCount: itens.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 8),
+                        itemBuilder: (_, i) => itens[i],
+                      ),
+                    ),
+                    if (emPartes) rodapePorParte,
+                  ],
                 ),
-              Expanded(
-                child: ListView.separated(
-                  // Cada parte começa do topo, com os seus próprios cartões.
-                  key: ValueKey('vistoria-parte-$parte'),
-                  padding: const EdgeInsets.all(16),
-                  itemCount: itens.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (_, i) => itens[i],
-                ),
-              ),
-              if (emPartes)
-                VistoriaRodape(
-                  falta: falta,
-                  botao: ultima
-                      ? concluir
-                      : FilledButton.icon(
-                          key: const Key('vistoria-avancar'),
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size.fromHeight(
-                              PsMedidas.botaoPrincipal,
-                            ),
-                          ),
-                          onPressed: () => _irPara(parte + 1),
-                          icon: Icon(grupos[parte + 1].parte.icone),
-                          label: Text(grupos[parte + 1].parte.acao),
-                        ),
-                ),
-            ],
-          ),
-        );
+              );
 
         // "Voltar" (do aparelho ou do topo) volta uma parte antes de sair.
         return PopScope(
@@ -747,7 +849,8 @@ class _FieldCard extends StatelessWidget {
     required this.listarAvarias,
     required this.onAnswer,
     required this.pickAndAttach,
-    required this.attachSignature,
+    required this.signatureRepository,
+    required this.onSignatureConfirmed,
     this.answer,
     this.vehicleType,
   });
@@ -766,11 +869,8 @@ class _FieldCard extends StatelessWidget {
     EvidenceCaptureSource source,
   )
   pickAndAttach;
-  final Future<MobileChecklistAttachmentMetadata> Function(
-    String fieldId,
-    Uint8List bytes,
-  )
-  attachSignature;
+  final ChecklistRepository signatureRepository;
+  final ValueChanged<MobileChecklistAnswer> onSignatureConfirmed;
 
   @override
   Widget build(BuildContext context) {
@@ -933,7 +1033,9 @@ class _FieldCard extends StatelessWidget {
         field: field,
         answer: answer,
         onAnswer: onAnswer,
-        attachSignature: attachSignature,
+        repository: signatureRepository,
+        runId: runId,
+        onConfirmed: onSignatureConfirmed,
         deliveryMode: kind == MobileChecklistRunKind.delivery,
       ),
       _ => Container(
@@ -1377,11 +1479,13 @@ class _BeforeAfterFieldState extends State<_BeforeAfterField> {
 // signature — assinatura persistida (traços salvos no answer.textValue)
 // ---------------------------------------------------------------------------
 
-class _SignatureField extends StatelessWidget {
+class _SignatureField extends ConsumerStatefulWidget {
   const _SignatureField({
     required this.field,
     required this.onAnswer,
-    required this.attachSignature,
+    required this.repository,
+    required this.runId,
+    required this.onConfirmed,
     this.answer,
     this.deliveryMode = false,
   });
@@ -1389,25 +1493,35 @@ class _SignatureField extends StatelessWidget {
   final MobileChecklistField field;
   final MobileChecklistAnswer? answer;
   final void Function(MobileChecklistAnswer) onAnswer;
-  final Future<MobileChecklistAttachmentMetadata> Function(
-    String fieldId,
-    Uint8List bytes,
-  )
-  attachSignature;
+  final ChecklistRepository repository;
+  final String runId;
+  final ValueChanged<MobileChecklistAnswer> onConfirmed;
   final bool deliveryMode;
 
+  @override
+  ConsumerState<_SignatureField> createState() => _SignatureFieldState();
+}
+
+class _SignatureFieldState extends ConsumerState<_SignatureField> {
+  bool _opening = false;
+
   String get _title =>
-      deliveryMode ? 'Assinatura de quem recebeu' : field.label;
+      widget.deliveryMode ? 'Assinatura de quem recebeu' : widget.field.label;
 
   String get _role =>
-      field.metadata?['signatureRole'] ??
-      (deliveryMode ? 'responsible' : 'inspector');
+      widget.field.metadata?['signatureRole'] ??
+      (widget.deliveryMode ? 'responsible' : 'inspector');
 
   MobileChecklistSignatureAnswer? get _signature =>
-      MobileChecklistSignatureAnswer.tryDecode(answer?.textValue);
+      MobileChecklistSignatureAnswer.tryDecode(widget.answer?.textValue);
 
-  Future<String?> _askName(BuildContext context) async {
-    var name = _signature?.name ?? '';
+  Future<String?> _askName(
+    BuildContext context, {
+    required String initialName,
+    Future<void> Function(String)? onChanged,
+  }) async {
+    var name = initialName;
+    Future<void>? pending;
     return showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -1416,7 +1530,18 @@ class _SignatureField extends StatelessWidget {
           key: const Key('signature-name'),
           initialValue: name,
           autofocus: true,
-          onChanged: (value) => name = value,
+          onChanged: (value) {
+            name = value;
+            final save = onChanged;
+            if (save != null) {
+              final write = pending = save(value);
+              unawaited(
+                write.catchError((Object _) {
+                  if (dialogContext.mounted) _draftError(dialogContext);
+                }),
+              );
+            }
+          },
           decoration: const InputDecoration(
             labelText: 'Nome completo',
             border: OutlineInputBorder(),
@@ -1429,10 +1554,17 @@ class _SignatureField extends StatelessWidget {
           ),
           FilledButton(
             key: const Key('signature-name-confirm'),
-            onPressed: () {
+            onPressed: () async {
               final normalizedName = name.trim();
-              if (normalizedName.isNotEmpty) {
-                Navigator.of(dialogContext).pop(normalizedName);
+              if (normalizedName.isEmpty) return;
+              try {
+                await pending;
+                if (dialogContext.mounted &&
+                    ModalRoute.of(dialogContext)?.isCurrent == true) {
+                  Navigator.of(dialogContext).pop(name);
+                }
+              } catch (_) {
+                if (dialogContext.mounted) _draftError(dialogContext);
               }
             },
             child: const Text('Continuar'),
@@ -1442,46 +1574,82 @@ class _SignatureField extends StatelessWidget {
     );
   }
 
-  Future<void> _capture(BuildContext context) async {
-    final name = await _askName(context);
-    if (name == null || !context.mounted) return;
-    final encoded = await Navigator.of(context).push<String>(
-      MaterialPageRoute(
-        fullscreenDialog: true,
-        builder: (captureContext) => AssinaturaPaisagemTela(
-          titulo: _title,
-          onConfirmar: (strokes) => Navigator.of(captureContext).pop(strokes),
-        ),
-      ),
-    );
-    if (encoded == null) return;
-    final bytes = await SignatureImage.renderPng(encoded);
-    if (bytes.isEmpty) return;
-    final attachment = await attachSignature(field.id, bytes);
-    onAnswer(
-      MobileChecklistAnswer(
-        fieldId: field.id,
-        textValue: MobileChecklistSignatureAnswer(
-          status: 'signed',
-          role: _role,
-          name: name,
-          attachmentId: attachment.localId,
-        ).encode(),
-        answeredAt: DateTime.now(),
-      ),
+  void _draftError(BuildContext context) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Não foi possível guardar o rascunho.')),
     );
   }
 
+  Future<void> _capture(BuildContext context) async {
+    if (_opening) return;
+    _opening = true;
+    final repository = widget.repository;
+    final runId = widget.runId;
+    final fieldId = widget.field.id;
+    final onConfirmed = widget.onConfirmed;
+    final role = _role;
+    final title = _title;
+    final draft = repository.signatureDraft(runId, fieldId);
+    bool isCurrent() =>
+        mounted &&
+        widget.runId == runId &&
+        widget.field.id == fieldId &&
+        identical(repository, ref.read(checklistRepositoryProvider));
+    try {
+      final values = await draft?.load() ?? const <String, String>{};
+      if (!context.mounted || !isCurrent()) return;
+      final originalStrokes = values['strokes'] ?? '';
+      final name = await _askName(
+        context,
+        initialName: values['name'] ?? _signature?.name ?? '',
+        onChanged: draft == null
+            ? null
+            : (name) => draft.save({'name': name, 'strokes': originalStrokes}),
+      );
+      if (name == null || !context.mounted || !isCurrent()) return;
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          fullscreenDialog: true,
+          builder: (captureContext) => AssinaturaPaisagemTela(
+            titulo: title,
+            tracosIniciais: originalStrokes,
+            onTracoTerminado: draft == null
+                ? null
+                : (strokes) => draft.save({'name': name, 'strokes': strokes}),
+            onLimpar: draft?.clear,
+            onConfirmar: (strokes) async {
+              final bytes = await SignatureImage.renderPng(strokes);
+              if (!isCurrent()) throw StateError('A vistoria mudou.');
+              final answer = await repository.confirmSignature(
+                runId: runId,
+                fieldId: fieldId,
+                role: role,
+                name: name.trim(),
+                bytes: bytes,
+              );
+              if (isCurrent()) onConfirmed(answer);
+              if (captureContext.mounted) Navigator.of(captureContext).pop();
+            },
+          ),
+        ),
+      );
+    } catch (_) {
+      if (context.mounted) _draftError(context);
+    } finally {
+      _opening = false;
+    }
+  }
+
   Future<void> _refuse(BuildContext context) async {
-    final name = await _askName(context);
-    if (name == null) return;
-    onAnswer(
+    final name = await _askName(context, initialName: _signature?.name ?? '');
+    if (name == null || !mounted) return;
+    widget.onAnswer(
       MobileChecklistAnswer(
-        fieldId: field.id,
+        fieldId: widget.field.id,
         textValue: MobileChecklistSignatureAnswer(
           status: 'refused',
           role: _role,
-          name: name,
+          name: name.trim(),
         ).encode(),
         answeredAt: DateTime.now(),
       ),
@@ -1496,7 +1664,7 @@ class _SignatureField extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (deliveryMode) ...[
+        if (widget.deliveryMode) ...[
           Text(
             'Assinatura de quem recebeu',
             style: Theme.of(
@@ -1659,7 +1827,7 @@ class AwaitingDispatchView extends StatelessWidget {
           ),
           Expanded(
             child: Center(
-              child: Padding(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.all(24),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -1673,7 +1841,7 @@ class AwaitingDispatchView extends StatelessWidget {
                     Text(
                       deliveryUnverified
                           ? 'Entrega não verificada'
-                          : 'Aguardando despacho do checklist',
+                          : 'Aguardando liberação da vistoria',
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
@@ -1681,10 +1849,9 @@ class AwaitingDispatchView extends StatelessWidget {
                     Text(
                       deliveryUnverified
                           ? 'Entrega não verificada — conecte-se para atualizar.'
-                          : 'A vistoria ainda não foi liberada para esta ordem '
-                                'de serviço. Assim que a central despachar o '
-                                'checklist, ele aparece aqui para você '
-                                'responder.\n\n'
+                          : 'A vistoria ainda não foi liberada para esta OS. '
+                                'Assim que a central liberar, ela aparece aqui '
+                                'para você responder.\n\n'
                                 'Se você já deveria ter recebido, pode ser uma '
                                 'falha ao preparar a vistoria — tente atualizar '
                                 'em instantes.',

@@ -1,4 +1,4 @@
-import { CircleDollarSign, FileClock, FileWarning, PencilLine, PlugZap, Plus, Warehouse } from "lucide-react";
+import { CircleDollarSign, FileClock, PencilLine, PlugZap, Plus, Warehouse } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { DenseColumn } from "../../../components/dense-list";
@@ -16,11 +16,13 @@ import {
   assignProviderToYards,
   cancelProviderChange,
   confirmProviderChange,
+  confirmProviderWebhookKey,
   createProviderConnection,
   endProviderAssignments,
+  generateProviderWebhookKey,
   listProviderAssignments,
   listProviderChangeRequests,
-  listProviderConnections,
+  readProviderConnectionCatalog,
   proposeProviderChange,
   retireProviderConnection,
   saveProviderCredential,
@@ -54,18 +56,18 @@ import {
 
 type Data = {
   readonly connections: readonly ProviderConnection[];
+  readonly manageYardIds: readonly string[] | null;
   readonly assignments: readonly ProviderAssignment[];
   readonly requests: readonly ProviderChangeRequest[];
 };
 type Load = { readonly status: "loading" | "forbidden" | "error" } | { readonly status: "ready"; readonly data: Data; readonly key: string };
-type Filter = "active" | "draft" | "pending" | "yards" | "nodefault" | null;
+type Filter = "active" | "draft" | "pending" | "yards" | null;
 
 const FILTER_LABELS: Readonly<Record<Exclude<Filter, null>, string>> = {
   active: "Conexões ativas",
   draft: "Rascunhos",
   pending: "Pedidos aguardando confirmação",
   yards: "Pátios com provedor próprio",
-  nodefault: "Tipo sem padrão do grupo",
 };
 const KINDS: readonly ProviderKind[] = ["payment", "invoice"];
 const tile = (color: string) => ({ iconColor: color, iconBg: `color-mix(in srgb, ${color} 12%, var(--surface-panel))` });
@@ -75,8 +77,7 @@ export function IntegrationsPage() {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can } = usePermissions();
-  const canManage = can("provider_connections:manage");
-  const canRead = canManage || can("provider_connections:read");
+  const canRead = can("provider_connections:manage") || can("provider_connections:read");
   const canReadYards = can("yard:read");
   const context = useMemo<ProviderApiContext>(
     () => ({ tenantId: activeContext?.tenantId ?? "", token: session?.accessToken ?? "" }),
@@ -95,14 +96,21 @@ export function IntegrationsPage() {
   const [yardsProblem, setYardsProblem] = useState<string | null>(null);
   const round = useRef(0);
   const lastRead = useRef<string | null>(null);
-  const key = `${context.tenantId}|${environment}`;
+  const key = `${context.tenantId}|${environment}|${context.token}`;
+  const webhookScope = `${context.tenantId}|${environment}|${session?.user.id ?? ""}`;
+  const manageYardIds = load.status === "ready" && load.key === key ? load.data.manageYardIds : undefined;
+  const canManage = manageYardIds === null;
+  const allowWebhookModal = canRead && load.status !== "forbidden" &&
+    (load.status !== "ready" || load.key !== key || canManage);
+  const canAssign = canManage || (manageYardIds?.length ?? 0) > 0;
+  const canManageYard = (yardId: string) => canManage || manageYardIds?.includes(yardId) === true;
 
   const reload = useCallback(async () => {
     const current = ++round.current;
-    const readKey = `${context.tenantId}|${environment}`;
+    const readKey = key;
     try {
-      const [connections, payment, invoice, requests] = await Promise.all([
-        listProviderConnections(context),
+      const [catalog, payment, invoice, requests] = await Promise.all([
+        readProviderConnectionCatalog(context),
         listProviderAssignments(context, { kind: "payment", environment }),
         listProviderAssignments(context, { kind: "invoice", environment }),
         listProviderChangeRequests(context),
@@ -110,7 +118,7 @@ export function IntegrationsPage() {
       if (round.current !== current) return;
       lastRead.current = new Date().toISOString();
       setStaleAt(null);
-      setLoad({ status: "ready", key: readKey, data: { connections, assignments: [...payment, ...invoice], requests } });
+      setLoad({ status: "ready", key: readKey, data: { connections: catalog.items, manageYardIds: catalog.manageYardIds, assignments: [...payment, ...invoice], requests } });
     } catch (error) {
       if (round.current !== current) return;
       if (error instanceof ApiError && error.status === 403) setLoad({ status: "forbidden" });
@@ -120,19 +128,23 @@ export function IntegrationsPage() {
         setStaleAt(lastRead.current ?? new Date().toISOString());
       }
     }
-  }, [context, environment]);
+  }, [context, environment, key]);
 
   useEffect(() => {
     setFilter(null);
     setExpanded(null);
-    setModal(null);
+    setModal((current) => current?.webhookScope === webhookScope ? current : null);
     setNotice(null);
     setRowError(null);
     if (canRead && !isMockMode()) void reload();
-  }, [reload, canRead]);
+  }, [reload, canRead, webhookScope]);
 
   useEffect(() => {
-    if (!canManage || !canReadYards || isMockMode()) {
+    if (!allowWebhookModal) setModal((current) => current?.webhookScope ? null : current);
+  }, [allowWebhookModal]);
+
+  useEffect(() => {
+    if (!canAssign || !canReadYards || isMockMode()) {
       setYards([]);
       setYardsProblem(canReadYards ? null : "Seu acesso não lista os pátios. Peça ao administrador.");
       return;
@@ -146,31 +158,18 @@ export function IntegrationsPage() {
     return () => {
       live = false;
     };
-  }, [canManage, canReadYards, context, activeContext?.role, activeContext?.permissions]);
+  }, [canAssign, canReadYards, context, activeContext?.role, activeContext?.permissions]);
 
   const header = (
     <PageHeader
       kicker="Configurações"
       title="Integrações de pagamento e de nota"
-      subtitle="O pátio usa o provedor próprio; sem ele, o padrão do grupo. Sem nenhum dos dois, a operação é recusada."
-      actions={
-        canRead ? (
-          <>
-            <div role="group" aria-label="Ambiente" className="pat-form-grupo">
-              {(["production", "sandbox"] as const).map((value) => (
-                <Button key={value} type="button" size="sm" variant={environment === value ? "primary" : "secondary"} aria-pressed={environment === value} onClick={() => setEnvironment(value)}>
-                  {ENVIRONMENT_LABELS[value]}
-                </Button>
-              ))}
-            </div>
-            {canManage && load.status === "ready" ? (
-              <Button type="button" size="sm" onClick={() => setModal(newConnection())}>
-                <Plus size={14} aria-hidden="true" /> Nova conexão
-              </Button>
-            ) : null}
-          </>
-        ) : null
-      }
+      subtitle="Gerencie as conexões de pagamento e de nota do grupo e de cada pátio."
+      actions={canRead && canManage && load.status === "ready" ? (
+        <Button type="button" size="sm" onClick={() => setModal(newConnection())}>
+          <Plus size={14} aria-hidden="true" /> Nova conexão
+        </Button>
+      ) : null}
     />
   );
 
@@ -178,6 +177,11 @@ export function IntegrationsPage() {
     <div className="page-stack work-orders-page" data-tela="integracoes">
       {header}
       {body}
+      {modal && canRead && load.status !== "forbidden" &&
+      (modal.webhookScope === undefined || (allowWebhookModal && modal.webhookScope === webhookScope)) ? (
+        <IntegrationModal key={modal.record} spec={modal} context={context} yards={yards.filter(yard => canManageYard(yard.id))}
+          yardsProblem={yardsProblem} onClose={() => setModal(null)} />
+      ) : null}
     </div>
   );
 
@@ -203,8 +207,7 @@ export function IntegrationsPage() {
   const connectionRows = connections.filter(
     (item) =>
       (filter !== "active" || item.status === "active") &&
-      (filter !== "draft" || item.status === "draft") &&
-      (filter !== "nodefault" || noDefault.includes(item.kind)),
+      (filter !== "draft" || item.status === "draft"),
   );
   const requestRows = filter === "pending" ? pending : requests;
 
@@ -265,6 +268,19 @@ export function IntegrationsPage() {
     };
   }
 
+  function webhookKey(item: ProviderConnection): ModalSpec {
+    return {
+      record: `webhook-key:${item.id}`,
+      title: "Gerar chave de avisos",
+      confirm: "Gerar chave",
+      note: `A chave de ${item.label} só será substituída depois que você confirmar a cópia da nova.`,
+      fields: [],
+      webhookScope,
+      generateWebhookKey: (latestContext) => generateProviderWebhookKey(latestContext, item.id),
+      confirmWebhookKey: (latestContext, confirmationId) => confirmProviderWebhookKey(latestContext, item.id, confirmationId),
+    };
+  }
+
   function lifecycle(item: ProviderConnection, operation: "activate_connection" | "set_default"): void {
     const label = operation === "activate_connection" ? "Ativar" : "Tornar padrão";
     if (needsSecondConfirmation(item.kind, item.environment)) {
@@ -291,7 +307,7 @@ export function IntegrationsPage() {
       record: `retire:${item.id}`,
       title: "Aposentar conexão",
       confirm: "Aposentar",
-      note: `${item.label} deixa de ser usada agora e nada assume o lugar dela.${item.isDefault ? " Ela é o padrão do grupo: pátios sem provedor próprio passam a ser recusados." : ""}`,
+      note: `${item.label} deixa de ser usada agora e nada assume o lugar dela.${item.isDefault ? " Ela é o padrão do grupo." : ""}`,
       fields: ["reason"],
       submit: async (values) => {
         await retireProviderConnection(context, item.id, values.reason);
@@ -362,11 +378,11 @@ export function IntegrationsPage() {
 
   // ── Listas ─────────────────────────────────────────────────────────────────────────────────────────────────────
   const connectionColumns: DenseColumn<ProviderConnection>[] = [
-    { key: "label", header: "Conexão", width: "28%", render: (item) => <strong>{item.label}</strong> },
-    { key: "provider", header: "Provedor", width: "18%", render: (item) => providerLabel(item.provider) },
-    { key: "kind", header: "Tipo", width: "16%", render: (item) => KIND_LABELS[item.kind] },
+    { key: "label", header: "Conexão", width: "34%", render: (item) => item.label },
+    { key: "provider", header: "Provedor", width: "17%", render: (item) => providerLabel(item.provider) },
+    { key: "kind", header: "Tipo", width: "15%", render: (item) => KIND_LABELS[item.kind] },
     { key: "status", header: "Situação", width: "22%", render: (item) => <Chip tone={CONNECTION_STATUS[item.status].tone}>{CONNECTION_STATUS[item.status].label}</Chip> },
-    { key: "default", header: "Padrão", width: "16%", render: (item) => (item.isDefault ? <Chip tone="success">Padrão</Chip> : "—") },
+    { key: "default", header: "Padrão", width: "12%", render: (item) => (item.isDefault ? <Chip tone="success">Padrão</Chip> : "—") },
   ];
   const connectionsCard = (
     <div className="pat-table" key="conexoes">
@@ -403,27 +419,34 @@ export function IntegrationsPage() {
                 </div>
               </div>
               {rowError ? <div role="alert"><Alert tone="danger" title="Não foi possível concluir">{rowError}</Alert></div> : null}
-              {canManage && item.status !== "retired" ? (
+              {((canManage && item.status !== "retired") || (canAssign && item.status === "active")) ? (
                 <div className="pat-ab-detail-actions">
-                  <Button type="button" size="sm" variant="secondary" onClick={() => setModal(credential(item))}>
-                    {needsSecondConfirmation(item.kind, item.environment) && item.status === "active" ? "Pedir a troca da chave" : "Gravar chave"}
-                  </Button>
-                  {item.status === "draft" && item.adapterAvailable ? (
-                    <Button type="button" size="sm" onClick={() => lifecycle(item, "activate_connection")}>
-                      {needsSecondConfirmation(item.kind, item.environment) ? "Pedir ativação" : "Ativar"}
+                  {canManage ? <>
+                    <Button type="button" size="sm" variant="secondary" onClick={() => setModal(credential(item))}>
+                      {needsSecondConfirmation(item.kind, item.environment) && item.status === "active" ? "Pedir a troca da chave" : "Gravar chave"}
                     </Button>
-                  ) : null}
-                  {item.status === "active" && !item.isDefault ? (
-                    <Button type="button" size="sm" onClick={() => lifecycle(item, "set_default")}>
-                      {needsSecondConfirmation(item.kind, item.environment) ? "Pedir para tornar padrão" : "Tornar padrão"}
-                    </Button>
-                  ) : null}
-                  {item.status === "active" ? (
+                    {item.status === "draft" && item.adapterAvailable ? (
+                      <Button type="button" size="sm" onClick={() => lifecycle(item, "activate_connection")}>
+                        {needsSecondConfirmation(item.kind, item.environment) ? "Pedir ativação" : "Ativar"}
+                      </Button>
+                    ) : null}
+                    {item.status === "active" && !item.isDefault ? (
+                      <Button type="button" size="sm" onClick={() => lifecycle(item, "set_default")}>
+                        {needsSecondConfirmation(item.kind, item.environment) ? "Pedir para tornar padrão" : "Tornar padrão"}
+                      </Button>
+                    ) : null}
+                    {item.kind === "payment" && item.provider === "stripe" ? (
+                      <Button type="button" size="sm" variant="secondary" onClick={() => setModal(webhookKey(item))}>
+                        Gerar chave de avisos
+                      </Button>
+                    ) : null}
+                    <Button type="button" size="sm" variant="danger" onClick={() => setModal(retire(item))}>Aposentar</Button>
+                  </> : null}
+                  {canAssign && item.status === "active" ? (
                     <Button type="button" size="sm" variant="secondary" onClick={() => setModal(assign(item))}>
                       {needsSecondConfirmation(item.kind, item.environment) ? "Pedir atribuição a pátios" : "Atribuir a pátios"}
                     </Button>
                   ) : null}
-                  <Button type="button" size="sm" variant="danger" onClick={() => setModal(retire(item))}>Aposentar</Button>
                 </div>
               ) : null}
               {canManage && item.status === "draft" && !item.adapterAvailable ? <p className="pat-form-nota">A integração com este provedor ainda não está disponível: não dá para ativar.</p> : null}
@@ -435,11 +458,14 @@ export function IntegrationsPage() {
   );
 
   const requestColumns: DenseColumn<ProviderChangeRequest>[] = [
-    { key: "operation", header: "Pedido de mudança", width: "30%", render: (item) => <strong>{OPERATION_LABELS[item.operation]}</strong> },
+    { key: "operation", header: "Pedido de mudança", width: "30%", render: (item) => item.operation === "set_default" ? "Tornar padrão" : OPERATION_LABELS[item.operation] },
     { key: "connection", header: "Conexão", width: "30%", render: (item) => connectionName(item.connectionId) },
-    { key: "status", header: "Situação", width: "22%", render: (item) => <Chip tone={REQUEST_STATUS[item.status].tone}>{REQUEST_STATUS[item.status].label}</Chip> },
-    { key: "when", header: "Pedido em", width: "18%", render: (item) => dateTime(item.proposedAt) },
+    { key: "status", header: "Situação", width: "22%", render: (item) => <Chip tone={REQUEST_STATUS[item.status].tone}>{item.status === "pending" ? "Aguardando" : REQUEST_STATUS[item.status].label}</Chip> },
+    { key: "when", header: "Pedido em", width: "18%", render: (item) => new Date(item.proposedAt).toLocaleDateString("pt-BR", { dateStyle: "short" }) },
   ];
+  const canCancel = (item: ProviderChangeRequest) => canManage ||
+    ((item.operation === "assign_yards" || item.operation === "end_assignments") &&
+      item.yardIds.length > 0 && item.yardIds.every(canManageYard));
   const requestsCard =
     environment === "production" ? (
       <div className="pat-table" key="pedidos">
@@ -467,16 +493,17 @@ export function IntegrationsPage() {
                     {item.yardIds.length > 0 ? <DetailProp label="Pátios">{item.yardIds.map(yardName).join(", ")}</DetailProp> : null}
                   </div>
                   <div className="pat-ab-detail-col">
+                    <DetailProp label="Pedido em">{dateTime(item.proposedAt)}</DetailProp>
                     <DetailProp label="Vale até">{dateTime(item.expiresAt)}</DetailProp>
                     <DetailProp label="Decidido em">{dateTime(item.decidedAt)}</DetailProp>
                     {item.decisionReason ? <DetailProp label="Motivo da decisão">{item.decisionReason}</DetailProp> : null}
                   </div>
                 </div>
                 {item.status === "pending" && item.confirmationAvailability === "no_confirmer" ? <p className="pat-form-nota">Sem confirmador designado. O gestor do grupo pode confirmar.</p> : null}
-                {canManage && item.status === "pending" ? (
+                {item.status === "pending" && (item.canConfirm === true || canCancel(item)) ? (
                   <div className="pat-ab-detail-actions">
-                    <Button type="button" size="sm" onClick={() => setModal(decide(item, "confirm"))}>Confirmar</Button>
-                    <Button type="button" size="sm" variant="danger" onClick={() => setModal(decide(item, "cancel"))}>Cancelar pedido</Button>
+                    {item.canConfirm === true ? <Button type="button" size="sm" onClick={() => setModal(decide(item, "confirm"))}>Confirmar</Button> : null}
+                    {canCancel(item) ? <Button type="button" size="sm" variant="danger" onClick={() => setModal(decide(item, "cancel"))}>Cancelar pedido</Button> : null}
                   </div>
                 ) : null}
               </div>
@@ -487,7 +514,7 @@ export function IntegrationsPage() {
     ) : null;
 
   const assignmentColumns: DenseColumn<ProviderAssignment>[] = [
-    { key: "yard", header: "Pátio", width: "34%", render: (row) => <strong>{row.yardName}</strong> },
+    { key: "yard", header: "Pátio", width: "34%", render: (row) => row.yardName },
     { key: "kind", header: "Tipo", width: "18%", render: (row) => KIND_LABELS[row.kind] },
     { key: "connection", header: "Conexão", width: "32%", render: (row) => connectionName(row.connectionId) },
     { key: "since", header: "Desde", width: "16%", render: (row) => new Date(row.assignedAt).toLocaleDateString("pt-BR") },
@@ -516,7 +543,7 @@ export function IntegrationsPage() {
                 <div className="pat-ab-detail-col"><DetailProp label="Usa">{connectionName(row.connectionId)}</DetailProp></div>
                 <div className="pat-ab-detail-col"><DetailProp label="Desde">{dateTime(row.assignedAt)}</DetailProp></div>
               </div>
-              {canManage ? (
+              {canManageYard(row.yardId) ? (
                 <div className="pat-ab-detail-actions">
                   <Button type="button" size="sm" variant="secondary" onClick={() => setModal(endAssignment(row))}>
                     {needsSecondConfirmation(row.kind, environment) ? "Pedir o fim da atribuição" : "Encerrar atribuição"}
@@ -542,22 +569,34 @@ export function IntegrationsPage() {
   return page(
     <>
       {staleAt ? <StaleDataBanner lastUpdatedAt={staleAt} onRetry={() => void reload()} /> : null}
-      {noDefault.length > 0 ? (
-        <Alert tone="warning" title={`Sem padrão do grupo para ${noDefault.map((kind) => KIND_LABELS[kind].toLowerCase()).join(" e ")} em ${ENVIRONMENT_LABELS[environment].toLowerCase()}`}>
-          Pátio sem provedor próprio tem a operação recusada; nada cai para outra conta.
-        </Alert>
-      ) : null}
       {notice ? <div role="status"><Alert title="Feito">{notice}</Alert></div> : null}
-      <div className="pat-kpi-row pat-kpi-row--5">
+      <div className="pat-kpi-row pat-kpi-row--4">
         <KpiStatCard icon={CircleDollarSign} {...tile("var(--color-status-success)")} value={String(connections.filter((item) => item.status === "active").length)} label="Conexões ativas" {...card("active")} />
         <KpiStatCard icon={PencilLine} {...tile("var(--color-status-pending)")} value={String(connections.filter((item) => item.status === "draft").length)} label="Rascunhos" {...card("draft")} />
         <KpiStatCard icon={FileClock} {...tile("var(--color-status-warning)")} value={environment === "production" ? String(pending.length) : "—"} label="Aguardando confirmação" {...card("pending")} />
         <KpiStatCard icon={Warehouse} {...tile("var(--color-status-info)")} value={String(ownYards)} label="Pátios com provedor próprio" {...card("yards")} />
-        <KpiStatCard icon={FileWarning} {...tile("var(--color-status-danger)")} value={String(noDefault.length)} label="Tipos sem padrão" {...card("nodefault")} />
+      </div>
+      <div className="pat-os-tabs" role="group" aria-label="Ambiente">
+        {(["production", "sandbox"] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            className={environment === value ? "pat-os-tab pat-os-tab--active" : "pat-os-tab"}
+            aria-pressed={environment === value}
+            onClick={() => setEnvironment(value)}
+          >
+            {ENVIRONMENT_LABELS[value]}
+          </button>
+        ))}
       </div>
       <FilterChip label={filter ? FILTER_LABELS[filter] : null} onClear={() => setFilter(null)} />
       {cards}
-      {modal ? <IntegrationModal key={modal.record} spec={modal} yards={yards} yardsProblem={yardsProblem} onClose={() => setModal(null)} /> : null}
+      {noDefault.length > 0 ? (
+        <Alert tone="warning" title={`Sem padrão do grupo para ${noDefault.map((kind) => KIND_LABELS[kind].toLowerCase()).join(" e ")} em ${ENVIRONMENT_LABELS[environment].toLowerCase()}`}>
+          {noDefault.includes("payment") ? "O pagamento on-line exige uma conexão do pátio ou do grupo. " : null}
+          {noDefault.includes("invoice") ? "Sem conexão de nota do pátio ou do grupo, a emissão usa o emissor nacional." : null}
+        </Alert>
+      ) : null}
     </>,
   );
 }

@@ -44,6 +44,8 @@ const migratedLegacyRolePermissions = (): Map<string, Set<string>> => {
   for (const statement of permissionMigrations.flatMap((source) =>
     source.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n").split(";"),
   )) {
+    // Limpeza de papel LOCAL da organização não muda o papel global, que é o que o catálogo descreve.
+    if (/\bDELETE FROM role_permissions/.test(statement) && /r\.tenant_id IS NOT NULL/.test(statement)) continue;
     const arrayTargets =
       statement.match(/r\.key IN \(([^)]+)\)/)?.[1] ??
       statement.match(/r\.key = ANY\(ARRAY\[([\s\S]*?)\]\)/)?.[1];

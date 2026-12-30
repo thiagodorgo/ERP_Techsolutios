@@ -104,10 +104,13 @@ export class AuthorityRemovalTriageService {
     actor: AuthorityRemovalQueueActor,
     callId: string,
     expectedUpdatedAt?: Date,
+    clientActionId?: string,
   ): Promise<{ readonly receivedAt: Date; readonly workOrderId: string }> {
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return await runRemovalUnit(this.prismaClient, actor.tenantId, (unit) => acceptCall(unit, actor, callId, expectedUpdatedAt));
+        return await runRemovalUnit(this.prismaClient, actor.tenantId, (unit) =>
+          acceptCall(unit, actor, callId, expectedUpdatedAt, clientActionId),
+        );
       } catch (error) {
         // Outro aceite, de outra placa, pegou o mesmo número de OS: tenta com o seguinte.
         if (!isWorkOrderCodeConflict(error) || attempt >= RECEIVE_ATTEMPTS) throw error;
@@ -165,6 +168,7 @@ async function acceptCall(
   actor: AuthorityRemovalQueueActor,
   callId: string,
   expectedUpdatedAt: Date | undefined,
+  clientActionId: string | undefined,
 ) {
   // Mesmo gerador count+busca para todos os aceites da organização; adquirir antes das travas de placa e linhas.
   await unit.lockWorkOrderNumbers();
@@ -176,6 +180,13 @@ async function acceptCall(
   const { reachYardIds, activeYardIds } = await unit.lockCallYards(row);
   const scope = await unit.lockUserReach(actor.userId);
   if (!reaches(scope, reachYardIds)) throw removalNotFound();
+  // A chave identifica o reenvio do mesmo ator para este pedido, inclusive com a versao original.
+  if (row.receivedAt && row.workOrderId !== null) {
+    if (clientActionId !== undefined && row.receiveClientActionId === clientActionId && row.receivedBy === actor.userId) {
+      return { receivedAt: row.receivedAt, workOrderId: row.workOrderId };
+    }
+    throw alreadyReceived();
+  }
   assertOpen(row);
   if (row.plate !== before.plate) throw requestChanged();
   assertVersion(row, expectedUpdatedAt);
@@ -210,7 +221,7 @@ async function acceptCall(
       vehicleQuantity: row.vehicleQuantity ?? undefined,
     });
   }
-  const receivedAt = await unit.markReceived(callId, actor.userId, workOrderId);
+  const receivedAt = await unit.markReceived(callId, actor.userId, workOrderId, clientActionId);
   await unit.audit({
     actorUserId: actor.userId,
     action: "authority_removal.received",

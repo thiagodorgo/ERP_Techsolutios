@@ -20,9 +20,10 @@ async function main(): Promise<void> {
   await assertRuntimeDatabaseRoleIfEnforced({ logger });
   await assertDatabaseSessionTimezoneUtc({ logger });
   const coreSaasRuntime = await createCoreSaasService();
-  const { app, portalApp } = composeRuntimeApps(coreSaasRuntime);
-
-  await startJobWorkerIfEnabled({ logger });
+  const { fiscalDocumentService } = await startJobWorkerIfEnabled({ logger });
+  const { app, portalApp } = composeRuntimeApps(coreSaasRuntime, {
+    resolveFiscalDocumentService: fiscalDocumentService ? async () => fiscalDocumentService : undefined,
+  });
 
   app.listen(env.PORT, () => {
     logger.info(

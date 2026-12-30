@@ -1,6 +1,6 @@
 import { CheckCircle2, RotateCcw } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { StickyActionBar } from "../../../components/erp";
 import { PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
@@ -8,12 +8,15 @@ import { Alert, Button, Skeleton } from "../../../components/ui";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
+import { ApiError, type ApiErrorChecklistAnswer } from "../../../services/api/client";
 import {
   APP_ONLY_NOTICE,
-  COLLECTION_EXCEPTION_PERMISSION,
+  allowsCollectionWeb,
+  clearCollectionStartAction,
   collectionErrorMessage,
   collectionReason,
   isCollectionTemplateType,
+  takeCollectionStartAction,
   type CollectionJustification,
 } from "../checklist-collection";
 import { describeChecklistRunLock } from "../checklist-run-lock";
@@ -36,6 +39,7 @@ import {
   type ChecklistRuntimeValidationError,
 } from "../checklist-runtime.validation";
 import { ChecklistRunSummary } from "../components/ChecklistRunSummary";
+import { ChecklistAnswerConflictDialog } from "../components/ChecklistAnswerConflictDialog";
 import { CollectionJustificationDialog } from "../components/CollectionJustificationDialog";
 import { ChecklistRuntimeRenderer } from "../components/ChecklistRuntimeRenderer";
 import { WebCollectionSeal } from "../components/WebCollectionSeal";
@@ -50,13 +54,21 @@ import type {
 import { buildChecklistContext, isChecklistRefusal } from "./ChecklistRunsPage";
 
 export function ChecklistRuntimePage() {
+  const { checklistId, runId } = useParams();
+  const { session } = useAuth();
+  const { activeContext } = useTenantContext();
+  const key = JSON.stringify([session?.user.id, activeContext?.tenantId, activeContext?.branchId, checklistId, runId]);
+  return <ChecklistRuntimeContent key={key} />;
+}
+
+function ChecklistRuntimeContent() {
   const navigate = useNavigate();
   // `runId` = abrir uma vistoria que já existe; sem ele, inicia uma nova do checklist escolhido.
   const { checklistId, runId } = useParams();
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
-  const { can } = usePermissions();
-  const canException = can(COLLECTION_EXCEPTION_PERMISSION);
+  const { can, permissions } = usePermissions();
+  const canException = allowsCollectionWeb(session?.user.backendRoles, permissions);
   const canCreate = can("checklist_runs:create");
   const context = useMemo(() => buildChecklistContext(session?.accessToken, activeContext), [activeContext, session?.accessToken]);
   const [schema, setSchema] = useState<ChecklistRenderSchema | null>(null);
@@ -80,22 +92,24 @@ export function ChecklistRuntimePage() {
   const [gate, setGate] = useState<"justify" | "consult" | null>(null);
   const [justification, setJustification] = useState<CollectionJustification | null>(null);
   const [justifying, setJustifying] = useState(false);
+  const collectionStartAction = useRef<string | null>(null);
   const [justifyError, setJustifyError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  // Organização, filial e modelo do que está na tela: trocar qualquer um recomeça, sem resíduo do anterior.
-  const scope = `${activeContext?.tenantId ?? ""}|${activeContext?.branchId ?? ""}|${checklistId ?? ""}|${runId ?? ""}`;
-  const shownScope = useRef(scope);
-
-  useEffect(() => {
-    if (shownScope.current === scope) return;
-    shownScope.current = scope;
-    clearScreen();
-    setRefused(false);
-  }, [scope]);
+  const [answerConflict, setAnswerConflict] = useState<ApiErrorChecklistAnswer | null>(null);
+  const mounted = useRef(false);
+  const persistedAnswers = useRef<ChecklistRuntimeAnswers>({});
+  const answerVersions = useRef<Record<string, string | null>>({});
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   function clearScreen() {
     setSchema(null);
     setRun(null);
+    persistedAnswers.current = {};
+    answerVersions.current = {};
+    setAnswerConflict(null);
     setAnswers({});
     setAttachments([]);
     setMarkers([]);
@@ -131,8 +145,10 @@ export function ChecklistRuntimePage() {
         let nextGate: "justify" | "consult" | null = null;
         let recorded: CollectionJustification | null = null;
         let saved: ChecklistRuntimeAnswers = {};
+        let initialComparison: ChecklistRunComparison | null = null;
         if (runId) {
           const current = await getRunComparison(context, runId);
+          initialComparison = current;
           const exception = current.run.isCollectionException === true;
           // Fora da coleta/entrega a porta continua a mesma: só quem pode iniciar execução abre.
           if (!exception && !canCreate) {
@@ -159,7 +175,10 @@ export function ChecklistRuntimePage() {
 
         if (!active) return;
         setSchema(rendered);
+        setComparison(initialComparison);
         setRun(createdRun);
+        persistedAnswers.current = saved;
+        answerVersions.current = Object.fromEntries((initialComparison?.answers ?? []).map((answer) => [answer.componentId, answer.updatedAt ?? null]));
         setAnswers(saved);
         setAttachments(createdRun?.attachments ?? []);
         setMarkers(createdRun?.markers ?? []);
@@ -169,8 +188,8 @@ export function ChecklistRuntimePage() {
         setStale(null);
         setLoadedAt(new Date().toISOString());
 
-        if (createdRun && (hasComparisonComponent(rendered) || recorded)) {
-          void refreshComparison(createdRun.id, active);
+        if (createdRun && !runId && hasComparisonComponent(rendered)) {
+          void refreshComparison(createdRun.id, () => active);
         }
       } catch (cause) {
         if (!active) return;
@@ -208,30 +227,52 @@ export function ChecklistRuntimePage() {
   const progress = schema ? calculateChecklistRuntimeProgress(schema, answers, attachments, markers) : null;
 
   async function handleSave(): Promise<boolean> {
-    if (!context || !run) return false;
+    if (!context || !run || saving || answerConflict) return false;
 
     setSaving(true);
     setError(null);
     setMessage(null);
 
     try {
+      const changed = toRunAnswers(answers).filter(({ componentId, value }) =>
+        JSON.stringify(persistedAnswers.current[componentId]) !== JSON.stringify(value),
+      );
+      if (changed.length === 0) return true;
       const details = await updateChecklistRun(context, run.id, {
-        answers: toRunAnswers(answers),
+        answers: changed.map((answer) => ({ ...answer, expectedVersion: answerVersions.current[answer.componentId] ?? null })),
       });
-      setRun(details.run);
+      if (!mounted.current) return false;
+      persistedAnswers.current = {
+        ...persistedAnswers.current,
+        ...Object.fromEntries(changed.map(({ componentId, value }) => [componentId, value])),
+      };
+      const savedIds = new Set(changed.map(({ componentId }) => componentId));
+      for (const answer of details.answers) {
+        if (savedIds.has(answer.componentId)) answerVersions.current[answer.componentId] = answer.updatedAt ?? null;
+      }
+      setRun((current) => ({ ...current, ...details.run }));
       setAttachments(details.attachments);
       setMarkers(details.markers);
-      if (schema && hasComparisonComponent(schema)) {
-        void refreshComparison(details.run.id);
-      }
+      await refreshComparison(details.run.id);
       setMessage("Rascunho salvo com sucesso.");
       return true;
     } catch (cause) {
-      handleWriteFailure(cause, "Não foi possível salvar o rascunho.");
+      if (mounted.current && cause instanceof ApiError && cause.checklistAnswer) setAnswerConflict(cause.checklistAnswer);
+      else handleWriteFailure(cause, "Não foi possível salvar o rascunho.");
       return false;
     } finally {
       setSaving(false);
     }
+  }
+
+  function resolveAnswerConflict(keepDraft: boolean) {
+    if (!answerConflict) return;
+    const { componentId, current } = answerConflict;
+    answerVersions.current[componentId] = current?.version ?? null;
+    persistedAnswers.current[componentId] = current?.value;
+    if (!keepDraft) setAnswers((draft) => ({ ...draft, [componentId]: current?.value }));
+    else setMessage("Sua resposta continua no rascunho. Salve para registrar a alteração.");
+    setAnswerConflict(null);
   }
 
   async function handleComplete() {
@@ -250,14 +291,13 @@ export function ChecklistRuntimePage() {
 
     try {
       const saved = await handleSave();
-      if (!saved) return;
+      if (!saved || !mounted.current) return;
       const details = await completeChecklistRun(context, run.id);
-      setRun(details.run);
+      if (!mounted.current) return;
+      setRun((current) => ({ ...current, ...details.run }));
       setAttachments(details.attachments);
       setMarkers(details.markers);
-      if (hasComparisonComponent(schema)) {
-        void refreshComparison(details.run.id);
-      }
+      await refreshComparison(details.run.id);
       setMessage("Checklist concluído com sucesso.");
     } catch (cause) {
       handleWriteFailure(cause, "Não foi possível concluir o checklist.");
@@ -315,6 +355,7 @@ export function ChecklistRuntimePage() {
   /** A recusa do contrato vira frase; faltando a justificativa, o pedido dela abre; já gravada, a tela relê. */
   function handleWriteFailure(cause: unknown, fallback: string) {
     const reason = collectionReason(cause);
+    if (!mounted.current) return;
     if (reason === "collection_justification_required" && canException) setGate("justify");
     if (reason === "collection_justification_conflict" || reason === "collection_justification_not_applicable") {
       setNotice(collectionErrorMessage(cause, fallback));
@@ -338,17 +379,24 @@ export function ChecklistRuntimePage() {
     try {
       if (run) {
         await recordCollectionJustification(context, run.id, reason);
-        setGate(null);
+        if (!mounted.current) return;
         setAttempt((current) => current + 1);
       } else {
-        const created = await createChecklistRun(context, { checklistId: checklistId!, answers: [], collectionJustification: reason });
-        // Passa para o endereço da vistoria criada: recarregar a página não cria outra.
+        if (!checklistId || !session?.user.id || !context.tenantId) return;
+        const actionKey = `erp.checklists.collection-start:${JSON.stringify([context.tenantId, context.branchId, session.user.id, checklistId])}`;
+        const clientActionId = collectionStartAction.current ??= takeCollectionStartAction(actionKey);
+        const created = await createChecklistRun(context, {
+          checklistId, answers: [], collectionJustification: reason, clientActionId,
+        });
+        // Se houve saída antes da resposta, a próxima abertura ainda precisa do mesmo recibo.
+        if (!mounted.current) return;
         navigate(`/operations/checklists/vistoria/${encodeURIComponent(created.id)}`, { replace: true });
+        clearCollectionStartAction(actionKey);
       }
     } catch (cause) {
+      if (!mounted.current) return;
       const conflict = collectionReason(cause);
       if (run && (conflict === "collection_justification_conflict" || conflict === "collection_justification_not_applicable")) {
-        setGate(null);
         handleWriteFailure(cause, "Não foi possível registrar a justificativa.");
       } else setJustifyError(collectionErrorMessage(cause, "Não foi possível registrar a justificativa. Verifique a conexão e tente de novo."));
     } finally {
@@ -356,25 +404,25 @@ export function ChecklistRuntimePage() {
     }
   }
 
-  async function refreshComparison(runId: string, active = true) {
-    if (!context) return;
+  async function refreshComparison(runId: string, isCurrent = () => mounted.current) {
+    if (!context || !isCurrent()) return;
 
     setComparisonLoading(true);
     try {
       const nextComparison = await getRunComparison(context, runId);
-      if (active) {
+      if (isCurrent()) {
         setComparison(nextComparison);
         if (nextComparison.run.collectionJustification) setJustification(nextComparison.run.collectionJustification);
         setStale(null);
         setLoadedAt(new Date().toISOString());
       }
     } catch (cause) {
-      if (!active) return;
+      if (!isCurrent()) return;
       if (isChecklistRefusal(cause)) refuse();
       // Queda de rede ou erro 5xx: a comparação já lida fica, com o aviso de desatualizada.
       else setStale("comparison");
     } finally {
-      if (active) setComparisonLoading(false);
+      if (isCurrent()) setComparisonLoading(false);
     }
   }
 
@@ -438,15 +486,27 @@ export function ChecklistRuntimePage() {
           {APP_ONLY_NOTICE}
         </Alert>
       ) : null}
+      {run?.phaseUnidentified ? <p className="ckl-muted">Fase não identificada</p> : null}
       {justification ? <WebCollectionSeal justification={justification} /> : null}
+      {run?.reopenReason && run.reopenedFromRunId ? (
+        <Alert title="Vistoria reaberta para correção" tone="info">
+          <span>Motivo da correção: {run.reopenReason}</span>
+          <br />
+          <Link to={`/operations/checklists/vistoria/${encodeURIComponent(run.reopenedFromRunId)}`}>
+            Ver vistoria anterior
+          </Link>
+        </Alert>
+      ) : null}
       {lock ? (
         <Alert title={lock.title} tone="info">
           {lock.notice}
-          {run?.reopenReason ? ` Motivo da última reabertura: ${run.reopenReason}` : ""}
         </Alert>
       ) : null}
 
-      {schema && progress ? (
+      {schema && progress?.requiredTotal === 0 ? (
+        <p className="ckl-muted">Esta vistoria não tem campos obrigatórios. {typeHelpText(schema.type)}</p>
+      ) : null}
+      {schema && progress && progress.requiredTotal > 0 ? (
         <section className="checklist-runtime-progress" aria-label="Progresso de preenchimento">
           <div>
             <strong>{progress.percent}% preenchido</strong>
@@ -538,6 +598,15 @@ export function ChecklistRuntimePage() {
         onCancel={() => navigate("/operations/checklists")}
         onSubmit={(reason) => void handleJustify(reason)}
       />
+      {answerConflict ? (
+        <ChecklistAnswerConflictDialog
+          componentLabel={schema?.components.find(({ id }) => id === answerConflict.componentId)?.label ?? "Resposta"}
+          currentValue={answerConflict.current?.value}
+          draftValue={answers[answerConflict.componentId]}
+          onClose={() => setAnswerConflict(null)}
+          onResolve={resolveAnswerConflict}
+        />
+      ) : null}
     </div>
   );
 }

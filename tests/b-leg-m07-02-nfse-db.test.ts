@@ -29,6 +29,7 @@ if (!connectionString) {
 
   const client = createPrismaClient(connectionString);
   const repository = new PrismaFiscalDocumentRepository(client);
+  const { sealProviderCredential } = await import("../src/modules/provider-connections/provider-connections.vault.js");
   const created: string[] = [];
 
   type Ctx = {
@@ -63,6 +64,28 @@ if (!connectionString) {
       postalCode: "01310000",
       ibgeCode: "3550308",
     };
+  }
+
+  async function attachFiscalRecipient(ctx: Ctx) {
+    await withTenantRls(client, ctx.tenantId, async (tx) => {
+      const person = await tx.party.create({
+        data: {
+          tenant_id: ctx.tenantId, kind: "PERSON", display_name: "Tomador Fiscal",
+          document_type: "CPF", document_key: "39053344705", created_by: ctx.userId,
+        },
+      });
+      const { displayName, documentType, documentKey, street, number, neighborhood, city, state, postalCode, ibgeCode } = recipient();
+      await tx.processPartyRole.create({
+        data: {
+          tenant_id: ctx.tenantId, process_id: ctx.processId, party_id: person.id, role: "OWNER",
+          source: "test", created_by: ctx.userId,
+          snapshot: {
+            displayName, documentType, documentKey,
+            contacts: [{ kind: "ADDRESS", source: "test", street, number, neighborhood, city, state, postalCode, ibgeCode }],
+          },
+        },
+      });
+    });
   }
 
   function fiscalConfiguration(ctx: Ctx) {
@@ -191,7 +214,7 @@ if (!connectionString) {
 
   async function teardown(tenantId: string): Promise<void> {
     const tables = [
-      "impound_releases", "fiscal_documents", "process_charges", "process_party_roles", "impound_processes", "custody_events", "audit_logs",
+      "impound_releases", "fiscal_documents", "yard_provider_assignments", "provider_connection_credentials", "provider_connections", "process_charges", "process_party_roles", "impound_processes", "custody_events", "audit_logs",
       "fiscal_charge_service_links", "fiscal_service_classifications", "fiscal_tax_rules", "fiscal_dps_sequences", "tenant_fiscal_settings",
       "user_access_scopes", "yards", "jurisdiction_profiles", "parties", "users",
     ];
@@ -249,25 +272,7 @@ if (!connectionString) {
       });
     });
     await assertNoDocument("recipient_missing");
-    await withTenantRls(client, ctx.tenantId, async (tx) => {
-      const person = await tx.party.create({
-        data: {
-          tenant_id: ctx.tenantId, kind: "PERSON", display_name: "Tomador Fiscal",
-          document_type: "CPF", document_key: "39053344705", created_by: ctx.userId,
-        },
-      });
-      const { displayName, documentType, documentKey, street, number, neighborhood, city, state, postalCode, ibgeCode } = recipient();
-      await tx.processPartyRole.create({
-        data: {
-          tenant_id: ctx.tenantId, process_id: ctx.processId, party_id: person.id, role: "OWNER",
-          source: "test", created_by: ctx.userId,
-          snapshot: {
-            displayName, documentType, documentKey,
-            contacts: [{ kind: "ADDRESS", source: "test", street, number, neighborhood, city, state, postalCode, ibgeCode }],
-          },
-        },
-      });
-    });
+    await attachFiscalRecipient(ctx);
     const future = new Date("9999-01-01T00:00:00Z");
     const classification = { tenant_id_id: { tenant_id: ctx.tenantId, id: ctx.classificationId } };
     const rule = { tenant_id_id: { tenant_id: ctx.tenantId, id: ctx.taxRuleId } };
@@ -293,6 +298,75 @@ if (!connectionString) {
     const result = await issue(ctx.chargeIds[0]!);
     assert.equal(result.document.status, "DRAFT");
     assert.equal(await countDocuments(ctx.tenantId), 1);
+  });
+
+  test("T-F4B-02-db reserva grava vínculo fiscal e recusa atribuição de nota sem o canal aberto", async () => {
+    const ctx = await seed("f4b-vinculo", "ADDITIONAL");
+    const key = { version: 1, key: Buffer.alloc(32, 6) };
+    const { id: connectionId } = await withTenantRls(client, ctx.tenantId, async tx => {
+      const connection = await tx.providerConnection.create({ data: {
+        tenant_id: ctx.tenantId, kind: "invoice", provider: "focusnfe", environment: "sandbox",
+        label: "Nota de teste", status: "active", created_by: ctx.userId, activated_by: ctx.userId, activated_at: new Date(),
+      } });
+      const rowId = randomUUID();
+      const sealed = sealProviderCredential("credencial-sintetica-de-teste", key, {
+        tenantId: ctx.tenantId, connectionId: connection.id, kind: "api_token", rowId,
+      });
+      await tx.providerConnectionCredential.create({ data: {
+        id: rowId, tenant_id: ctx.tenantId, connection_id: connection.id, kind: "api_token",
+        ciphertext: sealed.ciphertext, iv: sealed.iv, auth_tag: sealed.authTag, key_version: sealed.keyVersion, created_by: ctx.userId,
+      } });
+      await tx.yardProviderAssignment.create({ data: {
+        tenant_id: ctx.tenantId, yard_id: ctx.yardId, kind: "invoice", environment: "sandbox",
+        connection_id: connection.id, assigned_by: ctx.userId,
+      } });
+      return connection;
+    });
+
+    await withTenantRls(client, ctx.tenantId, async tx => {
+      await tx.fiscalServiceClassification.update({
+        where: { tenant_id_id: { tenant_id: ctx.tenantId, id: ctx.classificationId } },
+        data: {
+          all_branches: true, effective_from: new Date("2020-01-01T00:00:00Z"), service_municipality_code: "3550308",
+          municipal_service_code: "14.01", municipal_source_ref: "https://municipio.example/diario/2026-01/lei-1#14.01",
+        },
+      });
+      await tx.fiscalChargeServiceLink.create({ data: {
+        tenant_id: ctx.tenantId, yard_id: ctx.yardId, kind: "ADDITIONAL", classification_id: ctx.classificationId,
+      } });
+    });
+    await attachFiscalRecipient(ctx);
+    const input: import("../src/modules/fiscal/fiscal-nfse-issue.js").ScopedNfseIssue = {
+      actor: actorOf(ctx),
+      processId: ctx.processId,
+      chargeId: ctx.chargeIds[0]!,
+      attempt: { recipientRole: "OWNER", clientActionId: randomUUID(), reissue: false },
+      nationalMunicipality: null,
+      async assertYard(yardId) { assert.equal(yardId, ctx.yardId); },
+      async findRecipient() { return undefined; },
+      async resolveSettings() { return fiscalConfiguration(ctx); },
+    };
+    await assert.rejects(repository.executeIssue(input, true), { statusCode: 422, reason: "adapter_unavailable" });
+    assert.equal(await countDocuments(ctx.tenantId), 0);
+    const stub = new PrismaFiscalDocumentRepository(client, {
+      hasAdapter: provider => provider === "focusnfe",
+      isEnabled: (provider, environment) => provider === "focusnfe" && environment === "sandbox",
+      keys: { current: () => key, previous: () => null },
+    });
+    assert.equal(await stub.executeIssue(input, false), undefined);
+    assert.equal(await countDocuments(ctx.tenantId), 0);
+    const result = await stub.executeIssue(input, true);
+    assert.ok(result);
+    const { document } = result;
+    assert.equal(document.providerConnectionId, connectionId);
+    const saved = await stub.findById(ctx.tenantId, document.id);
+    assert.ok(saved);
+    assert.deepEqual([saved.providerConnectionId, saved.provider, saved.providerSource, saved.dpsId],
+      [connectionId, "focusnfe", "yard", null]);
+    assert.deepEqual(await stub.readProviderStamp(saved), { connectionId, provider: "focusnfe", environment: "sandbox" });
+    assert.equal(await countDocuments(ctx.tenantId), 1);
+    assert.equal(await withTenantRls(client, ctx.tenantId, tx =>
+      tx.fiscalDpsSequence.count({ where: { tenant_id: ctx.tenantId } })), 0);
   });
 
   test("T-02 db: o CHECK de valor positivo recusa zero DIRETO no banco e o repositorio recusa o encargo zerado", async () => {

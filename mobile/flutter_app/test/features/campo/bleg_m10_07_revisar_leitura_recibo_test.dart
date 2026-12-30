@@ -1,4 +1,4 @@
-import 'package:erp_techsolutions_mobile/features/campo/ui/campo_kit.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/campo_kit.dart';
 import 'package:erp_techsolutions_mobile/features/campo/ui/revisar_leitura_recibo_tela.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -28,7 +28,9 @@ void main() {
               confianca: 'Confira',
               conferido: false,
             ),
-            onConcluir: (v, d, e) => enviado = [v, d, e],
+            onConcluir: (v, d, e) {
+              enviado = [v, d, e];
+            },
           ),
           tema: tema.value(),
         );
@@ -49,10 +51,11 @@ void main() {
   ) async {
     await montarCampo(
       tester,
-      const RevisarLeituraReciboTela(
+      RevisarLeituraReciboTela(
+        onConcluir: (_, _, _) {},
         leitura: LeituraRecibo.semEstabelecimento,
-        valor: CampoLido(valor: 'R\$ 84,90', confianca: 'Conferido'),
-        data: CampoLido(valor: '13/06/2026', confianca: 'Conferido'),
+        valor: const CampoLido(valor: 'R\$ 84,90', confianca: 'Conferido'),
+        data: const CampoLido(valor: '13/06/2026', confianca: 'Conferido'),
       ),
     );
     expect(find.text('Informe o estabelecimento para concluir.'), findsWidgets);

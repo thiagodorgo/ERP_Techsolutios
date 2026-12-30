@@ -136,10 +136,33 @@ if (!databaseUrl) {
     return JSON.parse(text);
   }
 
+  test("CA-F13-2 banco: ordem nasce com custo ou prazo de orçamento", async () => {
+    const { vehicle, author } = await seedTenant();
+    const body = { vehicle_id: vehicle.id, type: "corretiva", supplier: "Oficina sintética", description: "Revisão" };
+    const refused = await json(422, call(author, "/maintenance-orders", "POST", {
+      ...body, next_due_at: "2027-02-21",
+    }));
+    assert.equal(refused.error.reason, "maintenance_budget_required");
+
+    const invalid = await json(422, call(author, "/maintenance-orders", "POST", {
+      ...body, budget_due_date: "2027-02-30",
+    }));
+    assert.equal(invalid.error.reason, "invalid_budget_due_date");
+
+    const { data: created } = await json(201, call(author, "/maintenance-orders", "POST", {
+      ...body, budget_due_date: "2027-02-20",
+    }));
+    assert.equal(created.cost, null);
+    assert.equal(created.budgetDueDate, "2027-02-20");
+    assert.equal(created.nextDueAt, null);
+    const { data: loaded } = await json(200, call(author, `/maintenance-orders/${created.id}`, "GET"));
+    assert.equal(loaded.budgetDueDate, "2027-02-20");
+  });
+
   test("T-F4-OFICINA-db — título parcial, histórico, proteção de movimento e rollback da ordem", async () => {
     const { tenantId, vehicle, author } = await seedTenant();
     const { data: order } = await json(201, call(author, "/maintenance-orders", "POST", {
-      vehicle_id: vehicle.id, type: "preventiva", supplier: "Oficina de teste", description: "Revisão",
+      vehicle_id: vehicle.id, type: "preventiva", budget_due_date: "2027-02-20", supplier: "Oficina de teste", description: "Revisão",
     }));
     const path = `/maintenance-orders/${order.id}`;
     const source = { tenant_id: tenantId, source_type: "maintenance_order", source_id: order.id };
@@ -198,7 +221,7 @@ if (!databaseUrl) {
     const period = await admin.financialPeriodClose.create({
       data: { tenant_id: tenantId, period: "2026-11", status: "closed", closed_at: new Date(), closed_by: actor.userId, snapshot },
     });
-    const body = { vehicle_id: vehicle.id, damage_id: damage.id, type: "corretiva", supplier: "Oficina de teste", description: "Conserto" };
+    const body = { vehicle_id: vehicle.id, damage_id: damage.id, type: "corretiva", budget_due_date: "2027-02-20", supplier: "Oficina de teste", description: "Conserto" };
     const { data: created } = await json(201, call(actor, "/maintenance-orders", "POST", body));
     assert.equal(created.damageId, damage.id);
     const path = `/maintenance-orders/${created.id}`;
@@ -416,7 +439,7 @@ if (!databaseUrl) {
   test("T-F4-OFICINA-G2-db — concluída fecha as portas de item e a corrida com a conclusão preserva o título", async () => {
     const { tenantId, vehicle, author } = await seedTenant();
     const { data: order } = await json(201, call(author, "/maintenance-orders", "POST", {
-      vehicle_id: vehicle.id, type: "preventiva", supplier: "Oficina de teste", description: "Revisão",
+      vehicle_id: vehicle.id, type: "preventiva", budget_due_date: "2027-02-20", supplier: "Oficina de teste", description: "Revisão",
     }));
     const path = `/maintenance-orders/${order.id}`;
     const piece = await admin.inventoryItem.create({
@@ -468,7 +491,7 @@ if (!databaseUrl) {
     // Corrida inclusão×conclusão: a trava da ordem decide quem vai primeiro; nos DOIS desfechos o título fecha
     // igual à soma dos itens não-estoque ativos (nunca menor que a ordem — repro do julgador).
     const { data: race } = await json(201, call(author, "/maintenance-orders", "POST", {
-      vehicle_id: vehicle.id, type: "corretiva", supplier: "Oficina de teste", description: "Corrida",
+      vehicle_id: vehicle.id, type: "corretiva", budget_due_date: "2027-02-20", supplier: "Oficina de teste", description: "Corrida",
     }));
     const racePath = `/maintenance-orders/${race.id}`;
     await json(201, call(author, `${racePath}/items`, "POST", { item_type: "service", unit_value: 101.25, quantity: 1, description: "base" }));

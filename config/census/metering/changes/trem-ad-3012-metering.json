@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "trem-ad-3012-metering",
+  "reason": "As tabelas de estorno, liberação, partes e fila de repasse seguem o mesmo recorte por organização do livro e da fila de cobrança já censurados.",
+  "decisionRef": "R-MED-9; precedentes trem-y-2812-metering e b-leg-m05-11-payment-ledger",
+  "operations": [
+    { "kind": "include", "table": "payout_hold_refund_parts" },
+    { "kind": "include", "table": "payout_hold_releases" },
+    { "kind": "include", "table": "payout_outbox_events" },
+    { "kind": "include", "table": "payout_refund_parts" },
+    { "kind": "include", "table": "payout_refunds" }
+  ]
+}

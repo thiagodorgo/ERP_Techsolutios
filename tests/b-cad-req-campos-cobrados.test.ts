@@ -281,6 +281,19 @@ const CASOS: Record<string, Caso> = {
     monta: async () => ({ rota: "/vehicles", corpo: { plate: placa(), model: "Modelo", base_yard_id: await patio() } }),
     campos: { plate: ["plate"], model: ["model"], base_yard_id: ["base_yard_id"] },
   },
+  maintenanceOrder: {
+    monta: async () => ({
+      rota: "/maintenance-orders",
+      corpo: {
+        vehicle_id: await veiculo(),
+        type: "corretiva",
+        description: "Manutenção de teste",
+        supplier: "Oficina de teste",
+        budget_due_date: "2027-02-20",
+      },
+    }),
+    campos: { workshop: ["supplier"], cost_or_budget_due_date: ["budget_due_date"] },
+  },
   customer: {
     monta: async () => ({ rota: "/customers", corpo: { name: `Cliente ${n()}`, document: cpf(), phone: "11999990000", email: `c-${n()}@example.com` } }),
     campos: { document: ["document"], contact: ["phone", "email"] },

@@ -6,6 +6,7 @@ import { ProportionBars } from "../../../../components/charts/ProportionBars";
 import type { DenseColumn } from "../../../../components/dense-list";
 import { DetailProp } from "../../../../components/patterns";
 import { Button, Card } from "../../../../components/ui";
+import { usePermissions } from "../../../../providers/PermissionProvider";
 import { useAutoRefresh } from "../../../../hooks/useAutoRefresh";
 import { buildUnitTree, formatDay, UNIT_KIND_LABEL, UNIT_KINDS } from "../authority-units.adapter";
 import { listAuthorityUnits, setAuthorityUnitActive } from "../authority-units.service";
@@ -36,6 +37,7 @@ const muted: CSSProperties = { color: "var(--text-secondary)" };
 type Editing = { readonly unit: AuthorityUnitItem | null; readonly parentUnitId?: string };
 
 export function AuthorityUnitsView({ context, yardNames, canReadYards, canCreate, canUpdate, canSeeUnitYards }: { readonly context: RegistryApiContext; readonly yardNames: ReadonlyMap<string, string>; readonly canReadYards: boolean; readonly canCreate: boolean; readonly canUpdate: boolean; readonly canSeeUnitYards: boolean }) {
+  const { can } = usePermissions();
   const source = useRegistryList(listAuthorityUnits, context);
   useAutoRefresh(source.refresh);
   const units = useMemo(() => buildUnitTree(source.items ?? []), [source.items]);
@@ -45,6 +47,7 @@ export function AuthorityUnitsView({ context, yardNames, canReadYards, canCreate
   const [changing, setChanging] = useState<AuthorityUnitNode | null>(null);
 
   const yardOf = useCallback((unit: AuthorityUnitItem) => (unit.defaultYardId ? (yardNames.get(unit.defaultYardId) ?? "—") : "—"), [yardNames]);
+  const searchText = useCallback((unit: AuthorityUnitNode) => [unit.name, UNIT_KIND_LABEL[unit.kind], yardOf(unit), ...unit.path].join(" · "), [yardOf]);
   const parentOf = (unit: AuthorityUnitNode) => unit.path[unit.path.length - 1] ?? "—";
 
   const filters = useCallback((key: string): ListFilter<AuthorityUnitNode> => {
@@ -92,8 +95,8 @@ export function AuthorityUnitsView({ context, yardNames, canReadYards, canCreate
         columns={columns}
         filters={filters}
         cards={CARDS}
-        searchPlaceholder="Buscar unidade, tipo ou pátio…"
-        searchText={(unit) => [...unit.path, unit.name, UNIT_KIND_LABEL[unit.kind], yardOf(unit)].join(" ")}
+        sidebarSearch={can("screen:registry.authorityUnits") && can("authority_units:read")}
+        searchText={searchText}
         title="Órgãos e unidades cadastrados"
         naturalOrder="Voltar à hierarquia"
         empty={{ title: "Nenhuma unidade cadastrada", detail: canCreate ? "Cadastre o primeiro órgão e, abaixo dele, as unidades." : "Quem administra a organização cadastra os órgãos e as unidades." }}

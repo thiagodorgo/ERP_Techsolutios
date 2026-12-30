@@ -46,6 +46,7 @@ import {
 } from "./impound-exit-authorization.js";
 import { isActiveRenajud, isPhysicalExit, physicalExitBlockedError, type MudancaDoProcesso } from "./impound-renajud.js";
 import {
+  assertYardTransferArrival,
   assertYardTransferDestination,
   assertYardTransferOrigin,
   transferDebtSnapshot,
@@ -758,6 +759,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   private readonly lateEntryGrants: LateEntryGrant[] = [];
   private readonly processExits = new Map<string, ProcessExit>();
   private readonly yardTransferHistory = new Map<string, MemoryYardTransferHistory>();
+  private readonly yardTransferReceipts = new Map<string, string>();
   private readonly holds = new Map<string, ImpoundHold>();
   private readonly voidActions = new Map<string, ImpoundVoidAction>();
   private readonly reentries = new Map<string, ImpoundReentry>();
@@ -864,6 +866,9 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       profileId: input.profileId,
       branchId: input.branchId,
       uopId: input.uopId,
+      supplierId: input.supplierId,
+      towDriverId: input.towDriverId,
+      authorityCredentialId: input.authorityCredentialId,
       status: "IN_REMOVAL",
       enteredAt: undefined,
       declaredEnteredAt: input.declaredEnteredAt,
@@ -1071,6 +1076,8 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       .filter((process) => input.profileId === undefined || process.profileId === input.profileId)
       .filter((process) => input.branchId === undefined || process.branchId === input.branchId)
       .filter((process) => input.uopId === undefined || process.uopId === input.uopId)
+      .filter((process) => input.supplierId === undefined || process.supplierId === input.supplierId)
+      .filter((process) => input.towDriverId === undefined || process.towDriverId === input.towDriverId)
       .filter((process) => input.vehicleTypeId === undefined || process.vehicleTypeId === input.vehicleTypeId)
       .filter((process) => input.financialInstitutionId === undefined || process.financialInstitutionId === input.financialInstitutionId)
       .filter((process) => input.financed === undefined || (process.financialInstitutionId !== undefined) === input.financed)
@@ -1449,6 +1456,9 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
       authorityCaseNumber: apply(current.authorityCaseNumber, input.authorityCaseNumber),
       incidentReportNumber: apply(current.incidentReportNumber, input.incidentReportNumber),
       legalBasis: apply(current.legalBasis, input.legalBasis),
+      supplierId: apply(current.supplierId, input.supplierId),
+      towDriverId: apply(current.towDriverId, input.towDriverId),
+      authorityCredentialId: apply(current.authorityCredentialId, input.authorityCredentialId),
       financialInstitutionId: input.financialInstitutionId === undefined ? current.financialInstitutionId : input.financialInstitutionId ?? undefined,
       financialInstitutionName:
         input.financialInstitutionName === undefined ? current.financialInstitutionName : input.financialInstitutionName ?? undefined,
@@ -1496,12 +1506,15 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   }
 
   // A mesma regra do banco, para o runtime em memória (não roda em produção). A prova do arremate é só do banco.
-  private async assertPhysicalExitAllowed(process: ImpoundProcess, to: MudancaDoProcesso["to"]): Promise<void> {
+  private assertPhysicalExitAllowed(process: ImpoundProcess, to: MudancaDoProcesso["to"]): void {
     if (!isPhysicalExit({ from: process, to })) return;
     this.assertNoOpenYardTransfer(process.tenantId, process.id);
     if (process.status === "AUCTION_CLOSED") return; // renajud leiloado memory
     const now = new Date();
-    if ((await this.listLegalRestrictions(process.tenantId, process.id)).some((item) => isActiveRenajud(item, now))) throw physicalExitBlockedError(to.status);
+    if ([...this.legalRestrictions.values()].some((item) =>
+      item.tenantId === process.tenantId && item.processId === process.id && isActiveRenajud(item, now))) {
+      throw physicalExitBlockedError(to.status);
+    }
   }
 
   /** Espelho do Prisma: no retorno a entrada nunca é antes do dia seguinte à saída. */
@@ -2010,24 +2023,43 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
   }
 
   async receiveYardTransfer(input: ReceiveYardTransferInput): Promise<ReceivedYardTransfer> {
-    const process = await this.findProcessById(input.tenantId, input.processId);
-    if (!process) throw exitNotFound();
+    const { getMemoryAuthorityRemovalRepositoryForTests } = await import("../authority/authority-removal.runtime.js");
+    const before = await this.findYardTransfer(input.tenantId, input.processId, input.transferId);
+    if (!before) throw exitNotFound();
+    const spot = await this.requireYardRepository().findSpotById(input.tenantId, before.toSpotId);
+    const current = this.yardTransferHistory.get(input.transferId)?.record;
+    if (current?.status === "RECEIVED" && current.closedBy === input.actorId &&
+        this.yardTransferReceipts.get(current.id) === input.clientActionId) {
+      return { transfer: current, removalCallIds: [], replayed: true };
+    }
+    const process = this.processes.get(input.processId);
+    if (!process || process.tenantId !== input.tenantId) throw exitNotFound();
     const transfer = this.requireOpenYardTransfer(input);
+    assertYardTransferArrival(input, {
+      vehiclePlate: process.vehiclePlate || null,
+      toSpotId: transfer.toSpotId,
+      toSpotCode: spot?.code ?? null,
+      available: spot?.id === transfer.toSpotId && spot.status === "OCCUPIED" && spot.currentProcessId === input.processId,
+    });
     const restoreCustody = this.captureProcessState(input.tenantId, input.processId);
     const received = this.recordYardTransfer({
       ...transfer, status: "RECEIVED", closedAt: input.occurredAt, closedBy: input.actorId, divergenceNote: input.divergenceNote,
     });
     try {
-      await this.assertPhysicalExitAllowed(process, { yardId: transfer.toYardId });
-      this.processes.set(process.id, { ...process, yardId: transfer.toYardId, updatedBy: input.actorId, updatedAt: input.occurredAt });
-      await this.appendYardTransferEvent(received, "received", input.actorId, input.occurredAt);
+      this.assertPhysicalExitAllowed(process, { yardId: transfer.toYardId });
+      this.appendInternal({ ...process, yardId: transfer.toYardId, updatedBy: input.actorId }, {
+        type: "YARD_TRANSFER",
+        payload: { phase: "received", from: transfer.fromYardId, to: transfer.toYardId, transferId: transfer.id, clientActionId: input.clientActionId },
+        occurredAt: input.occurredAt,
+        actorId: input.actorId,
+      });
     } catch (error) {
       restoreCustody();
       this.recordYardTransfer(transfer);
       throw error;
     }
+    this.yardTransferReceipts.set(transfer.id, input.clientActionId);
     if (!process.serviceOrderId) return { transfer: received, removalCallIds: [] };
-    const { getMemoryAuthorityRemovalRepositoryForTests } = await import("../authority/authority-removal.runtime.js");
     const removalCallIds = getMemoryAuthorityRemovalRepositoryForTests().moveOpenCallsToYard(input.tenantId, process.serviceOrderId, transfer.toYardId);
     return { transfer: received, removalCallIds };
   }
@@ -3028,6 +3060,7 @@ export class InMemoryImpoundRepository implements ImpoundRepository {
     this.releaseDates.clear();
     this.processExits.clear();
     this.yardTransferHistory.clear();
+    this.yardTransferReceipts.clear();
     this.lateEntryGrants.length = 0;
     this.entryPricingProfiles.clear();
     this.removalCatalogLinks.length = 0;

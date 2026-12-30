@@ -1,7 +1,7 @@
-import type { CSSProperties, FormEvent, ReactNode } from "react";
+import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { Alert, Badge, Button, Checkbox, EmptyState, ErrorState, Input, Modal, Select, Skeleton, StepList } from "../../../../components/ui";
+import { Alert, Badge, Button, Checkbox, EmptyState, ErrorState, Input, Modal, Select, Skeleton, StepList, Tabs } from "../../../../components/ui";
 import { AddressFields, type AddressValue } from "../../../../components/patterns/AddressFields";
 import { ApiError, type ApiErrorProcess } from "../../../../services/api/client";
 import { formatMoney } from "../../charges/charges.adapter";
@@ -29,6 +29,7 @@ import {
   writeProcessDraft,
   type ProcessDraft,
 } from "../processes.draft";
+import { partyName, RemovalPartyFields, useRemovalPartyOptions, withYard } from "../removal-parties";
 import { createProcess, listEntryChargePreview, listProcessBranchOptions, newImpoundActionId } from "../processes.service";
 import type {
   EntryChargePreviewState,
@@ -59,18 +60,6 @@ export type OpenNotice =
 // financeira com inclusão rápida (componente do B-LEG-M12-07b).
 // B-FECHA-RECEPCAO-TELA F0: pátios, perfis e tipos vêm de uma leitura só, sob a mesma permissão de abrir; quem não vê
 // preço (Operador de pátio) confirma o item de remoção sugerido sem ver valor nem diária.
-const gridStyle: CSSProperties = { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "var(--space-12)" };
-const fullWidth: CSSProperties = { gridColumn: "1 / -1" };
-const sectionTitle: CSSProperties = { gridColumn: "1 / -1", margin: "var(--space-8) 0 0", fontSize: "var(--text-sm)", fontWeight: 700, color: "var(--text-secondary)" };
-const footerStyle: CSSProperties = { display: "flex", justifyContent: "flex-end", gap: "var(--space-8)", marginTop: "var(--space-16)" };
-const noteStyle: CSSProperties = { margin: "0 0 var(--space-12)", fontSize: "var(--text-sm)", color: "var(--text-secondary)" };
-const summaryGrid: CSSProperties = { display: "grid", gridTemplateColumns: "minmax(0, 160px) minmax(0, 1fr)", gap: "var(--space-8) var(--space-12)", margin: 0 };
-const summaryLabel: CSSProperties = { color: "var(--text-secondary)", fontSize: "var(--text-sm)" };
-const warningStyle: CSSProperties = { display: "block", margin: "var(--space-4) 0 0", fontSize: "var(--text-sm)", color: "var(--color-status-warning)" };
-const tagRow: CSSProperties = { display: "flex", gap: "var(--space-8)", alignItems: "center", marginTop: "var(--space-4)" };
-const noticeActions: CSSProperties = { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "var(--space-8)", marginTop: "var(--space-4)" };
-const chargesBlock: CSSProperties = { marginTop: "var(--space-16)" };
-const moneyCell: CSSProperties = { textAlign: "right", fontVariantNumeric: "tabular-nums" };
 
 const STEP_NAMES = ["Veículo e proprietário", "Origem e remoção", "Conferir e salvar"] as const;
 
@@ -92,6 +81,7 @@ export function NovoProcessoModal({
   readonly onCreated: (created: ProcessDetail | null, warnings: readonly ProcessCreateWarning[]) => void;
 }) {
   const permissions = context.permissions ?? [];
+  const parties = useRemovalPartyOptions(context, permissions, { credentials: true });
   const canSeeEntryValues = permissions.includes("charging:read");
   const draftKey = processDraftKey(context.tenantId, userId);
   // Sem data no rascunho, a entrada começa em "agora" (o minuto corrente, neste navegador).
@@ -104,6 +94,10 @@ export function NovoProcessoModal({
   const [optionsNonce, setOptionsNonce] = useState(0);
   const [branchOptions, setBranchOptions] = useState<ProcessBranchOptions>({ sectors: [], uops: [], defaultBranchId: null, defaultUopId: null });
   const [branchState, setBranchState] = useState<LoadState>("loading");
+  const [vehicleSection, setVehicleSection] = useState("vehicle");
+  const [originSection, setOriginSection] = useState(() =>
+    removalTimesWarning(form.removalCalledTime, form.removalArrivalTime) ? "route" : "origin",
+  );
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<ProcessCreateField, string>>>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [notice, setNotice] = useState<OpenNotice | null>(null);
@@ -114,6 +108,12 @@ export function NovoProcessoModal({
   const saved = useRef(false);
   const step = Math.min(Math.max(form.step, 0), 2);
   const actionsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (fieldErrors.removalCalledTime || fieldErrors.removalArrivalTime || fieldErrors.removalDistanceKm) setOriginSection("route");
+    else if (Object.keys(fieldErrors).length > 0) setOriginSection("origin");
+    if (Object.keys(fieldErrors).length > 0) setVehicleSection("vehicle");
+  }, [fieldErrors]);
+
 
   // O aviso cresce abaixo da dobra: a janela rola até ele e os botões ficarem à vista.
   useEffect(() => {
@@ -152,6 +152,27 @@ export function NovoProcessoModal({
       active = false;
     };
   }, [context, optionsNonce]);
+
+  // Rascunho com prestador, guincheiro ou credencial que não valem mais: o campo volta vazio, em vez de ir escondido.
+  const { status: partiesStatus, suppliers, towDrivers, credentials } = parties;
+  useEffect(() => {
+    if (partiesStatus !== "ready") return;
+    const keep = (id: string, items: ReadonlyArray<{ readonly id: string; readonly active: boolean }>) => (items.some((item) => item.id === id && item.active) ? id : "");
+    setForm((current) => withYard({
+      ...current,
+      supplierId: keep(current.supplierId, suppliers),
+      towDriverId: keep(current.towDriverId, towDrivers),
+      authorityCredentialId: keep(current.authorityCredentialId, credentials),
+    }, current.yardId, towDrivers));
+  }, [partiesStatus, suppliers, towDrivers, credentials, form.yardId]);
+  const [partyNotice, setPartyNotice] = useState<string | null>(null);
+
+  function changeYard(next: string) {
+    const kept = withYard(form, next, towDrivers);
+    const driverGone = form.towDriverId !== "" && kept.towDriverId === "";
+    setPartyNotice(driverGone ? "O guincheiro não atende neste pátio e saiu. Escolha de novo." : null);
+    setForm((current) => ({ ...withYard(current, next, towDrivers), yardId: next }));
+  }
 
   // Acesso com um pátio só: ele já vem escolhido (o servidor também o herdaria).
   useEffect(() => {
@@ -220,6 +241,8 @@ export function NovoProcessoModal({
   }, [context, canSeeEntryValues, profileId, yardId, branchId, vehicleTypeId, enteredIso, previewNonce]);
 
   const anotherDay = entryDateIsAnotherDay(form.enteredAt);
+  // Só vai o que a lista confirmou e que atende no pátio da entrada.
+  const chosen = parties.status === "ready" ? withYard(form, form.yardId, towDrivers) : { supplierId: "", towDriverId: "", authorityCredentialId: "" };
   const payload = useMemo<ProcessCreatePayload>(
     () => ({
       actionId: form.actionId,
@@ -228,6 +251,9 @@ export function NovoProcessoModal({
       yardId: form.yardId || undefined,
       branchId: form.branchId || undefined,
       uopId: form.uopId || undefined,
+      supplierId: parties.canSuppliers ? chosen.supplierId || undefined : undefined,
+      towDriverId: parties.canTowDrivers ? chosen.towDriverId || undefined : undefined,
+      authorityCredentialId: parties.canCredentials ? chosen.authorityCredentialId || undefined : undefined,
       vehicleUnidentified: form.unidentified || undefined,
       unidentifiedReason: form.unidentified ? form.unidentifiedReason.trim() || undefined : undefined,
       vehiclePlate: form.plate.trim() || undefined,
@@ -255,7 +281,7 @@ export function NovoProcessoModal({
       entryDateReason: anotherDay ? form.entryDateReason.trim() || undefined : undefined,
       chargeItems: preview.status === "ready" ? form.chargeItems : undefined,
     }),
-    [form, anotherDay, preview.status],
+    [form, chosen.supplierId, chosen.towDriverId, chosen.authorityCredentialId, anotherDay, preview.status, parties.canSuppliers, parties.canTowDrivers, parties.canCredentials],
   );
 
   function toggleChargeItem(tariffId: string, checked: boolean) {
@@ -357,37 +383,37 @@ export function NovoProcessoModal({
 
   if (replayed) {
     return (
-      <Modal title="Novo processo" open onClose={() => onCreated(replayed, [])} size="lg">
+      <ProcessFormModal title="Novo processo" onClose={() => onCreated(replayed, [])}>
         <Alert title="Este processo já estava aberto; nada foi duplicado." tone="info">
           O envio anterior tinha chegado ao servidor. O processo está pronto para seguir.
         </Alert>
-        <footer style={footerStyle}>
+        <footer className="novo-processo-footer">
           <Button type="button" onClick={() => onCreated(replayed, [])}>Abrir o processo</Button>
         </footer>
-      </Modal>
+      </ProcessFormModal>
     );
   }
 
   // Carregando as opções: o formulário já aparece (o passo 1 não depende dos pátios) e o campo Pátio espera a lista.
   if (optionsState === "error") {
     return (
-      <Modal title="Novo processo" open onClose={onClose} size="lg">
+      <ProcessFormModal title="Novo processo" onClose={onClose}>
         <ErrorState title="Não foi possível carregar os pátios e os perfis" detail="O que você já digitou está guardado neste navegador e volta quando a leitura der certo." />
-        <footer style={footerStyle}>
+        <footer className="novo-processo-footer">
           <Button type="button" variant="ghost" onClick={onClose}>Fechar</Button>
           <Button type="button" onClick={() => setOptionsNonce((value) => value + 1)}>Tentar de novo</Button>
         </footer>
-      </Modal>
+      </ProcessFormModal>
     );
   }
   if (optionsState === "ready" && yards.length === 0) {
     return (
-      <Modal title="Novo processo" open onClose={onClose} size="lg">
+      <ProcessFormModal title="Novo processo" onClose={onClose}>
         <EmptyState title="Nenhum pátio liberado para o seu acesso" detail="Peça ao administrador." />
-        <footer style={footerStyle}>
+        <footer className="novo-processo-footer">
           <Button type="button" variant="ghost" onClick={onClose}>Fechar</Button>
         </footer>
-      </Modal>
+      </ProcessFormModal>
     );
   }
 
@@ -399,14 +425,18 @@ export function NovoProcessoModal({
   const profile = profiles.find((item) => item.id === form.profileId);
   const timesWarning = removalTimesWarning(form.removalCalledTime, form.removalArrivalTime);
 
+  const showRoute = originSection === "route";
   const vehicleStep = (
-    <div className="work-order-form-grid" style={gridStyle}>
-      <h3 style={sectionTitle}>Veículo</h3>
-      <div style={fullWidth}>
+    <div className="process-form-sections">
+      <Tabs tabs={[{ id: "vehicle", label: "Veículo e proprietário" }, { id: "address", label: "Endereço do proprietário" }]} active={vehicleSection} onChange={setVehicleSection} />
+      <div hidden={vehicleSection !== "vehicle"}>
+    <div className="work-order-form-grid process-form-grid">
+      <h3 className="novo-processo-section-title">Veículo</h3>
+      <div className="novo-processo-full-width">
         <Checkbox label="Bem não identificado (sem placa legível no veículo)" checked={form.unidentified} onChange={(event) => set("unidentified", event.target.checked)} />
       </div>
       {form.unidentified ? (
-        <div style={fullWidth}>
+        <div className="novo-processo-full-width">
           <Input
             label="Justificativa de não identificação *"
             value={form.unidentifiedReason}
@@ -465,28 +495,35 @@ export function NovoProcessoModal({
         <Input label="Modelo *" value={form.model} maxLength={80} placeholder="Ex.: Strada" onChange={(event) => set("model", event.target.value)} aria-invalid={invalid("vehicleModel")} />
       </Field>
       <Field error={fieldError("vehicleColor")}>
-        <Input label="Cor *" value={form.color} maxLength={40} onChange={(event) => set("color", event.target.value)} aria-invalid={invalid("vehicleColor")} />
+        <Input label="Cor *" className="ui-input process-short-input" value={form.color} maxLength={40} onChange={(event) => set("color", event.target.value)} aria-invalid={invalid("vehicleColor")} />
       </Field>
-      <Input label="Ano" value={form.year} type="number" min={1900} max={2200} onChange={(event) => set("year", event.target.value)} />
-      <Input label="Lacre" value={form.sealNumber} maxLength={80} placeholder="Nº do lacre" autoComplete="off" onChange={(event) => set("sealNumber", event.target.value)} />
+      <Input label="Ano" className="ui-input process-short-input" value={form.year} type="number" min={1900} max={2200} onChange={(event) => set("year", event.target.value)} />
+      <Input label="Lacre" className="ui-input process-short-input" value={form.sealNumber} maxLength={80} placeholder="Nº do lacre" autoComplete="off" onChange={(event) => set("sealNumber", event.target.value)} />
       <Input label="Nº do motor" value={form.engineNumber} maxLength={120} placeholder="Como está no documento" autoComplete="off" onChange={(event) => set("engineNumber", event.target.value.toUpperCase())} />
 
-      <h3 style={sectionTitle}>Proprietário</h3>
-      <div style={fullWidth}>
+      <h3 className="novo-processo-section-title">Proprietário</h3>
+      <div className="novo-processo-full-width">
         <Field error={fieldError("ownerName")}>
           <Input label="Nome do proprietário *" value={form.ownerName} maxLength={160} onChange={(event) => set("ownerName", event.target.value)} aria-invalid={invalid("ownerName")} />
         </Field>
       </div>
+    </div>
+      </div>
+      <div hidden={vehicleSection !== "address"}>
       <AddressFields value={form.ownerAddress} onChange={(value: AddressValue) => set("ownerAddress", value)} context={context} />
+      </div>
     </div>
   );
 
   const originStep = (
-    <div className="work-order-form-grid" style={gridStyle}>
-      <h3 style={sectionTitle}>Quem pediu a remoção</h3>
+    <div className="process-form-sections">
+      <Tabs tabs={[{ id: "origin", label: "Solicitação e entrada" }, { id: "route", label: "Trajeto e horários" }]} active={showRoute ? "route" : "origin"} onChange={setOriginSection} />
+      <div hidden={showRoute}>
+    <div className="work-order-form-grid process-form-grid">
+      <h3 className="novo-processo-section-title">Quem pediu a remoção</h3>
       <Field
         error={fieldError("profileId")}
-        tag={optionsState === "ready" && profiles.length === 0 ? <small style={warningStyle} role="status">Nenhum perfil normativo ativo. Peça ao gestor para cadastrar.</small> : null}
+        tag={optionsState === "ready" && profiles.length === 0 ? <small className="novo-processo-warning" role="status">Nenhum perfil normativo ativo. Peça ao gestor para cadastrar.</small> : null}
       >
         <Select label="Perfil normativo *" value={form.profileId} onChange={(event) => set("profileId", event.target.value)} aria-invalid={invalid("profileId")}>
           <option value="">Selecione o perfil…</option>
@@ -502,23 +539,20 @@ export function NovoProcessoModal({
           maxLength={200}
           onChange={(event) => set("originAuthority", event.target.value)}
           aria-invalid={invalid("originAuthority")}
-          helper="Órgão que originou a solicitação de remoção."
         />
       </Field>
       <Field error={fieldError("removalDocumentNumber")}>
         <Input label="Documento de remoção *" value={form.removalDocumentNumber} maxLength={80} autoComplete="off" onChange={(event) => set("removalDocumentNumber", event.target.value)} aria-invalid={invalid("removalDocumentNumber")} />
       </Field>
       <Input label="Nº do procedimento/auto" value={form.caseNumber} maxLength={60} placeholder="Opcional" autoComplete="off" onChange={(event) => set("caseNumber", event.target.value)} />
-      <div style={fullWidth}>
-        <Input label="Fundamento legal" value={form.legalBasis} maxLength={200} autoComplete="off" onChange={(event) => set("legalBasis", event.target.value)} helper="Ex.: CTB art. 271." />
-      </div>
+      <Input label="Fundamento legal" value={form.legalBasis} maxLength={200} autoComplete="off" onChange={(event) => set("legalBasis", event.target.value)} placeholder="Ex.: CTB art. 271" />
 
-      <h3 style={sectionTitle}>Onde o veículo fica</h3>
+      <h3 className="novo-processo-section-title">Onde o veículo fica</h3>
       <Field
         error={fieldError("yardId")}
-        tag={yards.length === 1 && form.yardId === yards[0].id ? <Badge tone="info">do seu recorte</Badge> : null}
+        tag={yards.length === 1 && form.yardId === yards[0].id ? <Badge tone="info">Do seu acesso</Badge> : null}
       >
-        <Select label="Pátio *" value={form.yardId} onChange={(event) => set("yardId", event.target.value)} disabled={optionsState !== "ready"} aria-invalid={invalid("yardId")}>
+        <Select label="Pátio *" value={form.yardId} onChange={(event) => changeYard(event.target.value)} disabled={optionsState !== "ready"} aria-invalid={invalid("yardId")}>
           <option value="">{optionsState === "loading" ? "Carregando pátios…" : "Selecione o pátio…"}</option>
           {yards.map((yard) => (
             <option key={yard.id} value={yard.id}>{yard.name}</option>
@@ -527,7 +561,7 @@ export function NovoProcessoModal({
       </Field>
       <Field
         error={fieldError("branchId")}
-        tag={form.branchId && form.branchId === branchOptions.defaultBranchId ? <Badge tone="info">do seu recorte</Badge> : null}
+        tag={form.branchId && form.branchId === branchOptions.defaultBranchId ? <Badge tone="info">Do seu acesso</Badge> : null}
       >
         <Select
           label="Setor"
@@ -559,13 +593,11 @@ export function NovoProcessoModal({
           ))}
         </Select>
       </Field>
-      <p style={{ ...noteStyle, ...fullWidth }}>
-        {branchState === "error"
-          ? "Não foi possível carregar setores e UOPs. O processo pode seguir sem eles; o servidor herda o que o seu acesso permitir."
-          : "Só os setores do seu acesso e só as UOPs do pátio escolhido. Trocar o pátio limpa a UOP."}
-      </p>
+      {branchState === "error" ? (
+        <p className="novo-processo-note novo-processo-full-width">Setores e UOPs não carregaram. O processo pode seguir com o que o seu acesso permite.</p>
+      ) : null}
 
-      <h3 style={sectionTitle}>Remoção</h3>
+      <h3 className="novo-processo-section-title">Remoção</h3>
       <Field error={fieldError("enteredAt")}>
         <Input
           label="Entrada (data e hora)"
@@ -588,31 +620,40 @@ export function NovoProcessoModal({
             helper="Data de outro dia exige a autorização diária de lançamento fora do prazo."
           />
         </Field>
-      ) : (
-        <div />
-      )}
-      <div style={fullWidth}>
-        <Input label="Motorista" value={form.driverName} maxLength={160} onChange={(event) => set("driverName", event.target.value)} />
+      ) : null}
+      <RemovalPartyFields
+        value={{ supplierId: form.supplierId, towDriverId: form.towDriverId, authorityCredentialId: form.authorityCredentialId }}
+        options={parties}
+        errors={fieldErrors}
+        yardId={form.yardId}
+        onChange={(next) => { setPartyNotice(null); setForm((current) => ({ ...current, ...next })); }}
+      />
+      {partyNotice ? <div role="status" className="novo-processo-full-width">{partyNotice}</div> : null}
+    </div>
       </div>
+      <div hidden={!showRoute}>
+        <div className="work-order-form-grid process-form-grid">
+          <Input label="Motorista" value={form.driverName} maxLength={160} onChange={(event) => set("driverName", event.target.value)} />
       <Field error={fieldError("removalCalledTime")}>
         <Input label="Hora do chamado" type="time" value={form.removalCalledTime} onChange={(event) => set("removalCalledTime", event.target.value)} aria-invalid={invalid("removalCalledTime")} />
       </Field>
-      <Field error={fieldError("removalArrivalTime") ?? (timesWarning ? <small style={warningStyle} role="status">{timesWarning}</small> : null)}>
+      <Field error={fieldError("removalArrivalTime") ?? (timesWarning ? <small className="novo-processo-warning" role="status">{timesWarning}</small> : null)}>
         <Input label="Chegada ao local" type="time" value={form.removalArrivalTime} onChange={(event) => set("removalArrivalTime", event.target.value)} aria-invalid={invalid("removalArrivalTime")} />
       </Field>
       <Field error={fieldError("removalDistanceKm")}>
         <Input label="Km percorrido (só ida)" value={form.removalDistanceKm} inputMode="decimal" maxLength={13} placeholder="0" onChange={(event) => set("removalDistanceKm", event.target.value)} aria-invalid={invalid("removalDistanceKm")} />
       </Field>
-      <div />
       <Input label="Cidade de origem" value={form.removalOriginCity} maxLength={160} onChange={(event) => set("removalOriginCity", event.target.value)} />
       <Input label="Cidade de destino" value={form.removalDestinationCity} maxLength={160} onChange={(event) => set("removalDestinationCity", event.target.value)} />
+        </div>
+      </div>
     </div>
   );
 
   const vehicleSummary = [[form.brand, form.model].filter(Boolean).join(" "), form.color, form.year].filter((part) => part && String(part).trim()).join(" · ");
   const reviewStep = (
     <>
-    <dl style={summaryGrid}>
+    <dl className="novo-processo-summary">
       <Summary label="Placa" value={form.unidentified ? [form.plate, "Bem não identificado"].filter(Boolean).join(" · ") : form.plate || form.chassis || form.renavam} />
       <Summary label="Veículo" value={vehicleSummary} />
       <Summary label="Lacre · Motor" value={[form.sealNumber, form.engineNumber].filter(Boolean).join(" · ")} />
@@ -620,6 +661,8 @@ export function NovoProcessoModal({
       <Summary label="Pedido por" value={[profile?.name, form.originAuthority].filter(Boolean).join(" · ")} />
       <Summary label="Documento de remoção" value={form.removalDocumentNumber} />
       <Summary label="Pátio · Setor · UOP" value={[yardName, sectorName, uopName].filter(Boolean).join(" · ")} />
+      <Summary label="Prestador · Guincheiro" value={[partyName(suppliers, form.supplierId), partyName(towDrivers, form.towDriverId)].filter(Boolean).join(" · ")} />
+      {parties.canCredentials ? <Summary label="Credencial da autoridade" value={partyName(credentials, form.authorityCredentialId) ?? ""} /> : null}
       <Summary label="Remoção" value={[
         form.driverName,
         form.removalCalledTime ? `chamado ${form.removalCalledTime}` : "",
@@ -642,15 +685,14 @@ export function NovoProcessoModal({
 
   const bodies = [vehicleStep, originStep, reviewStep];
   const summaries = [
-    [form.unidentified ? [form.plate, "Bem não identificado"].filter(Boolean).join(" · ") : form.plate || form.chassis || form.renavam, vehicleSummary].filter(Boolean).join(" · "),
-    [form.removalDocumentNumber, yardName, sectorName, uopName, formatEntryDate(form.enteredAt)].filter(Boolean).join(" · "),
-    "",
+    [form.plate || form.chassis || form.renavam, vehicleSummary].filter(Boolean).join(" · "),
+    [form.removalDocumentNumber, yardName, sectorName, uopName].filter(Boolean).join(" · "),
   ];
 
   return (
-    <Modal title="Novo processo" open onClose={onClose} size="lg">
+    <ProcessFormModal title="Novo processo" onClose={onClose}>
       <form onSubmit={handleSubmit} noValidate>
-        <p style={noteStyle}>Rascunho guardado neste navegador: se a página cair, o que você digitou volta.</p>
+        <p className="novo-processo-note">Rascunho guardado neste navegador: se a página cair, o que você digitou volta.</p>
         {serverError ? (
           <Alert title="Não foi possível registrar" tone="danger">
             {serverError}
@@ -658,21 +700,21 @@ export function NovoProcessoModal({
         ) : null}
         <StepList
           label="Novo processo"
+          compact
           steps={STEP_NAMES.map((name, index) => ({
             key: name,
             state: index < step ? "done" : index === step ? "current" : "future",
-            heading: `Passo ${index + 1} de 3 · ${name}`,
             doneLabel: index < step ? "feito" : undefined,
-            futureTitle: name,
+            heading: `Passo ${index + 1} de 3 · ${name}`,
             action: index < step ? (
-              <button type="button" className="ui-steps__action" disabled={saving} onClick={() => goTo(index)}>
+              <button type="button" className="ui-steps__action" title={summaries[index] || undefined} disabled={saving} onClick={() => goTo(index)}>
                 Alterar
               </button>
             ) : undefined,
-            children: index < step ? <p className="ui-steps__resumo">{summaries[index] || "—"}</p> : bodies[index],
+            children: bodies[index],
           }))}
         />
-        <div ref={actionsRef}>
+        <div className="process-form-actions" ref={actionsRef}>
           {/* Junto do botão que a pessoa acabou de usar: no alto da janela, em tela baixa, o aviso ficaria fora da vista. */}
           {notice ? (
             <div role="alert" style={{ marginTop: "var(--space-16)" }}>
@@ -688,7 +730,7 @@ export function NovoProcessoModal({
           <NovoProcessoFooter step={step} saving={saving} previewStatus={preview.status} onCancel={cancel} onBack={() => goTo(step - 1)} />
         </div>
       </form>
-    </Modal>
+    </ProcessFormModal>
   );
 }
 
@@ -717,7 +759,7 @@ export function OpenNoticeAlert({
     return (
       <Alert title="O processo aberto por este envio foi anulado." tone="warning">
         <span>Para registrar a entrada, abra outro processo com estes dados.</span>
-        <span style={noticeActions}>
+        <span className="novo-processo-notice-actions">
           <Button type="button" size="sm" variant="secondary" disabled={saving} onClick={onSendAsNew}>Abrir novo</Button>
         </span>
       </Alert>
@@ -727,7 +769,7 @@ export function OpenNoticeAlert({
     const [opened] = notice.processes;
     return (
       <Alert title="Este envio já abriu um processo, com outros dados." tone="warning">
-        <span style={noticeActions}>
+        <span className="novo-processo-notice-actions">
           {opened && onOpenProcess ? (
             <Button type="button" size="sm" variant="secondary" disabled={saving} onClick={() => onOpenProcess(opened.id)}>Abrir o processo</Button>
           ) : null}
@@ -741,12 +783,12 @@ export function OpenNoticeAlert({
   return (
     <Alert title="Já existe processo aberto desta placa neste pátio" tone="warning">
       {onOpenProcess ? notice.processes.map((process) => (
-        <span key={process.id} style={noticeActions}>
+        <span key={process.id} className="novo-processo-notice-actions">
           <span>{`${getStatusLabel(process.status)}, aberto em ${formatDateTime(process.openedAt)}`}</span>
           <Button type="button" size="sm" variant="secondary" disabled={saving} onClick={() => onOpenProcess(process.id)}>Abrir o existente</Button>
         </span>
       )) : null}
-      <span style={noticeActions}>
+      <span className="novo-processo-notice-actions">
         <Button type="button" size="sm" variant="secondary" disabled={saving} onClick={onConfirm}>Abrir outro mesmo assim</Button>
       </span>
     </Alert>
@@ -771,9 +813,9 @@ export function NovoProcessoFooter({
   readonly onBack: () => void;
 }) {
   return (
-    <footer style={footerStyle}>
+    <footer className="novo-processo-footer">
       {step === 2 && previewStatus === "error" ? (
-        <p style={{ ...noteStyle, margin: "0 auto 0 0", alignSelf: "center" }}>Sem a prévia, o processo pode ser salvo e os itens lançados depois.</p>
+        <p className="novo-processo-note novo-processo-note--footer">Sem a prévia, o processo pode ser salvo e os itens lançados depois.</p>
       ) : null}
       <Button type="button" variant="ghost" onClick={onCancel} disabled={saving}>
         Cancelar
@@ -814,7 +856,7 @@ export function EntryChargeItemsSection({
   if (state.status === "forbidden") return null;
   let body: ReactNode;
   if (state.status === "idle") {
-    body = <p style={noteStyle}>Escolha o perfil e o pátio no passo 2 para ver os itens sugeridos.</p>;
+    body = <p className="novo-processo-note">Escolha o perfil e o pátio no passo 2 para ver os itens sugeridos.</p>;
   } else if (state.status === "loading") {
     body = <Skeleton lines={2} />;
   } else if (state.status === "error") {
@@ -831,7 +873,7 @@ export function EntryChargeItemsSection({
     const warnings = preview.warnings.map((warning) => warning.message);
     const missingItemNote =
       preview.items.length > 0 && !preview.items.some((item) => selected.includes(item.tariffId)) ? (
-        <p style={warningStyle} role="status">A entrada precisa deste item. Marque de novo para salvar o processo.</p>
+        <p className="novo-processo-warning" role="status">A entrada precisa deste item. Marque de novo para salvar o processo.</p>
       ) : null;
     if (preview.items.length === 0 && !preview.daily) {
       const emptyDetail = showValues ? "Os itens podem ser lançados depois, na aba de cobrança." : "O processo pode ser salvo sem itens.";
@@ -859,8 +901,8 @@ export function EntryChargeItemsSection({
                 <tr>
                   <th>Item</th>
                   <th>Cobrança</th>
-                  <th style={moneyCell}>Qtd.</th>
-                  <th style={moneyCell}>Valor</th>
+                  <th className="novo-processo-money-cell">Qtd.</th>
+                  <th className="novo-processo-money-cell">Valor</th>
                 </tr>
               </thead>
               <tbody>
@@ -874,8 +916,8 @@ export function EntryChargeItemsSection({
                       />
                     </td>
                     <td>{item.billingModeLabel}</td>
-                    <td style={moneyCell}>{item.quantity.replace(".", ",")}</td>
-                    <td style={moneyCell}>{formatMoney(item.totalAmount, preview.currency)}</td>
+                    <td className="novo-processo-money-cell">{item.quantity.replace(".", ",")}</td>
+                    <td className="novo-processo-money-cell">{formatMoney(item.totalAmount, preview.currency)}</td>
                   </tr>
                 ))}
                 {preview.daily ? (
@@ -884,23 +926,23 @@ export function EntryChargeItemsSection({
                       {preview.daily.serviceCatalogName} — sugerido pelo tipo de veículo <Badge tone="info">prévia</Badge>
                     </td>
                     <td>{preview.daily.billingModeLabel}</td>
-                    <td style={moneyCell}>{preview.daily.quantity.replace(".", ",")}</td>
-                    <td style={moneyCell}>{formatMoney(preview.daily.unitAmount, preview.daily.currency)}</td>
+                    <td className="novo-processo-money-cell">{preview.daily.quantity.replace(".", ",")}</td>
+                    <td className="novo-processo-money-cell">{formatMoney(preview.daily.unitAmount, preview.daily.currency)}</td>
                   </tr>
                 ) : null}
               </tbody>
             </table>
           </div>
           {missingItemNote}
-          <p style={noteStyle}>A diária é só prévia: ela é lançada dia a dia depois da recepção, com a tarifa da data de entrada.</p>
-          {warnings.length > 0 ? <p style={warningStyle} role="status">{warnings.join(" ")}</p> : null}
+          <p className="novo-processo-note">A diária é só prévia: ela é lançada dia a dia depois da recepção, com a tarifa da data de entrada.</p>
+          {warnings.length > 0 ? <p className="novo-processo-warning" role="status">{warnings.join(" ")}</p> : null}
         </>
       );
     }
   }
   return (
-    <section style={chargesBlock} aria-label="Itens de cobrança da entrada">
-      <h3 style={{ ...sectionTitle, margin: "0 0 var(--space-8)" }}>Itens de cobrança da entrada</h3>
+    <section className="novo-processo-charges" aria-label="Itens de cobrança da entrada">
+      <h3 className="novo-processo-section-title novo-processo-section-title--charges">Itens de cobrança da entrada</h3>
       {body}
       {error ? <small className="form-error">{error}</small> : null}
     </section>
@@ -921,7 +963,7 @@ function Field({ children, error, tag }: { readonly children: ReactNode; readonl
   return (
     <div>
       {children}
-      {tag ? <div style={tagRow}>{tag}</div> : null}
+      {tag ? <div className="novo-processo-tag-row">{tag}</div> : null}
       {error ?? null}
     </div>
   );
@@ -930,10 +972,51 @@ function Field({ children, error, tag }: { readonly children: ReactNode; readonl
 function Summary({ label, value }: { readonly label: string; readonly value: string | undefined }) {
   return (
     <>
-      <dt style={summaryLabel}>{label}</dt>
+      <dt className="novo-processo-summary-label">{label}</dt>
       <dd style={{ margin: 0 }}>{value && value.trim() ? value : "—"}</dd>
     </>
   );
 }
 
 export default NovoProcessoModal;
+
+/** As janelas de processo usam o Modal da biblioteca e mantêm o foco durante a edição. */
+export function ProcessFormModal({ title, onClose, children }: {
+  readonly title: string;
+  readonly onClose: () => void;
+  readonly children: ReactNode;
+}) {
+  const container = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    container.current?.querySelector<HTMLButtonElement>('button[aria-label="Fechar"]')?.focus();
+    return () => { if (previous?.isConnected) previous.focus(); };
+  }, []);
+
+  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.defaultPrevented) return;
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      onClose();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const fields = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+      'button, a[href], input:not([type="hidden"]), select, textarea, [tabindex]',
+    )).filter((element) => element.tabIndex >= 0 && !element.matches(":disabled") && element.getClientRects().length > 0);
+    const first = fields[0];
+    const last = fields.at(-1);
+    if (!first || !last) return;
+    if (event.shiftKey ? document.activeElement === first : document.activeElement === last) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
+  }
+
+  return (
+    <div ref={container} onKeyDown={handleKeyDown}>
+      <Modal title={title} open onClose={onClose} size="lg">{children}</Modal>
+    </div>
+  );
+}

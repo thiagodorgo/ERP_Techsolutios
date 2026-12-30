@@ -2,6 +2,11 @@
 // delas sai só de `PsCores`, e nenhum nome de peça se repete.
 import 'dart:io';
 
+import 'package:erp_techsolutions_mobile/shared/theme/erp_mobile_theme.dart';
+import 'package:erp_techsolutions_mobile/shared/theme/ps_cores.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/campo_kit.dart';
+import 'package:erp_techsolutions_mobile/shared/ui/ps_componentes.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _kit = 'lib/shared/ui/campo_kit.dart';
@@ -28,8 +33,8 @@ List<String> ferem(Map<String, String> fontes) {
   for (final proibido in ['colorScheme', 'Color(0x', 'Colors.']) {
     if (kit.contains(proibido)) achados.add('$_kit usa $proibido');
   }
-  if (_classe.hasMatch(fontes[_atalho] ?? '')) {
-    achados.add('$_atalho declara peça');
+  if (fontes.containsKey(_atalho)) {
+    achados.add('$_atalho reexporta o kit');
   }
   final pecas = {
     for (final m in _classe.allMatches(kit)) m[1]!,
@@ -50,6 +55,68 @@ void main() {
   test('uma peça, um lugar, cor só por PsCores', () {
     expect(ferem(_fontes()), isEmpty);
   });
+
+  for (final (nome, tema, cores) in [
+    ('claro', ErpMobileTheme.light(), PsCores.claro),
+    ('escuro', ErpMobileTheme.dark(), PsCores.escuro),
+    (
+      'alto contraste',
+      ErpMobileTheme.highContrast(),
+      PsCores.altoContrasteCores,
+    ),
+  ]) {
+    testWidgets('o botão principal de campo passa pelo kit comum em $nome', (
+      tester,
+    ) async {
+      var toques = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: tema,
+          home: Scaffold(
+            body: MediaQuery(
+              data: MediaQueryData(textScaler: TextScaler.linear(2)),
+              child: CampoBotaoPrincipal(
+                rotulo: 'Confirmar o registro da evidência',
+                icone: Icons.check,
+                onPressed: () => toques++,
+              ),
+            ),
+          ),
+        ),
+      );
+      final botao = find.widgetWithText(
+        PsPrimaryButton,
+        'Confirmar o registro da evidência',
+      );
+      expect(botao, findsOneWidget);
+      expect(tester.getSize(botao).height, greaterThanOrEqualTo(52));
+      await tester.tap(botao);
+      expect(toques, 1);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('os selos usam o tom semântico do tema $nome', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: tema,
+          home: Builder(
+            builder: (context) {
+              for (final (tom, frente, fundo) in [
+                (CampoTom.sucesso, cores.sucesso, cores.sucessoFundo),
+                (CampoTom.atencao, cores.atencao, cores.atencaoFundo),
+                (CampoTom.pendente, cores.pendente, cores.pendenteFundo),
+              ]) {
+                final selo = campoTom(context, tom);
+                expect(selo.fundo, fundo);
+                expect(selo.frente, cores.textoSobreEstado(frente));
+              }
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+    });
+  }
 
   test('controle: a guarda enxerga a cor solta e a peça repetida', () {
     final fontes = _fontes();

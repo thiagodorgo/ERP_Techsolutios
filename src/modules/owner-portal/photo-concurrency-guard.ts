@@ -1,10 +1,7 @@
 // Ω5P PR-17b — S2+C2 (junta-5 UNÂNIME, requisito OBRIGATÓRIO — convergência agente-secops + critico-adversarial):
-// SEMÁFORO GLOBAL de concorrência para a decodificação/resize de fotos, no PROCESSO Node INTEIRO (não por sessão,
-// não por rota). O timeout de 4000ms do pipeline (owner-portal.photo-pipeline.ts) NÃO cancela trabalho SÍNCRONO
-// já em curso — um `Jimp.read()`/resize em andamento continua consumindo CPU até terminar, o timeout só desiste
-// de ESPERAR a resposta. Quem realmente CONTÉM o CPU-bound é este limite: no máximo N decodificações simultâneas
-// no processo; a (N+1)-ésima requisição recebe 503 IMEDIATO — nunca enfileira sem teto (isso só trocaria fila de
-// CPU por fila de memória/latência não-cotada).
+// SEMÁFORO GLOBAL por processo da API. O trabalho do portal ocupa uma vaga até o evento close
+// do filho, inclusive se a resposta pública já venceu o prazo. A requisição acima de N recebe 503
+// imediato, sem fila.
 //
 // N=3 — dado o volume BAIXO do owner-portal (superfície pública de consulta, não um pipeline de mídia em massa);
 // number explícito exigido pelo crítico (C2). Zero dependência nova (contador in-process).

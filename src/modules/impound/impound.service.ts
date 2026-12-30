@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { Prisma } from "@prisma/client";
 import { assertCreationRequirements } from "../creation-requirements/creation-requirements.js";
 import { applyM01AdminBornBlock } from "../core-saas/permissions/catalog.js";
 
@@ -88,6 +89,18 @@ import {
   type InspectionReviewResult,
 } from "./impound.inspection-review.js";
 import { impoundOpenRequestHash, type OpenRequestParsers } from "./impound.open-request.js";
+import {
+  authorityCredentialInactiveError,
+  defaultRemovalPartyReader,
+  removalPartyNotFoundError,
+  supplierInactiveError,
+  towDriverInactiveError,
+  towDriverSupplierMismatchError,
+  type RemovalParties,
+  type RemovalPartiesCheck,
+  type RemovalPartiesPatch,
+  type RemovalPartyReader,
+} from "./impound.removal-parties.js";
 import { SIMPLE_PREENTRY_MODE, assertOpeningRequirements, normalizeSimplePreentry } from "./impound.preentry.js";
 import { runEntryCorrection, type EntryCorrectionFacts } from "./impound-entry-correction.js";
 import {
@@ -600,7 +613,48 @@ export class ImpoundService {
     private readonly entryOptionReaders?: EntryOptionReaders,
     private readonly resolveLateEntryReach: typeof resolveUsersReach = resolveUsersReach,
     private readonly samePersonNotice?: ExitSamePersonNotice,
+    // B-LEG-M09-06 (G-CAMPOS) — DI opcional (testes); o padrão segue a persistência do processo.
+    private readonly removalPartyReader: RemovalPartyReader = defaultRemovalPartyReader,
   ) {}
+
+  // B-LEG-M09-06 (G-CAMPOS) — confere só o que MUDOU: um cadastro inativado depois não trava a correção de outro
+  // campo. O par prestador × guincheiro é conferido sempre que um dos dois muda, com o valor FINAL dos dois.
+  private async resolveRemovalParties(actor: ImpoundActorContext, current: RemovalParties, patch: RemovalPartiesPatch, tx?: Prisma.TransactionClient): Promise<RemovalPartiesPatch> {
+    const changed = (field: keyof RemovalParties) => patch[field] !== undefined && (patch[field] ?? undefined) !== current[field];
+    const supplierChanged = changed("supplierId");
+    const towDriverChanged = changed("towDriverId");
+    const credentialChanged = changed("authorityCredentialId");
+    if (!supplierChanged && !towDriverChanged && !credentialChanged) return patch;
+    const reader = this.removalPartyReader;
+    const reach = tx ? await reader.readReach(actor, tx) : await this.resolveScope(actor);
+    const supplierId = patch.supplierId === undefined ? current.supplierId : patch.supplierId ?? undefined;
+    const towDriverId = patch.towDriverId === undefined ? current.towDriverId : patch.towDriverId ?? undefined;
+    if (supplierChanged && supplierId) {
+      const supplier = await reader.findSupplier(actor, supplierId, tx);
+      if (!supplier) throw removalPartyNotFoundError("supplier_not_found");
+      if (!supplier.isActive) throw supplierInactiveError();
+    }
+    if ((supplierChanged || towDriverChanged) && towDriverId) {
+      const towDriver = await reader.findTowDriver(actor, towDriverId, tx);
+      // Guincheiro já gravado que saiu do alcance: com o prestador trocado, o par não pode ser confirmado.
+      if (!towDriver) throw towDriverChanged ? removalPartyNotFoundError("tow_driver_not_found") : towDriverSupplierMismatchError();
+      if (towDriverChanged && !towDriver.isActive) throw towDriverInactiveError();
+      if (towDriver.supplierId !== supplierId) throw towDriverSupplierMismatchError();
+    }
+    if (credentialChanged && patch.authorityCredentialId) {
+      const credential = await reader.findAuthorityCredential(actor, patch.authorityCredentialId, tx);
+      // Fora do alcance de quem grava responde igual à inexistente, antes da situação.
+      if (!credential || !canAccessRequiredYard(reach, credential.yardId)) throw removalPartyNotFoundError("authority_credential_not_found");
+      if (credential.status !== "ACTIVE") throw authorityCredentialInactiveError();
+    }
+    return patch;
+  }
+
+  // As mesmas regras, de novo, na transação que grava: entre a conferência acima e a gravação o cadastro pode mudar.
+  private removalPartiesCheck(actor: ImpoundActorContext, patch: RemovalPartiesPatch): RemovalPartiesCheck | undefined {
+    if (patch.supplierId === undefined && patch.towDriverId === undefined && patch.authorityCredentialId === undefined) return undefined;
+    return async (tx, locked) => { await this.resolveRemovalParties(actor, locked ?? {}, patch, tx); };
+  }
 
   // B-LEG-M12-07 — resolve a financeira (id → nome) dentro do tenant. A FK composta é o backstop DB; esta
   // resolução dá o 404 amigável antes do INSERT/UPDATE e alimenta o NOME exibido no DTO.
@@ -682,6 +736,8 @@ export class ImpoundService {
     );
     const branchId = parseOptionalUuid(query.branch_id ?? query.branchId, "branchId");
     const uopId = parseOptionalUuid(query.uop_id ?? query.uopId, "uopId");
+    const supplierId = parseOptionalUuid(query.supplier_id ?? query.supplierId, "supplierId");
+    const towDriverId = parseOptionalUuid(query.tow_driver_id ?? query.towDriverId, "towDriverId");
     const financialInstitutionId = parseOptionalUuid(
       query.financial_institution_id ?? query.financialInstitutionId,
       "financialInstitutionId",
@@ -711,6 +767,8 @@ export class ImpoundService {
       profileId: parseOptionalUuid(query.profile_id ?? query.profileId, "profileId"),
       ...(branchId === undefined ? {} : { branchId }),
       ...(uopId === undefined ? {} : { uopId }),
+      ...(supplierId === undefined ? {} : { supplierId }),
+      ...(towDriverId === undefined ? {} : { towDriverId }),
       ...(vehicleTypeId === undefined ? {} : { vehicleTypeId }),
       ...(financialInstitutionId === undefined ? {} : { financialInstitutionId }),
       ...(financed === undefined ? {} : { financed }),
@@ -1078,6 +1136,12 @@ export class ImpoundService {
       date: entryDate.declaredAt ?? now,
     });
     const financeira = simple ? undefined : await this.resolveOptionalFinancialInstitution(actor.tenantId, body.financial_institution_id ?? body.financialInstitutionId);
+    const removalParties: RemovalParties = simple ? {} : {
+      supplierId: parseOptionalUuid(body.supplier_id ?? body.supplierId, "supplierId"),
+      towDriverId: parseOptionalUuid(body.tow_driver_id ?? body.towDriverId, "towDriverId"),
+      authorityCredentialId: parseOptionalUuid(body.authority_credential_id ?? body.authorityCredentialId, "authorityCredentialId"),
+    };
+    await this.resolveRemovalParties(actor, {}, removalParties);
     if (warnOpenProcess && !confirmOpenProcess) await this.assertNoOpenSamePlate(actor, scope, yardId, vehiclePlate);
     const created = await this.repository.createProcess({
       tenantId: actor.tenantId,
@@ -1123,6 +1187,8 @@ export class ImpoundService {
       serviceOrderId: parseOptionalUuid(body.service_order_id ?? body.serviceOrderId, "serviceOrderId"),
       financialInstitutionId: financeira?.id,
       financialInstitutionName: financeira?.name,
+      ...removalParties,
+      checkRemovalParties: this.removalPartiesCheck(actor, removalParties),
       createdBy: actor.userId,
       updatedBy: actor.userId,
       declaredEnteredAt: entryDate.declaredAt,
@@ -1832,6 +1898,12 @@ export class ImpoundService {
     if (current.vehicleTypeId && vehicleTypeId === null) {
       throw new ImpoundError(422, "IMPOUND_INVALID", "vehicle_type_required", "Informe o tipo de veículo.", "vehicleTypeId");
     }
+    const removalParties = await this.resolveRemovalParties(actor, current, {
+      supplierId: parseNullableUuid(patchValue(body, "supplier_id", "supplierId"), "supplierId"),
+      towDriverId: parseNullableUuid(patchValue(body, "tow_driver_id", "towDriverId"), "towDriverId"),
+      authorityCredentialId: parseNullableUuid(patchValue(body, "authority_credential_id", "authorityCredentialId"), "authorityCredentialId"),
+    });
+    const checkRemovalParties = this.removalPartiesCheck(actor, removalParties);
     const patch = {
       vehiclePlate: normalizePlatePatch(body.vehicle_plate ?? body.vehiclePlate),
       vehicleChassis: normalizeChassisPatch(body.vehicle_chassis ?? body.vehicleChassis),
@@ -1862,6 +1934,7 @@ export class ImpoundService {
       legalBasis: nullableString(body.legal_basis ?? body.legalBasis, 240),
       financialInstitutionId: financeira === undefined ? undefined : financeira ? financeira.id : null,
       financialInstitutionName: financeira === null ? null : financeira?.name,
+      ...removalParties,
     };
     const changedFields = changedPatchFields(current, patch);
     if (changedFields.length === 0) return current;
@@ -1898,7 +1971,7 @@ export class ImpoundService {
         tenantId: actor.tenantId,
         processId: normalizedProcessId,
         actorId: actor.userId,
-        patch,
+        patch: { ...patch, checkRemovalParties },
         changedFields: (locked) => changedPatchFields(locked, patch),
         buildEvent,
       });
@@ -1908,6 +1981,7 @@ export class ImpoundService {
       tenantId: actor.tenantId,
       processId: normalizedProcessId,
       ...patch,
+      checkRemovalParties,
       updatedBy: actor.userId,
       event: buildEvent(changedFields),
     });
@@ -2924,6 +2998,11 @@ function parseNullableUuid(value: unknown, field: string): string | null | undef
   if (value === undefined) return undefined;
   if (value === null || value === "") return null;
   return parseOptionalUuid(value, field) ?? null;
+}
+
+// `null` explícito retira o vínculo; `??` o confundiria com campo ausente.
+function patchValue(body: RawRecord, snake: string, camel: string): unknown {
+  return Object.prototype.hasOwnProperty.call(body, snake) ? body[snake] : body[camel];
 }
 
 function changedPatchFields(

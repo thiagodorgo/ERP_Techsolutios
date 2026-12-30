@@ -1,4 +1,22 @@
-[
+{
+ "publicWrites": [
+  [
+   "src/modules/authority/authority-mobile.routes.ts",
+   "runPublicCutoverWork(tenantId,",
+   "removals.requestRemovalFromApp("
+  ],
+  [
+   "src/modules/authority/authority-mobile.routes.ts",
+   "runPublicCutoverWork(session.tenantId,",
+   "upload = await parseRemovalPhotoUpload(request)"
+  ],
+  [
+   "src/modules/external-vehicle-status/external-status.routes.ts",
+   "runPublicCutoverWork(tenantId,",
+   "service.query(credential,"
+  ]
+ ],
+ "candidates": [
   "src/app.ts app.use(\"/api/v1\", (_request, response) => {",
   "src/app.ts app.use(\"/api/v1\", attachAuthenticatedActor(), createAccountRouter());",
   "src/app.ts app.use(\"/api/v1\", attachAuthenticatedActor(), createAttachmentsRouter(undefined, resolveUserName));",
@@ -38,7 +56,7 @@
   "src/app.ts app.use(\"/api/v1\", attachAuthenticatedActor(), createFinancialTitleRouter());",
   "src/app.ts app.use(\"/api/v1\", attachAuthenticatedActor(), createFinancialYardStampRouter());",
   "src/app.ts app.use(\"/api/v1\", attachAuthenticatedActor(), createFineRouter(service));",
-  "src/app.ts app.use(\"/api/v1\", attachAuthenticatedActor(), createFiscalRouter());",
+  "src/app.ts app.use(\"/api/v1\", attachAuthenticatedActor(), createFiscalRouter(undefined, options.resolveFiscalDocumentService));",
   "src/app.ts app.use(\"/api/v1\", attachAuthenticatedActor(), createFuelLogRouter(() => createDefaultFuelLogService(service)));",
   "src/app.ts app.use(\"/api/v1\", attachAuthenticatedActor(), createGeoRouter());",
   "src/app.ts app.use(\"/api/v1\", attachAuthenticatedActor(), createGeoRoutingRouter());",
@@ -942,8 +960,18 @@
   "src/modules/legacy-import/reconciliation.routes.ts router.use(createPersistentRbacContextMiddleware());",
   "src/modules/legacy-import/reconciliation.routes.ts router.use(tenantContextMiddleware);",
   "src/modules/legacy-import/rollback.routes.ts router.get \"/legacy-import/batches/:batchId/rollback/:rollbackId\"",
+  "src/modules/legacy-import/rollback.routes.ts router.get \"/legacy-import/rollback/current\"",
+  "src/modules/legacy-import/rollback.routes.ts router.post \"/legacy-import/batches/:batchId/rollback/:rollbackId/approvals\"",
+  "src/modules/legacy-import/rollback.routes.ts router.post \"/legacy-import/batches/:batchId/rollback/:rollbackId/authorize-legacy-reopen\"",
+  "src/modules/legacy-import/rollback.routes.ts router.post \"/legacy-import/batches/:batchId/rollback/:rollbackId/capture-after-open\"",
+  "src/modules/legacy-import/rollback.routes.ts router.post \"/legacy-import/batches/:batchId/rollback/:rollbackId/confirm-legacy-reopen\"",
+  "src/modules/legacy-import/rollback.routes.ts router.post \"/legacy-import/batches/:batchId/rollback/:rollbackId/events/:eventId/confirm-reentry\"",
   "src/modules/legacy-import/rollback.routes.ts router.post \"/legacy-import/batches/:batchId/rollback/:rollbackId/execute-before-open\"",
-  "src/modules/legacy-import/rollback.routes.ts router.use(createPersistentRbacContextMiddleware());",
+  "src/modules/legacy-import/rollback.routes.ts router.post \"/legacy-import/batches/:batchId/rollback/:rollbackId/finalize-after-open\"",
+  "src/modules/legacy-import/rollback.routes.ts router.post \"/legacy-import/batches/:batchId/rollback/:rollbackId/finalize-before-open\"",
+  "src/modules/legacy-import/rollback.routes.ts router.post \"/legacy-import/batches/:batchId/rollback/:rollbackId/freeze-after-open\"",
+  "src/modules/legacy-import/rollback.routes.ts router.post \"/legacy-import/batches/:batchId/rollback/requests\"",
+  "src/modules/legacy-import/rollback.routes.ts router.use(createPersistentRbacContextMiddleware(options));",
   "src/modules/legacy-import/rollback.routes.ts router.use(tenantContextMiddleware);",
   "src/modules/letter-cadastros/letter-cadastros.routes.ts router.delete \"/letter-cadastros/auctioneers/:id\"",
   "src/modules/letter-cadastros/letter-cadastros.routes.ts router.delete \"/letter-cadastros/authority-seals/:id\"",
@@ -1012,6 +1040,8 @@
   "src/modules/operator-profiles/operator-profile.routes.ts router.post \"/operator-profiles\"",
   "src/modules/operator-profiles/operator-profile.routes.ts router.use(createPersistentRbacContextMiddleware());",
   "src/modules/operator-profiles/operator-profile.routes.ts router.use(tenantContextMiddleware);",
+  "src/modules/owner-portal/owner-portal.photo-worker.ts child.send { buffer: source",
+  "src/modules/owner-portal/owner-portal.photo-worker.ts process.send result",
   "src/modules/owner-portal/owner-portal.routes.ts router.get \"/dossier\"",
   "src/modules/owner-portal/owner-portal.routes.ts router.get \"/payer/cep/:cep\"",
   "src/modules/owner-portal/owner-portal.routes.ts router.get \"/photos/:opaqueRef\"",
@@ -1044,6 +1074,10 @@
   "src/modules/payouts/payout.routes.ts router.get \"/payouts/yards/:yardId/rules\"",
   "src/modules/payouts/payout.routes.ts router.get \"/payouts/yards/:yardId/rules/history\"",
   "src/modules/payouts/payout.routes.ts router.get \"/payouts/yards/:yardId/tax-profile\"",
+  "src/modules/payouts/payout.routes.ts router.post \"/payouts/charges/:chargeId/refunds\"",
+  "src/modules/payouts/payout.routes.ts router.post \"/payouts/duplicate-refund-cases/:caseId/confirm\"",
+  "src/modules/payouts/payout.routes.ts router.post \"/payouts/holds/:holdId/releases\"",
+  "src/modules/payouts/payout.routes.ts router.post \"/payouts/reconciliation/:intentId\"",
   "src/modules/payouts/payout.routes.ts router.post \"/payouts/yards/:yardId/recipients\"",
   "src/modules/payouts/payout.routes.ts router.post \"/payouts/yards/:yardId/recipients/:recipientId/confirm-account\"",
   "src/modules/payouts/payout.routes.ts router.post \"/payouts/yards/:yardId/rules\"",
@@ -1074,6 +1108,7 @@
   "src/modules/platform/platform.routes.ts router.use(\"/cloud-cost-allocations\", createCloudCostAllocationPlatformRouter());",
   "src/modules/platform/platform.routes.ts router.use(\"/cloud-costs\", createCloudCostsPlatformRouter());",
   "src/modules/platform/platform.routes.ts router.use(\"/cloud-usage\", createCloudUsagePlatformRouter());",
+  "src/modules/platform/platform.routes.ts router.use(createPlatformProviderChangeConfirmerRouter());",
   "src/modules/pois/poi.routes.ts router.get \"/pois\"",
   "src/modules/pois/poi.routes.ts router.get \"/pois/:poiId\"",
   "src/modules/pois/poi.routes.ts router.patch \"/pois/:poiId\"",
@@ -1102,6 +1137,12 @@
   "src/modules/provider-connections/provider-assignments.routes.ts router.get \"/provider-assignments\"",
   "src/modules/provider-connections/provider-assignments.routes.ts router.post \"/provider-assignments\"",
   "src/modules/provider-connections/provider-assignments.routes.ts router.post \"/provider-assignments/end\"",
+  "src/modules/provider-connections/provider-change-confirmers.platform.routes.ts router.get \"/tenants/:tenantId/provider-change-confirmers\"",
+  "src/modules/provider-connections/provider-change-confirmers.platform.routes.ts router.post \"/tenants/:tenantId/provider-change-confirmers\"",
+  "src/modules/provider-connections/provider-change-confirmers.platform.routes.ts router.post \"/tenants/:tenantId/provider-change-confirmers/:confirmerId/revoke\"",
+  "src/modules/provider-connections/provider-change-confirmers.routes.ts router.get \"/provider-change-confirmers\"",
+  "src/modules/provider-connections/provider-change-confirmers.routes.ts router.post \"/provider-change-confirmers\"",
+  "src/modules/provider-connections/provider-change-confirmers.routes.ts router.post \"/provider-change-confirmers/:confirmerId/revoke\"",
   "src/modules/provider-connections/provider-change-requests.routes.ts router.get \"/provider-change-requests\"",
   "src/modules/provider-connections/provider-change-requests.routes.ts router.post \"/provider-change-requests\"",
   "src/modules/provider-connections/provider-change-requests.routes.ts router.post \"/provider-change-requests/:requestId/cancel\"",
@@ -1116,6 +1157,7 @@
   "src/modules/provider-connections/provider.routes.ts router.post \"/provider-connections/:connectionId/webhook-key\"",
   "src/modules/provider-connections/provider.routes.ts router.put \"/provider-connections/:connectionId/credentials\"",
   "src/modules/provider-connections/provider.routes.ts router.use(\"/provider-assignments\", tenantContextMiddleware, createPersistentRbacContextMiddleware());",
+  "src/modules/provider-connections/provider.routes.ts router.use(\"/provider-change-confirmers\", (_req, res, next) => { res.set(\"Cache-Control\", \"no-store\"); next(); }, tenantContextMiddleware, createPersistentRbacContextMiddleware());",
   "src/modules/provider-connections/provider.routes.ts router.use(\"/provider-change-requests\", (_req, res, next) => { res.set(\"Cache-Control\", \"no-store\"); next(); }, tenantContextMiddleware, createPersistentRbacContextMiddleware());",
   "src/modules/provider-connections/provider.routes.ts router.use(\"/provider-connections\", (_req, res, next) => { res.set(\"Cache-Control\", \"no-store\"); next(); }, tenantContextMiddleware, createPersistentRbacContextMiddleware());",
   "src/modules/provider-vehicles/provider-vehicle.routes.ts router.get \"/provider-vehicles\"",
@@ -1503,4 +1545,5 @@
   "src/routes/health.routes.ts healthRouter.get \"/health\"",
   "src/routes/health.routes.ts healthRouter.get \"/health/ready\"",
   "src/routes/health.routes.ts healthRouter.get \"/health/worker\""
-]
+ ]
+}

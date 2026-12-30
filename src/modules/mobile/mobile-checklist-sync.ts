@@ -209,6 +209,7 @@ const TERMINAL_CONFLICT_NEXT_ACTIONS: Readonly<Record<string, string>> = {
   checklist_run_locked: "stop_retrying_and_request_run_reopen",
   // Vistoria cancelada não se reabre (não é prova de nada): o caminho é abrir outra pela ordem de serviço.
   checklist_run_cancelled: "stop_retrying_and_start_new_run",
+  checklist_answer_conflict: "review_checklist_answer_conflict",
   // B-LEG-M02-03a — outra ação (ou outro aparelho) já abriu a vistoria desta custódia e fase: NÃO é sucesso
   // falso nem reabertura. O `server_id` do conflito aponta a run que existe e o app a ADOTA (remapeamento
   // local→servidor) para seguir respondendo nela; repetir a criação devolve o mesmo conflito para sempre.
@@ -582,7 +583,15 @@ async function handleAnswer(
   const answer = canonicalType === "checklist.item_answer"
     ? buildAnswerPayload(action, componentId)
     : buildNotePayload(action, componentId, existingAnswer);
-  const updated = await service.updateRun(actor, runId, { answers: [answer] });
+  const expectedVersion = action.payload.expected_version;
+  if (expectedVersion !== undefined && expectedVersion !== null &&
+      (typeof expectedVersion !== "string" || !Number.isFinite(Date.parse(expectedVersion)))) {
+    throw routeError(400, "MOBILE_SYNC_INVALID_PAYLOAD", "invalid_payload", "Invalid expected_version.");
+  }
+  const updated = await service.updateRun(actor, runId, {
+    answerChannel: "sync",
+    answers: [{ ...answer, expectedVersion }],
+  });
 
   return acceptedResult(action, updated);
 }

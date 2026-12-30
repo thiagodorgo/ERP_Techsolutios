@@ -1,5 +1,5 @@
-import { AlertTriangle, Ban, CheckCircle2, FileSpreadsheet, FileText, Hourglass, Printer, ReceiptText, Search, XCircle } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { AlertTriangle, Ban, CheckCircle2, FileSpreadsheet, FileText, Hourglass, ListFilter, Printer, ReceiptText, XCircle } from "lucide-react";
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import { DenseTable } from "../../../../components/dense-list";
@@ -11,7 +11,7 @@ import { StatePanel, StatePanelAction } from "../../../../components/patterns/St
 import { PeriodFields } from "../../yard-stamps/YardStampsFilters";
 import { FISCAL_SITUATION, LISTED_STATUSES, RECIPIENT_LABEL, formatBrl, formatCents, formatDateTime, formatDay, situationOf, type FiscalSituation } from "../fiscal-documents.labels";
 import type { FiscalDocument, FiscalDocumentDetail, FiscalDocumentDetailWithCapabilities, FiscalDocumentStatus, FiscalSort } from "../fiscal-documents.types";
-import { appliedPeriod, EMPTY_FISCAL_FILTER, FISCAL_SEARCH_MAX, fiscalPeriodProblem, UUID, type FiscalFilter } from "../fiscal-filter";
+import { appliedPeriod, EMPTY_FISCAL_FILTER, fiscalPeriodProblem, UUID, type FiscalFilter } from "../fiscal-filter";
 import { periodText } from "../fiscal-report";
 import type { useFiscalDaily } from "../useFiscalDaily";
 import type { FiscalDocumentsState } from "../useFiscalDocuments";
@@ -20,7 +20,7 @@ import type { NfsePrint } from "../useNfsePrint";
 import { FiscalDocumentActions, type FiscalActionsHost, type FiscalNotice } from "./FiscalDocumentActions";
 import { NfsePrintAction } from "./NfsePrintAction";
 
-// B-NFSE-TELA (F2) — peças das 3 aparências da tela "Documentos fiscais" (`/finance/documentos-fiscais`), no padrão
+// B-NFSE-TELA (F2) — componentes da tela "Documentos fiscais" (`/finance/documentos-fiscais`), no padrão
 // `D-PADRAO-BLOCOS-CLICAVEIS` (referências `nfse-3opcoes.reference.html` e `financeiro-ab.reference.html`; tela-modelo
 // `WorkOrdersPage` e a irmã `ChequesPage`): indicadores e blocos que FILTRAM a lista (o filtro aparece no chip e sai
 // com um clique), linha de UMA altura sem botão, clique/Enter/Espaço abre o detalhe logo abaixo (um por vez). Só
@@ -37,7 +37,8 @@ export type FiscalDocumentsViewModel = FiscalActionsHost & {
   readonly onPage: (page: number) => void;
   readonly yards: readonly { readonly id: string; readonly name: string }[];
   readonly details: Readonly<Record<string, FiscalDetailState>>;
-  readonly onOpen: (document: FiscalDocument) => void;
+  readonly openKey: string | null;
+  readonly onToggleDetail: (document: FiscalDocument) => void;
   readonly onRetry: () => void;
   // F5 — o aviso da página: leva o resultado de uma ação quando a linha já saiu da lista. As ações vêm de `FiscalActionsHost`.
   readonly notice: FiscalNotice | null;
@@ -45,8 +46,6 @@ export type FiscalDocumentsViewModel = FiscalActionsHost & {
   readonly report: FiscalReportActions | null;
   readonly daily: ReturnType<typeof useFiscalDaily>;
   readonly print: NfsePrint;
-  /** O servidor só procura pelo nome para quem lê dado pessoal. */
-  readonly searchesNames: boolean;
   readonly canOpenProcess: boolean;
 };
 
@@ -63,19 +62,37 @@ export function SituationPill({ situation }: { readonly situation: FiscalSituati
   return <StatusPill sm label={tone.label} bg={tone.bg} fg={tone.fg} />;
 }
 
-export function FiscalHeader({ model }: { readonly model: FiscalDocumentsViewModel }) {
+export function FiscalHeader({ model, filtersOpen, onToggleFilters }: {
+  readonly model: FiscalDocumentsViewModel;
+  readonly filtersOpen: boolean;
+  readonly onToggleFilters: () => void;
+}) {
   const { report } = model;
   return (
     <PageHeader
-      kicker="FINANCEIRO"
+      kicker="GESTÃO"
       title="Documentos fiscais"
-      subtitle="As notas fiscais de serviço dos pátios: o que está emitido, o que espera a prefeitura e o que voltou com recusa. A nota é emitida na ficha do processo."
+      subtitle="Consulte as notas dos pátios. A emissão é feita na ficha do processo."
       actions={
         <>
-          <Link className="pat-btn" to="/patios/processos?aba=liberados">
-            <FileText size={15} aria-hidden="true" />
-            Ir aos processos liberados
-          </Link>
+          {!isBlocking(model) ? (
+            <button
+              type="button"
+              className="pat-btn"
+              aria-expanded={filtersOpen}
+              aria-controls={filtersOpen ? "filtros-avancados-fiscais" : undefined}
+              onClick={onToggleFilters}
+            >
+              <ListFilter size={15} aria-hidden="true" />
+              Filtrar
+            </button>
+          ) : null}
+          {model.canOpenProcess ? (
+            <Link className="pat-btn" to="/patios/processos?aba=liberados">
+              <FileText size={15} aria-hidden="true" />
+              Ir aos processos liberados
+            </Link>
+          ) : null}
           {report ? (
             <>
               <button type="button" className="pat-btn" disabled={report.locked} aria-label="Exportar a lista em planilha" onClick={() => void report.start("export")}>
@@ -248,7 +265,7 @@ export function FiscalKpis({ model, columns = 4 }: { readonly model: FiscalDocum
 export function StatusBlocks({ model }: { readonly model: FiscalDocumentsViewModel }) {
   const summary = model.list.loading ? null : model.list.data?.filteredSummary;
   return (
-    <div className="financeiro-bc__blocks" role="group" aria-label="Situação da nota">
+    <div className="pat-os-tabs" role="group" aria-label="Situação da nota">
       {LISTED_STATUSES.map((status) => {
         const pressed = model.filter.status === status;
         const count = summary?.byStatus[status].count;
@@ -287,49 +304,7 @@ export function YardSelect({ model }: { readonly model: FiscalDocumentsViewModel
   );
 }
 
-/** Busca por número (e por nome, para quem lê dado pessoal). Vai ao servidor quando a pessoa para de digitar, ou no Enter. */
-function FiscalSearch({ model }: { readonly model: FiscalDocumentsViewModel }) {
-  const applied = model.filter.q;
-  const [text, setText] = useState(applied);
-  const sent = useRef(applied);
-  const latest = useRef(model);
-  latest.current = model;
-  // O filtro mudou por fora (chip, voltar): o campo acompanha. A própria digitação nunca é reescrita.
-  useEffect(() => {
-    if (applied === sent.current) return;
-    sent.current = applied;
-    setText(applied);
-  }, [applied]);
-  const send = () => {
-    const q = text.trim();
-    if (q === sent.current) return;
-    sent.current = q;
-    latest.current.onFilter({ ...latest.current.filter, q });
-  };
-  const sendRef = useRef(send);
-  sendRef.current = send;
-  useEffect(() => {
-    const timer = window.setTimeout(() => sendRef.current(), 400);
-    return () => window.clearTimeout(timer);
-  }, [text]);
-  const label = model.searchesNames ? "Buscar por número ou nome" : "Buscar por número";
-  return (
-    <form
-      role="search"
-      onSubmit={(event) => {
-        event.preventDefault();
-        send();
-      }}
-    >
-      <label className="pat-os-search">
-        <Search size={14} aria-hidden="true" />
-        <input type="search" aria-label={label} placeholder={label} maxLength={FISCAL_SEARCH_MAX} value={text} onChange={(event) => setText(event.currentTarget.value)} />
-      </label>
-    </form>
-  );
-}
-
-/** F5 — "Arquivadas": só as notas arquivadas (o servidor as tira da lista normal). Ao lado do pátio; o chip sai num clique. */
+/** F5 — "Arquivadas": só as notas arquivadas (o servidor as tira da lista normal). O chip sai num clique. */
 export function ArchivedToggle({ model }: { readonly model: FiscalDocumentsViewModel }) {
   const pressed = model.filter.archived;
   return (
@@ -454,28 +429,23 @@ const SORT_FIELD: Readonly<Record<string, string>> = { number: "number", issued:
 
 /** A lista de uma linha por nota; clicar (ou Enter/Espaço) abre o detalhe logo abaixo, um por vez. */
 export function FiscalTable({ model, withProgress = false }: { readonly model: FiscalDocumentsViewModel; readonly withProgress?: boolean }) {
-  const [openKey, setOpenKey] = useState<string | null>(null);
   // Janela estreita: só o que identifica a nota; o resto está no detalhe.
-  const narrow = useNarrowScreen("(max-width: 900px)");
+  const narrow = useNarrowScreen("(max-width: 1024px)");
   const rows = model.list.data?.items ?? [];
-  const toggle = (document: FiscalDocument) => {
-    setOpenKey((current) => (current === document.id ? null : document.id));
-    if (openKey !== document.id) model.onOpen(document);
-  };
   const columns: DenseColumn<FiscalDocument>[] = [
     {
       key: "number",
-      header: "NÚMERO",
+      header: "Número",
       width: "15%",
       sortable: true,
-      render: (d) => (d.number ? <b style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: 12 }}>{`nº ${d.number}`}</b> : <span className="pat-cell-muted">sem número</span>),
+      render: (d) => (d.number ? `nº ${d.number}` : <span className="pat-cell-muted">sem número</span>),
     },
-    { key: "issued", header: "EMISSÃO", width: "13%", tabular: true, sortable: true, render: (d) => formatDay(d.issuedAt) },
-    { key: "plate", header: "PLACA", width: "11%", render: (d) => d.plate ?? "—" },
-    { key: "name", header: "NOME", render: (d) => d.partyName ?? "—" },
-    { key: "yard", header: "PÁTIO", width: "15%", render: (d) => yardNameOf(model, d.yardId) },
-    { key: "amount", header: "VALOR", width: "13%", align: "right", tabular: true, sortable: true, render: (d) => <b>{formatBrl(d.totalAmount)}</b> },
-    { key: "status", header: "SITUAÇÃO", width: "18%", sortable: true, render: (d) => <SituationPill situation={situationOf(d)} /> },
+    { key: "issued", header: "Emissão", width: "13%", tabular: true, sortable: true, render: (d) => formatDay(d.issuedAt) },
+    { key: "plate", header: "Placa", width: "11%", render: (d) => d.plate ?? "—" },
+    { key: "name", header: "Nome", render: (d) => d.partyName ?? "—" },
+    { key: "yard", header: "Pátio", width: "15%", render: (d) => yardNameOf(model, d.yardId) },
+    { key: "amount", header: "Valor", width: "13%", align: "right", tabular: true, sortable: true, render: (d) => formatBrl(d.totalAmount) },
+    { key: "status", header: "Situação", width: "18%", sortable: true, render: (d) => <SituationPill situation={situationOf(d)} /> },
   ];
   const visibleColumns = narrow ? columns.filter((column) => ["number", "name", "amount", "status"].includes(column.key)).map((column) => ({ ...column, width: "25%" })) : columns;
   const [field, dir] = model.filter.sort.split(":") as [string, "asc" | "desc"];
@@ -488,8 +458,8 @@ export function FiscalTable({ model, withProgress = false }: { readonly model: F
       keyForRow={(d) => d.id}
       sort={{ key: sortKey, dir }}
       onSort={onSort}
-      onRowClick={toggle}
-      expandedKey={openKey}
+      onRowClick={model.onToggleDetail}
+      expandedKey={model.openKey}
       renderDetail={(d) => <FiscalDetail model={model} document={d} withProgress={withProgress} />}
       cellTitle={(d, key) => (key === "yard" ? yardNameOf(model, d.yardId) : key === "name" ? (d.partyName ?? undefined) : key === "status" ? FISCAL_SITUATION[situationOf(d)].label : undefined)}
     />
@@ -547,25 +517,30 @@ export function mostraAvisoForaDasConfirmadas(resumo: Readonly<Partial<Record<Fi
   return FORA_DAS_CONFIRMADAS.some((situacao) => (resumo[situacao]?.count ?? 0) > 0);
 }
 
-export function FiscalListPanel({ model, title, withBlocks = true, withProgress = false }: { readonly model: FiscalDocumentsViewModel; readonly title?: string; readonly withBlocks?: boolean; readonly withProgress?: boolean }) {
+export function FiscalListPanel({ model, filtersOpen }: {
+  readonly model: FiscalDocumentsViewModel;
+  readonly filtersOpen: boolean;
+}) {
   const total = model.list.data?.pagination.totalItems;
   const summary = model.list.loading ? null : model.list.data?.filteredSummary;
   const problem = fiscalPeriodProblem(model.filter);
   const beyondIssued = model.filter.status === null && mostraAvisoForaDasConfirmadas(summary?.byStatus ?? null);
   return (
-    <section className="financeiro-bc__panel" aria-label={title ?? "Lista de notas fiscais"}>
+    <section className="financeiro-bc__panel" aria-label="Lista de notas fiscais">
+      {filtersOpen ? (
+        <div id="filtros-avancados-fiscais" className="financeiro-bc__toolbar" role="group" aria-label="Filtros avançados">
+          <YardSelect model={model} />
+          <PeriodFields value={model.filter} onChange={({ from, to }) => model.onFilter({ ...model.filter, from, to })} hint="Pela data de emissão da nota." />
+        </div>
+      ) : null}
       <div className="financeiro-bc__toolbar">
-        {title ? <b style={{ fontSize: 14 }}>{title}</b> : null}
-        <FiscalSearch model={model} />
-        <YardSelect model={model} />
-        <PeriodFields value={model.filter} onChange={({ from, to }) => model.onFilter({ ...model.filter, from, to })} hint="Pela data de emissão da nota." />
         <ArchivedToggle model={model} />
+        <StatusBlocks model={model} />
         <span className="pat-os-count" style={{ marginLeft: "auto" }} aria-busy={model.list.loading ? true : undefined}>
           {model.list.loading || total === undefined ? <CountSkeleton width={64} /> : <>{plural(total, "nota", "notas")} · Total <b data-total-filtrado="">{formatCents(model.list.data?.totalAmountCents)}</b></>}
         </span>
       </div>
       {problem ? <p role="alert" className="fiscal-dias__note" style={{ padding: "8px 18px 0", color: "var(--color-status-danger)" }}>{problem}</p> : null}
-      {withBlocks ? <StatusBlocks model={model} /> : null}
       <FilterChipBar model={model} />
       {beyondIssued ? (
         <p className="fiscal-dias__note" data-aviso-total="" style={{ padding: "8px 18px 0" }}>
@@ -577,7 +552,7 @@ export function FiscalListPanel({ model, title, withBlocks = true, withProgress 
       ) : null}
       <div style={{ marginTop: 10 }}>
         <FiscalListStates model={model}>
-          <FiscalTable model={model} withProgress={withProgress} />
+          <FiscalTable model={model} />
         </FiscalListStates>
       </div>
       <FiscalPager model={model} />

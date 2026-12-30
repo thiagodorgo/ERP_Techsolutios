@@ -92,6 +92,7 @@ export type FiscalDocument = {
   readonly providerCode?: string | null;
   readonly providerConnectionId?: string | null;
   readonly provider?: string | null;
+  readonly providerSource?: "yard" | "organization_default" | null;
   readonly providerContractVersion?: string | null;
   readonly dpsId?: string | null;
   readonly dpsSeries?: string | null;

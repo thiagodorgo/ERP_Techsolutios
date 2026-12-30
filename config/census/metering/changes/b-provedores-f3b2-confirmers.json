@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "provider-change-confirmers",
+  "reason": "Designação de confirmadores da organização com RLS forçada.",
+  "decisionRef": "prisma/migrations/20270113030001_provider_change_confirmers/migration.sql",
+  "operations": [
+    { "kind": "include", "table": "provider_change_confirmers" }
+  ]
+}

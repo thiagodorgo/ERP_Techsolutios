@@ -371,16 +371,16 @@ export function buildAuctionEventQuery(filters: AuctionEventFilters): string {
 }
 
 // GET /auction-events (screen:patios.auctions + impound:read). Mock → vazio honesto; erro propaga (o hook classifica).
-export async function listAuctionEvents(context: AuctionApiContext, filters: AuctionEventFilters = {}): Promise<{ items: AuctionEventListItem[]; total: number }> {
+export async function listAuctionEvents(context: AuctionApiContext, filters: AuctionEventFilters = {}, signal?: AbortSignal): Promise<{ items: AuctionEventListItem[]; total: number }> {
   if (isMockMode()) return { items: [], total: 0 };
-  const response = await apiRequest<unknown>(`/auction-events${buildAuctionEventQuery(filters)}`, context);
+  const response = await apiRequest<unknown>(`/auction-events${buildAuctionEventQuery(filters)}`, { ...context, signal });
   return adaptAuctionEventList(response);
 }
 
 // GET /auction-events/summary — todos os indicadores. Mock → null (a tela mostra "—", nunca 0 inventado).
-export async function getAuctionEventSummary(context: AuctionApiContext): Promise<AuctionEventSummary | null> {
+export async function getAuctionEventSummary(context: AuctionApiContext, signal?: AbortSignal): Promise<AuctionEventSummary | null> {
   if (isMockMode()) return null;
-  const response = await apiRequest<unknown>("/auction-events/summary", context);
+  const response = await apiRequest<unknown>("/auction-events/summary", { ...context, signal });
   return adaptAuctionEventSummary(response);
 }
 
@@ -457,9 +457,9 @@ export async function publishAuctionEvent(context: AuctionApiContext, eventId: s
 }
 
 // GET /impound-processes/auction-funnel (impound:read) — contagem por etapa + aptos sem leilão. Mock → vazio honesto.
-export async function getAuctionFunnel(context: AuctionApiContext): Promise<AuctionFunnelSummary> {
+export async function getAuctionFunnel(context: AuctionApiContext, signal?: AbortSignal): Promise<AuctionFunnelSummary> {
   if (isMockMode()) return { stages: [], total: null, eligibleWithoutLot: { total: null, byVehicleType: [] } };
-  const response = await apiRequest<unknown>("/impound-processes/auction-funnel", context);
+  const response = await apiRequest<unknown>("/impound-processes/auction-funnel", { ...context, signal });
   return adaptAuctionFunnel(response);
 }
 
@@ -467,12 +467,13 @@ export async function getAuctionFunnel(context: AuctionApiContext): Promise<Auct
 export async function listAuctionFunnelProcesses(
   context: AuctionApiContext,
   filters: { status?: string; withoutAuctionLot?: boolean } = {},
+  signal?: AbortSignal,
 ): Promise<{ items: AuctionFunnelProcessRow[]; total: number }> {
   if (isMockMode()) return { items: [], total: 0 };
   const query = new URLSearchParams({ queue: "auction" });
   if (filters.status) query.set("status", filters.status);
   if (filters.withoutAuctionLot) query.set("without_auction_lot", "true");
-  const response = await apiRequest<unknown>(`/impound-processes?${query.toString()}`, context);
+  const response = await apiRequest<unknown>(`/impound-processes?${query.toString()}`, { ...context, signal });
   return adaptAuctionFunnelProcessList(response, Date.now());
 }
 

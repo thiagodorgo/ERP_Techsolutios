@@ -64,12 +64,13 @@ export type UpdateTowDriverInput = Partial<
     | "fullName"
     | "supplierId"
     | "branchId"
-    | "usualVehicleId"
     | "yardId"
     | "isActive"
     | "updatedBy"
   >
 > & {
+  // null = retirar o equipamento usual; ausente = não mexer (salvo troca de fornecedor, que solta o antigo).
+  readonly usualVehicleId?: string | null;
   readonly tenantId: string;
   readonly driverId: string;
   // B-SEG-RECORTE-PATIO F10b — alcance efetivo do autor (portão de filial da escrita) e o conjunto legível

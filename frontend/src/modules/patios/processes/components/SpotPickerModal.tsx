@@ -1,13 +1,12 @@
 import type { FormEvent } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Alert, Button, Modal, Select } from "../../../../components/ui";
 import { ApiError } from "../../../../services/api/client";
-import { getYardOccupancy, listYardsFromApi } from "../../yards/yards.service";
-import type { YardItem, YardSpotItem } from "../../yards/yards.types";
+import { getSpotOptions, type EntryOption } from "../entry-options.service";
 import { allocateSpot, moveSpot } from "../processes.service";
 import { YARD_TRANSFER_IN_TRANSIT_MESSAGE } from "../yard-transfer.messages";
-import type { ProcessesApiContext } from "../processes.types";
+import type { ProcessesApiContext, YardTransferOption } from "../processes.types";
 
 // Movimentação de vaga (impound:allocate) a partir do DOSSIÊ (process-centric): escolhe pátio + vaga LIVRE.
 // mode="allocate" → POST /:id/spot; mode="move" → POST /:id/spot/move (backend classifica intra vs cross-pátio).
@@ -28,9 +27,9 @@ export function SpotPickerSelectors({
   onRetryYards,
   onRetrySpots,
 }: {
-  readonly yards: readonly Pick<YardItem, "id" | "name">[];
+  readonly yards: readonly EntryOption[];
   readonly yardId: string;
-  readonly spots: readonly Pick<YardSpotItem, "id" | "code" | "vehicleClassLabel" | "covered">[];
+  readonly spots: YardTransferOption["spots"];
   readonly spotId: string;
   readonly loadingYards: boolean;
   readonly loadingSpots: boolean;
@@ -117,9 +116,9 @@ export function SpotPickerModal({
   readonly onClose: () => void;
   readonly onDone: () => void;
 }) {
-  const [yards, setYards] = useState<YardItem[]>([]);
+  const [yards, setYards] = useState<readonly EntryOption[]>([]);
   const [yardId, setYardId] = useState("");
-  const [spots, setSpots] = useState<YardSpotItem[]>([]);
+  const [spots, setSpots] = useState<YardTransferOption["spots"]>([]);
   const [spotId, setSpotId] = useState("");
   const [loadingYards, setLoadingYards] = useState(true);
   const [loadingSpots, setLoadingSpots] = useState(false);
@@ -134,11 +133,12 @@ export function SpotPickerModal({
     let active = true;
     setLoadingYards(true);
     setYardsError(null);
-    void listYardsFromApi(context, { limit: 100 })
+    void getSpotOptions(context)
       .then((data) => {
         if (!active) return;
-        setYards(currentYardId ? data.items.filter((yard) => yard.id === currentYardId) : data.items);
-        if (currentYardId) setYardId(currentYardId);
+        const available = currentYardId ? data.yards.filter((yard) => yard.id === currentYardId) : data.yards;
+        setYards(available);
+        if (currentYardId) setYardId(available[0]?.id ?? "");
       })
       .catch(() => {
         if (!active) return;
@@ -163,11 +163,11 @@ export function SpotPickerModal({
     let active = true;
     setLoadingSpots(true);
     setSpotsError(null);
-    void getYardOccupancy(context, yardId)
-      .then((occ) => {
+    void getSpotOptions(context, yardId)
+      .then((data) => {
         if (!active) return;
         // Só vagas LIVRES são destino válido (a vaga de origem não aparece).
-        setSpots(occ.items.filter((spot) => spot.status === "FREE" && spot.id !== fromSpotId));
+        setSpots(data.spots.filter((spot) => spot.id !== fromSpotId));
       })
       .catch(() => {
         if (!active) return;
@@ -181,8 +181,6 @@ export function SpotPickerModal({
       active = false;
     };
   }, [yardId, context, fromSpotId, spotsReload]);
-
-  const freeSpots = useMemo(() => spots, [spots]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -214,7 +212,7 @@ export function SpotPickerModal({
   const title = mode === "move" ? "Mover o processo de vaga" : "Alocar o processo em uma vaga";
 
   return (
-    <Modal title={title} open onClose={onClose}>
+    <Modal title={title} open onClose={onClose} size="lg">
       <form onSubmit={handleSubmit} noValidate>
         {error ? (
           <Alert title="Não foi possível concluir" tone="danger">
@@ -222,29 +220,34 @@ export function SpotPickerModal({
           </Alert>
         ) : null}
 
-        <SpotPickerSelectors
-          yards={yards}
-          yardId={yardId}
-          spots={freeSpots}
-          spotId={spotId}
-          loadingYards={loadingYards}
-          loadingSpots={loadingSpots}
-          yardsError={yardsError}
-          spotsError={spotsError}
-          onYardChange={(nextYardId) => {
-            // Já no mesmo quadro: sem vagas antigas e sem "Nenhuma vaga livre" antes de a consulta começar.
-            setYardId(nextYardId);
-            setSpotId("");
-            setSpots([]);
-            setSpotsError(null);
-            setLoadingSpots(Boolean(nextYardId));
-          }}
-          onSpotChange={setSpotId}
-          onRetryYards={() => setYardsReload((value) => value + 1)}
-          onRetrySpots={() => setSpotsReload((value) => value + 1)}
-        />
+        <div className="pat-spot-picker-grid">
+          <SpotPickerSelectors
+            yards={yards}
+            yardId={yardId}
+            spots={spots}
+            spotId={spotId}
+            loadingYards={loadingYards}
+            loadingSpots={loadingSpots}
+            yardsError={yardsError}
+            spotsError={spotsError}
+            onYardChange={(nextYardId) => {
+              // Já no mesmo quadro: sem vagas antigas e sem "Nenhuma vaga livre" antes de a consulta começar.
+              setYardId(nextYardId);
+              setSpotId("");
+              setSpots([]);
+              setSpotsError(null);
+              setLoadingSpots(Boolean(nextYardId));
+            }}
+            onSpotChange={setSpotId}
+            onRetryYards={() => setYardsReload((value) => value + 1)}
+            onRetrySpots={() => setSpotsReload((value) => value + 1)}
+          />
+        </div>
 
-        {yardId && !loadingSpots && !spotsError && freeSpots.length === 0 ? (
+        {!loadingYards && !yardsError && yards.length === 0 ? (
+          <p>Nenhum pátio disponível para alocar o veículo.</p>
+        ) : null}
+        {yardId && !loadingSpots && !spotsError && spots.length === 0 ? (
           <p style={{ fontSize: 13, color: "var(--tela-texto-3)", marginTop: 8 }}>Nenhuma vaga livre neste pátio. Escolha outro pátio ou libere uma vaga.</p>
         ) : null}
 
@@ -267,6 +270,7 @@ export function messageFor(err: unknown): string {
     if (err.reason === "spot_process_mismatch") return "Esta vaga está ocupada por outro veículo. Atualize a tela e tente de novo.";
     if (err.reason === "yard_transfer_unavailable") return "O veículo continua neste pátio. Para mudar de pátio, use Registrar saída, Outro pátio da empresa.";
     if (err.reason === "yard_transfer_in_transit") return YARD_TRANSFER_IN_TRANSIT_MESSAGE;
+    if (err.reason === "process_already_parked") return "Este veículo já ocupa uma vaga. Confira a vaga na ficha antes de movê-lo.";
     if (err.reason === "process_left_yard") return "O veículo já saiu do pátio e não ocupa vaga. Atualize a tela.";
     if (err.status === 409) return "A vaga não está mais livre ou o processo já está estacionado. Recarregue e tente novamente.";
     if (err.status === 422) return "Movimentação não permitida para o estado atual do processo.";

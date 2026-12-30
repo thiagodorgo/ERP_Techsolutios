@@ -63,6 +63,8 @@ Tabela de preços nasce com início de vigência e escopo explícito de convêni
 
 Abastecimento direto da Frota exige o operador informado no novo lançamento. Um reenvio que corresponde ao pedido gravado conserva o lançamento anterior, inclusive se ele foi criado sem operador.
 
+Ordem de manutenção nasce com oficina ou prestador e um custo informado ou prazo para orçamento. Quem cadastra a manutenção informa uma das duas opções. As ordens anteriores são preservadas.
+
 ## Comissão e repasse
 
 | Entidade | Obrigatório no cadastro | Responsável | Registros antigos |

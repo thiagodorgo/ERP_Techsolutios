@@ -24,6 +24,8 @@ export type PayoutPartStatus = "TO_PAY" | "SENT" | "SETTLED" | "RETAINED" | "REL
 export type PayoutLedgerRow = {
   readonly id: string;
   readonly payoutId: string;
+  /** Id da cobrança de repasse (`payout_charges.id`). A tela de conferência M05-03 identifica o estorno por ele. */
+  readonly chargeId: string;
   readonly intentId: string;
   readonly kind: "share" | "hold";
   readonly vehiclePlate: string | null;
@@ -60,6 +62,8 @@ export type PayoutLedgerPart = {
 /** A memória de cálculo de um pagamento, como foi congelada quando a cobrança nasceu. */
 export type PayoutLedgerDetail = {
   readonly id: string;
+  /** Id da cobrança de repasse (`payout_charges.id`); igual a `id` do detalhe. */
+  readonly chargeId: string;
   readonly intentId: string;
   readonly vehiclePlate: string | null;
   readonly removalDocumentNumber: string | null;

@@ -79,6 +79,7 @@ import { persistLegacyGeographicProjection } from "./importers/geographic.import
 import type { LegacyGeographyCounters } from "./importers/geographic.js";
 import { AUTHORIZATION_GRANT_MODEL_PREFIX, M09_CALL_WITHOUT_YARD_REASON, applyLegacyM09Foundation, type M09ProjectionTarget } from "./importers/m09.import.js";
 import { ensureDefaultYardLink } from "../authority/authority-unit.repository.js";
+import { TeamError } from "../teams/team.types.js";
 import { applyLegacyM02Inspections } from "./importers/m02.import.js";
 import type { applyLegacyM02Media } from "./importers/m02-media.import.js";
 import { applyLegacyM01Projection, type LegacySaleWriter } from "./importers/m01-projection.import.js";
@@ -1958,6 +1959,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
       const departmentPlan = planLegacyDepartmentTeams(departmentRows);
       for (const item of departmentPlan.held) await hold("departamentos", item.sourceKey, "Falta o nome.");
       const waiting = new Set<string>();
+      const mappedTeamIds = new Map<string, string>();
       for (const team of departmentPlan.teams) {
         const mapping = await tx.legacyRecordMap.findFirst({
           where: {
@@ -1968,17 +1970,29 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
             target_model: "Team",
           },
           select: { target_id: true },
+          orderBy: { created_at: "asc" },
         });
         const existing = await tx.team.findFirst({
           where: { tenant_id: tenantId, ...(mapping ? { id: mapping.target_id } : { name: team.name }) },
           select: { id: true },
         });
-        if (existing) continue;
+        if (existing) {
+          if (mapping) mappedTeamIds.set(team.sourceKey, existing.id);
+          continue;
+        }
         waiting.add(team.sourceKey);
         await hold("departamentos", team.sourceKey, `Equipe sem líder e sem filial de atuação. Departamento de origem ${team.sourceKey}.`);
       }
+      // A atualização dos escopos bloqueia as equipes em ordem de ID. A recarga segue a mesma ordem.
+      const teamOrder = (row: LegacyDepartmentRow) => mappedTeamIds.get(String(row.dt_id).trim()) ?? "";
+      const eligibleDepartments = departmentRows.filter((row) => !waiting.has(String(row.dt_id).trim()));
+      eligibleDepartments.sort((left, right) => {
+        const leftId = teamOrder(left);
+        const rightId = teamOrder(right);
+        return leftId < rightId ? -1 : leftId > rightId ? 1 : 0;
+      });
       const applied = await applyLegacyDepartmentTeams({
-        departmentRows: departmentRows.filter((row) => !waiting.has(String(row.dt_id ?? "").trim())),
+        departmentRows: eligibleDepartments,
         userRows: input.userRows as readonly LegacyDepartmentUserRow[],
         resolveUserId: async (legacyUserId) => {
           const mapping = await tx.legacyRecordMap.findFirst({
@@ -1995,59 +2009,55 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         },
         target: {
           ensureTeam: async (team) => {
-            const mapping = await tx.legacyRecordMap.findFirst({
-              where: {
+            const mappedTeamId = mappedTeamIds.get(team.sourceKey);
+            if (mappedTeamId) {
+              // Mesma trava da edição de equipes. A contagem roda depois da trava, na mesma transação.
+              await tx.$queryRaw`
+                SELECT id FROM teams WHERE tenant_id = ${tenantId}::uuid AND id = ${mappedTeamId}::uuid FOR UPDATE
+              `;
+              const scopes = await tx.userAccessScope.count({
+                where: { tenant_id: tenantId, team_id: mappedTeamId, scope_type: "TEAM" },
+              });
+              if (scopes > 0) {
+                throw new TeamError(409, "TEAM_CONFLICT", "team_in_access_scope", "Team is used as an access scope.");
+              }
+              const updated = await tx.team.update({
+                where: { tenant_id_id: { tenant_id: tenantId, id: mappedTeamId } },
+                data: {
+                  name: team.name,
+                  type: team.type,
+                  is_active: team.isActive,
+                  updated_by: input.actorUserId ?? null,
+                },
+              });
+              return { id: updated.id };
+            }
+            const target = await tx.team.findFirst({ where: { tenant_id: tenantId, name: team.name } })
+              ?? await tx.team.create({
+                data: {
+                  tenant_id: tenantId,
+                  name: team.name,
+                  type: team.type,
+                  is_active: team.isActive,
+                  created_by: input.actorUserId ?? null,
+                  updated_by: input.actorUserId ?? null,
+                },
+              });
+            await tx.legacyRecordMap.create({
+              data: {
                 tenant_id: tenantId,
                 source_system: input.sourceSystem,
                 source_table: "departamentos",
                 source_key: team.sourceKey,
+                source_key_normalized: normalizeLegacySourceKey(team.sourceKey),
                 target_model: "Team",
+                target_id: target.id,
+                relation_type: "1:1",
+                import_batch_id: input.importBatchId,
+                created_by: input.actorUserId ?? null,
+                updated_by: input.actorUserId ?? null,
               },
-              orderBy: { created_at: "asc" },
             });
-            let target = mapping
-              ? await tx.team.findFirst({ where: { tenant_id: tenantId, id: mapping.target_id } })
-              : null;
-            if (target) {
-              target = await tx.team.update({
-                where: { tenant_id_id: { tenant_id: tenantId, id: target.id } },
-                data: {
-                  name: team.name,
-                  type: team.type,
-                  is_active: team.isActive,
-                  updated_by: input.actorUserId ?? null,
-                },
-              });
-            } else {
-              target = await tx.team.findFirst({ where: { tenant_id: tenantId, name: team.name } });
-              target ??= await tx.team.create({
-                data: {
-                  tenant_id: tenantId,
-                  name: team.name,
-                  type: team.type,
-                  is_active: team.isActive,
-                  created_by: input.actorUserId ?? null,
-                  updated_by: input.actorUserId ?? null,
-                },
-              });
-            }
-            if (!mapping) {
-              await tx.legacyRecordMap.create({
-                data: {
-                  tenant_id: tenantId,
-                  source_system: input.sourceSystem,
-                  source_table: "departamentos",
-                  source_key: team.sourceKey,
-                  source_key_normalized: normalizeLegacySourceKey(team.sourceKey),
-                  target_model: "Team",
-                  target_id: target.id,
-                  relation_type: "1:1",
-                  import_batch_id: input.importBatchId,
-                  created_by: input.actorUserId ?? null,
-                  updated_by: input.actorUserId ?? null,
-                },
-              });
-            }
             return { id: target.id };
           },
           // O sistema antigo não diz a função do membro: quem ainda não é membro ESPERA o cadastro.
@@ -2073,7 +2083,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         existing: applied.members.length - applied.createdMembers,
         held,
       };
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
   persistCutoverUser: NonNullable<LegacyImportRepository["persistCutoverUser"]> = (tenantId, input, lease) => {
@@ -2304,7 +2314,7 @@ export class PrismaLegacyImportRepository implements LegacyImportRepository {
         },
         hasMap: async (sourceTable, sourceKey) => Boolean(await tx.legacyRecordMap.findFirst({
           where: { tenant_id: tenantId, source_system: input.sourceSystem, source_table: sourceTable, source_key: sourceKey,
-            target_model: { not: LEGACY_HISTORICAL_RECORD_TARGET_MODEL } }, select: { id: true },
+            target_model: sourceTable === "veiculos" ? "ImpoundProcess" : { not: LEGACY_HISTORICAL_RECORD_TARGET_MODEL } }, select: { id: true },
         })),
         hasRecord: async (sourceTable, sourceKey) => Boolean(await tx.historicalRecord.findFirst({
           where: { tenant_id: tenantId, source_system: input.sourceSystem, source_table: sourceTable, source_key: sourceKey },

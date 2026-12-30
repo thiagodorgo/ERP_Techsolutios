@@ -39,6 +39,7 @@ export type FleetAccessPerson = {
   readonly name: string;
   readonly roles: readonly string[];
   readonly grantedScreens: readonly string[];
+  readonly revocableScreens: readonly string[];
   readonly deniedScreens: readonly string[];
   readonly inaccessibleScreens: readonly string[];
 };
@@ -63,6 +64,7 @@ export function adaptFleetAccess(raw: unknown): FleetAccessPerson[] | null {
       name: row.name,
       roles: strings(row.roles),
       grantedScreens: strings(row.grantedScreens),
+      revocableScreens: strings(row.revocableScreens ?? row.grantedScreens),
       deniedScreens: strings(row.deniedScreens),
       inaccessibleScreens: strings(row.inaccessibleScreens),
     });
