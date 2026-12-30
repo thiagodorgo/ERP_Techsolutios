@@ -1,3 +1,4 @@
+import { fixtureMenuResponse } from "./helpers/fixture-menu";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -34,6 +35,8 @@ let patches: unknown[] = [];
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 globalThis.fetch = (async (input: unknown, init: RequestInit = {}) => {
+  const menu = fixtureMenuResponse(input, init.method);
+  if (menu) return menu;
   const url = new URL(`http://x${String(input).replace(/^.*\/api\/v1/, "")}`);
   if (url.pathname === "/me/account") {
     return json(200, { data: { name: "Marina Exemplo", email: "marina@exemplo.invalid", nickname: null, hasPhoto: false, access: { organizationWide, yards: organizationWide ? [] : [{ id: NORTE, name: "Pátio Norte" }] } } });
@@ -52,6 +55,12 @@ globalThis.fetch = (async (input: unknown, init: RequestInit = {}) => {
   if (url.pathname === "/yards") return json(200, { items: yardsReply, pagination: { limit: 100, offset: 0, total: yardsReply.length } });
   if (url.pathname === "/impound-processes") {
     lists.push(url.searchParams);
+    // A fila de Liberações é filtrada no servidor: o dublê devolve só o pátio pedido.
+    if (url.searchParams.get("release_queue") === "true") {
+      const asked = url.searchParams.get("yard_id");
+      const items = [process1("proc-1", NORTE), process1("proc-2", CENTRO)].filter((item) => !asked || item.yardId === asked);
+      return json(200, { items, pagination: { limit: 25, offset: 0, total: items.length }, queueTotals: [] });
+    }
     return json(200, { items: [process1("proc-1", NORTE), process1("proc-2", CENTRO)], pagination: { limit: 25, offset: 0, total: 2 } });
   }
   if (url.pathname === "/impound-inspection-review") {

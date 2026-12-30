@@ -124,6 +124,8 @@ const patches = () => calls.filter((call) => call.method === "PATCH").map((call)
 test("B-CONFIG-USUARIO T-11: engrenagem nos dois shells, só as seções que funcionam, sem o menu antigo", async () => {
   for (const [scope, path] of [["tenant", "/minhas-configuracoes"], ["platform", "/platform/minhas-configuracoes"]] as const) {
     seed({ nickname: "Nina" });
+    // A seção Notificações só existe para quem recebe avisos e enxerga algum dos assuntos.
+    setStoredAuthSession({ ...mockSession, user: { ...mockSession.user, id: "pessoa-1", name: "Marina Exemplo", roles: ["Super Admin"], permissions: [...mockSession.user.permissions, "notifications:read", "fines:read"] } as typeof mockSession.user });
     const view = await mount(path, scope);
     try {
       assert.equal(gear(view.container).length, 1, `${scope}: uma engrenagem`);

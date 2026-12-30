@@ -78,7 +78,6 @@ const DATA_COLORS: Readonly<Record<string, readonly string[]>> = {
 /** Folhas que saem no papel (branco em qualquer esquema) e o desenho do mapa (a biblioteca do mapa não lê token). */
 const NOT_SCREEN = [
   "modules/patios/notifications/components/NotificacaoProprietarioDocument.tsx",
-  "modules/patios/presentations/components/RepairTermPrint.tsx",
   "modules/patios/processes/components/DossiePrintDocument.tsx",
   "modules/patios/processes/components/documents/EntryInspectionSheet.tsx",
   "modules/patios/release/components/ComprovanteLiberacao.tsx",
@@ -187,11 +186,11 @@ test("F8.11: os estados sobre o mapa de Rastreamento usam cores do tema", () => 
   const overlay = canvas.match(/const overlayStyle: CSSProperties = \{([^}]+)\}/)?.[1] ?? "";
   const emptyOverlay = page.match(/const emptyOverlayStyle: CSSProperties = \{([^}]+)\}/)?.[1] ?? "";
 
-  assert.match(overlay, /color: "var\(--text-inverse\)"/, "letra clara sobre o vidro escuro do mapa, em todo esquema");
-  assert.match(emptyOverlay, /color: "var\(--text-inverse\)"/);
-  for (const style of [overlay, emptyOverlay]) {
-    assert.match(style, /background: "rgb\(var\(--surface-glass-navy-rgb\) \/ 55%\)"/);
-  }
+  // O aviso do trajeto usa a superfície do painel com a letra do tema: o par muda junto em todo esquema.
+  assert.match(overlay, /color: "var\(--text-primary\)"/);
+  assert.match(overlay, /background: "color-mix\(in srgb, var\(--surface-panel\) 95%, transparent\)"/);
+  assert.match(emptyOverlay, /color: "var\(--text-inverse\)"/, "letra clara sobre o vidro escuro do mapa, em todo esquema");
+  assert.match(emptyOverlay, /background: "rgb\(var\(--surface-glass-navy-rgb\) \/ 55%\)"/);
 });
 
 /** O que na folha geral fica com cor própria: o desenho do mapa e as peças de vidro escuro sobre ele, a prévia do aparelho no
