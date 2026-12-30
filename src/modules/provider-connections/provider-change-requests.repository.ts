@@ -2,6 +2,7 @@ import type { SealedSecret } from "../subscription-billing/vault/vault.crypto.js
 import type { VaultSecret } from "../subscription-billing/vault/vault-secret.js";
 import type { ProviderAssignmentReach } from "./provider-assignments.repository.js";
 import type { ProviderChangeTrail } from "./provider-connection-writes.js";
+import type { ConfirmerIndependence, ProviderDesignationReader } from "./provider-authority.js";
 
 export const PROVIDER_CHANGE_OPERATIONS = [
   "activate_connection", "set_default", "rotate_credential", "assign_yards", "end_assignments",
@@ -50,6 +51,8 @@ export interface ProviderChangeRequest extends ProviderChangeTarget {
   readonly decidedBy: string | null;
   readonly decidedAt: Date | null;
   readonly decisionReason: string | null;
+  readonly confirmerDesignationId?: string | null;
+  readonly confirmedVia?: ConfirmerIndependence["via"] | null;
 }
 
 export interface NewProviderChangeRequest extends ProviderChangeTarget {
@@ -66,7 +69,7 @@ export interface NewProviderChangeRequest extends ProviderChangeTarget {
 }
 
 export type ProviderChangeClosing =
-  | { readonly status: "applied"; readonly approvalBasis: ProviderApprovalBasis; readonly decidedBy: string; readonly decisionReason: string }
+  | { readonly status: "applied"; readonly approvalBasis: ProviderApprovalBasis; readonly decidedBy: string; readonly decisionReason: string; readonly confirmerDesignationId: string | null }
   | { readonly status: "cancelled"; readonly decidedBy: string; readonly decisionReason: string }
   | { readonly status: "stale" }
   | { readonly status: "expired" };
@@ -120,7 +123,9 @@ export interface ProviderChangeWrites {
 }
 
 /** Tudo o que uma rota de pedido lê e grava, sempre na mesma transação e na mesma organização. */
-export interface ProviderChangeTransaction extends ProviderChangeTargetReader, ProviderChangeWrites {
+export interface ProviderChangeTransaction extends ProviderChangeTargetReader, ProviderChangeWrites, ProviderDesignationReader {
+  listConfirmationCandidates(): Promise<readonly { userId: string }[]>;
+  readUserManagementReach(userId: string): Promise<ProviderAssignmentReach | null>;
   /** Encerra os pendentes vencidos pelo relógio do banco e apaga o segredo deles. */
   expireOverdue(exceptId?: string): Promise<readonly ProviderChangeRequest[]>;
   findByAction(proposedBy: string, clientActionId: string): Promise<ProviderChangeRequest | null>;

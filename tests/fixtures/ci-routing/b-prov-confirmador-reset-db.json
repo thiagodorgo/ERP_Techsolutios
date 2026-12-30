@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "suite": "tests/b-prov-confirmador-reset-db.test.ts",
+  "destination": "postgres",
+  "reason": "P-10: verifica a consulta real da catraca comum aos resets administrativos, com designação viva e revogada numa organização sem grupo."
+}
