@@ -1,6 +1,7 @@
 import { Coffee, Download, PowerOff, Truck, UserCheck } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 
+import { ProportionBars } from "../../../components/charts/ProportionBars";
 import { usePaletteSource } from "../../../components/command-palette/sources";
 import { DenseTable, type DenseColumn } from "../../../components/dense-list";
 import { DetailProp, FilterChip, KpiStatCard, PageHeader, StaleDataBanner, StatePanel, StatePanelAction, StatusPill } from "../../../components/patterns";
@@ -70,7 +71,7 @@ export function FieldOperatorsPage() {
 
   // §7 — a releitura em segundo plano falhou depois de uma leitura boa: a lista continua, com o aviso de atraso.
   // A leitura é a das posições (`field_location:read`): sem ela, o que falha é o acesso, e nada antigo é reaproveitado.
-  const denied = source === "fallback" && !permissions.includes("field_location:read");
+  const denied = !permissions.includes("field_dispatch:read") || !permissions.includes("field_location:read");
   const lastGood = useRef<{ readonly operators: readonly FieldOperatorRow[]; readonly at: string } | null>(null);
   if (source === "api" && lastGood.current?.operators !== data.operators) lastGood.current = { operators: data.operators, at: new Date().toISOString() };
   const kept = source === "fallback" && !denied ? lastGood.current : null;
@@ -113,9 +114,9 @@ export function FieldOperatorsPage() {
         title="Operadores de Campo"
         subtitle={SUBTITLE}
         actions={
-          <button type="button" className="pat-btn" disabled={Boolean(exportDisabledReason)} title={exportDisabledReason} onClick={() => exportFieldOperatorsCsv(operators)}>
+          !denied ? <button type="button" className="pat-btn" disabled={Boolean(exportDisabledReason)} title={exportDisabledReason} onClick={() => exportFieldOperatorsCsv(operators)}>
             <Download size={14} aria-hidden="true" /> Exportar CSV
-          </button>
+          </button> : undefined
         }
       />
 
@@ -139,6 +140,21 @@ export function FieldOperatorsPage() {
             />
           ))}
         </div>
+      ) : null}
+
+      {ready && operators.length > 0 ? (
+        <section className="pat-an-card" aria-label="Operadores por situação">
+          <div className="pat-an-card__title"><span>Operadores por situação</span></div>
+          <ProportionBars
+            ariaLabel="Quantidade de operadores por situação"
+            pressedKey={filter}
+            onSelect={(key) => {
+              const card = CARDS.find((item) => item.key === key);
+              if (card) { setFilter((current) => current === card.key ? null : card.key); setOpenKey(null); }
+            }}
+            items={CARDS.map((card) => ({ key: card.key, label: card.label, value: countOf(operators, card.key), displayValue: countOf(operators, card.key).toLocaleString("pt-BR"), color: card.color }))}
+          />
+        </section>
       ) : null}
 
       {loading ? <Skeleton lines={6} /> : null}
