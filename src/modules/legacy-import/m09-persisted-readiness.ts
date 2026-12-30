@@ -14,10 +14,21 @@ const originKeys: Readonly<Record<string, string>> = { ...LEGACY_M09_KEY_COLUMNS
 /** Referências opacas calculadas dos elos gravados, nunca do parecer recebido. Não devolve payload nem id original. */
 export function persistedM09SampleChains(snapshot: M09ReadinessSnapshot): M09CutoverReadinessInput["sampleChains"] {
   const processes = new Set(snapshot.processes.map(({ id }) => id));
+  const byOrigin = new Map<string, M09ReadinessSnapshot["maps"][number][]>();
+  const origin = (system: string, table: string, key: string) => JSON.stringify([system, table, key]);
+  for (const map of snapshot.maps) {
+    const table = map.sourceTable.split(".")[0]!;
+    const keyColumn = originKeys[table];
+    if (!keyColumn || (map.sourceTable !== table && map.sourceTable !== `${table}.${keyColumn}`)) continue;
+    const key = origin(map.sourceSystem, table, map.sourceKey);
+    const maps = byOrigin.get(key) ?? [];
+    maps.push(map);
+    byOrigin.set(key, maps);
+  }
   return snapshot.originals.flatMap((original) => {
     const keyColumn = originKeys[original.sourceTable];
     if (!keyColumn || !isDigest(original.integritySha256)) return [];
-    const maps = snapshot.maps.filter((map) => map.sourceSystem === original.sourceSystem && map.sourceKey === original.sourceKey);
+    const maps = byOrigin.get(origin(original.sourceSystem, original.sourceTable, original.sourceKey)) ?? [];
     const history = maps.filter((map) => map.targetModel === "HistoricalRecord" && map.targetId === original.id &&
       (map.sourceTable === original.sourceTable || map.sourceTable === `${original.sourceTable}.${keyColumn}`));
     const targets = maps.filter((map) => map.targetModel === "ImpoundProcess" && map.sourceTable === original.sourceTable);

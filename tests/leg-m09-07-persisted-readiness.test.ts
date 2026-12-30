@@ -126,3 +126,17 @@ test("T-M09-PERSIST-06 repositório devolve ausência do lote sem inventar retra
   const tx = { $queryRaw: async () => [] } as never;
   assert.equal(await new M09ReadinessRepository().readSnapshot(tx, tenantId, batchId), undefined);
 });
+
+test("T-M09-PERSIST-07 cadeia não relê todos os mapas para cada original da carga", (t) => {
+  const { snapshot } = m09PersistedFixture(tenantId, batchId, identity);
+  let reads = 0;
+  const maps = snapshot.maps.map((row) => new Proxy(row, { get(target, property, receiver) {
+    if (property === "sourceSystem") reads++;
+    return Reflect.get(target, property, receiver);
+  } }));
+  const originals = Array.from({ length: 64 }, (_, index) => ({ ...snapshot.originals[0]!, sourceKey: String(index + 1),
+    id: index === 0 ? snapshot.originals[0]!.id : `99999999-9999-4999-8999-${String(index).padStart(12, "0")}` }));
+  assert.equal(persistedM09SampleChains({ ...snapshot, originals, maps }).length, 1);
+  assert.ok(reads < originals.length, `fontes dos mapas lidas ${reads} vezes para ${originals.length} originais`);
+  t.diagnostic(`fontes dos mapas lidas: ${reads}`);
+});
