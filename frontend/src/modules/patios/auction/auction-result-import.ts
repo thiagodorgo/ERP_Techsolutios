@@ -25,6 +25,7 @@ export type ResultImportReceipt = {
   readonly rejected: number;
   readonly pending: number;
   readonly repeatedFile: boolean;
+  readonly interrupted: boolean;
   readonly rows: readonly { readonly row: number; readonly label: string; readonly message: string | null }[];
 };
 
@@ -102,15 +103,23 @@ export function adaptResultImportReceipt(value: unknown): ResultImportReceipt {
     return { row: row.row, label: labels[row.status]!, message };
   });
   if (applied! + replayed! + rejected! > total! || rows.length !== total || new Set(rows.map((r) => r.row)).size !== rows.length) throw new Error("O recibo está incompleto. Confira os veículos antes de reenviar o arquivo.");
-  return { total: total!, applied: applied!, replayed: replayed!, rejected: rejected!, pending: total! - applied! - replayed! - rejected!, repeatedFile: data.created === false, rows };
+  return { total: total!, applied: applied!, replayed: replayed!, rejected: rejected!, pending: total! - applied! - replayed! - rejected!, repeatedFile: data.created === false, interrupted: data.status === "INTERRUPTED", rows };
 }
 
 export async function importResultFile(context: AuctionApiContext, eventId: string, file: ResultFilePreview, signal: AbortSignal): Promise<ResultImportReceipt> {
+  let interrupted: ResultImportReceipt | undefined;
+  const requestSignal = boundedSignal(signal);
   try {
     return adaptResultImportReceipt(await apiRequest<unknown>(`/auction-events/${encodeURIComponent(eventId)}/result-import`, {
-      ...context, method: "POST", signal: boundedSignal(signal), body: { file_name: file.name, content: file.content },
+      ...context, method: "POST", signal: requestSignal, body: { file_name: file.name, content: file.content },
+      onErrorResponse: async (response) => {
+        if (response.status !== 500) return;
+        const envelope: unknown = await response.json();
+        if (record(record(envelope).data).status === "INTERRUPTED") interrupted = adaptResultImportReceipt(envelope);
+      },
     }));
   } catch (error) {
+    if (interrupted && !requestSignal.aborted) return interrupted;
     if (error instanceof ApiError) throw new AuctionActionError(error.status, error.reason ?? null);
     throw error;
   }

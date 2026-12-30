@@ -154,6 +154,33 @@ test("T-04B-IMPORT-07: recibo incompleto ou com contagens impossíveis não vira
   assert.equal(reread.repeatedFile, true);
 });
 
+test("T-04B-INTERRUPTED: HTTP 500 com recibo interrompido preserva linhas confirmadas e pendentes", async (t) => {
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    return answer({ ...receipt, status: "INTERRUPTED", applied_count: 1, replayed_count: 0, rejected_count: 0,
+      rows: [{ row: 2, status: "APPLIED" }, { row: 3, status: "INTERRUPTED" }, { row: 4, status: "PENDING" }] }, 500);
+  });
+  const view = await mount(t); await view.click("Importar resultados"); await view.upload(csv); await view.confirm(); await view.click("Confirmar importação");
+  assert.match(text(view.container), /Recibo da importação: 3 linha.*1 registrada.*2 a conferir/);
+  assert.match(text(view.container), /A conferir/);
+  assert.equal(calls, 1);
+  assert.equal(view.changed(), 1);
+  assert.equal(view.button("Confirmar importação"), undefined);
+});
+
+test("T-04B-INTERRUPTED-RECUSA: erro de acesso ou recibo incompleto nunca é recuperado como resultado", async (t) => {
+  for (const [status, data] of [[403, { ...receipt, status: "INTERRUPTED" }], [500, { ...receipt, status: "INTERRUPTED", rows: [] }], [500, { ...receipt, status: "COMPLETE" }]] as const) {
+    await t.test(`${status} ${data.status} ${data.rows.length} recibos`, async (child) => {
+      child.mock.method(globalThis, "fetch", async () => answer(data, status));
+      const view = await mount(child); await view.click("Importar resultados"); await view.upload(csv); await view.confirm(); await view.click("Confirmar importação");
+      assert.doesNotMatch(text(view.container), /Recibo da importação/);
+      assert.equal(view.changed(), 0);
+      assert.match(text(view.container), status === 403 ? /Acesso não permitido/ : /Importação não concluída/);
+    });
+  }
+});
+
 test("T-04B-HIST-UI-01: o detalhe autorizado oferece a consulta ao histórico persistido", () => {
   assert.match(detail(true), /Histórico de importações/);
   assert.doesNotMatch(detail(false), /Histórico de importações/);

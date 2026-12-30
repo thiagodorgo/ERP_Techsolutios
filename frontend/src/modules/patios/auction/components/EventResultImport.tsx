@@ -67,6 +67,7 @@ function ImportForm({ eventId, access }: { readonly eventId: string; readonly ac
               ) : null}
               {receipt ? (
                 <div role="status">
+                  {receipt.interrupted ? <Alert tone="warning" title="Importação interrompida">Parte do arquivo pode já ter sido registrada. Confira os recibos e o histórico antes de continuar; nenhuma linha será reenviada automaticamente.</Alert> : null}
                   <p>Recibo da importação: {receipt.total} linha(s); {receipt.applied} registrada(s), {receipt.replayed} já registrada(s), {receipt.rejected} recusada(s), {receipt.pending} a conferir.</p>
                   {receipt.repeatedFile ? <p>Arquivo já recebido. O recibo foi conferido novamente pelo servidor.</p> : null}
                 </div>
