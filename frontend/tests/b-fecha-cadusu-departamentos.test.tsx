@@ -747,7 +747,12 @@ test("G-02: um 200 atrasado da lista não desfaz a recusa mais recente", async (
     const interval = [...dom.intervals].reverse().find((item) => item.fn !== null);
     assert.ok(interval?.fn);
     await act(async () => interval.fn?.());
-    await act(async () => interval.fn?.());
+    // O timer evita sobreposição. Salvar dispara uma leitura independente enquanto a anterior aguarda.
+    await press(rowOf(page.container, "Cobrança"), "departamento");
+    await press(byAriaPrefix(page.container, "Editar Cobrança"), "editar");
+    await type(byId(page.container, "team-field-name"), "Cobrança Central", "nome");
+    await submitForm(page.container);
+    await settle();
     assert.equal(listReads, 2);
     assert.equal(Boolean(rowOf(page.container, "Guincho Zona Sul")), false);
     await act(async () => releaseOlder());
