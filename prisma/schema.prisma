@@ -13,6 +13,8 @@ model Tenant {
   financial_title_classification_actions FinancialTitleClassificationAction[]
   legacy_inspection_confirmations LegacyInspectionConfirmation[]
   provider_connections ProviderConnection[]
+  vehicle_connect_accounts VehicleConnectAccount[]
+  vehicle_connect_binding_versions VehicleConnectBindingVersion[]
   yard_provider_assignments YardProviderAssignment[]
   provider_change_requests ProviderChangeRequest[]
   auction_same_person_exceptions AuctionSamePersonException[]
@@ -10312,4 +10314,37 @@ model AuctionSaleWinner {
 
   @@unique([tenant_id, sale_id], map: "auction_sale_winners_tenant_sale_key")
   @@map("auction_sale_winners")
+}
+
+
+model VehicleConnectAccount {
+  tenant_id   String   @db.Uuid
+  environment String
+  account_id  String
+  created_at  DateTime @default(now()) @db.Timestamptz(6)
+  tenant      Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  versions    VehicleConnectBindingVersion[]
+
+  @@id([tenant_id, environment, account_id])
+  @@unique([environment, account_id], map: "vehicle_connect_accounts_owner_key")
+  @@map("vehicle_connect_accounts")
+}
+
+model VehicleConnectBindingVersion {
+  tenant_id          String   @db.Uuid
+  environment        String
+  version            Int
+  account_id         String
+  status             String
+  credential_version String
+  capable_methods    String[] @default([])
+  enabled_methods    String[] @default([])
+  enabled            Boolean  @default(false)
+  recorded_by        String?  @db.Uuid
+  recorded_at        DateTime @default(now()) @db.Timestamptz(6)
+  tenant             Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  account            VehicleConnectAccount @relation(fields: [tenant_id, environment, account_id], references: [tenant_id, environment, account_id], onDelete: Restrict, onUpdate: NoAction, map: "vehicle_connect_binding_versions_account_fkey")
+
+  @@id([tenant_id, environment, version])
+  @@map("vehicle_connect_binding_versions")
 }
