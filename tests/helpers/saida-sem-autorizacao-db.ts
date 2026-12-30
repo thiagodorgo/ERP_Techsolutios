@@ -1417,8 +1417,11 @@ export function registerExitTests(group: "fluxos" | "disputas") {
     test("a chegada leva o chamado aberto do órgão e deixa o encerrado e o de outra organização", async () => {
       const seed = async (org: Org, status: string, workOrderId?: string) => {
         const tag = randomUUID().slice(0, 8);
-        const credential = await one(`INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash)
-          VALUES ($1::uuid, 'Órgão de teste', $2, 'scrypt$1024$8$1$c2FsdA$aGFzaA') RETURNING id`, org.tenantId, `orgao-${tag}`);
+        // F13 (credential_unit_not_null): credencial só nasce com unidade; unidade sintética é dado de fixture.
+        const unit = await one(`INSERT INTO authority_units (tenant_id, kind, name)
+          VALUES ($1::uuid, 'ORGAO', $2) RETURNING id`, org.tenantId, `Unidade ${tag}`);
+        const credential = await one(`INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, authority_unit_id)
+          VALUES ($1::uuid, 'Órgão de teste', $2, 'scrypt$1024$8$1$c2FsdA$aGFzaA', $3::uuid) RETURNING id`, org.tenantId, `orgao-${tag}`, unit);
         const order = workOrderId ?? await one(`INSERT INTO work_orders (tenant_id, code, title, status) VALUES ($1::uuid, $2, 'Remoção', 'open') RETURNING id`, org.tenantId, `WO-${tag}`);
         const id = await one(`INSERT INTO authority_removal_requests (tenant_id, credential_id, work_order_id, plate, status, yard_id, received_at, received_by)
           VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6::uuid, $7, $8::uuid) RETURNING id`, org.tenantId, credential, order, `T${tag.slice(0, 6).toUpperCase()}`, status, org.yardX,
@@ -1724,8 +1727,11 @@ export function registerExitTests(group: "fluxos" | "disputas") {
       assert.deepEqual(reason(waiting), [409, "exit_blocked_by_active_release"]);
       await ok("autoriza a liberação", call(people.supervisor, "POST", `/impound-processes/${opening}/release/approve`, { authority_reference: "OF-2", document_id: openingBody.document_id }), 200);
       // Revogar exige outra pessoa, a referência do ato e a decisão da autoridade registrada.
+      // F13 (credential_unit_not_null): credencial só nasce com unidade; unidade sintética é dado de fixture.
+      const unit = await one(
+        `INSERT INTO authority_units (tenant_id, kind, name) VALUES ($1::uuid, 'ORGAO', 'Unidade') RETURNING id`, a.tenantId);
       const credential = await one(
-        `INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash) VALUES ($1::uuid, 'Autoridade', $2, 'sem-senha') RETURNING id`, a.tenantId, randomUUID());
+        `INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, authority_unit_id) VALUES ($1::uuid, 'Autoridade', $2, 'sem-senha', $3::uuid) RETURNING id`, a.tenantId, randomUUID(), unit);
       await run(
         `INSERT INTO release_authority_decisions (tenant_id, release_id, credential_id, decision, decided_at)
          SELECT tenant_id, id, $2::uuid, 'APPROVED', now() FROM impound_releases WHERE process_id = $1::uuid`, opening, credential);

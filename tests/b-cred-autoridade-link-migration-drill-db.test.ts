@@ -69,10 +69,13 @@ test("CRED-LINK-14-db deploy real preserva as colunas antigas e default das nova
     await drill.query(rollback);
     await drill.query("DELETE FROM _prisma_migrations WHERE migration_name = $1", ["20261227200000_authority_credential_access_link"]);
     const tenant = await drill.query("INSERT INTO tenants (name, slug) VALUES ($1, $2) RETURNING id", ["Organização teste", `cred-${randomUUID()}`]);
+    // F13 (credential_unit_not_null): o deploy do head já traz a unidade obrigatória; a credencial sintética
+    // nasce com vínculo inequívoco (dado de fixture — o drill aqui é do access-link, não da nulabilidade).
+    const unit = await drill.query("INSERT INTO authority_units (tenant_id, kind, name) VALUES ($1, 'ORGAO', 'Unidade teste') RETURNING id", [tenant.rows[0].id]);
     const { hashPassword, verifyPassword } = await import("../src/modules/authority/authority-password.js");
     const username = `user-${randomUUID()}`;
     const passwordHash = await hashPassword("senha-antiga-123", { N: 2 ** 10, r: 8, p: 1, keylen: 32 });
-    const credential = await drill.query("INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash) VALUES ($1, $2, $3, $4) RETURNING id", [tenant.rows[0].id, "Órgão teste", username, passwordHash]);
+    const credential = await drill.query("INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, authority_unit_id) VALUES ($1, $2, $3, $4, $5) RETURNING id", [tenant.rows[0].id, "Órgão teste", username, passwordHash, unit.rows[0].id]);
     const before = await drill.query("SELECT md5(to_jsonb(c)::text) AS hash FROM authority_credentials c WHERE id = $1", [credential.rows[0].id]);
     deploy();
     const after = await drill.query("SELECT md5((to_jsonb(c) - 'agent_phone' - 'agent_email' - 'access_status')::text) AS hash, agent_phone, agent_email, access_status FROM authority_credentials c WHERE id = $1", [credential.rows[0].id]);
@@ -91,7 +94,7 @@ test("CRED-LINK-14-db deploy real preserva as colunas antigas e default das nova
     } finally {
       await client.$disconnect();
     }
-    const fresh = await drill.query("INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash) VALUES ($1, $2, $3, $4) RETURNING access_status", [tenant.rows[0].id, "Órgão teste", `user-${randomUUID()}`, "hash-sintetico"]);
+    const fresh = await drill.query("INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, authority_unit_id) VALUES ($1, $2, $3, $4, $5) RETURNING access_status", [tenant.rows[0].id, "Órgão teste", `user-${randomUUID()}`, "hash-sintetico", unit.rows[0].id]);
     assert.equal(fresh.rows[0].access_status, "AWAITING_SEND");
   } finally {
     await drill?.end();

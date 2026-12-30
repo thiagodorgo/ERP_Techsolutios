@@ -161,6 +161,10 @@ if (!connectionString) {
     const { AntiAbuse, AUTHORITY_ANTI_ABUSE_DEFAULTS, signAuthoritySession } = await import("../src/modules/portal-shared/index.js");
 
     const credentials = new PrismaAuthorityCredentialRepository(h.client);
+    // F13 (credential_unit_not_null): credencial só nasce com unidade; unidade sintética é dado de fixture.
+    const unit = await h.admin.authorityUnit.create({
+      data: { tenant_id: org.tenantId, kind: "ORGAO", name: "Unidade Central" },
+    });
     const created = await credentials.create({
       tenantId: org.tenantId,
       authorityName: "Órgão Central",
@@ -168,6 +172,7 @@ if (!connectionString) {
       passwordHash: "scrypt$1024$8$1$c2FsdA$aGFzaA",
       createdBy: null,
       canUploadPhotos: false,
+      authorityUnitId: unit.id,
     });
 
     let impoundCalls = 0;

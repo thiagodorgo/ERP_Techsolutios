@@ -24,8 +24,12 @@ if (!connectionString) {
         INSERT INTO users (tenant_id,name,email) VALUES (${tenant.id}::uuid,'Operador race',${`race-${suffix}@example.test`}) RETURNING id
       `;
       await tx.$executeRaw`INSERT INTO user_access_scopes (tenant_id,user_id,scope_type,created_by,updated_by) VALUES (${tenant.id}::uuid,${user.id}::uuid,'ORGANIZATION',${user.id}::uuid,${user.id}::uuid)`;
+      // F13 (credential_unit_not_null): credencial só nasce com unidade; unidade sintética é dado de fixture.
+      const [unit] = await tx.$queryRaw<Array<{ id: string }>>`
+        INSERT INTO authority_units (tenant_id,kind,name) VALUES (${tenant.id}::uuid,'ORGAO',${`Unidade race ${suffix}`}) RETURNING id
+      `;
       const [credential] = await tx.$queryRaw<Array<{ id: string }>>`
-        INSERT INTO authority_credentials (tenant_id,authority_name,username,password_hash) VALUES (${tenant.id}::uuid,'Órgão race',${`race-org-${suffix}`},'scrypt$1024$8$1$c2FsdA$aGFzaA') RETURNING id
+        INSERT INTO authority_credentials (tenant_id,authority_name,username,password_hash,authority_unit_id) VALUES (${tenant.id}::uuid,'Órgão race',${`race-org-${suffix}`},'scrypt$1024$8$1$c2FsdA$aGFzaA',${unit!.id}::uuid) RETURNING id
       `;
       const [workOrder] = await tx.$queryRaw<Array<{ id: string }>>`INSERT INTO work_orders (tenant_id,code,title) VALUES (${tenant.id}::uuid,${`RAC-${suffix}`},'OS race') RETURNING id`;
       const callId = randomUUID();

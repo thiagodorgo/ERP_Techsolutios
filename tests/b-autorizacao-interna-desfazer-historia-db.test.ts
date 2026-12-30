@@ -180,9 +180,13 @@ if (!connectionString) {
     // Portal da autoridade: o ato dela não cai por aqui; depois de desfeita a de dentro, ela pode autorizar.
     const { PrismaAuthorityReleaseApprovalRepository } = await import("../src/modules/authority/authority-release-approval.repository.js");
     const portal = new PrismaAuthorityReleaseApprovalRepository(role!.client);
+    // F13 (credential_unit_not_null): credencial só nasce com unidade; a unidade sintética é dado de fixture.
+    const portalUnitId = await one(
+      `INSERT INTO authority_units (tenant_id, kind, name) VALUES ($1::uuid, 'ORGAO', 'Unidade sintética') RETURNING id`,
+      a.tenantId);
     const credentialId = await one(
-      `INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash) VALUES ($1::uuid, 'Órgão', $2, 'scrypt$x') RETURNING id`,
-      a.tenantId, `orgao-${randomUUID().slice(0, 8)}`);
+      `INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, authority_unit_id) VALUES ($1::uuid, 'Órgão', $2, 'scrypt$x', $3::uuid) RETURNING id`,
+      a.tenantId, `orgao-${randomUUID().slice(0, 8)}`, portalUnitId);
     const shared = await started();
     await authorized(people.supervisor, shared);
     await ok("desfaz a de dentro", undo(people.supervisor, shared, await seen(shared)), 200);

@@ -130,12 +130,17 @@ async function insertCredential(
 ): Promise<void> {
   const { withTenantRls } = await import("../src/database/rls.js");
   const passwordHash = await input.hashFast(input.password);
-  await withTenantRls(client, tenantId, (tx) =>
-    tx.$executeRaw`
-      INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, access_status)
-      VALUES (${tenantId}::uuid, ${"Órgão de Teste"}, ${input.username}, ${passwordHash}, 'PASSWORD_SET')
-    `,
-  );
+  // F13 (credential_unit_not_null): credencial só nasce com unidade; a unidade sintética é dado de fixture.
+  await withTenantRls(client, tenantId, async (tx) => {
+    const [unit] = await tx.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO authority_units (tenant_id, kind, name)
+      VALUES (${tenantId}::uuid, 'ORGAO', 'Unidade de Teste') RETURNING id
+    `;
+    await tx.$executeRaw`
+      INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, access_status, authority_unit_id)
+      VALUES (${tenantId}::uuid, ${"Órgão de Teste"}, ${input.username}, ${passwordHash}, 'PASSWORD_SET', ${unit!.id}::uuid)
+    `;
+  });
 }
 
 async function runLogin(

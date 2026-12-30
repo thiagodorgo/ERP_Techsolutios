@@ -373,7 +373,9 @@ if (!connectionString) {
     const [frozen] = await rows(`SELECT frozen_at FROM impound_processes WHERE id = $1::uuid`, v);
     assert.deepEqual((await stop(v)).at, frozen!.frozen_at, "a parada é a do congelamento");
     // Revogar exige a decisão da autoridade registrada, e outra pessoa que não quem aprovou.
-    const credential = await one(`INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash) VALUES ($1::uuid, 'Autoridade', $2, 'sem-senha') RETURNING id`, w.tenantId, randomUUID());
+    // F13 (credential_unit_not_null): credencial só nasce com unidade; unidade sintética é dado de fixture.
+    const unit = await one(`INSERT INTO authority_units (tenant_id, kind, name) VALUES ($1::uuid, 'ORGAO', 'Unidade') RETURNING id`, w.tenantId);
+    const credential = await one(`INSERT INTO authority_credentials (tenant_id, authority_name, username, password_hash, authority_unit_id) VALUES ($1::uuid, 'Autoridade', $2, 'sem-senha', $3::uuid) RETURNING id`, w.tenantId, randomUUID(), unit);
     await exec(
       `INSERT INTO release_authority_decisions (tenant_id, release_id, credential_id, decision, decided_at) SELECT tenant_id, id, $2::uuid, 'APPROVED', now() FROM impound_releases WHERE process_id = $1::uuid`,
       v, credential);
