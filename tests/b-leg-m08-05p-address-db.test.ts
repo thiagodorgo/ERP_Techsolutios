@@ -8,13 +8,14 @@ import path from "node:path";
 import test, { after, before } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import type { PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { PartyAddressService } from "../src/modules/parties/party-address.service.js";
 import { withPersonalReadLog } from "../src/modules/parties/party-personal-read-log.js";
 import { RlsPrismaPartyRepository } from "../src/modules/parties/party-prisma.repository.js";
 import type { PartyRepository } from "../src/modules/parties/party.repository.js";
 import { PartyService } from "../src/modules/parties/party.service.js";
-import { PartyError, type PartyActor } from "../src/modules/parties/party.types.js";
+import { PartyAccessLogError, PartyError, type PartyActor } from "../src/modules/parties/party.types.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 
 const connectionString = process.env.DATABASE_URL;
@@ -115,6 +116,44 @@ if (!connectionString) {
     await assert.rejects(new PartyAddressService(counted).update(actorA, target.id, ADDRESS), (error: unknown) => error instanceof PartyError && error.statusCode === 404);
     assert.equal(updates, 0);
     assert.equal((await repository.findById(tenantB, target.id))!.contacts.some((contact) => contact.street === "Rua Nova"), false);
+  });
+
+  test("T-FPARTES-R5/R6-DB: a escrita e o registro de acesso confirmam na mesma transação", async () => {
+    const tenantId = await tenant();
+    const manager = actor(tenantId);
+    const seeded = await party(tenantId, manager, "Cadastro antes da falha");
+    assert.ok(role);
+    const unavailableAudit = role.client.$extends({
+      query: {
+        partyDataAccessLog: {
+          create: ({ args, query }) => query({ ...args, data: { ...args.data, purpose: "" } }),
+        },
+      },
+    });
+    const serviceWithFailure = new PartyService(new RlsPrismaPartyRepository(unavailableAudit as unknown as PrismaClient));
+    const service = new PartyService(repository);
+    const body = {
+      kind: "PERSON", display_name: "Cadastro novo", document_type: "NONE", document_absence_reason: "Não apresentado",
+      contacts: [{ kind: "PHONE", phone: "11999990000", source: "operator" }],
+    };
+    const patch = { display_name: "Cadastro alterado" };
+
+    const auditConstraint = (error: unknown) =>
+      error instanceof PartyAccessLogError && /party_data_access_logs_required_chk/.test(String(error.cause));
+    await assert.rejects(serviceWithFailure.create(manager, body, "party_create"), auditConstraint);
+    await assert.rejects(serviceWithFailure.update(manager, seeded.id, patch, true), auditConstraint);
+    assert.deepEqual((await repository.list({ tenantId })).map(({ displayName }) => displayName), ["Cadastro antes da falha"]);
+
+    const created = await service.create(manager, body, "party_create");
+    await service.update(manager, seeded.id, patch, true);
+    const rows = await db.$queryRawUnsafe(
+      `SELECT actor_id::text, party_id::text, purpose FROM party_data_access_logs WHERE tenant_id = $1::uuid ORDER BY purpose`,
+      tenantId,
+    );
+    assert.deepEqual(rows, [
+      { actor_id: manager.userId, party_id: created.id, purpose: "party_create" },
+      { actor_id: manager.userId, party_id: seeded.id, purpose: "party_update" },
+    ]);
   });
 
   test("T-AD3: leitura pessoal Prisma registra antes de devolver; leitura mascarável não registra", async () => {

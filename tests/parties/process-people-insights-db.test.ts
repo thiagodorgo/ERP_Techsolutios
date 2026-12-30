@@ -5,14 +5,16 @@ import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import test, { after } from "node:test";
 
+import type { PrismaClient } from "@prisma/client";
 import express from "express";
 
 import { createPrismaClient } from "../../src/database/pg-connection.js";
 import { RlsPrismaPartyRepository } from "../../src/modules/parties/party-prisma.repository.js";
 import { PartyService } from "../../src/modules/parties/party.service.js";
 import { RlsPrismaProcessPartyRoleRepository } from "../../src/modules/parties/process-party-prisma.repository.js";
+import { PartyAccessLogError } from "../../src/modules/parties/party.types.js";
 import { createProcessPartyRouter } from "../../src/modules/parties/process-party.routes.js";
-import { ProcessPartyService } from "../../src/modules/parties/process-party.service.js";
+import { buildPrismaProcessPartyService, ProcessPartyService } from "../../src/modules/parties/process-party.service.js";
 import { RlsPrismaImpoundRepository } from "../../src/modules/impound/impound-prisma.repository.js";
 import { RlsUserAccessScopeRepository } from "../../src/modules/core-saas/repositories/user-access-scope.repository.js";
 import { createEphemeralRole, type EphemeralRole } from "../helpers/auth-identity-fixture.js";
@@ -257,6 +259,45 @@ if (!connectionString) {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("server address unavailable");
     base = `http://127.0.0.1:${address.port}/api/v1`;
+  });
+
+  test("T-FPARTES-R8-DB: falha no registro de acesso desfaz pessoa e vínculo criados no processo", async () => {
+    const org = await seedOrg("auditoria");
+    const actor = {
+      tenantId: org.tenant, userId: org.userFull, roles: ["manager"] as const,
+      permissions: ["impound:update", "parties:read_personal"] as const,
+    };
+    const appClient = appRole().client;
+    const unavailableAudit = appClient.$extends({
+      query: {
+        partyDataAccessLog: {
+          create: ({ args, query }) => query({ ...args, data: { ...args.data, purpose: "" } }),
+        },
+      },
+    });
+    const broken = await buildPrismaProcessPartyService(unavailableAudit as unknown as PrismaClient);
+    const normal = await buildPrismaProcessPartyService(appClient);
+    const body = {
+      role: "PAYER", display_name: "Pessoa do registro", document_type: "NONE",
+      document_absence_reason: "Não apresentado",
+      contacts: [{ kind: "PHONE", phone: "11999990000", source: "operator" }],
+    };
+    await assert.rejects(broken.register(actor, org.process2, body), (error: unknown) =>
+      error instanceof PartyAccessLogError && /party_data_access_logs_required_chk/.test(String(error.cause)),
+    );
+
+    const people = new RlsPrismaPartyRepository(appClient);
+    const roles = new RlsPrismaProcessPartyRoleRepository(appClient);
+    assert.equal((await people.list({ tenantId: org.tenant, search: body.display_name })).length, 0);
+    assert.equal((await roles.findActiveByRole(org.tenant, org.process2, "PAYER")).length, 0);
+
+    const result = await normal.register(actor, org.process2, body);
+    const logs = await q<{ actor_id: string; purpose: string }>(
+      `SELECT actor_id::text, purpose FROM party_data_access_logs WHERE tenant_id = $1::uuid AND party_id = $2::uuid`,
+      org.tenant, result.party.id,
+    );
+    assert.deepEqual(logs, [{ actor_id: org.userFull, purpose: "process_party_register" }]);
+    assert.equal((await roles.findActiveByRole(org.tenant, org.process2, "PAYER"))[0]?.partyId, result.party.id);
   });
 
   test("insights: contagem escopada por tenant/pátio, histórico NULL e média real", async () => {

@@ -17,8 +17,17 @@ export type PartyRegistryResult = { readonly rows: readonly PartyRegistryRow[]; 
 export type PartyRegistrySearchInput = { readonly tenantId: string; readonly search: string; readonly page: number; readonly pageSize: number };
 export type PartyRegistrySearchResult = { readonly rows: readonly PartyRegistryRow[]; readonly total: number; readonly page: number; readonly pageSize: number };
 export type PartyRegistryPreference = { readonly kind?: string; readonly filter?: PartyRegistryFilter; readonly pageSize?: number };
+export type PartyMutationAccess = Pick<PartyDataAccess, "actorId" | "fieldClass" | "purpose">;
+
 export type PartyDataAccess = { readonly id: string; readonly tenantId: string; readonly partyId: string; readonly actorId: string; readonly fieldClass: string; readonly purpose: string; readonly accessedAt: Date };
 
 export class PartyError extends Error {
   constructor(readonly statusCode: number, readonly code: string, readonly reason: string, message: string) { super(message); this.name = "PartyError"; }
+}
+
+export class PartyAccessLogError extends PartyError {
+  constructor(override readonly cause: unknown) {
+    super(500, "PARTY_ACCESS_LOG_FAILED", "personal_access_not_recorded", "Não foi possível registrar a abertura de dados pessoais.");
+    this.name = "PartyAccessLogError";
+  }
 }
