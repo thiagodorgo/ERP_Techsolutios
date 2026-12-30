@@ -33,9 +33,6 @@ import type {
 // entidade inline (`id`/`code` constante) em ramo de falha (`catch`/`.catch(`/`??`/`||`). O que o guard não prova: ramo de
 // falha escrito de outra forma (ex.: `if (!ok) return {…}`), identidade por outra chave ou valor não constante, e dado de
 // demonstração fora da convenção `*.mock.ts`/`mocks/`.
-//
-// `dispatches.types.ts` não muda (fora do permitido): o 403 da lista se distingue pela razão; o detalhe ganha o
-// tipo `DispatchDetailResult` aqui mesmo, aditivo.
 
 const EMPTY_PAGINATION: DispatchPagination = { limit: 20, offset: 0, total: 0 };
 
@@ -46,7 +43,7 @@ export async function listDispatchesFromApi(
   params: DispatchListQuery = {},
   // Ω3F-7 (pós-análise M1) — `enrich:false` PULA o GET da lista inteira de OS que anexa código/título/
   // prioridade aos despachos. A aba Mobile da OS só lê status+timestamps do despacho, então enriquecer era
-  // 1 request extra (a lista completa) para ganho zero. A página de Despachos segue enriquecendo (default).
+  // 1 request extra (a lista completa) para ganho zero. A página de Despachos recebe a projeção do servidor.
   options: {
     readonly enrich?: boolean;
     readonly pagination?: Pick<DispatchPagination, "limit" | "offset">;
