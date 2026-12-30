@@ -9166,6 +9166,39 @@ button.financeiro-bc__group-head:focus-visible { outline: 2px solid var(--tela-i
 .users-hygiene--ok{color:var(--tela-ok)!important}
 .users-hygiene__locked{flex-direction:row;align-items:center;color:var(--text-secondary);font-weight:600;cursor:default}
 .users-cols button:hover,.users-cols button[aria-pressed="true"],.users-months button:hover,.users-months button[aria-pressed="true"],.users-bars button:hover,.users-bars button[aria-pressed="true"],.users-hygiene button:hover,.users-hygiene button[aria-pressed="true"]{border-color:var(--tela-info-borda-2);background:var(--tela-info-fundo)}
+.users-status-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 14px;
+}
+.users-status-filters .pat-btn[aria-pressed="true"] {
+  background: var(--tela-info-fundo);
+  border-color: var(--tela-info);
+  color: var(--tela-info-forte);
+}
+.users-row-situation {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.users-row-situation .users-signal {
+  min-width: 0;
+  display: block;
+}
+.users-appearance .users-table--b th:nth-child(3) { width: 220px; }
+@media (max-width: 1080px) {
+  .users-appearance .users-table--b th:nth-child(2) { width: 110px; }
+  .users-appearance .users-table--b th:nth-child(3) { width: 115px; }
+  .users-appearance .users-table--b th:nth-child(4) { width: 105px; }
+  .users-appearance .users-table--b th:nth-child(5) { width: 62px; }
+  .users-appearance .users-table--b th:nth-child(6) { width: 32px; }
+  .users-appearance .users-matrix { min-width: 0; table-layout: fixed; }
+  .users-appearance .users-matrix th:first-child { width: 120px; }
+  .users-appearance .users-matrix__role { min-width: 0; padding-inline: 2px; }
+  .users-appearance .users-matrix thead th button { white-space: normal; overflow-wrap: anywhere; font-size: 10.5px; }
+}
 .users-health{margin-bottom:12px}
 .users-health__body{display:grid;grid-template-columns:200px minmax(0,1fr);gap:16px;align-items:start}
 .users-health__all{display:flex;flex-direction:column;align-items:center;gap:2px;min-height:120px;padding:12px;border:1px solid var(--tela-fio);border-radius:12px;background:var(--surface-panel-muted);color:var(--color-core-primary);font:inherit;cursor:pointer}

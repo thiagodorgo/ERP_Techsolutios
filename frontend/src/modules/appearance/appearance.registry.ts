@@ -24,26 +24,6 @@ export type AppearanceScreen = {
 };
 
 export const APPEARANCE_SCREENS: readonly AppearanceScreen[] = [
-  // B-LEG-M11-06 — referência aprovada `usuarios-3opcoes.reference.html`.
-  {
-    key: "usuarios",
-    label: "Usuários",
-    options: [
-      { value: "A", label: "Padrão fiel com BI" },
-      { value: "B", label: "Analítica" },
-      { value: "C", label: "Saúde do acesso" },
-    ],
-  },
-  // B-SAN3-22 — editor de modelo de checklist (referência `screen-refs/checklist-editor-estados-3opcoes.reference.html`).
-  {
-    key: "checklist-editor",
-    label: "Editor de modelo de checklist",
-    options: [
-      { value: "A", label: "Padrão fiel" },
-      { value: "B", label: "Analítica" },
-      { value: "C", label: "Painel de impacto" },
-    ],
-  },
   {
     key: "financeiro",
     label: "Financeiro",
@@ -142,4 +122,6 @@ export const READY_SCREENS: Readonly<Record<string, Appearance>> = Object.freeze
   "ordens-de-servico": "B",
   "dashboard": "B",
   "os-vistorias": "A",
+  "usuarios": "B",
+  "checklist-editor": "A",
 });

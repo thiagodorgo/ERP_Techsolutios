@@ -9,7 +9,8 @@ import { useAutoRefresh } from "../../../hooks/useAutoRefresh";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
-import { useScreenAppearance } from "../../appearance/useScreenAppearance";
+import { SingleDesignNotice } from "../../appearance";
+import type { Appearance } from "../../appearance/appearance.storage";
 import { useNavigationMenu } from "../../navigation/useNavigationMenu";
 import { readWholeCompanyAccess } from "../../fleet/guincheiros/guincheiros.service";
 import { StaleDataBanner } from "../../../components/patterns/StaleDataBanner";
@@ -236,6 +237,10 @@ export function initialUsersSearch(search: string): string {
 const requiredTowDriverRequests = Object.values(USER_AS_TOW_DRIVER_REQUESTS).filter((request) => request.required);
 
 export function UsersPage() {
+  return <UsersPageLayout appearance="B" />;
+}
+
+function UsersPageLayout({ appearance }: { readonly appearance: Appearance }) {
   const { session } = useAuth();
   const { activeContext } = useTenantContext();
   const { can, permissions } = usePermissions();
@@ -245,7 +250,6 @@ export function UsersPage() {
   const [savedUsers, setSavedUsers] = useState<Readonly<Record<string, User>>>({});
   useEffect(() => setSavedUsers({}), [loadedItems]);
   const items = useMemo(() => loadedItems.map((user) => savedUsers[user.id] ?? user), [loadedItems, savedUsers]);
-  const { appearance } = useScreenAppearance("usuarios");
   // WS-UI-REFRESH — o sistema recarrega sozinho em segundo plano (sem botão "Atualizar").
   useAutoRefresh(refresh, { enabled: Boolean(activeContext) });
 
@@ -495,13 +499,19 @@ export function UsersPage() {
         <LastAccessCell row={row} now={now} />
       </td>
     );
+    const signal = attentionSignals(row, now)[0];
     if (appearance === "A") return [userCell, profile, situation, last];
     if (appearance === "B") {
       const count = row.sessions?.length ?? null;
       return [
         userCell,
         profile,
-        situation,
+        <td key="situacao">
+          <div className="users-row-situation">
+            <StatusPill label={getUserStatusLabel(userSituation(row.user))} bg={tone.bg} fg={tone.fg} dot={tone.dot} sm />
+            {signal ? <span className="users-signal" style={{ background: signal.bg, color: signal.fg }} title={signal.label}>{signal.label}</span> : null}
+          </div>
+        </td>,
         last,
         <td key="ses">
           <span className="users-ses-n" style={{ color: count === null ? "var(--tela-fio-forte)" : count ? (row.user.status === "inactive" ? "var(--tela-perigo)" : "var(--text-strong)") : "var(--tela-texto-4)" }} title={count === null ? sessionsNote : undefined}>
@@ -510,7 +520,6 @@ export function UsersPage() {
         </td>,
       ];
     }
-    const signal = attentionSignals(row, now)[0];
     return [
       userCell,
       profile,
@@ -593,7 +602,7 @@ export function UsersPage() {
                 ) : null}
               </div>
               <div className="pat-ab-detail-col">
-                {appearance === "C" ? (
+                {appearance !== "A" && matrixState !== "forbidden" ? (
                   <>
                     <span className="pat-ab-detail-label">O que este acesso permite</span>
                     <PermitsColumn user={user} matrix={matrix} definitions={rolesData.roles} state={matrixState} />
@@ -606,7 +615,7 @@ export function UsersPage() {
                 )}
               </div>
             </div>
-            {appearance === "C" ? (
+            {appearance !== "A" && matrixState !== "forbidden" ? (
               <div className="pat-ab-detail-grid">
                 <div className="pat-ab-detail-col">
                   <span className="pat-ab-detail-label">Sessões abertas</span>
@@ -814,6 +823,7 @@ export function UsersPage() {
           </>
         }
       />
+      <SingleDesignNotice screenKey="usuarios" />
 
       {/* VOLTA A2 — §7: há dado na tela e a atualização em segundo plano falhou → a lista fica e a faixa diz a hora da
           última carga boa (componente da tela-modelo de OS). "Tentar novamente" refaz em segundo plano: se falhar de
@@ -871,6 +881,9 @@ export function UsersPage() {
           <>
             <UsersKpisB {...panelProps} />
             <UsersAnalyticsB {...panelProps} />
+            {model.total > 0 && matrixState !== "forbidden"
+              ? <UsersMatrixC model={model} matrix={matrix ?? new Map()} state={matrixState} alvo={alvo} onAlvo={toggleAlvo} />
+              : null}
           </>
         )
       ) : null}
@@ -888,6 +901,20 @@ export function UsersPage() {
           <span className="users-table__title">{appearance === "C" ? "Usuários pelo último acesso" : "Usuários da organização"}</span>
           <span className="pat-table__count">{countLabel}</span>
         </div>
+        {!loading && !forbidden && (!error || stale) ? (
+          <div className="users-status-filters" role="group" aria-label="Situação dos usuários">
+            {[
+              { key: null, label: "Total", value: model.total },
+              { key: "ativos", label: "Ativos", value: model.active },
+              { key: "inativos", label: "Inativos", value: model.inactive },
+              { key: "admins", label: "Com acesso total", value: model.admins },
+            ].map(({ key, label, value }) => (
+              <button key={label} type="button" className="pat-btn" aria-pressed={alvo === key} onClick={() => toggleAlvo(key)}>
+                {label} <b>{value}</b>
+              </button>
+            ))}
+          </div>
+        ) : null}
         <UsersFilterChips chips={chips} />
         <table className={`pat-ab-table users-table--${appearance.toLowerCase()}`}>
           <thead>

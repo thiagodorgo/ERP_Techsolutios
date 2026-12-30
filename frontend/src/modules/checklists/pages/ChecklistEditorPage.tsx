@@ -22,7 +22,8 @@ import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { PageHeader, StaleDataBanner, StatePanel, StatePanelAction } from "../../../components/patterns";
 import { Skeleton } from "../../../components/ui";
 import { ApiError } from "../../../services/api/client";
-import { useScreenAppearance } from "../../appearance/useScreenAppearance";
+import { SingleDesignNotice } from "../../appearance";
+import type { Appearance } from "../../appearance/appearance.storage";
 import { useAuth } from "../../../providers/AuthProvider";
 import { usePermissions } from "../../../providers/PermissionProvider";
 import { useTenantContext } from "../../../providers/TenantProvider";
@@ -130,13 +131,10 @@ import type { TenantChecklist, TenantChecklistComponentCatalogItem, TenantCheckl
 // B-SAN3-22 (fatia web) — a trava do modelo saiu do navegador para o servidor: salvar, publicar e
 // inativar/reativar levam o `updatedAt` da última leitura (409 se alguém gravou depois), e o servidor diz
 // em TODA resposta de modelo quantas vistorias em andamento o usam (`activeRuns`; ausente = travado). Com
-// vistoria em andamento só os textos mudam. Os dois estados ("campos travados" e "conflito ao salvar") saem
-// nas 3 aparências aprovadas (`useScreenAppearance("checklist-editor")`; referência
-// `screen-refs/checklist-editor-estados-3opcoes.reference.html`): A · Padrão fiel, B · Analítica,
-// C · Painel de impacto.
+// vistoria em andamento só os textos mudam. O desenho conserva as ações do editor e incorpora os indicadores
+// de uso e a comparação de versões.
 
-/** Chave da tela no registro de aparências (o menu do usuário oferece a escolha). */
-export const CHECKLIST_EDITOR_APPEARANCE_KEY = "checklist-editor";
+const CHECKLIST_EDITOR_APPEARANCE_KEY = "checklist-editor";
 
 export { CHECKLIST_LIST_PATH };
 
@@ -219,6 +217,7 @@ export function ChecklistEditorPage({
   initialConflict,
   initialLockBlock,
   initialApplicability,
+  initialReviewAppearance,
 }: {
   readonly initialChecklist?: TenantChecklist;
   /**
@@ -228,6 +227,8 @@ export function ChecklistEditorPage({
   readonly initialConflict?: { readonly latest: TenantChecklist; readonly draft?: ChecklistEditorDraft; readonly openedAt?: string };
   /** Costura de teste: regras e pátios já lidos (SSR não roda efeitos). */
   readonly initialApplicability?: Partial<ApplicabilityState>;
+  /** Permite confrontar os desenhos anteriores quando a revisão injeta um checklist estático. */
+  readonly initialReviewAppearance?: Appearance;
   /** Costura de teste: o bloco da aparência B já aberto. */
   readonly initialLockBlock?: EditorLockBlock;
   readonly initialComponents?: readonly TenantChecklistComponentCatalogItem[];
@@ -257,7 +258,7 @@ export function ChecklistEditorPage({
   const { toast, showToast } = useChecklistToast();
   const applicability = useApplicabilityRules(apiContext, checklistId, initialApplicability);
 
-  const { appearance } = useScreenAppearance(CHECKLIST_EDITOR_APPEARANCE_KEY);
+  const appearance = initialChecklist && initialReviewAppearance ? initialReviewAppearance : "A";
 
   const [checklist, setChecklist] = useState<TenantChecklist | null>(initialChecklist ?? null);
   const [draft, setDraft] = useState<ChecklistEditorDraft | null>(
@@ -1037,6 +1038,7 @@ export function ChecklistEditorPage({
         </div>
       </div>
 
+      <SingleDesignNotice screenKey={CHECKLIST_EDITOR_APPEARANCE_KEY} />
       {loadError ? <StaleDataBanner lastUpdatedAt={openedAt} onRetry={() => void loadEditor()} /> : null}
 
       {/* Bloqueio de publicação (protótipo): faixa âmbar logo abaixo do header, com a MESMA

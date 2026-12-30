@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 
 import { ACCOUNT_PATH, PLATFORM_ACCOUNT_PATH } from "../modules/account/account.labels";
-import { useScreenAppearance, type Appearance } from "../modules/appearance";
+import type { Appearance } from "../modules/appearance";
 import {
   newPasswordRuleChecks,
   PASSWORD_CHANGE_MESSAGES,
@@ -228,14 +228,12 @@ export function ChangePasswordView({ appearance, model }: { readonly appearance:
 }
 
 export function ChangePasswordPage() {
-  const { session, isLoading, passwordChangeRequired } = useAuth();
-  const { appearance: preferred } = useScreenAppearance(CHANGE_PASSWORD_APPEARANCE_KEY);
+  const { session, isLoading } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   // Vinda de Minhas configurações: a sessão é inteira e a tela volta para lá. Sempre na A (a tela tem uma aparência só).
   const back = (location.state as { readonly voltarPara?: unknown } | null)?.voltarPara;
   const backPath = back === PLATFORM_ACCOUNT_PATH || back === ACCOUNT_PATH ? back : null;
-  const appearance = resolveChangePasswordAppearance(passwordChangeRequired || backPath !== null, preferred);
   const voluntary = useMemo(
     () =>
       backPath && session
@@ -246,7 +244,7 @@ export function ChangePasswordPage() {
         : undefined,
     [backPath, navigate, session],
   );
-  const model = useChangePasswordForm(session?.user.email ?? "", appearance, voluntary);
+  const model = useChangePasswordForm(session?.user.email ?? "", "A", voluntary);
 
   if (isLoading) return null;
   // Sem sessão → login (com o aviso, quando a troca terminou aqui); sessão INTEIRA → o início (T.2). O mesmo teste
@@ -254,5 +252,5 @@ export function ChangePasswordPage() {
   if (!session) return <Navigate to="/login" replace state={model.exitNotice ? { aviso: model.exitNotice } : undefined} />;
   if (session.mustChangePassword !== true && !backPath) return <Navigate to="/select-context" replace />;
 
-  return <ChangePasswordView appearance={appearance} model={model} />;
+  return <ChangePasswordView appearance="A" model={model} />;
 }
