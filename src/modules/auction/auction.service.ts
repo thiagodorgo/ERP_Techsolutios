@@ -983,6 +983,23 @@ export class AuctionService {
     return stored;
   }
 
+  async listResultImportHistory(actor: AuctionActorContext, eventId: string, query: RawRecord) {
+    const required = ["screen:patios.auctions", "auction:record_result", "impound:transition"] as const;
+    if (!required.every((permission) => actor.permissions.includes(permission))) {
+      throw new AuctionError(403, "AUCTION_FORBIDDEN", "permission_required", "Acesso não permitido.");
+    }
+    const normalizedEventId = parseRequiredUuid(eventId, "eventId");
+    await this.requireEventInScope(actor, normalizedEventId);
+    const limit = query.limit === undefined ? 20 : Number(query.limit);
+    const offset = query.offset === undefined ? 0 : Number(query.offset);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200 || !Number.isSafeInteger(offset) || offset < 0) {
+      throw new AuctionError(422, "AUCTION_INVALID", "invalid_pagination", "Paginação inválida.");
+    }
+    if (!this.repository.listResultImports) throw new AuctionError(503, "AUCTION_UNAVAILABLE", "history_unavailable", "Histórico indisponível.");
+    const rows = await this.repository.listResultImports(actor.tenantId, normalizedEventId, limit + 1, offset);
+    return { items: rows.slice(0, limit), hasMore: rows.length > limit, limit, offset };
+  }
+
   // B-LEG-M06-04 §2.4 — POST /auction-events/:eventId/results (resultado em lote)
   async recordResults(actor: AuctionActorContext, eventId: string, body: RawRecord): Promise<{ readonly rows: unknown[]; readonly appliedCount: number; readonly failedCount: number }> {
     const normalizedEventId = parseRequiredUuid(eventId, "eventId");

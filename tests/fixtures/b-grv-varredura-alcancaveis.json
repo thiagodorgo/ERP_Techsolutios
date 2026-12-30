@@ -15,6 +15,7 @@
     "GET /api/v1/auction-events/:eventId/lots",
     "GET /api/v1/auction-events/:eventId/lots/:lotId/sent-outside",
     "GET /api/v1/auction-events/:eventId/result-differences",
+    "GET /api/v1/auction-events/:eventId/result-imports",
     "GET /api/v1/auction-events/:eventId/return",
     "GET /api/v1/auction-events/summary",
     "GET /api/v1/auction-pickups",

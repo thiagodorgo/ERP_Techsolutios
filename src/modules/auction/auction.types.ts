@@ -628,6 +628,9 @@ export type AuctionResultImportRecord = {
   readonly updatedAt?: Date;
 };
 
+export type AuctionResultImportHistoryItem = Pick<AuctionResultImportRecord,
+  "id" | "rowCount" | "appliedCount" | "replayedCount" | "rejectedCount" | "status" | "createdAt">;
+
 // Recibo por linha (espelha auction_result_import_rows; §2.8 sem PII)
 export type AuctionResultImportRowRecord = {
   readonly id: string;

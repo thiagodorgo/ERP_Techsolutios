@@ -1047,6 +1047,7 @@ export interface AuctionRepository {
   // B-LEG-M06-04 — resultado do certame e retirada de lote (optional para compatibilidade retroativa)
   getLotById?(tenantId: string, eventId: string, lotId: string): Promise<import("./auction.types.js").AuctionLotRecord | undefined>;
   withdrawLotAtomic(input: WithdrawAuctionLotInput): Promise<AuctionLotRecord>;
+  listResultImports?(tenantId: string, eventId: string, limit: number, offset: number): Promise<readonly import("./auction.types.js").AuctionResultImportHistoryItem[]>;
   getResultImportBySha256?(tenantId: string, eventId: string, fileSha256: string): Promise<import("./auction.types.js").AuctionResultImportRecord | undefined>;
   // R2-1886 G2 — import por linha idempotente (recibos)
   createResultImport?(record: import("./auction.types.js").AuctionResultImportRecord): Promise<void>;
@@ -2407,6 +2408,15 @@ export class InMemoryAuctionRepository implements AuctionRepository, AuctionResu
       saleNoteReference: to === "SOLD" ? difference.proposedSaleNoteReference ?? undefined : undefined,
       updatedAt: decision.occurredAt,
     };
+  }
+
+  async listResultImports(tenantId: string, eventId: string, limit: number, offset: number): Promise<readonly import("./auction.types.js").AuctionResultImportHistoryItem[]> {
+    return [...this.resultImports.values()]
+      .filter((row) => row.tenantId === tenantId && row.eventId === eventId)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id))
+      .slice(offset, offset + limit)
+      .map(({ id, rowCount, appliedCount, replayedCount, rejectedCount, status, createdAt }) =>
+        ({ id, rowCount, appliedCount, replayedCount, rejectedCount, status, createdAt }));
   }
 
   // B-LEG-M06-04 — in-memory getResultImportBySha256

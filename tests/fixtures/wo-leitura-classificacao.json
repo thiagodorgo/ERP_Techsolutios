@@ -36,6 +36,9 @@
   "GET /api/v1/auction-events/:eventId/result-differences": {
     "classe": "SEM-DADO-DE-OS"
   },
+  "GET /api/v1/auction-events/:eventId/result-imports": {
+    "classe": "SEM-DADO-DE-OS"
+  },
   "GET /api/v1/auction-events/:eventId/return": {
     "classe": "SEM-DADO-DE-OS"
   },

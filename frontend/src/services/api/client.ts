@@ -350,6 +350,8 @@ type RequestOptions = ApiReadOptions & {
   onForbidden?: () => void;
   /** Hora do servidor na resposta aceita (cabeçalho `Date`); nulo quando ela não chega ao navegador. */
   onServerTime?: (serverNow: string | null) => void;
+  /** Inspeciona uma cópia da recusa; a chamada continua lançando o erro HTTP normalmente. */
+  onErrorResponse?: (response: Response) => Promise<void>;
   /** Objeto compartilhado pelos pedidos da mesma gravação. */
   authScope?: object;
 };
@@ -374,7 +376,10 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     signal: options.signal,
   }));
 
-  if (!response.ok) throw await buildApiError(response, call, options.signal);
+  if (!response.ok) {
+    try { await options.onErrorResponse?.(response.clone()); } catch { options.signal?.throwIfAborted(); }
+    throw await buildApiError(response, call, options.signal);
+  }
 
   if (options.expectedStatus !== undefined && response.status !== options.expectedStatus) throw new ApiError(502, "Resposta inesperada do servidor.", undefined, "unexpected_status");
   options.onServerTime?.(readServerTime(response));

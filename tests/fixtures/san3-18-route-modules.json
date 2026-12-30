@@ -44,6 +44,7 @@
  "GET /api/v1/auction-events/:eventId/lot-dispatches": "{patios}",
  "GET /api/v1/auction-events/:eventId/lots": "{patios}",
  "GET /api/v1/auction-events/:eventId/lots/:lotId/sent-outside": "{patios}",
+ "GET /api/v1/auction-events/:eventId/result-imports": "{patios}",
  "GET /api/v1/auction-events/:eventId/return": "{patios}",
  "GET /api/v1/auction-events/summary": "{patios}",
  "GET /api/v1/auction-pickups": "{patios}",

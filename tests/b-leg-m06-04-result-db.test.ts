@@ -515,4 +515,28 @@ if (!connectionString) {
     assert.equal(list.length, 1, "replay não duplica o arremate: exatamente 1 SOLD");
     assert.equal(list[0]?.origin, "FILE_IMPORT", "a linha SOLD do arquivo tem origin FILE_IMPORT");
   });
+  test("T-04B-HIST-DB: histórico persiste, pagina e filtra o evento sem selecionar dados privados", async () => {
+    const ctx = await seed("historico-importacao");
+    const eventId = await createEvent(ctx), otherEventId = await createEvent(ctx);
+    const ids = Array.from({ length: 23 }, () => randomUUID()).sort().reverse();
+    await withTenantRls(client, ctx.tenantId, async (tx) => {
+      await tx.auctionResultImport.createMany({ data: [...ids.map((id, index) => ({
+        id, tenant_id: ctx.tenantId, event_id: eventId, file_sha256: String(index).padStart(64, "0"),
+        file_name: "nao-expor.csv", row_count: 3, applied_count: 1, replayed_count: 1, rejected_count: 1,
+        status: "PARTIAL", created_by: ctx.userId, created_at: new Date("2026-12-20T12:00:00Z"),
+      })), { id: randomUUID(), tenant_id: ctx.tenantId, event_id: otherEventId, file_sha256: "f".repeat(64),
+        file_name: "outro-evento.csv", row_count: 1, applied_count: 1, replayed_count: 0, rejected_count: 0,
+        status: "COMPLETE", created_by: ctx.userId, created_at: new Date("2026-12-20T12:00:00Z") }] });
+    });
+    const service = await createDefaultAuctionService();
+    const who = { ...actor(ctx), permissions: [...actor(ctx).permissions, "screen:patios.auctions"] } as Parameters<typeof service.listResultImportHistory>[0];
+    const page = await service.listResultImportHistory(who, eventId, { limit: 20, offset: 0 });
+    assert.deepEqual(page.items.map((row) => row.id), ids.slice(0, 20));
+    assert.equal(page.hasMore, true);
+    assert.deepEqual(Object.keys(page.items[0]!).sort(), ["id", "rowCount", "appliedCount", "replayedCount", "rejectedCount", "status", "createdAt"].sort());
+    const second = await service.listResultImportHistory(who, eventId, { limit: 20, offset: 20 });
+    assert.deepEqual(second.items.map((row) => row.id), ids.slice(20));
+    assert.equal(second.hasMore, false);
+  });
+
 }

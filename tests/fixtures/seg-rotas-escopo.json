@@ -44,6 +44,7 @@
   "GET /api/v1/auction-events/:eventId/lot-dispatches": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/auction-events/:eventId/lots": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/auction-events/:eventId/lots/:lotId/sent-outside": {"escopo":"PATIO","prova":"src/modules/auction/auction-return.service.ts#canAccessRequiredYard"},
+  "GET /api/v1/auction-events/:eventId/result-imports": {"escopo":"PATIO","prova":"src/modules/auction/auction.service.ts#canAccessScopedResource"},
   "GET /api/v1/auction-events/:eventId/return": {"escopo":"PATIO","prova":"src/modules/auction/auction-return.service.ts#canAccessRequiredYard"},
   "GET /api/v1/auction-events/summary": {"escopo":"ORGANIZACAO","motivo":"LEGADO"},
   "GET /api/v1/auction-pickups": {"escopo":"PATIO","prova":"src/modules/auction/auction-pickup-report.service.ts#resolveEffectiveActorAccessScope"},

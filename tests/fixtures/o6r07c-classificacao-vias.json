@@ -355,6 +355,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/auction-events/:eventId/result-imports": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/auction-events/:eventId/lots/:lotId/sent-outside": {
   "classe": "LEITURA",
   "n": 1
