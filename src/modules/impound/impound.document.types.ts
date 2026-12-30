@@ -256,6 +256,7 @@ export interface ImpoundDocumentTransaction {
   findByDocumentIdAndVersion(tenantId: string, processId: string, documentId: string, version: number): Promise<ImpoundProcessDocument | undefined>;
   resolveExitInspection(actor: import("./impound.types.js").ImpoundActorContext, processId: string): Promise<ExitInspectionSnapshot & { issuerDisplayLabel: string }>;
   assertEntryScope(actor: import("./impound.types.js").ImpoundActorContext, processId: string): Promise<void>;
+  readEntryDocumentImage(document: ImpoundProcessDocument, slot: unknown): Promise<import("../attachments/attachment.storage.js").AttachmentDownload | undefined>;
   findRepairPresentationSubject(tenantId: string, processId: string, presentationId?: string): Promise<RepairPresentationDocumentSubject | undefined>;
   resolveEntryInspection(actor: import("./impound.types.js").ImpoundActorContext, processId: string): Promise<{ version: import("./impound.intake.types.js").IntakeInspectionVersion; issuerDisplayLabel: string; print: Awaited<ReturnType<typeof import("./impound.document-entry-print.js").buildEntryInspectionPrint>> }>;
   resolveExitDocument(actor: import("./impound.types.js").ImpoundActorContext, processId: string, documentType: VersionedExitDocumentType | "TRANSPORT_AUTHORIZATION", partyId?: string): Promise<{

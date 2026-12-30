@@ -6,7 +6,7 @@ import { findActiveSoldRound } from "../auction/auction.repository.js";
 import type { AuctionAttempt, AuctionOutcome } from "../auction/auction.types.js";
 import { withTenantRls } from "../../database/rls.js";
 import { PrismaAttachmentRepository } from "../attachments/attachment-prisma.repository.js";
-import { ENTRY_INSPECTION_LOGO_RETENTION, EXIT_DOCUMENT_LOGO_RETENTION } from "../attachments/attachment.repository.js";
+import { EXIT_DOCUMENT_LOGO_RETENTION } from "../attachments/attachment.repository.js";
 import { PrismaPresentationRepository } from "./impound.presentation-prisma.repository.js";
 import { toPresentationActs } from "./impound.presentation.dto.js";
 import { entryCorrectedNotice } from "./impound-billing-entry.js";
@@ -701,6 +701,19 @@ function prismaTransactionForwarders(executor: Prisma.TransactionClient): Impoun
   };
   return {
     assertEntryScope,
+    readEntryDocumentImage: async (document, slot) => {
+      const [
+        { readEntryDocumentImage }, { PrismaImpoundRepository },
+        { PrismaChecklistRepository }, { PrismaImpoundChecklistLinkRepository },
+      ] = await Promise.all([
+        import("./impound.document-entry-image.js"), import("./impound-prisma.repository.js"),
+        import("../checklists/checklist-prisma.repository.js"), import("./impound.checklist-link-prisma.repository.js"),
+      ]);
+      return readEntryDocumentImage(document, slot, {
+        attachments, inspectionPhotos: new PrismaImpoundRepository(executor),
+        checklists: new PrismaChecklistRepository(executor), links: new PrismaImpoundChecklistLinkRepository(executor),
+      });
+    },
     findLatestByDocumentId: (tenantId, processId, documentId) => repo.findLatestByDocumentId(tenantId, processId, documentId),
     findByDocumentIdAndVersion: (tenantId, processId, documentId, version) => repo.findByDocumentIdAndVersion(tenantId, processId, documentId, version),
     findRepairPresentationSubject: (tenantId, processId, presentationId) => repo.findRepairPresentationSubject(tenantId, processId, presentationId),
@@ -765,8 +778,7 @@ function prismaTransactionForwarders(executor: Prisma.TransactionClient): Impoun
         yards: new PrismaYardRepository(executor), branches: new PrismaBranchRepository(executor),
         checklistLinks: new PrismaImpoundChecklistLinkRepository(executor),
         checklists: new PrismaChecklistRepository(executor), attachments,
-        retainLogo: (tenantId, branchId, attachmentId) =>
-          attachments.markRetainedForBranchDocument(tenantId, branchId, attachmentId, ENTRY_INSPECTION_LOGO_RETENTION),
+        retainImages: (tenantId, references) => attachments.markRetainedForEntryInspection(tenantId, references),
       });
       return { version, issuerDisplayLabel: issuer.name, print };
     },

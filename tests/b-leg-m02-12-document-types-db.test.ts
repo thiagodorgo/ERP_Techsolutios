@@ -199,7 +199,7 @@ test("T-12B-09: emissão aponta versão persistida exata, materializada na mesma
     };
     assert.deepEqual(snapshot, version.snapshot);
     assert.equal(print.title, "CHECKLIST DE ENTRADA DO VEÍCULO");
-    assert.deepEqual(print.vehicle.fields.find(({ label }) => label === "Placa"), { label: "Placa", value: "SYN0A01" });
+    assert.deepEqual(print.vehicle.fields.find(({ label }) => label === "Placa"), { label: "Placa", value: "SYN0A01", x: 160, valueX: 200, y: 190 });
     assert.equal(issued.document.payload.issuerDisplayLabel, "Operador sintético");
     assert.equal(issued.print.versionedDocumentId, issued.document.id);
     const reprint = await service.issueAndRegisterDocumentPrint(actor, f.processId, "ENTRY_INSPECTION_TERM", { documentId: issued.document.documentId });
@@ -370,6 +370,18 @@ for (const documentType of logoDocumentTypes) test(`G-02: ${documentType} reaber
     const reprint = await service.issueAndRegisterDocumentPrint(actor, f.processId, documentType, {
       documentId: first.document.documentId,
     });
+    if (documentType === "ENTRY_INSPECTION_TERM") {
+      const printedLogo = await service.getEntryDocumentImage(printer, f.processId, first.document.documentId, "1", "timbre");
+      assert.deepEqual(Buffer.isBuffer(printedLogo.body) ? printedLogo.body : await buffer(printedLogo.body), PNG_BYTES);
+      await assert.rejects(
+        service.getEntryDocumentImage({ ...printer, permissions: ["impound:read", "impound:inspect"] }, f.processId, first.document.documentId, "1", "timbre"),
+        { statusCode: 403, reason: "permission_required" },
+      );
+      await assert.rejects(
+        service.getEntryDocumentImage(printer, f.processId, first.document.documentId, "2", "timbre"),
+        { statusCode: 404, reason: "document_image_not_found" },
+      );
+    }
     const retained = await attachments.getBranchLogoDownload(f.tenantId, branch.id, logoId(reprint.document.payload));
     assert.deepEqual(Buffer.isBuffer(retained.body) ? retained.body : await buffer(retained.body), PNG_BYTES);
     if (documentType !== "ENTRY_INSPECTION_TERM") {

@@ -19,6 +19,7 @@ import {
   ENTRY_INSPECTION_LOGO_RETENTION,
   EXIT_DOCUMENT_LOGO_RETENTION,
   type BranchDocumentLogoRetention,
+  type EntryInspectionAttachment,
   RECEIPT_LOGO_RETENTION,
   assertManualFiscalAttachmentCapacity,
   assertManualFiscalAttachmentStatus,
@@ -197,6 +198,15 @@ export class PrismaAttachmentRepository implements AttachmentRepository {
   markRetainedForBranchDocument(tenantId: string, branchId: string, attachmentId: string, key: BranchDocumentLogoRetention): Promise<boolean> {
     return this.markPrintedLogoRetained(tenantId, attachmentId, key,
       Prisma.sql`AND entity_type = 'branch' AND entity_id = ${branchId}::uuid`);
+  }
+
+  async markRetainedForEntryInspection(tenantId: string, references: readonly EntryInspectionAttachment[]): Promise<boolean> {
+    for (const { id, entityId, entityType } of references) {
+      const retained = await this.markPrintedLogoRetained(tenantId, id, ENTRY_INSPECTION_LOGO_RETENTION,
+        Prisma.sql`AND entity_type = ${entityType} AND entity_id = ${entityId}::uuid`);
+      if (!retained) return false;
+    }
+    return true;
   }
 
   private async markPrintedLogoRetained(

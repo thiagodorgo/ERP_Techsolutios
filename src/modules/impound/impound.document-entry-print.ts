@@ -1,11 +1,13 @@
-import type { AttachmentRepository } from "../attachments/attachment.repository.js";
+import type { AttachmentRepository, EntryInspectionAttachment } from "../attachments/attachment.repository.js";
 import { USER_TERM_IDENTITY_ENTITY_TYPE } from "../attachments/attachment.types.js";
 import type { BranchRepository } from "../branches/branch.repository.js";
 import type { ChecklistRepository, RepositoryRunDetails } from "../checklists/checklist.repository.js";
 import { parseChecklistSignatureAnswer } from "../checklists/checklist.signature.js";
 import type { YardRepository } from "../yard/yard.repository.js";
 import type { ImpoundChecklistLinkRepository } from "./impound.checklist-link.repository.js";
+import { ENTRY_LEGACY_INSPECTION_SLOTS, ENTRY_LEGACY_VEHICLE_SLOTS } from "./impound.document-entry-layout.js";
 import type { InspectionVersionSnapshot } from "./impound.intake.types.js";
+import { ImpoundDocumentError } from "./impound.document.types.js";
 import type { ImpoundProcess } from "./impound.types.js";
 
 type EntryPrintReaders = {
@@ -13,8 +15,8 @@ type EntryPrintReaders = {
   branches: Pick<BranchRepository, "findById">;
   checklistLinks: Pick<ImpoundChecklistLinkRepository, "listChecklistRunsForProcess">;
   checklists: Pick<ChecklistRepository, "getRun" | "getTemplateForRun">;
-  attachments: Pick<AttachmentRepository, "listAttachments">;
-  retainLogo(tenantId: string, branchId: string, attachmentId: string): Promise<boolean>;
+  attachments: Pick<AttachmentRepository, "listAttachments" | "findById">;
+  retainImages(tenantId: string, references: readonly EntryInspectionAttachment[]): Promise<boolean>;
 };
 
 // O impresso legado repete o cabeçalho na segunda página. Coordenadas em pontos, a partir do alto da folha.
@@ -54,22 +56,37 @@ export async function buildEntryInspectionPrint(
   ]);
   const completedRun = run?.run.completedAt ? run : undefined;
   const template = completedRun && await readers.checklists.getTemplateForRun(tenantId, completedRun.run.templateId);
-  const items = template && completedRun && template.version === completedRun.run.templateVersion
-    ? [...template.components].sort((a, b) => a.orderIndex - b.orderIndex)
-      .filter(({ type }) => type !== "signature")
-      .map(({ id, label }) => {
-        const value = completedRun.answers.find(({ componentId }) => componentId === id)?.value;
-        return { label, value: printableAnswer(value) };
-      })
+  const components = template && completedRun && template.version === completedRun.run.templateVersion
+    ? [...template.components].sort((a, b) => a.orderIndex - b.orderIndex).filter(({ type }) => type !== "signature")
     : [];
+  const answers = new Map(completedRun?.answers.map(({ componentId, value }) => [componentId, value]));
+  const items = components.map(({ id, label }) => ({ label, value: printableAnswer(answers.get(id)) }));
+  const byKey = new Map(components.map(({ componentKey }, index) => [componentKey, items[index]?.value ?? null]));
+  const legacyItems = ENTRY_LEGACY_INSPECTION_SLOTS.map(([column, label, x, valueX, y]) => ({
+    label, value: byKey.get(`vistoria1.${column}`) ?? null, x, valueX, y,
+  }));
+  const inspectorSignature = signatureFromRun(completedRun, ["inspector", "agent"]);
+  const driverSignature = signatureFromRun(completedRun, ["driver", "responsible"]);
   const enteredAt = process.enteredAt ?? process.declaredEnteredAt;
   const timeZone = yard?.timezone ?? "America/Sao_Paulo";
   const storedIdentityFiles = identityFiles.filter(({ status }) => status === "stored");
   const entryPhotos = new Map(snapshot.photos.filter(({ stage }) => stage === "ENTRY")
     .map(({ position, attachmentId }) => [position, attachmentId]));
 
-  const logoId = branch?.logoAttachmentId;
-  const logoAttachmentId = branch && logoId && await readers.retainLogo(tenantId, branch.id, logoId) ? logoId : null;
+  const signature = inspectorSignature ? undefined : storedIdentityFiles.find(({ metadata }) => metadata.documentType === "signature");
+  const card = storedIdentityFiles.find(({ metadata }) => metadata.documentType === "functional_card");
+  const logo = branch?.logoAttachmentId ? await readers.attachments.findById(tenantId, branch.logoAttachmentId) : undefined;
+  const retainedLogo = logo?.entityType === "branch" && logo.entityId === branch?.id && logo.status === "stored" ? logo : undefined;
+  const references: EntryInspectionAttachment[] = [];
+  if (retainedLogo) references.push({ id: retainedLogo.id, entityType: "branch", entityId: retainedLogo.entityId });
+  for (const attachment of [signature, card]) {
+    if (attachment) references.push({ id: attachment.id, entityType: USER_TERM_IDENTITY_ENTITY_TYPE, entityId: attachment.entityId });
+  }
+  if (references.length > 0 && !await readers.retainImages(tenantId, references)) {
+    throw new ImpoundDocumentError(409, "IMPOUND_DOCUMENT_PRECONDITION", "entry_term_media_changed",
+      "Uma imagem da vistoria mudou durante a emissão. Releia os dados e tente de novo.");
+  }
+  const logoAttachmentId = retainedLogo?.id ?? null;
 
   // Ordem do impresso de entrada: cabeçalho nas duas páginas, dados do veículo, vistoria, fotos e assinaturas.
   return {
@@ -108,12 +125,16 @@ export async function buildEntryInspectionPrint(
         field("Renavam", process.vehicleRenavam),
         field("Destino", process.removalDestinationCity ?? yard?.name),
         field("Motivo", process.legalBasis ?? process.unidentifiedReason),
-      ],
+      ].map((value, index) => {
+        const [x, valueX, y] = ENTRY_LEGACY_VEHICLE_SLOTS[index]!;
+        return { ...value, x, valueX, y };
+      }),
     },
     inspection: {
       title: "Dados da Vistoria",
       legend: "Legenda: S = Sim | N = Não | A = Avariado",
       items,
+      legacyItems,
       observationsLabel: "Observação",
       observations: snapshot.observations,
     },
@@ -123,9 +144,9 @@ export async function buildEntryInspectionPrint(
         label: "Assinatura do Vistoriador",
         position: { page: 2, x: 45, y: 740, width: 200, height: 35 },
         name: snapshot.agentName,
-        attachmentId: signatureFromRun(completedRun, ["inspector", "agent"])
-          ?? storedIdentityFiles.find(({ metadata }) => metadata.documentType === "signature")?.id ?? null,
-        functionalCardAttachmentId: storedIdentityFiles.find(({ metadata }) => metadata.documentType === "functional_card")?.id ?? null,
+        ...(inspectorSignature ? { checklistRunId: completedRun?.run.id } : {}),
+        attachmentId: inspectorSignature ?? signature?.id ?? null,
+        functionalCardAttachmentId: card?.id ?? null,
       },
       {
         label: "Assinatura do Condutor",
@@ -133,7 +154,8 @@ export async function buildEntryInspectionPrint(
         name: snapshot.signerName,
         status: snapshot.signatureStatus,
         signedAt: snapshot.signedAt,
-        attachmentId: signatureFromRun(completedRun, ["driver", "responsible"]) ?? null,
+        ...(driverSignature ? { checklistRunId: completedRun?.run.id } : {}),
+        attachmentId: driverSignature ?? null,
       },
     ],
   };

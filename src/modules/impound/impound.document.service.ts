@@ -141,6 +141,24 @@ export class ImpoundDocumentService {
     return this.deliverDocument(actor, validProcessId, document, inYard);
   }
 
+  async getEntryDocumentImage(actor: ImpoundActorContext, processId: string, documentId: string, version: string, slot: unknown) {
+    this.assertRestrictedDocumentAccess(actor, "ENTRY_INSPECTION_TERM");
+    const { processId: scopedId } = await this.requireScopedProcess(actor, processId, "process");
+    const id = parseRequiredUuid(documentId, "documentId");
+    const number = parseDocumentVersion(version);
+    return this.repository.runInTransaction(actor.tenantId, async (tx) => {
+      await tx.assertEntryScope(actor, scopedId);
+      const document = await tx.findByDocumentIdAndVersion(actor.tenantId, scopedId, id, number);
+      const file = document?.documentType === "ENTRY_INSPECTION_TERM"
+        ? await tx.readEntryDocumentImage(document, slot)
+        : undefined;
+      if (!file) {
+        throw new ImpoundDocumentError(404, "IMPOUND_DOCUMENT_NOT_FOUND", "document_image_not_found", "Imagem do termo não encontrada.");
+      }
+      return file;
+    });
+  }
+
   /** Porta única da entrega de UM documento: existência, perfil, chaves do tipo e trilha ANTES de devolver. */
   private async deliverDocument(
     actor: ImpoundActorContext,
