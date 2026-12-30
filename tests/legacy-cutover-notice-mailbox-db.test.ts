@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import type { Prisma } from "@prisma/client";
 
 import { createPrismaClient } from "../src/database/pg-connection.js";
 import { withTenantRls } from "../src/database/rls.js";
@@ -63,8 +64,10 @@ test("T-caixa-db: recepção durável, sem consumo congelado e consumo único ap
     assert.equal(duplicate.status, "duplicate");
 
     // Congelado: guarda sem consumir.
-    const blocked = await mailbox.consume(tenantId);
+    let applied = 0;
+    const blocked = await mailbox.consume(tenantId, async () => { applied++; });
     assert.equal(blocked.status, "blocked");
+    assert.equal(applied, 0);
 
     const otherNotice = { ...notice, tenantId: otherTenantId, externalId: "evt_outra_org" };
     assert.equal((await mailbox.receive(otherNotice, now)).status, "stored");
@@ -78,14 +81,29 @@ test("T-caixa-db: recepção durável, sem consumo congelado e consumo único ap
         WHERE tenant_id = ${tenantId}::uuid AND is_current
       `;
     });
-    const consumed = await mailbox.consume(tenantId);
+    const effect = {
+      tenant_id: tenantId, action: "legacy_cutover.notice_test",
+      entity: "legacy_cutover_notice", entity_id: batchId,
+    };
+    await assert.rejects(mailbox.consume(tenantId, async (tx) => {
+      await tx.auditLog.create({ data: effect });
+      throw new Error("effect_failed");
+    }), /effect_failed/);
+    const countEffects = () => withTenantRls(client, tenantId, (tx) => tx.auditLog.count({ where: effect }));
+    assert.equal(await countEffects(), 0);
+    const apply = async (tx: Prisma.TransactionClient) => {
+      await tx.auditLog.create({ data: effect });
+    };
+    const consumed = await mailbox.consume(tenantId, apply);
     assert.equal(consumed.status, "consumed");
     if (consumed.status === "consumed") assert.equal(consumed.notices.length, 1);
-    const again = await mailbox.consume(tenantId);
+    const again = await mailbox.consume(tenantId, apply);
     assert.equal(again.status, "consumed");
     if (again.status === "consumed") assert.equal(again.notices.length, 0);
-    const otherConsume = await mailbox.consume(otherTenantId);
+    assert.equal(await countEffects(), 1);
+    const otherConsume = await mailbox.consume(otherTenantId, async () => { applied++; });
     assert.equal(otherConsume.status, "blocked", "outra organização segue congelada");
+    assert.equal(applied, 0);
 
     // A duplicata permanece reconhecida mesmo depois de consumir (dedup durável).
     assert.equal((await mailbox.receive(notice, now)).status, "duplicate");

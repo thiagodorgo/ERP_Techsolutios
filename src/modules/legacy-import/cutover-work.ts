@@ -1,4 +1,4 @@
-import type { RequestHandler } from "express";
+import type { RequestHandler, Response } from "express";
 import { env } from "../../config/env.js";
 import type { CutoverAdmissionEdge } from "./cutover-admission.js";
 
@@ -38,13 +38,36 @@ export async function runCutoverWork<T>(
   return result;
 }
 
+/** Para portais que já resolveram a organização pela sua própria autenticação. */
+export function runPublicCutoverWork<T>(
+  tenantId: string, work: () => Promise<T>, port?: CutoverAdmission,
+): Promise<T> {
+  return tenantId ? runCutoverWork(tenantId, "http", work, () => true, port) : work();
+}
+
+export function sendCutoverConflict(response: Response): void {
+  response.status(409).json({ error: { code: "CONFLICT", reason: "cutover_in_progress", message: "Virada em andamento." } });
+}
+
 // Somente caminhos de leitura verificados. GET que grava ou emite URL passa pela admissão.
 const reads = new Set(["/roles", "/navigation/menu"]);
+const rollbackReadPath = /^\/legacy-import\/batches\/[^/]+\/rollback\/[^/]+\/?$/i;
+const rollbackActionPath = /^\/legacy-import\/batches\/[^/]+\/rollback\/(requests|[^/]+\/(approvals|execute-before-open|authorize-legacy-reopen|confirm-legacy-reopen|finalize-before-open|freeze-after-open|capture-after-open|events\/[^/]+\/confirm-reentry|finalize-after-open))\/?$/i;
+const loadPath = /^\/legacy-import\/run\/?$/i;
+
+function usesCutoverUnit(method: string, path: string): boolean {
+  // Estas rotas consultam ou executam o corte na unidade própria. A carga
+  // continua sujeita à comparação de identidade, lote, fase e dreno no alvo.
+  return (method === "GET" && rollbackReadPath.test(path))
+    || (method === "POST" && (rollbackActionPath.test(path) || loadPath.test(path)));
+}
 
 export function createCutoverHttpGuard(port?: CutoverAdmission): RequestHandler {
   return async (request, response, next) => {
     const tenantId = request.actor?.tenantId;
-    if (!tenantId || tenantId === "platform" || (request.method === "GET" && reads.has(request.path))) {
+    if (!tenantId || tenantId === "platform" ||
+        (request.method === "GET" && reads.has(request.path)) ||
+        usesCutoverUnit(request.method, request.path)) {
       next();
       return;
     }
@@ -60,7 +83,7 @@ export function createCutoverHttpGuard(port?: CutoverAdmission): RequestHandler 
       next();
     } catch (error) {
       if (!(error instanceof CutoverInProgress)) return next(error);
-      response.status(409).json({ error: { code: "CONFLICT", reason: error.reason, message: "Virada em andamento." } });
+      sendCutoverConflict(response);
     }
   };
 }

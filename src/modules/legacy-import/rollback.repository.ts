@@ -4,11 +4,14 @@ import type { CutoverEventType } from "./cutover-events.js";
 import type { RollbackScope } from "./rollback.service.js";
 
 export type RollbackExecuteContext = {
+  readonly clientActionId?: string;
   readonly actorUserId: string;
   readonly reasonCode: string;
   readonly reasonNote: string;
   readonly sourceOccurredAt?: Date;
 };
+
+export type RollbackStamp = "PLATFORM_APPROVED" | "GROUP_APPROVED" | "FINANCE_APPROVED";
 
 /**
  * Contrato do repositório da volta (F1). O executor do banco recebe a unidade
@@ -18,13 +21,6 @@ export type RollbackExecuteContext = {
 export type RollbackEventLedger = {
   readonly scope: RollbackScope;
   append(eventType: CutoverEventType, metadata: Record<string, unknown>): Promise<void>;
-};
-
-/** Desativa o corte e fecha o lote, na mesma unidade do ledger. */
-export type CutoverRollbackWriter = {
-  readCurrentMode(tenantId: string, lock: "exclusive"): Promise<string | undefined>;
-  markBatchRolledBack(tenantId: string, batchId: string): Promise<void>;
-  deactivateCutover(tenantId: string): Promise<void>;
 };
 
 export function stableRollbackEvent(input: unknown): string {

@@ -11,6 +11,7 @@ export const NUCLEO_MENU_PATHS: readonly string[] = [
   "/administrator/settings",
   "/administrator/users",
   "/administrator/subscription",
+  "/legacy-import/rollback",
   "/users",
   "/controle/usuarios/acessos",
   "/controle/usuarios/sessoes",

@@ -157,6 +157,7 @@ const AUDITORIA: NavItem = { label: "Auditoria", path: "/audit", icon: ScrollTex
 const ACERVO: NavItem = { label: "Acervo do sistema velho", path: "/legacy-archive", icon: Archive };
 // M11-09 — reativação de contas antigas: só o administrador da empresa, com as duas chaves de leitura da rota.
 export const REACTIVATION_PATH = "/legacy-import/holds?vista=contas";
+const VOLTA_LEGADO: NavItem = { label: "Volta ao sistema antigo", path: "/legacy-import/rollback", icon: Archive };
 const CONTAS_ANTIGAS: NavItem = { label: "Contas antigas", path: REACTIVATION_PATH, icon: UserCheck };
 export function canReactivateLegacyAccounts(permissions: readonly string[], backendRoles?: readonly string[]): boolean {
   return permissions.includes("legacy_import:read") && permissions.includes("legacy_import:read_holds")
@@ -236,7 +237,7 @@ const G_GESTAO_FULL: NavGroup = {
 };
 const G_ADMIN_FULL: NavGroup = {
   label: "ADMINISTRAÇÃO",
-  items: [USUARIOS, PERFIS_ACESSO, ACESSOS, SESSOES, CREDENCIAIS_AUTORIDADE, NOTIFICACOES, CENTRAL_NOTIFICACOES, CONFIGURACOES, CONFIGURACAO_FISCAL, INTEGRACOES, AUDITORIA, ACERVO, CONTAS_ANTIGAS, MINHA_ASSINATURA],
+  items: [USUARIOS, PERFIS_ACESSO, ACESSOS, SESSOES, CREDENCIAIS_AUTORIDADE, NOTIFICACOES, CENTRAL_NOTIFICACOES, CONFIGURACOES, CONFIGURACAO_FISCAL, INTEGRACOES, AUDITORIA, ACERVO, CONTAS_ANTIGAS, VOLTA_LEGADO, MINHA_ASSINATURA],
 };
 // Ω4C PR-14 — grupo TELEMETRIA (papéis com telemetry:read: tenant_admin/manager/field_dispatcher/auditor).
 // Visível para os roleKind admin/gestor/dispatcher; o backend é a autoridade final (rota PermissionGuard
@@ -306,7 +307,7 @@ export const NAV_BY_ROLE: Record<RoleKind, readonly NavGroup[]> = {
     { label: "OPERAÇÃO", items: [OS, ORCAMENTOS, APROVACOES, CHECKLISTS] },
     { label: "FROTA", items: [ABASTECIMENTO, MANUTENCAO, PEDIDOS_COMPRA, MULTAS, SEGUROS, DANOS, EXTRATO_PROFISSIONAL] },
     { label: "GESTÃO", items: [PESSOAS, CLIENTES, SERVICOS, CLASSIFICACOES_FINANCEIRAS, ESTOQUE, REMUNERACOES, FINANCEIRO, COBRANCAS, PAGAMENTOS, CHEQUES, FECHAMENTO, REPASSE, DOCUMENTOS_FISCAIS, ESTOQUE_CUSTODIA, FATURAMENTO, CONTAS_RELATORIO, PRESTACAO_MENSAL] },
-    { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, CONFIGURACAO_FISCAL, INTEGRACOES, MINHA_ASSINATURA] },
+    { label: "ADMINISTRAÇÃO", items: [NOTIFICACOES, CONFIGURACAO_FISCAL, INTEGRACOES, VOLTA_LEGADO, MINHA_ASSINATURA] },
   ],
   // B-SAN3-04a (item 38, P-026) — Estoque (inventory): menu PRÓPRIO. Antes o papel não tinha rótulo, caía em "gestor"
   // e o backend negava 24 dos 28 itens que o menu oferecia. Cada item aqui tem guard que o papel TEM
@@ -336,6 +337,7 @@ export const ROLE_SUBTITLE: Record<RoleKind, string> = {
 // a lista para as telas F1–F9 (frota, estoque, financeiro, usuários, auditoria) — sem isto os itens novos não
 // renderizam. B-SAN3-06a: Pedidos e Relatórios saíram (sem tela real).
 export const MVP_NAV_PATHS = new Set<string>([
+  "/legacy-import/rollback",
   "/dashboard",
   "/group",
   "/work-orders",
@@ -486,6 +488,7 @@ export function buildSidebarNav(
           && !reportSession.permissions.includes("screen:finance.period_closes")) return false;
     }
     // Fecha por conta própria: sem a sessão em mãos (ou sem qualquer parcela), o item não aparece.
+    if (item === VOLTA_LEGADO) return reportSession?.permissions.includes("legacy_import:read") === true;
     if (item === CONTAS_ANTIGAS) {
       return !hidden.has(item.path) && canReactivateLegacyAccounts(reportSession?.permissions ?? [], reportSession?.backendRoles);
     }

@@ -1,24 +1,68 @@
 # Volta atrás por organização (M14-11 · F1)
 
+## Solicitação e carimbos
+
+`POST /api/v1/legacy-import/batches/:batchId/rollback/requests` recebe a fase
+esperada em `expectedPhase`, o motivo e o `clientActionId`. A plataforma
+recebe o identificador opaco da volta. Repetir o pedido devolve a mesma volta.
+
+`POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/approvals`
+recebe `kind` (`platform`, `group` ou `finance`), o motivo e a chave da ação.
+A autoridade vem da sessão e da fonte vigente de carimbos. A prontidão antes
+da abertura depende também da referência do ensaio confirmada pela fonte.
+
 ## Antes da abertura
 
 1. `POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/execute-before-open`
-   — autoridade **plataforma** com `platform:legacy-import:run`.
-2. O servidor dobra o ledger (`LegacyCutoverEvent`) e só finaliza com a sequência
+   exige sessão com papel **plataforma** e permissão `platform:legacy-import:run`.
+2. O servidor confere se o lote é o corrente e se está congelado antes da abertura.
+   A execução só prossegue com a sequência de aprovações
    de aprovações completa (`REQUESTED → PLATFORM_APPROVED → GROUP_APPROVED
-   [→ FINANCE_APPROVED se houver dinheiro/fiscal] → PREOPEN_READY`).
+   [→ FINANCE_APPROVED se houver dinheiro/fiscal] → PREOPEN_READY`) e revalidação na
+   mesma transação. Sem fonte de revalidação o servidor responde `409 legacy_rollback_not_approved`.
 3. Na mesma transação e sob a trava exclusiva da virada (`legacy_cutover:<org>`):
-   - finaliza a fase anterior à abertura (`PREOPEN_EXECUTED →
-     LEGACY_REOPEN_AUTHORIZED → LEGACY_REOPEN_CONFIRMED → FINALIZED`);
+   - registra a execução lógica em `PREOPEN_EXECUTED`;
    - marca o lote `rolled_back` (`LegacyImportBatch.state`);
-   - desativa o corte da organização (`legacy_cutover_states.is_current=false`).
-4. Ação irreversível: quem pode, o motivo e a trilha vivem no ledger imutável.
-   O velho só reabre após autorização do grupo e confirmação do responsável
-   técnico (decisões do dono §21 e §23).
+   - mantém a política corrente em `FROZEN_FOR_ROLLBACK`, com a carga suspensa.
+4. Os três atos seguintes usam pedidos POST separados sob
+   `/api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/`:
+   - `authorize-legacy-reopen` exige sessão do gestor e revalidação do vínculo
+     vigente pela fonte de alçada. Registra `LEGACY_REOPEN_AUTHORIZED`.
+   - `confirm-legacy-reopen` exige sessão de plataforma com permissão de executar
+     a volta. O corpo contém a referência opaca `confirmationRef`, verificada
+     na fonte do responsável técnico. Registra `LEGACY_REOPEN_CONFIRMED`.
+   - `finalize-before-open` exige a mesma autoridade de plataforma e a
+     confirmação técnica no ledger. Registra `FINALIZED`.
+
+   Os três pedidos recebem `clientActionId`, `reasonCode` e `reasonNote`.
+   Repetir a chave com o mesmo conteúdo devolve o estado daquele ato.
+   Repetir com conteúdo diferente responde `409 idempotency_conflict`. Sem a fonte de alçada ou
+   a confirmação verificável, o ato correspondente é recusado. As requisições
+   registram os atos e preservam o congelamento do ERP.
+
+### Comando do operador
+
+`node scripts/legacy-import/rollback.mjs --tenant <organização> --batch <lote> --rollback <volta> --reason <motivo> --dry-run`
+valida o alvo e devolve a prévia. Para executar, troque `--dry-run` por
+`--execute --api <origem-do-ERP>` e forneça a sessão em `LEGACY_ROLLBACK_SESSION`.
+A API confere se a organização solicitada corresponde à sessão e aplica as
+mesmas checagens de papel, permissão, autorização e lote corrente.
 
 ## Depois da abertura
 
-Congelamento, captura, reentrada e reconciliação — F2, dependente de F1 verde.
+Os POSTs sob o mesmo prefixo exigem papel de plataforma e `platform:legacy-import:run`,
+com `clientActionId`, `reasonCode` e `reasonNote` por ato.
+
+1. `freeze-after-open` grava o congelamento e o evento na mesma transação.
+2. `capture-after-open` exige dreno comprovado, inclui fatos no instante T0 e
+   revalida a alçada financeira quando a captura encontra dinheiro ou fiscal.
+3. `events/:eventId/confirm-reentry` recebe `destinationRef`. Confirma o
+   destino verificado pela fonte, com a decisão já registrada no ledger.
+4. `finalize-after-open` exige conciliação nova e verde da própria captura,
+   todos os destinos confirmados e prova de reativação com contagem e digest iguais.
+
+Sem fontes operacionais de alçada, dreno, fatos, destino ou conciliação, a
+composição de produção responde 503 para os quatro atos.
 
 ## Avisos que chegaram fechado
 

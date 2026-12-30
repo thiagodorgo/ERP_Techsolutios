@@ -1,0 +1,163 @@
+{
+  "receipt": {
+    "batchId": "00000000-0000-4000-8000-000000000100",
+    "status": "closed",
+    "evidenceSha256": "23910412211ed96060f7ee42f20e375c6517b43a47cac92a0e8f1b2dfc8b88ba",
+    "closedAt": "2027-01-12T10:00:00.000Z",
+    "idempotentReplay": false,
+    "acceptedPendingCodes": [
+      "synthetic_review"
+    ]
+  },
+  "evidence": {
+    "batchId": "00000000-0000-4000-8000-000000000100",
+    "clientActionId": "00000000-0000-4000-8000-000000000200",
+    "approvedHead": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "cutoverReceiptSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "openedAt": "2027-01-05T00:00:00.000Z",
+    "approvedBusinessDaysUtc": [
+      "2027-01-06",
+      "2027-01-07",
+      "2027-01-08",
+      "2027-01-11",
+      "2027-01-12"
+    ],
+    "businessDayReceipts": [
+      {
+        "approvedHead": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "cutoverReceiptSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "businessDayUtc": "2027-01-06",
+        "domains": {
+          "receipts": "passed",
+          "transfers": "passed",
+          "fiscal": "passed",
+          "photos": "passed",
+          "queues": "passed"
+        }
+      },
+      {
+        "approvedHead": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "cutoverReceiptSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "businessDayUtc": "2027-01-07",
+        "domains": {
+          "receipts": "passed",
+          "transfers": "passed",
+          "fiscal": "passed",
+          "photos": "passed",
+          "queues": "passed"
+        }
+      },
+      {
+        "approvedHead": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "cutoverReceiptSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "businessDayUtc": "2027-01-08",
+        "domains": {
+          "receipts": "passed",
+          "transfers": "passed",
+          "fiscal": "passed",
+          "photos": "passed",
+          "queues": "passed"
+        }
+      },
+      {
+        "approvedHead": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "cutoverReceiptSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "businessDayUtc": "2027-01-11",
+        "domains": {
+          "receipts": "passed",
+          "transfers": "passed",
+          "fiscal": "passed",
+          "photos": "passed",
+          "queues": "passed"
+        }
+      },
+      {
+        "approvedHead": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "cutoverReceiptSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "businessDayUtc": "2027-01-12",
+        "domains": {
+          "receipts": "passed",
+          "transfers": "passed",
+          "fiscal": "passed",
+          "photos": "passed",
+          "queues": "passed"
+        }
+      }
+    ],
+    "finalConfirmations": [
+      {
+        "role": "group_admin",
+        "written": true,
+        "atUtc": "2027-01-12T09:00:00.000Z",
+        "digestSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      {
+        "role": "operations_lead",
+        "written": true,
+        "atUtc": "2027-01-12T09:00:00.000Z",
+        "digestSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      {
+        "role": "finance_lead",
+        "written": true,
+        "atUtc": "2027-01-12T09:00:00.000Z",
+        "digestSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      }
+    ],
+    "proofs": [
+      {
+        "kind": "backup",
+        "digestSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "status": "passed"
+      },
+      {
+        "kind": "restore",
+        "digestSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "status": "passed"
+      },
+      {
+        "kind": "rollback_pre_open",
+        "digestSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "status": "passed"
+      },
+      {
+        "kind": "rollback_post_open",
+        "digestSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "status": "passed"
+      }
+    ],
+    "accessProbes": [
+      {
+        "kind": "history_authorized",
+        "outcome": "passed",
+        "digestSha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "atUtc": "2027-01-12T08:00:00.000Z"
+      },
+      {
+        "kind": "history_unauthorized",
+        "outcome": "denied",
+        "digestSha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "atUtc": "2027-01-12T08:00:00.000Z"
+      }
+    ],
+    "temporaryCredentials": "revoked",
+    "temporaryCredentialsDigest": "1111111111111111111111111111111111111111111111111111111111111111",
+    "orphanCounts": {
+      "orphanProcesses": 0,
+      "orphanTestDatabases": 0,
+      "orphanJobs": 0
+    },
+    "activeFlowCount": 89,
+    "activeFlowReceiptSha256": "2222222222222222222222222222222222222222222222222222222222222222",
+    "retentionMode": "retain_indefinitely",
+    "incidents": [
+      {
+        "code": "synthetic_review",
+        "severity": "grave",
+        "state": "accepted_pending",
+        "responsibleRef": "synthetic_private_responsible",
+        "deadlineUtc": "2027-01-19"
+      }
+    ]
+  }
+}

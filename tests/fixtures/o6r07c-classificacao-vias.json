@@ -1271,6 +1271,10 @@
   "classe": "LEITURA",
   "n": 1
  },
+ "ROTA GET /api/v1/legacy-import/rollback/current": {
+  "classe": "LEITURA",
+  "n": 1
+ },
  "ROTA GET /api/v1/legacy-import/user-reactivation-acceptance/:batchId": {
   "classe": "LEITURA",
   "n": 1
@@ -3435,7 +3439,43 @@
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },
+ "ROTA POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/approvals": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/authorize-legacy-reopen": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/capture-after-open": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/confirm-legacy-reopen": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/events/:eventId/confirm-reentry": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
  "ROTA POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/execute-before-open": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/finalize-after-open": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/finalize-before-open": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/batches/:batchId/rollback/:rollbackId/freeze-after-open": {
+  "classe": "SEM-ALCANCE-CAMPO",
+  "n": 1
+ },
+ "ROTA POST /api/v1/legacy-import/batches/:batchId/rollback/requests": {
   "classe": "SEM-ALCANCE-CAMPO",
   "n": 1
  },

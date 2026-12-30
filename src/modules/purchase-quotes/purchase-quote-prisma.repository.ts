@@ -1,6 +1,8 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 
 import { setPurchaseQuoteShareHash, setTenantRlsContext, withTenantRls } from "../../database/rls.js";
+import { CutoverInProgress } from "../legacy-import/cutover-work.js";
+import { observeCutover } from "../legacy-import/cutover-write-gate.js";
 import { PrismaApprovalRepository } from "../work-orders/approval-prisma.repository.js";
 import type { ApprovalStatus, OperationalApproval, RequestOperationalApprovalInput } from "../work-orders/approval.types.js";
 import { makeShareSnapshot, type SharedPurchaseQuote, type PurchaseQuoteRepository, type PurchaseQuoteShareMarkers, type PurchaseQuoteStore, type PurchaseQuoteTransition } from "./purchase-quote.repository.js";
@@ -208,19 +210,31 @@ export class RlsPrismaPurchaseQuoteRepository implements PurchaseQuoteRepository
   async consumeShare(hash: string, at: Date, remoteHash: string | null): Promise<SharedPurchaseQuote | undefined> {
     return this.prismaClient.$transaction(async (tx) => {
       await setPurchaseQuoteShareHash(tx, hash);
+      const available = Prisma.sql`share_token_used_at IS NULL AND share_revoked_at IS NULL
+        AND status <> 'void' AND share_token_expires_at > clock_timestamp() AND share_snapshot IS NOT NULL`;
+      const [target] = await tx.$queryRaw<{ tenant_id: string; available: boolean }[]>`
+        SELECT tenant_id::text, (${available}) AS available
+        FROM purchase_quotes WHERE share_token_hash = ${hash}`;
+      if (!target) return undefined;
+      await setTenantRlsContext(tx, target.tenant_id);
+      if (await observeCutover(tx, target.tenant_id)) {
+        if (target.available) throw new CutoverInProgress();
+        return undefined;
+      }
+
       // O UPDATE é o árbitro da corrida; o predicado é reavaliado após aguardar a trava da linha.
       const consumed = await tx.$queryRaw<{ tenant_id: string; id: string; share_snapshot: SharedPurchaseQuote }[]>`
         UPDATE purchase_quotes SET share_token_used_at = clock_timestamp()
-        WHERE share_token_hash = ${hash} AND share_token_used_at IS NULL AND share_revoked_at IS NULL
-          AND status <> 'void' AND share_token_expires_at > clock_timestamp() AND share_snapshot IS NOT NULL
+        WHERE tenant_id = ${target.tenant_id}::uuid AND share_token_hash = ${hash}
+          AND ${available}
         RETURNING tenant_id::text, id::text, share_snapshot`;
       const row = consumed[0] ?? (await tx.$queryRaw<{ tenant_id: string; id: string }[]>`
-        SELECT tenant_id::text, id::text FROM purchase_quotes WHERE share_token_hash = ${hash} FOR KEY SHARE`)[0];
+        SELECT tenant_id::text, id::text FROM purchase_quotes
+        WHERE tenant_id = ${target.tenant_id}::uuid AND share_token_hash = ${hash} FOR KEY SHARE`)[0];
       if (!row) return undefined;
-      await setTenantRlsContext(tx, row.tenant_id);
       await tx.purchaseQuoteShareAccess.create({ data: { tenant_id: row.tenant_id, purchase_quote_id: row.id, opened_at: at, consumed: consumed.length === 1, remote_hash: remoteHash } });
       return consumed[0]?.share_snapshot;
-    });
+    }, { isolationLevel: "ReadCommitted" });
   }
 
   withTenant<T>(tenantId: string, work: (store: PurchaseQuoteStore) => Promise<T>): Promise<T> {

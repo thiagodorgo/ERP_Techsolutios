@@ -1,13 +1,17 @@
 import express, { type Router } from "express";
 
 import { env } from "../../config/env.js";
+import { CutoverInProgress, runPublicCutoverWork, sendCutoverConflict, type CutoverAdmission } from "../legacy-import/cutover-work.js";
 import { InMemoryPortalAccessLogRepository, PrismaPortalAccessLogRepository } from "../portal-shared/portal-access-log.repository.js";
 import { PrismaExternalCredentialRepository } from "./external-credential.repository.js";
 import { createExternalStatusAuthenticator, type ExternalCredentialReader } from "./external-status.auth.js";
 import { PrismaExternalStatusRepository } from "./external-status.repository.js";
 import { errorResult, ExternalStatusService, type ExternalStatusServiceOptions } from "./external-status.service.js";
 
-type ExternalStatusRouterOptions = ExternalStatusServiceOptions & { credentials: ExternalCredentialReader };
+type ExternalStatusRouterOptions = ExternalStatusServiceOptions & {
+  credentials: ExternalCredentialReader;
+  cutoverAdmission?: CutoverAdmission;
+};
 
 export function createExternalStatusRouter(options?: ExternalStatusRouterOptions): Router {
   const router = express.Router();
@@ -16,16 +20,23 @@ export function createExternalStatusRouter(options?: ExternalStatusRouterOptions
 
   router.post("/vehicle-status", async (request, response) => {
     response.setHeader("Cache-Control", "no-store");
+    let authenticated = false;
     try {
-      const { authenticate, service } = (runtime ?? await defaultRuntime());
+      const { authenticate, service, tenantId, cutoverAdmission } = (runtime ?? await defaultRuntime());
       const credential = await authenticate(request);
-      const result = await service.query(credential, request.socket.remoteAddress ?? "", () =>
+      authenticated = credential !== null;
+      const result = await runPublicCutoverWork(tenantId, () => service.query(credential, request.socket.remoteAddress ?? "", () =>
         new Promise((resolve) => {
           parseJson(request, response, (error?: unknown) => resolve(error ? undefined : request.body));
         }),
-      );
+      ), cutoverAdmission);
       response.status(result.status).json(result.body);
-    } catch {
+    } catch (error) {
+      if (error instanceof CutoverInProgress) {
+        if (authenticated) sendCutoverConflict(response);
+        else response.status(401).json(errorResult(401, "unauthorized").body);
+        return;
+      }
       const result = errorResult(500, "internal_error");
       response.status(result.status).json(result.body);
     }
@@ -37,6 +48,8 @@ function buildRuntime(options: ExternalStatusRouterOptions) {
   return {
     authenticate: createExternalStatusAuthenticator(options.tenantId, options.credentials),
     service: new ExternalStatusService(options),
+    tenantId: options.tenantId,
+    cutoverAdmission: options.cutoverAdmission,
   };
 }
 

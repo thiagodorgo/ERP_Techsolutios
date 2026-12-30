@@ -18,6 +18,51 @@ import { projectYardCreation } from "../src/modules/legacy-import/importers/yard
 import type { LegacyImportRepository } from "../src/modules/legacy-import/legacy-import.types.js";
 import type { LegacyImportRunDependencies } from "../src/modules/legacy-import/legacy-import-run.runtime.js";
 
+test("G1 · composição Prisma usa a organização da sessão ativa de plataforma", async (t) => {
+  const [{ composeRuntimeApps }, { env }] = await Promise.all([
+    import("../src/runtime-apps.js"), import("../src/config/env.js"),
+  ]);
+  const tenantId = randomUUID();
+  const userId = randomUUID();
+  const core = new MemoryCoreSaasAdapter(new CoreSaasRegistry(new InMemoryCoreSaasStore()));
+  const persistence = env.CORE_SAAS_PERSISTENCE;
+  const { app } = (() => {
+    env.CORE_SAAS_PERSISTENCE = "prisma";
+    try {
+      return composeRuntimeApps(core, {
+        legacyImportRun: {
+          async resolveReach() {
+            return resolveUserAccessScope([{ type: "ORGANIZATION", resourceId: null }]);
+          },
+        },
+      });
+    } finally {
+      env.CORE_SAAS_PERSISTENCE = persistence;
+    }
+  })();
+  const server = app.listen(0, "127.0.0.1");
+  t.after(() => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())));
+  await once(server, "listening");
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1/legacy-import/run`;
+
+  async function run(sessionId?: string) {
+    const token = await signAccessToken({
+      user_id: userId, tenant_id: tenantId, email: "fixture@example.invalid",
+      roles: ["platform_admin"], ...(sessionId ? { session_id: sessionId } : {}),
+    });
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ targetYardLegacyId: 7, dryRun: true, tables: ["patios"] }),
+    });
+    const body = await response.json() as { error?: { reason: string } };
+    return [response.status, body.error?.reason];
+  }
+
+  assert.deepEqual(await run(), [409, "legacy_import_destination_required"]);
+  assert.deepEqual(await run(randomUUID()), [503, "legacy_import_source_unavailable"]);
+});
+
 test("T-15/T-19/T-20 createApp: recorte da fonte aprovada, ensaio sem escrita e alçada", async (t) => {
   const { createApp } = await import("../src/app.js");
   const tenantId = randomUUID();
@@ -336,5 +381,5 @@ test("P-VIRADA-APROVACAO: a composição Prisma encaminha o leitor da aprovaçã
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(new URL("../src/runtime-apps.ts", import.meta.url), "utf8");
 
-  assert.match(source, /createPrismaLegacyImportRunTarget\(prisma,\s*readCutoverApproval\)/);
+  assert.match(source, /createPrismaLegacyImportRunTarget\(prisma,\s*readCutoverApproval \?\? readApprovedCutoverLoad\)/);
 });

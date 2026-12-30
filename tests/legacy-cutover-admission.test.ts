@@ -49,6 +49,26 @@ test("estado desconhecido não admite trabalho nem habilita a carga", async () =
   assert.deepEqual(await readCutoverDrain(store, "alpha"), { ready: false });
 });
 
+test("CA-2912-07 · a captura só passa com a volta congelada e sem admissões pendentes", async () => {
+  let mode = "OPEN";
+  let active = 1n;
+  const calls: string[] = [];
+  const store: CutoverAdmissionStore = {
+    async readMode(tenantId, lock) { calls.push(`${tenantId}:${lock}`); return mode; },
+    async insert() { throw new Error("inserção indevida"); },
+    async count(tenantId) { calls.push(`${tenantId}:count`); return active; },
+  };
+  assert.deepEqual(await readCutoverDrain(store, "alpha", "FROZEN_FOR_ROLLBACK"), { ready: false });
+  assert.deepEqual(calls, ["alpha:exclusive"]);
+  mode = "FROZEN_FOR_LOAD";
+  assert.deepEqual(await readCutoverDrain(store, "alpha", "FROZEN_FOR_ROLLBACK"), { ready: false });
+  mode = "FROZEN_FOR_ROLLBACK";
+  assert.deepEqual(await readCutoverDrain(store, "alpha", "FROZEN_FOR_ROLLBACK"), { ready: false, active: 1n });
+  active = 0n;
+  assert.deepEqual(await readCutoverDrain(store, "alpha", "FROZEN_FOR_ROLLBACK"), { ready: true, active: 0n });
+  assert.deepEqual(await readCutoverDrain(store, "alpha"), { ready: false });
+});
+
 test("T-2912-02 organização comum faz uma leitura e nunca grava admissão", async () => {
   for (const mode of [undefined, "PRE_FREEZE", "OPEN"]) {
     const calls: string[] = [];

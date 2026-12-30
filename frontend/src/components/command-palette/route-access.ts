@@ -39,6 +39,7 @@ const telemetry: Rule = one("telemetry:read");
 
 const ERP_RULES: Readonly<Record<string, Rule>> = {
   "/dashboard": guard(["dashboard:read", "dashboard:view"]),
+  "/legacy-import/rollback": one("legacy_import:read"),
   "/approvals": one("work_orders:read"),
   "/work-orders": one("work_orders:read"),
   "/group": one("financial_entries:read"),

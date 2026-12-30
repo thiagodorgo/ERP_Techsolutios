@@ -5,6 +5,8 @@ import test from "node:test";
 import {
   BASE_ANTI_ABUSE,
   buildMobileHarness,
+  closeServer,
+  getBaseUrl,
   LOG_SECRET,
   mintAuthoritySession,
   request,
@@ -15,10 +17,12 @@ import {
   AuthorityMyRequestsService,
   InMemoryAuthorityMyRequestsRepository,
 } from "../src/modules/authority/authority-mobile-my-requests.js";
+import { createAuthorityMobileRouter } from "../src/modules/authority/authority-mobile.routes.js";
 import { AuthorityRemovalConsumptionAdapter, InMemoryAuthorityRemovalRepository } from "../src/modules/authority/authority-removal.repository.js";
 import { AuthorityRemovalService } from "../src/modules/authority/authority-removal.service.js";
 import { AntiAbuse, type AntiAbuseConfig } from "../src/modules/portal-shared/index.js";
 import { InMemoryWorkOrderRepository } from "../src/modules/work-orders/work-order.repository.js";
+import { createPortalApp } from "../src/portal-app.js";
 
 // B-APP-AUTORIDADE, fatia b (servidor): contrato HTTP de pedir remoção e de "Meus pedidos", em memória. Isolamento no
 // banco, corrida e papel sem bypass ficam em b-app-autoridade-b-db.
@@ -26,6 +30,49 @@ import { InMemoryWorkOrderRepository } from "../src/modules/work-orders/work-ord
 const ROTA = "/portal/v1/authority-mobile/removals";
 const COMPLETO = { plate: "ABC1D23", reason: "Art. 230", location: "Rua do Fato, 10", ownerName: "Pessoa Sintética", vehicle: { model: "Modelo", color: "Prata" } };
 const SENHA = "senha-sintetica-longa";
+
+test("virada · autoridade reenvia o mesmo pedido depois da recusa sem duplicar", async () => {
+  const h = buildMobileHarness({ minLatencyMs: 0 });
+  const workOrders = new InMemoryWorkOrderRepository();
+  const removals = new InMemoryAuthorityRemovalRepository(workOrders);
+  const requests = new AuthorityRemovalService({
+    tenantId: h.tenantId, accessLog: h.accessLog, logSecret: LOG_SECRET, removals,
+    antiAbuse: new AntiAbuse(BASE_ANTI_ABUSE), sessionSecret: "fixture-portal", minLatencyMs: 0,
+    consumption: new AuthorityRemovalConsumptionAdapter(h.repo, async () => randomUUID()),
+  });
+  const myRequests = new AuthorityMyRequestsService({
+    tenantId: h.tenantId, accessLog: h.accessLog, logSecret: LOG_SECRET,
+    credentials: h.repo, antiAbuse: new AntiAbuse(BASE_ANTI_ABUSE),
+    requests: new InMemoryAuthorityMyRequestsRepository(removals, workOrders),
+  });
+  let frozen = true;
+  const portal = createPortalApp({
+    authorityMobileRouter: createAuthorityMobileRouter(
+      async () => h.service, async () => requests, async () => myRequests, undefined, {
+        async begin(tenantId) { assert.equal(tenantId, h.tenantId); return frozen ? undefined : null; },
+        async complete() { throw new Error("baixa sem recibo"); },
+      },
+    ),
+  }).listen(0, "127.0.0.1");
+  try {
+    const base = await getBaseUrl(portal);
+    await seedCredential(h.repo, h.tenantId, { username: "orgao.virada", password: SENHA });
+    const session = await mintAuthoritySession(h.service, { username: "orgao.virada", password: SENHA, ip: "203.0.113.7" });
+    const body = { ...COMPLETO, client_action_id: randomUUID() };
+    const send = () => request(base, ROTA, { method: "POST", headers: { "x-authority-session": session }, body });
+    const rejected = await send();
+    assert.deepEqual([rejected.status, rejected.body.error.reason, removals.readForTests().length], [409, "cutover_in_progress", 0]);
+    frozen = false;
+    const accepted = await send();
+    assert.equal(accepted.status, 200);
+    assert.equal(accepted.body.data.request.client_action_id, body.client_action_id);
+    assert.equal(accepted.body.data.request.location_note, body.location);
+    assert.equal((await send()).body.data.result, "already_applied");
+    assert.equal(removals.readForTests().length, 1);
+  } finally {
+    await closeServer(portal);
+  }
+});
 
 async function cenario(
   run: (c: {
