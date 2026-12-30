@@ -35,6 +35,7 @@
     "tests/b-usuarios-patio-contagem-subida-db.test.ts": 12000,
     "tests/d1ncarimbocontafiltro-db.test.ts": 12000,
     "tests/leilao-aviso-fim-bloqueio-db.test.ts": 12000,
+    "tests/leilao-ensaio-ponta-a-ponta-db.test.ts": 45000,
     "tests/leilao-envio-conferencia-pagamento-db.test.ts": 12000,
     "tests/leilao-pacote-confirmado-db.test.ts": 12000,
     "tests/wo-leitura-census-guard.test.ts": 242340,
