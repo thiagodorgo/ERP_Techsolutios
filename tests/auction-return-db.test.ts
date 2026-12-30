@@ -58,7 +58,7 @@ if (!connectionString) {
         VALUES (${tenantId}::uuid, ${user.id}::uuid, 'ORGANIZATION', ${user.id}::uuid, ${user.id}::uuid)`;
       for (const key of ["auction:record_return", "impound:transition"]) {
         const permission = await client.permission.upsert({ where: { key }, update: {}, create: { key, description: `Permissão ${key}` } });
-        await client.userPermissionGrant.create({ data: { tenant_id: tenantId, user_id: user.id, permission_id: permission.id, effect: "allow", reason: "teste" } });
+        await client.userPermissionGrant.create({ data: { tenant_id: tenantId, user_id: user.id, permission_id: permission.id, effect: "allow", reason: "teste", created_by: user.id, updated_by: user.id } });
       }
       people.push(user.id);
     }
@@ -67,6 +67,8 @@ if (!connectionString) {
     const process = await client.impoundProcess.create({ data: {
       tenant_id: tenantId, profile_id: profile.id, yard_id: yard.id, origin_authority: "Autoridade", vehicle_unidentified: true,
       unidentified_reason: "Teste", status: planned ? "AUCTION_ELIGIBLE" : "LOTTED", branch_id: branchId, entered_at: enteredAt, custody_seq_head: 0,
+      regime_scope: "PUBLIC_AGREEMENT", regime_owner_notif_days: 5, regime_notice_edict_day: 10, regime_auction_eligible_day: 60,
+      regime_auction_edict_business_days: 15, regime_daily_model: "ROLLING_24H", regime_daily_cap: "SIX_MONTHS", regime_release_requirements: {},
     } });
     const payload = { from: null, to: "IN_REMOVAL" };
     const prevHash = genesisHash(tenantId, process.id);
