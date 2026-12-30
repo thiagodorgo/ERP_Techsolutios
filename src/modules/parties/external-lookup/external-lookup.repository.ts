@@ -6,7 +6,7 @@ import { ExternalLookupError, ExternalLookupReservationSettledError, publicFailu
 import { buildOwnerSuggestion, compareOwnerIdentity, hasNewOwnerRequirements } from "./external-lookup.identity.js";
 import { buildOwnerSnapshot } from "./external-lookup.normalize.js";
 import type { ExternalVehicleLookupRepository, RecordVehicleLookupInput, AccountedVehicleCall, VehicleLookupCallItem } from "./external-vehicle-lookup.types.js";
-import { planVehicleFill, buildVehicleResultJson, pickVehicleFields } from "./external-vehicle-lookup.apply.js";
+import { planExternalRestrictions, planVehicleFill, buildVehicleResultJson, pickVehicleFields, type ExternalRestrictionDraft } from "./external-vehicle-lookup.apply.js";
 
 type MemoryParty = { id: string; tenantId: string; displayName: string; documentType?: "CPF" | "CNPJ" | "FOREIGN" | "NONE"; documentKey?: string; documentCountry?: string; contacts: Array<Record<string, unknown>> };
 type MemoryProcess = Omit<ExternalLookupContext, "yardId" | "authorityId"> & { tenantId: string; yardId?: string | null; authorityId?: string | null; ownerPartyId?: string; status?: string; vehicleBrand?: string | null; vehicleModel?: string | null; vehicleColor?: string | null; vehicleYear?: number | null; vehicleChassis?: string | null; vehicleRenavam?: string | null; vehicleUnidentified?: boolean };
@@ -21,6 +21,8 @@ export class InMemoryExternalLookupRepository implements ExternalLookupRepositor
   readonly reservations = new Map<string, MemoryReservation>();
   readonly calls: MemoryCall[] = [];
   readonly vehicleCalls: VehicleLookupCallItem[] = [];
+  /** Restrições ativas que a consulta veicular gravou (origem EXTERNAL_LOOKUP). */
+  readonly externalRestrictions: Array<ExternalRestrictionDraft & { tenantId: string; processId: string }> = [];
   readonly claimedActions = new Set<string>();
   /** Retrato gravado no papel OWNER (mesma forma do repositório Prisma; N-1). */
   readonly ownerSnapshots = new Map<string, PartyRoleSnapshot>();
@@ -221,6 +223,10 @@ export class InMemoryExternalLookupRepository implements ExternalLookupRepositor
       process.vehicleYear = plan.vehicleYear;
       process.vehicleChassis = plan.vehicleChassis;
       process.vehicleRenavam = plan.vehicleRenavam;
+    }
+    for (const draft of planExternalRestrictions(input.result, new Date())) {
+      if (this.externalRestrictions.some((item) => item.tenantId === input.tenantId && item.processId === input.processId && item.type === draft.type)) continue;
+      this.externalRestrictions.push({ ...draft, tenantId: input.tenantId, processId: input.processId });
     }
     const id = randomUUID();
     const occurredAt = new Date();

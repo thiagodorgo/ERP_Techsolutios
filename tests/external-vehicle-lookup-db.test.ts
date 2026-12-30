@@ -223,6 +223,33 @@ if (!connectionString) {
     }
   });
 
+  test("[13r] a consulta grava a restrição uma vez, com trilha, sem mudar a situação nem alcançar outra organização", async () => {
+    const f = await fixture(), other = await fixture();
+    const answer = { ...providerResult, restrictions: [{ code: "outrasRestricoes1", description: "RENAJUD - Nome Sintético" }, { code: "outrasRestricoes2", description: "Texto novo" }] };
+    const source = new URL(connectionString); source.pathname = `/${databaseName}`;
+    const limited = await createEphemeralRole(db, source.toString());
+    try {
+      const service = new ExternalVehicleLookupService(new PrismaExternalLookupRepository(limited.client), { ...f.provider, lookupVehicleByPlate: async () => answer }, f.scopes);
+      const saved = () => rows<{ type: string; origin: string; reason: string; valid_from: Date; valid_to: Date | null; created_by: string }>(
+        `SELECT type,origin,reason,valid_from,valid_to,created_by::text FROM process_legal_restrictions WHERE tenant_id=$1::uuid AND process_id=$2::uuid ORDER BY type`, f.tenantId, f.processId);
+      const common = { origin: "EXTERNAL_LOOKUP", valid_from: providerResult.observedAt, valid_to: null, created_by: f.userId };
+      const expected = [
+        { type: "BLOCK", reason: "Informado pela consulta externa: restrição a conferir.", ...common },
+        { type: "RENAJUD", reason: "Informado pela consulta externa: Renajud.", ...common },
+      ];
+      await service.lookupVehicle(f.actor, f.processId, randomUUID());
+      assert.deepEqual(await saved(), expected);
+      await service.lookupVehicle(f.actor, f.processId, randomUUID());
+      assert.deepEqual(await saved(), expected, "repetir a consulta não duplica");
+      const audits = await rows<{ metadata: object }>(`SELECT metadata FROM audit_logs WHERE tenant_id=$1::uuid AND action='impound.legal_restriction.created' ORDER BY metadata->>'type'`, f.tenantId);
+      assert.deepEqual(audits.map(({ metadata }) => metadata), [{ type: "BLOCK", origin: "EXTERNAL_LOOKUP" }, { type: "RENAJUD", origin: "EXTERNAL_LOOKUP" }]);
+      assert.deepEqual(await rows(`SELECT status FROM impound_processes WHERE id=$1::uuid`, f.processId), [{ status: "ACTIVE_CUSTODY" }]);
+      assert.deepEqual(await rows(`SELECT id FROM process_legal_restrictions WHERE tenant_id=$1::uuid`, other.tenantId), []);
+    } finally {
+      await limited.drop();
+    }
+  });
+
   test("[V8] linha privada guarda o custo e a moeda da consulta veicular", async () => {
     const f = await fixture(); const result = await lookup(f);
     const [call] = await rows<{ unit_cost: string; currency: string }>(`SELECT unit_cost::text,currency FROM external_lookup_calls WHERE id=$1::uuid`, result.id);

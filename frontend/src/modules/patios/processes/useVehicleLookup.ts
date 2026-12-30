@@ -118,7 +118,8 @@ export function useVehicleLookup(
       await Promise.all([loadHistory(), loadQuota()]);
       if (result) {
         setNotice({ kind: "done", item: result });
-        if (result.vehicleApplication === "FILLED") onFichaChanged();
+        // A consulta também registra restrições na ficha, mesmo sem campo vazio a preencher.
+        if (result.vehicleApplication === "FILLED" || result.restrictions?.length) onFichaChanged();
       } else {
         setNotice({ kind: "generic" });
       }

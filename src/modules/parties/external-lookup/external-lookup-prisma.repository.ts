@@ -7,7 +7,7 @@ import { buildOwnerSuggestion, compareOwnerIdentity, hasNewOwnerRequirements } f
 import { buildOwnerSnapshot } from "./external-lookup.normalize.js";
 import { ExternalLookupError, ExternalLookupReservationSettledError, publicFailureReason } from "./external-lookup.types.js";
 import type { ExternalVehicleLookupRepository, RecordVehicleLookupInput, AccountedVehicleCall, AccountedVehicleCallPage } from "./external-vehicle-lookup.types.js";
-import { planVehicleFill, buildVehicleResultJson } from "./external-vehicle-lookup.apply.js";
+import { planExternalRestrictions, planVehicleFill, buildVehicleResultJson } from "./external-vehicle-lookup.apply.js";
 import { randomUUID } from "node:crypto";
 import { PrismaImpoundRepository } from "../../impound/impound-prisma.repository.js";
 
@@ -351,6 +351,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
 
       if (input.result.status === "FOUND") {
         const proc = processes[0]!;
+        const impound = new PrismaImpoundRepository(tx);
         const plan = planVehicleFill({
           vehicleBrand: proc.vehicle_brand,
           vehicleModel: proc.vehicle_model,
@@ -362,7 +363,7 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
         }, input.result.vehicle);
 
         if (plan.fields.length > 0) {
-          await new PrismaImpoundRepository(tx).updateProcess({
+          await impound.updateProcess({
             tenantId: input.tenantId,
             processId: input.processId,
             vehicleBrand: plan.vehicleBrand ?? undefined,
@@ -387,6 +388,13 @@ export class PrismaExternalLookupRepository implements ExternalLookupRepository,
         }
 
         vehicleJson = buildVehicleResultJson(input.result, filledFields ?? []);
+
+        // 13r — a linha do processo está travada: consulta repetida não duplica a restrição que segue ativa.
+        const active = (await impound.listActiveLegalRestrictions(input.tenantId, [input.processId])).filter(({ origin }) => origin === "EXTERNAL_LOOKUP");
+        for (const draft of planExternalRestrictions(input.result, new Date())) {
+          if (active.some(({ type }) => type === draft.type)) continue;
+          await impound.createLegalRestriction({ tenantId: input.tenantId, processId: input.processId, ...draft, origin: "EXTERNAL_LOOKUP", createdBy: input.userId });
+        }
       }
 
       const call = await tx.externalLookupCall.create({
