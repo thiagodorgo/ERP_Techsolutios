@@ -8,12 +8,13 @@ import { withTenantRls } from "../src/database/rls.js";
 import { recordPayoutCounterEntryInUnit } from "../src/modules/financial-entries/financial-entry.service.js";
 import { createFinancialUowContextForTx } from "../src/modules/financial-uow/financial-uow-prisma.js";
 import { createPrismaPayoutOutboxDispatcher, PrismaPayoutDispatchStore } from "../src/modules/payouts/payout-outbox-dispatch-prisma.repository.js";
-import { PAYOUT_DISPATCH_NEEDS_REVIEW, PAYOUT_SEND_NOT_STARTED, PAYOUT_SEND_OUTCOME_UNKNOWN } from "../src/modules/payouts/payout-outbox.types.js";
+import { PAYOUT_DISPATCH_NEEDS_REVIEW, PAYOUT_REFUND_RECOVERY_SEEN, PAYOUT_SEND_NOT_STARTED, PAYOUT_SEND_OUTCOME_UNKNOWN } from "../src/modules/payouts/payout-outbox.types.js";
 import { RlsPrismaPayoutReconciliationReader } from "../src/modules/payouts/payout-reconciliation-prisma.repository.js";
 import { appendPayoutOutboxEventTx } from "../src/modules/payouts/payout-outbox-prisma.repository.js";
 import { releasePayoutHoldTx } from "../src/modules/payouts/payout-hold.service.js";
 import { PrismaPayoutHoldRepository } from "../src/modules/payouts/payout-hold-prisma.repository.js";
 import { createPayoutRefundTx, requestPayoutRefundTx, splitPayoutRefundProportional } from "../src/modules/payouts/payout-refund.service.js";
+import type { RecoveryPart } from "../src/modules/subscription-billing/providers/payment/split-payment-provider.port.js";
 import { createEphemeralRole, type EphemeralRole } from "./helpers/auth-identity-fixture.js";
 import { seedLedgerCharge } from "./helpers/payout-ledger-seed.js";
 import { insertFilialSql } from "./helpers/yard-branch-seed.js";
@@ -817,7 +818,14 @@ test("G1 db · devolução sem resposta na oitava tentativa mantém a fila recup
   assert.equal(sends, 1);
 });
 
-for (const action of ["release", "refund"] as const) test(`DIN-01 db · ${action}`, async () => {
+const refusalScenarios = [
+  ["release", "DIN-01 db · recusa integral permite novo acerto"],
+  ["refund", "DIN-01 db · recusa integral permite novo estorno"],
+  ["late-recovery", "DIN-02 db · fechamento chega antes da anotação da devolução"],
+  ["abandoned", "DIN-02 db · consulta abandonada exige prova final de ausência de débito"],
+] as const;
+
+for (const [action, name] of refusalScenarios) test(name, async () => {
   const org = await seedOrganization();
   const yardId = await org.yard("Pátio Norte");
   const ruled = await seedReleaseRule(org, yardId, [0, 1]);
@@ -866,22 +874,39 @@ for (const action of ["release", "refund"] as const) test(`DIN-01 db · ${action
   assert.equal(refund.status, "CREATED");
   if (refund.status !== "CREATED") throw new Error("Esperava a saída pendente.");
 
+  const binding = { userId: org.actorId, entryId: original.id, accountId: account.id, amountCents: cents, currency: "BRL" };
   let now = businessAt;
   let complete = false;
   let sends = 0;
+  let proofCalls = 0;
+  let finalNoDebit = false;
+  let emptyNext = false;
+  let oldReply: (() => Promise<readonly RecoveryPart[]>) | undefined;
   const createDispatcher = () => createPrismaPayoutOutboxDispatcher(role.client, {
     enabled: true, targets: ["asaas"], clock: () => now,
     async resolveRefundCounters(_tx, scope) {
       assert.deepEqual(scope, { tenantId: org.tenantId, refundId: refund.refundId });
-      return [{ userId: org.actorId, entryId: original.id, accountId: account.id, amountCents: cents, currency: "BRL" }];
+      return [binding];
     },
     resolvePort: () => ({
       async getRefundStatus(id, key) {
         assert.deepEqual([id, key], [chargeRef, `payout-refund:${refund.refundId}`]);
+        const reply = oldReply;
+        oldReply = undefined;
+        if (reply) return reply();
+        if (emptyNext) {
+          emptyNext = false;
+          return [];
+        }
         return [{
           role: "MANAGER", recipientRef: org.organizationAccountRef, amountCents: cents, holdReductionCents: cents,
           status: complete ? "FAILED" : "PENDING", recoveredCents: 0,
         }];
+      },
+      async confirmRefundNoDebit(id, key) {
+        assert.deepEqual([id, key], [chargeRef, `payout-refund:${refund.refundId}`]);
+        proofCalls++;
+        return finalNoDebit;
       },
       async getSplitStatus(id) {
         return { chargeId: id, status: "paid", parts: [{
@@ -914,7 +939,7 @@ for (const action of ["release", "refund"] as const) test(`DIN-01 db · ${action
     return [h.status, h.remaining_amount.toFixed(2)];
   });
   const advance = () => { now = new Date(now.getTime() + 60 * 60_000); };
-  assert.equal(await dispatcher.dispatchOne(org.tenantId), "PENDING");
+  if (action !== "late-recovery") assert.equal(await dispatcher.dispatchOne(org.tenantId), "PENDING");
   assert.deepEqual(await balance(), ["CANCELLED", "0.00"]);
   await assert.rejects(withTenantRls(role.client, org.tenantId, (tx) => tx.$executeRaw`
     UPDATE payout_holds SET status = 'DUE', remaining_amount = 18.60
@@ -922,13 +947,70 @@ for (const action of ["release", "refund"] as const) test(`DIN-01 db · ${action
   `), /payout_hold_lifecycle_invalid/);
   complete = true;
   advance();
+  const store = new PrismaPayoutDispatchStore(role.client, async () => [binding]);
+  if (action === "late-recovery") {
+    let signalOldStarted!: () => void;
+    const oldStarted = new Promise<void>((resolve) => { signalOldStarted = resolve; });
+    let releaseOldReply!: () => void;
+    const releaseOld = new Promise<void>((resolve) => { releaseOldReply = resolve; });
+    oldReply = async () => {
+      signalOldStarted();
+      await releaseOld;
+      return [{
+        role: "MANAGER", recipientRef: org.organizationAccountRef, amountCents: cents,
+        holdReductionCents: cents, status: "RECOVERED", recoveredCents: 1, recoveryRef: "late-recovery-fixture",
+      }];
+    };
+    const old = createDispatcher().dispatchOne(org.tenantId);
+    let staleRefusal: Awaited<ReturnType<typeof store.claim>>;
+    try {
+      await Promise.race([oldStarted, old.then(() => assert.fail("a consulta antiga não chegou ao provedor"))]);
+      emptyNext = true;
+      advance();
+      assert.equal(await dispatcher.dispatchOne(org.tenantId), "PENDING");
+      assert.equal(sends, 0);
+      advance();
+      assert.equal(await dispatcher.dispatchOne(org.tenantId), "PENDING");
+      advance();
+      assert.equal(await dispatcher.dispatchOne(org.tenantId), "PENDING");
+      assert.equal(proofCalls, 1);
+      assert.deepEqual(await snapshot(), ["PENDING", 4, "PENDING", []]);
+      assert.deepEqual(await balance(), ["CANCELLED", "0.00"]);
+      advance();
+      staleRefusal = await store.claim(org.tenantId, ["asaas"], now);
+      assert.equal(staleRefusal?.operationFingerprint, "refund_refused_once");
+    } finally {
+      releaseOldReply();
+      assert.equal(await old, "LEASE_LOST");
+    }
+    const marker = () => withTenantRls(role.client, org.tenantId, async (tx) =>
+      (await tx.payoutOutboxEvent.findUniqueOrThrow({ where: { id: refund.outboxEventId, tenant_id: org.tenantId } })).operation_fingerprint);
+    assert.equal(await marker(), PAYOUT_REFUND_RECOVERY_SEEN);
+    assert.ok(staleRefusal);
+    assert.equal(await store.finish(staleRefusal, undefined, {
+      status: "FAILED", reason: "recipient_recovery_refused",
+    }, now), false);
+    const staleCommand = await store.readCommand(staleRefusal);
+    assert.equal(staleCommand?.kind, "refund");
+    assert.equal(await store.finish(staleRefusal, staleCommand, {
+      status: "FAILED", reason: "recipient_recovery_refused", finalNoDebit: true,
+    }, now), false);
+    advance();
+    assert.equal(await dispatcher.dispatchOne(org.tenantId), "PENDING");
+    assert.equal(await marker(), PAYOUT_REFUND_RECOVERY_SEEN);
+    assert.deepEqual(await snapshot(), ["PENDING", 6, "PENDING", []]);
+    assert.deepEqual(await balance(), ["CANCELLED", "0.00"]);
+    assert.equal(sends, 0);
+    return;
+  }
+
   assert.equal(await dispatcher.dispatchOne(org.tenantId), "PENDING");
   assert.deepEqual(await balance(), ["CANCELLED", "0.00"]);
   advance();
-  const store = new PrismaPayoutDispatchStore(role.client, async () => []);
   const expired = await store.claim(org.tenantId, ["asaas"], now);
   assert.ok(expired);
   assert.equal(expired.id, refund.outboxEventId);
+  if (action === "abandoned") assert.equal(await store.beginRefundObservation(expired, now), true);
   advance();
   assert.equal(await store.finish(expired, undefined, {
     status: "FAILED", reason: "recipient_recovery_refused",
@@ -936,20 +1018,26 @@ for (const action of ["release", "refund"] as const) test(`DIN-01 db · ${action
   assert.deepEqual(await balance(), ["CANCELLED", "0.00"]);
   assert.equal(await dispatcher.dispatchOne(org.tenantId), "PENDING");
   assert.deepEqual(await balance(), ["CANCELLED", "0.00"]);
-  // DIN-02: quem perdeu a vez ainda registra a devolução vista; a recusa seguinte não a apaga nem encerra o estorno.
-  await store.noteRecovery(expired);
-  advance();
-  assert.equal(await dispatcher.dispatchOne(org.tenantId), "PENDING");
-  assert.deepEqual(await balance(), ["CANCELLED", "0.00"]);
-  const marker = (value: string) => withTenantRls(role.client, org.tenantId, (tx) => tx.payoutOutboxEvent.updateMany({
-    where: { id: refund.outboxEventId, tenant_id: org.tenantId, operation_fingerprint: "refund_recovery_seen" },
-    data: { operation_fingerprint: value },
-  }));
-  assert.equal((await marker("refund_refused_once")).count, 1);
+
+  if (action === "abandoned") {
+    advance();
+    assert.equal(await dispatcher.dispatchOne(org.tenantId), "PENDING");
+    assert.equal(proofCalls, 1);
+    assert.deepEqual(await balance(), ["CANCELLED", "0.00"]);
+    finalNoDebit = true;
+    advance();
+    assert.equal(await dispatcher.dispatchOne(org.tenantId), "FAILED");
+    assert.equal(proofCalls, 2);
+    assert.deepEqual(await snapshot(), ["FAILED", 6, "FAILED", []]);
+    assert.deepEqual(await balance(), ["DUE", "18.60"]);
+    assert.equal(sends, 0);
+    return;
+  }
+
   advance();
   const outcomes = await Promise.all([dispatcher.dispatchOne(org.tenantId), createDispatcher().dispatchOne(org.tenantId)]);
   assert.deepEqual(outcomes.sort(), ["EMPTY", "FAILED"]);
-  assert.deepEqual(await snapshot(), ["FAILED", 6, "FAILED", []]);
+  assert.deepEqual(await snapshot(), ["FAILED", 5, "FAILED", []]);
   assert.deepEqual(await balance(), ["DUE", "18.60"]);
   assert.equal(sends, 0);
   await withTenantRls(role.client, org.tenantId, async (tx) => {

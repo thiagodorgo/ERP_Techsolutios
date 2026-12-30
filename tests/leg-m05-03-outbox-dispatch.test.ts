@@ -62,9 +62,10 @@ function fixture(command: PayoutDispatchCommand, enabled?: boolean, priorAttempt
       return true;
     },
     async checkRefundCounters() {},
-    async noteRecovery(current) {
+    async beginRefundObservation() { return true; },
+    async endRefundObservation(current, recoverySeen) {
       assert.equal(current.id, "event");
-      if (!terminal) fingerprint = PAYOUT_REFUND_RECOVERY_SEEN;
+      if (!terminal && recoverySeen) fingerprint = PAYOUT_REFUND_RECOVERY_SEEN;
     },
     async finish(current, input, result) {
       assert.equal(open, false);
@@ -453,6 +454,79 @@ test("DIN-02 · devolução vista por quem perdeu a vez continua valendo para o 
   }
 });
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+test("DIN-02 · fechamento chega antes da anotação de uma consulta antiga", async () => {
+  const refused: readonly RecoveryPart[] = recovered.map((part) => ({
+    ...part, status: "FAILED", recoveredCents: 0, recoveryRef: undefined,
+  }));
+  const started = deferred<void>();
+  const reply = deferred<readonly RecoveryPart[]>();
+  const observations = new Set<string>();
+  let owner = "";
+  let attempt = 0;
+  let sends = 0;
+  let status: PayoutDispatchResult["status"] = "PENDING";
+  let fingerprint = PAYOUT_SEND_OUTCOME_UNKNOWN;
+  const store = {
+    async claim(tenantId: string): Promise<PayoutDispatchLease | undefined> {
+      if (status !== "PENDING") return;
+      owner = String(++attempt);
+      return {
+        tenantId, token: owner, id: "event", aggregateId: refund.refundId, eventType: "refund",
+        attempt, sendWindowOpen: true, operationFingerprint: fingerprint, reclaimed: attempt === 2, target: "stripe",
+      };
+    },
+    async readCommand() { return refund; },
+    async beginSend() { sends++; throw new Error("envio inesperado"); },
+    async checkRefundCounters() {},
+    async beginRefundObservation(lease: PayoutDispatchLease) {
+      observations.add(lease.token);
+      return true;
+    },
+    async endRefundObservation(lease: PayoutDispatchLease, recovered: boolean) {
+      if (status === "PENDING" && observations.delete(lease.token) && recovered) fingerprint = PAYOUT_REFUND_RECOVERY_SEEN;
+    },
+    async finish(lease: PayoutDispatchLease, _command: PayoutDispatchCommand | undefined, result: PayoutDispatchResult) {
+      if (lease.token !== owner || status !== "PENDING") return false;
+      if (result.status === "FAILED" && (observations.size || fingerprint !== "refund_refused_once")) return false;
+      status = result.status;
+      if (result.status === "PENDING" && fingerprint !== PAYOUT_REFUND_RECOVERY_SEEN) {
+        fingerprint = result.operationFingerprint ?? fingerprint;
+      }
+      return true;
+    },
+  };
+  let queries = 0;
+  const dispatcher = new PayoutOutboxDispatcher({
+    store, enabled: true, targets: ["stripe"],
+    resolvePort: () => ({
+      async getRefundStatus(_chargeRef, key) {
+        assert.equal(key, `payout-refund:${refund.refundId}`);
+        if (++queries > 1) return refused;
+        started.resolve();
+        return reply.promise;
+      },
+      async getSplitStatus() { throw new Error("consulta de crédito inesperada"); },
+      async transferBetweenRecipients() { throw new Error("transferência inesperada"); },
+      async refundSplit() { sends++; throw new Error("envio inesperado"); },
+    }),
+  });
+  const old = dispatcher.dispatchOne("org");
+  await started.promise;
+  const outcomes = [await dispatcher.dispatchOne("org"), await dispatcher.dispatchOne("org")];
+  reply.resolve([recovered[0]!, refused[1]!]);
+  outcomes.push(await old);
+  assert.equal(sends, 0);
+  assert.deepEqual({ outcomes, status, fingerprint }, {
+    outcomes: ["PENDING", "PENDING", "LEASE_LOST"],
+    status: "PENDING",
+    fingerprint: PAYOUT_REFUND_RECOVERY_SEEN,
+  });
+});
 test("G1 · transferência explicitamente recusada continua terminal", async () => {
   const { dispatcher, port } = fixture(release, true, 7);
   port.transferBetweenRecipients = async () => ({ status: "FAILED", transferRef: "transfer-refused" });

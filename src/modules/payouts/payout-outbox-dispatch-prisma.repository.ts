@@ -41,8 +41,16 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
         UPDATE payout_outbox_events e SET
           claim_token = ${token}::uuid, lease_until = ${expires},
           attempts = LEAST(e.attempts + 1, ${OUTBOX_MAX_ATTEMPTS}::integer),
-          operation_fingerprint = COALESCE(e.operation_fingerprint,
-            CASE WHEN e.attempts > 0 THEN ${PAYOUT_SEND_OUTCOME_UNKNOWN}::text ELSE ${PAYOUT_SEND_NOT_STARTED}::text END),
+          refund_observation_tokens = CASE WHEN e.event_type = 'refund'
+            THEN COALESCE(e.refund_observation_tokens, array_remove(ARRAY[e.claim_token], NULL))
+            ELSE e.refund_observation_tokens END,
+          operation_fingerprint = CASE
+            WHEN e.event_type = 'refund' AND e.operation_fingerprint = ${PAYOUT_SEND_NOT_STARTED}
+              AND cardinality(COALESCE(e.refund_observation_tokens, array_remove(ARRAY[e.claim_token], NULL))) > 0
+              THEN ${PAYOUT_SEND_OUTCOME_UNKNOWN}
+            ELSE COALESCE(e.operation_fingerprint,
+              CASE WHEN e.attempts > 0 THEN ${PAYOUT_SEND_OUTCOME_UNKNOWN}::text ELSE ${PAYOUT_SEND_NOT_STARTED}::text END)
+          END,
           last_error = CASE WHEN e.attempts >= ${OUTBOX_MAX_ATTEMPTS}::integer
             THEN ${PAYOUT_DISPATCH_NEEDS_REVIEW}::text ELSE e.last_error END
         FROM candidate
@@ -67,6 +75,7 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
         WHERE tenant_id = ${lease.tenantId}::uuid AND id = ${lease.id}::uuid AND status = 'PENDING'
           AND claim_token = ${lease.token}::uuid AND lease_until > ${now}
           AND (operation_fingerprint IS NULL OR operation_fingerprint = ${PAYOUT_SEND_NOT_STARTED})
+          AND (event_type <> 'refund' OR refund_observation_tokens = ARRAY[${lease.token}::uuid])
       `;
       return updated === 1;
     });
@@ -171,11 +180,27 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
       checkPayoutRefundCounters(tx, lease.tenantId, counters.occurredAt, counters.bindings));
   }
 
-  /** Sem conferir a concessão, de propósito: o marcador só aumenta a cautela e vale para quem estiver com a vez. */
-  async noteRecovery(lease: PayoutDispatchLease): Promise<void> {
+  beginRefundObservation(lease: PayoutDispatchLease, now: Date): Promise<boolean> {
+    // O evento identifica a organização, o provedor e a chave payout-refund:<aggregate_id>.
+    return withTenantRls(this.client, lease.tenantId, async (tx) => {
+      const updated = await tx.$executeRaw`
+        UPDATE payout_outbox_events SET refund_observation_tokens = array_append(refund_observation_tokens, ${lease.token}::uuid)
+        WHERE tenant_id = ${lease.tenantId}::uuid AND id = ${lease.id}::uuid AND event_type = 'refund'
+          AND aggregate_id = ${lease.aggregateId}::uuid AND target = ${lease.target}
+          AND status = 'PENDING' AND claim_token = ${lease.token}::uuid AND lease_until > ${now}
+          AND NOT (${lease.token}::uuid = ANY(refund_observation_tokens))
+      `;
+      return updated === 1;
+    });
+  }
+
+  async endRefundObservation(lease: PayoutDispatchLease, recoverySeen: boolean): Promise<void> {
     await withTenantRls(this.client, lease.tenantId, (tx) => tx.$executeRaw`
-      UPDATE payout_outbox_events SET operation_fingerprint = ${PAYOUT_REFUND_RECOVERY_SEEN}
-      WHERE tenant_id = ${lease.tenantId}::uuid AND id = ${lease.id}::uuid AND event_type = 'refund' AND status = 'PENDING'
+      UPDATE payout_outbox_events SET
+        refund_observation_tokens = array_remove(refund_observation_tokens, ${lease.token}::uuid),
+        operation_fingerprint = CASE WHEN ${recoverySeen} THEN ${PAYOUT_REFUND_RECOVERY_SEEN} ELSE operation_fingerprint END
+      WHERE tenant_id = ${lease.tenantId}::uuid AND id = ${lease.id}::uuid AND event_type = 'refund'
+        AND status = 'PENDING' AND ${lease.token}::uuid = ANY(refund_observation_tokens)
     `);
   }
 
@@ -198,11 +223,23 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
         if (!command.counterEntries) throw new Error("payout_counter_binding_missing");
         await recordPayoutRefundCounters(tx, lease.tenantId, command.counterEntries.occurredAt, command.counterEntries.bindings);
       }
+      if (result.status === "FAILED" && command?.kind === "refund" && result.finalNoDebit === true) {
+        // A prova definitiva resolve as observações anteriores desta chave. Uma evidência gravada
+        // antes deste UPDATE prevalece. O mesmo COMMIT encerra o estorno e recompõe a retenção.
+        await tx.$executeRaw`
+          UPDATE payout_outbox_events SET refund_observation_tokens = '{}'::uuid[]
+          WHERE tenant_id = ${lease.tenantId}::uuid AND id = ${lease.id}::uuid AND event_type = 'refund'
+            AND status = 'PENDING' AND claim_token = ${lease.token}::uuid AND lease_until > ${now}
+            AND operation_fingerprint = 'refund_refused_once' AND cardinality(refund_observation_tokens) > 0
+        `;
+      }
       const evidence = result.status === "SENT" ? JSON.stringify(result.evidence) : null;
       const updated = await tx.$executeRaw`
         UPDATE payout_outbox_events SET status = ${result.status},
           last_error = ${result.status === "SENT" ? null : result.reason},
           claim_token = NULL, lease_until = NULL,
+          refund_observation_tokens = CASE WHEN event_type = 'refund' AND ${result.status}::text = 'SENT'
+            THEN '{}'::uuid[] ELSE refund_observation_tokens END,
           operation_fingerprint = COALESCE(
             CASE WHEN operation_fingerprint = ${PAYOUT_REFUND_RECOVERY_SEEN} THEN operation_fingerprint END,
             ${result.status === "PENDING" ? result.operationFingerprint ?? null : null},
@@ -214,7 +251,7 @@ export class PrismaPayoutDispatchStore implements PayoutDispatchStore {
         WHERE tenant_id = ${lease.tenantId}::uuid AND id = ${lease.id}::uuid AND status = 'PENDING'
           AND claim_token = ${lease.token}::uuid AND lease_until > ${now}
           AND (event_type <> 'refund' OR ${result.status}::text <> 'FAILED'
-            OR operation_fingerprint = 'refund_refused_once')
+            OR (operation_fingerprint = 'refund_refused_once' AND cardinality(refund_observation_tokens) = 0))
       `;
       if (updated !== 1) {
         if (postsCounters) throw leaseLostAfterCounters;
